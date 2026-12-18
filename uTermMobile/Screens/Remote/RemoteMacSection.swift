@@ -389,7 +389,7 @@ struct RemoteMacSheet: View {
                 if client.sessions.isEmpty {
                     MInsetRow(icon: "term", label: String(localized: "Mac 上没有已连接的终端"), last: true)
                 } else {
-                    // Mac 的 Code 标签页每台主机收成一行（里面的会话接管后也是手机上那台主机的 Code 标签页），排在它在 Mac 上的位置。
+                    // Mac 的 Code 每台主机收成一行（里面的会话接管后在手机的 Code 页上那台主机里），排在它在 Mac 上的位置。
                     let rows = RemoteMacSessionRow.rows(sessions: client.sessions, codeTabs: client.codeTabs)
                     ForEach(rows) { row in
                         // 分隔线交给 List（`last: true` 关掉行自带的），滑动时才会跟着行走。
@@ -402,16 +402,17 @@ struct RemoteMacSheet: View {
                             .swipeActions(edge: .leading, allowsFullSwipe: false) { closeAction(session) }
                             .swipeActions(edge: .trailing, allowsFullSwipe: false) { closeAction(session) }
                         case .codeTab(let info, let sessions):
-                            // 一个会话都没有时接管落在别的终端上；整台 Mac 一个终端都没有就不能点。
+                            // 接管并切到 Code 页看这台主机。一个会话都没有时接管落在别的终端上；整台 Mac 一个终端都没有就不能点。
                             let focus = row.focus ?? client.sessions.first?.id
                             MInsetRow(icon: "code", label: "Code", sub: codeSubtitle(info, sessions: sessions),
                                       chevron: focus != nil, last: true,
-                                      onTap: focus.map { focus in { takeOver(focus: focus) } })
+                                      onTap: focus.map { focus in { takeOver(focus: focus, revealingCode: info.serverID) } })
                         }
                     }
                 }
                 if workspace.followedClients.contains(where: { $0 === client }) {
-                    let taken = workspace.remoteTabIDs(of: client)
+                    // 只数工作区里的标签；Code 页上这台 Mac 的 Code 也一起关掉（`endTakeover`）。
+                    let taken = workspace.remoteWorkspaceTabIDs(of: client)
                     MInsetRow(icon: "x", label: String(localized: "断开全部终端"),
                               sub: taken.isEmpty ? String(localized: "不再自动接入这台 Mac 新开的终端")
                                   : String(localized: "关闭手机上的 \(taken.count) 个标签页，Mac 上的终端继续运行"),
@@ -513,11 +514,12 @@ struct RemoteMacSheet: View {
         store.teardownTabIDs = workspace.endTakeover(of: client)
     }
 
-    private func takeOver(focus: UUID) {
+    /// `revealingCode`：点的是 Code 那一行，接管完切到 Code 页看 Mac 上这台主机（`RemoteCodeTabInfo.serverID`）。
+    private func takeOver(focus: UUID, revealingCode server: UUID? = nil) {
         let client = self.client
         let store = self.store
         // 等面板收起再开，避免工作区展开与收起动画叠在一起。
-        afterDismiss { store.takeOver(client, focus: focus) }
+        afterDismiss { store.takeOver(client, focus: focus, revealingCode: server) }
         dismiss()
     }
 

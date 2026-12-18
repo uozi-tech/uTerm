@@ -1,7 +1,7 @@
 import UDesignKit
 import SwiftUI
 
-/// Code 标签页详情里一个跑着的会话：顶上一条标题行，下面是它的活终端（连接中 / 失败由终端自己显示）。
+/// Code 详情里一个跑着的会话：顶上一条标题行，下面是它的活终端（连接中 / 失败由终端自己显示）。
 ///
 /// 不在看它时整块移到屏外而不是透明：终端是 `UIViewRepresentable`，会无视 ZStack 顺序和透明度盖在别的 SwiftUI 上面。
 struct CodeRunPane: View {
@@ -22,7 +22,7 @@ struct CodeRunPane: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            // 标题行下面不画横线（同 Mac 的 Code 标签页）。
+            // 标题行下面不画横线（同 Mac 的 Code 窗口）。
             CodeRunHeader(code: code, run: run, showsBack: showsBack)
             TerminalSessionBody(tab: run.terminal, isActive: isActive,
                                 isFocused: code.isFocused && shown,

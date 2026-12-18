@@ -1,7 +1,7 @@
 import SwiftUI
 import UDesignKit
 
-/// 配对的 Mac 上的控制台（Mac 上常驻的 Claude Code，见 `docs/console-runtime.md`）：Code 标签页列表最顶上一组，
+/// 配对的 Mac 上的控制台（Mac 上常驻的 Claude Code，见 `docs/console-runtime.md`）：Code 列表最顶上一组，
 /// 点一个在详情里看聊天、发消息、批计划卡片、答权限、起停（`MobileConsoleView`）。数据是 Mac 推来的列表
 /// （`RemoteMacClient.consoles`）和按版本号增量同步的聊天（共享的 `ConsoleRemoteChat`）。直连主机的标签页没有控制台。
 extension ClaudeHistoryTab {
@@ -11,7 +11,7 @@ extension ClaudeHistoryTab {
         return remoteMac.consoles ?? []
     }
 
-    /// 控制台自己用过的 Claude Code 会话：历史列表里藏掉，不和顶上的控制台重复（同 Mac 的 Code 标签页）。
+    /// 控制台自己用过的 Claude Code 会话：历史列表里藏掉，不和顶上的控制台重复（同 Mac 的 Code 窗口）。
     var consoleSessionIDs: Set<String> { consoles.sessionIDs }
 
     /// 详情看着的那个控制台此刻的信息；Mac 上删掉了、或者连接断了之后列表还没回来时为 nil。
@@ -103,7 +103,7 @@ struct CodeConsoleListSection: View {
         let consoles = tab.consoles
         if !consoles.isEmpty {
             VStack(alignment: .leading, spacing: 2) {
-                Text("控制台", comment: "Code 标签页列表：控制台那一组的标题")
+                Text("控制台", comment: "Code 列表：控制台那一组的标题")
                     .font(M.sans(13, weight: .semibold)).foregroundStyle(M.text3)
                     .padding(.horizontal, 10)
                     .padding(.top, 6)

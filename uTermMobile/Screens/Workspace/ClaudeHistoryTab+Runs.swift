@@ -2,7 +2,7 @@ import Foundation
 import Observation
 import SwiftData
 
-/// Code 标签页里跑着的会话：建终端、打命令、看着程序退出、关掉。哪些在跑、看哪个、新会话怎么对上记录由
+/// Code 里跑着的会话：建终端、打命令、看着程序退出、关掉。哪些在跑、看哪个、新会话怎么对上记录由
 /// `CodeRunBoard` 管，这里是它和真终端（`TermTab`）之间的那一层。
 ///
 /// 每个 run 的终端就是一个不在标签条上的 `TermTab`：连接（直连主机走 `PersistentSSHConnection`，同普通终端标签页）、
@@ -12,7 +12,7 @@ import SwiftData
 /// 不用去猜前台是不是还是那个程序。会话留在主机上的（保持进程）断网只是重连，不会被当成退出；
 /// 没有保持进程的主机断网，shell 和程序本来也跟着没了，当成退出是对的。
 extension ClaudeHistoryTab {
-    /// 这台主机能不能在标签页里跑：直连的主机可以；配对的 Mac 由 Mac 起（在它的 Code 标签页里，见 `ClaudeHistoryTab+MacActions`）
+    /// 这台主机能不能在标签页里跑：直连的主机可以；配对的 Mac 由 Mac 起（在它的 Code 窗口里，见 `ClaudeHistoryTab+MacActions`）
     /// 或者开终端标签页（见类型注释）。
     var runsInPlace: Bool { remoteMac == nil && canResume }
 
@@ -244,7 +244,7 @@ extension ClaudeHistoryTab {
     }
 
     /// 结束一个 run：已退出的「回到记录」、用户「结束会话」、连不上时失败页上的「关闭」。还在跑的连接一并关掉。
-    /// 镜像那台 Mac 的会话请 Mac 结束它（同手机上关远控标签时「同时关闭 Mac 上的终端」），这边等 Mac 推来新的 Code 标签页
+    /// 镜像那台 Mac 的会话请 Mac 结束它（同手机上关远控标签时「同时关闭 Mac 上的终端」），这边等 Mac 推来新的 Code
     /// 再拿掉（`ClaudeHistoryTab+Mirror`）。
     func endRun(_ id: UUID) {
         if runs.run(id: id)?.isMirrored == true {
@@ -257,19 +257,18 @@ extension ClaudeHistoryTab {
         refreshAfterRun(path: path, wasFocused: wasFocused)
     }
 
-    /// 把这个 run 的终端挪成工作区里的普通终端标签页（开在这个标签页旁边、到前台）。返回挪出去的终端。
+    /// 把这个 run 的终端挪成工作区里的普通终端标签页（开在聚焦格、到前台；展开工作区由调用方）。返回挪出去的终端。
     /// 命令后面的 `; exit` 还在：程序退出后那个标签页显示「已断开」。
     @discardableResult
     func moveRunToTab(_ id: UUID, in workspace: MobileWorkspace) -> TermTab? {
-        // 镜像那台 Mac 的会话归 Mac 的 Code 标签页管，这边挪不走：请 Mac 挪（`moveMirroredRunToTab`）。
+        // 镜像那台 Mac 的会话归 Mac 的 Code 管，这边挪不走：请 Mac 挪（`moveMirroredRunToTab`）。
         guard let run = runs.run(id: id), !run.isMirrored else { return nil }
         let term = run.terminal
-        let pane = workspace.paneIndex(containing: self.id).map { workspace.panes[$0].id }
         runs.remove(id)
         runTyping[id] = nil
         runCommands[id] = nil
         runTitles[id] = nil
-        workspace.open(.terminal(term), in: pane)
+        workspace.open(.terminal(term))
         return term
     }
 
@@ -289,7 +288,7 @@ extension ClaudeHistoryTab {
         guard let history = connection.history else { return }
         let reopen = path.flatMap { path in wasFocused || history.selectedFile?.path == path ? path : nil }
         Task {
-            // 安静地重列（同 Mac 的 Code 标签页）：列表照旧显示着、列完再换；一时列不出来（断线）也不换成失败页。
+            // 安静地重列（同 Mac 的 Code 窗口）：列表照旧显示着、列完再换；一时列不出来（断线）也不换成失败页。
             await history.reload(showsLoading: false)
             guard let file = history.file(at: reopen) else { return }
             // 不用 `select(file)`：切回看过的会话会接着用留着的那份（`AgentHistoryModel.recentTranscripts`），这里要的是重读。

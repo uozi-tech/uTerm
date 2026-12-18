@@ -213,6 +213,7 @@ struct MobileTabShell: View {
     @ViewBuilder private func tabContent(_ tab: MTab) -> some View {
         switch tab {
         case .hosts:    HostsScreen()
+        case .code:     CodeScreen()
         case .provider: ProviderScreen()
         case .commands: CommandsScreen()
         case .settings: SettingsScreen()

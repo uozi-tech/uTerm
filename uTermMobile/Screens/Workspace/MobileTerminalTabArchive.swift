@@ -8,34 +8,36 @@ import SwiftUI
 /// `PersistentSSHConnection` 用原来的会话 id 接回同一个 shell，画面从存在主机上的检查点还原。
 /// 关标签会从表里拿掉（主机上的会话也随之结束）。只存在本机，不同步。偏好键的值永远不改。
 ///
-/// 直连主机的 Code 标签页也记（`codeTabs`）：重新打开后照原样开回来，里面跑着的会话接回它里面。格式只加不改，
-/// 为了旧版读到新表时不丢会话，Code 标签页里的会话仍旧按终端标签页记在 `tabs` 里（排在 Code 标签页的位置上），
-/// 只是多一个 `codeTab` 标明它属于哪个 Code 标签页：旧版不认这两个键，照旧把它们开成普通终端标签页；新版按 `codeTabs`
-/// 把它们放回 Code 标签页。里面没有会话在跑的 Code 标签页旧版读不到（它本来也不恢复）。
+/// Code 页上直连主机的 Code 也记（`codeTabs`，键名是 Code 还是工作区里一种标签页时起的，格式只加不改）：重新打开后照原样
+/// 放回 Code 页，里面跑着的会话接回它里面。为了旧版读到新表时不丢会话，Code 里的会话仍旧按终端标签页记在 `tabs` 里（排在
+/// 工作区的终端标签后面），只是多一个 `codeTab` 标明它属于哪台主机的 Code：最早的旧版不认这两个键，照旧把它们开成普通终端
+/// 标签页；Code 还是标签页时的旧版按 `codeTabs` 把它们放回 Code；新版放回 Code 页。里面没有会话在跑的 Code
+/// 最早的旧版读不到（它本来也不恢复）。那时写的表（Code 是工作区里的标签页）新版照样读：Code 放进 Code 页。
 nonisolated struct MobileTerminalTabArchive: Codable, Equatable {
     struct Tab: Codable, Equatable {
         var hostID: UUID
         var sessionID: UUID
-        /// 这个会话跑在哪个 Code 标签页里（`CodeTab.record.id`）；普通终端标签页为 nil。
+        /// 这个会话跑在哪台主机的 Code 里（`CodeTab.record.id`）；普通终端标签页为 nil。
         var codeTab: UUID? = nil
     }
 
-    /// 一个 Code 标签页：排在哪、记下来的样子（哪台主机、里面的会话、看着哪一个）。
+    /// Code 页上的一台主机：记下来的样子（哪台主机、里面的会话、看着哪一个）。
     struct CodeTab: Codable, Equatable {
-        /// 排在 `tabs` 的第几个之前（它里面的会话紧跟着记在那里）。
+        /// Code 还是工作区里的标签页时，它排在 `tabs` 的第几个之前。Code 不在工作区里了：新版写 0，读的时候只用它排先后
+        /// （旧表里的几台主机按原来标签页的先后放进 Code 页）。
         var position: Int
         var record: CodeTabRecord
     }
 
     var tabs: [Tab] = []
-    /// 前台的那个标签在 `tabs` 里的下标。前台是 Code 标签页时指向它此刻看着的那个会话（没有就是它的第一个），
-    /// 旧版读到也有个着落；新版看 `activeCodeTab`。
+    /// 工作区前台的那个终端标签在 `tabs` 里的下标。Code 还是标签页时写的旧表里，前台是 Code 时它指向那个 Code
+    /// 此刻看着的会话（没有就是它的第一个）；新版读到这种的，把那台主机选成 Code 页的当前主机。
     var activeIndex: Int?
     /// 当时工作区是展开的（正看着终端）。
     var showsWorkspace = false
-    /// 直连主机的 Code 标签页。旧版写的没有。
+    /// Code 页上直连主机的 Code。最早的旧版写的没有。
     var codeTabs: [CodeTab]? = nil
-    /// 前台是哪个 Code 标签页（`CodeTab.record.id`）。
+    /// Code 页的当前主机（`CodeTab.record.id`）。Code 还是标签页时写的旧表里是前台的那个 Code。
     var activeCodeTab: UUID? = nil
 
     /// 有没有要恢复的东西。
@@ -43,7 +45,7 @@ nonisolated struct MobileTerminalTabArchive: Codable, Equatable {
 
     init() {}
 
-    /// Code 标签页那一段是别的版本写的、解不开时当没有：终端标签照样开回来（那些会话退回普通终端标签页）。
+    /// Code 那一段是别的版本写的、解不开时当没有：终端标签照样开回来（那些会话退回普通终端标签页）。
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         tabs = try container.decode([Tab].self, forKey: .tabs)
@@ -71,7 +73,8 @@ nonisolated struct MobileTerminalTabArchive: Codable, Equatable {
 }
 
 extension MobileWorkspace {
-    /// 此刻值得恢复的终端标签与 Code 标签页，按标签条上的先后（第一格在前）。
+    /// 此刻值得恢复的终端标签（按标签条上的先后，第一格在前）与 Code 页上的主机（按 Code 页上的先后，里面的会话记在
+    /// 终端标签后面）。
     func terminalTabArchive(showsWorkspace: Bool) -> MobileTerminalTabArchive {
         var archive = MobileTerminalTabArchive()
         var codeTabs: [MobileTerminalTabArchive.CodeTab] = []
@@ -81,30 +84,23 @@ extension MobileWorkspace {
                 && term.host.modelContext != nil
         }
         for pane in panes {
-            for tab in tabs(in: pane) {
-                switch tab {
-                case .terminal(let term):
-                    guard restorable(term) else { continue }
-                    if tab.id == activeID { archive.activeIndex = archive.tabs.count }
-                    archive.tabs.append(.init(hostID: term.host.id, sessionID: term.controller.hostSessionID))
-                case .history(let code):
-                    let included = code.runs.runs.filter { restorable($0.terminal) }
-                    let record = code.archiveRecord(including: included)
-                    if let record {
-                        codeTabs.append(.init(position: archive.tabs.count, record: record))
-                        if tab.id == activeID { archive.activeCodeTab = code.id }
-                    }
-                    // 前台算它此刻看着的那个会话（没有就算它的第一个）：旧版据此把前台落在它的会话上。
-                    let front = included.first { $0.id == code.runs.focusedID } ?? included.first
-                    for run in included {
-                        if tab.id == activeID, run.id == front?.id { archive.activeIndex = archive.tabs.count }
-                        archive.tabs.append(.init(hostID: run.terminal.host.id,
-                                                  sessionID: run.terminal.controller.hostSessionID,
-                                                  codeTab: record?.id))
-                    }
-                case .files, .preview:
-                    continue
-                }
+            for case .terminal(let term) in tabs(in: pane) {
+                guard restorable(term) else { continue }
+                if term.id == activeID { archive.activeIndex = archive.tabs.count }
+                archive.tabs.append(.init(hostID: term.host.id, sessionID: term.controller.hostSessionID))
+            }
+        }
+        let activeCode = activeCode
+        for code in codes {
+            let included = code.runs.runs.filter { restorable($0.terminal) }
+            let record = code.archiveRecord(including: included)
+            if let record {
+                codeTabs.append(.init(position: 0, record: record))
+                if code === activeCode { archive.activeCodeTab = code.id }
+            }
+            for run in included {
+                archive.tabs.append(.init(hostID: run.terminal.host.id, sessionID: run.terminal.controller.hostSessionID,
+                                          codeTab: record?.id))
             }
         }
         archive.codeTabs = codeTabs.isEmpty ? nil : codeTabs
@@ -114,11 +110,11 @@ extension MobileWorkspace {
 }
 
 extension MobileTerminalTabArchive {
-    /// 把表里的标签开回工作区，交给 `start` 建连。主机已经不在（被删了、改成仅 SFTP）的跳过。返回开回来的终端
-    ///（含 Code 标签页里接回的）。
+    /// 把表里的终端标签开回工作区、Code 放回 Code 页，交给 `start` 建连。主机已经不在（被删了、改成仅 SFTP）的跳过。
+    /// 返回开回来的终端（含 Code 里接回的）。
     ///
-    /// `makeCodeTab` 给出一台主机的 Code 标签页（开在记下来的目录）；给了就按 `codeTabs` 把 Code 标签页开回原位，
-    /// 记在它名下的会话接回它里面（`ClaudeHistoryTab.restoreRuns`）。没给（或那个 Code 标签页开不出来：主机没了、
+    /// `makeCodeTab` 给出一台主机的 Code（开在记下来的目录）；给了就按 `codeTabs` 把 Code 放回 Code 页（不切页面），
+    /// 记在它名下的会话接回它里面（`ClaudeHistoryTab.restoreRuns`）。没给（或那个 Code 开不出来：主机没了、
     /// 这台主机已经有一个了）时那些会话照普通终端标签页开，同旧版。
     @MainActor
     @discardableResult
@@ -130,45 +126,40 @@ extension MobileTerminalTabArchive {
             id.flatMap { id in hosts.first { $0.id == id && !$0.sftpOnly } }
         }
         var opened: [TermTab] = []
-        var activeTabID: UUID?
-        // 开出来的 Code 标签页，键是 `CodeTabRecord.id`。
-        var codeTabsOpened: [UUID: ClaudeHistoryTab] = [:]
-        var sessionsInCodeTabs: Set<UUID> = []
-        let pendingCodeTabs = (makeCodeTab == nil ? [] : codeTabs ?? []).sorted { $0.position < $1.position }
-        var nextCodeTab = pendingCodeTabs.startIndex
+        // 开出来的 Code，键是 `CodeTabRecord.id`。
+        var codesOpened: [UUID: ClaudeHistoryTab] = [:]
+        var sessionsInCodes: Set<UUID> = []
+        var activeCode: ClaudeHistoryTab?
+        // 旧表里的按原来标签页的先后（同一位置的照写下的先后）。
+        let pendingCodes = (makeCodeTab == nil ? [] : codeTabs ?? []).enumerated()
+            .sorted { ($0.element.position, $0.offset) < ($1.element.position, $1.offset) }.map(\.element)
 
-        func openCodeTabs(before position: Int) {
-            while nextCodeTab < pendingCodeTabs.endIndex, pendingCodeTabs[nextCodeTab].position <= position {
-                let entry = pendingCodeTabs[nextCodeTab]
-                nextCodeTab += 1
-                guard let makeCodeTab, codeTabsOpened[entry.record.id] == nil, let server = host(entry.record.host),
-                      workspace.existingHistory(host: server.persistentModelID) == nil else { continue }
-                let code = makeCodeTab(server, entry.record)
-                workspace.open(.history(code), activate: false)
-                code.start()
-                var terminals: [UUID: TermTab] = [:]
-                for run in entry.record.runs where tabs.contains(where: {
-                    $0.sessionID == run.session && $0.codeTab == entry.record.id
-                }) {
-                    terminals[run.session] = TermTab(host: server, transportFactory: transportFactory,
-                                                     hostSessionID: run.session)
-                }
-                let adopted = code.restoreRuns(entry.record, terminals: terminals, start: start)
-                sessionsInCodeTabs.formUnion(adopted)
-                opened += adopted.compactMap { terminals[$0] }
-                codeTabsOpened[entry.record.id] = code
-                if entry.record.id == activeCodeTab { activeTabID = code.id }
+        for entry in pendingCodes {
+            guard let makeCodeTab, codesOpened[entry.record.id] == nil, let server = host(entry.record.host),
+                  workspace.existingHistory(host: server.persistentModelID) == nil else { continue }
+            let code = workspace.openHistory(makeCodeTab(server, entry.record), activate: false)
+            var terminals: [UUID: TermTab] = [:]
+            for run in entry.record.runs where tabs.contains(where: {
+                $0.sessionID == run.session && $0.codeTab == entry.record.id
+            }) {
+                terminals[run.session] = TermTab(host: server, transportFactory: transportFactory,
+                                                 hostSessionID: run.session)
             }
+            let adopted = code.restoreRuns(entry.record, terminals: terminals, start: start)
+            sessionsInCodes.formUnion(adopted)
+            opened += adopted.compactMap { terminals[$0] }
+            codesOpened[entry.record.id] = code
+            if entry.record.id == activeCodeTab { activeCode = code }
         }
 
+        var activeTabID: UUID?
         for (index, entry) in tabs.enumerated() {
-            openCodeTabs(before: index)
-            if entry.codeTab != nil, sessionsInCodeTabs.contains(entry.sessionID) {
-                // 前台是 Code 标签页（旧字段指着它的会话）：Code 标签页到前台，看哪个由它自己还原。
-                if index == activeIndex, activeTabID == nil,
-                   let code = codeTabsOpened.values.first(where: { $0.runs.runs.contains {
+            if entry.codeTab != nil, sessionsInCodes.contains(entry.sessionID) {
+                // 旧表：前台是 Code（`activeIndex` 指着它的会话）：那台主机做 Code 页的当前主机，看哪个由它自己还原。
+                if index == activeIndex, activeCode == nil,
+                   let code = codesOpened.values.first(where: { $0.runs.runs.contains {
                        $0.terminal.controller.hostSessionID == entry.sessionID } }) {
-                    activeTabID = code.id
+                    activeCode = code
                 }
                 continue
             }
@@ -179,8 +170,8 @@ extension MobileTerminalTabArchive {
             opened.append(term)
             if index == activeIndex, activeTabID == nil { activeTabID = term.id }
         }
-        openCodeTabs(before: .max)
         if let activeTabID { workspace.activate(activeTabID) }
+        if let activeCode { workspace.activateCode(activeCode.id) }
         return opened
     }
 }

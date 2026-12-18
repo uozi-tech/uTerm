@@ -86,7 +86,7 @@ final class TermTab: Identifiable {
         return controller.programStatus
     }
 
-    /// 同 `programStatus`，但含空闲：Code 标签页侧栏那一行写「空闲」（`CodeRunStatus`）。
+    /// 同 `programStatus`，但含空闲：Code 侧栏那一行写「空闲」（`CodeRunStatus`）。
     var programReport: ProgramStatusRecord? {
         guard controller.state == .connected else { return nil }
         if let remote { return remote.client.programReport(for: remote.sessionID) }
@@ -113,10 +113,10 @@ struct TerminalSessionBody: View {
     /// 用户点了这片终端（分屏时据此把焦点切到它所在的格）。
     var onInteract: (() -> Void)? = nil
     var onClose: () -> Void
-    /// 断开后给不给「重新连接」。直连的 Code 标签页会话不给（断开就是程序退出了，重新连只会开一个空 shell）；
+    /// 断开后给不给「重新连接」。直连的 Code 会话不给（断开就是程序退出了，重新连只会开一个空 shell）；
     /// 镜像那台 Mac 的会话与普通远控终端在 Mac 上手动断开（或被别的设备接管）后，Mac 上的会话还在跑，可以重新连回去。
     var offersReconnect = true
-    /// 失败页上的「重试」；nil = 同一个控制器重连。Code 标签页里的会话还要重新打一遍命令。
+    /// 失败页上的「重试」；nil = 同一个控制器重连。Code 里的会话还要重新打一遍命令。
     var onRetry: (() -> Void)? = nil
     @Environment(\.colorScheme) private var colorScheme
     /// 终端区域的底色（头部 / 键盘条之外的留白随终端底色）。日间白底、暗夜卡面色 #1C1C1E（即 `M.surface`）：
@@ -131,7 +131,7 @@ struct TerminalSessionBody: View {
     var body: some View {
         ZStack {
             // Agent 层（底）：第一次切到 Agent 才挂上，之后常驻，保活滚动位置、展开的块（对话与草稿在 `tab.agent` 里，
-            // 不靠视图）。多数终端标签页、Code 标签页里跑着的会话从没用过 Agent：一开标签就挂的话，每个都带着一份看不见的
+            // 不靠视图）。多数终端标签页、Code 里跑着的会话从没用过 Agent：一开标签就挂的话，每个都带着一份看不见的
             // 输入区（菜单、输入框、玻璃卡片），系统每改一次 scene 都跟着重排（实机录制里排在最前面的就是它）。
             // isActive 仅在「激活标签 + Agent 模式」时为真——后台标签不在 .auto 档自动执行命令。
             if tab.agentOpened {

@@ -13,7 +13,7 @@ extension MarkdownStyle {
     /// 间距同原来：流式时一批长高的量要小于贴底跟随的容差（同 Mac 的 `.chat`）。
     static var mobile: MarkdownStyle { cached(loose: false) }
 
-    /// Code 标签页的记录、控制台的聊天（`AgentTranscriptMarkdown` 的默认值）：行距、段距、列表项之间都留出呼吸
+    /// Code 的记录、控制台的聊天（`AgentTranscriptMarkdown` 的默认值）：行距、段距、列表项之间都留出呼吸
     /// （2026-11-29 用户反馈「太挤」）。
     static var transcript: MarkdownStyle { cached(loose: true) }
 

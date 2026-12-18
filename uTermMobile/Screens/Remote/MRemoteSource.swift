@@ -28,6 +28,9 @@ struct MRemoteTakeover: Equatable {
     var order: [UUID]? = nil
     /// `focus` 接上、行编辑器起来之后打进去的命令（「继续这个会话」）。
     var focusCommand: String? = nil
+    /// 接管完切到 Code 页，看 Mac 上这台主机的 Code（`RemoteCodeTabInfo.serverID`，Mac 本机是
+    /// `RemoteConstants.localShellServerID`）。nil = 照常展开工作区。
+    var revealsCode: UUID? = nil
     /// 让同样内容的连续请求也能被 `onChange` 看到。
     let token = UUID()
 

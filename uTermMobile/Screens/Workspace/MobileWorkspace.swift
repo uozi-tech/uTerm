@@ -27,15 +27,12 @@ enum MWorkTab: Identifiable {
     case files(FileTab)
     /// 终端里的程序请求预览的文件（只读，见 `FilePreviewTab`）。
     case preview(FilePreviewTab)
-    /// 一台主机上编码工具（Claude Code、Codex 等）的历史会话（只读，见 `ClaudeHistoryTab`）。
-    case history(ClaudeHistoryTab)
 
     var id: UUID {
         switch self {
         case .terminal(let t): return t.id
         case .files(let f): return f.id
         case .preview(let p): return p.id
-        case .history(let h): return h.id
         }
     }
 
@@ -44,15 +41,14 @@ enum MWorkTab: Identifiable {
         case .terminal(let t): return t.host
         case .files(let f): return f.host
         case .preview(let p): return p.host
-        case .history(let h): return h.host
         }
     }
 
-    /// 预览、历史标签也算文件一类（读的是文件）；「打开主机」复用已有标签时不认它们（`existing(host:kind:)`）。
+    /// 预览标签也算文件一类（读的是文件）；「打开主机」复用已有标签时不认它（`existing(host:kind:)`）。
     var kind: MConnectKind {
         switch self {
         case .terminal: return .terminal
-        case .files, .preview, .history: return .sftp
+        case .files, .preview: return .sftp
         }
     }
 
@@ -66,11 +62,6 @@ enum MWorkTab: Identifiable {
         return nil
     }
 
-    var history: ClaudeHistoryTab? {
-        if case .history(let h) = self { return h }
-        return nil
-    }
-
     /// 标签标题：远控终端以 Mac 上那枚标签的名字为准（`RemoteSessionInfo.remoteTabTitle`，Mac 控 Mac 同一规则），
     /// 其他终端优先用 shell 设置的标题（OSC 0/2），文件浏览用主机名。
     var title: String {
@@ -81,7 +72,7 @@ enum MWorkTab: Identifiable {
                                                         fallback: hostName)
             }
             return t.controller.shellTitle ?? hostName
-        case .files, .history: return hostName
+        case .files: return hostName
         case .preview(let p): return p.title
         }
     }
@@ -94,14 +85,12 @@ enum MWorkTab: Identifiable {
         case .terminal(let t): snapshot = t.hostName
         case .files(let f): snapshot = f.hostName
         case .preview(let p): snapshot = p.hostName
-        case .history(let h): snapshot = h.hostName
         }
         return host.isDeleted || host.modelContext == nil ? snapshot : host.name
     }
 
     /// 关闭后的收尾（连接已关）：收键盘、停 Agent 在途任务。主机被删时整批收标签也要走这一步，
-    /// 否则 Agent 的模型流和工具循环还会对着已删除的主机跑命令。Code 标签页里的会话在 `shutdown`（`close`）里
-    /// 已经一个个收过了。
+    /// 否则 Agent 的模型流和工具循环还会对着已删除的主机跑命令。
     func disposeSession() {
         guard case .terminal(let t) = self else { return }
         t.controller.resignKeyboard()
@@ -115,8 +104,6 @@ enum MWorkTab: Identifiable {
         case .terminal(let t): t.controller.close()
         case .files(let f): f.controller.close()
         case .preview(let p): p.controller.close()
-        // Code 标签页：里面跑着的会话一起结束。
-        case .history(let h): h.close()
         }
     }
 }
@@ -130,27 +117,38 @@ struct MPane: Identifiable, Equatable {
     init(id: UUID = UUID()) { self.id = id }
 }
 
-/// 接管 Mac 后要交给工作区屏的变化：`opened` 待建连，`removed` 已摘下、待清理。
+/// 接管 Mac 后要交给工作区屏的变化：`opened` 待建连，`removed` 已摘下、待清理，`removedCodes` 是 Mac 上没了、跟着关掉的
+/// Code（已从 Code 页摘下、待 `close`）。
 struct RemoteTabChanges {
     var opened: [TermTab] = []
     var removed: [MWorkTab] = []
+    var removedCodes: [ClaudeHistoryTab] = []
+    /// 接管时放到前台的那个会话在 Code 里（`takeOver`），或者请求的就是切到 Code 页（`MRemoteTakeover.revealsCode`）：
+    /// 工作区屏切到 Code 页看它（已经选成 Code 页的当前主机）。
+    var revealedCode: ClaudeHistoryTab?
+}
+
+/// 终端在哪：工作区的终端标签页，还是 Code 页里某台主机的会话（深链接、通知据此切过去）。
+enum MTerminalPlace: Equatable {
+    case workspace
+    case code
 }
 
 private struct RemoteFollow {
     let client: RemoteMacClient
     /// 列表对账与「用户亲手排过」（两端共用的 `RemoteTakeoverState`）。
     var state: RemoteTakeoverState
-    /// 用户在手机上关掉的 Mac Code 标签页（`RemoteCodeTabInfo.id`）：重新接管之前不再自动开出来，里面的会话也不另开终端标签页。
+    /// 用户在手机上关掉的 Mac 的 Code（`RemoteCodeTabInfo.id`）：重新接管之前不再自动开出来，里面的会话也不另开终端标签页。
     var closedCodeTabs: Set<UUID> = []
 }
 
-/// 镜像 Mac 的 Code 标签页第一步的结果（见 `follow`）：等第二步加进来的会话，和不开成终端标签页的会话。
+/// 镜像 Mac 的 Code 第一步的结果（见 `follow`）：等第二步加进来的会话，和不开成终端标签页的会话。
 private struct CodeMirrorRound {
     var pending: [PendingCodeRuns] = []
     var excluded: Set<UUID> = []
 }
 
-/// 镜像 Mac 的 Code 标签页时第一步做完、等第二步加进来的会话（见 `follow`）。
+/// 镜像 Mac 的 Code 窗口时第一步做完、等第二步加进来的会话（见 `follow`）。
 private struct PendingCodeRuns {
     let tab: ClaudeHistoryTab
     let info: RemoteCodeTabInfo
@@ -161,11 +159,14 @@ private struct PendingCodeRuns {
     let adoptsSelection: Bool
 }
 
-/// 移动端工作区：全部会话标签（终端 / 文件）+ 至多两个分屏格 + 聚焦格。
+/// 移动端工作区：全部会话标签（终端 / 文件）+ 至多两个分屏格 + 聚焦格；另有 Code 页上开着的各台主机的 Code（`codes`，
+/// 一台主机一份）与它的当前主机。
 ///
 /// 由根视图 `MobileRootView` 持有并注入（高于标签栏 ⇄ 侧栏外壳），size class 翻转、
 /// 外壳重建时会话与 SSH 连接都不丢。这里只管「哪个标签在哪一格、谁在前台」，
 /// 不碰连接生命周期——建连 / 关闭由 `WorkspaceScreen` 做，`close` 把移除的标签交回去清理。
+/// Code 不占工作区的标签：在底部标签栏的 Code 页（`CodeScreen`）里看，状态放在这里是为了外壳重建时不丢、
+/// 键盘归属 / 实时活动 / 归档 / 接管镜像能和终端标签一起算。
 @MainActor
 @Observable
 final class MobileWorkspace {
@@ -173,6 +174,10 @@ final class MobileWorkspace {
     static let maxPanes = 2
 
     private(set) var tabs: [MWorkTab] = []
+    /// Code 页上开着的主机（一台主机、一台配对的 Mac 至多一个），按打开的先后。
+    private(set) var codes: [ClaudeHistoryTab] = []
+    /// Code 页此刻看的是哪一个（`activeCode`）。
+    private var activeCodeID: UUID?
     private(set) var panes: [MPane]
     /// 接管中的 Mac，以及它的终端列表对账状态。
     private var follows: [RemoteFollow] = []
@@ -185,13 +190,13 @@ final class MobileWorkspace {
     private(set) var splitAxis: Axis?
     /// 每一格的键盘意愿，按格 id 记（见 `keyboardIntent(forPane:)`）。
     @ObservationIgnored private var keyboardIntents: [UUID: MTerminalKeyboardIntent] = [:]
-    /// 开出来时要放到前台的 Mac 会话（手机上请 Mac 把 Code 标签页里的会话「移到新标签页」：Mac 推来新的列表之后它才成了
+    /// 开出来时要放到前台的 Mac 会话（手机上请 Mac 把 Code 里的会话「移到新标签页」：Mac 推来新的列表之后它才成了
     /// 终端标签页，见 `bringToFront(remote:)`）。开出来就清掉。
     @ObservationIgnored private var frontOnOpen: MRemoteSource?
     /// 终端里的程序请求预览一个文件（`TerminalFilePreview`）：工作区屏建预览标签（它有建 SFTP 会话要的容器）。
     @ObservationIgnored var onFilePreviewRequest: ((TermTab, String) -> Void)?
     /// 按 `ServerProfile.id` 找手机上已保存的主机（经 iCloud 同步，和 Mac 上是同一个 id）：接管的 Mac 上 SSH 主机的
-    /// Code 标签页据此镜像成手机上那台主机的 Code 标签页（`follow`），远控终端长按「历史会话」据此开那台主机的（`showCode`）。
+    /// Code 据此镜像成手机上那台主机的 Code（`follow`），远控终端长按「历史会话」据此开那台主机的（`showCode`）。
     /// 工作区屏注入；没注入（测试）时一台都找不到。
     @ObservationIgnored var savedHost: @MainActor (UUID) -> ServerProfile? = { _ in nil }
 
@@ -217,40 +222,90 @@ final class MobileWorkspace {
     var remainingTabCount: Int { tabs.count(where: { !closingTabIDs.contains($0.id) }) }
     var terminalTabs: [TermTab] { tabs.compactMap(\.terminal) }
 
-    /// 全部活终端连同它所在的格：终端标签页，加上 Code 标签页里跑着的会话（`ClaudeHistoryTab.runs`）。
-    /// 键盘归属、实时活动、归档按它算，Code 标签页里的会话照终端标签页那样算。
+    /// Code 页里的终端在键盘归属里算作这一「格」（`allTerminals`、`keyboardIntent(forPane:)`）：几台主机共用一份键盘意愿，
+    /// 收起工作区时不跟着各格一起记成收着（`collapseKeyboardsOnLeave` 只管工作区的格）。
+    nonisolated static let codePageID = UUID(uuidString: "C0DE0000-0000-4000-8000-00000000C0DE")!
+
+    /// 全部活终端连同它所在的格：终端标签页，加上 Code 页里各台主机跑着的会话（`ClaudeHistoryTab.runs`，格记成
+    /// `codePageID`）。键盘归属、实时活动、归档按它算，Code 里的会话照终端标签页那样算。
     var allTerminals: [(term: TermTab, paneID: UUID)] {
         var result: [(TermTab, UUID)] = []
         for pane in panes {
-            for tab in tabs(in: pane) {
-                switch tab {
-                case .terminal(let term): result.append((term, pane.id))
-                case .history(let code):
-                    result += code.runTerminals.map { ($0, pane.id) }
-                    // 控制台的终端也要算：换键盘归属时它得交出键盘。
-                    if let console = code.consoleTerminal?.term { result.append((console, pane.id)) }
-                case .files, .preview: break
-                }
-            }
+            for case .terminal(let term) in tabs(in: pane) { result.append((term, pane.id)) }
+        }
+        for code in codes {
+            result += code.runTerminals.map { ($0, Self.codePageID) }
+            // 控制台的终端也要算：换键盘归属时它得交出键盘。
+            if let console = code.consoleTerminal?.term { result.append((console, Self.codePageID)) }
         }
         return result
     }
 
-    /// 带到前台：终端标签页直接切过去；Code 标签页里的会话切到那个标签页、详情换成它的终端（深链接、通知用）。
-    /// 找不到返回 false。
+    /// 带到前台：终端标签页直接切过去；Code 里的会话把那台主机选成 Code 页的当前主机、详情换成它的终端（深链接、通知用）。
+    /// 返回它在哪（调用方据此展开工作区或切到 Code 页），找不到返回 nil。
     @discardableResult
-    func revealTerminal(_ id: UUID) -> Bool {
+    func revealTerminal(_ id: UUID) -> MTerminalPlace? {
         if tab(id) != nil {
             activate(id)
-            return true
+            return .workspace
         }
-        for code in tabs.compactMap(\.history) {
+        for code in codes {
             guard let run = code.runs.runs.first(where: { $0.terminal.id == id }) else { continue }
-            activate(code.id)
+            activateCode(code.id)
             code.focusRun(run.id)
-            return true
+            return .code
         }
-        return false
+        return nil
+    }
+
+    // MARK: - Code 页
+
+    /// Code 页此刻看的那台主机：选过的那个，没选过（或它关了）就是第一个。一个都没开过为 nil（Code 页是选主机）。
+    var activeCode: ClaudeHistoryTab? {
+        codes.first { $0.id == activeCodeID } ?? codes.first
+    }
+
+    func code(_ id: UUID?) -> ClaudeHistoryTab? {
+        guard let id else { return nil }
+        return codes.first { $0.id == id }
+    }
+
+    /// 把这台主机选成 Code 页的当前主机。
+    func activateCode(_ id: UUID) {
+        guard code(id) != nil else { return }
+        activeCodeID = id
+    }
+
+    /// 放进 Code 页（不连）。`activate`：选成当前主机。
+    private func addCode(_ code: ClaudeHistoryTab, activate: Bool) {
+        codes.append(code)
+        if activate { activeCodeID = code.id }
+    }
+
+    /// 从 Code 页摘下并结束（里面在这边起的会话一起结束，镜像那台 Mac 的只断开），返回它。当前主机关了就换成它后面那台
+    /// （没有就前面那台）。用户关的还要 `noteClosedByUser` / `stopFollowingIfLastCode`（`closeCodeByUser`）。
+    @discardableResult
+    func closeCode(_ id: UUID) -> ClaudeHistoryTab? {
+        guard let index = codes.firstIndex(where: { $0.id == id }) else { return nil }
+        let removed = codes.remove(at: index)
+        if activeCodeID == id {
+            activeCodeID = codes.isEmpty ? nil : codes[min(index, codes.count - 1)].id
+        }
+        removed.close()
+        return removed
+    }
+
+    /// 用户在 Code 页上「关闭这台主机」：关掉它；镜像着 Mac 的 Code 的，重新接管之前不再自动开出来；它是这台 Mac 在手机上
+    /// 最后一样东西时不再跟进这台 Mac（同关掉最后一个远控标签）。
+    func closeCodeByUser(_ id: UUID) {
+        guard let removed = closeCode(id) else { return }
+        noteClosedByUser(removed)
+        if let client = removed.mirroringClient, remoteTabIDs(of: client).isEmpty { stopFollowing(client) }
+    }
+
+    /// Code 页上挂着已保存主机的那些（主机被同步删掉时要跟着关）：配对的 Mac 挂的是不入库的临时主机，不算。
+    var codesOnSavedHosts: [ClaudeHistoryTab] {
+        codes.filter { $0.remoteMac == nil && !DemoHostProfile.isDemo($0.host) }
     }
 
     var focusedPane: MPane { panes.first { $0.id == focusedPaneID } ?? panes[0] }
@@ -282,17 +337,16 @@ final class MobileWorkspace {
     func existing(host: PersistentIdentifier, kind: MConnectKind) -> MWorkTab? {
         tabs.first {
             $0.kind == kind && $0.host.persistentModelID == host && $0.terminal?.remote == nil && $0.preview == nil
-                && $0.history == nil
         }
     }
 
     /// 已经接入了 Mac 上这个终端的远控标签。
-    /// 挂着已保存主机的标签：主机被同步删掉时要跟着收掉的那些。远控标签（含配对 Mac 的历史会话标签）、体验主机与
+    /// 挂着已保存主机的标签：主机被同步删掉时要跟着收掉的那些。远控标签、体验主机与
     /// Provider 的目标挂的是不入库的临时主机，本来就不在列表里，不是被删了。不能按 modelContext 判：被同步删掉的主机
-    /// modelContext 也会变 nil，那正是要收掉的。
+    /// modelContext 也会变 nil，那正是要收掉的。Code 页上的另见 `codesOnSavedHosts`。
     var tabsOnSavedHosts: [MWorkTab] {
         tabs.filter { tab in
-            tab.terminal?.remote == nil && tab.history?.remoteMac == nil && !DemoHostProfile.isDemo(tab.host)
+            tab.terminal?.remote == nil && !DemoHostProfile.isDemo(tab.host)
                 && !ProviderHostID.isProviderTarget(tab.host.id)
         }
     }
@@ -301,11 +355,11 @@ final class MobileWorkspace {
         tabs.first { $0.terminal?.remote == remote }
     }
 
-    /// 接着 Mac 上这个终端的终端与它所在的标签：远控终端标签页，或者镜像着那台 Mac 的 Code 标签页里的会话。
-    func remoteTerminal(_ source: MRemoteSource) -> (tabID: UUID, term: TermTab)? {
-        if let tab = existing(remote: source), let term = tab.terminal { return (tab.id, term) }
+    /// 接着 Mac 上这个终端的终端与它在哪：远控终端标签页（`code` 为 nil），或者镜像着那台 Mac 的 Code 里的会话。
+    func remoteTerminal(_ source: MRemoteSource) -> (tabID: UUID, term: TermTab, code: ClaudeHistoryTab?)? {
+        if let tab = existing(remote: source), let term = tab.terminal { return (tab.id, term, nil) }
         for code in codeTabs(of: source.client) {
-            if let term = code.mirroredTerminal(session: source.sessionID) { return (code.id, term) }
+            if let term = code.mirroredTerminal(session: source.sessionID) { return (code.id, term, code) }
         }
         return nil
     }
@@ -320,18 +374,18 @@ final class MobileWorkspace {
         }
     }
 
-    /// 镜像着这台 Mac 本机那个 Code 标签页的标签页。
+    /// 镜像着这台 Mac 本机那个 Code 的那一个。
     func mirroredCodeTab(of client: RemoteMacClient) -> ClaudeHistoryTab? {
         existingHistory(remoteMac: client).flatMap { $0.mirroredMacTabID != nil ? $0 : nil }
     }
 
-    /// 接着这台 Mac 的 Code 标签页：读它的记录的那一个（`remoteMac`），加上正镜像着它上面 SSH 主机 Code 标签页的
-    /// 直连主机标签页（`mirrorClient`）。
+    /// 接着这台 Mac 的 Code：读它的记录的那一个（`remoteMac`），加上正镜像着它上面 SSH 主机的 Code 的直连主机那一个
+    /// （`mirrorClient`）。
     private func codeTabs(of client: RemoteMacClient) -> [ClaudeHistoryTab] {
-        tabs.compactMap(\.history).filter { $0.remoteMac === client || ($0.remoteMac == nil && $0.mirroringClient === client) }
+        codes.filter { $0.remoteMac === client || ($0.remoteMac == nil && $0.mirroringClient === client) }
     }
 
-    /// 其中正镜像着 Mac 上一个 Code 标签页的。
+    /// 其中正镜像着 Mac 上一个 Code 的。
     private func mirroringCodeTabs(of client: RemoteMacClient) -> [ClaudeHistoryTab] {
         codeTabs(of: client).filter { $0.mirroredMacTabID != nil }
     }
@@ -344,41 +398,49 @@ final class MobileWorkspace {
         }
     }
 
-    /// 接着这台 Mac 的全部标签：它上面的终端，加上它的文件标签与 Code 标签页（镜像着它上面 SSH 主机的也算）。
+    /// 接着这台 Mac 的全部标签与 Code：它上面的终端，加上它的文件标签与 Code 页上它的 Code（镜像着它上面 SSH 主机的也算）。
+    /// 「断开全部终端」据此全部关掉（`endTakeover`）；数标签页用 `remoteWorkspaceTabIDs`。
     func remoteTabIDs(of client: RemoteMacClient) -> Set<UUID> {
+        remoteWorkspaceTabIDs(of: client).union(codeTabs(of: client).map(\.id))
+    }
+
+    /// 其中工作区里的标签（不算 Code 页上的）。
+    func remoteWorkspaceTabIDs(of client: RemoteMacClient) -> Set<UUID> {
         var ids = Set(terminalTabs.filter { $0.remote?.client === client }.map(\.id))
         if let files = existing(remoteFiles: client) { ids.insert(files.id) }
-        ids.formUnion(codeTabs(of: client).map(\.id))
         return ids
     }
 
-    /// 直连这台主机的历史会话标签（一台主机至多一个）。
+    /// 直连这台主机的 Code（一台主机至多一个）。
     func existingHistory(host: PersistentIdentifier) -> ClaudeHistoryTab? {
-        tabs.lazy.compactMap(\.history).first { $0.remoteMac == nil && $0.host.persistentModelID == host }
+        codes.first { $0.remoteMac == nil && $0.host.persistentModelID == host }
     }
 
-    /// 这台 Mac 的历史会话标签（一台 Mac 至多一个）。
+    /// 这台 Mac 的 Code（一台 Mac 至多一个）。
     func existingHistory(remoteMac client: RemoteMacClient) -> ClaudeHistoryTab? {
-        tabs.lazy.compactMap(\.history).first { $0.remoteMac === client }
+        codes.first { $0.remoteMac === client }
     }
 
-    /// 打开历史会话标签：同一台主机（同一台 Mac）已经有了就带到前台、返回已有的那个，没有就开在聚焦格并开始读。
+    /// 在 Code 页上打开一台主机：同一台主机（同一台 Mac）已经有了就选成当前主机、返回已有的那个，没有就放进 Code 页、选上、
+    /// 开始读。不切页面（切到 Code 页由调用方：`MobileStore.showCodePage`）。`activate` 为 false 时不改当前主机
+    /// （App 重新打开后放回来的）。
     @discardableResult
-    func openHistory(_ history: ClaudeHistoryTab) -> ClaudeHistoryTab {
+    func openHistory(_ history: ClaudeHistoryTab, activate: Bool = true) -> ClaudeHistoryTab {
         let existing = history.remoteMac.map { existingHistory(remoteMac: $0) }
             ?? existingHistory(host: history.host.persistentModelID)
         if let existing {
-            activate(existing.id)
+            if activate { activateCode(existing.id) }
             return existing
         }
-        open(.history(history))
+        addCode(history, activate: activate)
         history.start()
         return history
     }
 
-    /// 终端标签长按「历史会话」：切到 / 新开这台主机的 Code 标签页，开在聚焦格；直连主机定位到终端当前目录那一组（已经开着的
+    /// 终端标签长按「历史会话」：在 Code 页上打开这台主机（已经开着就选上它）；直连主机定位到终端当前目录那一组（已经开着的
     /// 再定位一次，可能已经滚走、折起来了）。远控标签在 Mac 本机上的读那台 Mac 的；在 Mac 的 SSH 主机上的开手机上那台主机的
     /// （经手机自己的 SSH）。不能读历史会话的标签（体验主机、老版本的 Mac、手机上没有的 SSH 主机，见 `offersCode`）返回 nil。
+    /// 不切页面（由调用方切到 Code 页）。
     @discardableResult
     func showCode(for term: TermTab, container: ModelContainer) -> ClaudeHistoryTab? {
         guard offersCode(for: term) else { return nil }
@@ -419,8 +481,9 @@ final class MobileWorkspace {
     /// 接管一台 Mac：每个终端一个标签，开在聚焦格末尾，`focus` 放到前台。之后它新开的终端由 `follow` 接上。
     /// 这里只摆标签：`opened` 由调用方建连，`removed` 由调用方清理。
     ///
-    /// Mac 报了它的 Code 标签页（63 号消息）时，里面跑着的会话不各开终端标签页，而是开（或接上已有的）这台 Mac 的 Code 标签页、
-    /// 放进它里面；`focus` 是其中一个时切到 Code 标签页、详情换成它。
+    /// Mac 报了它的 Code（63 号消息）时，里面跑着的会话不各开终端标签页，而是开（或接上已有的）Code 页上这台 Mac（那台 SSH
+    /// 主机）的 Code、放进它里面；`focus` 是其中一个时把它选成 Code 页的当前主机、详情换成它（`revealedCode`）。
+    /// `revealsCode` 给了时（Mac 面板里点的是 Code 那一行）同样选上 Mac 上那台主机的 Code。
     func takeOver(_ takeover: MRemoteTakeover) -> RemoteTabChanges {
         let client = takeover.client
         follows.removeAll { $0.client === client }
@@ -438,18 +501,35 @@ final class MobileWorkspace {
         finishCodeTabMirror(mirror.pending, client: client, changes: &changes)
         arrangeRemoteTabs(of: client, order: takeover.order)
         if let front = remoteTerminal(MRemoteSource(client: client, sessionID: takeover.focus)) {
-            activate(front.tabID)
-            tab(front.tabID)?.history?.selectMirroredRun(takeover.focus)
+            if let code = front.code {
+                activateCode(code.id)
+                code.selectMirroredRun(takeover.focus)
+                changes.revealedCode = code
+            } else {
+                activate(front.tabID)
+            }
             // 「继续这个会话」：新开的那个终端接上之后打进命令。
             if let command = takeover.focusCommand { front.term.controller.typeWhenLineEditorReady(command) }
         }
+        if let server = takeover.revealsCode, changes.revealedCode == nil, let code = mirroredCode(server: server, of: client) {
+            activateCode(code.id)
+            changes.revealedCode = code
+        }
         return changes
+    }
+
+    /// Code 页上接着这台 Mac 上那台主机的 Code：Mac 本机的是这台 Mac 的，SSH 主机的是手机上那台主机的（正镜像着这台 Mac 时）。
+    private func mirroredCode(server: UUID, of client: RemoteMacClient) -> ClaudeHistoryTab? {
+        guard server != RemoteConstants.localShellServerID else { return existingHistory(remoteMac: client) }
+        guard let host = savedHost(server), let code = existingHistory(host: host.persistentModelID),
+              code.mirroringClient === client else { return nil }
+        return code
     }
 
     /// 接管中的 Mac。Mac 上的终端全关了也算，之后新开的还要接上；手动断开才结束（`stopFollowing`）。
     var followedClients: [RemoteMacClient] { follows.map(\.client) }
 
-    /// 不再跟着这台 Mac。镜像着它上面 SSH 主机 Code 标签页、又不跟着收掉的直连主机标签页（用户自己开的、里面有在这边起的
+    /// 不再跟着这台 Mac。镜像着它上面 SSH 主机的 Code、又不跟着收掉的直连主机的 Code（用户自己开的、里面有在这边起的
     /// 会话，见 `closesWithMirror`）只停镜像：再没人跟着 Mac 推来的变化，留着镜像就是一张不动的画面。
     func stopFollowing(_ client: RemoteMacClient) {
         follows.removeAll { $0.client === client }
@@ -464,18 +544,17 @@ final class MobileWorkspace {
         return remoteTabIDs(of: client)
     }
 
-    /// 用户亲手关掉这台 Mac 的最后一个标签，等于断开全部，不再跟进。Mac 那边关光的不走这里。
+    /// 用户亲手关掉这台 Mac 的最后一个标签（Code 页上也没有它的了），等于断开全部，不再跟进。Mac 那边关光的不走这里。
     /// `tab` 是刚从工作区摘下的标签。
     func stopFollowingIfLastTab(_ tab: MWorkTab) {
-        guard let client = tab.terminal?.remote?.client ?? tab.history?.mirroringClient,
-              remoteTabIDs(of: client).isEmpty else { return }
+        guard let client = tab.terminal?.remote?.client, remoteTabIDs(of: client).isEmpty else { return }
         stopFollowing(client)
     }
 
-    /// 用户在手机上关掉了镜像 Mac Code 标签页的那个标签页：只断开镜像（Mac 上的会话照旧），重新接管之前不再自动开出来。
-    /// Mac 那边关掉、跟着收掉的不走这里。`tab` 是刚从工作区摘下的标签。
-    func noteClosedByUser(_ tab: MWorkTab) {
-        guard let code = tab.history, let macTab = code.mirroredMacTabID, let client = code.mirroringClient,
+    /// 用户在手机上关掉了镜像 Mac 的 Code 的那一个：只断开镜像（Mac 上的会话照旧），重新接管之前不再自动开出来。
+    /// Mac 那边关掉、跟着收掉的不走这里。`code` 是刚从 Code 页摘下的。
+    func noteClosedByUser(_ code: ClaudeHistoryTab) {
+        guard let macTab = code.mirroredMacTabID, let client = code.mirroringClient,
               let index = follows.firstIndex(where: { $0.client === client }) else { return }
         follows[index].closedCodeTabs.insert(macTab)
     }
@@ -485,10 +564,10 @@ final class MobileWorkspace {
     /// - 列表里出现过、现在没了的终端（在 Mac 上关了、Mac 上的连接断了）关掉标签。之后回来的算新的。
     /// - `order` 是 Mac 上的标签顺序（老版本 Mac 不发，为 nil），这台 Mac 的标签跟着它排（`arrangeRemoteTabs`）。
     /// - `sessionIDs` 为 nil = 这条连接上还没收到列表（刚连上、断开了），不能当成「终端都没了」，什么也不动。
-    /// - Mac 报了它的 Code 标签页（`RemoteMacClient.codeTabs`）：里面跑着的会话不当终端标签页，由这台 Mac 的 Code 标签页
-    ///   （SSH 主机的由手机上那台主机的 Code 标签页，见 `mirrorTarget`）镜像（`ClaudeHistoryTab+Mirror`）；Mac 上挪出
-    ///   Code 标签页的会话之后算新的，开成终端标签页。
-    ///   先拿掉不再归 Code 标签页的、再开关终端标签页、最后加进新的：同一个会话在同一条连接上不会同时接两次。
+    /// - Mac 报了它的 Code（`RemoteMacClient.codeTabs`）：里面跑着的会话不当终端标签页，由 Code 页上这台 Mac 的 Code
+    ///   （SSH 主机的由手机上那台主机的 Code，见 `mirrorTarget`）镜像（`ClaudeHistoryTab+Mirror`），不切页面；Mac 上挪出
+    ///   Code 的会话之后算新的，开成终端标签页。
+    ///   先拿掉不再归 Code 的、再开关终端标签页、最后加进新的：同一个会话在同一条连接上不会同时接两次。
     func follow(_ client: RemoteMacClient, sessionIDs: [UUID]?, order: [UUID]? = nil) -> RemoteTabChanges {
         guard let sessionIDs, let index = follows.firstIndex(where: { $0.client === client }) else {
             return RemoteTabChanges()
@@ -508,21 +587,21 @@ final class MobileWorkspace {
         changes.removed += added.removed
         finishCodeTabMirror(mirror.pending, client: client, changes: &changes)
         if let index = follows.firstIndex(where: { $0.client === client }) {
-            follows[index].state.noteMacOrder(order.map { withCodeTab($0, of: client) }, layout: remoteLayout(of: client))
+            follows[index].state.noteMacOrder(order, layout: remoteLayout(of: client))
         }
         arrangeRemoteTabs(of: client, order: order)
         return changes
     }
 
-    // MARK: - 镜像 Mac 的 Code 标签页
+    // MARK: - 镜像 Mac 的 Code
 
-    /// 第一步：Mac 上的每个 Code 标签页（`RemoteCodeTabInfo`，每台主机取 `mirroredPerHost` 那一个）要镜像就确保手机上有它的
-    /// Code 标签页（`mirrorTarget`：本机的是这台 Mac 的，SSH 主机的是手机上那台主机的；有用户自己开的就接上它，没有就在后台开一个），
-    /// 拿掉不再归它的会话、其余照 Mac 改。Mac 上没有了：镜像开出来的关掉，用户自己开的（或者里面有在这边起的会话）留着、只停镜像。
-    /// 用户在手机上关过的不再开。还没收到 Mac 的 Code 标签页（老 Mac、刚连上）什么都不动。
+    /// 第一步：Mac 上的每个 Code（`RemoteCodeTabInfo`，每台主机取 `mirroredPerHost` 那一个）要镜像就确保 Code 页上有它
+    /// （`mirrorTarget`：本机的是这台 Mac 的，SSH 主机的是手机上那台主机的；有用户自己开的就接上它，没有就在后台放进 Code 页、
+    /// 不切过去），拿掉不再归它的会话、其余照 Mac 改。Mac 上没有了：镜像开出来的关掉，用户自己开的（或者里面有在这边起的会话）
+    /// 留着、只停镜像。用户在手机上关过的不再开。还没收到 Mac 的 Code（老 Mac、刚连上）什么都不动。
     ///
-    /// 返回的 `excluded` 是不开成终端标签页的会话：镜像着的、和用户关掉的 Code 标签页里的。手机上镜像不了的（手机上没有那台
-    /// SSH 主机、仅 SFTP、那台主机的 Code 标签页已经在镜像另一台 Mac）不算：它们照旧开成终端标签页。同一个会话在同一条连接上
+    /// 返回的 `excluded` 是不开成终端标签页的会话：镜像着的、和用户关掉的 Code 里的。手机上镜像不了的（手机上没有那台
+    /// SSH 主机、仅 SFTP、那台主机的 Code 已经在镜像另一台 Mac）不算：它们照旧开成终端标签页。同一个会话在同一条连接上
     /// 接两次会互相顶掉，所以这份必须和实际镜像的一致。
     private func beginCodeTabMirror(_ client: RemoteMacClient, listed: Set<UUID>,
                                     changes: inout RemoteTabChanges, reconnectEnded: Bool = false) -> CodeMirrorRound {
@@ -543,9 +622,8 @@ final class MobileWorkspace {
             } else {
                 code = target.make()
                 code.opensForMirror = true
-                // 开在这台 Mac 的标签所在的那一格（还没有就是聚焦格），不抢前台。
-                let ids = remoteTabIDs(of: client)
-                open(.history(code), in: panes.first { pane in pane.tabIDs.contains(where: ids.contains) }?.id, activate: false)
+                // 放进 Code 页，不抢当前主机（Code 页还一台都没有时它就是当前主机）。
+                addCode(code, activate: false)
                 // 直连主机的等第一次露出来再连（`startsWhenShown`）。
                 if !code.startsWhenShown { code.start() }
                 isNew = true
@@ -562,8 +640,8 @@ final class MobileWorkspace {
         for code in mirroringCodeTabs(of: client) where !bound.contains(ObjectIdentifier(code)) {
             let server = code.mirroredServerID ?? RemoteConstants.localShellServerID
             if code.closesWithMirror, !perHost.contains(where: { $0.serverID == server }) {
-                close(code.id)
-                changes.removed.append(.history(code))
+                codes.removeAll { $0.id == code.id }
+                changes.removedCodes.append(code)
             } else {
                 code.stopMirroring()
             }
@@ -571,9 +649,9 @@ final class MobileWorkspace {
         return round
     }
 
-    /// Mac 上这个 Code 标签页在手机上由哪个标签页镜像：已有的（`existing`），没有就开 `make` 出来的那个。本机的是这台 Mac 的
-    /// Code 标签页；SSH 主机的是手机上那台主机的（同一台主机只有一个），记录经手机自己的 SSH 读，接管时不连、第一次露出来才连。
-    /// 镜像不了为 nil：手机上没有这台主机、它仅 SFTP（开不了终端）、它的 Code 标签页已经在镜像另一台 Mac（先接上的那台算）。
+    /// Mac 上这个 Code 在手机上由 Code 页上的哪一个镜像：已有的（`existing`），没有就开 `make` 出来的那个。本机的是这台 Mac 的
+    /// Code；SSH 主机的是手机上那台主机的（同一台主机只有一个），记录经手机自己的 SSH 读，接管时不连、第一次露出来才连。
+    /// 镜像不了为 nil：手机上没有这台主机、它仅 SFTP（开不了终端）、它的 Code 已经在镜像另一台 Mac（先接上的那台算）。
     private func mirrorTarget(for info: RemoteCodeTabInfo,
                               client: RemoteMacClient) -> (existing: ClaudeHistoryTab?, make: () -> ClaudeHistoryTab)? {
         guard info.serverID != RemoteConstants.localShellServerID else {
@@ -603,21 +681,11 @@ final class MobileWorkspace {
         }
     }
 
-    /// Mac 的标签顺序里插进 Code 标签页（按它们报的 `slot`），镜像着它们的标签页跟着排。没镜像、没报位置时原样。
-    private func withCodeTab(_ order: [UUID], of client: RemoteMacClient) -> [UUID] {
-        let mirrored = Set(mirroringCodeTabs(of: client).compactMap(\.mirroredMacTabID))
-        let placed = (client.codeTabs ?? []).mirroredPerHost
-            .filter { mirrored.contains($0.id) && $0.slot != nil }
-            .map { (id: $0.id, slot: $0.slot) }
-        return placed.isEmpty ? order : order.insertingCodeTabs(placed)
-    }
-
-    /// 这个标签在 Mac 的标签顺序里是谁：远控终端标签是它接着的会话，镜像着这台 Mac 上 Code 标签页的是 Mac 上那个 Code 标签页。
+    /// 这个标签在 Mac 的标签顺序里是谁：远控终端标签是它接着的会话。Code 不在工作区里，不跟着 Mac 的标签顺序排
+    /// （老 Mac 报的 `slot` 也不用）。
     private func remoteOrderID(of id: UUID, client: RemoteMacClient) -> UUID? {
-        guard let tab = tab(id) else { return nil }
-        if let remote = tab.terminal?.remote, remote.client === client { return remote.sessionID }
-        if let code = tab.history, code.remoteMac === client || code.mirroringClient === client { return code.mirroredMacTabID }
-        return nil
+        guard let remote = tab(id)?.terminal?.remote, remote.client === client else { return nil }
+        return remote.sessionID
     }
 
     /// 这台 Mac 的标签按它上面的顺序排：每一格各排各的，只在这些标签原来占的位置之间换（`RemoteTabArrangement`），
@@ -626,16 +694,15 @@ final class MobileWorkspace {
     /// 用户在手机上亲手排过这台 Mac 的标签（`noteArrangedByHand`）之后也不动，重新接管才恢复。
     func arrangeRemoteTabs(of client: RemoteMacClient, order: [UUID]?) {
         guard let order = follows.first(where: { $0.client === client })?.state.arrangement(order) else { return }
-        let full = withCodeTab(order, of: client)
         for index in panes.indices {
-            let arranged = RemoteTabArrangement.arranged(panes[index].tabIDs, order: full) { id in
+            let arranged = RemoteTabArrangement.arranged(panes[index].tabIDs, order: order) { id in
                 remoteOrderID(of: id, client: client)
             }
             if arranged != panes[index].tabIDs { panes[index].tabIDs = arranged }
         }
     }
 
-    /// 每一格里这台 Mac 的标签（会话 id、镜像的 Code 标签页是 Mac 上它的 id，按格里的先后）。
+    /// 每一格里这台 Mac 的标签（会话 id，按格里的先后）。
     private func remoteLayout(of client: RemoteMacClient) -> [[UUID]] {
         panes.map { pane in pane.tabIDs.compactMap { remoteOrderID(of: $0, client: client) } }
     }
@@ -645,7 +712,7 @@ final class MobileWorkspace {
         var changes = RemoteTabChanges()
         for sessionID in sessionIDs {
             let source = MRemoteSource(client: client, sessionID: sessionID)
-            // 已经镜像在这台 Mac 的 Code 标签页里：再开一个就是同一个会话在同一条连接上接两次，两边互相顶掉。
+            // 已经镜像在 Code 页上这台 Mac 的 Code 里：再开一个就是同一个会话在同一条连接上接两次，两边互相顶掉。
             if codeTabs(of: client).contains(where: { $0.mirroredTerminal(session: sessionID) != nil }) { continue }
             if let current = existing(remote: source) {
                 switch current.terminal?.controller.state {
@@ -776,7 +843,7 @@ final class MobileWorkspace {
         return removed
     }
 
-    /// 移除某台主机的全部标签并断开连接，返回被移除的标签 id。
+    /// 移除某台主机的全部标签并断开连接，Code 页上它的 Code 也关掉，返回被移除的标签与 Code 的 id。
     ///
     /// 主机被删时调用（本机删除前，或 LAN / CloudKit 同步删掉以后）：标签强持着
     /// `ServerProfile`，主机没了以后再读 `host.name` 之类会撞上已删除的模型。
@@ -788,7 +855,9 @@ final class MobileWorkspace {
             tab.shutdown()
             tab.disposeSession()
         }
-        return doomed.map(\.id)
+        let doomedCodes = codes.filter { $0.remoteMac == nil && $0.host.persistentModelID == host }
+        for code in doomedCodes { closeCode(code.id) }
+        return doomed.map(\.id) + doomedCodes.map(\.id)
     }
 
     /// 这个终端开的预览标签（一个终端至多一个；同一台主机的别的终端各开各的，不跨会话）。
@@ -857,13 +926,11 @@ final class MobileWorkspace {
     /// 直到重新接管（`takeOver` 换一份新的跟进状态）或 Mac 的顺序和手机上的对上（`noteMacOrder`）。
     /// 同时请 Mac 照它所在那一格的先后排（支持的 Mac 排完推回新顺序，手机随之重新跟着 Mac）。
     func noteArrangedByHand(_ tabID: UUID) {
-        guard let client = tab(tabID)?.terminal?.remote?.client ?? tab(tabID)?.history?.mirroringClient,
+        guard let client = tab(tabID)?.terminal?.remote?.client,
               let index = follows.firstIndex(where: { $0.client === client }) else { return }
         follows[index].state.noteArrangedByHand()
         guard let pane = paneIndex(containing: tabID) else { return }
-        // 只交会话：Code 标签页不是会话，Mac 排的时候也不认它。
-        let codeTabs = Set(mirroringCodeTabs(of: client).compactMap(\.mirroredMacTabID))
-        client.arrangeSessionsOnMac(remoteLayout(of: client)[pane].filter { !codeTabs.contains($0) })
+        client.arrangeSessionsOnMac(remoteLayout(of: client)[pane])
     }
 
     /// 这台 Mac 的标签是否被用户亲手排过。

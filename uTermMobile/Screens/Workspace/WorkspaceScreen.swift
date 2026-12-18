@@ -37,10 +37,6 @@ struct WorkspaceScreen: View {
     @State private var closeFlow = MTabCloseFlow()
     /// 正在 stat、还没开预览标签的终端（`showPreview`，按 `TermTab.id`）。
     @State private var previewsBeingChecked: Set<UUID> = []
-    /// 「+」菜单选了「Code」：先选主机。
-    @State private var pickingHistoryHost = false
-    /// 「继续这个会话」没开成（那台 Mac 不能新建终端等）。
-    @State private var resumeError: CodeActionFailure?
 
     private var visible: Bool { store.showWorkspace }
 
@@ -50,14 +46,6 @@ struct WorkspaceScreen: View {
         // 列中线 → 状态栏中线：往屏幕里挪。
         let inward = center - column.width / 2
         return column.edge == .leading ? -column.width + inward : column.width - inward
-    }
-
-    /// 额度那一块在整块（已按 `sideControlsOffset` 对齐时间）之上还要挪多少，落到 `sideLimitsCenter`。
-    private func sideColumnCentering(_ column: (edge: HorizontalEdge, width: CGFloat, statusBottom: CGFloat)) -> CGFloat {
-        let controls = chrome.statusColumnControlCenter ?? column.width / 2
-        let limits = chrome.sideLimitsCenter ?? column.width / 2
-        // 两个中心都从那一侧的屏幕边量；offset 的正方向是往右。
-        return column.edge == .leading ? limits - controls : controls - limits
     }
 
     var body: some View {
@@ -70,8 +58,6 @@ struct WorkspaceScreen: View {
             // 只在连接请求刚到、标签还没开出来的一瞬为空，什么也不画。
             if !(workspace.isEmpty && !workspace.isSplit) { panesView }
         }
-        // 状态栏在侧边一列时（Duo 横握）额度放进那一列，Code 标签页的列表底部不再列。
-        .environment(\.agentHistoryHidesAccountLimits, chrome.sideColumn != nil)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         // Duo 展开竖屏：状态栏只占顶行右端，整条顶行却都是安全区——工作区伸进顶行，
         // 贴顶的标签条与状态栏同一行（标签条自己让出状态栏，见 mAvoidsStatusBar）。
@@ -81,21 +67,12 @@ struct WorkspaceScreen: View {
         .overlay(alignment: chrome.sideColumn?.edge == .leading ? .topLeading : .topTrailing) {
             if let column = chrome.sideColumn, !(workspace.isEmpty && !workspace.isSplit),
                let side = WorkspaceControlPlacement.side(hasSideColumn: true) {
-                VStack(spacing: 14) {
-                    WorkspaceSideControls(
-                        // 远控标签、体验主机没有 Agent（同标签条，见 WorkspaceTabStrip.agentState）。
-                        agentOn: side.agent ? WorkspaceTabStrip.agentState(focusedFrontTerminal) : nil,
-                        splitOn: side.split ? workspace.isSplit : nil,
-                        onAgent: { toggleAgent(in: workspace.focusedPane) },
-                        onToggleSplit: toggleSplit)
-                    // 聚焦格前台是 Code 标签页：账号额度放在这一列（列表底部就不再列）。
-                    if let history = focusedFrontHistory {
-                        // 整块挪到和状态栏里的时间对齐（下面的 offset），额度这一块再挪到 sideLimitsCenter：
-                        // 右边一列跟着时间，左边一列在列宽里居中（两次实机反馈，见 MChromeGeometry.sideLimitsCenter）。
-                        WorkspaceSideAccountLimits(history: history, width: column.width)
-                            .offset(x: sideColumnCentering(column))
-                    }
-                }
+                WorkspaceSideControls(
+                    // 远控标签、体验主机没有 Agent（同标签条，见 WorkspaceTabStrip.agentState）。
+                    agentOn: side.agent ? WorkspaceTabStrip.agentState(focusedFrontTerminal) : nil,
+                    splitOn: side.split ? workspace.isSplit : nil,
+                    onAgent: { toggleAgent(in: workspace.focusedPane) },
+                    onToggleSplit: toggleSplit)
                     .frame(width: column.width)
                     // 上面没有状态栏要让时（反过来横握）和标签条的按钮对齐。
                     .padding(.top, column.statusBottom > 0 ? column.statusBottom : 12)
@@ -108,12 +85,12 @@ struct WorkspaceScreen: View {
         .onChange(of: store.remoteTakeover) { _, t in consume(t) }
         .onChange(of: store.remoteFiles) { _, r in consume(r) }
         .onChange(of: followedSessionIDs) { _, _ in followRemoteSessions() }
-        // Mac 上的 Code 标签页变了（会话进出、结束、标题）：它的镜像跟着变。只变了它、会话列表没变时也要跟。
+        // Mac 上的 Code 窗口变了（会话进出、结束、标题）：它的镜像跟着变。只变了它、会话列表没变时也要跟。
         .onChange(of: followedCodeTabs) { _, _ in followRemoteSessions() }
         .task(id: workspace.followedClients.map(ObjectIdentifier.init)) { await keepFollowedMacsConnected() }
         .onAppear {
             workspace.onFilePreviewRequest = { term, path in showPreview(path, beside: term) }
-            // 接管的 Mac 上 SSH 主机的 Code 标签页、远控终端的「历史会话」按 id 找手机上的那台主机（先于下面的接管请求）。
+            // 接管的 Mac 上 SSH 主机的 Code、远控终端的「历史会话」按 id 找手机上的那台主机（先于下面的接管请求）。
             let container = context.container
             workspace.savedHost = { id in
                 var descriptor = FetchDescriptor<ServerProfile>(predicate: #Predicate { $0.id == id })
@@ -146,16 +123,15 @@ struct WorkspaceScreen: View {
             if workspace.isEmpty { store.showWorkspace = false }
         }
         .sheet(item: $newKind, onDismiss: runAfterNewTabSheet) { kind in newTabSheet(kind).mSheetContentMargins() }
-        .modifier(ClaudeHistoryOverlays(picking: $pickingHistoryHost, resumeError: $resumeError,
-                                        codeKeyboardTerminal: workspace.activeTab?.history?.keyboardTerminal?.id,
-                                        onPickingChanged: syncKeyboard) {
-            historyHostSheet.mSheetContentMargins()
-        })
+        .modifier(CodePageKeyboardSync(codeFront: codePageFront,
+                                       codeKeyboardTerminal: workspace.activeCode?.keyboardTerminal?.id,
+                                       onChange: syncKeyboard))
     }
 
-    /// 标签挂着、库里却没有了的主机（只看挂着已保存主机的标签，见 `MobileWorkspace.tabsOnSavedHosts`）。
+    /// 标签、Code 挂着、库里却没有了的主机（只看挂着已保存主机的，见 `MobileWorkspace.tabsOnSavedHosts` / `codesOnSavedHosts`）。
     private func orphanedHosts(live: Set<PersistentIdentifier>) -> Set<PersistentIdentifier> {
-        Set(workspace.tabsOnSavedHosts.map { $0.host.persistentModelID }).subtracting(live)
+        Set(workspace.tabsOnSavedHosts.map { $0.host.persistentModelID }
+            + workspace.codesOnSavedHosts.map { $0.host.persistentModelID }).subtracting(live)
     }
 
     // MARK: - 打开 / 关闭
@@ -185,11 +161,19 @@ struct WorkspaceScreen: View {
         workspace.open(tab, typing: target.command)
     }
 
-    /// 接管 Mac：把它上面的全部终端开成标签并建连，`focus` 那个放到前台。
+    /// 接管 Mac：把它上面的全部终端开成标签并建连，`focus` 那个放到前台。`focus` 在 Code 里（或者要的就是切到 Code 页）
+    /// 时切到 Code 页看它；要切 Code 页却找不到那台主机的 Code 时照常展开工作区。
     private func consume(_ takeover: MRemoteTakeover?) {
         guard let takeover else { return }
         store.remoteTakeover = nil
-        apply(workspace.takeOver(takeover))
+        let changes = workspace.takeOver(takeover)
+        apply(changes)
+        if changes.revealedCode != nil {
+            store.showCodePage()
+        } else if takeover.revealsCode != nil, !workspace.isEmpty {
+            store.showWorkspace = true
+        }
+        syncKeyboard()
     }
 
     /// 浏览一台 Mac 的文件：已有它的文件标签就带到前台，没有就开一个。文件走远控链路，和终端标签共用连接。
@@ -258,7 +242,7 @@ struct WorkspaceScreen: View {
         workspace.followedClients.map(\.listedSessionIDs)
     }
 
-    /// 接管中的 Mac 的 Code 标签页（63 号消息）。nil = 老 Mac、还没收到。
+    /// 接管中的 Mac 的 Code 窗口（63 号消息）。nil = 老 Mac、还没收到。
     private var followedCodeTabs: [[RemoteCodeTabInfo]?] {
         workspace.followedClients.map(\.codeTabs)
     }
@@ -283,6 +267,7 @@ struct WorkspaceScreen: View {
 
     private func apply(_ changes: RemoteTabChanges) {
         changes.removed.forEach(finishClosing)
+        for code in changes.removedCodes { code.close() }
         for term in changes.opened {
             term.controller.start(profile: term.host, container: context.container, relay: relay)
         }
@@ -322,85 +307,14 @@ struct WorkspaceScreen: View {
         }
     }
 
-    // MARK: - Code 标签页
+    // MARK: - Code
 
-    /// 终端标签长按「历史会话」：切到 / 新开这台主机的 Code 标签页（按项目分组，定位到终端当前目录那一组），
-    /// 远控标签读那台 Mac 的（在 Mac 的 SSH 主机上的读手机上那台主机的）。已经开着就带到前台、再定位一次。
+    /// 终端标签长按「历史会话」、「+」菜单的「Code」：收起工作区、切到 Code 页。长按的那个终端能读历史会话时先把它那台主机
+    /// （那台 Mac）在 Code 页上打开、定位到终端当前目录那一组（远控标签读那台 Mac 的，在 Mac 的 SSH 主机上的读手机上那台主机的）。
     private func openHistory(for tabID: UUID) {
-        guard let term = workspace.tab(tabID)?.terminal else { return }
-        workspace.focus(pane: workspace.panes[workspace.paneIndex(containing: tabID) ?? 0].id)
-        workspace.showCode(for: term, container: context.container)
-        syncKeyboard()
-    }
-
-    /// 配对的 Mac 上「继续这个会话」「＋新会话」：请它开一个本机终端（开在项目目录里），再整台接管、把那个终端放到前台。
-    /// 直连的主机不走这里，就在 Code 标签页里起终端（`ClaudeHistoryTab.resumeInPlace`）。
-    private func runInNewTerminal(_ history: ClaudeHistoryTab, command: String, directory: String) {
-        Task {
-            do {
-                try await history.runInNewTerminal(command, directory: directory, store: store)
-            } catch {
-                resumeError = CodeActionFailure(title: String(localized: "无法继续这个会话"),
-                                                message: error.localizedDescription)
-            }
-        }
-    }
-
-    /// 「+」菜单的「Code」：选一台主机（或一台配对过的 Mac）。没有终端，不知道目录：不定位，「＋」新会话说明原因。
-    private var historyHostSheet: some View {
-        let candidates = hosts.filter { !DemoHostProfile.isDemo($0) }
-        return NavigationStack {
-            ScrollView {
-                MCardList {
-                    if let macs = remoteMacs {
-                        ForEach(macs.pairedMacs) { mac in
-                            historyRow(icon: "mac", title: mac.name, subtitle: String(localized: "本机")) {
-                                pickingHistoryHost = false
-                                workspace.openHistory(ClaudeHistoryTab(pairedMac: macs.client(for: mac)))
-                            }
-                        }
-                    }
-                    ForEach(candidates) { host in
-                        historyRow(icon: "server", title: host.name, subtitle: host.displayEndpoint) {
-                            pickingHistoryHost = false
-                            workspace.openHistory(ClaudeHistoryTab(server: host, directory: nil, container: context.container))
-                        }
-                    }
-                    if candidates.isEmpty && (remoteMacs?.pairedMacs.isEmpty ?? true) {
-                        Text("没有可连接的主机").font(M.sans(14)).foregroundStyle(M.text3)
-                            .frame(maxWidth: .infinity).padding(.top, 40)
-                    }
-                }
-                .padding(16)
-            }
-            .background(M.canvas)
-            .navigationTitle(Text(verbatim: "Code"))
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("取消") { pickingHistoryHost = false } } }
-        }
-        .task { await remoteMacs?.keepLiveStatusFresh() }
-        .presentationDetents([.medium, .large])
-    }
-
-    private func historyRow(icon: String, title: String, subtitle: String, open: @escaping () -> Void) -> some View {
-        Button(action: open) {
-            HStack(spacing: 12) {
-                MIcon(name: icon, size: 18, color: accent)
-                    .frame(width: 38, height: 38)
-                    .background(accent.opacity(0.12))
-                    .clipShape(RoundedRectangle(cornerRadius: MRadius.md))
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(verbatim: title).font(M.sans(15.5, weight: .semibold)).foregroundStyle(M.text)
-                    Text(verbatim: subtitle).font(M.mono(12)).foregroundStyle(M.text3)
-                }
-                Spacer()
-                MIcon(name: "clock", size: 14, color: M.text4, weight: .semibold)
-            }
-            .padding(14)
-            .background(M.card)
-            .clipShape(RoundedRectangle(cornerRadius: MRadius.card))
-        }
-        .buttonStyle(MPressStyle())
+        guard let term = workspace.tab(tabID)?.terminal,
+              workspace.showCode(for: term, container: context.container) != nil else { return }
+        store.showCodePage()
     }
 
     /// 用户要关一个标签：要不要先问由 `MTabCloseFlow` 裁决。
@@ -419,12 +333,14 @@ struct WorkspaceScreen: View {
     /// 断开整台 Mac（`store.teardownTabIDs`）。
     private func tearDown(_ ids: Set<UUID>) {
         guard !ids.isEmpty else { return }
-        close(ids) {
-            for id in ids {
+        // Code 页上的当场关（不在工作区里，不用等它滑走）。
+        for id in ids where workspace.code(id) != nil { workspace.closeCodeByUser(id) }
+        let tabIDs = ids.filter { workspace.tab($0) != nil }
+        close(tabIDs) {
+            for id in tabIDs {
                 guard let removed = workspace.close(id) else { continue }
                 removed.shutdown()
                 dispose(removed)
-                workspace.noteClosedByUser(removed)
                 workspace.stopFollowingIfLastTab(removed)
             }
             if workspace.isEmpty { store.showWorkspace = false }
@@ -436,7 +352,6 @@ struct WorkspaceScreen: View {
         close([id]) {
             guard let removed = workspace.close(id) else { return }
             finishClosing(removed)
-            workspace.noteClosedByUser(removed)
             workspace.stopFollowingIfLastTab(removed)
             // 关掉最后一个会话就没有可看的了：收回主机列表。
             if workspace.isEmpty { store.showWorkspace = false }
@@ -495,16 +410,22 @@ struct WorkspaceScreen: View {
 
     // MARK: - 键盘
 
-    /// 此刻该拿键盘的终端标签：聚焦格的前台标签、终端模式，且上面没有新建抽屉。
+    /// 此刻该拿键盘的终端：工作区展开时是聚焦格的前台标签（终端模式，且上面没有新建抽屉）；收起时 Code 页在前就是
+    /// Code 页当前主机露着的那个终端（上面没有选主机抽屉）。键盘只有这一处在分，Code 页自己不交键盘。
     private var keyboardOwner: TermTab? {
-        guard store.showWorkspace, newKind == nil, !awaitingConnect, !pickingHistoryHost
-        else { return nil }
+        guard store.showWorkspace else {
+            return codePageFront ? workspace.activeCode?.keyboardTerminal : nil
+        }
+        guard newKind == nil, !awaitingConnect else { return nil }
         switch workspace.activeTab {
         case .terminal(let term): return term.mode == .terminal ? term : nil
-        // Code 标签页：详情露着某个会话的终端时键盘归它。
-        case .history(let code): return code.keyboardTerminal
         case .files, .preview, nil: return nil
         }
+    }
+
+    /// Code 页露在最上面（工作区收着、底部标签选在 Code、上面没有选主机抽屉）。
+    private var codePageFront: Bool {
+        !store.showWorkspace && store.tab == .code && !store.codeHostPickerShown
     }
 
     /// 键盘只归一个标签：先把归属逐会话下发（立即生效，丢了归属的终端当场收键盘、
@@ -534,8 +455,8 @@ struct WorkspaceScreen: View {
         #endif
         Task {
             try? await Task.sleep(for: .seconds(focusAfter ?? 0.05))
-            // 收起态不做全局收起：上面可能叠着要输入的弹层；终端已按归属各自收了。
-            guard store.showWorkspace else { return }
+            // 收起态（Code 页不在前时）不做全局收起：上面可能叠着要输入的弹层；终端已按归属各自收了。
+            guard store.showWorkspace || codePageFront else { return }
             if let owner = keyboardOwner {
                 owner.controller.focusKeyboard()
             } else {
@@ -646,11 +567,6 @@ struct WorkspaceScreen: View {
         workspace.tab(workspace.focusedPane.activeID)?.terminal
     }
 
-    /// 聚焦格前台的 Code 标签页（列完了才有）。
-    private var focusedFrontHistory: AgentHistoryModel? {
-        workspace.tab(workspace.focusedPane.activeID)?.history?.connection.history
-    }
-
     private func paneView(_ pane: MPane, showsBack: Bool, showsAgent: Bool, splitState: Bool?) -> some View {
         let paneTabs = workspace.tabs(in: pane)
         let focused = pane.id == workspace.focusedPaneID
@@ -662,10 +578,7 @@ struct WorkspaceScreen: View {
                 onSelect: { workspace.activate($0) },
                 onClose: requestClose,
                 onNew: { requestNew($0, in: pane) },
-                onNewHistory: {
-                    workspace.focus(pane: pane.id)
-                    pickingHistoryHost = true
-                },
+                onNewHistory: { store.showCodePage() },
                 onOpenHistory: openHistory(for:),
                 onBack: { store.showWorkspace = false },
                 onAgent: { toggleAgent(in: pane) },
@@ -729,11 +642,6 @@ struct WorkspaceScreen: View {
             FilesSessionBody(tab: files, onClose: { closeTab(files.id) })
         case .preview(let preview):
             FilePreviewSessionBody(tab: preview, onClose: { closeTab(preview.id) })
-        case .history(let history):
-            ClaudeHistorySessionBody(tab: history, isActive: front && visible,
-                                     onFailure: { resumeError = $0 }) { command, directory in
-                runInNewTerminal(history, command: command, directory: directory)
-            }
         }
     }
 
@@ -812,26 +720,17 @@ private struct ProviderEntryRequests: ViewModifier {
     }
 }
 
-/// 「Code」的选主机抽屉、「继续这个会话」失败的提示、Code 标签页里键盘换主（单独成一层：工作区屏的修饰链已经长到类型检查超时）。
-private struct ClaudeHistoryOverlays<Sheet: View>: ViewModifier {
-    @Binding var picking: Bool
-    @Binding var resumeError: CodeActionFailure?
-    /// 前台 Code 标签页此刻露着的终端：换了看的会话、在终端与记录之间切换时，键盘跟着换主。
+/// Code 页里键盘换主（单独成一层：工作区屏的修饰链已经长到类型检查超时）：Code 页到前面 / 退下去（切底部标签、选主机
+/// 抽屉开关）、它露着的终端变了（换了主机、换了看的会话、在终端与记录之间切换）时，键盘归属重新裁决。
+private struct CodePageKeyboardSync: ViewModifier {
+    var codeFront: Bool
     var codeKeyboardTerminal: UUID?
-    /// 键盘归属要重新裁决（选主机抽屉开关、Code 标签页露着的终端变了）。
-    var onPickingChanged: () -> Void
-    @ViewBuilder var sheet: () -> Sheet
+    var onChange: () -> Void
 
     func body(content: Content) -> some View {
         content
-            .sheet(isPresented: $picking) { sheet() }
-            .onChange(of: picking) { _, _ in onPickingChanged() }
-            .onChange(of: codeKeyboardTerminal) { _, _ in onPickingChanged() }
-            .alert(resumeError?.title ?? "", item: $resumeError) { _ in
-                Button("好", role: .cancel) { resumeError = nil }
-            } message: { error in
-                Text(verbatim: error.message)
-            }
+            .onChange(of: codeFront) { _, _ in onChange() }
+            .onChange(of: codeKeyboardTerminal) { _, _ in onChange() }
     }
 }
 
