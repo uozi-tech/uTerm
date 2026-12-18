@@ -22,7 +22,7 @@ import UDesignKit
 /// 另有几个通用口子：可点的框（`rowBoxes`：悬停露小图标、框里单击交 `onBoxClick`）、右键菜单追加项（`menuItems`）。
 ///
 /// `setMarkdown` / `replace` 是增量的（核心只重排变了的块，选区、读者的位置都留着），可以高频地喂（聊天的流式）。
-/// 「不自己滚动、高度随内容」的用法还没有（要的话在这里加一个按页面高度报尺寸的开关，滚动交给外面）。
+/// 按内容定高、不自己滚动（`fitsContent`：嵌在别的视图里的一段字，滚轮交给外面）。
 @MainActor
 class MarkdownDocumentView: NSView {
     /// 核心的渲染器。`deinit` 里要读，所以是 unsafe。
@@ -255,6 +255,68 @@ class MarkdownDocumentView: NSView {
         mdcore_destroy(ctx)
     }
 
+    // MARK: 按内容定高
+
+    /// 按内容定高、不自己滚动（嵌在别的视图里的一段字：控制台计划卡片的说明、详情）：高度由 `fittingHeight(width:)`
+    /// 报给 SwiftUI，页面高变了（字换了、换了样式）`invalidateIntrinsicContentSize`，滚动交给外面。
+    var fitsContent = false {
+        didSet { if fitsContent != oldValue { applyFitsContent() } }
+    }
+    /// 上一次报出去的高。
+    private var reportedFittingHeight: CGFloat?
+    /// 页面高变了（`fitsContent` 时）：外面重量（SwiftUI 那一层 `MarkdownDocument` 接着）。
+    var onFittingHeightChange: (() -> Void)?
+
+    /// 这个宽下整篇的高（排完全部的块，不是估的）。
+    func fittingHeight(width: CGFloat) -> CGFloat {
+        guard hasDocument, width > 0 else { return 0 }
+        if styleIsStale {
+            styleIsStale = false
+            giveStyleToCore()
+        }
+        let scale = Double(window?.backingScaleFactor ?? 2)
+        let length = sourceText.utf8.count
+        let viewHeight = Double(max(bounds.height, 1))
+        let height = renderLoop.withCore { [ctx] () -> Double in
+            mdcore_resize(ctx, Double(width), viewHeight, scale)
+            var top = 0.0, bottom = 0.0
+            _ = mdcore_range_place(ctx, 0, length, &top, &bottom)
+            var pageTop = 0.0, pageHeight = 0.0
+            _ = mdcore_page_area(ctx, &pageTop, &pageHeight)
+            return pageHeight
+        }
+        // 下一次排版按真的尺寸再给一遍。
+        laidOutSize = .zero
+        let fitted = ceil(height)
+        reportedFittingHeight = fitted
+        return fitted
+    }
+
+    /// 页面高和报出去的不一样了：叫外面重量。
+    private func reportFittingHeight() {
+        guard fitsContent, hasDocument, laidOutSize != .zero else { return }
+        let height = ceil(core.pageArea.height)
+        guard reportedFittingHeight.map({ abs($0 - height) > 0.5 }) ?? true else { return }
+        reportedFittingHeight = height
+        invalidateIntrinsicContentSize()
+        onFittingHeightChange?()
+    }
+
+    override var intrinsicContentSize: CGSize {
+        guard fitsContent, let height = reportedFittingHeight else { return super.intrinsicContentSize }
+        return CGSize(width: NSView.noIntrinsicMetric, height: height)
+    }
+
+    private func applyFitsContent() {
+        scrollView.hasVerticalScroller = !fitsContent
+        scrollView.passesScrollToParent = fitsContent
+        if fitsContent {
+            keepsEndOnGrowth = false
+            keepsEndOnResize = false
+        }
+        invalidateIntrinsicContentSize()
+    }
+
     // MARK: 文档
 
     /// 换上一篇 Markdown。同一份文档的新文字（接上了新消息、往前加了一页、编辑那一面改了字）核心只重排变了的块、
@@ -287,6 +349,7 @@ class MarkdownDocumentView: NSView {
         }
         relayout(force: true)
         placeSlots()
+        reportFittingHeight()
     }
 
     /// 换掉源码里的一段（`start..<end` 字节换成 `text`）。`announces`：告诉读屏元素表变了（展开一行多出来几项）；
@@ -504,6 +567,7 @@ class MarkdownDocumentView: NSView {
     /// 页面在核心里的范围（顶和高）给滚动视图。核心排了估高的部分后，顶不一定是 0，露着的字的位置不变。
     fileprivate func updatePageArea() {
         let area = core.pageArea
+        reportFittingHeight()
         let frame = NSRect(x: 0, y: area.top, width: bounds.width, height: max(area.height, visibleHeight, 1))
         guard page.frame != frame else { return }
         let wasAtEnd = keepsEndOnGrowth && hasDocument && laidOutSize != .zero && keepsEnd
@@ -1098,8 +1162,15 @@ private final class DocumentScrollView: NSScrollView {
     /// 先问宿主要不要横着滚指针下的块（宽表格、长代码行）；横着滚了就不交给竖着的滚动。
     var sidewaysScroll: ((NSEvent) -> Bool)?
 
+    /// 按内容定高（宿主的 `fitsContent`）：竖着的滚动交给外面（嵌着它的那个滚动视图）。
+    var passesScrollToParent = false
+
     override func scrollWheel(with event: NSEvent) {
         if sidewaysScroll?(event) == true { return }
+        if passesScrollToParent {
+            superview?.enclosingScrollView?.scrollWheel(with: event)
+            return
+        }
         onUserScroll?()
         super.scrollWheel(with: event)
     }

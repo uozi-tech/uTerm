@@ -5,7 +5,7 @@ import XCTest
 
 /// iOS 控制台的聊天整段一个 Metal 文档（共享的 `ConsoleChatFeed`）：几条消息的字能一起选；长按 Claude 的消息在选字的菜单里
 /// 多一项「拷贝文字」，长按你的消息那个气泡只出「拷贝文字 / 编辑 / 撤回」（同原来的菜单）；拖动记录一拖就收键盘；
-/// 只同步了最近一页时最上面一行「更早的记录在 Mac 上看」。
+/// 只同步了最近一页时最上面一行「更早的记录在 Mac 上看」；计划卡片的说明是按内容定高的 Metal 文档。
 @MainActor
 final class MobileConsoleChatDocumentTests: XCTestCase {
     private func chat(_ items: [ConsoleChatItem], hasEarlier: Bool = false) -> ConsoleRemoteChat {
@@ -71,5 +71,57 @@ final class MobileConsoleChatDocumentTests: XCTestCase {
         let user = view.pressMenuForTesting(at: CGPoint(x: question.maxX - 10, y: question.midY))
         XCTAssertTrue(user.only, "长按气泡不该开始选字")
         XCTAssertEqual(user.titles, ["拷贝文字", ConsoleCopy.editMessage, ConsoleCopy.recallMessage])
+    }
+
+    /// 计划卡片的说明画成按内容定高的 Metal 文档（`MarkdownDocument(fitsContent:)`）：高度正好是整段字，最后一行不截，
+    /// 自己不滚（滚的是外面的聊天）。
+    func testPlanTextIsADocumentSizedToItsContent() async throws {
+        let date = Date(timeIntervalSince1970: 1_800_000_000)
+        let plan = ConsolePlanCard(planID: "P1", title: "排查", items: [
+            ConsolePlanItem(key: "step#1", summary: "看告警", detail: "细节", draft: nil),
+        ])
+        let intro = "先看 **三件事**，都只读：\n\n1. 列出最近一周的告警\n2. 对一下 `nginx -t` 的输出\n3. 写成说明\n\n> 有拿不准的会先停下来问你。"
+        let chat = chat([
+            ConsoleChatItem(id: "u1", date: date, role: .user, kind: .message, text: "看看告警"),
+            ConsoleChatItem(id: "p1", date: date, role: .claude, kind: .plan, text: intro, plan: plan),
+        ])
+        await chat.sync()
+        let (window, host) = MobileProbeWindow.make(size: CGSize(width: 390, height: 760),
+                                                    rootView: AnyView(MobileConsoleTranscript(chat: chat)))
+        defer { window.isHidden = true }
+        var outer: MarkdownDocumentView?
+        await waitUntil {
+            window.layoutIfNeeded()
+            outer = document(in: host.view)
+            return outer?.liveSlotIDsForTesting.contains(ConsoleChatFeed.Slot.plan("p1").id) == true
+        }
+        let view = try XCTUnwrap(outer)
+        let slot = try XCTUnwrap(view.liveSlotViewForTesting(ConsoleChatFeed.Slot.plan("p1").id), "计划卡片没嵌进文档")
+        var nested: MarkdownDocumentView?
+        await waitUntil {
+            slot.layoutIfNeeded()
+            nested = Self.documents(in: slot).first { $0.sourceText.contains("三件事") }
+            return nested.map { $0.bounds.height > 0 && $0.frameIsCurrent } ?? false
+        }
+        let text = try XCTUnwrap(nested, "卡片的说明不是一个 Metal 文档")
+        XCTAssertTrue(text.fitsContent)
+        try await Task.sleep(for: .milliseconds(200))
+        let last = try XCTUnwrap(text.pageRectForTesting(ofText: "有拿不准的"))
+        print(String(format: "[plan-text] 视图高 %.1f，页面高 %.1f，最后一行底 %.1f",
+                     text.bounds.height, text.pageHeightForTesting, last.maxY))
+        XCTAssertGreaterThan(text.bounds.height, 100, "说明被截成一两行了")
+        XCTAssertLessThanOrEqual(last.maxY, text.bounds.height + 1, "最后一行露在视图外面（高度量小了）")
+        XCTAssertEqual(text.bounds.height, text.pageHeightForTesting, accuracy: 2, "视图高和整段字的高对不上")
+        XCTAssertFalse(text.firstScrollView()?.isScrollEnabled ?? true, "卡片里的字自己能滚")
+    }
+
+    private static func documents(in view: UIView) -> [MarkdownDocumentView] {
+        var found: [MarkdownDocumentView] = []
+        var stack = [view]
+        while let next = stack.popLast() {
+            if let document = next as? MarkdownDocumentView { found.append(document) }
+            stack.append(contentsOf: next.subviews)
+        }
+        return found
     }
 }

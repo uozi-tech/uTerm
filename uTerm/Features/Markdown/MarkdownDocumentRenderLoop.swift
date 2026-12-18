@@ -105,6 +105,13 @@ nonisolated final class MarkdownDocumentRenderLoop: @unchecked Sendable {
         lock.unlock()
     }
 
+    /// 拿着画帧的锁问核心（排版、量高）：显示链接这时不画。
+    func withCore<T>(_ body: () -> T) -> T {
+        frameLock.lock()
+        defer { frameLock.unlock() }
+        return body()
+    }
+
     /// 在主线程上马上画一帧（先跑 `before`，它可以给出要画的位置），跟着这一轮的事务上屏。返回画的位置。
     @discardableResult
     func frameNow(at offset: Double, before: (() -> Double?)? = nil) -> Double {

@@ -25,8 +25,7 @@ struct ConsolePlanCardView: View {
                 .padding(.horizontal, 16)
                 .padding(.vertical, 12)
                 if !item.text.isEmpty, item.text != plan.title {
-                    ConsoleMarkdown(text: item.text)
-                        .textSelection(.enabled)
+                    MarkdownDocument(source: item.text, style: .chat(.consoleCard()), fitsContent: true)
                         .padding(.horizontal, 16)
                         .padding(.bottom, 10)
                 }
@@ -126,7 +125,7 @@ private struct ConsolePlanItemRow: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             if let note = state?.note, !note.isEmpty {
-                ConsoleMarkdown(text: note, size: 12.5).foregroundStyle(UD.text2).textSelection(.enabled)
+                MarkdownDocument(source: note, style: .chat(.consoleCard(size: 12.5, secondary: true)), fitsContent: true)
             }
             if hasDetail || isPending {
                 HStack(spacing: 8) {
@@ -151,12 +150,11 @@ private struct ConsolePlanItemRow: View {
             if expanded {
                 VStack(alignment: .leading, spacing: 8) {
                     if let detail = planItem.detail {
-                        ConsoleMarkdown(text: detail, size: 13).textSelection(.enabled)
+                        MarkdownDocument(source: detail, style: .chat(.consoleCard(size: 13)), fitsContent: true)
                     }
                     if let draft {
                         Text("要发出的内容").font(UD.caption).foregroundStyle(UD.text3)
-                        ConsoleMarkdown(text: draft, size: 13)
-                            .textSelection(.enabled)
+                        MarkdownDocument(source: draft, style: .chat(.consoleCard(size: 13)), fitsContent: true)
                             .padding(10)
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(UD.border))

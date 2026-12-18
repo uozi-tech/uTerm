@@ -28,4 +28,15 @@ extension MarkdownDocumentStyle {
         style.colors.surface = UIColor(M.bg)
         return style
     }
+
+    /// iOS 控制台计划卡片里的一段字（说明、详情、要发出的内容、Claude 的备注；`MarkdownDocument` 按内容定高）：
+    /// 同控制台的聊天，一栏占满卡片（留空归卡片），底是卡面（`M.card`）；`secondary`：字用次一级的颜色（备注）。
+    static func consoleCardMobile(secondary: Bool = false) -> MarkdownDocumentStyle {
+        var style = MarkdownDocumentStyle.consoleMobile
+        style.pagePadding = 0
+        style.columnWidth = 10_000
+        style.colors.surface = UIColor(M.card)
+        if secondary { style.colors.text = UIColor(M.text2) }
+        return style
+    }
 }

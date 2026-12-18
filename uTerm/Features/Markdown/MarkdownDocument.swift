@@ -8,6 +8,7 @@ import SwiftUI
 /// - 链接：网页链接（`TerminalLink` 认作网址的）交给系统打开；`#标题` 跳到那个标题；别的不动。
 /// - 图：`imageSource` 给源码里的地址回一张图（读、解码由它在后台做），没有来源的画核心的小方框。
 /// - 大纲、跳到标题经 `control`（`MarkdownDocumentControl`）。
+/// - `fitsContent`：按内容定高、不自己滚动（嵌在卡片里的一段字），高度报给 SwiftUI，滚动交给外面。
 struct MarkdownDocument: View {
     let source: String
     /// 哪一篇（文件路径）：变了就当另一篇。
@@ -15,10 +16,14 @@ struct MarkdownDocument: View {
     var style: MarkdownDocumentStyle
     var imageSource: MarkdownImageSource?
     var control: MarkdownDocumentControl?
+    var fitsContent = false
+    /// 按内容定高的：宿主报页面高变了就加一，SwiftUI 重新问尺寸（只 `invalidateIntrinsicContentSize` 它不重问）。
+    @State private var fitRevision = 0
 
     var body: some View {
         MarkdownDocumentRepresentable(source: source, documentID: documentID, style: style, imageSource: imageSource,
-                                      control: control)
+                                      control: control, fitsContent: fitsContent, fitRevision: fitRevision,
+                                      onFittingHeightChange: { fitRevision += 1 })
     }
 }
 
@@ -51,6 +56,9 @@ private struct MarkdownDocumentRepresentable: DocumentViewRepresentable {
     let style: MarkdownDocumentStyle
     let imageSource: MarkdownImageSource?
     let control: MarkdownDocumentControl?
+    let fitsContent: Bool
+    let fitRevision: Int
+    let onFittingHeightChange: () -> Void
     @Environment(\.openURL) private var openURL
 
     func makeCoordinator() -> Coordinator { Coordinator() }
@@ -58,10 +66,22 @@ private struct MarkdownDocumentRepresentable: DocumentViewRepresentable {
     #if canImport(AppKit)
     func makeNSView(context: Context) -> MarkdownDocumentView { makeView(context: context) }
     func updateNSView(_ view: MarkdownDocumentView, context: Context) { update(view, context: context) }
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView view: MarkdownDocumentView, context: Context) -> CGSize? {
+        fittingSize(proposal, view)
+    }
     #else
     func makeUIView(context: Context) -> MarkdownDocumentView { makeView(context: context) }
     func updateUIView(_ view: MarkdownDocumentView, context: Context) { update(view, context: context) }
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView view: MarkdownDocumentView, context: Context) -> CGSize? {
+        fittingSize(proposal, view)
+    }
     #endif
+
+    /// 按内容定高的：给的宽下整篇多高；别的照 SwiftUI 的（占满给的地方）。
+    private func fittingSize(_ proposal: ProposedViewSize, _ view: MarkdownDocumentView) -> CGSize? {
+        guard fitsContent, let width = proposal.width, width.isFinite, width > 0 else { return nil }
+        return CGSize(width: width, height: view.fittingHeight(width: width))
+    }
 
     private func makeView(context: Context) -> MarkdownDocumentView {
         let view = MarkdownDocumentView(frame: .zero, style: style)
@@ -72,10 +92,15 @@ private struct MarkdownDocumentRepresentable: DocumentViewRepresentable {
     }
 
     private func update(_ view: MarkdownDocumentView, context: Context) {
+        view.fitsContent = fitsContent
+        if fitsContent {
+            // 交给宿主之后再加（不在 SwiftUI 更新视图的这一轮里改状态）。
+            view.onFittingHeightChange = { Task { @MainActor in onFittingHeightChange() } }
+        }
         control?.view = view
         let coordinator = context.coordinator
         coordinator.openURL = openURL
-        coordinator.update(source: source, documentID: documentID, imageSource: imageSource)
+        coordinator.update(source: source, documentID: documentID, imageSource: imageSource, immediately: fitsContent)
     }
 
     @MainActor
@@ -92,7 +117,8 @@ private struct MarkdownDocumentRepresentable: DocumentViewRepresentable {
         private var lastGiven: ContinuousClock.Instant?
         private var pending: Task<Void, Never>?
 
-        func update(source: String, documentID: AnyHashable, imageSource: MarkdownImageSource?) {
+        /// `immediately`：不节流（按内容定高的：SwiftUI 接着就要按新的字量高）。
+        func update(source: String, documentID: AnyHashable, imageSource: MarkdownImageSource?, immediately: Bool = false) {
             guard let view else { return }
             latest = source
             if documentID != self.documentID {
@@ -106,6 +132,10 @@ private struct MarkdownDocumentRepresentable: DocumentViewRepresentable {
                 return
             }
             guard source != given, pending == nil else { return }
+            if immediately {
+                give(source, isNew: false)
+                return
+            }
             let now = ContinuousClock.now
             if let last = lastGiven, now - last < Self.updateInterval {
                 pending = Task { @MainActor [weak self] in

@@ -71,5 +71,16 @@ extension MarkdownDocumentStyle.ChatPreset {
                            selection: .selectedTextBackgroundColor, selectionEdge: .controlAccentColor,
                            find: .findHighlightColor, bubble: NSColor(UD.fillSoft), surface: NSColor(UD.card)))
     }
+
+    /// 控制台计划卡片里的一段字（说明、详情、要发出的内容、Claude 的备注；`MarkdownDocument` 按内容定高）：同控制台的聊天
+    /// （`.console`）换个字号（原来是 14 / 13 / 12.5），一栏占满卡片（留空归卡片），底是卡面；`secondary`：字用次一级的颜色（备注）。
+    static func consoleCard(size: CGFloat = 14, secondary: Bool = false) -> Self {
+        var preset = console
+        preset.bodySize = .points(size)
+        preset.columnWidth = 10_000
+        preset.pagePadding = 0
+        if secondary { preset.colors.text = NSColor(UD.text2) }
+        return preset
+    }
 }
 #endif
