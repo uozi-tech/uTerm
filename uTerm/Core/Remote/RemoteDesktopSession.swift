@@ -478,8 +478,19 @@ final class RemoteDesktopSession {
 
     /// 那台 Mac 的 uTerm 支不支持只看一个窗口。
     var supportsWindows: Bool { client.supportsDesktopWindows }
+    /// 那台 Mac 支不支持窗口级动作（如点击独立窗口绿灯切换远端原生全屏）。
+    var supportsWindowAction: Bool { client.supportsDesktopWindowAction && windowID != nil && canControl }
     /// 那台 Mac 支不支持原生系统菜单栏实时镜像（`desktop-window-menu`）。
     var supportsWindowMenu: Bool { client.supportsDesktopWindowMenu && windowID != nil && canControl }
+
+    /// 请求被控端切换当前投影窗口的原生全屏（老 Mac 不认 `desktopWindowAction`，不发）。
+    @discardableResult
+    func toggleWindowFullScreen() -> Bool {
+        guard supportsWindowAction, state == .streaming, let attachment else { return false }
+        attachment.link.send(RemoteMessage(.desktopWindowAction, channel: attachment.channel,
+                                           payload: RemoteJSON.encode(RemoteDesktopWindowAction(action: .toggleFullScreen))))
+        return true
+    }
 
     /// 向被控端请求当前投影 App 的顶部菜单栏（`path == nil`）或按需懒加载某一级子菜单（`path != nil`）。
     func requestWindowMenu(path: [Int]? = nil) {

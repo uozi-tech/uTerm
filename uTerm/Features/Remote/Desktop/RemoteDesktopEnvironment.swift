@@ -111,8 +111,10 @@ struct RemoteDesktopEnvironment {
     /// 系统声音的来源。nil = 这台 Mac 不送声音。
     /// `windowAppOnly`：看的是一扇窗口，只要它所属 App 的声音。
     var makeAudioSource: (@MainActor (_ display: RemoteDesktopDisplay, _ windowAppOnly: Bool) -> any RemoteAudioSource)? = nil
-    /// 窗口自己的红绿灯在哪儿（见 `RemoteDesktopWindows.titleButtons`）。在后台队列上调。
-    var windowTitleButtons: @Sendable (_ id: UInt32) -> [CGRect]? = { _ in nil }
+    /// 窗口自己的原生全屏状态与红绿灯位置（见 `RemoteDesktopWindows.chromeState`）。在后台队列上调。
+    var windowChromeState: @Sendable (_ id: UInt32) -> RemoteDesktopWindows.ChromeState? = { _ in nil }
+    /// 切换目标窗口的 macOS 原生全屏（不支持原生全屏时回退缩放）。
+    var toggleWindowFullScreen: @MainActor (_ id: UInt32) async -> Bool = { _ in false }
     /// 一个窗口此刻的缩略图（JPEG，长边约 `pixels` 像素）。截不到返回 nil。
     var windowThumbnail: @Sendable (_ id: UInt32, _ pixels: Int) async -> Data? = { _, _ in nil }
 
@@ -227,7 +229,10 @@ struct RemoteDesktopEnvironment {
             makeAudioSource: { display, windowAppOnly in
                 ScreenCaptureAudioSource(displayID: display.id, windowID: windowAppOnly ? display.windowID : nil)
             },
-            windowTitleButtons: { RemoteDesktopWindows.titleButtons(id: $0) },
+            windowChromeState: { RemoteDesktopWindows.chromeState(id: $0) },
+            toggleWindowFullScreen: { id in
+                await Task.detached { RemoteDesktopWindows.toggleFullScreen(id: id) }.value
+            },
             windowThumbnail: { await RemoteWindowThumbnail.capture(id: $0, pixels: $1) },
             captureScreenshot: { target, shot in try await RemoteComputerUseCapture.capture(target, shot: shot) },
             secureInputActive: { RemoteSecureInput.isEnabled() },

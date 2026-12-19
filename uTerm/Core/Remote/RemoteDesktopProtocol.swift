@@ -101,6 +101,16 @@ nonisolated struct RemoteDesktopFit: Codable, Equatable, Sendable {
     var live: Bool? = nil
 }
 
+/// 主控端 → Mac（桌面通道）：对正在看的窗口执行窗口级动作（`desktopWindowAction`）。
+nonisolated struct RemoteDesktopWindowAction: Codable, Equatable, Sendable {
+    enum Action: String, Codable, Sendable {
+        /// 切换远端窗口的 macOS 原生全屏（不支持原生全屏的窗口在被控端回退缩放）。
+        case toggleFullScreen
+    }
+
+    var action: Action
+}
+
 /// Mac → 主控端：光标此刻的样子（I 形、调整大小的箭头…）。图是 PNG，尺寸与热点都按点算。
 nonisolated struct RemoteDesktopCursorImage: Codable, Equatable, Sendable {
     var png: Data

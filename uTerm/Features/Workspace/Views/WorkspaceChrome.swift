@@ -394,7 +394,14 @@ struct WorkspaceWindowChrome: NSViewRepresentable {
         /// 关窗时视图常常不经 `viewDidMoveToWindow(nil)` 就随窗口释放，不在 deinit 里摘，
         /// 每关一个窗口就在通知中心里留下 11 个观察者。`nonisolated(unsafe)`：只在主线程读写，deinit 里要摘。
         nonisolated(unsafe) private var windowObservers: [NSObjectProtocol] = []
+        nonisolated(unsafe) private var styleMaskObservation: NSKeyValueObservation?
         private var layoutHook: TitlebarLayoutHookView?
+        /// 最近一次挂上 `frameDidChangeNotification` 观察者的三颗标准红绿灯实例。
+        /// 用弱引用记下实例身份：`styleMask` 移除 `.closable` 再恢复（例如退出独占全屏）时 AppKit 会销毁旧按钮并新建
+        /// 三颗 `_NSThemeWidget`，旧引用自动失效，据此可零开销检测并自动重绑观察者与居中。
+        private weak var observedCloseButton: NSButton?
+        private weak var observedMiniaturizeButton: NSButton?
+        private weak var observedZoomButton: NSButton?
 
         /// 挂在系统 `NSTitlebarView`（红绿灯的直接父视图）里的零尺寸哨兵视图。
         /// AppKit 在改高度、改标题、重排标题栏时走 `-[_NSThemeWidget setFrameOrigin:ignoreRentry:]` 复位红绿灯，
@@ -420,16 +427,41 @@ struct WorkspaceWindowChrome: NSViewRepresentable {
         }
 
         deinit {
+            styleMaskObservation?.invalidate()
             windowObservers.forEach(NotificationCenter.default.removeObserver)
         }
 
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
+            observeStyleMask()
             observeTitlebarRelayout()
             apply()
             // 透明标题栏 / full-size content 有时首帧后才完全生效，补一刀。
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in
                 MainActor.assumeIsolated { self?.apply() }
+            }
+        }
+
+        /// 监听 `NSWindow.styleMask` 变更：当独占全屏或外部控制器移除 `.closable` 再恢复时，
+        /// AppKit 会销毁旧按钮并同步创建三颗全新 `_NSThemeWidget` 实例，KVO 在 `setStyleMask:` 落定当刻即可识别并重绑居中。
+        private func observeStyleMask() {
+            styleMaskObservation?.invalidate()
+            styleMaskObservation = nil
+            guard let window else { return }
+            styleMaskObservation = window.observe(\.styleMask, options: [.new]) { [weak self, weak window] _, _ in
+                MainActor.assumeIsolated {
+                    guard let self, let window else { return }
+                    if window.styleMask.contains(.fullScreen) {
+                        self.layoutHook?.removeFromSuperview()
+                        self.layoutHook = nil
+                        return
+                    }
+                    guard self.hasTrafficLightIdentityChanged(in: window) else { return }
+                    self.observeTitlebarRelayout()
+                    window.standardWindowButton(.closeButton)?.superview?.superview?.layoutSubtreeIfNeeded()
+                    Self.centerTrafficLights(window)
+                    Self.scheduleTrafficLightCentering(in: window)
+                }
             }
         }
 
@@ -446,17 +478,39 @@ struct WorkspaceWindowChrome: NSViewRepresentable {
             window.backgroundColor = background
             window.titleVisibility = .hidden
             window.titlebarAppearsTransparent = true
-            window.styleMask.insert(.fullSizeContentView)
+            if !window.styleMask.contains(.fullSizeContentView) {
+                window.styleMask.insert(.fullSizeContentView)
+            }
             // 不让整窗背景可拖：否则 WorkspaceColumns 的列分隔条 / SplitterHandle 的
             // 终端分屏手柄被 AppKit 抢成「拖窗口」，导致无法调宽。改由标题栏里的
             // WindowDragHandle 单独承担拖窗（见下）。
             window.isMovableByWindowBackground = false
             if !serverName.isEmpty { window.title = serverName }   // 供窗口菜单 / 调度中心
-            Self.scheduleTrafficLightCentering(in: window)
+            if window.styleMask.contains(.fullScreen) {
+                layoutHook?.removeFromSuperview()
+                layoutHook = nil
+            } else {
+                syncTrafficLightObserversIfNeeded(in: window)
+                Self.scheduleTrafficLightCentering(in: window)
+            }
             // 兜底：清掉任何残留系统材质（正常情况下没有）。
             var root: NSView? = window.contentView
             while let parent = root?.superview { root = parent }
             if let root { Self.deglass(root) }
+        }
+
+        private func hasTrafficLightIdentityChanged(in window: NSWindow) -> Bool {
+            observedCloseButton !== window.standardWindowButton(.closeButton)
+                || observedMiniaturizeButton !== window.standardWindowButton(.miniaturizeButton)
+                || observedZoomButton !== window.standardWindowButton(.zoomButton)
+        }
+
+        private func syncTrafficLightObserversIfNeeded(in window: NSWindow) {
+            if hasTrafficLightIdentityChanged(in: window) {
+                observeTitlebarRelayout()
+            } else {
+                ensureLayoutHook(in: window)
+            }
         }
 
         /// AppKit 在窗口变成 / 失去 key、改尺寸、进出全屏、换屏时会重新布局标准按钮，把红绿灯
@@ -472,10 +526,16 @@ struct WorkspaceWindowChrome: NSViewRepresentable {
             windowObservers.forEach(NotificationCenter.default.removeObserver)
             windowObservers.removeAll()
             guard let window else {
+                observedCloseButton = nil
+                observedMiniaturizeButton = nil
+                observedZoomButton = nil
                 layoutHook?.removeFromSuperview()
                 layoutHook = nil
                 return
             }
+            observedCloseButton = window.standardWindowButton(.closeButton)
+            observedMiniaturizeButton = window.standardWindowButton(.miniaturizeButton)
+            observedZoomButton = window.standardWindowButton(.zoomButton)
             ensureLayoutHook(in: window)
             for type in Self.trafficLightTypes {
                 guard let button = window.standardWindowButton(type) else { continue }
@@ -501,16 +561,35 @@ struct WorkspaceWindowChrome: NSViewRepresentable {
             windowObservers += names.map { name in
                 NotificationCenter.default.addObserver(forName: name, object: window, queue: nil) { [weak self, weak window] _ in
                     MainActor.assumeIsolated {
-                        guard let window else { return }
-                        self?.ensureLayoutHook(in: window)
-                        if !window.styleMask.contains(.fullScreen) {
-                            window.standardWindowButton(.closeButton)?.superview?.superview?.layoutSubtreeIfNeeded()
-                            Self.centerTrafficLights(window)
+                        guard let self, let window else { return }
+                        // 系统原生全屏期间红绿灯归系统下拉栏管理，严禁按 38pt 自绘公式压歪按钮。
+                        if window.styleMask.contains(.fullScreen) {
+                            self.layoutHook?.removeFromSuperview()
+                            self.layoutHook = nil
+                            return
                         }
+                        if name == NSWindow.didExitFullScreenNotification || self.hasTrafficLightIdentityChanged(in: window) {
+                            self.observeTitlebarRelayout()
+                        } else {
+                            self.ensureLayoutHook(in: window)
+                        }
+                        window.standardWindowButton(.closeButton)?.superview?.superview?.layoutSubtreeIfNeeded()
+                        Self.centerTrafficLights(window)
                         Self.scheduleTrafficLightCentering(in: window)
                     }
                 }
             }
+            windowObservers.append(NotificationCenter.default.addObserver(
+                forName: .workspaceWindowChromeNeedsRebind, object: window, queue: nil
+            ) { [weak self, weak window] _ in
+                MainActor.assumeIsolated {
+                    guard let self, let window, !window.styleMask.contains(.fullScreen) else { return }
+                    self.observeTitlebarRelayout()
+                    window.standardWindowButton(.closeButton)?.superview?.superview?.layoutSubtreeIfNeeded()
+                    Self.centerTrafficLights(window)
+                    Self.scheduleTrafficLightCentering(in: window)
+                }
+            })
         }
 
         private func ensureLayoutHook(in window: NSWindow) {
@@ -521,11 +600,14 @@ struct WorkspaceWindowChrome: NSViewRepresentable {
             layoutHook?.removeFromSuperview()
             let hook = TitlebarLayoutHookView(frame: .zero)
             hook.onLayout = { [weak self, weak hook, weak window] in
-                guard self != nil else {
+                guard let self else {
                     hook?.removeFromSuperview()
                     return
                 }
                 guard let window, !window.styleMask.contains(.fullScreen) else { return }
+                if self.hasTrafficLightIdentityChanged(in: window) {
+                    self.observeTitlebarRelayout()
+                }
                 Self.centerTrafficLights(window)
             }
             container.addSubview(hook)
@@ -565,9 +647,11 @@ struct WorkspaceWindowChrome: NSViewRepresentable {
         /// 标题栏配置会让 AppKit 在下一轮 run loop 重新布局标准按钮；若在 `apply()` 里
         /// 立即改 frame，位置会被恢复成系统默认值。等该轮布局完成后再居中，并先 flush
         /// 尚未执行的布局，确保最终写入的 frame 不再被本轮配置覆盖。
-        private static func scheduleTrafficLightCentering(in window: NSWindow) {
+        /// 系统原生全屏下绝不触碰标准按钮，以免压歪全屏下拉栏里的红绿灯。
+        static func scheduleTrafficLightCentering(in window: NSWindow) {
+            guard !window.styleMask.contains(.fullScreen) else { return }
             DispatchQueue.main.async { [weak window] in
-                guard let window else { return }
+                guard let window, !window.styleMask.contains(.fullScreen) else { return }
                 window.contentView?.superview?.layoutSubtreeIfNeeded()
                 centerTrafficLights(window)
             }
@@ -577,8 +661,9 @@ struct WorkspaceWindowChrome: NSViewRepresentable {
 
         /// 把窗口红绿灯垂直居中到自绘标题栏高度。系统默认把它们按标准 ~32px 标题栏居中，
         /// 比 38px 自绘栏里居中的图标 / 文字高约 3px，造成「红绿灯与自绘元素不在一条线」
-        /// （user 反馈）。这里按 38px 重设其 `frame.origin.y`（幂等）。
-        private static func centerTrafficLights(_ window: NSWindow) {
+        /// （user 反馈）。这里按 38px 重设其 `frame.origin.y`（幂等）；系统原生全屏下严格跳过。
+        static func centerTrafficLights(_ window: NSWindow) {
+            guard !window.styleMask.contains(.fullScreen) else { return }
             for type in trafficLightTypes {
                 guard let button = window.standardWindowButton(type) else { continue }
                 centerTrafficLight(button)
@@ -588,7 +673,8 @@ struct WorkspaceWindowChrome: NSViewRepresentable {
         /// 返回按钮现在在不在位（不归我们管的按钮算在位）。
         @discardableResult
         private static func centerTrafficLight(_ button: NSView) -> Bool {
-            guard let container = button.superview else { return true }
+            guard let container = button.superview,
+                  button.window?.styleMask.contains(.fullScreen) != true else { return true }
             // 容错：superview 必须是标准标题栏视图（当前系统高约 32）。若不是（高度异常），
             // 不动按钮——避免把红绿灯算到窗口中间/外面。
             guard container.bounds.height < 60 else { return true }
@@ -611,4 +697,9 @@ struct WorkspaceWindowChrome: NSViewRepresentable {
             for sub in view.subviews { deglass(sub) }
         }
     }
+}
+
+nonisolated extension Notification.Name {
+    /// 窗口 `styleMask` 经外部控制器（如退出独占全屏）恢复并重建三颗标准红绿灯后，通知 `WorkspaceWindowChrome` 立即重绑观察者并居中。
+    static let workspaceWindowChromeNeedsRebind = Notification.Name("com.uozi.uTerm.workspaceWindowChromeNeedsRebind")
 }

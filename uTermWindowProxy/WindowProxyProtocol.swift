@@ -67,6 +67,8 @@ nonisolated enum WindowProxyWire {
         case toggleSound = 0x1C
         /// 用户在锁屏提示里填了那台 Mac 的登录密码（载荷是密码的 UTF-8，主程序只用来发一次解锁请求，不保存）。
         case unlock = 0x1D
+        /// 用户点击独立窗口绿灯（未按住 Option）：请求切换远端对应窗口的原生全屏。
+        case toggleFullScreen = 0x1E
     }
 
     static let headerBytes = 12
@@ -82,6 +84,8 @@ nonisolated enum WindowProxyWire {
         var isRDMA: Bool
         var rdmaLinkGbps: Int?
         var canControl: Bool
+        /// 被控端是否支持远程切换原生全屏（`desktop-window-action` 且有控制权限）。
+        var canToggleFullScreen: Bool? = nil
         /// 这个 App 的声音开着没有；nil = 那台 Mac 给不了声音，不显示按钮。
         var soundOn: Bool? = nil
         /// 那台 Mac 锁着屏时有。
@@ -143,6 +147,7 @@ nonisolated enum WindowProxyWire {
         var isRDMA: Bool = false
         var rdmaLinkGbps: Int? = nil
         var canControl: Bool = true
+        var canToggleFullScreen: Bool = false
         var activate: Bool = true
     }
 

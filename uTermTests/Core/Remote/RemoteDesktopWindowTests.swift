@@ -1141,6 +1141,124 @@ final class RemoteDesktopWindowTests: XCTestCase {
         XCTAssertEqual(try RemoteJSON.decode(RemoteDesktopGeometryUpdate.self, from: RemoteJSON.encode(update)).fullScreen, true)
     }
 
+    func test_valid_title_buttons_rejects_fullscreen_and_negative_overlay_coords() {
+        let normal = [
+            CGRect(x: 20, y: 19, width: 14, height: 16),
+            CGRect(x: 40, y: 19, width: 14, height: 16),
+            CGRect(x: 60, y: 19, width: 14, height: 16),
+        ]
+        XCTAssertEqual(RemoteDesktopWindows.validTitleButtons(normal, isFullScreen: false), normal)
+        XCTAssertEqual(RemoteDesktopWindows.validTitleButtons(normal, isFullScreen: nil), normal)
+        XCTAssertNil(RemoteDesktopWindows.validTitleButtons(normal, isFullScreen: true), "原生全屏不返回常规窗口内红绿灯")
+
+        let overlayNegative = [
+            CGRect(x: 20, y: -24, width: 14, height: 16),
+            CGRect(x: 40, y: -24, width: 14, height: 16),
+            CGRect(x: 60, y: -24, width: 14, height: 16),
+        ]
+        XCTAssertNil(RemoteDesktopWindows.validTitleButtons(overlayNegative, isFullScreen: false), "全屏自动隐藏菜单栏浮层的负 y 按钮必须过滤")
+        XCTAssertNil(RemoteDesktopWindows.validTitleButtons(overlayNegative, isFullScreen: nil))
+
+        // 刘海屏 AX 与 CGWindow 顶边差 32–44pt 时全屏匹配辅助规则
+        XCTAssertTrue(RemoteDesktopWindows.matchesFullScreenNotch(
+            CGRect(x: 0, y: 0, width: 1512, height: 982),
+            CGRect(x: 0, y: 32, width: 1512, height: 950)
+        ))
+        XCTAssertFalse(RemoteDesktopWindows.matchesFullScreenNotch(
+            CGRect(x: 0, y: 0, width: 1400, height: 982),
+            CGRect(x: 0, y: 32, width: 1512, height: 950)
+        ))
+    }
+
+    /// 刘海屏 Mac（如 1512×982）原生全屏时窗口 `minY = 32`（`fillsScreen == false`），
+    /// 依赖 `AXFullScreen == true` 上报 `fullScreen = true` 并隐藏远端红绿灯；
+    /// 而同坐标的普通最大化（Zoom + 自动隐藏 Dock，`AXFullScreen == false`）不能误判成全屏。
+    func test_notched_mac_ax_fullscreen_reports_full_screen_and_distinguishes_zoom() async throws {
+        let buttons = [
+            CGRect(x: 20, y: 19, width: 14, height: 16),
+            CGRect(x: 40, y: 19, width: 14, height: 16),
+            CGRect(x: 60, y: 19, width: 14, height: 16),
+        ]
+        let mac = FakeDesktopMac()
+        mac.windowButtons = buttons
+        mac.windowAXFullScreen.withLock { $0 = false }
+        let (server, client) = try await makeRig(mac: mac)
+        defer { server.stop() }
+        mac.windows = [(id: 42, app: "Safari", title: "Demo", bounds: CGRect(x: 200, y: 100, width: 900, height: 600))]
+
+        let session = RemoteDesktopSession(client: client, maxWidth: 3024, maxHeight: 1964, windowID: 42)
+        session.onPopupOverlay = { _ in }
+        defer { session.stop() }
+        await session.start()
+        XCTAssertEqual(session.state, .streaming)
+        let gotButtons = await waitUntil { session.windowButtons == buttons }
+        XCTAssertTrue(gotButtons)
+        XCTAssertFalse(session.windowFillsScreen)
+
+        // 1. 普通最大化（Zoom + 自动隐藏 Dock）：刘海下方 (0, 32, 1512, 950)，但 AXFullScreen == false -> 不是全屏。
+        let notchedFullBounds = CGRect(x: 0, y: 32, width: 1512, height: 950)
+        XCTAssertFalse(RemoteDesktopWindows.fillsScreen(notchedFullBounds, screen: mac.display.bounds))
+        mac.windows = [(id: 42, app: "Safari", title: "Demo", bounds: notchedFullBounds)]
+        mac.latestSource?.report(.whole(notchedFullBounds))
+        let zoomed = await waitUntil { session.info?.displayWidth == 1512 && session.info?.displayHeight == 950 }
+        XCTAssertTrue(zoomed)
+        XCTAssertFalse(session.windowFillsScreen, "普通最大化（AXFullScreen == false）绝不能误判成全屏")
+        XCTAssertEqual(session.windowButtons, buttons)
+
+        // 2. 进入原生全屏：同样在刘海下方 (0, 32, 1512, 950)，AXFullScreen == true -> 必须上报 fullScreen = true 且不发红绿灯。
+        mac.windowAXFullScreen.withLock { $0 = true }
+        mac.latestSource?.report(.whole(CGRect(x: 0, y: 37, width: 1512, height: 945)))
+        let enteredFS = await waitUntil { session.windowFillsScreen && session.windowButtons.isEmpty }
+        XCTAssertTrue(enteredFS, "刘海屏原生全屏应通过 AXFullScreen 上报全屏态并清空红绿灯")
+
+        // 3. 退出原生全屏回到普通窗口：fullScreen 复位为 false，红绿灯重新上报。
+        mac.windowAXFullScreen.withLock { $0 = false }
+        mac.windows = [(id: 42, app: "Safari", title: "Demo", bounds: CGRect(x: 200, y: 100, width: 900, height: 600))]
+        mac.latestSource?.report(.whole(CGRect(x: 200, y: 100, width: 900, height: 600)))
+        let exitedFS = await waitUntil { !session.windowFillsScreen && session.windowButtons == buttons }
+        XCTAssertTrue(exitedFS, "退出全屏后应复位全屏标志并恢复红绿灯位置")
+    }
+
+    /// 独立窗口点击绿灯触发远端窗口原生全屏切换：新版被控端经 `desktopWindowAction` 切换并立即刷新全屏态；
+    /// 老版本被控端不发未知消息，连接不受影响。
+    func test_toggle_window_full_screen_reaches_host_and_skips_old_macs() async throws {
+        let mac = FakeDesktopMac()
+        mac.windowAXFullScreen.withLock { $0 = false }
+        mac.toggleFullScreenFlipsAXState = true
+        let (server, client) = try await makeRig(mac: mac)
+        defer { server.stop() }
+        mac.windows = [(id: 42, app: "Safari", title: "Demo", bounds: CGRect(x: 0, y: 32, width: 1512, height: 950))]
+
+        let session = RemoteDesktopSession(client: client, maxWidth: 3024, maxHeight: 1964, windowID: 42)
+        session.onPopupOverlay = { _ in }
+        defer { session.stop() }
+        await session.start()
+        XCTAssertEqual(session.state, .streaming)
+        XCTAssertTrue(session.supportsWindowAction)
+        XCTAssertFalse(session.windowFillsScreen)
+
+        XCTAssertTrue(session.toggleWindowFullScreen())
+        let toggled = await waitUntil { mac.toggledFullScreenWindows == [42] }
+        XCTAssertTrue(toggled, "远端应收到窗口 42 的原生全屏切换动作")
+        let becameFullScreen = await waitUntil { session.windowFillsScreen }
+        XCTAssertTrue(becameFullScreen, "切换全屏后被控端应主动补查并把 AXFullScreen 同步回主控端")
+
+        // 老版本被控端不声明 desktop-window-action：不发 91 号消息，连接不断。
+        let oldFeatures = RemoteConstants.localFeatures.filter { $0 != RemoteFeature.desktopWindowAction }
+        let (oldServer, oldMac, oldClient) = try await makeRig(features: oldFeatures)
+        defer { oldServer.stop() }
+        oldMac.windows = [(id: 42, app: "Safari", title: "Demo", bounds: CGRect(x: 200, y: 100, width: 900, height: 600))]
+        let oldSession = RemoteDesktopSession(client: oldClient, maxWidth: 1800, maxHeight: 1200, windowID: 42)
+        defer { oldSession.stop() }
+        await oldSession.start()
+        XCTAssertEqual(oldSession.state, .streaming)
+        XCTAssertFalse(oldSession.supportsWindowAction)
+        XCTAssertFalse(oldSession.toggleWindowFullScreen())
+        try await Task.sleep(for: .milliseconds(150))
+        XCTAssertEqual(oldClient.state, .connected)
+        XCTAssertTrue(oldMac.toggledFullScreenWindows.isEmpty)
+    }
+
     // MARK: 伸出窗口外的菜单
 
     func test_popup_overlay_survives_the_wire_and_rejects_garbage() throws {
@@ -1359,8 +1477,14 @@ final class RemoteDesktopWindowTests: XCTestCase {
         XCTAssertEqual(RemoteMessage.Kind.desktopWindows.rawValue, 54)
         XCTAssertEqual(RemoteMessage.Kind.desktopWindowList.rawValue, 55)
         XCTAssertEqual(RemoteMessage.Kind.desktopGeometry.rawValue, 56)
+        XCTAssertEqual(RemoteMessage.Kind.desktopWindowAction.rawValue, 91)
         XCTAssertEqual(RemoteFeature.desktopWindows, "desktop-windows")
+        XCTAssertEqual(RemoteFeature.desktopWindowAction, "desktop-window-action")
         XCTAssertTrue(RemoteConstants.localFeatures.contains(RemoteFeature.desktopWindows))
+        XCTAssertTrue(RemoteConstants.localFeatures.contains(RemoteFeature.desktopWindowAction))
+        XCTAssertEqual(WindowProxyWire.Kind.toggleFullScreen.rawValue, 0x1E)
+        let action = RemoteDesktopWindowAction(action: .toggleFullScreen)
+        XCTAssertEqual(try RemoteJSON.decode(RemoteDesktopWindowAction.self, from: RemoteJSON.encode(action)), action)
 
         // 老主控端的开流请求没有 windowID：解出来是 nil（整块显示器）。
         let legacy = #"{"requestID":"8E6B6C7E-2D6B-4B0B-9A52-3F4E2A1B0C9D","maxWidth":1206,"maxHeight":2622,"codec":"hevc"}"#

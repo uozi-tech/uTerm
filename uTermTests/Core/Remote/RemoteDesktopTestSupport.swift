@@ -750,8 +750,18 @@ final class FakeDesktopMac {
     private(set) var audioSources: [SyntheticAudioSource] = []
     /// 每次开声音要的是不是只有窗口所属 App 的。
     private(set) var audioRequests: [Bool] = []
-    /// 假装的窗口红绿灯（相对窗口左上角）。要在 `environment()` 之前设。
-    var windowButtons: [CGRect]?
+    /// 假装的窗口红绿灯（相对窗口左上角）。可在开流前设，也可经 `windowChromeButtons` 动态改。
+    var windowButtons: [CGRect]? {
+        get { windowChromeButtons.withLock { $0 } }
+        set { windowChromeButtons.withLock { $0 = newValue } }
+    }
+    let windowChromeButtons = OSAllocatedUnfairLock<[CGRect]?>(initialState: nil)
+    /// 假装的窗口 `AXFullScreen` 属性（nil = 未读到 / 退回几何判断）。
+    let windowAXFullScreen = OSAllocatedUnfairLock<Bool?>(initialState: nil)
+    /// 被远控请求切换过原生全屏的窗口号（按顺序）。
+    private(set) var toggledFullScreenWindows: [UInt32] = []
+    /// 为 true 时每次 `toggleWindowFullScreen` 自动翻转 `windowAXFullScreen`（测试端到端全屏刷新）。
+    var toggleFullScreenFlipsAXState = false
     /// 假装的窗口缩略图（回的时候后面接上要的像素数）。要在 `environment()` 之前设。
     var windowThumbnails: [UInt32: Data] = [:]
     /// 头几次读不到（窗口正在被挪动）。
@@ -1016,11 +1026,27 @@ final class FakeDesktopMac {
                 self?.audioSources.append(source)
                 return source
             },
-            windowTitleButtons: { [buttons = windowButtons, misses = windowButtonMisses] _ in
-                misses.withLock { left in
-                    if left > 0 { left -= 1; return nil }
-                    return buttons
+            windowChromeState: { [buttons = windowChromeButtons, fullScreen = windowAXFullScreen, misses = windowButtonMisses] _ in
+                let missed = misses.withLock { left -> Bool in
+                    if left > 0 { left -= 1; return true }
+                    return false
                 }
+                if missed { return nil }
+                let isFS = fullScreen.withLock { $0 }
+                let rawButtons = buttons.withLock { $0 }
+                guard isFS != nil || rawButtons != nil else { return nil }
+                let validButtons = rawButtons.flatMap { RemoteDesktopWindows.validTitleButtons($0, isFullScreen: isFS) }
+                return RemoteDesktopWindows.ChromeState(isFullScreen: isFS, buttons: validButtons)
+            },
+            toggleWindowFullScreen: { [weak self] id in
+                guard let self else { return false }
+                self.toggledFullScreenWindows.append(id)
+                if self.toggleFullScreenFlipsAXState {
+                    self.windowAXFullScreen.withLock { current in
+                        current = !(current ?? false)
+                    }
+                }
+                return true
             },
             windowThumbnail: { [thumbnails = windowThumbnails] id, pixels in thumbnails[id].map { $0 + Data(String(pixels).utf8) } })
     }

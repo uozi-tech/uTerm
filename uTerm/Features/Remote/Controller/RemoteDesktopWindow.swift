@@ -472,6 +472,9 @@ private struct RemoteExclusiveFullScreenController: NSViewRepresentable {
         var onEscapeAction: ((RemoteDesktopKeyboardCapture.EscapeAction) -> Void)?
         var onForceExit: ((Bool) -> Void)?
         private weak var managedWindow: NSWindow?
+        /// 进入独占全屏修改 `styleMask` 前提前缓存系统 `NSTitlebarContainerView`，
+        /// 避免移除 `.closable` 销毁标准按钮后 `standardWindowButton(.closeButton)` 变 nil 导致容器藏不掉。
+        private weak var cachedTitlebarContainer: NSView?
         private var savedFrame: NSRect?
         private var savedStyleMask: NSWindow.StyleMask?
         private var savedMinSize: NSSize?
@@ -481,6 +484,8 @@ private struct RemoteExclusiveFullScreenController: NSViewRepresentable {
         private var savedMovableByBackground: Bool?
         private weak var originalZoomTarget: AnyObject?
         private var originalZoomAction: Selector?
+        private var isLockingScreen = false
+        private var enforceScheduled = false
         nonisolated(unsafe) private var isApplied = false
         nonisolated(unsafe) private var observers: [NSObjectProtocol] = []
         nonisolated(unsafe) private var escapeMonitor: Any?
@@ -548,6 +553,13 @@ private struct RemoteExclusiveFullScreenController: NSViewRepresentable {
                     self.lockWindowToScreen(win, screen: screen)
                 }
             })
+            // 独占全屏期间同步守住尺寸与样式：SwiftUI 重绘或 NSHostingView 刷新可能把 contentMaxSize 冲回无限大
+            // 或把 `.resizable`/`.closable` 写回 styleMask，这里带防重入锁立即收紧。
+            observers.append(nc.addObserver(forName: NSWindow.didResizeNotification, object: window, queue: nil) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    self?.enforceExclusiveLockIfNeeded()
+                }
+            })
             // 兜底监听：即便未授予辅助功能权限、关闭了系统快捷键透传、或焦点落在工具栏上，
             // `⌃⌥⌘F` / `⌃⌥⌘Esc` 依然能随时切换或退出全屏，绝不困住用户。
             escapeMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
@@ -587,20 +599,32 @@ private struct RemoteExclusiveFullScreenController: NSViewRepresentable {
                 if name.contains("TitlebarContainer") { return view }
                 cursor = view.superview
             }
-            return window.standardWindowButton(.closeButton)?.superview
+            if let fallback = window.standardWindowButton(.closeButton)?.superview {
+                return fallback
+            }
+            // `.closable` 已被移除导致 standardWindowButton 为 nil 时，从窗口根视图（NSThemeFrame）兜底查找。
+            var root: NSView? = window.contentView
+            while let parent = root?.superview { root = parent }
+            return root?.subviews.first { NSStringFromClass(type(of: $0)).contains("TitlebarContainer") }
         }
 
         private func hideSystemChrome(in window: NSWindow) {
+            // 必须在修改 `styleMask` 移除 `.closable` 之前先取到并缓存标题栏容器，
+            // 否则移除 `.closable` 会当场销毁三颗标准按钮，后续靠 `closeButton?.superview` 永远找不到容器。
+            if let container = Self.titlebarContainer(in: window) {
+                cachedTitlebarContainer = container
+            }
+            cachedTitlebarContainer?.isHidden = true
             // 移除 `.resizable` / `.closable` / `.miniaturizable`（保留 `.titled | .fullSizeContentView` 维持 `canBecomeKey`），
             // 彻底禁用边缘缩边光标与窗口大小调节。
             let lockedMask = window.styleMask.subtracting([.resizable, .closable, .miniaturizable])
             if window.styleMask != lockedMask {
                 window.styleMask = lockedMask
             }
+            cachedTitlebarContainer?.isHidden = true
             for btn: NSWindow.ButtonType in [.closeButton, .miniaturizeButton, .zoomButton] {
                 window.standardWindowButton(btn)?.isHidden = true
             }
-            Self.titlebarContainer(in: window)?.isHidden = true
             window.titlebarAppearsTransparent = true
             window.titleVisibility = .hidden
             window.hasShadow = false
@@ -611,14 +635,40 @@ private struct RemoteExclusiveFullScreenController: NSViewRepresentable {
         }
 
         private func lockWindowToScreen(_ window: NSWindow, screen: NSScreen) {
+            guard !isLockingScreen else { return }
+            isLockingScreen = true
+            defer { isLockingScreen = false }
             hideSystemChrome(in: window)
             let size = screen.frame.size
-            window.minSize = size
-            window.maxSize = size
-            window.contentMinSize = size
-            window.contentMaxSize = size
+            if window.minSize != size { window.minSize = size }
+            if window.maxSize != size { window.maxSize = size }
+            if window.contentMinSize != size { window.contentMinSize = size }
+            if window.contentMaxSize != size { window.contentMaxSize = size }
             if window.frame != screen.frame {
                 window.setFrame(screen.frame, display: true, animate: false)
+            }
+        }
+
+        /// 独占全屏激活期间，防止 SwiftUI 重绘把 `.resizable` 或 `contentMaxSize` 冲掉。
+        func enforceExclusiveLockIfNeeded() {
+            guard isApplied, !isLockingScreen, let window = managedWindow else { return }
+            if let screen = window.screen ?? NSScreen.main {
+                lockWindowToScreen(window, screen: screen)
+            } else {
+                hideSystemChrome(in: window)
+            }
+        }
+
+        /// 合并排一次当前事务结束后的兜底锁定，拦截 SwiftUI `updateNSView` 之后宿主对窗口尺寸约束的异步回写。
+        func scheduleExclusiveEnforcement() {
+            guard isApplied, !enforceScheduled else { return }
+            enforceScheduled = true
+            DispatchQueue.main.async { [weak self] in
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    self.enforceScheduled = false
+                    self.enforceExclusiveLockIfNeeded()
+                }
             }
         }
 
@@ -630,7 +680,9 @@ private struct RemoteExclusiveFullScreenController: NSViewRepresentable {
             if let savedMaxSize { window.maxSize = savedMaxSize }
             if let savedContentMinSize { window.contentMinSize = savedContentMinSize }
             if let savedContentMaxSize { window.contentMaxSize = savedContentMaxSize }
+            cachedTitlebarContainer?.isHidden = false
             Self.titlebarContainer(in: window)?.isHidden = false
+            cachedTitlebarContainer = nil
             for btn: NSWindow.ButtonType in [.closeButton, .miniaturizeButton, .zoomButton] {
                 window.standardWindowButton(btn)?.isHidden = nativeBorderless
             }
@@ -641,7 +693,9 @@ private struct RemoteExclusiveFullScreenController: NSViewRepresentable {
             window.hasShadow = true
             window.isOpaque = !nativeBorderless
             window.backgroundColor = nativeBorderless ? .clear : .black
-            // styleMask 还原后确保绿色全屏按钮依然指向独占全屏切换。
+            // styleMask 还原后 AppKit 会新建三颗标准红绿灯实例：立即通知 WorkspaceWindowChrome 重绑观察者并按 38pt 居中，
+            // 同时重新接管绿色全屏按钮指向独占全屏切换。
+            NotificationCenter.default.post(name: .workspaceWindowChromeNeedsRebind, object: window)
             interceptZoomButton()
         }
 
@@ -744,6 +798,9 @@ private struct RemoteExclusiveFullScreenController: NSViewRepresentable {
         if view.active != active {
             view.active = active
             view.sync()
+        } else if active {
+            view.enforceExclusiveLockIfNeeded()
+            view.scheduleExclusiveEnforcement()
         }
     }
 }
@@ -1010,6 +1067,13 @@ struct RemoteDesktopContent: View {
         .onChange(of: session.audioState) { _, state in
             // 那台 Mac 上没开、采集停了、本机输出设备没了：按钮已经复位，这里说一声为什么。
             if case .unavailable(let reason) = state { show(reason, seconds: 4) }
+        }
+        .onChange(of: session.screen.authPrompt?.id) { oldID, newID in
+            if oldID != nil, newID == nil {
+                authPassword = ""
+                authError = nil
+                canvasFocusToken += 1
+            }
         }
     }
 
@@ -1840,7 +1904,8 @@ struct RemoteDesktopContent: View {
                         UDIndeterminateBar().frame(width: 140)
                     } else {
                         HStack(spacing: 8) {
-                            UDTextField(placeholder: String(localized: "登录密码"), text: $authPassword, isSecure: true)
+                            UDTextField(placeholder: String(localized: "登录密码"), text: $authPassword, autoFocus: true,
+                                        isSecure: true)
                                 .frame(width: 200)
                                 .onSubmit { answerAuthPrompt(prompt, action: .fill) }
                             UDButton(title: String(localized: "填入密码")) { answerAuthPrompt(prompt, action: .fill) }

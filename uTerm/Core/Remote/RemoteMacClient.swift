@@ -169,6 +169,8 @@ final class RemoteMacClient: Identifiable {
     var supportsDesktopWindowFront: Bool { macFeatures.contains(RemoteFeature.desktopWindowFront) }
     /// 只看一个窗口时那台 Mac 能不能不停流原地换尺寸。
     var supportsDesktopWindowRefit: Bool { macFeatures.contains(RemoteFeature.desktopWindowRefit) }
+    /// 只看一个窗口时那台 Mac 认不认 `desktopWindowAction`（如切换远端窗口原生全屏）。
+    var supportsDesktopWindowAction: Bool { macFeatures.contains(RemoteFeature.desktopWindowAction) }
     /// 那台 Mac 在只看一个窗口时能把输入直接投给窗口所在的进程（不动 Mac 上的指针）。
     var supportsDesktopWindowInput: Bool { macFeatures.contains(RemoteFeature.desktopWindowInput) }
     /// 那台 Mac 在锁屏单窗口直操时不憋首帧，主控端可直接显示窗口并交互、无需盖阻塞式解锁遮罩。

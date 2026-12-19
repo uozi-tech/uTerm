@@ -80,6 +80,7 @@ final class WindowProxyAppDelegate: NSObject, NSApplicationDelegate, NSMenuDeleg
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        NSApp.presentationOptions = []
         guard !terminatingByHost else { return }
         for (wid, ctrl) in windows where !ctrl.closedByHost {
             ctrl.closedByHost = true
@@ -87,10 +88,25 @@ final class WindowProxyAppDelegate: NSObject, NSApplicationDelegate, NSMenuDeleg
         }
     }
 
+    func applicationDidResignActive(_ notification: Notification) {
+        // 切到其他 App 时临时清掉自动隐藏菜单栏与程序坞，避免前台别的 App 被压着菜单栏。
+        NSApp.presentationOptions = []
+    }
+
+    func applicationDidBecomeActive(_ notification: Notification) {
+        syncPresentationOptions()
+    }
+
+    private func syncPresentationOptions() {
+        let hasFullScreen = windows.values.contains(where: \.isRemoteFullScreen)
+        NSApp.presentationOptions = (NSApp.isActive && hasFullScreen) ? [.autoHideMenuBar, .autoHideDock] : []
+    }
+
     // MARK: - 多窗口管理（同一远端 App 内托管多窗）
 
     private func openOrFocusWindow(windowID: UInt32, spec: WindowProxyWire.WindowOpenDTO) {
         if let existing = windows[windowID] {
+            existing.canToggleRemoteFullScreen = spec.canToggleFullScreen
             existing.applyTitle(spec.windowTitle, appName: currentAppName, macName: currentMacName)
             existing.updateBadge(macName: currentMacName, isRDMA: spec.isRDMA, linkGbps: spec.rdmaLinkGbps)
             if spec.displayWidth > 0, spec.displayHeight > 0 {
@@ -173,6 +189,12 @@ final class WindowProxyAppDelegate: NSObject, NSApplicationDelegate, NSMenuDeleg
             },
             onCycleWindows: { [weak self] backwards in
                 self?.cycleProxyWindows(backwards: backwards)
+            },
+            onToggleRemoteFullScreen: { [weak self] in
+                self?.send(kind: .toggleFullScreen, windowID: windowID)
+            },
+            onFullScreenStateChanged: { [weak self] in
+                self?.syncPresentationOptions()
             },
             onUserClosed: { [weak self] in
                 self?.handleWindowClosedLocally(windowID: windowID)
@@ -761,6 +783,9 @@ final class WindowProxyAppDelegate: NSObject, NSApplicationDelegate, NSMenuDeleg
         }
         if windowID != 0 { windows[windowID]?.canvasView.showLock(meta.lock) }
         if windowID != 0, let ctrl = windows[windowID] {
+            if let canToggle = meta.canToggleFullScreen {
+                ctrl.canToggleRemoteFullScreen = canToggle
+            }
             ctrl.applyTitle(meta.windowTitle, appName: meta.appName, macName: meta.macName)
             if meta.displayWidth > 0, meta.displayHeight > 0 {
                 ctrl.syncWindowSize(to: CGSize(width: meta.displayWidth, height: meta.displayHeight))
@@ -800,11 +825,23 @@ final class ProxyWindowController: NSObject, NSWindowDelegate {
     private var occlusionObserver: NSObjectProtocol?
 
     private let onRefit: (CGSize, Bool) -> Void
-    /// 跟着远端全屏时记着原来的位置大小（nil = 没在全屏）。
-    private var fullScreenRestore: NSRect?
+    /// 跟着远端全屏时记着进入前的窗口位置、样式与尺寸约束（nil = 没在全屏）。
+    private struct FullScreenRestoreState {
+        var frame: NSRect
+        var styleMask: NSWindow.StyleMask
+        var minSize: NSSize
+        var maxSize: NSSize
+        var contentMinSize: NSSize
+        var contentMaxSize: NSSize
+    }
+    private var fullScreenRestore: FullScreenRestoreState?
+    var isRemoteFullScreen: Bool { fullScreenRestore != nil }
+    var canToggleRemoteFullScreen: Bool
     private var fullScreenExit: DispatchWorkItem?
     private let onFocusChanged: (Bool) -> Void
     private let onVisibilityChanged: (WindowProxyWire.WindowVisibilityDTO) -> Void
+    private let onToggleRemoteFullScreen: () -> Void
+    private let onFullScreenStateChanged: () -> Void
     private let onUserClosed: () -> Void
 
     init(windowID: UInt32,
@@ -823,12 +860,17 @@ final class ProxyWindowController: NSObject, NSWindowDelegate {
          onFocusChanged: @escaping (Bool) -> Void,
          onVisibilityChanged: @escaping (WindowProxyWire.WindowVisibilityDTO) -> Void,
          onCycleWindows: @escaping (Bool) -> Void,
+         onToggleRemoteFullScreen: @escaping () -> Void,
+         onFullScreenStateChanged: @escaping () -> Void,
          onUserClosed: @escaping () -> Void) {
         self.windowID = windowID
         self.presenter = presenter
+        self.canToggleRemoteFullScreen = spec.canToggleFullScreen
         self.onRefit = onRefit
         self.onFocusChanged = onFocusChanged
         self.onVisibilityChanged = onVisibilityChanged
+        self.onToggleRemoteFullScreen = onToggleRemoteFullScreen
+        self.onFullScreenStateChanged = onFullScreenStateChanged
         self.onUserClosed = onUserClosed
 
         let targetSize = Self.clampedInitialSize(width: spec.displayWidth, height: spec.displayHeight)
@@ -872,8 +914,15 @@ final class ProxyWindowController: NSObject, NSWindowDelegate {
 
         super.init()
         view.onZoom = { [weak self, weak win] in
+            guard let self else { return }
+            // 默认绿灯 `⤢` 语义为切换远端窗口原生全屏；按住 Option 点击（`+`）或老版本被控端回退传统本机 Zoom。
+            if !NSEvent.modifierFlags.contains(.option), self.canToggleRemoteFullScreen {
+                self.onToggleRemoteFullScreen()
+                return
+            }
+            guard self.fullScreenRestore == nil else { return }
             win?.zoom(nil)
-            DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(40)) {
+            DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(40)) { [weak self] in
                 self?.emitRefitCurrentSize(live: false)
             }
         }
@@ -890,7 +939,11 @@ final class ProxyWindowController: NSObject, NSWindowDelegate {
 
     func teardown() {
         fullScreenExit?.cancel()
-        if fullScreenRestore != nil { NSApp.presentationOptions = [] }
+        fullScreenExit = nil
+        if fullScreenRestore != nil {
+            fullScreenRestore = nil
+            onFullScreenStateChanged()
+        }
         canvasView.closePopups()
         liveResizeTimer?.invalidate()
         liveResizeTimer = nil
@@ -932,18 +985,40 @@ final class ProxyWindowController: NSObject, NSWindowDelegate {
     private func applyFullScreen(_ on: Bool) {
         guard on != (fullScreenRestore != nil), let screen = window.screen ?? NSScreen.main else { return }
         if on {
-            fullScreenRestore = window.frame
-            NSApp.presentationOptions = [.autoHideMenuBar, .autoHideDock]
+            fullScreenRestore = FullScreenRestoreState(
+                frame: window.frame,
+                styleMask: window.styleMask,
+                minSize: window.minSize,
+                maxSize: window.maxSize,
+                contentMinSize: window.contentMinSize,
+                contentMaxSize: window.contentMaxSize
+            )
+            // 先切换 presentationOptions 与画布全屏态，再移除 `.resizable`、锁死尺寸并 setFrame：
+            // 否则无刘海屏上 `constrainFrameRect` 会按尚未收起的顶部菜单栏把窗口下压 24pt，且首帧 layout 会读到旧的全屏标志。
+            onFullScreenStateChanged()
+            canvasView.setFillsScreen(true)
             var frame = screen.frame
             frame.size.height -= screen.safeAreaInsets.top
+            window.styleMask.remove(.resizable)
+            window.isMovable = false
+            window.minSize = frame.size
+            window.maxSize = frame.size
+            window.contentMinSize = frame.size
+            window.contentMaxSize = frame.size
             window.setFrame(frame, display: true, animate: false)
-        } else if let frame = fullScreenRestore {
+        } else if let saved = fullScreenRestore {
             fullScreenRestore = nil
-            NSApp.presentationOptions = []
             syncedContentSize = nil
-            window.setFrame(frame, display: true, animate: false)
+            onFullScreenStateChanged()
+            canvasView.setFillsScreen(false)
+            window.styleMask = saved.styleMask
+            window.isMovable = true
+            window.minSize = saved.minSize
+            window.maxSize = saved.maxSize
+            window.contentMinSize = saved.contentMinSize
+            window.contentMaxSize = saved.contentMaxSize
+            window.setFrame(saved.frame, display: true, animate: false)
         }
-        canvasView.setFillsScreen(on)
         window.hasShadow = !on
         window.invalidateShadow()
     }
@@ -1015,7 +1090,7 @@ final class ProxyWindowController: NSObject, NSWindowDelegate {
 
     func windowDidResize(_ notification: Notification) {
         hideLocalTrafficLights()
-        guard window.inLiveResize else { return }
+        guard fullScreenRestore == nil, window.inLiveResize else { return }
         // 注意：窗口开启了 `.fullSizeContentView`，必须使用完整内容区 `canvasView.bounds.size`，
         // 绝不能用 `window.contentLayoutRect.size`（它会扣掉 32 pt 标题栏高度，导致远端窗口矮 32 pt 而被纵向拉窄）。
         let size = canvasView.bounds.size
@@ -1534,7 +1609,7 @@ final class ProxyCanvasView: NSView {
 
     private func isOverLocalChrome(_ point: CGPoint?) -> Bool {
         guard let point else { return false }
-        if trafficLightsView.frame.contains(point) { return true }
+        if !trafficLightsView.isHidden && trafficLightsView.frame.contains(point) { return true }
         if !hoverPill.isHidden && hoverPill.frame.contains(point) { return true }
         return false
     }
@@ -1727,14 +1802,16 @@ final class ProxyCanvasView: NSView {
             return
         }
         let rel = event.modifierFlags.intersection([.option, .command, .control, .shift])
-        if rel == .option {
-            window?.performDrag(with: event)
-            return
-        }
-        if p.y >= 0 && p.y <= 34 && p.x >= 90 && p.x <= bounds.width - 8 {
-            pendingDragDown = event
-            pendingDragOrigin = p
-            return
+        if !trafficLightsView.isHidden {
+            if rel == .option {
+                window?.performDrag(with: event)
+                return
+            }
+            if p.y >= 0 && p.y <= 34 && p.x >= 90 && p.x <= bounds.width - 8 {
+                pendingDragDown = event
+                pendingDragOrigin = p
+                return
+            }
         }
         sendMouseButton(event, buttonRaw: 0, down: true)
     }

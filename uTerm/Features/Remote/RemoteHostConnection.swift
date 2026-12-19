@@ -709,6 +709,9 @@ final class RemoteHostConnection {
         case .desktopWindowRefit:
             guard let fit = try? RemoteJSON.decode(RemoteDesktopFit.self, from: message.payload) else { return }
             refitDesktopWindow(fit, channel: message.channel)
+        case .desktopWindowAction:
+            guard let action = try? RemoteJSON.decode(RemoteDesktopWindowAction.self, from: message.payload) else { return }
+            handleDesktopWindowAction(action, channel: message.channel)
         case .desktopMenuRequest:
             guard let req = try? RemoteJSON.decode(RemoteDesktopMenuRequest.self, from: message.payload) else { return }
             handleDesktopMenuRequest(req, channel: message.channel)
@@ -1378,10 +1381,10 @@ extension RemoteHostConnection {
                                                   stillChroma444: chroma444 && sidecar,
                                                   frameRate: negotiatedFrameRate,
                                                   preferRawBGRA: rdmaZeroCodec)
-        let buttonLookup = environment.windowTitleButtons
-        var titleButtons: (@Sendable () -> [CGRect]?)?
+        let chromeLookup = environment.windowChromeState
+        var windowChrome: (@Sendable () -> RemoteDesktopWindows.ChromeState?)?
         if let id = display.windowID {
-            titleButtons = { buttonLookup(id) }
+            windowChrome = { chromeLookup(id) }
         }
         let streamer = RemoteDesktopStreamer(
             link: link, channel: channel, codec: request.codec, width: size.width, height: size.height, display: display,
@@ -1393,7 +1396,7 @@ extension RemoteHostConnection {
             cursorLocation: pointerLocation,
             clipboard: canControl && peerTakesClipboard ? environment.clipboard : nil,
             humanInput: server.humanInput, sendsPopups: request.popupOverlay == true,
-            windowButtons: titleButtons,
+            windowChrome: windowChrome,
             onFirstInput: { [weak self] in
                 DispatchQueue.main.async {
                     MainActor.assumeIsolated {
@@ -1641,6 +1644,25 @@ extension RemoteHostConnection {
         let environment = server.desktopEnvironment
         Task {
             _ = await environment.invokeWindowMenu(windowID, invoke.path, invoke.expectedTitle)
+        }
+    }
+
+    private func handleDesktopWindowAction(_ request: RemoteDesktopWindowAction, channel: UInt32) {
+        guard let slot = desktops[channel], let windowID = slot.windowID, slot.canControl else { return }
+        let environment = server.desktopEnvironment
+        let streamer = slot.streamer
+        Task { [weak streamer] in
+            switch request.action {
+            case .toggleFullScreen:
+                _ = await environment.toggleWindowFullScreen(windowID)
+                // 原生全屏过渡动画约 0.5–0.8 秒：动作触发后与动画落定后分别补查一次全屏态与红绿灯。
+                // 仅弱持有 streamer，避免在 sleep 期间强持有 connection（其 `server` 为 unowned）。
+                streamer?.refreshWindowChromeNow()
+                try? await Task.sleep(for: .milliseconds(300))
+                streamer?.refreshWindowChromeNow()
+                try? await Task.sleep(for: .milliseconds(600))
+                streamer?.refreshWindowChromeNow()
+            }
         }
     }
 

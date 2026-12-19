@@ -233,11 +233,14 @@ nonisolated final class RemoteDesktopStreamer: @unchecked Sendable {
     private let source: any RemoteDesktopFrameSource
     /// 主控端会把伸出窗口的菜单另画一层。
     private let sendsPopups: Bool
-    /// 读窗口红绿灯的位置（辅助功能接口，慢，放后台队列）。只给独立窗口的主控端读。
-    private let windowButtons: (@Sendable () -> [CGRect]?)?
+    /// 读窗口原生全屏状态与红绿灯位置（辅助功能接口，慢，放后台队列）。
+    private let windowChrome: (@Sendable () -> RemoteDesktopWindows.ChromeState?)?
     private var knownButtons: [CGRect]?
-    private var isReadingButtons = false
-    private var buttonRetries = 0
+    /// 经辅助功能读到的窗口原生全屏态（nil = 尚未读到或无权限，退回几何 `fillsScreen` 判定）。
+    private var knownAXFullScreen: Bool?
+    private var isReadingChrome = false
+    private var needsChromeRefresh = false
+    private var chromeRetries = 0
     /// 读不到时隔多久再读、最多读几次（约一分钟；之后只在几何变化时再读）。
     private static let buttonRetryMillis = 500
     private static let buttonRetryLimit = 120
@@ -433,7 +436,7 @@ nonisolated final class RemoteDesktopStreamer: @unchecked Sendable {
          injector: (any RemoteDesktopInputSink)?, cursorLocation: (@Sendable () -> CGPoint?)?,
          clipboard: (any RemoteDesktopClipboardSource)? = nil,
          humanInput: RemoteHumanInputClock? = nil, sendsPopups: Bool = false,
-         windowButtons: (@Sendable () -> [CGRect]?)? = nil,
+         windowChrome: (@Sendable () -> RemoteDesktopWindows.ChromeState?)? = nil,
          onFirstInput: @escaping @Sendable () -> Void, onSourceStopped: @escaping @Sendable (Error?) -> Void) {
         self.link = link
         self.channel = channel
@@ -451,7 +454,7 @@ nonisolated final class RemoteDesktopStreamer: @unchecked Sendable {
         self.rdma = rdma
         self.source = source
         self.sendsPopups = sendsPopups
-        self.windowButtons = sendsPopups ? windowButtons : nil
+        self.windowChrome = display.windowID != nil ? windowChrome : nil
         self.injector = injector
         self.cursorLocation = cursorLocation
         self.clipboard = clipboard
@@ -539,7 +542,7 @@ nonisolated final class RemoteDesktopStreamer: @unchecked Sendable {
                 }
             )
             self.isLive = true
-            self.refreshWindowButtons()
+            self.refreshWindowChrome()
             self.sendGeometryIfNeeded()
             self.startCursorTimer()
             if let frame = self.lastFrame {
@@ -2046,49 +2049,98 @@ nonisolated final class RemoteDesktopStreamer: @unchecked Sendable {
         sendGeometry(geometry)
     }
 
+    /// 外部事件（例如远程触发切换原生全屏）后立刻在连接队列触发一次窗口全屏态与红绿灯重查。可在任意线程调。
+    func refreshWindowChromeNow() {
+        link.queue.async { [self] in
+            guard !isStopped else { return }
+            chromeRetries = 0
+            refreshWindowChrome()
+        }
+    }
+
     /// 发一份几何，带上视频帧此刻的像素尺寸（原地换过尺寸之后主控端要靠它知道）。
-    private func sendGeometry(_ geometry: RemoteDesktopFrameGeometry, refreshesButtons: Bool = true) {
+    private func sendGeometry(_ geometry: RemoteDesktopFrameGeometry, refreshesChrome: Bool = true) {
         sentGeometry = geometry
         var update = geometry.update
         update.streamWidth = width
         update.streamHeight = height
-        if display.windowID != nil, RemoteDesktopWindows.fillsScreen(geometry.bounds, screen: CGDisplayBounds(display.id)) {
+        let isFullScreen = display.windowID != nil
+            && (knownAXFullScreen == true
+                || RemoteDesktopWindows.fillsScreen(geometry.bounds, screen: CGDisplayBounds(display.id)))
+        if isFullScreen {
             update.fullScreen = true
         }
-        if let knownButtons, knownButtons.count == 3 {
+        if sendsPopups, !isFullScreen, let knownButtons, knownButtons.count == 3 {
             update.windowButtons = knownButtons.flatMap { [Double($0.minX), Double($0.minY), Double($0.width), Double($0.height)] }
         }
         link.sendOnQueue(RemoteMessage(.desktopGeometry, channel: channel, payload: RemoteJSON.encode(update)))
-        if refreshesButtons { refreshWindowButtons() }
+        if refreshesChrome { refreshWindowChrome() }
     }
 
-    /// 重新读一次红绿灯的位置，变了就补发一份几何。窗口换了大小、换了标题栏样式（进出全屏）位置会变。在连接队列上。
-    private func refreshWindowButtons() {
-        guard let windowButtons, !isReadingButtons, !isStopped else { return }
-        isReadingButtons = true
+    /// 重新读一次窗口原生全屏态与红绿灯位置，变了就补发一份几何。窗口换了大小、进出全屏时位置与状态都会变。在连接队列上。
+    private func refreshWindowChrome() {
+        guard let windowChrome, !isStopped else { return }
+        if isReadingChrome {
+            needsChromeRefresh = true
+            return
+        }
+        isReadingChrome = true
         DispatchQueue.global(qos: .utility).async { [weak self] in
-            let frames = windowButtons()
+            let state = windowChrome()
             guard let self else { return }
             self.link.queue.async {
-                self.isReadingButtons = false
+                self.isReadingChrome = false
                 guard !self.isStopped else { return }
+                let shouldRetryOnNil = self.sendsPopups ? Self.buttonRetryLimit : 4
                 // 刚开流或拖拽改尺寸途中，系统窗口表与辅助功能里的窗口尺寸常有瞬时偏差，按位置对不上时返回 nil：
-                // 保留已有 `knownButtons`（别清空退回左上角兜底块导致红绿灯跳动），并稍后重试以捕获取消遮挡或样式变化后的最新位置。
-                guard let frames else {
-                    if self.buttonRetries < Self.buttonRetryLimit {
-                        self.buttonRetries += 1
+                // 保留已有 `knownButtons`（别清空退回左上角兜底块导致红绿灯跳动），并稍后重试以捕获取消遮挡或样式变化后的最新状态。
+                guard let state else {
+                    if self.needsChromeRefresh {
+                        self.needsChromeRefresh = false
+                        self.refreshWindowChrome()
+                        return
+                    }
+                    if self.chromeRetries < shouldRetryOnNil {
+                        self.chromeRetries += 1
                         self.link.queue.asyncAfter(deadline: .now() + .milliseconds(Self.buttonRetryMillis)) { [weak self] in
-                            self?.refreshWindowButtons()
+                            self?.refreshWindowChrome()
                         }
                     }
                     return
                 }
-                self.buttonRetries = 0
-                guard frames != self.knownButtons else { return }
-                self.knownButtons = frames
-                AppLogger.info("远程桌面：窗口红绿灯位置 \(frames.map { "\(Int($0.minX)),\(Int($0.minY)) \(Int($0.width))×\(Int($0.height))" }.joined(separator: " "))",
-                               category: RemoteLog.category)
-                if self.isLive { self.sendGeometry(self.sentGeometry ?? .whole(self.targetBounds), refreshesButtons: false) }
+                let previousFullScreen = self.knownAXFullScreen == true
+                let previousButtons = self.knownButtons
+                self.knownAXFullScreen = state.isFullScreen
+                if state.isFullScreen != true, let frames = state.buttons {
+                    self.knownButtons = frames
+                }
+                let currentFullScreen = self.knownAXFullScreen == true
+                let fullScreenChanged = currentFullScreen != previousFullScreen
+                let buttonsChanged = self.sendsPopups && !currentFullScreen && self.knownButtons != previousButtons
+                if buttonsChanged, let frames = self.knownButtons {
+                    AppLogger.info("远程桌面：窗口红绿灯位置 \(frames.map { "\(Int($0.minX)),\(Int($0.minY)) \(Int($0.width))×\(Int($0.height))" }.joined(separator: " "))",
+                                   category: RemoteLog.category)
+                }
+                if fullScreenChanged {
+                    AppLogger.info("远程桌面：窗口原生全屏态变为 \(currentFullScreen)", category: RemoteLog.category)
+                }
+                if (fullScreenChanged || buttonsChanged), self.isLive {
+                    self.sendGeometry(self.sentGeometry ?? .whole(self.targetBounds), refreshesChrome: false)
+                }
+                if self.sendsPopups, state.isFullScreen != true, state.buttons == nil {
+                    if self.chromeRetries < Self.buttonRetryLimit {
+                        self.chromeRetries += 1
+                        self.link.queue.asyncAfter(deadline: .now() + .milliseconds(Self.buttonRetryMillis)) { [weak self] in
+                            self?.refreshWindowChrome()
+                        }
+                    }
+                } else {
+                    self.chromeRetries = 0
+                }
+                if self.needsChromeRefresh {
+                    self.needsChromeRefresh = false
+                    self.refreshWindowChrome()
+                }
             }
         }
     }
