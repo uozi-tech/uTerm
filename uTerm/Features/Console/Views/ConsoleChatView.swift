@@ -26,7 +26,9 @@ struct ConsoleChatView: View {
     /// 附件正在主线程外读、存（`ConsoleChatHub.send(text:fileURLs:)`）：这期间不再发。
     @State private var isSending = false
     @State private var isDropTargeted = false
-    @State private var feeds = ConsoleChatFeedCache()
+    @State private var feeds = ChatFeedCache { (hub: ConsoleChatHub) in
+        ConsoleChatFeed(items: { [weak hub] in hub?.items ?? [] })
+    }
     @State private var control = AgentTranscriptMetalControl()
     @FocusState private var composerFocused: Bool
     @Environment(\.consoleOpenFile) private var openFile
@@ -86,10 +88,8 @@ struct ConsoleChatView: View {
     /// 原生视图（槽）。跟着末尾、「有新消息」归文档的协调器（停在底部时新来的跟到底，往上翻着不动，自己发的到底）。
     private var feed: ConsoleChatFeed {
         let feed = chatFeed ?? feeds.feed(for: hub)
-        // 停下来时离底边这么近算在底上（原来的 `AgentScrollPolicy.bottomTolerance`）。
-        feed.followTolerance = 96
         feed.linksPaths = true
-        feed.slotContent = { [hub] slot, item in ConsoleChatSlots.content(slot, item: item, hub: hub) }
+        feed.slotView = { [hub] slot, item in ConsoleChatSlots.content(slot, item: item, hub: hub) }
         return feed
     }
 
@@ -98,7 +98,9 @@ struct ConsoleChatView: View {
             emptyState.frame(maxHeight: .infinity, alignment: .top)
         } else {
             let feed = feed
-            AgentTranscriptMetalMessages(transcript: feed, style: .console, control: chatControl ?? control)
+            AgentTranscriptMetalMessages(transcript: feed, style: .console,
+                                         behavior: .chat(followTolerance: AgentScrollPolicy.bottomTolerance),
+                                         control: chatControl ?? control)
                 .frame(maxHeight: .infinity)
                 // 上面还有等你处理的卡片（计划没批完、权限没答）：顶部给个「待你处理 ↑」，点一下到最近的那张。
                 .overlay(alignment: .top) {
@@ -333,32 +335,10 @@ private struct ConsolePasteAttachments: ViewModifier {
     }
 }
 
-/// 顶部的「↑ 待你处理：N」：视口上面还有等你处理的卡片时出现，点一下到最近的那张。只有它读看得见的行。
-private struct ConsolePendingCardsJump: View {
-    let feed: ConsoleChatFeed
-    let jump: (String) -> Void
-
-    var body: some View {
-        let above = feed.pendingAbove
-        ZStack {
-            if let nearest = above.first {
-                ConsoleJumpPill(systemImage: "arrow.up", trailingIcon: false, action: { jump(nearest) }) {
-                    Text("待你处理：\(above.count)", comment: "控制台聊天：视口上面还有几张没处理的卡片，点了跳过去")
-                }
-                .padding(.top, 10)
-                .transition(.opacity.combined(with: .move(edge: .top)))
-            }
-        }
-        .animation(.easeOut(duration: 0.15), value: above.isEmpty)
-    }
-}
-
-/// 浮在聊天上的跳转胶囊（底部「新消息 ↓」、顶部「待你处理 ↑」）。白底、细描边、投影，同聊天软件的惯例；
+/// 浮在聊天上的跳转胶囊（顶部「待你处理 ↑」）。白底、细描边、投影，同聊天软件的惯例；
 /// 深色下是抬升一层的面（`UD.overlay`），不是一块亮白。
-private struct ConsoleJumpPill<Label: View>: View {
+struct ConsoleJumpPill<Label: View>: View {
     let systemImage: String
-    /// 图标在文字后面（「新消息 ↓」）还是前面（「↑ 待你处理」）。
-    var trailingIcon = true
     let action: () -> Void
     @ViewBuilder let label: () -> Label
     @State private var hovering = false
@@ -366,9 +346,8 @@ private struct ConsoleJumpPill<Label: View>: View {
     var body: some View {
         Button(action: action) {
             HStack(spacing: 5) {
-                if !trailingIcon { icon }
+                icon
                 label()
-                if trailingIcon { icon }
             }
             .font(.system(size: 12, weight: .medium))
             .foregroundStyle(UD.text)
@@ -769,20 +748,5 @@ nonisolated private final class ConsoleDecodedImage: @unchecked Sendable {
               let size = RemoteImageGuard.pixelSize(of: data),
               let image = RemoteImageGuard.decode(data, maxPixelSize: 560) else { return nil }
         return ConsoleDecodedImage(image: image, size: size)
-    }
-}
-
-/// 界面每次重算时拿同一份 `ConsoleChatFeed`（跟随状态、可见的行在它身上）；换了控制台才换一份。
-@MainActor
-final class ConsoleChatFeedCache {
-    private var feed: ConsoleChatFeed?
-    private weak var hub: ConsoleChatHub?
-
-    func feed(for hub: ConsoleChatHub) -> ConsoleChatFeed {
-        if let feed, self.hub === hub { return feed }
-        let feed = ConsoleChatFeed(items: { [weak hub] in hub?.items ?? [] })
-        self.feed = feed
-        self.hub = hub
-        return feed
     }
 }

@@ -19,7 +19,7 @@ enum AgentTranscriptArtDrawing {
     /// 你说的话贴身要多宽（点）：每一行按正文字体量，取最宽的，多给 4 点不让最后一个字因为舍入折下去。
     /// 长消息（贴进来的日志）、有代码块或表格的不量，给一个大数，核心按一栏能给的最宽画（1500 字节以上不量）。
     /// `bodySize`：文档的正文字号（聊天的比会话记录的小）。
-    nonisolated static func bubbleWidth(_ text: String, bodySize: CGFloat = TranscriptPlatform.bodySize) -> Int {
+    nonisolated static func bubbleWidth(_ text: String, bodySize: CGFloat) -> Int {
         let full = 4000
         guard text.utf8.count <= 1_500, !text.contains("```"), !text.contains("~~~"), !text.contains("|") else { return full }
         let font = TranscriptFont.systemFont(ofSize: bodySize)
@@ -33,8 +33,8 @@ enum AgentTranscriptArtDrawing {
 
     /// 命令（`/review`）放进气泡时贴身要多宽：一行行内代码，按核心画行内代码的字（等宽、正文的 0.9）量，
     /// 加上代码底色两边的留白（核心的 `CODE_SPAN_SIDE` + `CODE_SPAN_GAP`，核心算进行宽：不加就折成两行）。
-    nonisolated static func codeBubbleWidth(_ command: String) -> Int {
-        let size = TranscriptPlatform.bodySize * 0.9
+    nonisolated static func codeBubbleWidth(_ command: String, bodySize: CGFloat) -> Int {
+        let size = bodySize * 0.9
         let font = TranscriptFont.monospacedSystemFont(ofSize: size, weight: .regular)
         let width = NSAttributedString(string: command, attributes: [.font: font]).size().width
         let side = (size * 0.2).rounded() + size * 0.08

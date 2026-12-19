@@ -94,8 +94,8 @@ struct MarkdownDocumentStyle {
         }
     }
 
-    /// 这一刻的正文字号（iOS 的「文字大小」要在给样式时现读）。
-    var resolvedBodySize: CGFloat {
+    /// 正文字号；iOS 按 `appearance` 的「文字大小」。
+    func bodySize(in appearance: MarkdownPlatformAppearance) -> CGFloat {
         switch bodySize {
         case .points(let size):
             return size
@@ -103,13 +103,13 @@ struct MarkdownDocumentStyle {
             #if canImport(AppKit)
             return Self.transcriptBodySize
             #else
-            return UIFont.preferredFont(forTextStyle: .body).pointSize
+            return UIFont.preferredFont(forTextStyle: .body, compatibleWith: appearance).pointSize
             #endif
         case .scaled(let size):
             #if canImport(AppKit)
             return size
             #else
-            return UIFontMetrics(forTextStyle: .body).scaledValue(for: size)
+            return UIFontMetrics(forTextStyle: .body).scaledValue(for: size, compatibleWith: appearance)
             #endif
         }
     }
@@ -122,7 +122,7 @@ struct MarkdownDocumentStyle {
     /// 按 `appearance` 取好颜色交给核心。返回的字体要留到下一次给样式（核心自己也留一份引用）。
     @discardableResult
     func apply(to ctx: UnsafeMutableRawPointer?, appearance: MarkdownPlatformAppearance) -> [MarkdownPlatformFont] {
-        let size = resolvedBodySize
+        let size = bodySize(in: appearance)
         let body = MarkdownPlatformFont.systemFont(ofSize: size)
         let bold = MarkdownPlatformFont.systemFont(ofSize: size, weight: .semibold)
         let heading = MarkdownPlatformFont.systemFont(ofSize: size, weight: .semibold)

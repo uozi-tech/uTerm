@@ -26,15 +26,6 @@ nonisolated enum TranscriptPlatform {
     /// 一级 1.25、二级 1.15、三级 1.05，四到六级同正文、只加粗。层次主要靠加粗和段前的空。
     static let headingScale: (Double, Double, Double, Double, Double, Double) = (1.25, 1.15, 1.05, 1, 1, 1)
 
-    /// 记录的正文字号：Mac 14；iOS 跟着系统的「文字大小」（正文档，默认 17）。同 `MarkdownDocumentStyle.transcript`。
-    static var bodySize: CGFloat {
-        #if canImport(AppKit)
-        MarkdownDocumentStyle.transcriptBodySize
-        #else
-        UIFont.preferredFont(forTextStyle: .body).pointSize
-        #endif
-    }
-
     /// 工具行、思考这些常规字重的字：Mac 是 `ReadingFont`（拉丁字母细一档）；iOS 是系统字，跟着「文字大小」缩放。
     static func readingFont(size: CGFloat) -> TranscriptFont {
         #if canImport(AppKit)

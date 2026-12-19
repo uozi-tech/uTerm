@@ -39,7 +39,7 @@ struct AssistantView: View {
 
     @State private var showSessions = false
     /// 对话的文档那一份（`AgentChatFeed`）：跟着 `model` 走，换了模型才换。
-    @State private var feeds = AgentChatFeedCache()
+    @State private var feeds = ChatFeedCache(make: AgentChatFeed.init(model:))
 
     var body: some View {
         Group {
@@ -60,7 +60,7 @@ struct AssistantView: View {
                             .padding(.horizontal, 12)
                     }
                 }
-                .background { commandReturnShortcut }
+                .agentCommandReturn { feed.commandReturn(serverContext: serverContext, delivery: .nextStep) }
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -254,7 +254,7 @@ struct AssistantView: View {
 
     private var feed: AgentChatFeed {
         let feed = chatFeed ?? feeds.feed(for: model)
-        feed.slotContent = { [model, serverContext] slot, feed in
+        feed.slotView = { [model, serverContext] slot, feed in
             AssistantChatSlots.content(slot, model: model, feed: feed, serverContext: serverContext)
         }
         return feed
@@ -278,38 +278,10 @@ struct AssistantView: View {
             minLines: 2,
             safety: $agentSafety,
             activeProviderIDString: $activeProviderIDString,
-            onSend: { sendIfPossible() },
+            onSend: { feed.send(serverContext: serverContext) },
             onAttach: attachCurrentContext,
             onOpenSettings: { openWindow(id: SettingsWindow.id) })
             .padding(10)
-    }
-
-    private func sendIfPossible(delivery: QueuedMessage.Delivery = .afterTurn) {
-        // 同步清空输入再异步发送，避免回车后「先全选再发」的一帧闪烁（与终端 Agent 一致）。
-        guard let text = model.takeDraft() else { return }
-        // 发出去了：滚到底、跟着回答走（之前往上翻着也一样）。
-        feed.willSend()
-        Task { await model.submit(text: text, serverContext: serverContext, delivery: delivery) }
-    }
-
-    /// 工作区 Agent 与终端 Agent 共用同一条 ⌘↵ 语义：待确认时优先运行命令，否则发送当前
-    /// 输入 —— Agent 忙碌时是「立即发送」：不打断，这一步跑完就送达（↩ 则排到整轮结束）。
-    private func handleCommandReturn() {
-        if let id = model.commandReturnTarget {
-            Task { await model.approveAndRun(id: id) }
-        } else {
-            sendIfPossible(delivery: .nextStep)
-        }
-    }
-
-    /// `UDToolCall` 只展示「⌘↵」提示；由容器统一注册真实快捷键，避免多张命令卡重复绑定。
-    private var commandReturnShortcut: some View {
-        Button("", action: handleCommandReturn)
-            .keyboardShortcut(.return, modifiers: .command)
-            .buttonStyle(.udPlain)
-            .opacity(0)
-            .frame(width: 0, height: 0)
-            .accessibilityHidden(true)
     }
 
     private func attachCurrentContext() {
@@ -597,7 +569,7 @@ private struct AssistantConversation: View {
                         .padding(EdgeInsets(top: 16, leading: 14, bottom: 10, trailing: 14))
                 }
             } else {
-                AgentTranscriptMetalMessages(transcript: feed, style: .agentSidebar)
+                AgentTranscriptMetalMessages(transcript: feed, style: .agentSidebar, behavior: .chat())
                     // 换了会话（载入、新对话）：重新打开，停在最后一条。
                     .id(model.messages.first?.id)
             }

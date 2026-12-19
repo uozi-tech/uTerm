@@ -1,5 +1,6 @@
 import AgentKit
 import Foundation
+import SwiftUI
 
 // Agent 输入区背后的编排：模型菜单、思考深度、发送 / 停止 / 排队的状态、上下文附加。
 // macOS（`AgentComposer`，画在 DesignKit 的 `UDAgentComposer` 上）与 iOS
@@ -277,4 +278,21 @@ extension AgentSafety {
 
     /// 菜单里从保守到放权排列（`allCases` 的声明顺序是历史遗留的 readAuto 在前）。
     nonisolated static let byAutonomy: [AgentSafety] = [.confirm, .readAuto, .auto]
+}
+
+// MARK: - ⌘↵
+
+extension View {
+    /// 整个 Agent 界面的 ⌘↵（`AgentChatFeed.commandReturn`）：一个看不见的按钮接快捷键。命令卡上只写「⌘↵」提示，
+    /// 由容器统一注册，几张卡不会重复绑定。
+    func agentCommandReturn(_ action: @escaping () -> Void) -> some View {
+        background {
+            Button("", action: action)
+                .keyboardShortcut(.return, modifiers: .command)
+                .buttonStyle(.plain)
+                .opacity(0)
+                .frame(width: 0, height: 0)
+                .accessibilityHidden(true)
+        }
+    }
 }

@@ -35,8 +35,6 @@ nonisolated struct AgentTranscriptDocument: Sendable {
         var codeBubbleWidth: @Sendable (String) -> Int = { _ in 0 }
         /// 读屏念你说的话之前的那个称呼。
         var you: String = "你"
-        /// 每段回答上面那一行说话人（聊天：「Agent」，宿主画的行内图，替代文字空的、选字拷不走）；空 = 没有（会话记录）。
-        var assistantSpeaker: String = ""
         /// 回答里的文件路径写成能点的链接（Mac 的控制台）。网址总是写成链接。
         var linksPaths = false
 
@@ -120,6 +118,8 @@ nonisolated struct AgentTranscriptDocument: Sendable {
     private var topBytes: Int { topPart.utf8.count }
     /// 每条消息在哪一行（第几行），工具组里的那几次调用还记着它在这一行里占哪一段（相对这一行的开头）；单条的为 nil = 整行。
     private var itemSpans: [String: (row: Int, range: Range<Int>?)]
+    /// 画成气泡的那几条写进原文的宽（`Labels.bubbleWidth`）。
+    private var bubbleWidths: [String: Int] = [:]
     /// 展开了哪些（键见 `AgentTranscriptDocument.openKey` / `AgentToolGroup.expansionKey`）。
     private(set) var expanded: Set<String>
     /// 一开始就展开（`AgentToolCall.startsOpen`）、又被用户收起的：重写这一行时不再弹开。
@@ -211,6 +211,12 @@ nonisolated struct AgentTranscriptDocument: Sendable {
         return rowStart..<max(rowStart, topBytes + starts[span.row + 1] - 2)
     }
 
+    /// 这一条的气泡：在源码里的那一段、框怎么从它在一栏里占的那一条算出来。没画成气泡的为 nil。
+    func bubbleBox(ofItem id: String) -> MarkdownRowBoxes.Box? {
+        guard let width = bubbleWidths[id], let range = textRange(ofItem: id) else { return nil }
+        return .init(range: range) { Self.bubbleFrame(textWidth: width, band: $0) }
+    }
+
     /// 换上顶上、底下那一行（读取中、出错、读完了……）。返回要换掉的几段，按给的顺序换（先底下、再顶上，前面的不挪后面的位置）。
     mutating func setEdges(_ new: Edges) -> [Edit] {
         guard new != edges else { return [] }
@@ -255,7 +261,9 @@ nonisolated struct AgentTranscriptDocument: Sendable {
         for index in first..<rows.count {
             for key in rowKeys[index] where keyRows[key] == index { keyRows[key] = nil }
             switch rows[index].entry {
-            case .item(let item): itemSpans[item.id] = nil
+            case .item(let item):
+                itemSpans[item.id] = nil
+                bubbleWidths[item.id] = nil
             case .tools(let group): for item in group.items { itemSpans[item.id] = nil }
             }
         }
@@ -292,6 +300,7 @@ nonisolated struct AgentTranscriptDocument: Sendable {
         switch rows[index].entry {
         case .item(let item):
             itemSpans[item.id] = (index, nil)
+            if writer.bubbleWidth > 0 { bubbleWidths[item.id] = writer.bubbleWidth }
         case .tools(let group):
             for item in group.items { itemSpans[item.id] = (index, writer.itemRanges[item.id]) }
         }
@@ -467,6 +476,8 @@ private nonisolated struct Writer {
     var spoken: [AgentTranscriptDocument.Spoken] = []
     /// 正在写工具组里的哪一项（读屏的项记在它名下）。
     private var currentItem: String?
+    /// 这一行的气泡写了多宽，0 = 不是气泡。
+    private(set) var bubbleWidth = 0
 
     /// 记下读屏的一段字。
     private mutating func speak(_ text: String, label: String = "", isMarkdown: Bool = false) {
@@ -487,13 +498,11 @@ private nonisolated struct Writer {
         case .userText(let value):
             let body = Markup.closingFences(value)
             let width = labels.bubbleWidth(value)
+            bubbleWidth = width
             text = width > 0 ? Markup.quote("[!\(AgentTranscriptDocument.bubbleType)\(width)]\n" + body) : Markup.quote(body)
             speak(value, label: labels.you, isMarkdown: true)
         case .assistantText(let value):
             text = MarkdownAutolink.markdown(Markup.closingFences(value), paths: labels.linksPaths)
-            if !labels.assistantSpeaker.isEmpty {
-                text = picture(AgentTranscriptArt(kind: .speaker, symbol: "sparkles", title: labels.assistantSpeaker)) + "\n\n" + text
-            }
             speak(value, isMarkdown: true)
         case .command(let command):
             // 放进你说的话那种气泡，等宽字。一行的是行内代码、贴身宽；几行的是代码块、一栏宽。

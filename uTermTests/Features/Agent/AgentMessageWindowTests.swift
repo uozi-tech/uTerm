@@ -32,6 +32,7 @@ final class AgentMessageWindowTests: XCTestCase {
         XCTAssertEqual(model.messages.count, 1000,
                        "视图不许动 model.messages —— 会话数据、持久化与模型上下文都靠它")
         let feed = AgentChatFeed(model: model)
+        feed.showsSpeaker = false
         var items = feed.items
         XCTAssertEqual(items.count, ChatTailWindow.pageSize, "一打开只交最近一页")
         XCTAssertEqual(items.first?.kind, .userText("message \(1000 - ChatTailWindow.pageSize)"))

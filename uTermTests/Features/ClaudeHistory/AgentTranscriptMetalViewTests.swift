@@ -448,7 +448,7 @@ final class AgentTranscriptMetalViewTests: XCTestCase {
             let window = host(view, size: NSSize(width: 900, height: 1300))
             defer { window.orderOut(nil) }
             var labels = AgentTranscriptDocument.Labels.plain
-            labels.bubbleWidth = { AgentTranscriptArtDrawing.bubbleWidth($0) }
+            labels.bubbleWidth = { [size = view.bodySize] in AgentTranscriptArtDrawing.bubbleWidth($0, bodySize: size) }
             var document = AgentTranscriptDocument(rows: AgentTranscriptLayout(items: snapshotItems()).rows,
                                                    expanded: ["p1.open", "out.open"], labels: labels,
                                                    subagents: ["s1": "general · 12 KB"],

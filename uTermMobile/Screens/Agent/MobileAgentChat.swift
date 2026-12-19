@@ -42,7 +42,7 @@ struct MobileAgentChat: View {
 
     @State private var addingProvider = false
     @State private var managingProviders = false
-    @State private var feeds = AgentChatFeedCache()
+    @State private var feeds = ChatFeedCache(make: AgentChatFeed.init(model:))
     @State private var sendCount = 0
     /// 活动 provider 的持久化选择（与 macOS 共用 key，可经 iCloud KVS 同步）。
     @AppStorage(DefaultsKey.activeProviderID) private var activeProviderIDString = ""
@@ -65,7 +65,8 @@ struct MobileAgentChat: View {
                         // 输入区挂成底部 bar：随键盘上浮，消息从它下面滚过（iOS 26 有边缘虚化）。
                         .mAgentBottomBar { bottomBar }
                 }
-                .background { commandReturnShortcut }
+                // 手机上忙着时 ⌘↵ 和发送键一样排队。
+                .agentCommandReturn { track(feed.commandReturn(serverContext: ctx, delivery: .afterTurn)) }
             }
         }
         // 与终端同一个工作面（Agent 与终端在同一条会话标签栏下切换，底色不跳）。
@@ -145,8 +146,6 @@ struct MobileAgentChat: View {
 
     // MARK: - 消息列表
 
-    private static let style = MarkdownDocumentStyle.mobileAgent
-
     /// 对话文档：你说的话不能点了编辑（原来就不能），长按气泡出「拷贝」「放回输入框」（同原来的气泡菜单）；出错了在末尾
     /// 加一行红字（同原来列表末尾的错误条）；回答上面不画说话人（原来就没有）。
     private var feed: AgentChatFeed {
@@ -154,12 +153,11 @@ struct MobileAgentChat: View {
         feed.allowsEditing = false
         feed.showsErrorLine = true
         feed.showsSpeaker = false
-        feed.bodySize = Self.style.resolvedBodySize
         feed.userMessageMenu = { [model, weak feed] message in
             [MarkdownMenuItem(title: String(localized: "拷贝")) { feed?.copyText(message.text) },
              MarkdownMenuItem(title: String(localized: "放回输入框")) { model.input = message.text }]
         }
-        feed.slotContent = { [model, tasks] slot, feed in MobileAgentSlots.content(slot, model: model, feed: feed, tasks: tasks) }
+        feed.slotView = { [model, tasks] slot, feed in MobileAgentSlots.content(slot, model: model, feed: feed, tasks: tasks) }
         return feed
     }
 
@@ -170,7 +168,7 @@ struct MobileAgentChat: View {
                 .scrollIndicators(.hidden)
                 .scrollDismissesKeyboard(.interactively)
         } else {
-            AgentTranscriptMetalMessages(transcript: feed, style: Self.style)
+            AgentTranscriptMetalMessages(transcript: feed, style: .mobileAgent, behavior: .chat(keyboardDismissOnDrag: .interactively))
                 // 换了会话（载入、新对话）：重新打开，停在最后一条。
                 .id(model.messages.first?.id)
                 .frame(maxHeight: .infinity)
@@ -237,30 +235,10 @@ struct MobileAgentChat: View {
         .mReadableColumn()
     }
 
-    /// 同步清空输入再异步提交——避免回车后「先全选再发」的闪烁。忙碌时由状态机入队。
-    private func send() {
-        guard let text = model.takeDraft() else { return }
-        sendCount += 1
-        // 自己发了一条：无论刚才翻到哪儿，都回到底部跟随。
-        feed.willSend()
-        tasks.add(Task { await model.submit(text: text, serverContext: ctx) })
-    }
+    private func send() { track(feed.send(serverContext: ctx)) }
 
-    /// 硬件键盘 ⌘↵：有待确认命令则运行最早那条，否则发送（与 macOS 同一语义）。
-    private func handleCommandReturn() {
-        if let id = model.commandReturnTarget {
-            tasks.add(Task { await model.approveAndRun(id: id) })
-        } else {
-            send()
-        }
-    }
-
-    private var commandReturnShortcut: some View {
-        Button("", action: handleCommandReturn)
-            .keyboardShortcut(.return, modifiers: .command)
-            .opacity(0)
-            .frame(width: 0, height: 0)
-            .accessibilityHidden(true)
+    private func track(_ task: Task<Void, Never>?) {
+        if let task { tasks.add(task) }
     }
 }
 

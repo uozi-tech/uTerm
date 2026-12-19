@@ -5,7 +5,7 @@ import SwiftUI
 
 /// 控制台的聊天整段画成一个 Metal 文档（`AgentTranscriptMetalMessages`）时的那一份 `AgentTranscriptFeed`（两端共用）：
 /// 把 `ConsoleChatItem` 换成记录的条目，管跟着末尾与「新消息」、视口上面还有没处理的卡片，接住长按菜单。
-/// 槽里画什么（卡片、附件、你的消息下面那一行）由平台给（`slotContent`）。
+/// 槽里画什么（卡片、附件、你的消息下面那一行）由平台给（`slotView`）。
 ///
 /// 每条换成：
 /// - 你的消息：字是文档里的气泡（能和别的消息一起选）；附件、下面那一行（回执、已编辑、时间、编辑 / 撤回、插进这一轮 /
@@ -14,7 +14,7 @@ import SwiftUI
 /// - 计划卡片、还没答的权限请求：一个槽（原来的卡片）；答过的权限、状态行：文档里一行淡字。
 @MainActor
 @Observable
-final class ConsoleChatFeed: AgentTranscriptFeed {
+final class ConsoleChatFeed: AgentTranscriptChatFeed {
     nonisolated enum Slot: Hashable, Sendable {
         case plan(String)
         case permission(String)
@@ -62,15 +62,13 @@ final class ConsoleChatFeed: AgentTranscriptFeed {
     /// 前面还有没同步过来的（iOS 只同步最近一页）：最上面一行「更早的记录在 Mac 上看」。
     private let hasEarlier: () -> Bool
     /// 平台给的：一个槽里画什么（第二个参数是那一条消息，来自载进来的那几条）。
-    @ObservationIgnored var slotContent: ((Slot, ConsoleChatItem) -> AnyView)?
+    @ObservationIgnored var slotView: ((Slot, ConsoleChatItem) -> AnyView)?
     /// 长按你的消息那个气泡时菜单里的项（iOS：拷贝文字 / 编辑 / 撤回）；给了它，气泡就是可点的框。
     @ObservationIgnored var userMessageMenu: ((ConsoleChatItem) -> [MarkdownMenuItem])?
     /// 长按 Claude 的消息时菜单里追加的项（iOS：拷贝文字）。
     @ObservationIgnored var claudeMessageMenu: ((ConsoleChatItem) -> [MarkdownMenuItem])?
     /// 状态行带不带时间（Mac 带，iOS 原来不带）。
     @ObservationIgnored var statusShowsTime = true
-    /// 文档的正文字号（你的消息按它量气泡宽）。
-    @ObservationIgnored var bodySize: CGFloat = 14
     /// 回复里的文件路径写成能点的链接（Mac：路径就在这台机器上，点了交给 `ConsoleLinkOpener`；iOS 打不开 Mac 上的文件）。
     @ObservationIgnored var linksPaths = false
 
@@ -80,12 +78,10 @@ final class ConsoleChatFeed: AgentTranscriptFeed {
     @ObservationIgnored private(set) var lastSeenID: String?
     /// 视口里看得见的几条（宿主报的可见范围换成消息编号）：「待你处理 ↑」只读它。
     let visibleRows = ConsoleVisibleRows()
-    @ObservationIgnored private var slots: Slots!
 
     init(items: @escaping () -> [ConsoleChatItem], hasEarlier: @escaping () -> Bool = { false }) {
         source = items
         self.hasEarlier = hasEarlier
-        slots = Slots(owner: self)
         lastSeenID = items().last?.id
     }
 
@@ -97,15 +93,8 @@ final class ConsoleChatFeed: AgentTranscriptFeed {
     /// 载进来的每条消息：它此刻的样子、换成的条目、第几次变（`slotVersion`：消息里随便哪一样变了都算，槽就换上新内容、重量高度）。
     @ObservationIgnored private var cache: [String: (message: ConsoleChatItem, items: [AgentTranscriptItem], revision: Int)] = [:]
 
-    /// 上一次拼条目时的最后一条：换成了你自己发的一条，不管翻到哪里都回到底部（同原来），在协调器看跟不跟之前定。
-    @ObservationIgnored private var lastMessageID: String?
-
     var items: [AgentTranscriptItem] {
         let messages = source()
-        if let last = messages.last, last.id != lastMessageID {
-            if lastMessageID != nil, last.role == .user { setFollowsTail(true) }
-            lastMessageID = last.id
-        }
         var items: [AgentTranscriptItem] = []
         items.reserveCapacity(messages.count * 2 + 1)
         let start = window.start(of: messages, id: \.id)
@@ -190,9 +179,21 @@ final class ConsoleChatFeed: AgentTranscriptFeed {
         }
     }
 
-    /// 自己发了一条：滚到底、跟着走。
-    func willSend() {
-        setFollowsTail(true)
+    /// 上一次换文档时的最后一条。
+    @ObservationIgnored private var lastMessageID: String?
+
+    /// 最后一条换成了你自己发的：不管翻到哪里都回到底部。在视图更新里叫，露在界面上的状态等这一轮过去再改。
+    func itemsWillChange() {
+        guard let last = source().last, last.id != lastMessageID else { return }
+        defer { lastMessageID = last.id }
+        guard lastMessageID != nil, last.role == .user else { return }
+        followsTail = true
+        lastSeenID = last.id
+        guard hasNewBelow else { return }
+        Task { @MainActor [weak self] in
+            guard let self, self.followsTail else { return }
+            self.hasNewBelow = false
+        }
     }
 
     /// 宿主报的视口里看得见的条目（文档的行）。
@@ -223,65 +224,35 @@ final class ConsoleChatFeed: AgentTranscriptFeed {
         }
     }
 
-    // MARK: 记录的接口里聊天用不到的
+    // MARK: 往前接
 
     /// 一打开只交最近一页消息，往上翻再往前接（`ChatTailWindow`，几个聊天共用）。
     @ObservationIgnored let window = ChatTailWindow()
 
     var reachedStart: Bool { window.start(of: source(), id: \.id) == 0 }
     func loadEarlier() async { window.loadEarlier(source(), id: \.id) }
-    var reachedEnd: Bool { true }
-    var isLoading: Bool { false }
-    var isLoadingLater: Bool { false }
-    var errorMessage: String? { nil }
-    var laterErrorMessage: String? { nil }
-    var highlightedItemID: String? { nil }
-    var focusGeneration: Int { 0 }
-    var subagentCount: Int { 0 }
-    var showsEmptyNote: Bool { false }
-    var keepsEndOnResize: Bool { true }
-    var endsWithSpacer: Bool { true }
-    /// 拖动记录一拖就收键盘（同原来 iOS 控制台的 `.immediately`：输入框挂在 safeAreaInset 里，跟着手指收要拖过整块
-    /// 输入区再滑进键盘才收得掉）。
-    var keyboardDismissOnDrag: AgentTranscriptKeyboardDismiss { .immediately }
-    /// 停下来时离底边这么近算「在底上」，接着跟（iOS 40；Mac 由视图设成 96）。
-    @ObservationIgnored var followTolerance: CGFloat = 40
     /// 有还没处理的卡片才要知道看得见哪几条（只有「待你处理 ↑」用）。
     var reportsVisibleRows: Bool { source().contains(where: ConsolePendingCards.needsAction) }
-    func loadLater() async {}
-    func subagentLink(for call: AgentToolCall) -> AgentSubagentLink? { nil }
-    func isGroupable(_ call: AgentToolCall) -> Bool { false }
 
     func documentLabels() -> AgentTranscriptDocument.Labels {
         var labels = AgentTranscriptDocument.Labels.current
-        let size = bodySize
-        labels.bubbleWidth = { AgentTranscriptArtDrawing.bubbleWidth($0, bodySize: size) }
-        labels.codeBubbleWidth = { AgentTranscriptArtDrawing.codeBubbleWidth($0) }
-        labels.assistantSpeaker = ""
         labels.linksPaths = linksPaths
         return labels
     }
 
     // MARK: 槽
 
-    var slotSource: (any MarkdownDocumentSlotSource)? { slots }
+    func slotContent(_ id: String) -> AnyView? {
+        guard let slot = Slot(id: id), let message = cache[slot.itemID]?.message else { return nil }
+        return slotView?(slot, message)
+    }
+
+    func slotVersion(_ id: String) -> Int {
+        Slot(id: id).flatMap { cache[$0.itemID]?.revision } ?? 0
+    }
 
     func message(_ id: String) -> ConsoleChatItem? {
         source().last { $0.id == id }
-    }
-
-    private final class Slots: MarkdownDocumentSlotSource {
-        unowned let owner: ConsoleChatFeed
-        init(owner: ConsoleChatFeed) { self.owner = owner }
-
-        func slotContent(_ id: String) -> AnyView? {
-            guard let slot = Slot(id: id), let message = owner.cache[slot.itemID]?.message else { return nil }
-            return owner.slotContent?(slot, message)
-        }
-
-        func slotVersion(_ id: String) -> Int {
-            Slot(id: id).flatMap { owner.cache[$0.itemID]?.revision } ?? 0
-        }
     }
 
     // MARK: 长按菜单
@@ -293,20 +264,13 @@ final class ConsoleChatFeed: AgentTranscriptFeed {
     }
 
     /// 你的消息那个气泡是可点的框（只为长按菜单：长按气泡只出菜单、不选字）。
-    func clickBoxes() -> (boxes: [(itemID: String, frame: @Sendable (CGRect) -> CGRect)], symbol: String, help: String)? {
+    func clickableItems() -> (itemIDs: [String], symbol: String, help: String)? {
         guard userMessageMenu != nil else { return nil }
-        let size = bodySize
-        var boxes: [(itemID: String, frame: @Sendable (CGRect) -> CGRect)] = []
         let messages = source()
-        for message in messages[window.start(of: messages, id: \.id)...]
-            where message.role == .user && message.recalled != true && !message.text.isEmpty
-            && (message.kind == .message || message.kind == .notify) {
-            let width = AgentTranscriptArtDrawing.bubbleWidth(message.text, bodySize: size)
-            let frame: @Sendable (CGRect) -> CGRect = { band in
-                AgentTranscriptDocument.bubbleFrame(textWidth: width, band: band)
-            }
-            boxes.append((itemID: Self.entryID(message.id, "text"), frame: frame))
-        }
-        return boxes.isEmpty ? nil : (boxes: boxes, symbol: "", help: "")
+        let ids = messages[window.start(of: messages, id: \.id)...].lazy.filter { message in
+            message.role == .user && message.recalled != true && !message.text.isEmpty
+                && (message.kind == .message || message.kind == .notify)
+        }.map { Self.entryID($0.id, "text") }
+        return (Array(ids), "", "")
     }
 }

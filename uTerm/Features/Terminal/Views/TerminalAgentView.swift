@@ -21,7 +21,7 @@ struct TerminalAgentView: View {
 
     // 同 `AssistantView`：会话历史只取最近 `ChatSessionQueries.recentLimit` 条。
     @Query(ChatSessionQueries.recent) private var sessions: [ChatSession]
-    @State private var feeds = AgentChatFeedCache()
+    @State private var feeds = ChatFeedCache(make: AgentChatFeed.init(model:))
 
     var body: some View {
         Group {
@@ -33,7 +33,7 @@ struct TerminalAgentView: View {
                     conversation
                     composer
                 }
-                .background { commandReturnShortcut }
+                .agentCommandReturn { feed.commandReturn(serverContext: serverContext, delivery: .nextStep) }
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -81,7 +81,7 @@ struct TerminalAgentView: View {
     private var feed: AgentChatFeed {
         let feed = chatFeed ?? feeds.feed(for: model)
         feed.allowsEditing = false
-        feed.slotContent = { [model] slot, feed in TerminalAgentSlots.content(slot, model: model, feed: feed) }
+        feed.slotView = { [model] slot, feed in TerminalAgentSlots.content(slot, model: model, feed: feed) }
         return feed
     }
 
@@ -95,7 +95,7 @@ struct TerminalAgentView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .padding(.horizontal, 24)
         } else {
-            AgentTranscriptMetalMessages(transcript: feed, style: .terminalAgent)
+            AgentTranscriptMetalMessages(transcript: feed, style: .terminalAgent, behavior: .chat())
                 // 换了会话（载入、新对话）：重新打开，停在最后一条。
                 .id(model.messages.first?.id)
                 .frame(maxHeight: .infinity)
@@ -164,7 +164,7 @@ struct TerminalAgentView: View {
                 minLines: 3,
                 safety: $safety,
                 activeProviderIDString: $activeProviderIDString,
-                onSend: { sendInput() },
+                onSend: { feed.send(serverContext: serverContext) },
                 onAttach: attachContext,
                 onOpenSettings: onOpenSettings)
         }
@@ -175,34 +175,6 @@ struct TerminalAgentView: View {
 
     private func attachContext() {
         model.appendContext(serverContext)
-    }
-
-    /// 发送当前输入：**同步**清空输入再异步发送 —— 避免回车后「先全选再发」的闪烁。
-    private func sendInput(delivery: QueuedMessage.Delivery = .afterTurn) {
-        guard let text = model.takeDraft() else { return }
-        // 发出去了：滚到底、跟着回答走（之前往上翻着也一样）。
-        feed.willSend()
-        Task { await model.submit(text: text, serverContext: serverContext, delivery: delivery) }
-    }
-
-    /// ⌘↵：有待确认命令则运行首个 pending；否则发送当前输入 —— Agent 忙碌时是「立即发送」
-    /// （不打断，这一步跑完就送达；↩ 则排到整轮结束）。
-    private func handleCommandReturn() {
-        if let id = model.commandReturnTarget {
-            Task { await model.approveAndRun(id: id) }
-        } else {
-            sendInput(delivery: .nextStep)
-        }
-    }
-
-    /// 承载 ⌘↵ 快捷键的 0 尺寸隐藏按钮（命令卡「运行 ⌘↵」/ 回车发送都靠它）。
-    private var commandReturnShortcut: some View {
-        Button("", action: handleCommandReturn)
-            .keyboardShortcut(.return, modifiers: .command)
-            .buttonStyle(.udPlain)
-            .opacity(0)
-            .frame(width: 0, height: 0)
-            .accessibilityHidden(true)
     }
 
     private var sessionMenuItems: [UDMenuItem] {

@@ -21,6 +21,7 @@ struct AgentTranscriptMetalMessages: View {
     var onOpenSubagent: (AgentSubagentLink) -> Void = { _ in }
     /// nil = 会话记录的样子（`MarkdownDocumentStyle.transcript`）。
     var style: MarkdownDocumentStyle?
+    var behavior = AgentTranscriptBehavior.transcript
     /// 宿主视图（「有新消息」、测试；聊天发出一条后滚到底）。
     var control: AgentTranscriptMetalControl?
     @State private var ownControl = AgentTranscriptMetalControl()
@@ -31,15 +32,16 @@ struct AgentTranscriptMetalMessages: View {
         ZStack(alignment: .bottom) {
             AgentTranscriptMetalRepresentable(transcript: transcript, items: transcript.items,
                                               subagentCount: transcript.subagentCount,
-                                              edges: Self.edges(of: transcript),
+                                              edges: Self.edges(of: transcript, behavior: behavior),
                                               highlightedItemID: transcript.highlightedItemID,
                                               focusGeneration: transcript.focusGeneration,
-                                              style: style, control: control, onOpenSubagent: onOpenSubagent)
+                                              style: style, behavior: behavior, control: control,
+                                              onOpenSubagent: onOpenSubagent)
                 #if os(iOS)
                 // 会话记录：字滚到 Home 条下面（同之前的 SwiftUI 列表），不在底下空一截；视图自己按安全区留出最后一行的位置。
                 // 聊天不这样：底下是输入区（`safeAreaInset` / `safeAreaBar`），它的高度不会变成这个视图的安全区，
                 // 铺到它下面最后几条就被输入区盖住；视图摆在输入区上面，输入区、键盘一变视图跟着变高变矮（停在底上的留在底上）。
-                .ignoresSafeArea(.container, edges: transcript.keepsEndOnResize ? [] : .bottom)
+                .ignoresSafeArea(.container, edges: behavior.underlapsBottomSafeArea ? .bottom : [])
                 #endif
             // 胶囊在安全区里面。
             if transcript.hasNewBelow {
@@ -54,7 +56,7 @@ struct AgentTranscriptMetalMessages: View {
     }
 
     /// 最上、最下那一行：出错重试、读取中、「加载更早 / 更晚的消息」、没有可显示的消息。
-    static func edges(of transcript: any AgentTranscriptFeed) -> AgentTranscriptDocument.Edges {
+    static func edges(of transcript: any AgentTranscriptFeed, behavior: AgentTranscriptBehavior) -> AgentTranscriptDocument.Edges {
         var edges = AgentTranscriptDocument.Edges()
         if let error = transcript.errorMessage {
             edges.top = AgentTranscriptArt(kind: .edge, symbol: "", title: String(localized: "重试"), subtitle: error,
@@ -73,11 +75,11 @@ struct AgentTranscriptMetalMessages: View {
                                                   subtitle: transcript.laterErrorMessage ?? "",
                                                   key: AgentTranscriptDocument.laterKey)
             }
-        } else if transcript.showsEmptyNote, transcript.reachedStart, transcript.errorMessage == nil,
+        } else if behavior.showsEmptyNote, transcript.reachedStart, transcript.errorMessage == nil,
                   !transcript.items.contains(where: \.isDisplayed) {
             edges.bottom = AgentTranscriptArt(kind: .edge, symbol: "", title: String(localized: "这个会话里没有可显示的消息。"),
                                               isNote: true)
-        } else if transcript.endsWithSpacer {
+        } else if behavior.endsWithSpacer {
             edges.bottom = AgentTranscriptArt(kind: .spacer, symbol: "", title: "")
         }
         return edges
@@ -109,6 +111,7 @@ private struct AgentTranscriptMetalRepresentable: TranscriptViewRepresentable {
     let highlightedItemID: String?
     let focusGeneration: Int
     let style: MarkdownDocumentStyle?
+    let behavior: AgentTranscriptBehavior
     let control: AgentTranscriptMetalControl
     let onOpenSubagent: (AgentSubagentLink) -> Void
     @Environment(\.openURL) private var openURL
@@ -136,6 +139,18 @@ private struct AgentTranscriptMetalRepresentable: TranscriptViewRepresentable {
         view.onBoxClick = { [weak coordinator] offset in coordinator?.clicked(atByte: offset) }
         view.menuItems = { [weak coordinator] offset in coordinator?.menuItems(atByte: offset) ?? [] }
         view.rowBoxes = { [weak coordinator] in coordinator?.rowBoxes() }
+        view.keepsEndOnResize = behavior.keepsEndOnResize
+        view.followTolerance = behavior.followTolerance
+        view.trimsLastBlock = behavior.endsWithSpacer
+        if behavior.countsFollowingAsAtEnd { view.isFollowingEnd = { [weak coordinator] in coordinator?.followsTail ?? false } }
+        #if os(iOS)
+        view.onBodySizeChange = { [weak coordinator] in coordinator?.bodySizeChanged() }
+        switch behavior.keyboardDismissOnDrag {
+        case .never: view.keyboardDismissMode = .none
+        case .interactively: view.keyboardDismissMode = .interactive
+        case .immediately: view.keyboardDismissMode = .onDrag
+        }
+        #endif
         coordinator.view = view
         control.view = view
         control.revealItem = { [weak coordinator] id in coordinator?.reveal(itemID: id) }
@@ -175,25 +190,13 @@ private struct AgentTranscriptMetalRepresentable: TranscriptViewRepresentable {
             view.keepsEndOnGrowth = isNew ? transcript.reachedEnd : reachedEnd
             if isNew {
                 view.slotSource = transcript.slotSource
-                view.keepsEndOnResize = transcript.keepsEndOnResize
-                view.followTolerance = transcript.followTolerance
-                // 聊天（垫了底的）：页面在垫底的那一点的顶上收尾，最后一条下面紧挨着输入区。
-                view.trimsLastBlock = transcript.endsWithSpacer
-                // 聊天才这样（会话记录从命中处打开、往后一页页读时不能被拉到底）。
-                view.isFollowingEnd = transcript.keepsEndOnResize ? { [weak transcript] in transcript?.followsTail ?? false } : { false }
-                #if os(iOS)
-                switch transcript.keyboardDismissOnDrag {
-                case .never: view.keyboardDismissMode = .none
-                case .interactively: view.keyboardDismissMode = .interactive
-                case .immediately: view.keyboardDismissMode = .onDrag
-                }
-                #endif
                 slotVersions = [:]
             }
             let changedFrom = isNew ? 0 : Self.firstDifference(self.items, items)
             if isNew || changedFrom != nil || subagentCount != self.subagentCount {
                 let start = CACurrentMediaTime()
                 defer { view.updateDurations.append((CACurrentMediaTime() - start) * 1000) }
+                transcript.itemsWillChange()
                 let follows = !isNew && reachedEnd && transcript.followsTail
                 let subagentsChanged = subagentCount != self.subagentCount
                 self.subagentCount = subagentCount
@@ -239,7 +242,7 @@ private struct AgentTranscriptMetalRepresentable: TranscriptViewRepresentable {
                 }
                 if !handled {
                     let document = AgentTranscriptDocument(rows: layout.rows, expanded: expanded, closed: closed,
-                                                           labels: transcript.documentLabels(),
+                                                           labels: labels(for: transcript, in: view),
                                                            subagents: subagentEntries(items, transcript: transcript), edges: edges)
                     let keeping = isNew ? nil : self.document.flatMap { $0.anchor(whenBecoming: document) }
                     self.document = document
@@ -385,12 +388,35 @@ private struct AgentTranscriptMetalRepresentable: TranscriptViewRepresentable {
             return transcript?.menuItems(itemID: itemID) ?? []
         }
 
-        /// 悬停露小图标的那几条在文档里的位置。
+        var followsTail: Bool { transcript?.followsTail ?? false }
+
+        /// 拼文档用的字，气泡按这份文档的正文字号量宽。
+        private func labels(for transcript: any AgentTranscriptFeed, in view: AgentTranscriptMetalView) -> AgentTranscriptDocument.Labels {
+            var labels = transcript.documentLabels()
+            let size = view.bodySize
+            labels.bubbleWidth = { AgentTranscriptArtDrawing.bubbleWidth($0, bodySize: size) }
+            labels.codeBubbleWidth = { AgentTranscriptArtDrawing.codeBubbleWidth($0, bodySize: size) }
+            return labels
+        }
+
+        #if os(iOS)
+        /// 「文字大小」变了：气泡的宽写在文档里，按新字号重拼一遍。
+        func bodySizeChanged() {
+            guard let view, let transcript, let layout, let old = document else { return }
+            let document = AgentTranscriptDocument(rows: layout.rows, expanded: old.expanded, closed: old.closed,
+                                                   labels: labels(for: transcript, in: view), subagents: old.subagents,
+                                                   edges: old.edges)
+            self.document = document
+            view.setMarkdown(document.markdown, isNewDocument: false, scrollsToEnd: reachedEnd && transcript.followsTail)
+            view.markedRange = highlightedItemID.flatMap(document.range(ofItem:))
+            view.refreshRowBoxes()
+        }
+        #endif
+
+        /// 可点的那几条的气泡在文档里的位置。
         func rowBoxes() -> MarkdownRowBoxes? {
-            guard let document, let spec = transcript?.clickBoxes() else { return nil }
-            let boxes = spec.boxes.compactMap { box in
-                document.textRange(ofItem: box.itemID).map { MarkdownRowBoxes.Box(range: $0, frame: box.frame) }
-            }
+            guard let document, let spec = transcript?.clickableItems() else { return nil }
+            let boxes = spec.itemIDs.compactMap(document.bubbleBox(ofItem:))
             return MarkdownRowBoxes(boxes: boxes.sorted { $0.range.lowerBound < $1.range.lowerBound },
                                     symbol: spec.symbol, help: spec.help)
         }

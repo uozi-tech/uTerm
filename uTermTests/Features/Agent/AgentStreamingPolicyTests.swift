@@ -133,7 +133,7 @@ final class AgentStreamingPolicyTests: XCTestCase {
         model.load(session)
         let feed = AgentChatFeed(model: model)
         let items = feed.items
-        XCTAssertEqual(items.map(\.kind).count, 3, "\(items.map(\.kind))")
+        XCTAssertEqual(items.map(\.kind).count, 4, "\(items.map(\.kind))")
         XCTAssertFalse(items.contains { if case .slot = $0.kind { return true } else { return false } },
                        "结算了的空消息不该有「思考中」")
         XCTAssertTrue(items.contains { $0.kind == .assistantText("答") })

@@ -38,3 +38,24 @@ final class ConsoleVisibleRows {
         if ids != self.ids { self.ids = ids }
     }
 }
+
+/// 顶部的「↑ 待你处理：N」：视口上面还有等你处理的卡片时出现，点一下到最近的那张。只有它读看得见的行。
+/// 胶囊的样子各平台一份（`ConsoleJumpPill`）。
+struct ConsolePendingCardsJump: View {
+    let feed: ConsoleChatFeed
+    let jump: (String) -> Void
+
+    var body: some View {
+        let above = feed.pendingAbove
+        ZStack {
+            if let nearest = above.first {
+                ConsoleJumpPill(systemImage: "arrow.up", action: { jump(nearest) }) {
+                    Text("待你处理：\(above.count)", comment: "控制台聊天：视口上面还有几张没处理的卡片，点了跳过去")
+                }
+                .padding(.top, 10)
+                .transition(.opacity.combined(with: .move(edge: .top)))
+            }
+        }
+        .animation(.easeOut(duration: 0.15), value: above.isEmpty)
+    }
+}

@@ -181,7 +181,7 @@ final class ConsoleChatDocumentTests: XCTestCase {
         var plan = ConsoleChatItem(id: "p1", role: .claude, kind: .plan, text: "", plan: plan("P1"))
         let feed = ConsoleChatFeed(items: { [item, plan] })
         var shown: [String] = []
-        feed.slotContent = { slot, message in
+        feed.slotView = { slot, message in
             if case .footer = slot { shown.append(message.text) }
             return AnyView(EmptyView())
         }

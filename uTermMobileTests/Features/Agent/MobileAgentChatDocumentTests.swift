@@ -167,6 +167,25 @@ final class MobileAgentChatDocumentTests: XCTestCase {
         XCTAssertLessThan(gap, 20, "最后一条下面空了一大截")
     }
 
+    /// 改了「文字大小」，气泡的宽按新字号重量：宽写在文档里，不重拼的话字大了、气泡还是原来那么宽，一行折成两行。
+    func testBubbleFollowsTheTextSize() async throws {
+        defer { MobileProbeWindow.closeAll() }
+        let fixture = try makeFixture(history: [("user", "看一下磁盘"), ("assistant", "好。")])
+        defer { fixture.model.dispose() }
+        let view = try await documentView(fixture)
+        func written() -> Int? {
+            view.sourceText.firstMatch(of: /uterm-you-(\d+)/).flatMap { Int($0.1) }
+        }
+        let size = view.bodySize, before = try XCTUnwrap(written())
+        XCTAssertEqual(before, AgentTranscriptArtDrawing.bubbleWidth("看一下磁盘", bodySize: size))
+        let window = try XCTUnwrap(fixture.rig.window)
+        window.traitOverrides.preferredContentSizeCategory = .accessibilityLarge
+        defer { window.traitOverrides.remove(UITraitPreferredContentSizeCategory.self) }
+        await waitUntil { fixture.rig.layout(); return view.bodySize > size && written() != before }
+        XCTAssertGreaterThan(view.bodySize, size, "前提：字号跟着变大")
+        XCTAssertEqual(written(), AgentTranscriptArtDrawing.bubbleWidth("看一下磁盘", bodySize: view.bodySize))
+    }
+
     func testErrorLineAppearsAtTheEnd() async throws {
         defer { MobileProbeWindow.closeAll() }
         let fixture = try makeFixture(history: [("user", "你好"), ("assistant", "你好，有什么要做的？")], choosesModel: false)

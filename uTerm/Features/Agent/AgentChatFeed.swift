@@ -1,15 +1,11 @@
+import AgentKit
 import Foundation
 import Observation
 import SwiftUI
-#if canImport(AppKit)
-import AppKit
-#else
-import UIKit
-#endif
 
 /// 聊天（`AssistantModel`）整段画成一个 Metal 文档（`AgentTranscriptMetalMessages`）时的那一份 `AgentTranscriptFeed`：
 /// 把消息换成记录的条目，管跟着末尾与「有新消息」，接住点击、右键、读屏、键。两端共用的逻辑；槽里画什么（审批卡、
-/// 思考中、正在编辑的一条）由平台给（`slotContent`）。
+/// 思考中、正在编辑的一条）由平台给（`slotView`）。
 ///
 /// 每条消息换成：
 /// - 你说的话：气泡（文档里的字，能和别的消息一起选）；正在编辑的那一条换成一个槽（输入框、取消、重发）。
@@ -18,7 +14,7 @@ import UIKit
 ///   还要人处理的（待确认、运行中）是一个槽，里面是原来的卡片（运行 ⌘↵、跳过、AI 审批的说明、转圈）。
 @MainActor
 @Observable
-final class AgentChatFeed: AgentTranscriptFeed {
+final class AgentChatFeed: AgentTranscriptChatFeed {
     /// 槽里放的东西。
     nonisolated enum Slot: Hashable, Sendable {
         /// 正在编辑的那一条你说的话（消息 ID）。
@@ -46,18 +42,9 @@ final class AgentChatFeed: AgentTranscriptFeed {
 
     let model: AssistantModel
     /// 平台给的：一个槽里画什么。这一份 feed 当参数给进去：闭包存在它身上，抓住它就放不掉了。
-    @ObservationIgnored var slotContent: ((Slot, AgentChatFeed) -> AnyView)?
+    @ObservationIgnored var slotView: ((Slot, AgentChatFeed) -> AnyView)?
     /// 拷贝一段字（右键「拷贝命令」）；测试换成自己的，不动用户的剪贴板。
-    @ObservationIgnored var copyText: (String) -> Void = { text in
-        #if canImport(AppKit)
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(text, forType: .string)
-        #else
-        UIPasteboard.general.string = text
-        #endif
-    }
-    /// 文档的正文字号（你说的话按它量气泡宽）。
-    @ObservationIgnored var bodySize: CGFloat = 13
+    @ObservationIgnored var copyText: (String) -> Void = { AgentHistoryPasteboard.copy($0) }
     /// 你说的话能不能点了就地编辑重发（Mac 侧栏能；终端窗口的 Agent、iOS 不能）。
     @ObservationIgnored var allowsEditing = true
     /// 长按你说的话那个气泡时菜单里的项（iOS：「拷贝」「放回输入框」）；给了它，气泡就是可点的框（宿主按框认长按）。
@@ -71,11 +58,9 @@ final class AgentChatFeed: AgentTranscriptFeed {
     /// 正在编辑的那条你说的话里输入框的字（槽拆了再建，字还在）。
     var editDrafts: [UUID: String] = [:]
     @ObservationIgnored private(set) var followsTail = true
-    @ObservationIgnored private var slots: Slots!
 
     init(model: AssistantModel) {
         self.model = model
-        slots = Slots(owner: self)
     }
 
     // MARK: 条目
@@ -106,7 +91,7 @@ final class AgentChatFeed: AgentTranscriptFeed {
                 items += cached.items
                 continue
             }
-            let fresh = Self.items(of: message, streamingTail: streamingTail, editing: isEditing)
+            let fresh = Self.items(of: message, streamingTail: streamingTail, editing: isEditing, showsSpeaker: showsSpeaker)
             itemCache[message.id] = CachedItems(message: message, streamingTail: streamingTail, editing: isEditing,
                                                 items: fresh)
             items += fresh
@@ -123,7 +108,7 @@ final class AgentChatFeed: AgentTranscriptFeed {
         return items
     }
 
-    static func items(of message: ChatMessage, streamingTail: Bool, editing: Bool) -> [AgentTranscriptItem] {
+    static func items(of message: ChatMessage, streamingTail: Bool, editing: Bool, showsSpeaker: Bool) -> [AgentTranscriptItem] {
         let key = message.id.uuidString
         switch message.role {
         case .user:
@@ -132,6 +117,10 @@ final class AgentChatFeed: AgentTranscriptFeed {
         case .assistant:
             var items: [AgentTranscriptItem] = []
             if !message.text.isEmpty {
+                if showsSpeaker {
+                    items.append(AgentTranscriptItem(id: key + ".speaker", kind: .speaker(.init(text: String(localized: "Agent"),
+                                                                                                symbol: "sparkles"))))
+                }
                 items.append(AgentTranscriptItem(id: key + ".text", kind: .assistantText(message.text)))
             } else if streamingTail {
                 items.append(AgentTranscriptItem(id: key + ".thinking", kind: .slot(Slot.thinking(message.id).id)))
@@ -203,7 +192,22 @@ final class AgentChatFeed: AgentTranscriptFeed {
         setFollowsTail(true)
     }
 
-    // MARK: 记录的接口里聊天用不到的
+    /// 把输入框里的发出去：同步清空、再异步提交（回车之后不闪一下「全选再发」）。没有可发的返回 nil。
+    @discardableResult
+    func send(serverContext: String, delivery: QueuedMessage.Delivery = .afterTurn) -> Task<Void, Never>? {
+        guard let text = model.takeDraft() else { return nil }
+        willSend()
+        return Task { [model] in await model.submit(text: text, serverContext: serverContext, delivery: delivery) }
+    }
+
+    /// ⌘↵：有待确认的命令就运行最早那条，没有就发送。`delivery`：Mac 忙着时是「立即发送」（这一步跑完就送达，↩ 才排到整轮结束）。
+    @discardableResult
+    func commandReturn(serverContext: String, delivery: QueuedMessage.Delivery) -> Task<Void, Never>? {
+        guard let id = model.commandReturnTarget else { return send(serverContext: serverContext, delivery: delivery) }
+        return Task { [model] in await model.approveAndRun(id: id) }
+    }
+
+    // MARK: 往前接
 
     /// 一打开只交最近一页消息，往上翻再往前接（`ChatTailWindow`，几个聊天共用）。
     @ObservationIgnored let window = ChatTailWindow()
@@ -211,37 +215,18 @@ final class AgentChatFeed: AgentTranscriptFeed {
     var reachedStart: Bool { window.start(of: model.messages, id: \.id.uuidString) == 0 }
     func loadEarlier() async { window.loadEarlier(model.messages, id: \.id.uuidString) }
 
-    var reachedEnd: Bool { true }
-    var isLoading: Bool { false }
-    var isLoadingLater: Bool { false }
-    var errorMessage: String? { nil }
-    var laterErrorMessage: String? { nil }
-    var highlightedItemID: String? { nil }
-    var focusGeneration: Int { 0 }
-    var subagentCount: Int { 0 }
-    var showsEmptyNote: Bool { false }
-    var keepsEndOnResize: Bool { true }
-    var endsWithSpacer: Bool { true }
-    var keyboardDismissOnDrag: AgentTranscriptKeyboardDismiss { .interactively }
-    func loadLater() async {}
-    func subagentLink(for call: AgentToolCall) -> AgentSubagentLink? { nil }
-    func isGroupable(_ call: AgentToolCall) -> Bool { false }
-
-    func documentLabels() -> AgentTranscriptDocument.Labels {
-        var labels = AgentTranscriptDocument.Labels.current
-        let size = bodySize
-        labels.bubbleWidth = { AgentTranscriptArtDrawing.bubbleWidth($0, bodySize: size) }
-        labels.codeBubbleWidth = { AgentTranscriptArtDrawing.codeBubbleWidth($0) }
-        labels.assistantSpeaker = showsSpeaker ? String(localized: "Agent") : ""
-        return labels
-    }
-
     // MARK: 槽
 
-    var slotSource: (any MarkdownDocumentSlotSource)? { slots }
+    func slotContent(_ id: String) -> AnyView? {
+        Slot(id: id).flatMap { slotView?($0, self) }
+    }
+
+    func slotVersion(_ id: String) -> Int {
+        Slot(id: id).map(slotVersion) ?? 0
+    }
 
     /// 槽的内容版本：卡片换了状态（待确认 → 运行中）、审批的说明变了，重量高度。
-    func slotVersion(_ slot: Slot) -> Int {
+    private func slotVersion(_ slot: Slot) -> Int {
         switch slot {
         case .tool(let id):
             guard let call = toolCall(id) else { return 0 }
@@ -264,21 +249,6 @@ final class AgentChatFeed: AgentTranscriptFeed {
             if let call = message.toolCalls.first(where: { $0.id == id }) { return call }
         }
         return nil
-    }
-
-    private final class Slots: MarkdownDocumentSlotSource {
-        unowned let owner: AgentChatFeed
-        init(owner: AgentChatFeed) { self.owner = owner }
-
-        func slotContent(_ id: String) -> AnyView? {
-            guard let slot = Slot(id: id) else { return nil }
-            return owner.slotContent?(slot, owner)
-        }
-
-        func slotVersion(_ id: String) -> Int {
-            guard let slot = Slot(id: id) else { return 0 }
-            return owner.slotVersion(slot)
-        }
     }
 
     // MARK: 点、右键、悬停、读屏
@@ -331,23 +301,13 @@ final class AgentChatFeed: AgentTranscriptFeed {
 
     /// 你说的话各自那个气泡是可点的框：点气泡里进编辑，悬停露铅笔；手机上长按气泡出 `userMessageMenu`。气泡外的空白、
     /// 只为取消选区的那一下都不算。
-    func clickBoxes() -> (boxes: [(itemID: String, frame: @Sendable (CGRect) -> CGRect)], symbol: String, help: String)? {
+    func clickableItems() -> (itemIDs: [String], symbol: String, help: String)? {
         let editable = canEdit
         guard editable || userMessageMenu != nil else { return nil }
-        let size = bodySize
-        var boxes: [(itemID: String, frame: @Sendable (CGRect) -> CGRect)] = []
         let messages = model.messages
-        for message in messages[window.start(of: messages, id: \.id.uuidString)...]
-            where message.role == .user && message.id != model.editingMessageID {
-            let width = AgentTranscriptArtDrawing.bubbleWidth(message.text, bodySize: size)
-            let frame: @Sendable (CGRect) -> CGRect = { band in
-                AgentTranscriptDocument.bubbleFrame(textWidth: width, band: band)
-            }
-            boxes.append((itemID: message.id.uuidString, frame: frame))
-        }
-        guard !boxes.isEmpty else { return nil }
-        return editable ? (boxes: boxes, symbol: "pencil", help: String(localized: "点击编辑并重发"))
-            : (boxes: boxes, symbol: "", help: "")
+        let ids = messages[window.start(of: messages, id: \.id.uuidString)...].lazy
+            .filter { $0.role == .user && $0.id != self.model.editingMessageID }.map(\.id.uuidString)
+        return (Array(ids), editable ? "pencil" : "", editable ? String(localized: "点击编辑并重发") : "")
     }
 
     static let editKeyPrefix = "chat-edit:"
@@ -364,18 +324,5 @@ final class AgentChatFeed: AgentTranscriptFeed {
         guard key.hasPrefix(Self.editKeyPrefix) else { return false }
         if let id = UUID(uuidString: String(key.dropFirst(Self.editKeyPrefix.count))) { beginEditing(id) }
         return true
-    }
-}
-
-/// 界面每次重算时拿同一份 `AgentChatFeed`（跟随状态、编辑草稿在它身上）；换了模型才换一份。
-@MainActor
-final class AgentChatFeedCache {
-    private var feed: AgentChatFeed?
-
-    func feed(for model: AssistantModel) -> AgentChatFeed {
-        if let feed, feed.model === model { return feed }
-        let feed = AgentChatFeed(model: model)
-        self.feed = feed
-        return feed
     }
 }

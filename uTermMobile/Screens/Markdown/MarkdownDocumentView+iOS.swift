@@ -95,6 +95,11 @@ class MarkdownDocumentView: UIView {
     /// 可点的框（同 Mac；手机上没有悬停，只接点按）。
     var rowBoxes: (() -> MarkdownRowBoxes?)?
 
+    /// 正文现在多大（跟着「文字大小」）。
+    var bodySize: CGFloat { style.bodySize(in: traitCollection) }
+    /// 「文字大小」变了：写进文档里的宽要用处按新字号重算。
+    var onBodySizeChange: (() -> Void)?
+
     /// 画成什么样（字号、栏宽、颜色、代码配色）。改了下一次排版时交给核心。
     var style: MarkdownDocumentStyle {
         didSet {
@@ -224,8 +229,9 @@ class MarkdownDocumentView: UIView {
         scrollView.panGestureRecognizer.require(toFail: pan)
         addInteraction(editMenu)
         registerForTraitChanges([UITraitUserInterfaceStyle.self, UITraitPreferredContentSizeCategory.self]) {
-            (view: MarkdownDocumentView, _: UITraitCollection) in
+            (view: MarkdownDocumentView, old: UITraitCollection) in
             view.appearanceChanged()
+            if old.preferredContentSizeCategory != view.traitCollection.preferredContentSizeCategory { view.onBodySizeChange?() }
         }
         giveStyleToCore()
         isAccessibilityElement = false

@@ -280,21 +280,22 @@ private struct MobileConsoleBanner: View {
 /// 长按：Claude 的消息在选字的菜单里多一项「拷贝文字」（整条）；你的消息长按气泡出「拷贝文字 / 编辑 / 撤回」（同原来的菜单）。
 struct MobileConsoleTranscript: View {
     let chat: ConsoleRemoteChat
-    @State private var feeds = MobileConsoleFeedCache()
+    @State private var feeds = ChatFeedCache { (chat: ConsoleRemoteChat) in
+        ConsoleChatFeed(items: { [weak chat] in chat?.items ?? [] }, hasEarlier: { [weak chat] in chat?.hasEarlier ?? false })
+    }
     @State private var control = AgentTranscriptMetalControl()
     @State private var editing: ConsoleChatItem?
 
     /// 停下来时离底部这么近算「在底部」，接着跟。
     nonisolated static let followTolerance: CGFloat = 40
 
-    private static let style = MarkdownDocumentStyle.consoleMobile
+    /// 一拖就收键盘：输入框挂在 safeAreaInset 里，跟着手指收要拖过整块输入区再滑进键盘才收得掉。
+    static let behavior = AgentTranscriptBehavior.chat(followTolerance: followTolerance, keyboardDismissOnDrag: .immediately)
 
     private var feed: ConsoleChatFeed {
         let feed = feeds.feed(for: chat)
         feed.statusShowsTime = false
-        feed.followTolerance = Self.followTolerance
-        feed.bodySize = Self.style.resolvedBodySize
-        feed.slotContent = { [chat] slot, item in MobileConsoleSlots.content(slot, item: item, chat: chat) }
+        feed.slotView = { [chat] slot, item in MobileConsoleSlots.content(slot, item: item, chat: chat) }
         feed.claudeMessageMenu = { item in
             [MarkdownMenuItem(title: String(localized: "拷贝文字")) { AgentHistoryPasteboard.copy(item.text) }]
         }
@@ -316,10 +317,10 @@ struct MobileConsoleTranscript: View {
                     .scrollDismissesKeyboard(.immediately)
             } else {
                 let feed = feed
-                AgentTranscriptMetalMessages(transcript: feed, style: Self.style, control: control)
+                AgentTranscriptMetalMessages(transcript: feed, style: .consoleMobile, behavior: Self.behavior, control: control)
                     // 上面还有等你处理的卡片（计划没批完、权限没答）：顶部给个「待你处理 ↑」，点一下到最近的那张（同 Mac）。
                     .overlay(alignment: .top) {
-                        MobileConsolePendingCardsJump(feed: feed) { id in feed.jump(toCard: id) { control.reveal(itemID: $0) } }
+                        ConsolePendingCardsJump(feed: feed) { id in feed.jump(toCard: id) { control.reveal(itemID: $0) } }
                     }
             }
         }
@@ -346,56 +347,18 @@ struct MobileConsoleTranscript: View {
     }
 }
 
-/// 界面每次重算时拿同一份 `ConsoleChatFeed`；换了控制台才换一份。
-@MainActor
-final class MobileConsoleFeedCache {
-    private var feed: ConsoleChatFeed?
-    private weak var chat: ConsoleRemoteChat?
-
-    func feed(for chat: ConsoleRemoteChat) -> ConsoleChatFeed {
-        if let feed, self.chat === chat { return feed }
-        let feed = ConsoleChatFeed(items: { [weak chat] in chat?.items ?? [] },
-                                   hasEarlier: { [weak chat] in chat?.hasEarlier ?? false })
-        self.feed = feed
-        self.chat = chat
-        return feed
-    }
-}
-
-/// 顶部的「↑ 待你处理：N」（同 Mac 的 `ConsolePendingCardsJump`）。只有它读看得见的行。
-private struct MobileConsolePendingCardsJump: View {
-    let feed: ConsoleChatFeed
-    let jump: (String) -> Void
-
-    var body: some View {
-        let above = feed.pendingAbove
-        ZStack {
-            if let nearest = above.first {
-                MobileConsoleJumpPill(systemImage: "arrow.up", trailingIcon: false, action: { jump(nearest) }) {
-                    Text("待你处理：\(above.count)", comment: "控制台聊天：视口上面还有几张没处理的卡片，点了跳过去")
-                }
-                .padding(.top, 10)
-                .transition(.opacity.combined(with: .move(edge: .top)))
-            }
-        }
-        .animation(.easeOut(duration: 0.15), value: above.isEmpty)
-    }
-}
-
-/// 浮在聊天上的跳转胶囊（底部「新消息 ↓」、顶部「待你处理 ↑」）：白底、细描边、投影，同聊天软件的惯例；
+/// 浮在聊天上的跳转胶囊（顶部「待你处理 ↑」，`ConsolePendingCardsJump`）：白底、细描边、投影，同聊天软件的惯例；
 /// 深色下是抬升一层的面（`M.overlay`）。
-private struct MobileConsoleJumpPill<Label: View>: View {
+struct ConsoleJumpPill<Label: View>: View {
     let systemImage: String
-    var trailingIcon = true
     let action: () -> Void
     @ViewBuilder let label: () -> Label
 
     var body: some View {
         Button(action: action) {
             HStack(spacing: 5) {
-                if !trailingIcon { icon }
+                icon
                 label()
-                if trailingIcon { icon }
             }
             .font(M.sans(14, weight: .medium))
             .foregroundStyle(M.text)

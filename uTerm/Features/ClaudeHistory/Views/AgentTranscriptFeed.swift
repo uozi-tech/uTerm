@@ -39,33 +39,22 @@ protocol AgentTranscriptFeed: AnyObject {
     /// 这次工具调用能不能和相邻的并成一组（会话记录：派了子代理、对上了记录的单独一行；聊天：每次一行，同原来一张卡一次）。
     func isGroupable(_ call: AgentToolCall) -> Bool
 
-    /// 拼文档用的几句字与量法（会话记录、聊天各自的字号与称呼）。
+    /// 拼文档用的几句字。气泡多宽由协调器按文档的字号量，不在这里给。
     func documentLabels() -> AgentTranscriptDocument.Labels
-    /// 一条消息也没有时底下那一行「这个会话里没有可显示的消息。」（聊天的空状态在文档外面）。
-    var showsEmptyNote: Bool { get }
-    /// 视口变矮（输入区上面多了排队的一条）时停在底上的留在底上（聊天）。
-    var keepsEndOnResize: Bool { get }
-    /// 手机上拖着滚时键盘怎么收（Agent：跟着手指收，同之前 `scrollDismissesKeyboard(.interactively)`；控制台：一拖就收，
-    /// 同之前的 `.immediately`）。
-    var keyboardDismissOnDrag: AgentTranscriptKeyboardDismiss { get }
-    /// 用户自己滚、停下来时离底边多近还算「在底上」（控制台放宽，见 `ConsoleChatFeed.followTolerance`）。
-    var followTolerance: CGFloat { get }
-    /// 读完了的文档最后垫一点（`AgentTranscriptArt.Kind.spacer`）：最后一条消息的那一块只是它自己，按块算的框
-    /// （聊天：气泡）才对得上。会话记录不垫（画面不变）。
-    var endsWithSpacer: Bool { get }
-
     /// 嵌入槽里放什么。
     var slotSource: (any MarkdownDocumentSlotSource)? { get }
-    /// 在这一条的框（`clickBoxes`）里点了一下。
+    /// 在这一条的框（`clickableItems`）里点了一下。
     func clicked(itemID: String)
     /// 右键（没选中字时）点在这一条上，菜单里追加的项。
     func menuItems(itemID: String) -> [MarkdownMenuItem]
-    /// 可点的框：哪几条、各自的框怎么从那一条在一栏里占的那一条算出来，悬停时露的图标与提示。
-    func clickBoxes() -> (boxes: [(itemID: String, frame: @Sendable (CGRect) -> CGRect)], symbol: String, help: String)?
+    /// 哪几条你说的话可点（框就是它的气泡，`AgentTranscriptDocument.bubbleBox(ofItem:)`），悬停时露的图标与提示。
+    func clickableItems() -> (itemIDs: [String], symbol: String, help: String)?
     /// 读屏的一项是这一条消息的字时，换成别的样子（聊天：你说的话是「点按编辑」的按钮）。nil = 不换。
     func accessibilityEntry(_ entry: MarkdownAccessibilityEntry, itemID: String) -> MarkdownAccessibilityEntry?
     /// 不是记录自己的键（展开、往前读……）时交给它；返回是否认得。
     func keyPressed(_ key: String) -> Bool
+    /// 条目变了，文档还没换、跟不跟末尾还没定（控制台：自己发了一条就回到底部）。
+    func itemsWillChange()
     /// 末尾接上了内容，而这一次没跟到底（记录自己在读到新条目时就记下了「有新消息」，不用这个）。
     func didGrow()
     /// 要不要视口里看得见的行（控制台：「待你处理 ↑」）。
@@ -75,36 +64,89 @@ protocol AgentTranscriptFeed: AnyObject {
 }
 
 extension AgentTranscriptFeed {
-    var showsEmptyNote: Bool { true }
-    var keepsEndOnResize: Bool { false }
-    var keyboardDismissOnDrag: AgentTranscriptKeyboardDismiss { .never }
-    var followTolerance: CGFloat { 4 }
-    var endsWithSpacer: Bool { false }
     var reportsVisibleRows: Bool { false }
     func visibleRowsChanged(_ rowIDs: [String]) {}
     func isGroupable(_ call: AgentToolCall) -> Bool { subagentLink(for: call) == nil }
     var slotSource: (any MarkdownDocumentSlotSource)? { nil }
     func clicked(itemID: String) {}
     func menuItems(itemID: String) -> [MarkdownMenuItem] { [] }
-    func clickBoxes() -> (boxes: [(itemID: String, frame: @Sendable (CGRect) -> CGRect)], symbol: String, help: String)? { nil }
+    func clickableItems() -> (itemIDs: [String], symbol: String, help: String)? { nil }
     func accessibilityEntry(_ entry: MarkdownAccessibilityEntry, itemID: String) -> MarkdownAccessibilityEntry? { nil }
     func keyPressed(_ key: String) -> Bool { false }
+    func itemsWillChange() {}
     func didGrow() {}
 
-    /// 会话记录的字（界面语言），你说的话按 Mac 的正文量气泡宽。
-    func documentLabels() -> AgentTranscriptDocument.Labels {
-        var labels = AgentTranscriptDocument.Labels.current
-        labels.bubbleWidth = { AgentTranscriptArtDrawing.bubbleWidth($0) }
-        labels.codeBubbleWidth = { AgentTranscriptArtDrawing.codeBubbleWidth($0) }
-        return labels
-    }
+    func documentLabels() -> AgentTranscriptDocument.Labels { .current }
 }
 
 extension AgentTranscriptModel: AgentTranscriptFeed {
     var subagentCount: Int { subagentLinks.count }
 }
 
-/// 手机上拖着滚时键盘怎么收（`AgentTranscriptFeed.keyboardDismissOnDrag`）。
-nonisolated enum AgentTranscriptKeyboardDismiss: Sendable {
-    case never, interactively, immediately
+/// 聊天（Agent、控制台）的数据源：消息都在手里，没有后半截、读取状态、搜索命中、子代理；往前的在 `window` 里一页页交。
+/// 槽由它自己给。跟随与「有新消息」的规则两边不同（控制台要数没看过的），各写各的。
+@MainActor
+protocol AgentTranscriptChatFeed: AgentTranscriptFeed, MarkdownDocumentSlotSource {}
+
+extension AgentTranscriptChatFeed {
+    var reachedEnd: Bool { true }
+    var isLoading: Bool { false }
+    var isLoadingLater: Bool { false }
+    var errorMessage: String? { nil }
+    var laterErrorMessage: String? { nil }
+    var highlightedItemID: String? { nil }
+    var focusGeneration: Int { 0 }
+    var subagentCount: Int { 0 }
+    func loadLater() async {}
+    func subagentLink(for call: AgentToolCall) -> AgentSubagentLink? { nil }
+    func isGroupable(_ call: AgentToolCall) -> Bool { false }
+    var slotSource: (any MarkdownDocumentSlotSource)? { self }
+}
+
+/// 界面每次重算时拿同一份数据源（跟随状态、编辑草稿在它身上）；换了模型才换一份。
+@MainActor
+final class ChatFeedCache<Owner: AnyObject, Feed> {
+    private let make: @MainActor (Owner) -> Feed
+    private var feed: Feed?
+    private weak var owner: Owner?
+
+    init(make: @escaping @MainActor (Owner) -> Feed) { self.make = make }
+
+    func feed(for owner: Owner) -> Feed {
+        if let feed, self.owner === owner { return feed }
+        let feed = make(owner)
+        self.feed = feed
+        self.owner = owner
+        return feed
+    }
+}
+
+/// 界面怎么待这份文档（不随内容变）：外壳按自己是记录还是聊天给 `AgentTranscriptMetalMessages`。
+nonisolated struct AgentTranscriptBehavior: Sendable {
+    /// 手机上拖着滚时键盘怎么收。
+    nonisolated enum KeyboardDismiss: Sendable {
+        case never, interactively, immediately
+    }
+
+    /// 一条消息也没有时底下说一句「这个会话里没有可显示的消息。」（聊天的空状态在文档外面）。
+    var showsEmptyNote = true
+    /// 字滚到底部安全区下面（手机的 Home 条）。下面是输入区的不行：输入区的高度不变成这个视图的安全区，最后几条会被它盖住。
+    var underlapsBottomSafeArea = true
+    /// 视口变矮（键盘上来、输入区上面多了排队的一条）时停在底上的留在底上。
+    var keepsEndOnResize = false
+    /// 跟着末尾时就算在底上，不看停在哪。会话记录从命中处打开、往后一页页读时不能这样，会被拉到底。
+    var countsFollowingAsAtEnd = false
+    /// 用户自己滚、停下来时离底边多近还算在底上。
+    var followTolerance: CGFloat = 4
+    /// 文档最后垫一点（`AgentTranscriptArt.Kind.spacer`），页面在它的顶上收尾：最后一条下面紧挨着输入区。
+    var endsWithSpacer = false
+    var keyboardDismissOnDrag = KeyboardDismiss.never
+
+    static let transcript = AgentTranscriptBehavior()
+
+    static func chat(followTolerance: CGFloat = 4, keyboardDismissOnDrag: KeyboardDismiss = .never) -> AgentTranscriptBehavior {
+        AgentTranscriptBehavior(showsEmptyNote: false, underlapsBottomSafeArea: false, keepsEndOnResize: true,
+                                countsFollowingAsAtEnd: true, followTolerance: followTolerance, endsWithSpacer: true,
+                                keyboardDismissOnDrag: keyboardDismissOnDrag)
+    }
 }

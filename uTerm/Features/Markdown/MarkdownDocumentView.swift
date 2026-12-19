@@ -61,6 +61,9 @@ class MarkdownDocumentView: NSView {
     /// 字体要活到核心拿走为止（核心自己留一份引用）；留着也方便下一次给样式。
     private var fonts: [NSFont] = []
 
+    /// 正文现在多大。
+    var bodySize: CGFloat { style.bodySize(in: effectiveAppearance) }
+
     /// 画成什么样（字号、栏宽、颜色、代码配色）。改了下一次排版时交给核心。
     var style: MarkdownDocumentStyle {
         didSet {

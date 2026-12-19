@@ -474,6 +474,39 @@ final class AssistantChatDocumentTests: XCTestCase {
         }
     }
 
+    /// ⌘↵（两个界面同一份，`agentCommandReturn`）：有待确认的命令就运行它，没有就把输入框里的发出去。
+    func testCommandReturnRunsThePendingCommandOrSends() async throws {
+        for surface in [Surface.sidebar, .terminal] {
+            defer { closeAllWindows() }
+            let client = MockLLMClient(scripts: [
+                [.toolCall(LLMToolCall(id: "c1", name: "run_command", argumentsJSON: #"{"command":"ls"}"#))],
+                [.text("看完了。")], [.text("收到。")],
+            ])
+            let fixture = try makeFixture(client: client, history: [("user", "你好"), ("assistant", "在。")], surface: surface)
+            defer { fixture.model.dispose() }
+            _ = try await documentView(fixture)
+            fixture.model.input = "列目录"
+            await fixture.model.send(serverContext: "")
+            XCTAssertEqual(fixture.model.state, .awaitingApproval)
+            func commandReturn() throws {
+                let event = try XCTUnwrap(NSEvent.keyEvent(
+                    with: .keyDown, location: .zero, modifierFlags: [.command], timestamp: 0,
+                    windowNumber: fixture.window.windowNumber, context: nil, characters: "\r",
+                    charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36))
+                XCTAssertTrue(fixture.window.performKeyEquivalent(with: event), "\(surface) 没接 ⌘↵")
+            }
+            fixture.model.input = "这句先别发"
+            try commandReturn()
+            await waitUntil { fixture.executor.ran == ["ls"] && fixture.model.state == .idle }
+            XCTAssertEqual(fixture.executor.ran, ["ls"], "\(surface) 没运行待确认的命令")
+            XCTAssertEqual(fixture.model.input, "这句先别发", "有待确认的命令时不发输入框里的")
+            try commandReturn()
+            await waitUntil { fixture.model.messages.last?.text == "收到。" }
+            XCTAssertEqual(fixture.model.input, "")
+            XCTAssertEqual(fixture.model.messages.last { $0.role == .user }?.text, "这句先别发", "\(surface) 没发出去")
+        }
+    }
+
     /// 执行失败（status == .failed）的命令同原来的卡，输出一开始就摊开；退出码不是 0 但跑完了的收成一行。
     /// 用户收起了失败的那条，之后流式换内容也不再弹开。
     func testFailedCommandStartsOpenAndStaysClosedOnceCollapsed() async throws {
