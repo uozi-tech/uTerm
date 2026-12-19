@@ -40,4 +40,4 @@ make mdcore-build MDCORE_BUILD_ARGS='--pack ~/Workspace/uozi/uTerm-mdcore-artifa
 打印 `mdcore_sha256=…` 和 `source_sha256=…`，写进 `MDCORE.lock`。zip 不是逐字节可复现的（压缩包里有时间），每出一次 sha256 都不同，
 清单记的是维护者目录里那一份。
 
-最近一次：2026-12-12，上游 `137c73c7`，Odin `dev-2026-12:709b1cf51`，zip 5.6 MB。
+最近一次：2026-12-19，上游 `137c73c7` + 补丁 0001–0006，Odin `dev-2026-12:709b1cf51`，zip 13.8 MB（三个平台）。

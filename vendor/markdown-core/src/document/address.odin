@@ -249,6 +249,11 @@ append_figure :: proc(doc: ^Document, block: int, b: ^Block, out: ^[dynamic]u8) 
 // own, and its code with no fences is no diagram where it is pasted. A
 // block that shows as code copies as code, as each code block does: at
 // the caret, and where its figure failed (`figures`).
+//
+// uTerm patch #6: a table in a range over two blocks or more gives the
+// rows that the page shows as selected (`table_selection`), each on one
+// line with a tab between two cells, as a copy of its cells alone does
+// (`cells_reader_copy`).
 text_between :: proc(doc: ^Document, from, to: Address, out: ^[dynamic]u8, figures := Figure_Shown{}) {
 	if doc.count == 0 || from.block < 0 || from.block >= doc.count {
 		return
@@ -263,6 +268,19 @@ text_between :: proc(doc: ^Document, from, to: Address, out: ^[dynamic]u8, figur
 			block := doc.starts[first + p] + slot + n
 			if block > to.block {
 				return
+			}
+			if b.kind == .Table && from.block != to.block {
+				if cells, has := table_selection(doc, {anchor = from, focus = to, active = true}, block); has {
+					if wrote {
+						for _ in 0 ..< owed {
+							append(out, '\n')
+						}
+					}
+					append_rows(doc, &b, cells, out)
+					wrote, owed = true, 0
+				}
+				owed += 1
+				continue
 			}
 			for text, cell in block_texts(&b) {
 				// The cells before the first one and after the last one.

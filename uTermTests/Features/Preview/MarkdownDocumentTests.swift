@@ -281,15 +281,52 @@ final class MarkdownDocumentTests: XCTestCase {
         XCTAssertFalse(fromItem.contains("alpha"), fromItem)
     }
 
-    /// 拷出来的表格、列表照页面上的样子（核心的 `mdcore_selection_text`）：格子按行、按列的顺序一个一行，列表项一项一行，
-    /// 不带 Markdown 标记。旧渲染器把表格的一行拷成一行（格子之间制表符），核心不这样拷。
+    /// 表格在选区里拷成一行一行、格子之间制表符（粘进表格软件各归各格），前后的段落、列表照旧各自成行
+    /// （核心补丁 #6；2026-12-19 之前连着表格外面的字一起选时一格一行）。
     func testCopiedTablesAndListsKeepTheirOrder() throws {
         let view = document("| Name | Value |\n|---|---|\n| cpu | 43% |\n| mem | 33% |\n\n- one\n- two")
         view.selectAll(nil)
         let text = try copied(view)
-        let lines = text.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
-        XCTAssertEqual(lines, ["Name", "Value", "cpu", "43%", "mem", "33%", "one", "two"], text)
+        let lines = text.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+        XCTAssertEqual(lines.prefix(3), ["Name\tValue", "cpu\t43%", "mem\t33%"], text)
+        XCTAssertEqual(lines.dropFirst(3).map { $0.trimmingCharacters(in: .whitespaces) }, ["one", "two"], text)
         XCTAssertFalse(text.contains("|") || text.contains("---"), "拷出来带了表格的标记：\(text)")
+    }
+
+    func testCopyingATableBetweenParagraphs() throws {
+        let view = document(Self.tableBetweenParagraphs)
+        view.selectAll(nil)
+        XCTAssertEqual(try copied(view), "Before.\nName\tValue\ncpu\t\nmem\t33%\nAfter.", "空格子也占一个制表符")
+    }
+
+    /// 一头在表里：拷到（从）那一整行，和画面上的高亮一致。
+    func testCopyingIntoAndOutOfATableTakesWholeRows() throws {
+        let view = document(Self.tableBetweenParagraphs)
+        let before = try XCTUnwrap(view.pageRectForTesting(ofText: "Before"))
+        let after = try XCTUnwrap(view.pageRectForTesting(ofText: "After"))
+        let table = try XCTUnwrap(view.pageRectForTesting(ofText: "Name"))
+        let middle = NSPoint(x: table.minX + 20, y: table.midY)
+        try drag(in: view, from: NSPoint(x: before.minX + 1, y: before.midY), to: middle)
+        XCTAssertEqual(try copied(view), "Before.\nName\tValue\ncpu\t")
+        try drag(in: view, from: middle, to: NSPoint(x: after.minX + 300, y: after.midY))
+        XCTAssertEqual(try copied(view), "cpu\t\nmem\t33%\nAfter.")
+    }
+
+    private static let tableBetweenParagraphs = "Before.\n\n| Name | Value |\n|---|---|\n| cpu | |\n| mem | 33% |\n\nAfter."
+
+    /// 整篇只有一张表时全选、只拖表里的几格、一格里选几个字。
+    func testCopyingInsideOneTable() throws {
+        let view = document("| Name | Value |\n|---|---|\n| cpu | 43% |\n| mem | 33% |")
+        view.selectAll(nil)
+        XCTAssertEqual(try copied(view), "Name\tValue\ncpu\t43%\nmem\t33%\n")
+        let table = try XCTUnwrap(view.pageRectForTesting(ofText: "Name"))
+        let row = table.height / 3, x = table.minX + 20
+        try drag(in: view, from: NSPoint(x: x, y: table.midY), to: NSPoint(x: x, y: table.midY + row))
+        XCTAssertEqual(try copied(view), "cpu\nmem\n", "只拖了第一列的两格")
+        // 一格里：从格子左边拖到右边一点，是这一格的一段字。
+        try drag(in: view, from: NSPoint(x: table.minX + 14, y: table.midY), to: NSPoint(x: table.minX + 26, y: table.midY))
+        let part = try copied(view)
+        XCTAssertTrue(!part.isEmpty && part.count < 3 && "cpu".contains(part), part)
     }
 
     /// 点链接交给 `onLink`（原样的目标）；指针在链接上是手形，在字上是竖线。

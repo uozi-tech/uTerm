@@ -116,8 +116,18 @@ table_selection :: proc(doc: ^Document, s: Selection, block: int) -> (cells: Cel
 // that the page shows of each cell, a tab between two cells of a row and
 // a line break after each row. A spreadsheet takes it as its cells.
 cells_reader_copy :: proc(doc: ^Document, block: int, cells: Cells, out: ^[dynamic]u8) {
-	b := block_at(doc, block)
+	append_rows(doc, block_at(doc, block), cells, out)
+	append(out, '\n')
+}
+
+// uTerm patch #6: the rows of `cells_reader_copy`, with no line break
+// after the last one (`text_between` puts its own between two blocks).
+@(private)
+append_rows :: proc(doc: ^Document, b: ^Block, cells: Cells, out: ^[dynamic]u8) {
 	for row in cells.rows[0] ..= cells.rows[1] {
+		if row > cells.rows[0] {
+			append(out, '\n')
+		}
 		for column in cells.columns[0] ..= cells.columns[1] {
 			if column > cells.columns[0] {
 				append(out, '\t')
@@ -127,7 +137,6 @@ cells_reader_copy :: proc(doc: ^Document, block: int, cells: Cells, out: ^[dynam
 			text := b.cells[row * b.columns + column]
 			append_copied(doc, b, text, 0, len(text.bytes), out)
 		}
-		append(out, '\n')
 	}
 }
 

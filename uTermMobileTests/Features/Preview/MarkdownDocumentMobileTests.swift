@@ -85,4 +85,28 @@ final class MarkdownDocumentMobileTests: XCTestCase {
         view.copy(nil)
         XCTAssertTrue((pasteboard.string ?? "").contains("Body text with a link."), pasteboard.string ?? "")
     }
+
+    /// 表格拷成一行一行、格子之间制表符（核心补丁 #6，同 Mac 的 `testCopyingATableBetweenParagraphs` 等几条）。
+    func testCopyingTables() throws {
+        let size = CGSize(width: 390, height: 800)
+        let (window, host) = MobileProbeWindow.make(size: size, rootView: Color.clear)
+        defer { window.isHidden = true }
+        let view = MarkdownDocumentView(frame: CGRect(origin: .zero, size: size), style: .preview)
+        host.view.addSubview(view)
+        view.setMarkdown("Before.\n\n| Name | Value |\n|---|---|\n| cpu | |\n| mem | 33% |\n\nAfter.",
+                         isNewDocument: true, scrollsToEnd: false)
+        view.layoutIfNeeded()
+        view.selectAll(nil)
+        XCTAssertEqual(view.selectedText, "Before.\nName\tValue\ncpu\t\nmem\t33%\nAfter.")
+        let before = try XCTUnwrap(view.pageRectForTesting(ofText: "Before"))
+        let after = try XCTUnwrap(view.pageRectForTesting(ofText: "After"))
+        let table = try XCTUnwrap(view.pageRectForTesting(ofText: "Name"))
+        let middle = CGPoint(x: table.minX + 20, y: table.midY)
+        view.dragSelectForTesting(from: CGPoint(x: before.minX + 1, y: before.midY), to: middle)
+        XCTAssertEqual(view.selectedText, "Before.\nName\tValue\ncpu\t")
+        view.dragSelectForTesting(from: middle, to: CGPoint(x: after.minX + 300, y: after.midY))
+        XCTAssertEqual(view.selectedText, "cpu\t\nmem\t33%\nAfter.")
+        view.dragSelectForTesting(from: middle, to: CGPoint(x: middle.x, y: middle.y + table.height / 3))
+        XCTAssertEqual(view.selectedText, "cpu\nmem\n", "只选了一列的两格")
+    }
 }

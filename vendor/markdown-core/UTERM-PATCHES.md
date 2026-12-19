@@ -66,6 +66,13 @@ Markdown 核心：Odin 写的，md4c 解析 + CoreText 排版 + Metal 画字，C
   `HEADING_SCALE` 挪到 `base`，`Metrics.heading` 按样式算好，排版和选字读它。2026-12-15 用户报标题偏大（iOS 正文 17 时一级标题 34），
   宿主给 1.4 / 1.25 / 1.1 / 1 / 1 / 1（`TranscriptPlatform.headingScale`）。
 
+- **0006 `copy-table-rows`**（`src/document/{address,cells}.odin`）：选区跨过两块以上时，里面的表格拷成一行一行、格子之间制表符
+  （`mdcore_selection_text`）。上游只有选区两头都在同一张表里才这样，连着表格外面的字一起选时一格一行，粘进表格软件、聊天里都
+  看不出是表；2026-12-19 用户定成一行一行。格子范围取画高亮用的 `table_selection`（一头在表里 = 整行，整张跨过 = 整张），拷出来的
+  就是高亮的那些；按行写的循环从 `cells_reader_copy` 抽成两处共用的 `append_rows`，行与行之间换行、最后一行后面不带。选区正好停在
+  表的开头、结尾时这张表没有字。两头都在同一张表、一格里选一段、列表、代码块、图不变（`reader_copy` 调 `text_between` 的两头都在
+  同一块里，走不到这里）。
+
 `build.sh` 其余原样用：它本来就按环境变量 `ARCHS`、`MACOSX_DEPLOYMENT_TARGET` 编，输出目录由参数给；单架构时它出的是只含一个架构的
 胖文件，`build-mdcore.sh` 拆回普通静态库。
 
