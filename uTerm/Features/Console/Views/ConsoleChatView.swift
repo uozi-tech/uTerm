@@ -26,21 +26,14 @@ struct ConsoleChatView: View {
     /// 附件正在主线程外读、存（`ConsoleChatHub.send(text:fileURLs:)`）：这期间不再发。
     @State private var isSending = false
     @State private var isDropTargeted = false
-    @State private var feeds = ChatFeedCache { (hub: ConsoleChatHub) in
-        ConsoleChatFeed(items: { [weak hub] in hub?.items ?? [] })
-    }
-    @State private var control = AgentTranscriptMetalControl()
     @FocusState private var composerFocused: Bool
-    @Environment(\.consoleOpenFile) private var openFile
 
     var body: some View {
         VStack(spacing: 0) {
             banner
-            transcript
+            ConsoleTranscript(hub: hub, directory: directory, chatFeed: chatFeed, chatControl: chatControl)
             composer
         }
-        // 消息里的网址、文件路径都能点（`MarkdownAutolink` 写成链接）：路径按控制台的目录解析，交给本机打开（`ConsoleLinkOpener`）。
-        .environment(\.openURL, OpenURLAction { url in ConsoleLinkOpener.open(url, directory: directory, inApp: openFile) })
         .appKitDrop(of: [.fileURL], isTargeted: $isDropTargeted) { providers in
             addDropped(providers)
             return true
@@ -82,48 +75,10 @@ struct ConsoleChatView: View {
         }
     }
 
-    // MARK: 记录
-
-    /// 整段聊天一个 Metal 文档（`ConsoleChatFeed`）：几条消息的字能一起选；卡片、附件、你的消息下面那一行是嵌在文档里的
-    /// 原生视图（槽）。跟着末尾、「有新消息」归文档的协调器（停在底部时新来的跟到底，往上翻着不动，自己发的到底）。
-    private var feed: ConsoleChatFeed {
-        let feed = chatFeed ?? feeds.feed(for: hub)
-        feed.linksPaths = true
-        feed.slotView = { [hub] slot, item in ConsoleChatSlots.content(slot, item: item, hub: hub) }
-        return feed
-    }
-
-    @ViewBuilder private var transcript: some View {
-        if hub.items.isEmpty {
-            emptyState.frame(maxHeight: .infinity, alignment: .top)
-        } else {
-            let feed = feed
-            AgentTranscriptMetalMessages(transcript: feed, style: .console,
-                                         behavior: .chat(followTolerance: AgentScrollPolicy.bottomTolerance),
-                                         control: chatControl ?? control)
-                .frame(maxHeight: .infinity)
-                // 上面还有等你处理的卡片（计划没批完、权限没答）：顶部给个「待你处理 ↑」，点一下到最近的那张。
-                .overlay(alignment: .top) {
-                    ConsolePendingCardsJump(feed: feed) { id in feed.jump(toCard: id) { (chatControl ?? control).reveal(itemID: $0) } }
-                }
-        }
-    }
-
     /// 记录与输入框的最大宽度：窗口再宽，一行也不拉得太长。
     static let columnWidth: CGFloat = 760
     /// 输入框、编辑框的字号，同聊天的正文（`MarkdownDocumentStyle.console`）。
     static let textSize: CGFloat = 14
-
-    private var emptyState: some View {
-        VStack(spacing: 8) {
-            Image(systemName: "bubble.left.and.text.bubble.right").font(.system(size: 28)).foregroundStyle(UD.text4)
-            Text("在这里和控制台里的 Claude 对话").font(UD.body).foregroundStyle(UD.text2)
-            Text("计划、提醒和需要你确认的操作也会出现在这里。可以拖入图片或文件。")
-                .font(UD.caption).foregroundStyle(UD.text3).multilineTextAlignment(.center)
-        }
-        .frame(maxWidth: .infinity)
-        .padding(.top, 60)
-    }
 
     // MARK: 输入
 
@@ -332,6 +287,62 @@ private struct ConsolePasteAttachments: ViewModifier {
                 if let token = monitor.token { NSEvent.removeMonitor(token) }
                 monitor.token = nil
             }
+    }
+}
+
+/// 控制台聊天的记录。单独一个视图：输入框里每敲一个字 `ConsoleChatView` 都重算，这里的输入没变就不跟着重算。
+private struct ConsoleTranscript: View {
+    let hub: ConsoleChatHub
+    let directory: String?
+    let chatFeed: ConsoleChatFeed?
+    let chatControl: AgentTranscriptMetalControl?
+
+    @State private var feeds = ChatFeedCache { (hub: ConsoleChatHub) in
+        ConsoleChatFeed(items: { [weak hub] in hub?.items ?? [] })
+    }
+    @State private var control = AgentTranscriptMetalControl()
+    @Environment(\.consoleOpenFile) private var openFile
+
+    /// 整段聊天一个 Metal 文档（`ConsoleChatFeed`）：几条消息的字能一起选；卡片、附件、你的消息下面那一行是嵌在文档里的
+    /// 原生视图（槽）。跟着末尾、「有新消息」归文档的协调器（停在底部时新来的跟到底，往上翻着不动，自己发的到底）。
+    private var feed: ConsoleChatFeed {
+        let feed = chatFeed ?? feeds.feed(for: hub)
+        feed.linksPaths = true
+        feed.slotView = { [hub] slot, item in ConsoleChatSlots.content(slot, item: item, hub: hub) }
+        return feed
+    }
+
+    var body: some View {
+        content
+        // 消息里的网址、文件路径都能点（`MarkdownAutolink` 写成链接）：路径按控制台的目录解析，交给本机打开（`ConsoleLinkOpener`）。
+        .environment(\.openURL, OpenURLAction { url in ConsoleLinkOpener.open(url, directory: directory, inApp: openFile) })
+    }
+
+    @ViewBuilder private var content: some View {
+        if hub.items.isEmpty {
+            emptyState.frame(maxHeight: .infinity, alignment: .top)
+        } else {
+            let feed = feed
+            AgentTranscriptMetalMessages(transcript: feed, style: .console,
+                                         behavior: .chat(followTolerance: AgentScrollPolicy.bottomTolerance),
+                                         control: chatControl ?? control)
+                .frame(maxHeight: .infinity)
+                // 上面还有等你处理的卡片（计划没批完、权限没答）：顶部给个「待你处理 ↑」，点一下到最近的那张。
+                .overlay(alignment: .top) {
+                    ConsolePendingCardsJump(feed: feed) { id in feed.jump(toCard: id) { (chatControl ?? control).reveal(itemID: $0) } }
+                }
+        }
+    }
+
+    private var emptyState: some View {
+        VStack(spacing: 8) {
+            Image(systemName: "bubble.left.and.text.bubble.right").font(.system(size: 28)).foregroundStyle(UD.text4)
+            Text("在这里和控制台里的 Claude 对话").font(UD.body).foregroundStyle(UD.text2)
+            Text("计划、提醒和需要你确认的操作也会出现在这里。可以拖入图片或文件。")
+                .font(UD.caption).foregroundStyle(UD.text3).multilineTextAlignment(.center)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.top, 60)
     }
 }
 
