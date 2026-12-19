@@ -67,6 +67,8 @@ struct CodeScreen: View {
             }
         }
         .onPreferenceChange(CodeDetailCoversList.self) { covers in detailCoversList = covers }
+        // 铺到状态栏、导航栏后面：不铺就透出系统的底（深色是纯黑），和下面的列表、记录分成两截。
+        .background { M.surface.ignoresSafeArea() }
         .navigationTitle(Text(verbatim: active.displayHostName))
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
