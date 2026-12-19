@@ -498,9 +498,10 @@ final class ConsoleChatDocumentTests: XCTestCase {
             }
             await waitUntil { view.frameIsCurrent }
             let draws = view.takeDrawDurations()
-            print(String(format: "[console-scroll-cost] %@：主线程每步 p50 %.3f / p95 %.3fms；画 %d 帧，每帧 p50 %.3f / p95 %.3fms",
+            print(String(format: "[console-scroll-cost] %@：主线程每步 p50 %.3f / p95 %.3fms，平均 %.3fms，超过 8.33ms 的 %d 步；画 %d 帧，每帧 p50 %.3f / p95 %.3fms",
                          pending ? "上面有没处理的卡片" : "没有没处理的卡片",
                          ProbeMetrics.percentile(steps, 0.5), ProbeMetrics.percentile(steps, 0.95),
+                         steps.reduce(0, +) / Double(steps.count), steps.filter { $0 > 8.33 }.count,
                          draws.count, ProbeMetrics.percentile(draws, 0.5), ProbeMetrics.percentile(draws, 0.95)))
             XCTAssertGreaterThan(draws.count, 60, "滚了 300 步只画出 \(draws.count) 帧，读数不作数")
         }
