@@ -31,12 +31,16 @@ uTerm 是**原生多语言**项目：源语言简体中文，同时完整支持 
   Markdown 核心（md4c 解析 + CoreText 排版 + Metal 画字，C 接口 `include/mdcore.h`，模块 `MDCore`）。App 里所有的 Markdown 都是它画的（2026-12-19 起旧的 SwiftUI 渲染器
   已删）：两端 Code 标签页的会话记录、Markdown 文件预览、聊天（Mac 侧栏 Agent、终端 Agent、iOS Agent、两端控制台；整段对话一个
   文档，一打开交最近 400 条、往上翻再往前接，`ChatTailWindow`）、控制台计划卡片里的字（按内容定高，`MarkdownDocument(fitsContent:)`）。
-  通用的宿主视图只有一个名字 `MarkdownDocumentView`，两端各一份、接口相同（Mac `uTerm/Features/Markdown/MarkdownDocumentView.swift`，
-  mac-only；iOS `uTermMobile/Screens/Markdown/MarkdownDocumentView+iOS.swift`），画帧循环、样式（`MarkdownDocumentStyle`，含代码高亮）、
+  通用的宿主视图只有一个名字 `MarkdownDocumentView`，两端接口相同：换文档、排版、滚到某处、摆槽、可点的框、量高这些一样的写在共享的
+  `MarkdownDocumentView+Shared.swift`，各端的文件（Mac `uTerm/Features/Markdown/MarkdownDocumentView.swift`，mac-only；iOS
+  `uTermMobile/Screens/Markdown/MarkdownDocumentView+iOS.swift`）只留滚动视图、鼠标 / 触摸、菜单、滚动时跟不跟末尾。画帧循环、样式（`MarkdownDocumentStyle`，含代码高亮）、
   图片（`MarkdownDocumentImages`）、核心调用（`MarkdownCoreHandle`）、大纲（`MarkdownOutline`）两端共用，都在 `uTerm/Features/Markdown/`；
   **别再复制一份宿主**，用处不同的东西（行内图、读屏分项、跟着末尾）经它的配置接。会话记录与聊天是它的一层子类 `AgentTranscriptMetalView`
   （两端共用）加 SwiftUI 那一层 `AgentTranscriptMetalMessages`（喂它的是 `AgentTranscriptFeed`：记录、`AgentChatFeed`、`ConsoleChatFeed`；
-  **一份协调器、一份宿主，别为某个聊天再复制一份**）；文件预览与卡片里的一段字是 `MarkdownDocument`（SwiftUI 那一层，两端共用）。只取编译要的部分（测试、对照工具、跑分不取，`scripts/sync-markdown-core.sh` 同步）；公式排版的预编 Rust 库
+  **一份协调器、一份宿主，别为某个聊天再复制一份**）。两个聊天数据源共用 `AgentTranscriptChatFeed`（槽的内容由数据源自己给，`slotView`）；
+  是记录还是聊天、空着时说什么、垫不垫底这些界面配置由外壳经 `AgentTranscriptBehavior` 传，别塞回数据源。颜色只有
+  `MarkdownDocumentStyle.Colors.document(on:)` 一份，所有界面一样（气泡浅灰、代码块不垫底只有描边、行内代码与表头 3% 的底），
+  **别再按界面分**，换底色要整份重取；文件预览与卡片里的一段字是 `MarkdownDocument`（SwiftUI 那一层，两端共用）。只取编译要的部分（测试、对照工具、跑分不取，`scripts/sync-markdown-core.sh` 同步）；公式排版的预编 Rust 库
   `pkg/ratex/lib/libmdcore_math.a` 照上游原样带着（双架构，编时只取 arm64）。**二进制不进版本库**：`make mdcore`（`scripts/fetch-mdcore.sh`，
   自测 `scripts/fetch-mdcore.test.sh`）按 `vendor/markdown-core/MDCORE.lock` 从 `UTERM_MDCORE_ARTIFACTS` 取 zip、核 sha256、解到
   `Packages/MarkdownCore/BinaryTarget/MDCore.xcframework`；取不到 zip、或源码和出 zip 时的不一样（清单的 `source_sha256`）就用 Odin 现编
