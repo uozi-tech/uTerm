@@ -1,4 +1,5 @@
 import AppKit
+import Carbon.HIToolbox
 import CoreGraphics
 
 /// 控制另一台 Mac 时截下本机的系统快捷键（⌘Tab、⌘空格、调度中心、⌘W / ⌘Q…）交给画布发过去。
@@ -22,6 +23,80 @@ final class RemoteDesktopKeyboardCapture {
         case releaseInput
     }
 
+    /// 跟踪在 `.cghidEventTap` 首部被截下的物理修饰键状态。
+    ///
+    /// `.cghidEventTap`（`.headInsertEventTap`）位于 `WindowServer` 更新会话修饰键表之前：
+    /// 一旦回调对 `.flagsChanged` 返回 `nil` 吞掉修饰键事件，后续到达回调的其它修饰键（如 `⌃⌥⌘F` / `⌘⇧Z`）以及主键
+    /// `.keyDown` / `.keyUp` 在 `event.flags` 中可能缺少前序修饰位，导致组合快捷键退化成普通单键。
+    /// 这里按左右物理修饰键码跟踪仍在按住的修饰键，在回调内把完整修饰位补回 `CGEvent.flags`。
+    nonisolated struct ModifierTracker: Sendable {
+        static let allModifierKeyCodes: [UInt16] = [
+            0x37, 0x36, // Left / Right Command
+            0x38, 0x3C, // Left / Right Shift
+            0x3A, 0x3D, // Left / Right Option
+            0x3B, 0x3E, // Left / Right Control
+            0x3F        // Function (Globe / fn)
+        ]
+
+        private(set) var heldKeyCodes: Set<UInt16> = []
+
+        static func flag(forKeyCode code: UInt16) -> CGEventFlags? {
+            switch code {
+            case 0x37, 0x36: return .maskCommand
+            case 0x38, 0x3C: return .maskShift
+            case 0x3A, 0x3D: return .maskAlternate
+            case 0x3B, 0x3E: return .maskControl
+            case 0x3F: return .maskSecondaryFn
+            default: return nil
+            }
+        }
+
+        var activeFlags: CGEventFlags {
+            var result: CGEventFlags = []
+            for code in heldKeyCodes {
+                if let flag = Self.flag(forKeyCode: code) {
+                    result.insert(flag)
+                }
+            }
+            return result
+        }
+
+        mutating func reset() {
+            heldKeyCodes.removeAll()
+        }
+
+        /// 挂起钩子瞬间同步已在按住的物理修饰键（例如按住 `⌘Tab` 切入窗口后继续按其它快捷键）。
+        mutating func seed(isKeyDown: (UInt16) -> Bool) {
+            heldKeyCodes.removeAll()
+            for code in Self.allModifierKeyCodes where isKeyDown(code) {
+                heldKeyCodes.insert(code)
+            }
+        }
+
+        /// 处理 `.flagsChanged` 并返回补齐全部已按住修饰位后的完整 `CGEventFlags`。
+        mutating func handleFlagsChanged(keyCode: UInt16, rawFlags: CGEventFlags) -> CGEventFlags {
+            if let flag = Self.flag(forKeyCode: keyCode) {
+                if !rawFlags.contains(flag) {
+                    heldKeyCodes.remove(keyCode)
+                    for code in Self.allModifierKeyCodes where Self.flag(forKeyCode: code) == flag {
+                        heldKeyCodes.remove(code)
+                    }
+                } else if !heldKeyCodes.contains(keyCode) {
+                    heldKeyCodes.insert(keyCode)
+                } else {
+                    // 左右同名修饰键同时按住后松开其中一侧：该侧再次触发 `.flagsChanged` 且 `rawFlags` 仍带该位。
+                    heldKeyCodes.remove(keyCode)
+                }
+            }
+            return rawFlags.union(activeFlags)
+        }
+
+        /// 处理 `.keyDown` / `.keyUp`，把已被钩子吞掉的前序修饰位补回 `rawFlags`。
+        func effectiveKeyFlags(rawFlags: CGEventFlags) -> CGEventFlags {
+            rawFlags.union(activeFlags)
+        }
+    }
+
     /// 截到的按键（已转成 NSEvent），交给画布照常处理。
     var onKey: ((NSEvent) -> Void)?
     /// 截到本地逃生热键（`⌃⌥⌘F` / `⌃⌥⌘Esc`）时触发，绝不转发给远端。
@@ -34,6 +109,7 @@ final class RemoteDesktopKeyboardCapture {
     // 整台机器的键盘，下一个按键还会访问已释放的对象。CFRunLoop 的增删可以在任何线程做。
     nonisolated(unsafe) private var tap: CFMachPort?
     nonisolated(unsafe) private var source: CFRunLoopSource?
+    nonisolated(unsafe) private var modifierTracker = ModifierTracker()
 
     deinit {
         if let tap { CGEvent.tapEnable(tap: tap, enable: false) }
@@ -74,11 +150,15 @@ final class RemoteDesktopKeyboardCapture {
 
     private func start() {
         guard tap == nil else { return }
+        modifierTracker.seed { code in
+            CGEventSource.keyState(.hidSystemState, key: CGKeyCode(code))
+        }
         let mask: CGEventMask = (1 << CGEventType.keyDown.rawValue) | (1 << CGEventType.keyUp.rawValue)
             | (1 << CGEventType.flagsChanged.rawValue)
         let box = Unmanaged.passUnretained(self).toOpaque()
         guard let tap = CGEvent.tapCreate(tap: .cghidEventTap, place: .headInsertEventTap, options: .defaultTap,
                                           eventsOfInterest: mask, callback: Self.callback, userInfo: box) else {
+            modifierTracker.reset()
             if !failed {
                 AppLogger.info("远程桌面：系统快捷键截取未能建立（没有「辅助功能」授权？）", category: RemoteLog.category)
             }
@@ -99,10 +179,14 @@ final class RemoteDesktopKeyboardCapture {
         if let source { CFRunLoopRemoveSource(CFRunLoopGetMain(), source, .commonModes) }
         tap = nil
         source = nil
+        modifierTracker.reset()
         isActive = false
     }
 
     fileprivate func reenable() {
+        modifierTracker.seed { code in
+            CGEventSource.keyState(.hidSystemState, key: CGKeyCode(code))
+        }
         if let tap { CGEvent.tapEnable(tap: tap, enable: true) }
     }
 
@@ -111,6 +195,7 @@ final class RemoteDesktopKeyboardCapture {
     }
 
     fileprivate func triggerEscape(_ action: EscapeAction) {
+        modifierTracker.reset()
         onEscape?(action)
     }
 
@@ -122,9 +207,19 @@ final class RemoteDesktopKeyboardCapture {
             MainActor.assumeIsolated { capture.reenable() }
             return Unmanaged.passUnretained(event)
         }
-        if type == .keyDown || type == .keyUp {
+        // 本机处于 SecureEventInput（如 1Password / 终端 sudo / 密码框）时，系统只把 `.flagsChanged` 送进非 root 钩子，
+        // `.keyDown` / `.keyUp` 则绕过钩子直达 AppKit：此时绝不能吞掉 `.flagsChanged`，否则 AppKit 收到的主键会丢失全部修饰键。
+        if IsSecureEventInputEnabled() {
+            capture.modifierTracker.reset()
+            return Unmanaged.passUnretained(event)
+        }
+        if type == .flagsChanged {
+            let keyCode = UInt16(clamping: event.getIntegerValueField(.keyboardEventKeycode))
+            event.flags = capture.modifierTracker.handleFlagsChanged(keyCode: keyCode, rawFlags: event.flags)
+        } else if type == .keyDown || type == .keyUp {
             let keyCode = event.getIntegerValueField(.keyboardEventKeycode)
-            let flags = event.flags
+            let flags = capture.modifierTracker.effectiveKeyFlags(rawFlags: event.flags)
+            event.flags = flags
             if let action = escapeAction(keyCode: keyCode, flags: flags) {
                 if type == .keyDown, event.getIntegerValueField(.keyboardEventAutorepeat) == 0 {
                     MainActor.assumeIsolated { capture.triggerEscape(action) }

@@ -95,6 +95,8 @@ nonisolated final class RemoteWindowInputTarget: @unchecked Sendable {
     private var isFront: Bool
     /// 我们发过「激活」，而且之后目标没有真的当过前台 App 又被切走。
     private var primed = false
+    /// 前台 App 切换世代号（在 `lock` 内递增，连接队列据此感知前台切换并重置兄弟窗口 `keyWindow` 预热标记）。
+    private var frontGeneration: UInt64 = 0
     // 以下只在连接队列上读写。
     private var cached: (windows: [Window], at: UInt64)?
     /// 这次按键落在哪个窗口上：拖动和抬起沿用它。
@@ -107,6 +109,8 @@ nonisolated final class RemoteWindowInputTarget: @unchecked Sendable {
     private var pressedAt: UInt64?
     /// 垫过几下：编号取 `RemoteMouseEventNumber.windowPrimer` 段。
     private var primerCount: Int64 = 0
+    /// 同进程存在另一扇普通窗口叠在上面时，上次已向目标窗口垫过窗口外点击的前台世代号。
+    private var siblingKeyPrimedGeneration: UInt64?
     private var observers: [NSObjectProtocol] = []
 
     init(windowID: UInt32, pid: pid_t, isFront: Bool, source: CGEventSource?, hooks: Hooks) {
@@ -160,6 +164,7 @@ nonisolated final class RemoteWindowInputTarget: @unchecked Sendable {
             guard nowFront != isFront else { return }
             isFront = nowFront
             primed = false
+            frontGeneration &+= 1
         }
     }
 
@@ -169,10 +174,13 @@ nonisolated final class RemoteWindowInputTarget: @unchecked Sendable {
         let window: Window?
         switch phase {
         case .down:
-            primeIfNeeded()
+            _ = primeIfNeeded()
             scrollCaptured = nil
             window = resolve(point, fresh: true)
             captured = window
+            if window?.id == windowID {
+                siblingKeyPrimedGeneration = lock.withLock { frontGeneration }
+            }
             if let window { approach(point, in: window) }
             pressedAt = hooks.now()
         case .drag:
@@ -195,7 +203,8 @@ nonisolated final class RemoteWindowInputTarget: @unchecked Sendable {
         lastMousePoint = point
     }
 
-    func deliverScroll(_ event: CGEvent, at point: CGPoint, phase: RemoteScrollPhase = .none) {
+    func deliverScroll(_ event: CGEvent, at point: CGPoint, phase: RemoteScrollPhase = .none,
+                       timestamp: UInt64? = nil) {
         let window: Window?
         switch phase {
         case .began:
@@ -218,11 +227,15 @@ nonisolated final class RemoteWindowInputTarget: @unchecked Sendable {
         }
         guard let window else { return }
         address(event, to: window, at: point)
-        post(event)
+        event.timestamp = timestamp ?? hooks.now()
+        hooks.post(event, pid)
     }
 
     func deliverKey(_ event: CGEvent) {
-        primeIfNeeded()
+        let justPrimed = primeIfNeeded()
+        if !justPrimed, event.type == .keyDown {
+            primeWindowKeyIfSiblingAbove()
+        }
         post(event)
     }
 
@@ -250,6 +263,7 @@ nonisolated final class RemoteWindowInputTarget: @unchecked Sendable {
         captured = nil
         scrollCaptured = nil
         pressedAt = nil
+        siblingKeyPrimedGeneration = nil
         guard undo, let event = Self.activationEvent(active: false, windowID: windowID) else { return }
         addressFields(event, windowID: windowID)
         post(event)
@@ -257,18 +271,52 @@ nonisolated final class RemoteWindowInputTarget: @unchecked Sendable {
 
     // MARK: - 激活
 
-    private func primeIfNeeded() {
+    @discardableResult
+    private func primeIfNeeded() -> Bool {
         let needed = lock.withLock {
             guard !isFront, !primed else { return false }
             primed = true
             return true
         }
-        guard needed, let main = hooks.window(windowID) else { return }
+        guard needed, let main = hooks.window(windowID) else { return false }
         if let activation = Self.activationEvent(active: true, windowID: windowID) {
             addressFields(activation, windowID: windowID)
             post(activation)
         }
         // 「激活」之后的第一下按下会被当成「激活窗口的那一下」，不接受它的视图直接丢掉：先在窗口外面垫一下。
+        postPrimerClick(on: main)
+        siblingKeyPrimedGeneration = lock.withLock { frontGeneration }
+        return true
+    }
+
+    /// 目标进程此刻已是前台（或已激活过），但同进程的另一扇独立文档窗口叠在目标窗口前面（`NSApp.keyWindow` 可能在另一扇窗上）时，
+    /// 在目标窗口外 `(-1, -1)` 垫一次无害点击，把该进程内部的 `keyWindow` 切回目标窗口，使未寻址的快捷键和打字准确落进本窗。
+    private func primeWindowKeyIfSiblingAbove() {
+        let now = hooks.now()
+        let windows: [Window]
+        if let cached, now &- cached.at < Self.windowListLifetimeNanos {
+            windows = cached.windows
+        } else {
+            windows = hooks.windows(pid)
+            cached = (windows, now)
+        }
+        let hasSibling = RemoteDesktopWindows.hasNonAttachmentSiblingAbove(
+            id: windowID, in: windows, attachmentAreaLimit: Self.attachmentAreaLimit
+        )
+        if !hasSibling {
+            siblingKeyPrimedGeneration = nil
+            return
+        }
+        let generation = lock.withLock { frontGeneration }
+        guard siblingKeyPrimedGeneration != generation,
+              let main = windows.first(where: { $0.id == windowID }) ?? hooks.window(windowID) else {
+            return
+        }
+        siblingKeyPrimedGeneration = generation
+        postPrimerClick(on: main)
+    }
+
+    private func postPrimerClick(on main: Window) {
         primerCount += 1
         let primerNumber = RemoteMouseEventNumber.windowPrimer.number(primerCount)
         let outside = CGPoint(x: main.bounds.minX + Self.primerPoint.x, y: main.bounds.minY + Self.primerPoint.y)

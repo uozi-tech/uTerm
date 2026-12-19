@@ -137,6 +137,12 @@ nonisolated final class ShellAgentServer: NSObject, NSXPCListenerDelegate, Local
         }
     }
 
+    func unlockSessionKeybagIfNeeded(password: String, reply: @escaping @Sendable (Bool) -> Void) {
+        DispatchQueue.global(qos: .userInitiated).async {
+            reply(RemoteSessionKeybag.unlockIfNeeded(password: password))
+        }
+    }
+
     func fileRequest(_ payload: Data, reply: @escaping @Sendable (Data) -> Void) {
         let isLong = RemoteFileCodec.operation(of: payload)?.isLongRunning ?? false
         (isLong ? longFileQueue : fileQueue).addOperation {

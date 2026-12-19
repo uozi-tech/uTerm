@@ -120,30 +120,9 @@ struct RemoteMacsPane: View {
         openWindow(value: RemoteDesktopWindowID(macID: mac.id))
     }
 
-    /// 直接打开远端指定窗口：优先走融合模式独立 Dock / ⌘Tab 代理壳，回退内嵌单窗口。
     private func openRemoteWindow(_ window: RemoteDesktopWindowSummary, on mac: RemoteMacDirectory.Mac) {
         guard mac.canConnect else { return }
-        let useDockProxy = UserDefaults.standard.object(forKey: DefaultsKey.remoteDesktopIndependentDockApp) as? Bool ?? true
-        if useDockProxy {
-            Task {
-                let ok = await RemoteWindowProxyHub.shared.openProxy(
-                    macID: mac.id,
-                    windowID: window.id,
-                    appNameHint: window.app,
-                    appPIDHint: window.pid,
-                    appBundleIDHint: window.bundleID,
-                    windowTitleHint: window.title,
-                    initialSizeHint: CGSize(width: window.width, height: window.height),
-                    directory: directory,
-                    onBringBack: { openWindow(value: $0) }
-                )
-                if !ok {
-                    openWindow(value: RemoteDesktopWindowID(macID: mac.id, windowID: window.id))
-                }
-            }
-        } else {
-            openWindow(value: RemoteDesktopWindowID(macID: mac.id, windowID: window.id))
-        }
+        openWindow.openRemoteWindow(window, macID: mac.id, directory: directory)
     }
 
     // MARK: 左列表
@@ -482,8 +461,8 @@ private struct RemoteMacDetailPanel: View {
                     .disabled(!mac.canConnect)
                 HStack(spacing: 8) {
                     DetailActionButton(title: "打开窗口", systemImage: "macwindow.on.rectangle") {
-                        RemoteWindowWallPanel.present(mac: mac, directory: directory, over: NSApp.keyWindow,
-                                                      onPick: onOpenWindow, onOpenScreen: onOpenScreen)
+                        RemoteWindowWallPanel.present(RemoteWindowWallModel(client: directory.client(for: mac)), over: NSApp.keyWindow,
+                                                      actions: .init(onPick: onOpenWindow, onOpenScreen: onOpenScreen))
                     }
                     .disabled(!mac.canConnect)
                     DetailActionButton(title: "打开终端", systemImage: "terminal", action: onOpenTerminal)

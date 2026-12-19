@@ -78,7 +78,7 @@ final class RemoteComputerUsePlannerTests: XCTestCase {
         let list = try inputs(.scroll(x: 0.5, y: 0.5, dx: 0, dy: 3, unit: .lines, modifiers: []))
         XCTAssertEqual(list.first, .move(x: 0.5, y: 0.5))
         let wheels = list.compactMap { input -> (Float, Float)? in
-            if case .scroll(let dx, let dy, .none) = input { return (dx, dy) }
+            if case .scroll(let dx, let dy, .none, _, _) = input { return (dx, dy) }
             return nil
         }
         XCTAssertEqual(wheels.count, 3)
@@ -88,7 +88,7 @@ final class RemoteComputerUsePlannerTests: XCTestCase {
         XCTAssertEqual(pixels[1], .key(code: 0x38, down: true, modifiers: .shift), "修饰键先按下")
         XCTAssertEqual(pixels.last, .key(code: 0x38, down: false, modifiers: []), "做完再松开")
         let horizontal = pixels.compactMap { input -> Float? in
-            if case .scroll(let dx, _, _) = input { return dx }
+            if case .scroll(let dx, _, _, _, _) = input { return dx }
             return nil
         }
         XCTAssertEqual(horizontal.reduce(0, +), 100, accuracy: 0.01)

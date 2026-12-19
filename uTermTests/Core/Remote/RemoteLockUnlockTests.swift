@@ -119,6 +119,17 @@ final class RemoteLockUnlockTests: XCTestCase {
         XCTAssertFalse(RemoteLockUnlockAuthDB.isPluginVersionCompatible(installed: 1, required: 2))
     }
 
+    func test_session_keybag_lock_state_classification_and_empty_password_guard() {
+        XCTAssertFalse(RemoteSessionKeybag.isLocked(rawState: nil))
+        XCTAssertFalse(RemoteSessionKeybag.isLocked(rawState: 0), "0 = Unlocked")
+        XCTAssertTrue(RemoteSessionKeybag.isLocked(rawState: 1), "1 = Locked")
+        XCTAssertTrue(RemoteSessionKeybag.isLocked(rawState: 2), "2 = Locking")
+        XCTAssertFalse(RemoteSessionKeybag.isLocked(rawState: 3), "3 = Disabled")
+        XCTAssertFalse(RemoteSessionKeybag.isLocked(rawState: -1), "负数错误码不误判为锁定")
+        XCTAssertFalse(RemoteSessionKeybag.currentAccountName().isEmpty)
+        XCTAssertFalse(RemoteSessionKeybag.unlockIfNeeded(password: ""), "空密码必须直接拒绝，不发起授权评估")
+    }
+
     // MARK: - 一次性 Unix socket 令牌握手
 
     private func tempSocketPath(_ tag: String) -> String {

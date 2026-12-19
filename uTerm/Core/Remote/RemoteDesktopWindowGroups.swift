@@ -1,6 +1,6 @@
 import Foundation
 
-/// 窗口模式选择器里的一组：同一个 App 的窗口。三处选择器（iOS 两处、Mac 一处）共用。
+/// 窗口模式选择器里的一组：同一个 App 的窗口。iOS 的两处选择器与 Mac 的窗口墙共用。
 nonisolated struct RemoteDesktopWindowGroup: Equatable, Identifiable, Sendable {
     /// App 的名字，也是组标题。
     var app: String
@@ -31,7 +31,7 @@ nonisolated enum RemoteDesktopWindowGrouping {
         return order.map { RemoteDesktopWindowGroup(app: $0, windows: byApp[$0] ?? []) }
     }
 
-    private static func matches(_ window: RemoteDesktopWindowSummary, _ needle: String) -> Bool {
+    static func matches(_ window: RemoteDesktopWindowSummary, _ needle: String) -> Bool {
         let options: String.CompareOptions = [.caseInsensitive, .diacriticInsensitive, .widthInsensitive]
         return window.app.range(of: needle, options: options) != nil
             || window.title.range(of: needle, options: options) != nil
@@ -43,12 +43,43 @@ extension RemoteDesktopWindowSummary {
     nonisolated var sizeText: String { "\(Int(width))×\(Int(height))" }
 }
 
+/// 「打开窗口」窗口墙上摆什么：窗口在前，没有窗口的 App 在后（照 AltTab）。
+nonisolated struct RemoteWindowWallContent: Equatable, Sendable {
+    enum Item: Hashable, Sendable {
+        case window(UInt32)
+        /// `RemoteDesktopApp.id`。
+        case app(String)
+    }
+
+    var windows: [RemoteDesktopWindowSummary]
+    var apps: [RemoteDesktopApp]
+
+    var items: [Item] { windows.map { .window($0.id) } + apps.map { .app($0.id) } }
+
+    /// - Parameter matched: 那台 Mac 装着的 App 里和 `query` 对得上的，最像的在前（`RemoteAppSearch`）；空白查询时是全部。
+    ///
+    /// 没打字时只摆在跑的 App（菜单栏小工具不摆，点了也没有窗口）；打了字就把没启动的也找出来。已经有窗口在墙上的 App
+    /// 不再单摆一个。窗口除了按标题、App 名找，也跟着 App 的别名和拼音走（打 `wx` 也找得到微信的窗口）。
+    init(windows: [RemoteDesktopWindowSummary], matched: [RemoteDesktopApp], query: String) {
+        let needle = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.windows = RemoteDesktopWindowGrouping.groups(windows).flatMap(\.windows).filter { window in
+            needle.isEmpty || RemoteDesktopWindowGrouping.matches(window, needle) || matched.contains { $0.owns(window) }
+        }
+        apps = matched.filter { app in
+            (!needle.isEmpty || (app.running && app.menuBarOnly != true)) && !windows.contains(where: app.owns)
+        }
+    }
+}
+
 /// 「打开窗口」窗口墙的排法：缩略图同高、按窗口的宽高比定宽，一行放不下就换行。纯规则，方向键也照它走。
 nonisolated enum RemoteWindowWallLayout {
+    /// 缩略图最宽是高的几倍。
+    static let widest: CGFloat = 2.1
+
     /// 缩略图的宽：按窗口的宽高比，夹在一个范围里（太窄的标题放不下，太宽的一个占一行）。
     static func thumbnailWidth(window: CGSize, height: CGFloat) -> CGFloat {
         guard window.width > 0, window.height > 0 else { return height * 1.5 }
-        return min(height * 2.1, max(height * 0.75, (height * window.width / window.height).rounded()))
+        return min(height * widest, max(height * 0.75, (height * window.width / window.height).rounded()))
     }
 
     /// 窗口多了缩略图矮一些，不然要滚很久。

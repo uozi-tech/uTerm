@@ -62,13 +62,28 @@ nonisolated enum RemoteDesktopEventMapper {
         }
     }
 
-    /// 滚动。`scrollingDeltaX/Y` 原样传（方向已按本机「自然滚动」设置换算过，注入到那台 Mac 时不会再反一次）；
-    /// 鼠标滚轮给的是行，乘行高换成像素。`mayBegin`（手指刚碰到触控板）不发：还没有滚动，发了那边会提前停住惯性。
+    /// 滚动。`scrollingDeltaX/Y` 原样传（方向已按本机「自然滚动」设置换算过，注入到那台 Mac 时不会再反一次）：
+    /// - 触控板 / Magic Mouse（`precise == true`）：传像素增量与手势/惯性阶段；
+    /// - 传统鼠标滚轮（`precise == false`）：原样传系统加速后的行数（含 `0.1` 等定点小数刻度），由被控端按原生 `isContinuous = 0` 线单位合成；
+    /// - `timestampNanos`：源事件单调时间戳，供被控端还原相邻事件的精确间隔，保证 `NSScrollingAnimator` 脱手速度与惯性跟真机一致。
+    /// `mayBegin`（手指刚碰到触控板 / Magic Mouse）不发：还没有滚动，发了那边会提前停住惯性。
     static func scroll(dx: CGFloat, dy: CGFloat, precise: Bool,
-                       phase: NSEvent.Phase, momentumPhase: NSEvent.Phase) -> RemoteDesktopInput? {
+                       phase: NSEvent.Phase, momentumPhase: NSEvent.Phase,
+                       timestampNanos: UInt64? = nil) -> RemoteDesktopInput? {
         guard let mapped = scrollPhase(phase: phase, momentumPhase: momentumPhase) else { return nil }
-        let factor = precise ? 1 : lineScrollPixels
-        return .scroll(dx: Float(dx * factor), dy: Float(dy * factor), phase: mapped)
+        return .scroll(dx: Float(dx), dy: Float(dy), phase: mapped,
+                       precise: precise, timestampNanos: timestampNanos)
+    }
+
+    /// 提取 `NSEvent` 的开机单调纳秒时间戳（优先底层 `CGEvent.timestamp`，合成测试事件回退 `event.timestamp`）。
+    static func timestampNanos(of event: NSEvent) -> UInt64? {
+        if let cg = event.cgEvent, cg.timestamp > 0 {
+            return cg.timestamp
+        }
+        if event.timestamp.isFinite, event.timestamp > 0 {
+            return UInt64((event.timestamp * 1_000_000_000).rounded())
+        }
+        return nil
     }
 
     static func scrollPhase(phase: NSEvent.Phase, momentumPhase: NSEvent.Phase) -> RemoteScrollPhase? {

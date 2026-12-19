@@ -159,6 +159,9 @@ nonisolated enum RemoteAuthPromptTypist {
         if !inFront() {
             env.click(focusPoint(window.bounds))
             _ = await wait(.seconds(1)) { inFront() || !sameWindow() }
+            // 无触控 ID 的 Mac（如无头 Mac Studio）上 coreautha 直接展示密码输入框，切到前台后稍候系统登记 SecureInput，
+            // 避免因毫秒级时序差误发一次空回车导致弹框抖动。
+            _ = await wait(.milliseconds(200)) { readyForPassword() || !sameWindow() }
         }
         guard sameWindow() else { return .gone }
         guard inFront() else { return .notFocused }

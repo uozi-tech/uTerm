@@ -310,6 +310,8 @@ extension RemoteDesktopWindowSummary {
     /// 菜单里的第一行：有标题用标题，没有用 App 名。
     nonisolated var menuTitle: String { title.isEmpty ? app : title }
 
+    nonisolated var size: CGSize { CGSize(width: width, height: height) }
+
     /// 第二行：App 名（标题为空时不重复）和尺寸。
     nonisolated var menuDetail: String {
         let size = "\(Int(width))×\(Int(height))"
@@ -347,6 +349,16 @@ nonisolated struct RemoteDesktopApp: Codable, Equatable, Hashable, Identifiable,
     /// 也能搜到它的别的名字：文件名、包里写的英文名（「WeChat」）。
     var aliases: [String]? = nil
     var running: Bool = false
+    /// 在跑、但程序坞里没有它（菜单栏小工具）。老 Mac 不发这个键。
+    var menuBarOnly: Bool? = nil
+    /// 在跑的那个进程。老 Mac 不发这个键。
+    var pid: Int32? = nil
+
+    /// 这个窗口是不是它的。认进程，不认名字：正式版和测试版可以同名（Xcode 与 Xcode-beta）。老 Mac 不发进程号，只能按名字认。
+    func owns(_ window: RemoteDesktopWindowSummary) -> Bool {
+        if let pid, let owner = window.pid { return pid == owner }
+        return running && (name == window.app || aliases?.contains(window.app) == true)
+    }
 }
 
 /// 主控端 → Mac：打开一个 App（`desktopAppLaunch`，通道 0）。
@@ -945,12 +957,18 @@ nonisolated enum RemoteScrollPhase: UInt8, Sendable {
 
 /// 手机 → Mac：一次输入（`desktopInput`）。`[u8 类型]` + 各自的定长字段。
 nonisolated enum RemoteDesktopInput: Equatable, Sendable {
+    /// 老被控端只收像素滚动时，离散滚轮 1 行按多少像素写进前 10 字节兼容头。
+    static let legacyLineScrollPixels: Float = 10
+
     /// 指针移到（归一化）位置。按着键时 Mac 端自动发成拖拽事件。
     case move(x: Float, y: Float)
     case button(RemoteMouseButton, down: Bool, clickCount: UInt8, x: Float, y: Float, modifiers: RemoteKeyModifiers)
-    /// 像素滚动量（Mac 的点），与手指移动同向——自然滚动：手指往下拖，内容跟着往下走、露出上面的内容。
-    /// 这正是 `CGEvent` 像素滚轮的符号约定（wheel 为正 = 往上翻），Mac 端原样当滚轮值用。
-    case scroll(dx: Float, dy: Float, phase: RemoteScrollPhase)
+    /// 滚动输入：
+    /// - `precise == true`（触控板 / Magic Mouse / 平滑像素滚轮）：`dx`、`dy` 为像素（Mac 的点），与手指移动同向。
+    /// - `precise == false`（传统离散滚轮鼠标）：`dx`、`dy` 为系统加速后的行数（含 `0.1` 等 16.16 定点小数刻度），
+    ///   被控端按原生 `isContinuous = 0`（线单位）注入，保留 WebKit / Chromium 的 40px 行高与平滑惯性、AppKit 的 `verticalLineScroll` 与离散平滑动画、终端的多行步进。
+    /// - `timestampNanos`：主控端源事件单调时间戳（纳秒）。被控端据此还原相邻事件真实时间差，避免跨进程 / 网络批处理冲掉 `NSScrollingAnimator` 脱手初速度与惯性。
+    case scroll(dx: Float, dy: Float, phase: RemoteScrollPhase, precise: Bool = true, timestampNanos: UInt64? = nil)
     /// 一个物理键（macOS 虚拟键码）。
     case key(code: UInt16, down: Bool, modifiers: RemoteKeyModifiers)
     /// 一段已经上屏的文字（软键盘 / 输入法的结果），Mac 端按 Unicode 直接注入，绕开 Mac 的输入法。
@@ -960,8 +978,14 @@ nonisolated enum RemoteDesktopInput: Equatable, Sendable {
         case move = 1, button = 2, scroll = 3, key = 4, text = 5
     }
 
+    private enum ScrollFlags {
+        static let lineUnits: UInt8 = 1 << 0
+        static let hasTimestamp: UInt8 = 1 << 1
+        static let hasExactLineDeltas: UInt8 = 1 << 2
+    }
+
     func encoded() -> Data {
-        var writer = RemoteByteWriter(capacity: 24)
+        var writer = RemoteByteWriter(capacity: 28)
         switch self {
         case .move(let x, let y):
             writer.u8(Tag.move.rawValue)
@@ -975,11 +999,30 @@ nonisolated enum RemoteDesktopInput: Equatable, Sendable {
             writer.f32(x)
             writer.f32(y)
             writer.u32(modifiers.rawValue)
-        case .scroll(let dx, let dy, let phase):
+        case .scroll(let dx, let dy, let phase, let precise, let timestampNanos):
             writer.u8(Tag.scroll.rawValue)
-            writer.f32(dx)
-            writer.f32(dy)
+            // 前 10 字节保持旧版兼容：离散滚轮写 `行数 × 10` 像素供老被控端兜底，新被控端读尾部扩展还原精确行数与时间戳。
+            let wireScale: Float = precise ? 1 : Self.legacyLineScrollPixels
+            writer.f32(dx * wireScale)
+            writer.f32(dy * wireScale)
             writer.u8(phase.rawValue)
+            if !precise || timestampNanos != nil {
+                var flags: UInt8 = 0
+                if !precise {
+                    flags |= ScrollFlags.lineUnits | ScrollFlags.hasExactLineDeltas
+                }
+                if timestampNanos != nil {
+                    flags |= ScrollFlags.hasTimestamp
+                }
+                writer.u8(flags)
+                if !precise {
+                    writer.f32(dx)
+                    writer.f32(dy)
+                }
+                if let timestampNanos {
+                    writer.u64(timestampNanos)
+                }
+            }
         case .key(let code, let down, let modifiers):
             writer.u8(Tag.key.rawValue)
             writer.u16(code)
@@ -1005,10 +1048,28 @@ nonisolated enum RemoteDesktopInput: Equatable, Sendable {
             self = .button(button, down: down, clickCount: clicks, x: try reader.f32(), y: try reader.f32(),
                            modifiers: RemoteKeyModifiers(rawValue: try reader.u32()))
         case .scroll:
-            let dx = try reader.f32()
-            let dy = try reader.f32()
+            var dx = try reader.f32()
+            var dy = try reader.f32()
             guard let phase = RemoteScrollPhase(rawValue: try reader.u8()) else { throw RemoteProtocolError.malformedMessage }
-            self = .scroll(dx: dx, dy: dy, phase: phase)
+            var precise = true
+            var timestampNanos: UInt64? = nil
+            if reader.hasMore {
+                let flags = try reader.u8()
+                if flags & ScrollFlags.lineUnits != 0 {
+                    precise = false
+                    if flags & ScrollFlags.hasExactLineDeltas != 0 {
+                        dx = try reader.f32()
+                        dy = try reader.f32()
+                    } else {
+                        dx /= Self.legacyLineScrollPixels
+                        dy /= Self.legacyLineScrollPixels
+                    }
+                }
+                if flags & ScrollFlags.hasTimestamp != 0 {
+                    timestampNanos = try reader.u64()
+                }
+            }
+            self = .scroll(dx: dx, dy: dy, phase: phase, precise: precise, timestampNanos: timestampNanos)
         case .key:
             let code = try reader.u16()
             let down = try reader.u8() == 1
@@ -1518,6 +1579,8 @@ nonisolated struct RemoteByteReader {
     mutating func f32() throws -> Float { Float(bitPattern: try u32()) }
 
     mutating func bytes(_ count: Int) throws -> Data { Data(try take(count)) }
+
+    var hasMore: Bool { offset < data.endIndex }
 
     mutating func rest() -> Data {
         defer { offset = data.endIndex }

@@ -7,8 +7,8 @@ import UIKit
 import AppKit
 #endif
 
-/// 窗口模式里「打开 App」的状态：那台 Mac 上装着的 App、搜索、选中项、图标、正在打开哪个。
-/// Mac 主控端的面板与 iOS 的页面共用，两端只画。
+/// 窗口模式里「打开 App」的状态：那台 Mac 上装着的 App、搜索、图标、正在打开哪个。
+/// Mac 主控端的窗口墙（`RemoteWindowWall`）与 iOS 的页面共用，两端只画。
 @MainActor @Observable
 final class RemoteAppLauncher {
     @ObservationIgnored private let client: RemoteMacClient
@@ -28,15 +28,11 @@ final class RemoteAppLauncher {
     private(set) var launching: RemoteDesktopApp?
     /// 此刻这次打开的记号：取消之后迟到的结果对不上号，不作数。
     @ObservationIgnored private var launchID: UUID?
-    /// 键盘选中的那一行。
-    var selectedID: String?
     var query = "" {
         didSet { if query != oldValue { refresh() } }
     }
 
     init(client: RemoteMacClient) { self.client = client }
-
-    var selected: RemoteDesktopApp? { results.first { $0.id == selectedID } }
 
     func load() async {
         isLoading = true
@@ -52,13 +48,6 @@ final class RemoteAppLauncher {
         search = RemoteAppSearch(list.apps)
         note = list.message
         refresh()
-    }
-
-    /// 上下移动选中项，到头停住。
-    func move(by delta: Int) {
-        guard !results.isEmpty else { return }
-        let current = results.firstIndex { $0.id == selectedID } ?? (delta > 0 ? -1 : results.count)
-        selectedID = results[min(max(current + delta, 0), results.count - 1)].id
     }
 
     /// 某一行露出来了：要它的图标。
@@ -101,10 +90,7 @@ final class RemoteAppLauncher {
         launching = nil
     }
 
-    private func refresh() {
-        results = search.results(query)
-        selectedID = results.first?.id
-    }
+    private func refresh() { results = search.results(query) }
 
     private func fetchIcons() async {
         defer { iconTask = nil }
@@ -118,14 +104,14 @@ final class RemoteAppLauncher {
                 wantedIcons = []
                 return
             }
-            for (id, png) in data { icons[id] = Image(remotePNG: png) }
+            for (id, png) in data { icons[id] = Image(remoteImage: png) }
         }
     }
 }
 
 extension Image {
-    /// 那台 Mac 送来的图标（PNG）；解不开返回 nil。
-    init?(remotePNG data: Data) {
+    /// 那台 Mac 送来的图标（PNG）、缩略图（JPEG）；解不开返回 nil。
+    init?(remoteImage data: Data) {
         #if canImport(UIKit)
         guard let image = UIImage(data: data) else { return nil }
         self.init(uiImage: image)

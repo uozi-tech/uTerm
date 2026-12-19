@@ -28,21 +28,27 @@ enum WorkspaceCloseShortcut {
 /// 在工作区窗口装一个 ⌘W 的本地 keyDown monitor：命中即消费（`return nil`），把关闭决策交给上层闭包。
 /// 与编辑器 find monitor / 终端 scroll monitor 同套路（`NSEvent.addLocalMonitorForEvents`）。
 struct WorkspaceCloseShortcutInstaller: NSViewRepresentable {
+    var shouldIntercept: @MainActor (NSWindow) -> Bool = { _ in true }
     let onCloseShortcut: @MainActor (NSWindow) -> Void
 
-    func makeNSView(context: Context) -> NSView { MonitorView(onCloseShortcut) }
+    func makeNSView(context: Context) -> NSView { MonitorView(shouldIntercept: shouldIntercept, onCloseShortcut: onCloseShortcut) }
 
     func updateNSView(_ nsView: NSView, context: Context) {
-        (nsView as? MonitorView)?.onCloseShortcut = onCloseShortcut
+        guard let view = nsView as? MonitorView else { return }
+        view.shouldIntercept = shouldIntercept
+        view.onCloseShortcut = onCloseShortcut
     }
 
     final class MonitorView: NSView {
+        var shouldIntercept: @MainActor (NSWindow) -> Bool
         var onCloseShortcut: @MainActor (NSWindow) -> Void
         // `nonisolated(unsafe)`：只在主线程读写；让 deinit / viewDidMoveToWindow 都能安全 removeMonitor
         private nonisolated(unsafe) var monitor: Any?
 
-        init(_ cb: @escaping @MainActor (NSWindow) -> Void) {
-            self.onCloseShortcut = cb
+        init(shouldIntercept: @escaping @MainActor (NSWindow) -> Bool,
+             onCloseShortcut: @escaping @MainActor (NSWindow) -> Void) {
+            self.shouldIntercept = shouldIntercept
+            self.onCloseShortcut = onCloseShortcut
             super.init(frame: .zero)
         }
         required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
@@ -58,7 +64,8 @@ struct WorkspaceCloseShortcutInstaller: NSViewRepresentable {
                     guard let self, let win = self.window,
                           event.window === win,                                     // 只让本窗口（key window）响应
                           event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command,
-                          event.charactersIgnoringModifiers == "w"                  // 纯 ⌘W；⇧⌘W 等放行
+                          event.charactersIgnoringModifiers == "w",                 // 纯 ⌘W；⇧⌘W 等放行
+                          self.shouldIntercept(win)
                     else { return event }
                     let cb = self.onCloseShortcut
                     // 不在事件分发栈内弹模态 / performClose —— 下一拍执行（避免重入）。

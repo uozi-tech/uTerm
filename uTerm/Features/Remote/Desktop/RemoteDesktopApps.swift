@@ -61,10 +61,16 @@ nonisolated enum RemoteDesktopApps {
     @MainActor
     static func list() async -> [RemoteDesktopApp] {
         let installed = await Task.detached { scan() }.value
-        let running = Set(NSWorkspace.shared.runningApplications.compactMap { $0.bundleURL.map(realPath) })
+        var running: [String: NSRunningApplication] = [:]
+        for app in NSWorkspace.shared.runningApplications {
+            if let path = app.bundleURL.map(realPath) { running[path] = app }
+        }
         return installed.map { app in
-            RemoteDesktopApp(id: app.path, name: app.name, aliases: app.aliases.isEmpty ? nil : app.aliases,
-                             running: running.contains(app.path))
+            let process = running[app.path]
+            return RemoteDesktopApp(id: app.path, name: app.name, aliases: app.aliases.isEmpty ? nil : app.aliases,
+                                    running: process != nil,
+                                    menuBarOnly: process.flatMap { $0.activationPolicy == .regular ? nil : true },
+                                    pid: process?.processIdentifier)
         }
     }
 

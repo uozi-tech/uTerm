@@ -163,6 +163,9 @@ final class WindowProxyAppDelegate: NSObject, NSApplicationDelegate, NSMenuDeleg
             onUnlock: { [weak self] password in
                 self?.send(kind: .unlock, windowID: windowID, payload: Data(password.utf8))
             },
+            onCancelAuthPrompt: { [weak self] in
+                self?.send(kind: .cancelAuthPrompt, windowID: windowID)
+            },
             onBringBack: { [weak self] in
                 self?.bringBackWindowToUTerm(windowID: windowID)
             },
@@ -188,7 +191,7 @@ final class WindowProxyAppDelegate: NSObject, NSApplicationDelegate, NSMenuDeleg
                 }
             },
             onCycleWindows: { [weak self] backwards in
-                self?.cycleProxyWindows(backwards: backwards)
+                self?.cycleProxyWindows(backwards: backwards) ?? false
             },
             onToggleRemoteFullScreen: { [weak self] in
                 self?.send(kind: .toggleFullScreen, windowID: windowID)
@@ -206,6 +209,7 @@ final class WindowProxyAppDelegate: NSObject, NSApplicationDelegate, NSMenuDeleg
         if activeWindowID == nil { activeWindowID = windowID }
 
         if spec.minimized {
+            controller.window.makeFirstResponder(controller.canvasView)
             controller.window.orderBack(nil)
             controller.window.miniaturize(nil)
         } else if spec.activate {
@@ -213,6 +217,7 @@ final class WindowProxyAppDelegate: NSObject, NSApplicationDelegate, NSMenuDeleg
             controller.window.makeFirstResponder(controller.canvasView)
             NSApp.activate(ignoringOtherApps: true)
         } else {
+            controller.window.makeFirstResponder(controller.canvasView)
             controller.window.orderFront(nil)
         }
         requestRootMenu(for: windowID)
@@ -243,6 +248,7 @@ final class WindowProxyAppDelegate: NSObject, NSApplicationDelegate, NSMenuDeleg
         } else if let any = windows.values.first {
             if any.window.isMiniaturized { any.window.deminiaturize(nil) }
             any.window.makeKeyAndOrderFront(nil)
+            any.window.makeFirstResponder(any.canvasView)
         }
         NSApp.activate(ignoringOtherApps: true)
     }
@@ -302,10 +308,11 @@ final class WindowProxyAppDelegate: NSObject, NSApplicationDelegate, NSMenuDeleg
         }
     }
 
-    /// ⌘` / ⌘~ 同 App 内切窗：在当前代理进程托管的所有可见 `NSWindow` 之间顺/逆序轮转。
-    private func cycleProxyWindows(backwards: Bool) {
+    /// ⌘` / ⌘~ 同 App 内切窗：在当前代理进程托管的所有可见 `NSWindow` 之间顺/逆序轮转；仅单窗时返回 false 交给远端。
+    @discardableResult
+    private func cycleProxyWindows(backwards: Bool) -> Bool {
         let visible = NSApp.orderedWindows.filter { $0.isVisible && !$0.isMiniaturized }
-        guard visible.count > 1 else { return }
+        guard visible.count > 1 else { return false }
         let target: NSWindow
         if backwards {
             target = visible.last!
@@ -317,6 +324,7 @@ final class WindowProxyAppDelegate: NSObject, NSApplicationDelegate, NSMenuDeleg
             target = visible[1]
         }
         target.makeKeyAndOrderFront(nil)
+        return true
     }
 
     private var currentAppName: String {
@@ -783,6 +791,7 @@ final class WindowProxyAppDelegate: NSObject, NSApplicationDelegate, NSMenuDeleg
         }
         if windowID != 0 { windows[windowID]?.canvasView.showLock(meta.lock) }
         if windowID != 0, let ctrl = windows[windowID] {
+            ctrl.canvasView.canControl = meta.canControl
             if let canToggle = meta.canToggleFullScreen {
                 ctrl.canToggleRemoteFullScreen = canToggle
             }
@@ -855,11 +864,12 @@ final class ProxyWindowController: NSObject, NSWindowDelegate {
          onPaste: @escaping () -> Void,
          onToggleSound: @escaping () -> Void,
          onUnlock: @escaping (String) -> Void,
+         onCancelAuthPrompt: @escaping () -> Void,
          onBringBack: @escaping () -> Void,
          onRefit: @escaping (CGSize, Bool) -> Void,
          onFocusChanged: @escaping (Bool) -> Void,
          onVisibilityChanged: @escaping (WindowProxyWire.WindowVisibilityDTO) -> Void,
-         onCycleWindows: @escaping (Bool) -> Void,
+         onCycleWindows: @escaping (Bool) -> Bool,
          onToggleRemoteFullScreen: @escaping () -> Void,
          onFullScreenStateChanged: @escaping () -> Void,
          onUserClosed: @escaping () -> Void) {
@@ -898,6 +908,7 @@ final class ProxyWindowController: NSObject, NSWindowDelegate {
         self.window = win
 
         let view = ProxyCanvasView(presenter: presenter, initialTitle: titleText, strings: strings)
+        view.canControl = spec.canControl
         if spec.displayWidth > 0, spec.displayHeight > 0 {
             view.seedRemoteWindowSize(CGSize(width: spec.displayWidth, height: spec.displayHeight))
         }
@@ -905,6 +916,7 @@ final class ProxyWindowController: NSObject, NSWindowDelegate {
         view.onPaste = onPaste
         view.onToggleSound = onToggleSound
         view.onUnlock = onUnlock
+        view.onCancelAuthPrompt = onCancelAuthPrompt
         view.onBringBack = onBringBack
         view.onCycleWindows = onCycleWindows
         view.onClose = { [weak win] in win?.performClose(nil) }
@@ -928,6 +940,8 @@ final class ProxyWindowController: NSObject, NSWindowDelegate {
         }
         win.delegate = self
         win.contentView = view
+        win.initialFirstResponder = view
+        _ = win.makeFirstResponder(view)
         self.syncedContentSize = targetSize
 
         occlusionObserver = NotificationCenter.default.addObserver(
@@ -1068,6 +1082,7 @@ final class ProxyWindowController: NSObject, NSWindowDelegate {
     func windowDidBecomeKey(_ notification: Notification) {
         hideLocalTrafficLights()
         canvasView.setWindowActive(true)
+        canvasView.focusIfAppropriate()
         emitVisibilityIfChanged()
         onFocusChanged(true)
     }
@@ -1085,6 +1100,7 @@ final class ProxyWindowController: NSObject, NSWindowDelegate {
 
     func windowDidDeminiaturize(_ notification: Notification) {
         hideLocalTrafficLights()
+        canvasView.focusIfAppropriate()
         emitVisibilityIfChanged()
     }
 
@@ -1202,11 +1218,13 @@ final class ProxyCanvasView: NSView {
     var onPaste: () -> Void = {}
     var onToggleSound: () -> Void = {}
     var onUnlock: (String) -> Void = { _ in }
+    var onCancelAuthPrompt: () -> Void = {}
     private var lockOverlay: ProxyLockOverlay?
     /// 盖着解锁入口：键鼠不发给那台 Mac。
     private var holdsInput: Bool { lockOverlay?.blocksInput == true }
+    var canControl = true
     var onBringBack: () -> Void = {}
-    var onCycleWindows: (Bool) -> Void = { _ in }
+    var onCycleWindows: (Bool) -> Bool = { _ in false }
     var onClose: () -> Void = {}
     var onMinimize: () -> Void = {}
     var onZoom: () -> Void = {}
@@ -1630,10 +1648,19 @@ final class ProxyCanvasView: NSView {
         applyEffectiveCursor(at: p)
     }
 
+    func focusIfAppropriate() {
+        guard !holdsInput,
+              let window,
+              !(window.firstResponder is NSTextView),
+              window.firstResponder !== self else { return }
+        window.makeFirstResponder(self)
+    }
+
     override func mouseEntered(with event: NSEvent) {
         let p = convert(event.locationInWindow, from: nil)
         mouseInside = true
         lastPointerInView = p
+        if window?.isKeyWindow == true { focusIfAppropriate() }
         applyEffectiveCursor(at: p)
     }
 
@@ -1683,12 +1710,14 @@ final class ProxyCanvasView: NSView {
             guard let overlay = lockOverlay else { return }
             lockOverlay = nil
             overlay.removeFromSuperview()
-            window?.makeFirstResponder(self)
+            focusIfAppropriate()
             return
         }
+        let wasHolding = holdsInput
         let overlay = lockOverlay ?? {
             let view = ProxyLockOverlay()
             view.onSubmit = { [weak self] in self?.onUnlock($0) }
+            view.onCancel = { [weak self] in self?.onCancelAuthPrompt() }
             view.frame = bounds
             view.autoresizingMask = [.width, .height]
             // 红绿灯和悬浮条留在上面：锁着也要能关窗、回 uTerm。
@@ -1697,11 +1726,14 @@ final class ProxyCanvasView: NSView {
             return view
         }()
         // 先松开按着的键再盖（盖上之后就不发了）。
-        if notice.form != nil, !holdsInput {
+        if notice.form != nil, !wasHolding {
             closePopups()
             releasePressedKeys()
         }
         overlay.apply(notice)
+        if wasHolding && !holdsInput {
+            focusIfAppropriate()
+        }
     }
 
     // MARK: 伸出窗口外的菜单
@@ -1734,7 +1766,13 @@ final class ProxyCanvasView: NSView {
         case .leftMouseUp: sendMouseButton(event, at: point, buttonRaw: 0, down: false)
         case .rightMouseDown: sendMouseButton(event, at: point, buttonRaw: 1, down: true)
         case .rightMouseUp: sendMouseButton(event, at: point, buttonRaw: 1, down: false)
-        case .scrollWheel: scrollWheel(with: event)
+        case .scrollWheel:
+            if event.momentumPhase.isEmpty && !event.phase.contains(.mayBegin)
+                && (event.phase.isEmpty || event.phase.contains(.began)) {
+                let n = normalized(point)
+                onInput(.move(x: n.0, y: n.1))
+            }
+            scrollWheel(with: event)
         default:
             (remoteCursor ?? .arrow).set()
             let n = normalized(point)
@@ -1748,7 +1786,21 @@ final class ProxyCanvasView: NSView {
         if flags.contains(.control) { bits |= 1 << 1 }
         if flags.contains(.option) { bits |= 1 << 2 }
         if flags.contains(.command) { bits |= 1 << 3 }
+        if flags.contains(.capsLock) { bits |= 1 << 4 }
+        if flags.contains(.function) { bits |= 1 << 5 }
         return bits
+    }
+
+    private static func modifierFlag(forKeyCode code: UInt16) -> NSEvent.ModifierFlags? {
+        switch code {
+        case 0x38, 0x3C: return .shift
+        case 0x3B, 0x3E: return .control
+        case 0x3A, 0x3D: return .option
+        case 0x37, 0x36: return .command
+        case 0x39: return .capsLock
+        case 0x3F: return .function
+        default: return nil
+        }
     }
 
     private func updateHoverPillVisibility(at point: CGPoint) {
@@ -1788,6 +1840,7 @@ final class ProxyCanvasView: NSView {
         updateHoverPillVisibility(at: p)
         // 指针停在本地红绿灯或顶部悬浮药丸上时不向远端同步坐标，避免触发远端顶部控件或胶囊。
         guard !isOverLocalChrome(p) else { return }
+        if window?.isKeyWindow == true { focusIfAppropriate() }
         let n = normalized(p)
         onInput(.move(x: n.0, y: n.1))
     }
@@ -1854,7 +1907,10 @@ final class ProxyCanvasView: NSView {
         let n = normalized(convert(event.locationInWindow, from: nil))
         onInput(.move(x: n.0, y: n.1))
     }
-    override func otherMouseDown(with event: NSEvent) { sendMouseButton(event, buttonRaw: 2, down: true) }
+    override func otherMouseDown(with event: NSEvent) {
+        focusIfAppropriate()
+        sendMouseButton(event, buttonRaw: 2, down: true)
+    }
     override func otherMouseUp(with event: NSEvent) { sendMouseButton(event, buttonRaw: 2, down: false) }
 
     private func sendMouseButton(_ event: NSEvent, buttonRaw: UInt8, down: Bool) {
@@ -1870,23 +1926,43 @@ final class ProxyCanvasView: NSView {
     }
 
     override func scrollWheel(with event: NSEvent) {
-        let phaseRaw: UInt8 = switch event.phase {
-        case .began: 1
-        case .changed: 2
-        case .ended, .cancelled: 3
-        default: 0
+        // 手指刚碰到触控板 / Magic Mouse（`mayBegin`）尚未产生滚动：不能发 `.none` 过去，否则会提前掐断远端正在滑行的惯性。
+        if event.momentumPhase.isEmpty && event.phase.contains(.mayBegin) { return }
+        let phaseRaw: UInt8
+        if event.phase.isEmpty {
+            phaseRaw = 0
+        } else if event.phase.contains(.began) {
+            phaseRaw = 1
+        } else if event.phase.contains(.ended) || event.phase.contains(.cancelled) {
+            phaseRaw = 3
+        } else {
+            phaseRaw = 2
         }
-        let momRaw: UInt8 = switch event.momentumPhase {
-        case .began: 1
-        case .changed: 2
-        case .ended, .cancelled: 3
-        default: 0
+        let momRaw: UInt8
+        if event.momentumPhase.isEmpty {
+            momRaw = 0
+        } else if event.momentumPhase.contains(.began) {
+            momRaw = 1
+        } else if event.momentumPhase.contains(.ended) || event.momentumPhase.contains(.cancelled) {
+            momRaw = 3
+        } else {
+            momRaw = 2
+        }
+        let tsNanos: UInt64?
+        if let cg = event.cgEvent, cg.timestamp > 0 {
+            tsNanos = cg.timestamp
+        } else if event.timestamp.isFinite, event.timestamp > 0 {
+            tsNanos = UInt64((event.timestamp * 1_000_000_000).rounded())
+        } else {
+            tsNanos = nil
         }
         onInput(.scroll(dx: Float(event.scrollingDeltaX), dy: Float(event.scrollingDeltaY),
-                        precise: event.hasPreciseScrollingDeltas, phaseRaw: phaseRaw, momentumRaw: momRaw))
+                        precise: event.hasPreciseScrollingDeltas, phaseRaw: phaseRaw,
+                        momentumRaw: momRaw, timestampNanos: tsNanos))
     }
 
     override func keyDown(with event: NSEvent) {
+        guard canControl, !holdsInput else { return }
         let rel = event.modifierFlags.intersection([.command, .option, .control, .shift])
         if rel == .command && event.keyCode == 9 && !event.isARepeat { // ⌘V
             onPaste()
@@ -1897,34 +1973,62 @@ final class ProxyCanvasView: NSView {
     }
 
     override func keyUp(with event: NSEvent) {
-        pressedKeys.remove(event.keyCode)
+        guard pressedKeys.remove(event.keyCode) != nil else { return }
         onInput(.key(code: event.keyCode, down: false, modifiersRaw: Self.mapModifiers(event.modifierFlags)))
     }
 
+    override func flagsChanged(with event: NSEvent) {
+        guard canControl, !holdsInput, let flag = Self.modifierFlag(forKeyCode: event.keyCode) else { return }
+        let mods = Self.mapModifiers(event.modifierFlags)
+        if flag == .capsLock {
+            onInput(.key(code: event.keyCode, down: true, modifiersRaw: mods))
+            onInput(.key(code: event.keyCode, down: false, modifiersRaw: mods))
+            return
+        }
+        let down = event.modifierFlags.contains(flag)
+        if down {
+            pressedKeys.insert(event.keyCode)
+        } else {
+            pressedKeys.remove(event.keyCode)
+        }
+        onInput(.key(code: event.keyCode, down: down, modifiersRaw: mods))
+    }
+
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        if event.type == .keyDown, !holdsInput,
+           let window, window.isKeyWindow, !(window.firstResponder is NSTextView),
+           window.firstResponder !== self {
+            window.makeFirstResponder(self)
+        }
         guard window?.firstResponder === self, event.type == .keyDown, !holdsInput else { return super.performKeyEquivalent(with: event) }
         let rel = event.modifierFlags.intersection([.command, .option, .control, .shift])
-        // ⌘Q 退出此远端 App 代理进程；⌘W 仅关闭当前投影窗；⌘`/⌘~ 同 App 内切窗；⌘M 最小化；⌘H 隐藏。
+        // ⌘Q 退出此远端 App 代理进程；⌘M 最小化；⌘H 隐藏；多窗口打开时 ⌘`/⌘~ 同 App 内切窗。
+        // ⌘W 在可控时直接透传给远端 App（用于关闭浏览器/编辑器标签页，远端单窗关闭后会经拓扑/流同步自动收掉本机代理窗）；只读旁观时才本地关窗。
         if rel == .command && event.keyCode == 12 { // ⌘Q
+            releasePressedKeys()
             NSApp.terminate(nil)
             return true
         }
-        if rel == .command && event.keyCode == 13 { // ⌘W
+        if !canControl && rel == .command && event.keyCode == 13 { // 旁观态 ⌘W
             window?.performClose(nil)
             return true
         }
         if (rel == .command || rel == [.command, .shift]) && event.keyCode == 50 { // ⌘` / ⌘~
-            onCycleWindows(rel.contains(.shift))
-            return true
+            if onCycleWindows(rel.contains(.shift)) {
+                return true
+            }
         }
         if rel == .command && event.keyCode == 46 { // ⌘M
+            releasePressedKeys()
             window?.miniaturize(nil)
             return true
         }
         if rel == .command && event.keyCode == 4 { // ⌘H
+            releasePressedKeys()
             NSApp.hide(nil)
             return true
         }
+        guard canControl else { return super.performKeyEquivalent(with: event) }
         keyDown(with: event)
         if event.modifierFlags.contains(.command), pressedKeys.contains(event.keyCode) {
             pressedKeys.remove(event.keyCode)
@@ -2005,14 +2109,16 @@ final class ProxyPopupPanel: NSPanel {
     }
 }
 
-/// 那台 Mac 锁着屏时盖在画面上的提示。能解锁时盖住整个画面、吃掉键鼠；不能时只在底部写一句，不挡操作。
+/// 那台 Mac 锁着屏或弹着系统验证框时盖在画面上的提示。需要密码时接管键鼠（锁屏压暗居中，验证框停在底部卡片）；只提示时不挡操作。
 final class ProxyLockOverlay: NSView, NSTextFieldDelegate {
     var onSubmit: (String) -> Void = { _ in }
+    var onCancel: () -> Void = {}
     private(set) var blocksInput = false
     private let titleLabel = NSTextField(labelWithString: "")
     private let messageLabel = NSTextField(wrappingLabelWithString: "")
     private let field = NSSecureTextField()
     private let button = NSButton(title: "", target: nil, action: nil)
+    private let cancelButton = NSButton(title: "", target: nil, action: nil)
     private let spinner = NSProgressIndicator()
     private let form = NSStackView()
     private let card = NSView()
@@ -2030,15 +2136,20 @@ final class ProxyLockOverlay: NSView, NSTextFieldDelegate {
         field.target = self
         field.action = #selector(submit)
         field.bezelStyle = .roundedBezel
-        field.widthAnchor.constraint(equalToConstant: 220).isActive = true
+        field.widthAnchor.constraint(equalToConstant: 200).isActive = true
         button.target = self
         button.action = #selector(submit)
         button.bezelStyle = .rounded
         button.keyEquivalent = "\r"
+        cancelButton.target = self
+        cancelButton.action = #selector(cancel)
+        cancelButton.bezelStyle = .rounded
+        cancelButton.keyEquivalent = "\u{1b}"
+        cancelButton.isHidden = true
         spinner.style = .spinning
         spinner.controlSize = .small
         spinner.appearance = NSAppearance(named: .darkAqua)
-        form.setViews([field, button], in: .center)
+        form.setViews([field, button, cancelButton], in: .center)
         form.spacing = 8
         // 转圈单独占一行：和输入框放同一行时，输入框藏起来后它会靠到行首。
         let stack = NSStackView(views: [titleLabel, messageLabel, form, spinner])
@@ -2069,22 +2180,28 @@ final class ProxyLockOverlay: NSView, NSTextFieldDelegate {
     private var bottom: [NSLayoutConstraint] = []
 
     func apply(_ notice: WindowProxyWire.LockNotice) {
-        let hadForm = blocksInput
         blocksInput = notice.form != nil
+        let dims = blocksInput && notice.shouldDimScreen
         titleLabel.stringValue = notice.title
         titleLabel.isHidden = notice.form == nil
         messageLabel.stringValue = notice.message
         field.placeholderString = notice.form?.placeholder
         button.title = notice.form?.button ?? ""
+        if let cancelTitle = notice.form?.cancelButton, !cancelTitle.isEmpty {
+            cancelButton.title = cancelTitle
+            cancelButton.isHidden = false
+        } else {
+            cancelButton.isHidden = true
+        }
         form.isHidden = notice.form == nil || notice.working
         spinner.isHidden = !notice.working
         if notice.working { spinner.startAnimation(nil) } else { spinner.stopAnimation(nil) }
-        layer?.backgroundColor = blocksInput ? NSColor.black.withAlphaComponent(0.75).cgColor : nil
-        card.layer?.backgroundColor = blocksInput ? nil : NSColor.black.withAlphaComponent(0.65).cgColor
-        NSLayoutConstraint.deactivate(blocksInput ? bottom : centered)
-        NSLayoutConstraint.activate(blocksInput ? centered : bottom)
+        layer?.backgroundColor = dims ? NSColor.black.withAlphaComponent(0.75).cgColor : nil
+        card.layer?.backgroundColor = dims ? nil : NSColor.black.withAlphaComponent(blocksInput ? 0.82 : 0.65).cgColor
+        NSLayoutConstraint.deactivate(dims ? bottom : centered)
+        NSLayoutConstraint.activate(dims ? centered : bottom)
         button.isEnabled = !field.stringValue.isEmpty
-        if blocksInput, !form.isHidden, !hadForm || window?.firstResponder === window { window?.makeFirstResponder(field) }
+        if blocksInput, !form.isHidden, field.currentEditor() == nil { window?.makeFirstResponder(field) }
     }
 
     override func viewDidMoveToWindow() {
@@ -2099,6 +2216,11 @@ final class ProxyLockOverlay: NSView, NSTextFieldDelegate {
         guard !password.isEmpty else { return }
         field.stringValue = ""
         onSubmit(password)
+    }
+
+    @objc private func cancel() {
+        field.stringValue = ""
+        onCancel()
     }
 
     // 只是一句说明时不挡鼠标；盖住画面时鼠标到此为止，不再传给下面的画布。

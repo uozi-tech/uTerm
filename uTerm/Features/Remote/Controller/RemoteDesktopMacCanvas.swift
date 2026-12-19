@@ -408,10 +408,14 @@ final class RemoteDesktopCanvasNSView: NSView {
         super.layout()
         cornerProbe.frame = bounds
         let corners = windowCorners()
-        guard viewport.viewSize != bounds.size || viewport.corners != corners else { return }
+        let sizeChanged = viewport.viewSize != bounds.size
+        guard sizeChanged || viewport.corners != corners else { return }
         viewport.viewSize = bounds.size
         viewport.corners = corners
         applyFit()
+        if sizeChanged {
+            syncMouseInside()
+        }
     }
 
     /// 进出全屏、换窗口时角会变，尺寸却不一定变。
@@ -559,14 +563,42 @@ final class RemoteDesktopCanvasNSView: NSView {
 
     private var shownCanControl: Bool?
 
+    /// 能控制时，⌘W 是否也透传给被控端（见 `WorkspaceCloseShortcutInstaller`）。
+    var interceptsCloseShortcut: Bool {
+        sendSystemShortcuts && session.canControl && !captureSuppressedUntilReenter
+    }
+
+    /// 在窗口视图树里找出当前活跃的远程画布（焦点不在本地文本输入框时用于快捷键路由）。
+    static func activeCanvas(in window: NSWindow) -> RemoteDesktopCanvasNSView? {
+        if window.firstResponder is NSTextView { return nil }
+        if let direct = window.firstResponder as? RemoteDesktopCanvasNSView { return direct }
+        func search(_ view: NSView) -> RemoteDesktopCanvasNSView? {
+            if let canvas = view as? RemoteDesktopCanvasNSView { return canvas }
+            for sub in view.subviews {
+                if let found = search(sub) { return found }
+            }
+            return nil
+        }
+        return window.contentView.flatMap(search)
+    }
+
+    /// 当前窗口为 key window 且焦点不在密码/搜索输入框上、也未按 `⌃⌥⌘Esc` 临时释放时，确保画布成为 `firstResponder`。
+    private func focusCanvasIfAppropriate() {
+        guard !captureSuppressedUntilReenter,
+              let window, window.isKeyWindow,
+              !(window.firstResponder is NSTextView),
+              window.firstResponder !== self else { return }
+        window.makeFirstResponder(self)
+    }
+
     /// 能不能控制变了（旁观后点了「接管」、重开的流拿到了控制权）：系统快捷键钩子、光标、本机指针那层跟着换。
     /// 只看时本机指针在画面上就是普通箭头，画面上另画那台 Mac 的指针。
     func update(canControl: Bool) {
         guard canControl != shownCanControl else { return }
         let first = shownCanControl == nil
         shownCanControl = canControl
+        syncMouseInside()
         guard !first else { return }
-        refreshCapture()
         window?.invalidateCursorRects(for: self)
         if mouseInside { (canControl ? controlCursor : .arrow).set() }
         layoutContent()
@@ -598,7 +630,8 @@ final class RemoteDesktopCanvasNSView: NSView {
         syncMouseInside()
     }
 
-    /// 主动按当前指针位置刷新 `mouseInside`，避免刚开窗 / 切全屏 / 关弹层时没触发 `mouseEntered` 导致快捷键未透传。
+    /// 主动按当前指针位置刷新 `mouseInside` 与画布第一响应者焦点，避免刚开窗、`bounds` 初次布局、切全屏、
+    /// 点过顶栏按钮或鼠标在窗外 `⌘Tab` 切回时没触发 `mouseEntered` 导致快捷键落入 uTerm 本机菜单。
     private func syncMouseInside() {
         guard let window, window.isKeyWindow, NSApp.isActive else {
             if mouseInside {
@@ -608,17 +641,14 @@ final class RemoteDesktopCanvasNSView: NSView {
             }
             return
         }
+        focusCanvasIfAppropriate()
         let pt = convert(window.mouseLocationOutsideOfEventStream, from: nil)
-        let inside = bounds.contains(pt)
+        let inside = bounds.width > 0 && bounds.height > 0 && bounds.contains(pt)
         if inside != mouseInside {
             mouseInside = inside
-            if inside, !captureSuppressedUntilReenter,
-               !(window.firstResponder is NSTextView), window.firstResponder !== self {
-                window.makeFirstResponder(self)
-            }
             layoutContent()
-            refreshCapture()
         }
+        refreshCapture()
     }
 
     override func mouseEntered(with event: NSEvent) {
@@ -693,11 +723,20 @@ final class RemoteDesktopCanvasNSView: NSView {
         buttonEvent(event)
     }
     override func rightMouseDown(with event: NSEvent) {
+        captureSuppressedUntilReenter = false
+        mouseInside = true
         window?.makeFirstResponder(self)
+        refreshCapture()
         buttonEvent(event)
     }
     override func rightMouseUp(with event: NSEvent) { buttonEvent(event) }
-    override func otherMouseDown(with event: NSEvent) { buttonEvent(event) }
+    override func otherMouseDown(with event: NSEvent) {
+        captureSuppressedUntilReenter = false
+        mouseInside = true
+        window?.makeFirstResponder(self)
+        refreshCapture()
+        buttonEvent(event)
+    }
     override func otherMouseUp(with event: NSEvent) { buttonEvent(event) }
 
     private func location(of event: NSEvent) -> CGPoint {
@@ -706,14 +745,14 @@ final class RemoteDesktopCanvasNSView: NSView {
 
     private func pointerMoved(_ event: NSEvent) {
         let point = location(of: event)
-        if !mouseInside, bounds.contains(point) {
+        if bounds.contains(point) {
+            let becameInside = !mouseInside
             mouseInside = true
-            if !captureSuppressedUntilReenter,
-               let window, window.isKeyWindow, !(window.firstResponder is NSTextView),
-               window.firstResponder !== self {
-                window.makeFirstResponder(self)
+            let neededFocus = window?.firstResponder !== self
+            focusCanvasIfAppropriate()
+            if becameInside || (neededFocus && window?.firstResponder === self) {
+                refreshCapture()
             }
-            refreshCapture()
         }
         pointerLocation = point
         // 放大着：画面跟着指针走。
@@ -740,10 +779,16 @@ final class RemoteDesktopCanvasNSView: NSView {
 
     override func scrollWheel(with event: NSEvent) {
         guard session.canControl,
-              let input = RemoteDesktopEventMapper.scroll(dx: event.scrollingDeltaX, dy: event.scrollingDeltaY,
-                                                          precise: event.hasPreciseScrollingDeltas,
-                                                          phase: event.phase, momentumPhase: event.momentumPhase)
+              let input = RemoteDesktopEventMapper.scroll(
+                  dx: event.scrollingDeltaX, dy: event.scrollingDeltaY,
+                  precise: event.hasPreciseScrollingDeltas,
+                  phase: event.phase, momentumPhase: event.momentumPhase,
+                  timestampNanos: RemoteDesktopEventMapper.timestampNanos(of: event))
         else { return }
+        // 窗口未处于 key 状态悬停直滚时（跟踪区为 `.activeInKeyWindow`），起手先同步一次指针位置，确保滚在指针所指的子视图上。
+        if event.momentumPhase.isEmpty && (event.phase.isEmpty || event.phase.contains(.began)) {
+            sendMove(to: location(of: event))
+        }
         session.send(input)
     }
 
@@ -803,11 +848,16 @@ final class RemoteDesktopCanvasNSView: NSView {
         }
     }
 
-    /// ⌘ 组合先到这里（早于本机菜单）：画布有焦点时全部当按键发过去；本地逃生热键优先本机消化。
+    /// ⌘ 组合先到这里（早于本机菜单）：画布可接管键盘时全部当按键发过去；本地逃生热键优先本机消化。
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         if event.type == .keyDown, let action = Self.escapeAction(event) {
             if !event.isARepeat { handleEscape(action) }
             return true
+        }
+        if event.type == .keyDown, session.canControl, !captureSuppressedUntilReenter,
+           let window, window.isKeyWindow, !(window.firstResponder is NSTextView),
+           window.firstResponder !== self {
+            window.makeFirstResponder(self)
         }
         guard window?.firstResponder === self, session.canControl, event.type == .keyDown else {
             return super.performKeyEquivalent(with: event)

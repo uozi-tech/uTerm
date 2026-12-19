@@ -64,14 +64,16 @@ nonisolated struct ProviderDesktopInputTranslator {
             case .touch:
                 return finger(button, down: down)
             }
-        case .scroll(let dx, let dy, let phase):
+        case .scroll(let dx, let dy, let phase, let precise, _):
+            let scale: Float = precise ? 1 : RemoteDesktopInput.legacyLineScrollPixels
+            let px = dx * scale, py = dy * scale
             switch profile {
             case .pointer:
-                guard dx != 0 || dy != 0 else { return [] }
+                guard px != 0 || py != 0 else { return [] }
                 // `RemoteDesktopInput` 的滚动量是 AppKit 的（正的 dy 内容往下走），协议沿用浏览器 `WheelEvent` 的符号。
-                return [.message(.wheel(dx: Double(-dx), dy: Double(-dy), x: pointer.x, y: pointer.y))]
+                return [.message(.wheel(dx: Double(-px), dy: Double(-py), x: pointer.x, y: pointer.y))]
             case .touch:
-                return swipe(dx: Double(dx), dy: Double(dy), phase: phase, display: display)
+                return swipe(dx: Double(px), dy: Double(py), phase: phase, display: display)
             }
         case .key(let code, let down, let modifiers):
             return key(code, down: down, modifiers: modifiers)

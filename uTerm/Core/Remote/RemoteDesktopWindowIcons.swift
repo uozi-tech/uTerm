@@ -9,7 +9,7 @@ struct RemoteDesktopWindowIcons {
 
     init(_ list: RemoteDesktopWindowList) {
         for (app, data) in list.icons ?? [:] {
-            images[app] = Image(remotePNG: data)
+            images[app] = Image(remoteImage: data)
         }
     }
 

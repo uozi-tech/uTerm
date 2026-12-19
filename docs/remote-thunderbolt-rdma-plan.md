@@ -200,6 +200,8 @@ func rdmaCloseSession(_ sessionID: String)
     叠在上面、各垫一个圆点盖住远端的。刚开流、锁屏时读不到，隔 0.5 秒重试；不知道位置时照 macOS 27 的位置摆并垫一块底。
   - 「打开窗口」的窗口墙（2026-12-18）：浮在屏幕中间的一面缩略图墙（`RemoteWindowWall`，照 AltTab），方向键 / ↩ / Esc。
     缩略图走窗口列表那对消息（请求里带 `thumbnailsFor`，一次 4 个，JPEG），只给列表里有的窗口截。
+    墙上另摆没有窗口的 App，打字还能搜到装了没启动的（`RemoteWindowWallContent`、`RemoteAppLauncher`，后者与 iOS 共用）；
+    原来单独的「打开 App」面板并进来了（2026-12-19）。
   - 试过、没做：让被控端按主控端的刷新节拍发帧。画面不再排队之后，系统每次刷新本来就取最新一帧；模拟里对齐反而多 2 ms、
     余量小时还漏帧。主控端的刷新相位仍随 QP0 PING 送到被控端（`uterm_rdma_session_get_peer_vblank`），目前没人用。
 - **对端数值校验**：TCP 上来的 offer / 批量请求在 `RemoteRDMAPeerCheck` 一处校验。QP0 上的帧头、LZ4 条目、端点由 C 层校验：

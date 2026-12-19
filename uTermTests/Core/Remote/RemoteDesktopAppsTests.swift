@@ -18,7 +18,7 @@ final class RemoteDesktopAppsTests: XCTestCase {
         defer { server.stop() }
         mac.apps = [calculator, wechat]
         mac.appIcons = [wechat.id: Data([1, 2]), calculator.id: Data([3])]
-        mac.windowsOnLaunch[calculator.id] = (id: 77, app: "计算器", title: "", bounds: CGRect(x: 10, y: 40, width: 400, height: 500))
+        mac.windowsOnLaunch[calculator.id] = calculatorWindow
         XCTAssertTrue(client.supportsDesktopApps)
 
         let list = try await client.desktopApps()
@@ -35,7 +35,7 @@ final class RemoteDesktopAppsTests: XCTestCase {
         let launcher = RemoteAppLauncher(client: client)
         await launcher.load()
         launcher.query = "jsq"
-        XCTAssertEqual(launcher.selected, calculator)
+        XCTAssertEqual(launcher.results.first, calculator)
         let launched = await launcher.launch(calculator, activate: false)
         let window = try XCTUnwrap(launched, launcher.note ?? "")
         XCTAssertEqual(window.id, 77)
@@ -100,6 +100,145 @@ final class RemoteDesktopAppsTests: XCTestCase {
         XCTAssertEqual(client.state, .connected, "没发出去，连接不会被老 Mac 断开")
     }
 
+    // MARK: - 窗口墙
+
+    /// 墙上摆什么：没打字时是窗口加在跑但没有窗口的 App，打了字把没启动的也找出来（2026-12-19 user）。
+    func test_wall_offers_apps_without_windows() {
+        let tool = RemoteDesktopApp(id: "/Applications/Tool.app", name: "小工具", running: true, menuBarOnly: true)
+        let notes = RemoteDesktopApp(id: "/System/Applications/Notes.app", name: "备忘录", aliases: ["Notes"], running: true)
+        let apps = [calculator, wechat, tool, notes]
+        let search = RemoteAppSearch(apps)
+        let windows = [RemoteDesktopWindowSummary(id: 1, app: "微信", title: "聊天", width: 800, height: 600),
+                       RemoteDesktopWindowSummary(id: 2, app: "Xcode", title: "calc.swift", width: 800, height: 600),
+                       RemoteDesktopWindowSummary(id: 3, app: "微信", title: "图片", width: 400, height: 300)]
+        func items(_ query: String) -> [RemoteWindowWallContent.Item] {
+            RemoteWindowWallContent(windows: windows, matched: search.results(query), query: query).items
+        }
+        XCTAssertEqual(items(""), [.window(1), .window(3), .window(2), .app(notes.id)],
+                       "有窗口的、没启动的、菜单栏小工具都不单摆")
+        XCTAssertEqual(items("  "), items(""))
+        XCTAssertEqual(items("calc"), [.window(2), .app(calculator.id)], "标题对得上的窗口在前，没启动的 App 在后")
+        XCTAssertEqual(items("wx"), [.window(1), .window(3)], "窗口也能按拼音、别名找到；已经有窗口就不再单摆 App")
+        XCTAssertEqual(items("小工具"), [.app(tool.id)], "指名要找的照给")
+        XCTAssertEqual(items("没有这个"), [])
+        XCTAssertEqual(RemoteWindowWallContent(windows: windows, matched: [], query: "xcode").items, [.window(2)], "老 Mac 列不出 App 时照常搜窗口")
+
+        // 同名的两个（正式版和测试版）按进程认：一个有窗口，不能把另一个也藏了。
+        let release = RemoteDesktopApp(id: "/Applications/Xcode.app", name: "Xcode", running: true, pid: 10)
+        let beta = RemoteDesktopApp(id: "/Applications/Xcode-beta.app", name: "Xcode", running: true, pid: 11)
+        let one = [RemoteDesktopWindowSummary(id: 9, app: "Xcode", title: "", width: 800, height: 600, pid: 10)]
+        XCTAssertEqual(RemoteWindowWallContent(windows: one, matched: [release, beta], query: "").items, [.window(9), .app(beta.id)])
+    }
+
+    /// 打开就能直接打字，搜到没启动的 App，回车打开它、拿到它的窗口。
+    func test_wall_types_finds_and_opens_an_app_that_is_not_running() async throws {
+        let (server, mac, client) = try await makeRig()
+        defer { server.stop() }
+        mac.apps = [calculator, wechat]
+        mac.windows = [(id: 42, app: "微信", title: "聊天", bounds: CGRect(x: 0, y: 30, width: 900, height: 600))]
+        mac.windowsOnLaunch[calculator.id] = calculatorWindow
+        let wall = try makeWall(client)
+        defer { wall.panel.dismiss() }
+        let ready = await waitUntil { !wall.model.launcher.results.isEmpty && wall.panel.firstResponder is NSTextView }
+        XCTAssertTrue(ready, "只有一个窗口也有搜索框，焦点在 \(String(describing: wall.panel.firstResponder))")
+        XCTAssertEqual(wall.model.selection, .window(42))
+        let top = wall.panel.frame.maxY
+
+        let editor = try XCTUnwrap(wall.panel.firstResponder as? NSTextView)
+        editor.insertText("jsq", replacementRange: NSRange(location: NSNotFound, length: 0))
+        let found = await waitUntil { wall.model.selection == .app(self.calculator.id) }
+        XCTAssertTrue(found, "\(wall.model.content.items)")
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertEqual(wall.panel.frame.maxY, top, accuracy: 0.5, "筛选时上沿不动，搜索框不跳")
+        try press(36, in: wall.panel)
+        let opened = await waitUntil { wall.picked() == [77] }
+        XCTAssertTrue(opened, "\(wall.picked()) \(wall.model.launcher.note ?? "")")
+        XCTAssertEqual(mac.launchedApps.map(\.id), [calculator.id])
+        XCTAssertFalse(wall.panel.isVisible, "拿到窗口就收起")
+    }
+
+    /// 等窗口的时候进度条在动；按 Esc 先是不等了、回到列表，再按一次才收起。
+    func test_wall_escape_cancels_the_launch_first() async throws {
+        let (server, mac, client) = try await makeRig()
+        defer { server.stop() }
+        mac.apps = [calculator]
+        mac.launchDelay = .milliseconds(1000)
+        mac.windowsOnLaunch[calculator.id] = calculatorWindow
+        let wall = try makeWall(client)
+        defer { wall.panel.dismiss() }
+        _ = await waitUntil { !wall.model.launcher.results.isEmpty }
+        wall.model.query = "calc"
+        func animated(_ layer: CALayer?) -> Bool {
+            guard let layer else { return false }
+            return layer.animationKeys()?.isEmpty == false || (layer.sublayers ?? []).contains(where: animated)
+        }
+        try press(36, in: wall.panel)
+        let launching = await waitUntil { wall.model.launcher.launching == self.calculator && animated(wall.panel.contentView?.layer) }
+        XCTAssertTrue(launching, "等待时进度条要在动")
+        try press(53, in: wall.panel)
+        XCTAssertNil(wall.model.launcher.launching)
+        XCTAssertTrue(wall.panel.isVisible)
+        try await Task.sleep(for: .milliseconds(1300))
+        XCTAssertEqual(wall.picked(), [], "迟到的窗口不作数")
+        try press(53, in: wall.panel)
+        XCTAssertFalse(wall.panel.isVisible)
+    }
+
+    /// 真的 App 列表与图标摆出来的样子，挂成附件给人眼验收：没打字、打了字、什么都没搜到。
+    func test_wall_renders_windows_and_apps() async throws {
+        let original = NSApp.appearance
+        defer { NSApp.appearance = original }
+        let (server, mac, client) = try await makeRig()
+        defer { server.stop() }
+        mac.apps = await RemoteDesktopApps.list()
+        mac.appIcons = await RemoteDesktopApps.icons(for: mac.apps.map(\.id))
+        mac.windows = [(id: 42, app: "Chrome", title: "一个标题特别特别长的窗口用来看截断是什么样子的", bounds: CGRect(x: 0, y: 30, width: 900, height: 600)),
+                       (id: 43, app: "Xcode", title: "", bounds: CGRect(x: 0, y: 30, width: 1400, height: 800)),
+                       (id: 44, app: "设置", title: "蓝牙", bounds: CGRect(x: 0, y: 30, width: 740, height: 1200))]
+        for (theme, name) in [(NSAppearance.Name.aqua, "light"), (.darkAqua, "dark")] {
+            NSApp.appearance = NSAppearance(named: theme)
+            let model = RemoteWindowWallModel(client: client)
+            var height: CGFloat = 0
+            let actions = RemoteWindowWallActions(current: .window(43), onPick: { _ in }, onOpenScreen: {}, onOpenInNewWindow: { _ in })
+            let host = NSHostingView(rootView: RemoteWindowWall(model: model, width: 1400, maxHeight: 900, actions: actions,
+                                                                onChoose: { _, _ in }, onOpenScreen: {}, onHeight: { height = $0 }))
+            let window = ProbeWindow.make(contentRect: NSRect(x: 0, y: 0, width: 1400, height: 900),
+                                          styleMask: [.titled], contentView: host, placement: .offScreen)
+            defer { window.orderOut(nil) }
+            model.reload()
+            _ = await waitUntil { !model.launcher.results.isEmpty }
+            for (query, label) in [("", "blank"), ("c", "query"), ("zzzz", "none")] {
+                model.query = query
+                try await Task.sleep(for: .milliseconds(600))
+                XCTAssertGreaterThan(height, 100)
+                window.setContentSize(NSSize(width: 1400, height: height))
+                try await Task.sleep(for: .milliseconds(200))
+                attach(host, "wall-\(label)-\(name)")
+            }
+        }
+    }
+
+    private let calculatorWindow = (id: UInt32(77), app: "计算器", title: "", bounds: CGRect(x: 10, y: 40, width: 400, height: 500))
+
+    private func makeWall(_ client: RemoteMacClient) throws -> (panel: RemoteWindowWallPanel, model: RemoteWindowWallModel, picked: () -> [UInt32]) {
+        let model = RemoteWindowWallModel(client: client)
+        var picked: [UInt32] = []
+        let panel = RemoteWindowWallPanel(model: model, screen: try XCTUnwrap(NSScreen.main),
+                                          actions: .init(onPick: { picked.append($0.id) }, onOpenScreen: {}))
+        panel.alphaValue = 0 // 面板自己摆在屏幕正中，别闪到人眼前
+        panel.ignoresMouseEvents = true
+        panel.orderFront(nil)
+        model.reload()
+        return (panel, model, { picked })
+    }
+
+    private func press(_ code: UInt16, in panel: RemoteWindowWallPanel) throws {
+        let event = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+                                                   windowNumber: panel.windowNumber, context: nil, characters: "",
+                                                   charactersIgnoringModifiers: "", isARepeat: false, keyCode: code))
+        XCTAssertTrue(panel.handle(event))
+    }
+
     func test_wire_numbers() {
         XCTAssertEqual(RemoteMessage.Kind.desktopApps.rawValue, 81)
         XCTAssertEqual(RemoteMessage.Kind.desktopAppList.rawValue, 82)
@@ -129,24 +268,6 @@ final class RemoteDesktopAppsTests: XCTestCase {
         XCTAssertEqual(names("cafe"), ["Café"])
         XCTAssertEqual(names("  ").count, 8, "空白查询给全部")
         XCTAssertTrue(names("zzz").isEmpty)
-    }
-
-    func test_keyboard_selection_follows_query_and_stops_at_ends() async throws {
-        let (server, mac, client) = try await makeRig()
-        defer { server.stop() }
-        mac.apps = [calculator, wechat]
-        let launcher = RemoteAppLauncher(client: client)
-        await launcher.load()
-        XCTAssertEqual(launcher.selected, calculator, "一打开就选中第一个，回车能用")
-        launcher.move(by: 1)
-        launcher.move(by: 1)
-        XCTAssertEqual(launcher.selected, wechat)
-        launcher.query = "j"
-        XCTAssertEqual(launcher.selected, calculator, "换了查询回到第一个")
-        launcher.query = "zzz"
-        XCTAssertNil(launcher.selected)
-        launcher.move(by: 1)
-        XCTAssertNil(launcher.selected)
     }
 
     // MARK: - 等窗口
@@ -236,95 +357,6 @@ final class RemoteDesktopAppsTests: XCTestCase {
     }
 
     // MARK: - 面板
-
-    /// 面板真的渲染出来：输入框拿到焦点、打字就筛选、回车打开选中的。图挂成附件给人眼验收。
-    func test_panel_focuses_filters_and_submits() async throws {
-        let original = NSApp.appearance
-        defer { NSApp.appearance = original }
-        for (name, theme) in [(NSAppearance.Name.darkAqua, "dark"), (.aqua, "light")] {
-            NSApp.appearance = NSAppearance(named: name)
-            try await checkPanel(theme, expecting: name)
-        }
-    }
-
-    /// 放在固定深色的窗口里（和远程桌面窗口一样）：面板照样按 App 的主题画。
-    private func checkPanel(_ theme: String, expecting appearance: NSAppearance.Name) async throws {
-        let (server, mac, client) = try await makeRig()
-        defer { server.stop() }
-        mac.apps = await RemoteDesktopApps.list()
-        mac.appIcons = await RemoteDesktopApps.icons(for: mac.apps.map(\.id))
-        let launcher = RemoteAppLauncher(client: client)
-        var chosen: [RemoteDesktopApp] = []
-        let host = NSHostingView(rootView: ZStack {
-            LinearGradient(colors: [.white, .blue], startPoint: .top, endPoint: .bottom)
-            RemoteAppLauncherPanel(launcher: launcher, onChoose: { chosen.append($0) }, onClose: {})
-        }
-        .environment(\.colorScheme, .dark)
-        .background { RemoteDesktopDarkWindowAppearance() }
-        .frame(width: 760, height: 520))
-        let window = ProbeWindow.make(contentRect: NSRect(x: 0, y: 0, width: 760, height: 520),
-                                      styleMask: [.titled], contentView: host, placement: .offScreen)
-        defer { window.orderOut(nil) }
-        let focused = await waitUntil { window.firstResponder is NSTextView && !launcher.results.isEmpty }
-        XCTAssertTrue(focused, "打开面板就能直接打字，焦点在 \(String(describing: window.firstResponder))")
-        let editor = try XCTUnwrap(window.firstResponder as? NSTextView)
-        let iconed = await waitUntil { launcher.icons.count >= 8 }
-        XCTAssertTrue(iconed, "露出来的那几行要到了图标")
-        attach(host, "launcher-all-\(theme)")
-        XCTAssertEqual(window.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]), .darkAqua)
-        XCTAssertEqual(editor.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]), appearance,
-                       "输入框的光标与选中底色也要跟主题，不然日间是白底白光标")
-
-        editor.insertText("calc", replacementRange: NSRange(location: NSNotFound, length: 0))
-        let filtered = await waitUntil { launcher.selected?.id == "/System/Applications/Calculator.app" }
-        XCTAssertTrue(filtered, "选中的是 \(launcher.selected?.id ?? "nil")")
-        try await Task.sleep(for: .milliseconds(300))
-        attach(host, "launcher-query-\(theme)")
-        editor.insertNewline(nil)
-        let submitted = await waitUntil { !chosen.isEmpty }
-        XCTAssertTrue(submitted)
-        XCTAssertEqual(chosen.first?.id, "/System/Applications/Calculator.app")
-    }
-
-    /// 等窗口的时候：列表整块换成等待的样子、进度条真的在动；取消后回到列表，迟到的结果不作数。
-    func test_panel_waiting_animates_and_cancels() async throws {
-        let (server, mac, client) = try await makeRig()
-        defer { server.stop() }
-        mac.apps = [calculator, wechat]
-        mac.appIcons = await RemoteDesktopApps.icons(for: [calculator.id])
-        mac.windowsOnLaunch[calculator.id] = (id: 77, app: "计算器", title: "", bounds: CGRect(x: 0, y: 0, width: 400, height: 500))
-        mac.launchDelay = .milliseconds(1500)
-        let launcher = RemoteAppLauncher(client: client)
-        var launched: [RemoteDesktopWindowSummary?] = []
-        let host = NSHostingView(rootView: ZStack {
-            Color.gray
-            RemoteAppLauncherPanel(launcher: launcher, onChoose: { app in
-                Task { launched.append(await launcher.launch(app, activate: false)) }
-            }, onClose: {})
-        }.frame(width: 760, height: 520))
-        let window = ProbeWindow.make(contentRect: NSRect(x: 0, y: 0, width: 760, height: 520),
-                                      styleMask: [.titled], contentView: host, placement: .offScreen)
-        defer { window.orderOut(nil) }
-        let ready = await waitUntil { window.firstResponder is NSTextView && launcher.icons[self.calculator.id] != nil }
-        XCTAssertTrue(ready)
-        func animated(_ layer: CALayer?) -> Bool {
-            guard let layer else { return false }
-            return layer.animationKeys()?.isEmpty == false || (layer.sublayers ?? []).contains(where: animated)
-        }
-        XCTAssertFalse(animated(host.layer), "没在等的时候不该有动画")
-        (window.firstResponder as? NSTextView)?.insertNewline(nil)
-        let waiting = await waitUntil { launcher.launching == self.calculator && animated(host.layer) }
-        XCTAssertTrue(waiting, "等待时进度条要在动")
-        try await Task.sleep(for: .milliseconds(300))
-        attach(host, "launcher-waiting")
-
-        launcher.cancelLaunch()
-        XCTAssertNil(launcher.launching)
-        let answered = await waitUntil { !launched.isEmpty }
-        XCTAssertTrue(answered)
-        XCTAssertEqual(launched, [nil], "取消之后 Mac 才回来的窗口不换过去")
-        XCTAssertNil(launcher.note)
-    }
 
     private func attach(_ view: NSView, _ name: String) {
         view.layoutSubtreeIfNeeded()

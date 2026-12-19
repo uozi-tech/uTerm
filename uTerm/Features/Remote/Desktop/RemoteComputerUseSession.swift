@@ -110,7 +110,7 @@ extension RemoteComputerUseCapture {
                                      message: String(localized: "截图太大，一次回复放不下，换小一点的尺寸再试"))
     }
 
-    nonisolated private static func encoded(_ image: CGImage, type: UTType, quality: Double?) -> Data? {
+    nonisolated static func encoded(_ image: CGImage, type: UTType, quality: Double?) -> Data? {
         let data = NSMutableData()
         guard let destination = CGImageDestinationCreateWithData(data as CFMutableData, type.identifier as CFString, 1, nil)
         else { return nil }
