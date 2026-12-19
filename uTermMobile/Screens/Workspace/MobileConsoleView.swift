@@ -805,7 +805,7 @@ private struct MobileConsolePlanCard: View {
                 }
                 .padding(14)
                 if !item.text.isEmpty, item.text != plan.title {
-                    MarkdownDocument(source: item.text, style: .consoleCardMobile(), fitsContent: true)
+                    MarkdownDocument(source: item.text, style: .consoleCard(), fitsContent: true)
                         .padding(.horizontal, 14)
                         .padding(.bottom, 12)
                 }
@@ -886,7 +886,7 @@ private struct MobileConsolePlanItemRow: View {
                 }
             }
             if let note = state?.note, !note.isEmpty {
-                MarkdownDocument(source: note, style: .consoleCardMobile(secondary: true), fitsContent: true)
+                MarkdownDocument(source: note, style: .consoleCard(secondary: true), fitsContent: true)
             }
             if hasDetail {
                 Button { withAnimation(.easeOut(duration: 0.15)) { expanded.toggle() } } label: {
@@ -909,11 +909,11 @@ private struct MobileConsolePlanItemRow: View {
             if expanded {
                 VStack(alignment: .leading, spacing: 8) {
                     if let detail = planItem.detail {
-                        MarkdownDocument(source: detail, style: .consoleCardMobile(), fitsContent: true)
+                        MarkdownDocument(source: detail, style: .consoleCard(), fitsContent: true)
                     }
                     if let draft {
                         Text("要发出的内容").font(M.sans(12.5)).foregroundStyle(M.text3)
-                        MarkdownDocument(source: draft, style: .consoleCardMobile(), fitsContent: true)
+                        MarkdownDocument(source: draft, style: .consoleCard(), fitsContent: true)
                             .padding(10)
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(M.border))

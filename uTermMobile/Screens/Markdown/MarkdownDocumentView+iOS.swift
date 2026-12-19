@@ -1295,18 +1295,3 @@ private final class DocumentAccessibilityElement: UIAccessibilityElement {
         owner?.accessibilityFocused(range)
     }
 }
-
-extension MarkdownDocumentStyle {
-    /// 文件预览（文件标签、控制台的附件）：正文跟着「文字大小」（默认 17），两边留 16，标题照写文档的比例（核心自己的）；
-    /// 底色、正文颜色取 `M` 的（同之前的预览与文件标签的底）。
-    static var preview: MarkdownDocumentStyle {
-        MarkdownDocumentStyle(
-            bodySize: .dynamicType, pagePadding: 16,
-            colors: Colors(text: UIColor(M.text), secondary: UIColor(M.text2), link: UIColor(M.accent),
-                           codeBackground: UIColor(M.panelHi), codeBorder: UIColor(M.border), codeBlock: UIColor(M.inputBg),
-                           rule: UIColor(M.divider), quoteBar: .tertiaryLabel,
-                           selection: UIColor.tintColor.withAlphaComponent(0.25), selectionEdge: .tintColor,
-                           find: UIColor.systemYellow.withAlphaComponent(0.45), bubble: UIColor(M.surface),
-                           surface: UIColor(M.surface)))
-    }
-}

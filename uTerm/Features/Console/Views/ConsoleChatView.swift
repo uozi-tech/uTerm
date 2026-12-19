@@ -98,7 +98,7 @@ struct ConsoleChatView: View {
             emptyState.frame(maxHeight: .infinity, alignment: .top)
         } else {
             let feed = feed
-            AgentTranscriptMetalMessages(transcript: feed, style: .chat(.console), control: chatControl ?? control)
+            AgentTranscriptMetalMessages(transcript: feed, style: .console, control: chatControl ?? control)
                 .frame(maxHeight: .infinity)
                 // 上面还有等你处理的卡片（计划没批完、权限没答）：顶部给个「待你处理 ↑」，点一下到最近的那张。
                 .overlay(alignment: .top) {
@@ -109,7 +109,7 @@ struct ConsoleChatView: View {
 
     /// 记录与输入框的最大宽度：窗口再宽，一行也不拉得太长。
     static let columnWidth: CGFloat = 760
-    /// 输入框、编辑框的字号，同聊天的正文（`MarkdownDocumentStyle.ChatPreset.console`）。
+    /// 输入框、编辑框的字号，同聊天的正文（`MarkdownDocumentStyle.console`）。
     static let textSize: CGFloat = 14
 
     private var emptyState: some View {

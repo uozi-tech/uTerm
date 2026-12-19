@@ -1,5 +1,7 @@
 import CoreGraphics
 import MarkdownCore
+import SwiftUI
+import UDesignKit
 #if canImport(AppKit)
 import AppKit
 #else
@@ -20,14 +22,14 @@ typealias MarkdownPlatformAppearance = UITraitCollection
 #endif
 
 /// 文档画成什么样：字号、行高、栏宽、标题比例、字重、各色、代码配色。宿主把它连同当时的外观交给核心
-/// （`apply(to:appearance:)`），换外观、换样式时重给一遍。各用处的值：会话记录 `.transcript`（`AgentTranscriptMetalView.swift`），
-/// 文件预览 `.preview`（两端的宿主视图文件里各一份，颜色取各自平台的），聊天 `.chat(_:)`（`MarkdownDocumentStyle+Chat.swift`）。
+/// （`apply(to:appearance:)`），换外观、换样式时重给一遍。颜色所有用处一份（`Colors.document(on:)`），各用处只定自己的字号、
+/// 行高、栏宽、留空、标题比例和底色：`MarkdownDocumentStyle+Uses.swift`（只有 iOS 用的在 `MarkdownDocumentStyle+Mobile.swift`）。
 struct MarkdownDocumentStyle {
     nonisolated enum BodySize: Equatable, Sendable {
         case points(CGFloat)
         /// 跟着系统的「文字大小」（iOS 的正文档，默认 17）；Mac 上没有这一说，同会话记录的 14。
         case dynamicType
-        /// 默认「文字大小」时是这么大，跟着系统的「文字大小」按正文档的比例放缩（iOS 的聊天：15，同之前的 `M.sans(15)`）；
+        /// 默认「文字大小」时是这么大，跟着系统的「文字大小」按正文档的比例放缩（iOS 的 Agent：15）；
         /// Mac 上就是这么大。
         case scaled(CGFloat)
     }
@@ -35,8 +37,8 @@ struct MarkdownDocumentStyle {
     var bodySize: BodySize
     /// 行高是正文字号的几倍。
     var lineHeight: Double = 1.5
-    /// 一栏最宽多少点（窄了就是视图宽减两边留的空），居中。
-    var columnWidth: CGFloat = 780
+    /// 一栏最宽多少点（窄了就是视图宽减两边留的空），居中；nil = 占满。
+    var columnWidth: CGFloat? = 780
     /// 一栏两边至少留的空。
     var pagePadding: CGFloat
     /// 一到六级标题是正文的几倍（核心补丁 #5）；全 0 = 核心自己的（2 / 1.69 / 1.31 / 1.15 / 1 / 0.85，写文档的比例）。
@@ -69,6 +71,22 @@ struct MarkdownDocumentStyle {
         var bubble: MarkdownPlatformColor
         /// 文档底下垫的颜色（核心画在透明的画面上，底色归宿主）。
         var surface: MarkdownPlatformColor
+
+        /// 所有文档用的颜色，坐在 `surface` 上。气泡哪里都是 `UD.fillSoft`。
+        static func document(on surface: MarkdownPlatformColor) -> Colors {
+            #if canImport(AppKit)
+            let quoteBar = NSColor.tertiaryLabelColor, selectionEdge = NSColor.controlAccentColor
+            let selection = NSColor.selectedTextBackgroundColor, find = NSColor.findHighlightColor
+            #else
+            let quoteBar = UIColor.tertiaryLabel, selectionEdge = UIColor.tintColor
+            let selection = UIColor.tintColor.withAlphaComponent(0.25), find = UIColor.systemYellow.withAlphaComponent(0.45)
+            #endif
+            let code = MarkdownPlatformColor(UD.inputBg), line = MarkdownPlatformColor(UD.border)
+            return Colors(text: MarkdownPlatformColor(UD.text), secondary: MarkdownPlatformColor(UD.text2),
+                          link: MarkdownPlatformColor(UD.accent), codeBackground: code, codeBorder: line, codeBlock: code,
+                          rule: line, quoteBar: quoteBar, selection: selection, selectionEdge: selectionEdge, find: find,
+                          bubble: MarkdownPlatformColor(UD.fillSoft), surface: surface)
+        }
     }
 
     /// 这一刻的正文字号（iOS 的「文字大小」要在给样式时现读）。
@@ -93,7 +111,7 @@ struct MarkdownDocumentStyle {
 
     /// 一栏实际多宽（视图宽 `width`）。
     func columnWidth(in width: CGFloat) -> CGFloat {
-        max(min(columnWidth, width - pagePadding * 2), 1)
+        max(min(columnWidth ?? .infinity, width - pagePadding * 2), 1)
     }
 
     /// 按 `appearance` 取好颜色交给核心。返回的字体要留到下一次给样式（核心自己也留一份引用）。
@@ -109,7 +127,8 @@ struct MarkdownDocumentStyle {
         var style = mdcore_style()
         style.body_size = Double(size)
         style.line_height = lineHeight
-        style.column_width = Double(columnWidth)
+        // 核心没有「占满」这一说：给一个比任何窗口都宽的数。
+        style.column_width = Double(columnWidth ?? 10_000)
         style.page_padding = Double(pagePadding)
         style.text = resolve.color(colors.text)
         style.secondary = resolve.color(colors.secondary)
@@ -125,7 +144,7 @@ struct MarkdownDocumentStyle {
         style.find_active = style.find
         style.token = style.selection
         style.token_hover = style.selection
-        // 不透明（描边才画满一圈）：半透明的（聊天的强调色淡底）先叠到 `surface` 上。
+        // 不透明（描边才画满一圈）：`UD.fillSoft` 是半透明的，先叠到 `surface` 上。
         style.bubble = resolve.solid(colors.bubble)
         style.glyph_weight = glyphWeight
         let scale = (0..<6).map { $0 < headingScale.count ? headingScale[$0] : 0 }

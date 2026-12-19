@@ -127,7 +127,7 @@ final class ConsolePlanCardTextTests: XCTestCase {
 
     /// 字变长了（Claude 改了这一项的备注）：高度跟着变。
     func testHeightFollowsTheText() async throws {
-        let short = NSHostingView(rootView: MarkdownDocument(source: "一行。", style: .chat(.consoleCard()), fitsContent: true)
+        let short = NSHostingView(rootView: MarkdownDocument(source: "一行。", style: .consoleCard(), fitsContent: true)
             .frame(width: 400).fixedSize(horizontal: false, vertical: true))
         let window = ProbeWindow.make(contentRect: NSRect(x: 0, y: 0, width: 400, height: 600), contentView: short,
                                       placement: .transparentOnScreen)
@@ -135,7 +135,7 @@ final class ConsolePlanCardTextTests: XCTestCase {
         short.layoutSubtreeIfNeeded()
         let oneLine = short.fittingSize.height
         short.rootView = MarkdownDocument(source: "一行。\n\n第二段。\n\n第三段，再长一点，看看会不会跟着变高。",
-                                          style: .chat(.consoleCard()), fitsContent: true)
+                                          style: .consoleCard(), fitsContent: true)
             .frame(width: 400).fixedSize(horizontal: false, vertical: true)
         try await Task.sleep(for: .milliseconds(300))
         short.layoutSubtreeIfNeeded()

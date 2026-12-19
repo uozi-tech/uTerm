@@ -832,7 +832,7 @@ private struct AssistantConversation: View {
                         .padding(EdgeInsets(top: 16, leading: 14, bottom: 10, trailing: 14))
                 }
             } else {
-                AgentTranscriptMetalMessages(transcript: feed, style: .chat(.agentSidebar))
+                AgentTranscriptMetalMessages(transcript: feed, style: .agentSidebar)
                     // 换了会话（载入、新对话）：重新打开，停在最后一条。
                     .id(model.messages.first?.id)
             }
@@ -1020,8 +1020,8 @@ private struct AssistantEditSlot: View {
         .padding(.vertical, 8)
         .padding(.horizontal, 12)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(UD.inputBg)
-        .clipShape(RoundedRectangle(cornerRadius: 9))
-        .overlay { RoundedRectangle(cornerRadius: 9).strokeBorder(UD.border, lineWidth: 1) }
+        // 底色、圆角同气泡（核心画的 18）：点进编辑时不跳色不跳形。
+        .background(UD.fillSoft, in: RoundedRectangle(cornerRadius: 18))
+        .overlay { RoundedRectangle(cornerRadius: 18).strokeBorder(UD.border, lineWidth: 1) }
     }
 }

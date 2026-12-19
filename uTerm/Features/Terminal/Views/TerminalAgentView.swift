@@ -95,7 +95,7 @@ struct TerminalAgentView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .padding(.horizontal, 24)
         } else {
-            AgentTranscriptMetalMessages(transcript: feed, style: .chat(.terminalAgent))
+            AgentTranscriptMetalMessages(transcript: feed, style: .terminalAgent)
                 // 换了会话（载入、新对话）：重新打开，停在最后一条。
                 .id(model.messages.first?.id)
                 .frame(maxHeight: .infinity)

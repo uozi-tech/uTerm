@@ -201,17 +201,3 @@ private struct MarkdownOutlineRowStyle: ButtonStyle {
             .onHover { hovering = $0 }
     }
 }
-
-extension MarkdownDocumentStyle {
-    /// 文件预览：正文 14、一栏最宽 780 居中（同会话记录），标题照写文档的比例（核心自己的）；底色、正文颜色同编辑器
-    /// （`EditorTheme.background`、`UD.text`），代码的底、表头叠到这个底色上。
-    static var preview: MarkdownDocumentStyle {
-        MarkdownDocumentStyle(
-            bodySize: .points(14), pagePadding: 28,
-            colors: Colors(text: NSColor(UD.text), secondary: NSColor(UD.text2), link: NSColor(UD.accent),
-                           codeBackground: NSColor(UD.inputBg), codeBorder: NSColor(UD.border),
-                           codeBlock: NSColor(UD.inputBg), rule: NSColor(UD.border), quoteBar: .tertiaryLabelColor,
-                           selection: .selectedTextBackgroundColor, selectionEdge: .controlAccentColor,
-                           find: .findHighlightColor, bubble: EditorTheme.background, surface: EditorTheme.background))
-    }
-}
