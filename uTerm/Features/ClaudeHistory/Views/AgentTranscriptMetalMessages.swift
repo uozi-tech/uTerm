@@ -176,7 +176,6 @@ private struct AgentTranscriptMetalRepresentable: TranscriptViewRepresentable {
             if isNew {
                 view.slotSource = transcript.slotSource
                 view.keepsEndOnResize = transcript.keepsEndOnResize
-                view.onVisibleRange = transcript.reportsVisibleRows ? { [weak self] range in self?.visibleRangeChanged(range) } : nil
                 view.followTolerance = transcript.followTolerance
                 // 聊天（垫了底的）：页面在垫底的那一点的顶上收尾，最后一条下面紧挨着输入区（同换过去之前）。
                 view.trimsLastBlock = transcript.endsWithSpacer
@@ -258,6 +257,10 @@ private struct AgentTranscriptMetalRepresentable: TranscriptViewRepresentable {
                 view.markedRange = highlightedItemID.flatMap(document.range(ofItem:))
             }
             refreshSlots(items, transcript: transcript)
+            // 放在换好文档之后：从不要到要时宿主马上报一次，那时要按新文档换成行。
+            if transcript.reportsVisibleRows != (view.onVisibleRange != nil) {
+                view.onVisibleRange = transcript.reportsVisibleRows ? { [weak self] range in self?.visibleRangeChanged(range) } : nil
+            }
             if let pendingReveal, let range = document?.range(ofItem: pendingReveal) {
                 self.pendingReveal = nil
                 view.reveal(range)

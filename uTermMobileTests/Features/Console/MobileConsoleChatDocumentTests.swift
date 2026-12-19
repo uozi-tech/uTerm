@@ -150,7 +150,11 @@ final class MobileConsoleChatDocumentTests: XCTestCase {
         let items = (0 ..< 900).map { index in
             ConsoleChatItem(id: "m\(index)", date: date, role: index % 2 == 0 ? .user : .claude, kind: .message,
                             text: "第 \(index) 条消息")
-        }
+        } + [ConsoleChatItem(id: "p", date: date, role: .claude, kind: .plan, text: "",
+                             // 有没处理的卡片，宿主才报看得见哪几条。
+                             plan: ConsolePlanCard(planID: "P1", title: "计划", items: [
+                                 ConsolePlanItem(key: "step#1", summary: "一步", detail: nil, draft: nil),
+                             ]))]
         for offset in [0.0, 100, 300, 550, 2000, 8000] {
             let feed = ConsoleChatFeed(items: { items })
             let (window, host) = MobileProbeWindow.make(

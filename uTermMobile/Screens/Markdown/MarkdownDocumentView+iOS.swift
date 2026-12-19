@@ -78,8 +78,17 @@ class MarkdownDocumentView: UIView {
     /// 在 `rowBoxes` 的某个框里点了一下（不是链接、不是点得动的行内图、没选着字）：给那一段的开头字节。
     var onBoxClick: ((Int) -> Void)?
     /// 视口里看得见的那一段源码（字节）变了（滚动、重排之后；控制台：「待你处理 ↑」看上面还有没有没处理的卡片）。
-    var onVisibleRange: ((Range<Int>) -> Void)?
+    var onVisibleRange: ((Range<Int>) -> Void)? {
+        didSet {
+            // 从不要到要：马上报一次（不等下一次滚动）。
+            guard oldValue == nil, onVisibleRange != nil else { return }
+            lastVisibleRange = nil
+            reportVisibleRange()
+        }
+    }
     private var lastVisibleRange: Range<Int>?
+    /// 上一次问可见范围时的滚动位置。
+    private var visibleRangeAsked = CGFloat.infinity
     /// 长按菜单里用处追加的项，按长按落下的那一处字节问（同 Mac 的右键菜单）。落在 `rowBoxes` 的框里（聊天：你说的话那个气泡）
     /// 时只出这几项、不选字（同之前气泡上的长按菜单）；落在框外照常选字，松手时的菜单在「拷贝」「全选」后面追加这几项。
     var menuItems: ((Int) -> [MarkdownMenuItem])?
@@ -156,6 +165,8 @@ class MarkdownDocumentView: UIView {
         self.style = style
         super.init(frame: frame)
         ctx = mdcore_create(Unmanaged.passUnretained(canvas.metalLayer).toOpaque())
+        // 只读：问某一点是哪个字要借光标（`sourceOffset(at:)`），没有焦点核心就不为它展开那里的标记、重排。
+        mdcore_set_focused(ctx, false)
         renderLoop = MarkdownDocumentRenderLoop(ctx: ctx)
         images = MarkdownDocumentImages(ctx: ctx)
         renderLoop.didChangeLayout = { [weak self] in self?.layoutChanged() }
@@ -385,17 +396,23 @@ class MarkdownDocumentView: UIView {
         return distance
     }
 
-    private func updateLiveSlots() {
+    private func updateLiveSlots(scrolled: Bool = false) {
         guard hasDocument else { return }
         let height = max(visibleHeight, 1)
         slots.updateLive(window: scrollY - height...scrollY + height * 2)
+        // 问一次要借两次光标，核心的显示列表跟着作废：滚动时滚过一小段才再问。
+        if scrolled, abs(scrollY - visibleRangeAsked) < Self.visibleRangeStep { return }
         reportVisibleRange()
     }
+
+    /// 滚动时每滚过这么远问一次可见范围，停下来再补问一次。
+    private static let visibleRangeStep: CGFloat = 24
 
     /// 视口里看得见的那一段源码（上沿、下沿各问一次离它最近的字）变了：交给 `onVisibleRange`。有选区时不问
     /// （问的办法会动光标，选区就没了），留着上一次的。
     private func reportVisibleRange() {
         guard let onVisibleRange, hasDocument, !mdcore_has_selection(ctx) else { return }
+        visibleRangeAsked = scrollY
         let x = Double((bounds.width - columnWidth) / 2 + 1)
         func offset(_ y: CGFloat) -> Int? {
             if let slot = slots.sourceOffset(atY: y) { return slot }
@@ -1040,7 +1057,7 @@ extension MarkdownDocumentView: UIScrollViewDelegate {
         if isScrollingItself { setNeedsDraw() } else { drawInStep() }
         if userScrolled, hasDocument, scrollY - pageTop < 600 { onNearTop?() }
         refreshSideways()
-        updateLiveSlots()
+        updateLiveSlots(scrolled: true)
         codeCopy.hide()
         if hasDocument, !isScrollingItself, scrollView.isTracking || scrollView.isDecelerating {
             onUserScroll?(isNearEnd)
@@ -1055,10 +1072,13 @@ extension MarkdownDocumentView: UIScrollViewDelegate {
 
     func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
         isDragging = false
-        if !decelerate, hasDocument { onUserScroll?(isNearEnd) }
+        guard !decelerate else { return }
+        reportVisibleRange()
+        if hasDocument { onUserScroll?(isNearEnd) }
     }
 
     func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) {
+        reportVisibleRange()
         if hasDocument { onUserScroll?(isNearEnd) }
     }
 }

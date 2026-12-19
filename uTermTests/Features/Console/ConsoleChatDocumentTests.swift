@@ -156,6 +156,24 @@ final class ConsoleChatDocumentTests: XCTestCase {
         XCTAssertFalse(copied.contains("关闭：判为重复"), "卡片里的字不跟着文档一起选")
     }
 
+    /// 没有要处理的卡片时宿主不问可见范围（问一次核心的显示列表就作废）；来了一张，不用滚动就知道看得见哪几条。
+    func testVisibleRowsAreReportedOnlyWhileACardWaits() async throws {
+        let hub = makeHub()
+        for index in 0 ..< 30 { try hub.send(text: "问题 \(index)", files: []) }
+        let feed = ConsoleChatFeed(items: { [hub] in hub.items })
+        let view = try await documentView(mount(hub, feed: feed))
+        XCTAssertNil(view.onVisibleRange)
+        XCTAssertEqual(feed.visibleRows.ids, [])
+        feed.setFollowsTail(false)
+        let scroll = try XCTUnwrap(view.firstScrollView())
+        scroll.contentView.scroll(to: NSPoint(x: 0, y: view.pageFrame.minY))
+        scroll.reflectScrolledClipView(scroll.contentView)
+        try hub.post(ConsolePost(kind: ConsoleWire.PostKind.planCard, plan: plan("P1")), files: [])
+        await waitUntil { !feed.visibleRows.ids.isEmpty }
+        XCTAssertTrue(feed.visibleRows.ids.contains(hub.items[0].id), "停在最上面，看得见的是第一条")
+        XCTAssertEqual(feed.pendingAbove, [], "卡片在下面，不是上面")
+    }
+
     /// 每条消息变了都换上新内容：同一条改两次，第二次打开的编辑框是最新的字（2026-12-19：版本是手抄的几个字段，漏了 `text`，
     /// 第二次改时「改过」本来就是真的，页脚那一槽不刷新，编辑框里还是第一次改完的字）。附件、回执、卡片的状态照旧也算。
     func testAnyChangeOfAMessageRefreshesItsSlots() throws {
@@ -351,6 +369,8 @@ final class ConsoleChatDocumentTests: XCTestCase {
                 try hub.send(text: "问题 \(index)", files: [])
                 try hub.post(ConsolePost(kind: ConsoleWire.PostKind.reply, text: "第 \(index) 条回答。"), files: [])
             }
+            // 有没处理的卡片，宿主才报看得见哪几条。
+            try hub.post(ConsolePost(kind: ConsoleWire.PostKind.planCard, plan: plan("P1")), files: [])
             let feed = ConsoleChatFeed(items: { [hub] in hub.items })
             let view = try await documentView(mount(hub, feed: feed))
             feed.setFollowsTail(false)

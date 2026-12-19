@@ -111,8 +111,17 @@ class MarkdownDocumentView: NSView {
     /// 在 `rowBoxes` 的某个框里单击了（不是链接、不是点得动的行内图、没拖动、按下时没有选区）：给那一段的开头字节。
     var onBoxClick: ((Int) -> Void)?
     /// 视口里看得见的那一段源码（字节）变了（滚动、重排之后；控制台：「待你处理 ↑」看上面还有没有没处理的卡片）。
-    var onVisibleRange: ((Range<Int>) -> Void)?
+    var onVisibleRange: ((Range<Int>) -> Void)? {
+        didSet {
+            // 从不要到要：马上报一次（不等下一次滚动）。
+            guard oldValue == nil, onVisibleRange != nil else { return }
+            lastVisibleRange = nil
+            reportVisibleRange()
+        }
+    }
     private var lastVisibleRange: Range<Int>?
+    /// 上一次问可见范围时的滚动位置。
+    private var visibleRangeAsked = CGFloat.infinity
     /// 右键菜单（没选中字时）按点到的地方（源码里的字节）追加的项。
     var menuItems: ((Int) -> [MarkdownMenuItem])?
     /// 可点的框；文档变了才重新要。
@@ -199,6 +208,8 @@ class MarkdownDocumentView: NSView {
         wantsLayer = true
         layerContentsRedrawPolicy = .never
         ctx = mdcore_create(Unmanaged.passUnretained(canvas.metalLayer).toOpaque())
+        // 只读：问某一点是哪个字要借光标（`sourceOffset(at:)`），没有焦点核心就不为它展开那里的标记、重排。
+        mdcore_set_focused(ctx, false)
         renderLoop = MarkdownDocumentRenderLoop(ctx: ctx)
         images = MarkdownDocumentImages(ctx: ctx)
         renderLoop.didChangeLayout = { [weak self] in
@@ -433,17 +444,23 @@ class MarkdownDocumentView: NSView {
     }
 
     /// 视口上下各一屏里的槽建好视图，外面的拆掉。
-    private func updateLiveSlots() {
+    private func updateLiveSlots(scrolled: Bool = false) {
         guard hasDocument else { return }
         let height = max(visibleHeight, 1)
         slots.updateLive(window: scrollY - height...scrollY + height * 2)
+        // 问一次要借两次光标，核心的显示列表跟着作废：滚动时滚过一小段才再问。
+        if scrolled, abs(scrollY - visibleRangeAsked) < Self.visibleRangeStep { return }
         reportVisibleRange()
     }
+
+    /// 滚动时每滚过这么远问一次可见范围，停下来再补问一次。
+    private static let visibleRangeStep: CGFloat = 24
 
     /// 视口里看得见的那一段源码（上沿、下沿各问一次离它最近的字）变了：交给 `onVisibleRange`。有选区时不问
     /// （问的办法会动光标，选区就没了），留着上一次的。
     private func reportVisibleRange() {
         guard let onVisibleRange, hasDocument, !mdcore_has_selection(ctx) else { return }
+        visibleRangeAsked = scrollY
         let x = Double((bounds.width - columnWidth) / 2 + 1)
         func offset(_ y: CGFloat) -> Int? {
             if let slot = slots.sourceOffset(atY: y) { return slot }
@@ -597,7 +614,7 @@ class MarkdownDocumentView: NSView {
         setNeedsDraw()
         if userScrolled, hasDocument, scrollY - page.frame.minY < 600 { onNearTop?() }
         refreshSideways()
-        updateLiveSlots()
+        updateLiveSlots(scrolled: true)
         // 用户在滚（滚轮和触控板的惯性都会来滚轮事件，拖滚动条在 live scroll 里）：报一次到没到底。
         if hasDocument, !isScrollingItself, isUserScrolling {
             onUserScroll?(isNearEnd)
@@ -612,6 +629,7 @@ class MarkdownDocumentView: NSView {
 
     @objc private func userDidScroll() {
         isLiveScrolling = false
+        reportVisibleRange()
         if hasDocument { onUserScroll?(isNearEnd) }
     }
 

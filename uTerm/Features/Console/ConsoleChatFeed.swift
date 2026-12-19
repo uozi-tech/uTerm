@@ -246,7 +246,8 @@ final class ConsoleChatFeed: AgentTranscriptFeed {
     var keyboardDismissOnDrag: AgentTranscriptKeyboardDismiss { .immediately }
     /// 停下来时离底边这么近算「在底上」，接着跟（iOS 原来的 `followTolerance` 40；Mac 由视图设成原来的 96）。
     @ObservationIgnored var followTolerance: CGFloat = 40
-    var reportsVisibleRows: Bool { true }
+    /// 有还没处理的卡片才要知道看得见哪几条（只有「待你处理 ↑」用）。
+    var reportsVisibleRows: Bool { source().contains(where: ConsolePendingCards.needsAction) }
     func loadLater() async {}
     func subagentLink(for call: AgentToolCall) -> AgentSubagentLink? { nil }
     func isGroupable(_ call: AgentToolCall) -> Bool { false }
