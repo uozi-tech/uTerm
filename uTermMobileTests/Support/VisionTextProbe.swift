@@ -57,7 +57,8 @@ enum VisionTextProbe {
     }
 
     /// Vision 的同步 `perform` 必须离开主线程再跑，并钉到 CPU 计算设备绕开 ANE 冷启动。
-    private nonisolated static func perform(_ png: Data, languageCorrection: Bool) async throws -> [Line] {
+    /// `word` 不为 nil：只要含它（不分大小写）的那几行，框是这个词自己的。
+    private nonisolated static func perform(_ png: Data, languageCorrection: Bool, word: String?) async throws -> [Line] {
         let request = VNRecognizeTextRequest()
         request.recognitionLevel = .accurate
         request.usesLanguageCorrection = languageCorrection
@@ -67,8 +68,11 @@ enum VisionTextProbe {
         }
         try VNImageRequestHandler(data: png, options: [:]).perform([request])
         return (request.results ?? []).compactMap { item in
-            guard let text = item.topCandidates(1).first?.string else { return nil }
-            return Line(text: text, box: item.boundingBox)
+            guard let found = item.topCandidates(1).first else { return nil }
+            guard let word else { return Line(text: found.string, box: item.boundingBox) }
+            guard let range = found.string.range(of: word, options: .caseInsensitive),
+                  let box = try? found.boundingBox(for: range)?.boundingBox else { return nil }
+            return Line(text: String(found.string[range]), box: box)
         }
     }
 
@@ -76,10 +80,21 @@ enum VisionTextProbe {
     /// 自生自灭并返回 nil，绝不把测试挂在它身上——识别器罢工不是被测视图的问题。
     static func lines(_ png: Data, languageCorrection: Bool = true,
                       budget: Duration = .seconds(90)) async -> [Line]? {
+        await recognize(png, languageCorrection: languageCorrection, word: nil, budget: budget)
+    }
+
+    /// 某个词自己的框（归一化坐标，原点左下）；没认出来、超时都是 nil。量位置用它，别用整行的框：
+    /// Vision 有时把挨着的两个标签认成一行，整行的中心就不是这个词的位置了。
+    static func box(of word: String, in png: Data, languageCorrection: Bool = true,
+                    budget: Duration = .seconds(90)) async -> CGRect? {
+        await recognize(png, languageCorrection: languageCorrection, word: word, budget: budget)?.first?.box
+    }
+
+    private static func recognize(_ png: Data, languageCorrection: Bool, word: String?, budget: Duration) async -> [Line]? {
         let gate = OnceGate()
         return await withCheckedContinuation { (cont: CheckedContinuation<[Line]?, Never>) in
             Task.detached {
-                let lines = try? await perform(png, languageCorrection: languageCorrection)
+                let lines = try? await perform(png, languageCorrection: languageCorrection, word: word)
                 if gate.claim() { cont.resume(returning: lines) }
             }
             Task.detached {

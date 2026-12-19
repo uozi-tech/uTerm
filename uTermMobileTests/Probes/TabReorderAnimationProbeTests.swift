@@ -89,10 +89,9 @@ final class TabReorderAnimationProbeTests: XCTestCase {
         }
     }
 
-    /// OCR 认出的某个标题的中心横坐标（点）。
+    /// OCR 认出的某个标题的中心横坐标（点）。只量这个词自己：相邻两个标签有时被认成一行。
     private func centerX(of title: String, in png: Data, width: CGFloat) async -> CGFloat? {
-        guard let lines = await VisionTextProbe.lines(png, languageCorrection: false) else { return nil }
-        return lines.first { $0.text.uppercased().contains(title) }.map { $0.box.midX * width }
+        await VisionTextProbe.box(of: title, in: png, languageCorrection: false).map { $0.midX * width }
     }
 
     private func save(_ png: Data, _ name: String) {
