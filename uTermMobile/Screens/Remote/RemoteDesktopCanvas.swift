@@ -379,6 +379,7 @@ final class RemoteDesktopCanvasView: UIView, UIPointerInteractionDelegate {
 
     /// 换操作方式：进行到一半的手势先收尾（松开按着的左键、结束滚动），再换判定规则。
     func setTouchMode(_ enabled: Bool) {
+        gesture.holdHovers = !session.prefersDirectTouch
         guard enabled != touchMode else { return }
         apply(gesture.cancel())
         gesture.mode = enabled ? .touch : .trackpad
@@ -422,19 +423,25 @@ final class RemoteDesktopCanvasView: UIView, UIPointerInteractionDelegate {
     }
 
     @objc private func handleHover(_ recognizer: UIHoverGestureRecognizer) {
-        guard session.canControl, !dragging, !touchMode else { return }
         switch recognizer.state {
         case .began, .changed:
-            noteLocalInput()
-            let next = Self.pointer(at: recognizer.location(in: self), picture: viewport.displayedFrame)
-            guard next != pointer else { return }
-            pointer = next
-            macCursorVisible = true
-            layoutContent()
-            wake()
+            hover(at: recognizer.location(in: self))
         default:
             break
         }
+    }
+
+    /// 鼠标、触控板或 Apple Pencil 悬停在画面上：Mac 的指针跟过去，两种操作方式都一样。
+    /// 目标本身是触摸屏时不发：它没有悬停。
+    func hover(at point: CGPoint) {
+        guard session.canControl, !dragging, !session.prefersDirectTouch else { return }
+        noteLocalInput()
+        let next = Self.pointer(at: point, picture: viewport.displayedFrame)
+        guard next != pointer else { return }
+        pointer = next
+        macCursorVisible = true
+        layoutContent()
+        wake()
     }
 
     /// 键盘触控板移动指针：和单指滑动同一条路（本地先动光标，之后按帧发给 Mac）。
@@ -649,6 +656,8 @@ final class RemoteDesktopCanvasView: UIView, UIPointerInteractionDelegate {
             swipe(direction)
         case .pointerJumped(let point):
             jumpPointer(to: point)
+        case .hoverBegan:
+            if session.canControl { MHaptics.press(intensity: 0.5) }
         }
     }
 

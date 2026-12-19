@@ -52,13 +52,60 @@ final class RemoteTouchGestureTests: XCTestCase {
         XCTAssertEqual(gesture.update([], at: 1.05), [.pointerJumped(to: CGPoint(x: 50, y: 100)), .click(.left)])
     }
 
-    func test_holding_still_presses_at_the_finger_and_drag_follows_it_exactly() {
+    // MARK: - 按住：先悬停，移动才拖拽
+    // 2026-12-19 user：「我们现在的触摸模式好像没办法模拟 hover？」
+
+    func test_holding_still_hovers_and_lifting_does_not_click() {
+        _ = gesture.update([touch(1, 100)], at: 0)
+        XCTAssertEqual(gesture.tick(at: 0.44), [])
+        XCTAssertEqual(gesture.tick(at: 0.45), [.pointerJumped(to: CGPoint(x: 100, y: 100)), .hoverBegan],
+                       "指针放到手指下面，不按键")
+        XCTAssertEqual(gesture.update([touch(1, 107)], at: 0.8), [], "按住时手指会晃几个点，指针不跟着抖、也不按下")
+        XCTAssertEqual(gesture.tick(at: 5), [], "悬停多久都不会变成按下")
+        XCTAssertEqual(gesture.update([], at: 5.1), [], "抬手不点击，指针留在原处")
+        _ = gesture.update([touch(2, 160)], at: 6)
+        XCTAssertEqual(gesture.update([], at: 6.05), [.pointerJumped(to: CGPoint(x: 160, y: 100)), .click(.left)],
+                       "接着照常点展开出来的东西")
+    }
+
+    func test_moving_after_hover_presses_where_it_was_held_and_follows_the_finger() {
+        _ = gesture.update([touch(1, 100)], at: 0)
+        _ = gesture.tick(at: 0.45)
+        XCTAssertEqual(gesture.update([touch(1, 140, 120)], at: 0.5),
+                       [.pointerJumped(to: CGPoint(x: 100, y: 100)), .dragBegan, .pointerJumped(to: CGPoint(x: 140, y: 120))],
+                       "左键按在按住的位置；拖着的东西就在手指下面，不经指针加速")
+        XCTAssertEqual(gesture.update([touch(1, 101)], at: 0.55), [.pointerJumped(to: CGPoint(x: 101, y: 100))],
+                       "拖回起点附近也照跟")
+        XCTAssertEqual(gesture.update([], at: 0.6), [.dragEnded])
+    }
+
+    func test_second_finger_during_hover_can_right_click() {
+        _ = gesture.update([touch(1, 100)], at: 0)
+        _ = gesture.tick(at: 0.45)
+        XCTAssertEqual(gesture.update([touch(1, 100), touch(2, 140)], at: 1), [])
+        XCTAssertEqual(gesture.update([], at: 1.1), [.pointerJumped(to: CGPoint(x: 120, y: 100)), .click(.right)])
+    }
+
+    func test_cancel_during_hover_sends_nothing() {
+        _ = gesture.update([touch(1, 100)], at: 0)
+        _ = gesture.tick(at: 0.45)
+        XCTAssertEqual(gesture.cancel(), [], "没按下过，不用松开")
+    }
+
+    /// 目标本身是触摸屏：按住就是它的长按，不能改成悬停。
+    func test_holding_on_a_touch_screen_target_presses_right_away() {
+        gesture.holdHovers = false
         _ = gesture.update([touch(1, 100)], at: 0)
         XCTAssertEqual(gesture.tick(at: 0.44), [])
         XCTAssertEqual(gesture.tick(at: 0.45), [.pointerJumped(to: CGPoint(x: 100, y: 100)), .dragBegan])
-        XCTAssertEqual(gesture.update([touch(1, 140, 120)], at: 0.5), [.pointerJumped(to: CGPoint(x: 140, y: 120))],
-                       "拖着的东西就在手指下面，不经指针加速")
+        XCTAssertEqual(gesture.update([touch(1, 140, 120)], at: 0.5), [.pointerJumped(to: CGPoint(x: 140, y: 120))])
         XCTAssertEqual(gesture.update([], at: 0.6), [.dragEnded])
+    }
+
+    func test_trackpad_mode_hold_still_presses() {
+        gesture.mode = .trackpad
+        _ = gesture.update([touch(1, 100)], at: 0)
+        XCTAssertEqual(gesture.tick(at: 0.45), [.dragBegan], "触控板模式移动指针就是悬停，按住照旧是拖拽")
     }
 
     func test_two_finger_tap_right_clicks_between_the_fingers() {

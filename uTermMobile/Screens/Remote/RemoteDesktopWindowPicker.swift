@@ -235,7 +235,7 @@ struct RemoteWindowOptionsPage: View {
                 if supportsInput {
                     option("独立键鼠", "不移动 Mac 的指针", isOn: $independentInput)
                 }
-                option("触摸屏模式", "直接点按，不显示指针", isOn: $touchMode)
+                option("触摸屏模式", "直接点按，按住可悬停", isOn: $touchMode)
             }
             .listRowBackground(M.card)
         }

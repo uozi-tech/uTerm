@@ -12,10 +12,14 @@ final class RemoteDesktopCanvasResponderTests: XCTestCase {
         window = nil
     }
 
-    private func mountedCanvas() throws -> RemoteDesktopCanvasView {
+    private func mountedCanvas(source: (any RemoteDesktopExternalSource)? = nil) throws -> RemoteDesktopCanvasView {
         let client = RemoteMacClient(macName: "测试 Mac", endpoint: .hostPort(host: "127.0.0.1", port: 9),
                                      identity: RemoteIdentityStore(role: .hosts, storage: RemoteMemoryStorage()))
-        let session = RemoteDesktopSession(client: client, maxWidth: 1280, maxHeight: 800)
+        let session = RemoteDesktopSession(client: client, maxWidth: 1280, maxHeight: 800, source: source)
+        if source != nil {
+            session.externalConfigured(displaySize: CGSize(width: 1280, height: 800), streamWidth: 1280, streamHeight: 800,
+                                       canControl: true, controlNote: nil)
+        }
         let canvas = RemoteDesktopCanvasView(session: session, keys: RemoteDesktopKeyState())
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let window = UIWindow(windowScene: scene)
@@ -104,5 +108,66 @@ final class RemoteDesktopCanvasResponderTests: XCTestCase {
         XCTAssertEqual(RemoteDesktopCanvasView.pointer(at: CGPoint(x: 20, y: 40), picture: picture), .zero)
         XCTAssertEqual(RemoteDesktopCanvasView.pointer(at: CGPoint(x: 5, y: 500), picture: picture),
                        CGPoint(x: 0, y: 1), "落在画面外的收到画面边上")
+    }
+
+    // MARK: - 鼠标、Apple Pencil 悬停
+
+    /// 触摸屏模式下以前直接忽略；现在和触控板模式一样，指针跟过去、不按键。
+    func testHoverMovesTheMacPointerInBothModes() async throws {
+        for touchMode in [false, true] {
+            let source = RecordingSource(prefersDirectTouch: false)
+            let canvas = try mountedCanvas(source: source)
+            canvas.updateContentSize(CGSize(width: 1280, height: 800))
+            canvas.setTouchMode(touchMode)
+            canvas.layoutIfNeeded()
+            let picture = canvas.pictureFrame
+            XCTAssertGreaterThan(picture.width, 0)
+            canvas.hover(at: CGPoint(x: picture.minX + picture.width * 0.25, y: picture.minY + picture.height * 0.75))
+            let sent = try await firstInput(from: source)
+            guard case .move(let x, let y) = sent else { return XCTFail("触摸屏模式 \(touchMode)：\(sent)") }
+            XCTAssertEqual(x, 0.25, accuracy: 0.001)
+            XCTAssertEqual(y, 0.75, accuracy: 0.001)
+            XCTAssertEqual(source.inputs.count, 1, "只移动，不按键")
+            canvas.teardown()
+            window = nil
+        }
+    }
+
+    /// 目标本身是触摸屏：它没有悬停，什么都不发。
+    func testHoverSendsNothingToATouchScreenTarget() async throws {
+        let source = RecordingSource(prefersDirectTouch: true)
+        let canvas = try mountedCanvas(source: source)
+        canvas.updateContentSize(CGSize(width: 1280, height: 800))
+        canvas.setTouchMode(true)
+        canvas.layoutIfNeeded()
+        canvas.hover(at: CGPoint(x: canvas.pictureFrame.midX + 40, y: canvas.pictureFrame.midY))
+        try await Task.sleep(for: .milliseconds(200))
+        XCTAssertEqual(source.inputs, [])
+        canvas.teardown()
+    }
+
+    private func firstInput(from source: RecordingSource) async throws -> RemoteDesktopInput {
+        for _ in 0..<100 where source.inputs.isEmpty { try await Task.sleep(for: .milliseconds(20)) }
+        return try XCTUnwrap(source.inputs.first, "指针没发出去")
+    }
+
+    /// 只记下画布发出的输入。
+    private final class RecordingSource: RemoteDesktopExternalSource {
+        let prefersDirectTouch: Bool
+        private(set) var inputs: [RemoteDesktopInput] = []
+
+        init(prefersDirectTouch: Bool) { self.prefersDirectTouch = prefersDirectTouch }
+
+        func open(_ session: RemoteDesktopSession) {}
+        func close() {}
+        func send(_ input: RemoteDesktopInput) { inputs.append(input) }
+        func setPaused(_ paused: Bool) {}
+        var acceptsPaste: Bool { false }
+        func paste(_ content: RemoteDesktopPaste) throws {}
+        var pictureCarriesPointer: Bool { false }
+        var actions: [RemoteDesktopExternalAction] { [] }
+        var gestures: [RemoteDesktopExternalAction] { [] }
+        func perform(_ action: RemoteDesktopExternalAction) {}
+        func follow(landscape: Bool) {}
     }
 }

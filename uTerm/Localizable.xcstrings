@@ -348264,108 +348264,108 @@
         }
       }
     },
-    "直接点按，不显示指针" : {
+    "直接点按，按住可悬停" : {
       "localizations" : {
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "اضغط مباشرةً، دون إظهار المؤشر"
+            "value" : "اضغط مباشرةً، واضغط مطوّلًا لوضع المؤشر فوق العنصر"
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Direkt tippen, ohne Zeiger"
+            "value" : "Direkt tippen, gedrückt halten für Hover"
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Tap directly, no pointer shown"
+            "value" : "Tap directly, hold to hover"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Toca directamente, sin puntero"
+            "value" : "Toca directamente, mantén pulsado para situar el puntero encima"
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Touchez directement, sans pointeur"
+            "value" : "Touchez directement, maintenez pour survoler"
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Tocca direttamente, senza puntatore"
+            "value" : "Tocca direttamente, tieni premuto per passare sopra col puntatore"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "直接タップ、ポインタは非表示"
+            "value" : "直接タップ、長押しでホバー"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "직접 탭, 포인터 표시 안 함"
+            "value" : "직접 탭, 길게 누르면 포인터 올려놓기"
           }
         },
         "nl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Tik rechtstreeks, zonder aanwijzer"
+            "value" : "Tik rechtstreeks, houd vast om aan te wijzen"
           }
         },
         "pl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Stukaj bezpośrednio, bez wskaźnika"
+            "value" : "Stukaj bezpośrednio, przytrzymaj, aby najechać wskaźnikiem"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Toque diretamente, sem ponteiro"
+            "value" : "Toque diretamente, segure para passar o ponteiro por cima"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Прямые касания, указатель не показывается"
+            "value" : "Прямые касания, удерживайте для наведения"
           }
         },
         "sv" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Tryck direkt, ingen pekare visas"
+            "value" : "Tryck direkt, håll för att hovra"
           }
         },
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Doğrudan dokunun, işaretçi gösterilmez"
+            "value" : "Doğrudan dokunun, üzerine gelmek için basılı tutun"
           }
         },
         "uk" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Прямі дотики, вказівник не показується"
+            "value" : "Прямі дотики, утримуйте для наведення"
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Chạm trực tiếp, không hiện con trỏ"
+            "value" : "Chạm trực tiếp, giữ để di con trỏ lên trên"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "直接點按，不顯示指標"
+            "value" : "直接點按，按住可懸停"
           }
         }
       }

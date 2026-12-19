@@ -21,8 +21,10 @@ nonisolated enum RemoteTrackpadAction: Equatable {
     case panned(CGSize)
     /// 三指扫了一下（手指走的方向），一次接触只发一次。
     case swiped(RemoteSwipeDirection)
-    /// 触摸屏模式：把指针放到手指所在的位置（视图坐标）。紧跟在后面的点击 / 拖拽 / 滚动就落在这里。
+    /// 触摸屏模式：把指针放到手指所在的位置（视图坐标）。紧跟在后面的点击 / 拖拽 / 滚动 / 悬停就落在这里。
     case pointerJumped(to: CGPoint)
+    /// 触摸屏模式：按住不动到点了，指针停在手指下面，没按键。
+    case hoverBegan
 }
 
 /// 三指扫动的方向（手指走的方向）。
@@ -56,7 +58,9 @@ nonisolated enum RemoteSwipeDirection: Equatable {
 /// 触摸屏模式（`mode = .touch`，只看一个窗口时可选）：没有指针，点哪里就是哪里，像用手机上的 App。
 /// - 单指轻点：在手指的位置单击。
 /// - 单指拖动：滚动手指下面的内容（先把指针放到落指处，Mac 把滚动交给指针下面的视图）。
-/// - 按住不动 `holdDuration`：在手指的位置按下左键，之后指针跟着手指走（选文字、拖滑块、拖窗口），抬手松开。
+/// - 按住不动 `holdDuration`：指针放到手指的位置、不按键，就是悬停（出提示、露出按钮、展开子菜单）。
+///   不动就抬手：不点击，指针留在那儿，展开的东西也留着。接着移动手指：从按住的位置按下左键，之后指针跟着
+///   手指走（选文字、拖滑块、拖窗口），抬手松开。目标本身是触摸屏时没有悬停这一步（`holdHovers`）。
 /// - 双指轻点：在两指中间右键。双指拖动、捏合、三指扫动与触控板模式相同。
 /// 每个动作前先发 `pointerJumped`，后面跟的还是 `click` / `dragBegan` / `scrollBegan` 这些，画布照旧执行。
 nonisolated struct RemoteTrackpadGesture {
@@ -67,6 +71,8 @@ nonisolated struct RemoteTrackpadGesture {
 
     /// 只在没有手势进行时改（调用方先 `cancel()`）。
     var mode = Mode.trackpad
+    /// 触摸屏模式下按住不动先悬停。目标本身是触摸屏（Provider 的 iOS 虚拟机）时关掉：它没有悬停，按住就是它的长按。
+    var holdHovers = true
 
     static let moveThreshold: CGFloat = 3
     /// 触摸屏模式下手指走出这么远才算拖动：直接点目标时手指落下、抬起之间会滑几个点，按触控板那 3 点算就全成了滚动。
@@ -94,6 +100,7 @@ nonisolated struct RemoteTrackpadGesture {
         case pendingOne(id: Int, start: CGPoint, startTime: TimeInterval)
         case pointer(id: Int)
         case drag(id: Int)
+        case hovering(id: Int, start: CGPoint)
         case pendingTwo(first: RemoteTrackpadTouch, second: RemoteTrackpadTouch, startTime: TimeInterval, moved: Bool)
         case releasingTwo(id: Int, start: CGPoint, startTime: TimeInterval, anchor: CGPoint)
         case scrolling(ids: Set<Int>)
@@ -142,6 +149,15 @@ nonisolated struct RemoteTrackpadGesture {
     mutating func tick(at time: TimeInterval, fingerLifted: Bool = false) -> [RemoteTrackpadAction] {
         guard case .pendingOne(let id, let start, let startTime) = phase, !fingerLifted else { return [] }
         guard time - startTime >= Self.holdDuration else { return [] }
+        if mode == .touch, holdHovers {
+            phase = .hovering(id: id, start: start)
+            return jump(to: start) + [.hoverBegan]
+        }
+        return beginDrag(id: id, from: start)
+    }
+
+    /// 在按住的位置按下左键。
+    private mutating func beginDrag(id: Int, from start: CGPoint) -> [RemoteTrackpadAction] {
         phase = .drag(id: id)
         tracked = start
         return jump(to: start) + [.dragBegan]
@@ -166,6 +182,8 @@ nonisolated struct RemoteTrackpadGesture {
             return advancePointer(touches, id: id, at: time)
         case .drag(let id):
             return advanceDrag(touches, id: id, at: time)
+        case .hovering(let id, let start):
+            return advanceHovering(touches, id: id, start: start, at: time)
         case .pendingTwo(let first, let second, let startTime, let moved):
             return advancePendingTwo(touches, first: first, second: second, startTime: startTime, moved: moved, at: time)
         case .releasingTwo(let id, let start, let startTime, let anchor):
@@ -272,6 +290,29 @@ nonisolated struct RemoteTrackpadGesture {
             record(location, at: time)
             let delta = stepTracked(to: location)
             if delta != .zero { return [.movePointer(delta, speed: speed(at: time))] }
+        }
+        return []
+    }
+
+    /// 悬停着：抬手就结束，不点击；移动超过 `touchSlop` 才按下左键开始拖拽（手指按住时本来就会晃几个点）。
+    /// 又来了别的手指按多指手势判定，同光标移动时。
+    private mutating func advanceHovering(_ touches: [RemoteTrackpadTouch], id: Int, start: CGPoint,
+                                          at time: TimeInterval) -> [RemoteTrackpadAction] {
+        switch touches.count {
+        case 0:
+            phase = .idle
+        case 2:
+            beginTwo(touches, at: time)
+        case 3:
+            beginThreeOrIgnore(touches)
+        default:
+            guard touches.count == 1, touches[0].id == id else {
+                phase = .ignored
+                return []
+            }
+            let location = touches[0].location
+            guard hypot(location.x - start.x, location.y - start.y) > Self.touchSlop else { return [] }
+            return beginDrag(id: id, from: start) + advanceDrag(touches, id: id, at: time)
         }
         return []
     }
