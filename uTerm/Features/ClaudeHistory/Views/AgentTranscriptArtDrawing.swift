@@ -16,29 +16,95 @@ enum AgentTranscriptArtDrawing {
     /// 子代理入口、计划清单缩进到标题文字下面。
     fileprivate static var detailIndent: CGFloat { style.detailIndent }
 
-    /// 你说的话贴身要多宽（点）：每一行按正文字体量，取最宽的，多给 4 点不让最后一个字因为舍入折下去。
+    /// 你说的话贴身要多宽（点）：每一行按画出来的样子量，取最宽的，多给几点不让最后一个字因为舍入折下去。
     /// 长消息（贴进来的日志）、有代码块或表格的不量，给一个大数，核心按一栏能给的最宽画（1500 字节以上不量）。
     /// `bodySize`：文档的正文字号（聊天的比会话记录的小）。
     nonisolated static func bubbleWidth(_ text: String, bodySize: CGFloat) -> Int {
         let full = 4000
-        guard text.utf8.count <= 1_500, !text.contains("```"), !text.contains("~~~"), !text.contains("|") else { return full }
+        guard text.utf8.count <= 1_500, !text.containsBytes("```"), !text.containsBytes("~~~"), !text.containsBytes("|") else { return full }
         let font = TranscriptFont.systemFont(ofSize: bodySize)
         var widest: CGFloat = 0
+        // 列表项下面接着写的几行也跟着缩进。
+        var indent: CGFloat = 0
         for line in text.split(separator: "\n", omittingEmptySubsequences: true) {
-            let width = NSAttributedString(string: String(line), attributes: [.font: font]).size().width
-            widest = max(widest, width)
+            if line.utf8.contains(where: isMarkupByte) {
+                guard let width = markedWidth(String(line), bodySize: bodySize, indent: &indent) else { return full }
+                widest = max(widest, width)
+            } else {
+                widest = max(widest, indent + width(String(line), font) + 4)
+            }
         }
-        return min(Int(widest.rounded(.up)) + 4, full)
+        return min(Int(widest.rounded(.up)), full)
     }
 
-    /// 命令（`/review`）放进气泡时贴身要多宽：一行行内代码，按核心画行内代码的字（等宽、正文的 0.9）量，
-    /// 加上代码底色两边的留白（核心的 `CODE_SPAN_SIDE` + `CODE_SPAN_GAP`，核心算进行宽：不加就折成两行）。
+    /// 命令（`/review`）放进气泡时贴身要多宽：一行行内代码。
     nonisolated static func codeBubbleWidth(_ command: String, bodySize: CGFloat) -> Int {
-        let size = bodySize * 0.9
-        let font = TranscriptFont.monospacedSystemFont(ofSize: size, weight: .regular)
-        let width = NSAttributedString(string: command, attributes: [.font: font]).size().width
-        let side = (size * 0.2).rounded() + size * 0.08
-        return min(Int((width + side * 2).rounded(.up)) + 1, 4000)
+        let code = codeWidth(command, bodySize: bodySize)
+        return min(Int((code.text + code.before + code.after).rounded(.up)) + 2, 4000)
+    }
+
+    /// 可能是 Markdown 标记的字：有它的行才拆开量，别的行整行按正文量。
+    private nonisolated static func isMarkupByte(_ byte: UInt8) -> Bool {
+        switch byte {
+        case UInt8(ascii: "`"), UInt8(ascii: "*"), UInt8(ascii: "_"), UInt8(ascii: "~"), UInt8(ascii: "["), UInt8(ascii: "<"),
+             UInt8(ascii: "&"), UInt8(ascii: "\\"), UInt8(ascii: "#"), UInt8(ascii: "-"), UInt8(ascii: "+"), UInt8(ascii: "."),
+             UInt8(ascii: ">"), UInt8(ascii: "="): true
+        default: false
+        }
+    }
+
+    /// 带标记的一行画出来多宽：标记本身不算，加粗按粗体、行内代码按等宽字加两边的留白。拿不准的（标题字大、引用、图、
+    /// 跨行的行内代码）为 nil。`indent`：列表缩进了多少，这一行是列表项就换成它的。
+    private nonisolated static func markedWidth(_ line: String, bodySize: CGFloat, indent: inout CGFloat) -> CGFloat? {
+        guard line.firstMatch(of: /^\s*(?:#{1,6}\s|>|=+\s*$|-+\s*$)/) == nil else { return nil }
+        var text = line[...]
+        // 项目符号不在字里，换成一级缩进（核心的 `list_indent`，正文的 1.6 倍）；行首每两个空格算多一级。
+        if let item = line.firstMatch(of: /^(\s*)(?:[-*+]|\d{1,9}[.)])\s+/) {
+            text = line[item.range.upperBound...]
+            indent = bodySize * 1.6 * CGFloat(1 + item.1.count / 2)
+        }
+        var total = indent + 2
+        let options = AttributedString.MarkdownParsingOptions(
+            allowsExtendedAttributes: false, interpretedSyntax: .inlineOnlyPreservingWhitespace,
+            failurePolicy: .returnPartiallyParsedIfPossible)
+        guard let parsed = try? AttributedString(markdown: String(text), options: options) else { return nil }
+        let regular = TranscriptFont.systemFont(ofSize: bodySize)
+        let bold = TranscriptFont.systemFont(ofSize: bodySize, weight: .semibold)
+        for run in parsed.runs {
+            if run.imageURL != nil { return nil }
+            let piece = String(parsed.characters[run.range]), intent = run.inlinePresentationIntent ?? []
+            if intent.contains(.code) {
+                let code = codeWidth(piece, bodySize: bodySize)
+                // 一行开头的代码前面不留空（核心只在前面有字时留）。
+                total += code.text + code.after + (run.range.lowerBound == parsed.startIndex ? 0 : code.before)
+            } else {
+                if piece.contains("`") { return nil }
+                // 斜体和正体差不到 1 点，按正体量。
+                total += width(piece, intent.contains(.stronglyEmphasized) ? bold : regular)
+            }
+        }
+        return total
+    }
+
+    private nonisolated static func width(_ text: String, _ font: TranscriptFont) -> CGFloat {
+        NSAttributedString(string: text, attributes: [.font: font]).size().width
+    }
+
+    /// 一段行内代码：字多宽，前后各留多少。按核心的画法（`code_group_room`）：等宽、正文的 0.9；留白是底色到字的
+    /// `CODE_SPAN_SIDE` 加底色到旁边字的 `CODE_SPAN_GAP`（正文的倍数），减掉头尾那个字自己带的空。
+    private nonisolated static func codeWidth(_ text: String, bodySize: CGFloat) -> (text: CGFloat, before: CGFloat, after: CGFloat) {
+        let font = TranscriptFont.monospacedSystemFont(ofSize: bodySize * 0.9, weight: .regular)
+        let room = (bodySize * 0.2).rounded() + bodySize * 0.08
+        func side(_ character: Character?) -> (left: CGFloat, right: CGFloat) {
+            guard let character, !character.isWhitespace else { return (0, 0) }
+            let units = Array(String(character).utf16)
+            var glyphs = [CGGlyph](repeating: 0, count: units.count)
+            guard CTFontGetGlyphsForCharacters(font, units, &glyphs, units.count), units.count == 1 else { return (0, 0) }
+            let box = CTFontGetBoundingRectsForGlyphs(font, .default, glyphs, nil, 1)
+            let advance = CTFontGetAdvancesForGlyphs(font, .default, glyphs, nil, 1)
+            return (box.minX, advance - box.maxX)
+        }
+        return (width(text, font), room - side(text.first).left, room - side(text.last).right)
     }
 
     /// 这一行占多大（点）。分隔线、记录最上最下那一行横贯一栏。

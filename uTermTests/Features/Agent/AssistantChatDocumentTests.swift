@@ -442,12 +442,13 @@ final class AssistantChatDocumentTests: XCTestCase {
         MarkdownDocumentMetalLayer.readableForTests = true
         defer { MarkdownDocumentMetalLayer.readableForTests = readable }
         let long = "一条长一些的你说的话，写长一些让它折成两行，看看气泡的上下左右是不是都和算出来的框对得上。"
-        let fixture = try makeFixture(history: [("user", "短的"), ("assistant", "回答。"), ("user", long)],
+        let marked = "带 `code` 和 **粗体** 的"
+        let fixture = try makeFixture(history: [("user", "短的"), ("assistant", "回答。"), ("user", marked), ("assistant", "好。"), ("user", long)],
                                       placement: .transparentOnScreen)
         let view = try await documentView(fixture)
         await waitUntil { view.frameIsCurrent && view.canvasLayer.lastDrawable != nil }
         try await Task.sleep(for: .milliseconds(300))
-        for text in ["短的", long] {
+        for text in ["短的", marked, long] {
             let band = try XCTUnwrap(view.pageRectForTesting(ofText: text))
             let frame = try XCTUnwrap(view.rowBoxFrameForTesting(at: NSPoint(x: band.maxX - 10, y: band.midY)))
             let image = try XCTUnwrap(UICatalogRenderer.metalImage(view))
@@ -466,6 +467,41 @@ final class AssistantChatDocumentTests: XCTestCase {
             XCTAssertEqual(alpha(mid.x, frame.minY - 2), 0, "\(text)：上边外面还是气泡")
             XCTAssertEqual(alpha(mid.x, frame.maxY - 2), 255, "\(text)：下边里面不是气泡")
             XCTAssertEqual(alpha(mid.x, frame.maxY + 2), 0, "\(text)：下边外面还是气泡")
+        }
+    }
+
+    /// 气泡的宽按画出来的字量，不按 Markdown 原文：带标记的一行左右留白差不多，窄字的行内代码、列表不因为量窄了折行。
+    /// （2026-12-19：反引号、星号、链接地址都算进了宽；行内代码又按正文的字体量，`iiii` 这种窄字就不够宽。）
+    func testBubbleFitsTheDrawnTextNotTheMarkup() async throws {
+        defer { closeAllWindows() }
+        let readable = MarkdownDocumentMetalLayer.readableForTests
+        MarkdownDocumentMetalLayer.readableForTests = true
+        defer { MarkdownDocumentMetalLayer.readableForTests = readable }
+        // 结尾都是贴着字宽的字：全角标点自己右边就空半个字。
+        let balanced = ["把 `POOL_SIZE` 调到 20 再看", "先看 **磁盘和内存** 再说",
+                        "照 [文档](https://example.com/a/long/path/to/page) 改", "名字 a_b_c 不是标记"]
+        let narrow = ["跑 `iil.l.il.iil.ll` 看", "- 列表里的一项写长一点", "1. 数 `iiiiiiii.iii` 和 **粗一点的几个字**"]
+        for text in balanced + narrow {
+            let fixture = try makeFixture(history: [("user", text), ("assistant", "好。")], placement: .transparentOnScreen)
+            let view = try await documentView(fixture)
+            await waitUntil { view.frameIsCurrent && view.canvasLayer.lastDrawable != nil }
+            try await Task.sleep(for: .milliseconds(200))
+            let band = try XCTUnwrap(view.pageRectForTesting(ofText: text), text)
+            let frame = try XCTUnwrap(view.rowBoxFrameForTesting(at: NSPoint(x: band.maxX - 10, y: band.midY)), text)
+            XCTAssertLessThan(frame.height, view.bodySize * 1.6 * 2, "\(text)：折行了")
+            guard balanced.contains(text) else { closeAllWindows(); continue }
+            let shot = try XCTUnwrap(MetalShot(view.canvasLayer))
+            let scale = CGFloat(shot.width) / view.bounds.width
+            func pixel(_ x: Int, _ y: Int) -> [Int] { (0..<3).map { Int(shot.bytes[(y * shot.width + x) * 4 + $0]) } }
+            let rows = Int((frame.midY - 7 - view.scrollOffsetForTesting) * scale)...Int((frame.midY + 7 - view.scrollOffsetForTesting) * scale)
+            let columns = Int((frame.minX + 4) * scale)...Int((frame.maxX - 4) * scale)
+            let fill = pixel(columns.lowerBound, (rows.lowerBound + rows.upperBound) / 2)
+            let inked = columns.filter { x in rows.contains { y in zip(pixel(x, y), fill).contains { abs($0 - $1) > 60 } } }
+            let left = CGFloat(try XCTUnwrap(inked.first, text)) / scale - frame.minX
+            let right = frame.maxX - CGFloat(try XCTUnwrap(inked.last, text) + 1) / scale
+            print(String(format: "[bubble-fit] %@：左 %.1f 右 %.1f", text, left, right))
+            XCTAssertLessThanOrEqual(abs(left - right), 3, "\(text)：左右留白不一样，左 \(left) 右 \(right)")
+            closeAllWindows()
         }
     }
 
