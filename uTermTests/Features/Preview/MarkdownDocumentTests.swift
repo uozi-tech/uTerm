@@ -6,7 +6,9 @@ import XCTest
 @testable import uTerm
 
 /// 文件预览（`MarkdownDocument` → `MarkdownDocumentView`，markdown-core 画成一个 Metal 文档）：文档里的图、
-/// 改字时的增量更新、选字拷贝、读屏、代码块的语法高亮。画面读回核心画的那一帧（透明底，`readableForTests`）。
+/// 改字时的增量更新、选字拷贝（跨段、跨列表项，列表和表格拷出来的样子）、链接（点了打开、悬停是手形）、右键菜单、
+/// 读屏、代码块的语法高亮、流式接字时不闪空。画面读回核心画的那一帧（透明底，`readableForTests`）。
+/// 选字、链接、表格、流式这几条是从旧的 SwiftUI 渲染器的用例（连选文本、链接手形的那两份，已随旧渲染器删除）照行为改写过来的。
 @MainActor
 final class MarkdownDocumentTests: XCTestCase {
     private var windows: [NSWindow] = []
@@ -235,6 +237,112 @@ final class MarkdownDocumentTests: XCTestCase {
             XCTAssertGreaterThan(shot.count(string, tolerance: 16), 20, "字符串没上色（\(appearance.rawValue)）")
             XCTAssertGreaterThan(shot.count(keyword, tolerance: 16), 5, "关键字没上色（\(appearance.rawValue)）")
         }
+    }
+
+    // MARK: 选字、链接、菜单（照旧渲染器的用例改写）
+
+    private func drag(in view: MarkdownDocumentView, from start: NSPoint, to end: NSPoint) throws {
+        let page = try XCTUnwrap(view.firstScrollView()?.documentView)
+        let window = try XCTUnwrap(view.window)
+        func event(_ type: NSEvent.EventType, _ point: NSPoint) -> NSEvent {
+            NSEvent.mouseEvent(with: type, location: page.convert(point, to: nil), modifierFlags: [],
+                               timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                               context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
+        }
+        page.mouseDown(with: event(.leftMouseDown, start))
+        page.mouseDragged(with: event(.leftMouseDragged, end))
+        page.mouseUp(with: event(.leftMouseUp, end))
+    }
+
+    private func copied(_ view: MarkdownDocumentView) throws -> String {
+        let pasteboard = NSPasteboard(name: NSPasteboard.Name("uterm-md-doc-\(UUID().uuidString)"))
+        defer { pasteboard.releaseGlobally() }
+        view.pasteboard = pasteboard
+        view.copy(nil)
+        return try XCTUnwrap(pasteboard.string(forType: .string), "没拷出字")
+    }
+
+    /// 一次拖选能跨段落、跨列表项（从列表项拖进下一段也行），拷出来是纯文字。
+    func testDragSelectsAcrossParagraphsAndListItems() async throws {
+        let view = document("First paragraph alpha.\n\n- item one\n- item two\n\nLast paragraph omega.")
+        _ = try await waitForFrame(view) { _ in true }
+        let first = try XCTUnwrap(view.pageRectForTesting(ofText: "First paragraph"))
+        let item = try XCTUnwrap(view.pageRectForTesting(ofText: "item two"))
+        let last = try XCTUnwrap(view.pageRectForTesting(ofText: "Last paragraph"))
+        try drag(in: view, from: NSPoint(x: first.minX + 1, y: first.midY), to: NSPoint(x: last.minX + 60, y: last.midY))
+        let across = try copied(view)
+        XCTAssertTrue(across.contains("alpha") && across.contains("item one") && across.contains("item two")
+                      && across.contains("Last"), across)
+        XCTAssertFalse(across.contains("**") || across.contains("- item"), "拷出来带了 Markdown 标记：\(across)")
+
+        try drag(in: view, from: NSPoint(x: item.minX + 30, y: item.midY), to: NSPoint(x: last.minX + 60, y: last.midY))
+        let fromItem = try copied(view)
+        XCTAssertTrue(fromItem.contains("two") && fromItem.contains("Last"), fromItem)
+        XCTAssertFalse(fromItem.contains("alpha"), fromItem)
+    }
+
+    /// 拷出来的表格、列表照页面上的样子（核心的 `mdcore_selection_text`）：格子按行、按列的顺序一个一行，列表项一项一行，
+    /// 不带 Markdown 标记。旧渲染器把表格的一行拷成一行（格子之间制表符），核心不这样拷。
+    func testCopiedTablesAndListsKeepTheirOrder() throws {
+        let view = document("| Name | Value |\n|---|---|\n| cpu | 43% |\n| mem | 33% |\n\n- one\n- two")
+        view.selectAll(nil)
+        let text = try copied(view)
+        let lines = text.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        XCTAssertEqual(lines, ["Name", "Value", "cpu", "43%", "mem", "33%", "one", "two"], text)
+        XCTAssertFalse(text.contains("|") || text.contains("---"), "拷出来带了表格的标记：\(text)")
+    }
+
+    /// 点链接交给 `onLink`（原样的目标）；指针在链接上是手形，在字上是竖线。
+    func testClickingALinkOpensItAndTheHandShowsOverIt() async throws {
+        let view = document("Read [the guide](https://example.com/guide) before you start.")
+        _ = try await waitForFrame(view) { _ in true }
+        var opened: [String] = []
+        view.onLink = { opened.append($0) }
+        let line = try XCTUnwrap(view.pageRectForTesting(ofText: "Read"))
+        // 「the guide」在「Read 」后面：沿着这一行找到链接的那一段（核心说那里是链接）。
+        var linkPoint: NSPoint?
+        for x in stride(from: line.minX, to: line.minX + 300, by: 2) where linkPoint == nil {
+            let point = NSPoint(x: x, y: line.midY)
+            view.hoverForTesting(at: point)
+            if NSCursor.current == NSCursor.pointingHand { linkPoint = point }
+        }
+        let point = try XCTUnwrap(linkPoint, "指针在链接上不是手形")
+        view.hoverForTesting(at: NSPoint(x: line.minX + 2, y: line.midY))
+        XCTAssertEqual(NSCursor.current, NSCursor.iBeam, "指针在字上不是竖线")
+        try drag(in: view, from: point, to: point)
+        XCTAssertEqual(opened, ["https://example.com/guide"])
+    }
+
+    /// 选着字时右键只有「拷贝」；没选字、用处也没给菜单时右键没有菜单（菜单交给外面）。
+    func testContextMenuOnlyWithASelection() throws {
+        let view = document("Some text here.")
+        let line = try XCTUnwrap(view.pageRectForTesting(ofText: "Some"))
+        XCTAssertNil(view.contextMenuForTesting(at: NSPoint(x: line.minX + 4, y: line.midY)))
+        view.selectAll(nil)
+        let menu = try XCTUnwrap(view.contextMenuForTesting(at: NSPoint(x: line.minX + 4, y: line.midY)))
+        XCTAssertEqual(menu.items.map(\.title), [String(localized: "拷贝")])
+    }
+
+    /// 流式接字（每次只换末尾，同聊天的流式）：每一帧都画着字，上面已经有的那几行一个像素都不动。
+    func testStreamingAppendsWithoutBlankFramesOrMovingTheTextAbove() async throws {
+        // 量「上面那几行」用一块不是最后的（核心把文档末尾的空行算进最后一块，它的框会盖到接上来的字）。
+        let view = document("# Streaming\n\nThis line is already here and stays put.\n\nSo does this one.\n\n")
+        let first = try await waitForFrame(view) { $0.count(0x000000, tolerance: 120) > 200 }
+        let band = Int(try XCTUnwrap(view.pageRectForTesting(ofText: "This line")).maxY * first.scale)
+        func top(_ frame: Frame) -> ArraySlice<UInt8> { frame.bytes[0 ..< min(band, frame.height) * frame.width * 4] }
+        let still = top(first)
+        var blanks = 0, moved = 0
+        for step in 0 ..< 40 {
+            let end = view.sourceText.utf8.count
+            view.replace(start: end, end: end, with: step % 8 == 7 ? "word\n\n" : "word ")
+            try await Task.sleep(for: .milliseconds(20))
+            guard view.frameIsCurrent, view.canvasLayer.lastDrawable != nil else { continue }
+            let shot = try frame(view)
+            if shot.count(0x000000, tolerance: 120) < 200 { blanks += 1 }
+            if top(shot) != still { moved += 1 }
+        }
+        XCTAssertEqual(blanks, 0, "流式接字时有 \(blanks) 帧是空的")
+        XCTAssertEqual(moved, 0, "流式接字时上面那几行动了 \(moved) 次")
     }
 
     func testSyntaxPaletteFillsTheCoreRolesFromTheEditorColors() {

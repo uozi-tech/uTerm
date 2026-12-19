@@ -1,6 +1,5 @@
 import AgentKit
 import AppKit
-import Markdown
 import SwiftUI
 import XCTest
 @testable import uTerm

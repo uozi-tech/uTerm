@@ -1,9 +1,9 @@
 import Foundation
 
-/// 正文里没写成 Markdown 链接的网址、文件路径：认出来，交给渲染器做成可点的链接（`MDInlineView`）。
+/// 正文里没写成 Markdown 链接的网址、文件路径：认出来，写成可点的链接（控制台的聊天经 `ConsoleAutolink` 写进文档）。
 ///
 /// - 网址：`http(s)://…`，所有聊天、对话记录都认（模型常直接写网址，不包成 `[文字](网址)`）。
-/// - 路径：只有调用方打开了才认（`EnvironmentValues.markdownPathLinks`，控制台的聊天）。点了经 `pathURL` 编码的
+/// - 路径：只有调用方要了才认（`paths`，控制台的聊天）。点了经 `pathURL` 编码的
 ///   `uterm-path:` 交给调用方的 `openURL` 去解析、打开。规则尽量保守，宁可漏认、不要把普通文字认成路径：
 ///   - 绝对路径（`/a/b`、带扩展名的 `/a.txt`；`/compact` 这种只有一段、没有扩展名的是斜杠命令，不认）、`~/…`；
 ///   - 相对路径要带 `/`、最后一段有扩展名（`internal/cert/issue.go:120`），第一段带点的当域名不认（`github.com/x`），

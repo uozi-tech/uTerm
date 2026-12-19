@@ -35,7 +35,7 @@ extension MarkdownDocumentStyle {
 
 #if canImport(AppKit)
 extension MarkdownDocumentStyle.ChatPreset {
-    /// Mac 工作区右侧的 Agent（`AssistantView`）：照换过去之前的读数（旧渲染器的 `MarkdownStyle.chat`）——
+    /// Mac 工作区右侧的 Agent（`AssistantView`）：照换过去之前的读数（之前的 SwiftUI 渲染器的侧栏皮肤）——
     /// 正文 13（系统正文档）、行距 3（行高约 19，1.46 倍）、两边留 14、标题 22 / 18 / 16 / 14 / 13 / 12；
     /// 字色、代码底、分隔线取 `UD`；你说的话的气泡是强调色淡底（`UD.accentTint`，叠到面板底色上）。
     static var agentSidebar: Self {
@@ -59,7 +59,7 @@ extension MarkdownDocumentStyle.ChatPreset {
         return preset
     }
 
-    /// Mac 控制台的聊天（`ConsoleChatView`）：照换过去之前的读数（旧渲染器的 `MarkdownStyle.console`）——正文 14、
+    /// Mac 控制台的聊天（`ConsoleChatView`）：照换过去之前的读数（之前的 SwiftUI 渲染器的控制台皮肤）——正文 14、
     /// 行距 6.5（约 1.66 倍行高）、一栏最宽 760、两边至少留 18，标题 22 / 19 / 17 / 15 / 14 / 14；坐在 Code 标签页的
     /// 内容卡里（`UD.card`）；你的消息的气泡同原来的 `UD.fillSoft`。
     static var console: Self {

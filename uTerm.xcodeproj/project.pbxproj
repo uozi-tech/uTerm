@@ -21,7 +21,6 @@
 		54534D4F420B00000000000F /* TreeSitterINI in Frameworks */ = {isa = PBXBuildFile; productRef = 54534D4F420B00000000000D /* TreeSitterINI */; };
 		10C0DE0000000000000000E3 /* SwiftASN1 in Frameworks */ = {isa = PBXBuildFile; productRef = 10C0DE0000000000000000D3 /* SwiftASN1 */; };
 		10C0DE0000000000000000E4 /* _CryptoExtras in Frameworks */ = {isa = PBXBuildFile; productRef = 10C0DE0000000000000000D4 /* _CryptoExtras */; };
-		10C0DE0000000000000000E5 /* Markdown in Frameworks */ = {isa = PBXBuildFile; productRef = 10C0DE0000000000000000D5 /* Markdown */; };
 		11C9AA437B69DB1986D60B81 /* Cocoa.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = DC2B686538A588EAD56ECE6E /* Cocoa.framework */; };
 		368F5B1883E2F8C03A0CA924 /* TreeSitterSwift in Frameworks */ = {isa = PBXBuildFile; productRef = F69B4D721E44A1052DC55327 /* TreeSitterSwift */; };
 		3905415EDC215B42B9FCE745 /* TreeSitterJavaScript in Frameworks */ = {isa = PBXBuildFile; productRef = 7AC61AE33CA931E6FC3126D2 /* TreeSitterJavaScript */; };
@@ -61,7 +60,6 @@
 		95DAD3163C31654A803C30AD /* TreeSitterTOML in Frameworks */ = {isa = PBXBuildFile; productRef = C9011540443CD85AA784C8A9 /* TreeSitterTOML */; };
 		A61DF38274718E88C0968BB9 /* main.swift in Sources */ = {isa = PBXBuildFile; fileRef = F29DE64AF6B8DE16B490ADC2 /* main.swift */; };
 		A8F2B48E261AD518FE41585C /* TreeSitterPython in Frameworks */ = {isa = PBXBuildFile; productRef = 018260924700EAFE1739852A /* TreeSitterPython */; };
-		AD0CF0F0F0F0F0F0F0F00002 /* Markdown in Frameworks */ = {isa = PBXBuildFile; productRef = AD0CF0F0F0F0F0F0F0F00001 /* Markdown */; };
 		CE7EF0F0F0F0F0F0F0F00002 /* CodeEditTextView in Frameworks */ = {isa = PBXBuildFile; productRef = CE7EF0F0F0F0F0F0F0F00001 /* CodeEditTextView */; };
 		SPRK00000000000000000002 /* Sparkle in Frameworks */ = {isa = PBXBuildFile; productRef = SPRK00000000000000000001 /* Sparkle */; };
 		TC000000000000000000001 /* SwiftTreeSitter in Frameworks */ = {isa = PBXBuildFile; productRef = TC000000000000000000002 /* SwiftTreeSitter */; };
@@ -346,11 +344,6 @@
 				Features/Preview/Views/EmptyBody.swift,
 				Features/Preview/Views/ImageBody.swift,
 				Features/Preview/Views/ImageZoomCanvas.swift,
-				Features/Preview/Views/Markdown/ChatCodeBlock.swift,
-				Features/Preview/Views/Markdown/MarkdownAttributedText.swift,
-				"Features/Preview/Views/Markdown/MarkdownBlocks+Mac.swift",
-				Features/Preview/Views/Markdown/MarkdownSelectableText.swift,
-				Features/Preview/Views/Markdown/StreamingMarkdownView.swift,
 				Features/Preview/Views/MarkdownBody.swift,
 				Features/Preview/Views/PreviewArea.swift,
 				Features/Preview/Views/PreviewBufferBody.swift,
@@ -945,7 +938,6 @@
 				5A53544400000000000000A4 /* CZstd in Frameworks */,
 				10C0DE0000000000000000E3 /* SwiftASN1 in Frameworks */,
 				10C0DE0000000000000000E4 /* _CryptoExtras in Frameworks */,
-				10C0DE0000000000000000E5 /* Markdown in Frameworks */,
 				4748535400000000000000A2 /* GhosttyTerminal in Frameworks */,
 				4748535400000000000000A4 /* GhosttyKit in Frameworks */,
 				4748535400000000000000A6 /* GhosttyVt in Frameworks */,
@@ -1022,7 +1014,6 @@
 				474853540000000000000A13 /* GhosttyVt in Frameworks */,
 				SPRK00000000000000000002 /* Sparkle in Frameworks */,
 				CE7EF0F0F0F0F0F0F0F00002 /* CodeEditTextView in Frameworks */,
-				AD0CF0F0F0F0F0F0F0F00002 /* Markdown in Frameworks */,
 				TC000000000000000000001 /* SwiftTreeSitter in Frameworks */,
 				TC000200000000000000001 /* TreeSitterGo in Frameworks */,
 				TC000500000000000000001 /* TreeSitterTypeScript in Frameworks */,
@@ -1171,7 +1162,6 @@
 				5A53544400000000000000A2 /* CZstd */,
 				10C0DE0000000000000000D3 /* SwiftASN1 */,
 				10C0DE0000000000000000D4 /* _CryptoExtras */,
-				10C0DE0000000000000000D5 /* Markdown */,
 				4748535400000000000000A1 /* GhosttyTerminal */,
 				4748535400000000000000A3 /* GhosttyKit */,
 				4748535400000000000000A5 /* GhosttyVt */,
@@ -1393,7 +1383,6 @@
 				474853540000000000000A03 /* GhosttyVt */,
 				SPRK00000000000000000001 /* Sparkle */,
 				CE7EF0F0F0F0F0F0F0F00001 /* CodeEditTextView */,
-				AD0CF0F0F0F0F0F0F0F00001 /* Markdown */,
 				TC000000000000000000002 /* SwiftTreeSitter */,
 				TC000200000000000000002 /* TreeSitterGo */,
 				TC000500000000000000002 /* TreeSitterTypeScript */,
@@ -1520,7 +1509,6 @@
 				A50000000000000000000000 /* XCRemoteSwiftPackageReference "swift-asn1" */,
 				B1C2D3E4F5A6789BCDEF0000 /* XCRemoteSwiftPackageReference "swift-crypto" */,
 				CE7EF0F0F0F0F0F0F0F00000 /* XCLocalSwiftPackageReference "vendor/CodeEditTextView" */,
-				AD0CF0F0F0F0F0F0F0F00000 /* XCRemoteSwiftPackageReference "swift-markdown" */,
 				TC000000000000000000000 /* XCRemoteSwiftPackageReference "swift-tree-sitter" */,
 				TC000200000000000000000 /* XCRemoteSwiftPackageReference "tree-sitter-go" */,
 				TC000500000000000000000 /* XCRemoteSwiftPackageReference "tree-sitter-typescript" */,
@@ -2940,14 +2928,6 @@
 				minimumVersion = 1.7.1;
 			};
 		};
-		AD0CF0F0F0F0F0F0F0F00000 /* XCRemoteSwiftPackageReference "swift-markdown" */ = {
-			isa = XCRemoteSwiftPackageReference;
-			repositoryURL = "https://github.com/swiftlang/swift-markdown.git";
-			requirement = {
-				kind = upToNextMajorVersion;
-				minimumVersion = 0.4.0;
-			};
-		};
 		B1C2D3E4F5A6789BCDEF0000 /* XCRemoteSwiftPackageReference "swift-crypto" */ = {
 			isa = XCRemoteSwiftPackageReference;
 			repositoryURL = "https://github.com/apple/swift-crypto.git";
@@ -3097,11 +3077,6 @@
 			isa = XCSwiftPackageProductDependency;
 			package = B1C2D3E4F5A6789BCDEF0000 /* XCRemoteSwiftPackageReference "swift-crypto" */;
 			productName = _CryptoExtras;
-		};
-		10C0DE0000000000000000D5 /* Markdown */ = {
-			isa = XCSwiftPackageProductDependency;
-			package = AD0CF0F0F0F0F0F0F0F00000 /* XCRemoteSwiftPackageReference "swift-markdown" */;
-			productName = Markdown;
 		};
 		4147454E544B495400000001 /* AgentKit */ = {
 			isa = XCSwiftPackageProductDependency;
@@ -3262,11 +3237,6 @@
 			isa = XCSwiftPackageProductDependency;
 			package = 4742E918F5558B5571B78474 /* XCLocalSwiftPackageReference "vendor/tree-sitter-grammars" */;
 			productName = TreeSitterYAML;
-		};
-		AD0CF0F0F0F0F0F0F0F00001 /* Markdown */ = {
-			isa = XCSwiftPackageProductDependency;
-			package = AD0CF0F0F0F0F0F0F0F00000 /* XCRemoteSwiftPackageReference "swift-markdown" */;
-			productName = Markdown;
 		};
 		C9011540443CD85AA784C8A9 /* TreeSitterTOML */ = {
 			isa = XCSwiftPackageProductDependency;

@@ -39,7 +39,7 @@ nonisolated struct AgentTranscriptStyle: Sendable {
     /// 每一行（含工具组）都能右键拷贝（Mac）；手机上只有气泡长按拷贝。
     var copiesEveryRow: Bool
     var noticeLineLimit: Int
-    /// 内容变高时（往后读了一页、新消息）读到末尾的就贴着底。手机上一直没设，靠 `AgentTranscriptTailFollow` 补滚。
+    /// 内容变高时（往后读了一页、新消息）读到末尾的就贴着底。手机上一直没设。
     var anchorsGrowthToEnd: Bool
 
     var detailIndent: CGFloat { iconWidth + lineSpacing }
@@ -58,7 +58,7 @@ nonisolated struct AgentTranscriptStyle: Sendable {
     }
 
     #if os(macOS)
-    // 正文 14（行高 21，见 `MarkdownStyle.transcript`）：照 Claude Code Desktop 的正文档（2026-12-12 用户定），
+    // 正文 14（行高 21，见 `MarkdownDocumentStyle.transcript`）：照 Claude Code Desktop 的正文档（2026-12-12 用户定），
     // 拉丁字母的字重同它细一档（`ReadingFont`：SF 380，中文苹方常规；同日用户报偏粗，细体又太轻）。
     // 之前 13 读长回答太小、15 又显得大、14.5 偏松（2026-12-11 用户先后报）。工具行、思考大一号。
     // 圆角都放大一档（卡片 12、气泡 18），记录里的块不显得方正。

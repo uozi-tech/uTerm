@@ -355,7 +355,7 @@ struct AgentTranscriptLoadEarlier: View {
     }
 }
 
-/// 从命中处打开的：后面还有，「加载更晚的消息」（滚到底也会读，见 `AgentTranscriptTailFollow`）。
+/// 从命中处打开的：后面还有，「加载更晚的消息」（滚到底也会读，见 `AgentTranscriptMetalMessages` 的 `userScrolled`）。
 struct AgentTranscriptLoadLater: View {
     let transcript: AgentTranscriptModel
 

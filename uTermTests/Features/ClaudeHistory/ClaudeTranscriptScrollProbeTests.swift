@@ -12,8 +12,8 @@ import XCTest
 /// 记录是手写的假数据（长 Markdown、代码块、工具调用卡片、短行混排，行高差别很大），不读用户真实记录。
 ///
 /// 2026-11-25 用户录屏（往回翻一长段对话时画面在几处之间来回跳、滚动条滑块跟着跳）在这里的复现：往回翻 12 拨，
-/// 文档高度在滚动中变了几次、每次几百点，画面跟着往前跳 200 多点或往回退 100 多点。原因与改法见
-/// `AgentTranscriptMarkdown`（`AgentHistoryBrowser.swift`）。
+/// 文档高度在滚动中变了几次、每次几百点，画面跟着往前跳 200 多点或往回退 100 多点（那时是 SwiftUI 的懒栈，
+/// 一条一个视图）。现在整段记录是一个 Metal 文档，核心把读者看着的字留在原处。
 @MainActor
 final class ClaudeTranscriptScrollProbeTests: XCTestCase {
     private let root = "/home/user/.claude/projects"

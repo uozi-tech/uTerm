@@ -1,6 +1,5 @@
 import AgentKit
 import AppKit
-import Markdown
 import SwiftData
 import SwiftUI
 import XCTest
@@ -9,7 +8,7 @@ import XCTest
 /// Agent 消息流（工作区侧栏的 `AssistantView`）的挂载 / 滚动 / 流式成本探针。
 ///
 /// 形态（2026-12 起）：整段对话画成一个 Metal 文档（`AgentTranscriptMetalMessages` + `AgentChatFeed`，markdown-core
-/// 排版、在自己的队列上画），不再是 `LazyVStack` 里一条消息一棵 `StreamingMarkdownView`；渲染窗口
+/// 排版、在自己的队列上画），不再是 `LazyVStack` 里一条消息一棵 SwiftUI 的 Markdown 视图；渲染窗口
 /// （`AgentMessageWindow` + 「显示更早的 N 条」）对它不再适用，文档里放的是全部消息。流式时只把末尾变了的那几行换掉
 /// （`AgentTranscriptDocument.update(rows:)`），停在底上时不在主线程上补画（宿主自己留在底上）。
 ///
@@ -79,8 +78,7 @@ final class AgentMessageListCostTests: XCTestCase {
                 lines.append("```bash\nssh node-\(index) 'systemctl status app-\(index)'\n"
                              + "journalctl -u app-\(index) --since -5min | tail -40\n```")
             } else {
-                // 同样长度的纯段落替身：块数、字符数都对齐，只少了 ChatCodeBlock
-                // 那一套「横向 ScrollView + Button + .help + textSelection」。
+                // 同样长度的纯段落替身：块数、字符数都对齐，只少了代码块。
                 lines.append("    ssh node-\(index) 'systemctl status app-\(index)' 然后 "
                              + "journalctl -u app-\(index) --since -5min | tail -40")
             }
@@ -436,29 +434,6 @@ final class AgentMessageListCostTests: XCTestCase {
             followed ? "yes" : "no", ProbeMetrics.threadCPUSeconds(), ProbeMetrics.footprintMB()))
         await closeWindows()
         return reading
-    }
-
-    /// 100ms 重解析的耗时随消息长度怎么长 —— 不建窗口，只量
-    /// `StreamingMarkdownRenderer` 每次落定时那一次 `Document(parsing:)`（终端窗口里的 Agent 还用它）。
-    func testReparseCostGrowsWithMessageLength() throws {
-        var rows: [(Int, Double)] = []
-        for blocks in [4, 8, 16, 32, 64, 128] {
-            let source = Self.assistantMarkdown(index: 7, blocks: blocks)
-            var samples: [Double] = []
-            for _ in 0..<20 {
-                let start = CFAbsoluteTimeGetCurrent()
-                let doc = Markdown.Document(parsing: source)
-                _ = Array(doc.blockChildren).count
-                samples.append((CFAbsoluteTimeGetCurrent() - start) * 1000)
-            }
-            let p50 = ProbeMetrics.percentile(samples, 0.5)
-            rows.append((source.count, p50))
-            print(String(format: "[agent-reparse] blocks=%d chars=%d parse-p50=%.3fms",
-                         blocks, source.count, p50))
-        }
-        // 结构判据：解析成本对字符数至少是单调不降的（它就是每 100ms 要付一次的账）。
-        XCTAssertGreaterThan(rows.last!.1, 0, "解析必须真的发生")
-        XCTAssertGreaterThan(rows.last!.0, rows.first!.0 * 4, "长度档必须真的拉开")
     }
 }
 

@@ -37,8 +37,7 @@ struct ConsoleChatView: View {
             transcript
             composer
         }
-        // 消息里的网址、文件路径都能点：路径按控制台的目录解析，交给本机打开（`ConsoleLinkOpener`）。
-        .environment(\.markdownPathLinks, true)
+        // 消息里的网址、文件路径都能点（`ConsoleAutolink` 写成链接）：路径按控制台的目录解析，交给本机打开（`ConsoleLinkOpener`）。
         .environment(\.openURL, OpenURLAction { url in ConsoleLinkOpener.open(url, directory: directory, inApp: openFile) })
         .appKitDrop(of: [.fileURL], isTargeted: $isDropTargeted) { providers in
             addDropped(providers)
@@ -109,6 +108,8 @@ struct ConsoleChatView: View {
 
     /// 记录与输入框的最大宽度：窗口再宽，一行也不拉得太长。
     static let columnWidth: CGFloat = 760
+    /// 输入框、编辑框的字号，同聊天的正文（`MarkdownDocumentStyle.ChatPreset.console`）。
+    static let textSize: CGFloat = 14
 
     private var emptyState: some View {
         VStack(spacing: 8) {
@@ -132,7 +133,7 @@ struct ConsoleChatView: View {
                 text: $draft,
                 placeholder: String(localized: "给 Claude 发消息…", comment: "控制台聊天输入框的占位"),
                 minLines: 2,
-                fontSize: ConsoleMarkdown.fontSize,
+                fontSize: Self.textSize,
                 canSend: canSend && !isSending,
                 focus: $composerFocused,
                 onSend: send,
@@ -272,20 +273,6 @@ enum ConsoleLinkOpener {
             Task { _ = await LocalShellService.shared.client.openLocalPath(path) }
             return .handled
         }
-    }
-}
-
-/// 卡片里的 Markdown（计划卡片的说明与草稿）：比侧栏的 Agent 对话字大一号、行距段距放宽（`MarkdownStyle.console`）。
-/// 聊天的正文是整段一个 Metal 文档（`ConsoleChatFeed`），不走它。
-struct ConsoleMarkdown: View {
-    let text: String
-    var size: CGFloat = ConsoleMarkdown.fontSize
-
-    static let fontSize: CGFloat = 14
-
-    var body: some View {
-        AgentTranscriptMarkdown(text: text, style: .console)
-            .font(.system(size: size))
     }
 }
 
@@ -631,7 +618,7 @@ private struct ConsoleMessageEditor: View {
         VStack(alignment: .leading, spacing: 12) {
             Text(ConsoleCopy.editTitle).font(.headline)
             TextEditor(text: $text)
-                .font(.system(size: ConsoleMarkdown.fontSize))
+                .font(.system(size: ConsoleChatView.textSize))
                 .frame(minWidth: 520, minHeight: 200)
                 .scrollContentBackground(.hidden)
                 .padding(6)

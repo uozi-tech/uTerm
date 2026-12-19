@@ -2,17 +2,17 @@
 import Foundation
 import AppKit
 
-/// 把一段代码同步高亮成 AttributedString（聊天代码块用，一次性、不增量）。
+/// 把一段代码同步高亮成 AttributedString（一次性、不增量）。聊天、预览里的代码块现在由 markdown-core 自己上色
+/// （`MarkdownSyntaxPalette`），这里不再经手。
 /// 切 token 用共享的 `SyntaxTokenizer`（围栏语言先经 `LanguageDetector.language(forFenceTag:)` 认），
 /// 颜色取 `EditorTheme`。认不得的语言 / 解析失败 → 返回纯等宽文本（无色）。
 ///
-/// 结果按（语言, 代码）缓存、查询按语言编译一次：`ChatCodeBlock` 在 body 里调用，
-/// 聊天列表每次重排都会重求已落定代码块的 body。
+/// 结果按（语言, 代码）缓存、查询按语言编译一次：在 SwiftUI 的 body 里调用时，每次重排都会再求一遍。
 @MainActor
 enum CodeHighlighter {
     static let font = NSFont.monospacedSystemFont(ofSize: 12, weight: .regular)
 
-    /// 别的字号（记录里的代码块按正文推导，见 `MarkdownStyle.codeBlock`）。
+    /// 别的字号。
     static func font(size: CGFloat) -> NSFont {
         size == font.pointSize ? font : NSFont.monospacedSystemFont(ofSize: size, weight: .regular)
     }

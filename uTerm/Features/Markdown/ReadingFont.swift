@@ -40,14 +40,6 @@ nonisolated enum ReadingFont {
 
     private static let cache = OSAllocatedUnfairLock(initialState: [CGFloat: Font]())
 
-    /// 加粗、倾斜时用：去掉字重和后备字体，回到系统字体再加特征，不然粗体还是 380。
-    static func plain(_ font: NSFont) -> NSFont {
-        let descriptor = font.fontDescriptor
-        let names = [kCTFontVariationAttribute, kCTFontCascadeListAttribute].map { NSFontDescriptor.AttributeName(rawValue: $0 as String) }
-        guard names.contains(where: { descriptor.object(forKey: $0) != nil }) else { return font }
-        return NSFont.systemFont(ofSize: font.pointSize)
-    }
-
     /// 后备字体的顺序：界面语言在前（繁体中文用繁体字形），其余的跟在后面，韩文排最后（苹方没有谚文）。
     private static func cjkFaces(for languages: [String]) -> [String] {
         let chinese = languages.first { $0.hasPrefix("zh") }

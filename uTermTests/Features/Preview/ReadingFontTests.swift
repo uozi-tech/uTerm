@@ -1,5 +1,4 @@
 import AppKit
-import Markdown
 import SwiftUI
 import XCTest
 @testable import uTerm
@@ -32,26 +31,10 @@ final class ReadingFontTests: XCTestCase {
         XCTAssertEqual(face(of: "한", in: ReadingFont.nsFont(size: 14, languages: ["ko-KR"])), "AppleSDGothicNeo-Regular")
     }
 
-    /// 行高和常规体一样：14 配 21 不变（`MarkdownSelectableTextTests.test_transcript_is_roomier_than_the_side_chat`）。
+    /// 行高和常规体一样：14 配 21 不变。
     func test_line_height_matches_the_regular_face() {
         let layout = NSLayoutManager()
         XCTAssertEqual(layout.defaultLineHeight(for: ReadingFont.nsFont(size: 14, languages: ["zh-Hans"])),
                        layout.defaultLineHeight(for: .systemFont(ofSize: 14)), accuracy: 0.01)
-    }
-
-    /// 加粗的字不能还是 380：粗体去掉字重和后备字体，回到系统粗体。
-    func test_bold_text_is_really_bold() throws {
-        let environment = EnvironmentValues()
-        var style = MarkdownStyle.transcript
-        style.bodyFont = ReadingFont.font(size: 14)
-        let textKit = MarkdownTextKitStyle(style, environment: environment)
-        let built = MarkdownAttributedBuilder.build(Array(Document(parsing: "正文 **加粗** 结尾").blockChildren), style: textKit)
-        let string = built.text.string as NSString
-        let body = try XCTUnwrap(built.text.attribute(.font, at: string.range(of: "正文").location, effectiveRange: nil) as? NSFont)
-        let bold = try XCTUnwrap(built.text.attribute(.font, at: string.range(of: "加粗").location, effectiveRange: nil) as? NSFont)
-        XCTAssertEqual(variationWeight(body), 380)
-        XCTAssertTrue(bold.fontDescriptor.symbolicTraits.contains(.bold))
-        XCTAssertNotEqual(face(of: "加", in: bold), "PingFangSC-Regular")
-        XCTAssertGreaterThan(variationWeight(bold) ?? 700, 600)
     }
 }

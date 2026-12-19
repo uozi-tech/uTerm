@@ -34,7 +34,7 @@ final class MarkdownPreviewCostTests: XCTestCase {
     // MARK: - 造数据
 
     /// 一份 README 形状的 Markdown：标题 / 段落 / 列表 / 代码块 / 引用循环铺开，
-    /// 末尾挂一张 `rows × 6` 的表（表格是逐格 `MDInlineView`，单独计价）。
+    /// 末尾挂一张 `rows × 6` 的表（旧渲染器里表格逐格建视图、单独计价；Metal 文档里同别的块一样排）。
     static func document(blocks: Int, tableRows: Int = 0) -> String {
         var parts: [String] = []
         var produced = 0
