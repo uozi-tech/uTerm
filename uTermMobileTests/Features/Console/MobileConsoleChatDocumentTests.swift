@@ -82,6 +82,70 @@ final class MobileConsoleChatDocumentTests: XCTestCase {
         XCTAssertTrue(source.contains("改了 internal/cert/issue.go，说明见：[https://example.com/a](<https://example.com/a>)。"), source)
     }
 
+    private func picture(_ view: UIView) -> Data {
+        view.layoutIfNeeded()
+        return UIGraphicsImageRenderer(bounds: view.bounds).pngData { view.layer.render(in: $0.cgContext) }
+    }
+
+    /// 你的消息下面那一行滚动时重用视图：滚一遍之后，摆着的每一行都是自己那条的时间、回执、「已编辑」（和新建的一份比）。
+    func testReusedFootersShowTheirOwnMessage() async throws {
+        let receipts = [nil, ConsoleWire.Receipt.read, ConsoleWire.Receipt.queued]
+        let items = (0..<90).map { index in
+            var item = ConsoleChatItem(id: "u\(index)", date: Date(timeIntervalSince1970: 1_800_000_000 + Double(index) * 420),
+                                       role: .user, kind: .message, text: "第 \(index) 条")
+            item.receipt = receipts[index % 3]
+            item.edited = index % 4 == 1
+            item.recalled = index % 7 == 5
+            return item
+        }
+        let chat = chat(items)
+        await chat.sync()
+        let (window, host) = MobileProbeWindow.make(size: CGSize(width: 390, height: 420),
+                                                    rootView: AnyView(MobileConsoleTranscript(chat: chat)))
+        defer { MobileProbeWindow.close(window) }
+        var found: MarkdownDocumentView?
+        await waitUntil {
+            window.layoutIfNeeded()
+            found = host.view.metalDocuments().first
+            return found.map { !$0.liveSlotIDsForTesting.isEmpty } == true
+        }
+        let view = try XCTUnwrap(found)
+        func slide(by distance: CGFloat) async throws {
+            let scroll = view.scrollViewForTesting, from = scroll.contentOffset.y
+            for step in 1...Int(abs(distance) / 60) {
+                scroll.setContentOffset(CGPoint(x: 0, y: from + CGFloat(step) * 60 * (distance < 0 ? -1 : 1)), animated: false)
+                try await Task.sleep(for: .milliseconds(5))
+            }
+            try await Task.sleep(for: .milliseconds(200))
+        }
+        func check(_ when: String) throws {
+            var seen: Set<Data> = []
+            let live = view.liveSlotIDsForTesting
+            XCTAssertGreaterThan(live.count, 4, when)
+            for id in live {
+                let slot = try XCTUnwrap(ConsoleChatFeed.Slot(id: id)), shown = try XCTUnwrap(view.liveSlotViewForTesting(id))
+                let item = try XCTUnwrap(items.first { $0.id == slot.itemID })
+                let fresh = UIHostingController(rootView: MobileConsoleSlots.content(slot, item: item, chat: chat) { _ in }
+                    .frame(width: shown.bounds.width, height: shown.bounds.height, alignment: .topLeading))
+                fresh.safeAreaRegions = []
+                fresh.view.backgroundColor = .clear
+                fresh.view.frame = shown.bounds
+                window.addSubview(fresh.view)
+                defer { fresh.view.removeFromSuperview() }
+                let image = picture(shown)
+                XCTAssertEqual(image, picture(fresh.view), "\(when)：\(id) 画的不是自己那条")
+                seen.insert(image)
+            }
+            XCTAssertGreaterThan(seen.count, live.count / 2, "\(when)：几行画得都一样，比不出来")
+        }
+        try check("刚打开")
+        try await slide(by: -1_800)
+        XCTAssertFalse(view.spareSlotViewsForTesting.isEmpty, "没有重用，用例不作数")
+        try check("往上滚")
+        try await slide(by: 900)
+        try check("滚回来一半")
+    }
+
     /// 关掉之后聊天的数据放掉。
     func testClosingReleasesTheChat() async throws {
         weak var chat: ConsoleRemoteChat?

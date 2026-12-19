@@ -380,6 +380,7 @@ class MarkdownDocumentView: UIView {
             relayout()
         } else {
             renderLoop.releaseDrawables()
+            slots.dropSpares()
         }
     }
 

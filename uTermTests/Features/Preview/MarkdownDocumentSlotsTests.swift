@@ -229,6 +229,117 @@ final class MarkdownDocumentSlotsTests: XCTestCase {
         XCTAssertGreaterThan(slotIndex, 0, "槽排在第一段后面")
     }
 
+    // MARK: 重用
+
+    /// 会重用的一种（`r…`，自己不带状态）和不重用的一种（`s…`，带 `@State` 的展开）。
+    final class ReusingSource: MarkdownDocumentSlotSource {
+        @Observable final class Model {
+            var heights: [String: CGFloat] = [:]
+            var expand: String?
+        }
+        let model = Model()
+
+        func slotContent(_ id: String) -> AnyView? {
+            id.hasPrefix("r") ? AnyView(Plain(id: id, model: model)) : AnyView(Stateful(id: id, model: model))
+        }
+        func slotVersion(_ id: String) -> Int { 0 }
+        func slotReuseKey(_ id: String) -> String? { id.hasPrefix("r") ? "plain" : nil }
+
+        struct Plain: View {
+            let id: String
+            let model: Model
+            var body: some View { Text(verbatim: id).frame(height: model.heights[id] ?? 30) }
+        }
+
+        struct Stateful: View {
+            let id: String
+            let model: Model
+            @State private var expanded = false
+            var body: some View {
+                Color.blue.opacity(0.2).frame(height: expanded ? 90 : 40)
+                    .onChange(of: model.expand) { if model.expand == id { expanded = true } }
+            }
+        }
+    }
+
+    /// 滚出去的视图藏起来给下一个同键的用：来回滚总共只建几个；藏着的不在读屏里、不接点击；内容变高报到现在这个槽上；
+    /// 换了文档一个不留。
+    func testReusedSlotsShowTheirOwnContentAndHiddenOnesStayOut() async throws {
+        let source = ReusingSource()
+        let (view, window) = makeView(placement: .transparentOnScreen)
+        defer { window.orderOut(nil) }
+        view.slotSource = source
+        let markdown = (0..<40).map { paragraphs("第 \($0) 组", 2) + "\n\n" + MarkdownDocumentSlot.markdown(id: "r\($0)") }
+        view.setMarkdown(markdown.joined(separator: "\n\n"), isNewDocument: true, scrollsToEnd: false)
+        await waitUntil { !view.liveSlotIDsForTesting.isEmpty }
+        var hosts: Set<ObjectIdentifier> = []
+        var ids: Set<String> = []
+        for y in Array(stride(from: CGFloat(0), through: 4_000, by: 90)) + stride(from: CGFloat(4_000), through: 0, by: -90) {
+            let scrollView = try XCTUnwrap(view.firstScrollView())
+            scrollView.contentView.scroll(to: NSPoint(x: 0, y: view.pageFrame.minY + y))
+            scrollView.reflectScrolledClipView(scrollView.contentView)
+            view.layoutSubtreeIfNeeded()
+            let viewport = scrollView.contentView.bounds
+            for (id, frame) in view.slotFramesForTesting where frame.intersects(viewport) {
+                let live = try XCTUnwrap(view.liveSlotViewForTesting(id), "视口里的 \(id) 空着")
+                XCTAssertFalse(live.isHidden, "视口里的 \(id) 藏着")
+                XCTAssertEqual(live.frame, frame, id)
+                hosts.insert(ObjectIdentifier(live))
+                ids.insert(id)
+            }
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        XCTAssertGreaterThan(ids.count, 15, "没滚过几个槽，用例不作数")
+        XCTAssertLessThan(hosts.count, ids.count, "滚过 \(ids.count) 个槽建了 \(hosts.count) 个视图，没有重用")
+
+        let spares = view.spareSlotViewsForTesting
+        XCTAssertFalse(spares.isEmpty)
+        XCTAssertLessThanOrEqual(spares.count, 4)
+        let children = view.accessibilityChildrenForTesting.compactMap { $0 as? NSView }
+        for spare in spares {
+            XCTAssertTrue(spare.isHidden)
+            XCTAssertFalse(children.contains { $0 === spare }, "藏着的还在读屏里")
+            let point = spare.convert(NSPoint(x: spare.bounds.midX, y: spare.bounds.midY), to: nil)
+            XCTAssertFalse(window.contentView?.hitTest(point)?.isDescendant(of: spare) == true, "藏着的还接点击")
+        }
+
+        // 内容变高：报到此刻摆着的那一个，别的不动。
+        let shown = try XCTUnwrap(view.liveSlotIDsForTesting.sorted().first)
+        source.model.heights[shown] = 75
+        await waitUntil { view.slotSizeForTesting(shown)?.height == 75 }
+        XCTAssertEqual(view.slotSizeForTesting(shown)?.height, 75)
+        for id in ids where id != shown { XCTAssertEqual(view.slotSizeForTesting(id)?.height, 30, id) }
+
+        view.setMarkdown("换了一篇。\n\n" + MarkdownDocumentSlot.markdown(id: "r99"), isNewDocument: true, scrollsToEnd: false)
+        XCTAssertTrue(view.spareSlotViewsForTesting.isEmpty, "换了文档还留着旧的视图")
+        XCTAssertTrue(spares.allSatisfy { $0.superview == nil })
+        await waitUntil { view.liveSlotIDsForTesting == ["r99"] }
+        XCTAssertEqual(view.liveSlotIDsForTesting, ["r99"])
+    }
+
+    /// 带状态的槽不重用：展开一张、滚远了再滚回来照旧是重建（收着），展开也不会带到别的槽上。
+    func testStatefulSlotsAreRebuiltNotReused() async throws {
+        let source = ReusingSource()
+        let (view, window) = makeView()
+        defer { window.orderOut(nil) }
+        view.slotSource = source
+        let markdown = (0..<12).map { paragraphs("第 \($0) 组", 5) + "\n\n" + MarkdownDocumentSlot.markdown(id: "s\($0)") }
+        view.setMarkdown(markdown.joined(separator: "\n\n"), isNewDocument: true, scrollsToEnd: false)
+        await waitUntil { view.liveSlotIDsForTesting.contains("s0") }
+        let first = try XCTUnwrap(view.liveSlotViewForTesting("s0"))
+        source.model.expand = "s0"
+        await waitUntil { view.slotSizeForTesting("s0")?.height == 90 }
+        XCTAssertEqual(view.slotSizeForTesting("s0")?.height, 90, "没展开，用例不作数")
+        try await scroll(view, to: view.pageFrame.minY + 3_000)
+        await waitUntil { !view.liveSlotIDsForTesting.contains("s0") }
+        XCTAssertTrue(view.spareSlotViewsForTesting.isEmpty, "带状态的槽也留着重用了")
+        for id in view.liveSlotIDsForTesting { XCTAssertEqual(view.slotSizeForTesting(id)?.height, 40, "\(id) 带上了别的槽的展开") }
+        try await scroll(view, to: view.pageFrame.minY)
+        await waitUntil { view.slotSizeForTesting("s0")?.height == 40 }
+        XCTAssertEqual(view.slotSizeForTesting("s0")?.height, 40, "重建后该是收着的")
+        XCTAssertFalse(view.liveSlotViewForTesting("s0") === first)
+    }
+
     /// 量 200 个槽都排到过之后重摆一遍要多久（平时跳过）。
     func testPlacingTwoHundredSlotsCost() async throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["UTERM_MEASURE_MARKDOWN"] == "1", "只在要读数时跑")

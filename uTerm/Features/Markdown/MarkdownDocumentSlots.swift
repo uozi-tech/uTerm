@@ -17,7 +17,8 @@ import UIKit
 //   （`mdcore_set_image_sizes`）：只重排那一段，读者看着的字留在原处（核心保），下面的跟着挪。
 // - 位置：每次排版变了用 `mdcore_range_place` 找到那一段、`mdcore_image_at` 读出图的框（文档坐标），视图摆在那里。
 //   只摆核心问过尺寸的槽（排到过的块），没排到的不去逼核心排。
-// - 生灭：只给视口上下各一屏里的槽建视图，滚远了拆掉。状态都在用处的模型里，视图随时能重建。
+// - 生灭：只给视口上下各一屏里的槽建视图，滚远了拆掉。状态都在用处的模型里，视图随时能重建。新建一个宿主，第一次
+//   更新和排版要十几毫秒：自己不带状态、很多条长一个样的槽给 `slotReuseKey`，滚出去的藏起来，下一个同键的换上内容接着用。
 // - Mac 的视图在滚动视图的文档视图里、画布上面，跟着原生滚动；iOS 的在 `UIScrollView` 里、画布下面
 //   （画布在那里是透明的）。
 
@@ -49,6 +50,13 @@ protocol MarkdownDocumentSlotSource: AnyObject {
     func slotContent(_ id: String) -> AnyView?
     /// 内容的版本：变了就重量高度（高度缓存按它作废）。内容会自己变高的（展开、打字）不必改版本，内容自己报。
     func slotVersion(_ id: String) -> Int
+    /// 长一个样的槽给同一个键，滚出去的视图就留给下一个同键的用（换内容，不重建）。**槽里的视图自己带状态（`@State`、焦点）的
+    /// 一律给 nil**：重用时状态会带到另一条上。
+    func slotReuseKey(_ id: String) -> String?
+}
+
+extension MarkdownDocumentSlotSource {
+    func slotReuseKey(_ id: String) -> String? { nil }
 }
 
 /// 文档源码里每个槽占的字节（UTF-8，同核心的偏移），按顺序。换文档时整篇扫一遍，换掉一段时只扫换上来的那段、挪动后面的。
@@ -167,7 +175,9 @@ struct MarkdownSlotRoot: View {
 /// 排版变了（`place`）、滚动了（`updateLive`）、核心忘了图（`forgetSizes`）。
 @MainActor
 final class MarkdownDocumentSlots {
-    weak var source: (any MarkdownDocumentSlotSource)?
+    weak var source: (any MarkdownDocumentSlotSource)? {
+        didSet { if oldValue !== source { dropSpares() } }
+    }
     /// 槽的视图放进哪个视图（Mac：页面；iOS：滚动视图）。
     weak var container: MarkdownSlotPlatformView?
     /// Mac：视图摆在画布上面。
@@ -191,6 +201,9 @@ final class MarkdownDocumentSlots {
     private(set) var frames: [String: CGRect] = [:]
     /// 建好的槽的 SwiftUI 宿主。
     private var live: [String: MarkdownSlotController] = [:]
+    /// 用完留着的宿主，按 `slotReuseKey`：藏在容器里，不算建着的。
+    private var spares: [String: [MarkdownSlotController]] = [:]
+    private static let sparesPerKey = 4
     private var measurer: MarkdownSlotController?
 
     // MARK: 文档
@@ -198,6 +211,7 @@ final class MarkdownDocumentSlots {
     func reset(source text: String) {
         index = MarkdownSlotIndex(source: text)
         dropMissing()
+        dropSpares()
     }
 
     func replace(start: Int, end: Int, with text: String) {
@@ -209,10 +223,7 @@ final class MarkdownDocumentSlots {
     /// 文档里没有了的槽：拆掉视图、不再摆（核心手里的尺寸留着：同一个槽再出现时核心不再问）。
     private func dropMissing() {
         let ids = Set(index.entries.map(\.id))
-        for (id, slot) in live where !ids.contains(id) {
-            slot.view.removeFromSuperview()
-            live[id] = nil
-        }
+        for id in live.keys where !ids.contains(id) { retire(id) }
         for id in frames.keys where !ids.contains(id) { frames[id] = nil }
     }
 
@@ -269,7 +280,7 @@ final class MarkdownDocumentSlots {
     /// 建好的视图里内容的高度变了（展开、多了一行）。
     private func reported(_ id: String, height: CGFloat) {
         let height = Self.clampedHeight(height)
-        guard let size = given[id], abs(size.height - height) > 0.5, let source else { return }
+        guard live[id] != nil, let size = given[id], abs(size.height - height) > 0.5, let source else { return }
         measured[id] = Measured(width: size.width, version: source.slotVersion(id), height: height)
         give([(id, CGSize(width: size.width, height: height))])
     }
@@ -321,10 +332,7 @@ final class MarkdownDocumentSlots {
         }
         frames = placed
         for (id, slot) in live {
-            if let frame = placed[id] { setFrame(slot, frame) } else {
-                slot.view.removeFromSuperview()
-                live[id] = nil
-            }
+            if let frame = placed[id] { setFrame(slot, frame) } else { retire(id) }
         }
     }
 
@@ -337,25 +345,48 @@ final class MarkdownDocumentSlots {
     /// 建拆视图：`window`（文档坐标，视口上下各一屏）里的槽建好、摆好，外面的拆掉。滚动时只用摆好的位置算，不问核心。
     func updateLive(window: ClosedRange<CGFloat>) {
         guard let container, let source else { return }
-        for (id, frame) in frames {
-            let inside = frame.maxY >= window.lowerBound && frame.minY <= window.upperBound
-            if inside, live[id] == nil {
-                guard let content = source.slotContent(id) else { continue }
-                let controller = Self.controller(root(content, id: id))
-                live[id] = controller
-                setFrame(controller, frame)
-                #if canImport(AppKit)
-                if let above { container.addSubview(controller.view, positioned: .above, relativeTo: above) } else {
-                    container.addSubview(controller.view)
-                }
-                #else
-                container.addSubview(controller.view)
-                #endif
-            } else if !inside, let slot = live[id] {
-                slot.view.removeFromSuperview()
-                live[id] = nil
-            }
+        func inside(_ frame: CGRect) -> Bool { frame.maxY >= window.lowerBound && frame.minY <= window.upperBound }
+        // 先收出去的：进来的正好用上它们。
+        for id in live.keys {
+            if let frame = frames[id], !inside(frame) { retire(id) }
         }
+        for (id, frame) in frames where live[id] == nil && inside(frame) {
+            guard let content = source.slotContent(id) else { continue }
+            if let key = source.slotReuseKey(id), let spare = spares[key]?.popLast() {
+                live[id] = spare
+                spare.rootView = root(content, id: id)
+                setFrame(spare, frame)
+                spare.view.isHidden = false
+                continue
+            }
+            let controller = Self.controller(root(content, id: id))
+            live[id] = controller
+            setFrame(controller, frame)
+            #if canImport(AppKit)
+            if let above { container.addSubview(controller.view, positioned: .above, relativeTo: above) } else {
+                container.addSubview(controller.view)
+            }
+            #else
+            container.addSubview(controller.view)
+            #endif
+        }
+    }
+
+    /// 这个槽的视图用完了：能重用的藏起来留几个，别的拆掉。
+    private func retire(_ id: String) {
+        guard let slot = live.removeValue(forKey: id) else { return }
+        if let key = source?.slotReuseKey(id), spares[key, default: []].count < Self.sparesPerKey {
+            slot.view.isHidden = true
+            spares[key, default: []].append(slot)
+        } else {
+            slot.view.removeFromSuperview()
+        }
+    }
+
+    /// 放掉留着的宿主（换了文档、换了用处、离开窗口）：它们抓着最后画的内容，内容又抓着用处的模型。
+    func dropSpares() {
+        for slot in spares.values.joined() { slot.view.removeFromSuperview() }
+        spares = [:]
     }
 
     private func setFrame(_ slot: MarkdownSlotController, _ frame: CGRect) {
@@ -414,5 +445,7 @@ final class MarkdownDocumentSlots {
     }
 
     var liveIDs: Set<String> { Set(live.keys) }
+    /// 藏着等重用的视图（不进读屏）。
+    var spareViews: [MarkdownSlotPlatformView] { spares.values.joined().map(\.view) }
     func givenSize(_ id: String) -> CGSize? { given[id] }
 }

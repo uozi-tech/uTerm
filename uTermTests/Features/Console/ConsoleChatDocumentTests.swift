@@ -460,6 +460,187 @@ final class ConsoleChatDocumentTests: XCTestCase {
         print("[console-mount] " + readings.joined(separator: "；"))
     }
 
+    // MARK: 你的消息下面那一行重用
+
+    /// 每条的时间、回执、「已编辑」都不一样的几十条，直接交给文档（不经 hub，回执能写死）。
+    private func mountFooters(_ count: Int) -> (host: NSView, items: [ConsoleChatItem], hub: ConsoleChatHub) {
+        let hub = makeHub()
+        let receipts = [nil, ConsoleWire.Receipt.read, ConsoleWire.Receipt.queued]
+        let items = (0..<count).map { index in
+            var item = ConsoleChatItem(id: "u\(index)", date: Date(timeIntervalSince1970: 1_800_000_000 + Double(index) * 420),
+                                       role: .user, kind: .message, text: "第 \(index) 条")
+            item.receipt = receipts[index % 3]
+            item.edited = index % 4 == 1
+            item.recalled = index % 7 == 5
+            return item
+        }
+        let feed = ConsoleChatFeed(items: { items })
+        feed.slotView = { slot, item in ConsoleChatSlots.content(slot, item: item, hub: hub) { _ in } }
+        let host = NSHostingView(rootView: AgentTranscriptMetalMessages(
+            transcript: feed, style: .console, behavior: .chat(followTolerance: AgentScrollPolicy.bottomTolerance),
+            control: AgentTranscriptMetalControl()))
+        host.frame = NSRect(x: 0, y: 0, width: 760, height: 320)
+        windows.append(ProbeWindow.make(contentRect: host.frame, contentView: host, placement: .transparentOnScreen))
+        return (host, items, hub)
+    }
+
+    private func picture(_ view: NSView) throws -> Data {
+        view.layoutSubtreeIfNeeded()
+        let rep = try XCTUnwrap(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+        view.cacheDisplay(in: view.bounds, to: rep)
+        return try XCTUnwrap(rep.tiffRepresentation)
+    }
+
+    /// 同一条新建一份、一样大，画出来什么样。
+    private func freshFooter(_ item: ConsoleChatItem, hub: ConsoleChatHub, size: NSSize) throws -> Data {
+        let id = ConsoleChatFeed.Slot.footer(item.id)
+        let host = NSHostingView(rootView: ConsoleChatSlots.content(id, item: item, hub: hub) { _ in }
+            .frame(width: size.width, height: size.height, alignment: .topLeading))
+        host.frame = NSRect(origin: .zero, size: size)
+        let window = ProbeWindow.make(contentRect: host.frame, contentView: host, placement: .transparentOnScreen)
+        defer { window.orderOut(nil) }
+        return try picture(host)
+    }
+
+    private func slide(_ view: MarkdownDocumentView, by distance: CGFloat) async throws {
+        let scroll = try XCTUnwrap(view.firstScrollView())
+        let from = scroll.contentView.bounds.minY
+        for step in 1...max(1, Int(abs(distance) / 60)) {
+            let y = from + CGFloat(step) * 60 * (distance < 0 ? -1 : 1)
+            scroll.contentView.scroll(to: NSPoint(x: 0, y: max(view.pageFrame.minY, min(y, view.pageFrame.maxY - scroll.bounds.height))))
+            scroll.reflectScrolledClipView(scroll.contentView)
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        try await Task.sleep(for: .milliseconds(200))
+    }
+
+    /// 滚一遍之后，摆着的每一行都是自己那条的时间、回执、「已编辑」（和新建的一份逐个像素比）。
+    func testReusedFootersShowTheirOwnMessage() async throws {
+        defer { closeAllWindows() }
+        let (host, items, hub) = mountFooters(90)
+        let view = try await documentView(host)
+        await waitUntil { view.frameIsCurrent && !view.liveSlotIDsForTesting.isEmpty }
+        func check(_ when: String) throws {
+            var seen: Set<Data> = []
+            let live = view.liveSlotIDsForTesting
+            XCTAssertGreaterThan(live.count, 4, when)
+            for id in live {
+                let slot = try XCTUnwrap(ConsoleChatFeed.Slot(id: id)), shown = try XCTUnwrap(view.liveSlotViewForTesting(id))
+                let item = try XCTUnwrap(items.first { $0.id == slot.itemID })
+                let image = try picture(shown)
+                XCTAssertEqual(image, try freshFooter(item, hub: hub, size: shown.bounds.size), "\(when)：\(id) 画的不是自己那条")
+                seen.insert(image)
+            }
+            XCTAssertGreaterThan(seen.count, live.count / 2, "\(when)：几行画得都一样，比不出来")
+        }
+        try check("刚打开")
+        try await slide(view, by: -1_500)
+        XCTAssertFalse(view.spareSlotViewsForTesting.isEmpty, "没有重用，用例不作数")
+        try check("往上滚")
+        try await slide(view, by: 900)
+        try check("滚回来一半")
+    }
+
+    /// 悬停着的那一行滚走、视图换给别的消息用了：别的行不亮，滚回来也不亮（每一行和没悬停的新建一份比）。
+    func testHoverDoesNotCarryOverToAnotherMessage() async throws {
+        defer { closeAllWindows() }
+        let hub = makeHub()
+        for index in 0..<60 { try hub.send(text: "第 \(index) 条", files: []) }
+        let host = mount(hub)
+        let view = try await documentView(host)
+        await waitUntil { view.frameIsCurrent && view.liveSlotIDsForTesting.count > 4 }
+        func picture(of id: String) throws -> Data { try self.picture(XCTUnwrap(view.liveSlotViewForTesting(id))) }
+        func plain(_ id: String) throws -> Data {
+            let slot = try XCTUnwrap(ConsoleChatFeed.Slot(id: id)), item = try XCTUnwrap(hub.items.first { $0.id == slot.itemID })
+            return try freshFooter(item, hub: hub, size: XCTUnwrap(view.liveSlotViewForTesting(id)).bounds.size)
+        }
+        let id = try XCTUnwrap(view.liveSlotIDsForTesting.first { view.slotFramesForTesting[$0].map { $0.minY > view.scrollOffsetForTesting } == true })
+        let row = try XCTUnwrap(view.liveSlotViewForTesting(id)), window = try XCTUnwrap(row.window as? ProbeWindow.Unconstrained)
+        XCTAssertEqual(try picture(of: id), try plain(id), "还没悬停就不一样，比不了")
+        window.fakedMouseLocation = row.convert(NSPoint(x: row.bounds.maxX - 20, y: row.bounds.midY), to: nil)
+        ProbeWindow.deliverRestingCursor(window)
+        let before = try plain(id)
+        await waitUntil { (try? picture(of: id)) != before }
+        XCTAssertNotEqual(try picture(of: id), before, "没悬停上，下面的不作数")
+        window.fakedMouseLocation = nil
+        for distance in [-1_800, 1_800] as [CGFloat] {
+            try await slide(view, by: distance)
+            for id in view.liveSlotIDsForTesting { XCTAssertEqual(try picture(of: id), try plain(id), "\(id) 还亮着别的行的悬停") }
+        }
+    }
+
+    /// 点「编辑」开的单子挂在聊天上：那一行滚远了、视图换给别的消息用了，单子和打了一半的字都还在。
+    func testEditorSurvivesItsRowScrollingAway() async throws {
+        defer { closeAllWindows() }
+        let hub = makeHub()
+        for index in 0..<60 { try hub.send(text: "第 \(index) 条", files: []) }
+        let host = mount(hub)
+        let view = try await documentView(host)
+        await waitUntil { view.frameIsCurrent && !view.liveSlotIDsForTesting.isEmpty }
+        let last = try XCTUnwrap(hub.items.last { $0.role == .user })
+        let id = ConsoleChatFeed.Slot.footer(last.id).id
+        await waitUntil { view.liveSlotViewForTesting(id) != nil }
+        let row = try XCTUnwrap(view.liveSlotViewForTesting(id)), window = try XCTUnwrap(row.window)
+        // 「编辑」是这一行最左边的按钮：从左往右点，先碰到的就是它。
+        for x in stride(from: row.bounds.maxX - 260, to: row.bounds.maxX, by: 6) where window.attachedSheet == nil {
+            let point = row.convert(NSPoint(x: x, y: row.bounds.midY), to: nil)
+            for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+                window.sendEvent(try XCTUnwrap(NSEvent.mouseEvent(
+                    with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                    windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)))
+            }
+            try await Task.sleep(for: .milliseconds(40))
+        }
+        await waitUntil { window.attachedSheet != nil }
+        let sheet = try XCTUnwrap(window.attachedSheet, "「编辑」没开出单子")
+        func editor(_ view: NSView?) -> NSTextView? {
+            (view as? NSTextView) ?? view?.subviews.lazy.compactMap { editor($0) }.first
+        }
+        await waitUntil { editor(sheet.contentView)?.string == last.text }
+        let text = try XCTUnwrap(editor(sheet.contentView))
+        XCTAssertEqual(text.string, last.text)
+        text.insertText("，打了一半", replacementRange: NSRange(location: (text.string as NSString).length, length: 0))
+        try await slide(view, by: -2_400)
+        XCTAssertFalse(view.liveSlotIDsForTesting.contains(id), "那一行还在，用例不作数")
+        XCTAssertTrue(window.attachedSheet === sheet, "滚远了，单子关了")
+        XCTAssertEqual(editor(sheet.contentView)?.string, last.text + "，打了一半")
+        window.endSheet(sheet)
+    }
+
+    /// 只有你的消息下面那一行重用：卡片、附件自己带着状态。
+    func testOnlyFootersAreReused() {
+        let feed = ConsoleChatFeed(items: { [] })
+        XCTAssertNotNil(feed.slotReuseKey(ConsoleChatFeed.Slot.footer("a").id))
+        for slot in [ConsoleChatFeed.Slot.plan("a"), .permission("a"), .attachments("a")] { XCTAssertNil(feed.slotReuseKey(slot.id)) }
+    }
+
+    /// 滚动一步做了什么、两段各多久（毫秒）。
+    private struct ScrollStep {
+        var built: Int
+        var removed: Int
+        var frames: Int
+        var resized: Bool
+        var scroll: Double
+        var layout: Double
+        var total: Double { scroll + layout }
+
+        /// 按这一步新建了几个槽分组。
+        static func summary(_ steps: [ScrollStep]) -> String {
+            let groups: [(String, (ScrollStep) -> Bool)] = [
+                ("没建没拆", { $0.built == 0 && $0.removed == 0 }), ("只拆", { $0.built == 0 && $0.removed > 0 }),
+                ("建 1 个", { $0.built == 1 }), ("建 2 个以上", { $0.built > 1 }),
+            ]
+            return groups.map { name, belongs in
+                let group = steps.filter(belongs)
+                guard !group.isEmpty else { return "[console-scroll-steps] \(name)：0 步" }
+                func p(_ q: Double, _ value: (ScrollStep) -> Double) -> Double { ProbeMetrics.percentile(group.map(value), q) }
+                return String(format: "[console-scroll-steps] %@：%d 步，p50 %.2f / p95 %.2f；滚 p50 %.2f / p95 %.2f，排 p50 %.2f / p95 %.2f；同步画了帧的 %d 步，页面高变了的 %d 步",
+                              name, group.count, p(0.5) { $0.total }, p(0.95) { $0.total }, p(0.5) { $0.scroll }, p(0.95) { $0.scroll },
+                              p(0.5) { $0.layout }, p(0.95) { $0.layout }, group.filter { $0.frames > 0 }.count, group.filter(\.resized).count)
+            }.joined(separator: "\n")
+        }
+    }
+
     /// 滚动的开销：500 条的控制台，视口上面有 / 没有没处理的卡片（「待你处理 ↑」要知道看得见哪几条）。量主线程上每挪一步
     /// 的时间，和画帧线程上每一帧画多久（显示列表作废了要重建）。读数在 `docs/scroll-perf-findings.md`。
     func testScrollCostWithAndWithoutPendingCards() async throws {
@@ -487,13 +668,21 @@ final class ConsoleChatDocumentTests: XCTestCase {
             await waitUntil { view.frameIsCurrent }
             _ = view.takeDrawDurations()
             var steps: [Double] = []
+            var parts: [ScrollStep] = []
             for step in 0 ..< 300 {
                 let wave = 0.5 * (1 + cos(Double(step) / 300 * 4 * .pi))
+                let live = view.liveSlotIDsForTesting, drawn = view.mainThreadFrames, height = view.pageFrame.height
                 let start = CACurrentMediaTime()
                 scroll.contentView.scroll(to: NSPoint(x: 0, y: bottom - 3000 * wave))
                 scroll.reflectScrolledClipView(scroll.contentView)
+                let scrolled = CACurrentMediaTime()
                 host.layoutSubtreeIfNeeded()
-                steps.append((CACurrentMediaTime() - start) * 1000)
+                let end = CACurrentMediaTime()
+                steps.append((end - start) * 1000)
+                let now = view.liveSlotIDsForTesting
+                parts.append(.init(built: now.subtracting(live).count, removed: live.subtracting(now).count,
+                                   frames: view.mainThreadFrames - drawn, resized: view.pageFrame.height != height,
+                                   scroll: (scrolled - start) * 1000, layout: (end - scrolled) * 1000))
                 try await Task.sleep(for: .milliseconds(8))
             }
             await waitUntil { view.frameIsCurrent }
@@ -503,6 +692,7 @@ final class ConsoleChatDocumentTests: XCTestCase {
                          ProbeMetrics.percentile(steps, 0.5), ProbeMetrics.percentile(steps, 0.95),
                          steps.reduce(0, +) / Double(steps.count), steps.filter { $0 > 8.33 }.count,
                          draws.count, ProbeMetrics.percentile(draws, 0.5), ProbeMetrics.percentile(draws, 0.95)))
+            print(ScrollStep.summary(parts))
             XCTAssertGreaterThan(draws.count, 60, "滚了 300 步只画出 \(draws.count) 帧，读数不作数")
         }
     }

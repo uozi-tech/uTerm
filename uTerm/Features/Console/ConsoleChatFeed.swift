@@ -251,6 +251,11 @@ final class ConsoleChatFeed: AgentTranscriptChatFeed {
         Slot(id: id).flatMap { cache[$0.itemID]?.revision } ?? 0
     }
 
+    /// 你的消息下面那一行每条都有一个、自己不带状态（两端都是），滚动时重用。卡片、附件带着展开、取到的图这些状态，不重用。
+    func slotReuseKey(_ id: String) -> String? {
+        if case .footer = Slot(id: id) { "console-footer" } else { nil }
+    }
+
     func message(_ id: String) -> ConsoleChatItem? {
         source().last { $0.id == id }
     }

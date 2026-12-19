@@ -301,6 +301,8 @@ private struct ConsoleTranscript: View {
         ConsoleChatFeed(items: { [weak hub] in hub?.items ?? [] })
     }
     @State private var control = AgentTranscriptMetalControl()
+    /// 正在改的那一条。编辑的单子挂在这里，不挂在它那一行上：那一行滚远了会拆掉、换给别的消息用。
+    @State private var editing: ConsoleChatItem?
     @Environment(\.consoleOpenFile) private var openFile
 
     /// 整段聊天一个 Metal 文档（`ConsoleChatFeed`）：几条消息的字能一起选；卡片、附件、你的消息下面那一行是嵌在文档里的
@@ -308,7 +310,9 @@ private struct ConsoleTranscript: View {
     private var feed: ConsoleChatFeed {
         let feed = chatFeed ?? feeds.feed(for: hub)
         feed.linksPaths = true
-        feed.slotView = { [hub] slot, item in ConsoleChatSlots.content(slot, item: item, hub: hub) }
+        feed.slotView = { [hub, editing = $editing] slot, item in
+            ConsoleChatSlots.content(slot, item: item, hub: hub) { editing.wrappedValue = $0 }
+        }
         return feed
     }
 
@@ -316,6 +320,11 @@ private struct ConsoleTranscript: View {
         content
         // 消息里的网址、文件路径都能点（`MarkdownAutolink` 写成链接）：路径按控制台的目录解析，交给本机打开（`ConsoleLinkOpener`）。
         .environment(\.openURL, OpenURLAction { url in ConsoleLinkOpener.open(url, directory: directory, inApp: openFile) })
+        .sheet(item: $editing) { item in
+            ConsoleMessageEditor(current: item.text, receipt: item.receipt) { text in
+                try? hub.edit(messageID: item.id, text: text)
+            }
+        }
     }
 
     @ViewBuilder private var content: some View {
@@ -485,7 +494,8 @@ struct ConsolePendingAttachmentTile: View {
 /// 嵌在控制台聊天文档里的几样（`ConsoleChatFeed.Slot`）：计划卡片、没答的权限请求、附件、你的消息下面那一行。
 enum ConsoleChatSlots {
     @MainActor
-    static func content(_ slot: ConsoleChatFeed.Slot, item: ConsoleChatItem, hub: ConsoleChatHub) -> AnyView {
+    static func content(_ slot: ConsoleChatFeed.Slot, item: ConsoleChatItem, hub: ConsoleChatHub,
+                        edit: @escaping (ConsoleChatItem) -> Void) -> AnyView {
         switch slot {
         case .plan:
             return AnyView(ConsolePlanCardView(item: item, hub: hub).padding(.vertical, 2))
@@ -497,18 +507,20 @@ enum ConsoleChatSlots {
                                                   alignment: item.role == .user ? .trailing : .leading)
                 .frame(maxWidth: .infinity, alignment: alignment))
         case .footer:
-            return AnyView(ConsoleUserMessageFooter(item: item, hub: hub))
+            return AnyView(ConsoleUserMessageFooter(item: item, hub: hub) { edit(item) })
         }
     }
 }
 
 /// 你的消息下面那一行（气泡是文档里的字）：编辑、撤回（悬停时亮一些）、排着时的「插进这一轮」「打断」、回执、已编辑、时间。
-/// 撤回了的只剩一行说明。
+/// 撤回了的只剩一行说明。滚动时重用（`ConsoleChatFeed.slotReuseKey`）：别在这里放属于某一条的状态。
 private struct ConsoleUserMessageFooter: View {
     let item: ConsoleChatItem
     let hub: ConsoleChatHub
-    @State private var hovering = false
-    @State private var editing = false
+    let edit: () -> Void
+    /// 悬停着哪一条（记编号：这一行换给别的消息时自然就不亮了）。
+    @State private var hoveredID: String?
+    private var hovering: Bool { hoveredID == item.id }
 
     /// 排着的消息上的按钮：做不成（比如终端里刚停在确认上）就在聊天里说一声为什么。
     private func perform(_ action: () throws -> Void) {
@@ -539,7 +551,7 @@ private struct ConsoleUserMessageFooter: View {
                 // 原来悬停整条消息才显出来；气泡现在是文档里的字，这一行一直显出来（淡），悬停这一行时亮一些。
                 // 键盘、读屏一直能用。
                 HStack(spacing: 8) {
-                    Button(ConsoleCopy.editMessage) { editing = true }
+                    Button(ConsoleCopy.editMessage, action: edit)
                     Button(ConsoleCopy.recallMessage) { try? hub.recall(messageID: item.id) }
                 }
                 .buttonStyle(.udPlain)
@@ -588,12 +600,7 @@ private struct ConsoleUserMessageFooter: View {
         .font(.system(size: 10.5))
         .foregroundStyle(UD.text4)
         .contentShape(Rectangle())
-        .onHover { hovering = $0 }
-        .sheet(isPresented: $editing) {
-            ConsoleMessageEditor(current: item.text, receipt: item.receipt) { text in
-                try? hub.edit(messageID: item.id, text: text)
-            }
-        }
+        .onHover { hoveredID = $0 ? item.id : nil }
     }
 }
 

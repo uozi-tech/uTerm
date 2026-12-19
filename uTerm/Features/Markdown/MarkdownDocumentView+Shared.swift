@@ -479,6 +479,7 @@ extension MarkdownDocumentView {
     var slotFramesForTesting: [String: CGRect] { slots.frames }
     var liveSlotIDsForTesting: Set<String> { slots.liveIDs }
     func liveSlotViewForTesting(_ id: String) -> MarkdownSlotPlatformView? { slots.liveViews.first { $0.id == id }?.view }
+    var spareSlotViewsForTesting: [MarkdownSlotPlatformView] { slots.spareViews }
     func slotSizeForTesting(_ id: String) -> CGSize? { slots.givenSize(id) }
 
     /// 测试用：源码里第一处 `text` 在页面上的那一块（一栏宽、那一段的上下）。

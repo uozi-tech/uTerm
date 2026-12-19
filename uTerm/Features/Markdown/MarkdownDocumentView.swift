@@ -433,6 +433,7 @@ class MarkdownDocumentView: NSView {
             relayout()
         } else {
             renderLoop.releaseDrawables()
+            slots.dropSpares()
         }
     }
 
@@ -684,8 +685,8 @@ class MarkdownDocumentView: NSView {
     fileprivate func mergedAccessibilityChildren(others: [Any]) -> [Any] {
         let elements = documentAccessibilityElements()
         let slotViews = slots.liveViews
-        guard !slotViews.isEmpty else { return elements + others }
-        let slotObjects = Set(slotViews.map { ObjectIdentifier($0.view) })
+        let slotObjects = Set((slotViews.map(\.view) + slots.spareViews).map(ObjectIdentifier.init))
+        guard !slotObjects.isEmpty else { return elements + others }
         let rest = others.filter { child in
             guard let view = child as? NSView else { return true }
             return !slotObjects.contains(ObjectIdentifier(view))

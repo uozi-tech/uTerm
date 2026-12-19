@@ -295,7 +295,9 @@ struct MobileConsoleTranscript: View {
     private var feed: ConsoleChatFeed {
         let feed = feeds.feed(for: chat)
         feed.statusShowsTime = false
-        feed.slotView = { [chat] slot, item in MobileConsoleSlots.content(slot, item: item, chat: chat) }
+        feed.slotView = { [chat, editing = $editing] slot, item in
+            MobileConsoleSlots.content(slot, item: item, chat: chat) { editing.wrappedValue = $0 }
+        }
         feed.claudeMessageMenu = { item in
             [MarkdownMenuItem(title: String(localized: "拷贝文字")) { AgentHistoryPasteboard.copy(item.text) }]
         }
@@ -382,7 +384,8 @@ struct ConsoleJumpPill<Label: View>: View {
 /// 嵌在 iOS 控制台聊天文档里的几样（`ConsoleChatFeed.Slot`）：计划卡片、没答的权限请求、附件、你的消息下面那一行。
 enum MobileConsoleSlots {
     @MainActor
-    static func content(_ slot: ConsoleChatFeed.Slot, item: ConsoleChatItem, chat: ConsoleRemoteChat) -> AnyView {
+    static func content(_ slot: ConsoleChatFeed.Slot, item: ConsoleChatItem, chat: ConsoleRemoteChat,
+                        edit: @escaping (ConsoleChatItem) -> Void) -> AnyView {
         switch slot {
         case .plan:
             return AnyView(MobileConsolePlanCard(item: item, chat: chat).padding(.vertical, 2))
@@ -393,17 +396,18 @@ enum MobileConsoleSlots {
                                                     alignment: item.role == .user ? .trailing : .leading)
                 .frame(maxWidth: .infinity, alignment: item.role == .user ? .trailing : .leading))
         case .footer:
-            return AnyView(MobileConsoleUserFooter(item: item, chat: chat))
+            return AnyView(MobileConsoleUserFooter(item: item, chat: chat) { edit(item) })
         }
     }
 }
 
 /// 你的消息下面那一行（气泡是文档里的字）：排着时的「插进这一轮」「打断」、回执、已编辑、时间。撤回了的只剩一行说明。
 /// 只有附件、没有文字的消息，长按菜单挂在这一行（拷贝文字、编辑、撤回同气泡上的）。
+/// 滚动时重用（`ConsoleChatFeed.slotReuseKey`）：别在这里放属于某一条的状态，编辑的单子挂在 `MobileConsoleTranscript` 上。
 private struct MobileConsoleUserFooter: View {
     let item: ConsoleChatItem
     let chat: ConsoleRemoteChat
-    @State private var editing = false
+    let edit: () -> Void
 
     var body: some View {
         VStack(alignment: .trailing, spacing: 6) {
@@ -459,16 +463,11 @@ private struct MobileConsoleUserFooter: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .trailing)
-        .sheet(isPresented: $editing) {
-            MobileConsoleMessageEditor(current: item.text, receipt: item.receipt) { text in
-                Task { await chat.edit(item: item, text: text) }
-            }
-        }
     }
 
     @ViewBuilder private var menu: some View {
         if ConsoleRemoteChat.isRevisable(item) {
-            Button { editing = true } label: {
+            Button(action: edit) {
                 Label(ConsoleCopy.editMessage, systemImage: "pencil")
             }
             Button(role: .destructive) { Task { await chat.recall(item: item) } } label: {
