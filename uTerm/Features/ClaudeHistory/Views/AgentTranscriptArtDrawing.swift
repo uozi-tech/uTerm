@@ -24,14 +24,26 @@ enum AgentTranscriptArtDrawing {
         guard text.utf8.count <= 1_500, !text.containsBytes("```"), !text.containsBytes("~~~"), !text.containsBytes("|") else { return full }
         let font = TranscriptFont.systemFont(ofSize: bodySize)
         var widest: CGFloat = 0
-        // 列表项下面接着写的几行也跟着缩进。
+        // 列表项下面接着写的几行也跟着缩进；隔了空行、又顶格写的是新的一段，不缩。
         var indent: CGFloat = 0
-        for line in text.split(separator: "\n", omittingEmptySubsequences: true) {
-            if line.utf8.contains(where: isMarkupByte) {
-                guard let width = markedWidth(String(line), bodySize: bodySize, indent: &indent) else { return full }
-                widest = max(widest, width)
+        var afterBlank = false
+        for line in text.split(separator: "\n", omittingEmptySubsequences: false) {
+            guard line.utf8.contains(where: { $0 != 0x20 && $0 != 0x09 && $0 != 0x0D }) else {
+                afterBlank = true
+                continue
+            }
+            guard let item = listItem(line) else { return full }
+            if item.depth > 0 {
+                indent = bodySize * 1.6 * CGFloat(item.depth)
+            } else if afterBlank, line.utf8.first != 0x20, line.utf8.first != 0x09 {
+                indent = 0
+            }
+            afterBlank = false
+            if mayHaveMarkup(item.text) {
+                guard let width = markedWidth(String(item.text), bodySize: bodySize, font: font) else { return full }
+                widest = max(widest, indent + width)
             } else {
-                widest = max(widest, indent + width(String(line), font) + 4)
+                widest = max(widest, indent + width(String(item.text), font) + 2)
             }
         }
         return min(Int(widest.rounded(.up)), full)
@@ -39,72 +51,112 @@ enum AgentTranscriptArtDrawing {
 
     /// 命令（`/review`）放进气泡时贴身要多宽：一行行内代码。
     nonisolated static func codeBubbleWidth(_ command: String, bodySize: CGFloat) -> Int {
-        let code = codeWidth(command, bodySize: bodySize)
-        return min(Int((code.text + code.before + code.after).rounded(.up)) + 2, 4000)
+        let font = TranscriptFont.monospacedSystemFont(ofSize: bodySize * 0.9, weight: .regular)
+        let room = codeRoom(command, font: font, bodySize: bodySize)
+        return min(Int((width(command, font) + room.before + room.after).rounded(.up)) + 2, 4000)
     }
 
-    /// 可能是 Markdown 标记的字：有它的行才拆开量，别的行整行按正文量。
-    private nonisolated static func isMarkupByte(_ byte: UInt8) -> Bool {
-        switch byte {
-        case UInt8(ascii: "`"), UInt8(ascii: "*"), UInt8(ascii: "_"), UInt8(ascii: "~"), UInt8(ascii: "["), UInt8(ascii: "<"),
-             UInt8(ascii: "&"), UInt8(ascii: "\\"), UInt8(ascii: "#"), UInt8(ascii: "-"), UInt8(ascii: "+"), UInt8(ascii: "."),
-             UInt8(ascii: ">"), UInt8(ascii: "="): true
-        default: false
+    /// 行首的列表记号：去掉它剩下的字、缩进几级（不是列表项为 0）。项目符号不在字里，换成一级缩进（核心的 `list_indent`，
+    /// 正文的 1.6 倍），行首每两个空格算多一级。标题（字大）、引用、标题下划线拿不准，为 nil。
+    private nonisolated static func listItem(_ line: Substring) -> (text: Substring, depth: Int)? {
+        let bytes = line.utf8
+        let start = bytes.firstIndex { $0 != 0x20 && $0 != 0x09 } ?? bytes.endIndex
+        guard start < bytes.endIndex else { return (line, 0) }
+        func blank(_ index: String.Index) -> Bool { index == bytes.endIndex || bytes[index] == 0x20 || bytes[index] == 0x09 }
+        var mark = bytes.index(after: start)
+        switch bytes[start] {
+        case UInt8(ascii: ">"): return nil
+        case UInt8(ascii: "#"):
+            let end = bytes[start...].firstIndex { $0 != UInt8(ascii: "#") } ?? bytes.endIndex
+            return blank(end) ? nil : (line, 0)
+        case UInt8(ascii: "="), UInt8(ascii: "-"):
+            if bytes[start...].allSatisfy({ $0 == bytes[start] || $0 == 0x20 || $0 == 0x09 || $0 == 0x0D }) { return nil }
+            if bytes[start] == UInt8(ascii: "=") { return (line, 0) }
+        case UInt8(ascii: "*"), UInt8(ascii: "+"): break
+        case UInt8(ascii: "0")...UInt8(ascii: "9"):
+            mark = bytes[start...].firstIndex { !(UInt8(ascii: "0")...UInt8(ascii: "9")).contains($0) } ?? bytes.endIndex
+            guard mark < bytes.endIndex, bytes[mark] == UInt8(ascii: ".") || bytes[mark] == UInt8(ascii: ")") else { return (line, 0) }
+            mark = bytes.index(after: mark)
+        default: return (line, 0)
         }
+        guard mark < bytes.endIndex, blank(mark) else { return (line, 0) }
+        let body = bytes[mark...].firstIndex { $0 != 0x20 && $0 != 0x09 } ?? bytes.endIndex
+        return (line[body...], 1 + bytes.distance(from: bytes.startIndex, to: start) / 2)
     }
 
-    /// 带标记的一行画出来多宽：标记本身不算，加粗按粗体、行内代码按等宽字加两边的留白。拿不准的（标题字大、引用、图、
-    /// 跨行的行内代码）为 nil。`indent`：列表缩进了多少，这一行是列表项就换成它的。
-    private nonisolated static func markedWidth(_ line: String, bodySize: CGFloat, indent: inout CGFloat) -> CGFloat? {
-        guard line.firstMatch(of: /^\s*(?:#{1,6}\s|>|=+\s*$|-+\s*$)/) == nil else { return nil }
-        var text = line[...]
-        // 项目符号不在字里，换成一级缩进（核心的 `list_indent`，正文的 1.6 倍）；行首每两个空格算多一级。
-        if let item = line.firstMatch(of: /^(\s*)(?:[-*+]|\d{1,9}[.)])\s+/) {
-            text = line[item.range.upperBound...]
-            indent = bodySize * 1.6 * CGFloat(1 + item.1.count / 2)
+    /// 这一行可能有行内标记：有才拆开量，没有的整行按正文量。夹在英文字母、数字中间的 `_`（`snake_case`）照 CommonMark
+    /// 开不了也关不了强调，不算。
+    private nonisolated static func mayHaveMarkup(_ line: Substring) -> Bool {
+        func isWord(_ byte: UInt8?) -> Bool {
+            switch byte {
+            case .some(UInt8(ascii: "a")...UInt8(ascii: "z")), .some(UInt8(ascii: "A")...UInt8(ascii: "Z")),
+                 .some(UInt8(ascii: "0")...UInt8(ascii: "9")): true
+            default: false
+            }
         }
-        var total = indent + 2
+        let bytes = line.utf8
+        var before: UInt8?
+        for index in bytes.indices {
+            let byte = bytes[index]
+            switch byte {
+            case UInt8(ascii: "`"), UInt8(ascii: "*"), UInt8(ascii: "~"), UInt8(ascii: "["), UInt8(ascii: "<"),
+                 UInt8(ascii: "&"), UInt8(ascii: "\\"): return true
+            case UInt8(ascii: "_"):
+                let next = bytes.index(after: index)
+                if !isWord(before) || !isWord(next < bytes.endIndex ? bytes[next] : nil) { return true }
+            default: break
+            }
+            before = byte
+        }
+        return false
+    }
+
+    /// 带行内标记的一行画出来多宽：标记本身不算，加粗按粗体、行内代码按等宽字加两边的留白。拿不准的（图、跨行的行内代码）为 nil。
+    private nonisolated static func markedWidth(_ line: String, bodySize: CGFloat, font: TranscriptFont) -> CGFloat? {
         let options = AttributedString.MarkdownParsingOptions(
             allowsExtendedAttributes: false, interpretedSyntax: .inlineOnlyPreservingWhitespace,
             failurePolicy: .returnPartiallyParsedIfPossible)
-        guard let parsed = try? AttributedString(markdown: String(text), options: options) else { return nil }
-        let regular = TranscriptFont.systemFont(ofSize: bodySize)
+        guard let parsed = try? AttributedString(markdown: line, options: options) else { return nil }
         let bold = TranscriptFont.systemFont(ofSize: bodySize, weight: .semibold)
+        let mono = TranscriptFont.monospacedSystemFont(ofSize: bodySize * 0.9, weight: .regular)
+        var rooms: CGFloat = 2
+        // 整行一次量：一段一段地量，每段都要重建一次排版。
+        let drawn = NSMutableAttributedString()
         for run in parsed.runs {
             if run.imageURL != nil { return nil }
             let piece = String(parsed.characters[run.range]), intent = run.inlinePresentationIntent ?? []
             if intent.contains(.code) {
-                let code = codeWidth(piece, bodySize: bodySize)
+                let room = codeRoom(piece, font: mono, bodySize: bodySize)
                 // 一行开头的代码前面不留空（核心只在前面有字时留）。
-                total += code.text + code.after + (run.range.lowerBound == parsed.startIndex ? 0 : code.before)
+                rooms += room.after + (drawn.length == 0 ? 0 : room.before)
+                drawn.append(NSAttributedString(string: piece, attributes: [.font: mono]))
             } else {
-                if piece.contains("`") { return nil }
+                if piece.containsBytes("`") { return nil }
                 // 斜体和正体差不到 1 点，按正体量。
-                total += width(piece, intent.contains(.stronglyEmphasized) ? bold : regular)
+                drawn.append(NSAttributedString(string: piece, attributes: [.font: intent.contains(.stronglyEmphasized) ? bold : font]))
             }
         }
-        return total
+        return drawn.size().width + rooms
     }
 
     private nonisolated static func width(_ text: String, _ font: TranscriptFont) -> CGFloat {
         NSAttributedString(string: text, attributes: [.font: font]).size().width
     }
 
-    /// 一段行内代码：字多宽，前后各留多少。按核心的画法（`code_group_room`）：等宽、正文的 0.9；留白是底色到字的
-    /// `CODE_SPAN_SIDE` 加底色到旁边字的 `CODE_SPAN_GAP`（正文的倍数），减掉头尾那个字自己带的空。
-    private nonisolated static func codeWidth(_ text: String, bodySize: CGFloat) -> (text: CGFloat, before: CGFloat, after: CGFloat) {
-        let font = TranscriptFont.monospacedSystemFont(ofSize: bodySize * 0.9, weight: .regular)
+    /// 一段行内代码前后各留多少。按核心的画法（`code_group_room`，等宽字是正文的 0.9）：底色到字的 `CODE_SPAN_SIDE` 加
+    /// 底色到旁边字的 `CODE_SPAN_GAP`（正文的倍数），减掉头尾那个字自己带的空。
+    private nonisolated static func codeRoom(_ text: String, font: TranscriptFont, bodySize: CGFloat) -> (before: CGFloat, after: CGFloat) {
         let room = (bodySize * 0.2).rounded() + bodySize * 0.08
         func side(_ character: Character?) -> (left: CGFloat, right: CGFloat) {
             guard let character, !character.isWhitespace else { return (0, 0) }
             let units = Array(String(character).utf16)
             var glyphs = [CGGlyph](repeating: 0, count: units.count)
-            guard CTFontGetGlyphsForCharacters(font, units, &glyphs, units.count), units.count == 1 else { return (0, 0) }
+            guard units.count == 1, CTFontGetGlyphsForCharacters(font, units, &glyphs, units.count) else { return (0, 0) }
             let box = CTFontGetBoundingRectsForGlyphs(font, .default, glyphs, nil, 1)
             let advance = CTFontGetAdvancesForGlyphs(font, .default, glyphs, nil, 1)
             return (box.minX, advance - box.maxX)
         }
-        return (width(text, font), room - side(text.first).left, room - side(text.last).right)
+        return (room - side(text.first).left, room - side(text.last).right)
     }
 
     /// 这一行占多大（点）。分隔线、记录最上最下那一行横贯一栏。

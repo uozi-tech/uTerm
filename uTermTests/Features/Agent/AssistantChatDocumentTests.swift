@@ -479,7 +479,8 @@ final class AssistantChatDocumentTests: XCTestCase {
         defer { MarkdownDocumentMetalLayer.readableForTests = readable }
         // 结尾都是贴着字宽的字：全角标点自己右边就空半个字。
         let balanced = ["把 `POOL_SIZE` 调到 20 再看", "先看 **磁盘和内存** 再说",
-                        "照 [文档](https://example.com/a/long/path/to/page) 改", "名字 a_b_c 不是标记"]
+                        "照 [文档](https://example.com/a/long/path/to/page) 改", "名字 a_b_c 不是标记",
+                        "改 snake_case_name 这个", "这是 _斜体_ 的", "a _b_ c"]
         let narrow = ["跑 `iil.l.il.iil.ll` 看", "- 列表里的一项写长一点", "1. 数 `iiiiiiii.iii` 和 **粗一点的几个字**"]
         for text in balanced + narrow {
             let fixture = try makeFixture(history: [("user", text), ("assistant", "好。")], placement: .transparentOnScreen)
@@ -503,6 +504,35 @@ final class AssistantChatDocumentTests: XCTestCase {
             XCTAssertLessThanOrEqual(abs(left - right), 3, "\(text)：左右留白不一样，左 \(left) 右 \(right)")
             closeAllWindows()
         }
+    }
+
+    /// 气泡贴着字宽，哪种字都不该因此提前折行：表情、拉丁字母、窄字、混排、长一点的一句。
+    func testPlainBubblesStayOnOneLine() async throws {
+        defer { closeAllWindows() }
+        let texts = ["好", "ok", "👍", "看一下 👨‍👩‍👧‍👦 这个", "AVAVA To Wa fifi ffl", "iiiiillll....", "app-3.service 重启了几次？",
+                     "const x = 1; // 数一下", "Überprüfung läuft", "ありがとう、確認します", "감사합니다 확인할게요", "¿Qué pasó aquí?",
+                     "节点 3 的负载偏高，帮我看看日志"]
+        let history = texts.flatMap { [("user", $0), ("assistant", "好。")] }
+        let fixture = try makeFixture(history: history, placement: .transparentOnScreen)
+        let view = try await documentView(fixture)
+        await waitUntil { view.frameIsCurrent }
+        for text in texts {
+            let band = try XCTUnwrap(view.pageRectForTesting(ofText: text), text)
+            let frame = try XCTUnwrap(view.rowBoxFrameForTesting(at: NSPoint(x: band.maxX - 10, y: band.midY)), text)
+            XCTAssertLessThan(frame.height, view.bodySize * 1.6 * 2, "\(text)：折行了")
+        }
+    }
+
+    /// 量宽的几条规则：词中间的 `_` 不是标记、两边不都是字母数字的才是；列表项的续行跟着缩进，隔了空行顶格写的一段不缩。
+    func testBubbleWidthRules() {
+        func width(_ text: String) -> Int { AgentTranscriptArtDrawing.bubbleWidth(text, bodySize: 13) }
+        XCTAssertGreaterThan(width("改 snake_case_name 这个"), width("改 snakecasename 这个"), "下划线画得出来，要算进宽")
+        XCTAssertEqual(width("_斜体_"), width("斜体"), accuracy: 3, "当标记的下划线不画")
+        XCTAssertEqual(width("a _b_ c"), width("a b c"), accuracy: 3)
+        let long = "一段比列表项长得多的普通的话"
+        XCTAssertEqual(width("- 短\n\n\(long)"), width(long), accuracy: 1, "隔了空行、顶格写：新的一段，不缩进")
+        XCTAssertEqual(width("- 短\n\(long)"), width(long) + 21, accuracy: 2, "紧跟着写的续行跟着缩进")
+        XCTAssertEqual(width("- 短\n\n  \(long)"), width("- 短\n\(long)"), accuracy: 10, "隔了空行但缩进着写：还在列表项里")
     }
 
     /// ⌘↵（两个界面同一份，`agentCommandReturn`）：有待确认的命令就运行它，没有就把输入框里的发出去。
