@@ -164,6 +164,57 @@ final class MarkdownDocumentTests: XCTestCase {
         XCTAssertGreaterThan(loaded.pageFrame.height - placeholder.pageFrame.height, 400, "读不到的图不占图的地方")
     }
 
+    // MARK: 还没排版就要滚
+
+    /// 还没上屏（没排过版）时记下要滚到哪，上屏那一次排版才滚：命中那一段比标题要紧，标题比末尾要紧，和叫的先后无关；
+    /// 同一篇换了字、要停到末尾，也不盖掉还没滚的那一段；换成另一篇才作废。
+    func testPendingScrollsKeepTheirOrder() throws {
+        let source = (1...80).map { "## 第 \($0) 节\n\n正文第 \($0) 段。" }.joined(separator: "\n\n")
+        func range(_ text: String, in source: String) throws -> Range<Int> {
+            let found = try XCTUnwrap(source.range(of: text))
+            let start = source.utf8.distance(from: source.startIndex, to: found.lowerBound)
+            return start..<start + text.utf8.count
+        }
+        let section = try range("正文第 40 段。", in: source)
+        enum Landing: Equatable { case top, end, section40, heading10 }
+        func landing(_ view: MarkdownDocumentView, in source: String) throws -> Landing? {
+            let y = view.scrollOffsetForTesting, height = view.bounds.height
+            let middle = try XCTUnwrap(view.pageRectForTesting(ofText: "正文第 40 段。"))
+            let heading = try XCTUnwrap(view.pageRectForTesting(ofText: "## 第 10 节"))
+            if abs(middle.midY - (y + height / 2)) < 30 { return .section40 }
+            if abs(heading.minY - y) < 30 { return .heading10 }
+            if view.isAtEnd { return .end }
+            return abs(y - view.pageFrame.minY) < 1 ? .top : nil
+        }
+        let cases: [(String, Landing, (MarkdownDocumentView) throws -> Void)] = [
+            ("什么都没叫", .top, { _ in }),
+            ("末尾", .end, { $0.scrollToEnd() }),
+            ("标题，再末尾", .heading10, { $0.scrollToHeading(9); $0.scrollToEnd() }),
+            ("末尾，再标题", .heading10, { $0.scrollToEnd(); $0.scrollToHeading(9) }),
+            ("命中，再末尾", .section40, { $0.reveal(section); $0.scrollToEnd() }),
+            ("命中，再标题", .section40, { $0.reveal(section); $0.scrollToHeading(9) }),
+            ("标题，再命中", .section40, { $0.scrollToHeading(9); $0.reveal(section) }),
+            ("命中，再换字停到末尾", .section40, {
+                $0.reveal(section)
+                $0.setMarkdown("前面接了一段。\n\n" + source, isNewDocument: false, scrollsToEnd: true)
+            }),
+            ("命中，再换成另一篇", .top, {
+                $0.reveal(section)
+                $0.setMarkdown("另一篇。\n\n" + source, isNewDocument: true, scrollsToEnd: false)
+            }),
+        ]
+        for (name, expected, act) in cases {
+            let size = NSSize(width: 600, height: 400)
+            let view = MarkdownDocumentView(frame: NSRect(origin: .zero, size: size), style: .preview)
+            view.setMarkdown(source, isNewDocument: true, scrollsToEnd: false)
+            try act(view)
+            let window = ProbeWindow.make(contentRect: view.frame, styleMask: [.borderless], contentView: view, placement: .offScreen)
+            windows.append(window)
+            view.layoutSubtreeIfNeeded()
+            XCTAssertEqual(try landing(view, in: source), expected, "\(name)，停在 \(view.scrollOffsetForTesting)")
+        }
+    }
+
     // MARK: 改字
 
     /// 「编辑」那一面连着改字：最多每 100 ms 交一次核心，停下来时交最后那一版；读者的位置不动。
