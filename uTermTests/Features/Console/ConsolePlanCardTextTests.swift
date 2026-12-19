@@ -146,6 +146,27 @@ final class ConsolePlanCardTextTests: XCTestCase {
         XCTAssertGreaterThan(three, oneLine * 2.5, "字变长了高度没跟着变")
     }
 
+    /// SwiftUI 一次排版拿几个宽来回问：记着的和现量的一样，字变了重量；量完别的宽，画面仍按自己的宽排。
+    func testHeightsAtSeveralWidthsStayRight() throws {
+        func text(_ source: String) -> MarkdownDocumentView {
+            let view = MarkdownDocumentView(frame: NSRect(x: 0, y: 0, width: 400, height: 300), style: .consoleCard())
+            view.fitsContent = true
+            windows.append(ProbeWindow.make(contentRect: view.frame, contentView: view, placement: .offScreen))
+            view.setMarkdown(source, isNewDocument: true, scrollsToEnd: false)
+            return view
+        }
+        let long = String(repeating: "写长一些让它在窄的时候折成更多行。", count: 8), widths: [CGFloat] = [400, 180, 400, 260, 180]
+        let view = text(long)
+        let asked = widths.map { view.fittingHeight(width: $0) }
+        let fresh = widths.map { text(long).fittingHeight(width: $0) }
+        XCTAssertEqual(asked, fresh, "来回问的和单独量的不一样")
+        XCTAssertGreaterThan(asked[1], asked[0] * 1.5, "前提：窄了高很多")
+        view.layoutSubtreeIfNeeded()
+        XCTAssertEqual(view.pageFrame.height, max(asked[0], view.bounds.height), accuracy: 1, "画面按量的那个窄宽排着")
+        view.setMarkdown(long + "\n\n又一段。", isNewDocument: false, scrollsToEnd: false)
+        XCTAssertGreaterThan(view.fittingHeight(width: 180), asked[1] + 10, "字变了还答旧的高")
+    }
+
     private static func documents(in view: NSView) -> [MarkdownDocumentView] {
         var found: [MarkdownDocumentView] = []
         var stack = [view]

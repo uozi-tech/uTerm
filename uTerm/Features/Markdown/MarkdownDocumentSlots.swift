@@ -23,7 +23,6 @@ import UIKit
 
 /// 文档里的一个槽：地址的写法、认地址。
 nonisolated enum MarkdownDocumentSlot {
-    static let scheme = "uterm-slot"
     static let prefix = "uterm-slot:"
     /// 编号里只留这些字原样，别的按百分号转义（地址照源码里的原样认，转义后才是合法的链接地址）。
     private static let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-._~"))
@@ -244,6 +243,8 @@ final class MarkdownDocumentSlots {
         self.measurer = measurer
         measurer.rootView = root(content, id: nil)
         let height = Self.fit(measurer, width: width)
+        // 量完放掉：它抓着内容（内容又抓着用处的模型）。
+        measurer.rootView = MarkdownSlotRoot(content: AnyView(EmptyView()))
         measured[id] = Measured(width: width, version: version, height: height)
         return height
     }
@@ -385,6 +386,21 @@ final class MarkdownDocumentSlots {
                 return (entry.id, entry.range.lowerBound, view)
             }
         }
+    }
+
+    /// 把建好的槽按它在文档里的位置插进读屏的各项（`elements`，按文档的顺序；`offset`：那一项从哪个字节起）。
+    func interleaved<Element>(with elements: [Element], offset: (Element) -> Int) -> [Any] {
+        var merged: [Any] = []
+        var pending = liveViews[...]
+        for element in elements {
+            let start = offset(element)
+            while let slot = pending.first, slot.offset < start {
+                merged.append(slot.view)
+                pending = pending.dropFirst()
+            }
+            merged.append(element)
+        }
+        return merged + pending.map(\.view)
     }
 
     /// 这一点落在哪个建好的槽的视图里（iOS 的点按、长按让开它）。

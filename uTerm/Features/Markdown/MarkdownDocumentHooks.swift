@@ -29,3 +29,11 @@ nonisolated struct MarkdownRowBoxes: Sendable {
     /// 悬停提示。
     var help: String
 }
+
+/// 宿主记着的框：文档变了、用处说变了（`refreshRowBoxes`）才重新要；那几段的上下按排版版本作废。
+nonisolated struct MarkdownRowBoxCache {
+    let generation: Int
+    var revision: Int
+    let boxes: MarkdownRowBoxes?
+    var places: [Int: (top: Double, bottom: Double)] = [:]
+}

@@ -26,43 +26,36 @@ import UDesignKit
 @MainActor
 class MarkdownDocumentView: NSView {
     /// 核心的渲染器。`deinit` 里要读，所以是 unsafe。
-    nonisolated(unsafe) private var ctx: UnsafeMutableRawPointer?
-    nonisolated(unsafe) private var renderLoop: MarkdownDocumentRenderLoop!
-    nonisolated(unsafe) private var images: MarkdownDocumentImages!
-    private var core: MarkdownCoreHandle { MarkdownCoreHandle(ctx: ctx, endTrim: endTrim) }
+    nonisolated(unsafe) var ctx: UnsafeMutableRawPointer?
+    nonisolated(unsafe) var renderLoop: MarkdownDocumentRenderLoop!
+    nonisolated(unsafe) var images: MarkdownDocumentImages!
+    var core: MarkdownCoreHandle { MarkdownCoreHandle(ctx: ctx, endTrim: endTrim) }
     /// 页面在最后一块的顶上收尾（聊天：最后一块是垫底的那一点，`AgentTranscriptDocument` 的 `.spacer`）：它占的那一行和
     /// 核心在页面最后留的空（一个 `style.pagePadding` 高）都不要，最后一条下面紧挨着输入区。默认不裁。
     var trimsLastBlock = false {
         didSet { if !trimsLastBlock { endTrim = 0 } }
     }
     /// 页面的高按少这么多算（`trimsLastBlock` 时排版变了量一次：页面底到最后一块的顶）。
-    private var endTrim: Double = 0
+    var endTrim: Double = 0
 
-    /// 量一次要裁多少（主线程上、排版变了之后；核心正在画帧时问不到，留着上一次的）。
-    private func measureEndTrim() {
-        guard trimsLastBlock, hasDocument else { return }
-        let length = sourceText.utf8.count
-        guard length > 0, let last = MarkdownCoreHandle(ctx: ctx).place(of: length - 1 ..< length) else { return }
-        let raw = MarkdownCoreHandle(ctx: ctx).pageArea
-        endTrim = max(raw.top + raw.height - last.top, 0)
-    }
     private let scrollView = DocumentScrollView()
     fileprivate let page = DocumentPageArea()
     private let canvas = DocumentCanvas()
-    private(set) var hasDocument = false
-    private var laidOutSize = NSSize.zero
-    private var laidOutScale = 0.0
-    /// 下一次排版完停到末尾 / 顶上。
-    private var pendingEnd = false
-    private var pendingTop = false
-    private var styleIsStale = false
+    var hasDocument = false
+    var laidOutSize = NSSize.zero
+    var laidOutScale = 0.0
+    /// 下一次排版完滚到哪。
+    var pendingScroll: MarkdownPendingScroll?
+    /// 源码有多少字节（UTF-8）：宿主自己记着，不为取个长度把全文拷两遍。
+    var sourceLength = 0
+    /// 量过的高（按宽；字、样式、缩放变了作废）。
+    var fittedHeights: [CGFloat: CGFloat] = [:]
+    var fittedScale = 0.0
+    var styleIsStale = false
     /// 用户自己滚过（滚轮、拖滚动条）：之后滚到顶上附近才往前读。打开时程序滚到底不算。
-    private var userScrolled = false
+    var userScrolled = false
     /// 字体要活到核心拿走为止（核心自己留一份引用）；留着也方便下一次给样式。
-    private var fonts: [NSFont] = []
-
-    /// 正文现在多大。
-    var bodySize: CGFloat { style.bodySize(in: effectiveAppearance) }
+    var fonts: [NSFont] = []
 
     /// 画成什么样（字号、栏宽、颜色、代码配色）。改了下一次排版时交给核心。
     var style: MarkdownDocumentStyle {
@@ -85,7 +78,7 @@ class MarkdownDocumentView: NSView {
     /// 读屏的各项，文档变了才重新要；nil = 整篇的字挂成一个元素。
     var accessibilityEntries: (() -> [MarkdownAccessibilityEntry])?
     /// 文档每变一次加一：读屏的元素表按它作废。
-    private var documentGeneration = 0
+    var documentGeneration = 0
     private var accessibilityCache: (generation: Int, elements: [DocumentAccessibilityElement])?
     /// 编号 → 元素：文档变了同一项还是同一个元素，读屏的焦点不丢。
     private var accessibilityElementsByID: [String: DocumentAccessibilityElement] = [:]
@@ -105,7 +98,7 @@ class MarkdownDocumentView: NSView {
     /// 指针下面的代码块的「拷贝」按钮（核心不画）。
     private let codeCopy = DocumentCodeCopyButton()
     /// 嵌入槽（文档里摆的 SwiftUI 视图）。
-    private let slots = MarkdownDocumentSlots()
+    let slots = MarkdownDocumentSlots()
     /// 槽里放什么；nil = 文档里的槽都答 0 高、不摆视图。
     var slotSource: (any MarkdownDocumentSlotSource)? {
         get { slots.source }
@@ -122,16 +115,15 @@ class MarkdownDocumentView: NSView {
             reportVisibleRange()
         }
     }
-    private var lastVisibleRange: Range<Int>?
+    var lastVisibleRange: Range<Int>?
     /// 上一次问可见范围时的滚动位置。
-    private var visibleRangeAsked = CGFloat.infinity
+    var visibleRangeAsked = CGFloat.infinity
     /// 右键菜单（没选中字时）按点到的地方（源码里的字节）追加的项。
     var menuItems: ((Int) -> [MarkdownMenuItem])?
     /// 可点的框；文档变了才重新要。
     var rowBoxes: (() -> MarkdownRowBoxes?)?
     private let accessoryIcon = DocumentRowAccessoryIcon()
-    /// 框的那几段在页面上的上下（按排版版本作废）。
-    private var accessoryCache: (generation: Int, revision: Int, boxes: MarkdownRowBoxes?, places: [Int: (Double, Double)])?
+    var boxCache: MarkdownRowBoxCache?
     /// 用户滚到了页面顶上附近。
     var onNearTop: (() -> Void)?
     /// 用户自己滚动时报一次停在了哪：到底了没有（程序滚的不报）。
@@ -146,19 +138,15 @@ class MarkdownDocumentView: NSView {
         set { mark.cornerRadius = newValue }
     }
     private let mark = DocumentRowMark()
-    /// 下一次排版完滚到这一段（视口中间）。
-    private var pendingReveal: Range<Int>?
     /// 滚到了中间的那一段：上面的行要了尺寸、排准了估高的部分，它会被挤开，用户自己滚之前每次排版变了都再放回中间。
-    private var centeredRange: Range<Int>?
-    /// 下一次排版完滚到第几个标题（顶上）。
-    private var pendingHeading: Int?
+    var centeredRange: Range<Int>?
     /// 最近一次滚轮事件的时刻、是不是正在拖滚动条 / 触控板在滚：这时候的滚动是用户的。
     private var lastWheel: CFTimeInterval = 0
     private var isLiveScrolling = false
     /// 程序自己在滚（停到末尾、滚到命中那一条）：不当成用户滚的。
     private var isScrollingItself = false
     /// 能横着滚的块（比一栏宽的表格、没折行的长代码行）：核心给的位置和滚到哪了，按 `sidewaysWindow` 那一段页面问的。
-    private var sideways: [mdcore_scrolling_code] = []
+    var sideways: [mdcore_scrolling_code] = []
     private var sidewaysWindow: ClosedRange<CGFloat>?
     /// 每个能横着滚的块下面一条滚动条（核心不画），按块的编号。
     private var sidewaysBars: [Int: DocumentSidewaysBar] = [:]
@@ -178,9 +166,9 @@ class MarkdownDocumentView: NSView {
     /// 视图变矮、变高时停在底上的留在底上（聊天开；会话记录照旧留在原来的滚动位置）。
     var keepsEndOnResize = false
     /// 这份文档的第一帧在主线程上画完的时刻（`CACurrentMediaTime`），探针量打开耗时用。换文档清零。
-    private(set) var firstFrameTime: CFTimeInterval?
+    var firstFrameTime: CFTimeInterval?
     /// 主线程上画了几帧（显示链接画的不算），测试用。
-    private(set) var mainThreadFrames = 0
+    var mainThreadFrames: Int { renderLoop.mainThreadFrames }
     /// ⌘C 写到哪块剪贴板（测试换成自己的，不动用户的剪贴板）。
     var pasteboard: NSPasteboard = .general
     /// 核心画的那一层（测试读回像素用）。
@@ -192,9 +180,6 @@ class MarkdownDocumentView: NSView {
     var updateDurations: [Double] = []
     /// 取走画帧循环记下的每帧耗时（毫秒），测试用。
     func takeDrawDurations() -> [Double] { renderLoop.takeDrawDurations() }
-
-    /// 核心手里的 Markdown 原文。
-    var sourceText: String { core.sourceText }
 
     /// 页面在文档坐标里的范围（顶和高）。
     var pageFrame: NSRect { page.frame }
@@ -211,35 +196,9 @@ class MarkdownDocumentView: NSView {
         wantsLayer = true
         layerContentsRedrawPolicy = .never
         ctx = mdcore_create(Unmanaged.passUnretained(canvas.metalLayer).toOpaque())
-        // 只读：问某一点是哪个字要借光标（`sourceOffset(at:)`），没有焦点核心就不为它展开那里的标记、重排。
-        mdcore_set_focused(ctx, false)
         renderLoop = MarkdownDocumentRenderLoop(ctx: ctx)
         images = MarkdownDocumentImages(ctx: ctx)
-        renderLoop.didChangeLayout = { [weak self] in
-            self?.updatePageArea()
-            self?.recenter()
-            self?.placeMark()
-            self?.refreshSideways(force: true)
-            self?.placeSlots()
-        }
-        renderLoop.wantsImages = { [weak self] in self?.answerImageRequests() }
-        images.onSizes = { [weak self] in
-            self?.updatePageArea()
-            self?.setNeedsDraw()
-        }
-        images.onPixels = { [weak self] in self?.setNeedsDraw() }
-        images.slots = slots
-        slots.giveSizes = { [weak self] sizes in
-            guard let self else { return }
-            core.retakePlace(at: scrollY)
-            images.giveSlotSizes(sizes)
-        }
-        slots.didResize = { [weak self] in
-            self?.updatePageArea()
-            self?.placeSlots()
-            self?.setNeedsDraw()
-        }
-        giveStyleToCore()
+        connectCore()
 
         page.owner = self
         scrollView.frame = bounds
@@ -297,44 +256,9 @@ class MarkdownDocumentView: NSView {
         didSet { if fitsContent != oldValue { applyFitsContent() } }
     }
     /// 上一次报出去的高。
-    private var reportedFittingHeight: CGFloat?
+    var reportedFittingHeight: CGFloat?
     /// 页面高变了（`fitsContent` 时）：外面重量（SwiftUI 那一层 `MarkdownDocument` 接着）。
     var onFittingHeightChange: (() -> Void)?
-
-    /// 这个宽下整篇的高（排完全部的块，不是估的）。
-    func fittingHeight(width: CGFloat) -> CGFloat {
-        guard hasDocument, width > 0 else { return 0 }
-        if styleIsStale {
-            styleIsStale = false
-            giveStyleToCore()
-        }
-        let scale = Double(window?.backingScaleFactor ?? 2)
-        let length = sourceText.utf8.count
-        let viewHeight = Double(max(bounds.height, 1))
-        let height = renderLoop.withCore { [ctx] () -> Double in
-            mdcore_resize(ctx, Double(width), viewHeight, scale)
-            var top = 0.0, bottom = 0.0
-            _ = mdcore_range_place(ctx, 0, length, &top, &bottom)
-            var pageTop = 0.0, pageHeight = 0.0
-            _ = mdcore_page_area(ctx, &pageTop, &pageHeight)
-            return pageHeight
-        }
-        // 下一次排版按真的尺寸再给一遍。
-        laidOutSize = .zero
-        let fitted = ceil(height)
-        reportedFittingHeight = fitted
-        return fitted
-    }
-
-    /// 页面高和报出去的不一样了：叫外面重量。
-    private func reportFittingHeight() {
-        guard fitsContent, hasDocument, laidOutSize != .zero else { return }
-        let height = ceil(core.pageArea.height)
-        guard reportedFittingHeight.map({ abs($0 - height) > 0.5 }) ?? true else { return }
-        reportedFittingHeight = height
-        invalidateIntrinsicContentSize()
-        onFittingHeightChange?()
-    }
 
     override var intrinsicContentSize: CGSize {
         guard fitsContent, let height = reportedFittingHeight else { return super.intrinsicContentSize }
@@ -353,213 +277,23 @@ class MarkdownDocumentView: NSView {
 
     // MARK: 文档
 
-    /// 换上一篇 Markdown。同一份文档的新文字（接上了新消息、往前加了一页、编辑那一面改了字）核心只重排变了的块、
-    /// 留住读者的位置和选区；`isNewDocument` 是另一份：清掉选区、丢掉读过的图，不停到末尾时回到顶上。
-    /// `scrollsToEnd`：排完停到末尾。
-    /// `keeping`：前面接了内容，原来的这个字节（接之前的第一行）起都没变。正停在页面最顶上时核心的约定是「顶还是顶」，
-    /// 会跳到接上来的那一页的开头；给了它就按这一行把画面留在原处。
-    func setMarkdown(_ markdown: String, isNewDocument: Bool, scrollsToEnd: Bool, keeping: Int? = nil) {
-        if !isNewDocument {
-            // 同一篇换了内容（前面接了一页）：放在中间的那一段、要滚到的那一段按字节记的，跟着挪过去。
-            let old = sourceText
-            centeredRange = centeredRange.flatMap { MarkdownCoreHandle.remap($0, from: old, to: markdown) }
-            pendingReveal = pendingReveal.flatMap { MarkdownCoreHandle.remap($0, from: old, to: markdown) }
-        }
-        core.retakePlace(at: scrollY)
-        if let keeping, !isNewDocument, !scrollsToEnd, laidOutSize != .zero,
-           let first = core.place(of: keeping..<keeping + 1), first.top >= scrollY, first.top < scrollY + visibleHeight {
-            mdcore_note_scroll(ctx, first.top + 1)
-        }
-        core.setMarkdown(markdown)
-        slots.reset(source: markdown)
-        if isNewDocument {
-            mdcore_select_none(ctx)
-            images.forgetPictures()
-            firstFrameTime = nil
-            userScrolled = false
-            pendingReveal = nil
-            pendingHeading = nil
-            centeredRange = nil
-            pendingTop = !scrollsToEnd
-        }
-        hasDocument = true
-        documentGeneration += 1
-        if scrollsToEnd {
-            pendingEnd = true
-            pendingTop = false
-        }
-        relayout(force: true)
-        placeSlots()
-        reportFittingHeight()
-    }
-
-    /// 换掉源码里的一段（`start..<end` 字节换成 `text`）。`announces`：告诉读屏元素表变了（展开一行多出来几项）；
-    /// 流式时每 50 ms 换一次末尾，不必每次都叫读屏重读。
-    func replace(start: Int, end: Int, with text: String, announces: Bool = true) {
-        core.retakePlace(at: scrollY)
-        core.replace(start: start, end: end, with: text)
-        slots.replace(start: start, end: end, with: text)
-        documentGeneration += 1
-        // 读屏重新读元素表（展开的内容多出来几项）。
-        if announces { NSAccessibility.post(element: page, notification: .layoutChanged) }
-        setNeedsDraw()
-    }
-
-    /// 读过的图都丢掉、核心重要一遍（图片来源换了地方：同一份文档换了所在目录）。
-    func forgetImages() {
-        images.forgetPictures()
-        slots.forgetSizes()
-        mdcore_forget_images(ctx)
-        setNeedsDraw()
-    }
-
-    /// 这几个槽的内容变了（用处的模型状态变了）：换上新内容，高度变了交给核心重排。
-    func refreshSlots(_ ids: some Sequence<String>) {
-        slots.refresh(ids)
-    }
-
-    /// 问核心每个排到过的槽在哪，摆好视口附近的。
-    private func placeSlots() {
-        guard hasDocument, laidOutSize != .zero else { return }
-        let width = columnWidth
-        keepingReader { shift in
-            slots.place(core: core, columnLeft: (bounds.width - width) / 2, columnWidth: width, shift: &shift)
-        }
-        updateLiveSlots()
-    }
-
     /// 问一遍位置（`MarkdownCoreHandle.place(of:shift:)`）：排到视口上面没排过的部分、把读者看着的字推走了，就把滚动位置挪同样多。
     /// 返回挪了多少。
     @discardableResult
-    private func keepingReader(_ body: (inout MarkdownReaderShift) -> Void) -> Double {
+    func keepingReader(_ body: (inout MarkdownReaderShift) -> Void) -> Double {
         let top = Double(scrollY)
         let distance = renderLoop.keepingReader(viewTop: top, viewHeight: Double(visibleHeight), body)
         guard abs(distance) > 0.01 else { return 0 }
         let wasAtEnd = keepsEndOnGrowth && keepsEnd
         let area = core.pageArea
         setPageFrame(NSRect(x: 0, y: area.top, width: bounds.width, height: max(area.height, visibleHeight, 1)))
-        isScrollingItself = true
-        scrollView.contentView.scroll(to: NSPoint(x: 0, y: clamped(wasAtEnd ? page.frame.maxY - visibleHeight : top + distance)))
-        scrollView.reflectScrolledClipView(scrollView.contentView)
-        isScrollingItself = false
+        scroll(to: wasAtEnd ? endScrollY : top + distance)
         setNeedsDraw()
         return distance
     }
 
-    /// 视口上下各一屏里的槽建好视图，外面的拆掉。
-    private func updateLiveSlots(scrolled: Bool = false) {
-        guard hasDocument else { return }
-        let height = max(visibleHeight, 1)
-        slots.updateLive(window: scrollY - height...scrollY + height * 2)
-        // 问一次要借两次光标，核心的显示列表跟着作废：滚动时滚过一小段才再问。
-        if scrolled, abs(scrollY - visibleRangeAsked) < Self.visibleRangeStep { return }
-        reportVisibleRange()
-    }
-
-    /// 滚动时每滚过这么远问一次可见范围，停下来再补问一次。
-    private static let visibleRangeStep: CGFloat = 24
-
-    /// 视口里看得见的那一段源码（上沿、下沿各问一次离它最近的字）变了：交给 `onVisibleRange`。有选区时不问
-    /// （问的办法会动光标，选区就没了），留着上一次的。
-    private func reportVisibleRange() {
-        guard let onVisibleRange, hasDocument, !mdcore_has_selection(ctx) else { return }
-        visibleRangeAsked = scrollY
-        let x = Double((bounds.width - columnWidth) / 2 + 1)
-        func offset(_ y: CGFloat) -> Int? {
-            if let slot = slots.sourceOffset(atY: y) { return slot }
-            guard mdcore_caret_set(ctx, x, Double(y)) else { return nil }
-            let offset = mdcore_caret_offset(ctx)
-            mdcore_caret_clear(ctx)
-            return offset >= 0 ? offset : nil
-        }
-        // 上沿、下沿正好压在没有字的地方（说话人那一行是图）时核心答不出：往视口里找最近的字。
-        let height = max(visibleHeight, 1)
-        let steps = stride(from: CGFloat(1), to: height, by: 12)
-        guard let top = steps.lazy.compactMap({ offset(scrollY + $0) }).first,
-              let bottom = steps.lazy.compactMap({ offset(scrollY + height - $0) }).first else { return }
-        let range = min(top, bottom)..<max(top, bottom) + 1
-        guard range != lastVisibleRange else { return }
-        lastVisibleRange = range
-        onVisibleRange(range)
-    }
-
-    /// 测试用：摆好的槽（文档坐标）、建好视图的槽、核心手里的槽尺寸。
-    var slotFramesForTesting: [String: CGRect] { slots.frames }
-    var liveSlotIDsForTesting: Set<String> { slots.liveIDs }
-    func liveSlotViewForTesting(_ id: String) -> NSView? { slots.liveViews.first { $0.id == id }?.view }
-    func slotSizeForTesting(_ id: String) -> CGSize? { slots.givenSize(id) }
-
-    /// 滚到页面底上。
-    func scrollToEnd() {
-        guard hasPageToDraw else {
-            pendingEnd = true
-            pendingTop = false
-            return
-        }
-        let viewHeight = visibleHeight
-        drawNow { [ctx, endTrim] in
-            mdcore_layout_end(ctx)
-            let page = MarkdownCoreHandle(ctx: ctx, endTrim: endTrim).pageArea
-            return MarkdownCoreHandle.clamped(page.top + page.height, top: page.top, height: page.height, viewHeight: viewHeight)
-        }
-        placeSlots()
-    }
-
-    /// 把源码里这一段滚到视口中间（比视口高的，顶上留一截）。还没排过版的等排版时再滚。
-    func reveal(_ range: Range<Int>) {
-        centeredRange = range
-        guard hasPageToDraw, laidOutSize != .zero else {
-            pendingReveal = range
-            pendingEnd = false
-            pendingTop = false
-            return
-        }
-        let viewHeight = visibleHeight
-        drawNow { [ctx, endTrim] in MarkdownCoreHandle(ctx: ctx, endTrim: endTrim).revealTarget(range, viewHeight: viewHeight) }
-        placeMark()
-    }
-
-    /// 文档里的全部标题（`MarkdownOutline` 从里面挑大纲）。
-    var headings: [MarkdownCoreHandle.Heading] { hasDocument ? core.headings() : [] }
-
-    /// 把第 `index` 个标题（`headings` 里的顺序）滚到视口顶上。还没排过版的等排版时再滚。
-    func scrollToHeading(_ index: Int) {
-        centeredRange = nil
-        guard hasPageToDraw, laidOutSize != .zero else {
-            pendingHeading = index
-            pendingEnd = false
-            pendingTop = false
-            return
-        }
-        let viewHeight = visibleHeight
-        drawNow { [ctx, endTrim] in Self.headingTarget(ctx, index: index, viewHeight: viewHeight, endTrim: endTrim) }
-        placeMark()
-    }
-
-    /// 第 `index` 个标题滚到顶上时视口的顶在哪（标题上面留一点空）。
-    nonisolated private static func headingTarget(_ ctx: UnsafeMutableRawPointer?, index: Int, viewHeight: CGFloat,
-                                                         endTrim: Double) -> Double? {
-        let core = MarkdownCoreHandle(ctx: ctx, endTrim: endTrim)
-        guard let top = core.headingTop(index) else { return nil }
-        let page = core.pageArea
-        return MarkdownCoreHandle.clamped(top - 8, top: page.top, height: page.height, viewHeight: viewHeight)
-    }
-
-    /// 排版变了：滚到中间的那一段放回中间（用户还没自己滚的话）。
-    private func recenter() {
-        guard let range = centeredRange, hasPageToDraw, laidOutSize != .zero,
-              let target = core.revealTarget(range, viewHeight: visibleHeight) else { return }
-        updatePageArea()
-        guard abs(target - scrollY) > 0.5 else { return }
-        isScrollingItself = true
-        scrollView.contentView.scroll(to: NSPoint(x: 0, y: clamped(target)))
-        scrollView.reflectScrolledClipView(scrollView.contentView)
-        isScrollingItself = false
-        setNeedsDraw()
-    }
-
     /// 命中那一条的底色挪到它现在的位置（排版变了、栏宽变了之后）。
-    private func placeMark() {
+    func placeMark() {
         var found: (top: Double, bottom: Double)?
         if let range = markedRange, hasDocument { keepingReader { found = core.place(of: range, shift: &$0) } }
         guard let place = found else {
@@ -573,12 +307,6 @@ class MarkdownDocumentView: NSView {
         mark.isHidden = false
     }
 
-    /// 视口停在页面底上（差几个点也算）。
-    var isAtEnd: Bool {
-        guard hasDocument else { return true }
-        return scrollY >= page.frame.maxY - visibleHeight - 4
-    }
-
     /// 用户正在滚（滚轮、触控板、拖滚动条）：这时候排版变了不按「跟着末尾」拉回底边，只有正好在底上（4pt）的才留在底上
     /// （停下来时由 `onUserScroll` 报在不在底上）。
     private var isUserScrolling: Bool { isLiveScrolling || CACurrentMediaTime() - lastWheel < 0.3 }
@@ -589,17 +317,35 @@ class MarkdownDocumentView: NSView {
         return isNearEnd || isFollowingEnd()
     }
 
-    /// 离底边不超过 `followTolerance`：用户停在这里算「在底上」，接着跟。
-    var isNearEnd: Bool {
-        guard hasDocument else { return true }
-        return scrollY >= page.frame.maxY - visibleHeight - max(followTolerance, 4)
-    }
-
     // MARK: 排版与画帧
 
-    private var scrollY: CGFloat { scrollView.contentView.bounds.origin.y }
-    private var visibleHeight: CGFloat { scrollView.contentView.bounds.height }
-    private var hasPageToDraw: Bool { hasDocument && window != nil && bounds.width > 0 && bounds.height > 0 }
+    var scrollY: CGFloat { scrollView.contentView.bounds.origin.y }
+    var visibleHeight: CGFloat { scrollView.contentView.bounds.height }
+
+    /// 停在页面底上时视口的顶。
+    var endScrollY: CGFloat { page.frame.maxY - visibleHeight }
+    var pixelScale: Double { Double(window?.backingScaleFactor ?? 2) }
+    var styleAppearance: NSAppearance { effectiveAppearance }
+
+    /// 程序自己滚（不算用户滚的），钳在页面里。
+    func scroll(to y: CGFloat) {
+        isScrollingItself = true
+        scrollView.contentView.scroll(to: NSPoint(x: 0, y: clamped(y)))
+        scrollView.reflectScrolledClipView(scrollView.contentView)
+        isScrollingItself = false
+    }
+
+    /// 视口变之前（那时高 `viewHeight`）算不算停在底上：正在滚的只认正好在底上。
+    func wasAtEnd(viewHeight: CGFloat) -> Bool {
+        let end = page.frame.maxY - viewHeight
+        return isUserScrolling ? scrollY >= end - 4 : scrollY >= end - max(followTolerance, 4) || isFollowingEnd()
+    }
+
+    /// 读屏重新读元素表（展开的内容多出来几项）。
+    func announceLayoutChange() { NSAccessibility.post(element: page, notification: .layoutChanged) }
+
+    /// 同 UIKit 的名字（共享的那一半用）。
+    func setNeedsLayout() { needsLayout = true }
 
     private func clamped(_ y: CGFloat) -> CGFloat {
         MarkdownCoreHandle.clamped(y, top: page.frame.minY, height: page.frame.height, viewHeight: visibleHeight)
@@ -636,13 +382,8 @@ class MarkdownDocumentView: NSView {
         if hasDocument { onUserScroll?(isNearEnd) }
     }
 
-    private func setNeedsDraw() {
-        guard hasPageToDraw else { return }
-        renderLoop.requestFrame(at: scrollY)
-    }
-
     /// 页面在核心里的范围（顶和高）给滚动视图。核心排了估高的部分后，顶不一定是 0，露着的字的位置不变。
-    fileprivate func updatePageArea() {
+    func updatePageArea() {
         measureEndTrim()
         let area = core.pageArea
         reportFittingHeight()
@@ -651,12 +392,9 @@ class MarkdownDocumentView: NSView {
         let wasAtEnd = keepsEndOnGrowth && hasDocument && laidOutSize != .zero && keepsEnd
         setPageFrame(frame)
         placeMark()
-        // 停在底上（或用处正跟着末尾）的留在底上：差一点（2pt）也补，原来只在超出 `isAtEnd` 的 4pt 时才补。
-        if wasAtEnd, abs(scrollY - clamped(frame.maxY - visibleHeight)) > 0.5 {
-            isScrollingItself = true
-            scrollView.contentView.scroll(to: NSPoint(x: 0, y: clamped(frame.maxY - visibleHeight)))
-            scrollView.reflectScrolledClipView(scrollView.contentView)
-            isScrollingItself = false
+        // 停在底上（或用处正跟着末尾）的留在底上：差一点（2pt）也补。
+        if wasAtEnd, abs(scrollY - clamped(endScrollY)) > 0.5 {
+            scroll(to: endScrollY)
             setNeedsDraw()
         }
     }
@@ -665,72 +403,6 @@ class MarkdownDocumentView: NSView {
         page.frame = frame
         page.setBoundsOrigin(frame.origin)
         placeCanvas()
-    }
-
-    /// 把尺寸给核心、画一帧。同一个尺寸不重复给。
-    private func relayout(force: Bool = false) {
-        if force { laidOutSize = .zero }
-        if styleIsStale {
-            styleIsStale = false
-            giveStyleToCore()
-            laidOutSize = .zero
-        }
-        guard hasPageToDraw else { return }
-        let scale = Double(window?.backingScaleFactor ?? 2)
-        guard bounds.size != laidOutSize || scale != laidOutScale else { return }
-        // 视口变矮、变高时停在底上的留在底上（聊天：输入区上面多了一条排队的、输入框长高了）。按变之前的视口高判。
-        let keepsEnd = keepsEndOnResize && keepsEndOnGrowth && laidOutSize != .zero
-            && (isUserScrolling ? scrollY >= page.frame.maxY - laidOutSize.height - 4
-                : scrollY >= page.frame.maxY - laidOutSize.height - max(followTolerance, 4) || isFollowingEnd())
-        laidOutSize = bounds.size
-        laidOutScale = scale
-        if images.artColumnWidth != 0, images.artColumnWidth != columnWidth {
-            images.forgetArt()
-            mdcore_forget_images(ctx)
-        }
-        let size = bounds.size
-        let offset = scrollY
-        let viewHeight = visibleHeight
-        let toEnd = pendingEnd || (keepsEnd && pendingReveal == nil && pendingHeading == nil && !pendingTop)
-        let toTop = pendingTop
-        let reveal = pendingReveal
-        let heading = pendingHeading
-        pendingEnd = false
-        pendingTop = false
-        pendingReveal = nil
-        pendingHeading = nil
-        drawNow { [ctx, endTrim] in
-            mdcore_resize(ctx, size.width, size.height, scale)
-            let core = MarkdownCoreHandle(ctx: ctx, endTrim: endTrim)
-            // 滚到命中那一条：排它所在的那几块，滚到视口中间。
-            if let reveal, let target = core.revealTarget(reveal, viewHeight: viewHeight) { return target }
-            if let heading, let target = Self.headingTarget(ctx, index: heading, viewHeight: viewHeight, endTrim: endTrim) { return target }
-            // 停到末尾：先把最后几屏排准（没排过的部分高度是估的），底才是真的底。
-            if toEnd { mdcore_layout_end(ctx) }
-            let page = core.pageArea
-            let target = toEnd ? page.top + page.height : toTop ? page.top : offset
-            return MarkdownCoreHandle.clamped(target, top: page.top, height: page.height, viewHeight: viewHeight)
-        }
-        placeMark()
-        refreshSideways(force: true)
-        placeSlots()
-    }
-
-    /// 在主线程上马上画一帧（第一帧、新尺寸：要和窗口一起出现）。`before` 给要画的位置，滚动视图跟着去。
-    private func drawNow(before: (() -> Double?)? = nil) {
-        guard hasPageToDraw else { return }
-        mdcore_note_scroll(ctx, scrollY)
-        let drawn = renderLoop.frameNow(at: scrollY, before: before)
-        mainThreadFrames += 1
-        if firstFrameTime == nil { firstFrameTime = CACurrentMediaTime() }
-        updatePageArea()
-        if abs(drawn - scrollY) > 0.01 {
-            isScrollingItself = true
-            scrollView.contentView.scroll(to: NSPoint(x: 0, y: clamped(drawn)))
-            scrollView.reflectScrolledClipView(scrollView.contentView)
-            isScrollingItself = false
-            if abs(drawn - scrollY) > 0.5 { setNeedsDraw() }
-        }
     }
 
     override func updateLayer() {}
@@ -781,7 +453,7 @@ class MarkdownDocumentView: NSView {
     // MARK: 横着滚
 
     /// 问核心视口上下各一屏里有哪些块能横着滚，摆好它们的滚动条。滚动时视口离开问过的那一段才再问（`force` 照问）。
-    private func refreshSideways(force: Bool = false) {
+    func refreshSideways(force: Bool = false) {
         guard hasDocument, laidOutSize != .zero else {
             sideways = []
             sidewaysWindow = nil
@@ -849,14 +521,6 @@ class MarkdownDocumentView: NSView {
         return true
     }
 
-    /// 页面上这一点落在哪个能横着滚的块里。
-    private func sidewaysBlock(at point: NSPoint) -> mdcore_scrolling_code? {
-        sideways.first { block in
-            block.most_x > 0.5 && point.y >= block.y && point.y < block.y + block.height
-                && point.x >= block.x && point.x < block.x + block.width
-        }
-    }
-
     /// 把一块横着滚到 `to`（行首在原位左边多少点，0…最远）。
     private func scrollSideways(id: Int, to: CGFloat) {
         guard let index = sideways.firstIndex(where: { $0.id == id }) else { return }
@@ -884,23 +548,13 @@ class MarkdownDocumentView: NSView {
 
     // MARK: 图
 
-    /// 一栏的宽（同 `MarkdownDocumentStyle.columnWidth(in:)`）。
-    private var columnWidth: CGFloat { style.columnWidth(in: bounds.width) }
-
     /// 答核心要的图（行内图当场画，文档里的图向 `imageSource` 要）。
-    private func answerImageRequests() {
+    func answerImageRequests() {
         guard hasDocument else { return }
         if images.answer(columnWidth: columnWidth, appearance: effectiveAppearance, hovered: { [hoveredArt] in $0 == hoveredArt }) {
             updatePageArea()
         }
         setNeedsDraw()
-    }
-
-    /// 点下去的地方是一张点得动的行内图的话给出它的地址。
-    fileprivate func pressableArt(at point: NSPoint) -> String? {
-        guard hasDocument, let inlineArt, let address = core.imageAddress(at: point),
-              inlineArt.owns(address), inlineArt.isPressable(address) else { return nil }
-        return address
     }
 
     fileprivate func pressArt(_ address: String) { inlineArt?.press(address) }
@@ -938,6 +592,8 @@ class MarkdownDocumentView: NSView {
         }
     }
 
+    func hideCodeCopy() { codeCopy.hide() }
+
     private func copyCode(_ id: Int) {
         guard let text = core.codeText(id) else { return }
         pasteboard.clearContents()
@@ -955,17 +611,7 @@ class MarkdownDocumentView: NSView {
 
     // MARK: 样式
 
-    /// 按现在的外观把 `style` 交给核心。核心画字不做字体平滑，是有意的（用户嫌平滑太粗）。
-    private func giveStyleToCore() {
-        fonts = style.apply(to: ctx, appearance: effectiveAppearance)
-    }
-
     // MARK: 鼠标、选字、拷贝
-
-    fileprivate func link(at point: NSPoint) -> String? {
-        guard hasDocument else { return nil }
-        return core.link(at: point)
-    }
 
     /// 页面上的一次按下 / 拖动（`mdcore_mouse` 的 phase：0 按下、1 拖动、2 双击、3 三击）。坐标是核心的文档坐标。
     fileprivate func pointer(at point: NSPoint, phase: Int32) {
@@ -1004,19 +650,8 @@ class MarkdownDocumentView: NSView {
     /// 页面上读屏的元素，按文档的顺序；文档没变就用上一次的。没有分项的整篇一个元素。
     fileprivate func documentAccessibilityElements() -> [DocumentAccessibilityElement] {
         if let cache = accessibilityCache, cache.generation == documentGeneration { return cache.elements }
-        let entries: [MarkdownAccessibilityEntry]
-        if !hasDocument {
-            entries = []
-        } else if let accessibilityEntries {
-            entries = accessibilityEntries()
-        } else {
-            // 核心没有读屏的结构（标题、列表、表格），不假装有：整篇的字一个元素，框是视口（空的范围）。
-            let text = core.plainText ?? sourceText
-            entries = text.isEmpty ? [] : [MarkdownAccessibilityEntry(id: "document", range: 0..<0, role: .text,
-                                                                       label: "", text: text, key: nil)]
-        }
         var next: [String: DocumentAccessibilityElement] = [:]
-        let elements = entries.map { entry in
+        let elements = currentAccessibilityEntries().map { entry in
             let element = accessibilityElementsByID[entry.id] ?? DocumentAccessibilityElement(owner: self)
             element.entry = entry
             element.setAccessibilityParent(page)
@@ -1055,24 +690,7 @@ class MarkdownDocumentView: NSView {
             guard let view = child as? NSView else { return true }
             return !slotObjects.contains(ObjectIdentifier(view))
         }
-        var merged: [Any] = []
-        var pending = slotViews[...]
-        for element in elements {
-            let start = element.entry?.range.lowerBound ?? 0
-            while let slot = pending.first, slot.offset < start {
-                merged.append(slot.view)
-                pending = pending.dropFirst()
-            }
-            merged.append(element)
-        }
-        merged += pending.map(\.view)
-        return merged + rest
-    }
-
-    /// 选中的字（照页面上显示的样子，不是 Markdown 源码）。
-    var selectedText: String? {
-        guard hasDocument else { return nil }
-        return core.selectedText
+        return slots.interleaved(with: elements) { $0.entry?.range.lowerBound ?? 0 } + rest
     }
 
     @objc func copy(_ sender: Any?) {
@@ -1096,7 +714,7 @@ class MarkdownDocumentView: NSView {
             menu.addItem(withTitle: String(localized: "拷贝"), action: #selector(copy(_:)), keyEquivalent: "").target = self
             return menu
         }
-        guard rowText != nil || menuItems != nil, let offset = sourceOffset(at: point) else { return nil }
+        guard rowText != nil || menuItems != nil, let offset = core.nearestOffset(to: point) else { return nil }
         if let text = rowText?(offset), !text.isEmpty {
             let item = NSMenuItem(title: String(localized: "拷贝文字"), action: #selector(copyRowText(_:)), keyEquivalent: "")
             item.target = self
@@ -1110,14 +728,6 @@ class MarkdownDocumentView: NSView {
             menu.addItem(item)
         }
         return menu.items.isEmpty ? nil : menu
-    }
-
-    /// 这一点离哪个字最近，那个字在源码里的字节：把光标放过去，读它的位置，再拿走光标。选着字时不问（放光标会清掉选区）。
-    private func sourceOffset(at point: NSPoint) -> Int? {
-        guard hasDocument, !mdcore_has_selection(ctx), mdcore_caret_set(ctx, point.x, point.y) else { return nil }
-        let offset = mdcore_caret_offset(ctx)
-        mdcore_caret_clear(ctx)
-        return offset >= 0 ? offset : nil
     }
 
     @objc private func runMenuItem(_ sender: NSMenuItem) {
@@ -1146,67 +756,6 @@ class MarkdownDocumentView: NSView {
         if page.toolTip != help { page.toolTip = help }
     }
 
-    /// 框变了（用处的状态变了、文档没变）：下次再要。
-    func refreshRowBoxes() {
-        accessoryCache = nil
-    }
-
-    /// 页面上有选中的字。
-    var hasSelection: Bool { hasDocument && mdcore_has_selection(ctx) }
-
-    private func currentBoxes() -> MarkdownRowBoxes? {
-        guard hasDocument else { return nil }
-        let revision = mdcore_layout_revision(ctx)
-        if let cache = accessoryCache, cache.generation == documentGeneration {
-            if cache.revision != revision { accessoryCache?.revision = revision; accessoryCache?.places = [:] }
-            return cache.boxes
-        }
-        let boxes = rowBoxes?()
-        accessoryCache = (documentGeneration, revision, boxes, [:])
-        return boxes
-    }
-
-    /// 那一段的那一条的上下（核心还没排好时 nil）。
-    private func boxPlace(_ index: Int, in boxes: MarkdownRowBoxes, shift: inout MarkdownReaderShift) -> (top: Double, bottom: Double)? {
-        if let known = accessoryCache?.places[index] { return known }
-        guard let place = core.place(of: boxes.boxes[index].range, shift: &shift) else { return nil }
-        accessoryCache?.places[index] = place
-        return place
-    }
-
-    /// 这一点落在哪个框里：按上下二分找到那一段（框可以比那一段高出一点，前后两段也看一眼），再核对框。
-    /// 二分时排到了上面没排过的部分：画面留在原处，按挪过的位置再找（排过的不会再变，第二遍就准）。
-    private func box(at point: NSPoint) -> (range: Range<Int>, frame: NSRect, band: NSRect)? {
-        var point = point
-        for _ in 0..<4 {
-            var found: (range: Range<Int>, frame: NSRect, band: NSRect)?
-            let distance = keepingReader { found = box(at: point, shift: &$0) }
-            if distance == 0 { return found }
-            point.y += distance
-        }
-        return nil
-    }
-
-    private func box(at point: NSPoint, shift: inout MarkdownReaderShift) -> (range: Range<Int>, frame: NSRect, band: NSRect)? {
-        guard !hasSelection, let boxes = currentBoxes(), !boxes.boxes.isEmpty else { return nil }
-        var low = 0, high = boxes.boxes.count - 1, near = 0
-        while low <= high {
-            let mid = (low + high) / 2
-            guard let place = boxPlace(mid, in: boxes, shift: &shift) else { return nil }
-            near = mid
-            if point.y < place.top { high = mid - 1 } else if point.y > place.bottom { low = mid + 1 } else { break }
-        }
-        let width = columnWidth
-        let left = (bounds.width - width) / 2
-        for index in max(near - 1, 0)...min(near + 1, boxes.boxes.count - 1) {
-            guard let place = boxPlace(index, in: boxes, shift: &shift) else { continue }
-            let band = NSRect(x: left, y: place.top, width: width, height: place.bottom - place.top)
-            let frame = boxes.boxes[index].frame(band)
-            if frame.contains(point) { return (boxes.boxes[index].range, frame, band) }
-        }
-        return nil
-    }
-
     /// 测试用：悬停的小图标露着没有、在哪。
     var rowAccessoryFrameForTesting: NSRect? { accessoryIcon.isHidden ? nil : accessoryIcon.frame }
     /// 测试用：单击页面上一处（页面坐标），同真的单击：按下时有选区的只取消选区。
@@ -1216,16 +765,6 @@ class MarkdownDocumentView: NSView {
     }
     /// 测试用：这一点落在哪个框里（框的页面坐标）。
     func rowBoxFrameForTesting(at point: NSPoint) -> NSRect? { box(at: point)?.frame }
-    /// 测试用：源码里第一处 `text` 在页面上的那一块（一栏宽、那一段的上下）。
-    func pageRectForTesting(ofText text: String) -> NSRect? {
-        let source = sourceText
-        guard let found = source.range(of: text) else { return nil }
-        let start = source.utf8.distance(from: source.startIndex, to: found.lowerBound)
-        let end = start + text.utf8.count
-        guard let place = core.place(of: start..<end) else { return nil }
-        let width = columnWidth
-        return NSRect(x: (bounds.width - width) / 2, y: place.top, width: width, height: place.bottom - place.top)
-    }
 
     /// 测试用：命中那一条垫的底在页面上的位置；没垫为 nil。
     var markFrameForTesting: NSRect? { mark.isHidden ? nil : mark.frame }

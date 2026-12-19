@@ -115,6 +115,28 @@ nonisolated struct MarkdownCoreHandle: @unchecked Sendable {
         return Self.clamped(target, top: page.top, height: page.height, viewHeight: viewHeight)
     }
 
+    /// 第 `index` 个标题滚到顶上时视口的顶在哪（标题上面留一点空）。
+    func headingTarget(_ index: Int, viewHeight: CGFloat) -> Double? {
+        guard let top = headingTop(index) else { return nil }
+        let page = pageArea
+        return Self.clamped(top - 8, top: page.top, height: page.height, viewHeight: viewHeight)
+    }
+
+    /// 停到末尾时视口的顶在哪。先把最后几屏排准（没排过的部分高度是估的），底才是真的底。
+    func endTarget(viewHeight: CGFloat) -> Double {
+        mdcore_layout_end(ctx)
+        let page = pageArea
+        return Self.clamped(page.top + page.height, top: page.top, height: page.height, viewHeight: viewHeight)
+    }
+
+    /// 这一点离哪个字最近，那个字在源码里的字节：把光标放过去，读它的位置，再拿走光标。选着字时不问（放光标会清掉选区）。
+    func nearestOffset(to point: CGPoint) -> Int? {
+        guard !mdcore_has_selection(ctx), mdcore_caret_set(ctx, point.x, point.y) else { return nil }
+        defer { mdcore_caret_clear(ctx) }
+        let offset = mdcore_caret_offset(ctx)
+        return offset >= 0 ? offset : nil
+    }
+
     /// 源码里这一段在页面上的上下。
     func place(of range: Range<Int>) -> (top: Double, bottom: Double)? {
         var top = 0.0, bottom = 0.0

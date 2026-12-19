@@ -21,6 +21,8 @@ nonisolated final class MarkdownDocumentRenderLoop: @unchecked Sendable {
     /// 测试用：记下每一帧画的位置（和画布层的 `frameLog` 是同一个，对上每个画面什么时候上屏）。
     nonisolated(unsafe) var frameLog: MarkdownDocumentFrameLog?
     nonisolated(unsafe) private var imagesPending = false
+    /// 主线程上画了几帧（显示链接画的不算），测试用。
+    nonisolated(unsafe) private(set) var mainThreadFrames = 0
 
     private static let idleTicksBeforeStop = 30
 
@@ -132,6 +134,7 @@ nonisolated final class MarkdownDocumentRenderLoop: @unchecked Sendable {
     @discardableResult
     func frameNow(at offset: Double, before: (() -> Double?)? = nil) -> Double {
         dispatchPrecondition(condition: .onQueue(.main))
+        mainThreadFrames += 1
         frameLock.lock()
         lock.lock()
         wantsFrame = false

@@ -234,6 +234,39 @@ final class MarkdownDocumentSlotsTests: XCTestCase {
         XCTAssertGreaterThan(slotIndex, 0, "槽排在第一段后面")
     }
 
+    /// 量 200 个槽都排到过之后重摆一遍要多久（平时跳过）。
+    func testPlacingTwoHundredSlotsCost() async throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["UTERM_MEASURE_MARKDOWN"] == "1", "只在要读数时跑")
+        let state = SlotState()
+        var markdown: [String] = []
+        for index in 0..<200 {
+            state.heights["s\(index)"] = CGFloat(60 + (index % 5) * 30)
+            markdown.append(paragraphs("第 \(index) 组", 2))
+            markdown.append(MarkdownDocumentSlot.markdown(id: "s\(index)"))
+        }
+        let source = Source(state: state)
+        let (view, window) = makeView(placement: .transparentOnScreen)
+        defer { window.orderOut(nil) }
+        view.slotSource = source
+        view.setMarkdown(markdown.joined(separator: "\n\n"), isNewDocument: true, scrollsToEnd: false)
+        let scroll = try XCTUnwrap(view.firstScrollView())
+        while scroll.contentView.bounds.maxY < view.pageFrame.maxY - 5 {
+            let next = min(scroll.contentView.bounds.origin.y + 400, view.pageFrame.maxY - scroll.contentView.bounds.height)
+            scroll.contentView.scroll(to: NSPoint(x: 0, y: next))
+            scroll.reflectScrolledClipView(scroll.contentView)
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        var times: [Double] = []
+        for _ in 0..<100 {
+            let start = CACurrentMediaTime()
+            view.placeSlots()
+            times.append((CACurrentMediaTime() - start) * 1000)
+        }
+        print(String(format: "[slots-200] 重摆一遍 p50 %.3f ms p95 %.3f ms，摆了 %d 个", ProbeMetrics.percentile(times, 0.5),
+                     ProbeMetrics.percentile(times, 0.95), view.slotFramesForTesting.count))
+        XCTAssertEqual(view.slotFramesForTesting.count, 200, "没全排到，读数不算")
+    }
+
     /// 50 个槽的成本：挂上（建文档、量 50 个槽、画第一帧）、来回滚（只建视口上下各一屏里的），主线程上每步多久。
     /// 判据只用结构：建着的槽始终只是视口附近那几个；滚动单帧 p95 在一帧预算（8.33ms）以内。
     func testFiftySlotsMountAndScrollCost() async throws {
