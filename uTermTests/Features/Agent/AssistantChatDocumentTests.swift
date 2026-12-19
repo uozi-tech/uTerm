@@ -121,6 +121,26 @@ final class AssistantChatDocumentTests: XCTestCase {
         (0..<5).map { "第 \(index) 条回答的第 \($0) 段：先看负载，再看日志与磁盘，写长一些占高度。" }.joined(separator: "\n\n")
     }
 
+    /// 关掉 Agent 之后整份对话放掉（2026-12-19：`slotContent` 的闭包抓着 feed 自己，关一次漏一份）。
+    func testClosingReleasesTheFeedAndTheModel() async throws {
+        for surface in [Surface.sidebar, .terminal] {
+            weak var feed: AgentChatFeed?
+            weak var model: AssistantModel?
+            do {
+                let fixture = try makeFixture(history: [("user", "问题"), ("assistant", "回答。")], surface: surface)
+                _ = try await documentView(fixture)
+                feed = fixture.feed
+                model = fixture.model
+                fixture.model.dispose()
+                fixture.host.rootView = AnyView(EmptyView())
+            }
+            closeAllWindows()
+            await waitUntil { feed == nil && model == nil }
+            XCTAssertNil(feed, "\(surface)：视图拆掉了，聊天的数据源还在")
+            XCTAssertNil(model, "\(surface)：视图拆掉了，整份对话还在")
+        }
+    }
+
     // MARK: AX
 
     private func axLabel(_ element: Any) -> String {

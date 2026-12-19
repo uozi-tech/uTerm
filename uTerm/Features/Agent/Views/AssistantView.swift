@@ -298,7 +298,7 @@ struct AssistantView: View {
 
     private var feed: AgentChatFeed {
         let feed = chatFeed ?? feeds.feed(for: model)
-        feed.slotContent = { [model, serverContext] slot in
+        feed.slotContent = { [model, serverContext] slot, feed in
             AssistantChatSlots.content(slot, model: model, feed: feed, serverContext: serverContext)
         }
         return feed

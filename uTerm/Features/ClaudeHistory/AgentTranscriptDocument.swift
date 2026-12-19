@@ -6,7 +6,7 @@ import Foundation
 /// 展开、收起一行时只把那一段换掉（`mdcore_replace_text`），核心只重排改了的块。
 ///
 /// 各种行：
-/// - 回答：原文照放。
+/// - 回答：原文照放，只把没写成链接的网址（Mac 的控制台还有文件路径）写成链接（`MarkdownAutolink`）。
 /// - 你说的话、命令：放进引用块（核心把引用里的字画成次要色；气泡等补丁，阶段 4 第 2 步）。
 /// - 工具调用、思考、命令输出、压缩摘要、通知、图片、太大没读的：宿主画的一张行内图（`AgentTranscriptArt`，
 ///   `![这一行的字](uterm-art:<编号>)`），和现在的记录那一行一个样（图标、小一号的灰字、出错的胶囊）。可展开的点了图展开，
@@ -37,6 +37,8 @@ nonisolated struct AgentTranscriptDocument: Sendable {
         var you: String = "你"
         /// 每段回答上面那一行说话人（聊天：「Agent」，宿主画的行内图，替代文字空的、选字拷不走）；空 = 没有（会话记录）。
         var assistantSpeaker: String = ""
+        /// 回答里的文件路径写成能点的链接（Mac 的控制台）。网址总是写成链接。
+        var linksPaths = false
 
         /// 测试与没有界面语言要求的地方：中文原文。
         static let plain = Labels(
@@ -504,7 +506,7 @@ private nonisolated struct Writer {
             text = width > 0 ? Markup.quote("[!\(AgentTranscriptDocument.bubbleType)\(width)]\n" + body) : Markup.quote(body)
             speak(value, label: labels.you, isMarkdown: true)
         case .assistantText(let value):
-            text = Markup.closingFences(value)
+            text = MarkdownAutolink.markdown(Markup.closingFences(value), paths: labels.linksPaths)
             if !labels.assistantSpeaker.isEmpty {
                 text = picture(AgentTranscriptArt(kind: .speaker, symbol: "sparkles", title: labels.assistantSpeaker)) + "\n\n" + text
             }

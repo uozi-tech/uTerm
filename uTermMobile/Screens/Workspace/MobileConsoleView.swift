@@ -298,10 +298,10 @@ struct MobileConsoleTranscript: View {
         feed.claudeMessageMenu = { item in
             [MarkdownMenuItem(title: String(localized: "拷贝文字")) { AgentHistoryPasteboard.copy(item.text) }]
         }
-        feed.userMessageMenu = { [chat] item in
+        feed.userMessageMenu = { [chat, editing = $editing] item in
             var items = [MarkdownMenuItem(title: String(localized: "拷贝文字")) { AgentHistoryPasteboard.copy(item.text) }]
             if ConsoleRemoteChat.isRevisable(item) {
-                items.append(MarkdownMenuItem(title: ConsoleCopy.editMessage) { editing = item })
+                items.append(MarkdownMenuItem(title: ConsoleCopy.editMessage) { editing.wrappedValue = item })
                 items.append(MarkdownMenuItem(title: ConsoleCopy.recallMessage) { Task { await chat.recall(item: item) } })
             }
             return items

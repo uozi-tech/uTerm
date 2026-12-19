@@ -81,7 +81,7 @@ struct TerminalAgentView: View {
     private var feed: AgentChatFeed {
         let feed = chatFeed ?? feeds.feed(for: model)
         feed.allowsEditing = false
-        feed.slotContent = { [model] slot in TerminalAgentSlots.content(slot, model: model, feed: feed) }
+        feed.slotContent = { [model] slot, feed in TerminalAgentSlots.content(slot, model: model, feed: feed) }
         return feed
     }
 

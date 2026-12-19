@@ -159,7 +159,7 @@ struct MobileAgentChat: View {
             [MarkdownMenuItem(title: String(localized: "拷贝")) { feed?.copyText(message.text) },
              MarkdownMenuItem(title: String(localized: "放回输入框")) { model.input = message.text }]
         }
-        feed.slotContent = { [model, tasks] slot in MobileAgentSlots.content(slot, model: model, feed: feed, tasks: tasks) }
+        feed.slotContent = { [model, tasks] slot, feed in MobileAgentSlots.content(slot, model: model, feed: feed, tasks: tasks) }
         return feed
     }
 

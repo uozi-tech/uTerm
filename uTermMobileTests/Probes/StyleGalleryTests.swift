@@ -875,6 +875,53 @@ final class StyleGalleryTests: XCTestCase {
     // MARK: - Agent 输入区 / 模型服务
 
     /// Agent 空对话（输入区带思考深度）、模型选择、设置 › 模型服务的列表 / 编辑 / 新建。
+    /// 控制台的聊天：你的消息（气泡、图片附件、回执一行）、Claude 的回复（链接、行内代码、附件）、计划卡片、没答的与
+    /// 答过的权限、提醒、状态行。开着停在底部；宽的几台一屏能看到大部分。
+    func testConsoleChat() async throws {
+        defer { MobileProbeWindow.closeAll() }
+        let date = Date(timeIntervalSince1970: 1_800_000_000)
+        func item(_ role: ConsoleChatItem.Role, _ kind: ConsoleChatItem.Kind, _ text: String, at minute: Double,
+                  plan: ConsolePlanCard? = nil, states: [String: ConsoleItemState]? = nil,
+                  permission: ConsolePermissionRequest? = nil, verdict: String? = nil, receipt: String? = nil) -> ConsoleChatItem {
+            var item = ConsoleChatItem(id: "gallery-\(Int(minute))", date: date.addingTimeInterval(minute * 60), role: role,
+                                       kind: kind, text: text, plan: plan, itemStates: states, permission: permission,
+                                       verdict: verdict)
+            item.receipt = receipt
+            return item
+        }
+        let plan = ConsolePlanCard(planID: "20261127T1500Z", title: "acme-api：2 项待处理", items: [
+            ConsolePlanItem(key: "pr#123", summary: "合并依赖升级（CI 全绿）", detail: "只改 `go.mod` / `go.sum`。",
+                            draft: "Thanks! Merging."),
+            ConsolePlanItem(key: "issue#118", summary: "回复：请补充复现步骤"),
+        ])
+        let items = [
+            item(.system, .status, "控制台已启动：acme-api", at: 0),
+            item(.user, .message, "今天有什么要我处理的？", at: 1, receipt: ConsoleWire.Receipt.read),
+            item(.claude, .message, """
+                截图里是 **1.4.2** 的旧问题，1.4.3 已经修了（`issue#96`），说明见 https://example.com/changelog。
+
+                今天有两项要你决定，计划卡片在下面。
+                """, at: 2),
+            item(.claude, .plan, "", at: 3, plan: plan,
+                 states: ["issue#118": ConsoleItemState(status: ConsoleWire.ItemStatus.approved)]),
+            item(.claude, .permission, "", at: 4,
+                 permission: ConsolePermissionRequest(requestID: "abcde", toolName: "Bash", description: "Merge PR #123",
+                                                      inputPreview: "gh pr merge 123 --squash"), verdict: "allow"),
+            item(.claude, .notify, "依赖升级已经合并，等 CD 跑完再看一眼。", at: 5),
+            item(.user, .message, "好，合并完顺便把 `internal/cert/issue.go` 里那处超时也看一下，日志里高峰期一直在报。", at: 6,
+                 receipt: ConsoleWire.Receipt.queued),
+        ]
+        let chat = ConsoleRemoteChat(consoleID: UUID()) { request in
+            RemoteConsoleReply(requestID: request.requestID, revision: 1, items: items, reset: true, hasEarlier: true)
+        }
+        await chat.sync()
+        for device in Self.devices where ["duo-unfolded", "iphone", "ipad"].contains(device.name) {
+            try await shoot("console-chat", on: device, settle: .milliseconds(900)) {
+                MobileConsoleTranscript(chat: chat).background(M.bg)
+            }
+        }
+    }
+
     func testAgentComposerAndProviders() async throws {
         defer { MobileProbeWindow.closeAll() }
         let c = try MobileFixtures.emptyContainer()

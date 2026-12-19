@@ -4,7 +4,7 @@ import XCTest
 @testable import uTerm
 
 /// 控制台聊天整段一个 Metal 文档（`ConsoleChatFeed`）：每种记录换成什么（文档里的字、嵌入槽、淡字的一行）；裸网址、路径写成
-/// 链接（`ConsoleAutolink`）；几条消息的字能一起选；「待你处理 ↑」按宿主报的可见范围出、点了跳过去；挂载的主线程开销。
+/// 链接（`MarkdownAutolink`）；几条消息的字能一起选；「待你处理 ↑」按宿主报的可见范围出、点了跳过去；挂载的主线程开销。
 @MainActor
 final class ConsoleChatDocumentTests: XCTestCase {
     private var directory: URL!
@@ -85,8 +85,7 @@ final class ConsoleChatDocumentTests: XCTestCase {
         guard case .speaker(let speaker) = kinds.first else { return XCTFail("没有说话人那一行：\(kinds)") }
         XCTAssertTrue(speaker.text.hasPrefix("Claude 提醒"))
         XCTAssertEqual(speaker.symbol, "bell")
-        XCTAssertEqual(kinds.last, .assistantText("改了 [internal/a.go](<uterm-path:internal/a.go>)"),
-                       "Claude 的消息里裸的路径写成链接")
+        XCTAssertEqual(kinds.last, .assistantText("改了 internal/a.go"), "原样：路径写成链接是拼文档的一步")
 
         let status = ConsoleChatItem(id: "s1", date: date, role: .system, kind: .status, text: "Claude 已连上聊天")
         guard case .status(let line) = ConsoleChatFeed.items(of: status, statusShowsTime: false).first?.kind else {
@@ -155,6 +154,55 @@ final class ConsoleChatDocumentTests: XCTestCase {
         let copied = try XCTUnwrap(pasteboard.string(forType: .string), "拖选没选上字")
         XCTAssertTrue(copied.contains("Alpha") && copied.contains("第二个问题") && copied.contains("Omega"), copied)
         XCTAssertFalse(copied.contains("关闭：判为重复"), "卡片里的字不跟着文档一起选")
+    }
+
+    /// 每条消息变了都换上新内容：同一条改两次，第二次打开的编辑框是最新的字（2026-12-19：版本是手抄的几个字段，漏了 `text`，
+    /// 第二次改时「改过」本来就是真的，页脚那一槽不刷新，编辑框里还是第一次改完的字）。附件、回执、卡片的状态照旧也算。
+    func testAnyChangeOfAMessageRefreshesItsSlots() throws {
+        var item = ConsoleChatItem(id: "u1", role: .user, kind: .message, text: "第一版")
+        var plan = ConsoleChatItem(id: "p1", role: .claude, kind: .plan, text: "", plan: plan("P1"))
+        let feed = ConsoleChatFeed(items: { [item, plan] })
+        var shown: [String] = []
+        feed.slotContent = { slot, message in
+            if case .footer = slot { shown.append(message.text) }
+            return AnyView(EmptyView())
+        }
+        let source = try XCTUnwrap(feed.slotSource)
+        let footer = ConsoleChatFeed.Slot.footer("u1").id, card = ConsoleChatFeed.Slot.plan("p1").id
+        _ = feed.items
+        var last = (footer: source.slotVersion(footer), card: source.slotVersion(card))
+        func step(_ what: String, footerChanges: Bool, cardChanges: Bool, _ change: () -> Void) {
+            change()
+            _ = feed.items
+            let now = (footer: source.slotVersion(footer), card: source.slotVersion(card))
+            XCTAssertEqual(now.footer != last.footer, footerChanges, "\(what)：页脚")
+            XCTAssertEqual(now.card != last.card, cardChanges, "\(what)：卡片")
+            last = now
+        }
+        step("第一次改", footerChanges: true, cardChanges: false) { item.text = "第二版"; item.edited = true }
+        step("第二次改", footerChanges: true, cardChanges: false) { item.text = "第三版" }
+        _ = source.slotContent(footer)
+        XCTAssertEqual(shown.last, "第三版")
+        step("什么都没变", footerChanges: false, cardChanges: false) {}
+        step("回执变了", footerChanges: true, cardChanges: false) { item.receipt = ConsoleWire.Receipt.read }
+        step("卡片换状态", footerChanges: false, cardChanges: true) {
+            plan.itemStates = ["issue#1": ConsoleItemState(status: ConsoleWire.ItemStatus.approved)]
+        }
+    }
+
+    /// 关掉控制台的聊天之后，聊天记录不再被抓着。
+    func testClosingReleasesTheFeed() async throws {
+        let hub = makeHub()
+        try hub.send(text: "问题", files: [])
+        weak var feed: ConsoleChatFeed?
+        do {
+            let made = ConsoleChatFeed(items: { [weak hub] in hub?.items ?? [] })
+            feed = made
+            _ = try await documentView(mount(hub, feed: made))
+        }
+        closeAllWindows()
+        await waitUntil { feed == nil }
+        XCTAssertNil(feed, "视图拆掉了，聊天的数据源还在")
     }
 
     /// 停在底上时最后一条紧挨着输入区：页面在垫底的那一点的顶上收尾（`trimsLastBlock`），下面只剩一段的段距。
@@ -396,33 +444,109 @@ final class ConsoleChatDocumentTests: XCTestCase {
         }
         print("[console-mount] " + readings.joined(separator: "；"))
     }
+
+    /// 滚动的开销：500 条的控制台，视口上面有 / 没有没处理的卡片（「待你处理 ↑」要知道看得见哪几条）。量主线程上每挪一步
+    /// 的时间，和画帧线程上每一帧画多久（显示列表作废了要重建）。读数在 `docs/scroll-perf-findings.md`。
+    func testScrollCostWithAndWithoutPendingCards() async throws {
+        for pending in [false, true] {
+            defer { closeAllWindows() }
+            let hub = makeHub()
+            if pending { try hub.post(ConsolePost(kind: ConsoleWire.PostKind.planCard, plan: plan("P0")), files: []) }
+            for index in 0 ..< 250 {
+                try hub.send(text: "看一下第 \(index) 项", files: [])
+                try hub.post(ConsolePost(kind: ConsoleWire.PostKind.reply,
+                                         text: "## 第 \(index) 项\n\n结论：改动只涉及 `go.mod` 与 internal/cert/issue.go:\(index)。\n\n- 证据一\n- 证据二"),
+                             files: [])
+            }
+            let host = mount(hub)
+            let view = try await documentView(host)
+            await waitUntil { view.firstFrameTime != nil }
+            let scroll = try XCTUnwrap(view.firstScrollView())
+            let bottom = view.scrollOffsetForTesting
+            // 先来回一趟把这几屏排出来，量的是滚动，不是第一次排版。
+            for step in stride(from: 0.0, through: 3000, by: 60) {
+                scroll.contentView.scroll(to: NSPoint(x: 0, y: bottom - step))
+                scroll.reflectScrolledClipView(scroll.contentView)
+                try await Task.sleep(for: .milliseconds(8))
+            }
+            await waitUntil { view.frameIsCurrent }
+            _ = view.takeDrawDurations()
+            var steps: [Double] = []
+            for step in 0 ..< 300 {
+                let wave = 0.5 * (1 + cos(Double(step) / 300 * 4 * .pi))
+                let start = CACurrentMediaTime()
+                scroll.contentView.scroll(to: NSPoint(x: 0, y: bottom - 3000 * wave))
+                scroll.reflectScrolledClipView(scroll.contentView)
+                host.layoutSubtreeIfNeeded()
+                steps.append((CACurrentMediaTime() - start) * 1000)
+                try await Task.sleep(for: .milliseconds(8))
+            }
+            await waitUntil { view.frameIsCurrent }
+            let draws = view.takeDrawDurations()
+            print(String(format: "[console-scroll-cost] %@：主线程每步 p50 %.3f / p95 %.3fms；画 %d 帧，每帧 p50 %.3f / p95 %.3fms",
+                         pending ? "上面有没处理的卡片" : "没有没处理的卡片",
+                         ProbeMetrics.percentile(steps, 0.5), ProbeMetrics.percentile(steps, 0.95),
+                         draws.count, ProbeMetrics.percentile(draws, 0.5), ProbeMetrics.percentile(draws, 0.95)))
+            XCTAssertGreaterThan(draws.count, 60, "滚了 300 步只画出 \(draws.count) 帧，读数不作数")
+        }
+    }
 }
 
 /// 裸网址、路径写成显式的链接（核心不认裸的）；围栏代码、已有链接、尖括号链接原样。
-final class ConsoleAutolinkTests: XCTestCase {
+final class MarkdownAutolinkDocumentTests: XCTestCase {
     func testBareURLsAndPathsBecomeLinks() {
-        XCTAssertEqual(ConsoleAutolink.markdown("PR https://github.com/x/y/pull/1（开到 dev）"),
+        XCTAssertEqual(MarkdownAutolink.markdown("PR https://github.com/x/y/pull/1（开到 dev）", paths: true),
                        "PR [https://github.com/x/y/pull/1](<https://github.com/x/y/pull/1>)（开到 dev）")
-        XCTAssertEqual(ConsoleAutolink.markdown("改了 internal/cert/issue.go:120 和 ~/.claude/settings.json，"),
+        XCTAssertEqual(MarkdownAutolink.markdown("改了 internal/cert/issue.go:120 和 ~/.claude/settings.json，", paths: true),
                        "改了 [internal/cert/issue.go:120](<uterm-path:internal/cert/issue.go:120>) 和 "
                            + "[~/.claude/settings.json](<uterm-path:~/.claude/settings.json>)，")
-        XCTAssertEqual(ConsoleAutolink.markdown("在 `go.mod` 里"), "在 [`go.mod`](<uterm-path:go.mod>) 里",
+        XCTAssertEqual(MarkdownAutolink.markdown("在 `go.mod` 里", paths: true), "在 [`go.mod`](<uterm-path:go.mod>) 里",
                        "整段行内代码是文件名：整段做成链接")
-        XCTAssertEqual(ConsoleAutolink.markdown("跑 `gh pr merge 1 --squash`"), "跑 `gh pr merge 1 --squash`")
-        XCTAssertEqual(ConsoleAutolink.markdown("my_file_name/a_b.go"),
+        XCTAssertEqual(MarkdownAutolink.markdown("跑 `gh pr merge 1 --squash`", paths: true), "跑 `gh pr merge 1 --squash`")
+        XCTAssertEqual(MarkdownAutolink.markdown("my_file_name/a_b.go", paths: true),
                        "[my\\_file\\_name/a\\_b.go](<uterm-path:my_file_name/a_b.go>)", "链接文字里的下划线不当强调")
     }
 
     func testLeavesCodeBlocksAndExistingLinksAlone() {
         let fenced = "看：\n\n```\ncat internal/a.go\nhttps://example.com\n```\n\n完了"
-        XCTAssertEqual(ConsoleAutolink.markdown(fenced), fenced)
+        XCTAssertEqual(MarkdownAutolink.markdown(fenced, paths: true), fenced)
         let indentedFence = "  ~~~sh\n  ls /etc/hosts\n  ~~~"
-        XCTAssertEqual(ConsoleAutolink.markdown(indentedFence), indentedFence)
-        XCTAssertEqual(ConsoleAutolink.markdown("见 [文档](https://example.com/a.md) 与 <https://example.com/b>"),
+        XCTAssertEqual(MarkdownAutolink.markdown(indentedFence, paths: true), indentedFence)
+        XCTAssertEqual(MarkdownAutolink.markdown("见 [文档](https://example.com/a.md) 与 <https://example.com/b>", paths: true),
                        "见 [文档](https://example.com/a.md) 与 <https://example.com/b>")
-        XCTAssertEqual(ConsoleAutolink.markdown("分支 fix/2150-seed，版本 v3.0.8，运行 /compact"),
+        XCTAssertEqual(MarkdownAutolink.markdown("分支 fix/2150-seed，版本 v3.0.8，运行 /compact", paths: true),
                        "分支 fix/2150-seed，版本 v3.0.8，运行 /compact", "分支名、版本、斜杠命令不认")
         let plain = "没有链接的一段话。"
-        XCTAssertEqual(ConsoleAutolink.markdown(plain), plain)
+        XCTAssertEqual(MarkdownAutolink.markdown(plain, paths: true), plain)
+    }
+
+    /// 中文标点后面紧跟着的网址核心自己认不出来（它要求前面是空白或括号），在这里写成链接；没开路径时路径原样。
+    func testURLsRightAfterChinesePunctuation() {
+        XCTAssertEqual(MarkdownAutolink.markdown("说明见：https://example.com/a。改了 internal/a.go", paths: false),
+                       "说明见：[https://example.com/a](<https://example.com/a>)。改了 internal/a.go")
+        XCTAssertEqual(MarkdownAutolink.markdown("（https://example.com/b）", paths: false),
+                       "（[https://example.com/b](<https://example.com/b>)）")
+        XCTAssertEqual(MarkdownAutolink.markdown("|https://example.com/t|说明|", paths: false),
+                       "|[https://example.com/t](<https://example.com/t>)|说明|", "表格的竖线不算进网址")
+        XCTAssertEqual(MarkdownAutolink.markdown("**https://example.com/s**", paths: false),
+                       "**[https://example.com/s](<https://example.com/s>)**")
+        let definition = "见 [说明][1]\n\n[1]: https://example.com/c"
+        XCTAssertEqual(MarkdownAutolink.markdown(definition, paths: false), definition, "链接的定义不能改写")
+    }
+
+    /// 写成链接是拼文档的一步：回答总认网址，路径要开了才认；拷整条、读屏、搜索用的还是原来的字。
+    func testDocumentLinksAnswersWithoutChangingWhatIsCopiedOrRead() {
+        let answer = "说明见：https://example.com/a。改了 internal/a.go"
+        let item = AgentTranscriptItem(id: "a1", kind: .assistantText(answer))
+        let layout = AgentTranscriptLayout(items: [item])
+        var labels = AgentTranscriptDocument.Labels.plain
+        let document = AgentTranscriptDocument(rows: layout.rows, labels: labels)
+        XCTAssertTrue(document.markdown.hasPrefix("说明见：[https://example.com/a](<https://example.com/a>)。改了 internal/a.go"),
+                      document.markdown)
+        XCTAssertEqual(document.plainText(ofRow: document.rowIDs[0]), answer)
+        XCTAssertEqual(document.accessibilityEntries().first?.text, answer)
+        labels.linksPaths = true
+        XCTAssertTrue(AgentTranscriptDocument(rows: layout.rows, labels: labels).markdown
+            .contains("[internal/a.go](<uterm-path:internal/a.go>)"))
     }
 }

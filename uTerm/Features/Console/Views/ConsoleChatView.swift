@@ -37,7 +37,7 @@ struct ConsoleChatView: View {
             transcript
             composer
         }
-        // 消息里的网址、文件路径都能点（`ConsoleAutolink` 写成链接）：路径按控制台的目录解析，交给本机打开（`ConsoleLinkOpener`）。
+        // 消息里的网址、文件路径都能点（`MarkdownAutolink` 写成链接）：路径按控制台的目录解析，交给本机打开（`ConsoleLinkOpener`）。
         .environment(\.openURL, OpenURLAction { url in ConsoleLinkOpener.open(url, directory: directory, inApp: openFile) })
         .appKitDrop(of: [.fileURL], isTargeted: $isDropTargeted) { providers in
             addDropped(providers)
@@ -88,6 +88,7 @@ struct ConsoleChatView: View {
         let feed = chatFeed ?? feeds.feed(for: hub)
         // 停下来时离底边这么近算在底上（原来的 `AgentScrollPolicy.bottomTolerance`）。
         feed.followTolerance = 96
+        feed.linksPaths = true
         feed.slotContent = { [hub] slot, item in ConsoleChatSlots.content(slot, item: item, hub: hub) }
         return feed
     }
@@ -238,7 +239,7 @@ extension EnvironmentValues {
     @Entry var consoleOpenFile: ConsoleFileOpener? = nil
 }
 
-/// 聊天里点了链接：网址交给系统；文件路径（`ConsoleAutolink` 写成的 `uterm-path:` 链接）按控制台的目录解析成绝对路径，
+/// 聊天里点了链接：网址交给系统；文件路径（`MarkdownAutolink` 写成的 `uterm-path:` 链接）按控制台的目录解析成绝对路径，
 /// 经本机终端的辅助程序交给系统打开（App 带沙盒，自己打不开用户的文件；同终端里 ⌘ 点路径，`LocalPathOpening`）。
 /// 相对路径只按控制台的目录解析：Claude 说的是别的目录下的文件时打不开（找不到就不做什么）。
 @MainActor

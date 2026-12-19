@@ -73,6 +73,45 @@ final class MobileConsoleChatDocumentTests: XCTestCase {
         XCTAssertEqual(user.titles, ["拷贝文字", ConsoleCopy.editMessage, ConsoleCopy.recallMessage])
     }
 
+    /// 回复里的网址能点；文件路径是 Mac 上的，手机打不开，照原样显示，不做成点了没反应的链接。
+    func testPathsAreNotLinksAndURLsAre() async throws {
+        let date = Date(timeIntervalSince1970: 1_800_000_000)
+        let chat = chat([ConsoleChatItem(id: "c1", date: date, role: .claude, kind: .message,
+                                         text: "改了 internal/cert/issue.go，说明见：https://example.com/a。")])
+        await chat.sync()
+        let (window, host) = MobileProbeWindow.make(size: CGSize(width: 390, height: 760),
+                                                    rootView: AnyView(MobileConsoleTranscript(chat: chat)))
+        defer { window.isHidden = true }
+        var found: MarkdownDocumentView?
+        await waitUntil {
+            window.layoutIfNeeded()
+            found = document(in: host.view)
+            return found?.hasDocument == true
+        }
+        let source = try XCTUnwrap(found).sourceText
+        XCTAssertFalse(source.contains("uterm-path:"), source)
+        XCTAssertTrue(source.contains("改了 internal/cert/issue.go，说明见：[https://example.com/a](<https://example.com/a>)。"), source)
+    }
+
+    /// 关掉之后聊天的数据放掉。
+    func testClosingReleasesTheChat() async throws {
+        weak var chat: ConsoleRemoteChat?
+        do {
+            let made = self.chat([ConsoleChatItem(id: "u1", role: .user, kind: .message, text: "问题")])
+            chat = made
+            await made.sync()
+            let (window, host) = MobileProbeWindow.make(size: CGSize(width: 390, height: 760),
+                                                        rootView: AnyView(MobileConsoleTranscript(chat: made)))
+            await waitUntil {
+                window.layoutIfNeeded()
+                return document(in: host.view)?.hasDocument == true
+            }
+            MobileProbeWindow.close(window)
+        }
+        await waitUntil { chat == nil }
+        XCTAssertNil(chat, "视图拆掉了，聊天的数据还在")
+    }
+
     /// 停在底上时最后一条紧挨着输入区：页面在垫底的那一点的顶上收尾（`trimsLastBlock`），下面只剩一段的段距
     /// （改之前空着一大截：垫底那一点连同文档末尾的空行、核心在页面最后留的一个栏边距）。
     func testLastMessageSitsAtTheBottomEdge() async throws {

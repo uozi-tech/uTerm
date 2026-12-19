@@ -45,8 +45,8 @@ final class AgentChatFeed: AgentTranscriptFeed {
     }
 
     let model: AssistantModel
-    /// 平台给的：一个槽里画什么。
-    @ObservationIgnored var slotContent: ((Slot) -> AnyView)?
+    /// 平台给的：一个槽里画什么。这一份 feed 当参数给进去：闭包存在它身上，抓住它就放不掉了。
+    @ObservationIgnored var slotContent: ((Slot, AgentChatFeed) -> AnyView)?
     /// 拷贝一段字（右键「拷贝命令」）；测试换成自己的，不动用户的剪贴板。
     @ObservationIgnored var copyText: (String) -> Void = { text in
         #if canImport(AppKit)
@@ -283,7 +283,7 @@ final class AgentChatFeed: AgentTranscriptFeed {
 
         func slotContent(_ id: String) -> AnyView? {
             guard let slot = Slot(id: id) else { return nil }
-            return owner.slotContent?(slot)
+            return owner.slotContent?(slot, owner)
         }
 
         func slotVersion(_ id: String) -> Int {

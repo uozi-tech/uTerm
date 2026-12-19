@@ -10,8 +10,7 @@ import SwiftUI
 /// 每条换成：
 /// - 你的消息：字是文档里的气泡（能和别的消息一起选）；附件、下面那一行（回执、已编辑、时间、编辑 / 撤回、插进这一轮 /
 ///   打断）各是一个槽。撤回了的只剩下面那一行。
-/// - Claude 的消息与提醒：说话人那一行（「Claude」「Claude 提醒」加时间，不可选）、正文（裸的网址、路径写成链接，
-///   `ConsoleAutolink`）、附件（槽）。
+/// - Claude 的消息与提醒：说话人那一行（「Claude」「Claude 提醒」加时间，不可选）、正文、附件（槽）。
 /// - 计划卡片、还没答的权限请求：一个槽（原来的卡片）；答过的权限、状态行：文档里一行淡字。
 @MainActor
 @Observable
@@ -62,7 +61,7 @@ final class ConsoleChatFeed: AgentTranscriptFeed {
     private let source: () -> [ConsoleChatItem]
     /// 前面还有没同步过来的（iOS 只同步最近一页）：最上面一行「更早的记录在 Mac 上看」。
     private let hasEarlier: () -> Bool
-    /// 平台给的：一个槽里画什么（第二个参数是那一条消息）。
+    /// 平台给的：一个槽里画什么（第二个参数是那一条消息，来自载进来的那几条）。
     @ObservationIgnored var slotContent: ((Slot, ConsoleChatItem) -> AnyView)?
     /// 长按你的消息那个气泡时菜单里的项（iOS：拷贝文字 / 编辑 / 撤回）；给了它，气泡就是可点的框。
     @ObservationIgnored var userMessageMenu: ((ConsoleChatItem) -> [MarkdownMenuItem])?
@@ -72,6 +71,8 @@ final class ConsoleChatFeed: AgentTranscriptFeed {
     @ObservationIgnored var statusShowsTime = true
     /// 文档的正文字号（你的消息按它量气泡宽）。
     @ObservationIgnored var bodySize: CGFloat = 14
+    /// 回复里的文件路径写成能点的链接（Mac：路径就在这台机器上，点了交给 `ConsoleLinkOpener`；iOS 打不开 Mac 上的文件）。
+    @ObservationIgnored var linksPaths = false
 
     private(set) var hasNewBelow = false
     @ObservationIgnored private(set) var followsTail = true
@@ -93,7 +94,8 @@ final class ConsoleChatFeed: AgentTranscriptFeed {
 
     // MARK: 条目
 
-    @ObservationIgnored private var cache: [String: (message: ConsoleChatItem, items: [AgentTranscriptItem])] = [:]
+    /// 载进来的每条消息：它此刻的样子、换成的条目、第几次变（`slotVersion`：消息里随便哪一样变了都算，槽就换上新内容、重量高度）。
+    @ObservationIgnored private var cache: [String: (message: ConsoleChatItem, items: [AgentTranscriptItem], revision: Int)] = [:]
 
     /// 上一次拼条目时的最后一条：换成了你自己发的一条，不管翻到哪里都回到底部（同原来），在协调器看跟不跟之前定。
     @ObservationIgnored private var lastMessageID: String?
@@ -118,7 +120,7 @@ final class ConsoleChatFeed: AgentTranscriptFeed {
                 continue
             }
             let fresh = Self.items(of: message, statusShowsTime: statusShowsTime)
-            cache[message.id] = (message, fresh)
+            cache[message.id] = (message, fresh, (cache[message.id]?.revision ?? 0) + 1)
             items += fresh
         }
         if cache.count > messages.count + 64 {
@@ -162,8 +164,7 @@ final class ConsoleChatFeed: AgentTranscriptFeed {
                 items.append(AgentTranscriptItem(id: entryID(id, "speaker"), kind: .speaker(.init(
                     text: speaker + "  " + time, symbol: notify ? "bell" : "sparkles"))))
                 if !message.text.isEmpty {
-                    items.append(AgentTranscriptItem(id: entryID(id, "text"),
-                                                     kind: .assistantText(ConsoleAutolink.markdown(message.text))))
+                    items.append(AgentTranscriptItem(id: entryID(id, "text"), kind: .assistantText(message.text)))
                 }
                 if !message.attachments.isEmpty { items.append(slot(.attachments(id))) }
             }
@@ -256,6 +257,7 @@ final class ConsoleChatFeed: AgentTranscriptFeed {
         labels.bubbleWidth = { AgentTranscriptArtDrawing.bubbleWidth($0, bodySize: size) }
         labels.codeBubbleWidth = { AgentTranscriptArtDrawing.codeBubbleWidth($0) }
         labels.assistantSpeaker = ""
+        labels.linksPaths = linksPaths
         return labels
     }
 
@@ -267,47 +269,17 @@ final class ConsoleChatFeed: AgentTranscriptFeed {
         source().last { $0.id == id }
     }
 
-    /// 槽的内容版本：卡片换了状态、回执变了、附件变了，重量高度。
-    func slotVersion(_ slot: Slot) -> Int {
-        guard let message = message(slot.itemID) else { return 0 }
-        var hasher = Hasher()
-        switch slot {
-        case .plan:
-            hasher.combine(String(describing: message.plan))
-            hasher.combine(String(describing: message.itemStates))
-            hasher.combine(message.text)
-        case .permission:
-            hasher.combine(message.verdict)
-            hasher.combine(String(describing: message.permission))
-        case .attachments:
-            hasher.combine(message.attachments.map(\.id))
-        case .footer:
-            hasher.combine(message.receipt)
-            hasher.combine(message.delivered)
-            hasher.combine(message.edited)
-            hasher.combine(message.recalled)
-            hasher.combine(message.steered)
-            hasher.combine(message.leftInTerminal)
-            hasher.combine(message.dropped)
-            hasher.combine(message.steerable)
-            hasher.combine(message.interruptible)
-            hasher.combine(message.revisedAfterRead)
-        }
-        return hasher.finalize()
-    }
-
     private final class Slots: MarkdownDocumentSlotSource {
         unowned let owner: ConsoleChatFeed
         init(owner: ConsoleChatFeed) { self.owner = owner }
 
         func slotContent(_ id: String) -> AnyView? {
-            guard let slot = Slot(id: id), let message = owner.message(slot.itemID) else { return nil }
+            guard let slot = Slot(id: id), let message = owner.cache[slot.itemID]?.message else { return nil }
             return owner.slotContent?(slot, message)
         }
 
         func slotVersion(_ id: String) -> Int {
-            guard let slot = Slot(id: id) else { return 0 }
-            return owner.slotVersion(slot)
+            Slot(id: id).flatMap { owner.cache[$0.itemID]?.revision } ?? 0
         }
     }
 
@@ -335,124 +307,5 @@ final class ConsoleChatFeed: AgentTranscriptFeed {
             boxes.append((itemID: Self.entryID(message.id, "text"), frame: frame))
         }
         return boxes.isEmpty ? nil : (boxes: boxes, symbol: "", help: "")
-    }
-}
-
-/// 控制台的消息里没写成 Markdown 链接的网址、文件路径：拼文档时写成显式的链接（核心不认裸网址、路径）。
-/// 认法同原来的 `MarkdownAutolink`（网址 `http(s)://`；路径的规则偏保守，只有文件名的只在行内代码里认）；路径写成
-/// `uterm-path:` 地址，点了交给控制台的 `ConsoleLinkOpener` 按控制台的目录解析。围栏代码块、已经是链接的、
-/// 尖括号自动链接、行内代码里不是路径的，都原样不动。
-nonisolated enum ConsoleAutolink {
-    static func markdown(_ text: String) -> String {
-        // 绝大多数回复不含 `/`、`://`：整段原样（不逐行切）。
-        guard text.contains("/") || text.contains("`") else { return text }
-        var result: [Substring] = []
-        var fence: (character: Character, count: Int)?
-        var changed = false
-        for line in text.split(separator: "\n", omittingEmptySubsequences: false) {
-            let trimmed = line.drop { $0 == " " }
-            if let marker = trimmed.first, marker == "`" || marker == "~" {
-                let run = trimmed.prefix { $0 == marker }.count
-                if run >= 3 {
-                    if let open = fence {
-                        if open.character == marker, run >= open.count { fence = nil }
-                    } else {
-                        fence = (marker, run)
-                    }
-                    result.append(line)
-                    continue
-                }
-            }
-            if fence != nil || line.hasPrefix("    ") {
-                result.append(line)
-                continue
-            }
-            let linked = self.line(String(line))
-            if linked != String(line) { changed = true }
-            result.append(Substring(linked))
-        }
-        return changed ? result.joined(separator: "\n") : text
-    }
-
-    /// 一行（不在围栏里）：行内代码、已有的链接原样；别的地方的网址、路径写成链接；整段行内代码是路径的整段做成链接。
-    static func line(_ line: String) -> String {
-        var output = ""
-        var index = line.startIndex
-        var plain = ""
-        func flushPlain() {
-            guard !plain.isEmpty else { return }
-            for segment in MarkdownAutolink.segments(in: plain, paths: true) {
-                if let link = segment.link, let url = link.url {
-                    output += "[" + escaped(segment.text) + "](<" + destination(url) + ">)"
-                } else {
-                    output += segment.text
-                }
-            }
-            plain = ""
-        }
-        while index < line.endIndex {
-            let character = line[index]
-            if character == "`" {
-                // 行内代码：同样长的一串反引号收尾；收不了就当普通字。
-                let run = line[index...].prefix { $0 == "`" }
-                let after = line.index(index, offsetBy: run.count)
-                if let close = line[after...].range(of: String(run)) {
-                    flushPlain()
-                    let code = String(line[after..<close.lowerBound])
-                    let span = String(line[index..<close.upperBound])
-                    if let link = MarkdownAutolink.inlineCode(code, paths: true), let url = link.url {
-                        output += "[" + span + "](<" + destination(url) + ">)"
-                    } else {
-                        output += span
-                    }
-                    index = close.upperBound
-                    continue
-                }
-                plain += String(run)
-                index = after
-                continue
-            }
-            if character == "[", let end = existingLinkEnd(in: line, from: index) {
-                flushPlain()
-                output += line[index..<end]
-                index = end
-                continue
-            }
-            if character == "<", let close = line[index...].firstIndex(of: ">"),
-               line[line.index(after: index)..<close].contains(":") {
-                flushPlain()
-                output += line[index...close]
-                index = line.index(after: close)
-                continue
-            }
-            plain.append(character)
-            index = line.index(after: index)
-        }
-        flushPlain()
-        return output
-    }
-
-    /// `[文字](地址)` 或 `![文字](地址)` 的末尾（`index` 指着 `[`）；不是链接为 nil。
-    private static func existingLinkEnd(in line: String, from index: String.Index) -> String.Index? {
-        guard let closeText = line[index...].firstIndex(of: "]") else { return nil }
-        let open = line.index(after: closeText)
-        guard open < line.endIndex, line[open] == "(", let closeURL = line[open...].firstIndex(of: ")") else { return nil }
-        return line.index(after: closeURL)
-    }
-
-    /// 链接文字里会被当成标记的字符前面加反斜杠。
-    private static func escaped(_ text: String) -> String {
-        var result = ""
-        for character in text {
-            if "\\[]*_`<>".contains(character) { result.append("\\") }
-            result.append(character)
-        }
-        return result
-    }
-
-    /// 尖括号地址里不能有的字符编码掉。
-    private static func destination(_ url: URL) -> String {
-        url.absoluteString.replacingOccurrences(of: "<", with: "%3C").replacingOccurrences(of: ">", with: "%3E")
-            .replacingOccurrences(of: " ", with: "%20")
     }
 }

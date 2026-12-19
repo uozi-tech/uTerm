@@ -80,6 +80,24 @@ final class MobileAgentChatDocumentTests: XCTestCase {
         return nil
     }
 
+    /// 关掉 Agent 之后整份对话放掉（同 Mac 的 `testClosingReleasesTheFeedAndTheModel`）。
+    func testClosingReleasesTheFeedAndTheModel() async throws {
+        weak var feed: AgentChatFeed?
+        weak var model: AssistantModel?
+        do {
+            let fixture = try makeFixture(history: [("user", "问题"), ("assistant", "回答。")])
+            _ = try await documentView(fixture)
+            feed = fixture.feed
+            model = fixture.model
+            fixture.model.dispose()
+            await fixture.rig.close()
+        }
+        MobileProbeWindow.closeAll()
+        await waitUntil { feed == nil && model == nil }
+        XCTAssertNil(feed, "视图拆掉了，聊天的数据源还在")
+        XCTAssertNil(model, "视图拆掉了，整份对话还在")
+    }
+
     func testSelectsAcrossMessagesLongPressMenuAndNoEdit() async throws {
         defer { MobileProbeWindow.closeAll() }
         let fixture = try makeFixture(history: [("user", "第一个问题"), ("assistant", "第一条回答 Alpha。"),
