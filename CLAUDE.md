@@ -454,6 +454,7 @@ to-one 关系镜像成一个 `STRING` 引用字段，to-many 靠子表反向键�
   本机同时可以打包。2026-12-17 实测全量 6390 条加签名打包共约 7 分钟（先后做约 16 分钟）。有人打开那台 Mac 的桌面就自动停（退出码 75）。
   那台 Mac 要有 Xcode、UDID 登记在开发者账号里且描述文件含它（Xcode 不会主动更新旧的描述文件：挪开本机缓存的那份再编一次）。
 - 夹具在 `uTermTests/Support/`（`ProbeWindow` / `ProbeMetrics` / `VisionTextProbe`），自证用例 `ProbeSmokeTests`——**别再抄第二份**。
+  Metal 文档的用例（读回画面、`waitUntil`、在视图树里找文档）用 `MetalDocumentProbe`，两端 `Support/` 各一份。
 - 测试宿主里窗口进出场动画是关着的（测试包的 principal class `UTermTestBundlePrincipal`，`uTermTests/Support/TestHostWindowAnimations.swift`）：AppKit 收窗口的动画跑在 GCD 全局队列的工作线程上、等屏幕的 display link，全量跑到一半显示器睡了，每收一个窗口卡住一条线程，攒满 90 条（`kern.wq_max_constrained_threads`）后全局并发队列上的活全都排不上。别在用例里把 `NSAutomaticWindowAnimationsEnabled` 再打开（回归用例 `TestHostWindowAnimationTests`）。
 - 跑法（含 worktree、`build-for-testing` + `test-without-building` 的完整命令、以及「不要加 `CODE_SIGNING_ALLOWED=NO`」等注意事项）见该文档的「跑法」一节。
 - **iOS/iPadOS** 的测试 target 是 `uTermMobileTests`（宿主 `uTermMobile.app`，跑模拟器），一条命令 `make test-mobile`（换机器传 `MOBILE_DESTINATION`）。

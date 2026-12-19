@@ -1,4 +1,3 @@
-import Metal
 import SwiftUI
 import UIKit
 import XCTest
@@ -114,8 +113,6 @@ final class ClaudeTranscriptScrollProbeTests: XCTestCase {
         }
     }
 
-    private var metalQueue: MTLCommandQueue?
-
     private func metalRowSignature(_ view: AgentTranscriptMetalView, height: Int) -> [(ink: Double, weighted: Double)] {
         let deadline = CACurrentMediaTime() + 0.25
         while !view.frameIsCurrent, CACurrentMediaTime() < deadline {
@@ -123,27 +120,14 @@ final class ClaudeTranscriptScrollProbeTests: XCTestCase {
         }
         // 滚动的那一拍是当场画的（跟着事务上屏），`frameIsCurrent` 马上就真，GPU 可能还没画完：等两拍再读。
         RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.02))
-        let layer = view.canvasLayer
-        guard let texture = layer.lastDrawable?.texture, let device = layer.device else { return [] }
-        if metalQueue == nil { metalQueue = device.makeCommandQueue() }
-        let rowBytes = texture.width * 4
-        guard let queue = metalQueue, let commands = queue.makeCommandBuffer(), let blit = commands.makeBlitCommandEncoder(),
-              let buffer = device.makeBuffer(length: rowBytes * texture.height, options: .storageModeShared) else { return [] }
-        blit.copy(from: texture, sourceSlice: 0, sourceLevel: 0, sourceOrigin: MTLOrigin(),
-                  sourceSize: MTLSize(width: texture.width, height: texture.height, depth: 1),
-                  to: buffer, destinationOffset: 0, destinationBytesPerRow: rowBytes,
-                  destinationBytesPerImage: rowBytes * texture.height)
-        blit.endEncoding()
-        commands.commit()
-        commands.waitUntilCompleted()
-        let scale = Double(texture.height) / Double(max(height, 1))
-        let pixels = buffer.contents().bindMemory(to: UInt8.self, capacity: rowBytes * texture.height)
+        guard let shot = MetalShot(view.canvasLayer) else { return [] }
+        let scale = Double(shot.height) / Double(max(height, 1))
         return (0 ..< height).map { row in
-            let y = min(Int(Double(row) * scale), texture.height - 1)
+            let y = min(Int(Double(row) * scale), shot.height - 1)
             var ink = 0.0, weighted = 0.0
             for point in stride(from: 16, to: 316, by: 4) {
-                let x = min(Int(Double(point) * scale), texture.width - 1)
-                let v = Double(pixels[y * rowBytes + x * 4 + 3]) / 255
+                let x = min(Int(Double(point) * scale), shot.width - 1)
+                let v = Double(shot.alpha(x, y)) / 255
                 ink += v
                 weighted += v * Double((point - 16) % 97) / 40
             }

@@ -41,16 +41,11 @@ final class ConsoleChatDocumentTests: XCTestCase {
         return host
     }
 
-    private func waitUntil(_ timeout: Duration = .seconds(5), _ condition: () -> Bool) async {
-        let deadline = ContinuousClock.now + timeout
-        while !condition(), ContinuousClock.now < deadline { try? await Task.sleep(for: .milliseconds(20)) }
-    }
-
     private func documentView(_ host: NSView) async throws -> MarkdownDocumentView {
         var found: MarkdownDocumentView?
         await waitUntil {
             host.layoutSubtreeIfNeeded()
-            found = host.firstScrollView()?.superview as? MarkdownDocumentView
+            found = host.metalDocuments().first
             return found?.hasDocument == true
         }
         return try XCTUnwrap(found, "聊天区不是一个 Metal 文档")

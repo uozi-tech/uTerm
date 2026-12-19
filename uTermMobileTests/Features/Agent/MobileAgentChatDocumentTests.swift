@@ -59,25 +59,14 @@ final class MobileAgentChatDocumentTests: XCTestCase {
         return Fixture(model: model, feed: feed, rig: rig, container: container)
     }
 
-    private func waitUntil(_ timeout: Duration = .seconds(5), _ condition: () -> Bool) async {
-        let deadline = ContinuousClock.now + timeout
-        while !condition(), ContinuousClock.now < deadline { try? await Task.sleep(for: .milliseconds(20)) }
-    }
-
     private func documentView(_ fixture: Fixture) async throws -> MarkdownDocumentView {
         var found: MarkdownDocumentView?
         await waitUntil {
             fixture.rig.layout()
-            found = fixture.rig.hostView.flatMap(Self.firstDocument)
+            found = fixture.rig.hostView?.metalDocuments().first
             return found?.hasDocument == true
         }
         return try XCTUnwrap(found, "对话区不是一个 Metal 文档")
-    }
-
-    private static func firstDocument(in view: UIView) -> MarkdownDocumentView? {
-        if let document = view as? MarkdownDocumentView { return document }
-        for child in view.subviews { if let found = firstDocument(in: child) { return found } }
-        return nil
     }
 
     /// 关掉 Agent 之后整份对话放掉（同 Mac 的 `testClosingReleasesTheFeedAndTheModel`）。

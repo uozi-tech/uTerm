@@ -1,6 +1,5 @@
 import AppKit
 import CoreImage
-import Metal
 import SwiftData
 import SwiftUI
 import UDesignKit
@@ -312,13 +311,7 @@ enum UICatalogRenderer {
     // MARK: Metal 画的会话记录
 
     static func metalTranscripts(in root: NSView) -> [MarkdownDocumentView] {
-        var out: [MarkdownDocumentView] = []
-        func walk(_ v: NSView) {
-            if let t = v as? MarkdownDocumentView { out.append(t); return }
-            v.subviews.forEach(walk)
-        }
-        walk(root)
-        return out.filter { !$0.isHiddenOrHasHiddenAncestor && $0.window != nil && $0.bounds.width > 4 }
+        root.metalDocuments().filter { !$0.isHiddenOrHasHiddenAncestor && $0.window != nil && $0.bounds.width > 4 }
     }
 
     /// 等每份 Metal 记录画到了当前的滚动位置（排版、图片应答之后还会再画几帧，等它停一下）。
@@ -334,28 +327,7 @@ enum UICatalogRenderer {
     }
 
     /// 画布最后取的那个画面（BGRA、预乘，透明底），读回成图。
-    static func metalImage(_ view: MarkdownDocumentView) -> CGImage? {
-        let layer = view.canvasLayer
-        guard let texture = layer.lastDrawable?.texture, let device = layer.device,
-              let queue = device.makeCommandQueue(), let commands = queue.makeCommandBuffer(),
-              let blit = commands.makeBlitCommandEncoder() else { return nil }
-        let rowBytes = texture.width * 4
-        guard let buffer = device.makeBuffer(length: rowBytes * texture.height, options: .storageModeShared) else { return nil }
-        blit.copy(from: texture, sourceSlice: 0, sourceLevel: 0, sourceOrigin: MTLOrigin(),
-                  sourceSize: MTLSize(width: texture.width, height: texture.height, depth: 1),
-                  to: buffer, destinationOffset: 0, destinationBytesPerRow: rowBytes,
-                  destinationBytesPerImage: rowBytes * texture.height)
-        blit.endEncoding()
-        commands.commit()
-        commands.waitUntilCompleted()
-        let data = Data(bytes: buffer.contents(), count: rowBytes * texture.height)
-        guard let provider = CGDataProvider(data: data as CFData),
-              let space = CGColorSpace(name: CGColorSpace.sRGB) else { return nil }
-        let info = CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)
-        return CGImage(width: texture.width, height: texture.height, bitsPerComponent: 8, bitsPerPixel: 32,
-                       bytesPerRow: rowBytes, space: space, bitmapInfo: info, provider: provider, decode: nil,
-                       shouldInterpolate: true, intent: .defaultIntent)
-    }
+    static func metalImage(_ view: MarkdownDocumentView) -> CGImage? { MetalShot(view.canvasLayer)?.image() }
 
     private static func surfaceImage(_ view: GhosttySurfaceView) -> CGImage? {
         guard let surface = GhosttyFrameWatch.currentSurface(of: view) else { return nil }

@@ -25,11 +25,6 @@ final class ConsolePlanCardTextTests: XCTestCase {
         try? FileManager.default.removeItem(at: directory)
     }
 
-    private func waitUntil(_ timeout: Duration = .seconds(5), _ condition: () -> Bool) async {
-        let deadline = ContinuousClock.now + timeout
-        while !condition(), ContinuousClock.now < deadline { try? await Task.sleep(for: .milliseconds(20)) }
-    }
-
     private static let intro = """
         先看 **三件事**，都只读、不改东西：
 
@@ -65,7 +60,7 @@ final class ConsolePlanCardTextTests: XCTestCase {
         var chat: MarkdownDocumentView?
         await waitUntil {
             host.layoutSubtreeIfNeeded()
-            chat = host.firstScrollView()?.superview as? MarkdownDocumentView
+            chat = host.metalDocuments().first
             return chat?.hasDocument == true
         }
         let view = try XCTUnwrap(chat)
@@ -76,7 +71,7 @@ final class ConsolePlanCardTextTests: XCTestCase {
         var nested: MarkdownDocumentView?
         await waitUntil {
             slot.layoutSubtreeIfNeeded()
-            nested = Self.documents(in: slot).first { $0.sourceText.contains("三件事") }
+            nested = slot.metalDocuments(nested: true).first { $0.sourceText.contains("三件事") }
             return nested.map { $0.bounds.height > 0 && $0.frameIsCurrent } ?? false
         }
         let text = try XCTUnwrap(nested, "卡片的说明不是一个 Metal 文档")
@@ -100,9 +95,9 @@ final class ConsolePlanCardTextTests: XCTestCase {
             scroll.contentView.scroll(to: NSPoint(x: 0, y: y))
             scroll.reflectScrolledClipView(scroll.contentView)
             try await Task.sleep(for: .milliseconds(50))
-            guard text.window != nil, let image = UICatalogRenderer.metalImage(text) else { continue }
+            guard text.window != nil, let shot = MetalShot(text.canvasLayer) else { continue }
             sampled += 1
-            if Self.inkFraction(image) < 0.003 { blanks += 1 }
+            if shot.inkFraction(above: 40, step: 2) < 0.003 { blanks += 1 }
         }
         print("[plan-text] 滚动时读到 \(sampled) / 12 帧，空的 \(blanks)")
         XCTAssertGreaterThanOrEqual(sampled, 8, "没读到几帧，等于没测")
@@ -167,26 +162,4 @@ final class ConsolePlanCardTextTests: XCTestCase {
         XCTAssertGreaterThan(view.fittingHeight(width: 180), asked[1] + 10, "字变了还答旧的高")
     }
 
-    private static func documents(in view: NSView) -> [MarkdownDocumentView] {
-        var found: [MarkdownDocumentView] = []
-        var stack = [view]
-        while let next = stack.popLast() {
-            if let document = next as? MarkdownDocumentView { found.append(document) }
-            stack.append(contentsOf: next.subviews)
-        }
-        return found
-    }
-
-    /// 画面里有字的像素占多少（不透明的、隔 2 个取一个）。
-    private static func inkFraction(_ image: CGImage) -> Double {
-        guard let data = image.dataProvider?.data as Data? else { return 0 }
-        var ink = 0, total = 0
-        for y in stride(from: 0, to: image.height, by: 2) {
-            for x in stride(from: 0, to: image.width, by: 2) {
-                total += 1
-                if data[y * image.bytesPerRow + x * 4 + 3] > 40 { ink += 1 }
-            }
-        }
-        return total == 0 ? 0 : Double(ink) / Double(total)
-    }
 }

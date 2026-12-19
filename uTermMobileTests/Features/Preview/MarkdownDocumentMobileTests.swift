@@ -1,4 +1,3 @@
-import Metal
 import SwiftUI
 import UIKit
 import XCTest
@@ -9,22 +8,8 @@ import XCTest
 @MainActor
 final class MarkdownDocumentMobileTests: XCTestCase {
     private func frame(_ layer: MarkdownDocumentMetalLayer) throws -> (bytes: [UInt8], width: Int, height: Int) {
-        let texture = try XCTUnwrap(layer.lastDrawable?.texture, "核心没有取画面")
-        let device = try XCTUnwrap(layer.device)
-        let rowBytes = texture.width * 4
-        let buffer = try XCTUnwrap(device.makeBuffer(length: rowBytes * texture.height, options: .storageModeShared))
-        let queue = try XCTUnwrap(device.makeCommandQueue())
-        let commands = try XCTUnwrap(queue.makeCommandBuffer())
-        let blit = try XCTUnwrap(commands.makeBlitCommandEncoder())
-        blit.copy(from: texture, sourceSlice: 0, sourceLevel: 0, sourceOrigin: MTLOrigin(),
-                  sourceSize: MTLSize(width: texture.width, height: texture.height, depth: 1),
-                  to: buffer, destinationOffset: 0, destinationBytesPerRow: rowBytes,
-                  destinationBytesPerImage: rowBytes * texture.height)
-        blit.endEncoding()
-        commands.commit()
-        commands.waitUntilCompleted()
-        let pixels = buffer.contents().bindMemory(to: UInt8.self, capacity: rowBytes * texture.height)
-        return (Array(UnsafeBufferPointer(start: pixels, count: rowBytes * texture.height)), texture.width, texture.height)
+        let shot = try XCTUnwrap(MetalShot(layer), "核心没有取画面")
+        return (shot.bytes, shot.width, shot.height)
     }
 
     /// 不透明的纯红像素的外框（像素）。

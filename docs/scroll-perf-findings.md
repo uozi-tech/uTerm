@@ -85,6 +85,7 @@ Shell 网格的变体归因是 4 秒 = 500。跨表比拍数之前先看分母�
 |---|---|---|
 | `uTermTests/Support/ProbeWindow.swift` | `bba891b` | 建窗三档：`.offScreen`（结构/几何/像素判据）、`.transparentOnScreen`（计时判据，屏内但 `alphaValue = 0`）、`.visibleOnScreen`（tooltip / 真光标）。`Unconstrained` 覆写 `constrainFrameRect` 与 `mouseLocationOutsideOfEventStream`（把用户真鼠标挡在窗外，否则 `.onHover` 会把读数染红）。 |
 | `uTermTests/Support/ProbeMetrics.swift` | `65fb6eb` | 三把尺：`percentile`（统一口径）、`threadCPUSeconds`、`footprintMB`；外加 `ProbeWindow.isolateHostWindows` 与 `NSView.firstScrollView()`。 |
+| `uTermTests/Support/MetalDocumentProbe.swift` | —（uTerm 自己的） | Metal 文档：`MetalShot` 读回画布最后那一帧（墨量、字行、成图）、`waitUntil`、`metalDocuments()`。iOS 在 `uTermMobileTests/Support/` 有同名的一份。 |
 | `uTermTests/Support/VisionTextProbe.swift` | `aaea666` | 截图判读：OCR 离主线程 + 钉 CPU 计算设备 + 90s 预算，超时退回 `inkFraction` 像素兜底。 |
 
 自证用例：`uTermTests/Support/ProbeSmokeTests.swift` —— **它不评判任何 uTerm 视图**，

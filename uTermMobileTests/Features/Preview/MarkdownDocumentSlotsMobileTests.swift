@@ -53,11 +53,6 @@ final class MarkdownDocumentSlotsMobileTests: XCTestCase {
         return (view, window)
     }
 
-    private func waitUntil(_ timeout: Duration = .seconds(5), _ condition: () -> Bool) async {
-        let deadline = ContinuousClock.now + timeout
-        while !condition(), ContinuousClock.now < deadline { try? await Task.sleep(for: .milliseconds(20)) }
-    }
-
     private func scroll(_ view: MarkdownDocumentView, to y: CGFloat) async throws {
         view.scrollViewForTesting.setContentOffset(CGPoint(x: 0, y: y), animated: false)
         try await Task.sleep(for: .milliseconds(150))

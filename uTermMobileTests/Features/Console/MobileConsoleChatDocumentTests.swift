@@ -14,17 +14,6 @@ final class MobileConsoleChatDocumentTests: XCTestCase {
         }
     }
 
-    private func waitUntil(_ timeout: Duration = .seconds(5), _ condition: () -> Bool) async {
-        let deadline = ContinuousClock.now + timeout
-        while !condition(), ContinuousClock.now < deadline { try? await Task.sleep(for: .milliseconds(20)) }
-    }
-
-    private func document(in root: UIView) -> MarkdownDocumentView? {
-        if let view = root as? MarkdownDocumentView { return view }
-        for child in root.subviews { if let found = document(in: child) { return found } }
-        return nil
-    }
-
     func testSelectsAcrossMessagesAndLongPressMenus() async throws {
         let date = Date(timeIntervalSince1970: 1_800_000_000)
         let chat = chat([
@@ -40,7 +29,7 @@ final class MobileConsoleChatDocumentTests: XCTestCase {
         var found: MarkdownDocumentView?
         await waitUntil {
             window.layoutIfNeeded()
-            found = document(in: host.view)
+            found = host.view.metalDocuments().first
             return found?.hasDocument == true && found?.pageRectForTesting(ofText: "Omega") != nil
         }
         let view = try XCTUnwrap(found, "聊天区不是一个 Metal 文档")
@@ -85,7 +74,7 @@ final class MobileConsoleChatDocumentTests: XCTestCase {
         var found: MarkdownDocumentView?
         await waitUntil {
             window.layoutIfNeeded()
-            found = document(in: host.view)
+            found = host.view.metalDocuments().first
             return found?.hasDocument == true
         }
         let source = try XCTUnwrap(found).sourceText
@@ -104,7 +93,7 @@ final class MobileConsoleChatDocumentTests: XCTestCase {
                                                         rootView: AnyView(MobileConsoleTranscript(chat: made)))
             await waitUntil {
                 window.layoutIfNeeded()
-                return document(in: host.view)?.hasDocument == true
+                return host.view.metalDocuments().first?.hasDocument == true
             }
             MobileProbeWindow.close(window)
         }
@@ -130,7 +119,7 @@ final class MobileConsoleChatDocumentTests: XCTestCase {
         var found: MarkdownDocumentView?
         await waitUntil {
             window.layoutIfNeeded()
-            found = document(in: host.view)
+            found = host.view.metalDocuments().first
             return found?.pageRectForTesting(ofText: "最后一条回答 11") != nil
         }
         let view = try XCTUnwrap(found)
@@ -165,7 +154,7 @@ final class MobileConsoleChatDocumentTests: XCTestCase {
             var found: MarkdownDocumentView?
             await waitUntil {
                 window.layoutIfNeeded()
-                found = document(in: host.view)
+                found = host.view.metalDocuments().first
                 return found?.hasDocument == true && found?.frameIsCurrent == true && !feed.visibleRows.ids.isEmpty
             }
             let view = try XCTUnwrap(found)
@@ -215,7 +204,7 @@ final class MobileConsoleChatDocumentTests: XCTestCase {
         var outer: MarkdownDocumentView?
         await waitUntil {
             window.layoutIfNeeded()
-            outer = document(in: host.view)
+            outer = host.view.metalDocuments().first
             return outer?.liveSlotIDsForTesting.contains(ConsoleChatFeed.Slot.plan("p1").id) == true
         }
         let view = try XCTUnwrap(outer)
@@ -223,7 +212,7 @@ final class MobileConsoleChatDocumentTests: XCTestCase {
         var nested: MarkdownDocumentView?
         await waitUntil {
             slot.layoutIfNeeded()
-            nested = Self.documents(in: slot).first { $0.sourceText.contains("三件事") }
+            nested = slot.metalDocuments(nested: true).first { $0.sourceText.contains("三件事") }
             return nested.map { $0.bounds.height > 0 && $0.frameIsCurrent } ?? false
         }
         let text = try XCTUnwrap(nested, "卡片的说明不是一个 Metal 文档")
@@ -238,13 +227,4 @@ final class MobileConsoleChatDocumentTests: XCTestCase {
         XCTAssertFalse(text.firstScrollView()?.isScrollEnabled ?? true, "卡片里的字自己能滚")
     }
 
-    private static func documents(in view: UIView) -> [MarkdownDocumentView] {
-        var found: [MarkdownDocumentView] = []
-        var stack = [view]
-        while let next = stack.popLast() {
-            if let document = next as? MarkdownDocumentView { found.append(document) }
-            stack.append(contentsOf: next.subviews)
-        }
-        return found
-    }
 }

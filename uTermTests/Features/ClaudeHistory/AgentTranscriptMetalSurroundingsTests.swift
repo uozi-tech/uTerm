@@ -53,11 +53,6 @@ final class AgentTranscriptMetalSurroundingsTests: XCTestCase {
         return NSEvent(cgEvent: cg)!
     }
 
-    private func waitUntil(_ timeout: Duration = .seconds(5), _ condition: () -> Bool) async {
-        let deadline = ContinuousClock.now + timeout
-        while !condition(), ContinuousClock.now < deadline { try? await Task.sleep(for: .milliseconds(20)) }
-    }
-
     /// 从搜索命中处打开：命中那一条在视口里、垫了底色；后面还没读完，底下是「加载更晚的消息」。
     func testOpensAtSearchHitWithItMarked() async throws {
         let hitText = "命中的就是这一句"

@@ -67,19 +67,7 @@ final class MarkdownLargeDocumentProbeTests: XCTestCase {
     }
 
     /// 有墨的像素占多少（透明底上有颜色的，隔 2 个取一个）。
-    private static func ink(_ view: MarkdownDocumentView) -> Double? {
-        guard let image = UICatalogRenderer.metalImage(view), let data = image.dataProvider?.data as Data? else { return nil }
-        return data.withUnsafeBytes { bytes in
-            var inked = 0, total = 0
-            for y in stride(from: 0, to: image.height, by: 2) {
-                for x in stride(from: 0, to: image.width, by: 2) {
-                    total += 1
-                    if bytes[y * image.bytesPerRow + x * 4 + 3] > 24 { inked += 1 }
-                }
-            }
-            return Double(inked) / Double(max(total, 1))
-        }
-    }
+    private static func ink(_ view: MarkdownDocumentView) -> Double? { MetalShot(view.canvasLayer)?.inkFraction(above: 24, step: 2) }
 
     private static func drawSummary(_ draws: [Double]) -> String {
         let over = Double(draws.filter { $0 > 8.33 }.count) / Double(max(draws.count, 1)) * 100
@@ -283,7 +271,7 @@ final class MarkdownLargeDocumentProbeTests: XCTestCase {
             host.layoutSubtreeIfNeeded()
             host.displayIfNeeded()
             let mountMS = (CACurrentMediaTime() - start) * 1000
-            let view = try XCTUnwrap(host.firstScrollView()?.superview as? MarkdownDocumentView)
+            let view = try XCTUnwrap(host.metalDocuments().first)
             let deadline = ContinuousClock.now + .seconds(10)
             while view.firstFrameTime == nil, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(2)) }
             let firstFrame = try XCTUnwrap(view.firstFrameTime)

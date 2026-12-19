@@ -1,5 +1,4 @@
 import AppKit
-import Metal
 import SwiftUI
 import XCTest
 @testable import uTerm
@@ -113,77 +112,41 @@ final class ClaudeTranscriptScrollProbeTests: XCTestCase {
         while !view.frameIsCurrent, CACurrentMediaTime() < deadline {
             RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.002))
         }
-        let layer = view.canvasLayer
-        guard let device = layer.device, let queue = metalQueue(device) else { return [] }
-        var previous: [UInt8]?
+        var previous: MetalShot?
         for _ in 0 ..< 30 {
-            guard let texture = layer.lastDrawable?.texture else { Thread.sleep(forTimeInterval: 0.01); continue }
-            let rowBytes = texture.width * 4
-            guard let buffer = device.makeBuffer(length: rowBytes * texture.height, options: .storageModeShared),
-                  let commands = queue.makeCommandBuffer(), let blit = commands.makeBlitCommandEncoder() else { return [] }
-            blit.copy(from: texture, sourceSlice: 0, sourceLevel: 0, sourceOrigin: MTLOrigin(),
-                      sourceSize: MTLSize(width: texture.width, height: texture.height, depth: 1),
-                      to: buffer, destinationOffset: 0, destinationBytesPerRow: rowBytes,
-                      destinationBytesPerImage: rowBytes * texture.height)
-            blit.endEncoding()
-            commands.commit()
-            commands.waitUntilCompleted()
-            let bytes = Array(UnsafeBufferPointer(start: buffer.contents().bindMemory(to: UInt8.self, capacity: buffer.length),
-                                                  count: buffer.length))
-            if let previous, previous == bytes {
-                lastMetalFrames = (lastMetalFrames.current, (bytes, texture.width, texture.height))
-                let scale = Double(texture.height) / Double(view.bounds.height)
-                let left = Int(18 * scale), right = min(texture.width, Int(338 * scale))
+            guard let shot = MetalShot(view.canvasLayer) else { Thread.sleep(forTimeInterval: 0.01); continue }
+            if shot == previous {
+                lastMetalFrames = (lastMetalFrames.current, shot)
+                let scale = Double(shot.height) / Double(view.bounds.height)
+                let left = Int(18 * scale), right = min(shot.width, Int(338 * scale))
                 return (0 ..< Int(view.bounds.height)).map { row in
-                    let y = min(texture.height - 1, Int(Double(row) * scale))
+                    let y = min(shot.height - 1, Int(Double(row) * scale))
                     var ink = 0.0, weighted = 0.0
                     for x in stride(from: left, to: right, by: 6) {
-                        let v = Double(bytes[y * rowBytes + x * 4 + 3]) / 255
+                        let v = Double(shot.alpha(x, y)) / 255
                         ink += v
                         weighted += v * Double((x - left) % 97) / 40
                     }
                     return (ink, weighted)
                 }
             }
-            previous = bytes
+            previous = shot
             Thread.sleep(forTimeInterval: 0.008)
         }
         return []
     }
 
     /// 最近两次读回的 Metal 画面（上一次、这一次），整屏换时存成图看。
-    private var lastMetalFrames: (previous: ([UInt8], Int, Int)?, current: ([UInt8], Int, Int)?) = (nil, nil)
+    private var lastMetalFrames: (previous: MetalShot?, current: MetalShot?) = (nil, nil)
 
     private func saveMetalFrames(_ label: String) {
         for (name, frame) in [("before", lastMetalFrames.previous), ("after", lastMetalFrames.current)] {
-            guard let (bytes, width, height) = frame else { continue }
-            var copy = bytes
-            // 画面是 BGRA，premultiplied；垫一层白底再存。
-            let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: width, pixelsHigh: height, bitsPerSample: 8,
-                                       samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
-                                       bytesPerRow: width * 4, bitsPerPixel: 32)!
-            copy.withUnsafeMutableBufferPointer { src in
-                let dst = rep.bitmapData!
-                for i in stride(from: 0, to: width * height * 4, by: 4) {
-                    let a = Int(src[i + 3])
-                    dst[i] = UInt8(Int(src[i + 2]) + 255 - a)
-                    dst[i + 1] = UInt8(Int(src[i + 1]) + 255 - a)
-                    dst[i + 2] = UInt8(Int(src[i]) + 255 - a)
-                    dst[i + 3] = 255
-                }
-            }
+            guard let image = frame?.image(over: 255) else { continue }
+            let rep = NSBitmapImageRep(cgImage: image)
             let url = FileManager.default.temporaryDirectory.appendingPathComponent("transcript-\(label)-\(name).png")
             try? rep.representation(using: .png, properties: [:])?.write(to: url)
             print("[transcript-scroll]   存了 \(url.path)")
         }
-    }
-
-    private var metalQueues: [ObjectIdentifier: MTLCommandQueue] = [:]
-    private func metalQueue(_ device: MTLDevice) -> MTLCommandQueue? {
-        if let queue = metalQueues[ObjectIdentifier(device)] { return queue }
-        let queue = device.makeCommandQueue()
-        metalQueues[ObjectIdentifier(device)] = queue
-        return queue
     }
 
     /// 滚动条滑块顶边在轨道上的位置、滑块长（点；轨道按视口高算）。读真的滚动条（SwiftUI 的滚动视图也有一个，叠在上面）。

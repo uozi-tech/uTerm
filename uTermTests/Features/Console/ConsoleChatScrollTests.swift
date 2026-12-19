@@ -238,17 +238,8 @@ final class ConsoleChatScrollTests: XCTestCase {
     /// 聊天文档的画布上有字的像素占多少（读回画布最后一个画面，透明底上不透明的像素）；整片空白时接近 0。
     /// 没有文档（还没换上、换上了还没画）算 0。
     private func ink(_ host: NSView) -> Double {
-        guard let view = host.firstScrollView()?.superview as? MarkdownDocumentView, view.frameIsCurrent,
-              let image = UICatalogRenderer.metalImage(view), let data = image.dataProvider?.data as Data? else { return 0 }
-        var inked = 0, total = 0
-        let rowBytes = image.bytesPerRow
-        for y in stride(from: 0, to: image.height, by: 4) {
-            for x in stride(from: 0, to: image.width, by: 4) {
-                total += 1
-                if data[y * rowBytes + x * 4 + 3] > 40 { inked += 1 }
-            }
-        }
-        return total == 0 ? 0 : Double(inked) / Double(total)
+        guard let view = host.metalDocuments().first, view.frameIsCurrent else { return 0 }
+        return MetalShot(view.canvasLayer)?.inkFraction(above: 40, step: 4) ?? 0
     }
 
     @Observable final class TerminalToggle { var showsTerminal = false }

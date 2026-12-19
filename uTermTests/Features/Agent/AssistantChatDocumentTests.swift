@@ -99,15 +99,10 @@ final class AssistantChatDocumentTests: XCTestCase {
         let deadline = ContinuousClock.now + .seconds(5)
         while ContinuousClock.now < deadline {
             fixture.host.layoutSubtreeIfNeeded()
-            if let view = fixture.host.firstScrollView()?.superview as? MarkdownDocumentView, view.hasDocument { return view }
+            if let view = fixture.host.metalDocuments().first, view.hasDocument { return view }
             try await Task.sleep(for: .milliseconds(20))
         }
-        return try XCTUnwrap(fixture.host.firstScrollView()?.superview as? MarkdownDocumentView, "对话不是 Metal 文档")
-    }
-
-    private func waitUntil(_ timeout: Duration = .seconds(5), _ condition: () -> Bool) async {
-        let deadline = ContinuousClock.now + timeout
-        while !condition(), ContinuousClock.now < deadline { try? await Task.sleep(for: .milliseconds(20)) }
+        return try XCTUnwrap(fixture.host.metalDocuments().first, "对话不是 Metal 文档")
     }
 
     private func wheel(_ delta: Int) -> NSEvent {

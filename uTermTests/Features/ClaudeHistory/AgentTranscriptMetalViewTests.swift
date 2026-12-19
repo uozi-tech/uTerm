@@ -1,5 +1,4 @@
 import AppKit
-import Metal
 import XCTest
 @testable import uTerm
 
@@ -39,28 +38,13 @@ final class AgentTranscriptMetalViewTests: XCTestCase {
 
     /// 读回核心最后画的那一帧，数不透明的像素（背景透明）。核心的命令在它自己的队列上，等它画完。
     private func inkedPixels(_ layer: MarkdownDocumentMetalLayer) throws -> (inked: Int, total: Int) {
-        let texture = try XCTUnwrap(layer.lastDrawable?.texture, "核心没有取画面")
-        let device = try XCTUnwrap(layer.device)
-        let rowBytes = texture.width * 4
-        let buffer = try XCTUnwrap(device.makeBuffer(length: rowBytes * texture.height, options: .storageModeShared))
-        let queue = try XCTUnwrap(device.makeCommandQueue())
-        var inked = 0
-        for _ in 0..<40 {
-            let commands = try XCTUnwrap(queue.makeCommandBuffer())
-            let blit = try XCTUnwrap(commands.makeBlitCommandEncoder())
-            blit.copy(from: texture, sourceSlice: 0, sourceLevel: 0, sourceOrigin: MTLOrigin(),
-                      sourceSize: MTLSize(width: texture.width, height: texture.height, depth: 1),
-                      to: buffer, destinationOffset: 0, destinationBytesPerRow: rowBytes,
-                      destinationBytesPerImage: rowBytes * texture.height)
-            blit.endEncoding()
-            commands.commit()
-            commands.waitUntilCompleted()
-            let pixels = buffer.contents().bindMemory(to: UInt8.self, capacity: rowBytes * texture.height)
-            inked = stride(from: 3, to: rowBytes * texture.height, by: 4).reduce(0) { $0 + (pixels[$1] > 0 ? 1 : 0) }
-            if inked > 0 { break }
+        var shot = try XCTUnwrap(MetalShot(layer), "核心没有取画面")
+        for _ in 0..<40 where shot.inkFraction() == 0 {
             Thread.sleep(forTimeInterval: 0.05)
+            shot = try XCTUnwrap(MetalShot(layer))
         }
-        return (inked, texture.width * texture.height)
+        let total = shot.width * shot.height
+        return (Int((shot.inkFraction() * Double(total)).rounded()), total)
     }
 
     func testOpensAtEndDrawsTextAndCopiesTheSelection() async throws {
@@ -201,22 +185,9 @@ final class AgentTranscriptMetalViewTests: XCTestCase {
     /// 又不是粗一档（多出来的在一成以内）。
     /// 核心最后画的那一帧所有像素的不透明度加起来（墨有多少）。
     private func inkSum(_ layer: MarkdownDocumentMetalLayer) throws -> Double {
-        let texture = try XCTUnwrap(layer.lastDrawable?.texture)
-        let device = try XCTUnwrap(layer.device)
-        let rowBytes = texture.width * 4
-        let buffer = try XCTUnwrap(device.makeBuffer(length: rowBytes * texture.height, options: .storageModeShared))
-        let commands = try XCTUnwrap(device.makeCommandQueue()?.makeCommandBuffer())
-        let blit = try XCTUnwrap(commands.makeBlitCommandEncoder())
-        blit.copy(from: texture, sourceSlice: 0, sourceLevel: 0, sourceOrigin: MTLOrigin(),
-                  sourceSize: MTLSize(width: texture.width, height: texture.height, depth: 1),
-                  to: buffer, destinationOffset: 0, destinationBytesPerRow: rowBytes,
-                  destinationBytesPerImage: rowBytes * texture.height)
-        blit.endEncoding()
-        commands.commit()
-        commands.waitUntilCompleted()
-        let pixels = buffer.contents().bindMemory(to: UInt8.self, capacity: rowBytes * texture.height)
-        // 墨量：不透明度减去亮度（预乘过的 BGRA）。黑字算满，浅灰的底（代码块、表头，现在是不透明的）几乎不算。
-        return stride(from: 0, to: rowBytes * texture.height, by: 4).reduce(0.0) { total, i in
+        let pixels = try XCTUnwrap(MetalShot(layer)).bytes
+        // 墨量：不透明度减去亮度（预乘过的 BGRA）。黑字算满，浅灰的底（表头，是不透明的）几乎不算。
+        return stride(from: 0, to: pixels.count, by: 4).reduce(0.0) { total, i in
             let brightness = (Double(pixels[i]) + Double(pixels[i + 1]) + Double(pixels[i + 2])) / 3
             return total + max(Double(pixels[i + 3]) - brightness, 0)
         }
@@ -232,44 +203,11 @@ final class AgentTranscriptMetalViewTests: XCTestCase {
         let line = "新版本更新说明"
         view.setMarkdown("# \(line)\n\n## \(line)\n\n### \(line)\n\n\(line)\n", isNewDocument: true, scrollsToEnd: false)
         try await Task.sleep(for: .milliseconds(400))
-        let bands = try inkBands(view.canvasLayer)
+        let bands = try XCTUnwrap(MetalShot(view.canvasLayer)).inkBands(above: 100).map(\.count)
         XCTAssertEqual(bands.count, 4, "没量到四行字：\(bands)")
         guard bands.count == 4 else { return [] }
         print("[transcript-heading-mac] 一二三级与正文墨高 \(bands)")
         return bands.prefix(3).map { Double($0) / Double(bands[3]) }
-    }
-
-    /// 读回最后一帧，从上往下每段连着有字的像素行有多高。
-    private func inkBands(_ layer: MarkdownDocumentMetalLayer) throws -> [Int] {
-        let texture = try XCTUnwrap(layer.lastDrawable?.texture)
-        let device = try XCTUnwrap(layer.device)
-        let rowBytes = texture.width * 4
-        let buffer = try XCTUnwrap(device.makeBuffer(length: rowBytes * texture.height, options: .storageModeShared))
-        let commands = try XCTUnwrap(device.makeCommandQueue()?.makeCommandBuffer())
-        let blit = try XCTUnwrap(commands.makeBlitCommandEncoder())
-        blit.copy(from: texture, sourceSlice: 0, sourceLevel: 0, sourceOrigin: MTLOrigin(),
-                  sourceSize: MTLSize(width: texture.width, height: texture.height, depth: 1),
-                  to: buffer, destinationOffset: 0, destinationBytesPerRow: rowBytes,
-                  destinationBytesPerImage: rowBytes * texture.height)
-        blit.endEncoding()
-        commands.commit()
-        commands.waitUntilCompleted()
-        let pixels = buffer.contents().bindMemory(to: UInt8.self, capacity: rowBytes * texture.height)
-        var bands: [Int] = []
-        var start: Int?
-        for y in 0 ..< texture.height {
-            var inked = false
-            for x in stride(from: 0, to: texture.width, by: 2) where pixels[y * rowBytes + x * 4 + 3] > 100 {
-                inked = true
-                break
-            }
-            if inked, start == nil { start = y }
-            if !inked, let s = start {
-                bands.append(y - s)
-                start = nil
-            }
-        }
-        return bands
     }
 
     /// 标题按对话界面的比例（2026-12-16 用户报：二级标题还是太大；当时量到一级 1.38、二级 1.23、三级 1.08 倍）：
@@ -465,36 +403,7 @@ final class AgentTranscriptMetalViewTests: XCTestCase {
             view.setMarkdown(document.markdown, isNewDocument: true, scrollsToEnd: true)
             _ = edit
             RunLoop.current.run(until: Date().addingTimeInterval(0.8))
-            let texture = try XCTUnwrap(view.canvasLayer.lastDrawable?.texture)
-            let device = try XCTUnwrap(view.canvasLayer.device)
-            let rowBytes = texture.width * 4
-            let buffer = try XCTUnwrap(device.makeBuffer(length: rowBytes * texture.height, options: .storageModeShared))
-            let queue = try XCTUnwrap(device.makeCommandQueue())
-            let commands = try XCTUnwrap(queue.makeCommandBuffer())
-            let blit = try XCTUnwrap(commands.makeBlitCommandEncoder())
-            blit.copy(from: texture, sourceSlice: 0, sourceLevel: 0, sourceOrigin: MTLOrigin(),
-                      sourceSize: MTLSize(width: texture.width, height: texture.height, depth: 1),
-                      to: buffer, destinationOffset: 0, destinationBytesPerRow: rowBytes,
-                      destinationBytesPerImage: rowBytes * texture.height)
-            blit.endEncoding()
-            commands.commit()
-            commands.waitUntilCompleted()
-            // BGRA、预乘；垫上窗口底色再存。
-            let background: UInt8 = dark ? 30 : 255
-            let pixels = buffer.contents().bindMemory(to: UInt8.self, capacity: rowBytes * texture.height)
-            var rgba = [UInt8](repeating: 255, count: rowBytes * texture.height)
-            for index in stride(from: 0, to: rowBytes * texture.height, by: 4) {
-                let alpha = Int(pixels[index + 3])
-                for channel in 0..<3 {
-                    let source = Int(pixels[index + 2 - channel])
-                    rgba[index + channel] = UInt8(min(255, source + Int(background) * (255 - alpha) / 255))
-                }
-            }
-            let provider = try XCTUnwrap(CGDataProvider(data: Data(rgba) as CFData))
-            let image = try XCTUnwrap(CGImage(width: texture.width, height: texture.height, bitsPerComponent: 8, bitsPerPixel: 32,
-                                              bytesPerRow: rowBytes, space: CGColorSpace(name: CGColorSpace.sRGB)!,
-                                              bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipLast.rawValue),
-                                              provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent))
+            let image = try XCTUnwrap(MetalShot(view.canvasLayer)?.image(over: dark ? 30 : 255))
             let url = URL(fileURLWithPath: directory.isEmpty ? NSTemporaryDirectory() : directory).appendingPathComponent("transcript-metal\(dark ? "-dark" : "")\(weight.map { "-w\($0)" } ?? "").png")
             let rep = NSBitmapImageRep(cgImage: image)
             try XCTUnwrap(rep.representation(using: .png, properties: [:])).write(to: url)

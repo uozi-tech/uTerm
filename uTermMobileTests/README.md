@@ -47,13 +47,14 @@ target 默认隔离取 `nonisolated`（跟 `uTermTests` 一致），而 `UIWindo
 
 ## 夹具
 
-`Support/` 下四个文件，`Probes/` 下放各屏幕的评估探针。
+`Support/` 下的几个文件，`Probes/` 下放各屏幕的评估探针。
 
 | 文件 | 是什么 | 来源 |
 |---|---|---|
 | `Support/ProbeMetrics.swift` | 三把尺 `percentile` / `threadCPUSeconds` / `footprintMB` + `UIView` 遍历扩展 | 三把尺**一字不改**抄自 uTable `uTableTests/ProbeMetrics.swift`（`65fb6eb`），经 uTerm `uTermTests/Support/ProbeMetrics.swift`（`2791b0b5`）转手。纯 Darwin API，与 UIKit/AppKit 无关 |
 | `Support/MobileProbeWindow.swift` | 建窗三档 + `isolateHost` + `closeAll()` + `DisplayLinkCounter` | 对应桌面 `ProbeWindow.swift`，**不是逐行移植**，差异见文件头与下面「iOS 与桌面的口径差异」 |
 | `Support/VisionTextProbe.swift` | OCR（`VNRecognizeTextRequest`）+ 墨迹判据 `inkFraction` | 抄自 uTerm `uTermTests/Support/VisionTextProbe.swift`（`2791b0b5`），那份抄自 uTable（`aaea666`）。只换了平台 API |
+| `Support/MetalDocumentProbe.swift` | Metal 文档：`MetalShot` 读回画布最后那一帧、`waitUntil`、`metalDocuments()` | 和桌面同名的那份一样，只换了平台视图类型 |
 | `Support/MobileProbeRig.swift` | **一次量测的统一口径**：`mount → measureScroll → snapshot` | 新写。桌面没有对应物（桌面每个探针各写一遍） |
 | `ProbeSmokeTests.swift` | 链路自证：`@testable import` 通没通、整条量测链路、像素不是空壳 | |
 | `Probes/ProbeRigSelfTests.swift` | 尺本身准不准：三档 A/B、四条滚动驱动、**反向自证**、OCR、拆窗与宿主层级不漂移 | |

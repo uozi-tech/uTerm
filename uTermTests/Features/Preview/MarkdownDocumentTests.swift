@@ -1,6 +1,5 @@
 import AppKit
 import MarkdownCore
-import Metal
 import SwiftUI
 import XCTest
 @testable import uTerm
@@ -76,25 +75,8 @@ final class MarkdownDocumentTests: XCTestCase {
     }
 
     private func frame(_ view: MarkdownDocumentView) throws -> Frame {
-        let layer = view.canvasLayer
-        let texture = try XCTUnwrap(layer.lastDrawable?.texture, "核心没有取画面")
-        let device = try XCTUnwrap(layer.device)
-        let rowBytes = texture.width * 4
-        let buffer = try XCTUnwrap(device.makeBuffer(length: rowBytes * texture.height, options: .storageModeShared))
-        let queue = try XCTUnwrap(device.makeCommandQueue())
-        let commands = try XCTUnwrap(queue.makeCommandBuffer())
-        let blit = try XCTUnwrap(commands.makeBlitCommandEncoder())
-        blit.copy(from: texture, sourceSlice: 0, sourceLevel: 0, sourceOrigin: MTLOrigin(),
-                  sourceSize: MTLSize(width: texture.width, height: texture.height, depth: 1),
-                  to: buffer, destinationOffset: 0, destinationBytesPerRow: rowBytes,
-                  destinationBytesPerImage: rowBytes * texture.height)
-        blit.endEncoding()
-        commands.commit()
-        commands.waitUntilCompleted()
-        let bytes = Array(UnsafeBufferPointer(start: buffer.contents().bindMemory(to: UInt8.self, capacity: rowBytes * texture.height),
-                                              count: rowBytes * texture.height))
-        return Frame(bytes: bytes, width: texture.width, height: texture.height,
-                     scale: CGFloat(texture.width) / view.bounds.width)
+        let shot = try XCTUnwrap(MetalShot(view.canvasLayer), "核心没有取画面")
+        return Frame(bytes: shot.bytes, width: shot.width, height: shot.height, scale: CGFloat(shot.width) / view.bounds.width)
     }
 
     /// 等画面满足条件（图是异步读的，核心要了尺寸再要像素，要好几帧）。
