@@ -4110,6 +4110,7 @@
     },
     "[图片：%@]" : {
       "comment" : "Markdown 里没画出来的图片：占位文字，后面是图片地址",
+      "extractionState" : "stale",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
@@ -170321,6 +170322,7 @@
       }
     },
     "图片地址为空" : {
+      "extractionState" : "stale",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
@@ -171275,6 +171277,7 @@
       }
     },
     "图片预览不可用" : {
+      "extractionState" : "stale",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
