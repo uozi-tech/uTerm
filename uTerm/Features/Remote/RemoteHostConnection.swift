@@ -14,7 +14,9 @@ final class RemoteHostConnection {
     /// 接入的时刻（日志：握手、开流各在接入后多久）。
     private let createdAt = ContinuousClock.now
     private let link: RemoteLink
-    private unowned let server: RemoteHostServer
+    /// 连接没断就持有着服务端：关闭通知要晚一拍才到，收尾（放回窗口、停采集、撤虚拟屏）还要用它。
+    /// 和服务端的 `connections` 互相持有，由 `didClose` 里的 `connectionClosed` 断开。
+    private let server: RemoteHostServer
     private let pump: RemoteOutputPump
     /// 同一条连接最多同时推多少个独立窗口流（受 Media Engine 硬编并发约束）。
     static let maxConcurrentWindowStreams = 16
@@ -249,11 +251,7 @@ final class RemoteHostConnection {
             },
             onWritable: { pump.drainOnQueue() }
         )
-        // 握手可能跨越很长时间（等审批、等密钥确认），期间要保证 server 还在，`server` 是 unowned。
-        Task { [server] in
-            await handshake()
-            withExtendedLifetime(server) {}
-        }
+        Task { await handshake() }
     }
 
     func close() {
@@ -1644,7 +1642,7 @@ extension RemoteHostConnection {
             case .toggleFullScreen:
                 _ = await environment.toggleWindowFullScreen(windowID)
                 // 原生全屏过渡动画约 0.5–0.8 秒：动作触发后与动画落定后分别补查一次全屏态与红绿灯。
-                // 仅弱持有 streamer，避免在 sleep 期间强持有 connection（其 `server` 为 unowned）。
+                // 仅弱持有 streamer：sleep 期间连接断了就不用再查。
                 streamer?.refreshWindowChromeNow()
                 try? await Task.sleep(for: .milliseconds(300))
                 streamer?.refreshWindowChromeNow()

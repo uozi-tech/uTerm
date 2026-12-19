@@ -164,6 +164,73 @@ final class RemoteDesktopWindowTests: XCTestCase {
         XCTAssertTrue(back, "停流后窗口应还原到最初的大小：\(mac.windows[0].bounds)")
     }
 
+    // MARK: - 服务端停掉、随即释放
+
+    /// 服务端停掉、没人再持有它，而连接的关闭通知要晚一拍才到：照样要收尾（调过大小的窗口放回去、停采集），
+    /// 收完服务端才释放。连接只拿着不持有的引用时，它会和服务端一起没掉，窗口就停在调过的大小上。
+    func test_connection_cleans_up_after_stopped_server_is_released() async throws {
+        let mac = FakeDesktopMac()
+        let original = CGRect(x: 200, y: 100, width: 1512, height: 874)
+        mac.windows = [(id: 42, app: "Xcode", title: "A", bounds: original)]
+        let isReleased = try await streamFittedWindowThenStopServer(mac)
+
+        let restored = await waitUntil { mac.windows.first?.bounds == original }
+        XCTAssertTrue(restored, "连接断开后窗口没放回去：\(mac.restoredWindows)")
+        XCTAssertEqual(mac.latestSource?.stopped, true, "采集没停")
+        let released = await waitUntil { isReleased() }
+        XCTAssertTrue(released, "收完尾服务端还没释放：和连接互相持有着")
+    }
+
+    /// 同上，但关闭时连接还被没做完的请求占着（比服务端活得久）：以前收尾时访问已释放的服务端，
+    /// 整个进程中断（2026-12-16、12-19 测试宿主的崩溃报告，`didClose` → `swift_abortRetainUnowned`）。
+    func test_connection_busy_with_a_request_outlives_stopped_server() async throws {
+        let mac = FakeDesktopMac()
+        let original = CGRect(x: 200, y: 100, width: 1512, height: 874)
+        mac.windows = [(id: 42, app: "Xcode", title: "A", bounds: original)]
+        let hold = RequestHold()
+        let isReleased = try await streamFittedWindowThenStopServer(mac, whileListingWindowsHeldBy: hold)
+
+        let restored = await waitUntil { mac.windows.first?.bounds == original }
+        XCTAssertTrue(restored, "连接断开后窗口没放回去：\(mac.restoredWindows)")
+        hold.isOpen = true
+        let released = await waitUntil { isReleased() }
+        XCTAssertTrue(released, "请求做完后服务端还没释放")
+    }
+
+    /// 让一条请求停在半路，直到用例放行。
+    @MainActor
+    private final class RequestHold {
+        var isWaiting = false
+        var isOpen = false
+
+        func wait() async {
+            isWaiting = true
+            while !isOpen { try? await Task.sleep(for: .milliseconds(3)) }
+        }
+    }
+
+    /// 开一扇调过大小的窗口，然后停掉服务端。返回时用例这边已经不持有服务端了；返回的闭包问它释放了没有。
+    private func streamFittedWindowThenStopServer(_ mac: FakeDesktopMac,
+                                                  whileListingWindowsHeldBy hold: RequestHold? = nil)
+        async throws -> @MainActor () -> Bool {
+        let (server, client) = try await makeRig(mac: mac)
+        let session = RemoteDesktopSession(client: client, maxWidth: 2007, maxHeight: 2853)
+        await session.switchWindow(to: 42, fit: CGSize(width: 951, height: 619))
+        XCTAssertEqual(session.state, .streaming)
+        XCTAssertEqual(mac.windows.first?.bounds.width, 951)
+        if let hold {
+            server.desktopEnvironment.screenCaptureAuthorized = {
+                await hold.wait()
+                return true
+            }
+            Task { _ = try? await client.desktopWindows() }
+            let waiting = await waitUntil { hold.isWaiting }
+            XCTAssertTrue(waiting, "请求没到 Mac")
+        }
+        server.stop()
+        return { [weak server] in server == nil }
+    }
+
     // MARK: - 锁屏时调不动窗口
 
     func test_locked_mac_sends_no_picture_until_the_window_is_fitted() async throws {
