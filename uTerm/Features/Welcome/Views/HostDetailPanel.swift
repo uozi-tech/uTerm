@@ -8,7 +8,7 @@ import AppKit
 /// 这一栏正是设计稿要「填补右侧大量空白」的主角：默认选中第一台主机即可让它常驻。
 /// 头部圆点 + 名称 + 分组 → 等宽 `user@host:port` → 2×2 元信息栅格 → 底部两枚动作
 /// 按钮：主操作「在工作区打开」（accent + ↵ 柔光）独占一行；其下并排两枚次操作——
-/// 左「在终端中打开」（⌥↵，作为新标签进已有终端窗口）、右「SFTP 浏览文件」（⌘↵）。
+/// 左「在终端中打开」（⌥↵，作为新标签进已有终端窗口）、右「SFTP 浏览文件」（⌘↵）；再下一行「在 Code 中打开」（⇧↵）。
 ///
 /// 栅格映射到真实 `ServerProfile` 字段：端口 / 认证 / 上次连接 / 跳板机。设计稿原
 /// 型里的「会话数」无对应真实数据，替换为同样真实且有用的「跳板机」。
@@ -24,6 +24,7 @@ struct HostDetailPanel: View {
     let onConnect: () -> Void
     let onOpenTerminal: () -> Void
     let onBrowseSFTP: () -> Void
+    let onOpenCode: () -> Void
 
     /// 刚复制过的字段（用于「已复制」瞬时反馈，非 nil 即显示）。
     @State private var copiedField: String?
@@ -162,7 +163,7 @@ struct HostDetailPanel: View {
     // MARK: actions
 
     /// 底部动作区。普通主机：主操作「在工作区打开」（↵）一行，其下并排「在终端中打开」（⌥↵）
-    /// 与「SFTP 浏览文件」（⌘↵）。
+    /// 与「SFTP 浏览文件」（⌘↵），再下一行「在 Code 中打开」（⇧↵）。
     /// 「仅 SFTP」主机：主操作升为「SFTP 浏览文件」（↵），终端入口降级为带锁的禁用提示。
     @ViewBuilder
     private var actionButtons: some View {
@@ -179,6 +180,7 @@ struct HostDetailPanel: View {
                     openTerminalButton
                     browseSFTPButton
                 }
+                openCodeButton
             }
         }
     }
@@ -231,6 +233,12 @@ struct HostDetailPanel: View {
     private var browseSFTPButton: some View {
         DetailActionButton(title: "在 SFTP 中打开", shortcutHint: "⌘↵", action: onBrowseSFTP)
             .keyboardShortcut(.return, modifiers: .command)
+    }
+
+    /// 次操作：⇧+回车打开这台主机的 Code 窗口。
+    private var openCodeButton: some View {
+        DetailActionButton(title: "在 Code 中打开", systemImage: CodeTabButton.icon, shortcutHint: "⇧↵", action: onOpenCode)
+            .keyboardShortcut(.return, modifiers: .shift)
     }
 
     // MARK: derived

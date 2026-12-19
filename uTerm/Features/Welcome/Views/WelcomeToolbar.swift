@@ -3,7 +3,7 @@ import UDesignKit
 import SwiftUI
 import AppKit
 
-/// Welcome 顶部 toolbar：左搜索框（设计稿 boxed 输入 + ⌘K 芯片）+ 右「密钥」/「本机终端」/「新建」按钮。
+/// Welcome 顶部 toolbar：左搜索框（设计稿 boxed 输入 + ⌘K 芯片）+ 右「密钥」/「Code」/「本机终端」/「新建」按钮。
 ///
 /// 几何对齐设计稿 `Toolbar`（分区方案 v3）：高 48、左 12 / 右 8 内边距、子项间距 10；
 /// 坐在窗口画布上，无底色、无底部分隔线。
@@ -12,6 +12,7 @@ import AppKit
 struct WelcomeToolbar: View {
     @Environment(\.openWindow) private var openWindow
     @Binding var query: String
+    let onOpenCode: () -> Void
     let onNewLocalShell: () -> Void
     let onNewServer: () -> Void
 
@@ -21,6 +22,9 @@ struct WelcomeToolbar: View {
             UDButton(title: String(localized: "密钥", comment: "工具栏按钮：打开密钥管理"), style: .secondary, systemImage: "key") {
                 openWindow(id: "keys")
             }
+            // 「Code」是名字，各语言都不翻译。
+            UDButton(title: "Code", style: .secondary, systemImage: CodeTabButton.icon, action: onOpenCode)
+                .help("打开这台 Mac 的 Code")
             UDButton(title: String(localized: "本机终端"), style: .secondary, systemImage: "terminal", action: onNewLocalShell)
                 .help("新建本机终端（⇧⌘N）")
             UDButton(title: String(localized: "新建", comment: "工具栏按钮：新建主机"), style: .primary, systemImage: "plus", action: onNewServer)

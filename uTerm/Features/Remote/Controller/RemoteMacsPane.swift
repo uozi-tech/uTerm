@@ -45,6 +45,7 @@ struct RemoteMacsPane: View {
                                              onOpenScreen: { openScreen(selected) },
                                              onOpenWindow: { openRemoteWindow($0, on: selected) },
                                              onOpenFiles: { openWindow(value: RemoteMacFilesWindowID(macID: selected.id)) },
+                                             onOpenCode: { CodeWindowRouter.shared.showCode(.pairedMac(selected.id)) },
                                              onDiagnose: { openWindow(value: RemoteDiagnosticsWindowID(macID: selected.id)) })
                             .id(selected.id)
                     }
@@ -330,6 +331,7 @@ private struct RemoteMacDetailPanel: View {
     let onOpenScreen: () -> Void
     let onOpenWindow: (RemoteDesktopWindowSummary) -> Void
     let onOpenFiles: () -> Void
+    let onOpenCode: () -> Void
     let onDiagnose: () -> Void
 
     @Environment(RemoteMacDirectory.self) private var directory
@@ -406,6 +408,9 @@ private struct RemoteMacDetailPanel: View {
                 .truncationMode(.tail)
                 .help(mac.name)
             Spacer(minLength: 0)
+            if !isNearby {
+                WSIconButton(systemName: "stethoscope", help: String(localized: "网络诊断"), action: onDiagnose)
+            }
         }
     }
 
@@ -469,19 +474,10 @@ private struct RemoteMacDetailPanel: View {
                         .disabled(!mac.canConnect)
                 }
                 HStack(spacing: 8) {
+                    DetailActionButton(title: "打开 Code", systemImage: CodeTabButton.icon, action: onOpenCode)
+                        .disabled(!mac.canConnect)
                     DetailActionButton(title: "浏览文件", systemImage: "folder", action: onOpenFiles)
                         .disabled(!mac.canConnect)
-                    Button(action: onDiagnose) {
-                        Image(systemName: "stethoscope")
-                            .font(.system(size: 13, weight: .medium))
-                            .foregroundStyle(UD.text2)
-                            .frame(width: 38, height: 38)
-                            .background { RoundedRectangle(cornerRadius: 9).fill(UD.fillSoft) }
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.udPlain)
-                    .help(Text("网络诊断"))
-                    .accessibilityLabel(Text("网络诊断"))
                 }
             }
         }

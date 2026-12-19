@@ -261,6 +261,7 @@ struct TerminalAreaTabBar: View {
                 .terminalNewTabMenuStyle(help: "新建终端标签页（⌘T）· 按住打开 Code")
             },
             trailing: {
+                WSIconButton(systemName: CodeTabButton.icon, help: CodeTabButton.title) { openCode() }
                 WSIconButton(systemName: "rectangle.split.2x1", help: String(localized: "向右分屏")) {
                     workspace.splitActivePane(direction: .horizontal)
                 }

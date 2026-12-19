@@ -162,7 +162,8 @@ struct ServerList: View {
                                     width: detailWidth,
                                     onConnect: { onOpen(selected) },
                                     onOpenTerminal: { onContextAction(.openTerminalWindow, selected) },
-                                    onBrowseSFTP: { onContextAction(.openSFTP, selected) })
+                                    onBrowseSFTP: { onContextAction(.openSFTP, selected) },
+                                    onOpenCode: { onContextAction(.openCode, selected) })
                         .transition(.move(edge: .trailing).combined(with: .opacity))
                 }
             }

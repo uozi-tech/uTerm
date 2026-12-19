@@ -118,6 +118,7 @@ struct WelcomeView: View {
             WelcomeTitleBar()
             WelcomeToolbar(
                 query: $filter.query,
+                onOpenCode: { CodeWindowRouter.shared.showCode(.local) },
                 onNewLocalShell: { openWindow.newLocalShellAskingFirst() },
                 onNewServer: { formRoute = .new })
                 .overlay(alignment: .bottom) { Rectangle().fill(UD.border).frame(height: 1) }

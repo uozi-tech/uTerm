@@ -201,6 +201,9 @@ struct TerminalWindowView: View {
             if let (macID, remote) = model.activeRemote {
                 RemoteMacTitleButtons(model: remote, macID: macID)
             }
+            if model.activeKind == .local || activeServer != nil {
+                WSIconButton(systemName: CodeTabButton.icon, help: CodeTabButton.title) { openCode() }
+            }
             if let server = activeServer {
                 TerminalWindowTitleButtons(
                     mode: $mode,
