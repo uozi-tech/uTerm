@@ -560,7 +560,7 @@ final class MarkdownAutolinkDocumentTests: XCTestCase {
         let item = AgentTranscriptItem(id: "a1", kind: .assistantText(answer))
         let layout = AgentTranscriptLayout(items: [item])
         var labels = AgentTranscriptDocument.Labels.plain
-        let document = AgentTranscriptDocument(rows: layout.rows, labels: labels)
+        var document = AgentTranscriptDocument(rows: layout.rows, labels: labels)
         XCTAssertTrue(document.markdown.hasPrefix("说明见：[https://example.com/a](<https://example.com/a>)。改了 internal/a.go"),
                       document.markdown)
         XCTAssertEqual(document.plainText(ofRow: document.rowIDs[0]), answer)

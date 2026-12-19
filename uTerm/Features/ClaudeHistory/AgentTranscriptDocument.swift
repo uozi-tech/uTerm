@@ -256,6 +256,7 @@ nonisolated struct AgentTranscriptDocument: Sendable {
         while first < common, rows[first] == newRows[first] { first += 1 }
         guard first < rows.count || first < newRows.count else { return nil }
         let start = topBytes + starts[first]
+        let changedPart = first < parts.count ? parts[first] : ""
         let end = topBytes + (starts.last ?? 0)
         // 摘掉旧行的键、读屏项、消息位置。
         for index in first..<rows.count {
@@ -287,7 +288,20 @@ nonisolated struct AgentTranscriptDocument: Sendable {
             starts.append(total)
             noteRow(index, writer: writer)
         }
-        return (Edit(start: start, end: end, text: text), first)
+        // 流式每片都是同一条的末尾多了几个字：和换之前一样的那一截不交给核心。
+        let same = Self.sharedLines(changedPart, text)
+        return (Edit(start: start + same, end: end, text: String(text.utf8.dropFirst(same)) ?? text), first)
+    }
+
+    /// 两段开头一样的有多少字节，退到一行的开头：切在一行中间的话，一个槽的地址可能被切成两半，宿主就认不出它了。
+    private static func sharedLines(_ old: String, _ new: String) -> Int {
+        var count = 0, lineStart = 0
+        for (a, b) in zip(old.utf8, new.utf8) {
+            guard a == b else { break }
+            count += 1
+            if a == UInt8(ascii: "\n") { lineStart = count }
+        }
+        return lineStart
     }
 
     /// 记下第几行写出来的键、行内图、每条消息的位置。
@@ -381,10 +395,17 @@ nonisolated struct AgentTranscriptDocument: Sendable {
     }
 
     /// 读屏的各项，按文档的顺序（顶上那一行、每一行、底下那一行）。消息的字这时才去掉 Markdown 标记。
-    func accessibilityEntries() -> [AccessibilityEntry] {
+    mutating func accessibilityEntries() -> [AccessibilityEntry] {
+        // 去标记要把整段过一遍：问过一次就记下，那一行重写了才再做。
+        for row in spoken.indices {
+            for item in spoken[row].indices where spoken[row][item].isMarkdown {
+                spoken[row][item].text = Markup.spoken(spoken[row][item].text)
+                spoken[row][item].isMarkdown = false
+            }
+        }
         var entries: [AccessibilityEntry] = []
         func add(_ piece: Spoken, id: String, range: Range<Int>) {
-            let text = piece.isMarkdown ? Markup.spoken(piece.text) : piece.text
+            let text = piece.text
             guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
             entries.append(AccessibilityEntry(id: id, range: range, role: piece.role, label: piece.label, text: text,
                                               key: piece.key))

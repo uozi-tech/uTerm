@@ -355,7 +355,7 @@ final class AgentTranscriptDocumentTests: XCTestCase {
             var bytes = Array(source.utf8)
             bytes.replaceSubrange(change.edit.start..<change.edit.end, with: Array(change.edit.text.utf8))
             source = String(decoding: bytes, as: UTF8.self)
-            let rebuilt = AgentTranscriptDocument(rows: AgentTranscriptLayout(items: items).rows, expanded: ["t1.open"],
+            var rebuilt = AgentTranscriptDocument(rows: AgentTranscriptLayout(items: items).rows, expanded: ["t1.open"],
                                                   edges: edges)
             XCTAssertEqual(source, rebuilt.markdown, "换完和整篇重拼的不一样")
             XCTAssertEqual(document.markdown, rebuilt.markdown)
@@ -369,6 +369,10 @@ final class AgentTranscriptDocumentTests: XCTestCase {
         var change = try apply(items)
         XCTAssertEqual(change.firstRow, 4)
         XCTAssertEqual(change.edit.start + change.edit.text.utf8.count, source.utf8.count, "最后一行一直换到末尾")
+        // 长到第二段：前面没变的几行不再交给核心。
+        items[4] = answer("a2", "流式多了几个字\n\n第二段")
+        change = try apply(items)
+        XCTAssertFalse(change.edit.text.contains("流式"), "没变的那一行又交了一遍：\(change.edit.text)")
         // 接上一条：从新的那一行起。
         items.append(call("t2"))
         change = try apply(items)
@@ -388,10 +392,23 @@ final class AgentTranscriptDocumentTests: XCTestCase {
     func testSlotIsAPlaceholderParagraph() {
         let layout = AgentTranscriptLayout(items: [answer("a1", "上面"), AgentTranscriptItem(id: "s", kind: .slot("tool:1")),
                                                    answer("a2", "下面")])
-        let document = AgentTranscriptDocument(rows: layout.rows)
+        var document = AgentTranscriptDocument(rows: layout.rows)
         XCTAssertTrue(document.markdown.contains("\n\n![](uterm-slot:tool%3A1)\n\n"), document.markdown)
         XCTAssertEqual(MarkdownSlotIndex(source: document.markdown).entries.map(\.id), ["tool:1"])
         XCTAssertFalse(document.accessibilityEntries().contains { $0.text.contains("uterm-slot") })
+    }
+
+    /// 一条的槽换成另一个编号、地址开头一样：换上去的是整条地址（切在地址中间的话，宿主认不出换上来的是哪个槽）。
+    func testEditNeverSplitsASlotAddress() throws {
+        func rows(_ slot: String) -> [AgentTranscriptLayout.Row] {
+            AgentTranscriptLayout(items: [answer("a", "上面"), AgentTranscriptItem(id: "s", kind: .slot(slot))]).rows
+        }
+        var document = AgentTranscriptDocument(rows: rows("tool:1"))
+        var index = MarkdownSlotIndex(source: document.markdown)
+        let edit = try XCTUnwrap(document.update(rows: rows("tool:12"))).edit
+        index.replace(start: edit.start, end: edit.end, with: edit.text)
+        XCTAssertEqual(index, MarkdownSlotIndex(source: document.markdown))
+        XCTAssertEqual(index.entries.map(\.id), ["tool:12"])
     }
 
     /// 一开始就展开（`startsOpen`）的调用：写出来就是展开的；收起后不论是只重写那几行（`update`）还是整份重建

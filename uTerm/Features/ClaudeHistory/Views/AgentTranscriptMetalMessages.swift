@@ -366,8 +366,7 @@ private struct AgentTranscriptMetalRepresentable: TranscriptViewRepresentable {
 
         /// 读屏的各项（`AgentTranscriptDocument.accessibilityEntries`）；聊天可以把某几项换个样子（你说的话是按钮）。
         func accessibilityEntries() -> [AgentTranscriptDocument.AccessibilityEntry] {
-            guard let document else { return [] }
-            let entries = document.accessibilityEntries()
+            guard let entries = document?.accessibilityEntries(), let document else { return [] }
             guard let transcript else { return entries }
             return entries.map { entry in
                 guard let itemID = document.rowID(atByte: entry.range.lowerBound),
