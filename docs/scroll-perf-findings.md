@@ -5,6 +5,13 @@
 > 隐藏终端照解析照重绘等）是旧引擎的，正文保留作历史。新引擎的读数见 `docs/ghostty-eval/`
 > （`measure-ios.md`、`measure-macos.md`、`migration-log.md`）。列表 / 表格部分不受影响。
 
+> **2026-12-19 说明：Markdown 的旧渲染器（SwiftUI 那一套：懒栈里一条一个视图、`NSTextView` 连选、逐格的表格、带顶栏的代码块，
+> 以及它的流式重解析与解析缓存）已从工程里删除。** 聊天（Mac 侧栏 Agent、终端 Agent、iOS Agent、两端控制台）、Code 会话记录、
+> 文件预览都是 markdown-core 画的一个 Metal 文档（`Features/Markdown/MarkdownDocument*.swift`、
+> `ClaudeHistory/Views/AgentTranscriptMetalMessages.swift`），连计划卡片里的字也是（按内容定高）。本文里那几段 Markdown 的读数、
+> 改法和「懒栈里的 Markdown 一律用 …」之类的规矩是旧渲染器的，正文保留作历史，提到的类型都已不在；新的读数在各探针的文件头
+> （`AgentMessageListCostTests`、`ConsoleChatDocumentTests`、`MarkdownPreviewCostTests`、iOS 的 `AgentChatProbeTests`）。
+
 每个视图一段：规模（含来源）、读数表、判定（A/B/C）、改法、前→后、探针类名。
 **判定只用结构判据与同轮相对比，绝对毫秒只打印。**
 
@@ -28,7 +35,7 @@
 | Agent 消息流 | `Agent/Views/AssistantView.swift`、`Terminal/Views/TerminalAgentView.swift` | B | 流式 1000 条：拍数 184 → 481 / 1500、文档高 1588044 → 307349pt | `AgentMessageListCostTests` | `e4a54ccd` |
 | **`MobileAgentChat`（iOS）** | `uTermMobile/Screens/Agent/MobileAgentChat.swift` + `Agent/Backend/AgentCommandExecutorSeam.swift` | B | 1000 条：文档高 2388073 → 447787pt（5.33×）、流式期单帧 p95 6.341 → 3.579ms、footprint 280 → 199MB；**拍数两臂都 0.94，桌面那条 2.61× 在 iOS 不成立** | `AgentChatProbeTests` | 本轮 |
 | Agent 会话历史下拉 | 同上两个文件 | B | 1000 条会话：取数 9.5 → 0.7ms、物化对象 1000 → 50 | `ManagementListScrollCostTests.testSessionDropdownFetchLimit` | `9f7779ac` |
-| 预览窗口 Markdown | ~~`MarkdownRenderer` → `MarkdownBlocks`~~ 2026-12-18 换成 Metal（`Markdown/MarkdownDocument.swift`，markdown-core） | B | 2.8MB / 50001 块：挂载 43740.6 → 887.0ms（分段）→ 46.1ms（Metal，整篇）；超预算 100% → 0.5% → 0.2% | `MarkdownPreviewCostTests` | `e4a54ccd` |
+| 预览窗口 Markdown | ~~`MarkdownRenderer` → 旧渲染器~~ 2026-12-18 换成 Metal（`Markdown/MarkdownDocument.swift`，markdown-core） | B | 2.8MB / 50001 块：挂载 43740.6 → 887.0ms（分段）→ 46.1ms（Metal，整篇）；超预算 100% → 0.5% → 0.2% | `MarkdownPreviewCostTests` | `e4a54ccd` |
 | 并行执行 · Shell 网格 | `ParallelRun/Views/ParallelShellGrid.swift` | B 已落地，**终局 C** | 24 台 × 1200 行追加期：p50 58.55 → 14.96ms、拍数 95 → 149 / 1250 | `ParallelRunScrollCostTests` | `b9f0c0f2` |
 | 并行执行 · AI 泳道 / 广播条 / 状态栏 | `ParallelAgentView.swift`、`ParallelRunChrome.swift` | **A，三处都不动** | 24 台泳道：滚动 p95 1.53ms、超预算 0% | 同上 | `b9f0c0f2` |
 | 全局端口转发窗口 | `PortForward/Global/GlobalForwardingWindowView.swift` | B | 1000 行：挂载 908.84 → 30.05ms、超预算 99.5% → 4.5%、NSView 6465 → 176 | `GlobalForwardingListCostTests` | `c2123c21`（+ `6d4a9953` 复量、`4d47cbfe` 统一 helper 路径） |
@@ -38,7 +45,7 @@
 | SSH config 导入复核表 | `Import/Views/SSHConfigImportView.swift` | B | 2000 行：挂载 432.1 → 4.6ms、hitTest 5566 → 260µs | 同上 | `50e7b533` |
 | **滚动期间的 hover（跨视图）** | `UAppKitBridge/ScrollHoverGate.swift` + 6 处接入 | B | 光标压在列表上滚：全局转发 1000 行 p50 10.00 → 3.74ms、超预算 73.5% → 5.5%、NSView 波动 46 → 2；欢迎页 2000 台 5.24 → 3.29ms、超预算 14.5% → 0.0% | `ScrollHoverGateProbeTests`（4 个类） | `18d48893`（+ `b959982f`） |
 | **行悬停：整表一个跟踪层（跨视图）** | `UAppKitBridge/RowHoverTracker.swift` + 5 处接入 | B | 光标压在列表上滚，**in/out 单帧 p50 比值** 欢迎页 1.15 → 1.01×、SFTP 1.32 → 1.01×、全局转发 2.27 → 0.98×（p50 −22% / −23% / −57%）；滚动期间行级 hover 事件 280~320 → 0 | `RowHoverTrackerProbeTests`（5 个类） | 本轮 |
-| **对话记录正文（Mac 的 Code 标签页 / 历史窗口，iOS 的历史会话标签）** | `ClaudeHistory/Views/AgentHistoryBrowser.swift`（`AgentTranscriptMarkdown`）、`uTermMobile/Screens/Workspace/ClaudeHistoryTab.swift`（`MTranscriptMarkdown`） | B | 120 条往回翻 4860pt：画面跳 16 次（单次最大 317pt）+ 整屏换 13 次 → 0 / 0；滚动中文档高变 11 次共 10437pt → 0；打开时文档高 4957 → 22751pt（改前是按空文档量的）；帧耗时两臂都在 0.4ms 以内（不是掉帧）；iOS 120 条往回翻跳 8 + 整屏换 13 → 0 / 0 | `ClaudeTranscriptScrollProbeTests`（Mac、iOS 各一个） | 本轮 |
+| **对话记录正文（Mac 的 Code 标签页 / 历史窗口，iOS 的历史会话标签）** | （2026-12 起整段一个 Metal 文档，下面这一格是当时的）`ClaudeHistory/Views/AgentHistoryBrowser.swift`（旧渲染器的记录皮肤）、`uTermMobile/Screens/Workspace/ClaudeHistoryTab.swift`（iOS 旧渲染器的记录视图） | B | 120 条往回翻 4860pt：画面跳 16 次（单次最大 317pt）+ 整屏换 13 次 → 0 / 0；滚动中文档高变 11 次共 10437pt → 0；打开时文档高 4957 → 22751pt（改前是按空文档量的）；帧耗时两臂都在 0.4ms 以内（不是掉帧）；iOS 120 条往回翻跳 8 + 整屏换 13 → 0 / 0 | `ClaudeTranscriptScrollProbeTests`（Mac、iOS 各一个） | 本轮 |
 | **uTermMobile 全端（iOS）** | `uTermMobile/**` + `Core/Models/ServerGrouping.swift` | B（10 处），**但只有一处有读数** | 2000 台 / 60 组「组名→台数」：47.882 → 0.852ms（56×）；其余 9 处是形态归因，iOS 无可用模拟器 runtime、平台组件未装，一条真窗口读数都没有 | `ServerGroupingTests` + `MobileRenderLintTests`（文本 lint） | 本轮 |
 | **终端屏 · 单会话输出压力（iOS）** | `uTermMobile/Screens/Terminal/*` | **A** | 1 会话 × 2000 行/秒 × 10s：单帧 p50 0.050ms、p95 5.751ms、超 8.33ms 0.0%、display 拍 599/600 | `TerminalScreenProbeTests` | 本轮 |
 | **终端屏 · 非活动会话仍全量渲染（iOS）** | 同上 | B | 4 会话各 2000 行/秒：单帧 p50 3.855 → 0.041ms、超 8.33ms 15.2% → 0.0%、主线程 CPU 6.771 → 5.910s，四片消费计数不变（不丢字节） | 同上 | 本轮 |
@@ -256,7 +263,7 @@ caffeinate -dimsu xcodebuild test-without-building \
 
 ### 二、试过并被数据推翻的路（别再走一遍）
 
-6. **`ChatCodeBlock` 的复制 `Button` → `onTapGesture` + 手工 AX**：hitTest **473 → 664µs**、
+6. **旧的聊天代码块视图 的复制 `Button` → `onTapGesture` + 手工 AX**：hitTest **473 → 664µs**、
    NSView **803 → 817**，命中不再早早落在真控件上，且「复制」二字在 `.textSelection`
    作用域里各多长一个 `SelectionTextField`。**已撤回**。→「Agent 消息流」反例表
 7. **分组一层无条件换 `LazyVStack`**：真实档 10 组 / 50 行 p95 **2.00 → 15.41ms**、
@@ -968,17 +975,17 @@ ForEach`，每行：双击 / 单击两个 `onTapGesture` + `onDrag` + `contextMe
 
   | 试过的 | 反向读数 |
   |---|---|
-  | `ChatCodeBlock` 的复制 `Button` 换成 `onTapGesture` + 手工 AX | hitTest **473 → 664µs**、NSView **803 → 817**。命中不再早早落在真控件上（与 uTable §五·八③ 同因）；而且整棵消息树套着 `.textSelection(.enabled)`，「复制」二字从按钮标签变成可选文本后，每个在屏代码块反而多长出一个 `SelectionTextField`。**已撤回**，只留 tooltip 门控那一半 |
+  | 旧的聊天代码块视图 的复制 `Button` 换成 `onTapGesture` + 手工 AX | hitTest **473 → 664µs**、NSView **803 → 817**。命中不再早早落在真控件上（与 uTable §五·八③ 同因）；而且整棵消息树套着 `.textSelection(.enabled)`，「复制」二字从按钮标签变成可选文本后，每个在屏代码块反而多长出一个 `SelectionTextField`。**已撤回**，只留 tooltip 门控那一半 |
   | 指望渲染窗口把「点开面板要等的那一下」也压下去 | 同一份 1000 条会话，上限 25 / 50 / 200 / ∞ 的挂载是 1335 / 1313 / 1132 / 839ms，而文档高度 7182 / 18913 / 53961 / 260001 —— 几何被钳住了，挂载没有。那 0.9~1.3s 在 `NSHostingView` 建树与首屏上，不在列表上 |
   | 照抄「整篇一个余弦」量满程甩动 | 改前臂 1.6M pt 的 `LazyVStack` 上跑 200 步满程余弦，**3.5 分钟没跑完、测试 runner 判超时重启**（uTable playbook §七「LazyVStack + 大跨度跳转」那条坑的复现）。改成 8 次顶↔底跳转后两轮读数**反向**（legacy p50 798.9 / windowed 91.9，复跑 77.7 / 2177.3），样本太少判为噪声，只保留「行程」这条结构判据 |
 
-- **`ChatCodeBlock` 的贡献**（1000 条档，同轮：有围栏代码块 vs 换成等长的缩进段落）：
+- **旧的聊天代码块视图 的贡献**（1000 条档，同轮：有围栏代码块 vs 换成等长的缩进段落）：
   挂载 **2.33×**（1100ms vs 472ms）、NSView **803 vs 635**、hitTest 1.27×、单帧 p50 1.31×、
   拍数 0.92。代码块那套「横向 `ScrollView` + `fixedSize` + 复制 `Button` + `.help` +
   `textSelection`」是消息流里最大的单块内容成本，但去掉按钮那条路已证伪（见上表）。
 - **探针类名**：`uTermTests/Features/Agent/AgentMessageListCostTests.swift`
   （`testMessageListMountAndScrollCost` / `testStreamingMainThreadCost` /
-  `testChatCodeBlockChromeContribution` / `testMountCostTracksWindowLimit` /
+  `（已删的代码块顶栏贡献探针）` / `testMountCostTracksWindowLimit` /
   `testFullRangeJumpCost` / `testReparseCostGrowsWithMessageLength`）；
   契约闸门 `uTermTests/Features/Agent/AgentMessageWindowTests.swift`。
 - **没做到的**：见文末「未决账」1 / 2 / 5。
@@ -1006,7 +1013,7 @@ ForEach`，每行：双击 / 单击两个 `onTapGesture` + `onDrag` + `contextMe
 - **没做到的**：**契约有损** —— 下拉不再列出第 50 条之前的历史会话。
   它是「最近用过的对话」的快速切换器，不是历史归档浏览器；真要翻旧会话得另开入口。
 
-### 预览窗口 Markdown（`uTerm/Features/Preview/MarkdownRenderer.swift` → `Views/Markdown/MarkdownBlocks.swift`）
+### 预览窗口 Markdown（`uTerm/Features/Preview/MarkdownRenderer.swift` → `Views/Markdown/旧渲染器的块视图.swift`）
 
 > 2026-12-18：文件预览换成 markdown-core 的 Metal 文档（`MarkdownDocument` → `MarkdownDocumentView`，与 Code 会话记录同一个宿主），
 > `MarkdownRenderer`、`MarkdownBlockWindow`、「继续渲染」都删了。核心只排看得见的那一屏、其余估高：真实档打开 23.0ms，
@@ -1032,17 +1039,17 @@ ForEach`，每行：双击 / 单击两个 `onTapGesture` + `onDrag` + `contextMe
   已经把这里的 `LazyVStack` 换回 `VStack`，`MarkdownRendererTests`
   `.testMarkdownPreviewCoalescesParsingAndUsesStableBlocks` 至今钉着这条；
   「外层 `LazyVStack` 只对顶层块」这条处方与该历史结论冲突，按历史结论办。
-  改成**分段渲染**：`MarkdownBlocks` 加一个 `maxBlocks`（默认 `.max`，不裁）与一个
+  改成**分段渲染**：旧渲染器的块视图 加一个 `maxBlocks`（默认 `.max`，不裁）与一个
   「还剩几块」的尾巴回调；`MarkdownRenderer` 首屏挂 800 块，底部「继续渲染（还有 N 块）」，
   换文件时收回第一段。600 块的真实档一次就挂完 —— 常规文件完全无感（比值 0.96~1.00）。
 - **前→后**（极端档，同轮）：挂载 **43740.6 → 887.0ms（49×）**、拍数 **22 → 298（13.6×）**、
   单帧 p50 **238.6 → 6.275ms**、超预算 **100% → 0.5%**、hitTest **142289 → 1761µs（81×）**、
   文档高度 2359832 → 37736pt、RSS **11292 → 479MB**。真实档两臂在噪声内。
 - **`isStreaming` 写死 `true` —— 量不出问题，不改**：`.preview` 的
-  `usesChatCodeBlock == false`，`MarkdownBlocks` 只把这个标志传给 `ChatCodeBlock`，
+  `（聊天代码块开关） == false`，旧渲染器的块视图 只把这个标志传给 旧的聊天代码块视图，
   预览根本不走那条分支；对预览的渲染结果零影响。改它反而要动一条现存的锁定断言。
   闸门 `MarkdownPreviewCostTests.testStreamingFlagIsInertForPreviewSkin`。
-- **表格逐格 `MDInlineView`**：极端档里那张 200×6 的表在分段臂里落在第一段之外，
+- **表格逐格 逐格的行内视图**：极端档里那张 200×6 的表在分段臂里落在第一段之外，
   单独的表格成本没有分离出来（见未决账 6）。
 - **探针类名**：`uTermTests/Features/Preview/MarkdownPreviewCostTests.swift`；
   语义闸门 `uTermTests/Features/Agent/AgentMessageWindowTests.swift` 的
@@ -1805,7 +1812,7 @@ false），把「新建一行」的账又抬回来 —— 实测 200 步滚动�
 
 - **症状**（用户录屏，5.6 秒 288 帧）：往回翻一份长对话，画面在几处之间来回跳、滚动条滑块大幅跳。逐帧找相邻两帧的纵向位移：
   1.16s、3.62s、4.39s 三处整屏换到别处（最佳对齐误差 > 15，前后两帧内容对不上），其中 3.62s 那次一下到了对话末尾。
-- **原因**：行里的 Markdown 用 `StreamingMarkdownView`，它在 `onAppear` 里才解析。`LazyVStack` 给没出现过的行量高时
+- **原因**：行里的 Markdown 用 旧的流式 Markdown 视图，它在 `onAppear` 里才解析。`LazyVStack` 给没出现过的行量高时
   文档是空的（几乎 0 高），整份对话的高度只量出实际的五分之一（120 条：4957 vs 22751pt）；往回翻时行一出现才长到真实高度，
   文档高度在滚动中一次变几百点，视口里的内容跟着跳。**不是掉帧**：两臂每个事件之后交付布局 + 绘制都在 0.4ms 以内。
 - **读数**（`testScrollFollowsFingersWithoutJumps`，30 轮 / 120 条，760×620，打开停在底部，12 拨往回 + 12 拨往下，
@@ -1822,14 +1829,14 @@ false），把「新建一行」的账又抬回来 —— 实测 200 步滚动�
   打开（`testMountCost`，每次新文字，单跑，前后交替两轮）：120 条首屏 154.2 / 100.5 → 66.2 / 70.0ms、到停稳主线程 CPU
   318.9 / 374.7 → 249.6 / 289.6ms；400 条首屏 119.3 / 55.4 → 31.5 / 30.3ms、CPU 226.0 / 124.2 → 128.4 / 140.9ms。
   同步解析多出的钱被省掉的「出现后再解析、再重排」抵掉了，不变差。
-- **改法**：`AgentTranscriptMarkdown` 在 body 里同步取解析结果（`MarkdownDocumentCache.transcript`，512 段，按全文为键），
-  第一次量高就是对的。跟随最新（`AgentTranscriptTailFollow`）、锚点、懒栈都没动。
+- **改法**：旧渲染器的记录视图 在 body 里同步取解析结果（旧渲染器的解析缓存，512 段，按全文为键），
+  第一次量高就是对的。跟随最新（当时的跟随最新）、锚点、懒栈都没动。
 - **夹具上的坑**：
   - 合成的惯性事件（momentumPhase）SwiftUI 的滚动视图不认，实测一点不动，探针只发 began / changed / ended。
   - 只看 clip view 的偏移量不到抖：文档改高时 SwiftUI 有时把坐标补一大截（画面照旧跟手），有时不补（画面跳），
     所以判据是截图位移，坐标只打印。按 `.textSelection` 的交互层视图位置对位移也不行：短行一样高，投票会投错。
   - 生成的假对话每轮结构一样，截图签名（每行墨量）分不清只差数字的两屏，比对只用在相邻两次采样之间。
-- **iOS 同病**（`uTermMobile/Screens/Workspace/ClaudeHistoryTab.swift`，`MStreamingMarkdown` 也在 `onAppear` 才解析）：
+- **iOS 同病**（`uTermMobile/Screens/Workspace/ClaudeHistoryTab.swift`，iOS 旧的流式 Markdown 视图 也在 `onAppear` 才解析）：
   `uTermMobileTests/Probes/ClaudeTranscriptScrollProbeTests`，390×760、120 条、每 16ms 把 `contentOffset` 往回挪 60pt
   共 100 步再往下 100 步，每步截图比对（不走手势）。真机 iPhone 18 Pro Max（改后 / 改前 / 改后）与 iPhone 18 Pro 模拟器
   （改后 / 改前交替两轮）：
@@ -1842,18 +1849,18 @@ false），把「新建一行」的账又抬回来 —— 实测 200 步滚动�
   | 改后 · 模拟器 | 27083pt | 0 / 0；0 / 0 | 0 | 319.0 / 281.9ms |
 
   往下翻改后两处都是 0 / 0（改前往回翻时内容长高、偏移被拽到靠底，往下翻只走得动几百点，不可比）。
-  改前偏移会被一下拽走一万多点（3496 → 14992），画面整屏换掉。改法同 Mac：`MTranscriptMarkdown` 在 body 里同步取
-  `MarkdownDocumentCache.transcript`（缓存挪到了两端共享的 `StreamingMarkdownRenderer.swift`，两端用同一份）。
+  改前偏移会被一下拽走一万多点（3496 → 14992），画面整屏换掉。改法同 Mac：iOS 旧渲染器的记录视图 在 body 里同步取
+  旧渲染器的解析缓存（缓存挪到了两端共享的 旧的流式渲染器文件，两端用同一份）。
 
 - **控制台聊天同病**（2026-11-28 用户报：Code 标签页里控制台的聊天滚动时滚动条跳变）：`Console/Views/ConsoleChatView.swift`、
-  `ConsoleCardViews.swift` 的 Claude 回复、计划卡片说明与草稿用的是 `StreamingMarkdownView`（`onAppear` 才解析）。
+  `ConsoleCardViews.swift` 的 Claude 回复、计划卡片说明与草稿用的是 旧的流式 Markdown 视图（`onAppear` 才解析）。
   `ConsoleChatScrollTests`（60 轮长回复，760×620，打开停在底部，往回翻 12 拨）：改前打开时文档 15373pt、往回翻中改高 6 次
-  到 28565pt；改后打开就是 28316pt、改高 0 次。改法同上：换成 `AgentTranscriptMarkdown`。**懒栈里的 Markdown 一律用
-  `AgentTranscriptMarkdown`（或同样在 body 里同步取 `MarkdownDocumentCache` 的写法），别用 `StreamingMarkdownView`**——
+  到 28565pt；改后打开就是 28316pt、改高 0 次。改法同上：换成 旧渲染器的记录视图。**懒栈里的 Markdown 一律用
+  旧渲染器的记录视图（或同样在 body 里同步取 旧渲染器的解析缓存 的写法），别用 旧的流式 Markdown 视图**——
   后者只适合正在流式输出、不在懒栈里的那一条。
 
 - **懒栈的行里放 AppKit 视图：放叠加层，别放进布局**（2026-12-07，Mac 的记录、控制台聊天改成文字能连着选，
-  `Preview/Views/Markdown/MarkdownSelectableText.swift`）。连着的文字块排进一个 `NSTextView`，高度由一个不带子视图的
+  旧渲染器的连选文本视图）。连着的文字块排进一个 `NSTextView`，高度由一个不带子视图的
   `Layout` 拿拼好的富文本当场排出来（TextKit，和文本视图同一种容器配置），文本视图挂在它的 `.overlay` 里。
   一开始文本视图是这个 `Layout` 的子视图（高度同样由 `Layout` 算、每次量出来都一样）：`ConsoleChatScrollTests`
   往回翻 4860pt 文档高变 8～11 次（打开时 29799pt 与原来相同）。日志里每一段被量了两三遍——`NSViewRepresentable` 的视图在
@@ -2109,7 +2116,7 @@ Agent 屏这一块结清了）。宿主 iOS 26.5 模拟器（iPhone 17 Pro，**m
 12%（184/1500），渲染窗口抬到 32%（481/1500，2.61×）。iOS 这边**两臂的渲染循环
 都跑满 0.94**，拍数比值 **1.00×**；两臂 30 秒都收满 600 块 / 14326 字符，
 一块不落。也就是说 **iOS 的 Agent 流式没有被挂载条数拖垮** —— 原因大概率是
-`MStreamingMarkdown` 的 100ms 重解析节流 + `LazyVStack` 真回收 + 移动端窗口只有
+iOS 旧的流式 Markdown 视图 的 100ms 重解析节流 + `LazyVStack` 真回收 + 移动端窗口只有
 390×700（在屏行数少），但这只是推断，没有单独量证。
 
 窗口在 iOS 上买到的是另外三样，都在同轮里稳定复现：
@@ -2163,7 +2170,7 @@ footprint **280.1 → 198.5MB**。滚动读数与 hitTest 在噪声内
   `testSessionHistoryMenuOpenCost`）。
 - **没做到的**：
   - 「iOS 流式为什么不被挂载条数拖垮」只有推断，没有拆账（没有单独量
-    `MStreamingMarkdown` 节流 / `LazyVStack` 回收各占多少）。
+    iOS 旧的流式 Markdown 视图 节流 / `LazyVStack` 回收各占多少）。
   - 屏幕里那张真卡片的 body 求值次数量不到（在 `LazyVStack` 深处、
     `messageRow(_:)` 内联构造），只能用同源的 `ToolCardProbeHost` 代测。
   - `Menu` 的点开手势在 unit test bundle 里合成不了，菜单读数是「内容视图直接挂载」
@@ -2379,13 +2386,13 @@ hitTest 不随会话数涨（非活动片 `allowsHitTesting(false)`），切 tab
    `jump-max` 两轮都稳定在 3.6~4.1s，说明「一跳跨几十屏」这件事本身很贵。
    量它需要一把不会把宿主挂死的尺（当前的 8 跳版本已经是妥协）。
 3. **2.8MB 文档的 `Document(parsing:)` 是主线程上的 0.57~0.63s**，分段没有动它 ——
-   分段只省了「建视图」，没省「解析」。挪到后台要改 `StreamingMarkdownRenderer` 的
+   分段只省了「建视图」，没省「解析」。挪到后台要改 旧的流式渲染器 的
    `@MainActor` 假设。
 4. **预览真实档的 hitTest 1.3ms 偏高**（对照：`ProbeSmokeTests` 的纯 `Text` 行是 121µs），
    两臂相同、不随分段变化，没有归因。
-5. **`ChatCodeBlock` 仍占消息流 2.33× 的挂载**，而「去掉 `Button`」那条路已经证伪。
+5. **旧的聊天代码块视图 仍占消息流 2.33× 的挂载**，而「去掉 `Button`」那条路已经证伪。
    下一个候选只剩「让代码块本身构造变便宜」（例如落定后才挂横向 `ScrollView`），未量。
-6. **表格（逐格 `MDInlineView`）的单独成本没有分离**。造数据时表落在极端档第一段之外，
+6. **表格（逐格 逐格的行内视图）的单独成本没有分离**。造数据时表落在极端档第一段之外，
    要单独一档「只有大表」的文档才量得到。
 
 ### 其余视图仍开着的账（索引）

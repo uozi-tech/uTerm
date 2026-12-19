@@ -28,12 +28,15 @@ uTerm 是**原生多语言**项目：源语言简体中文，同时完整支持 
 - `vendor/kcp`：上游 `skywind3000/kcp` 2.1.1，纯 C 的可靠重传（公网直连上跑控制消息和终端，视频不走它），MIT，代码未改。vendor 的原因同上。两端版本不同可能不兼容，升级算协议变更，见 `vendor/kcp/UTERM-PATCHES.md`。
 - `vendor/uterm-zstd`：上游 `facebook/zstd` v1.5.7，**只有解压部分**（`lib/common` + `lib/decompress` 里解压用的 9 个 `.c` 与头文件，arm64 代码段约 63 KB），BSD，代码未改（`MANIFEST.sha256` 逐个核对）。vendor 的原因：Codex CLI 把 7 天没动过的会话记录压成 `.jsonl.zst`，「历史会话」要在 App 里解开，Apple 的 Compression 框架没有 zstd，依赖闭包里也没有。手写 `Package.swift`（product `CZstd`）接进两个 App。升级见 `vendor/uterm-zstd/UTERM-PATCHES.md`。目录不能叫 `zstd`（与 uTable 的远程 `facebook/zstd` 包身份冲突，`uozi.xcworkspace` 解析失败）。
 - `vendor/markdown-core`：上游 `pluk-inc/markdown-preview`（MIT）的 `markdown-core/` 子目录，钉在 `137c73c7`（2026-12-11）：Odin 写的
-  Markdown 核心（md4c 解析 + CoreText 排版 + Metal 画字，C 接口 `include/mdcore.h`，模块 `MDCore`）。两端 Code 标签页的会话记录、Markdown 文件预览都整篇画成一个 Metal 文档。
+  Markdown 核心（md4c 解析 + CoreText 排版 + Metal 画字，C 接口 `include/mdcore.h`，模块 `MDCore`）。App 里所有的 Markdown 都是它画的（2026-12-19 起旧的 SwiftUI 渲染器
+  已删）：两端 Code 标签页的会话记录、Markdown 文件预览、聊天（Mac 侧栏 Agent、终端 Agent、iOS Agent、两端控制台；整段对话一个
+  文档，一打开交最近 400 条、往上翻再往前接，`ChatTailWindow`）、控制台计划卡片里的字（按内容定高，`MarkdownDocument(fitsContent:)`）。
   通用的宿主视图只有一个名字 `MarkdownDocumentView`，两端各一份、接口相同（Mac `uTerm/Features/Markdown/MarkdownDocumentView.swift`，
   mac-only；iOS `uTermMobile/Screens/Markdown/MarkdownDocumentView+iOS.swift`），画帧循环、样式（`MarkdownDocumentStyle`，含代码高亮）、
   图片（`MarkdownDocumentImages`）、核心调用（`MarkdownCoreHandle`）、大纲（`MarkdownOutline`）两端共用，都在 `uTerm/Features/Markdown/`；
-  **别再复制一份宿主**，用处不同的东西（行内图、读屏分项、跟着末尾）经它的配置接。会话记录是它的一层子类 `AgentTranscriptMetalView`
-  （两端共用）加 SwiftUI 那一层 `AgentTranscriptMetalMessages`；文件预览是 `MarkdownDocument`（SwiftUI 那一层，两端共用）。只取编译要的部分（测试、对照工具、跑分不取，`scripts/sync-markdown-core.sh` 同步）；公式排版的预编 Rust 库
+  **别再复制一份宿主**，用处不同的东西（行内图、读屏分项、跟着末尾）经它的配置接。会话记录与聊天是它的一层子类 `AgentTranscriptMetalView`
+  （两端共用）加 SwiftUI 那一层 `AgentTranscriptMetalMessages`（喂它的是 `AgentTranscriptFeed`：记录、`AgentChatFeed`、`ConsoleChatFeed`；
+  **一份协调器、一份宿主，别为某个聊天再复制一份**）；文件预览与卡片里的一段字是 `MarkdownDocument`（SwiftUI 那一层，两端共用）。只取编译要的部分（测试、对照工具、跑分不取，`scripts/sync-markdown-core.sh` 同步）；公式排版的预编 Rust 库
   `pkg/ratex/lib/libmdcore_math.a` 照上游原样带着（双架构，编时只取 arm64）。**二进制不进版本库**：`make mdcore`（`scripts/fetch-mdcore.sh`，
   自测 `scripts/fetch-mdcore.test.sh`）按 `vendor/markdown-core/MDCORE.lock` 从 `UTERM_MDCORE_ARTIFACTS` 取 zip、核 sha256、解到
   `Packages/MarkdownCore/BinaryTarget/MDCore.xcframework`；取不到 zip、或源码和出 zip 时的不一样（清单的 `source_sha256`）就用 Odin 现编
@@ -42,7 +45,7 @@ uTerm 是**原生多语言**项目：源语言简体中文，同时完整支持 
   `make build` / `archive` / `test*` / `archive-mobile` / `gallery` 都先依赖它。Swift 侧是本地包 `Packages/MarkdownCore`（`import MarkdownCore`
   转出 `MDCore`），**只链进两个 App（`uTerm`、`uTermMobile`）**，测试 target 不声明它（同 USSHStack 的理由），用宿主 App 里的那份。
   它带的 Rust `compiler_builtins` 和 GhosttyKit 里 Zig 的 compiler-rt 有 177 个同名内建函数，都是 weak / private extern，链接不冲突；
-  md4c 的公开符号由上游 `build.sh` 改名成 `mdcore_*`，和 swift-markdown 的 cmark 不撞。补丁清单、升级步骤、合规见
+  md4c 的公开符号由上游 `build.sh` 改名成 `mdcore_*`（工程里已不再有 swift-markdown，改名也免得和别的包里的 cmark 撞）。补丁清单、升级步骤、合规见
   `vendor/markdown-core/UTERM-PATCHES.md`，编法见同目录的 `BUILD.md`。
 
 ### SSH 栈（USSHKit / USSHCore / NIOSSH）在 uAppKit 里
@@ -104,7 +107,7 @@ swift-asn1 / BigInt / swift-log / swift-collections 的 DequeModule——链进 
 - **写法**：共享文件不裸用 AppKit / UIKit（需要时 `#if canImport(AppKit)`，如 `TerminalPlatformColor`）；
   模块默认 `@MainActor`，纯值类型、纯函数、`static let` 表标 `nonisolated`。iOS 没链 UPaneGroups。
 - **有意差异做成参数**，不要按平台复制一份：如 `ParallelRunModel` 的 `approval` / `hostLabel`、`HostAvatar` 的
-  `defaultSize` / `monogramScale`（按 `#if os(macOS)` 取默认值）、`StreamingMarkdownRenderer` 的可选项、
+  `defaultSize` / `monogramScale`（按 `#if os(macOS)` 取默认值）、
   `AppLockPreference.defaultValue`（mac 开 / iOS 关）。iOS 侧残留的旧名（`ParallelRunController`、`PLine` 等）
   只是 typealias / 转发壳，新代码直接用共享名，别往壳里加实现。
 - **各模块的共享落点**（新增同类逻辑往这里放）：
@@ -200,8 +203,8 @@ swift-asn1 / BigInt / swift-log / swift-collections 的 DequeModule——链进 
     （要真机样本）平时跳过，文件头写了怎么喂。`provider-testserver/` 是只照协议文档写的 Go 参考端（独立模块，`GOWORK=off`，只供测试）：
     `make test-provider-server` 跑它的自测，`make test-provider-e2e` 起它并把网关、局域网、两种中继、打洞、续期六种配置各跑一遍互通用例。
   - 快捷命令 / 并行执行 / Agent：`QuickCommandLogic` + `QuickCommandStore`；`ParallelRunModel` / `ParallelRunTypes` /
-    `ParallelCommandExecuting`（两端同一个状态机）；`AgentComposerSupport`、`TailScrollCoalescer`、
-    `StreamingMarkdownRenderer`；模型服务选择 `AIProvider.active(in:id:)`。
+    `ParallelCommandExecuting`（两端同一个状态机）；`AgentComposerSupport`、`TailScrollCoalescer`；聊天的文档
+    `AgentChatFeed` / `ConsoleChatFeed`（见上面「Vendored 依赖」的 markdown-core）；模型服务选择 `AIProvider.active(in:id:)`。
   - 外壳：启动引导 `App/AppBootstrap`（`startCore` = CloudKit 订阅 → 建容器 → 共享偏好 → 局域网；`finishCore` =
     应用锁 → 拉共享偏好；**顺序不要动**，平台专属步骤留在各自 `App.init` 两段之间）；`ModelRegistry`、
     `CloudKitSyncStatus`、`AppLockPreference` / `AppLockModel`、`LANSyncCoordinator`（含接收端激活）。
@@ -214,9 +217,8 @@ swift-asn1 / BigInt / swift-log / swift-collections 的 DequeModule——链进 
   翻成断开并持续监听；iOS 首个事件就停）；CLI 的 `injectInput` 仍直接 `await backend.write`
   （要等写入落地，不能进输入队列）；`StartupMaintenance.run` 两端时机不同，各留在入口。端口转发与 CLI 控制通道的
   钥匙串仍在主线程同步读（会话屏障要求同步创建）。
-  记录与控制台聊天里的 Markdown（`AgentTranscriptMarkdown`）：Mac 上连着的文字块排进一个文本视图，选中能跨段落、
-  列表项（`MarkdownSelectableBlocks`，只 Mac；文本视图要放在叠加层里，原因见 `docs/scroll-perf-findings.md`
-  「懒栈的行里放 AppKit 视图」），iOS 还是一块一个 `Text`（`MarkdownBlocks`）。流式的侧栏对话两端都是 `MarkdownBlocks`；文件预览两端都是 Metal（`MarkdownDocument`）。
+  Markdown 两端都是 markdown-core 的 Metal 文档（宿主视图各一份、接口相同，见「Vendored 依赖」）；还分开的只有宿主里
+  平台自己的那部分（Mac 的滚轮与滚动条、iOS 的手势、编辑菜单与键盘收起）。
   终端换引擎之后：输出泵、影子终端、镜像快照、程序状态是两端同一份。还分开的是
   **surface 什么时候吃字节**——Mac 的 surface 建好后不销毁，切走标签也照吃；iOS 只在 App 在前台且 surface 报出了和视图一致的
   网格时吃，隐藏 60 秒放掉 surface、露出来重建再回放（`SurfaceGridGate`）；Mac 对应的是 `surfaceGrid` + `holdsGridReports`。

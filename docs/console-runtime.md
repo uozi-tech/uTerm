@@ -223,8 +223,9 @@ holder 里）。菜单「文件 › 打开控制台」⌥⌘K 切到 Code 标签
 - **历史列表不重复**：桥接从 `~/.claude/sessions/<父进程 pid>.json`（Claude Code 给每个活着的会话写的）读出所在会话的 ID，
   在 `hello` 里报（`ConsoleBridgeHello.session`，`/clear` 换了 ID 再报），聊天记录里记下（`ConsoleChatArchive.sessionIDs`，
   最近 200 个）。Code 标签页把这些会话从历史列表里藏掉（`AgentHistoryModel.hiddenSessionIDs`）。
-- **聊天**：消息用 `AgentTranscriptMarkdown` 画（在 body 里同步取解析缓存：懒栈第一次量高就对，往回翻滚动条不跳，
-  `ConsoleChatScrollTests`；别换回 `StreamingMarkdownView`），记录与输入框最宽 760pt 居中；附件图片直接画缩略图（不放大小图），其他文件
+- **聊天**：整段一个 Metal 文档（`ConsoleChatFeed` + `AgentTranscriptMetalMessages`，markdown-core 画；几条消息的字能一起选，
+  卡片、附件、你的消息下面那一行是嵌在文档里的原生视图；一打开交最近 400 条，往上翻再往前接；`ConsoleChatDocumentTests`、
+  `ConsoleChatScrollTests`），计划卡片里的字是按内容定高的 Metal 文档（`MarkdownDocument(fitsContent:)`），记录与输入框最宽 760pt 居中；附件图片直接画缩略图（不放大小图），其他文件
   一枚卡片，点开用默认 App；输入框能拖入、选附件。计划卡片标题旁是处理进度，每项一行「详情」在左、「其他 / 跳过 / 批准」
   在右，有争议的项不给批准（下面一行说明，Claude 解除后批准回来）；带选项的项在摘要下面竖排一个选项一个整宽按钮（标题 + 一行后果，建议的那个强调色带「建议」，按下即定，
   选过之后只留「选了「…」」一行），选项最后一行是「其他」（自己写怎么处理，写过之后只留「你的答复」），右边只剩「跳过」；
