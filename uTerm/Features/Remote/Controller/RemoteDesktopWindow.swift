@@ -880,7 +880,6 @@ struct RemoteDesktopContent: View {
     /// 配对 Mac 的目录（仅 `RemoteDesktopWindowView` 注入，用于「以独立 App 投射」）；
     /// `ProviderViewerWindow` 复用本视图时不注入它，必须按可选值读取，否则挂载即崩。
     @Environment(RemoteMacDirectory.self) private var directory: RemoteMacDirectory?
-    @AppStorage(DefaultsKey.remoteDesktopIndependentDockApp) private var independentDockAppPref = true
 
     @State private var note: String?
     @State private var noteTask: Task<Void, Never>?
@@ -907,13 +906,9 @@ struct RemoteDesktopContent: View {
     @State private var authPassword = ""
     @State private var authWorking = false
     @State private var authError: String?
-    /// 「只看一个窗口」的弹层和它的内容。
+    /// 窗口墙开着（全屏时顶栏跟着留在屏幕上）。
     @State private var pickingWindow = false
-    /// 弹层里换到「窗口选项」那一页（点齿轮进、点返回出）。
-    /// 「打开 App」面板；nil = 没开着。
-    @State private var appLauncher: RemoteAppLauncher?
-    @State private var appLaunchTask: Task<Void, Never>?
-    /// 面板收起时把键盘焦点还给画布，接着打字就进那台 Mac。
+    /// 窗口墙收起时把键盘焦点还给画布，接着打字就进那台 Mac。
     @State private var canvasFocusToken = 0
     /// 放大镜：点一下换一档（画布自己记倍数，这里只留着给按钮高亮）。
     @State private var zoomStepToken = 0
@@ -927,7 +922,7 @@ struct RemoteDesktopContent: View {
     }
 
     private var showsFullScreenBar: Bool {
-        fullScreenBarVisible || pickingWindow || appLauncher != nil || session.state != .streaming
+        fullScreenBarVisible || pickingWindow || session.state != .streaming
     }
 
     private var showsNativeHoverPill: Bool {
@@ -964,7 +959,6 @@ struct RemoteDesktopContent: View {
                 stateOverlay
                 lockOverlay
                 authPromptOverlay
-                appLauncherOverlay
             }
             .onGeometryChange(for: CGSize.self) { $0.size } action: { size in
                 canvasSize = size
@@ -1320,37 +1314,20 @@ struct RemoteDesktopContent: View {
     }
 
     private func promoteToIndependentDockApp(macID: String, windowID: UInt32) {
-        guard let dir = directory else { return }
-        let appHint = session.info?.appName ?? session.info?.windowTitle ?? "Remote App"
-        let appPID = session.info?.appPID
-        let appBundleID = session.info?.appBundleID
-        let titleHint = session.info?.windowTitle
-        let sizeHint = session.info.map { CGSize(width: $0.displayWidth, height: $0.displayHeight) }
+        guard let directory else { return }
+        let info = session.info
+        let window = RemoteDesktopWindowSummary(id: windowID, app: info?.appName ?? info?.windowTitle ?? "", title: info?.windowTitle ?? "",
+                                                width: info?.displayWidth ?? 960, height: info?.displayHeight ?? 640,
+                                                pid: info?.appPID, bundleID: info?.appBundleID)
         // 若当前处于独占全屏（`.statusBar` 层级），先退出独占全屏避免把新弹出的代理窗口盖住。
         if isExclusiveFullScreen {
             isExclusiveFullScreen = false
             resetFullScreenBarTasks()
         }
         let dismiss = onDismissWindow
-        let openWin = openWindow
         model.close()
         dismiss?()
-        Task {
-            let ok = await RemoteWindowProxyHub.shared.openProxy(
-                macID: macID,
-                windowID: windowID,
-                appNameHint: appHint,
-                appPIDHint: appPID,
-                appBundleIDHint: appBundleID,
-                windowTitleHint: titleHint,
-                initialSizeHint: sizeHint,
-                directory: dir,
-                onBringBack: { openWin(value: $0) }
-            )
-            if !ok {
-                openWin(value: RemoteDesktopWindowID(macID: macID, windowID: windowID))
-            }
-        }
+        openWindow.openRemoteWindow(window, macID: macID, directory: directory, forcesDockApp: true)
     }
 
     // MARK: - 顶栏
@@ -1499,11 +1476,6 @@ struct RemoteDesktopContent: View {
                         presentWindowWall()
                     }
                 }
-                if session.supportsApps {
-                    barButton("square.grid.2x2", active: appLauncher != nil, help: String(localized: "打开 App")) {
-                        if appLauncher == nil { openAppLauncher() } else { closeAppLauncher() }
-                    }
-                }
                 if session.canControl {
                     barButton("command", active: sendSystemShortcuts,
                               help: sendSystemShortcuts
@@ -1609,26 +1581,23 @@ struct RemoteDesktopContent: View {
     /// 格子上的箭头（或 ⌘↩）= 另开一扇窗口看。
     private func presentWindowWall() {
         pickingWindow = true
-        var options = [RemoteWindowWallExtras.Option(id: "fit", title: "适应屏幕大小", detail: "结束后恢复原尺寸",
-                                                     isOn: windowOptionBinding($fitsWindow))]
+        var options = [RemoteWindowWallActions.Option(id: "fit", title: "适应屏幕大小", detail: "结束后恢复原尺寸",
+                                                      isOn: windowOptionBinding($fitsWindow))]
         if session.supportsWindowFront {
             options.append(.init(id: "front", title: "保持在最前", detail: "会打断 Mac 前的使用者", isOn: windowOptionBinding($keepsWindowFront)))
         }
         if session.supportsWindowInput {
             options.append(.init(id: "input", title: "独立键鼠", detail: "不移动 Mac 的指针", isOn: windowOptionBinding($independentWindowInput)))
         }
-        var extras = RemoteWindowWallExtras(currentWindowID: session.windowID, options: options)
-        if session.supportsApps { extras.onOpenApp = { openAppLauncher() } }
-        if session.supportsMultiStream, macID != nil {
-            extras.onOpenInNewWindow = { openInNewWindow($0) }
-        }
-        let client = self.client
-        RemoteWindowWallPanel.present(model: RemoteWindowWallModel(connect: { client }), over: NSApp.keyWindow, extras: extras,
-                                      onPick: { chooseWindow($0.id) }, onOpenScreen: { chooseWindow(nil) },
-                                      onDismiss: {
-                                          pickingWindow = false
-                                          canvasFocusToken += 1
-                                      })
+        RemoteWindowWallPanel.present(
+            RemoteWindowWallModel(client: client, offersApps: session.supportsApps), over: NSApp.keyWindow,
+            actions: .init(current: session.windowID.map { .window($0) } ?? .screen, options: options,
+                           onPick: { chooseWindow($0.id) }, onOpenScreen: { chooseWindow(nil) },
+                           onOpenInNewWindow: session.supportsMultiStream && macID != nil ? { openInNewWindow($0) } : nil,
+                           onDismiss: {
+                               pickingWindow = false
+                               canvasFocusToken += 1
+                           }))
     }
 
     /// 选项一改就按新的重开这个窗口的流。
@@ -1647,81 +1616,10 @@ struct RemoteDesktopContent: View {
             isExclusiveFullScreen = false
             resetFullScreenBarTasks()
         }
-        let launchStandalone: @MainActor () -> Void = {
-            if independentDockAppPref, let dir = directory {
-                Task {
-                    let ok = await RemoteWindowProxyHub.shared.openProxy(
-                        macID: macID,
-                        windowID: window.id,
-                        appNameHint: window.app,
-                        appPIDHint: window.pid,
-                        appBundleIDHint: window.bundleID,
-                        windowTitleHint: window.title,
-                        initialSizeHint: CGSize(width: window.width, height: window.height),
-                        directory: dir,
-                        onBringBack: { openWindow(value: $0) }
-                    )
-                    if !ok {
-                        openWindow(value: RemoteDesktopWindowID(macID: macID, windowID: window.id))
-                    }
-                }
-            } else {
-                openWindow(value: RemoteDesktopWindowID(macID: macID, windowID: window.id))
-            }
-        }
-        // 若当前主窗口正在看这同一个 App 窗口，先切回整屏再弹出独立窗口，避免被新窗口挤掉。
-        if !model.isStandaloneWindow, session.windowID == window.id {
-            let keepFront = keepsWindowFront
-            let independent = independentWindowInput
-            Task {
-                await session.switchWindow(to: nil, fit: nil, keepFront: keepFront, independentInput: independent)
-                launchStandalone()
-            }
-        } else {
-            launchStandalone()
-        }
-    }
-
-    // MARK: - 打开 App
-
-    /// 盖在画面上的「打开 App」面板；点面板外面收起。画面停了（断线、锁屏后失去控制）也收起。
-    @ViewBuilder private var appLauncherOverlay: some View {
-        if let appLauncher {
-            ZStack(alignment: .top) {
-                Color.black.opacity(0.25)
-                    .contentShape(Rectangle())
-                    .onTapGesture { closeAppLauncher() }
-                RemoteAppLauncherPanel(launcher: appLauncher, onChoose: openApp, onClose: closeAppLauncher)
-                    .padding(.horizontal, 20)
-                    .padding(.top, max(20, min(90, canvasSize.height * 0.12)))
-                    .padding(.bottom, 20)
-            }
-            .onChange(of: session.supportsApps && session.state == .streaming) { _, usable in
-                if !usable { closeAppLauncher() }
-            }
-        }
-    }
-
-    private func openAppLauncher() {
-        pickingWindow = false
-        appLauncher = RemoteAppLauncher(client: client)
-    }
-
-    private func closeAppLauncher() {
-        appLaunchTask?.cancel()
-        appLaunchTask = nil
-        appLauncher = nil
-        canvasFocusToken += 1
-    }
-
-    /// 打开选中的 App，窗口出来后改成只看它。等窗口的时候收起面板 = 不换过去（App 照样在那台 Mac 上开着）。
-    private func openApp(_ app: RemoteDesktopApp) {
-        guard let appLauncher, appLauncher.launching == nil else { return }
-        appLaunchTask = Task {
-            let window = await appLauncher.launch(app, activate: !independentWindowInput)
-            guard !Task.isCancelled, let window else { return }
-            closeAppLauncher()
-            chooseWindow(window.id)
+        Task {
+            // 这扇正在看的就是它：先切回整个屏幕，避免被新窗口挤掉。
+            if !model.isStandaloneWindow, session.windowID == window.id { await switchWindow(to: nil) }
+            openWindow.openRemoteWindow(window, macID: macID, directory: directory)
         }
     }
 
@@ -1731,19 +1629,17 @@ struct RemoteDesktopContent: View {
     }
 
     private func chooseWindow(_ id: UInt32?) {
-        pickingWindow = false
-        let fit = id == nil ? nil : desiredWindowFit
-        let keepFront = keepsWindowFront
-        let independent = independentWindowInput
-        Task { await session.switchWindow(to: id, fit: fit, keepFront: keepFront, independentInput: independent) }
+        Task { await switchWindow(to: id) }
     }
 
     private func applyWindowOptions() {
-        guard let id = session.windowID else { return }
-        let fit = desiredWindowFit
-        let keepFront = keepsWindowFront
-        let independent = independentWindowInput
-        Task { await session.switchWindow(to: id, fit: fit, keepFront: keepFront, independentInput: independent) }
+        if let id = session.windowID { chooseWindow(id) }
+    }
+
+    /// 换成只看这个窗口（nil = 整个屏幕），按此刻的窗口选项。
+    private func switchWindow(to id: UInt32?) async {
+        await session.switchWindow(to: id, fit: id == nil ? nil : desiredWindowFit, keepFront: keepsWindowFront,
+                                   independentInput: independentWindowInput)
     }
 
     private func scheduleWindowRefit(_ size: CGSize) {

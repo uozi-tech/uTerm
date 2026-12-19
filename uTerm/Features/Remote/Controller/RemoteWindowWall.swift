@@ -3,47 +3,56 @@ import SwiftUI
 import UDesignKit
 
 /// 「打开窗口」：那台 Mac 上能单独看的窗口排成一面带缩略图的墙（照 AltTab 的样子），点一个、或方向键选中按 ↩，
-/// 就以独立窗口打开。浮在屏幕中间，失去焦点或按 Esc 收起。
+/// 就以独立窗口打开。没有窗口的 App 排在后面；打字还能搜到装了没启动的，选中就先打开它、等它的窗口出来。
+/// 浮在屏幕中间，失去焦点或按 Esc 收起。
 @MainActor
 @Observable
 final class RemoteWindowWallModel {
-    /// 取那台 Mac 的连接（还没连上的由这里去连）。
-    private let connect: @MainActor () async -> RemoteMacClient
+    typealias Item = RemoteWindowWallContent.Item
+
+    @ObservationIgnored private let client: RemoteMacClient
+    /// 要不要列没有窗口的 App（只能看、不能控制时打不开，不列）。
+    @ObservationIgnored private let offersApps: Bool
+    /// 那台 Mac 装着的 App：搜索、图标、打开。老版本的 Mac 列不出来时是空的。
+    let launcher: RemoteAppLauncher
     private(set) var windows: [RemoteDesktopWindowSummary] = []
     private(set) var icons = RemoteDesktopWindowIcons()
     private(set) var thumbnails: [UInt32: Image] = [:]
+    private(set) var content = RemoteWindowWallContent(windows: [], matched: [], query: "")
     private(set) var loading = true
     private(set) var note: String?
     var query = "" {
-        didSet { if query != oldValue { selection = shown.first?.id } }
-    }
-    var selection: UInt32?
-    @ObservationIgnored private var loadTask: Task<Void, Never>?
-
-    init(connect: @escaping @MainActor () async -> RemoteMacClient) {
-        self.connect = connect
-    }
-
-    convenience init(mac: RemoteMacDirectory.Mac, directory: RemoteMacDirectory) {
-        self.init {
-            let client = directory.acquireClient(for: mac)
-            if client.state != .connected { await client.connect() }
-            return client
+        didSet {
+            guard query != oldValue else { return }
+            launcher.query = query
+            updateContent()
+            selection = content.items.first
+            scrollTarget = selection
         }
     }
+    var selection: Item?
+    /// 只有键盘挪动选中项时才滚动，鼠标指到哪儿不滚。
+    private(set) var scrollTarget: Item?
+    /// 上次算数的鼠标位置。格子在鼠标底下换了（打字筛选、刚打开）也会报「移入」：鼠标没真的动过就不改选中项。
+    @ObservationIgnored private var mouse = NSEvent.mouseLocation
+    @ObservationIgnored private var loadTask: Task<Void, Never>?
 
-    /// 不连 Mac，直接摆上这些（截图用例）。
-    func seed(_ list: RemoteDesktopWindowList, thumbnails: [UInt32: Image]) {
-        windows = list.windows
-        icons = RemoteDesktopWindowIcons(list)
-        self.thumbnails = thumbnails
-        selection = shown.first?.id
-        loading = false
+    init(client: RemoteMacClient, offersApps: Bool = true) {
+        self.client = client
+        self.offersApps = offersApps
+        launcher = RemoteAppLauncher(client: client)
     }
 
-    /// 过滤之后、按显示顺序的窗口（同一个 App 的挨在一起）。
-    var shown: [RemoteDesktopWindowSummary] {
-        RemoteDesktopWindowGrouping.groups(windows, matching: query).flatMap(\.windows)
+    func select(_ item: Item) {
+        selection = item
+        scrollTarget = item
+    }
+
+    func hover(_ item: Item) {
+        let now = NSEvent.mouseLocation
+        guard now != mouse else { return }
+        mouse = now
+        selection = item
     }
 
     func reload() {
@@ -54,46 +63,64 @@ final class RemoteWindowWallModel {
     func stop() {
         loadTask?.cancel()
         loadTask = nil
+        launcher.cancelLaunch()
+    }
+
+    /// 列表换了之后：选中的还在就不动，没了就选第一个。
+    private func updateContent() {
+        content = RemoteWindowWallContent(windows: windows, matched: launcher.results, query: query)
+        let items = content.items
+        if let selection, items.contains(selection) { return }
+        selection = items.first
     }
 
     private func load() async {
         loading = true
         note = nil
-        let client = await connect()
-        guard !Task.isCancelled else { return }
-        guard client.state == .connected else {
-            note = String(localized: "无法连接到这台 Mac。")
-            loading = false
-            return
-        }
+        await client.connect()
+        async let apps: Void = loadApps()
         do {
             let list = try await client.desktopWindows()
             guard !Task.isCancelled else { return }
             windows = list.windows
             note = list.message
             icons = RemoteDesktopWindowIcons(list)
-            if selection == nil || !shown.contains(where: { $0.id == selection }) { selection = shown.first?.id }
-            loading = false
-            // 缩略图一批一批要，按显示顺序：先到的先看见。
-            let ids = shown.map(\.id)
-            let pixels = Int(RemoteWindowWallLayout.thumbnailHeight(count: ids.count) * 2.1 * 2)
-            for start in stride(from: 0, to: ids.count, by: RemoteDesktopWindowListRequest.thumbnailBatch) {
-                let batch = Array(ids[start..<min(ids.count, start + RemoteDesktopWindowListRequest.thumbnailBatch)])
-                guard let found = try? await client.desktopWindowThumbnails(batch, pixels: pixels), !Task.isCancelled else { return }
-                for (id, data) in found {
-                    if let image = NSImage(data: data) { thumbnails[id] = Image(nsImage: image) }
-                }
-            }
+            updateContent()
         } catch {
             guard !Task.isCancelled else { return }
             note = error.localizedDescription
-            loading = false
+        }
+        loading = false
+        await loadThumbnails()
+        await apps
+    }
+
+    private func loadApps() async {
+        guard offersApps, client.supportsDesktopApps else { return }
+        await launcher.load()
+        guard !Task.isCancelled else { return }
+        updateContent()
+    }
+
+    /// 一批一批要，按显示顺序：先到的先看见。只要画得出来的那么大。
+    private func loadThumbnails() async {
+        let ordered = RemoteDesktopWindowGrouping.groups(windows).flatMap(\.windows)
+        let height = RemoteWindowWallLayout.thumbnailHeight(count: ordered.count)
+        for start in stride(from: 0, to: ordered.count, by: RemoteDesktopWindowListRequest.thumbnailBatch) {
+            let batch = ordered[start..<min(ordered.count, start + RemoteDesktopWindowListRequest.thumbnailBatch)]
+            let side = batch.map { max(height, RemoteWindowWallLayout.thumbnailWidth(window: $0.size, height: height)) }.max() ?? height
+            guard let found = try? await client.desktopWindowThumbnails(batch.map(\.id), pixels: Int(side * 2)),
+                  !Task.isCancelled else { return }
+            for (id, data) in found { thumbnails[id] = Image(remoteImage: data) }
         }
     }
 }
 
-/// 远程桌面窗口里用窗口墙换「只看哪一个窗口」时多出来的东西；从「我的 Mac」打开时没有。
-struct RemoteWindowWallExtras {
+/// 在窗口墙上选了之后做什么，以及墙上要不要摆远程桌面窗口的那几样。
+struct RemoteWindowWallActions {
+    /// 从远程桌面窗口里打开时，它此刻看着的是什么。
+    enum Current: Equatable { case screen, window(UInt32) }
+
     struct Option: Identifiable {
         let id: String
         let title: LocalizedStringKey
@@ -101,12 +128,15 @@ struct RemoteWindowWallExtras {
         let isOn: Binding<Bool>
     }
 
-    /// 此刻看着的窗口（nil = 整个屏幕）。
-    var currentWindowID: UInt32?
-    var onOpenApp: (() -> Void)?
+    /// nil = 从「我的 Mac」打开，没有正在看的。
+    var current: Current?
     var options: [Option] = []
+    let onPick: (RemoteDesktopWindowSummary) -> Void
+    let onOpenScreen: () -> Void
     /// 另开一扇窗口看它，这扇不换。nil = 不给这个按钮。
     var onOpenInNewWindow: ((RemoteDesktopWindowSummary) -> Void)?
+    /// 收起时调，不论怎么收起的；在上面几个之前。
+    var onDismiss: () -> Void = {}
 }
 
 struct RemoteWindowWall: View {
@@ -114,91 +144,79 @@ struct RemoteWindowWall: View {
     /// 墙里能用的宽。
     let width: CGFloat
     let maxHeight: CGFloat
-    let onPick: (RemoteDesktopWindowSummary) -> Void
+    let actions: RemoteWindowWallActions
+    /// 选了一格；true = 另开一扇窗口看。
+    let onChoose: (RemoteWindowWallModel.Item, Bool) -> Void
     let onOpenScreen: () -> Void
     let onHeight: (CGFloat) -> Void
-    var extras: RemoteWindowWallExtras?
-    @State private var hovered: UInt32?
+    @State private var focusesSearch = false
 
     static let padding: CGFloat = 22
     static let cellPadding: CGFloat = 8
     static let titleHeight: CGFloat = 22
     static let spacing: CGFloat = 6
+    static let headerHeight: CGFloat = 46
+    /// 窗口和下面那些 App 之间比行距多出来的。
+    static let sectionGap: CGFloat = 8
+    static let appTile = CGSize(width: 108, height: 116)
+    private static let noteHeight: CGFloat = 30
 
+    /// 每格多宽、怎么分行。窗口在前、App 在后，下标接着数：方向键在两段之间直接走过去。
     struct Metrics {
-        var height: CGFloat
+        var items: [RemoteWindowWallModel.Item]
+        var thumbnailHeight: CGFloat
         var widths: [CGFloat]
-        var rows: [[Int]]
+        var windowRows: [[Int]]
+        var appRows: [[Int]]
+
+        var rows: [[Int]] { windowRows + appRows }
+        /// 这一格所在的那一行（认行里的第一格）。行是用到才建的，滚动只能找行。
+        func row(of item: RemoteWindowWallModel.Item) -> RemoteWindowWallModel.Item? {
+            guard let index = items.firstIndex(of: item) else { return nil }
+            return rows.first { $0.contains(index) }?.first.map { items[$0] }
+        }
+        var rowHeight: CGFloat { thumbnailHeight + titleHeight + 6 + cellPadding * 2 }
+        var height: CGFloat {
+            func stack(_ count: Int, _ height: CGFloat) -> CGFloat { CGFloat(count) * height + CGFloat(max(0, count - 1)) * spacing }
+            return stack(windowRows.count, rowHeight) + stack(appRows.count, appTile.height)
+                + (windowRows.isEmpty || appRows.isEmpty ? 0 : spacing + sectionGap)
+        }
     }
 
-    static func metrics(_ windows: [RemoteDesktopWindowSummary], width: CGFloat) -> Metrics {
-        let height = RemoteWindowWallLayout.thumbnailHeight(count: windows.count)
-        let widths = windows.map {
-            RemoteWindowWallLayout.thumbnailWidth(window: CGSize(width: $0.width, height: $0.height), height: height) + cellPadding * 2
+    /// `total`：没筛选时有几个窗口。缩略图的高按它定，打字筛选时格子不忽大忽小。
+    static func metrics(_ content: RemoteWindowWallContent, total: Int, width: CGFloat) -> Metrics {
+        let height = RemoteWindowWallLayout.thumbnailHeight(count: total)
+        let windowWidths = content.windows.map {
+            RemoteWindowWallLayout.thumbnailWidth(window: $0.size, height: height) + cellPadding * 2
         }
-        return Metrics(height: height, widths: widths,
-                       rows: RemoteWindowWallLayout.rows(widths: widths, maxWidth: width - padding * 2, spacing: spacing))
+        let appWidths = content.apps.map { _ in appTile.width }
+        func rows(_ widths: [CGFloat], from start: Int) -> [[Int]] {
+            RemoteWindowWallLayout.rows(widths: widths, maxWidth: width - padding * 2, spacing: spacing).map { $0.map { $0 + start } }
+        }
+        return Metrics(items: content.items, thumbnailHeight: height, widths: windowWidths + appWidths,
+                       windowRows: rows(windowWidths, from: 0), appRows: rows(appWidths, from: windowWidths.count))
     }
 
     var body: some View {
-        let shown = model.shown
-        let metrics = Self.metrics(shown, width: width)
-        let rowHeight = metrics.height + Self.titleHeight + 6 + Self.cellPadding * 2
-        let wallHeight = CGFloat(metrics.rows.count) * rowHeight + CGFloat(max(0, metrics.rows.count - 1)) * Self.spacing
-        let showsSearch = RemoteDesktopWindowGrouping.needsSearch(model.windows)
-        let headerHeight: CGFloat = showsSearch || extras != nil ? 44 : 0
-        let bodyHeight: CGFloat = shown.isEmpty ? 96 : min(wallHeight, maxHeight - headerHeight - Self.padding * 2)
+        let content = model.content
+        let metrics = Self.metrics(content, total: model.windows.count, width: width)
+        let launching = model.launcher.launching
+        let note = launching == nil && !metrics.items.isEmpty ? model.launcher.note : nil
+        let noteHeight = note == nil ? 0 : Self.noteHeight
+        let bodyHeight: CGFloat = launching != nil ? 190 : metrics.items.isEmpty ? 96
+            : min(metrics.height, maxHeight - Self.headerHeight - noteHeight - Self.padding * 2)
         VStack(spacing: 0) {
-            if headerHeight > 0 {
-                HStack(spacing: 8) {
-                    if let extras {
-                        UDButton(title: String(localized: "整个屏幕"), style: extras.currentWindowID == nil ? .primary : .secondary,
-                                 systemImage: "display", action: onOpenScreen)
-                        if let onOpenApp = extras.onOpenApp {
-                            UDButton(title: String(localized: "打开 App"), style: .secondary, systemImage: "square.grid.2x2", action: onOpenApp)
-                        }
-                    }
-                    Spacer(minLength: 8)
-                    if showsSearch {
-                        UDSearchField(text: $model.query, placeholder: String(localized: "搜索 App 或窗口"), showsHotkeyChip: false)
-                            .frame(width: 280)
-                    }
-                    UDIconButton(systemImage: "arrow.clockwise") { model.reload() }
-                        .disabled(model.loading)
-                        .help(Text("刷新"))
-                        .accessibilityLabel(Text("刷新"))
-                    Spacer(minLength: 8)
-                    ForEach(extras?.options ?? []) { option in
-                        Toggle(isOn: option.isOn) { Text(option.title).font(.system(size: 12.5)).foregroundStyle(UD.text2) }
-                            .toggleStyle(.checkbox)
-                            .help(Text(option.detail))
-                    }
-                }
-                .frame(height: headerHeight, alignment: .top)
-            }
-            if shown.isEmpty {
+            header
+            if let launching {
+                waiting(launching).frame(height: bodyHeight)
+            } else if metrics.items.isEmpty {
                 empty.frame(height: bodyHeight)
             } else {
-                ScrollViewReader { proxy in
-                    ScrollView {
-                        VStack(spacing: Self.spacing) {
-                            ForEach(Array(metrics.rows.enumerated()), id: \.offset) { _, row in
-                                HStack(alignment: .top, spacing: Self.spacing) {
-                                    ForEach(row, id: \.self) { index in
-                                        cell(shown[index], width: metrics.widths[index] - Self.cellPadding * 2, height: metrics.height)
-                                            .id(shown[index].id)
-                                    }
-                                }
-                            }
-                        }
-                        .frame(maxWidth: .infinity)
-                    }
-                    .scrollIndicators(wallHeight > bodyHeight ? .automatic : .hidden)
-                    .frame(height: bodyHeight)
-                    .onChange(of: model.selection) { _, selected in
-                        if let selected { proxy.scrollTo(selected) }
-                    }
-                }
+                wall(content, metrics, scrolls: metrics.height > bodyHeight).frame(height: bodyHeight)
+            }
+            if let note {
+                Text(verbatim: note).font(.system(size: 12)).foregroundStyle(UD.text2).lineLimit(1).truncationMode(.tail)
+                    .frame(height: noteHeight, alignment: .bottom)
             }
         }
         .padding(Self.padding)
@@ -208,23 +226,96 @@ struct RemoteWindowWall: View {
             RoundedRectangle(cornerRadius: 28, style: .continuous).strokeBorder(Color.primary.opacity(0.12), lineWidth: 1)
         }
         .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
-        .onChange(of: headerHeight + bodyHeight, initial: true) { _, height in onHeight(height + Self.padding * 2) }
+        .task {
+            // 等墙进了窗口再要焦点：建的时候就要会丢。
+            await Task.yield()
+            focusesSearch = true
+        }
+        .onChange(of: Self.headerHeight + bodyHeight + noteHeight, initial: true) { _, height in onHeight(height + Self.padding * 2) }
+    }
+
+    /// 搜索框一直在正中、打开就能直接打字；两边的东西不论有没有、多宽，都不把它挤偏。
+    private var header: some View {
+        ZStack {
+            HStack(spacing: 8) {
+                if let current = actions.current {
+                    UDButton(title: String(localized: "整个屏幕"), style: current == .screen ? .primary : .secondary,
+                             systemImage: "display", action: onOpenScreen)
+                }
+                Spacer(minLength: 8)
+                ForEach(actions.options) { option in
+                    Toggle(isOn: option.isOn) { Text(option.title).font(.system(size: 12.5)).foregroundStyle(UD.text2) }
+                        .toggleStyle(.checkbox)
+                        .help(Text(option.detail))
+                }
+            }
+            HStack(spacing: 8) {
+                Color.clear.frame(width: 28, height: 1)
+                UDSearchField(text: $model.query, placeholder: String(localized: "搜索 App 或窗口"), autoFocus: focusesSearch, showsHotkeyChip: false)
+                    .frame(width: min(380, width * 0.4))
+                UDIconButton(systemImage: "arrow.clockwise", label: Text("刷新")) { model.reload() }
+                    .disabled(model.loading)
+                    .help(Text("刷新"))
+            }
+        }
+        .frame(height: Self.headerHeight, alignment: .top)
+    }
+
+    private func wall(_ content: RemoteWindowWallContent, _ metrics: Metrics, scrolls: Bool) -> some View {
+        ScrollViewReader { proxy in
+            ScrollView {
+                // 露出来的行才建：App 可能上百个，图标跟着露出来的要。
+                LazyVStack(spacing: Self.spacing) {
+                    ForEach(metrics.rows.map { (id: metrics.items[$0[0]], cells: $0) }, id: \.id) { row in
+                        HStack(alignment: .top, spacing: Self.spacing) {
+                            ForEach(row.cells, id: \.self) { index in
+                                if index < content.windows.count {
+                                    cell(content.windows[index], width: metrics.widths[index] - Self.cellPadding * 2, height: metrics.thumbnailHeight)
+                                } else {
+                                    tile(content.apps[index - content.windows.count])
+                                }
+                            }
+                        }
+                        .padding(.top, row.cells == metrics.appRows.first && !metrics.windowRows.isEmpty ? Self.sectionGap : 0)
+                    }
+                }
+                .frame(maxWidth: .infinity)
+            }
+            .scrollIndicators(scrolls ? .automatic : .hidden)
+            .scrollDisabled(!scrolls)
+            .onChange(of: model.scrollTarget) { _, target in
+                if let row = target.flatMap(metrics.row) { proxy.scrollTo(row) }
+            }
+        }
+    }
+
+    /// 等那台 Mac 把窗口拿出来：快的不到一秒，大 App 十几秒。
+    private func waiting(_ app: RemoteDesktopApp) -> some View {
+        VStack(spacing: 14) {
+            if let icon = model.launcher.icons[app.id] {
+                icon.resizable().interpolation(.high).frame(width: 56, height: 56).accessibilityHidden(true)
+            }
+            Text("正在打开 \(app.name)…").font(.system(size: 13.5, weight: .medium)).foregroundStyle(UD.text).lineLimit(1)
+            UDIndeterminateBar().frame(width: 160)
+            UDButton(title: String(localized: "取消"), style: .secondary) { model.launcher.cancelLaunch() }
+        }
     }
 
     @ViewBuilder private var empty: some View {
-        if model.loading {
+        if model.loading || model.launcher.isLoading {
             HStack(spacing: 8) {
                 ProgressView().controlSize(.small)
-                Text("正在读取窗口…").font(.system(size: 13)).foregroundStyle(UD.text3)
+                (model.loading ? Text("正在读取窗口…") : Text("正在读取 App…")).font(.system(size: 13)).foregroundStyle(UD.text3)
             }
         } else {
             VStack(spacing: 10) {
-                Text(model.note ?? String(localized: "没有可单独查看的窗口"))
+                Text(model.query.isEmpty ? model.note ?? String(localized: "没有可单独查看的窗口")
+                                         : String(localized: "没有匹配「\(model.query)」的结果"))
                     .font(.system(size: 13))
                     .foregroundStyle(UD.text3)
                     .multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)
-                if extras == nil {
+                if actions.current == nil, model.query.isEmpty {
                     UDButton(title: String(localized: "整个屏幕"), style: .secondary, systemImage: "display", action: onOpenScreen)
                 }
             }
@@ -232,9 +323,11 @@ struct RemoteWindowWall: View {
     }
 
     private func cell(_ window: RemoteDesktopWindowSummary, width: CGFloat, height: CGFloat) -> some View {
-        let selected = model.selection == window.id
+        let item = RemoteWindowWallModel.Item.window(window.id)
+        let selected = model.selection == item
+        let opensSeparately = selected && actions.onOpenInNewWindow != nil
         return Button {
-            onPick(window)
+            onChoose(item, false)
         } label: {
             VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: 6) {
@@ -244,37 +337,73 @@ struct RemoteWindowWall: View {
                         .foregroundStyle(UD.text)
                         .lineLimit(1)
                         .truncationMode(.tail)
-                    if extras?.currentWindowID == window.id {
+                    if actions.current == .window(window.id) {
                         Image(systemName: "checkmark.circle.fill").font(.system(size: 12)).foregroundStyle(UD.accent)
                             .accessibilityLabel(Text("正在查看"))
                     }
-                    Spacer(minLength: 0)
-                    if let open = extras?.onOpenInNewWindow, selected || hovered == window.id {
-                        Button { open(window) } label: {
-                            Image(systemName: "arrow.up.right.square").font(.system(size: 13)).foregroundStyle(UD.text2)
-                                .frame(width: 22, height: 22).contentShape(Rectangle())
-                        }
-                        .buttonStyle(.udPlain)
-                        .help(Text("在新窗口中打开"))
-                        .accessibilityLabel(Text("在新窗口中打开"))
-                    }
+                    Spacer(minLength: opensSeparately ? 22 : 0)
                 }
                 .frame(width: width, height: Self.titleHeight)
                 thumbnail(window, width: width, height: height)
             }
             .padding(Self.cellPadding)
-            .background {
-                RoundedRectangle(cornerRadius: 12, style: .continuous).fill(selected ? UD.accent.opacity(0.14) : .clear)
-                RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(selected ? UD.accent : .clear, lineWidth: 2)
-            }
+            .background { highlight(selected) }
             .contentShape(Rectangle())
         }
         .buttonStyle(.udPlain)
-        .onHover { inside in
-            if inside { model.selection = window.id }
-            hovered = inside ? window.id : (hovered == window.id ? nil : hovered)
+        .overlay(alignment: .topTrailing) {
+            if opensSeparately {
+                UDIconButton(systemImage: "arrow.up.right.square", size: Self.titleHeight, label: Text("在新窗口中打开")) { onChoose(item, true) }
+                    .help(Text("在新窗口中打开"))
+                    .padding(Self.cellPadding)
+            }
         }
+        .onHover { if $0 { model.hover(item) } }
         .accessibilityLabel(Text(verbatim: window.title.isEmpty ? window.app : "\(window.title), \(window.app)"))
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+    /// 没有窗口的 App：大图标，在跑的底下有个点（和程序坞一样）。
+    private func tile(_ app: RemoteDesktopApp) -> some View {
+        let item = RemoteWindowWallModel.Item.app(app.id)
+        let selected = model.selection == item
+        return Button {
+            onChoose(item, false)
+        } label: {
+            VStack(spacing: 6) {
+                Group {
+                    if let icon = model.launcher.icons[app.id] {
+                        icon.resizable().interpolation(.high)
+                    } else {
+                        RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.primary.opacity(0.06)).padding(5)
+                    }
+                }
+                .frame(width: 64, height: 64)
+                .accessibilityHidden(true)
+                Text(verbatim: app.name)
+                    .font(.system(size: 12))
+                    .foregroundStyle(UD.text)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                Circle().fill(app.running ? UD.text3 : .clear).frame(width: 4, height: 4)
+            }
+            .padding(.horizontal, 6)
+            .frame(width: Self.appTile.width, height: Self.appTile.height)
+            .background { highlight(selected) }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.udPlain)
+        .onHover { if $0 { model.hover(item) } }
+        .onAppear { model.launcher.needIcon(app) }
+        .help(Text(verbatim: app.name))
+        .accessibilityLabel(Text(verbatim: app.name))
+        .accessibilityValue(app.running ? Text("运行中") : Text("未运行"))
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+    @ViewBuilder private func highlight(_ selected: Bool) -> some View {
+        RoundedRectangle(cornerRadius: 12, style: .continuous).fill(selected ? UD.accentTint : .clear)
+        RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(selected ? UD.accent : .clear, lineWidth: 2)
     }
 
     @ViewBuilder
@@ -298,36 +427,28 @@ struct RemoteWindowWall: View {
 final class RemoteWindowWallPanel: NSPanel {
     private static var current: RemoteWindowWallPanel?
     private let model: RemoteWindowWallModel
+    private let actions: RemoteWindowWallActions
     private let wallWidth: CGFloat
     private var keyMonitor: Any?
-    private var onPick: (RemoteDesktopWindowSummary) -> Void = { _ in }
-    private var onOpenInNewWindow: ((RemoteDesktopWindowSummary) -> Void)?
-    private var onDismiss: () -> Void = {}
+    private var launchTask: Task<Void, Never>?
+    /// 窗口列出来那一刻定下的上沿：之后筛选、App 补进来只往下长，搜索框不跟着上下跳。
+    private var top: CGFloat?
 
-    static func present(mac: RemoteMacDirectory.Mac, directory: RemoteMacDirectory, over parent: NSWindow?,
-                        onPick: @escaping (RemoteDesktopWindowSummary) -> Void, onOpenScreen: @escaping () -> Void) {
-        present(model: RemoteWindowWallModel(mac: mac, directory: directory), over: parent, onPick: onPick, onOpenScreen: onOpenScreen)
-    }
-
-    /// `extras`：远程桌面窗口里用（见 `RemoteWindowWallExtras`）。`onDismiss`：收起时调，不论怎么收起的。
-    static func present(model: RemoteWindowWallModel, over parent: NSWindow?, extras: RemoteWindowWallExtras? = nil,
-                        onPick: @escaping (RemoteDesktopWindowSummary) -> Void, onOpenScreen: @escaping () -> Void,
-                        onDismiss: @escaping () -> Void = {}) {
+    static func present(_ model: RemoteWindowWallModel, over parent: NSWindow?, actions: RemoteWindowWallActions) {
         current?.dismiss()
-        guard let screen = parent?.screen ?? NSScreen.main else { return onDismiss() }
-        let panel = RemoteWindowWallPanel(model: model, screen: screen, extras: extras, onPick: onPick, onOpenScreen: onOpenScreen)
-        panel.onDismiss = onDismiss
+        guard let screen = parent?.screen ?? NSScreen.main else { return actions.onDismiss() }
+        let panel = RemoteWindowWallPanel(model: model, screen: screen, actions: actions)
         // 远程桌面独占全屏时窗口在很高的层级上：墙要在它上面。
         if let parent, parent.level.rawValue >= panel.level.rawValue { panel.level = NSWindow.Level(parent.level.rawValue + 1) }
-        if let current = extras?.currentWindowID { model.selection = current }
+        if case .window(let id) = actions.current { model.select(.window(id)) }
         current = panel
         panel.makeKeyAndOrderFront(nil)
-        panel.model.reload()
+        model.reload()
     }
 
-    private init(model: RemoteWindowWallModel, screen: NSScreen, extras: RemoteWindowWallExtras?,
-                 onPick: @escaping (RemoteDesktopWindowSummary) -> Void, onOpenScreen: @escaping () -> Void) {
+    init(model: RemoteWindowWallModel, screen: NSScreen, actions: RemoteWindowWallActions) {
         self.model = model
+        self.actions = actions
         let visible = screen.visibleFrame
         wallWidth = min(1560, visible.width - 96)
         let start = NSRect(x: visible.midX - wallWidth / 2, y: visible.midY - 80, width: wallWidth, height: 160)
@@ -338,33 +459,14 @@ final class RemoteWindowWallPanel: NSPanel {
         hasShadow = true
         level = .floating
         animationBehavior = .utilityWindow
-        self.onPick = { [weak self] window in
-            self?.dismiss()
-            onPick(window)
-        }
-        var extras = extras
-        if let open = extras?.onOpenInNewWindow {
-            extras?.onOpenInNewWindow = { [weak self] window in
+        contentView = NSHostingView(rootView: RemoteWindowWall(
+            model: model, width: wallWidth, maxHeight: (visible.height * 0.86).rounded(), actions: actions,
+            onChoose: { [weak self] in self?.choose($0, inNewWindow: $1) },
+            onOpenScreen: { [weak self] in
                 self?.dismiss()
-                open(window)
-            }
-            onOpenInNewWindow = extras?.onOpenInNewWindow
-        }
-        if let openApp = extras?.onOpenApp {
-            extras?.onOpenApp = { [weak self] in
-                self?.dismiss()
-                openApp()
-            }
-        }
-        let wall = RemoteWindowWall(model: model, width: wallWidth, maxHeight: (visible.height * 0.86).rounded(),
-                                    onPick: self.onPick,
-                                    onOpenScreen: { [weak self] in
-                                        self?.dismiss()
-                                        onOpenScreen()
-                                    },
-                                    onHeight: { [weak self] in self?.fit(height: $0, in: visible) },
-                                    extras: extras)
-        contentView = NSHostingView(rootView: wall)
+                actions.onOpenScreen()
+            },
+            onHeight: { [weak self] in self?.fit(height: $0, in: visible) }))
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             guard let self, event.window === self else { return event }
             return self.handle(event) ? nil : event
@@ -381,22 +483,27 @@ final class RemoteWindowWallPanel: NSPanel {
     override func cancelOperation(_ sender: Any?) { dismiss() }
 
     private func fit(height: CGFloat, in visible: NSRect) {
-        let frame = NSRect(x: visible.midX - wallWidth / 2, y: (visible.midY - height / 2 + visible.height * 0.04).rounded(),
-                           width: wallWidth, height: height)
+        let centered = visible.midY + height / 2 + visible.height * 0.04
+        if top == nil, !model.loading { top = centered }
+        let y = max(visible.minY + 12, (top ?? centered) - height).rounded()
+        let frame = NSRect(x: visible.midX - wallWidth / 2, y: y, width: wallWidth, height: height)
         if frame != self.frame { setFrame(frame, display: true) }
         invalidateShadow()
     }
 
-    /// 方向键、↩、Esc。搜索框里正在组字（输入法）时不拦。
-    private func handle(_ event: NSEvent) -> Bool {
-        if (firstResponder as? NSTextView)?.hasMarkedText() == true { return false }
+    /// 方向键、↩、Esc。搜索框里正在组字（输入法）时不拦；带 ⌘ / ⌥ 的方向键留给它挪光标。
+    func handle(_ event: NSEvent) -> Bool {
+        if TerminalFindBar.isComposing(firstResponder) { return false }
+        let modifiers = event.modifierFlags.intersection([.command, .option, .control, .shift])
+        let isLaunching = model.launcher.launching != nil
         let move: RemoteWindowWallLayout.Move
         switch event.keyCode {
-        case 53: dismiss(); return true
+        case 53:
+            if isLaunching { model.launcher.cancelLaunch() } else { dismiss() }
+            return true
         case 36, 76:
-            guard let window = model.shown.first(where: { $0.id == model.selection }) else { return true }
             // ⌘↩：另开一扇窗口看。
-            if event.modifierFlags.contains(.command), let onOpenInNewWindow { onOpenInNewWindow(window) } else { onPick(window) }
+            if let selection = model.selection { choose(selection, inNewWindow: modifiers.contains(.command)) }
             return true
         case 123: move = .left
         case 124: move = .right
@@ -404,26 +511,47 @@ final class RemoteWindowWallPanel: NSPanel {
         case 126: move = .up
         default: return false
         }
-        // 搜索框里有字时，左右留给它挪光标。
-        if move == .left || move == .right, !model.query.isEmpty, firstResponder is NSTextView { return false }
-        let shown = model.shown
-        guard !shown.isEmpty else { return true }
-        let metrics = RemoteWindowWall.metrics(shown, width: wallWidth)
-        let index = shown.firstIndex { $0.id == model.selection } ?? 0
-        let next = RemoteWindowWallLayout.move(move, from: index, rows: metrics.rows, widths: metrics.widths, spacing: RemoteWindowWall.spacing)
-        model.selection = shown[next].id
+        guard modifiers.isEmpty else { return false }
+        let metrics = RemoteWindowWall.metrics(model.content, total: model.windows.count, width: wallWidth)
+        guard !isLaunching, !metrics.items.isEmpty else { return true }
+        let index = metrics.items.firstIndex { $0 == model.selection } ?? 0
+        model.select(metrics.items[RemoteWindowWallLayout.move(move, from: index, rows: metrics.rows, widths: metrics.widths,
+                                                              spacing: RemoteWindowWall.spacing)])
         return true
     }
 
+    /// 选了一格。没有窗口的 App 先打开，等它的窗口出来再接着走；等的时候收起 = 不要了（App 照样在那台 Mac 上开着）。
+    private func choose(_ item: RemoteWindowWallModel.Item, inNewWindow: Bool) {
+        guard model.launcher.launching == nil else { return }
+        switch item {
+        case .window(let id):
+            if let window = model.windows.first(where: { $0.id == id }) { finish(window, inNewWindow: inNewWindow) }
+        case .app(let id):
+            guard let app = model.content.apps.first(where: { $0.id == id }) else { return }
+            // 换进正在看的这扇窗口、又用着「独立键鼠」时，不让 App 成为那台 Mac 的当前 App。
+            let staysInBackground = actions.current != nil && !inNewWindow
+                && UserDefaults.standard.object(forKey: DefaultsKey.remoteDesktopWindowIndependentInput) as? Bool ?? true
+            launchTask = Task { [weak self, launcher = model.launcher] in
+                guard let window = await launcher.launch(app, activate: !staysInBackground), !Task.isCancelled else { return }
+                self?.finish(window, inNewWindow: inNewWindow)
+            }
+        }
+    }
+
+    private func finish(_ window: RemoteDesktopWindowSummary, inNewWindow: Bool) {
+        dismiss()
+        (inNewWindow ? actions.onOpenInNewWindow ?? actions.onPick : actions.onPick)(window)
+    }
+
     func dismiss() {
-        guard Self.current === self || isVisible else { return }
+        // 收起会再触发一次 `resignKey`。
+        guard let keyMonitor else { return }
+        NSEvent.removeMonitor(keyMonitor)
+        self.keyMonitor = nil
         if Self.current === self { Self.current = nil }
-        if let keyMonitor { NSEvent.removeMonitor(keyMonitor) }
-        keyMonitor = nil
+        launchTask?.cancel()
         model.stop()
         orderOut(nil)
-        let done = onDismiss
-        onDismiss = {}
-        done()
+        actions.onDismiss()
     }
 }

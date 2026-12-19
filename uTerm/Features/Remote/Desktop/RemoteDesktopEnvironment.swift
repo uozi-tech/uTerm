@@ -115,8 +115,8 @@ struct RemoteDesktopEnvironment {
     var windowChromeState: @Sendable (_ id: UInt32) -> RemoteDesktopWindows.ChromeState? = { _ in nil }
     /// 切换目标窗口的 macOS 原生全屏（不支持原生全屏时回退缩放）。
     var toggleWindowFullScreen: @MainActor (_ id: UInt32) async -> Bool = { _ in false }
-    /// 一个窗口此刻的缩略图（JPEG，长边约 `pixels` 像素）。截不到返回 nil。
-    var windowThumbnail: @Sendable (_ id: UInt32, _ pixels: Int) async -> Data? = { _, _ in nil }
+    /// 这几个窗口此刻的缩略图（JPEG，长边约 `pixels` 像素），键是窗口号。截不到的不在里面。
+    var windowThumbnails: @Sendable (_ ids: [UInt32], _ pixels: Int) async -> [UInt32: Data] = { _, _ in [:] }
 
     // 给程序用的屏幕会话（computer use，`RemoteComputerUseSession`）。缺省值让只测远程桌面的用例不用管它们。
     /// 截一张图（显示器或窗口），按 `shot` 的尺寸与格式编好。nil = 这台 Mac 截不了，回 `capture_failed`。
@@ -233,7 +233,7 @@ struct RemoteDesktopEnvironment {
             toggleWindowFullScreen: { id in
                 await Task.detached { RemoteDesktopWindows.toggleFullScreen(id: id) }.value
             },
-            windowThumbnail: { await RemoteWindowThumbnail.capture(id: $0, pixels: $1) },
+            windowThumbnails: { await RemoteWindowThumbnail.capture($0, pixels: $1) },
             captureScreenshot: { target, shot in try await RemoteComputerUseCapture.capture(target, shot: shot) },
             secureInputActive: { RemoteSecureInput.isEnabled() },
             authPromptOnScreen: { RemoteAuthPromptDetector.current() != nil },

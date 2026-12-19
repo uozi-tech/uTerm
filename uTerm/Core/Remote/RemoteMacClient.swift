@@ -1512,18 +1512,7 @@ final class RemoteMacClient: Identifiable {
     /// 那台 Mac 上此刻能单独看的窗口，最前面的在前。Mac 版本太旧抛 `RemoteAttachError.rejected`；列不出来
     ///（没开远程桌面、没授权）不算错误，看结果里的 `message`。
     func desktopWindows() async throws -> RemoteDesktopWindowList {
-        await connect()
-        guard state == .connected, let link else {
-            throw connectionFailure
-        }
-        guard supportsDesktopWindows else {
-            throw RemoteAttachError.rejected(String(localized: "Mac 上的 uTerm 版本太旧，不支持窗口模式。请先更新。"))
-        }
-        let request = RemoteDesktopWindowListRequest(requestID: UUID())
-        return try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<RemoteDesktopWindowList, Error>) in
-            windowListWaiters[request.requestID] = continuation
-            link.send(RemoteMessage(.desktopWindows, payload: RemoteJSON.encode(request)))
-        }
+        try await requestWindows(RemoteDesktopWindowListRequest(requestID: UUID()))
     }
 
     var supportsDesktopWindowThumbnails: Bool { macFeatures.contains(RemoteFeature.desktopWindowThumbnails) }
@@ -1532,17 +1521,23 @@ final class RemoteMacClient: Identifiable {
     /// Mac 不支持、截不到的返回里没有。
     func desktopWindowThumbnails(_ ids: [UInt32], pixels: Int) async throws -> [UInt32: Data] {
         guard supportsDesktopWindowThumbnails, !ids.isEmpty else { return [:] }
-        await connect()
-        guard state == .connected, let link else { throw connectionFailure }
-        let request = RemoteDesktopWindowListRequest(requestID: UUID(), thumbnailsFor: Array(ids.prefix(RemoteDesktopWindowListRequest.thumbnailBatch)),
-                                                     thumbnailPixels: pixels)
-        let list = try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<RemoteDesktopWindowList, Error>) in
-            windowListWaiters[request.requestID] = continuation
-            link.send(RemoteMessage(.desktopWindows, payload: RemoteJSON.encode(request)))
-        }
+        let list = try await requestWindows(RemoteDesktopWindowListRequest(
+            requestID: UUID(), thumbnailsFor: Array(ids.prefix(RemoteDesktopWindowListRequest.thumbnailBatch)), thumbnailPixels: pixels))
         var result: [UInt32: Data] = [:]
         for (key, data) in list.thumbnails ?? [:] { if let id = UInt32(key) { result[id] = data } }
         return result
+    }
+
+    private func requestWindows(_ request: RemoteDesktopWindowListRequest) async throws -> RemoteDesktopWindowList {
+        await connect()
+        guard state == .connected, let link else { throw connectionFailure }
+        guard supportsDesktopWindows else {
+            throw RemoteAttachError.rejected(String(localized: "Mac 上的 uTerm 版本太旧，不支持窗口模式。请先更新。"))
+        }
+        return try await withCheckedThrowingContinuation { continuation in
+            windowListWaiters[request.requestID] = continuation
+            link.send(RemoteMessage(.desktopWindows, payload: RemoteJSON.encode(request)))
+        }
     }
 
     /// 能不能列出那台 Mac 装着的 App 并打开一个（老 Mac 收到 `desktopApps` 会断开整条连接）。

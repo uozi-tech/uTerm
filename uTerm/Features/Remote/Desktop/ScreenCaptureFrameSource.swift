@@ -2,7 +2,6 @@ import CoreGraphics
 import CoreMedia
 import CoreVideo
 import Foundation
-import ImageIO
 import ScreenCaptureKit
 
 /// ScreenCaptureKit 采集一块显示器（调研 §3.2），或只采一个窗口（`display.windowID` 不为 nil）。
@@ -1200,24 +1199,38 @@ nonisolated enum RemoteDesktopCaptureError: LocalizedError {
     }
 }
 
-/// 窗口的缩略图（主控端的「打开窗口」用）：按窗口截一张小图，被别的窗口盖着也截得到。
+/// 窗口的缩略图（主控端的「打开窗口」用）：按窗口截小图，被别的窗口盖着也截得到。
 nonisolated enum RemoteWindowThumbnail {
-    static func capture(id: UInt32, pixels: Int) async -> Data? {
-        guard let content = try? await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true),
-              let window = content.windows.first(where: { $0.windowID == id }),
-              window.frame.width >= 1, window.frame.height >= 1 else { return nil }
-        let scale = CGFloat(pixels) / max(window.frame.width, window.frame.height)
-        let configuration = SCStreamConfiguration()
-        configuration.width = max(2, Int((window.frame.width * scale).rounded()))
-        configuration.height = max(2, Int((window.frame.height * scale).rounded()))
-        configuration.showsCursor = false
-        configuration.capturesAudio = false
-        configuration.ignoreShadowsSingleWindow = true
-        guard let image = try? await SCScreenshotManager.captureImage(
-            contentFilter: SCContentFilter(desktopIndependentWindow: window), configuration: configuration) else { return nil }
-        let data = NSMutableData()
-        guard let target = CGImageDestinationCreateWithData(data, "public.jpeg" as CFString, 1, nil) else { return nil }
-        CGImageDestinationAddImage(target, image, [kCGImageDestinationLossyCompressionQuality: 0.72] as CFDictionary)
-        return CGImageDestinationFinalize(target) ? data as Data : nil
+    private struct Shot: @unchecked Sendable {
+        let id: UInt32
+        let filter: SCContentFilter
+        let configuration: SCStreamConfiguration
+    }
+
+    /// 几个一起截：窗口清单只查一次，截图和编码各自并行、不占主线程（同一条线程上还有流控）。
+    @concurrent
+    static func capture(_ ids: [UInt32], pixels: Int) async -> [UInt32: Data] {
+        guard let content = try? await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true) else { return [:] }
+        let shots = content.windows.filter { ids.contains($0.windowID) && $0.frame.width >= 1 && $0.frame.height >= 1 }.map { window in
+            let scale = CGFloat(pixels) / max(window.frame.width, window.frame.height)
+            let configuration = SCStreamConfiguration()
+            configuration.width = max(2, Int((window.frame.width * scale).rounded()))
+            configuration.height = max(2, Int((window.frame.height * scale).rounded()))
+            configuration.showsCursor = false
+            configuration.capturesAudio = false
+            configuration.ignoreShadowsSingleWindow = true
+            return Shot(id: window.windowID, filter: SCContentFilter(desktopIndependentWindow: window), configuration: configuration)
+        }
+        return await withTaskGroup(of: (UInt32, Data?).self) { group in
+            for shot in shots {
+                group.addTask {
+                    let image = try? await SCScreenshotManager.captureImage(contentFilter: shot.filter, configuration: shot.configuration)
+                    return (shot.id, image.flatMap { RemoteComputerUseCapture.encoded($0, type: .jpeg, quality: 0.72) })
+                }
+            }
+            var found: [UInt32: Data] = [:]
+            for await (id, data) in group { found[id] = data }
+            return found
+        }
     }
 }

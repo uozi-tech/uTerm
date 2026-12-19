@@ -7,6 +7,7 @@ import IOSurface
 import Metal
 import Observation
 import os
+import SwiftUI
 
 /// 融合模式 P2 主进程侧「按远端 App 维度独立 Dock / ⌘Tab 多窗口代理」总控中心：
 /// - 索引键由 `(macID, windowID)` 升级为 `(macID, appKey)`（优先远端 PID → Bundle ID → 兜底 App 名），
@@ -207,24 +208,18 @@ final class RemoteWindowProxyHub {
     /// - 若同远端 App 的代理进程已存在（或正在拉起）：在它里面新增一扇 `NSWindow`（共享进程、Dock 图标、Metal 管线与菜单栏）；
     /// - 否则拉起该远端 App 专属的独立 `uTermWindowProxy` 进程。
     @discardableResult
-    func openProxy(macID: String,
-                   windowID: UInt32,
-                   appNameHint: String,
-                   appPIDHint: Int32? = nil,
-                   appBundleIDHint: String? = nil,
-                   windowTitleHint: String? = nil,
-                   initialSizeHint: CGSize? = nil,
-                   directory: RemoteMacDirectory,
+    func openProxy(_ window: RemoteDesktopWindowSummary, macID: String, directory: RemoteMacDirectory,
                    onBringBack: @escaping @MainActor (RemoteDesktopWindowID) -> Void) async -> Bool {
+        let windowID = window.id
         if focusIfOpen(macID: macID, windowID: windowID) { return true }
         guard let mac = directory.mac(id: macID) else { return false }
 
-        let displayAppName = appNameHint.isEmpty ? "Remote App" : appNameHint
-        let appKey = RemoteDesktopAppIdentity.canonicalKey(pid: appPIDHint, bundleID: appBundleIDHint, appName: displayAppName)
+        let displayAppName = window.app.isEmpty ? "Remote App" : window.app
+        let appKey = RemoteDesktopAppIdentity.canonicalKey(pid: window.pid, bundleID: window.bundleID, appName: displayAppName)
         let targetKey = AppProxyKey(macID: macID, appKey: appKey)
         func existing() -> ActiveAppProxy? {
             findExistingProxy(macID: macID, preferredKey: targetKey,
-                              pid: appPIDHint, bundleID: appBundleIDHint, appName: displayAppName)
+                              pid: window.pid, bundleID: window.bundleID, appName: displayAppName)
         }
 
         if existing() == nil {
@@ -232,7 +227,7 @@ final class RemoteWindowProxyHub {
             // 后一个顶掉前一个在 `proxies` 里的位置，前一个的远端流、连接计数都没人收。
             let spawned = await spawnFlight.run(targetKey) { [weak self] in
                 await self?.spawnProxy(key: targetKey, mac: mac, directory: directory, appName: displayAppName,
-                                       remotePID: appPIDHint, remoteBundleID: appBundleIDHint,
+                                       remotePID: window.pid, remoteBundleID: window.bundleID,
                                        defaultBringBack: onBringBack) ?? false
             }
             guard spawned else { return false }
@@ -242,8 +237,8 @@ final class RemoteWindowProxyHub {
         let opened = await addWindow(
             to: proxy,
             windowID: windowID,
-            titleHint: windowTitleHint ?? displayAppName,
-            initialSize: initialSizeHint ?? CGSize(width: 960, height: 640),
+            titleHint: window.menuTitle,
+            initialSize: window.size,
             minimized: false,
             activate: true,
             onBringBack: onBringBack
@@ -896,8 +891,8 @@ final class RemoteWindowProxyHub {
                         _ = await self.addWindow(
                             to: proxy,
                             windowID: win.id,
-                            titleHint: win.title.isEmpty ? win.app : win.title,
-                            initialSize: CGSize(width: win.width, height: win.height),
+                            titleHint: win.menuTitle,
+                            initialSize: win.size,
                             minimized: false,
                             activate: isProxyFront,
                             onBringBack: proxy.defaultBringBack
@@ -1282,3 +1277,18 @@ final class RemoteSingleFlight<Key: Hashable, Value: Sendable> {
     }
 }
 #endif
+
+extension OpenWindowAction {
+    /// 把那台 Mac 上的一个窗口打开成独立的一扇：优先走独立 Dock / ⌘Tab 代理壳，开不起来或关了这个偏好时用 uTerm 自己的窗口。
+    ///
+    /// - Parameter forcesDockApp: 用户指名要代理壳，不看偏好。
+    @MainActor
+    func openRemoteWindow(_ window: RemoteDesktopWindowSummary, macID: String, directory: RemoteMacDirectory?, forcesDockApp: Bool = false) {
+        let prefersDockApp = UserDefaults.standard.object(forKey: DefaultsKey.remoteDesktopIndependentDockApp) as? Bool ?? true
+        Task {
+            if forcesDockApp || prefersDockApp, let directory,
+               await RemoteWindowProxyHub.shared.openProxy(window, macID: macID, directory: directory, onBringBack: { self(value: $0) }) { return }
+            self(value: RemoteDesktopWindowID(macID: macID, windowID: window.id))
+        }
+    }
+}

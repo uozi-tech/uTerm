@@ -310,6 +310,8 @@ extension RemoteDesktopWindowSummary {
     /// 菜单里的第一行：有标题用标题，没有用 App 名。
     nonisolated var menuTitle: String { title.isEmpty ? app : title }
 
+    nonisolated var size: CGSize { CGSize(width: width, height: height) }
+
     /// 第二行：App 名（标题为空时不重复）和尺寸。
     nonisolated var menuDetail: String {
         let size = "\(Int(width))×\(Int(height))"
@@ -347,6 +349,16 @@ nonisolated struct RemoteDesktopApp: Codable, Equatable, Hashable, Identifiable,
     /// 也能搜到它的别的名字：文件名、包里写的英文名（「WeChat」）。
     var aliases: [String]? = nil
     var running: Bool = false
+    /// 在跑、但程序坞里没有它（菜单栏小工具）。老 Mac 不发这个键。
+    var menuBarOnly: Bool? = nil
+    /// 在跑的那个进程。老 Mac 不发这个键。
+    var pid: Int32? = nil
+
+    /// 这个窗口是不是它的。认进程，不认名字：正式版和测试版可以同名（Xcode 与 Xcode-beta）。老 Mac 不发进程号，只能按名字认。
+    func owns(_ window: RemoteDesktopWindowSummary) -> Bool {
+        if let pid, let owner = window.pid { return pid == owner }
+        return running && (name == window.app || aliases?.contains(window.app) == true)
+    }
 }
 
 /// 主控端 → Mac：打开一个 App（`desktopAppLaunch`，通道 0）。

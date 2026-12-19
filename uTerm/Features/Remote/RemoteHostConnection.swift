@@ -1480,42 +1480,30 @@ extension RemoteHostConnection {
     /// 回窗口列表。没开远程桌面、没有屏幕录制授权时回空表加一句原因（没授权时系统不给窗口标题）。
     fileprivate func listDesktopWindows(_ request: RemoteDesktopWindowListRequest) async {
         let environment = server.desktopEnvironment
-        func reply(_ windows: [RemoteDesktopWindowSummary], _ message: String? = nil) {
-            guard !isClosed else { return }
-            link.send(RemoteMessage(.desktopWindowList, payload: RemoteJSON.encode(
-                RemoteDesktopWindowList(requestID: request.requestID, windows: windows, message: message))))
-        }
-        guard environment.isEnabled() else {
-            return reply([], String(localized: "Mac 未开启远程桌面。在 Mac 的「设置 › 远程控制 › 高级」中开启。"))
-        }
-        guard await environment.screenCaptureAuthorized() else {
-            return reply([], String(localized: "Mac 未授予 uTerm「屏幕录制」权限。在 Mac 的「设置 › 远程控制」中授权。"))
-        }
-        if let ids = request.thumbnailsFor {
+        var list = RemoteDesktopWindowList(requestID: request.requestID, windows: [])
+        if !environment.isEnabled() {
+            list.message = String(localized: "Mac 未开启远程桌面。在 Mac 的「设置 › 远程控制 › 高级」中开启。")
+        } else if await !environment.screenCaptureAuthorized() {
+            list.message = String(localized: "Mac 未授予 uTerm「屏幕录制」权限。在 Mac 的「设置 › 远程控制」中授权。")
+        } else if let ids = request.thumbnailsFor {
             let range = RemoteDesktopWindowListRequest.thumbnailPixelRange
             let pixels = min(range.upperBound, max(range.lowerBound, request.thumbnailPixels ?? 480))
             // 只给列表里有的窗口截：主控端拿不到列表之外的窗口的画面。
             let listed = Set(environment.listWindows().map(\.id))
-            var thumbnails: [String: Data] = [:]
-            for id in ids.prefix(RemoteDesktopWindowListRequest.thumbnailBatch) where listed.contains(id) {
-                if let data = await environment.windowThumbnail(id, pixels) { thumbnails[String(id)] = data }
+            let wanted = ids.prefix(RemoteDesktopWindowListRequest.thumbnailBatch).filter(listed.contains)
+            let found = await environment.windowThumbnails(wanted, pixels)
+            list.thumbnails = Dictionary(uniqueKeysWithValues: found.map { (String($0.key), $0.value) })
+        } else {
+            list.windows = environment.listWindows()
+            // 图标只给认得它的主控端；只带列表里出现的 App。
+            if peerSupportsWindowIcons {
+                let apps = Set(list.windows.map(\.app))
+                let icons = environment.listWindowIcons().filter { apps.contains($0.key) }
+                if !icons.isEmpty { list.icons = icons }
             }
-            guard !isClosed else { return }
-            link.send(RemoteMessage(.desktopWindowList, payload: RemoteJSON.encode(
-                RemoteDesktopWindowList(requestID: request.requestID, windows: [], thumbnails: thumbnails))))
-            return
         }
-        let windows = environment.listWindows()
         guard !isClosed else { return }
-        // 图标只给认得它的主控端；只带列表里出现的 App。
-        var icons: [String: Data]?
-        if peerSupportsWindowIcons {
-            let apps = Set(windows.map(\.app))
-            let found = environment.listWindowIcons().filter { apps.contains($0.key) }
-            icons = found.isEmpty ? nil : found
-        }
-        link.send(RemoteMessage(.desktopWindowList, payload: RemoteJSON.encode(
-            RemoteDesktopWindowList(requestID: request.requestID, windows: windows, message: nil, icons: icons))))
+        link.send(RemoteMessage(.desktopWindowList, payload: RemoteJSON.encode(list)))
     }
 
     /// 回装着的 App，或其中几个的图标。

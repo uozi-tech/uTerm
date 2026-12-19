@@ -1048,7 +1048,9 @@ final class FakeDesktopMac {
                 }
                 return true
             },
-            windowThumbnail: { [thumbnails = windowThumbnails] id, pixels in thumbnails[id].map { $0 + Data(String(pixels).utf8) } })
+            windowThumbnails: { [thumbnails = windowThumbnails] ids, pixels in
+                thumbnails.filter { ids.contains($0.key) }.mapValues { $0 + Data(String(pixels).utf8) }
+            })
     }
 
     private var cursorBox: CursorBox?

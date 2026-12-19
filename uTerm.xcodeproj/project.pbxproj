@@ -375,7 +375,6 @@
 				Features/Remote/Agent/RemoteHostAgentService.swift,
 				Features/Remote/Controller/ControlScreenGrantIndicator.swift,
 				Features/Remote/Controller/ControlScreenGrantPanel.swift,
-				Features/Remote/Controller/RemoteAppLauncherPanel.swift,
 				Features/Remote/Controller/RemoteDesktopEventMapper.swift,
 				Features/Remote/Controller/RemoteDesktopKeyboardCapture.swift,
 				Features/Remote/Controller/RemoteDesktopMacCanvas.swift,
