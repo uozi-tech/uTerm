@@ -19,7 +19,7 @@ nonisolated enum MarkdownAutolink: Equatable {
     /// 一段正文切成「文字 / 链接」交替的几段。`paths` = 也认路径。
     static func segments(in text: String, paths: Bool) -> [(text: String, link: MarkdownAutolink?)] {
         // 不认路径时只认 `http(s)://`：没有 `://` 的整段直接是文字，不逐字切词（长回复里绝大多数段落走这里）。
-        if !paths, !text.contains("://") { return [(text, nil)] }
+        if !paths, !text.containsBytes("://") { return [(text, nil)] }
         var result: [(String, MarkdownAutolink?)] = []
         var plain = ""
         var token = ""
@@ -124,7 +124,7 @@ nonisolated extension MarkdownAutolink {
     /// `paths`：文件路径也写成链接（Mac 的控制台）。
     static func markdown(_ text: String, paths: Bool) -> String {
         // 大多数回复里没有网址：整段原样返回，不逐行切（流式的末尾一条每来一片就要过一遍）。
-        guard text.contains("://") || (paths && (text.contains("/") || text.contains("`"))) else { return text }
+        guard paths ? text.containsBytes("/") || text.containsBytes("`") : text.containsBytes("://") else { return text }
         var result: [Substring] = []
         var fence: (character: Character, count: Int)?
         var changed = false
@@ -143,7 +143,7 @@ nonisolated extension MarkdownAutolink {
                 }
             }
             // 围栏里、缩进代码、链接的定义（`[名字]: https://…`）、没有要认的东西的行：原样。
-            if fence != nil || line.hasPrefix("    ") || isLinkDefinition(trimmed) || (!paths && !line.contains("://")) {
+            if fence != nil || line.hasPrefix("    ") || isLinkDefinition(trimmed) || (!paths && !line.containsBytes("://")) {
                 result.append(line)
                 continue
             }

@@ -509,6 +509,28 @@ final class ConsoleChatDocumentTests: XCTestCase {
 
 /// 裸网址、路径写成显式的链接（核心不认裸的）；围栏代码、已有链接、尖括号链接原样。
 final class MarkdownAutolinkDocumentTests: XCTestCase {
+    /// 按字节找（`containsBytes`）和 `contains` 的结果一样：空串、在开头 / 末尾、紧挨着多字节字符、子串、从 Objective-C 来的字。
+    func testByteSearchAgreesWithContains() {
+        let pieces = ["", "a", "好", ":", "/", "://", "`", "```", "~~", "~~~", "👍", "é", "\n", "\r\n"]
+        var texts = ["", "://", "://a", "a://", "好://好", "👍```", "```👍", "://" + String(repeating: "长", count: 3000),
+                     String(repeating: "长", count: 3000) + "://"]
+        var random = SystemRandomNumberGenerator()
+        for _ in 0..<2_000 {
+            texts.append((0..<Int.random(in: 0...12, using: &random)).map { _ in pieces.randomElement(using: &random)! }.joined())
+        }
+        for text in texts {
+            for value in [text, NSString(string: text) as String] {
+                let part = value.dropFirst()
+                XCTAssertEqual(value.containsBytes("://"), value.contains("://"), text.debugDescription)
+                XCTAssertEqual(value.containsBytes("/"), value.contains("/"), text.debugDescription)
+                XCTAssertEqual(value.containsBytes("`"), value.contains("`"), text.debugDescription)
+                XCTAssertEqual(value.containsBytes("```"), value.contains("```"), text.debugDescription)
+                XCTAssertEqual(value.containsBytes("~~~"), value.contains("~~~"), text.debugDescription)
+                XCTAssertEqual(part.containsBytes("://"), part.contains("://"), text.debugDescription)
+            }
+        }
+    }
+
     func testBareURLsAndPathsBecomeLinks() {
         XCTAssertEqual(MarkdownAutolink.markdown("PR https://github.com/x/y/pull/1（开到 dev）", paths: true),
                        "PR [https://github.com/x/y/pull/1](<https://github.com/x/y/pull/1>)（开到 dev）")

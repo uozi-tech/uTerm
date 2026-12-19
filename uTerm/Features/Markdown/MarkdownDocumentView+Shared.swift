@@ -374,9 +374,14 @@ extension MarkdownDocumentView {
         }
         // 上沿、下沿正好压在没有字的地方（说话人那一行是图）时核心答不出：往视口里找最近的字。
         let height = max(visibleHeight, 1)
-        let steps = stride(from: CGFloat(1), to: height, by: 12)
-        guard let top = steps.lazy.compactMap({ offset(scrollY + $0) }).first,
-              let bottom = steps.lazy.compactMap({ offset(scrollY + height - $0) }).first else { return }
+        // （每问一次都要借一次光标：写成循环，`lazy.compactMap(…).first` 会把找到的那一点再问一遍。）
+        func nearest(_ y: (CGFloat) -> CGFloat) -> Int? {
+            for step in stride(from: CGFloat(1), to: height, by: 12) {
+                if let found = offset(y(step)) { return found }
+            }
+            return nil
+        }
+        guard let top = nearest({ scrollY + $0 }), let bottom = nearest({ scrollY + height - $0 }) else { return }
         let range = min(top, bottom)..<max(top, bottom) + 1
         guard range != lastVisibleRange else { return }
         lastVisibleRange = range

@@ -294,14 +294,21 @@ nonisolated struct AgentTranscriptDocument: Sendable {
     }
 
     /// 两段开头一样的有多少字节，退到一行的开头：切在一行中间的话，一个槽的地址可能被切成两半，宿主就认不出它了。
+    /// 流式每批都要比一遍整条：整块整块地比（二分），不逐个字节走。
     private static func sharedLines(_ old: String, _ new: String) -> Int {
-        var count = 0, lineStart = 0
-        for (a, b) in zip(old.utf8, new.utf8) {
-            guard a == b else { break }
-            count += 1
-            if a == UInt8(ascii: "\n") { lineStart = count }
+        var old = old, new = new
+        return old.withUTF8 { old in
+            new.withUTF8 { new in
+                guard let a = old.baseAddress, let b = new.baseAddress else { return 0 }
+                var same = 0, limit = min(old.count, new.count)
+                while same < limit {
+                    let middle = (same + limit + 1) / 2
+                    if memcmp(a + same, b + same, middle - same) == 0 { same = middle } else { limit = middle - 1 }
+                }
+                while same > 0, a[same - 1] != UInt8(ascii: "\n") { same -= 1 }
+                return same
+            }
         }
-        return lineStart
     }
 
     /// 记下第几行写出来的键、行内图、每条消息的位置。
@@ -861,7 +868,7 @@ nonisolated enum AgentTranscriptMarkup {
     /// 一段 Markdown 末尾还开着的代码块补上收尾，否则后面几行全被吞进这个代码块里。按字节扫，只看行首。
     static func closingFences(_ text: String) -> String {
         // 大多数消息里没有围栏，不用逐行扫。
-        guard text.contains("```") || text.contains("~~~") else { return text }
+        guard text.containsBytes("```") || text.containsBytes("~~~") else { return text }
         var source = text
         source.makeContiguousUTF8()
         guard let open = source.withUTF8(openFence) else { return text }
