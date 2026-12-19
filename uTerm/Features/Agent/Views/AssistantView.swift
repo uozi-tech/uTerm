@@ -722,7 +722,7 @@ struct AssistantThinkingSlot: View {
     }
 }
 
-/// 正在编辑的那条你说的话：输入框 + ✕取消 / ✓重发（同原来的气泡编辑态）。字在 `feed.editDrafts` 里，槽拆了再建还在。
+/// 正在编辑的那条你说的话：输入框 + ✕取消 / ✓重发。字在 `feed.editDrafts` 里，槽拆了再建还在。
 private struct AssistantEditSlot: View {
     @Bindable var feed: AgentChatFeed
     let messageID: UUID

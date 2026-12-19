@@ -144,7 +144,7 @@ enum AgentTranscriptArtDrawing {
         case .spacer:
             return
         case .speaker:
-            // 头像（强调色淡底的圆角块里一个图标）加名字，同之前对话里每段回答上面那一行。
+            // 头像（强调色淡底的圆角块里一个图标）加名字。
             let side = Pieces.speakerAvatar
             let box = CGRect(x: 0, y: middle - side / 2, width: side, height: side)
             fillRounded(box, radius: 6, UD.accentTint)

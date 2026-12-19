@@ -85,7 +85,7 @@ class MarkdownDocumentView: UIView {
     /// 上一次问可见范围时的滚动位置。
     var visibleRangeAsked = CGFloat.infinity
     /// 长按菜单里用处追加的项，按长按落下的那一处字节问（同 Mac 的右键菜单）。落在 `rowBoxes` 的框里（聊天：你说的话那个气泡）
-    /// 时只出这几项、不选字（同之前气泡上的长按菜单）；落在框外照常选字，松手时的菜单在「拷贝」「全选」后面追加这几项。
+    /// 时只出这几项、不选字；落在框外照常选字，松手时的菜单在「拷贝」「全选」后面追加这几项。
     var menuItems: ((Int) -> [MarkdownMenuItem])?
     /// 可点的框（同 Mac；手机上没有悬停，只接点按）。
     var rowBoxes: (() -> MarkdownRowBoxes?)?

@@ -9,7 +9,7 @@ import UDesignKit
 ///
 /// 文档由 `AgentTranscriptDocument` 拼。工具行、思考、通知这些单行由宿主画成行内图（`AgentTranscriptArtDrawing`），
 /// 核心按尺寸排版、要像素时现画。记录最上、最下那一行（读取中、出错重试、加载更早 / 更晚、没有可显示的消息）是文档里宿主画的
-/// 一行（`AgentTranscriptDocument.Edges`）；「有新消息」是盖在上面的 SwiftUI 胶囊（同之前的记录）；搜索命中的那一条由宿主在
+/// 一行（`AgentTranscriptDocument.Edges`）；「有新消息」是盖在上面的 SwiftUI 胶囊；搜索命中的那一条由宿主在
 /// 画布下面垫一块底色（`markedRange`）。读屏（VoiceOver）看不见 Metal 画的字：文档给出各项
 /// （`AgentTranscriptDocument.accessibilityEntries`），宿主挂成元素。
 ///
@@ -38,7 +38,7 @@ struct AgentTranscriptMetalMessages: View {
                                               style: style, behavior: behavior, control: control,
                                               onOpenSubagent: onOpenSubagent)
                 #if os(iOS)
-                // 会话记录：字滚到 Home 条下面（同之前的 SwiftUI 列表），不在底下空一截；视图自己按安全区留出最后一行的位置。
+                // 会话记录：字滚到 Home 条下面，不在底下空一截；视图自己按安全区留出最后一行的位置。
                 // 聊天不这样：底下是输入区（`safeAreaInset` / `safeAreaBar`），它的高度不会变成这个视图的安全区，
                 // 铺到它下面最后几条就被输入区盖住；视图摆在输入区上面，输入区、键盘一变视图跟着变高变矮（停在底上的留在底上）。
                 .ignoresSafeArea(.container, edges: behavior.underlapsBottomSafeArea ? .bottom : [])

@@ -898,7 +898,7 @@ private final class DocumentSidewaysBar: NSView {
     }
 }
 
-/// 代码块右上角的「拷贝」（同之前聊天里代码块顶栏的按钮）：灰字带图标，按了一下变成绿的「已拷贝」，1.2 秒后复原。
+/// 代码块右上角的「拷贝」：灰字带图标，按了一下变成绿的「已拷贝」，1.2 秒后复原。
 /// 盖在画布上面，跟着页面滚。
 private final class DocumentCodeCopyButton: NSView {
     var onCopy: ((Int) -> Void)?

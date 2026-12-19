@@ -42476,6 +42476,7 @@
       }
     },
     "%lld 张图片（不显示）" : {
+      "extractionState" : "stale",
       "localizations" : {
         "ar" : {
           "variations" : {
@@ -110328,6 +110329,7 @@
     },
     "任务" : {
       "comment" : "子代理记录里，派它的那一方交给它的话",
+      "extractionState" : "stale",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
@@ -202222,6 +202224,7 @@
       }
     },
     "工具输出" : {
+      "extractionState" : "stale",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
@@ -447215,6 +447218,7 @@
       }
     },
     "错误输出" : {
+      "extractionState" : "stale",
       "localizations" : {
         "ar" : {
           "stringUnit" : {

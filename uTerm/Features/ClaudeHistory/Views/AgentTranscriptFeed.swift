@@ -36,7 +36,7 @@ protocol AgentTranscriptFeed: AnyObject {
     /// 对上了几个子代理的记录（变了要重拼文档：入口出来了）。
     var subagentCount: Int { get }
     func subagentLink(for call: AgentToolCall) -> AgentSubagentLink?
-    /// 这次工具调用能不能和相邻的并成一组（会话记录：派了子代理、对上了记录的单独一行；聊天：每次一行，同原来一张卡一次）。
+    /// 这次工具调用能不能和相邻的并成一组（会话记录：派了子代理、对上了记录的单独一行；聊天：每次一行）。
     func isGroupable(_ call: AgentToolCall) -> Bool
 
     /// 拼文档用的几句字。气泡多宽由协调器按文档的字号量，不在这里给。

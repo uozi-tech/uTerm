@@ -735,7 +735,7 @@ private struct ConsoleAttachmentImage<Placeholder: View>: View {
     }
 }
 
-/// 解好的缩略图与原图的尺寸（按点算，同原来 `NSImage` 的 72 dpi 尺寸）。`CGImage` 不可变，跨线程交出来没问题。
+/// 解好的缩略图与原图的尺寸（按点算，72 dpi）。`CGImage` 不可变，跨线程交出来没问题。
 nonisolated private final class ConsoleDecodedImage: @unchecked Sendable {
     let image: CGImage
     let size: CGSize

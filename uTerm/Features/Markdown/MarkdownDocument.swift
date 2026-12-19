@@ -105,7 +105,7 @@ private struct MarkdownDocumentRepresentable: DocumentViewRepresentable {
 
     @MainActor
     final class Coordinator {
-        /// 连着改字时最多多久交一次（同之前的预览的重解析节流）。
+        /// 连着改字时最多多久交一次。
         static let updateInterval: Duration = .milliseconds(100)
 
         weak var view: MarkdownDocumentView?

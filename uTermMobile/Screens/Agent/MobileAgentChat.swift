@@ -146,8 +146,8 @@ struct MobileAgentChat: View {
 
     // MARK: - 消息列表
 
-    /// 对话文档：你说的话不能点了编辑（原来就不能），长按气泡出「拷贝」「放回输入框」（同原来的气泡菜单）；出错了在末尾
-    /// 加一行红字（同原来列表末尾的错误条）；回答上面不画说话人（原来就没有）。
+    /// 对话文档：你说的话不能点了编辑，长按气泡出「拷贝」「放回输入框」；出错了在末尾
+    /// 加一行红字；回答上面不画说话人。
     private var feed: AgentChatFeed {
         let feed = chatFeed ?? feeds.feed(for: model)
         feed.allowsEditing = false
