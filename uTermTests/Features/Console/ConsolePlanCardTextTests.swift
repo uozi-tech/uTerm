@@ -94,15 +94,18 @@ final class ConsolePlanCardTextTests: XCTestCase {
 
         // 外面的聊天滚动时（卡片在视口里），卡片里的字每一步都画着。
         let scroll = try XCTUnwrap(view.firstScrollView())
-        var blanks = 0
+        var blanks = 0, sampled = 0
         for step in 0 ..< 12 {
             let y = scroll.contentView.bounds.origin.y + (step < 6 ? -40 : 40)
             scroll.contentView.scroll(to: NSPoint(x: 0, y: y))
             scroll.reflectScrolledClipView(scroll.contentView)
             try await Task.sleep(for: .milliseconds(50))
             guard text.window != nil, let image = UICatalogRenderer.metalImage(text) else { continue }
+            sampled += 1
             if Self.inkFraction(image) < 0.003 { blanks += 1 }
         }
+        print("[plan-text] 滚动时读到 \(sampled) / 12 帧，空的 \(blanks)")
+        XCTAssertGreaterThanOrEqual(sampled, 8, "没读到几帧，等于没测")
         XCTAssertEqual(blanks, 0, "滚外面的聊天时卡片里的字有 \(blanks) 帧是空的")
 
         // 指针在卡片的字上往上滚：滚的是外面的聊天（停在底上，往上才动得了），卡片里的字不动。

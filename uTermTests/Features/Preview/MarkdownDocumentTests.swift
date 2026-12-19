@@ -331,16 +331,19 @@ final class MarkdownDocumentTests: XCTestCase {
         let band = Int(try XCTUnwrap(view.pageRectForTesting(ofText: "This line")).maxY * first.scale)
         func top(_ frame: Frame) -> ArraySlice<UInt8> { frame.bytes[0 ..< min(band, frame.height) * frame.width * 4] }
         let still = top(first)
-        var blanks = 0, moved = 0
+        var blanks = 0, moved = 0, sampled = 0
         for step in 0 ..< 40 {
             let end = view.sourceText.utf8.count
             view.replace(start: end, end: end, with: step % 8 == 7 ? "word\n\n" : "word ")
             try await Task.sleep(for: .milliseconds(20))
             guard view.frameIsCurrent, view.canvasLayer.lastDrawable != nil else { continue }
             let shot = try frame(view)
+            sampled += 1
             if shot.count(0x000000, tolerance: 120) < 200 { blanks += 1 }
             if top(shot) != still { moved += 1 }
         }
+        print("[md-stream] 读到 \(sampled) / 40 帧，空的 \(blanks)，上面动了 \(moved)")
+        XCTAssertGreaterThanOrEqual(sampled, 25, "没读到几帧，等于没测")
         XCTAssertEqual(blanks, 0, "流式接字时有 \(blanks) 帧是空的")
         XCTAssertEqual(moved, 0, "流式接字时上面那几行动了 \(moved) 次")
     }
