@@ -182,26 +182,14 @@ final class RemoteDesktopWindowTests: XCTestCase {
         let session = RemoteDesktopSession(client: client, maxWidth: 800, maxHeight: 600)
         defer { session.stop() }
 
-        // 一路记下手机看到过的排版：调好之前一次都不该出现窗口原来的尺寸。
-        var seenWidths: Set<Double> = []
-        let watcher = Task { @MainActor in
-            while !Task.isCancelled {
-                if let width = session.info?.displayWidth { seenWidths.insert(width) }
-                try? await Task.sleep(for: .milliseconds(2))
-            }
-        }
-        defer { watcher.cancel() }
-
+        // 锁着的这段时间：单窗口不憋首帧也不盖解锁遮罩，直接按窗口当前大小出画面、支持按进程直操。
         await session.switchWindow(to: 42, fit: CGSize(width: 400, height: 300))
         XCTAssertEqual(session.state, .streaming)
         XCTAssertEqual(mac.refusedFits.map(\.id), [42], "锁着屏，调大小没生效")
         let info = try XCTUnwrap(session.info)
-        XCTAssertEqual(info.displayWidth, 400, "告诉手机的是要调成的大小，不是窗口原来的 800×500")
-        XCTAssertEqual(info.displayHeight, 300)
-        XCTAssertEqual(info.streamWidth, 800)
-        XCTAssertEqual(info.streamHeight, 600)
+        XCTAssertEqual(info.displayWidth, 800, "锁屏直操：先报窗口实际大小")
+        XCTAssertEqual(info.displayHeight, 500)
 
-        // 锁着的这段时间：采集照出帧，一张都不发；手机那头由锁屏遮罩说话，不叠「正在连接」。
         let source = try XCTUnwrap(mac.latestSource)
         for _ in 0..<4 {
             source.emit()
@@ -209,24 +197,20 @@ final class RemoteDesktopWindowTests: XCTestCase {
         }
         let locked = await waitUntil { session.screen.locked }
         XCTAssertTrue(locked, "手机应收到锁屏状态")
-        XCTAssertEqual(session.stats.totalFrames, 0, "窗口还没调好：原尺寸的画面不该发出来")
-        XCTAssertTrue(session.awaitingFirstFrame)
-        XCTAssertNil(session.notice(macName: "测试 Mac", showsClose: true), "锁屏遮罩在说话，不再叠一层「正在连接」")
-        XCTAssertEqual(session.lockPrompt(macName: "测试 Mac"), .unlock)
+        let shownWhileLocked = await waitUntil(4) { session.stats.totalFrames > 0 }
+        XCTAssertTrue(shownWhileLocked, "锁屏时单窗口应立即出画面，不再黑屏等解锁")
+        XCTAssertEqual(session.lockPrompt(macName: "测试 Mac"), .none, "单窗口锁屏直操不盖解锁遮罩")
         XCTAssertEqual(mac.windows[0].bounds, original)
 
-        // 解锁：Mac 自己把窗口调好，流原地换成新尺寸，第一帧随之到。
+        // 解锁：Mac 自己把窗口调好，流原地换成新尺寸。
         mac.screenLocked = false
         mac.screen.locked = false
         let fitted = await waitUntil { mac.windows[0].bounds.size == CGSize(width: 400, height: 300) }
         XCTAssertTrue(fitted, "解锁后应把窗口调成要的大小：\(mac.windows[0].bounds)")
-        let shown = await waitUntil(6) { session.stats.totalFrames > 0 }
-        XCTAssertTrue(shown, "调好之后应开始发画面")
+        let resizedInfo = await waitUntil(6) { session.info?.displayWidth == 400 && session.info?.displayHeight == 300 }
+        XCTAssertTrue(resizedInfo, "解锁适配后排版应切到新尺寸：\(String(describing: session.info))")
         XCTAssertEqual(source.retargetedSizes.map { [$0.width, $0.height] }, [[800, 600]], "流原地换成调好的尺寸")
-        XCTAssertEqual(session.info?.displayWidth, 400)
-        XCTAssertEqual(session.info?.displayHeight, 300)
         XCTAssertEqual(session.stats.decodeFailures, 0)
-        XCTAssertFalse(seenWidths.contains(800), "手机一次都不该看到窗口原来的尺寸：\(seenWidths)")
 
         // 不看了：放回原来的位置和大小。
         session.stop()
@@ -235,7 +219,7 @@ final class RemoteDesktopWindowTests: XCTestCase {
     }
 
     func test_window_that_never_fits_is_shown_as_it_is_once_unlocked() async throws {
-        // App 本来就不让改大小（锁不锁屏都一样）：解锁后不再等，按窗口实际的大小放画面，排版随之更正。
+        // App 本来就不让改大小（锁不锁屏都一样）：锁屏时直接按实际大小放画面，解锁后也保持实际大小、不报错。
         let (server, mac, client) = try await makeRig()
         defer { server.stop() }
         mac.minimumWindowSize = CGSize(width: 100, height: 100)
@@ -248,13 +232,8 @@ final class RemoteDesktopWindowTests: XCTestCase {
         defer { session.stop() }
         await session.switchWindow(to: 42, fit: CGSize(width: 400, height: 300))
         XCTAssertEqual(session.state, .streaming)
-        XCTAssertEqual(session.info?.displayHeight, 300)
-        try await Task.sleep(for: .milliseconds(400))
-        XCTAssertEqual(session.stats.totalFrames, 0)
+        XCTAssertEqual(session.info?.displayHeight, 250)
 
-        mac.screenLocked = false
-        mac.screen.locked = false
-        // 窗口没变，采集也没换配置：像真的按窗口采集那样一直出帧。
         let source = try XCTUnwrap(mac.latestSource)
         let ticker = Task { @MainActor in
             while !Task.isCancelled {
@@ -263,17 +242,20 @@ final class RemoteDesktopWindowTests: XCTestCase {
             }
         }
         defer { ticker.cancel() }
-        let shown = await waitUntil(6) { session.stats.totalFrames > 0 }
-        XCTAssertTrue(shown, "解锁后调不成也要放画面，不能一直黑着")
-        let corrected = await waitUntil { session.info?.displayHeight == 250 }
-        XCTAssertTrue(corrected, "排版应更正成窗口实际的大小：\(String(describing: session.info))")
+        let shownWhileLocked = await waitUntil(4) { session.stats.totalFrames > 0 }
+        XCTAssertTrue(shownWhileLocked, "锁屏时按窗口实际大小立即出画面")
+
+        mac.screenLocked = false
+        mac.screen.locked = false
+        try await Task.sleep(for: .milliseconds(400))
+        XCTAssertEqual(session.info?.displayHeight, 250, "排版保持窗口实际大小")
         XCTAssertEqual(mac.windows[0].bounds, original)
         XCTAssertTrue(mac.restoredWindows.isEmpty, "窗口没动过，不用还原")
     }
 
     func test_window_left_at_the_last_size_is_fitted_even_if_the_first_try_after_unlock_fails() async throws {
         // 2026-11-27 真机：窗口还是上一次连接调成的大小（手机键盘弹着时的 1426×514），锁屏时接管要 1426×1003；
-        // 解锁后头一次调大小没生效（只挪了 1 点），以前就此按 514 高放行，手机上下两大条黑边。应当接着试，调好再放。
+        // 锁屏期间先直接出画面，解锁后头两次调不动也应当接着试，直到调成要的大小。
         let (server, mac, client) = try await makeRig()
         defer { server.stop() }
         mac.minimumWindowSize = CGSize(width: 100, height: 100)
@@ -285,28 +267,20 @@ final class RemoteDesktopWindowTests: XCTestCase {
         mac.fitRefusalsAfterUnlock = 2
         let session = RemoteDesktopSession(client: client, maxWidth: 800, maxHeight: 600)
         defer { session.stop() }
-        var seenHeights: Set<Double> = []
-        let watcher = Task { @MainActor in
-            while !Task.isCancelled {
-                if let height = session.info?.displayHeight { seenHeights.insert(height) }
-                try? await Task.sleep(for: .milliseconds(2))
-            }
-        }
-        defer { watcher.cancel() }
 
         await session.switchWindow(to: 42, fit: CGSize(width: 400, height: 300))
-        XCTAssertEqual(session.info?.displayHeight, 300)
-        try await Task.sleep(for: .milliseconds(300))
-        XCTAssertEqual(session.stats.totalFrames, 0)
+        XCTAssertEqual(session.info?.displayHeight, 150)
+        let source = try XCTUnwrap(mac.latestSource)
+        source.emit()
+        let shownWhileLocked = await waitUntil(4) { session.stats.totalFrames > 0 }
+        XCTAssertTrue(shownWhileLocked)
 
         mac.screenLocked = false
         mac.screen.locked = false
         let fitted = await waitUntil(6) { mac.windows[0].bounds.size == CGSize(width: 400, height: 300) }
         XCTAssertTrue(fitted, "解锁后头两次调不动，之后应调成要的大小：\(mac.windows[0].bounds)")
-        let shown = await waitUntil(6) { session.stats.totalFrames > 0 }
-        XCTAssertTrue(shown, "调好之后应开始发画面")
-        XCTAssertEqual(session.info?.displayHeight, 300)
-        XCTAssertFalse(seenHeights.contains(150), "手机一次都不该按上一次留下的大小排版：\(seenHeights)")
+        let resized = await waitUntil(6) { session.info?.displayHeight == 300 }
+        XCTAssertTrue(resized)
         XCTAssertEqual(mac.fitRefusalsAfterUnlock, 0)
     }
 
@@ -742,6 +716,40 @@ final class RemoteDesktopWindowTests: XCTestCase {
         XCTAssertTrue(restored, "解锁后应把窗口放回原处：\(mac.windows[0].bounds)")
     }
 
+    func test_giving_up_on_a_restore_hands_the_window_back() async throws {
+        // 解锁着也放不回去（App 不让改）：试够了就放弃，并说一声——为这个窗口留着的虚拟屏靠这一声才拆
+        // （2026-12-18 起放回失败时不再立刻拆屏）。
+        let (server, mac, client) = try await makeRig()
+        defer { server.stop() }
+        mac.minimumWindowSize = CGSize(width: 100, height: 100)
+        mac.windows = [(id: 42, app: "Claude", title: "Claude", bounds: CGRect(x: 0, y: 30, width: 800, height: 500))]
+        let session = RemoteDesktopSession(client: client, maxWidth: 800, maxHeight: 600)
+        await session.switchWindow(to: 42, fit: CGSize(width: 400, height: 300))
+        XCTAssertEqual(mac.windows[0].bounds.size, CGSize(width: 400, height: 300))
+        mac.restoreRefused = true
+        session.stop()
+        let tried = await waitUntil { !mac.refusedRestores.isEmpty }
+        XCTAssertTrue(tried, "停流后应试着还原")
+        XCTAssertEqual(mac.abandonedWindows, [], "还在试，先不放弃")
+        let abandoned = await waitUntil(8) { mac.abandonedWindows == [42] }
+        XCTAssertTrue(abandoned, "试够了应放弃这个窗口：\(mac.abandonedWindows)")
+    }
+
+    func test_stopping_a_window_stream_with_nothing_to_restore_hands_the_window_back() async throws {
+        // 开流时没改动窗口（挪不动、或本来就是这个大小）：没有放回记录，停流时也要交还，否则为它留着的虚拟屏没人拆。
+        let (server, mac, client) = try await makeRig()
+        defer { server.stop() }
+        mac.minimumWindowSize = CGSize(width: 100, height: 100)
+        mac.windows = [(id: 42, app: "Claude", title: "Claude", bounds: CGRect(x: 0, y: 30, width: 400, height: 300))]
+        let session = RemoteDesktopSession(client: client, maxWidth: 800, maxHeight: 600)
+        await session.switchWindow(to: 42, fit: CGSize(width: 400, height: 300))
+        XCTAssertEqual(session.state, .streaming)
+        XCTAssertEqual(mac.abandonedWindows, [])
+        session.stop()
+        let abandoned = await waitUntil { mac.abandonedWindows == [42] }
+        XCTAssertTrue(abandoned, "停流后应交还窗口：\(mac.abandonedWindows)")
+    }
+
     func test_reconnecting_while_locked_keeps_the_true_original_frame() async throws {
         // 锁着屏断开、还没解锁又连上来看同一个窗口：结束时要放回最初的位置和大小，不是上一次留下的手机大小；
         // 解锁时也不能先被放回原处、把正在看的画面改走。
@@ -963,6 +971,294 @@ final class RemoteDesktopWindowTests: XCTestCase {
         XCTAssertEqual(planner.isAttached, [:], "编号会被别的窗口用上")
     }
 
+    // MARK: 窗口墙
+
+    func test_wall_wraps_rows_and_arrow_keys_follow_what_is_on_screen() {
+        let widths: [CGFloat] = [300, 300, 300, 200, 200, 500]
+        let rows = RemoteWindowWallLayout.rows(widths: widths, maxWidth: 1000, spacing: 10)
+        XCTAssertEqual(rows, [[0, 1, 2], [3, 4, 5]])
+        func go(_ move: RemoteWindowWallLayout.Move, _ from: Int) -> Int {
+            RemoteWindowWallLayout.move(move, from: from, rows: rows, widths: widths, spacing: 10)
+        }
+        XCTAssertEqual(go(.right, 2), 3, "左右挨个走，跨行")
+        XCTAssertEqual(go(.left, 0), 0)
+        XCTAssertEqual(go(.right, 5), 5)
+        XCTAssertEqual(go(.down, 0), 3, "下一行里水平位置最近的")
+        XCTAssertEqual(go(.down, 2), 5)
+        XCTAssertEqual(go(.up, 5), 2)
+        XCTAssertEqual(go(.up, 1), 1, "已经在第一行")
+        XCTAssertEqual(RemoteWindowWallLayout.rows(widths: [1200], maxWidth: 1000, spacing: 10), [[0]], "比一行还宽的自己占一行")
+        XCTAssertEqual(RemoteWindowWallLayout.rows(widths: [], maxWidth: 1000, spacing: 10), [])
+        // 细长的、扁宽的窗口不会把格子撑得没法看。
+        XCTAssertEqual(RemoteWindowWallLayout.thumbnailWidth(window: CGSize(width: 100, height: 2000), height: 100), 75)
+        XCTAssertEqual(RemoteWindowWallLayout.thumbnailWidth(window: CGSize(width: 4000, height: 100), height: 100), 210)
+        XCTAssertEqual(RemoteWindowWallLayout.thumbnailWidth(window: CGSize(width: 300, height: 200), height: 100), 150)
+    }
+
+    func test_thumbnails_come_only_for_listed_windows() async throws {
+        let mac = FakeDesktopMac()
+        mac.windowThumbnails = [42: Data("a".utf8), 43: Data("b".utf8), 99: Data("x".utf8)]
+        let (server, client) = try await makeRig(mac: mac)
+        defer { server.stop() }
+        mac.windows = [(id: 42, app: "设置", title: "A", bounds: CGRect(x: 200, y: 100, width: 900, height: 600)),
+                       (id: 43, app: "设置", title: "B", bounds: CGRect(x: 0, y: 0, width: 400, height: 300))]
+        XCTAssertTrue(client.supportsDesktopWindowThumbnails)
+        let found = try await client.desktopWindowThumbnails([42, 43, 99, 7], pixels: 100_000)
+        XCTAssertEqual(found, [42: Data("a1280".utf8), 43: Data("b1280".utf8)], "不在列表里的窗口不给；像素数夹在上限里")
+        // 列表照常要得到，不受影响。
+        let list = try await client.desktopWindows()
+        XCTAssertEqual(list.windows.map(\.id), [42, 43])
+        XCTAssertNil(list.thumbnails)
+    }
+
+    // MARK: 红绿灯
+
+    /// 独立窗口把自己的红绿灯正好叠在远端窗口的那三个上（2026-12-18 user：盖一块底色不够沉浸）。
+    func test_independent_window_learns_where_the_remote_traffic_lights_are() async throws {
+        let buttons = [CGRect(x: 20, y: 19, width: 14, height: 16), CGRect(x: 40, y: 19, width: 14, height: 16),
+                       CGRect(x: 60, y: 19, width: 14, height: 16)]
+        let mac = FakeDesktopMac()
+        mac.windowButtons = buttons
+        // 刚开流时读不到（窗口正被挪动）：要自己再读，不能等窗口下一次变化。
+        mac.windowButtonMisses.withLock { $0 = 2 }
+        let (server, client) = try await makeRig(mac: mac)
+        defer { server.stop() }
+        mac.windows = [(id: 42, app: "设置", title: "A", bounds: CGRect(x: 200, y: 100, width: 900, height: 600))]
+        let session = RemoteDesktopSession(client: client, maxWidth: 1800, maxHeight: 1200, windowID: 42)
+        session.onPopupOverlay = { _ in }
+        defer { session.stop() }
+        await session.start()
+        XCTAssertEqual(session.state, .streaming)
+        let arrived = await waitUntil { session.windowButtons == buttons }
+        XCTAssertTrue(arrived, "\(session.windowButtons)")
+
+        // 拖拽改窗口高度途中辅助功能瞬时按旧位置对不上窗口（返回 nil）时，不能把已知红绿灯清空退回左上角兜底色块。
+        mac.windowButtonMisses.withLock { $0 = 1 }
+        mac.windows = [(id: 42, app: "设置", title: "A", bounds: CGRect(x: 200, y: 100, width: 900, height: 480))]
+        mac.latestSource?.report(.whole(CGRect(x: 200, y: 100, width: 900, height: 480)))
+        try await Task.sleep(for: .milliseconds(120))
+        XCTAssertEqual(session.windowButtons, buttons, "改高度途中瞬时漏读不能清空已知红绿灯位置")
+
+        let plain = RemoteDesktopSession(client: client, maxWidth: 1800, maxHeight: 1200, windowID: 42)
+        defer { plain.stop() }
+        await plain.start()
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertEqual(plain.windowButtons, [], "手机、内嵌窗口不用，不去读")
+    }
+
+    func test_garbled_button_frames_are_ignored() {
+        var update = RemoteDesktopFrameGeometry.whole(CGRect(x: 0, y: 0, width: 10, height: 10)).update
+        update.windowButtons = [1, 2, 3]
+        XCTAssertEqual(update.buttonFrames, [])
+        update.windowButtons = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, .infinity]
+        XCTAssertEqual(update.buttonFrames, [])
+    }
+
+    func test_proxy_window_height_changes_keep_traffic_lights_anchored() {
+        let buttons = [
+            CGRect(x: 14, y: 14, width: 14, height: 14),
+            CGRect(x: 34, y: 14, width: 14, height: 14),
+            CGRect(x: 54, y: 14, width: 14, height: 14),
+        ]
+        let screenVis = CGSize(width: 1512, height: 945)
+        let baselinePic = WindowProxyCanvasLayout.pictureFrame(
+            bounds: CGRect(x: 0, y: 0, width: 1000, height: 600),
+            framePixelSize: CGSize(width: 2000, height: 1200),
+            contentFraction: CGSize(width: 1, height: 1),
+            remoteWindowSize: CGSize(width: 1000, height: 600),
+            screenVisibleSize: screenVis,
+            fillsScreen: false
+        )
+        let baselineLights = WindowProxyCanvasLayout.trafficLightPlacement(
+            pictureFrame: baselinePic,
+            remoteWindowWidth: 1000,
+            remoteButtons: buttons
+        )
+
+        // 1. 压矮窗口高度（远端帧仍是 2000×1200 未追上）：红绿灯不能跟着高度比例往左上角缩。
+        let shrunkPic = WindowProxyCanvasLayout.pictureFrame(
+            bounds: CGRect(x: 0, y: 0, width: 1000, height: 420),
+            framePixelSize: CGSize(width: 2000, height: 1200),
+            contentFraction: CGSize(width: 1, height: 1),
+            remoteWindowSize: CGSize(width: 1000, height: 600),
+            screenVisibleSize: screenVis,
+            fillsScreen: false
+        )
+        XCTAssertEqual(
+            WindowProxyCanvasLayout.trafficLightPlacement(pictureFrame: shrunkPic, remoteWindowWidth: 1000, remoteButtons: buttons),
+            baselineLights
+        )
+
+        // 2. 拉高窗口高度 + 松手 retarget 新帧先到而旧 contentFraction 尚未复位：红绿灯依然保持原地不动。
+        let retargetMismatchPic = WindowProxyCanvasLayout.pictureFrame(
+            bounds: CGRect(x: 0, y: 0, width: 1000, height: 800),
+            framePixelSize: CGSize(width: 2000, height: 1600),
+            contentFraction: CGSize(width: 0.75, height: 1),
+            remoteWindowSize: CGSize(width: 1000, height: 800),
+            screenVisibleSize: screenVis,
+            fillsScreen: false
+        )
+        XCTAssertEqual(
+            WindowProxyCanvasLayout.trafficLightPlacement(pictureFrame: retargetMismatchPic, remoteWindowWidth: 1000, remoteButtons: buttons),
+            baselineLights
+        )
+
+        // 3. 瞬时漏读（incoming == nil）保留已知按钮位置。
+        XCTAssertEqual(WindowProxyCanvasLayout.mergedRemoteButtons(incoming: nil, previous: buttons), buttons)
+
+        // 4. 全屏模式依然按整屏等比完整放入（不裁边）。
+        let fullScreenPic = WindowProxyCanvasLayout.pictureFrame(
+            bounds: CGRect(x: 0, y: 0, width: 1512, height: 982),
+            framePixelSize: CGSize(width: 3840, height: 2160),
+            contentFraction: CGSize(width: 1, height: 1),
+            remoteWindowSize: CGSize(width: 1920, height: 1080),
+            screenVisibleSize: screenVis,
+            fillsScreen: true
+        )
+        XCTAssertEqual(fullScreenPic, CGRect(x: 0, y: 0, width: 1512, height: 851))
+    }
+
+    // MARK: 全屏
+
+    /// 窗口进、出全屏的那半秒里系统的窗口表里查不到它（2026-12-18 探针：约 0.5 秒），不能当成关了。
+    /// 2026-12-18 user：Chrome 一全屏独立窗口就没了。
+    func test_a_window_missing_during_a_fullscreen_transition_is_not_reported_closed() {
+        XCTAssertFalse(RemoteDesktopWindows.isClosedForGood(missingNanos: 0, ownerAlive: true))
+        XCTAssertFalse(RemoteDesktopWindows.isClosedForGood(missingNanos: 900_000_000, ownerAlive: true))
+        XCTAssertTrue(RemoteDesktopWindows.isClosedForGood(missingNanos: 1_600_000_000, ownerAlive: true))
+        XCTAssertTrue(RemoteDesktopWindows.isClosedForGood(missingNanos: 0, ownerAlive: false), "App 退了不用等")
+    }
+
+    func test_geometry_says_when_the_window_fills_its_screen() {
+        let screen = CGRect(x: 0, y: 0, width: 2304, height: 1296)
+        XCTAssertTrue(RemoteDesktopWindows.fillsScreen(screen, screen: screen))
+        XCTAssertFalse(RemoteDesktopWindows.fillsScreen(CGRect(x: 0, y: 30, width: 2304, height: 1266), screen: screen), "最大化不算")
+        XCTAssertFalse(RemoteDesktopWindows.fillsScreen(screen, screen: .zero))
+        var update = RemoteDesktopFrameGeometry.whole(screen).update
+        XCTAssertNil(update.fullScreen)
+        XCTAssertFalse(String(decoding: RemoteJSON.encode(update), as: UTF8.self).contains("fullScreen"), "不全屏时不带这个键")
+        update.fullScreen = true
+        XCTAssertEqual(try RemoteJSON.decode(RemoteDesktopGeometryUpdate.self, from: RemoteJSON.encode(update)).fullScreen, true)
+    }
+
+    func test_valid_title_buttons_rejects_fullscreen_and_negative_overlay_coords() {
+        let normal = [
+            CGRect(x: 20, y: 19, width: 14, height: 16),
+            CGRect(x: 40, y: 19, width: 14, height: 16),
+            CGRect(x: 60, y: 19, width: 14, height: 16),
+        ]
+        XCTAssertEqual(RemoteDesktopWindows.validTitleButtons(normal, isFullScreen: false), normal)
+        XCTAssertEqual(RemoteDesktopWindows.validTitleButtons(normal, isFullScreen: nil), normal)
+        XCTAssertNil(RemoteDesktopWindows.validTitleButtons(normal, isFullScreen: true), "原生全屏不返回常规窗口内红绿灯")
+
+        let overlayNegative = [
+            CGRect(x: 20, y: -24, width: 14, height: 16),
+            CGRect(x: 40, y: -24, width: 14, height: 16),
+            CGRect(x: 60, y: -24, width: 14, height: 16),
+        ]
+        XCTAssertNil(RemoteDesktopWindows.validTitleButtons(overlayNegative, isFullScreen: false), "全屏自动隐藏菜单栏浮层的负 y 按钮必须过滤")
+        XCTAssertNil(RemoteDesktopWindows.validTitleButtons(overlayNegative, isFullScreen: nil))
+
+        // 刘海屏 AX 与 CGWindow 顶边差 32–44pt 时全屏匹配辅助规则
+        XCTAssertTrue(RemoteDesktopWindows.matchesFullScreenNotch(
+            CGRect(x: 0, y: 0, width: 1512, height: 982),
+            CGRect(x: 0, y: 32, width: 1512, height: 950)
+        ))
+        XCTAssertFalse(RemoteDesktopWindows.matchesFullScreenNotch(
+            CGRect(x: 0, y: 0, width: 1400, height: 982),
+            CGRect(x: 0, y: 32, width: 1512, height: 950)
+        ))
+    }
+
+    /// 刘海屏 Mac（如 1512×982）原生全屏时窗口 `minY = 32`（`fillsScreen == false`），
+    /// 依赖 `AXFullScreen == true` 上报 `fullScreen = true` 并隐藏远端红绿灯；
+    /// 而同坐标的普通最大化（Zoom + 自动隐藏 Dock，`AXFullScreen == false`）不能误判成全屏。
+    func test_notched_mac_ax_fullscreen_reports_full_screen_and_distinguishes_zoom() async throws {
+        let buttons = [
+            CGRect(x: 20, y: 19, width: 14, height: 16),
+            CGRect(x: 40, y: 19, width: 14, height: 16),
+            CGRect(x: 60, y: 19, width: 14, height: 16),
+        ]
+        let mac = FakeDesktopMac()
+        mac.windowButtons = buttons
+        mac.windowAXFullScreen.withLock { $0 = false }
+        let (server, client) = try await makeRig(mac: mac)
+        defer { server.stop() }
+        mac.windows = [(id: 42, app: "Safari", title: "Demo", bounds: CGRect(x: 200, y: 100, width: 900, height: 600))]
+
+        let session = RemoteDesktopSession(client: client, maxWidth: 3024, maxHeight: 1964, windowID: 42)
+        session.onPopupOverlay = { _ in }
+        defer { session.stop() }
+        await session.start()
+        XCTAssertEqual(session.state, .streaming)
+        let gotButtons = await waitUntil { session.windowButtons == buttons }
+        XCTAssertTrue(gotButtons)
+        XCTAssertFalse(session.windowFillsScreen)
+
+        // 1. 普通最大化（Zoom + 自动隐藏 Dock）：刘海下方 (0, 32, 1512, 950)，但 AXFullScreen == false -> 不是全屏。
+        let notchedFullBounds = CGRect(x: 0, y: 32, width: 1512, height: 950)
+        XCTAssertFalse(RemoteDesktopWindows.fillsScreen(notchedFullBounds, screen: mac.display.bounds))
+        mac.windows = [(id: 42, app: "Safari", title: "Demo", bounds: notchedFullBounds)]
+        mac.latestSource?.report(.whole(notchedFullBounds))
+        let zoomed = await waitUntil { session.info?.displayWidth == 1512 && session.info?.displayHeight == 950 }
+        XCTAssertTrue(zoomed)
+        XCTAssertFalse(session.windowFillsScreen, "普通最大化（AXFullScreen == false）绝不能误判成全屏")
+        XCTAssertEqual(session.windowButtons, buttons)
+
+        // 2. 进入原生全屏：同样在刘海下方 (0, 32, 1512, 950)，AXFullScreen == true -> 必须上报 fullScreen = true 且不发红绿灯。
+        mac.windowAXFullScreen.withLock { $0 = true }
+        mac.latestSource?.report(.whole(CGRect(x: 0, y: 37, width: 1512, height: 945)))
+        let enteredFS = await waitUntil { session.windowFillsScreen && session.windowButtons.isEmpty }
+        XCTAssertTrue(enteredFS, "刘海屏原生全屏应通过 AXFullScreen 上报全屏态并清空红绿灯")
+
+        // 3. 退出原生全屏回到普通窗口：fullScreen 复位为 false，红绿灯重新上报。
+        mac.windowAXFullScreen.withLock { $0 = false }
+        mac.windows = [(id: 42, app: "Safari", title: "Demo", bounds: CGRect(x: 200, y: 100, width: 900, height: 600))]
+        mac.latestSource?.report(.whole(CGRect(x: 200, y: 100, width: 900, height: 600)))
+        let exitedFS = await waitUntil { !session.windowFillsScreen && session.windowButtons == buttons }
+        XCTAssertTrue(exitedFS, "退出全屏后应复位全屏标志并恢复红绿灯位置")
+    }
+
+    /// 独立窗口点击绿灯触发远端窗口原生全屏切换：新版被控端经 `desktopWindowAction` 切换并立即刷新全屏态；
+    /// 老版本被控端不发未知消息，连接不受影响。
+    func test_toggle_window_full_screen_reaches_host_and_skips_old_macs() async throws {
+        let mac = FakeDesktopMac()
+        mac.windowAXFullScreen.withLock { $0 = false }
+        mac.toggleFullScreenFlipsAXState = true
+        let (server, client) = try await makeRig(mac: mac)
+        defer { server.stop() }
+        mac.windows = [(id: 42, app: "Safari", title: "Demo", bounds: CGRect(x: 0, y: 32, width: 1512, height: 950))]
+
+        let session = RemoteDesktopSession(client: client, maxWidth: 3024, maxHeight: 1964, windowID: 42)
+        session.onPopupOverlay = { _ in }
+        defer { session.stop() }
+        await session.start()
+        XCTAssertEqual(session.state, .streaming)
+        XCTAssertTrue(session.supportsWindowAction)
+        XCTAssertFalse(session.windowFillsScreen)
+
+        XCTAssertTrue(session.toggleWindowFullScreen())
+        let toggled = await waitUntil { mac.toggledFullScreenWindows == [42] }
+        XCTAssertTrue(toggled, "远端应收到窗口 42 的原生全屏切换动作")
+        let becameFullScreen = await waitUntil { session.windowFillsScreen }
+        XCTAssertTrue(becameFullScreen, "切换全屏后被控端应主动补查并把 AXFullScreen 同步回主控端")
+
+        // 老版本被控端不声明 desktop-window-action：不发 91 号消息，连接不断。
+        let oldFeatures = RemoteConstants.localFeatures.filter { $0 != RemoteFeature.desktopWindowAction }
+        let (oldServer, oldMac, oldClient) = try await makeRig(features: oldFeatures)
+        defer { oldServer.stop() }
+        oldMac.windows = [(id: 42, app: "Safari", title: "Demo", bounds: CGRect(x: 200, y: 100, width: 900, height: 600))]
+        let oldSession = RemoteDesktopSession(client: oldClient, maxWidth: 1800, maxHeight: 1200, windowID: 42)
+        defer { oldSession.stop() }
+        await oldSession.start()
+        XCTAssertEqual(oldSession.state, .streaming)
+        XCTAssertFalse(oldSession.supportsWindowAction)
+        XCTAssertFalse(oldSession.toggleWindowFullScreen())
+        try await Task.sleep(for: .milliseconds(150))
+        XCTAssertEqual(oldClient.state, .connected)
+        XCTAssertTrue(oldMac.toggledFullScreenWindows.isEmpty)
+    }
+
     // MARK: 伸出窗口外的菜单
 
     func test_popup_overlay_survives_the_wire_and_rejects_garbage() throws {
@@ -1181,8 +1477,14 @@ final class RemoteDesktopWindowTests: XCTestCase {
         XCTAssertEqual(RemoteMessage.Kind.desktopWindows.rawValue, 54)
         XCTAssertEqual(RemoteMessage.Kind.desktopWindowList.rawValue, 55)
         XCTAssertEqual(RemoteMessage.Kind.desktopGeometry.rawValue, 56)
+        XCTAssertEqual(RemoteMessage.Kind.desktopWindowAction.rawValue, 91)
         XCTAssertEqual(RemoteFeature.desktopWindows, "desktop-windows")
+        XCTAssertEqual(RemoteFeature.desktopWindowAction, "desktop-window-action")
         XCTAssertTrue(RemoteConstants.localFeatures.contains(RemoteFeature.desktopWindows))
+        XCTAssertTrue(RemoteConstants.localFeatures.contains(RemoteFeature.desktopWindowAction))
+        XCTAssertEqual(WindowProxyWire.Kind.toggleFullScreen.rawValue, 0x1E)
+        let action = RemoteDesktopWindowAction(action: .toggleFullScreen)
+        XCTAssertEqual(try RemoteJSON.decode(RemoteDesktopWindowAction.self, from: RemoteJSON.encode(action)), action)
 
         // 老主控端的开流请求没有 windowID：解出来是 nil（整块显示器）。
         let legacy = #"{"requestID":"8E6B6C7E-2D6B-4B0B-9A52-3F4E2A1B0C9D","maxWidth":1206,"maxHeight":2622,"codec":"hevc"}"#
@@ -1212,6 +1514,12 @@ final class RemoteDesktopWindowTests: XCTestCase {
     private func makeRig(features: [String] = RemoteConstants.localFeatures)
         async throws -> (RemoteHostServer, FakeDesktopMac, RemoteMacClient) {
         let mac = FakeDesktopMac()
+        let (server, client) = try await makeRig(features: features, mac: mac)
+        return (server, mac, client)
+    }
+
+    private func makeRig(features: [String] = RemoteConstants.localFeatures, mac: FakeDesktopMac)
+        async throws -> (RemoteHostServer, RemoteMacClient) {
         let server = RemoteHostServer(registry: TerminalSessionRegistry(),
                                       identity: RemoteIdentityStore(role: .controllers, storage: RemoteMemoryStorage()),
                                       localName: "测试 Mac", localID: UUID(), advertises: false,
@@ -1228,6 +1536,6 @@ final class RemoteDesktopWindowTests: XCTestCase {
                                      identity: phoneIdentity)
         await client.connect()
         XCTAssertEqual(client.state, .connected)
-        return (server, mac, client)
+        return (server, client)
     }
 }

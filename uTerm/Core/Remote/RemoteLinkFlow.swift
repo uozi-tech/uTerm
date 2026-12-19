@@ -75,7 +75,7 @@ nonisolated struct RemoteLinkFlow {
     /// 同时若同通道正排着 `desktopPaste` 则跟在其后严格保序）。
     static func isInteractiveWhenChannelIdle(_ kind: RemoteMessage.Kind) -> Bool {
         switch kind {
-        case .desktopInput, .desktopRegion, .desktopPause:
+        case .desktopInput, .desktopRegion, .desktopPause, .desktopWindowAction:
             return true
         default:
             return false

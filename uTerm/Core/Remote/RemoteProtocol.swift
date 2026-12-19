@@ -60,7 +60,9 @@ nonisolated enum RemoteConstants {
                                   RemoteFeature.siblingRevoke, RemoteFeature.desktopWindows,
                                   RemoteFeature.desktopRegion, RemoteFeature.desktopPasteFiles,
                                   RemoteFeature.desktopWindowFront, RemoteFeature.desktopWindowRefit,
-                                  RemoteFeature.desktopWindowInput, RemoteFeature.desktopWindowIcons,
+                                  RemoteFeature.desktopWindowAction,
+                                  RemoteFeature.desktopWindowInput, RemoteFeature.desktopLockedWindowDirect,
+                                  RemoteFeature.desktopWindowIcons, RemoteFeature.desktopWindowThumbnails,
                                   RemoteFeature.desktopMultiStream,
                                   RemoteFeature.desktopVirtualDisplay,
                                   RemoteFeature.desktopWindowMenu,
@@ -197,12 +199,20 @@ nonisolated enum RemoteFeature {
     /// 同一条流接着出画面），并在 `desktopGeometry` 里带上新的视频像素数。老 Mac 收到这条消息会断开整条连接，
     /// 主控端只对声明了它的 Mac 发，否则照旧停流再按新尺寸开。
     static let desktopWindowRefit = "desktop-window-refit"
+    /// 只看一个窗口时支持向远端发送窗口级动作（如点击独立窗口绿灯切换远端窗口原生全屏）：Mac 认得 `desktopWindowAction`（91 号）。
+    /// 老 Mac 收到会当未知消息断开整条连接，主控端只对声明了这一项的 Mac 发。
+    static let desktopWindowAction = "desktop-window-action"
     /// 只看一个窗口时输入能直接投给窗口所在的进程（不动 Mac 上的指针）：开流请求里的 `windowIndependentInput` 生效。
     /// 老 Mac 不认这个键（照旧走全局输入通道），主控端据此决定显不显示那个开关。
     static let desktopWindowInput = "desktop-window-input"
+    /// 锁屏时单窗口直操不憋首帧：被控 Mac 锁屏时也会直接送出窗口当前尺寸画面供按进程投递输入，主控端据此隐藏
+    /// 阻塞式解锁遮罩。与 `desktop-window-input` 分开声明，避免新版主控端连旧版被控端时误隐藏密码框导致永久死锁。
+    static let desktopLockedWindowDirect = "desktop-locked-window-direct"
     /// 窗口列表里带各 App 的图标（`RemoteDesktopWindowList.icons`）。由主控端声明：Mac 只给声明了的主控端带图标
     ///（老主控端用不上，白占流量）；老 Mac 不发这个键，主控端照旧只显示名字。
     static let desktopWindowIcons = "desktop-window-icons"
+    /// 能给窗口的缩略图（`RemoteDesktopWindowListRequest.thumbnailsFor`）。由 Mac 声明：老 Mac 不认这个键，会回整张列表。
+    static let desktopWindowThumbnails = "desktop-window-thumbnails"
     /// 同一条远控连接上支持多路并发窗口流（单 Mac 同时投射多个独立窗口）。两端都要声明：老主控端按单路替换处理，
     /// 老 Mac 收到第二个 `desktopStart` 会替换掉前一条流。
     static let desktopMultiStream = "desktop-multi-stream"
@@ -498,6 +508,9 @@ nonisolated struct RemoteMessage: Equatable, Sendable {
         /// Mac → 主控端（桌面通道）：菜单、弹出面板伸出窗口外的那一块。负载见 `RemotePopupOverlay`。只发给开流请求里
         /// 要了的（`RemoteDesktopStartRequest.popupOverlay`）。
         case desktopPopupOverlay = 90
+        /// 主控端 → Mac（桌面通道）：对正在看的窗口执行动作（如点击独立窗口绿灯切换原生全屏）。
+        /// 负载 = `RemoteDesktopWindowAction`（JSON）。只发给声明了 `desktop-window-action` 的 Mac。
+        case desktopWindowAction = 91
     }
 
     var kind: Kind

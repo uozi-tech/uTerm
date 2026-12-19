@@ -46,7 +46,7 @@ extension RemoteComputerUseCapture {
 
     @MainActor
     static func capture(_ target: RemoteDesktopDisplay, shot: RemoteComputerUseShot) async throws -> RemoteComputerUseCapture {
-        let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+        var content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
         let filter: SCContentFilter
         if let windowID = target.windowID {
             guard let window = content.windows.first(where: { $0.windowID == windowID }) else {
@@ -55,11 +55,27 @@ extension RemoteComputerUseCapture {
             }
             filter = SCContentFilter(desktopIndependentWindow: window)
         } else {
+            var excludedIDs = RemoteCurtain.excludedWindowIDs
+            var excluded = excludedIDs.isEmpty ? [] : content.windows.filter { excludedIDs.contains($0.windowID) }
+            // 幕帘刚拉起时 WindowServer 可能尚未把 NSPanel 暴露给 SCShareableContent：短轮询等待全部幕帘窗口出现，
+            // 避免 AI 截到黑幕帘。
+            if !excludedIDs.isEmpty, excluded.count < excludedIDs.count {
+                let clock = ContinuousClock()
+                let deadline = clock.now + .milliseconds(250)
+                while !excludedIDs.isEmpty, excluded.count < excludedIDs.count, clock.now < deadline {
+                    try? await Task.sleep(for: .milliseconds(25))
+                    if let refreshed = try? await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true) {
+                        content = refreshed
+                        excludedIDs = RemoteCurtain.excludedWindowIDs
+                        excluded = excludedIDs.isEmpty ? [] : content.windows.filter { excludedIDs.contains($0.windowID) }
+                    }
+                }
+            }
             guard let display = content.displays.first(where: { $0.displayID == target.id }) else {
                 throw RemoteComputerUseError(code: RemoteComputerUseError.Code.captureFailed,
                                              message: String(localized: "找不到 Mac 的显示器"))
             }
-            filter = SCContentFilter(display: display, excludingWindows: [])
+            filter = SCContentFilter(display: display, excludingWindows: excluded)
         }
         let size = RemoteComputerUseGeometry.imageSize(native: (target.pixelWidth, target.pixelHeight), shot: shot)
         let configuration = SCStreamConfiguration()
@@ -238,13 +254,20 @@ final class RemoteComputerUseSession {
     /// 上一个动作做完时光标该在的地方（全局坐标）与回复时读到的光标位置：下一个动作前比对，察觉本机有人挪了鼠标。
     private var lastPlaced: CGPoint?
     private var lastSeen: CGPoint?
+    /// 若本会话经锁屏授权插件免密码解锁或共享了幕帘持有权，记下其持有者 ID；结束时交还给服务端协调锁屏。
+    private var curtainHolderID: UUID?
+    private let autoUnlock: (@MainActor (_ holderID: UUID) async -> Bool)?
+    private let releaseCurtainHolder: (@MainActor (_ holderID: UUID) -> Void)?
     /// 会话结束了（任何原因）。连接据此清掉自己的记录与指示条。
     var onClose: (@MainActor (RemoteComputerUseClose.Reason) -> Void)?
 
     init(channel: UInt32, agentName: String, deviceName: String, canControl: Bool, target: RemoteDesktopDisplay,
          targetTitle: String?, followsMainDisplay: Bool = false, link: RemoteLink,
          environment: RemoteDesktopEnvironment, humanInput: RemoteHumanInputClock,
-         gate: NSLock, idleLimit: Duration = RemoteComputerUseSession.idleLimit) {
+         gate: NSLock, idleLimit: Duration = RemoteComputerUseSession.idleLimit,
+         curtainHolderID: UUID? = nil,
+         autoUnlock: (@MainActor (_ holderID: UUID) async -> Bool)? = nil,
+         releaseCurtainHolder: (@MainActor (_ holderID: UUID) -> Void)? = nil) {
         self.channel = channel
         self.agentName = agentName
         self.deviceName = deviceName
@@ -256,6 +279,9 @@ final class RemoteComputerUseSession {
         self.environment = environment
         self.humanInput = humanInput
         self.idleLimit = idleLimit
+        self.curtainHolderID = curtainHolderID
+        self.autoUnlock = autoUnlock
+        self.releaseCurtainHolder = releaseCurtainHolder
         if canControl {
             let injector = environment.makeAgentInjector?(target) ?? environment.makeInjector(target, false)
             executor = RemoteComputerUseExecutor(injector: injector, gate: gate, humanInput: humanInput,
@@ -295,6 +321,10 @@ final class RemoteComputerUseSession {
         tail?.cancel()
         tail = nil
         executor?.finish()
+        if let holderID = curtainHolderID {
+            curtainHolderID = nil
+            releaseCurtainHolder?(holderID)
+        }
         if notify {
             link.send(RemoteMessage(.computerUseClose, channel: channel,
                                     payload: RemoteJSON.encode(RemoteComputerUseClose(reason: reason))))
@@ -334,6 +364,19 @@ final class RemoteComputerUseSession {
         guard environment.isEnabled() else {
             return fail(RemoteComputerUseError.Code.desktopDisabled,
                         String(localized: "Mac 未开启远程桌面。在 Mac 的「设置 › 远程控制 › 高级」中开启。"))
+        }
+        // 锁屏时若已启用解锁、不在冷却期且授权插件已安装，走服务端 single-flight 免密码解锁并在幕帘背后执行；
+        // 未装插件或冷却中安全回落到 `.screenLocked`，绝不盲打锁屏密码框。
+        if canControl, environment.isScreenLocked(), let autoUnlock {
+            let holderID = curtainHolderID ?? UUID()
+            if await autoUnlock(holderID) {
+                if isClosed {
+                    releaseCurtainHolder?(holderID)
+                    return fail(RemoteComputerUseError.Code.screenLocked,
+                                String(localized: "那台 Mac 已锁定。程序不能解锁，请用户自行解锁。"))
+                }
+                curtainHolderID = holderID
+            }
         }
         if let windowID = target.windowID {
             guard let window = environment.window(windowID) else {

@@ -285,6 +285,139 @@ nonisolated enum RemoteDesktopWindows {
         }
     }
 
+    // MARK: - 红绿灯与原生全屏
+
+    /// 辅助功能属性：窗口是否处于 macOS 原生全屏。
+    private static let axFullScreenAttribute = "AXFullScreen"
+
+    /// 窗口经辅助功能查出的原生全屏状态与红绿灯位置（单次 AX IPC 同时读出，避免重复跨进程查询）。
+    struct ChromeState: Equatable, Sendable {
+        /// 窗口是否处于 macOS 原生全屏（`"AXFullScreen"`）；nil = 读不到该属性，由几何 `fillsScreen` 兜底。
+        var isFullScreen: Bool?
+        /// 常规窗口内的关闭 / 最小化 / 缩放按钮（点，相对窗口左上角）。全屏或读不到时为 nil。
+        var buttons: [CGRect]?
+    }
+
+    /// 纯规则：校验窗口内常规红绿灯位置。原生全屏，或任一按钮落在窗口顶边以上（`minY < 0`，全屏自动隐藏菜单栏浮层）时返回 nil。
+    static func validTitleButtons(_ frames: [CGRect], isFullScreen: Bool?) -> [CGRect]? {
+        guard isFullScreen != true, frames.count == 3 else { return nil }
+        guard frames.allSatisfy({ $0.width > 4 && $0.height > 4 && $0.minY >= 0 }) else { return nil }
+        return frames
+    }
+
+    /// 刘海屏全屏兼容：AX 窗口已声明 `AXFullScreen == true` 且水平范围、底边与 `CGWindowBounds` 对上时，
+    /// 允许顶边存在刘海黑条高度差（≤ 60pt），避免个别 App 的 AX 与 CGWindow 顶边口径不一致导致匹配失败。
+    static func matchesFullScreenNotch(_ axBounds: CGRect, _ cgBounds: CGRect) -> Bool {
+        abs(axBounds.minX - cgBounds.minX) <= 1
+            && abs(axBounds.width - cgBounds.width) <= 1
+            && abs(axBounds.maxY - cgBounds.maxY) <= 1
+            && abs(axBounds.minY - cgBounds.minY) <= 60
+    }
+
+    /// 一次性经辅助功能查询目标窗口的原生全屏状态与红绿灯位置。无权限或窗口瞬时失配返回 nil。
+    /// 同步等辅助功能接口，别在主线程、连接队列上调。
+    static func chromeState(id: UInt32) -> ChromeState? {
+        guard let entry = entry(id: id) else { return nil }
+        if entry.pid == ProcessInfo.processInfo.processIdentifier {
+            // 本进程窗口不能跨线程对自己发 AX，直接主线程读原生全屏标志；红绿灯沿用原约定返回 nil。
+            let fullScreen = DispatchQueue.main.sync {
+                NSApp.window(withWindowNumber: Int(id))?.styleMask.contains(.fullScreen)
+            }
+            return ChromeState(isFullScreen: fullScreen, buttons: nil)
+        }
+        guard let window = axWindow(matching: entry), let origin = frame(of: window)?.origin else { return nil }
+        let fullScreen = readFullScreen(of: window)
+        if fullScreen == true {
+            return ChromeState(isFullScreen: true, buttons: nil)
+        }
+        var rawFrames: [CGRect] = []
+        for attribute in [kAXCloseButtonAttribute, kAXMinimizeButtonAttribute, kAXZoomButtonAttribute] {
+            var button: CFTypeRef?
+            guard AXUIElementCopyAttributeValue(window, attribute as CFString, &button) == .success, let button,
+                  CFGetTypeID(button) == AXUIElementGetTypeID(), let rect = frame(of: button as! AXUIElement) else {
+                return ChromeState(isFullScreen: fullScreen, buttons: nil)
+            }
+            rawFrames.append(rect.offsetBy(dx: -origin.x, dy: -origin.y))
+        }
+        return ChromeState(isFullScreen: fullScreen, buttons: validTitleButtons(rawFrames, isFullScreen: fullScreen))
+    }
+
+    /// 窗口的关闭 / 最小化 / 缩放按钮（点，相对窗口左上角）。原生全屏、浮层负坐标、读不到、缺哪个都返回 nil。
+    /// 同步等辅助功能接口，别在主线程、连接队列上调。
+    static func titleButtons(id: UInt32) -> [CGRect]? {
+        chromeState(id: id)?.buttons
+    }
+
+    /// 切换目标窗口的 macOS 原生全屏：优先经辅助功能写 `"AXFullScreen"` 属性；
+    /// 窗口不支持原生全屏或该属性不可写时，回退按压 `kAXZoomButtonAttribute`（`kAXPressAction`）。
+    /// 同步等辅助功能接口，别在主线程、连接队列上调。
+    @discardableResult
+    static func toggleFullScreen(id: UInt32) -> Bool {
+        guard let entry = entry(id: id) else { return false }
+        if entry.pid == ProcessInfo.processInfo.processIdentifier {
+            DispatchQueue.main.async {
+                NSApp.window(withWindowNumber: Int(id))?.toggleFullScreen(nil)
+            }
+            return true
+        }
+        guard let window = axWindow(matching: entry) else { return false }
+        var settable = DarwinBoolean(false)
+        if AXUIElementIsAttributeSettable(window, axFullScreenAttribute as CFString, &settable) == .success,
+           settable.boolValue {
+            let current = readFullScreen(of: window) ?? false
+            let next: CFBoolean = current ? kCFBooleanFalse : kCFBooleanTrue
+            if AXUIElementSetAttributeValue(window, axFullScreenAttribute as CFString, next) == .success {
+                return true
+            }
+        }
+        var zoomButton: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(window, kAXZoomButtonAttribute as CFString, &zoomButton) == .success,
+              let zoomButton, CFGetTypeID(zoomButton) == AXUIElementGetTypeID() else {
+            return false
+        }
+        return AXUIElementPerformAction(zoomButton as! AXUIElement, kAXPressAction as CFString) == .success
+    }
+
+    private static func axWindow(matching entry: Entry) -> AXUIElement? {
+        guard entry.pid > 0, entry.pid != ProcessInfo.processInfo.processIdentifier else { return nil }
+        let app = AXUIElementCreateApplication(entry.pid)
+        AXUIElementSetMessagingTimeout(app, 1)
+        var raw: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(app, kAXWindowsAttribute as CFString, &raw) == .success,
+              let windows = raw as? [AXUIElement] else { return nil }
+        if let exact = windows.first(where: { frame(of: $0).map { matches($0, entry.bounds) } ?? false }) {
+            return exact
+        }
+        return windows.first { win in
+            readFullScreen(of: win) == true
+                && (frame(of: win).map { matchesFullScreenNotch($0, entry.bounds) } ?? false)
+        }
+    }
+
+    private static func readFullScreen(of window: AXUIElement) -> Bool? {
+        var value: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(window, axFullScreenAttribute as CFString, &value) == .success else { return nil }
+        if let flag = value as? Bool { return flag }
+        if let number = value as? NSNumber { return number.boolValue }
+        return nil
+    }
+
+    // MARK: - 全屏
+
+    /// 窗口从系统的窗口表里消失多久才算真的关了。进、出全屏的过渡期间（实测约 0.5 秒）表里查不到它。
+    static let missingGraceNanos: UInt64 = 1_500_000_000
+
+    /// 纯规则：窗口查不到了，是不是真的关了。它的 App 退了就是；否则要连续查不到超过 `missingGraceNanos`。
+    static func isClosedForGood(missingNanos: UInt64, ownerAlive: Bool) -> Bool {
+        !ownerAlive || missingNanos >= missingGraceNanos
+    }
+
+    /// 纯规则：窗口占满了整块屏（全屏；最大化的上面还留着菜单栏，不算）。
+    static func fillsScreen(_ window: CGRect, screen: CGRect) -> Bool {
+        !screen.isEmpty && abs(window.minX - screen.minX) < 1 && abs(window.minY - screen.minY) < 1
+            && abs(window.width - screen.width) < 1 && abs(window.height - screen.height) < 1
+    }
+
     /// 走全局输入通道、只看一个窗口时，每次按下之前调：这个点上盖着别的 App 的窗口就先把要看的窗口提到最前，
     /// 等它真的排到上面（最多约 0.3 秒）。全局通道的点击只落到最上面的窗口上，不提就点到别人头上
     /// （2026-11-18 user 反馈）。同步等辅助功能接口，别在主线程上调。

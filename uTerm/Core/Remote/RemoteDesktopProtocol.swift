@@ -101,6 +101,16 @@ nonisolated struct RemoteDesktopFit: Codable, Equatable, Sendable {
     var live: Bool? = nil
 }
 
+/// 主控端 → Mac（桌面通道）：对正在看的窗口执行窗口级动作（`desktopWindowAction`）。
+nonisolated struct RemoteDesktopWindowAction: Codable, Equatable, Sendable {
+    enum Action: String, Codable, Sendable {
+        /// 切换远端窗口的 macOS 原生全屏（不支持原生全屏的窗口在被控端回退缩放）。
+        case toggleFullScreen
+    }
+
+    var action: Action
+}
+
 /// Mac → 主控端：光标此刻的样子（I 形、调整大小的箭头…）。图是 PNG，尺寸与热点都按点算。
 nonisolated struct RemoteDesktopCursorImage: Codable, Equatable, Sendable {
     var png: Data
@@ -218,6 +228,14 @@ nonisolated struct RemoteDesktopMenuInvoke: Codable, Equatable, Sendable {
 /// 主控端 → Mac：要窗口列表（`desktopWindows`，通道 0）。
 nonisolated struct RemoteDesktopWindowListRequest: Codable, Equatable, Sendable {
     var requestID: UUID
+    /// nil = 要窗口列表；给了就只回这几个窗口的缩略图（最多 `thumbnailBatch` 个），列表为空。
+    /// 发之前先看 Mac 有没有声明 `desktop-window-thumbnails`。
+    var thumbnailsFor: [UInt32]? = nil
+    /// 缩略图长边多少像素（Mac 会夹在 `thumbnailPixelRange` 里）。
+    var thumbnailPixels: Int? = nil
+
+    static let thumbnailBatch = 4
+    static let thumbnailPixelRange = 160...1280
 }
 
 /// Mac → 主控端：此刻能单独看的窗口（`desktopWindowList`，通道 0），最前面的窗口在前。
@@ -229,6 +247,8 @@ nonisolated struct RemoteDesktopWindowList: Codable, Equatable, Sendable {
     /// 各 App 的图标（PNG），键是 `RemoteDesktopWindowSummary.app`。可选：老 Mac 不发，Mac 也只给声明了
     /// `desktop-window-icons` 的主控端发；取不到图标的 App 不在里面。
     var icons: [String: Data]? = nil
+    /// 要的缩略图（JPEG），键是窗口号的十进制写法。截不到的（窗口刚关、最小化了）不在里面。
+    var thumbnails: [String: Data]? = nil
 }
 
 /// 一个窗口的简介：给主控端的「只看一个窗口」菜单与融合模式窗口拓扑使用。
@@ -365,6 +385,16 @@ nonisolated struct RemoteDesktopGeometryUpdate: Codable, Equatable, Sendable {
     /// 内容在视频帧内的左上角起点比例（0…1；为 0 时省略，老主控端按 0 算）。
     var contentX: Double? = nil
     var contentY: Double? = nil
+    /// 窗口此刻占满了它所在的整块屏（全屏）。不是时省略。主控端的独立窗口跟着全屏。
+    var fullScreen: Bool? = nil
+    /// 窗口自己的关闭 / 最小化 / 缩放按钮在哪儿（点，相对窗口左上角；每个按钮 x、y、宽、高，共 12 个数）。
+    /// 主控端的独立窗口把自己的红绿灯正好叠在上面。读不到、没有这三个按钮时省略。
+    var windowButtons: [Double]? = nil
+
+    var buttonFrames: [CGRect] {
+        guard let values = windowButtons, values.count == 12, values.allSatisfy({ $0.isFinite && abs($0) < 100_000 }) else { return [] }
+        return stride(from: 0, to: 12, by: 4).map { CGRect(x: values[$0], y: values[$0 + 1], width: values[$0 + 2], height: values[$0 + 3]) }
+    }
 }
 
 /// 一块显示器的简介：给主控端的「切换显示器」菜单用。

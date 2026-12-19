@@ -169,8 +169,12 @@ final class RemoteMacClient: Identifiable {
     var supportsDesktopWindowFront: Bool { macFeatures.contains(RemoteFeature.desktopWindowFront) }
     /// 只看一个窗口时那台 Mac 能不能不停流原地换尺寸。
     var supportsDesktopWindowRefit: Bool { macFeatures.contains(RemoteFeature.desktopWindowRefit) }
+    /// 只看一个窗口时那台 Mac 认不认 `desktopWindowAction`（如切换远端窗口原生全屏）。
+    var supportsDesktopWindowAction: Bool { macFeatures.contains(RemoteFeature.desktopWindowAction) }
     /// 那台 Mac 在只看一个窗口时能把输入直接投给窗口所在的进程（不动 Mac 上的指针）。
     var supportsDesktopWindowInput: Bool { macFeatures.contains(RemoteFeature.desktopWindowInput) }
+    /// 那台 Mac 在锁屏单窗口直操时不憋首帧，主控端可直接显示窗口并交互、无需盖阻塞式解锁遮罩。
+    var supportsLockedWindowDirect: Bool { macFeatures.contains(RemoteFeature.desktopLockedWindowDirect) }
     /// 那台 Mac 允许同一条连接上并发多路独立窗口流（单 Mac 多窗口投射）。
     var supportsDesktopMultiStream: Bool { macFeatures.contains(RemoteFeature.desktopMultiStream) }
     /// 那台 Mac 支持按需新建独立 2× HiDPI 虚拟扩展屏（即使已接物理显示器也能直投副屏）。
@@ -1520,6 +1524,25 @@ final class RemoteMacClient: Identifiable {
             windowListWaiters[request.requestID] = continuation
             link.send(RemoteMessage(.desktopWindows, payload: RemoteJSON.encode(request)))
         }
+    }
+
+    var supportsDesktopWindowThumbnails: Bool { macFeatures.contains(RemoteFeature.desktopWindowThumbnails) }
+
+    /// 这几个窗口此刻的缩略图（JPEG，长边约 `pixels` 像素），键是窗口号。一次最多 `thumbnailBatch` 个；
+    /// Mac 不支持、截不到的返回里没有。
+    func desktopWindowThumbnails(_ ids: [UInt32], pixels: Int) async throws -> [UInt32: Data] {
+        guard supportsDesktopWindowThumbnails, !ids.isEmpty else { return [:] }
+        await connect()
+        guard state == .connected, let link else { throw connectionFailure }
+        let request = RemoteDesktopWindowListRequest(requestID: UUID(), thumbnailsFor: Array(ids.prefix(RemoteDesktopWindowListRequest.thumbnailBatch)),
+                                                     thumbnailPixels: pixels)
+        let list = try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<RemoteDesktopWindowList, Error>) in
+            windowListWaiters[request.requestID] = continuation
+            link.send(RemoteMessage(.desktopWindows, payload: RemoteJSON.encode(request)))
+        }
+        var result: [UInt32: Data] = [:]
+        for (key, data) in list.thumbnails ?? [:] { if let id = UInt32(key) { result[id] = data } }
+        return result
     }
 
     /// 能不能列出那台 Mac 装着的 App 并打开一个（老 Mac 收到 `desktopApps` 会断开整条连接）。

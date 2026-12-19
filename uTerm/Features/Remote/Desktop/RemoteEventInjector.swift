@@ -1,6 +1,39 @@
 import AppKit
 import CoreGraphics
 import Foundation
+import os
+
+/// 缓存宿主机锁屏状态，供 120Hz 远端输入热路径零 IPC 读取（不再每帧调 `CGSessionCopyCurrentDictionary()`）。
+private nonisolated final class RemoteScreenLockStateCache: @unchecked Sendable {
+    static let shared = RemoteScreenLockStateCache()
+
+    private let locked: OSAllocatedUnfairLock<Bool>
+    private var observers: [NSObjectProtocol] = []
+
+    private init() {
+        locked = OSAllocatedUnfairLock(initialState: RemoteScreenLock.isLocked())
+        let center = DistributedNotificationCenter.default()
+        let lockedState = locked
+        observers.append(center.addObserver(
+            forName: Notification.Name("com.apple.screenIsLocked"), object: nil, queue: nil
+        ) { _ in
+            lockedState.withLock { $0 = true }
+        })
+        observers.append(center.addObserver(
+            forName: Notification.Name("com.apple.screenIsUnlocked"), object: nil, queue: nil
+        ) { _ in
+            lockedState.withLock { $0 = false }
+        })
+        refresh()
+    }
+
+    var isLocked: Bool { locked.withLock { $0 } }
+
+    func refresh() {
+        let current = RemoteScreenLock.isLocked()
+        locked.withLock { $0 = current }
+    }
+}
 
 /// 合成鼠标点击用的 `mouseEventNumber` 编号段。
 ///
@@ -44,11 +77,23 @@ nonisolated enum RemoteMouseEventNumber: Int64, CaseIterable, Sendable {
 ///
 /// 只在连接队列上调用（串行），按键状态（哪个键按着、上次点击位置）因此不用加锁。
 nonisolated final class RemoteEventInjector: RemoteDesktopInputSink, @unchecked Sendable {
+    private struct PointerState: Sendable {
+        var location: CGPoint
+        var usingWindowTarget: Bool
+    }
+
     /// 归一化坐标对应的那块范围（全局坐标）。整块显示器时不变；只看一个窗口时跟着窗口走（`updateBounds`）。
     private var bounds: CGRect
     private let source: CGEventSource? = RemoteEventInjector.makeSource()
-    /// 按进程投递的目标。nil = 走全局输入通道。
+    /// 按进程投递的目标。单窗口流时尽量建好；`alwaysUsesWindowTarget` 为 false 时仅在锁屏期间接管投递。
     private let windowTarget: RemoteWindowInputTarget?
+    private let alwaysUsesWindowTarget: Bool
+    private let isScreenLocked: @Sendable () -> Bool
+    /// 上一次事件是否因锁屏借用了 `windowTarget`：解锁切回全局通道时顺手撤掉假激活态。
+    private var usedLockedWindowTarget = false
+    /// 按键按住或滚轮手势进行中锁定的通道（`true` = 按进程，`false` = 全局，`nil` = 空闲边界可重判）。
+    private var pinnedWindowTarget: Bool?
+    private var scrollGestureActive = false
     /// 走全局通道、只看一个窗口时，每次按下之前调一下（参数是按下的位置，全局坐标）。
     private let pressGuard: (@Sendable (CGPoint) -> Void)?
     /// 全局输入通道的出口（测试换成记录器，免得真的去动这台机器的鼠标）。
@@ -56,7 +101,8 @@ nonisolated final class RemoteEventInjector: RemoteDesktopInputSink, @unchecked 
     /// 读取当前宿主机真实光标位置（测试可注入；生产为 nil，直接沿用新建 `scrollWheel` 事件自带的系统实时光标坐标）。
     private let currentCursor: @Sendable () -> CGPoint?
     private let now: @Sendable () -> UInt64
-    private var location: CGPoint
+    /// 跨线程安全的光标位置与当前是否走按进程通道标记（供采集/发送线程读 `virtualPointer`）。
+    private let pointerState: OSAllocatedUnfairLock<PointerState>
     private var reach: CGRect?
     private var pressed: Set<UInt8> = []
     /// 按键编号取哪一段（`RemoteMouseEventNumber`）。
@@ -79,6 +125,8 @@ nonisolated final class RemoteEventInjector: RemoteDesktopInputSink, @unchecked 
     /// - Parameter numberBand: 按键编号取哪一段。给程序用的屏幕会话（computer use）和人的远程桌面各用
     ///   一个注入器、可能同时在动：编号取不同的段，系统才不会把两边的按下 / 抬起配成一组。
     init(display: RemoteDesktopDisplay, windowTarget: RemoteWindowInputTarget? = nil,
+         alwaysUsesWindowTarget: Bool = true,
+         isScreenLocked: @escaping @Sendable () -> Bool = { false },
          pressGuard: (@Sendable (CGPoint) -> Void)? = nil,
          currentCursor: @escaping @Sendable () -> CGPoint? = { nil },
          now: @escaping @Sendable () -> UInt64 = { DispatchTime.now().uptimeNanoseconds },
@@ -86,27 +134,86 @@ nonisolated final class RemoteEventInjector: RemoteDesktopInputSink, @unchecked 
          hidPost: @escaping @Sendable (CGEvent) -> Void = { $0.post(tap: .cghidEventTap) }) {
         bounds = display.bounds
         self.numberBand = numberBand
-        location = CGPoint(x: display.bounds.midX, y: display.bounds.midY)
+        let initialLocation = CGPoint(x: display.bounds.midX, y: display.bounds.midY)
+        let initialUsingWindow = windowTarget != nil && (alwaysUsesWindowTarget || isScreenLocked())
+        pointerState = OSAllocatedUnfairLock(initialState: PointerState(
+            location: initialLocation,
+            usingWindowTarget: initialUsingWindow
+        ))
         self.windowTarget = windowTarget
-        self.pressGuard = windowTarget == nil ? pressGuard : nil
+        self.alwaysUsesWindowTarget = alwaysUsesWindowTarget
+        self.isScreenLocked = isScreenLocked
+        self.pressGuard = (windowTarget != nil && alwaysUsesWindowTarget) ? nil : pressGuard
         self.currentCursor = currentCursor
         self.now = now
         self.hidPost = hidPost
     }
 
-    /// 生产用的那一个：只看一个窗口时，`independent` 决定走按进程投递还是全局通道加「先提到最前」。
+    /// 生产用的那一个：只看一个窗口时，`independent` 决定解锁期间走按进程投递还是全局通道加「先提到最前」；
+    /// 锁屏期间全局通道的事件会掉进 `loginwindow`，只要能建出 `RemoteWindowInputTarget`，一律自动切按进程投递，解锁后自动恢复。
     @MainActor
     static func live(display: RemoteDesktopDisplay, independent: Bool,
                      numberBand: RemoteMouseEventNumber = .desktop) -> RemoteEventInjector {
         guard let windowID = display.windowID else {
             return RemoteEventInjector(display: display, numberBand: numberBand)
         }
-        if independent, let target = RemoteWindowInputTarget.live(windowID: windowID, source: makeSource()) {
-            return RemoteEventInjector(display: display, windowTarget: target, numberBand: numberBand)
+        let target = RemoteWindowInputTarget.live(windowID: windowID, source: makeSource())
+        if independent, let target {
+            return RemoteEventInjector(display: display, windowTarget: target, alwaysUsesWindowTarget: true,
+                                       numberBand: numberBand)
         }
-        return RemoteEventInjector(display: display, pressGuard: { point in
-            RemoteDesktopWindows.uncover(id: windowID, at: point)
-        }, numberBand: numberBand)
+        RemoteScreenLockStateCache.shared.refresh()
+        return RemoteEventInjector(display: display, windowTarget: target, alwaysUsesWindowTarget: false,
+                                   isScreenLocked: { RemoteScreenLockStateCache.shared.isLocked },
+                                   pressGuard: { point in
+                                       RemoteDesktopWindows.uncover(id: windowID, at: point)
+                                   }, numberBand: numberBand)
+    }
+
+    private var currentLocation: CGPoint {
+        pointerState.withLock { $0.location }
+    }
+
+    private func setLocation(_ point: CGPoint) {
+        pointerState.withLock { $0.location = point }
+    }
+
+    /// 单次 `inject()` 入口只求值一次投递目标：
+    /// - `alwaysUsesWindowTarget` 为 true 时恒走 `windowTarget`。
+    /// - 按键按住或滚轮手势进行期间沿用 `pinnedWindowTarget`，绝不在手势中途切通道造成事件撕裂。
+    /// - 仅在空闲边界重判 `isScreenLocked()`；从 `windowTarget` 切回全局通道时调一次 `windowTarget.finish()`。
+    private func resolveWindowTarget(startsGesture: Bool = false) -> RemoteWindowInputTarget? {
+        guard let windowTarget else { return nil }
+        if alwaysUsesWindowTarget {
+            pointerState.withLock { $0.usingWindowTarget = true }
+            return windowTarget
+        }
+        let useWindow: Bool
+        if let pinned = pinnedWindowTarget {
+            useWindow = pinned
+        } else {
+            useWindow = isScreenLocked()
+            if startsGesture || !pressed.isEmpty || scrollGestureActive {
+                pinnedWindowTarget = useWindow
+            }
+        }
+        if useWindow {
+            usedLockedWindowTarget = true
+            pointerState.withLock { $0.usingWindowTarget = true }
+            return windowTarget
+        }
+        if usedLockedWindowTarget {
+            usedLockedWindowTarget = false
+            windowTarget.finish()
+        }
+        pointerState.withLock { $0.usingWindowTarget = false }
+        return nil
+    }
+
+    private func unpinChannelIfIdle() {
+        if pressed.isEmpty && !scrollGestureActive {
+            pinnedWindowTarget = nil
+        }
     }
 
     static func makeSource() -> CGEventSource? {
@@ -116,8 +223,13 @@ nonisolated final class RemoteEventInjector: RemoteDesktopInputSink, @unchecked 
         return source
     }
 
-    /// 按进程投递时 Mac 上的指针不动：手机上的指针画在我们自己记的位置。
-    var virtualPointer: CGPoint? { windowTarget == nil ? nil : location }
+    /// 按进程投递时（含非独立单窗口在锁屏期间接管投递）Mac 上的指针不动：手机上的指针画在我们自己记的位置。
+    var virtualPointer: CGPoint? {
+        guard windowTarget != nil else { return nil }
+        return pointerState.withLock { state in
+            (alwaysUsesWindowTarget || state.usingWindowTarget) ? state.location : nil
+        }
+    }
 
     func updateBounds(_ bounds: CGRect) {
         self.bounds = bounds
@@ -128,40 +240,52 @@ nonisolated final class RemoteEventInjector: RemoteDesktopInputSink, @unchecked 
     func inject(_ input: RemoteDesktopInput) {
         switch input {
         case .move:
+            let target = resolveWindowTarget()
             let event = mouseEvent(for: input)
-            noteInjectedPointerMove()
-            postMouse(event, phase: pressed.isEmpty ? .hover : .drag)
-        case .button(_, let down, _, _, _, _):
-            if down, let pressGuard, case .button(_, _, _, let x, let y, _) = input {
+            noteInjectedPointerMove(usingWindowTarget: target != nil)
+            postMouse(event, phase: pressed.isEmpty ? .hover : .drag, target: target)
+        case .button(_, let down, _, let x, let y, _):
+            let target = resolveWindowTarget(startsGesture: down)
+            if down, target == nil, let pressGuard {
                 pressGuard(RemoteDesktopGeometry.globalPoint(x: x, y: y, displayBounds: bounds, reach: reach))
             }
             let event = mouseEvent(for: input)
-            noteInjectedPointerMove()
-            postMouse(event, phase: down ? .down : .up)
+            noteInjectedPointerMove(usingWindowTarget: target != nil)
+            postMouse(event, phase: down ? .down : .up, target: target)
+            unpinChannelIfIdle()
         case .scroll(let dx, let dy, let phase):
-            injectScroll(dx: dx, dy: dy, phase: phase)
+            let startsGesture = phase == .began || phase == .momentumBegan
+            let target = resolveWindowTarget(startsGesture: startsGesture)
+            if startsGesture { scrollGestureActive = true }
+            injectScroll(dx: dx, dy: dy, phase: phase, target: target)
+            if phase == .ended || phase == .momentumEnded || phase == .none {
+                scrollGestureActive = false
+                unpinChannelIfIdle()
+            }
         case .key(let code, let down, let modifiers):
+            let target = resolveWindowTarget()
             let event = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: down)
             if let event { event.flags = Self.keyFlags(intrinsic: event.flags, modifiers: modifiers) }
-            postKey(event)
+            postKey(event, target: target)
         case .text(let text):
-            typeText(text)
+            let target = resolveWindowTarget()
+            typeText(text, target: target)
         }
     }
 
-    private func noteInjectedPointerMove() {
-        guard windowTarget == nil else { return }
+    private func noteInjectedPointerMove(usingWindowTarget: Bool) {
+        guard !usingWindowTarget else { return }
         lastInjectedMoveNanos = now()
-        if scrollAnchor != nil { scrollAnchor = location }
+        if scrollAnchor != nil { scrollAnchor = currentLocation }
     }
 
     /// 注入滚轮事件：
-    /// - 独立窗口投递（`windowTarget != nil`）：写 `event.location = location` 后按进程投递，真实系统鼠标本来就不动。
-    /// - 全局通道（`windowTarget == nil`）：**绝不能**调用 `event.location = location`（`SLEventSetLocation` 会清掉
+    /// - 独立窗口投递（`target != nil`）：写 `event.location = location` 后按进程投递，真实系统鼠标本来就不动。
+    /// - 全局通道（`target == nil`）：**绝不能**调用 `event.location = location`（`SLEventSetLocation` 会清掉
     ///   `SLSEventRecord` 的「沿用当前实时光标、不回拽」位 `0x10`，导致惯性阶段以 120Hz 把宿主机实体鼠标强行拽回旧坐标而剧烈抖动）。
     ///   同时在惯性阶段监测宿主机实体鼠标位移：一旦宿主机在无远端移动时挪开鼠标，立即补一帧零增量 `.momentumEnded` 并截断剩余惯性。
-    private func injectScroll(dx: Float, dy: Float, phase: RemoteScrollPhase) {
-        if windowTarget == nil {
+    private func injectScroll(dx: Float, dy: Float, phase: RemoteScrollPhase, target: RemoteWindowInputTarget?) {
+        if target == nil {
             switch phase {
             case .none, .began:
                 momentumSuppressed = false
@@ -193,9 +317,10 @@ nonisolated final class RemoteEventInjector: RemoteDesktopInputSink, @unchecked 
         event.setIntegerValueField(.scrollWheelEventMomentumPhase, value: momentumPhase)
         if phase == .ended || phase == .momentumEnded { scrollRemainder = .zero }
 
-        if let windowTarget {
+        let location = currentLocation
+        if let target {
             event.location = location
-            windowTarget.deliverScroll(event, at: location, phase: phase)
+            target.deliverScroll(event, at: location, phase: phase)
             return
         }
 
@@ -213,6 +338,8 @@ nonisolated final class RemoteEventInjector: RemoteDesktopInputSink, @unchecked 
                 momentumSuppressed = true
                 scrollAnchor = nil
                 scrollRemainder = .zero
+                scrollGestureActive = false
+                unpinChannelIfIdle()
                 return
             }
             momentumSuppressed = false
@@ -224,6 +351,8 @@ nonisolated final class RemoteEventInjector: RemoteDesktopInputSink, @unchecked 
                     momentumSuppressed = true
                     scrollAnchor = nil
                     scrollRemainder = .zero
+                    scrollGestureActive = false
+                    unpinChannelIfIdle()
                     postMomentumEnd()
                     return
                 }
@@ -248,30 +377,40 @@ nonisolated final class RemoteEventInjector: RemoteDesktopInputSink, @unchecked 
     }
 
     func releaseButtons() {
+        let target = resolveWindowTarget()
+        let location = currentLocation
         for button in pressed.compactMap(RemoteMouseButton.init(rawValue:)) {
             let (type, cgButton) = Self.buttonEvent(button, down: false)
             let event = CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: location,
                                 mouseButton: cgButton)
             stampPress(event, flags: pressedFlags)
-            postMouse(event, phase: .up)
+            postMouse(event, phase: .up, target: target)
         }
         pressed = []
+        scrollGestureActive = false
+        pinnedWindowTarget = nil
         // 停流时调的：顺手把「让目标以为自己是当前 App」撤掉。
-        windowTarget?.finish()
+        if alwaysUsesWindowTarget || usedLockedWindowTarget {
+            usedLockedWindowTarget = false
+            windowTarget?.finish()
+        }
+        pointerState.withLock { $0.usingWindowTarget = windowTarget != nil && alwaysUsesWindowTarget }
     }
 
     /// 指针移动 / 按键对应的鼠标事件（不投递），并更新按键状态。其余输入返回 nil。
     func mouseEvent(for input: RemoteDesktopInput) -> CGEvent? {
         switch input {
         case .move(let x, let y):
-            location = RemoteDesktopGeometry.globalPoint(x: x, y: y, displayBounds: bounds, reach: reach)
+            let point = RemoteDesktopGeometry.globalPoint(x: x, y: y, displayBounds: bounds, reach: reach)
+            setLocation(point)
             let (type, button) = dragType()
-            let event = CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: location,
+            let event = CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: point,
                                 mouseButton: button)
             if !pressed.isEmpty { stampPress(event, flags: pressedFlags) }
             return event
         case .button(let button, let down, let clicks, let x, let y, let modifiers):
-            location = RemoteDesktopGeometry.globalPoint(x: x, y: y, displayBounds: bounds, reach: reach)
+            let point = RemoteDesktopGeometry.globalPoint(x: x, y: y, displayBounds: bounds, reach: reach)
+            setLocation(point)
             let flags = Self.flags(modifiers)
             if down {
                 // 另一个键已按着时（左键拖动中再按右键）不开新的一组：抬起要和最早那次按下配对。
@@ -283,7 +422,7 @@ nonisolated final class RemoteEventInjector: RemoteDesktopInputSink, @unchecked 
                 pressed.remove(button.rawValue)
             }
             let (type, cgButton) = Self.buttonEvent(button, down: down)
-            let event = CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: location,
+            let event = CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: point,
                                 mouseButton: cgButton)
             stampPress(event, flags: flags)
             event?.setIntegerValueField(.mouseEventClickState, value: Int64(max(1, clicks)))
@@ -320,13 +459,16 @@ nonisolated final class RemoteEventInjector: RemoteDesktopInputSink, @unchecked 
     }
 
     private func pressPaste() {
+        let target = resolveWindowTarget()
         for down in [true, false] {
-            inject(.key(code: RemoteKeyMap.Key.v, down: down, modifiers: .command))
+            let event = CGEvent(keyboardEventSource: source, virtualKey: RemoteKeyMap.Key.v, keyDown: down)
+            if let event { event.flags = Self.keyFlags(intrinsic: event.flags, modifiers: .command) }
+            postKey(event, target: target)
         }
     }
 
     /// 按 Unicode 直接注入（绕开 Mac 当前的输入法 / 键盘布局）。一个事件最多带 20 个 UTF-16 单元。
-    private func typeText(_ text: String) {
+    private func typeText(_ text: String, target: RemoteWindowInputTarget?) {
         var units = Array(text.utf16)
         while !units.isEmpty {
             var chunk = Array(units.prefix(20))
@@ -337,7 +479,7 @@ nonisolated final class RemoteEventInjector: RemoteDesktopInputSink, @unchecked 
                 guard let event = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: down) else { continue }
                 event.flags = []
                 chunk.withUnsafeBufferPointer { event.keyboardSetUnicodeString(stringLength: $0.count, unicodeString: $0.baseAddress) }
-                postKey(event)
+                postKey(event, target: target)
             }
         }
     }
@@ -354,14 +496,14 @@ nonisolated final class RemoteEventInjector: RemoteDesktopInputSink, @unchecked 
         hidPost(event)
     }
 
-    private func postMouse(_ event: CGEvent?, phase: RemoteWindowInputTarget.MousePhase) {
+    private func postMouse(_ event: CGEvent?, phase: RemoteWindowInputTarget.MousePhase, target: RemoteWindowInputTarget?) {
         guard let event else { return }
-        if let windowTarget { windowTarget.deliverMouse(event, at: location, phase: phase) } else { post(event) }
+        if let target { target.deliverMouse(event, at: currentLocation, phase: phase) } else { post(event) }
     }
 
-    private func postKey(_ event: CGEvent?) {
+    private func postKey(_ event: CGEvent?, target: RemoteWindowInputTarget?) {
         guard let event else { return }
-        if let windowTarget { windowTarget.deliverKey(event) } else { post(event) }
+        if let target { target.deliverKey(event) } else { post(event) }
     }
 
     static func buttonEvent(_ button: RemoteMouseButton, down: Bool) -> (CGEventType, CGMouseButton) {

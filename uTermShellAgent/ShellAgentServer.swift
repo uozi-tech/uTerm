@@ -3,6 +3,7 @@ import Darwin
 import Foundation
 import IOSurface
 import os
+import Security
 
 /// 辅助程序本体：收连接（只认 uTerm 主程序）、拉起 holder、替主程序连 holder 的 socket。
 ///
@@ -33,6 +34,7 @@ nonisolated final class ShellAgentServer: NSObject, NSXPCListenerDelegate, Local
     private let proxySurfacePorts = WindowProxySurfacePorts()
     private let connectionLock = NSLock()
     private var connectionIDs: [ObjectIdentifier: UUID] = [:]
+    private static let mainAppRequirement = CodeSigningTeam.requirement(identifiers: [AppIdentity.app])
 
     override init() {
         super.init()
@@ -50,6 +52,7 @@ nonisolated final class ShellAgentServer: NSObject, NSXPCListenerDelegate, Local
         connection.invalidationHandler = { [weak self] in
             self?.connectionLock.withLock { _ = self?.connectionIDs.removeValue(forKey: key) }
             RDMASessionManager.shared.closeSessions(ownedBy: ownerID)
+            RemoteLockUnlockGrantServer.shared.disarm(tokenID: nil, ownerID: ownerID)
         }
         connection.resume()
         return true
@@ -61,8 +64,77 @@ nonisolated final class ShellAgentServer: NSObject, NSXPCListenerDelegate, Local
         return connectionLock.withLock { connectionIDs[key] }
     }
 
+    /// 校验当前 XPC 调用方是主程序 `uTerm`（拒绝 `uTermRemoteHost` 等其它已放行的同团队子进程）。
+    private func isCurrentConnectionMainApp() -> Bool {
+        guard let current = NSXPCConnection.current() else { return false }
+        let pid = current.processIdentifier
+        guard pid > 0 else { return false }
+        var code: SecCode?
+        let guest = [kSecGuestAttributePid: pid] as CFDictionary
+        guard SecCodeCopyGuestWithAttributes(nil, guest, [], &code) == errSecSuccess, let code else {
+            return false
+        }
+        var requirement: SecRequirement?
+        guard SecRequirementCreateWithString(Self.mainAppRequirement as CFString, [], &requirement) == errSecSuccess,
+              let requirement else {
+            return false
+        }
+        return SecCodeCheckValidity(code, [], requirement) == errSecSuccess
+    }
+
     func ping(reply: @escaping @Sendable (String) -> Void) {
         reply(Self.version)
+    }
+
+    func armLockUnlock(ttlSeconds: Double, reply: @escaping @Sendable (String?) -> Void) {
+        let ownerID = currentConnectionOwnerID()
+        queue.async {
+            reply(RemoteLockUnlockGrantServer.shared.arm(ttlSeconds: ttlSeconds, ownerID: ownerID))
+        }
+    }
+
+    func disarmLockUnlock(tokenID: String?, reply: @escaping @Sendable () -> Void) {
+        let ownerID = currentConnectionOwnerID()
+        queue.async {
+            RemoteLockUnlockGrantServer.shared.disarm(tokenID: tokenID, ownerID: ownerID)
+            reply()
+        }
+    }
+
+    func lockUnlockPluginState(reply: @escaping @Sendable (String) -> Void) {
+        DispatchQueue.global(qos: .userInitiated).async {
+            reply(RemoteLockUnlockInstaller.installState().rawValue)
+        }
+    }
+
+    func lockUnlockPluginInstalled(reply: @escaping @Sendable (Bool) -> Void) {
+        DispatchQueue.global(qos: .userInitiated).async {
+            reply(RemoteLockUnlockInstaller.isInstalled())
+        }
+    }
+
+    func installLockUnlockPlugin(reply: @escaping @Sendable (Bool, String?) -> Void) {
+        guard isCurrentConnectionMainApp() else {
+            log.error("拒绝非主程序对 installLockUnlockPlugin 的调用")
+            reply(false, String(localized: "仅允许 uTerm 主程序安装锁屏解锁插件"))
+            return
+        }
+        DispatchQueue.global(qos: .userInitiated).async {
+            let (ok, err) = RemoteLockUnlockInstaller.install()
+            reply(ok, err)
+        }
+    }
+
+    func uninstallLockUnlockPlugin(reply: @escaping @Sendable (Bool, String?) -> Void) {
+        guard isCurrentConnectionMainApp() else {
+            log.error("拒绝非主程序对 uninstallLockUnlockPlugin 的调用")
+            reply(false, String(localized: "仅允许 uTerm 主程序卸载锁屏解锁插件"))
+            return
+        }
+        DispatchQueue.global(qos: .userInitiated).async {
+            let (ok, err) = RemoteLockUnlockInstaller.uninstall()
+            reply(ok, err)
+        }
     }
 
     func fileRequest(_ payload: Data, reply: @escaping @Sendable (Data) -> Void) {

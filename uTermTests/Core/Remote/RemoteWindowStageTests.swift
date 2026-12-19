@@ -73,4 +73,17 @@ final class RemoteWindowStageTests: XCTestCase {
         XCTAssertFalse(RemoteHeadlessDisplay.realDisplayAppeared(ours: 1, online: online))
         XCTAssertNotEqual(RemoteWindowStage.model, RemoteHeadlessDisplay.virtualModel)
     }
+
+    /// 2026-12-18 真机（iPhone 18 Pro Max 看这台 Mac，Mac 锁着屏）：窗口上一次没放回去，留在虚拟屏上 (2304, 30) 660×1341；
+    /// 再开流时挪不动它，被当成「不在屏上」，3 秒后拆屏，采集跟着停，手机每四五秒重开一次。
+    func test_window_left_on_the_stage_still_counts_as_on_it() {
+        let stage = CGRect(x: 2304, y: 0, width: 1342, height: 1402)
+        XCTAssertTrue(RemoteWindowStage.isOnStage(window: CGRect(x: 2304, y: 30, width: 660, height: 1341), stage: stage),
+                      "留在虚拟屏上的窗口：屏不能拆")
+        XCTAssertFalse(RemoteWindowStage.isOnStage(window: CGRect(x: 0, y: 30, width: 2304, height: 1200), stage: stage),
+                       "还在真屏幕上、没挪过来的窗口：屏照旧拆")
+        XCTAssertFalse(RemoteWindowStage.isOnStage(window: CGRect(x: 1800, y: 30, width: 660, height: 1200), stage: stage),
+                       "只有一小半搭在虚拟屏上：算在真屏幕上")
+        XCTAssertFalse(RemoteWindowStage.isOnStage(window: .zero, stage: stage))
+    }
 }

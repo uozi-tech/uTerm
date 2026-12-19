@@ -360,8 +360,6 @@ private struct RemoteMacDetailPanel: View {
     @State private var pairedAt: Date?
     /// 默认中继的名字。要读钥匙串，在 `track()` 里取一次，不在 body 里读。
     @State private var relayServerName: String?
-    /// 「打开窗口」弹层开关。
-    @State private var pickingWindow = false
 
     private var isNearby: Bool { mac.source == .nearby }
     private var connectedClient: RemoteMacClient? { client?.state == .connected ? client : nil }
@@ -483,22 +481,10 @@ private struct RemoteMacDetailPanel: View {
                     .disabled(!mac.canConnect)
                 HStack(spacing: 8) {
                     DetailActionButton(title: "打开窗口", systemImage: "macwindow.on.rectangle") {
-                        pickingWindow = true
+                        RemoteWindowWallPanel.present(mac: mac, directory: directory, over: NSApp.keyWindow,
+                                                      onPick: onOpenWindow, onOpenScreen: onOpenScreen)
                     }
                     .disabled(!mac.canConnect)
-                    .popover(isPresented: $pickingWindow, arrowEdge: .top) {
-                        RemoteMacWindowPickerPopover(
-                            mac: mac,
-                            onPickWindow: { window in
-                                pickingWindow = false
-                                onOpenWindow(window)
-                            },
-                            onOpenScreen: {
-                                pickingWindow = false
-                                onOpenScreen()
-                            }
-                        )
-                    }
                     DetailActionButton(title: "打开终端", systemImage: "terminal", action: onOpenTerminal)
                         .disabled(!mac.canConnect)
                 }
@@ -519,155 +505,6 @@ private struct RemoteMacDetailPanel: View {
                 }
             }
         }
-    }
-}
-
-/// 详情面板「打开窗口」弹层：连接目标 Mac 并列出可独立投射的远端应用窗口，点选即以融合模式独立窗口弹出。
-private struct RemoteMacWindowPickerPopover: View {
-    let mac: RemoteMacDirectory.Mac
-    let onPickWindow: (RemoteDesktopWindowSummary) -> Void
-    let onOpenScreen: () -> Void
-
-    @Environment(RemoteMacDirectory.self) private var directory
-    @State private var windows: [RemoteDesktopWindowSummary] = []
-    @State private var icons = RemoteDesktopWindowIcons()
-    @State private var loading = true
-    @State private var note: String?
-    @State private var query = ""
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 8) {
-                Text("打开窗口")
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(UD.text)
-                Spacer()
-                UDIconButton(systemImage: "arrow.clockwise") {
-                    Task { await reload() }
-                }
-                .disabled(loading)
-                .help(Text("刷新"))
-                .accessibilityLabel(Text("刷新"))
-            }
-            .padding(.horizontal, 12)
-            .padding(.top, 10)
-            .padding(.bottom, 8)
-
-            if RemoteDesktopWindowGrouping.needsSearch(windows) {
-                UDSearchField(text: $query, placeholder: String(localized: "搜索 App 或窗口"), showsHotkeyChip: false)
-                    .padding(.horizontal, 10)
-                    .padding(.bottom, 8)
-            }
-
-            Divider()
-
-            let groups = RemoteDesktopWindowGrouping.groups(windows, matching: query)
-            if loading, windows.isEmpty {
-                HStack(spacing: 8) {
-                    ProgressView().controlSize(.small)
-                    Text("正在读取窗口…")
-                        .font(.system(size: 12))
-                        .foregroundStyle(UD.text3)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 12)
-                .padding(.vertical, 14)
-            } else if !groups.isEmpty {
-                let estimatedHeight = CGFloat(groups.count) * 28 + CGFloat(groups.reduce(0) { $0 + $1.windows.count }) * 32 + 12
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 2) {
-                        ForEach(Array(groups.enumerated()), id: \.element.id) { index, group in
-                            HStack(spacing: 6) {
-                                RemoteDesktopWindowIconView(image: icons[group.app], side: 16)
-                                Text(verbatim: group.app)
-                                    .font(.system(size: 11.5, weight: .semibold))
-                                    .foregroundStyle(UD.text3)
-                            }
-                            .padding(.horizontal, 10)
-                            .padding(.top, index == 0 ? 6 : 10)
-                            .padding(.bottom, 2)
-
-                            ForEach(group.windows, id: \.id) { window in
-                                RemoteMacWindowPickerRow(window: window) {
-                                    onPickWindow(window)
-                                }
-                            }
-                        }
-                    }
-                    .padding(.horizontal, 6)
-                    .padding(.bottom, 8)
-                }
-                .frame(height: min(320, max(80, estimatedHeight)))
-            } else {
-                VStack(alignment: .leading, spacing: 8) {
-                    Text(note ?? String(localized: "没有可单独查看的窗口"))
-                        .font(.system(size: 12))
-                        .foregroundStyle(UD.text3)
-                        .fixedSize(horizontal: false, vertical: true)
-                    UDButton(title: String(localized: "整个屏幕"), style: .secondary, systemImage: "display", action: onOpenScreen)
-                }
-                .padding(12)
-            }
-        }
-        .frame(width: 320)
-        .background(UD.panel)
-        .task(id: mac.id) { await reload() }
-    }
-
-    private func reload() async {
-        loading = true
-        note = nil
-        defer { loading = false }
-        let client = directory.acquireClient(for: mac)
-        if client.state != .connected {
-            await client.connect()
-        }
-        guard client.state == .connected else {
-            note = String(localized: "无法连接到这台 Mac。")
-            return
-        }
-        do {
-            let list = try await client.desktopWindows()
-            windows = list.windows
-            note = list.message
-            icons = RemoteDesktopWindowIcons(list)
-        } catch {
-            note = error.localizedDescription
-        }
-    }
-}
-
-private struct RemoteMacWindowPickerRow: View {
-    let window: RemoteDesktopWindowSummary
-    let action: () -> Void
-    @State private var hover = false
-
-    var body: some View {
-        Button(action: action) {
-            HStack(spacing: 8) {
-                Text(verbatim: window.menuTitle)
-                    .font(.system(size: 12.5))
-                    .foregroundStyle(UD.text)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                Spacer(minLength: 6)
-                Text(verbatim: window.sizeText)
-                    .font(.system(size: 11, design: .monospaced))
-                    .foregroundStyle(UD.text4)
-                Image(systemName: "arrow.up.right.square")
-                    .font(.system(size: 11))
-                    .foregroundStyle(hover ? UD.accent : UD.text4)
-            }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 6)
-            .background {
-                RoundedRectangle(cornerRadius: 6)
-                    .fill(hover ? Color.primary.opacity(0.06) : .clear)
-            }
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.udPlain)
-        .onHover { hover = $0 }
     }
 }
 

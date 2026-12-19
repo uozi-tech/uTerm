@@ -3,6 +3,7 @@ import CryptoKit
 import Foundation
 @preconcurrency import Network
 import Observation
+import os
 
 /// Mac 端远控服务：让配对过的设备（手机或另一台 Mac）接入这台 Mac 上已打开的终端。
 ///
@@ -181,6 +182,32 @@ final class RemoteHostServer {
     @ObservationIgnored private var pendingRDMAHandoff: (connection: UUID, streaming: Bool)?
     /// 正在等哪条连接的批量传输传完（同一条只挂一次回调）。
     @ObservationIgnored private var rdmaBulkIdleWatch: UUID?
+    /// 本机用户刚刚点击幕帘或外部锁屏拿回控制权的时刻：冷却期内禁止远端自动重连立刻再次自动解锁。
+    @ObservationIgnored private nonisolated let localCurtainReleasedAtLock = OSAllocatedUnfairLock<ContinuousClock.Instant?>(initialState: nil)
+    nonisolated static let localCurtainReleaseCooldown: Duration = .seconds(15)
+
+    nonisolated var inLocalCurtainReleaseCooldown: Bool {
+        guard let at = localCurtainReleasedAtLock.withLock({ $0 }) else { return false }
+        return ContinuousClock().now - at < Self.localCurtainReleaseCooldown
+    }
+
+    nonisolated func noteLocalCurtainRelease() {
+        localCurtainReleasedAtLock.withLock { $0 = ContinuousClock().now }
+    }
+
+    /// 服务端级幕帘持有者集合与远控解锁状态：仅当最后一个持有者离开时才锁屏并撤幕帘，
+    /// 避免多路并发窗口流、旁观连接或 Computer Use 之间互相误锁/误撤幕帘。
+    @ObservationIgnored private var curtainHolders: Set<UUID> = []
+    @ObservationIgnored private var serverRemotelyUnlocked = false
+    @ObservationIgnored private var inFlightAutoUnlock: Task<RemoteUnlockAttempt, Never>?
+    @ObservationIgnored private var inFlightAutoUnlockGeneration: UInt64 = 0
+    @ObservationIgnored private var inFlightAutoUnlockWaiters = 0
+    @ObservationIgnored private var externalLockObserver: NSObjectProtocol?
+    @ObservationIgnored private var lastSelfLockInitiatedAt: ContinuousClock.Instant?
+    private static let selfLockSuppressionWindow: Duration = .seconds(3)
+
+    var isAutoUnlockInFlight: Bool { inFlightAutoUnlock != nil }
+    var hasActiveCurtainHolders: Bool { !curtainHolders.isEmpty }
     /// 服务开着。不看 `listener`：局域网监听失败时公网接入照常工作，会话推送也要继续。
     @ObservationIgnored private var isRunning = false
     /// 经公网接入的规则，由设置决定。默认谁都不行。
@@ -305,12 +332,23 @@ final class RemoteHostServer {
         guard agent == nil else { return }
         isRunning = false
         refreshCustomListener()
-        // 连接的关闭是异步的，退出 uTerm 时等不到它们各自收尾：帘幕还挂着就在这里先锁屏、再撤帘幕，
-        // 免得进程一退、gamma 一恢复就把已解锁的桌面露出来。
-        if let controller = _screenController, controller.isCurtained {
-            controller.lockScreen()
-            controller.setCurtain(false)
+        // 连接的关闭是异步的，退出 uTerm 时等不到它们各自收尾：帘幕还挂着或远程解锁过就在这里先锁屏、再撤帘幕，
+        // 免得进程一退、gamma / 遮罩一恢复就把已解锁的桌面露出来。
+        inFlightAutoUnlockGeneration &+= 1
+        inFlightAutoUnlock?.cancel()
+        inFlightAutoUnlock = nil
+        curtainHolders.removeAll()
+        if let observer = externalLockObserver {
+            DistributedNotificationCenter.default().removeObserver(observer)
+            externalLockObserver = nil
         }
+        if let controller = _screenController {
+            if serverRemotelyUnlocked || controller.isCurtained {
+                lockAndDisableCurtainFromServer(controller)
+            }
+            controller.onLocalCurtainRelease = nil
+        }
+        serverRemotelyUnlocked = false
         stopRDMAPortWatch()
         listener?.cancel()
         listener = nil
@@ -318,6 +356,9 @@ final class RemoteHostServer {
         for connection in connections.values { connection.close() }
         windowRestoreRetry?.cancel()
         windowRestoreRetry = nil
+        // 不再有人替这些窗口等解锁了：为它们留着的虚拟屏交还。
+        for id in pendingWindowRestores.keys { desktopEnvironment.abandonWindow(id) }
+        pendingWindowRestores.removeAll()
         for id in Array(pairingWaiters.keys) { resolvePairing(id, approved: false) }
         cancelPairingInvitation()
         relayLink?.stop()
@@ -1468,6 +1509,8 @@ final class RemoteHostServer {
         }
     }
 
+    func hasPendingWindowRestore(_ id: UInt32) -> Bool { pendingWindowRestores[id] != nil }
+
     /// 又有设备要看这个窗口、还要调它的大小：不再替它放回去，交给那条流（结束时放回这个位置）。
     func takePendingWindowRestore(_ id: UInt32) -> CGRect? {
         pendingWindowRestores.removeValue(forKey: id)
@@ -1501,8 +1544,180 @@ final class RemoteHostServer {
             if let unlockedAt, clock.now - unlockedAt >= RemoteWindowFitWait.unlockGrace, !pendingWindowRestores.isEmpty {
                 AppLogger.notice("远程桌面：解锁后还是放不回 \(self.pendingWindowRestores.count) 个窗口，不再试",
                                  category: RemoteLog.category)
+                for id in pendingWindowRestores.keys where !hasActiveWindowStream(windowID: id) {
+                    environment.abandonWindow(id)
+                }
                 pendingWindowRestores.removeAll()
             }
+        }
+    }
+
+    /// 跨连接检查是否还有其他活跃桌面流正在看同一窗口，供 `abandonWindow` 前校验，避免多连接误撤虚拟舞台。
+    func hasActiveWindowStream(windowID: UInt32, excluding connectionID: UUID? = nil) -> Bool {
+        connections.values.contains { connection in
+            guard connection.id != connectionID else { return false }
+            return connection.hasActiveWindowStream(windowID: windowID)
+        }
+    }
+
+    // MARK: - 服务端级自动解锁与幕帘协调
+
+    /// 确保服务端统一挂好本机解除幕帘回调与外部锁屏通知监听（幂等，绝不由单条连接互相覆盖）。
+    func ensureScreenControlWired() {
+        guard let controller = screenController else { return }
+        if controller.onLocalCurtainRelease == nil {
+            controller.onLocalCurtainRelease = { [weak self] in
+                self?.handleLocalCurtainRelease()
+            }
+        }
+        if externalLockObserver == nil {
+            externalLockObserver = DistributedNotificationCenter.default().addObserver(
+                forName: Notification.Name("com.apple.screenIsLocked"),
+                object: nil,
+                queue: .main
+            ) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    self?.handleExternalScreenLocked()
+                }
+            }
+        }
+    }
+
+    /// 登记一个幕帘 / 远控解锁持有者。
+    func registerCurtainHolder(_ id: UUID, unlocked: Bool) {
+        curtainHolders.insert(id)
+        if unlocked { serverRemotelyUnlocked = true }
+        ensureScreenControlWired()
+    }
+
+    /// 释放一个持有者：仅当最后一个持有者离开且曾远程解锁或幕帘仍开着时才锁屏并撤幕帘。
+    func releaseCurtainHolder(_ id: UUID) {
+        guard curtainHolders.remove(id) != nil, curtainHolders.isEmpty else { return }
+        if let controller = _screenController, serverRemotelyUnlocked || controller.isCurtained {
+            lockAndDisableCurtainFromServer(controller)
+        }
+        serverRemotelyUnlocked = false
+    }
+
+    /// Single-Flight 自动解锁入口：多个并发桌面流 / Computer Use 请求同时遇到锁屏时共用同一次 `autoUnlock`，
+    /// 绝不互相踩踏撤幕帘；若当前已处于远控解锁或幕帘态，也把 `holderID` 登记进持有者集合共享生命周期。
+    /// 返回 `true` 表示 `holderID` 已登记，调用方早退或结束时必须调用 `releaseCurtainHolder(holderID)`。
+    func acquireAutoUnlockIfNeeded(holderID: UUID, controllerName: String) async -> Bool {
+        guard let controller = screenController else { return false }
+        ensureScreenControlWired()
+
+        func awaitInFlight(_ task: Task<RemoteUnlockAttempt, Never>) async -> Bool {
+            inFlightAutoUnlockWaiters += 1
+            let attempt = await task.value
+            inFlightAutoUnlockWaiters -= 1
+            guard attempt == .unlocked else { return false }
+            guard !Task.isCancelled, !inLocalCurtainReleaseCooldown, !controller.isLocked else {
+                if curtainHolders.isEmpty, inFlightAutoUnlockWaiters == 0,
+                   serverRemotelyUnlocked || controller.isCurtained {
+                    lockAndDisableCurtainFromServer(controller)
+                    serverRemotelyUnlocked = false
+                }
+                return false
+            }
+            registerCurtainHolder(holderID, unlocked: true)
+            return true
+        }
+
+        if let existing = inFlightAutoUnlock {
+            return await awaitInFlight(existing)
+        }
+        if !controller.isLocked {
+            if serverRemotelyUnlocked || controller.isCurtained {
+                registerCurtainHolder(holderID, unlocked: false)
+                return true
+            }
+            return false
+        }
+        guard desktopEnvironment.isUnlockEnabled(), !inLocalCurtainReleaseCooldown else { return false }
+        guard await controller.isPasswordlessUnlockAvailable else {
+            AppLogger.notice("远程桌面：锁屏授权插件未安装或需更新，跳过免密码自动解锁", category: RemoteLog.category)
+            return false
+        }
+        guard !Task.isCancelled else { return false }
+
+        // await 期间可能有并发请求已启动 single-flight 或已解锁，重新核对。
+        if let existing = inFlightAutoUnlock {
+            return await awaitInFlight(existing)
+        }
+        if !controller.isLocked {
+            if serverRemotelyUnlocked || controller.isCurtained {
+                registerCurtainHolder(holderID, unlocked: false)
+                return true
+            }
+            return false
+        }
+        guard desktopEnvironment.isUnlockEnabled(), !inLocalCurtainReleaseCooldown else { return false }
+
+        inFlightAutoUnlockGeneration &+= 1
+        let generation = inFlightAutoUnlockGeneration
+        let task = Task<RemoteUnlockAttempt, Never> { @MainActor [weak self] in
+            let attempt = await controller.autoUnlock {
+                _ = controller.enableCurtain(controllerName: controllerName)
+            }
+            guard let self else { return attempt }
+            if attempt == .unlocked {
+                if !controller.isCurtained {
+                    _ = controller.enableCurtain(controllerName: controllerName)
+                }
+                self.serverRemotelyUnlocked = true
+                AppLogger.info("远程桌面：已通过锁屏授权插件免密码解锁并进入幕帘", category: RemoteLog.category)
+            } else if controller.isCurtained, self.curtainHolders.isEmpty {
+                controller.setCurtain(false)
+            }
+            if self.inFlightAutoUnlockGeneration == generation {
+                self.inFlightAutoUnlock = nil
+            }
+            return attempt
+        }
+        inFlightAutoUnlock = task
+        return await awaitInFlight(task)
+    }
+
+    private func lockAndDisableCurtainFromServer(_ controller: any RemoteScreenController) {
+        lastSelfLockInitiatedAt = ContinuousClock().now
+        controller.lockAndDisableCurtain()
+    }
+
+    /// 服务端级本机解除幕帘广播：记冷却、断开全部连接的桌面流并终止全部活跃 Computer Use 会话。
+    private func handleLocalCurtainRelease() {
+        noteLocalCurtainRelease()
+        lastSelfLockInitiatedAt = ContinuousClock().now
+        for connection in Array(connections.values) {
+            connection.stopAllDesktops(notify: true, reason: String(localized: "已在 Mac 上解除帘幕"))
+        }
+        for viewer in agentViewers {
+            connections[viewer.connection]?.stopComputerUse(channel: viewer.channel, reason: .stoppedOnMac, notify: true)
+        }
+        agentViewers.removeAll()
+        updateActivity()
+        curtainHolders.removeAll()
+        if let controller = _screenController, serverRemotelyUnlocked || controller.isCurtained {
+            lockAndDisableCurtainFromServer(controller)
+        }
+        serverRemotelyUnlocked = false
+    }
+
+    /// 监听外部锁屏通知（如 Apple Silicon 实体 Touch ID 锁屏键）：若在远控存活期间收到非本进程发起的锁屏，
+    /// 立即安全撤掉幕帘并记入 15 秒冷却期，防止黑屏挡住系统登录界面或远端重连立即再次自动解锁。
+    private func handleExternalScreenLocked() {
+        guard let controller = _screenController else { return }
+        let selfInitiated = lastSelfLockInitiatedAt.map { ContinuousClock().now - $0 < Self.selfLockSuppressionWindow } ?? false
+        guard !selfInitiated else { return }
+        let remoteActive = !curtainHolders.isEmpty || desktopViewer != nil || !agentViewers.isEmpty
+            || controller.isCurtained || serverRemotelyUnlocked
+        guard remoteActive else { return }
+        AppLogger.notice("远程桌面：检测到外部锁屏，安全撤掉幕帘并进入冷却期", category: RemoteLog.category)
+        noteLocalCurtainRelease()
+        controller.teardownCurtainIfLocked()
+        curtainHolders.removeAll()
+        serverRemotelyUnlocked = false
+        for connection in connections.values {
+            connection.sendScreenState()
         }
     }
 

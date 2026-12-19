@@ -80,6 +80,7 @@ final class WindowProxyAppDelegate: NSObject, NSApplicationDelegate, NSMenuDeleg
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        NSApp.presentationOptions = []
         guard !terminatingByHost else { return }
         for (wid, ctrl) in windows where !ctrl.closedByHost {
             ctrl.closedByHost = true
@@ -87,10 +88,25 @@ final class WindowProxyAppDelegate: NSObject, NSApplicationDelegate, NSMenuDeleg
         }
     }
 
+    func applicationDidResignActive(_ notification: Notification) {
+        // 切到其他 App 时临时清掉自动隐藏菜单栏与程序坞，避免前台别的 App 被压着菜单栏。
+        NSApp.presentationOptions = []
+    }
+
+    func applicationDidBecomeActive(_ notification: Notification) {
+        syncPresentationOptions()
+    }
+
+    private func syncPresentationOptions() {
+        let hasFullScreen = windows.values.contains(where: \.isRemoteFullScreen)
+        NSApp.presentationOptions = (NSApp.isActive && hasFullScreen) ? [.autoHideMenuBar, .autoHideDock] : []
+    }
+
     // MARK: - 多窗口管理（同一远端 App 内托管多窗）
 
     private func openOrFocusWindow(windowID: UInt32, spec: WindowProxyWire.WindowOpenDTO) {
         if let existing = windows[windowID] {
+            existing.canToggleRemoteFullScreen = spec.canToggleFullScreen
             existing.applyTitle(spec.windowTitle, appName: currentAppName, macName: currentMacName)
             existing.updateBadge(macName: currentMacName, isRDMA: spec.isRDMA, linkGbps: spec.rdmaLinkGbps)
             if spec.displayWidth > 0, spec.displayHeight > 0 {
@@ -173,6 +189,12 @@ final class WindowProxyAppDelegate: NSObject, NSApplicationDelegate, NSMenuDeleg
             },
             onCycleWindows: { [weak self] backwards in
                 self?.cycleProxyWindows(backwards: backwards)
+            },
+            onToggleRemoteFullScreen: { [weak self] in
+                self?.send(kind: .toggleFullScreen, windowID: windowID)
+            },
+            onFullScreenStateChanged: { [weak self] in
+                self?.syncPresentationOptions()
             },
             onUserClosed: { [weak self] in
                 self?.handleWindowClosedLocally(windowID: windowID)
@@ -692,6 +714,11 @@ final class WindowProxyAppDelegate: NSObject, NSApplicationDelegate, NSMenuDeleg
                                 let origin = CGPoint(x: geom.contentOriginX ?? 0, y: geom.contentOriginY ?? 0)
                                 let fraction = CGSize(width: geom.contentFractionW ?? 1, height: geom.contentFractionH ?? 1)
                                 ctrl.canvasView.updateContentGeometry(origin: origin, fraction: fraction)
+                                ctrl.canvasView.updateRemoteButtons(
+                                    geom.buttons,
+                                    windowSize: CGSize(width: geom.displayWidth, height: geom.displayHeight)
+                                )
+                                ctrl.setRemoteFullScreen(geom.fullScreen == true)
                                 ctrl.syncWindowSize(to: CGSize(width: geom.displayWidth, height: geom.displayHeight))
                             }
                         }
@@ -756,6 +783,9 @@ final class WindowProxyAppDelegate: NSObject, NSApplicationDelegate, NSMenuDeleg
         }
         if windowID != 0 { windows[windowID]?.canvasView.showLock(meta.lock) }
         if windowID != 0, let ctrl = windows[windowID] {
+            if let canToggle = meta.canToggleFullScreen {
+                ctrl.canToggleRemoteFullScreen = canToggle
+            }
             ctrl.applyTitle(meta.windowTitle, appName: meta.appName, macName: meta.macName)
             if meta.displayWidth > 0, meta.displayHeight > 0 {
                 ctrl.syncWindowSize(to: CGSize(width: meta.displayWidth, height: meta.displayHeight))
@@ -795,8 +825,23 @@ final class ProxyWindowController: NSObject, NSWindowDelegate {
     private var occlusionObserver: NSObjectProtocol?
 
     private let onRefit: (CGSize, Bool) -> Void
+    /// 跟着远端全屏时记着进入前的窗口位置、样式与尺寸约束（nil = 没在全屏）。
+    private struct FullScreenRestoreState {
+        var frame: NSRect
+        var styleMask: NSWindow.StyleMask
+        var minSize: NSSize
+        var maxSize: NSSize
+        var contentMinSize: NSSize
+        var contentMaxSize: NSSize
+    }
+    private var fullScreenRestore: FullScreenRestoreState?
+    var isRemoteFullScreen: Bool { fullScreenRestore != nil }
+    var canToggleRemoteFullScreen: Bool
+    private var fullScreenExit: DispatchWorkItem?
     private let onFocusChanged: (Bool) -> Void
     private let onVisibilityChanged: (WindowProxyWire.WindowVisibilityDTO) -> Void
+    private let onToggleRemoteFullScreen: () -> Void
+    private let onFullScreenStateChanged: () -> Void
     private let onUserClosed: () -> Void
 
     init(windowID: UInt32,
@@ -815,12 +860,17 @@ final class ProxyWindowController: NSObject, NSWindowDelegate {
          onFocusChanged: @escaping (Bool) -> Void,
          onVisibilityChanged: @escaping (WindowProxyWire.WindowVisibilityDTO) -> Void,
          onCycleWindows: @escaping (Bool) -> Void,
+         onToggleRemoteFullScreen: @escaping () -> Void,
+         onFullScreenStateChanged: @escaping () -> Void,
          onUserClosed: @escaping () -> Void) {
         self.windowID = windowID
         self.presenter = presenter
+        self.canToggleRemoteFullScreen = spec.canToggleFullScreen
         self.onRefit = onRefit
         self.onFocusChanged = onFocusChanged
         self.onVisibilityChanged = onVisibilityChanged
+        self.onToggleRemoteFullScreen = onToggleRemoteFullScreen
+        self.onFullScreenStateChanged = onFullScreenStateChanged
         self.onUserClosed = onUserClosed
 
         let targetSize = Self.clampedInitialSize(width: spec.displayWidth, height: spec.displayHeight)
@@ -848,6 +898,9 @@ final class ProxyWindowController: NSObject, NSWindowDelegate {
         self.window = win
 
         let view = ProxyCanvasView(presenter: presenter, initialTitle: titleText, strings: strings)
+        if spec.displayWidth > 0, spec.displayHeight > 0 {
+            view.seedRemoteWindowSize(CGSize(width: spec.displayWidth, height: spec.displayHeight))
+        }
         view.onInput = onInput
         view.onPaste = onPaste
         view.onToggleSound = onToggleSound
@@ -861,8 +914,15 @@ final class ProxyWindowController: NSObject, NSWindowDelegate {
 
         super.init()
         view.onZoom = { [weak self, weak win] in
+            guard let self else { return }
+            // 默认绿灯 `⤢` 语义为切换远端窗口原生全屏；按住 Option 点击（`+`）或老版本被控端回退传统本机 Zoom。
+            if !NSEvent.modifierFlags.contains(.option), self.canToggleRemoteFullScreen {
+                self.onToggleRemoteFullScreen()
+                return
+            }
+            guard self.fullScreenRestore == nil else { return }
             win?.zoom(nil)
-            DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(40)) {
+            DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(40)) { [weak self] in
                 self?.emitRefitCurrentSize(live: false)
             }
         }
@@ -878,6 +938,12 @@ final class ProxyWindowController: NSObject, NSWindowDelegate {
     }
 
     func teardown() {
+        fullScreenExit?.cancel()
+        fullScreenExit = nil
+        if fullScreenRestore != nil {
+            fullScreenRestore = nil
+            onFullScreenStateChanged()
+        }
         canvasView.closePopups()
         liveResizeTimer?.invalidate()
         liveResizeTimer = nil
@@ -901,8 +967,64 @@ final class ProxyWindowController: NSObject, NSWindowDelegate {
         canvasView.updateBadge(macName: macName, isRDMA: isRDMA, linkGbps: linkGbps)
     }
 
+    /// 远端窗口进、出全屏：本机的窗口跟着铺满屏幕（菜单栏、程序坞自动收起）、退出时回到原来的位置大小。
+    /// 不用系统的全屏：没有边框的窗口进不去，而且要另开一个桌面、带一秒多的动画。
+    func setRemoteFullScreen(_ on: Bool) {
+        // 进全屏的过渡里会报来一两个中间值（实测约 0.1 秒）：退出晚一点认，免得窗口来回跳。
+        fullScreenExit?.cancel()
+        fullScreenExit = nil
+        if on {
+            applyFullScreen(true)
+        } else if fullScreenRestore != nil {
+            let work = DispatchWorkItem { [weak self] in self?.applyFullScreen(false) }
+            fullScreenExit = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(350), execute: work)
+        }
+    }
+
+    private func applyFullScreen(_ on: Bool) {
+        guard on != (fullScreenRestore != nil), let screen = window.screen ?? NSScreen.main else { return }
+        if on {
+            fullScreenRestore = FullScreenRestoreState(
+                frame: window.frame,
+                styleMask: window.styleMask,
+                minSize: window.minSize,
+                maxSize: window.maxSize,
+                contentMinSize: window.contentMinSize,
+                contentMaxSize: window.contentMaxSize
+            )
+            // 先切换 presentationOptions 与画布全屏态，再移除 `.resizable`、锁死尺寸并 setFrame：
+            // 否则无刘海屏上 `constrainFrameRect` 会按尚未收起的顶部菜单栏把窗口下压 24pt，且首帧 layout 会读到旧的全屏标志。
+            onFullScreenStateChanged()
+            canvasView.setFillsScreen(true)
+            var frame = screen.frame
+            frame.size.height -= screen.safeAreaInsets.top
+            window.styleMask.remove(.resizable)
+            window.isMovable = false
+            window.minSize = frame.size
+            window.maxSize = frame.size
+            window.contentMinSize = frame.size
+            window.contentMaxSize = frame.size
+            window.setFrame(frame, display: true, animate: false)
+        } else if let saved = fullScreenRestore {
+            fullScreenRestore = nil
+            syncedContentSize = nil
+            onFullScreenStateChanged()
+            canvasView.setFillsScreen(false)
+            window.styleMask = saved.styleMask
+            window.isMovable = true
+            window.minSize = saved.minSize
+            window.maxSize = saved.maxSize
+            window.contentMinSize = saved.contentMinSize
+            window.contentMaxSize = saved.contentMaxSize
+            window.setFrame(saved.frame, display: true, animate: false)
+        }
+        window.hasShadow = !on
+        window.invalidateShadow()
+    }
+
     func syncWindowSize(to remote: CGSize) {
-        guard !window.inLiveResize, !window.styleMask.contains(.fullScreen),
+        guard fullScreenRestore == nil, !window.inLiveResize, !window.styleMask.contains(.fullScreen),
               remote.width >= 160, remote.height >= 120,
               let screen = window.screen ?? NSScreen.main else { return }
         let vis = screen.visibleFrame
@@ -968,7 +1090,7 @@ final class ProxyWindowController: NSObject, NSWindowDelegate {
 
     func windowDidResize(_ notification: Notification) {
         hideLocalTrafficLights()
-        guard window.inLiveResize else { return }
+        guard fullScreenRestore == nil, window.inLiveResize else { return }
         // 注意：窗口开启了 `.fullSizeContentView`，必须使用完整内容区 `canvasView.bounds.size`，
         // 绝不能用 `window.contentLayoutRect.size`（它会扣掉 32 pt 标题栏高度，导致远端窗口矮 32 pt 而被纵向拉窄）。
         let size = canvasView.bounds.size
@@ -1015,7 +1137,7 @@ final class ProxyWindowController: NSObject, NSWindowDelegate {
 
     private func emitRefitCurrentSize(live: Bool) {
         let size = canvasView.bounds.size
-        guard size.width >= 200, size.height >= 150 else { return }
+        guard fullScreenRestore == nil, size.width >= 200, size.height >= 150 else { return }
         syncedContentSize = size
         onRefit(size, live)
     }
@@ -1145,12 +1267,54 @@ final class ProxyCanvasView: NSView {
         trafficLightsView.onMinimize = { [weak self] in self?.onMinimize() }
         trafficLightsView.onZoom = { [weak self] in self?.onZoom() }
         addSubview(trafficLightsView)
-        NSLayoutConstraint.activate([
+        lightsFrame = [
             trafficLightsView.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 6),
             trafficLightsView.topAnchor.constraint(equalTo: topAnchor, constant: 6),
-            trafficLightsView.widthAnchor.constraint(equalToConstant: 84),
-            trafficLightsView.heightAnchor.constraint(equalToConstant: 28),
-        ])
+            // 不知道远端的按钮在哪儿时垫的这一块：要盖得住 macOS 27 的（16 点大，最靠下到 34、最靠右到 80）。
+            trafficLightsView.widthAnchor.constraint(equalToConstant: 92),
+            trafficLightsView.heightAnchor.constraint(equalToConstant: 34),
+        ]
+        NSLayoutConstraint.activate(lightsFrame)
+    }
+
+    /// 左、上、宽、高。
+    private var lightsFrame: [NSLayoutConstraint] = []
+    private var remoteButtons: [CGRect] = []
+    private var remoteWindowSize = CGSize.zero
+
+    func seedRemoteWindowSize(_ size: CGSize) {
+        if remoteWindowSize.width <= 0, size.width > 0 {
+            remoteWindowSize = size
+        }
+    }
+
+    /// 远端窗口自己的红绿灯在哪儿（点，相对它的左上角）。知道了就把本机的三个按钮正好叠在上面、不再垫底色；
+    /// 不知道（老版本的 Mac、读不到）照旧放在左上角、垫一块标题栏颜色的底盖住远端的。
+    func updateRemoteButtons(_ values: [Double]?, windowSize: CGSize) {
+        let frames = WindowProxyCanvasLayout.mergedRemoteButtons(incoming: values, previous: remoteButtons)
+        let nextSize = windowSize.width > 0 && windowSize.height > 0 ? windowSize : remoteWindowSize
+        let changed = frames != remoteButtons || nextSize != remoteWindowSize
+        remoteButtons = frames
+        remoteWindowSize = nextSize
+        if changed {
+            syncMetalLayout()
+        } else {
+            placeTrafficLights()
+        }
+    }
+
+    private func placeTrafficLights() {
+        guard lightsFrame.count == 4 else { return }
+        let placement = WindowProxyCanvasLayout.trafficLightPlacement(
+            pictureFrame: pictureFrame,
+            remoteWindowWidth: remoteWindowSize.width,
+            remoteButtons: remoteButtons
+        )
+        let g = placement.groupFrame
+        for (constraint, value) in zip(lightsFrame, [g.minX, g.minY, g.width, g.height]) where abs(constraint.constant - value) > 0.01 {
+            constraint.constant = value
+        }
+        trafficLightsView.spots = placement.spots
     }
 
     func setWindowActive(_ active: Bool) {
@@ -1387,28 +1551,17 @@ final class ProxyCanvasView: NSView {
         let scale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2
         let fw = max(0.01, contentFraction.width)
         let fh = max(0.01, contentFraction.height)
-
-        var targetPicture = bounds
-        if framePixelSize.width >= 16, framePixelSize.height >= 16,
-           bounds.width >= 16, bounds.height >= 16 {
-            let effW = framePixelSize.width * fw
-            let effH = framePixelSize.height * fh
-            let frameAspect = effW / max(1, effH)
-            let boundsAspect = bounds.width / max(1, bounds.height)
-            // 拖拽过渡帧或远端窗口触达最小/最大约束时按帧真实比例等比适配并靠左上角锚定，绝不非等比压窄或拉伸文字。
-            if abs(frameAspect - boundsAspect) / max(frameAspect, boundsAspect) > 0.015 {
-                let fitScale = min(bounds.width / max(1, effW), bounds.height / max(1, effH))
-                targetPicture = CGRect(
-                    x: 0, y: 0,
-                    width: max(1, (effW * fitScale).rounded()),
-                    height: max(1, (effH * fitScale).rounded())
-                )
-            }
-        }
-        // 只差几行像素（窗口和画面尺寸差 1 点、取整）：没盖住的地方是系统补的黑。裁掉、别为它缩放整幅画面，缩了会发虚。
-        if fw > 0.9975 { targetPicture.size.width *= fw }
-        if fh > 0.9975 { targetPicture.size.height *= fh }
+        let screenVis = (window?.screen ?? NSScreen.main)?.visibleFrame.size
+        let targetPicture = WindowProxyCanvasLayout.pictureFrame(
+            bounds: bounds,
+            framePixelSize: framePixelSize,
+            contentFraction: contentFraction,
+            remoteWindowSize: remoteWindowSize,
+            screenVisibleSize: screenVis,
+            fillsScreen: trafficLightsView.isHidden
+        )
         pictureFrame = targetPicture
+        placeTrafficLights()
 
         let videoWidth = targetPicture.width / fw
         let videoHeight = targetPicture.height / fh
@@ -1456,7 +1609,7 @@ final class ProxyCanvasView: NSView {
 
     private func isOverLocalChrome(_ point: CGPoint?) -> Bool {
         guard let point else { return false }
-        if trafficLightsView.frame.contains(point) { return true }
+        if !trafficLightsView.isHidden && trafficLightsView.frame.contains(point) { return true }
         if !hoverPill.isHidden && hoverPill.frame.contains(point) { return true }
         return false
     }
@@ -1505,6 +1658,24 @@ final class ProxyCanvasView: NSView {
         return (Float(min(1, max(0, x))), Float(min(1, max(0, y))))
     }
 
+    // MARK: 跟着远端全屏
+
+    private var windowedBackground: CGColor??
+
+    /// 铺满屏幕时去掉圆角和红绿灯，画面四周垫黑（画面和屏幕比例不一样时两边不透出桌面）。
+    func setFillsScreen(_ on: Bool) {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        if on, windowedBackground == nil { windowedBackground = .some(layer?.backgroundColor) }
+        layer?.backgroundColor = on ? NSColor.black.cgColor : (windowedBackground ?? layer?.backgroundColor)
+        if !on { windowedBackground = nil }
+        layer?.cornerRadius = on ? 0 : 16
+        pictureLayer.cornerRadius = on ? 0 : 16
+        CATransaction.commit()
+        trafficLightsView.isHidden = on
+        needsLayout = true
+    }
+
     // MARK: 那台 Mac 锁着屏
 
     func showLock(_ notice: WindowProxyWire.LockNotice?) {
@@ -1543,7 +1714,7 @@ final class ProxyCanvasView: NSView {
             }
             return
         }
-        let scale = pictureFrame.width / overlay.windowSize.width
+        let scale = pictureFrame.width / max(1, overlay.windowSize.width)
         let area = CGRect(x: pictureFrame.minX + overlay.frame.minX * scale, y: pictureFrame.minY + overlay.frame.minY * scale,
                           width: overlay.frame.width * scale, height: overlay.frame.height * scale)
         let panel = popupPanel ?? ProxyPopupPanel(canvas: self)
@@ -1631,14 +1802,16 @@ final class ProxyCanvasView: NSView {
             return
         }
         let rel = event.modifierFlags.intersection([.option, .command, .control, .shift])
-        if rel == .option {
-            window?.performDrag(with: event)
-            return
-        }
-        if p.y >= 0 && p.y <= 34 && p.x >= 90 && p.x <= bounds.width - 8 {
-            pendingDragDown = event
-            pendingDragOrigin = p
-            return
+        if !trafficLightsView.isHidden {
+            if rel == .option {
+                window?.performDrag(with: event)
+                return
+            }
+            if p.y >= 0 && p.y <= 34 && p.x >= 90 && p.x <= bounds.width - 8 {
+                pendingDragDown = event
+                pendingDragOrigin = p
+                return
+            }
         }
         sendMouseButton(event, buttonRaw: 0, down: true)
     }
@@ -1841,6 +2014,7 @@ final class ProxyLockOverlay: NSView, NSTextFieldDelegate {
     private let field = NSSecureTextField()
     private let button = NSButton(title: "", target: nil, action: nil)
     private let spinner = NSProgressIndicator()
+    private let form = NSStackView()
     private let card = NSView()
 
     override init(frame: NSRect) {
@@ -1864,10 +2038,12 @@ final class ProxyLockOverlay: NSView, NSTextFieldDelegate {
         spinner.style = .spinning
         spinner.controlSize = .small
         spinner.appearance = NSAppearance(named: .darkAqua)
-        let form = NSStackView(views: [field, button, spinner])
+        form.setViews([field, button], in: .center)
         form.spacing = 8
-        let stack = NSStackView(views: [titleLabel, messageLabel, form])
+        // 转圈单独占一行：和输入框放同一行时，输入框藏起来后它会靠到行首。
+        let stack = NSStackView(views: [titleLabel, messageLabel, form, spinner])
         stack.orientation = .vertical
+        stack.alignment = .centerX
         stack.spacing = 10
         stack.translatesAutoresizingMaskIntoConstraints = false
         card.wantsLayer = true
@@ -1900,8 +2076,7 @@ final class ProxyLockOverlay: NSView, NSTextFieldDelegate {
         messageLabel.stringValue = notice.message
         field.placeholderString = notice.form?.placeholder
         button.title = notice.form?.button ?? ""
-        field.isHidden = notice.form == nil || notice.working
-        button.isHidden = field.isHidden
+        form.isHidden = notice.form == nil || notice.working
         spinner.isHidden = !notice.working
         if notice.working { spinner.startAnimation(nil) } else { spinner.stopAnimation(nil) }
         layer?.backgroundColor = blocksInput ? NSColor.black.withAlphaComponent(0.75).cgColor : nil
@@ -1909,12 +2084,12 @@ final class ProxyLockOverlay: NSView, NSTextFieldDelegate {
         NSLayoutConstraint.deactivate(blocksInput ? bottom : centered)
         NSLayoutConstraint.activate(blocksInput ? centered : bottom)
         button.isEnabled = !field.stringValue.isEmpty
-        if blocksInput, !field.isHidden, !hadForm || window?.firstResponder === window { window?.makeFirstResponder(field) }
+        if blocksInput, !form.isHidden, !hadForm || window?.firstResponder === window { window?.makeFirstResponder(field) }
     }
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
-        if blocksInput, !field.isHidden { window?.makeFirstResponder(field) }
+        if blocksInput, !form.isHidden { window?.makeFirstResponder(field) }
     }
 
     func controlTextDidChange(_ notification: Notification) { button.isEnabled = !field.stringValue.isEmpty }
@@ -1928,7 +2103,7 @@ final class ProxyLockOverlay: NSView, NSTextFieldDelegate {
 
     // 只是一句说明时不挡鼠标；盖住画面时鼠标到此为止，不再传给下面的画布。
     override func hitTest(_ point: NSPoint) -> NSView? { blocksInput ? super.hitTest(point) ?? self : nil }
-    override func mouseDown(with event: NSEvent) { if !field.isHidden { window?.makeFirstResponder(field) } }
+    override func mouseDown(with event: NSEvent) { if !form.isHidden { window?.makeFirstResponder(field) } }
     override func mouseUp(with event: NSEvent) {}
     override func mouseDragged(with event: NSEvent) {}
     override func rightMouseDown(with event: NSEvent) {}
@@ -1950,6 +2125,14 @@ final class ProxyTrafficLightsView: NSView {
     }
 
     private var titlebarRGB: (CGFloat, CGFloat, CGFloat) = (0.11, 0.11, 0.11)
+    /// 远端窗口的三个按钮在这个视图里的位置：本机的按钮叠在上面，不垫底色。nil = 不知道，自己排、垫底色。
+    var spots: [CGRect]? {
+        didSet {
+            guard spots != oldValue else { return }
+            needsLayout = true
+            needsDisplay = true
+        }
+    }
     private var isHovered = false
     private var trackingArea: NSTrackingArea?
     private let nativeButtons: [NSButton]
@@ -1999,12 +2182,18 @@ final class ProxyTrafficLightsView: NSView {
 
     override func layout() {
         super.layout()
-        let leading: CGFloat = 6
-        let pitch: CGFloat = 22
+        // 不知道远端的按钮在哪儿时照 macOS 27 带工具栏窗口的位置摆（相对窗口 18、41、64，中心高 26）。
+        let leading: CGFloat = 12
+        let pitch: CGFloat = 23
         for (idx, btn) in nativeButtons.enumerated() {
             let size = btn.frame.size.width > 0 ? btn.frame.size : CGSize(width: 14, height: 14)
+            if let spots, idx < spots.count {
+                btn.frame = CGRect(x: (spots[idx].midX - size.width / 2).rounded(), y: (spots[idx].midY - size.height / 2).rounded(),
+                                   width: size.width, height: size.height)
+                continue
+            }
             let x = leading + CGFloat(idx) * pitch
-            let y = ((bounds.height - size.height) / 2).rounded()
+            let y = (20 - size.height / 2).rounded()
             btn.frame = CGRect(x: x, y: y, width: size.width, height: size.height)
         }
     }
@@ -2039,6 +2228,17 @@ final class ProxyTrafficLightsView: NSView {
     override func draw(_ dirtyRect: NSRect) {
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
         let (r, g, b) = titlebarRGB
+        if spots != nil {
+            // 按钮正好叠在远端的那三个上面：只在每个按钮底下垫一个同样大的圆点盖住远端的（两边的窗口谁在前台不一定一样，
+            // 本机的按钮不在前台时是半透明的，不垫会透出远端那个的颜色）。圆点被按钮自己盖着，看不出边。
+            ctx.setFillColor(NSColor(srgbRed: r, green: g, blue: b, alpha: 1.0).cgColor)
+            for button in nativeButtons {
+                // 大一点点：远端那个的抗锯齿边不透出来。
+                let side = min(button.frame.width, button.frame.height) + 2
+                ctx.fillEllipse(in: CGRect(x: button.frame.midX - side / 2, y: button.frame.midY - side / 2, width: side, height: side))
+            }
+            return
+        }
         // 用与远端标题栏一致的实底圆角块完整盖住 ScreenCaptureKit 自动绘制的 `[📺👤]` 共享胶囊。
         let coverPath = CGPath(roundedRect: bounds, cornerWidth: 8, cornerHeight: 8, transform: nil)
         ctx.setFillColor(NSColor(srgbRed: r, green: g, blue: b, alpha: 1.0).cgColor)

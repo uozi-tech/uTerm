@@ -472,6 +472,9 @@ private struct RemoteExclusiveFullScreenController: NSViewRepresentable {
         var onEscapeAction: ((RemoteDesktopKeyboardCapture.EscapeAction) -> Void)?
         var onForceExit: ((Bool) -> Void)?
         private weak var managedWindow: NSWindow?
+        /// 进入独占全屏修改 `styleMask` 前提前缓存系统 `NSTitlebarContainerView`，
+        /// 避免移除 `.closable` 销毁标准按钮后 `standardWindowButton(.closeButton)` 变 nil 导致容器藏不掉。
+        private weak var cachedTitlebarContainer: NSView?
         private var savedFrame: NSRect?
         private var savedStyleMask: NSWindow.StyleMask?
         private var savedMinSize: NSSize?
@@ -481,6 +484,8 @@ private struct RemoteExclusiveFullScreenController: NSViewRepresentable {
         private var savedMovableByBackground: Bool?
         private weak var originalZoomTarget: AnyObject?
         private var originalZoomAction: Selector?
+        private var isLockingScreen = false
+        private var enforceScheduled = false
         nonisolated(unsafe) private var isApplied = false
         nonisolated(unsafe) private var observers: [NSObjectProtocol] = []
         nonisolated(unsafe) private var escapeMonitor: Any?
@@ -548,6 +553,13 @@ private struct RemoteExclusiveFullScreenController: NSViewRepresentable {
                     self.lockWindowToScreen(win, screen: screen)
                 }
             })
+            // 独占全屏期间同步守住尺寸与样式：SwiftUI 重绘或 NSHostingView 刷新可能把 contentMaxSize 冲回无限大
+            // 或把 `.resizable`/`.closable` 写回 styleMask，这里带防重入锁立即收紧。
+            observers.append(nc.addObserver(forName: NSWindow.didResizeNotification, object: window, queue: nil) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    self?.enforceExclusiveLockIfNeeded()
+                }
+            })
             // 兜底监听：即便未授予辅助功能权限、关闭了系统快捷键透传、或焦点落在工具栏上，
             // `⌃⌥⌘F` / `⌃⌥⌘Esc` 依然能随时切换或退出全屏，绝不困住用户。
             escapeMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
@@ -587,20 +599,32 @@ private struct RemoteExclusiveFullScreenController: NSViewRepresentable {
                 if name.contains("TitlebarContainer") { return view }
                 cursor = view.superview
             }
-            return window.standardWindowButton(.closeButton)?.superview
+            if let fallback = window.standardWindowButton(.closeButton)?.superview {
+                return fallback
+            }
+            // `.closable` 已被移除导致 standardWindowButton 为 nil 时，从窗口根视图（NSThemeFrame）兜底查找。
+            var root: NSView? = window.contentView
+            while let parent = root?.superview { root = parent }
+            return root?.subviews.first { NSStringFromClass(type(of: $0)).contains("TitlebarContainer") }
         }
 
         private func hideSystemChrome(in window: NSWindow) {
+            // 必须在修改 `styleMask` 移除 `.closable` 之前先取到并缓存标题栏容器，
+            // 否则移除 `.closable` 会当场销毁三颗标准按钮，后续靠 `closeButton?.superview` 永远找不到容器。
+            if let container = Self.titlebarContainer(in: window) {
+                cachedTitlebarContainer = container
+            }
+            cachedTitlebarContainer?.isHidden = true
             // 移除 `.resizable` / `.closable` / `.miniaturizable`（保留 `.titled | .fullSizeContentView` 维持 `canBecomeKey`），
             // 彻底禁用边缘缩边光标与窗口大小调节。
             let lockedMask = window.styleMask.subtracting([.resizable, .closable, .miniaturizable])
             if window.styleMask != lockedMask {
                 window.styleMask = lockedMask
             }
+            cachedTitlebarContainer?.isHidden = true
             for btn: NSWindow.ButtonType in [.closeButton, .miniaturizeButton, .zoomButton] {
                 window.standardWindowButton(btn)?.isHidden = true
             }
-            Self.titlebarContainer(in: window)?.isHidden = true
             window.titlebarAppearsTransparent = true
             window.titleVisibility = .hidden
             window.hasShadow = false
@@ -611,14 +635,40 @@ private struct RemoteExclusiveFullScreenController: NSViewRepresentable {
         }
 
         private func lockWindowToScreen(_ window: NSWindow, screen: NSScreen) {
+            guard !isLockingScreen else { return }
+            isLockingScreen = true
+            defer { isLockingScreen = false }
             hideSystemChrome(in: window)
             let size = screen.frame.size
-            window.minSize = size
-            window.maxSize = size
-            window.contentMinSize = size
-            window.contentMaxSize = size
+            if window.minSize != size { window.minSize = size }
+            if window.maxSize != size { window.maxSize = size }
+            if window.contentMinSize != size { window.contentMinSize = size }
+            if window.contentMaxSize != size { window.contentMaxSize = size }
             if window.frame != screen.frame {
                 window.setFrame(screen.frame, display: true, animate: false)
+            }
+        }
+
+        /// 独占全屏激活期间，防止 SwiftUI 重绘把 `.resizable` 或 `contentMaxSize` 冲掉。
+        func enforceExclusiveLockIfNeeded() {
+            guard isApplied, !isLockingScreen, let window = managedWindow else { return }
+            if let screen = window.screen ?? NSScreen.main {
+                lockWindowToScreen(window, screen: screen)
+            } else {
+                hideSystemChrome(in: window)
+            }
+        }
+
+        /// 合并排一次当前事务结束后的兜底锁定，拦截 SwiftUI `updateNSView` 之后宿主对窗口尺寸约束的异步回写。
+        func scheduleExclusiveEnforcement() {
+            guard isApplied, !enforceScheduled else { return }
+            enforceScheduled = true
+            DispatchQueue.main.async { [weak self] in
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    self.enforceScheduled = false
+                    self.enforceExclusiveLockIfNeeded()
+                }
             }
         }
 
@@ -630,7 +680,9 @@ private struct RemoteExclusiveFullScreenController: NSViewRepresentable {
             if let savedMaxSize { window.maxSize = savedMaxSize }
             if let savedContentMinSize { window.contentMinSize = savedContentMinSize }
             if let savedContentMaxSize { window.contentMaxSize = savedContentMaxSize }
+            cachedTitlebarContainer?.isHidden = false
             Self.titlebarContainer(in: window)?.isHidden = false
+            cachedTitlebarContainer = nil
             for btn: NSWindow.ButtonType in [.closeButton, .miniaturizeButton, .zoomButton] {
                 window.standardWindowButton(btn)?.isHidden = nativeBorderless
             }
@@ -641,7 +693,9 @@ private struct RemoteExclusiveFullScreenController: NSViewRepresentable {
             window.hasShadow = true
             window.isOpaque = !nativeBorderless
             window.backgroundColor = nativeBorderless ? .clear : .black
-            // styleMask 还原后确保绿色全屏按钮依然指向独占全屏切换。
+            // styleMask 还原后 AppKit 会新建三颗标准红绿灯实例：立即通知 WorkspaceWindowChrome 重绑观察者并按 38pt 居中，
+            // 同时重新接管绿色全屏按钮指向独占全屏切换。
+            NotificationCenter.default.post(name: .workspaceWindowChromeNeedsRebind, object: window)
             interceptZoomButton()
         }
 
@@ -744,6 +798,9 @@ private struct RemoteExclusiveFullScreenController: NSViewRepresentable {
         if view.active != active {
             view.active = active
             view.sync()
+        } else if active {
+            view.enforceExclusiveLockIfNeeded()
+            view.scheduleExclusiveEnforcement()
         }
     }
 }
@@ -844,14 +901,7 @@ struct RemoteDesktopContent: View {
     @State private var authError: String?
     /// 「只看一个窗口」的弹层和它的内容。
     @State private var pickingWindow = false
-    @State private var windowChoices: [RemoteDesktopWindowSummary] = []
-    @State private var windowNote: String?
-    @State private var loadingWindows = false
-    @State private var windowQuery = ""
-    @State private var windowListHeight: CGFloat = 0
-    @State private var windowIcons = RemoteDesktopWindowIcons()
     /// 弹层里换到「窗口选项」那一页（点齿轮进、点返回出）。
-    @State private var showingWindowOptions = false
     /// 「打开 App」面板；nil = 没开着。
     @State private var appLauncher: RemoteAppLauncher?
     @State private var appLaunchTask: Task<Void, Never>?
@@ -1017,6 +1067,13 @@ struct RemoteDesktopContent: View {
         .onChange(of: session.audioState) { _, state in
             // 那台 Mac 上没开、采集停了、本机输出设备没了：按钮已经复位，这里说一声为什么。
             if case .unavailable(let reason) = state { show(reason, seconds: 4) }
+        }
+        .onChange(of: session.screen.authPrompt?.id) { oldID, newID in
+            if oldID != nil, newID == nil {
+                authPassword = ""
+                authError = nil
+                canvasFocusToken += 1
+            }
         }
     }
 
@@ -1431,9 +1488,8 @@ struct RemoteDesktopContent: View {
                     barButton("macwindow", active: session.windowID != nil,
                               help: session.windowID != nil ? String(localized: "窗口模式：点按切换窗口或回到整个屏幕")
                                                             : String(localized: "窗口模式")) {
-                        pickingWindow = true
+                        presentWindowWall()
                     }
-                    .popover(isPresented: $pickingWindow, arrowEdge: .bottom) { windowPicker }
                 }
                 if session.supportsApps {
                     barButton("square.grid.2x2", active: appLauncher != nil, help: String(localized: "打开 App")) {
@@ -1539,156 +1595,82 @@ struct RemoteDesktopContent: View {
         .accessibilityLabel(Text("切换显示器"))
     }
 
-    /// 窗口选择弹层的固定深色实体底（与 DesignKit 深色 `UD.overlay` `#2A2A2C` 一致）：
-    /// 远程桌面窗口本身固定深色，但 macOS 26/27 Liquid Glass 弹层默认半透明，落在远端白底画面上时会透出大面积白光、
-    /// 把浅色文字洗成白底白字；用常量深色实底同时配 `.presentationBackground` 与 `.background`，无论 App 是浅色还是
-    /// 远端画面是纯白，弹层本体与箭头都保持稳定高对比。
-    private static let pickerSurface = Color(.sRGB, red: 0x2A / 255, green: 0x2A / 255, blue: 0x2C / 255)
-    private static let pickerDivider = Color.white.opacity(0.10)
+    // MARK: - 窗口墙
 
-    /// 选「只看哪一个窗口」：打开时向那台 Mac 要一次列表，窗口按 App 分组；选项在齿轮后面的那一页。
-    private var windowPicker: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            if showingWindowOptions {
-                windowOptions
-            } else {
-                windowChoiceList
-            }
+    /// 选「只看哪一个窗口」：一面带缩略图的窗口墙（`RemoteWindowWall`）。点一个 = 这扇窗口换成只看它；
+    /// 格子上的箭头（或 ⌘↩）= 另开一扇窗口看。
+    private func presentWindowWall() {
+        pickingWindow = true
+        var options = [RemoteWindowWallExtras.Option(id: "fit", title: "适应屏幕大小", detail: "结束后恢复原尺寸",
+                                                     isOn: windowOptionBinding($fitsWindow))]
+        if session.supportsWindowFront {
+            options.append(.init(id: "front", title: "保持在最前", detail: "会打断 Mac 前的使用者", isOn: windowOptionBinding($keepsWindowFront)))
         }
-        .padding(8)
-        .frame(width: 340)
-        .background(Self.pickerSurface)
-        .background { RemoteDesktopDarkWindowAppearance() }
-        .environment(\.colorScheme, .dark)
-        .preferredColorScheme(.dark)
-        .presentationBackground(Self.pickerSurface)
-        .task { await loadWindows() }
-        .onDisappear { showingWindowOptions = false; windowQuery = ""; windowListHeight = 0 }
+        if session.supportsWindowInput {
+            options.append(.init(id: "input", title: "独立键鼠", detail: "不移动 Mac 的指针", isOn: windowOptionBinding($independentWindowInput)))
+        }
+        var extras = RemoteWindowWallExtras(currentWindowID: session.windowID, options: options)
+        if session.supportsApps { extras.onOpenApp = { openAppLauncher() } }
+        if session.supportsMultiStream, macID != nil {
+            extras.onOpenInNewWindow = { openInNewWindow($0) }
+        }
+        let client = self.client
+        RemoteWindowWallPanel.present(model: RemoteWindowWallModel(connect: { client }), over: NSApp.keyWindow, extras: extras,
+                                      onPick: { chooseWindow($0.id) }, onOpenScreen: { chooseWindow(nil) },
+                                      onDismiss: {
+                                          pickingWindow = false
+                                          canvasFocusToken += 1
+                                      })
     }
 
-    @ViewBuilder private var windowChoiceList: some View {
-        HStack(spacing: 4) {
-            windowRow(title: String(localized: "整个屏幕"), detail: nil, selected: session.windowID == nil) { chooseWindow(nil) }
-            RemoteDesktopPickerIconButton(
-                symbol: "gearshape",
-                symbolSize: 12.5,
-                size: CGSize(width: 28, height: 28),
-                subtlePlate: false,
-                help: String(localized: "窗口选项")
-            ) {
-                showingWindowOptions = true
-            }
+    /// 选项一改就按新的重开这个窗口的流。
+    private func windowOptionBinding(_ source: Binding<Bool>) -> Binding<Bool> {
+        Binding(get: { source.wrappedValue }, set: { value in
+            guard value != source.wrappedValue else { return }
+            source.wrappedValue = value
+            applyWindowOptions()
+        })
+    }
+
+    private func openInNewWindow(_ window: RemoteDesktopWindowSummary) {
+        guard let macID else { return }
+        // 从独占全屏弹出远端窗口时先退出独占全屏，避免 `.statusBar` 层级把新代理窗盖住。
+        if isExclusiveFullScreen {
+            isExclusiveFullScreen = false
+            resetFullScreenBarTasks()
         }
-        if session.supportsApps {
-            windowRow(title: String(localized: "打开 App"), detail: nil, selected: false) { openAppLauncher() }
-        }
-        if RemoteDesktopWindowGrouping.needsSearch(windowChoices) {
-            UDSearchField(text: $windowQuery, placeholder: String(localized: "搜索 App 或窗口"), showsHotkeyChip: false)
-                .padding(.horizontal, 4).padding(.top, 6)
-        }
-        Rectangle().fill(Self.pickerDivider).frame(height: 1)
-            .padding(.vertical, 6)
-        let groups = RemoteDesktopWindowGrouping.groups(windowChoices, matching: windowQuery)
-        if loadingWindows, windowChoices.isEmpty {
-            HStack(spacing: 8) {
-                ProgressView().controlSize(.small)
-                Text("正在读取窗口…").font(UD.font(12)).foregroundStyle(.white.opacity(0.68))
-            }
-            .padding(.horizontal, 10).padding(.vertical, 8)
-        }
-        if !groups.isEmpty {
-            let estimatedHeight = CGFloat(groups.count) * 30 + CGFloat(groups.reduce(0) { $0 + $1.windows.count }) * 32
-            let scrollHeight = min(340, windowListHeight > 0 ? windowListHeight : estimatedHeight)
-            ScrollView {
-                VStack(alignment: .leading, spacing: 2) {
-                    ForEach(Array(groups.enumerated()), id: \.element.id) { index, group in
-                        HStack(spacing: 6) {
-                            RemoteDesktopWindowIconView(image: windowIcons[group.app], side: 16)
-                            Text(verbatim: group.app)
-                                .font(UD.font(11.5, weight: .semibold))
-                                .foregroundStyle(.white.opacity(0.62))
-                        }
-                        .padding(.horizontal, 8)
-                        .padding(.top, index == 0 ? 4 : 10)
-                        .padding(.bottom, 3)
-                        ForEach(group.windows, id: \.id) { window in
-                            HStack(spacing: 4) {
-                                windowRow(title: window.menuTitle, detail: nil, trailing: window.sizeText,
-                                          selected: session.windowID == window.id) { chooseWindow(window.id) }
-                                if session.supportsMultiStream, let macID,
-                                   !(model.isStandaloneWindow && session.windowID == window.id) {
-                                    RemoteDesktopPickerIconButton(
-                                        symbol: "arrow.up.right.square",
-                                        symbolSize: 12,
-                                        size: CGSize(width: 26, height: 26),
-                                        subtlePlate: true,
-                                        help: String(localized: "在新窗口中打开")
-                                    ) {
-                                        pickingWindow = false
-                                        // 从独占全屏弹出远端窗口时先退出独占全屏，避免 `.statusBar` 层级把新代理窗盖住。
-                                        if isExclusiveFullScreen {
-                                            isExclusiveFullScreen = false
-                                            resetFullScreenBarTasks()
-                                        }
-                                        // 若当前主窗口正在看这同一个 App 窗口，先切回整屏再弹出独立窗口，避免被新窗口挤掉。
-                                        let launchStandalone: @MainActor () -> Void = {
-                                            if independentDockAppPref, let dir = directory {
-                                                Task {
-                                                    let ok = await RemoteWindowProxyHub.shared.openProxy(
-                                                        macID: macID,
-                                                        windowID: window.id,
-                                                        appNameHint: window.app,
-                                                        appPIDHint: window.pid,
-                                                        appBundleIDHint: window.bundleID,
-                                                        windowTitleHint: window.title,
-                                                        initialSizeHint: CGSize(width: window.width, height: window.height),
-                                                        directory: dir,
-                                                        onBringBack: { openWindow(value: $0) }
-                                                    )
-                                                    if !ok {
-                                                        openWindow(value: RemoteDesktopWindowID(macID: macID, windowID: window.id))
-                                                    }
-                                                }
-                                            } else {
-                                                openWindow(value: RemoteDesktopWindowID(macID: macID, windowID: window.id))
-                                            }
-                                        }
-                                        if !model.isStandaloneWindow, session.windowID == window.id {
-                                            let keepFront = keepsWindowFront
-                                            let independent = independentWindowInput
-                                            Task {
-                                                await session.switchWindow(to: nil, fit: nil,
-                                                                           keepFront: keepFront,
-                                                                           independentInput: independent)
-                                                launchStandalone()
-                                            }
-                                        } else {
-                                            launchStandalone()
-                                        }
-                                    }
-                                }
-                            }
-                        }
+        let launchStandalone: @MainActor () -> Void = {
+            if independentDockAppPref, let dir = directory {
+                Task {
+                    let ok = await RemoteWindowProxyHub.shared.openProxy(
+                        macID: macID,
+                        windowID: window.id,
+                        appNameHint: window.app,
+                        appPIDHint: window.pid,
+                        appBundleIDHint: window.bundleID,
+                        windowTitleHint: window.title,
+                        initialSizeHint: CGSize(width: window.width, height: window.height),
+                        directory: dir,
+                        onBringBack: { openWindow(value: $0) }
+                    )
+                    if !ok {
+                        openWindow(value: RemoteDesktopWindowID(macID: macID, windowID: window.id))
                     }
                 }
-                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
-                    if abs(windowListHeight - height) > 0.5 {
-                        windowListHeight = height
-                    }
-                }
+            } else {
+                openWindow(value: RemoteDesktopWindowID(macID: macID, windowID: window.id))
             }
-            .frame(height: scrollHeight)
         }
-        if let windowNote {
-            Text(verbatim: windowNote).font(UD.font(11.5)).foregroundStyle(.white.opacity(0.65))
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.horizontal, 8).padding(.vertical, 8)
-        } else if !loadingWindows, groups.isEmpty {
-            Group {
-                if windowChoices.isEmpty { Text("没有可单独查看的窗口") } else { Text("没有匹配的窗口") }
+        // 若当前主窗口正在看这同一个 App 窗口，先切回整屏再弹出独立窗口，避免被新窗口挤掉。
+        if !model.isStandaloneWindow, session.windowID == window.id {
+            let keepFront = keepsWindowFront
+            let independent = independentWindowInput
+            Task {
+                await session.switchWindow(to: nil, fit: nil, keepFront: keepFront, independentInput: independent)
+                launchStandalone()
             }
-            .font(UD.font(11.5)).foregroundStyle(.white.opacity(0.65))
-            .padding(.horizontal, 8).padding(.vertical, 8)
+        } else {
+            launchStandalone()
         }
     }
 
@@ -1735,43 +1717,6 @@ struct RemoteDesktopContent: View {
         }
     }
 
-    @ViewBuilder private var windowOptions: some View {
-        RemoteDesktopPickerBackButton(title: String(localized: "窗口选项")) {
-            showingWindowOptions = false
-        }
-        Rectangle().fill(Self.pickerDivider).frame(height: 1)
-            .padding(.vertical, 6)
-        VStack(alignment: .leading, spacing: 10) {
-            windowOption("适应屏幕大小", "结束后恢复原尺寸", isOn: $fitsWindow)
-            if session.supportsWindowFront {
-                windowOption("保持在最前", "会打断 Mac 前的使用者", isOn: $keepsWindowFront)
-            }
-            if session.supportsWindowInput {
-                windowOption("独立键鼠", "不移动 Mac 的指针", isOn: $independentWindowInput)
-            }
-        }
-        .toggleStyle(.checkbox)
-        .padding(.horizontal, 8)
-        .padding(.vertical, 4)
-        .onChange(of: fitsWindow) { _, _ in applyWindowOptions() }
-        .onChange(of: independentWindowInput) { _, _ in applyWindowOptions() }
-        .onChange(of: keepsWindowFront) { _, _ in applyWindowOptions() }
-    }
-
-    private func windowOption(_ title: LocalizedStringKey, _ detail: LocalizedStringKey, isOn: Binding<Bool>) -> some View {
-        Toggle(isOn: isOn) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(UD.font(12.5)).foregroundStyle(.white.opacity(0.92))
-                Text(detail).font(UD.font(11)).foregroundStyle(.white.opacity(0.58))
-            }
-        }
-    }
-
-    private func windowRow(title: String, detail: String?, trailing: String? = nil, selected: Bool,
-                           action: @escaping () -> Void) -> some View {
-        RemoteDesktopPickerRow(title: title, detail: detail, trailing: trailing, selected: selected, action: action)
-    }
-
     private var desiredWindowFit: CGSize? {
         guard fitsWindow, canvasSize.width > 0, canvasSize.height > 0 else { return nil }
         return RemoteDesktopWindowFit.size(canvas: canvasSize, textScale: 1.0)
@@ -1801,19 +1746,6 @@ struct RemoteDesktopContent: View {
             guard !Task.isCancelled, canvasSize == size,
                   let fit = RemoteDesktopWindowFit.size(canvas: size, textScale: 1.0) else { return }
             await session.refitWindow(to: fit)
-        }
-    }
-
-    private func loadWindows() async {
-        loadingWindows = true
-        defer { loadingWindows = false }
-        do {
-            let list = try await client.desktopWindows()
-            windowChoices = list.windows
-            windowNote = list.message
-            windowIcons = RemoteDesktopWindowIcons(list)
-        } catch {
-            windowNote = error.localizedDescription
         }
     }
 
@@ -1972,7 +1904,8 @@ struct RemoteDesktopContent: View {
                         UDIndeterminateBar().frame(width: 140)
                     } else {
                         HStack(spacing: 8) {
-                            UDTextField(placeholder: String(localized: "登录密码"), text: $authPassword, isSecure: true)
+                            UDTextField(placeholder: String(localized: "登录密码"), text: $authPassword, autoFocus: true,
+                                        isSecure: true)
                                 .frame(width: 200)
                                 .onSubmit { answerAuthPrompt(prompt, action: .fill) }
                             UDButton(title: String(localized: "填入密码")) { answerAuthPrompt(prompt, action: .fill) }
@@ -2066,128 +1999,5 @@ struct RemoteDesktopContent: View {
             guard !Task.isCancelled else { return }
             withAnimation(.easeIn(duration: 0.2)) { note = nil }
         }
-    }
-}
-
-// MARK: - 窗口选择器控件
-
-private struct RemoteDesktopPickerRow: View {
-    let title: String
-    let detail: String?
-    let trailing: String?
-    let selected: Bool
-    let action: () -> Void
-
-    @State private var hovering = false
-
-    var body: some View {
-        Button(action: action) {
-            HStack(spacing: 8) {
-                Image(systemName: "checkmark")
-                    .font(.system(size: 10.5, weight: .bold))
-                    .foregroundStyle(UD.accent)
-                    .frame(width: 12)
-                    .opacity(selected ? 1 : 0)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(verbatim: title)
-                        .font(UD.font(12.5, weight: selected ? .medium : .regular))
-                        .foregroundStyle(.white.opacity(selected || hovering ? 0.96 : 0.88))
-                        .lineLimit(1)
-                    if let detail {
-                        Text(verbatim: detail)
-                            .font(UD.font(11))
-                            .foregroundStyle(.white.opacity(0.58))
-                            .lineLimit(1)
-                    }
-                }
-                Spacer(minLength: 6)
-                if let trailing {
-                    Text(verbatim: trailing)
-                        .font(UD.mono(11))
-                        .foregroundStyle(.white.opacity(hovering ? 0.72 : 0.56))
-                        .fixedSize()
-                }
-            }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 6)
-            .background {
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .fill(rowBackground)
-            }
-            .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-        }
-        .buttonStyle(.udPlain)
-        .onHover { hovering = $0 }
-        .accessibilityAddTraits(selected ? .isSelected : [])
-    }
-
-    private var rowBackground: Color {
-        if hovering { return Color.white.opacity(0.11) }
-        if selected { return UD.accent.opacity(0.18) }
-        return .clear
-    }
-}
-
-private struct RemoteDesktopPickerIconButton: View {
-    let symbol: String
-    let symbolSize: CGFloat
-    let size: CGSize
-    let subtlePlate: Bool
-    let help: String
-    let action: () -> Void
-
-    @State private var hovering = false
-
-    var body: some View {
-        Button(action: action) {
-            Image(systemName: symbol)
-                .font(.system(size: symbolSize, weight: .medium))
-                .foregroundStyle(.white.opacity(hovering ? 0.96 : 0.68))
-                .frame(width: size.width, height: size.height)
-                .background {
-                    RoundedRectangle(cornerRadius: 6, style: .continuous)
-                        .fill(plateFill)
-                }
-                .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-        }
-        .buttonStyle(.udPlain)
-        .onHover { hovering = $0 }
-        .help(help)
-        .accessibilityLabel(Text(verbatim: help))
-    }
-
-    private var plateFill: Color {
-        if hovering { return Color.white.opacity(0.16) }
-        return subtlePlate ? Color.white.opacity(0.06) : .clear
-    }
-}
-
-private struct RemoteDesktopPickerBackButton: View {
-    let title: String
-    let action: () -> Void
-
-    @State private var hovering = false
-
-    var body: some View {
-        Button(action: action) {
-            HStack(spacing: 6) {
-                Image(systemName: "chevron.backward")
-                    .font(.system(size: 10.5, weight: .semibold))
-                    .foregroundStyle(.white.opacity(hovering ? 0.96 : 0.72))
-                Text(verbatim: title)
-                    .font(UD.font(12.5, weight: .semibold))
-                    .foregroundStyle(.white.opacity(0.94))
-                Spacer(minLength: 0)
-            }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 6)
-            .background {
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .fill(hovering ? Color.white.opacity(0.10) : .clear)
-            }
-            .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-        }
-        .buttonStyle(.udPlain)
-        .onHover { hovering = $0 }
     }
 }

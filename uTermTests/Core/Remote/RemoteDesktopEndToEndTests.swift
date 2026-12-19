@@ -89,6 +89,49 @@ final class RemoteDesktopEndToEndTests: XCTestCase {
 
     // MARK: - 主流程
 
+    func test_thermal_hint_on_capture_failure_and_interruption_clears_after_cooling() async throws {
+        let (server, mac, client) = try await makeRig()
+        defer { server.stop() }
+        let (session, _) = makeSession(client)
+        defer { session.stop() }
+        let hint = String(localized: "Mac 温度过高，系统可能会让显示器休眠。请保持通风，等 Mac 降温后重试。")
+        let missing = String(localized: "找不到 Mac 的显示器")
+        let stopped = String(localized: "Mac 上的屏幕采集已停止")
+
+        mac.thermalState = .critical
+        mac.screenAuthorized = false
+        await session.start()
+        guard case .failed(let permission) = session.state else { return XCTFail("应提示授权") }
+        XCTAssertFalse(permission.contains(hint))
+
+        mac.screenAuthorized = true
+        let display = server.desktopEnvironment.display
+        server.desktopEnvironment.display = { _ in nil }
+        await session.start()
+        XCTAssertEqual(session.state, .failed(missing + "\n\n" + hint))
+        XCTAssertEqual(session.notice(macName: client.macName, showsClose: true)?.actions, [.retry, .close])
+
+        mac.thermalState = .serious
+        await session.start()
+        XCTAssertEqual(session.state, .failed(missing))
+        server.desktopEnvironment.display = display
+        await session.start()
+        XCTAssertEqual(session.state, .streaming)
+        mac.thermalState = .critical
+        try XCTUnwrap(mac.latestSource).simulateCaptureStop()
+        let ended = await waitUntil { session.state == .ended(stopped + "\n\n" + hint) }
+        XCTAssertTrue(ended, "\(session.state)")
+        XCTAssertEqual(session.notice(macName: client.macName, showsClose: false)?.actions, [.reconnect])
+        XCTAssertEqual(client.state, .connected)
+
+        mac.thermalState = .nominal
+        await session.start()
+        XCTAssertEqual(session.state, .streaming)
+        try XCTUnwrap(mac.latestSource).simulateCaptureStop()
+        let cooled = await waitUntil { session.state == .ended(stopped) }
+        XCTAssertTrue(cooled, "\(session.state)")
+    }
+
     func test_stream_decode_input_cursor_refine_keyframe_reconnect_and_mac_side_end() async throws {
         let (server, mac, client) = try await makeRig()
         defer { server.stop() }

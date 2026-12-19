@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 import UDesignKit
 
@@ -12,6 +13,11 @@ struct RemoteControlSettingsView: View {
     @Environment(RemoteHostServer.self) private var server
 
     @State private var connectingPhone = false
+    @State private var permissions = RemoteDesktopPermissionState()
+
+    private var shouldRefreshPermissions: Bool {
+        settings.isEnabled && settings.isDesktopEnabled
+    }
 
     var body: some View {
         SettingsScroll {
@@ -34,12 +40,30 @@ struct RemoteControlSettingsView: View {
                     RemoteDesktopViewerRow()
                 }
             }
-            if settings.isEnabled { RemotePermissionsGroup() }
+            if settings.isEnabled && permissions.needsAttention(desktopEnabled: settings.isDesktopEnabled) {
+                RemotePermissionsGroup(permissions: permissions)
+            }
             RemotePairedDevicesGroup()
             if settings.isEnabled {
                 RemoteInternetGroup()
                 RemoteAdvancedGroup()
             }
+        }
+        // 授权查询挂在始终存在的滚动容器上，避免空 Group 的 .task 永不执行。
+        .task(id: shouldRefreshPermissions) {
+            guard shouldRefreshPermissions else { return }
+            permissions.agent = server.agent
+            await permissions.refresh()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            guard shouldRefreshPermissions else { return }
+            permissions.agent = server.agent
+            Task { await permissions.refresh() }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .remoteLockUnlockStateDidChange)) { _ in
+            guard shouldRefreshPermissions else { return }
+            permissions.agent = server.agent
+            Task { await permissions.refresh() }
         }
         .sheet(isPresented: $connectingPhone) { RemoteConnectPhoneSheet() }
     }

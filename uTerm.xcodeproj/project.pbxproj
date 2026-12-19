@@ -92,6 +92,13 @@
 			remoteGlobalIDString = 5750524F5859000000000004;
 			remoteInfo = uTermWindowProxy;
 		};
+		4C4F434B554E00000000000A /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 85D6BEE72FBC4E7E00FC90D8 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 4C4F434B554E000000000004;
+			remoteInfo = uTermLockUnlock;
+		};
 		4C495645414354000000000C /* PBXContainerItemProxy */ = {
 			isa = PBXContainerItemProxy;
 			containerPortal = 85D6BEE72FBC4E7E00FC90D8 /* Project object */;
@@ -173,6 +180,7 @@
 		1B6856B33393060C6700FEE5 /* uTermBackgroundLauncher.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = uTermBackgroundLauncher.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		484F4C444552000000000003 /* uterm-holder.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = "uterm-holder.app"; sourceTree = BUILT_PRODUCTS_DIR; };
 		5750524F5859000000000003 /* uTermWindowProxy.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = uTermWindowProxy.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		4C4F434B554E000000000003 /* uTermLockUnlock.bundle */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = uTermLockUnlock.bundle; sourceTree = BUILT_PRODUCTS_DIR; };
 		4C4956454143540000000001 /* uTermLiveActivity.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = uTermLiveActivity.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		52484F535400000000000001 /* uTermRemoteHost.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = uTermRemoteHost.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		5348454C4C00000000000003 /* uTermShellAgent.xpc */ = {isa = PBXFileReference; explicitFileType = "wrapper.xpc-service"; includeInIndex = 0; path = uTermShellAgent.xpc; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -372,6 +380,7 @@
 				Features/Remote/Controller/RemoteMacFilesWindow.swift,
 				Features/Remote/Controller/RemoteManageSheet.swift,
 				Features/Remote/Controller/RemoteMacsPane.swift,
+				Features/Remote/Controller/RemoteWindowWall.swift,
 				Features/Remote/Controller/RemoteMacTabRouter.swift,
 				Features/Remote/Controller/RemoteMacTabViews.swift,
 				Features/Remote/Controller/RemoteMacWindowModel.swift,
@@ -853,6 +862,11 @@
 			path = uTermWindowProxy;
 			sourceTree = "<group>";
 		};
+		4C4F434B554E000000000001 /* uTermLockUnlock */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = uTermLockUnlock;
+			sourceTree = "<group>";
+		};
 		4C4956454143540000000002 /* uTermLiveActivity */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
 			path = uTermLiveActivity;
@@ -966,6 +980,13 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		4C4F434B554E000000000007 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		4C4956454143540000000009 /* Frameworks */ = {
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
@@ -1072,6 +1093,7 @@
 				5348454C4C00000000000001 /* uTermShellAgent */,
 				484F4C444552000000000001 /* uTermHolder */,
 				5750524F5859000000000001 /* uTermWindowProxy */,
+				4C4F434B554E000000000001 /* uTermLockUnlock */,
 				555445524D53534800000001 /* uTermSSH */,
 				46494C455300000000000001 /* uTermFiles */,
 				52484F535400000000000002 /* uTermRemoteHost */,
@@ -1091,6 +1113,7 @@
 				5348454C4C00000000000003 /* uTermShellAgent.xpc */,
 				484F4C444552000000000003 /* uterm-holder.app */,
 				5750524F5859000000000003 /* uTermWindowProxy.app */,
+				4C4F434B554E000000000003 /* uTermLockUnlock.bundle */,
 				555445524D53534800000005 /* uterm-ssh */,
 				52484F535400000000000001 /* uTermRemoteHost.app */,
 				4C4956454143540000000001 /* uTermLiveActivity.appex */,
@@ -1239,6 +1262,25 @@
 			productReference = 5750524F5859000000000003 /* uTermWindowProxy.app */;
 			productType = "com.apple.product-type.application";
 		};
+		4C4F434B554E000000000004 /* uTermLockUnlock */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 4C4F434B554E000000000005 /* Build configuration list for PBXNativeTarget "uTermLockUnlock" */;
+			buildPhases = (
+				4C4F434B554E000000000006 /* Sources */,
+				4C4F434B554E000000000007 /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				4C4F434B554E000000000001 /* uTermLockUnlock */,
+			);
+			name = uTermLockUnlock;
+			productName = uTermLockUnlock;
+			productReference = 4C4F434B554E000000000003 /* uTermLockUnlock.bundle */;
+			productType = "com.apple.product-type.bundle";
+		};
 		4C4956454143540000000004 /* uTermLiveActivity */ = {
 			isa = PBXNativeTarget;
 			buildConfigurationList = 4C4956454143540000000005 /* Build configuration list for PBXNativeTarget "uTermLiveActivity" */;
@@ -1358,6 +1400,7 @@
 				5348454C4C0000000000000B /* PBXTargetDependency */,
 				484F4C44455200000000000B /* PBXTargetDependency */,
 				5750524F585900000000000B /* PBXTargetDependency */,
+				4C4F434B554E00000000000B /* PBXTargetDependency */,
 				555445524D5353480000000D /* PBXTargetDependency */,
 				52484F535400000000000019 /* PBXTargetDependency */,
 			);
@@ -1537,6 +1580,7 @@
 				5348454C4C00000000000004 /* uTermShellAgent */,
 				484F4C444552000000000004 /* uterm-holder */,
 				5750524F5859000000000004 /* uTermWindowProxy */,
+				4C4F434B554E000000000004 /* uTermLockUnlock */,
 				555445524D53534800000006 /* uterm-ssh */,
 				52484F53540000000000000E /* uTermRemoteHost */,
 				4C4956454143540000000004 /* uTermLiveActivity */,
@@ -1762,7 +1806,7 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/sh;
-			shellScript = "set -eu\nservices=\"${TARGET_BUILD_DIR}/${CONTENTS_FOLDER_PATH}/XPCServices\"\n/bin/mkdir -p \"$services\"\n/bin/rm -rf \"$services/uTermShellAgent.xpc\"\n/usr/bin/ditto \"${BUILT_PRODUCTS_DIR}/uTermShellAgent.xpc\" \"$services/uTermShellAgent.xpc\"\nhelpers=\"${TARGET_BUILD_DIR}/${CONTENTS_FOLDER_PATH}/Helpers\"\n/bin/mkdir -p \"$helpers\"\n# 先删后拷：运行中的 holder 还映射着旧文件，不能原地覆盖。\n# holder 是 App 包（uterm-holder.app）；旧版本的裸可执行文件 Helpers/uterm-holder 一并删掉。\n/bin/rm -rf \"$helpers/uterm-holder\" \"$helpers/uterm-holder.app\"\n/usr/bin/ditto \"${BUILT_PRODUCTS_DIR}/uterm-holder.app\" \"$helpers/uterm-holder.app\"\n/bin/rm -rf \"$helpers/uTermWindowProxy.app\"\n/usr/bin/ditto \"${BUILT_PRODUCTS_DIR}/uTermWindowProxy.app\" \"$helpers/uTermWindowProxy.app\"\n/bin/rm -f \"$helpers/uterm-ssh\"\n/usr/bin/ditto \"${BUILT_PRODUCTS_DIR}/uterm-ssh\" \"$helpers/uterm-ssh\"\n# 远控进程（SMAppService.agent）：先删后拷，运行中的旧版本映射着旧文件。plist 由 launchd 在注册时读取。\n/bin/rm -rf \"$helpers/uTermRemoteHost.app\"\n/usr/bin/ditto \"${BUILT_PRODUCTS_DIR}/uTermRemoteHost.app\" \"$helpers/uTermRemoteHost.app\"\n# 远控进程见到 App 的 build 号和自己不同，就当自己是更新前的旧进程、退出不服务（远控与中继整个不可用），所以包里两份必须一致。\nappBuild=$(/usr/libexec/PlistBuddy -c \"Print :CFBundleVersion\" \"${TARGET_BUILD_DIR}/${INFOPLIST_PATH}\")\nhostBuild=$(/usr/libexec/PlistBuddy -c \"Print :CFBundleVersion\" \"$helpers/uTermRemoteHost.app/Contents/Info.plist\")\nif [ \"$appBuild\" != \"$hostBuild\" ]; then\n  echo \"error: uTermRemoteHost build $hostBuild != uTerm build $appBuild (HEAD moved mid-build). Rebuild; make passes UTERM_BUILD_NUMBER to pin one number.\" >&2\n  exit 1\nfi\nagents=\"${TARGET_BUILD_DIR}/${CONTENTS_FOLDER_PATH}/Library/LaunchAgents\"\n/bin/mkdir -p \"$agents\"\n# 任务名随 bundle id 前缀（UTERM_BUNDLE_ID）走；正式前缀下替换前后逐字节相同，App 按内容摘要判断不会重新注册。\n/usr/bin/sed \"s/com\\\\.uozi\\\\.uTerm/${UTERM_BUNDLE_ID}/g\" \"${SRCROOT}/Config/com.uozi.uTerm.RemoteHost.plist\" > \"$agents/${UTERM_BUNDLE_ID}.RemoteHost.plist\"\n";
+			shellScript = "set -eu\nservices=\"${TARGET_BUILD_DIR}/${CONTENTS_FOLDER_PATH}/XPCServices\"\n/bin/mkdir -p \"$services\"\n/bin/rm -rf \"$services/uTermShellAgent.xpc\"\n/usr/bin/ditto \"${BUILT_PRODUCTS_DIR}/uTermShellAgent.xpc\" \"$services/uTermShellAgent.xpc\"\nhelpers=\"${TARGET_BUILD_DIR}/${CONTENTS_FOLDER_PATH}/Helpers\"\n/bin/mkdir -p \"$helpers\"\n# 先删后拷：运行中的 holder 还映射着旧文件，不能原地覆盖。\n# holder 是 App 包（uterm-holder.app）；旧版本的裸可执行文件 Helpers/uterm-holder 一并删掉。\n/bin/rm -rf \"$helpers/uterm-holder\" \"$helpers/uterm-holder.app\"\n/usr/bin/ditto \"${BUILT_PRODUCTS_DIR}/uterm-holder.app\" \"$helpers/uterm-holder.app\"\n/bin/rm -rf \"$helpers/uTermWindowProxy.app\"\n/usr/bin/ditto \"${BUILT_PRODUCTS_DIR}/uTermWindowProxy.app\" \"$helpers/uTermWindowProxy.app\"\n/bin/rm -f \"$helpers/uterm-ssh\"\n/usr/bin/ditto \"${BUILT_PRODUCTS_DIR}/uterm-ssh\" \"$helpers/uterm-ssh\"\n# 远控进程（SMAppService.agent）：先删后拷，运行中的旧版本映射着旧文件。plist 由 launchd 在注册时读取。\n/bin/rm -rf \"$helpers/uTermRemoteHost.app\"\n/usr/bin/ditto \"${BUILT_PRODUCTS_DIR}/uTermRemoteHost.app\" \"$helpers/uTermRemoteHost.app\"\n# 远控进程见到 App 的 build 号和自己不同，就当自己是更新前的旧进程、退出不服务（远控与中继整个不可用），所以包里两份必须一致。\nappBuild=$(/usr/libexec/PlistBuddy -c \"Print :CFBundleVersion\" \"${TARGET_BUILD_DIR}/${INFOPLIST_PATH}\")\nhostBuild=$(/usr/libexec/PlistBuddy -c \"Print :CFBundleVersion\" \"$helpers/uTermRemoteHost.app/Contents/Info.plist\")\nif [ \"$appBuild\" != \"$hostBuild\" ]; then\n  echo \"error: uTermRemoteHost build $hostBuild != uTerm build $appBuild (HEAD moved mid-build). Rebuild; make passes UTERM_BUILD_NUMBER to pin one number.\" >&2\n  exit 1\nfi\nagents=\"${TARGET_BUILD_DIR}/${CONTENTS_FOLDER_PATH}/Library/LaunchAgents\"\n/bin/mkdir -p \"$agents\"\n# 任务名随 bundle id 前缀（UTERM_BUNDLE_ID）走；正式前缀下替换前后逐字节相同，App 按内容摘要判断不会重新注册。\n/usr/bin/sed \"s/com\\\\.uozi\\\\.uTerm/${UTERM_BUNDLE_ID}/g\" \"${SRCROOT}/Config/com.uozi.uTerm.RemoteHost.plist\" > \"$agents/${UTERM_BUNDLE_ID}.RemoteHost.plist\"\nsecurity_plugins=\"${TARGET_BUILD_DIR}/${CONTENTS_FOLDER_PATH}/Library/Security\"\n/bin/mkdir -p \"$security_plugins\"\n/bin/rm -rf \"$security_plugins/uTermLockUnlock.bundle\"\n/usr/bin/ditto \"${BUILT_PRODUCTS_DIR}/uTermLockUnlock.bundle\" \"$security_plugins/uTermLockUnlock.bundle\"\n";
 		};
 		5348454C4C000000000000E3 /* Subset Strings */ = {
 			isa = PBXShellScriptBuildPhase;
@@ -1923,6 +1967,13 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		4C4F434B554E000000000006 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		4C4956454143540000000008 /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
@@ -1994,6 +2045,12 @@
 			name = uTermWindowProxy;
 			target = 5750524F5859000000000004 /* uTermWindowProxy */;
 			targetProxy = 5750524F585900000000000A /* PBXContainerItemProxy */;
+		};
+		4C4F434B554E00000000000B /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			name = uTermLockUnlock;
+			target = 4C4F434B554E000000000004 /* uTermLockUnlock */;
+			targetProxy = 4C4F434B554E00000000000A /* PBXContainerItemProxy */;
 		};
 		4C495645414354000000000D /* PBXTargetDependency */ = {
 			isa = PBXTargetDependency;
@@ -2190,6 +2247,64 @@
 				SKIP_INSTALL = YES;
 				SWIFT_DEFAULT_ACTOR_ISOLATION = nonisolated;
 				SWIFT_VERSION = 6.0;
+			};
+			name = Release;
+		};
+		4C4F434B554E000000000008 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ARCHS = "arm64 x86_64";
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				ENABLE_HARDENED_RUNTIME = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = "Config/uTermLockUnlock-Info.plist";
+				MACH_O_TYPE = mh_bundle;
+				MACOSX_DEPLOYMENT_TARGET = 14.0;
+				ONLY_ACTIVE_ARCH = NO;
+				OTHER_LDFLAGS = (
+					"-framework",
+					CoreFoundation,
+					"-framework",
+					Security,
+					"-framework",
+					SystemConfiguration,
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = "$(UTERM_BUNDLE_ID).LockUnlock";
+				PRODUCT_NAME = uTermLockUnlock;
+				SDKROOT = macosx;
+				SKIP_INSTALL = YES;
+				WRAPPER_EXTENSION = bundle;
+			};
+			name = Debug;
+		};
+		4C4F434B554E000000000009 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ARCHS = "arm64 x86_64";
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				ENABLE_HARDENED_RUNTIME = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = "Config/uTermLockUnlock-Info.plist";
+				MACH_O_TYPE = mh_bundle;
+				MACOSX_DEPLOYMENT_TARGET = 14.0;
+				ONLY_ACTIVE_ARCH = NO;
+				OTHER_LDFLAGS = (
+					"-framework",
+					CoreFoundation,
+					"-framework",
+					Security,
+					"-framework",
+					SystemConfiguration,
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = "$(UTERM_BUNDLE_ID).LockUnlock";
+				PRODUCT_NAME = uTermLockUnlock;
+				SDKROOT = macosx;
+				SKIP_INSTALL = YES;
+				WRAPPER_EXTENSION = bundle;
 			};
 			name = Release;
 		};
@@ -2798,6 +2913,15 @@
 			buildConfigurations = (
 				5750524F5859000000000008 /* Debug */,
 				5750524F5859000000000009 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		4C4F434B554E000000000005 /* Build configuration list for PBXNativeTarget "uTermLockUnlock" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				4C4F434B554E000000000008 /* Debug */,
+				4C4F434B554E000000000009 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;

@@ -424,6 +424,7 @@ final class RemoteWindowProxyHub {
             isRDMA: proxy.client.isRDMAActive,
             rdmaLinkGbps: proxy.client.rdmaLinkGbps,
             canControl: true,
+            canToggleFullScreen: proxy.client.supportsDesktopWindowAction,
             activate: activate
         )
         if let openData = try? JSONEncoder().encode(openDTO) {
@@ -506,13 +507,16 @@ final class RemoteWindowProxyHub {
             guard let proxy, let binding, !proxy.closed, !binding.closed,
                   size.width > 0, size.height > 0 else { return }
             binding.lastSize = size
+            let s = binding.session
             let dto = WindowProxyWire.Geometry(
                 displayWidth: size.width,
                 displayHeight: size.height,
                 contentOriginX: origin.x,
                 contentOriginY: origin.y,
                 contentFractionW: fraction.width,
-                contentFractionH: fraction.height
+                contentFractionH: fraction.height,
+                fullScreen: s.windowFillsScreen ? true : nil,
+                buttons: s.windowButtons.isEmpty ? nil : s.windowButtons.flatMap { [Double($0.minX), Double($0.minY), Double($0.width), Double($0.height)] }
             )
             if let data = try? JSONEncoder().encode(dto) {
                 proxy.send(kind: .geometry, windowID: windowID, payload: data)
@@ -597,6 +601,7 @@ final class RemoteWindowProxyHub {
                         isRDMA: s.isUsingRDMA,
                         rdmaLinkGbps: proxy.client.rdmaLinkGbps,
                         canControl: s.canControl,
+                        canToggleFullScreen: s.supportsWindowAction,
                         soundOn: s.supportsAudio ? !Self.isMuted(proxy) : nil,
                         lock: self.refreshLock(of: binding, in: proxy)
                     )
@@ -612,7 +617,9 @@ final class RemoteWindowProxyHub {
                         contentOriginX: s.contentOrigin.x,
                         contentOriginY: s.contentOrigin.y,
                         contentFractionW: s.exactContentFraction.width,
-                        contentFractionH: s.exactContentFraction.height
+                        contentFractionH: s.exactContentFraction.height,
+                        fullScreen: s.windowFillsScreen ? true : nil,
+                        buttons: s.windowButtons.isEmpty ? nil : s.windowButtons.flatMap { [Double($0.minX), Double($0.minY), Double($0.width), Double($0.height)] }
                     )
                     if geomDTO != lastGeom && geomDTO.displayWidth > 0 && geomDTO.displayHeight > 0 {
                         lastGeom = geomDTO
@@ -727,6 +734,7 @@ final class RemoteWindowProxyHub {
             isRDMA: binding.session.isUsingRDMA,
             rdmaLinkGbps: proxy.client.rdmaLinkGbps,
             canControl: binding.session.canControl,
+            canToggleFullScreen: binding.session.supportsWindowAction,
             soundOn: binding.session.supportsAudio ? !Self.isMuted(proxy) : nil,
             lock: refreshLock(of: binding, in: proxy)
         )
@@ -872,6 +880,13 @@ final class RemoteWindowProxyHub {
                     MainActor.assumeIsolated {
                         guard let self, let proxy, !proxy.closed else { return }
                         self.toggleSound(of: proxy)
+                    }
+                }
+            case .toggleFullScreen:
+                DispatchQueue.main.async {
+                    MainActor.assumeIsolated {
+                        guard let session = proxy?.windows[windowID]?.session else { return }
+                        session.toggleWindowFullScreen()
                     }
                 }
             case .input:

@@ -1,6 +1,7 @@
 import CoreGraphics
 import CoreVideo
 import Foundation
+import os
 import XCTest
 @testable import uTerm
 
@@ -332,6 +333,7 @@ final class SyntheticFrameSource: RemoteDesktopFrameSource, @unchecked Sendable 
     private let lock = NSLock()
     private let queue = DispatchQueue(label: "test.synthetic.capture", qos: .userInteractive)
     private var onFrame: (@Sendable (CVPixelBuffer, UInt64) -> Void)?
+    private var onStop: (@Sendable (Error?) -> Void)?
     private var timer: DispatchSourceTimer?
     private var seed = 0
     private(set) var started = false
@@ -372,14 +374,16 @@ final class SyntheticFrameSource: RemoteDesktopFrameSource, @unchecked Sendable 
 
     func start(onFrame: @escaping @Sendable (CVPixelBuffer, UInt64) -> Void,
                onStop: @escaping @Sendable (Error?) -> Void) async throws {
-        install(onFrame)
+        install(onFrame, onStop: onStop)
         // 与 ScreenCaptureKit 一样：开始采集后立刻交出第一张完整画面。
         emit()
     }
 
-    private func install(_ handler: @escaping @Sendable (CVPixelBuffer, UInt64) -> Void) {
+    private func install(_ handler: @escaping @Sendable (CVPixelBuffer, UInt64) -> Void,
+                         onStop: @escaping @Sendable (Error?) -> Void) {
         lock.lock(); defer { lock.unlock() }
         onFrame = handler
+        self.onStop = onStop
         started = true
     }
 
@@ -427,10 +431,16 @@ final class SyntheticFrameSource: RemoteDesktopFrameSource, @unchecked Sendable 
         queue.sync { handler?(geometry) }
     }
 
+    func simulateCaptureStop() {
+        lock.lock(); let handler = onStop; lock.unlock()
+        handler?(nil)
+    }
+
     func stop() {
         lock.lock(); defer { lock.unlock() }
         stopped = true
         onFrame = nil
+        onStop = nil
         timer?.cancel()
         timer = nil
     }
@@ -740,8 +750,25 @@ final class FakeDesktopMac {
     private(set) var audioSources: [SyntheticAudioSource] = []
     /// 每次开声音要的是不是只有窗口所属 App 的。
     private(set) var audioRequests: [Bool] = []
+    /// 假装的窗口红绿灯（相对窗口左上角）。可在开流前设，也可经 `windowChromeButtons` 动态改。
+    var windowButtons: [CGRect]? {
+        get { windowChromeButtons.withLock { $0 } }
+        set { windowChromeButtons.withLock { $0 = newValue } }
+    }
+    let windowChromeButtons = OSAllocatedUnfairLock<[CGRect]?>(initialState: nil)
+    /// 假装的窗口 `AXFullScreen` 属性（nil = 未读到 / 退回几何判断）。
+    let windowAXFullScreen = OSAllocatedUnfairLock<Bool?>(initialState: nil)
+    /// 被远控请求切换过原生全屏的窗口号（按顺序）。
+    private(set) var toggledFullScreenWindows: [UInt32] = []
+    /// 为 true 时每次 `toggleWindowFullScreen` 自动翻转 `windowAXFullScreen`（测试端到端全屏刷新）。
+    var toggleFullScreenFlipsAXState = false
+    /// 假装的窗口缩略图（回的时候后面接上要的像素数）。要在 `environment()` 之前设。
+    var windowThumbnails: [UInt32: Data] = [:]
+    /// 头几次读不到（窗口正在被挪动）。
+    let windowButtonMisses = OSAllocatedUnfairLock(initialState: 0)
     var latestAudioSource: SyntheticAudioSource? { audioSources.last }
     var enabled = true
+    var thermalState: ProcessInfo.ThermalState = .nominal
     var screenAuthorized = true
     var canControl = true
     var unlockEnabled = true
@@ -803,6 +830,9 @@ final class FakeDesktopMac {
     var screenLocked = false
     /// 锁屏时辅助功能改不动别的 App 的窗口（2026-11-25 真机）：锁着时调大小、还原一律不生效。
     var fitRefusedWhileLocked = false
+    /// 放回窗口一律不成（App 不让改）。
+    var restoreRefused = false
+    private(set) var abandonedWindows: [UInt32] = []
     /// 被拒掉的还原（锁着屏时，按顺序）。
     private(set) var refusedRestores: [(id: UInt32, frame: CGRect)] = []
     /// App 不让改窗口大小（锁不锁屏都改不动）。
@@ -871,6 +901,7 @@ final class FakeDesktopMac {
         self.cursorBox = cursorBox
         return RemoteDesktopEnvironment(
             isEnabled: { [weak self] in self?.enabled ?? false },
+            thermalState: { [weak self] in self?.thermalState ?? .nominal },
             screenCaptureAuthorized: { [weak self] in self?.screenAuthorized ?? false },
             canPostEvents: { [weak self] in self?.canControl ?? false },
             display: { [weak self] requested in
@@ -950,7 +981,7 @@ final class FakeDesktopMac {
                 if let delay = self?.restoreDelay, delay > .zero { try? await Task.sleep(for: delay) }
                 guard let self else { return true }
                 guard let index = self.windows.firstIndex(where: { $0.id == id }) else { return true }
-                if self.fitRefusedWhileLocked && self.screenLocked {
+                if self.restoreRefused || (self.fitRefusedWhileLocked && self.screenLocked) {
                     self.refusedRestores.append((id, frame))
                     return false
                 }
@@ -958,6 +989,7 @@ final class FakeDesktopMac {
                 self.windows[index].bounds = frame
                 return true
             },
+            abandonWindow: { [weak self] id in self?.abandonedWindows.append(id) },
             makeSource: { [weak self] display, width, height, _ in
                 self?.openedDisplays.append(display.id)
                 self?.openedWindows.append(display.windowID)
@@ -993,7 +1025,30 @@ final class FakeDesktopMac {
                 let source = SyntheticAudioSource()
                 self?.audioSources.append(source)
                 return source
-            })
+            },
+            windowChromeState: { [buttons = windowChromeButtons, fullScreen = windowAXFullScreen, misses = windowButtonMisses] _ in
+                let missed = misses.withLock { left -> Bool in
+                    if left > 0 { left -= 1; return true }
+                    return false
+                }
+                if missed { return nil }
+                let isFS = fullScreen.withLock { $0 }
+                let rawButtons = buttons.withLock { $0 }
+                guard isFS != nil || rawButtons != nil else { return nil }
+                let validButtons = rawButtons.flatMap { RemoteDesktopWindows.validTitleButtons($0, isFullScreen: isFS) }
+                return RemoteDesktopWindows.ChromeState(isFullScreen: isFS, buttons: validButtons)
+            },
+            toggleWindowFullScreen: { [weak self] id in
+                guard let self else { return false }
+                self.toggledFullScreenWindows.append(id)
+                if self.toggleFullScreenFlipsAXState {
+                    self.windowAXFullScreen.withLock { current in
+                        current = !(current ?? false)
+                    }
+                }
+                return true
+            },
+            windowThumbnail: { [thumbnails = windowThumbnails] id, pixels in thumbnails[id].map { $0 + Data(String(pixels).utf8) } })
     }
 
     private var cursorBox: CursorBox?
@@ -1030,6 +1085,11 @@ final class FakeScreenController: RemoteScreenController {
     var unlockSucceeds = true
     /// 下一次 `unlock` 报「有程序占着键盘」（优先于 `unlockSucceeds`）。
     var inputBlocked = false
+    /// 锁屏免密码授权插件是否已安装（测试默认 false，不改变现有手动密码解锁用例）。
+    var passwordlessUnlockAvailable = false
+    var autoUnlockSucceeds = true
+    private(set) var autoUnlockCalls = 0
+    private(set) var curtainedAtAutoUnlockTrigger: [Bool] = []
     /// 收到的密码（断言用完清零，默认不校验内容）。
     private(set) var lastPassword: String?
     private(set) var unlockCalls = 0
@@ -1040,6 +1100,9 @@ final class FakeScreenController: RemoteScreenController {
 
     var isLocked: Bool { locked }
     private(set) var isCurtained = false
+    var isPasswordlessUnlockAvailable: Bool {
+        get async { passwordlessUnlockAvailable }
+    }
 
     func wake() { wakeCalls += 1 }
 
@@ -1057,6 +1120,14 @@ final class FakeScreenController: RemoteScreenController {
         curtainedAtSubmit.append(isCurtained)
         if unlockSucceeds { locked = false }
         return unlockSucceeds ? .unlocked : .stillLocked
+    }
+
+    func autoUnlock(beforeTrigger: @escaping @MainActor () -> Void) async -> RemoteUnlockAttempt {
+        autoUnlockCalls += 1
+        beforeTrigger()
+        curtainedAtAutoUnlockTrigger.append(isCurtained)
+        if autoUnlockSucceeds { locked = false }
+        return autoUnlockSucceeds ? .unlocked : .stillLocked
     }
 
     func lockScreen() {

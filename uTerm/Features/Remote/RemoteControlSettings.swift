@@ -130,7 +130,7 @@ final class RemoteControlSettings {
         customPort = RemoteConstants.parseCustomPort(String(defaults.integer(forKey: Keys.customPort))) ?? RemoteConstants.customPort
         isEnabled = defaults.object(forKey: Keys.enabled) as? Bool ?? false
         isDesktopEnabled = defaults.object(forKey: Keys.desktopEnabled) as? Bool ?? true
-        isDesktopUnlockEnabled = defaults.object(forKey: Keys.desktopUnlockEnabled) as? Bool ?? false
+        isDesktopUnlockEnabled = defaults.object(forKey: Keys.desktopUnlockEnabled) as? Bool ?? true
         isDesktopAudioEnabled = defaults.object(forKey: Keys.desktopAudioEnabled) as? Bool ?? true
         isLocalShellEnabled = defaults.object(forKey: Keys.localShellEnabled) as? Bool ?? true
         isInternetEnabled = defaults.object(forKey: Keys.internetEnabled) as? Bool ?? false

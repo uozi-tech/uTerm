@@ -97,6 +97,18 @@ nonisolated enum LocalShellAgent {
     /// 把一块画面表面交给 `spawnWindowProxy` 起的代理进程（经 mach port，见 `WindowProxySurfacePort`）。
     /// 回 true 时它已经排在代理的端口里，之后只发表面编号代理就认得。
     func shareSurfaceWithWindowProxy(pid: Int32, surface: IOSurface, reply: @escaping @Sendable (Bool) -> Void)
+    /// 锁屏免密码直操：签发一次性短时效令牌并拉起 `lu/s` 供 `uTermLockUnlock.bundle` 校验；成功回 tokenID（UUID 字符串），失败回 nil。
+    func armLockUnlock(ttlSeconds: Double, reply: @escaping @Sendable (String?) -> Void)
+    /// 立刻作废待用的锁屏解锁令牌；`tokenID` 非空时精准匹配，`nil` 时仅作废当前连接持有的令牌。
+    func disarmLockUnlock(tokenID: String?, reply: @escaping @Sendable () -> Void)
+    /// 检查 `uTermLockUnlock.bundle`（属主、权限、二进制 SHA-256）与 `authorizationdb` 规则完整状态（`RemoteLockUnlockInstallState.rawValue`）。
+    func lockUnlockPluginState(reply: @escaping @Sendable (String) -> Void)
+    /// 检查 `uTermLockUnlock.bundle` 与 `system.login.screensaver` 规则是否已装好且为最新版本。
+    func lockUnlockPluginInstalled(reply: @escaping @Sendable (Bool) -> Void)
+    /// 仅主程序 `uTerm` 可调用：走一次系统管理员授权将包内已验签的 `uTermLockUnlock.bundle` 装入 `/Library/Security/SecurityAgentPlugins/` 并写入规则。
+    func installLockUnlockPlugin(reply: @escaping @Sendable (Bool, String?) -> Void)
+    /// 仅主程序 `uTerm` 可调用：卸载 `uTermLockUnlock.bundle` 并无损还原 `system.login.screensaver` 规则。
+    func uninstallLockUnlockPlugin(reply: @escaping @Sendable (Bool, String?) -> Void)
 }
 
 /// XPC 与 `uTermShellAgent` 之间交换的本地/对端 2-QP RDMA 会话端点描述。
