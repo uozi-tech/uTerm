@@ -142,7 +142,7 @@ nonisolated final class RemoteWindowInputTarget: @unchecked Sendable {
             AppLogger.notice("远程桌面：系统里找不到按窗口投递事件要的接口，输入改走全局通道", category: RemoteLog.category)
             return nil
         }
-        guard let entry = RemoteDesktopWindows.entry(id: windowID),
+        guard let entry = RemoteDesktopWindows.viewed(id: windowID)?.entry,
               entry.pid != ProcessInfo.processInfo.processIdentifier else { return nil }
         let target = RemoteWindowInputTarget(
             windowID: windowID, pid: entry.pid,
@@ -278,9 +278,12 @@ nonisolated final class RemoteWindowInputTarget: @unchecked Sendable {
             primed = true
             return true
         }
-        guard needed, let main = hooks.window(windowID) else { return false }
-        if let activation = Self.activationEvent(active: true, windowID: windowID) {
-            addressFields(activation, windowID: windowID)
+        guard needed else { return false }
+        // App 自己铺满了屏幕时认铺满的那扇：动藏着的主窗口会把它叫出来。
+        let full = RemoteDesktopWindows.ownFullScreen(replacing: windowID, in: hooks.windows(pid), screens: RemoteDesktopWindows.screens())
+        guard let main = full?.backdrop ?? hooks.window(windowID) else { return false }
+        if let activation = Self.activationEvent(active: true, windowID: main.id) {
+            addressFields(activation, windowID: main.id)
             post(activation)
         }
         // 「激活」之后的第一下按下会被当成「激活窗口的那一下」，不接受它的视图直接丢掉：先在窗口外面垫一下。
@@ -364,7 +367,8 @@ nonisolated final class RemoteWindowInputTarget: @unchecked Sendable {
             cached = (windows, now)
         }
         // 看的窗口不在屏幕上（别的桌面、最小化）时窗口表里没有它：照它最后的位置投。
-        return Self.resolve(point: point, main: windowID, in: windows) ?? hooks.window(windowID)
+        return Self.resolve(point: point, main: windowID, in: windows, screens: RemoteDesktopWindows.screens())
+            ?? hooks.window(windowID)
     }
 
     /// 纯规则：`windows` 是目标进程在屏幕上的窗口（最上面的在前）。
@@ -372,8 +376,12 @@ nonisolated final class RemoteWindowInputTarget: @unchecked Sendable {
     /// 排在看的窗口前面、盖着这个点的，只认「附属」的：菜单和浮层（层级不是 0），或者明显比看的窗口小
     /// （`attachmentAreaLimit`）、中心落在它里面的普通窗口（sheet、弹出面板、补全列表）。同一个 App 的另一个文档窗口
     /// 碰巧盖在上面时不认——画面里没有它，点击要落到看的窗口上。系统窗口表不给父子关系，只能按大小和位置猜：
-    /// 同一个 App 的一个小窗口整个叠在看的窗口里面时会被认成附属。看的窗口不在表里返回 nil。
-    static func resolve(point: CGPoint, main: UInt32, in windows: [Window]) -> Window? {
+    /// 同一个 App 的一个小窗口整个叠在看的窗口里面时会被认成附属。看的窗口不在表里返回 nil；但它的 App 正拿几扇高层级的窗口
+    /// 拼成整屏时（`RemoteDesktopWindows.OwnFullScreen`），画面就是那一整屏，落在谁身上就投给谁。
+    static func resolve(point: CGPoint, main: UInt32, in windows: [Window], screens: [CGRect] = []) -> Window? {
+        if RemoteDesktopWindows.ownFullScreen(replacing: main, in: windows, screens: screens) != nil {
+            return windows.first { $0.alpha > 0.01 && $0.bounds.contains(point) }
+        }
         guard let index = windows.firstIndex(where: { $0.id == main }) else { return nil }
         let target = windows[index]
         let attached = windows[..<index].first { window in

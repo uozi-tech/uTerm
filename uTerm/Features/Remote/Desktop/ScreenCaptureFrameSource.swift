@@ -91,6 +91,11 @@ nonisolated final class ScreenCaptureFrameSource: NSObject, RemoteDesktopFrameSo
     private var fixedCapture: FixedWindowCapture?
     private var followFilter: SCContentFilter?
     private var isFixed = false
+    /// 看的窗口所属的 App 正拿几扇高层级的窗口拼成整屏（`RemoteDesktopWindows.OwnFullScreen`）：采它在这块屏上的全部窗口。
+    /// 这是那块屏的范围，`isFixed` 这时也是 true（同样按屏幕上的范围采，只是 filter 不同）。退出的动画里那几扇已经不铺满、
+    /// 主窗口还没回来，照旧这么采。
+    private var ownFullScreen: CGRect?
+    private var ownFullScreenCapture: OwnFullScreenCapture?
     /// 最近一次框住的范围（全局坐标）。窗口已经不在那儿了、还按它采的帧不交出去。
     private var fixedRegion: CGRect?
     private var fixedSourceRect = CGRect.zero
@@ -219,7 +224,9 @@ nonisolated final class ScreenCaptureFrameSource: NSObject, RemoteDesktopFrameSo
         var sourceRect = CGRect.zero
         if let windowID = display.windowID {
             let window = try await windowCapture(windowID)
-            let fixed = window.fixed.flatMap { fixed in fixed.sourceRect(for: window.frame).map { (fixed.filter, $0) } }
+            let full = window.ownFullScreen.flatMap { bounds in window.app?.capture(for: bounds).map { (capture: $0, bounds: bounds) } }
+            let region = full?.bounds ?? window.frame
+            let fixed = (full?.capture ?? window.fixed).flatMap { fixed in fixed.sourceRect(for: region).map { (fixed.filter, $0) } }
             filter = fixed?.0 ?? window.follow
             sourceRect = fixed?.1 ?? .zero
             queue.sync {
@@ -230,7 +237,9 @@ nonisolated final class ScreenCaptureFrameSource: NSObject, RemoteDesktopFrameSo
                 fixedSourceRect = sourceRect
                 pendingChanges = []
                 isApplyingChange = false
-                fixedRegion = fixed != nil ? window.frame : nil
+                fixedRegion = fixed != nil ? region : nil
+                ownFullScreenCapture = window.app
+                ownFullScreen = full?.bounds
                 popupCapture = onPopupOverlay.flatMap { handler in
                     window.fixed.map {
                         RemotePopupOverlayCapture(windowID: windowID, displayFrame: $0.displayFrame,
@@ -312,17 +321,22 @@ nonisolated final class ScreenCaptureFrameSource: NSObject, RemoteDesktopFrameSo
 
     /// 只含这一个窗口的 filter。窗口刚被提到最前、刚换了桌面时列表里可能还没有它：同显示器一样等一会儿。
     private func windowCapture(_ windowID: UInt32) async throws
-        -> (follow: SCContentFilter, fixed: FixedWindowCapture?, frame: CGRect, pid: pid_t?) {
+        -> (follow: SCContentFilter, fixed: FixedWindowCapture?, frame: CGRect, pid: pid_t?,
+            app: OwnFullScreenCapture?, ownFullScreen: CGRect?) {
         let clock = ContinuousClock()
         let started = clock.now
         while true {
-            let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+            let full = RemoteDesktopWindows.viewed(id: windowID)?.full
+            // App 自己做的全屏：看的窗口藏着，只列屏幕上的就没有它。
+            let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: full == nil)
             if let window = content.windows.first(where: { $0.windowID == windowID }) {
                 let display = content.displays.first { $0.frame.contains(CGPoint(x: window.frame.midX, y: window.frame.midY)) }
                 let fixed = display.map {
                     FixedWindowCapture(filter: SCContentFilter(display: $0, including: [window]), displayFrame: $0.frame)
                 }
-                return (SCContentFilter(desktopIndependentWindow: window), fixed, window.frame, window.owningApplication?.processID)
+                return (SCContentFilter(desktopIndependentWindow: window), fixed, window.frame, window.owningApplication?.processID,
+                        window.owningApplication.map { OwnFullScreenCapture(app: $0, displays: content.displays) },
+                        full?.backdrop.bounds)
             }
             if clock.now - started >= Self.listingLimit { throw RemoteDesktopCaptureError.windowNotFound }
             try? await Task.sleep(for: Self.listingRetry)
@@ -816,6 +830,10 @@ nonisolated final class ScreenCaptureFrameSource: NSObject, RemoteDesktopFrameSo
             let stream = self.stream
             lock.unlock()
             guard let stream else { return }
+            if ownFullScreen != nil {
+                // 采的是 App 的整屏，范围没变，只换像素尺寸。
+                return enqueue(.configuration(nil, "尺寸 \(configuration.width)×\(configuration.height)"), on: stream)
+            }
             // 窗口正要变大小：先跟着窗口采，停稳再框住。
             enqueue(.configuration(.zero, "尺寸 \(configuration.width)×\(configuration.height)"), on: stream)
             fixedSourceRect = .zero
@@ -866,6 +884,11 @@ nonisolated final class ScreenCaptureFrameSource: NSObject, RemoteDesktopFrameSo
         layoutCheckedAt = now
         let windows = RemoteDesktopWindows.windows(ofPID: pid)
         guard let window = windows.first(where: { $0.id == windowID })?.bounds else {
+            if followOwnFullScreen(windowID, siblings: windows) {
+                missingSince = nil
+                popupCapture?.stop()
+                return
+            }
             // 框住采的时候窗口关了、它的 App 退了，流不会自己停，这里替系统报。进、出全屏的过渡期间也查不到，等一等再认。
             if RemoteDesktopWindows.entry(id: windowID) == nil {
                 let since = missingSince ?? now
@@ -882,11 +905,13 @@ nonisolated final class ScreenCaptureFrameSource: NSObject, RemoteDesktopFrameSo
                 return
             }
             missingSince = nil
+            ownFullScreen = nil
             popupCapture?.stop()
             // 最小化了、换了桌面：跟着窗口采，照系统的来。
             return setFixed(nil)
         }
         missingSince = nil
+        ownFullScreen = nil
         if let layout = windowLayout, layout.bounds != window {
             windowLayout = (window, now)
             recheckLayoutWhenSettled(windowID)
@@ -908,6 +933,28 @@ nonisolated final class ScreenCaptureFrameSource: NSObject, RemoteDesktopFrameSo
         popupCapture?.update(window: window, popups: canFix ? popups.map(\.bounds) : [])
         guard canFix, popups.isEmpty || popupCapture != nil else { return setFixed(nil) }
         if isFixed || isSettled { setFixed(window) }
+    }
+
+    /// 看的窗口不在屏幕上时，它的 App 正拿别的窗口拼成整屏就改采那一整屏（画面和输入都接着走），返回 true。
+    private func followOwnFullScreen(_ windowID: UInt32, siblings: [RemoteDesktopWindows.Entry]) -> Bool {
+        guard let bounds = RemoteDesktopWindows.ownFullScreen(replacing: windowID, in: siblings,
+                                                              screens: RemoteDesktopWindows.screens())?.backdrop.bounds,
+              let capture = ownFullScreenCapture?.capture(for: bounds) else { return false }
+        if ownFullScreen != bounds { setOwnFullScreen(capture, bounds: bounds) }
+        ownFullScreen = bounds
+        return true
+    }
+
+    private func setOwnFullScreen(_ capture: FixedWindowCapture, bounds: CGRect) {
+        guard let stream = lock.withLock({ self.stream }), let sourceRect = capture.sourceRect(for: bounds) else { return }
+        // `fixedRegion` 留着原来的：换的途中还按窗口那一小块出的帧由 `showsWindowInPlace` 拦掉。
+        windowLayout = (bounds, DispatchTime.now().uptimeNanoseconds)
+        isFixed = true
+        fixedSourceRect = sourceRect
+        enqueue(.filter(capture.filter, sourceRect: sourceRect), on: stream)
+        enqueue(.configuration(sourceRect, "范围"), on: stream)
+        AppLogger.notice("远程桌面：\(self.display.windowID ?? 0) 号窗口的 App 自己铺满了屏幕，改采它的整屏 "
+                         + "\(Int(bounds.width))×\(Int(bounds.height))", category: RemoteLog.category)
     }
 
     /// 画面不动时系统不再出帧，没人来触发检查：停稳之后自己看一次，免得下一次悬停的第一帧还是老采法。
@@ -1125,6 +1172,19 @@ private nonisolated struct FixedWindowCapture: @unchecked Sendable {
     }
 }
 
+/// 采一个 App 在一块屏上的全部窗口要用的东西：开流时取好，中途铺满屏幕时当场就能换。
+private nonisolated struct OwnFullScreenCapture: @unchecked Sendable {
+    let app: SCRunningApplication
+    let displays: [SCDisplay]
+
+    /// `bounds` 是铺满的那块屏的范围；开流之后才接上的屏不在清单里，返回 nil。
+    func capture(for bounds: CGRect) -> FixedWindowCapture? {
+        displays.first { RemoteDesktopWindows.matches($0.frame, bounds) }.map {
+            FixedWindowCapture(filter: SCContentFilter(display: $0, including: [app], exceptingWindows: []), displayFrame: $0.frame)
+        }
+    }
+}
+
 /// 两张采集帧是不是逐字节一样（同格式、同尺寸才比）。只比每行用到的字节，行尾的填充不算。
 nonisolated enum RemoteFrameCompare {
     static func identical(_ first: CVPixelBuffer, previousSeed: UInt32? = nil,
@@ -1211,15 +1271,16 @@ nonisolated enum RemoteWindowThumbnail {
     @concurrent
     static func capture(_ ids: [UInt32], pixels: Int) async -> [UInt32: Data] {
         guard let content = try? await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true) else { return [:] }
-        let shots = content.windows.filter { ids.contains($0.windowID) && $0.frame.width >= 1 && $0.frame.height >= 1 }.map { window in
-            let scale = CGFloat(pixels) / max(window.frame.width, window.frame.height)
-            let configuration = SCStreamConfiguration()
-            configuration.width = max(2, Int((window.frame.width * scale).rounded()))
-            configuration.height = max(2, Int((window.frame.height * scale).rounded()))
-            configuration.showsCursor = false
-            configuration.capturesAudio = false
-            configuration.ignoreShadowsSingleWindow = true
-            return Shot(id: window.windowID, filter: SCContentFilter(desktopIndependentWindow: window), configuration: configuration)
+        let listed = content.windows.filter { ids.contains($0.windowID) && $0.frame.width >= 1 && $0.frame.height >= 1 }
+        var shots = listed.map { window in
+            shot(window.windowID, filter: SCContentFilter(desktopIndependentWindow: window), size: window.frame.size, pixels: pixels)
+        }
+        // 主窗口藏着、App 自己铺满了屏幕的：截它的整屏。
+        for id in Set(ids).subtracting(listed.map(\.windowID)) {
+            guard let (entry, found) = RemoteDesktopWindows.viewed(id: id), let full = found,
+                  let app = content.applications.first(where: { $0.processID == entry.pid }),
+                  let capture = OwnFullScreenCapture(app: app, displays: content.displays).capture(for: full.backdrop.bounds) else { continue }
+            shots.append(shot(id, filter: capture.filter, size: full.backdrop.bounds.size, pixels: pixels))
         }
         return await withTaskGroup(of: (UInt32, Data?).self) { group in
             for shot in shots {
@@ -1232,5 +1293,16 @@ nonisolated enum RemoteWindowThumbnail {
             for await (id, data) in group { found[id] = data }
             return found
         }
+    }
+
+    private static func shot(_ id: UInt32, filter: SCContentFilter, size: CGSize, pixels: Int) -> Shot {
+        let scale = CGFloat(pixels) / max(size.width, size.height)
+        let configuration = SCStreamConfiguration()
+        configuration.width = max(2, Int((size.width * scale).rounded()))
+        configuration.height = max(2, Int((size.height * scale).rounded()))
+        configuration.showsCursor = false
+        configuration.capturesAudio = false
+        configuration.ignoreShadowsSingleWindow = true
+        return Shot(id: id, filter: filter, configuration: configuration)
     }
 }

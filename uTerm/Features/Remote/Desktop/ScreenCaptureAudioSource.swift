@@ -30,7 +30,8 @@ nonisolated final class ScreenCaptureAudioSource: NSObject, RemoteAudioSource, S
         var target: SCDisplay?
         var app: SCRunningApplication?
         for attempt in 0..<10 {
-            let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+            // 窗口藏着（App 自己铺满了屏幕，见 `RemoteDesktopWindows.OwnFullScreen`）也要找得到它的 App。
+            let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: windowID == nil)
             target = content.displays.first { $0.displayID == displayID } ?? content.displays.first
             if let windowID { app = content.windows.first { $0.windowID == windowID }?.owningApplication }
             if target != nil, windowID == nil || app != nil { break }

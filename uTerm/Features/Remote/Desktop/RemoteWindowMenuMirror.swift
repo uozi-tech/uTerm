@@ -23,7 +23,7 @@ nonisolated enum RemoteWindowMenuMirror {
 
     /// 按窗口号抓取所属 App 的菜单栏或指定子菜单快照。窗口不存在或无辅助功能权限时返回 nil。
     static func snapshot(windowID: UInt32, path: [Int]? = nil) -> RemoteDesktopMenuSnapshot? {
-        guard let entry = RemoteDesktopWindows.entry(id: windowID) else { return nil }
+        guard let entry = RemoteDesktopWindows.viewed(id: windowID)?.entry else { return nil }
         return snapshot(pid: entry.pid, appName: entry.app, path: path)
     }
 
@@ -74,7 +74,7 @@ nonisolated enum RemoteWindowMenuMirror {
     /// 按窗口号原地触发指定路径的菜单项（核对 `expectedTitle` 防动态菜单移位误点）。
     @discardableResult
     static func invoke(windowID: UInt32, path: [Int], expectedTitle: String) -> Bool {
-        guard let entry = RemoteDesktopWindows.entry(id: windowID) else { return false }
+        guard let entry = RemoteDesktopWindows.viewed(id: windowID)?.entry else { return false }
         return invoke(pid: entry.pid, path: path, expectedTitle: expectedTitle)
     }
 

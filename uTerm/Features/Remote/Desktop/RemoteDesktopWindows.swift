@@ -33,16 +33,30 @@ nonisolated enum RemoteDesktopWindows {
         return raw.compactMap(entry(from:))
     }
 
-    /// 能单独看的那些：普通层级、看得见、不太小。顺序不变；附带远端 PID 与 Bundle ID 供融合模式按 App 聚合。
-    static func listable(_ entries: [Entry],
+    /// 普通层级、看得见、不太小。
+    private static func isOrdinary(_ entry: Entry) -> Bool {
+        entry.layer == 0 && entry.alpha > 0.01
+            && entry.bounds.width >= minimumSize.width && entry.bounds.height >= minimumSize.height
+    }
+
+    /// 能单独看的那些：普通层级、看得见、不太小；App 自己做的全屏算一扇（见 `OwnFullScreen`）。
+    /// 顺序不变；附带远端 PID 与 Bundle ID 供融合模式按 App 聚合。
+    static func listable(_ entries: [Entry], screens: [CGRect] = screens(),
+                         hiddenWindows: (pid_t) -> [Entry] = { windows(ofPID: $0, onScreenOnly: false) },
+                         isRegularApp: (pid_t) -> Bool = { NSRunningApplication(processIdentifier: $0)?.activationPolicy == .regular },
                          bundleIDForPID: (pid_t) -> String? = { NSRunningApplication(processIdentifier: $0)?.bundleIdentifier }) -> [RemoteDesktopWindowSummary] {
         var bundleCache: [pid_t: String?] = [:]
-        return entries.enumerated().filter { index, entry in
-            entry.layer == 0 && entry.alpha > 0.01
-                && entry.bounds.width >= minimumSize.width && entry.bounds.height >= minimumSize.height
-                && !isAttachment(entry, behind: entries.dropFirst(index + 1))
+        var pidsWithWindows = Set(entries.lazy.filter(isOrdinary).map(\.pid))
+        let listed = entries.enumerated().compactMap { index, entry -> Entry? in
+            if isOrdinary(entry) { return isAttachment(entry, behind: entries.dropFirst(index + 1)) ? nil : entry }
+            // 只补给一扇普通窗口都不在屏上的 App：平时就铺着透明浮层的工具不会因此多出一扇。
+            guard !pidsWithWindows.contains(entry.pid), isFullScreenPiece(entry),
+                  let full = ownFullScreen(ofPID: entry.pid, in: entries, screens: screens),
+                  isRegularApp(entry.pid) else { return nil }
+            pidsWithWindows.insert(entry.pid)
+            return full.representative(hidden: hiddenWindows(entry.pid).filter(isOrdinary))
         }
-        .map { _, entry in
+        return listed.map { entry in
             let bid: String?
             if let cached = bundleCache[entry.pid] {
                 bid = cached
@@ -59,6 +73,68 @@ nonisolated enum RemoteDesktopWindows {
                 minimized: nil
             )
         }
+    }
+
+    // MARK: - App 自己做的全屏
+
+    /// 有的 App 的「全屏」不是系统的全屏：把主窗口藏起来，另开几扇高层级的窗口拼成一整屏。只认普通层级的话，窗口列表里找不到
+    /// 它；已经在看的那一路还跟着藏起来的主窗口，画面停在最后一帧（2026-12-19 真机，Gemini 1.159：铺满屏幕的底在层级 2，
+    /// 对话在 3，侧栏和输入栏在 4，主窗口不在屏上；退出后主窗口回到原处）。
+    ///
+    /// 这时主窗口照旧代表它：列表里还是原来那个窗口号，看它就采这个 App 在这块屏上的全部窗口，退出全屏自己换回来。
+    struct OwnFullScreen: Equatable, Sendable {
+        /// 铺满屏幕的那扇（几扇里最底下的）。
+        let backdrop: Entry
+
+        /// 在窗口列表里代表它的那一行：藏起来的主窗口（最大的那扇），大小按全屏的算；没有藏起来的就用铺满屏幕的那扇自己。
+        func representative(hidden: [Entry]) -> Entry {
+            var entry = hidden.max { area($0.bounds) < area($1.bounds) } ?? backdrop
+            entry.bounds = backdrop.bounds
+            return entry
+        }
+    }
+
+    /// 全屏拼图里的一扇：比普通窗口高，又不到弹出菜单那么高（菜单、屏保层级的标注工具都不算）。
+    private static func isFullScreenPiece(_ entry: Entry) -> Bool {
+        entry.layer > 0 && entry.layer < Int(CGWindowLevelForKey(.popUpMenuWindow)) && entry.alpha > 0.01
+    }
+
+    /// 纯规则：`entries` 是屏幕上的窗口（最上面的在前）。这个进程有没有拿高层级的窗口铺满哪块屏。进、出的动画里窗口还没铺满，不算。
+    static func ownFullScreen(ofPID pid: pid_t, in entries: [Entry], screens: [CGRect]) -> OwnFullScreen? {
+        entries.last { entry in
+            entry.pid == pid && isFullScreenPiece(entry) && screens.contains { fillsScreen(entry.bounds, screen: $0) }
+        }.map(OwnFullScreen.init)
+    }
+
+    /// 纯规则：看 `id` 时该看的是不是它的 App 自己做的全屏。`windows` 是这个进程在屏幕上的窗口。
+    static func ownFullScreen(replacing id: UInt32, in windows: [Entry], screens: [CGRect]) -> OwnFullScreen? {
+        guard let pid = windows.first?.pid, let full = ownFullScreen(ofPID: pid, in: windows, screens: screens),
+              full.backdrop.id == id || !windows.contains(where: { $0.id == id }) else { return nil }
+        return full
+    }
+
+    /// 看 `id` 时要用的：窗口此刻的那一行，它的 App 自己铺满了屏幕时带上那一整屏。
+    /// 藏起来（`orderOut`）的窗口按编号查不到、和关掉了一样，只有后一种情况才算还在。
+    static func viewed(id: UInt32) -> (entry: Entry, full: OwnFullScreen?)? {
+        let shown = entry(id: id)
+        guard let entry = shown ?? hiddenEntry(id: id) else { return nil }
+        let full = ownFullScreen(replacing: id, in: windows(ofPID: entry.pid), screens: screens())
+        return shown == nil && full == nil ? nil : (entry, full)
+    }
+
+    /// 藏起来的窗口只在整张表里有。
+    private static func hiddenEntry(id: UInt32) -> Entry? {
+        (CGWindowListCopyWindowInfo([.optionAll], kCGNullWindowID) as? [[String: Any]])?
+            .first { ($0[kCGWindowNumber as String] as? NSNumber)?.uint32Value == id }
+            .flatMap(entry(from:))
+    }
+
+    /// 每块显示器的范围（全局坐标）。任何线程。
+    static func screens() -> [CGRect] {
+        var count: UInt32 = 0
+        var ids = [CGDirectDisplayID](repeating: 0, count: 16)
+        guard CGGetActiveDisplayList(UInt32(ids.count), &ids, &count) == .success else { return [] }
+        return ids.prefix(Int(count)).map(CGDisplayBounds)
     }
 
     /// 挂在主窗口上的下拉框、弹出面板（Chrome 地址栏的建议、扩展面板），不是能单独看的窗口：列出来的话，独立窗口模式会把它
@@ -172,9 +248,10 @@ nonisolated enum RemoteDesktopWindows {
         return raw.compactMap(entry(from:)).first { $0.id == id }
     }
 
-    /// 一个进程此刻在屏幕上的全部窗口，含菜单、浮层这些不是普通层级的，最上面的在前。
-    static func windows(ofPID pid: pid_t) -> [Entry] {
-        guard let raw = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] else { return [] }
+    /// 一个进程此刻在屏幕上的全部窗口，含菜单、浮层这些不是普通层级的，最上面的在前。`onScreenOnly` 为 false 时连藏起来的也算。
+    static func windows(ofPID pid: pid_t, onScreenOnly: Bool = true) -> [Entry] {
+        let options: CGWindowListOption = onScreenOnly ? [.optionOnScreenOnly] : [.optionAll]
+        guard let raw = CGWindowListCopyWindowInfo(options, kCGNullWindowID) as? [[String: Any]] else { return [] }
         return raw.filter { ($0[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value == pid }.compactMap(entry(from:))
     }
 
@@ -195,7 +272,10 @@ nonisolated enum RemoteDesktopWindows {
 
     /// 把窗口当成一块「显示器」交给采集与注入：`bounds` 是窗口此刻的位置，像素按它所在显示器的倍数算。
     static func target(id: UInt32) -> (display: RemoteDesktopDisplay, entry: Entry)? {
-        guard let entry = entry(id: id), entry.bounds.width > 0, entry.bounds.height > 0 else { return nil }
+        guard let viewed = viewed(id: id) else { return nil }
+        var entry = viewed.entry
+        if let full = viewed.full { entry.bounds = full.backdrop.bounds }
+        guard entry.bounds.width > 0, entry.bounds.height > 0 else { return nil }
         let displayID = display(containing: entry.bounds)
         let scale = pixelScale(of: displayID)
         let display = RemoteDesktopDisplay(id: displayID, bounds: entry.bounds,
@@ -236,7 +316,7 @@ nonisolated enum RemoteDesktopWindows {
     /// 窗口会排到当前 App 的窗口后面、别的后台窗口前面，前台 App 不变）。
     @discardableResult
     static func raise(id: UInt32, activates: Bool = true) -> Bool {
-        guard let entry = entry(id: id) else { return false }
+        guard let (entry, full) = viewed(id: id) else { return false }
         if entry.pid == ProcessInfo.processInfo.processIdentifier {
             // 本进程自己的窗口（服务跑在 uTerm 主程序里、看的正是 uTerm 的窗口）：对自己发辅助功能请求会在
             // 调用线程上直接操作窗口，不在主线程就被 AppKit 中断（2026-11-17 探针崩在这里）。改在主线程上直接提。
@@ -253,6 +333,11 @@ nonisolated enum RemoteDesktopWindows {
         let app = AXUIElementCreateApplication(entry.pid)
         // 对方卡住时别跟着卡：默认要等 6 秒。
         AXUIElementSetMessagingTimeout(app, 1)
+        if full != nil {
+            // 要看的已经铺在最上面，提主窗口反而会把藏起来的它叫出来：只让 App 当上当前 App。
+            guard activates else { return true }
+            return AXUIElementSetAttributeValue(app, kAXFrontmostAttribute as CFString, kCFBooleanTrue) == .success
+        }
         var raw: CFTypeRef?
         let listed = AXUIElementCopyAttributeValue(app, kAXWindowsAttribute as CFString, &raw)
         guard listed == .success, let windows = raw as? [AXUIElement] else {
@@ -317,7 +402,7 @@ nonisolated enum RemoteDesktopWindows {
     /// 一次性经辅助功能查询目标窗口的原生全屏状态与红绿灯位置。无权限或窗口瞬时失配返回 nil。
     /// 同步等辅助功能接口，别在主线程、连接队列上调。
     static func chromeState(id: UInt32) -> ChromeState? {
-        guard let entry = entry(id: id) else { return nil }
+        guard let (entry, full) = viewed(id: id) else { return nil }
         if entry.pid == ProcessInfo.processInfo.processIdentifier {
             // 本进程窗口不能跨线程对自己发 AX，直接主线程读原生全屏标志；红绿灯沿用原约定返回 nil。
             let fullScreen = DispatchQueue.main.sync {
@@ -325,6 +410,7 @@ nonisolated enum RemoteDesktopWindows {
             }
             return ChromeState(isFullScreen: fullScreen, buttons: nil)
         }
+        if full != nil { return ChromeState(isFullScreen: true, buttons: nil) }
         guard let window = axWindow(matching: entry), let origin = frame(of: window)?.origin else { return nil }
         let fullScreen = readFullScreen(of: window)
         if fullScreen == true {
@@ -353,6 +439,7 @@ nonisolated enum RemoteDesktopWindows {
     /// 同步等辅助功能接口，别在主线程、连接队列上调。
     @discardableResult
     static func toggleFullScreen(id: UInt32) -> Bool {
+        // App 自己铺满了屏幕时主窗口藏着、查不到：系统的全屏开关管不到它，动主窗口只会把它叫出来。
         guard let entry = entry(id: id) else { return false }
         if entry.pid == ProcessInfo.processInfo.processIdentifier {
             DispatchQueue.main.async {

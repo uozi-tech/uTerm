@@ -191,7 +191,7 @@ struct RemoteDesktopEnvironment {
             },
             abandonWindow: { id in RemoteWindowStage.restored(id: id) },
             windowOwner: { id in
-                guard let entry = RemoteDesktopWindows.entry(id: id) else { return nil }
+                guard let entry = RemoteDesktopWindows.viewed(id: id)?.entry else { return nil }
                 let iconPNG = NSRunningApplication(processIdentifier: entry.pid)?.icon
                     .flatMap { RemoteDesktopWindows.png(of: $0, pixels: 128) }
                 return (entry.app, entry.pid, iconPNG)
