@@ -363,16 +363,22 @@ final class LiveRemoteScreenController: RemoteScreenController {
         let clock = ContinuousClock()
         let started = clock.now
         let deadline = started + .seconds(3)
+        var retriedTrigger = false
         var cycledDisplay = false
         var unlocked = false
         while clock.now < deadline {
             if Task.isCancelled { break }
-            try? await Task.sleep(for: .milliseconds(100))
+            try? await Task.sleep(for: .milliseconds(80))
             if !RemoteScreenLock.isLocked() {
                 unlocked = true
                 break
             }
-            if !cycledDisplay, clock.now - started >= .milliseconds(800) {
+            let elapsed = clock.now - started
+            if !retriedTrigger, elapsed >= .milliseconds(320) {
+                retriedTrigger = true
+                RemoteDisplayWake.nudge()
+                Self.triggerScreensaverAuthEvaluation()
+            } else if !cycledDisplay, elapsed >= .milliseconds(900) {
                 cycledDisplay = true
                 await Self.cycleDisplayIdleForAuthEvaluation()
                 if !RemoteScreenLock.isLocked() {
@@ -385,8 +391,9 @@ final class LiveRemoteScreenController: RemoteScreenController {
             unlocked = !RemoteScreenLock.isLocked()
         }
         await RemoteLockUnlockClient.shared.disarm(tokenID: tokenID)
-        if !unlocked, isCurtained {
-            setCurtain(false)
+        if !unlocked {
+            AppLogger.notice("远程桌面：免密码自动解锁超时未生效（cycledDisplay=\(cycledDisplay)）", category: RemoteLog.category)
+            if isCurtained { setCurtain(false) }
         }
         return unlocked ? .unlocked : .stillLocked
     }

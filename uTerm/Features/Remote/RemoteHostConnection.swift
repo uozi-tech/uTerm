@@ -1220,8 +1220,30 @@ extension RemoteHostConnection {
             }
         }
         if canControl, !watching {
+            let wasLocked = environment.isScreenLocked()
             heldCurtain = await server.acquireAutoUnlockIfNeeded(holderID: curtainHolderID, controllerName: peerName)
             guard isCurrentRequest() else { return }
+            if wasLocked {
+                // 无头 Mac 上上一代远控进程遗留的孤儿虚拟屏在锁屏时可能暂未撤回，等自动解锁或亮屏脉冲后才被系统撤掉；
+                // 此处重新核对一次虚拟屏与目标 display，避免拿着刚被撤掉的旧 displayID 去开采集报「找不到显示器」。
+                if !wantsVirtualDisplay, (desktops.isEmpty || request.windowID == nil) {
+                    await environment.prepareDisplays((request.maxWidth, request.maxHeight), request.pointScale)
+                    guard isCurrentRequest() else { return }
+                }
+                guard let postUnlock = environment.display(requestedDisplayID)
+                    ?? (wantsVirtualDisplay ? nil : environment.display(nil)) else {
+                    return rejectCapture(String(localized: "找不到 Mac 的显示器"))
+                }
+                if postUnlock.id != display.id {
+                    await environment.wakeDisplay(postUnlock.id)
+                    guard isCurrentRequest() else { return }
+                    display = environment.display(requestedDisplayID)
+                        ?? (wantsVirtualDisplay ? nil : environment.display(nil))
+                        ?? postUnlock
+                } else {
+                    display = postUnlock
+                }
+            }
         }
         // 只看一个窗口：先把它提到最前（盖住的窗口点不到，有时也采不到），再按它此刻的位置和大小当采集目标。
         var windowTitle: String?

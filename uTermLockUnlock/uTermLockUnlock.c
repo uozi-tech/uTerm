@@ -5,6 +5,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
+#include <os/log.h>
 #include <poll.h>
 #include <pwd.h>
 #include <stdbool.h>
@@ -32,6 +33,15 @@ typedef struct {
     UTermPlugin *plugin;
     AuthorizationEngineRef engine;
 } UTermMechanism;
+
+static os_log_t uterm_unlock_log(void) {
+    static os_log_t log = NULL;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        log = os_log_create("com.uozi.uTerm.LockUnlock", "plugin");
+    });
+    return log;
+}
 
 static int64_t monotonic_ms(void) {
     struct timespec ts;
@@ -177,22 +187,26 @@ static bool query_uterm_unlock_grant(uid_t console_uid, gid_t console_gid, const
 #pragma clang diagnostic pop
 
     if (!stat_ok) {
+        os_log_info(uterm_unlock_log(), "grant socket not ready or invalid permissions");
         close(fd);
         return false;
     }
 
     if (connect_rc != 0) {
         if (connect_errno != EINPROGRESS && connect_errno != EAGAIN) {
+            os_log_info(uterm_unlock_log(), "grant socket connect failed errno=%{public}d", connect_errno);
             close(fd);
             return false;
         }
         if (poll_until(fd, POLLOUT, deadline) <= 0) {
+            os_log_error(uterm_unlock_log(), "grant socket connect timed out");
             close(fd);
             return false;
         }
         int sock_err = 0;
         socklen_t err_len = sizeof(sock_err);
         if (getsockopt(fd, SOL_SOCKET, SO_ERROR, &sock_err, &err_len) != 0 || sock_err != 0) {
+            os_log_error(uterm_unlock_log(), "grant socket SO_ERROR=%{public}d", sock_err);
             close(fd);
             return false;
         }
@@ -205,6 +219,7 @@ static bool query_uterm_unlock_grant(uid_t console_uid, gid_t console_gid, const
         cred_len != sizeof(cred) ||
         cred.cr_version != XUCRED_VERSION ||
         cred.cr_uid != console_uid) {
+        os_log_error(uterm_unlock_log(), "grant socket peer UID mismatch");
         close(fd);
         return false;
     }
@@ -254,7 +269,9 @@ static bool query_uterm_unlock_grant(uid_t console_uid, gid_t console_gid, const
     close(fd);
 
     resp[got] = '\0';
-    return strcmp(resp, UTERM_UNLOCK_ALLOW) == 0;
+    bool allowed = strcmp(resp, UTERM_UNLOCK_ALLOW) == 0;
+    os_log_info(uterm_unlock_log(), "grant query completed allowed=%{public}d", allowed ? 1 : 0);
+    return allowed;
 }
 
 static OSStatus plugin_destroy(AuthorizationPluginRef inPlugin) {

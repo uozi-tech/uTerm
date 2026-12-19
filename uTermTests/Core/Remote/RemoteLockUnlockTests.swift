@@ -110,6 +110,15 @@ final class RemoteLockUnlockTests: XCTestCase {
         XCTAssertFalse(RemoteLockUnlockAuthDB.isRuleInstalled(in: removed))
     }
 
+    func test_plugin_version_compatibility_tolerates_app_rebuilds_and_flags_protocol_upgrades() {
+        // 首批 v1 插件未写入显式协议版本键时默认视为 1，兼容新版 App 升级重签。
+        XCTAssertEqual(RemoteLockUnlockAuthDB.pluginVersion(from: ["CFBundleShortVersionString": "2.9.0"]), 1)
+        XCTAssertEqual(RemoteLockUnlockAuthDB.pluginVersion(from: [RemoteLockUnlockAuthDB.pluginVersionInfoKey: 2]), 2)
+        XCTAssertTrue(RemoteLockUnlockAuthDB.isPluginVersionCompatible(installed: 1, required: 1))
+        XCTAssertTrue(RemoteLockUnlockAuthDB.isPluginVersionCompatible(installed: 2, required: 1))
+        XCTAssertFalse(RemoteLockUnlockAuthDB.isPluginVersionCompatible(installed: 1, required: 2))
+    }
+
     // MARK: - 一次性 Unix socket 令牌握手
 
     private func tempSocketPath(_ tag: String) -> String {
@@ -181,6 +190,17 @@ final class RemoteLockUnlockTests: XCTestCase {
 
         XCTAssertNotNil(server.arm(ttlSeconds: 5.0))
         XCTAssertEqual(querySocket(at: sockPath), RemoteLockUnlockGrantServer.denyLine)
+    }
+
+    func test_production_grant_server_rejects_same_uid_non_authhost_process() throws {
+        // 默认生产校验要求对端具备 Apple 系统授权宿主签名，即使是同 UID 的本机普通进程（如测试宿主自身）也必须拒绝。
+        let sockPath = tempSocketPath("prod")
+        let server = RemoteLockUnlockGrantServer(socketPath: sockPath)
+        defer { server.stop() }
+
+        let token = try XCTUnwrap(server.arm(ttlSeconds: 5.0))
+        XCTAssertEqual(querySocket(at: sockPath), RemoteLockUnlockGrantServer.denyLine)
+        server.disarm(tokenID: token)
     }
 
     // MARK: - 端到端自动解锁 + 单飞防踩踏 + 跨版本能力位 + 本机退出冷却

@@ -1,4 +1,3 @@
-import CryptoKit
 import Darwin
 import Foundation
 import os
@@ -24,6 +23,28 @@ nonisolated enum RemoteLockUnlockAuthDB {
     static let screensaverRightName = "system.login.screensaver"
     static let fallbackRuleName = "use-login-window-ui"
     static let mechanismSpec = "uTermLockUnlock:invoke,privileged"
+    static let pluginVersionInfoKey = "UTermLockUnlockPluginVersion"
+    /// 当前 C 授权插件协议版本号：仅在 `uTermLockUnlock.c` 发生协议或安全逻辑升级时递增，
+    /// 避免普通 App 发版重签导致二进制 SHA-256 变化后迫使用户反复重新管理员授权。
+    static let requiredPluginVersion = 1
+
+    /// 读取插件 `Info.plist` 中的显式协议版本号；首批 v1 插件未写入该键时默认按 `1` 兼容。
+    static func pluginVersion(from infoPlist: [String: Any]) -> Int {
+        if let value = infoPlist[pluginVersionInfoKey] as? Int, value > 0 {
+            return value
+        }
+        if let number = infoPlist[pluginVersionInfoKey] as? NSNumber, number.intValue > 0 {
+            return number.intValue
+        }
+        if let text = infoPlist[pluginVersionInfoKey] as? String, let parsed = Int(text), parsed > 0 {
+            return parsed
+        }
+        return 1
+    }
+
+    static func isPluginVersionCompatible(installed: Int, required: Int = requiredPluginVersion) -> Bool {
+        installed >= required
+    }
 
     /// `com.uozi.uTerm.LockUnlock` 权限定义：调用我们的特权授权插件（单次评估，不缓存，失败立即交由 `k-of-n` 下一条处理）。
     static func customRightDictionary() -> [String: Any] {
@@ -181,9 +202,11 @@ nonisolated enum RemoteLockUnlockAuthDB {
 /// 收到 `uTermRemoteHost`（已验签的 XPC 对端）的 `arm(ttlSeconds:ownerID:)` 后，在
 /// `~/Library/Application Support/uTerm/lu/s`（独立 0700 目录 `lu`，socket 权限 0600）挂起一个极短 TTL 的单次令牌，
 /// 并持有 `ProcessInfo.beginActivity` 防止 `launchd` 空闲回收 XPC 进程；
-/// `authorizationhost`（root）加载 `uTermLockUnlock.bundle` 连上来发 `UTERM_UNLOCK_V1\n` 时：
+/// `authorizationhost` / `authorizationhosthelper` 加载 `uTermLockUnlock.bundle` 连上来发 `UTERM_UNLOCK_V1\n` 时：
 /// 1. 清除 `accept()` 继承的 `O_NONBLOCK` 使超时真正生效；
-/// 2. 用 `LOCAL_PEERCRED` 校验对端 UID（生产仅允许 root = 0）；
+/// 2. 用 `LOCAL_PEERCRED` + `LOCAL_PEERTOKEN` / `LOCAL_PEERPID` 严格验签对端是 Apple 官方系统授权宿主进程
+///    （兼容 `uTermLockUnlock.c` 在 `connect()` 期间调用 `pthread_setugid_np(console_uid)` 降权导致的 `cr_uid == getuid()`，
+///    同时阻止同 UID 下的任意第三方进程冒领消费令牌）；
 /// 3. 原子消费单次令牌（过期或未签发一律回 `DENY\n`），同时释放保活活动；
 /// 4. 签发有效才回 `ALLOW\n` 并立即作废。
 nonisolated final class RemoteLockUnlockGrantServer: @unchecked Sendable {
@@ -193,6 +216,15 @@ nonisolated final class RemoteLockUnlockGrantServer: @unchecked Sendable {
     static let denyLine = "DENY\n"
     static let maxTTLSeconds: Double = 10.0
 
+    private static let log = Logger(subsystem: "com.uozi.uTerm", category: "lock-unlock")
+    private static let systemAuthHostRequirementString =
+        "anchor apple and ("
+        + "identifier \"com.apple.authorizationhost\" or "
+        + "identifier \"com.apple.authorizationhosthelper.arm64\" or "
+        + "identifier \"com.apple.authorizationhosthelper.x86_64\" or "
+        + "identifier \"com.apple.SecurityAgent\""
+        + ")"
+
     private struct ActiveGrant {
         let tokenID: String
         let ownerID: UUID?
@@ -200,7 +232,7 @@ nonisolated final class RemoteLockUnlockGrantServer: @unchecked Sendable {
     }
 
     private let socketPath: String
-    private let acceptPeerUID: @Sendable (uid_t) -> Bool
+    private let acceptPeer: @Sendable (_ fd: Int32, _ peerUID: uid_t) -> Bool
     private let stateLock = NSLock()
     private let queue = DispatchQueue(label: "com.uozi.uTerm.lock-unlock-server", qos: .userInteractive)
     private var listenFD: Int32 = -1
@@ -214,10 +246,69 @@ nonisolated final class RemoteLockUnlockGrantServer: @unchecked Sendable {
         return "\(home)/Library/Application Support/uTerm/lu/s"
     }
 
-    init(socketPath: String = RemoteLockUnlockGrantServer.defaultSocketPath(),
-         acceptPeerUID: @escaping @Sendable (uid_t) -> Bool = { $0 == 0 }) {
+    init(socketPath: String = RemoteLockUnlockGrantServer.defaultSocketPath()) {
         self.socketPath = socketPath
-        self.acceptPeerUID = acceptPeerUID
+        self.acceptPeer = { fd, peerUID in
+            RemoteLockUnlockGrantServer.verifySystemAuthHostPeer(fd: fd, peerUID: peerUID)
+        }
+    }
+
+    init(socketPath: String = RemoteLockUnlockGrantServer.defaultSocketPath(),
+         acceptPeerUID: @escaping @Sendable (uid_t) -> Bool) {
+        self.socketPath = socketPath
+        self.acceptPeer = { _, peerUID in acceptPeerUID(peerUID) }
+    }
+
+    /// 严格校验 Unix socket 对端是 Apple 官方签名的系统授权宿主进程（`authorizationhost` / `authorizationhosthelper` / `SecurityAgent`）。
+    static func verifySystemAuthHostPeer(fd: Int32, peerUID: uid_t) -> Bool {
+        let myUID = getuid()
+        guard peerUID == 0 || peerUID == myUID else {
+            log.error("拒绝非控制台/root UID 的锁屏解锁连接：peerUID=\(peerUID, privacy: .public)")
+            return false
+        }
+        var req: SecRequirement?
+        guard SecRequirementCreateWithString(systemAuthHostRequirementString as CFString, [], &req) == errSecSuccess,
+              let requirement = req else {
+            log.error("系统授权宿主签名规则初始化失败")
+            return false
+        }
+
+        // 优先用内核不可伪造的 LOCAL_PEERTOKEN（audit_token_t）；若对端线程在 connect() 时用了 pthread_setugid_np
+        // 并在 connect() 后立即恢复了 root 凭证导致 audit_token 与进程级 euid 不一致，再回退到连接存活期的 LOCAL_PEERPID。
+        var token = audit_token_t()
+        var tokenLen = socklen_t(MemoryLayout<audit_token_t>.size)
+        let gotToken = withUnsafeMutablePointer(to: &token) { ptr in
+            getsockopt(fd, SOL_LOCAL, LOCAL_PEERTOKEN, ptr, &tokenLen) == 0
+        } && tokenLen == socklen_t(MemoryLayout<audit_token_t>.size)
+
+        if gotToken {
+            let tokenData = withUnsafeBytes(of: &token) { Data($0) }
+            var code: SecCode?
+            let copyAttrs = [kSecGuestAttributeAudit: tokenData] as CFDictionary
+            if SecCodeCopyGuestWithAttributes(nil, copyAttrs, [], &code) == errSecSuccess,
+               let code,
+               SecCodeCheckValidity(code, [], requirement) == errSecSuccess {
+                return true
+            }
+        }
+
+        var peerPID: pid_t = 0
+        var pidLen = socklen_t(MemoryLayout<pid_t>.size)
+        guard getsockopt(fd, SOL_LOCAL, LOCAL_PEERPID, &peerPID, &pidLen) == 0,
+              pidLen == socklen_t(MemoryLayout<pid_t>.size),
+              peerPID > 0 else {
+            log.error("无法读取锁屏解锁连接对端 PID（peerUID=\(peerUID, privacy: .public)）")
+            return false
+        }
+        var pidCode: SecCode?
+        let pidAttrs = [kSecGuestAttributePid: peerPID] as CFDictionary
+        guard SecCodeCopyGuestWithAttributes(nil, pidAttrs, [], &pidCode) == errSecSuccess,
+              let pidCode,
+              SecCodeCheckValidity(pidCode, [], requirement) == errSecSuccess else {
+            log.error("拒绝非系统授权宿主进程的锁屏解锁连接：pid=\(peerPID, privacy: .public) uid=\(peerUID, privacy: .public)")
+            return false
+        }
+        return true
     }
 
     deinit {
@@ -458,7 +549,7 @@ nonisolated final class RemoteLockUnlockGrantServer: @unchecked Sendable {
         var credLen = socklen_t(MemoryLayout<xucred>.size)
         guard getsockopt(fd, SOL_LOCAL, LOCAL_PEERCRED, &cred, &credLen) == 0,
               cred.cr_version == XUCRED_VERSION,
-              acceptPeerUID(cred.cr_uid) else {
+              acceptPeer(fd, cred.cr_uid) else {
             writeResponse(Self.denyLine, to: fd)
             return
         }
@@ -481,11 +572,13 @@ nonisolated final class RemoteLockUnlockGrantServer: @unchecked Sendable {
 
         let text = String(decoding: buffer[..<total], as: UTF8.self)
         guard text == Self.requestLine else {
+            Self.log.error("锁屏解锁握手协议不匹配（字节数 \(total, privacy: .public)）")
             writeResponse(Self.denyLine, to: fd)
             return
         }
 
         let allowed = consumeGrantIfValid()
+        Self.log.info("锁屏解锁令牌核验结果：allowed=\(allowed, privacy: .public) peerUID=\(cred.cr_uid, privacy: .public)")
         writeResponse(allowed ? Self.allowLine : Self.denyLine, to: fd)
     }
 
@@ -515,8 +608,8 @@ nonisolated enum RemoteLockUnlockInstaller {
         CodeSigningTeam.requirement(identifiers: ["\(AppIdentity.app).LockUnlock"])
     }
 
-    /// 完整检查已安装插件的存在性、属主（root:wheel）、权限（不可组/他人写）、与当前包内二进制的 SHA-256 一致性，
-    /// 以及 `system.login.screensaver` 与 `com.uozi.uTerm.LockUnlock` 规则完整性。
+    /// 完整检查已安装插件的存在性、属主（root:wheel）、权限（不可组/他人写）、本团队严格代码签名、
+    /// 显式协议版本兼容性，以及 `system.login.screensaver` 与 `com.uozi.uTerm.LockUnlock` 规则完整性。
     static func installState() -> RemoteLockUnlockInstallState {
         let installedBundlePath = RemoteLockUnlockAuthDB.installedPluginPath
         let installedBinaryPath = "\(installedBundlePath)/Contents/MacOS/uTermLockUnlock"
@@ -561,14 +654,18 @@ nonisolated enum RemoteLockUnlockInstaller {
             return .outdated
         }
 
-        // 校验已安装二进制与当前 App 包内嵌插件二进制 SHA-256 完全一致。
-        guard let bundledPluginURL = locateBundledPluginURL() else {
+        // 严格验签已安装插件（本团队证书 + 精确 bundle identifier + 完整性），防止篡改且不因 App 升级重签误判过期。
+        let installedBundleURL = URL(fileURLWithPath: installedBundlePath, isDirectory: true)
+        guard verifyBundledPluginSignature(at: installedBundleURL) else {
             return .outdated
         }
-        let bundledBinaryPath = bundledPluginURL.appendingPathComponent("Contents/MacOS/uTermLockUnlock").path
-        guard let installedDigest = sha256(ofFileAtPath: installedBinaryPath),
-              let bundledDigest = sha256(ofFileAtPath: bundledBinaryPath),
-              installedDigest == bundledDigest else {
+
+        // 校验显式插件协议版本（仅在 C 插件本身发生协议/安全更新时才要求用户点「更新插件」）。
+        let requiredVersion = locateBundledPluginURL()
+            .flatMap(readPluginVersion(at:))
+            ?? RemoteLockUnlockAuthDB.requiredPluginVersion
+        guard let installedVersion = readPluginVersion(at: installedBundleURL),
+              RemoteLockUnlockAuthDB.isPluginVersionCompatible(installed: installedVersion, required: requiredVersion) else {
             return .outdated
         }
 
@@ -748,11 +845,13 @@ nonisolated enum RemoteLockUnlockInstaller {
         }
     }
 
-    private static func sha256(ofFileAtPath path: String) -> Data? {
-        guard let data = try? Data(contentsOf: URL(fileURLWithPath: path), options: .mappedIfSafe) else {
+    private static func readPluginVersion(at bundleURL: URL) -> Int? {
+        let infoURL = bundleURL.appendingPathComponent("Contents/Info.plist")
+        guard let data = try? Data(contentsOf: infoURL),
+              let plist = RemoteLockUnlockAuthDB.parsePlist(data) else {
             return nil
         }
-        return Data(SHA256.hash(data: data))
+        return RemoteLockUnlockAuthDB.pluginVersion(from: plist)
     }
 
     private static func xmlPlistString(from dictionary: [String: Any]) throws -> String {

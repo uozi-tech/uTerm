@@ -1634,7 +1634,10 @@ final class RemoteHostServer {
             return false
         }
         guard desktopEnvironment.isUnlockEnabled(), !inLocalCurtainReleaseCooldown else { return false }
-        guard await controller.isPasswordlessUnlockAvailable else { return false }
+        guard await controller.isPasswordlessUnlockAvailable else {
+            AppLogger.notice("远程桌面：锁屏授权插件未安装或需更新，跳过免密码自动解锁", category: RemoteLog.category)
+            return false
+        }
         guard !Task.isCancelled else { return false }
 
         // await 期间可能有并发请求已启动 single-flight 或已解锁，重新核对。
