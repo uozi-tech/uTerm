@@ -435,7 +435,18 @@ final class LiveRemoteScreenController: RemoteScreenController {
 
     func answerAuthPrompt(id: UInt32, action: RemoteDesktopAuthPromptRequest.Action,
                           password: String?) async -> RemoteAuthPromptAttempt {
-        await RemoteAuthPromptTypist.answer(promptID: id, action: action, password: password, environment: .live)
+        if action == .fill, let password, !password.isEmpty {
+            let existedBefore = RemoteAuthPromptDetector.current()?.id == id
+            // 免密码解锁进入桌面后 SEP MobileKeyBag 仍处于锁定态（state == 1），而 coreautha 只验密不解封 Keybag，
+            // 会导致 1Password 等依赖 SEP akpu 密钥的应用报 -25308 陷入无限重弹；填框前先无界面解封 Keybag（已解锁时 0 ms 返回）。
+            let keybagUnlocked = await RemoteLockUnlockClient.shared.unlockSessionKeybagIfNeeded(password: password)
+            let attempt = await RemoteAuthPromptTypist.answer(promptID: id, action: action, password: password, environment: .live)
+            if attempt == .gone, existedBefore, keybagUnlocked {
+                return .accepted
+            }
+            return attempt
+        }
+        return await RemoteAuthPromptTypist.answer(promptID: id, action: action, password: password, environment: .live)
     }
 
     func setCurtain(_ on: Bool) {

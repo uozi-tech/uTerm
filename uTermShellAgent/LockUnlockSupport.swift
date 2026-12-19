@@ -945,6 +945,138 @@ nonisolated enum RemoteLockUnlockInstaller {
     }
 }
 
+/// 当前控制台用户安全隔区 `MobileKeyBag` 的状态探测与无界面密码解封。
+///
+/// 背景：Apple Silicon 锁屏时 `loginwindow` 会锁定 UID 对应的 `MobileKeyBag`（`MKBGetDeviceLockState` 返回 `1`）。
+/// 免密码授权插件放行 `system.login.screensaver` 只解开 GUI 桌面锁，SEP 硬件在数学上必须拿到真实登录密码才能解封 Class A（`akpu`）密钥；
+/// 而 1Password 等应用弹出的 `coreautha` 只调 `MKBVerifyPassword` 验密、从不调 `MKBUnlockDevice`，导致 `ctkd` 解密失败（`-25308` / `e00002e2`）陷入无限重弹死循环。
+///
+/// 解法：当用户在 uTerm 验证条填入密码时，若检测到 `MobileKeyBag` 仍锁着，通过 `AuthorizationCopyRights` 以纯非交互标志 `[.extendRights]`
+///（严禁传 `.interactionAllowed`，保证即使密码输错也绝对不弹任何系统 UI）携带预填 `username` + `password` 评估 `system.login.screensaver`。
+/// `authd` 对 `system.login.*` 自动注入 `require-keybag-unlock`，跳过 `SecurityAgent` UI 直达 `authorizationhost` 的 `builtin:authenticate,privileged`，
+/// 由系统原生 `_authenticateUsingOTI` / `_performAksUnlock` 完成 SEP Keybag 解封。
+nonisolated enum RemoteSessionKeybag {
+    private static let log = Logger(subsystem: "com.uozi.uTerm", category: "lock-unlock")
+    private static let unlockLock = NSLock()
+
+    /// 读取 `MobileKeyBag.framework` 的 `MKBGetDeviceLockState(NULL)` 原始值：
+    /// `0` = Unlocked，`1` = Locked，`2` = Locking，`3` = Disabled；框架不可用时返回 `nil`。
+    static func rawLockState() -> Int32? {
+        guard let handle = dlopen("/System/Library/PrivateFrameworks/MobileKeyBag.framework/MobileKeyBag", RTLD_LAZY),
+              let sym = dlsym(handle, "MKBGetDeviceLockState") else {
+            return nil
+        }
+        typealias Fn = @convention(c) (CFDictionary?) -> Int32
+        let getState = unsafeBitCast(sym, to: Fn.self)
+        return getState(nil)
+    }
+
+    static func isLocked(rawState: Int32?) -> Bool {
+        guard let state = rawState else { return false }
+        return state == 1 || state == 2
+    }
+
+    static func isLocked() -> Bool {
+        isLocked(rawState: rawLockState())
+    }
+
+    static func currentAccountName() -> String {
+        if let pw = getpwuid(getuid()), let cName = pw.pointee.pw_name {
+            let name = String(cString: cName)
+            if !name.isEmpty { return name }
+        }
+        return NSUserName()
+    }
+
+    /// 若当前 `MobileKeyBag` 处于锁定态，使用给定登录密码无界面解封；本来已解锁时立即返回 `true`。
+    @discardableResult
+    static func unlockIfNeeded(password: String) -> Bool {
+        guard !password.isEmpty else { return false }
+        guard isLocked() else { return true }
+
+        return unlockLock.withLock {
+            guard isLocked() else { return true }
+            let username = currentAccountName()
+            guard !username.isEmpty else { return false }
+
+            var authRef: AuthorizationRef?
+            let createStatus = AuthorizationCreate(nil, nil, [], &authRef)
+            guard createStatus == errAuthorizationSuccess, let auth = authRef else {
+                log.error("初始化 Keybag 解封 AuthorizationRef 失败：status=\(createStatus, privacy: .public)")
+                return false
+            }
+            defer { AuthorizationFree(auth, [.destroyRights]) }
+
+            let userBytes = Array(username.utf8CString)
+            var passBytes = Array(password.utf8CString)
+            defer {
+                passBytes.withUnsafeMutableBytes { raw in
+                    if let base = raw.baseAddress, raw.count > 0 {
+                        _ = memset_s(base, raw.count, 0, raw.count)
+                    }
+                }
+            }
+
+            let status: OSStatus = userBytes.withUnsafeBufferPointer { userBuf in
+                passBytes.withUnsafeMutableBufferPointer { passBuf in
+                    guard let userPtr = userBuf.baseAddress,
+                          let passPtr = passBuf.baseAddress else {
+                        return errAuthorizationInternal
+                    }
+                    let userLen = max(0, userBuf.count - 1)
+                    let passLen = max(0, passBuf.count - 1)
+                    return kAuthorizationEnvironmentUsername.withCString { kUser in
+                        kAuthorizationEnvironmentPassword.withCString { kPass in
+                            var envItems = [
+                                AuthorizationItem(
+                                    name: kUser,
+                                    valueLength: userLen,
+                                    value: UnsafeMutableRawPointer(mutating: userPtr),
+                                    flags: 0
+                                ),
+                                AuthorizationItem(
+                                    name: kPass,
+                                    valueLength: passLen,
+                                    value: UnsafeMutableRawPointer(passPtr),
+                                    flags: 0
+                                ),
+                            ]
+                            return envItems.withUnsafeMutableBufferPointer { envBuf in
+                                var env = AuthorizationEnvironment(
+                                    count: UInt32(envBuf.count),
+                                    items: envBuf.baseAddress
+                                )
+                                return RemoteLockUnlockAuthDB.screensaverRightName.withCString { rightName in
+                                    var rightItem = AuthorizationItem(
+                                        name: rightName,
+                                        valueLength: 0,
+                                        value: nil,
+                                        flags: 0
+                                    )
+                                    return withUnsafeMutablePointer(to: &rightItem) { rightPtr in
+                                        var rights = AuthorizationRights(count: 1, items: rightPtr)
+                                        // 关键：只传 `.extendRights`，绝不传 `.interactionAllowed`，跳过 SecurityAgent UI 直达 builtin:authenticate,privileged。
+                                        return AuthorizationCopyRights(auth, &rights, &env, [.extendRights], nil)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            let unlockedNow = !isLocked()
+            if unlockedNow || status == errAuthorizationSuccess {
+                log.notice("已无界面解封会话 MobileKeyBag（unlocked=\(unlockedNow, privacy: .public) status=\(status, privacy: .public)）")
+                return true
+            } else {
+                log.notice("无界面解封会话 MobileKeyBag 未通过（status=\(status, privacy: .public)）")
+                return false
+            }
+        }
+    }
+}
+
 /// 主程序（`uTerm`）与远控进程（`uTermRemoteHost`）共用的 XPC 桥接：把锁屏免密码解锁的令牌签发、
 /// 安装状态检查与管理员安装委托给内嵌的无沙盒 `uTermShellAgent.xpc`。
 nonisolated final class RemoteLockUnlockClient: @unchecked Sendable {
@@ -1061,6 +1193,25 @@ nonisolated final class RemoteLockUnlockClient: @unchecked Sendable {
                 return finish(false, String(localized: "无法连接辅助程序"))
             }
             proxy.uninstallLockUnlockPlugin { ok, err in finish(ok, err) }
+        }
+    }
+
+    func unlockSessionKeybagIfNeeded(password: String) async -> Bool {
+        guard !password.isEmpty else { return false }
+        return await withCheckedContinuation { continuation in
+            let done = OSAllocatedUnfairLock<Bool>(initialState: false)
+            let finish: @Sendable (Bool) -> Void = { ok in
+                let first = done.withLock { flag -> Bool in
+                    guard !flag else { return false }
+                    flag = true
+                    return true
+                }
+                if first { continuation.resume(returning: ok) }
+            }
+            guard let proxy = proxy(onError: { _ in finish(false) }) else {
+                return finish(false)
+            }
+            proxy.unlockSessionKeybagIfNeeded(password: password) { ok in finish(ok) }
         }
     }
 }

@@ -163,6 +163,9 @@ final class WindowProxyAppDelegate: NSObject, NSApplicationDelegate, NSMenuDeleg
             onUnlock: { [weak self] password in
                 self?.send(kind: .unlock, windowID: windowID, payload: Data(password.utf8))
             },
+            onCancelAuthPrompt: { [weak self] in
+                self?.send(kind: .cancelAuthPrompt, windowID: windowID)
+            },
             onBringBack: { [weak self] in
                 self?.bringBackWindowToUTerm(windowID: windowID)
             },
@@ -861,6 +864,7 @@ final class ProxyWindowController: NSObject, NSWindowDelegate {
          onPaste: @escaping () -> Void,
          onToggleSound: @escaping () -> Void,
          onUnlock: @escaping (String) -> Void,
+         onCancelAuthPrompt: @escaping () -> Void,
          onBringBack: @escaping () -> Void,
          onRefit: @escaping (CGSize, Bool) -> Void,
          onFocusChanged: @escaping (Bool) -> Void,
@@ -912,6 +916,7 @@ final class ProxyWindowController: NSObject, NSWindowDelegate {
         view.onPaste = onPaste
         view.onToggleSound = onToggleSound
         view.onUnlock = onUnlock
+        view.onCancelAuthPrompt = onCancelAuthPrompt
         view.onBringBack = onBringBack
         view.onCycleWindows = onCycleWindows
         view.onClose = { [weak win] in win?.performClose(nil) }
@@ -1213,6 +1218,7 @@ final class ProxyCanvasView: NSView {
     var onPaste: () -> Void = {}
     var onToggleSound: () -> Void = {}
     var onUnlock: (String) -> Void = { _ in }
+    var onCancelAuthPrompt: () -> Void = {}
     private var lockOverlay: ProxyLockOverlay?
     /// 盖着解锁入口：键鼠不发给那台 Mac。
     private var holdsInput: Bool { lockOverlay?.blocksInput == true }
@@ -1711,6 +1717,7 @@ final class ProxyCanvasView: NSView {
         let overlay = lockOverlay ?? {
             let view = ProxyLockOverlay()
             view.onSubmit = { [weak self] in self?.onUnlock($0) }
+            view.onCancel = { [weak self] in self?.onCancelAuthPrompt() }
             view.frame = bounds
             view.autoresizingMask = [.width, .height]
             // 红绿灯和悬浮条留在上面：锁着也要能关窗、回 uTerm。
@@ -2102,14 +2109,16 @@ final class ProxyPopupPanel: NSPanel {
     }
 }
 
-/// 那台 Mac 锁着屏时盖在画面上的提示。能解锁时盖住整个画面、吃掉键鼠；不能时只在底部写一句，不挡操作。
+/// 那台 Mac 锁着屏或弹着系统验证框时盖在画面上的提示。需要密码时接管键鼠（锁屏压暗居中，验证框停在底部卡片）；只提示时不挡操作。
 final class ProxyLockOverlay: NSView, NSTextFieldDelegate {
     var onSubmit: (String) -> Void = { _ in }
+    var onCancel: () -> Void = {}
     private(set) var blocksInput = false
     private let titleLabel = NSTextField(labelWithString: "")
     private let messageLabel = NSTextField(wrappingLabelWithString: "")
     private let field = NSSecureTextField()
     private let button = NSButton(title: "", target: nil, action: nil)
+    private let cancelButton = NSButton(title: "", target: nil, action: nil)
     private let spinner = NSProgressIndicator()
     private let form = NSStackView()
     private let card = NSView()
@@ -2127,15 +2136,20 @@ final class ProxyLockOverlay: NSView, NSTextFieldDelegate {
         field.target = self
         field.action = #selector(submit)
         field.bezelStyle = .roundedBezel
-        field.widthAnchor.constraint(equalToConstant: 220).isActive = true
+        field.widthAnchor.constraint(equalToConstant: 200).isActive = true
         button.target = self
         button.action = #selector(submit)
         button.bezelStyle = .rounded
         button.keyEquivalent = "\r"
+        cancelButton.target = self
+        cancelButton.action = #selector(cancel)
+        cancelButton.bezelStyle = .rounded
+        cancelButton.keyEquivalent = "\u{1b}"
+        cancelButton.isHidden = true
         spinner.style = .spinning
         spinner.controlSize = .small
         spinner.appearance = NSAppearance(named: .darkAqua)
-        form.setViews([field, button], in: .center)
+        form.setViews([field, button, cancelButton], in: .center)
         form.spacing = 8
         // 转圈单独占一行：和输入框放同一行时，输入框藏起来后它会靠到行首。
         let stack = NSStackView(views: [titleLabel, messageLabel, form, spinner])
@@ -2166,22 +2180,28 @@ final class ProxyLockOverlay: NSView, NSTextFieldDelegate {
     private var bottom: [NSLayoutConstraint] = []
 
     func apply(_ notice: WindowProxyWire.LockNotice) {
-        let hadForm = blocksInput
         blocksInput = notice.form != nil
+        let dims = blocksInput && notice.shouldDimScreen
         titleLabel.stringValue = notice.title
         titleLabel.isHidden = notice.form == nil
         messageLabel.stringValue = notice.message
         field.placeholderString = notice.form?.placeholder
         button.title = notice.form?.button ?? ""
+        if let cancelTitle = notice.form?.cancelButton, !cancelTitle.isEmpty {
+            cancelButton.title = cancelTitle
+            cancelButton.isHidden = false
+        } else {
+            cancelButton.isHidden = true
+        }
         form.isHidden = notice.form == nil || notice.working
         spinner.isHidden = !notice.working
         if notice.working { spinner.startAnimation(nil) } else { spinner.stopAnimation(nil) }
-        layer?.backgroundColor = blocksInput ? NSColor.black.withAlphaComponent(0.75).cgColor : nil
-        card.layer?.backgroundColor = blocksInput ? nil : NSColor.black.withAlphaComponent(0.65).cgColor
-        NSLayoutConstraint.deactivate(blocksInput ? bottom : centered)
-        NSLayoutConstraint.activate(blocksInput ? centered : bottom)
+        layer?.backgroundColor = dims ? NSColor.black.withAlphaComponent(0.75).cgColor : nil
+        card.layer?.backgroundColor = dims ? nil : NSColor.black.withAlphaComponent(blocksInput ? 0.82 : 0.65).cgColor
+        NSLayoutConstraint.deactivate(dims ? bottom : centered)
+        NSLayoutConstraint.activate(dims ? centered : bottom)
         button.isEnabled = !field.stringValue.isEmpty
-        if blocksInput, !form.isHidden, !hadForm || window?.firstResponder === window { window?.makeFirstResponder(field) }
+        if blocksInput, !form.isHidden, field.currentEditor() == nil { window?.makeFirstResponder(field) }
     }
 
     override func viewDidMoveToWindow() {
@@ -2196,6 +2216,11 @@ final class ProxyLockOverlay: NSView, NSTextFieldDelegate {
         guard !password.isEmpty else { return }
         field.stringValue = ""
         onSubmit(password)
+    }
+
+    @objc private func cancel() {
+        field.stringValue = ""
+        onCancel()
     }
 
     // 只是一句说明时不挡鼠标；盖住画面时鼠标到此为止，不再传给下面的画布。

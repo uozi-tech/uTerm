@@ -122,7 +122,7 @@ extension RemoteDesktopSession {
             return .caption(String(localized: "\(macName) 在等验证身份。在它的「设置 › 远程控制 › 高级」中开启「允许远程解锁」并授予「辅助功能」权限后，可在此输入登录密码。"))
         }
         return .actionable(prompt: prompt, title: prompt.kind.bannerTitle(macName: macName),
-                           message: String(localized: "无法远程使用触控 ID。可改用登录密码，或取消此请求。"))
+                           message: String(localized: "无法远程使用触控 ID。请在此填入登录密码（可一并解封安全隔区），或取消此请求。"))
     }
 
     /// 顶栏名字后面的一行状态。`controlling`：正常可控时写什么（手机写「触控板模式」，Mac 窗口不写字）。

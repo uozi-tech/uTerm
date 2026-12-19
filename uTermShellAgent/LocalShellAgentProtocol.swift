@@ -109,6 +109,10 @@ nonisolated enum LocalShellAgent {
     func installLockUnlockPlugin(reply: @escaping @Sendable (Bool, String?) -> Void)
     /// 仅主程序 `uTerm` 可调用：卸载 `uTermLockUnlock.bundle` 并无损还原 `system.login.screensaver` 规则。
     func uninstallLockUnlockPlugin(reply: @escaping @Sendable (Bool, String?) -> Void)
+    /// 免密码解锁桌面后，若当前会话的安全隔区 `MobileKeyBag` 仍处于锁定态（会导致 1Password / `ctkd` `akpu` 密钥报 `-25308`、`coreautha` 死循环），
+    /// 用主控端单次传入的登录密码无界面评估 `system.login.screensaver`（不带 `.interactionAllowed`，零弹窗）触发 `authorizationhost` 解封 Keybag。
+    /// Keybag 已处于解锁态时 0 ms 直接返回 `true`。密码只在内存中使用一次，用毕清零，不落盘不记日志。
+    func unlockSessionKeybagIfNeeded(password: String, reply: @escaping @Sendable (Bool) -> Void)
 }
 
 /// XPC 与 `uTermShellAgent` 之间交换的本地/对端 2-QP RDMA 会话端点描述。

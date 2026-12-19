@@ -65,10 +65,12 @@ nonisolated enum WindowProxyWire {
         case surfaceMissing = 0x1B
         /// 用户点了悬浮条上的声音按钮：开关这个 App 的声音。
         case toggleSound = 0x1C
-        /// 用户在锁屏提示里填了那台 Mac 的登录密码（载荷是密码的 UTF-8，主程序只用来发一次解锁请求，不保存）。
+        /// 用户在锁屏或系统验证提示里填了那台 Mac 的登录密码（载荷是密码的 UTF-8，主程序只用来发一次解锁/验证请求，不保存）。
         case unlock = 0x1D
         /// 用户点击独立窗口绿灯（未按住 Option）：请求切换远端对应窗口的原生全屏。
         case toggleFullScreen = 0x1E
+        /// 用户在系统验证提示里点了「取消请求」。
+        case cancelAuthPrompt = 0x1F
     }
 
     static let headerBytes = 12
@@ -88,23 +90,28 @@ nonisolated enum WindowProxyWire {
         var canToggleFullScreen: Bool? = nil
         /// 这个 App 的声音开着没有；nil = 那台 Mac 给不了声音，不显示按钮。
         var soundOn: Bool? = nil
-        /// 那台 Mac 锁着屏时有。
+        /// 那台 Mac 锁着屏或正弹着系统验证框时有。
         var lock: LockNotice? = nil
     }
 
-    /// 那台 Mac 锁着屏：盖在画面上的提示。文字都由主程序翻好。
+    /// 那台 Mac 锁着屏或正弹着系统验证框：盖在画面上的提示。文字都由主程序翻好。
     struct LockNotice: Codable, Equatable, Sendable {
         struct Form: Codable, Equatable, Sendable {
             var placeholder: String
             var button: String
+            var cancelButton: String? = nil
         }
 
         var title: String
         var message: String
-        /// 有 = 可以在这里输密码解锁，盖住画面、键鼠不再发过去；没有 = 只在底部提示一句。
+        /// 有 = 可以在这里输密码解锁 / 填入验证框，接管键鼠不再直通远端；没有 = 只在底部提示一句。
         var form: Form?
-        /// 解锁请求发出去了，在等结果。
+        /// 请求发出去了，在等结果。
         var working = false
+        /// 是否压暗整幅画面并居中显示（锁屏为 `nil`/`true`；系统验证框为 `false`，停在底部卡片以便看清远端提示内容）。
+        var dimsScreen: Bool? = nil
+
+        var shouldDimScreen: Bool { dimsScreen ?? true }
     }
 
     /// 代理进程界面上的文字（主程序翻好再发，见 `Kind.uiStrings`）。

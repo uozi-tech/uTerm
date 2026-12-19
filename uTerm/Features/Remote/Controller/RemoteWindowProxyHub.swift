@@ -93,9 +93,12 @@ final class RemoteWindowProxyHub {
         var lastTitle: String
         var lastSize: CGSize
         var closed = false
-        /// 锁屏提示（见 `lockNotice`）。
+        /// 锁屏与系统验证提示（见 `lockNotice` / `authNotice`）。
         var unlocking = false
         var unlockError: String?
+        var authWorking = false
+        var authError: String?
+        var activeAuthPrompt: RemoteDesktopAuthPrompt?
         var lock: WindowProxyWire.LockNotice?
         nonisolated let closedFlag = OSAllocatedUnfairLock<Bool>(initialState: false)
         nonisolated let converter = SurfaceConverter()
@@ -673,14 +676,54 @@ final class RemoteWindowProxyHub {
         }
     }
 
+    /// 远端出现系统验证框（`SecurityAgent` / `coreautha`）时独立窗口底部显示的验证条。
+    /// 不压暗画面以便看清远端提示，同时带 `form` 接管键鼠焦点，让密码走 `answerAuthPrompt` 一并解封 SEP Keybag。
+    nonisolated static func authNotice(for banner: RemoteDesktopAuthPromptBanner, working: Bool,
+                                       error: String?) -> WindowProxyWire.LockNotice? {
+        switch banner {
+        case .none:
+            return nil
+        case .caption(let text):
+            return WindowProxyWire.LockNotice(title: "", message: text, form: nil, dimsScreen: false)
+        case .actionable(_, let title, let message):
+            return WindowProxyWire.LockNotice(
+                title: title,
+                message: error ?? message,
+                form: .init(
+                    placeholder: String(localized: "登录密码"),
+                    button: String(localized: "填入密码"),
+                    cancelButton: String(localized: "取消请求")
+                ),
+                working: working,
+                dimsScreen: false
+            )
+        }
+    }
+
     /// 松开键照发（锁上那一刻按着的键要能松开）。
-    /// 盖着解锁入口时键鼠不发过去：不然打的字进了登录界面的密码框。
+    /// 盖着解锁或验证入口时键鼠不发过去：不然打的字进了登录界面或未解封 Keybag 的 `coreautha` 密码框。
     nonisolated static func forwardsInput(lock: WindowProxyWire.LockNotice?) -> Bool { lock?.form == nil }
 
     private func refreshLock(of binding: WindowBinding, in proxy: ActiveAppProxy) -> WindowProxyWire.LockNotice? {
         let prompt = binding.session.lockPrompt(macName: proxy.mac.name)
         if prompt != .unlock { binding.unlockError = nil }
-        binding.lock = Self.lockNotice(for: prompt, macName: proxy.mac.name, unlocking: binding.unlocking, error: binding.unlockError)
+        if let lock = Self.lockNotice(for: prompt, macName: proxy.mac.name, unlocking: binding.unlocking, error: binding.unlockError) {
+            binding.activeAuthPrompt = nil
+            binding.authError = nil
+            binding.lock = lock
+            return lock
+        }
+        let banner = binding.session.authPromptBanner(macName: proxy.mac.name)
+        if case .actionable(let authPrompt, _, _) = banner {
+            if binding.activeAuthPrompt?.id != authPrompt.id {
+                binding.authError = nil
+            }
+            binding.activeAuthPrompt = authPrompt
+        } else {
+            binding.activeAuthPrompt = nil
+            binding.authError = nil
+        }
+        binding.lock = Self.authNotice(for: banner, working: binding.authWorking, error: binding.authError)
         return binding.lock
     }
 
@@ -694,6 +737,22 @@ final class RemoteWindowProxyHub {
             let outcome = await binding.session.unlock(password: password)
             binding.unlocking = false
             binding.unlockError = outcome.failureMessage
+            if let self, let proxy, !proxy.closed, !binding.closed { self.pushMetadata(for: binding, in: proxy) }
+        }
+    }
+
+    private func answerAuthPrompt(_ binding: WindowBinding, in proxy: ActiveAppProxy,
+                                  action: RemoteDesktopAuthPromptRequest.Action, password: String?) {
+        guard !binding.authWorking, let prompt = binding.activeAuthPrompt else { return }
+        if action == .fill, (password?.isEmpty ?? true) { return }
+        binding.authWorking = true
+        binding.authError = nil
+        pushMetadata(for: binding, in: proxy)
+        Task { [weak self, weak binding, weak proxy] in
+            guard let binding else { return }
+            let outcome = await binding.session.answerAuthPrompt(prompt, action: action, password: password)
+            binding.authWorking = false
+            binding.authError = outcome.failureMessage
             if let self, let proxy, !proxy.closed, !binding.closed { self.pushMetadata(for: binding, in: proxy) }
         }
     }
@@ -872,7 +931,18 @@ final class RemoteWindowProxyHub {
                 DispatchQueue.main.async {
                     MainActor.assumeIsolated {
                         guard let self, let proxy, !proxy.closed, let binding = proxy.windows[windowID] else { return }
-                        self.unlock(binding, in: proxy, password: password)
+                        if binding.session.lockPrompt(macName: proxy.mac.name) == .none, binding.activeAuthPrompt != nil {
+                            self.answerAuthPrompt(binding, in: proxy, action: .fill, password: password)
+                        } else {
+                            self.unlock(binding, in: proxy, password: password)
+                        }
+                    }
+                }
+            case .cancelAuthPrompt:
+                DispatchQueue.main.async {
+                    MainActor.assumeIsolated {
+                        guard let self, let proxy, !proxy.closed, let binding = proxy.windows[windowID] else { return }
+                        self.answerAuthPrompt(binding, in: proxy, action: .cancel, password: nil)
                     }
                 }
             case .toggleSound:
