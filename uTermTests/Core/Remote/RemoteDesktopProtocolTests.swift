@@ -66,6 +66,8 @@ final class RemoteDesktopProtocolTests: XCTestCase {
             .button(.other, down: true, clickCount: 1, x: 0, y: 1, modifiers: [.option, .control, .function, .capsLock]),
             .scroll(dx: -12.5, dy: 300.25, phase: .began),
             .scroll(dx: 0, dy: -1, phase: .momentumEnded),
+            .scroll(dx: 0, dy: -0.1, phase: .none, precise: false, timestampNanos: 12_345_678_901),
+            .scroll(dx: 1.25, dy: -24, phase: .changed, precise: true, timestampNanos: 98_765_432_100),
             .key(code: RemoteKeyMap.Key.left, down: true, modifiers: [.command]),
             .key(code: 0x00, down: false, modifiers: []),
             .text("你好 uTerm ✓ 🧑‍💻"),
@@ -73,6 +75,12 @@ final class RemoteDesktopProtocolTests: XCTestCase {
         for input in inputs {
             XCTAssertEqual(try RemoteDesktopInput(decoding: input.encoded()), input, "\(input)")
         }
+        // 兼容校验：离散滚轮编码的前 10 字节保留 `行数 × 10` 像素供老被控端安全读取，而老主控端发来的 10 字节照旧按连续像素解出。
+        let discrete = RemoteDesktopInput.scroll(dx: 0, dy: -0.3, phase: .none, precise: false, timestampNanos: 55_000_000)
+        let legacyPrefix = Data(discrete.encoded().prefix(10))
+        XCTAssertEqual(try RemoteDesktopInput(decoding: legacyPrefix),
+                       .scroll(dx: 0, dy: -0.3 * RemoteDesktopInput.legacyLineScrollPixels, phase: .none,
+                               precise: true, timestampNanos: nil))
         XCTAssertThrowsError(try RemoteDesktopInput(decoding: Data([99])))
         XCTAssertThrowsError(try RemoteDesktopInput(decoding: Data([5])), "空文字不算输入")
         XCTAssertThrowsError(try RemoteDesktopInput(decoding: Data([3, 0, 0, 0, 0, 0, 0, 0, 0, 42])), "未知滚动阶段")

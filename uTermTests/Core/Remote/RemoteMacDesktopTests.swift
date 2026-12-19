@@ -28,13 +28,22 @@ final class RemoteMacDesktopTests: XCTestCase {
         XCTAssertEqual(RemoteDesktopEventMapper.modifiers([.numericPad]), [], "小键盘位不是修饰键")
     }
 
-    func test_scroll_passes_precise_deltas_and_scales_wheel_lines() {
-        XCTAssertEqual(RemoteDesktopEventMapper.scroll(dx: 1.5, dy: -12, precise: true, phase: .changed, momentumPhase: []),
-                       .scroll(dx: 1.5, dy: -12, phase: .changed))
-        XCTAssertEqual(RemoteDesktopEventMapper.scroll(dx: 0, dy: 2, precise: false, phase: [], momentumPhase: []),
-                       .scroll(dx: 0, dy: 20, phase: .none), "滚轮一行按 10 像素")
+    func test_scroll_passes_precise_deltas_and_preserves_discrete_wheel_lines_and_timestamps() {
+        XCTAssertEqual(RemoteDesktopEventMapper.scroll(dx: 1.5, dy: -12, precise: true, phase: .changed,
+                                                       momentumPhase: [], timestampNanos: 42_000_000),
+                       .scroll(dx: 1.5, dy: -12, phase: .changed, precise: true, timestampNanos: 42_000_000))
+        XCTAssertEqual(RemoteDesktopEventMapper.scroll(dx: 0, dy: -0.1, precise: false, phase: [],
+                                                       momentumPhase: [], timestampNanos: 88_000_000),
+                       .scroll(dx: 0, dy: -0.1, phase: .none, precise: false, timestampNanos: 88_000_000),
+                       "离散滚轮保留原生定点行数与时间戳，交给被控端按线单位合成")
         XCTAssertNil(RemoteDesktopEventMapper.scroll(dx: 0, dy: 0, precise: true, phase: .mayBegin, momentumPhase: []),
                      "手指刚碰到触控板不发")
+
+        // 独立远程窗口代理（WindowProxy → Hub）同样必须透传 `precise` 与 `timestampNanos`，不能把离散行数当成像素吞掉。
+        let proxyWheel = WindowProxyWire.InputEvent.scroll(
+            dx: 0, dy: -0.1, precise: false, phaseRaw: 0, momentumRaw: 0, timestampNanos: 99_000_000)
+        XCTAssertEqual(RemoteWindowProxyHub.toDesktopInput(proxyWheel),
+                       .scroll(dx: 0, dy: -0.1, phase: .none, precise: false, timestampNanos: 99_000_000))
     }
 
     func test_scroll_phases_follow_gesture_then_momentum() {
@@ -761,5 +770,130 @@ final class RemoteMacDesktopTests: XCTestCase {
             Display.releaseScheduleAction(ownsVirtualDisplay: true, isPreparingForStream: false,
                                           inStartupProtection: false, realDisplayPresent: false),
             .scheduleGrace, "真正无显示器的 Mac 断开后：沿用常规宽限期拆屏")
+    }
+
+    // MARK: - 快捷键捕获修饰位跟踪与画布免点击自动聚焦回归
+
+    /// 回归：`.cghidEventTap` 首部吞掉 `.flagsChanged` 后，`WindowServer` 给后续修饰键与主键事件的 `flags` 会漏掉前序修饰位，
+    /// `ModifierTracker` 必须把仍在按住的物理修饰位完整补回，确保单修饰键（⌘C）、多修饰键（⌃⌥⌘F / ⌘⇧4）、方向键（⌃←）与左右双侧修饰键全部准确。
+    func test_keyboard_capture_modifier_tracker_preserves_swallowed_modifiers_across_chords() {
+        var tracker = RemoteDesktopKeyboardCapture.ModifierTracker()
+
+        // 1. 挂钩子前已按住左 ⌘（例如 ⌘Tab 切进窗口后继续按 ⌘T）：seed 立刻收入。
+        tracker.seed { code in code == 0x37 }
+        XCTAssertEqual(tracker.effectiveKeyFlags(rawFlags: []), [.maskCommand])
+
+        // 2. 松开左 ⌘：状态清空。
+        XCTAssertEqual(tracker.handleFlagsChanged(keyCode: 0x37, rawFlags: []), [])
+        XCTAssertEqual(tracker.effectiveKeyFlags(rawFlags: []), [])
+
+        // 3. 多修饰键组合（⌃ → ⌥ → ⌘ → F）：模拟 `.cghidEventTap` 吞掉前序 `.flagsChanged` 后系统只报当前单键修饰位、主键 rawFlags 为空。
+        let afterCtrl = tracker.handleFlagsChanged(keyCode: 0x3B, rawFlags: .maskControl)
+        XCTAssertEqual(afterCtrl, [.maskControl])
+        let afterOpt = tracker.handleFlagsChanged(keyCode: 0x3A, rawFlags: .maskAlternate)
+        XCTAssertEqual(afterOpt, [.maskControl, .maskAlternate])
+        let afterCmd = tracker.handleFlagsChanged(keyCode: 0x37, rawFlags: .maskCommand)
+        XCTAssertEqual(afterCmd, [.maskControl, .maskAlternate, .maskCommand])
+
+        let fKeyFlags = tracker.effectiveKeyFlags(rawFlags: [])
+        XCTAssertEqual(RemoteDesktopKeyboardCapture.escapeAction(keyCode: 0x03, flags: fKeyFlags), .toggleFullScreen,
+                       "补齐修饰位后 ⌃⌥⌘F 逃生热键不再因前序 flagsChanged 被吞而失效")
+
+        // 4. 方向键自带 fn + numericPad，补齐后保留固有标志并叠加修饰位。
+        tracker.reset()
+        _ = tracker.handleFlagsChanged(keyCode: 0x3B, rawFlags: .maskControl)
+        let arrowFlags = tracker.effectiveKeyFlags(rawFlags: [.maskSecondaryFn, .maskNumericPad])
+        XCTAssertEqual(arrowFlags, [.maskControl, .maskSecondaryFn, .maskNumericPad])
+
+        // 5. 左右两个 ⌘ 同时按住（0x37 + 0x36），先松开左 ⌘（rawFlags 仍带 .maskCommand），右 ⌘ 仍在；再松开右 ⌘ 才彻底清掉。
+        tracker.reset()
+        _ = tracker.handleFlagsChanged(keyCode: 0x37, rawFlags: .maskCommand)
+        _ = tracker.handleFlagsChanged(keyCode: 0x36, rawFlags: .maskCommand)
+        XCTAssertEqual(tracker.heldKeyCodes, [0x37, 0x36])
+        let oneReleased = tracker.handleFlagsChanged(keyCode: 0x37, rawFlags: .maskCommand)
+        XCTAssertTrue(oneReleased.contains(.maskCommand))
+        XCTAssertEqual(tracker.heldKeyCodes, [0x36])
+        let allReleased = tracker.handleFlagsChanged(keyCode: 0x36, rawFlags: [])
+        XCTAssertFalse(allReleased.contains(.maskCommand))
+        XCTAssertTrue(tracker.heldKeyCodes.isEmpty)
+    }
+
+    /// 回归：刚打开远程桌面 / 远程窗口尚未点按画布（`firstResponder` 停在 `NSWindow`）时按快捷键（如 ⌘C / ⌘W），
+    /// 画布在窗口为 key 且焦点不在 `NSTextView` 输入框上时应自动接手焦点并把快捷键发往远端；焦点在输入框上或按了 `⌃⌥⌘Esc` 时绝不抢焦点。
+    func test_canvas_forwards_shortcuts_without_prior_click_and_yields_to_text_fields() async throws {
+        final class KeyTestWindow: NSWindow {
+            var forcedKey = true
+            override var canBecomeKey: Bool { true }
+            override var isKeyWindow: Bool { forcedKey }
+        }
+
+        let rig = try await makeRig()
+        defer { rig.client.disconnect() }
+        let session = RemoteDesktopSession(client: rig.client, maxWidth: 1920, maxHeight: 1080)
+        defer { session.stop() }
+        await session.start()
+        XCTAssertEqual(session.state, .streaming)
+        let info = try XCTUnwrap(session.info)
+
+        let canvas = RemoteDesktopCanvasNSView(session: session)
+        defer { canvas.teardown() }
+        let size = CGSize(width: info.displayWidth / 2, height: info.displayHeight / 2)
+        let visible = NSScreen.main?.visibleFrame ?? CGRect(x: 0, y: 0, width: 1440, height: 900)
+        let window = KeyTestWindow(contentRect: CGRect(origin: CGPoint(x: visible.minX + 10, y: visible.minY + 10), size: size),
+                                   styleMask: [.titled, .closable], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+
+        let root = NSView(frame: CGRect(origin: .zero, size: size))
+        canvas.frame = root.bounds
+        let textView = NSTextView(frame: CGRect(x: 0, y: 0, width: 120, height: 24))
+        root.addSubview(canvas)
+        root.addSubview(textView)
+        window.contentView = root
+        canvas.update(displaySize: CGSize(width: info.displayWidth, height: info.displayHeight))
+        window.layoutIfNeeded()
+
+        // 模拟窗口刚打开、尚未点击画布（firstResponder 落在 window 本身）：
+        window.makeFirstResponder(nil)
+        XCTAssertFalse(window.firstResponder === canvas)
+        XCTAssertTrue(RemoteDesktopCanvasNSView.activeCanvas(in: window) === canvas)
+        XCTAssertTrue(canvas.interceptsCloseShortcut)
+
+        func key(_ code: UInt16, _ char: String, _ flags: NSEvent.ModifierFlags) -> NSEvent {
+            NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0,
+                             windowNumber: window.windowNumber, context: nil, characters: char,
+                             charactersIgnoringModifiers: char, isARepeat: false, keyCode: code)!
+        }
+
+        XCTAssertTrue(canvas.performKeyEquivalent(with: key(0x08, "c", [.command])),
+                      "未先点击画布也应自动接手 firstResponder 并把 ⌘C 发给被控端")
+        XCTAssertTrue(window.firstResponder === canvas)
+
+        let arrived = await waitUntil {
+            rig.mac.injector.all == [
+                .key(code: 0x08, down: true, modifiers: [.command]),
+                .key(code: 0x08, down: false, modifiers: [.command])
+            ]
+        }
+        XCTAssertTrue(arrived, "\(rig.mac.injector.all)")
+
+        // 焦点切到本地输入框（密码框 / 搜索框）时，画布绝不能抢走 ⌘A / ⌘W：
+        XCTAssertTrue(window.makeFirstResponder(textView))
+        XCTAssertNil(RemoteDesktopCanvasNSView.activeCanvas(in: window))
+        XCTAssertFalse(canvas.performKeyEquivalent(with: key(0x00, "a", [.command])))
+
+        // 焦点回到画布后按 ⌃⌥⌘Esc 临时释放捕获：在重新点进画布前不再自动抢回快捷键，⌘W 也交回本机窗口。
+        XCTAssertTrue(window.makeFirstResponder(canvas))
+        XCTAssertTrue(canvas.performKeyEquivalent(with: key(0x35, "\u{1b}", [.control, .option, .command])))
+        XCTAssertFalse(canvas.interceptsCloseShortcut)
+        XCTAssertFalse(canvas.performKeyEquivalent(with: key(0x0D, "w", [.command])))
+    }
+
+    func test_window_proxy_hub_maps_all_modifier_bits_including_capslock_and_function() {
+        let allBits: UInt16 = (1 << 0) | (1 << 1) | (1 << 2) | (1 << 3) | (1 << 4) | (1 << 5)
+        XCTAssertEqual(
+            RemoteWindowProxyHub.toDesktopInput(.key(code: 0x7B, down: true, modifiersRaw: allBits)),
+            .key(code: 0x7B, down: true, modifiers: [.shift, .control, .option, .command, .capsLock, .function])
+        )
     }
 }

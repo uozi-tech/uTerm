@@ -250,8 +250,16 @@ extension View {
             .background { WorkspaceWindowChrome(serverName: "", background: nativeBorderless ? .clear : .black) }
             .background { RemoteNativeWindowChromeBridge(enabled: nativeBorderless) }
             .background { WindowTitleBinding(title: title) }
-            // ⌘W 关这扇窗口，不发给那台 Mac（本机窗口的监听比画布先拿到按键）。
-            .background { WorkspaceCloseShortcutInstaller { window in window.performClose(nil) } }
+            // 「发送系统快捷键」关闭或旁观/临时释放捕获时，⌘W 关本机窗口；开启且画布可控聚焦时放行给画布发往远端。
+            .background {
+                WorkspaceCloseShortcutInstaller(
+                    shouldIntercept: { window in
+                        guard let canvas = RemoteDesktopCanvasNSView.activeCanvas(in: window) else { return true }
+                        return !canvas.interceptsCloseShortcut
+                    },
+                    onCloseShortcut: { window in window.performClose(nil) }
+                )
+            }
             .frame(minWidth: minWidth, minHeight: minHeight)
     }
 }

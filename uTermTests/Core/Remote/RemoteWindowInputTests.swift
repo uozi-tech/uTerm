@@ -493,4 +493,42 @@ final class RemoteWindowInputTests: XCTestCase {
         XCTAssertEqual(hidLog.events.count, 3, "解锁后恢复走全局 HID")
         XCTAssertEqual(pidLog.events.count, beforeUnlockPidCount + 1, "切回全局通道时撤掉假激活态")
     }
+
+    /// 回归：目标 App 已在前台（`isFront == true`），但同进程的另一扇文档窗口（99）叠在目标窗口（42）前面时，
+    /// 首次向 42 发快捷键（如 ⌘A）应先在 42 的 `(-1, -1)` 垫一次无害点击把该进程内的 `keyWindow` 切到 42，
+    /// 且不发重复的 `appKitDefined` 激活事件，后续连续按键不再重复垫点击；若上面只是菜单或附属 sheet 则不垫。
+    func test_key_delivery_primes_target_window_when_sibling_document_window_is_above() throws {
+        let (target, recorder) = makeTarget(front: true)
+        let mainBounds = CGRect(x: 100, y: 200, width: 800, height: 600)
+        // 1. 仅附属菜单与 sheet 在前面时：直接发 keyDown，零额外事件。
+        let menu = window(70, CGRect(x: 140, y: 240, width: 200, height: 220), layer: 101)
+        let sheet = window(71, CGRect(x: 300, y: 300, width: 360, height: 240))
+        recorder.windows = [menu, sheet, window(main, mainBounds)]
+
+        let cmdADown = try XCTUnwrap(CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: true))
+        cmdADown.flags = .maskCommand
+        target.deliverKey(cmdADown)
+        XCTAssertEqual(recorder.events.map(\.type), [.keyDown])
+
+        // 2. 同进程另一扇全尺寸文档窗口（99）排在目标窗口（42）前面：首次 keyDown 前垫一次 (-1, -1) 点击切回 keyWindow，不发激活通知。
+        recorder.clear()
+        recorder.clock += RemoteWindowInputTarget.windowListLifetimeNanos + 1
+        let siblingDoc = window(99, CGRect(x: 120, y: 220, width: 800, height: 600))
+        recorder.windows = [siblingDoc, window(main, mainBounds)]
+
+        target.deliverKey(cmdADown)
+        XCTAssertEqual(recorder.events.map(\.type), [.leftMouseDown, .leftMouseUp, .keyDown])
+        XCTAssertTrue(recorder.events.allSatisfy { activationSubtype($0) == nil }, "App 已在前台：不发重复的激活事件")
+        XCTAssertEqual(field(recorder.events[0], 51), 42)
+        XCTAssertEqual(recorder.local(recorder.events[0]), CGPoint(x: -1, y: -1))
+        XCTAssertEqual(recorder.events[2].flags.intersection(.maskCommand), .maskCommand)
+
+        // 3. 紧接着再发按键：同一前台世代内已切过 keyWindow，不再重复垫点击。
+        recorder.clear()
+        let cmdAUp = try XCTUnwrap(CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: false))
+        cmdAUp.flags = .maskCommand
+        target.deliverKey(cmdAUp)
+        target.deliverKey(cmdADown)
+        XCTAssertEqual(recorder.events.map(\.type), [.keyUp, .keyDown])
+    }
 }

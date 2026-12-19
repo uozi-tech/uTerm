@@ -1083,7 +1083,7 @@ final class RemoteWindowProxyHub {
         )
     }
 
-    private nonisolated static func toDesktopInput(_ event: WindowProxyWire.InputEvent) -> RemoteDesktopInput {
+    nonisolated static func toDesktopInput(_ event: WindowProxyWire.InputEvent) -> RemoteDesktopInput {
         switch event {
         case .move(let x, let y):
             return .move(x: x, y: y)
@@ -1091,7 +1091,7 @@ final class RemoteWindowProxyHub {
             let btn = RemoteMouseButton(rawValue: raw) ?? .left
             return .button(btn, down: down, clickCount: clicks, x: x, y: y,
                            modifiers: RemoteKeyModifiers(rawValue: UInt32(mods)))
-        case .scroll(let dx, let dy, _, let phaseRaw, let momRaw):
+        case .scroll(let dx, let dy, let precise, let phaseRaw, let momRaw, let timestampNanos):
             let phase: RemoteScrollPhase
             if momRaw == 1 { phase = .momentumBegan }
             else if momRaw == 2 { phase = .momentum }
@@ -1100,7 +1100,7 @@ final class RemoteWindowProxyHub {
             else if phaseRaw == 2 { phase = .changed }
             else if phaseRaw == 3 { phase = .ended }
             else { phase = .none }
-            return .scroll(dx: dx, dy: dy, phase: phase)
+            return .scroll(dx: dx, dy: dy, phase: phase, precise: precise, timestampNanos: timestampNanos)
         case .key(let code, let down, let mods):
             return .key(code: code, down: down, modifiers: RemoteKeyModifiers(rawValue: UInt32(mods)))
         }

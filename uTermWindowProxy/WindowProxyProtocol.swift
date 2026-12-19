@@ -295,7 +295,7 @@ nonisolated enum WindowProxyWire {
     enum InputEvent: Codable, Equatable, Sendable {
         case move(x: Float, y: Float)
         case button(buttonRaw: UInt8, down: Bool, clickCount: UInt8, x: Float, y: Float, modifiersRaw: UInt16)
-        case scroll(dx: Float, dy: Float, precise: Bool, phaseRaw: UInt8, momentumRaw: UInt8)
+        case scroll(dx: Float, dy: Float, precise: Bool, phaseRaw: UInt8, momentumRaw: UInt8, timestampNanos: UInt64? = nil)
         case key(code: UInt16, down: Bool, modifiersRaw: UInt16)
 
         /// 松开键盘键、鼠标键。

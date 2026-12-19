@@ -58,6 +58,50 @@ nonisolated enum RemoteMouseEventNumber: Int64, CaseIterable, Sendable {
     }
 }
 
+/// 主控端滚动源时间戳 → 被控端单调时间戳映射器。
+///
+/// macOS 27 `NSScrollingAnimator` 在 `.began → .changed → .ended` 期间按 `(scrollingDelta, event.timestamp)` 计算脱手初速度，
+/// 并在 `.ended` 时直接启动内部 `CADisplayLink` 惯性曲线（忽略 `.momentumBegan / .momentum` 的位移，只认 `.momentumEnded` 停表）。
+/// 若直接打被控端收包时刻（`now()`），跨进程管道 / `MainActor` / TCP 批处理会把 50ms 拨动压进同一毫秒导致速度失真或整段归零，
+/// 网络抖动拖慢 `.ended` 超过 `NSScrollViewScrollVelocityZeroingTimeout` 则会把惯性清零。
+/// 这里以每次手势起点对齐被控端时钟，并在同一手势（或 500ms 内的一串离散滚轮刻度）内严格保持主控端相邻事件的真实 `Δt`。
+nonisolated struct RemoteScrollClockMapper: Sendable {
+    static let discreteBurstResetNanos: UInt64 = 500_000_000
+    static let maxGestureStepNanos: UInt64 = 2_000_000_000
+
+    private var lastClientNanos: UInt64?
+    private var lastHostNanos: UInt64 = 0
+
+    mutating func map(clientNanos: UInt64?, phase: RemoteScrollPhase, hostNow: UInt64) -> UInt64? {
+        guard let clientNanos, clientNanos > 0 else {
+            lastClientNanos = nil
+            lastHostNanos = max(lastHostNanos, hostNow)
+            return nil
+        }
+        let startsFresh: Bool
+        if phase == .began {
+            startsFresh = true
+        } else if let prevClient = lastClientNanos, clientNanos >= prevClient {
+            let delta = clientNanos - prevClient
+            startsFresh = (phase == .none && delta > Self.discreteBurstResetNanos)
+                || delta > Self.maxGestureStepNanos
+        } else {
+            startsFresh = true
+        }
+
+        let mapped: UInt64
+        if startsFresh || lastClientNanos == nil {
+            mapped = max(hostNow, lastHostNanos > 0 ? lastHostNanos &+ 1_000 : 0)
+        } else {
+            let delta = clientNanos - lastClientNanos!
+            mapped = lastHostNanos &+ delta
+        }
+        lastClientNanos = clientNanos
+        lastHostNanos = mapped
+        return mapped
+    }
+}
+
 /// 把手机的输入合成成 `CGEvent` 投进系统（调研 §3.6 / §3.7）。
 ///
 /// 需要「辅助功能」授权（PostEvent 沿用 Accessibility 的授权）；没有授权时 `post` 静默无效，
@@ -96,6 +140,8 @@ nonisolated final class RemoteEventInjector: RemoteDesktopInputSink, @unchecked 
     private var scrollGestureActive = false
     /// 走全局通道、只看一个窗口时，每次按下之前调一下（参数是按下的位置，全局坐标）。
     private let pressGuard: (@Sendable (CGPoint) -> Void)?
+    /// 走全局通道、只看一个窗口时，发按键 / 文字 / 粘贴之前调一下，确保宿主机键盘焦点确实落在目标窗口上。
+    private let keyGuard: (@Sendable () -> Void)?
     /// 全局输入通道的出口（测试换成记录器，免得真的去动这台机器的鼠标）。
     private let hidPost: @Sendable (CGEvent) -> Void
     /// 读取当前宿主机真实光标位置（测试可注入；生产为 nil，直接沿用新建 `scrollWheel` 事件自带的系统实时光标坐标）。
@@ -114,12 +160,15 @@ nonisolated final class RemoteEventInjector: RemoteDesktopInputSink, @unchecked 
     private var pressedFlags: CGEventFlags = []
     /// 像素滚动只收整数：小数部分攒起来，下一次一起发，慢速滚动才不会丢。
     private var scrollRemainder = CGPoint.zero
+    /// 主控端源事件时间戳 → 被控端单调时间戳映射器（保住相邻帧 Δt，防止批处理与网络抖动扭曲 `NSScrollingAnimator` 初速度与惯性）。
+    private var scrollClock = RemoteScrollClockMapper()
     /// 宿主机实体鼠标抢回控制权的位移阈值（全局点）。
     static let hostTakeoverThreshold: CGFloat = 6
     /// 刚注入过远端指针移动的飞行窗口（纳秒）：在此期间 `WindowServer` 共享内存光标可能尚未追上刚投递的 `.move`。
     private static let injectedMoveFlightNanos: UInt64 = 50_000_000
     private var lastInjectedMoveNanos: UInt64 = 0
     private var scrollAnchor: CGPoint?
+    private var anchorNeedsLiveResync = false
     private var momentumSuppressed = false
 
     /// - Parameter numberBand: 按键编号取哪一段。给程序用的屏幕会话（computer use）和人的远程桌面各用
@@ -128,6 +177,7 @@ nonisolated final class RemoteEventInjector: RemoteDesktopInputSink, @unchecked 
          alwaysUsesWindowTarget: Bool = true,
          isScreenLocked: @escaping @Sendable () -> Bool = { false },
          pressGuard: (@Sendable (CGPoint) -> Void)? = nil,
+         keyGuard: (@Sendable () -> Void)? = nil,
          currentCursor: @escaping @Sendable () -> CGPoint? = { nil },
          now: @escaping @Sendable () -> UInt64 = { DispatchTime.now().uptimeNanoseconds },
          numberBand: RemoteMouseEventNumber = .desktop,
@@ -143,7 +193,9 @@ nonisolated final class RemoteEventInjector: RemoteDesktopInputSink, @unchecked 
         self.windowTarget = windowTarget
         self.alwaysUsesWindowTarget = alwaysUsesWindowTarget
         self.isScreenLocked = isScreenLocked
-        self.pressGuard = (windowTarget != nil && alwaysUsesWindowTarget) ? nil : pressGuard
+        let usesGlobalGuards = !(windowTarget != nil && alwaysUsesWindowTarget)
+        self.pressGuard = usesGlobalGuards ? pressGuard : nil
+        self.keyGuard = usesGlobalGuards ? keyGuard : nil
         self.currentCursor = currentCursor
         self.now = now
         self.hidPost = hidPost
@@ -167,6 +219,9 @@ nonisolated final class RemoteEventInjector: RemoteDesktopInputSink, @unchecked 
                                    isScreenLocked: { RemoteScreenLockStateCache.shared.isLocked },
                                    pressGuard: { point in
                                        RemoteDesktopWindows.uncover(id: windowID, at: point)
+                                   },
+                                   keyGuard: {
+                                       RemoteDesktopWindows.ensureKeyboardFocus(id: windowID)
                                    }, numberBand: numberBand)
     }
 
@@ -253,22 +308,25 @@ nonisolated final class RemoteEventInjector: RemoteDesktopInputSink, @unchecked 
             noteInjectedPointerMove(usingWindowTarget: target != nil)
             postMouse(event, phase: down ? .down : .up, target: target)
             unpinChannelIfIdle()
-        case .scroll(let dx, let dy, let phase):
+        case .scroll(let dx, let dy, let phase, let precise, let timestampNanos):
             let startsGesture = phase == .began || phase == .momentumBegan
             let target = resolveWindowTarget(startsGesture: startsGesture)
             if startsGesture { scrollGestureActive = true }
-            injectScroll(dx: dx, dy: dy, phase: phase, target: target)
+            injectScroll(dx: dx, dy: dy, phase: phase, precise: precise,
+                         timestampNanos: timestampNanos, target: target)
             if phase == .ended || phase == .momentumEnded || phase == .none {
                 scrollGestureActive = false
                 unpinChannelIfIdle()
             }
         case .key(let code, let down, let modifiers):
             let target = resolveWindowTarget()
+            if down, target == nil { keyGuard?() }
             let event = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: down)
             if let event { event.flags = Self.keyFlags(intrinsic: event.flags, modifiers: modifiers) }
             postKey(event, target: target)
         case .text(let text):
             let target = resolveWindowTarget()
+            if target == nil { keyGuard?() }
             typeText(text, target: target)
         }
     }
@@ -276,7 +334,10 @@ nonisolated final class RemoteEventInjector: RemoteDesktopInputSink, @unchecked 
     private func noteInjectedPointerMove(usingWindowTarget: Bool) {
         guard !usingWindowTarget else { return }
         lastInjectedMoveNanos = now()
-        if scrollAnchor != nil { scrollAnchor = currentLocation }
+        if scrollAnchor != nil {
+            scrollAnchor = currentLocation
+            anchorNeedsLiveResync = true
+        }
     }
 
     /// 注入滚轮事件：
@@ -284,12 +345,15 @@ nonisolated final class RemoteEventInjector: RemoteDesktopInputSink, @unchecked 
     /// - 全局通道（`target == nil`）：**绝不能**调用 `event.location = location`（`SLEventSetLocation` 会清掉
     ///   `SLSEventRecord` 的「沿用当前实时光标、不回拽」位 `0x10`，导致惯性阶段以 120Hz 把宿主机实体鼠标强行拽回旧坐标而剧烈抖动）。
     ///   同时在惯性阶段监测宿主机实体鼠标位移：一旦宿主机在无远端移动时挪开鼠标，立即补一帧零增量 `.momentumEnded` 并截断剩余惯性。
-    private func injectScroll(dx: Float, dy: Float, phase: RemoteScrollPhase, target: RemoteWindowInputTarget?) {
+    private func injectScroll(dx: Float, dy: Float, phase: RemoteScrollPhase,
+                              precise: Bool, timestampNanos: UInt64?,
+                              target: RemoteWindowInputTarget?) {
         if target == nil {
             switch phase {
             case .none, .began:
                 momentumSuppressed = false
                 scrollAnchor = nil
+                anchorNeedsLiveResync = false
             case .changed, .ended, .momentumBegan:
                 break
             case .momentum:
@@ -297,6 +361,7 @@ nonisolated final class RemoteEventInjector: RemoteDesktopInputSink, @unchecked 
             case .momentumEnded:
                 scrollRemainder = .zero
                 scrollAnchor = nil
+                anchorNeedsLiveResync = false
                 if momentumSuppressed {
                     momentumSuppressed = false
                     return
@@ -304,32 +369,31 @@ nonisolated final class RemoteEventInjector: RemoteDesktopInputSink, @unchecked 
             }
         }
 
-        // 增量来自手机：非有限值或超出 Int32 的值转换时会直接崩掉整个 App，先夹住。
-        let total = CGPoint(x: Self.clampScroll(scrollRemainder.x + CGFloat(dx)),
-                            y: Self.clampScroll(scrollRemainder.y + CGFloat(dy)))
-        let wheelY = Int32(total.y.rounded(.towardZero)), wheelX = Int32(total.x.rounded(.towardZero))
-        scrollRemainder = CGPoint(x: total.x - CGFloat(wheelX), y: total.y - CGFloat(wheelY))
-        guard let event = CGEvent(scrollWheelEvent2Source: source, units: .pixel, wheelCount: 2,
-                                  wheel1: wheelY, wheel2: wheelX, wheel3: 0) else { return }
-        event.setIntegerValueField(.scrollWheelEventIsContinuous, value: 1)
-        let (scrollPhase, momentumPhase) = Self.phases(phase)
-        event.setIntegerValueField(.scrollWheelEventScrollPhase, value: scrollPhase)
-        event.setIntegerValueField(.scrollWheelEventMomentumPhase, value: momentumPhase)
-        if phase == .ended || phase == .momentumEnded { scrollRemainder = .zero }
+        guard let event = makeScrollEvent(dx: dx, dy: dy, phase: phase, precise: precise) else { return }
+        let hostNow = now()
+        let mappedTimestamp = scrollClock.map(clientNanos: timestampNanos, phase: phase, hostNow: hostNow)
+        if let mappedTimestamp {
+            event.timestamp = mappedTimestamp
+        }
 
         let location = currentLocation
         if let target {
             event.location = location
-            target.deliverScroll(event, at: location, phase: phase)
+            target.deliverScroll(event, at: location, phase: phase, timestamp: mappedTimestamp)
             return
         }
 
         let liveCursor = currentCursor() ?? event.location
-        let inFlightMove = lastInjectedMoveNanos > 0 && now() &- lastInjectedMoveNanos < Self.injectedMoveFlightNanos
+        let inFlightMove = lastInjectedMoveNanos > 0 && hostNow &- lastInjectedMoveNanos < Self.injectedMoveFlightNanos
+        if !inFlightMove && anchorNeedsLiveResync {
+            scrollAnchor = liveCursor
+            anchorNeedsLiveResync = false
+        }
         switch phase {
         case .began:
             let anchor = inFlightMove ? location : liveCursor
             scrollAnchor = anchor
+            anchorNeedsLiveResync = inFlightMove
             // 应用窗口走全局通道（关了独立键鼠）时：滚动起手同样先检查该点是否被别的 App 窗口遮挡，与点击共用提窗保护。
             pressGuard?(anchor)
         case .momentumBegan:
@@ -337,6 +401,7 @@ nonisolated final class RemoteEventInjector: RemoteDesktopInputSink, @unchecked 
                hypot(liveCursor.x - anchor.x, liveCursor.y - anchor.y) > Self.hostTakeoverThreshold {
                 momentumSuppressed = true
                 scrollAnchor = nil
+                anchorNeedsLiveResync = false
                 scrollRemainder = .zero
                 scrollGestureActive = false
                 unpinChannelIfIdle()
@@ -344,12 +409,14 @@ nonisolated final class RemoteEventInjector: RemoteDesktopInputSink, @unchecked 
             }
             momentumSuppressed = false
             scrollAnchor = inFlightMove ? location : liveCursor
+            anchorNeedsLiveResync = inFlightMove
         case .momentum:
             if let anchor = scrollAnchor {
                 if !inFlightMove,
                    hypot(liveCursor.x - anchor.x, liveCursor.y - anchor.y) > Self.hostTakeoverThreshold {
                     momentumSuppressed = true
                     scrollAnchor = nil
+                    anchorNeedsLiveResync = false
                     scrollRemainder = .zero
                     scrollGestureActive = false
                     unpinChannelIfIdle()
@@ -358,12 +425,60 @@ nonisolated final class RemoteEventInjector: RemoteDesktopInputSink, @unchecked 
                 }
             } else {
                 scrollAnchor = inFlightMove ? location : liveCursor
+                anchorNeedsLiveResync = inFlightMove
             }
         case .none, .changed, .ended, .momentumEnded:
             break
         }
 
         post(event)
+    }
+
+    private func makeScrollEvent(dx: Float, dy: Float, phase: RemoteScrollPhase, precise: Bool) -> CGEvent? {
+        if !precise {
+            scrollRemainder = .zero
+            let lineX = Self.clampScroll(CGFloat(dx))
+            let lineY = Self.clampScroll(CGFloat(dy))
+            guard let event = CGEvent(scrollWheelEvent2Source: source, units: .line, wheelCount: 2,
+                                      wheel1: 0, wheel2: 0, wheel3: 0) else { return nil }
+            event.setIntegerValueField(.scrollWheelEventIsContinuous, value: 0)
+            // 先写整行 `DeltaAxis`（非零小数刻度按远离零取整保住 ±1，兼容只读整行的旧视图），再写 16.16 定点小数 `FixedPtDeltaAxis` 与回退像素 `PointDeltaAxis`。
+            event.setIntegerValueField(.scrollWheelEventDeltaAxis1, value: Self.nonZeroLineDelta(lineY))
+            event.setIntegerValueField(.scrollWheelEventDeltaAxis2, value: Self.nonZeroLineDelta(lineX))
+            event.setDoubleValueField(.scrollWheelEventFixedPtDeltaAxis1, value: Double(lineY))
+            event.setDoubleValueField(.scrollWheelEventFixedPtDeltaAxis2, value: Double(lineX))
+            event.setIntegerValueField(.scrollWheelEventPointDeltaAxis1, value: Self.discretePointDelta(lineY))
+            event.setIntegerValueField(.scrollWheelEventPointDeltaAxis2, value: Self.discretePointDelta(lineX))
+            event.setIntegerValueField(.scrollWheelEventScrollPhase, value: 0)
+            event.setIntegerValueField(.scrollWheelEventMomentumPhase, value: 0)
+            return event
+        }
+
+        // 连续像素滚动：非有限值或超出 Int32 的值转换时会直接崩掉整个 App，先夹住并累积亚像素余数。
+        let total = CGPoint(x: Self.clampScroll(scrollRemainder.x + CGFloat(dx)),
+                            y: Self.clampScroll(scrollRemainder.y + CGFloat(dy)))
+        let wheelY = Int32(total.y.rounded(.towardZero)), wheelX = Int32(total.x.rounded(.towardZero))
+        scrollRemainder = CGPoint(x: total.x - CGFloat(wheelX), y: total.y - CGFloat(wheelY))
+        guard let event = CGEvent(scrollWheelEvent2Source: source, units: .pixel, wheelCount: 2,
+                                  wheel1: wheelY, wheel2: wheelX, wheel3: 0) else { return nil }
+        event.setIntegerValueField(.scrollWheelEventIsContinuous, value: 1)
+        let (scrollPhase, momentumPhase) = Self.phases(phase)
+        event.setIntegerValueField(.scrollWheelEventScrollPhase, value: scrollPhase)
+        event.setIntegerValueField(.scrollWheelEventMomentumPhase, value: momentumPhase)
+        if phase == .ended || phase == .momentumEnded { scrollRemainder = .zero }
+        return event
+    }
+
+    private static func nonZeroLineDelta(_ lines: CGFloat) -> Int64 {
+        guard lines != 0 else { return 0 }
+        let rounded = Int64(lines.rounded(.awayFromZero))
+        return rounded != 0 ? rounded : (lines > 0 ? 1 : -1)
+    }
+
+    private static func discretePointDelta(_ lines: CGFloat) -> Int64 {
+        guard lines != 0 else { return 0 }
+        let pixels = Int64((lines * 10).rounded(.awayFromZero))
+        return pixels != 0 ? pixels : (lines > 0 ? 1 : -1)
     }
 
     private func postMomentumEnd() {
@@ -460,6 +575,7 @@ nonisolated final class RemoteEventInjector: RemoteDesktopInputSink, @unchecked 
 
     private func pressPaste() {
         let target = resolveWindowTarget()
+        if target == nil { keyGuard?() }
         for down in [true, false] {
             let event = CGEvent(keyboardEventSource: source, virtualKey: RemoteKeyMap.Key.v, keyDown: down)
             if let event { event.flags = Self.keyFlags(intrinsic: event.flags, modifiers: .command) }

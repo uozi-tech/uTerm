@@ -441,6 +441,43 @@ nonisolated enum RemoteDesktopWindows {
         return top
     }
 
+    /// 纯规则：`entries` 是屏幕上的窗口（最上面的在前）。同一个进程有没有「非附属」的另一个独立文档窗口叠在目标窗口前面。
+    /// 菜单与浮层（`layer != 0`），或明显比目标窗口小且中心落在目标窗口里面的 sheet / 弹出面板，属于目标窗口自己的附属弹层，
+    /// 发按键或快捷键时绝不能再提主窗口把这些弹层顶掉。
+    static func hasNonAttachmentSiblingAbove(id: UInt32, in entries: [Entry],
+                                             attachmentAreaLimit: CGFloat = 0.85) -> Bool {
+        guard let index = entries.firstIndex(where: { $0.id == id }) else { return false }
+        let target = entries[index]
+        let targetArea = target.bounds.width * target.bounds.height
+        return entries[..<index].contains { other in
+            guard other.pid == target.pid, other.alpha > 0.01, other.layer == 0 else { return false }
+            let isAttachedPanel = other.bounds.width <= target.bounds.width
+                && other.bounds.height <= target.bounds.height
+                && other.bounds.width * other.bounds.height <= targetArea * attachmentAreaLimit
+                && target.bounds.contains(CGPoint(x: other.bounds.midX, y: other.bounds.midY))
+            return !isAttachedPanel
+        }
+    }
+
+    /// 走全局输入通道、只看一个窗口时（如 `uTermWindowProxy` 独立代理窗口），发按键 / 文字 / 粘贴之前调：
+    /// 若目标窗口所属 App 此刻不是宿主机前台 App，或同一个 App 的另一扇独立文档窗口排在它前面，先把目标窗口提到最前并激活，
+    /// 防止在多窗口切换（`⌘Tab` / `⌘``）后未先点击就直接按快捷键时，快捷键落到宿主机别的 App 或别的窗口上。
+    static func ensureKeyboardFocus(id: UInt32) {
+        guard let entry = entry(id: id) else { return }
+        let frontMatch = NSWorkspace.shared.frontmostApplication?.processIdentifier == entry.pid
+        let siblingBlocking = hasNonAttachmentSiblingAbove(id: id, in: onScreenEntries())
+        guard !frontMatch || siblingBlocking else { return }
+        AppLogger.info("远程桌面：发按键前目标窗口不在宿主机键盘焦点上，先提到最前", category: RemoteLog.category)
+        guard raise(id: id, activates: true) else { return }
+        for _ in 0..<20 {
+            usleep(10_000)
+            let nowFront = NSWorkspace.shared.frontmostApplication?.processIdentifier == entry.pid
+            if nowFront && !hasNonAttachmentSiblingAbove(id: id, in: onScreenEntries()) {
+                return
+            }
+        }
+    }
+
     /// 这个窗口的 App 此刻是不是当前 App（见 `RemoteDesktopStartRequest.windowKeepFront`）。窗口没了也算是。
     ///
     /// 只看 App 在不在最前，不看它在同一个 App 里是不是最上面的那个窗口：同一个 App 里盖在上面的常常是它自己
