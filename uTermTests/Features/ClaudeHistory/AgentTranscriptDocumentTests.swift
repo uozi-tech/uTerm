@@ -334,6 +334,24 @@ final class AgentTranscriptDocumentTests: XCTestCase {
         XCTAssertNil(AgentTranscriptDocument.expansionKey(fromLink: "https://example.com"))
     }
 
+    /// 往前接一页时按哪里留住读者：开头和新的一页一样的那一截（同一行说话人、一样的话）不能用，要到第一处不同；
+    /// 不是往前接的（末尾接了一条、一条都没变）没有。
+    func testPrependAnchorSkipsTheOpeningBothPagesShare() throws {
+        func document(_ items: [AgentTranscriptItem]) -> AgentTranscriptDocument {
+            AgentTranscriptDocument(rows: AgentTranscriptLayout(items: items).rows, labels: .plain)
+        }
+        func turn(_ id: String, _ text: String) -> [AgentTranscriptItem] {
+            [AgentTranscriptItem(id: id + ".speaker", kind: .speaker(.init(text: "Claude  10:00", symbol: "sparkles"))),
+             AgentTranscriptItem(id: id, kind: .assistantText(text))]
+        }
+        let shown = document(turn("b", "第二条") + turn("c", "第三条"))
+        let longer = document(turn("a", "第一条") + turn("b", "第二条") + turn("c", "第三条"))
+        let anchor = try XCTUnwrap(shown.anchor(whenBecoming: longer))
+        XCTAssertEqual(shown.rowID(atByte: anchor), "b", "说话人那一行两页一样，要落在后面的正文上")
+        XCTAssertNil(shown.anchor(whenBecoming: shown))
+        XCTAssertNil(shown.anchor(whenBecoming: document(turn("b", "第二条") + turn("c", "第三条") + turn("d", "第四条"))))
+    }
+
     /// 增量：接上一条、末尾那条长了字、末尾那条换了样子，都只换从第一处不同那一行到最后；换完和整篇重拼一样，
     /// 位置、键、读屏项都对得上。一样的条目不换。
     func testUpdateRewritesOnlyFromTheFirstChangedRow() throws {

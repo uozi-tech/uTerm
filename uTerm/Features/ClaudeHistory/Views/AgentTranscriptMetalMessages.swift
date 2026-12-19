@@ -242,10 +242,7 @@ private struct AgentTranscriptMetalRepresentable: TranscriptViewRepresentable {
                     let document = AgentTranscriptDocument(rows: layout.rows, expanded: expanded, closed: closed,
                                                            labels: transcript.documentLabels(),
                                                            subagents: subagentEntries(items, transcript: transcript), edges: edges)
-                    // 往前接了一页：接之前的第一行还在、前面多了别的行，画面按它留住（正停在最顶上时也不跳）。
-                    let keeping = isNew ? nil : self.document?.firstRow.flatMap { row in
-                        document.firstRow?.id != row.id && document.range(ofRow: row.id) != nil ? row.start : nil
-                    }
+                    let keeping = isNew ? nil : self.document.flatMap { $0.anchor(whenBecoming: document) }
                     self.document = document
                     view.artLookup = { [weak self] address in self?.document?.art(forAddress: address) }
                     // 新打开的停在最后一条（从命中处打开的停在命中那一条）；接上了新消息、跟着末尾的到底；

@@ -175,7 +175,16 @@ nonisolated struct AgentTranscriptDocument: Sendable {
     var byteCount: Int { topBytes + (starts.last ?? 0) + bottomPart.utf8.count }
 
     /// 第一行：编号、在整篇里从哪个字节起。
-    var firstRow: (id: String, start: Int)? { rowIDs.first.map { ($0, topBytes) } }
+    private var firstRow: (id: String, start: Int)? { rowIDs.first.map { ($0, topBytes) } }
+
+    /// 往前接了一页换成 `next`：这一篇里哪个字节所在的那一块接上之后还在、读者的位置按它留（正停在最顶上时也不跳）。
+    /// 不是往前接的为 nil。两篇开头一样的那一截不能用：接上来的一页也以一条回答开头时，说话人那一行一字不差，
+    /// 核心当它没动过，位置就留在新的一页的顶上。
+    func anchor(whenBecoming next: AgentTranscriptDocument) -> Int? {
+        guard let row = firstRow, next.firstRow?.id != row.id, next.range(ofRow: row.id) != nil else { return nil }
+        let same = zip(markdown.utf8, next.markdown.utf8).prefix { $0 == $1 }.count
+        return min(max(row.start, same), max(markdown.utf8.count - 1, 0))
+    }
 
     /// 这一行在整篇里占的字节。
     func range(ofRow id: String) -> Range<Int>? {
