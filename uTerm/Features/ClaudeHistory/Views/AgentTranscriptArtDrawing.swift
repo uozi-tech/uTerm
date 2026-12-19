@@ -53,7 +53,14 @@ enum AgentTranscriptArtDrawing {
     nonisolated static func codeBubbleWidth(_ command: String, bodySize: CGFloat) -> Int {
         let font = TranscriptFont.monospacedSystemFont(ofSize: bodySize * 0.9, weight: .regular)
         let room = codeRoom(command, font: font, bodySize: bodySize)
-        return min(Int((width(command, font) + room.before + room.after).rounded(.up)) + 2, 4000)
+        // 命令在行首：核心只在前面有字时才给代码前面留空；后面那一份在行尾也算进行宽，不能省。照核心的样子挂在最后一个字上量：
+        // 挂了它，行末的全角标点就不收掉半边空，分开加会少量半个字、折成两行。
+        let drawn = NSMutableAttributedString(string: command, attributes: [.font: font])
+        if let last = command.last {
+            let length = String(last).utf16.count
+            drawn.addAttribute(.kern, value: room.after, range: NSRange(location: drawn.length - length, length: length))
+        }
+        return min(Int(drawn.size().width.rounded(.up)) + 1, 4000)
     }
 
     /// 行首的列表记号：去掉它剩下的字、缩进几级（不是列表项为 0）。项目符号不在字里，换成一级缩进（核心的 `list_indent`，

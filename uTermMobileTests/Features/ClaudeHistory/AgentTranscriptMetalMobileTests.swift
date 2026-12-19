@@ -124,6 +124,72 @@ extension AgentTranscriptMetalMobileTests {
         return (window, view)
     }
 
+    /// 整条是命令的气泡贴着字宽：一行画得下，右边比左边多空的不超过 5.5 点——核心在行尾也给代码留约 4 点、算进折不折行，
+    /// 省不掉；再加多留的 1 点和取整。（改之前把行首那份也算了进去，多 8–9 点。）
+    func testCommandBubbleFitsTheCommand() async throws {
+        for command in ["go test ./internal/order/...", "/review", "ls -la", "npm run build"] {
+            var labels = AgentTranscriptDocument.Labels.current
+            labels.codeBubbleWidth = { AgentTranscriptArtDrawing.codeBubbleWidth($0, bodySize: AgentTranscriptMetalView(frame: .zero).bodySize) }
+            let rows = AgentTranscriptLayout(items: [AgentTranscriptItem(id: "c", kind: .command(command))]).rows
+            let (_, view) = try await mounted(AgentTranscriptDocument(rows: rows, labels: labels).markdown)
+            let shot = try XCTUnwrap(MetalShot(view.canvasLayer)), scale = CGFloat(shot.width) / view.bounds.width
+            let bubble = try XCTUnwrap(shot.bubble(scale: scale), "\(command)：没画出气泡")
+            let left = bubble.left, right = bubble.right
+            print(String(format: "[command-bubble] %@：高 %.1f 左 %.1f 右 %.1f", command, bubble.height, left, right))
+            XCTAssertLessThan(bubble.height, view.bodySize * 1.6 * 2, "\(command)：折行了")
+            XCTAssertLessThanOrEqual(right - left, 5.5, "\(command)：右边空多了，左 \(left) 右 \(right)")
+            XCTAssertGreaterThanOrEqual(right - left, -1, "\(command)：右边不够空，左 \(left) 右 \(right)")
+        }
+    }
+
+    /// 命令的气泡宽里只多留 1 点：两端用得到的字号、各种字都得画成一行。
+    func testCommandBubblesStayOnOneLineAtEverySize() async throws {
+        let commands = ["go test ./internal/order/...", "/review", "ls -la", "npm run build", "WWWWWWWW", "@mmmmmm%", "W @ % W",
+                        "git commit -m 修登录超时", "说明：先看日志。", "echo 完成！", "（见上）", "「引用」", "看，", "echo 🚀 done 👨‍👩‍👧‍👦", "🎉", "iiiiillll....", "a", "fi fl ffi => != ->",
+                        "kubectl -n prod rollout restart deployment/shop-api"]
+        // 会话记录跟着「文字大小」，聊天是 15 按同样的比例放缩（出小数）。
+        let categories: [UIContentSizeCategory] = [.extraSmall, .small, .medium, .large, .extraLarge, .extraExtraLarge,
+                                                   .extraExtraExtraLarge, .accessibilityMedium, .accessibilityLarge,
+                                                   .accessibilityExtraLarge, .accessibilityExtraExtraLarge,
+                                                   .accessibilityExtraExtraExtraLarge]
+        let sizes = categories.flatMap { category in
+            let traits = UITraitCollection(preferredContentSizeCategory: category)
+            return [MarkdownDocumentStyle.BodySize.dynamicType, .scaled(15)].map { size in
+                var style = MarkdownDocumentStyle.transcript
+                style.bodySize = size
+                return style.bodySize(in: traits)
+            }
+        }
+        for size in sizes as [CGFloat] {
+            var style = MarkdownDocumentStyle.transcript
+            style.bodySize = .points(size)
+            style.columnWidth = nil
+            var labels = AgentTranscriptDocument.Labels.current
+            labels.codeBubbleWidth = { AgentTranscriptArtDrawing.codeBubbleWidth($0, bodySize: size) }
+            // 末尾垫一段：核心给文档最后一块多留一截高。
+            let rows = AgentTranscriptLayout(items: commands.enumerated().map {
+                AgentTranscriptItem(id: "c\($0.offset)", kind: .command($0.element))
+            } + [AgentTranscriptItem(id: "end", kind: .assistantText("完"))]).rows
+            let markdown = AgentTranscriptDocument(rows: rows, labels: labels).markdown
+            let frame = CGRect(x: 0, y: 0, width: 2_400, height: 800)
+            let (window, host) = MobileProbeWindow.make(size: frame.size, rootView: Color.clear)
+            defer { MobileProbeWindow.close(window) }
+            let view = AgentTranscriptMetalView(frame: frame, style: style)
+            host.view.addSubview(view)
+            host.view.layoutIfNeeded()
+            view.setMarkdown(markdown, isNewDocument: true, scrollsToEnd: false)
+            await waitUntil { view.frameIsCurrent }
+            let heights = try commands.map { command in
+                try XCTUnwrap(view.pageRectForTesting(ofText: "`\(command)`"), command).height
+            }
+            let line = try XCTUnwrap(heights.min())
+            print(String(format: "[command-lines] %.2f 号：一行 %.1f，最高 %.1f", size, line, heights.max() ?? 0))
+            for (command, height) in zip(commands, heights) {
+                XCTAssertLessThan(height, line + size, "\(size) 号：\(command) 折行了")
+            }
+        }
+    }
+
     /// 标题按对话的比例（2026-12-15 用户报偏大：核心自带一级是正文的 2 倍，iOS 上到了 34；12-16 又报偏大）：
     /// 一级标题那行字的高度约是正文的 1.25 倍。
     func testHeadingIsModestlyLargerThanBody() async throws {

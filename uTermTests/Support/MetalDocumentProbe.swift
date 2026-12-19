@@ -92,3 +92,22 @@ extension NSView {
         return own.isEmpty || nested ? own + subviews.flatMap { $0.metalDocuments(nested: nested) } : own
     }
 }
+
+extension MetalShot {
+    /// 画面上只有一个气泡时：气泡多高、里面的字离左右边各多远（点，`scale` 是画面一点几个像素）。没有气泡、没有字为 nil。
+    func bubble(scale: CGFloat) -> (height: CGFloat, left: CGFloat, right: CGFloat)? {
+        func pixel(_ x: Int, _ y: Int) -> [Int] { (0..<4).map { Int(bytes[(y * width + x) * 4 + $0]) } }
+        let rows = (0..<height).filter { y in (0..<width).contains { pixel($0, y)[3] > 8 } }
+        guard let top = rows.first, let bottom = rows.last else { return nil }
+        let middle = (top + bottom) / 2
+        let columns = (0..<width).filter { pixel($0, middle)[3] > 8 }
+        guard let first = columns.first, let last = columns.last, last - first > 12 * Int(scale) else { return nil }
+        // 让开气泡自己的描边。
+        let edge = Int(4 * scale), fill = pixel(first + edge, middle)
+        let inked = (first + edge...last - edge).filter { x in
+            (top + (bottom - top) / 4...bottom - (bottom - top) / 4).contains { y in zip(pixel(x, y), fill).contains { abs($0 - $1) > 60 } }
+        }
+        guard let start = inked.first, let end = inked.last else { return nil }
+        return (CGFloat(bottom - top + 1) / scale, CGFloat(start - first) / scale, CGFloat(last - end) / scale)
+    }
+}
