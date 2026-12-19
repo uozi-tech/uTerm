@@ -333,6 +333,7 @@ final class SyntheticFrameSource: RemoteDesktopFrameSource, @unchecked Sendable 
     private let lock = NSLock()
     private let queue = DispatchQueue(label: "test.synthetic.capture", qos: .userInteractive)
     private var onFrame: (@Sendable (CVPixelBuffer, UInt64) -> Void)?
+    private var onStop: (@Sendable (Error?) -> Void)?
     private var timer: DispatchSourceTimer?
     private var seed = 0
     private(set) var started = false
@@ -373,14 +374,16 @@ final class SyntheticFrameSource: RemoteDesktopFrameSource, @unchecked Sendable 
 
     func start(onFrame: @escaping @Sendable (CVPixelBuffer, UInt64) -> Void,
                onStop: @escaping @Sendable (Error?) -> Void) async throws {
-        install(onFrame)
+        install(onFrame, onStop: onStop)
         // 与 ScreenCaptureKit 一样：开始采集后立刻交出第一张完整画面。
         emit()
     }
 
-    private func install(_ handler: @escaping @Sendable (CVPixelBuffer, UInt64) -> Void) {
+    private func install(_ handler: @escaping @Sendable (CVPixelBuffer, UInt64) -> Void,
+                         onStop: @escaping @Sendable (Error?) -> Void) {
         lock.lock(); defer { lock.unlock() }
         onFrame = handler
+        self.onStop = onStop
         started = true
     }
 
@@ -428,10 +431,16 @@ final class SyntheticFrameSource: RemoteDesktopFrameSource, @unchecked Sendable 
         queue.sync { handler?(geometry) }
     }
 
+    func simulateCaptureStop() {
+        lock.lock(); let handler = onStop; lock.unlock()
+        handler?(nil)
+    }
+
     func stop() {
         lock.lock(); defer { lock.unlock() }
         stopped = true
         onFrame = nil
+        onStop = nil
         timer?.cancel()
         timer = nil
     }
@@ -749,6 +758,7 @@ final class FakeDesktopMac {
     let windowButtonMisses = OSAllocatedUnfairLock(initialState: 0)
     var latestAudioSource: SyntheticAudioSource? { audioSources.last }
     var enabled = true
+    var thermalState: ProcessInfo.ThermalState = .nominal
     var screenAuthorized = true
     var canControl = true
     var unlockEnabled = true
@@ -881,6 +891,7 @@ final class FakeDesktopMac {
         self.cursorBox = cursorBox
         return RemoteDesktopEnvironment(
             isEnabled: { [weak self] in self?.enabled ?? false },
+            thermalState: { [weak self] in self?.thermalState ?? .nominal },
             screenCaptureAuthorized: { [weak self] in self?.screenAuthorized ?? false },
             canPostEvents: { [weak self] in self?.canControl ?? false },
             display: { [weak self] requested in

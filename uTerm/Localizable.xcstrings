@@ -72711,6 +72711,112 @@
         }
       }
     },
+    "Mac 温度过高，系统可能会让显示器休眠。请保持通风，等 Mac 降温后重试。" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "حرارة جهاز Mac مرتفعة جدًا وقد يضع النظام الشاشة في وضع السكون. احرص على تهوية جيدة وأعد المحاولة بعد أن يبرد الجهاز."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Der Mac ist zu heiß. Das Display kann in den Ruhezustand wechseln. Sorge für gute Belüftung und versuche es erneut, wenn der Mac abgekühlt ist."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The Mac is too hot and may put the display to sleep. Make sure the Mac has good airflow and try again once it cools down."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "El Mac está demasiado caliente y puede poner la pantalla en reposo. Asegúrate de que esté bien ventilado y vuelve a intentarlo cuando se enfríe."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Le Mac est trop chaud et risque de mettre l’écran en veille. Assurez-vous qu’il est bien ventilé et réessayez une fois qu’il aura refroidi."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Il Mac è troppo caldo e potrebbe mettere lo schermo in stop. Assicurati che sia ben ventilato e riprova quando si sarà raffreddato."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mac が高温のため、ディスプレイがスリープ状態になることがあります。風通しをよくし、Mac の温度が下がってからもう一度お試しください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mac의 온도가 너무 높아 디스플레이가 잠자기 상태로 전환될 수 있습니다. 통풍이 잘되도록 하고 Mac이 식은 후 다시 시도하세요."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "De Mac is te warm en kan het beeldscherm in de sluimerstand zetten. Zorg voor goede ventilatie en probeer het opnieuw als de Mac is afgekoeld."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mac jest zbyt gorący i może uśpić wyświetlacz. Zapewnij dobrą wentylację i spróbuj ponownie, gdy Mac ostygnie."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O Mac está muito quente e pode colocar a tela em repouso. Garanta uma boa ventilação e tente novamente quando o Mac esfriar."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mac перегрелся и может перевести дисплей в режим сна. Обеспечьте хорошую вентиляцию и повторите попытку, когда Mac остынет."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mac-datorn är för varm och kan försätta skärmen i vila. Se till att luftcirkulationen är god och försök igen när datorn har svalnat."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mac çok sıcak olduğu için ekranı uyku moduna alabilir. Hava akışının yeterli olduğundan emin olun ve Mac soğuduktan sonra tekrar deneyin."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mac перегрівся й може перевести дисплей у режим сну. Забезпечте належну вентиляцію та повторіть спробу, коли Mac охолоне."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Máy Mac quá nóng và có thể đưa màn hình vào chế độ ngủ. Hãy đảm bảo máy được thông gió tốt rồi thử lại khi máy nguội."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mac 溫度過高，系統可能會讓顯示器進入睡眠。請保持通風，等 Mac 降溫後再試。"
+          }
+        }
+      }
+    },
     "Mac 的描述解析失败" : {
       "localizations" : {
         "ar" : {

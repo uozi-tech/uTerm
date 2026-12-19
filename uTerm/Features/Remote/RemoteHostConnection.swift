@@ -1121,6 +1121,9 @@ extension RemoteHostConnection {
             link.send(RemoteMessage(.desktopStarted, channel: channel, payload: RemoteJSON.encode(
                 RemoteDesktopInfo(requestID: request.requestID, failure: failure, message: message))))
         }
+        func rejectCapture(_ message: String) {
+            reject(.captureFailed, environment.captureFailureMessage(message))
+        }
         func isCurrentRequest() -> Bool {
             desktopStartGenerations[targetKey] == generation && !isClosed
         }
@@ -1181,7 +1184,7 @@ extension RemoteHostConnection {
                 acquiredVirtualOwnerID = ownerID
                 requestedDisplayID = virtualID
             } else {
-                return reject(.captureFailed, String(localized: "无法在这台 Mac 上创建虚拟扩展屏"))
+                return rejectCapture(String(localized: "无法在这台 Mac 上创建虚拟扩展屏"))
             }
         } else if desktops.isEmpty || request.windowID == nil {
             // 已有活跃流时再开副窗口流，不要重设无头虚拟屏以免扰动现有画面。
@@ -1193,7 +1196,7 @@ extension RemoteHostConnection {
         let preparedAt = millis()
         guard isCurrentRequest() else { return }
         guard var display = environment.display(requestedDisplayID) ?? (wantsVirtualDisplay ? nil : environment.display(nil)) else {
-            return reject(.captureFailed, String(localized: "找不到 Mac 的显示器"))
+            return rejectCapture(String(localized: "找不到 Mac 的显示器"))
         }
         // 息屏时先把显示器叫醒再采集，否则 ScreenCaptureKit 找不到它。等的这会儿可能又来了新请求或断了。
         await earlyWake.value
@@ -1265,7 +1268,7 @@ extension RemoteHostConnection {
             }
             guard isCurrentRequest() else { return }
             guard let window = environment.window(windowID) else {
-                return reject(.captureFailed, String(localized: "找不到要看的窗口，它可能已经关闭或挪到了别的桌面"))
+                return rejectCapture(String(localized: "找不到要看的窗口，它可能已经关闭或挪到了别的桌面"))
             }
             display = window.display
             windowTitle = window.title
@@ -1381,7 +1384,9 @@ extension RemoteHostConnection {
                 DispatchQueue.main.async {
                     MainActor.assumeIsolated {
                         AppLogger.info("远程桌面采集停止：\(error?.localizedDescription ?? "无错误")", category: RemoteLog.category)
-                        self?.stopDesktop(channel: channel, notify: true, reason: String(localized: "Mac 上的屏幕采集已停止"))
+                        guard let self else { return }
+                        let reason = self.server.desktopEnvironment.captureFailureMessage(String(localized: "Mac 上的屏幕采集已停止"))
+                        self.stopDesktop(channel: channel, notify: true, reason: reason)
                     }
                 }
             })
@@ -1430,7 +1435,7 @@ extension RemoteHostConnection {
             } catch {
                 guard desktops[channel]?.streamer === streamer else { return }
                 stopDesktop(channel: channel, notify: false)
-                reject(.captureFailed, String(localized: "Mac 上的屏幕采集无法启动：\(error.localizedDescription)"))
+                rejectCapture(String(localized: "Mac 上的屏幕采集无法启动：\(error.localizedDescription)"))
                 return
             }
             guard desktops[channel]?.streamer === streamer, !isClosed else {

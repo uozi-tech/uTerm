@@ -21,6 +21,7 @@ nonisolated struct RemoteCaptureOptions: Equatable, Sendable {
 /// 其余（服务端、连接、发送端、编码、链路）与生产完全同一份代码。
 struct RemoteDesktopEnvironment {
     var isEnabled: @MainActor () -> Bool
+    var thermalState: @MainActor () -> ProcessInfo.ThermalState = { .nominal }
     /// 两项授权查询是 async：系统要同步问 tccd，各 15–40 ms，`live` 放到后台线程跑。
     var screenCaptureAuthorized: @MainActor () async -> Bool
     var canPostEvents: @MainActor () async -> Bool
@@ -138,6 +139,7 @@ struct RemoteDesktopEnvironment {
     static func live(settings: RemoteControlSettings) -> RemoteDesktopEnvironment {
         RemoteDesktopEnvironment(
             isEnabled: { settings.isDesktopEnabled },
+            thermalState: { ProcessInfo.processInfo.thermalState },
             screenCaptureAuthorized: { await RemoteDesktopPermissions.screenCaptureGranted() },
             canPostEvents: { await RemoteDesktopPermissions.postEventsGranted() },
             display: { requested in RemoteDesktopEnvironment.display(id: requested ?? CGMainDisplayID()) },
@@ -238,6 +240,14 @@ struct RemoteDesktopEnvironment {
     }
 
     var supportsChroma444: Bool { makeStreamSource != nil }
+
+    /// 紧急休眠时系统可能只报告找不到采集目标。保留原原因，按故障发生时被控 Mac 的热状态补充提示。
+    @MainActor
+    func captureFailureMessage(_ reason: String) -> String {
+        guard thermalState() == .critical else { return reason }
+        let hint = String(localized: "Mac 温度过高，系统可能会让显示器休眠。请保持通风，等 Mac 降温后重试。")
+        return reason + "\n\n" + hint
+    }
 
     @MainActor
     func buildSource(display: RemoteDesktopDisplay, width: Int, height: Int,
