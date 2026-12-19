@@ -1021,7 +1021,8 @@ nonisolated final class ScreenCaptureFrameSource: NSObject, RemoteDesktopFrameSo
             if let error {
                 AppLogger.info("远程桌面：采集的\(label)没改成：\(error.localizedDescription)", category: RemoteLog.category)
             }
-            self?.queue.async { self?.finishChange(streamID: streamID) }
+            guard let self else { return }
+            queue.async { self.finishChange(streamID: streamID) }
         }
         switch change {
         case .configuration(let sourceRect, _):

@@ -608,7 +608,8 @@ nonisolated final class ProxyMetalPresenter: @unchecked Sendable {
             // 从直接显示换回 Metal：新画面上屏了再藏，中间不闪。
             isDirect = false
             drawable.addPresentedHandler { [weak self] _ in
-                self?.renderQueue.async { self?.hideDirectLayer() }
+                guard let self else { return }
+                renderQueue.async { self.hideDirectLayer() }
             }
         }
         cmd.present(drawable)

@@ -1825,7 +1825,7 @@ final class ProxyCanvasView: NSView {
                         ctx.duration = 0.14
                         self.hoverPill.animator().alphaValue = 0
                     }, completionHandler: {
-                        Task { @MainActor [weak self] in self?.hoverPill.isHidden = true }
+                        Task { @MainActor in self.hoverPill.isHidden = true }
                     })
                 }
             }

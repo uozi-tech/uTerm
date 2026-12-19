@@ -2102,8 +2102,8 @@ nonisolated final class RemoteDesktopStreamer: @unchecked Sendable {
                     }
                     if self.chromeRetries < shouldRetryOnNil {
                         self.chromeRetries += 1
-                        self.link.queue.asyncAfter(deadline: .now() + .milliseconds(Self.buttonRetryMillis)) { [weak self] in
-                            self?.refreshWindowChrome()
+                        self.link.queue.asyncAfter(deadline: .now() + .milliseconds(Self.buttonRetryMillis)) {
+                            self.refreshWindowChrome()
                         }
                     }
                     return
@@ -2130,8 +2130,8 @@ nonisolated final class RemoteDesktopStreamer: @unchecked Sendable {
                 if self.sendsPopups, state.isFullScreen != true, state.buttons == nil {
                     if self.chromeRetries < Self.buttonRetryLimit {
                         self.chromeRetries += 1
-                        self.link.queue.asyncAfter(deadline: .now() + .milliseconds(Self.buttonRetryMillis)) { [weak self] in
-                            self?.refreshWindowChrome()
+                        self.link.queue.asyncAfter(deadline: .now() + .milliseconds(Self.buttonRetryMillis)) {
+                            self.refreshWindowChrome()
                         }
                     }
                 } else {

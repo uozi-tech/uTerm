@@ -816,7 +816,7 @@ enum RemoteWindowStage {
         let target = visible.map { inPlaceFrame(window: entry.bounds, fit: fit, visible: $0) }
             ?? CGRect(origin: entry.bounds.origin, size: CGSize(width: fit.width.rounded(), height: fit.height.rounded()))
         let moves = target.origin != entry.bounds.origin
-        return await Task.detached(priority: .userInteractive) {
+        return await Task.detached(priority: .high) {
             RemoteDesktopWindows.quickResize(id: id, frame: target, moves: moves)
         }.value
     }

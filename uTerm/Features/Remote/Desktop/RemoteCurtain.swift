@@ -1,5 +1,6 @@
 import AppKit
 import Carbon.HIToolbox
+@preconcurrency import CoreFoundation
 import CoreGraphics
 import Foundation
 import os
