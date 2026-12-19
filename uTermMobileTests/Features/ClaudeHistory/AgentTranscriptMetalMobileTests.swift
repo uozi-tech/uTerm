@@ -142,51 +142,97 @@ extension AgentTranscriptMetalMobileTests {
         }
     }
 
-    /// 命令的气泡宽里只多留 1 点：两端用得到的字号、各种字都得画成一行。
-    func testCommandBubblesStayOnOneLineAtEverySize() async throws {
-        let commands = ["go test ./internal/order/...", "/review", "ls -la", "npm run build", "WWWWWWWW", "@mmmmmm%", "W @ % W",
-                        "git commit -m 修登录超时", "说明：先看日志。", "echo 完成！", "（见上）", "「引用」", "看，", "echo 🚀 done 👨‍👩‍👧‍👦", "🎉", "iiiiillll....", "a", "fi fl ffi => != ->",
-                        "kubectl -n prod rollout restart deployment/shop-api"]
-        // 会话记录跟着「文字大小」，聊天是 15 按同样的比例放缩（出小数）。
+    /// 会话记录跟着「文字大小」，聊天是 15 按同样的比例放缩（出小数）：全部档位。
+    private static let bodySizes: [CGFloat] = {
         let categories: [UIContentSizeCategory] = [.extraSmall, .small, .medium, .large, .extraLarge, .extraExtraLarge,
                                                    .extraExtraExtraLarge, .accessibilityMedium, .accessibilityLarge,
                                                    .accessibilityExtraLarge, .accessibilityExtraExtraLarge,
                                                    .accessibilityExtraExtraExtraLarge]
-        let sizes = categories.flatMap { category in
+        return Set(categories.flatMap { category in
             let traits = UITraitCollection(preferredContentSizeCategory: category)
             return [MarkdownDocumentStyle.BodySize.dynamicType, .scaled(15)].map { size in
                 var style = MarkdownDocumentStyle.transcript
                 style.bodySize = size
                 return style.bodySize(in: traits)
             }
+        }).sorted()
+    }()
+
+    /// 气泡里会写的话：行内代码在句首、句中、句尾，挨着空格、汉字、全角标点；粗斜体、链接、列表、几行的；没有标记的长短句。
+    private static let bubbleTexts = [
+        "`ls -la` 看一下", "`ls -la`看一下", "看一下 `ls -la`", "看一下`ls -la`", "用 `go test` 和 `go vet`", "用`go test`和`go vet`",
+        "先跑，`go vet`，再说", "（`go vet`）", "run `go test` and `go vet`", "改 `a。` 再看", "中文`代码。`后面", "`好。`", "a `b` c `d` e `f`",
+        "**加粗** 和 `code`", "**`code`** 后面", "**先看 `日志。`**", "看 **粗。** `x`", "**整句加粗，结尾也是。**",
+        "*slanted words in a longer sentence* 和 `x`", "[链接](https://example.com) 和 `x`", "改 `snake_case` 和 snake_case", "`👍` 和 👍 `x`", "***both slanted and bold words here*** `x`", "看 `a`\n`ls -la`", "看 `a`\n`b`\n`ls -la`", "看 a 文\n`ls -la` 再看", "汉字 a\n**`ls -la`** 再看", "有汉字。\n`ls -la`", "- 汉字\n`ls -la`",
+        "- 跑 `go test`", "- `go test`", "1. 看 `日志。`", "- 一项\n  续行 `说明，`", "- 没有代码，有句号。",
+        "第一行\n`go test` 在第二行的开头，长一些", "看 `a`\n再看 `先看日志。`",
+        "好", "ok", "👍", "看一下 👨‍👩‍👧‍👦 这个", "AVAVA To Wa fifi ffl", "iiiiillll....", "app-3.service 重启了几次？", "const x = 1; // 数一下",
+        "Überprüfung läuft", "ありがとう、確認します。", "감사합니다 확인할게요", "¿Qué pasó aquí?", "「引号」和（括号）——破折号……",
+        "节点 3 的负载偏高，帮我看看日志，再 grep 一下 timeout，重启 app-3.service 之前先告诉我。",
+        "The quick brown fox jumps over the lazy dog, then it runs away from the angry farmer.",
+    ] + "。，！？；：）」".flatMap { ["看一下\($0)", "看 `ls`\($0)", "看 `ls\($0)`", "看 `先看日志\($0)`"] }
+
+    /// 哪几条按算好的宽画会比放宽到底多折行：每条前后夹一个记号，比两种宽下记号之间的距离。一次只放一屏：没露出来的
+    /// 核心只估个高度。
+    private func wrapped(_ items: [(text: String, kind: AgentTranscriptItem.Kind)], size: CGFloat,
+                         width: @escaping @Sendable (String) -> Int) async throws -> [String] {
+        var early: [String] = []
+        for start in stride(from: 0, to: items.count, by: 6) {
+            early += try await wrappedOnOneScreen(Array(items[start..<min(start + 6, items.count)]), size: size, width: width)
         }
-        for size in sizes as [CGFloat] {
+        return early
+    }
+
+    private func wrappedOnOneScreen(_ items: [(text: String, kind: AgentTranscriptItem.Kind)], size: CGFloat,
+                                    width: @escaping @Sendable (String) -> Int) async throws -> [String] {
+        func gaps(_ width: @escaping @Sendable (String) -> Int) async throws -> [CGFloat] {
             var style = MarkdownDocumentStyle.transcript
             style.bodySize = .points(size)
             style.columnWidth = nil
             var labels = AgentTranscriptDocument.Labels.current
-            labels.codeBubbleWidth = { AgentTranscriptArtDrawing.codeBubbleWidth($0, bodySize: size) }
-            // 末尾垫一段：核心给文档最后一块多留一截高。
-            let rows = AgentTranscriptLayout(items: commands.enumerated().map {
-                AgentTranscriptItem(id: "c\($0.offset)", kind: .command($0.element))
-            } + [AgentTranscriptItem(id: "end", kind: .assistantText("完"))]).rows
-            let markdown = AgentTranscriptDocument(rows: rows, labels: labels).markdown
-            let frame = CGRect(x: 0, y: 0, width: 2_400, height: 800)
+            labels.bubbleWidth = width
+            labels.codeBubbleWidth = width
+            let rows = AgentTranscriptLayout(items: items.enumerated().flatMap { index, item in
+                [AgentTranscriptItem(id: "m\(index)", kind: .assistantText("〖\(index)〗")), AgentTranscriptItem(id: "u\(index)", kind: item.kind)]
+            } + [AgentTranscriptItem(id: "end", kind: .assistantText("〖\(items.count)〗"))]).rows
+            let frame = CGRect(x: 0, y: 0, width: 2_700, height: 2_600)
             let (window, host) = MobileProbeWindow.make(size: frame.size, rootView: Color.clear)
             defer { MobileProbeWindow.close(window) }
             let view = AgentTranscriptMetalView(frame: frame, style: style)
             host.view.addSubview(view)
             host.view.layoutIfNeeded()
-            view.setMarkdown(markdown, isNewDocument: true, scrollsToEnd: false)
+            view.setMarkdown(AgentTranscriptDocument(rows: rows, labels: labels).markdown, isNewDocument: true, scrollsToEnd: false)
             await waitUntil { view.frameIsCurrent }
-            let heights = try commands.map { command in
-                try XCTUnwrap(view.pageRectForTesting(ofText: "`\(command)`"), command).height
+            let marks = try (0...items.count).map { try XCTUnwrap(view.pageRectForTesting(ofText: "〖\($0)〗")).minY }
+            XCTAssertLessThan(try XCTUnwrap(marks.last), view.bounds.height, "\(size) 号：一屏放不下")
+            return zip(marks.dropFirst(), marks).map { $0 - $1 }
+        }
+        let fitted = try await gaps(width), loose = try await gaps { _ in 4_000 }
+        return items.indices.filter { fitted[$0] > loose[$0] + 1 }.map { items[$0].text }
+    }
+
+    /// 你说的话的气泡贴着字宽，哪种写法、两端用得到的哪个字号都不该因此多折一行。
+    func testUserBubblesDoNotWrapEarly() async throws {
+        for size in Self.bodySizes {
+            let early = try await wrapped(Self.bubbleTexts.map { ($0, .userText($0)) }, size: size) {
+                AgentTranscriptArtDrawing.bubbleWidth($0, bodySize: size)
             }
-            let line = try XCTUnwrap(heights.min())
-            print(String(format: "[command-lines] %.2f 号：一行 %.1f，最高 %.1f", size, line, heights.max() ?? 0))
-            for (command, height) in zip(commands, heights) {
-                XCTAssertLessThan(height, line + size, "\(size) 号：\(command) 折行了")
+            print(String(format: "[bubble-lines] %.2f 号：%d 条，多折行的：", size, Self.bubbleTexts.count), early)
+            XCTAssertEqual(early, [], "\(size) 号")
+        }
+    }
+
+    /// 命令的气泡宽里只多留 1 点：一样不能折。
+    func testCommandBubblesStayOnOneLineAtEverySize() async throws {
+        let commands = ["go test ./internal/order/...", "/review", "ls -la", "npm run build", "WWWWWWWW", "@mmmmmm%", "W @ % W",
+                        "git commit -m 修登录超时", "说明：先看日志。", "echo 完成！", "（见上）", "「引用」", "看，", "echo 🚀 done 👨‍👩‍👧‍👦", "🎉",
+                        "iiiiillll....", "a", "fi fl ffi => != ->", "kubectl -n prod rollout restart deployment/shop-api"]
+        for size in Self.bodySizes {
+            let early = try await wrapped(commands.map { ($0, .command($0)) }, size: size) {
+                AgentTranscriptArtDrawing.codeBubbleWidth($0, bodySize: size)
             }
+            print(String(format: "[command-lines] %.2f 号：多折行的：", size), early)
+            XCTAssertEqual(early, [], "\(size) 号")
         }
     }
 

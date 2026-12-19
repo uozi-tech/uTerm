@@ -16,7 +16,7 @@ enum AgentTranscriptArtDrawing {
     /// 子代理入口、计划清单缩进到标题文字下面。
     fileprivate static var detailIndent: CGFloat { style.detailIndent }
 
-    /// 你说的话贴身要多宽（点）：每一行按画出来的样子量，取最宽的，多给几点不让最后一个字因为舍入折下去。
+    /// 你说的话贴身要多宽（点）：每一行按画出来的样子量，取最宽的，多给 1 点不让最后一个字因为舍入折下去。
     /// 长消息（贴进来的日志）、有代码块或表格的不量，给一个大数，核心按一栏能给的最宽画（1500 字节以上不量）。
     /// `bodySize`：文档的正文字号（聊天的比会话记录的小）。
     nonisolated static func bubbleWidth(_ text: String, bodySize: CGFloat) -> Int {
@@ -27,9 +27,15 @@ enum AgentTranscriptArtDrawing {
         // 列表项下面接着写的几行也跟着缩进；隔了空行、又顶格写的是新的一段，不缩。
         var indent: CGFloat = 0
         var afterBlank = false
+        var paragraph: [Line] = []
+        func endParagraph() {
+            widest = max(widest, width(of: paragraph, font: font) + 1)
+            paragraph.removeAll(keepingCapacity: true)
+        }
         for line in text.split(separator: "\n", omittingEmptySubsequences: false) {
             guard line.utf8.contains(where: { $0 != 0x20 && $0 != 0x09 && $0 != 0x0D }) else {
                 afterBlank = true
+                endParagraph()
                 continue
             }
             guard let item = listItem(line) else { return full }
@@ -39,13 +45,15 @@ enum AgentTranscriptArtDrawing {
                 indent = 0
             }
             afterBlank = false
+            if item.depth > 0 { endParagraph() }
             if mayHaveMarkup(item.text) {
-                guard let width = markedWidth(String(item.text), bodySize: bodySize, font: font) else { return full }
-                widest = max(widest, indent + width)
+                guard let line = markedLine(item.text, indent: indent, bodySize: bodySize, font: font) else { return full }
+                paragraph.append(line)
             } else {
-                widest = max(widest, indent + width(String(item.text), font) + 2)
+                paragraph.append(Line(text: item.text, indent: indent))
             }
         }
+        endParagraph()
         return min(Int(widest.rounded(.up)), full)
     }
 
@@ -53,13 +61,9 @@ enum AgentTranscriptArtDrawing {
     nonisolated static func codeBubbleWidth(_ command: String, bodySize: CGFloat) -> Int {
         let font = TranscriptFont.monospacedSystemFont(ofSize: bodySize * 0.9, weight: .regular)
         let room = codeRoom(command, font: font, bodySize: bodySize)
-        // 命令在行首：核心只在前面有字时才给代码前面留空；后面那一份在行尾也算进行宽，不能省。照核心的样子挂在最后一个字上量：
-        // 挂了它，行末的全角标点就不收掉半边空，分开加会少量半个字、折成两行。
+        // 命令在行首：核心只在前面有字时才给代码前面留空；后面那一份在行尾也算进行宽，不能省。
         let drawn = NSMutableAttributedString(string: command, attributes: [.font: font])
-        if let last = command.last {
-            let length = String(last).utf16.count
-            drawn.addAttribute(.kern, value: room.after, range: NSRange(location: drawn.length - length, length: length))
-        }
+        keep(room.after, afterLastOf: drawn)
         return min(Int(drawn.size().width.rounded(.up)) + 1, 4000)
     }
 
@@ -118,32 +122,79 @@ enum AgentTranscriptArtDrawing {
         return false
     }
 
-    /// 带行内标记的一行画出来多宽：标记本身不算，加粗按粗体、行内代码按等宽字加两边的留白。拿不准的（图、跨行的行内代码）为 nil。
-    private nonisolated static func markedWidth(_ line: String, bodySize: CGFloat, font: TranscriptFont) -> CGFloat? {
+    /// 一段里的一行。`drawn`：带行内标记的，画出来的字；没有标记的为 nil，按原文量。
+    private nonisolated struct Line {
+        var text: Substring
+        var drawn: NSAttributedString?
+        var indent: CGFloat
+        var startsWithCode = false
+    }
+
+    /// 一段里最宽的一行多宽。一般一行一行量；有一行接在别的行下面、又以代码开头时整段排一次：核心把代码前面的留空挂在换行符上，
+    /// 上面几行的汉字就隔着它和代码留出中英文之间的空。
+    private nonisolated static func width(of paragraph: [Line], font: TranscriptFont) -> CGFloat {
+        guard paragraph.dropFirst().contains(where: \.startsWithCode) else {
+            return paragraph.reduce(0) { max($0, $1.indent + ($1.drawn?.size().width ?? width(String($1.text), font))) }
+        }
+        let whole = NSMutableAttributedString()
+        let ranges = paragraph.map { line in
+            if whole.length > 0 {
+                whole.append(NSAttributedString(string: "\n", attributes: [.font: font]))
+                // 留多少不影响下一行多宽，挂没挂才影响。
+                if line.startsWithCode { keep(1, afterLastOf: whole) }
+            }
+            let start = whole.length
+            whole.append(line.drawn ?? NSAttributedString(string: String(line.text), attributes: [.font: font]))
+            return CFRange(location: start, length: whole.length - start)
+        }
+        let typesetter = CTTypesetterCreateWithAttributedString(whole)
+        return zip(paragraph, ranges).reduce(0) { widest, line in
+            max(widest, line.0.indent + CTLineGetTypographicBounds(CTTypesetterCreateLine(typesetter, line.1), nil, nil, nil))
+        }
+    }
+
+    /// 带行内标记的一行画出来的字：标记本身不算，加粗、斜体按各自的字体，行内代码按等宽字、两边留空。拿不准的（图、跨行的
+    /// 行内代码）为 nil。
+    private nonisolated static func markedLine(_ text: Substring, indent: CGFloat, bodySize: CGFloat, font: TranscriptFont) -> Line? {
         let options = AttributedString.MarkdownParsingOptions(
             allowsExtendedAttributes: false, interpretedSyntax: .inlineOnlyPreservingWhitespace,
             failurePolicy: .returnPartiallyParsedIfPossible)
-        guard let parsed = try? AttributedString(markdown: line, options: options) else { return nil }
+        guard let parsed = try? AttributedString(markdown: String(text), options: options) else { return nil }
         let bold = TranscriptFont.systemFont(ofSize: bodySize, weight: .semibold)
         let mono = TranscriptFont.monospacedSystemFont(ofSize: bodySize * 0.9, weight: .regular)
-        var rooms: CGFloat = 2
-        // 整行一次量：一段一段地量，每段都要重建一次排版。
         let drawn = NSMutableAttributedString()
+        var startsWithCode = false
         for run in parsed.runs {
             if run.imageURL != nil { return nil }
             let piece = String(parsed.characters[run.range]), intent = run.inlinePresentationIntent ?? []
             if intent.contains(.code) {
                 let room = codeRoom(piece, font: mono, bodySize: bodySize)
-                // 一行开头的代码前面不留空（核心只在前面有字时留）。
-                rooms += room.after + (drawn.length == 0 ? 0 : room.before)
+                // 核心只在前面有字时才给代码前面留空，挂在那个字上。
+                if drawn.length == 0 { startsWithCode = true }
+                keep(room.before, afterLastOf: drawn)
                 drawn.append(NSAttributedString(string: piece, attributes: [.font: mono]))
+                keep(room.after, afterLastOf: drawn)
             } else {
                 if piece.containsBytes("`") { return nil }
-                // 斜体和正体差不到 1 点，按正体量。
-                drawn.append(NSAttributedString(string: piece, attributes: [.font: intent.contains(.stronglyEmphasized) ? bold : font]))
+                let upright = intent.contains(.stronglyEmphasized) ? bold : font
+                drawn.append(NSAttributedString(string: piece, attributes: [
+                    .font: intent.contains(.emphasized) ? italic(upright) : upright]))
             }
         }
-        return drawn.size().width + rooms
+        return Line(text: text, drawn: drawn, indent: indent, startsWithCode: startsWithCode)
+    }
+
+    private nonisolated static func italic(_ font: TranscriptFont) -> TranscriptFont {
+        CTFontCreateCopyWithSymbolicTraits(font, 0, nil, .traitItalic, .traitItalic).map { $0 as TranscriptFont } ?? font
+    }
+
+    /// 在已有的最后一个字后面留空，照核心的样子挂在字上（`set_kern`），不另外加：挂了它，这个字和后面的字之间不再收紧，
+    /// 行末的全角标点也不收掉半边空。分开加会少量几点到半个字，折成两行。
+    private nonisolated static func keep(_ room: CGFloat, afterLastOf drawn: NSMutableAttributedString) {
+        guard drawn.length > 0 else { return }
+        let end = drawn.length - 1
+        let start = end > 0 && UTF16.isTrailSurrogate(drawn.mutableString.character(at: end)) ? end - 1 : end
+        drawn.addAttribute(.kern, value: room, range: NSRange(location: start, length: drawn.length - start))
     }
 
     private nonisolated static func width(_ text: String, _ font: TranscriptFont) -> CGFloat {
