@@ -491,6 +491,9 @@ struct WelcomeView: View {
             openServer(profile)
         case .openTerminalWindow:
             openTerminalWindow(profile)
+        case .openCode:
+            // 这台主机的 Code 窗口（每台主机一扇，开着就带到前台）。
+            CodeWindowRouter.shared.showCode(.server(profile.id), hostName: profile.name)
         case .openSFTP:
             openSFTP(profile)
         case .togglePin:

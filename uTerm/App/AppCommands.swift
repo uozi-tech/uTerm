@@ -17,10 +17,15 @@ struct NewWelcomeWindowCommands: Commands {
             }
             .keyboardShortcut("n", modifiers: [.command, .shift])
 
+            // 这台 Mac 的 Code 窗口（每台主机一扇，开着就带到前台）。
+            Button(CodeTabButton.title) {
+                CodeWindowRouter.shared.showCode(.local)
+            }
+
             Divider()
-            // 控制台在本机终端窗口的 Code 标签页里（侧栏顶上一组）。
+            // 控制台在这台 Mac 的 Code 窗口里（侧栏顶上一组）。
             Button("打开控制台") {
-                LocalShellWindowRouter.shared.showConsole { openWindow(value: $0) }
+                CodeWindowRouter.shared.showConsole()
             }
             .keyboardShortcut("k", modifiers: [.command, .option])
         }

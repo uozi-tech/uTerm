@@ -90,7 +90,7 @@ struct TerminalArea: View {
                  })
     }
 
-    /// Code 标签页：右边的终端就是普通的终端面板（连接中 / 失败 / 主机密钥确认都照旧）。
+    /// Code（SSH 主机的 Code 窗口里）：右边的终端就是普通的终端面板（连接中 / 失败 / 主机密钥确认都照旧）。
     private func codeTab(_ code: CodeTabModel, tabID: UUID, serverID: UUID, profiles: [UUID: ServerProfile],
                          profileCount: Int, background: Color) -> some View {
         let container = modelContext.container
@@ -117,7 +117,7 @@ struct TerminalArea: View {
         }
     }
 
-    /// Code 标签页右边的终端面板。
+    /// Code 右边的终端面板。
     @ViewBuilder
     private func codeTabTerminal(_ terminal: any CodeTabTerminal, ended: Bool, profiles: [UUID: ServerProfile],
                                  profileCount: Int, background: Color) -> some View {
@@ -131,9 +131,10 @@ struct TerminalArea: View {
         }
     }
 
-    /// Code 标签页的标题。一个窗口里可能有几台主机时（终端窗口）带上主机名。「Code」是名字，五种语言都不翻译。
+    /// Code 的名字。「Code」是名字，五种语言都不翻译。
     static let codeTabBaseTitle = "Code"
 
+    /// 带主机名的「Code · 主机」（Code 窗口的标题）。
     static func codeTabTitle(hostName: String?, showsHost: Bool) -> String {
         guard showsHost, let hostName, !hostName.isEmpty else { return codeTabBaseTitle }
         return "\(codeTabBaseTitle) · \(hostName)"
@@ -155,17 +156,9 @@ struct TerminalArea: View {
                            showsHost: Bool = false) -> UPaneTabDescriptor {
         let pane = tab.payload
         if let code = pane.codeTab {
+            // Code 窗口不画标签条，这一枚只在窗口标题之类的地方用到名字。
             let hostName = profiles[pane.serverProfileID]?.name ?? code.hostName
-            let running = code.runningCount
-            let help = running > 0
-                ? "\(codeTabTitle(hostName: hostName, showsHost: true))\n"
-                    + String(localized: "\(running) 个会话正在运行", comment: "Code 标签页收起的侧栏上：在跑的会话个数")
-                : codeTabTitle(hostName: hostName, showsHost: true)
-            // 不放图标（同终端标签）：「Code」这个名字已经说明了，图标只占地方。
-            // 绿点一直在：和旁边终端标签的圆点对齐，也不因会话结束而跳。
-            return UPaneTabDescriptor(title: codeTabTitle(hostName: hostName, showsHost: showsHost),
-                                      leadingDot: UD.success,
-                                      help: help)
+            return UPaneTabDescriptor(title: codeTabTitle(hostName: hostName, showsHost: showsHost), leadingDot: UD.success)
         }
         if let buffer = pane.fileBuffer {
             return UPaneTabDescriptor(title: buffer.displayName,
@@ -233,7 +226,7 @@ struct TerminalArea: View {
     }
 }
 
-/// 工作区窗口终端区卡片顶上的标签条：每个标签取它活动窗格的样子；后面是「＋」（点一下开同一台主机，按住出 Code），
+/// 工作区窗口终端区卡片顶上的标签条：每个标签取它活动窗格的样子；后面是「＋」（点一下开同一台主机，按住出「打开 Code」），
 /// 右端是分屏按钮。终端窗口的标签条在标题栏里，见 `TerminalWindowTitleBar`。
 struct TerminalAreaTabBar: View {
     let windowID: UUID
@@ -255,9 +248,9 @@ struct TerminalAreaTabBar: View {
             },
             onRequestCloseTab: { workspace.requestCloseWindowTab($0) },
             newTab: {
-                // 点一下开同一台；按住出「打开 Code 标签页」。
+                // 点一下开同一台；按住出「打开 Code」。
                 Menu {
-                    Button { openCodeTab() } label: {
+                    Button { openCode() } label: {
                         Label(CodeTabButton.title, systemImage: CodeTabButton.icon)
                     }
                 } label: {
@@ -265,7 +258,7 @@ struct TerminalAreaTabBar: View {
                 } primaryAction: {
                     workspace.openServer(profileID: server.id, title: server.name)
                 }
-                .terminalNewTabMenuStyle(help: "新建终端标签页（⌘T）· 按住打开 Code 标签页")
+                .terminalNewTabMenuStyle(help: "新建终端标签页（⌘T）· 按住打开 Code")
             },
             trailing: {
                 WSIconButton(systemName: "rectangle.split.2x1", help: String(localized: "向右分屏")) {
@@ -277,11 +270,9 @@ struct TerminalAreaTabBar: View {
             })
     }
 
-    /// 开当前窗格所在主机的 Code 标签页（一个窗格都没有就是本窗口绑定的那台）。
-    private func openCodeTab() {
-        let names = Dictionary(profiles.map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first })
-        let fallback = server.name
-        workspace.openCodeTabFromActivePane(fallbackServerID: server.id) { id in names[id] ?? fallback }
+    /// 开当前窗格所在主机的 Code 窗口（一个窗格都没有就是本窗口绑定的那台）。
+    private func openCode() {
+        WorkspaceCodeEntry.open(workspace: workspace, fallback: server, profiles: profiles)
     }
 }
 
@@ -302,14 +293,16 @@ struct SSHTerminalTabMenu: View {
         }
     }
 
-    /// 「历史会话…」：切到（没有就新开）这台主机的 Code 标签页，定位到这个终端所在的目录。文件标签、Code 标签页没有。
+    /// 「历史会话…」：打开（已经开着就带到前台）这台主机的 Code 窗口，列表定位到这个终端所在的目录。文件标签没有。
     private func claudeHistoryAction(_ tab: TerminalTab) -> (() -> Void)? {
         let pane = tab.payload
         // Provider 的目标没有 SSH，读不了编码工具的记录。
         guard pane.isTerminal, !pane.isProviderTerminal else { return nil }
-        let workspace = self.workspace
         let hostName = profiles[pane.serverProfileID]?.name ?? pane.tabTitle ?? ""
-        return { workspace.showCodeTab(for: pane, hostName: hostName) }
+        return {
+            CodeWindowRouter.shared.showCode(.server(pane.serverProfileID),
+                                             directory: WorkspaceModel.codeDirectory(of: pane), hostName: hostName)
+        }
     }
 }
 
@@ -371,9 +364,21 @@ struct TerminalTabContextMenu: View {
     }
 }
 
-/// 「打开 Code 标签页」这一项的标题与图标：「＋」菜单、标签右键菜单、命令面板共用。每台主机只有一个 Code 标签页：
-/// 还没有就新开，已经开着就切过去，所以叫「打开」不叫「新建」。
+/// 「打开 Code」这一项的标题与图标：「＋」菜单、命令面板、欢迎窗口共用。每台主机只有一扇 Code 窗口：
+/// 还没有就新开，已经开着就带到前台，所以叫「打开」不叫「新建」。
 enum CodeTabButton {
     static let icon = "chevron.left.forwardslash.chevron.right"
-    static var title: String { String(localized: "打开 Code 标签页") }
+    static var title: String { String(localized: "打开 Code") }
+}
+
+/// 工作区窗口里「打开 Code」：开当前终端所在主机的 Code 窗口，「新会话」的目录、列表定位到那个终端的当前目录。
+@MainActor
+enum WorkspaceCodeEntry {
+    static func open(workspace: WorkspaceModel, fallback server: ServerProfile, profiles: [ServerProfile]) {
+        let front = workspace.terminalTabs.activePane?.payload
+        let serverID = front?.serverProfileID ?? server.id
+        let name = profiles.first { $0.id == serverID }?.name ?? server.name
+        CodeWindowRouter.shared.showCode(.server(serverID), directory: front.flatMap(WorkspaceModel.codeDirectory(of:)),
+                                         hostName: name)
+    }
 }

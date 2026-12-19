@@ -6,7 +6,7 @@ import AppKit
 import UIKit
 #endif
 
-/// Code 标签页的会话记录：通用的 Metal 文档宿主（`MarkdownDocumentView`，两端各一个、接口相同）配上记录自己的几样，
+/// Code 的会话记录：通用的 Metal 文档宿主（`MarkdownDocumentView`，两端各一个、接口相同）配上记录自己的几样，
 /// 两端共用这一份：样子（`MarkdownDocumentStyle.transcript`）、宿主画的行内图（工具行、思考、最上最下那一行，
 /// `AgentTranscriptArtDrawing`；地址经 `artLookup` 认）、点了行内图（`onArt`）、展开收起一行（`replace(_:)`）、
 /// 命中那一条垫的底的圆角。SwiftUI 那一层和协调器在 `AgentTranscriptMetalMessages.swift`。

@@ -304,7 +304,7 @@ final class RemoteMacClient: Identifiable {
         await connect()
         guard state == .connected, let link else { throw connectionFailure }
         guard supportsCodeTabActions else {
-            throw RemoteAttachError.rejected(String(localized: "Mac 上的 uTerm 版本太旧，不支持在 Code 标签页中开会话。请先更新。"))
+            throw RemoteAttachError.rejected(String(localized: "Mac 上的 uTerm 版本太旧，不支持在 Code 中开会话。请先更新。"))
         }
         return try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<UUID, Error>) in
             codeTabActionWaiters[action.requestID] = continuation
@@ -318,7 +318,7 @@ final class RemoteMacClient: Identifiable {
         if let session = result.session {
             waiter.resume(returning: session)
         } else {
-            waiter.resume(throwing: RemoteAttachError.rejected(result.error ?? String(localized: "Mac 上的 Code 标签页没能完成这个操作")))
+            waiter.resume(throwing: RemoteAttachError.rejected(result.error ?? String(localized: "Mac 上的 Code 没能完成这个操作")))
         }
     }
 

@@ -2,8 +2,9 @@ import Network
 import XCTest
 @testable import uTermMobile
 
-/// 接管 Mac 时把 Mac 的 Code 标签页镜像成手机上的 Code 标签页（63 号消息）：里面跑着的会话放进它，不再各开终端标签页；
-/// 会话进出、结束、对上的记录跟着 Mac；接管时点的是它就切过去选中；关手机上的只断开、不再自动开；「结束会话」请 Mac 结束；
+/// 接管 Mac 时把 Mac 的 Code 镜像成手机 Code 页上的这台 Mac（63 号消息）：里面跑着的会话放进它，不再各开终端标签页，
+/// 也不占工作区的标签、不跟着 Mac 的标签顺序排（`slot` 不用）；会话进出、结束、对上的记录跟着 Mac；接管时点的是它就把它选成
+/// Code 页的当前主机、选中那个会话（`revealedCode`，工作区屏据此切到 Code 页）；关手机上的只断开、不再自动开；「结束会话」请 Mac 结束；
 /// Mac 上挪出来的会话成了普通终端标签页；老 Mac 照旧散标签。手机上的「继续」「＋」「重新开始」「移到新标签页」请 Mac 在它的
 /// Code 标签页里做（消息 64，假的发送方记下请求、按用例回复）。
 /// 不连真 Mac：Mac 发来的列表与 Code 标签页直接交给 `RemoteMacClient`（`receiveSessions` / `receiveCodeTabs`）。
@@ -93,31 +94,76 @@ final class CodeTabMirrorTests: XCTestCase {
         XCTAssertEqual(code.title(of: try XCTUnwrap(code.runs.runs.first)), "修登录页", "标题用 Mac 侧栏上的")
         XCTAssertEqual(code.runs.runs.first?.terminal.remote?.sessionID, inCode, "接着 Mac 上那个会话")
         XCTAssertEqual(Set(changes.opened.compactMap { $0.remote?.sessionID }), [shell, inCode], "两个终端都交给工作区屏去连")
-        XCTAssertEqual(ws.activeTab?.terminal?.remote?.sessionID, shell, "Code 标签页开在后台")
-        XCTAssertEqual(ws.panes[0].tabIDs.count, 2)
-        XCTAssertEqual(ws.panes[0].tabIDs.last, code.id, "排在 Mac 上它的位置（shell 之后）")
+        XCTAssertEqual(ws.activeTab?.terminal?.remote?.sessionID, shell, "工作区前台是点的那个终端")
+        XCTAssertNil(changes.revealedCode, "点的不是 Code 里的：不切到 Code 页")
+        XCTAssertEqual(ws.panes[0].tabIDs.count, 1, "Code 不占工作区的标签（老 Mac 报的 slot 也不用）")
+        XCTAssertEqual(ws.codes.map(\.id), [code.id], "放在 Code 页上")
         XCTAssertNil(ws.existing(remote: MRemoteSource(client: client, sessionID: inCode)))
-        XCTAssertEqual(ws.remoteTerminal(MRemoteSource(client: client, sessionID: inCode))?.tabID, code.id)
+        let found = try XCTUnwrap(ws.remoteTerminal(MRemoteSource(client: client, sessionID: inCode)))
+        XCTAssertEqual(found.tabID, code.id)
+        XCTAssertTrue(found.code === code)
 
         // 同一份再推一次：什么都不动。
         let again = follow(ws, client)
         XCTAssertTrue(again.opened.isEmpty)
         XCTAssertTrue(again.removed.isEmpty)
+        XCTAssertTrue(again.removedCodes.isEmpty)
     }
 
-    /// 接管时点的就是 Code 标签页里的会话（Mac 面板上点那一行）：切到 Code 标签页、详情换成它，不抢别的。
+    /// 接管时点的就是 Code 里的会话（Mac 面板上点那一行）：把它选成 Code 页的当前主机、详情换成它，工作区不动。
     func testTakeoverFocusedOnARunShowsTheCodeTabWithThatRun() throws {
         let ws = MobileWorkspace()
         let client = macClient()
         let (shell, a, b) = (UUID(), UUID(), UUID())
         mac(client, sessions: [shell, a, b], codeTabs: [codeTab(runs: [run(a), run(b)], slot: 0, selected: a)])
-        _ = ws.takeOver(MRemoteTakeover(client: client, sessionIDs: [shell, a, b], focus: b,
-                                        order: client.sessions.macTabOrder))
+        let other = ws.openHistory(ClaudeHistoryTab(pairedMac: macClient()))
+        let changes = ws.takeOver(MRemoteTakeover(client: client, sessionIDs: [shell, a, b], focus: b,
+                                                  order: client.sessions.macTabOrder))
         let code = try code(ws, client)
-        XCTAssertEqual(ws.activeTab?.id, code.id)
+        XCTAssertTrue(changes.revealedCode === code, "工作区屏据此切到 Code 页")
+        XCTAssertTrue(ws.activeCode === code, "选成 Code 页的当前主机")
         XCTAssertEqual(code.runs.focusedID, b, "点的是 b：不照 Mac 那边看着的 a")
         XCTAssertEqual(code.runs.focused?.showsTerminal, true)
-        XCTAssertEqual(ws.panes[0].tabIDs.first, code.id, "slot 0：排在 shell 前面")
+        XCTAssertEqual(ws.panes[0].tabIDs.count, 1, "工作区里只有 shell")
+        other.close()
+    }
+
+    /// Mac 面板上点的是 Code 那一行、接管落在别的终端上（Code 里一个会话都没有）：照样把这台 Mac 的 Code 选成当前主机。
+    /// 后台跟进开出来的不抢 Code 页的当前主机。
+    func testTakeoverRevealingCodeSelectsTheMacsCodeEvenWithoutRuns() throws {
+        let ws = MobileWorkspace()
+        let client = macClient()
+        let shell = UUID()
+        let mine = ws.openHistory(ClaudeHistoryTab(pairedMac: macClient()))
+        mac(client, sessions: [shell], codeTabs: [codeTab(runs: [])])
+        let quiet = ws.takeOver(MRemoteTakeover(client: client, sessionIDs: [shell], focus: shell))
+        XCTAssertNil(quiet.revealedCode)
+        XCTAssertTrue(ws.activeCode === mine, "后台开出来的不抢当前主机")
+
+        let changes = ws.takeOver(MRemoteTakeover(client: client, sessionIDs: [shell], focus: shell,
+                                                  revealsCode: RemoteConstants.localShellServerID))
+        let code = try code(ws, client)
+        XCTAssertTrue(changes.revealedCode === code)
+        XCTAssertTrue(ws.activeCode === code)
+        XCTAssertEqual(ws.activeTab?.terminal?.remote?.sessionID, shell)
+
+        // 手机上没有的 SSH 主机：找不到，工作区屏照常展开工作区。
+        let missing = ws.takeOver(MRemoteTakeover(client: client, sessionIDs: [shell], focus: shell, revealsCode: UUID()))
+        XCTAssertNil(missing.revealedCode)
+        mine.close()
+    }
+
+    /// `MobileStore.takeOver(revealingCode:)` 不展开工作区（由工作区屏接管完切到 Code 页），不带的照旧展开。
+    func testStoreTakeoverRevealingCodeLeavesTheWorkspaceCollapsed() throws {
+        let store = MobileStore()
+        let client = macClient()
+        let shell = UUID()
+        store.takeOver(client, focus: shell, revealingCode: RemoteConstants.localShellServerID)
+        XCTAssertEqual(try XCTUnwrap(store.remoteTakeover).revealsCode, RemoteConstants.localShellServerID)
+        XCTAssertFalse(store.showWorkspace)
+        store.takeOver(client, focus: shell)
+        XCTAssertNil(try XCTUnwrap(store.remoteTakeover).revealsCode)
+        XCTAssertTrue(store.showWorkspace)
     }
 
     /// 第一次开出来照 Mac 那边看着的那个选；之后的选中只在手机上。
@@ -190,7 +236,8 @@ final class CodeTabMirrorTests: XCTestCase {
         client.receiveCodeTabs(RemoteCodeTabsUpdate(tabs: []))
         let closed = follow(ws, client)
         XCTAssertNil(ws.existingHistory(remoteMac: client))
-        XCTAssertEqual(closed.removed.compactMap(\.history).map(\.id), [code.id])
+        XCTAssertEqual(closed.removedCodes.map(\.id), [code.id])
+        XCTAssertTrue(closed.removed.isEmpty)
     }
 
     /// 用户自己开过这台 Mac 的 Code 标签页：接管时接上它（不再开一个）；Mac 上那个没了也不关它，只停镜像。
@@ -202,7 +249,7 @@ final class CodeTabMirrorTests: XCTestCase {
         mac(client, sessions: [shell, a], codeTabs: [codeTab(runs: [run(a)])])
         _ = ws.takeOver(MRemoteTakeover(client: client, sessionIDs: [shell, a], focus: shell))
         XCTAssertTrue(try code(ws, client) === mine)
-        XCTAssertEqual(ws.tabs.compactMap(\.history).count, 1)
+        XCTAssertEqual(ws.codes.count, 1)
         XCTAssertFalse(mine.opensForMirror)
         XCTAssertEqual(mine.runs.runs.map(\.id), [a])
 
@@ -233,12 +280,9 @@ final class CodeTabMirrorTests: XCTestCase {
         XCTAssertNotNil(code.runs.run(id: a), "等 Mac 推来新的再拿掉")
         XCTAssertNil(code.moveRunToTab(b, in: ws), "镜像的会话挪不走")
 
-        // 手机上关掉（同工作区屏的 closeTab）。
+        // 手机上关掉（Code 页上「关闭这台主机」）。
         let terms = code.runTerminals
-        let removed = try XCTUnwrap(ws.close(code.id))
-        removed.shutdown()
-        ws.noteClosedByUser(removed)
-        ws.stopFollowingIfLastTab(removed)
+        ws.closeCodeByUser(code.id)
         XCTAssertEqual(ended, [a], "关标签页不结束 Mac 上的会话")
         XCTAssertTrue(terms.allSatisfy { $0.controller.state == .disconnected })
         XCTAssertEqual(ws.followedClients.count, 1, "还有 shell 标签：照旧跟进")
@@ -513,7 +557,7 @@ final class CodeTabMirrorTests: XCTestCase {
         let runs = CodeTabRuns(tab: code, onMoveToTab: { _ in })
         XCTAssertTrue(runs.canMoveToTab(try XCTUnwrap(code.runs.run(id: b))))
         XCTAssertFalse(CodeTabRuns(tab: code).canMoveToTab(try XCTUnwrap(code.runs.run(id: b))), "没有工作区可放：不出")
-        ws.activate(code.id)
+        ws.activateCode(code.id)
 
         try await code.moveMirroredRunToTab(b, in: ws)
         let sent = try XCTUnwrap(actions.sent.first)
@@ -601,8 +645,8 @@ final class CodeTabMirrorTests: XCTestCase {
         let macTab = UUID()
         mac(client, sessions: [shell, fresh], codeTabs: [codeTab(macTab, runs: [run(fresh)])])
         _ = follow(ws, client)
-        XCTAssertTrue(try code(ws, client) === mine, "不另开一个 Code 标签页")
-        XCTAssertEqual(ws.tabs.compactMap(\.history).count, 1)
+        XCTAssertTrue(try code(ws, client) === mine, "不另开一个")
+        XCTAssertEqual(ws.codes.count, 1)
         XCTAssertEqual(mine.mirroredMacTabID, macTab)
         XCTAssertEqual(mine.runs.focusedID, fresh)
         XCTAssertEqual(loose(ws), [shell])

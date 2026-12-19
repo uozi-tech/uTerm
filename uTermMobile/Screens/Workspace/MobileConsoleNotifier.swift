@@ -4,7 +4,7 @@ import UIKit
 import UserNotifications
 
 /// 配对的 Mac 上的控制台来了要你注意的事（Claude 的提醒、新的计划卡片、权限确认，`RemoteConsoleInfo.attention`）发成本地通知：
-/// 你没在看那个控制台（App 在后台，或者 Code 标签页详情不是它）时才发，点通知打开那台 Mac 的 Code 标签页、选中它。
+/// 你没在看那个控制台（App 在后台，或者 Code 页的详情不是它）时才发，点通知在 Code 页上打开那台 Mac、选中它。
 ///
 /// 只在和那台 Mac 连着时收得到：uTerm 没有推送（要服务器上放团队的 APNs 钥匙，中继是用户自建的），App 被系统挂起后
 /// 就收不到了，回来连上时只补最近的一件。
@@ -109,7 +109,7 @@ final class MobileConsoleNotifier {
     }
 }
 
-/// 根视图上：点了控制台的通知，打开那台 Mac 的 Code 标签页、选中那个控制台、展开工作区。
+/// 根视图上：点了控制台的通知，在 Code 页上打开那台 Mac、选中那个控制台、切到 Code 页。
 /// 发通知时的连接没了（App 被系统结束后从通知点开）就在配对的 Mac 里找那一台；刚启动还没找到它时等它上线再开。
 struct MobileConsoleLinkHandler: ViewModifier {
     @Environment(MobileStore.self) private var store
@@ -145,8 +145,8 @@ struct MobileConsoleLinkHandler: ViewModifier {
             return
         }
         waiting = nil
-        let tab = workspace.openHistory(ClaudeHistoryTab(pairedMac: client))
-        tab.selectConsole(request.console)
-        store.showWorkspace = true
+        let code = workspace.openHistory(ClaudeHistoryTab(pairedMac: client))
+        code.selectConsole(request.console)
+        store.showCodePage()
     }
 }

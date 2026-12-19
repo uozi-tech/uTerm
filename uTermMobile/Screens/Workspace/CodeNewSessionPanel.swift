@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Code 标签页「＋」弹出的新会话面板的状态：选的目录、候选、是不是在输入路径。面板关掉就扔，不存（选了目录写回
+/// Code「＋」弹出的新会话面板的状态：选的目录、候选、是不是在输入路径。面板关掉就扔，不存（选了目录写回
 /// 标签页的 `directory`，它随归档存着）。候选与核对的规则两端共用（`AgentHistoryNewSessionPlaces` /
 /// `AgentHistoryDirectoryInput`），这里只是 iOS 面板的那一份状态。
 @MainActor

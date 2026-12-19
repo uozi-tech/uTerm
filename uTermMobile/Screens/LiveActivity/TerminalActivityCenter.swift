@@ -114,24 +114,21 @@ final class TerminalActivityCenter {
         }
     }
 
-    /// 终端标签页，加上 Code 标签页里跑着的会话（照终端标签页那样算；深链接带的是那个会话终端的 id，
-    /// 打开时由 `MobileWorkspace.revealTerminal` 找回它所在的 Code 标签页）。
+    /// 终端标签页，加上 Code 页上各台主机跑着的会话（照终端标签页那样算；深链接带的是那个会话终端的 id，
+    /// 打开时由 `MobileWorkspace.revealTerminal` 找回它在 Code 页的哪台主机）。
     static func entries(in workspace: MobileWorkspace) -> [TerminalActivityEntry] {
-        workspace.tabs.flatMap { tab -> [TerminalActivityEntry] in
-            switch tab {
-            case .terminal(let terminal):
-                guard let status = terminal.programStatus else { return [] }
-                return [TerminalActivityEntry(tabID: terminal.id, title: tab.title, host: tab.hostName, status: status)]
-            case .history(let code):
-                return code.runs.runs.compactMap { run in
-                    guard let status = run.terminal.programStatus else { return nil }
-                    return TerminalActivityEntry(tabID: run.terminal.id, title: code.title(of: run), host: tab.hostName,
-                                                 status: status)
-                }
-            case .files, .preview:
-                return []
+        let terminals = workspace.tabs.compactMap { tab -> TerminalActivityEntry? in
+            guard let terminal = tab.terminal, let status = terminal.programStatus else { return nil }
+            return TerminalActivityEntry(tabID: terminal.id, title: tab.title, host: tab.hostName, status: status)
+        }
+        let codes = workspace.codes.flatMap { code in
+            code.runs.runs.compactMap { run -> TerminalActivityEntry? in
+                guard let status = run.terminal.programStatus else { return nil }
+                return TerminalActivityEntry(tabID: run.terminal.id, title: code.title(of: run), host: code.displayHostName,
+                                             status: status)
             }
         }
+        return terminals + codes
     }
 
     private func scheduleRefresh() {
@@ -439,7 +436,7 @@ final class TerminalNotificationRouter: NSObject, UNUserNotificationCenterDelega
     }
 }
 
-/// 根视图上：接 `uterm://terminal/…` 链接，把请求的标签页切到前台、展开工作区。
+/// 根视图上：接 `uterm://terminal/…` 链接，把请求的标签页切到前台、展开工作区；会话在 Code 页上的切到 Code 页看它。
 struct TerminalActivityLinkHandler: ViewModifier {
     @Environment(TerminalActivityCenter.self) private var center
     @Environment(MobileStore.self) private var store
@@ -451,8 +448,12 @@ struct TerminalActivityLinkHandler: ViewModifier {
             .onChange(of: center.pendingOpen) { _, request in
                 guard let request else { return }
                 center.pendingOpen = nil
-                if let tabID = request.tabID { workspace.revealTerminal(tabID) }
-                if !workspace.isEmpty { store.showWorkspace = true }
+                let place = request.tabID.flatMap { workspace.revealTerminal($0) }
+                if place == .code {
+                    store.showCodePage()
+                } else if !workspace.isEmpty {
+                    store.showWorkspace = true
+                }
             }
     }
 }

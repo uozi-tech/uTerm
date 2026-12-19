@@ -814,7 +814,7 @@ final class RemoteHostAgentTests: XCTestCase {
         pad.disconnect()
     }
 
-    /// Mac 上的 Code 标签页（63 号消息）：App 注册表里的 → 桥 → 远控进程 → 手机；App 走了远控进程留着最后一份，
+    /// Mac 上的 Code（63 号消息）：App 注册表里的 → 桥 → 远控进程 → 手机；App 走了远控进程留着最后一份，
     /// 回来之后照新的发。
     func test_code_tabs_reach_the_phone_through_the_agent() async throws {
         let rig = await Rig(grace: .seconds(30))
@@ -825,7 +825,7 @@ final class RemoteHostAgentTests: XCTestCase {
                                     startedAt: Date(timeIntervalSince1970: 1_800_000_000), sessionID: nil, path: nil,
                                     title: "新会话", endedAt: nil)],
             selectedRun: rig.sessionID, selectedRecord: nil))
-        // SSH 主机窗口里的（第三期起 Mac 也报）：主机与名字原样到手机，老的认法（本机的那个）不受影响。
+        // SSH 主机的 Code 窗口里的：主机与名字原样到手机，老的认法（本机的那个）不受影响。
         let host = UUID(), sshRun = UUID()
         let sshTab = RemoteCodeTabInfo(
             id: UUID(), serverID: host, serverName: "prod-web", directory: "/srv/shop", slot: nil,
@@ -833,9 +833,7 @@ final class RemoteHostAgentTests: XCTestCase {
                          startedAt: Date(timeIntervalSince1970: 1_800_000_000), sessionID: nil, path: nil,
                          title: "新会话", endedAt: nil)],
             selectedRun: sshRun, selectedRecord: nil)
-        rig.registry.setCodeTabs(forWindow: UUID()) {
-            [.init(info: codeTab.info, precedingSessions: []), .init(info: sshTab, precedingSessions: [])]
-        }
+        rig.registry.setCodeTabs(forWindow: UUID()) { [codeTab.info, sshTab] }
         rig.startApp()
         let listening = await waitUntil { rig.agentServer?.port != nil }
         XCTAssertTrue(listening)
@@ -851,8 +849,8 @@ final class RemoteHostAgentTests: XCTestCase {
         XCTAssertEqual(client.state, .connected)
         XCTAssertTrue(client.supportsCodeTabs, "远控进程也声明了这项能力")
         let arrived = await waitUntil { client.codeTabs?.first?.runs.map(\.session) == [rig.sessionID] }
-        XCTAssertTrue(arrived, "Code 标签页经 App → 远控进程 → 手机：\(String(describing: client.codeTabs))")
-        XCTAssertEqual(client.codeTabs?.first?.slot, 0)
+        XCTAssertTrue(arrived, "Code 经 App → 远控进程 → 手机：\(String(describing: client.codeTabs))")
+        XCTAssertNil(client.codeTabs?.first?.slot, "Code 是独立窗口，不报位置")
         XCTAssertEqual(client.codeRunSessionIDs, [rig.sessionID])
         let ssh = client.codeTabs?.first { $0.serverID == host }
         XCTAssertEqual(ssh?.serverName, "prod-web")

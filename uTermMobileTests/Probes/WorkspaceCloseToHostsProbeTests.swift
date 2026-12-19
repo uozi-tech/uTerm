@@ -4,11 +4,12 @@ import UIKit
 import XCTest
 @testable import uTermMobile
 
-/// 工作区（终端 / Code 标签页）整层滑回主机列表、或从主机列表滑出来的那 0.28 秒：逐拍记显示节拍的间隔，
-/// 主线程卡住时抄调用栈，看是谁占了那几拍。
+/// 工作区（终端标签页）整层滑回主机列表、或从主机列表滑出来的那 0.28 秒：逐拍记显示节拍的间隔，
+/// 主线程卡住时抄调用栈，看是谁占了那几拍。Code 不在工作区里了（底部标签栏的 Code 页）：Code 的几条量的是
+/// 在 Code 页上关掉最后一台主机（换成选主机）、从别的标签切回 Code 页、从主机页打开 Code 页这几下。
 ///
 /// 挂的是和 App 同一个外壳（`MobileTabShell` + `WorkspaceLayer`），终端是真的 Ghostty surface（输出走假 SSH 后端），
-/// Code 标签页接假的文件树，主机用 `.realistic`（100 台，在 `HostsScreen.eagerHostLimit` 以内、卡片不懒加载）。
+/// Code 接假的文件树，主机用 `.realistic`（100 台，在 `HostsScreen.eagerHostLimit` 以内、卡片不懒加载）。
 /// 关标签走 `store.teardownTabIDs`——和标签条关闭钮同一套收尾（断连、清理、收回主机列表）。
 ///
 /// 实测报的问题（2026-11-26）：终端、Code 标签页整个关掉回到主机列表时掉帧。改前读数（iPhone 18 Pro 模拟器，60 Hz）：
@@ -51,12 +52,16 @@ final class WorkspaceCloseToHostsProbeTests: XCTestCase {
         assertSmooth(reading, label: "关终端")
     }
 
-    func testClosingLastCodeTabSlidesBackWithoutDroppingFrames() async throws {
+    /// Code 页上关掉最后一台主机：整页换成选主机（100 台主机的列表），不带动画，同底部标签之间换页——
+    /// 和同一个外壳里切到命令页比，不比它重一半以上。
+    func testClosingLastCodeHostWithoutDroppingFrames() async throws {
         defer { MobileProbeWindow.closeAll() }
         let rig = try await mount(.code)
-        let reading = try await measure("close-code") { rig.store.teardownTabIDs = [rig.tabID] }
-        try await assertClosed(rig)
-        assertSmooth(reading, label: "关 Code")
+        let baseline = try await switchBaseline(rig, back: .code)
+        let reading = try await measure("close-code") { rig.workspace.closeCodeByUser(rig.tabID) }
+        XCTAssertTrue(rig.workspace.codes.isEmpty)
+        XCTAssertEqual(rig.store.tab, .code, "留在 Code 页")
+        assertNoHeavierThan(baseline, reading, label: "关 Code")
     }
 
     /// 收起之后点「标签页 N」回去：工作区带着原来的终端滑回来，键盘不自动弹（拿键盘加终端变矮重排压在滑进来之后
@@ -90,32 +95,31 @@ final class WorkspaceCloseToHostsProbeTests: XCTestCase {
         XCTAssertTrue(focused, "回来后用户要键盘照常给")
     }
 
-    func testExpandingBackToCodeSlidesInWithoutDroppingFrames() async throws {
+    /// 从主机页切回 Code 页（上面开着一台主机、列表已经列好）。底部标签之间切换本来就有一拍长的（系统换页、不带动画；
+    /// 模拟器上主机页 ↔ 命令页 60–80 ms）：和同一个外壳里切到命令页比，不比它重一半以上。
+    func testSwitchingBackToCodePageWithoutDroppingFrames() async throws {
         defer { MobileProbeWindow.closeAll() }
         let rig = try await mount(.code)
-        rig.store.showWorkspace = false
-        try await Task.sleep(for: .milliseconds(800))
-        let reading = try await measure("expand-code") { rig.store.showWorkspace = true }
-        assertSmooth(reading, label: "回 Code")
+        let baseline = try await switchBaseline(rig, back: .hosts)
+        let reading = try await measure("back-to-code") { rig.store.tab = .code }
+        assertNoHeavierThan(baseline, reading, label: "回 Code")
     }
 
-    /// 反方向：从主机列表打开第一个标签，工作区滑出来（改前工具栏那颗按钮同样在这一拍出现）。
-    func testOpeningFirstTabSlidesInWithoutDroppingFrames() async throws {
+    /// 停在 Code 页的选主机上，打开第一台主机（选主机那一页换成它的会话列表，不带动画，同底部标签之间换页）。
+    func testOpeningFirstCodeHostWithoutDroppingFrames() async throws {
         defer { MobileProbeWindow.closeAll() }
         let rig = try await mount(nil)
+        let baseline = try await switchBaseline(rig, back: .code)
         let reading = try await measure("open-code") {
-            let history = rig.workspace.openHistory(
-                MobileFakeClaudeHistory.tab(host: rig.host, tree: MobileClaudeFixture.standard()))
-            rig.workspace.activate(history.id)
-            rig.store.showWorkspace = true
+            rig.workspace.openHistory(MobileFakeClaudeHistory.tab(host: rig.host, tree: MobileClaudeFixture.standard()))
         }
-        assertSmooth(reading, label: "开 Code")
+        assertNoHeavierThan(baseline, reading, label: "开 Code")
     }
 
     /// 「标签页 N」按钮推迟到工作区滑完才改，但不能丢：工作区盖着时不出，收起后出现、数对，关完最后一个后消失。
     func testReturnButtonAppearsAfterCollapseAndGoesAwayWithLastTab() async throws {
         defer { MobileProbeWindow.closeAll() }
-        let rig = try await mount(.code)
+        let rig = try await mount(.terminal)
         let label = "标签页 1"
         XCTAssertFalse(trailingTitles(in: rig.window).contains(label), "工作区盖着时不该动工具栏")
 
@@ -136,7 +140,7 @@ final class WorkspaceCloseToHostsProbeTests: XCTestCase {
 
     // MARK: - 夹具
 
-    /// `kind` 为 nil：不开标签，停在主机列表上。
+    /// `kind` 为 nil：不开标签，停在主机列表上。`.code`：Code 页上开一台主机，停在 Code 页（工作区收着）。
     private func mount(_ kind: Kind?) async throws -> Rig {
         let container = try MobileFixtures.modelContainer(seed: .realistic)
         let host = try XCTUnwrap(MobileFixtures.firstServer(in: container))
@@ -157,10 +161,11 @@ final class WorkspaceCloseToHostsProbeTests: XCTestCase {
             tab.controller.start(profile: host, container: container, relay: relay)
         case .code:
             tabID = workspace.openHistory(MobileFakeClaudeHistory.tab(host: host, tree: MobileClaudeFixture.standard())).id
+            store.tab = .code
         case nil:
             break
         }
-        if kind != nil {
+        if kind == .terminal {
             workspace.activate(tabID)
             store.showWorkspace = true
         }
@@ -193,7 +198,7 @@ final class WorkspaceCloseToHostsProbeTests: XCTestCase {
                 bridge.view.surface != nil && bridge.grid != nil && bridge.isSurfaceReady && bridge.outputPump.isFeedingSurface
             }
             XCTAssertTrue(ready, "Ghostty surface 没建起来")
-        } else if let history = workspace.tab(tabID)?.history {
+        } else if let history = workspace.code(tabID) {
             let settled = await MobileFakeClaudeHistory.settle(history)
             XCTAssertTrue(settled)
         }
@@ -241,6 +246,24 @@ final class WorkspaceCloseToHostsProbeTests: XCTestCase {
                   + own.prefix(12).joined(separator: " < "))
         }
         return reading
+    }
+
+    /// 底部标签之间换页的一拍（切到命令页，之前去过一次、不算第一次建页），量完停在 `back` 那一页。
+    private func switchBaseline(_ rig: Rig, back: MTab) async throws -> Reading {
+        rig.store.tab = .commands
+        try await Task.sleep(for: .milliseconds(800))
+        rig.store.tab = .hosts
+        try await Task.sleep(for: .milliseconds(800))
+        let baseline = try await measure("to-commands") { rig.store.tab = .commands }
+        rig.store.tab = back
+        try await Task.sleep(for: .milliseconds(800))
+        return baseline
+    }
+
+    private func assertNoHeavierThan(_ baseline: Reading, _ reading: Reading, label: String) {
+        XCTAssertLessThan(reading.longest, max(baseline.longest * 1.5, reading.nominal * 2.5),
+                          "\(label)：最长一拍 \(Int(reading.longest)) ms，底部标签换页 \(Int(baseline.longest)) ms\n"
+                          + reading.stalls.joined(separator: "\n"))
     }
 
     /// 收回了主机列表，标签在滑完之后真的摘下（终端断开）。

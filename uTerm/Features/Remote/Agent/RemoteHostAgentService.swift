@@ -316,7 +316,7 @@ final class RemoteHostAgentService: NSObject, NSXPCListenerDelegate {
                 return .failure(action, RemoteHostAttachError.appUnavailable.message)
             }
             if let id = reply.sessionID { return .success(action, session: id) }
-            return .failure(action, reply.error ?? String(localized: "Mac 上的 Code 标签页没能完成这个操作"))
+            return .failure(action, reply.error ?? String(localized: "Mac 上的 Code 没能完成这个操作"))
         }
         server.consoleActions = RemoteConsoleActor { [weak self] request in
             guard let self else { return .failure(request, String(localized: "远控进程正在退出")) }

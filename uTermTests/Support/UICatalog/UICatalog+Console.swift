@@ -3,20 +3,20 @@ import SwiftUI
 import XCTest
 @testable import uTerm
 
-/// 控制台在本机终端窗口的 Code 标签页里：侧栏顶上「控制台」一组，选中后右边是聊天。聊天是假的（临时目录里的记录，
-/// 事件不发给任何人），不起 Claude、不连桥接；历史列表是 Code 标签页画廊同一份假数据。
+/// 控制台在这台 Mac 的 Code 窗口里：侧栏顶上「控制台」一组，选中后右边是聊天。聊天是假的（临时目录里的记录，
+/// 事件不发给任何人），不起 Claude、不连桥接；历史列表是 Code 窗口画廊同一份假数据。
 extension UICatalog {
     static var console: [UICatalogEntry] {
         let src = "uTerm/Features/Console/Views/ConsoleCodeTab.swift"
         let size = CGSize(width: 1180, height: 780)
         return [
-            UICatalogEntry("控制台/聊天", source: src, symbol: "ConsoleDetailView", size: size) { stage in
+            UICatalogEntry("Code 窗口/控制台_聊天", source: src, symbol: "ConsoleDetailView", size: size) { stage in
                 let fixture = try ConsoleCatalogFixture()
                 return try await localCodeTabRender(stage, .init(selects: false, consoles: fixture,
                                                                  showsConsole: fixture.selected))
             },
             // 跑着、Claude 连着聊天：用户的消息都送到了（宣传用图也取这一张）。
-            UICatalogEntry("控制台/聊天_运行中", source: src, symbol: "ConsoleDetailView",
+            UICatalogEntry("Code 窗口/控制台_聊天_运行中", source: src, symbol: "ConsoleDetailView",
                            size: CGSize(width: 1180, height: 900)) { stage in
                 let fixture = try ConsoleCatalogFixture()
                 try await fixture.markRunning()
@@ -24,14 +24,14 @@ extension UICatalog {
                                                                  showsConsole: fixture.selected))
             },
             // 计划卡片和权限确认之后又来了一串消息，卡片被顶到视口上面：顶部出「待你处理 ↑」。
-            UICatalogEntry("控制台/聊天_上面有待处理", source: "uTerm/Features/Console/Views/ConsoleChatView.swift",
+            UICatalogEntry("Code 窗口/控制台_聊天_上面有待处理", source: "uTerm/Features/Console/Views/ConsoleChatView.swift",
                            symbol: "ConsolePendingCards", size: size) { stage in
                 let fixture = try ConsoleCatalogFixture(trailingReplies: 8)
                 return try await localCodeTabRender(stage, .init(selects: false, consoles: fixture,
                                                                  showsConsole: fixture.selected))
             },
             // 有控制台、选的是历史会话：控制台一组在列表上面，历史照常。
-            UICatalogEntry("控制台/侧栏", source: src, symbol: "ConsoleCodeSidebarSection", size: size) { stage in
+            UICatalogEntry("Code 窗口/控制台_侧栏", source: src, symbol: "ConsoleCodeSidebarSection", size: size) { stage in
                 try await localCodeTabRender(stage, .init(running: ["x-tests"], consoles: try ConsoleCatalogFixture()))
             },
             // 新建：只有工作目录必填，空着时「创建」灰着，不先报错。
@@ -61,7 +61,7 @@ extension UICatalog {
                                        cleanup: { fixture.cleanup() })
             },
             // 一个控制台都没有：只有一行「控制台 ＋」。
-            UICatalogEntry("控制台/空", source: src, symbol: "ConsoleCodeSidebarSection", size: size) { stage in
+            UICatalogEntry("Code 窗口/控制台_空", source: src, symbol: "ConsoleCodeSidebarSection", size: size) { stage in
                 try await localCodeTabRender(stage, .init(selects: false))
             },
         ]

@@ -64,9 +64,11 @@ final class ProbeSmokeTests: XCTestCase {
     func testHostSymbolsAreVisible() throws {
         // `MTab` 是 uTermMobile/Shell/MobileStore.swift 里的产品类型（主标签枚举）。
         // 挑它是因为它没有任何 SwiftData / CloudKit 依赖，构造它不会连带唤起容器。
-        XCTAssertEqual(MTab.allCases, [.hosts, .provider, .commands, .settings],
-                       "主标签共 4 个：主机 / Provider / 命令 / 设置（终端与文件从主机进入，不占标签）")
+        XCTAssertEqual(MTab.allCases, [.hosts, .code, .provider, .commands, .settings],
+                       "主标签共 5 个：主机 / Code / Provider / 命令 / 设置（终端与文件从主机进入，不占标签）")
         XCTAssertEqual(MTab.hosts.label, "主机")
+        XCTAssertEqual(MTab.code.label, "Code", "产品里的名字，各语言都不译")
+        XCTAssertEqual(MTab.code.icon, "code")
         XCTAssertEqual(MTab(rawValue: "settings"), .settings)
         print("[probe-smoke-host] MTab.allCases = \(MTab.allCases.map(\.rawValue))")
     }

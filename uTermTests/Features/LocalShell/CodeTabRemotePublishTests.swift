@@ -2,8 +2,8 @@ import UPaneGroups
 import XCTest
 @testable import uTerm
 
-/// 本机终端窗口把 Code 标签页报给远控（63 号消息的来源，`LocalShellWindowModel.remoteCodeTabs` →
-/// `TerminalSessionRegistry.codeTabs`）：哪些会话归它、结束了没有、对上的记录、排在哪、挪出去 / 接回之后。
+/// 这台 Mac 的 Code 窗口把它的 Code 报给远控（63 号消息的来源，`LocalShellWindowModel.remoteCodeTabs` →
+/// `TerminalSessionRegistry.codeTabs`）：哪些会话归它、结束了没有、对上的记录、挪出去 / 接回之后；不报位置（独立窗口）。
 /// shell 接的是假后端（`MockBackend`），不起真 shell。
 @MainActor
 final class CodeTabRemotePublishTests: XCTestCase {
@@ -39,7 +39,7 @@ final class CodeTabRemotePublishTests: XCTestCase {
         return true
     }
 
-    func test_runs_belong_to_the_code_tab_and_it_sits_after_the_shell_before_it() async throws {
+    func test_runs_belong_to_the_code_tab_and_it_reports_no_slot() async throws {
         let registry = TerminalSessionRegistry()
         let model = window(registry)
         let shell = model.addTab()
@@ -58,17 +58,17 @@ final class CodeTabRemotePublishTests: XCTestCase {
         XCTAssertEqual(info.runs.first?.title, AgentHistoryText.newSession)
         XCTAssertNil(info.runs.first?.endedAt)
         XCTAssertEqual(info.selectedRun, run.id, "右边看着新会话")
-        XCTAssertEqual(info.slot, 1, "排在 shell 后面")
+        XCTAssertNil(info.slot, "Code 是独立窗口，不报位置")
         XCTAssertEqual(info.directory, "/tmp")
         XCTAssertEqual(registry.orderedEntries().map(\.id), [shell, run.id], "跑着的会话不在标签顺序里，排在最后")
 
-        // Code 标签页拖到 shell 前面：位置跟着变。
+        // 标签换了先后：照样不报。
         model.tabs.arrangeTabs(by: [codeID, shell]) { $0.id }
-        XCTAssertEqual(registry.codeTabs().first?.slot, 0)
+        XCTAssertNil(registry.codeTabs().first?.slot)
     }
 
-    /// 「移到新标签页」：会话不再归 Code 标签页，成了普通的 shell 标签；Mac 上关掉会话（手机「结束会话」走的那条）
-    /// 同样从 Code 标签页里拿掉。
+    /// 「移到终端窗口」：会话不再归 Code，成了普通的 shell 标签；Mac 上关掉会话（手机「结束会话」走的那条）
+    /// 同样从 Code 里拿掉。
     func test_detached_and_closed_runs_leave_the_code_tab() async throws {
         let registry = TerminalSessionRegistry()
         let model = window(registry)
@@ -87,11 +87,11 @@ final class CodeTabRemotePublishTests: XCTestCase {
 
         let registryClosed = registry.requestClose(sessionID: ended.id)
         XCTAssertTrue(registryClosed)
-        XCTAssertEqual(registry.codeTabs().first?.runs, [], "关掉的会话从 Code 标签页里拿掉")
-        XCTAssertEqual(registry.codeTabs().first?.id, codeID, "Code 标签页还在")
+        XCTAssertEqual(registry.codeTabs().first?.runs, [], "关掉的会话从 Code 里拿掉")
+        XCTAssertEqual(registry.codeTabs().first?.id, codeID, "Code 还在")
     }
 
-    /// App 重启后接回：Code 标签页还是原来的 id，会话回到它里面，对上的记录、选中的会话照旧报。
+    /// App 重启后接回：Code 还是原来的 id，会话回到它里面，对上的记录、选中的会话照旧报。
     func test_restored_code_tab_keeps_its_id_and_runs() async throws {
         let registry = TerminalSessionRegistry()
         let model = window(registry)
@@ -114,10 +114,10 @@ final class CodeTabRemotePublishTests: XCTestCase {
         XCTAssertEqual(info.runs.first?.sessionID, "abc-123")
         XCTAssertEqual(info.runs.first?.startedAt, startedAt)
         XCTAssertEqual(info.selectedRun, run)
-        XCTAssertEqual(info.slot, 1)
+        XCTAssertNil(info.slot)
     }
 
-    /// 窗口关了：它的 Code 标签页一并撤掉。
+    /// 窗口关了：它的 Code 一并撤掉。
     func test_forgotten_window_publishes_nothing() {
         let registry = TerminalSessionRegistry()
         let id = UUID()

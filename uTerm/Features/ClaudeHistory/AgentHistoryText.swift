@@ -381,9 +381,14 @@ enum AgentHistoryText {
         String(localized: "返回终端")
     }
 
-    /// 把 Code 标签页里跑着的会话的终端开成普通的终端标签页。
+    /// 把 Code 里跑着的会话的终端开成普通的终端标签页（iOS：工作区里的标签页）。
     static var moveToTab: String {
         String(localized: "移到新标签页", comment: "Code 标签页：把这个会话的终端开成普通的终端标签页")
+    }
+
+    /// Mac：把 Code 窗口里跑着的会话的终端挪到终端窗口里，成一个普通的终端标签页。
+    static var moveToTerminalWindow: String {
+        String(localized: "移到终端窗口", comment: "Code 窗口：把这个会话的终端挪到终端窗口里，成一个普通的终端标签页")
     }
 
     /// 行的菜单：继续这个会话（同对话顶上的按钮）。

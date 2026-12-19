@@ -15,7 +15,7 @@ enum AssistantHeaderLayout {
 /// Workspace Agent inspector: session navigation, streamed turns, tool approval/results,
 /// queued prompts and the composer live in one compact surface.
 ///
-/// 对话整段画成一个 Metal 文档（`AgentTranscriptMetalMessages` + `AgentChatFeed`，同 Code 标签页的会话记录）：
+/// 对话整段画成一个 Metal 文档（`AgentTranscriptMetalMessages` + `AgentChatFeed`，同 Code 的会话记录）：
 /// 几条消息的字能一起选、一起拷贝。要人处理的东西（待确认、运行中的命令卡，「思考中」，正在编辑的那一条）是嵌在
 /// 文档里的 SwiftUI 视图（嵌入槽）。还没有消息时是起手的空状态（不在文档里）。
 struct AssistantView: View {

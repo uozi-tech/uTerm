@@ -226,7 +226,7 @@ extension CodeTabModel {
         guard let remote, runsOnRemoteCodeTab, let run = runs.first(where: { $0.id == id }), run.isMirrored,
               !run.isEnded else { return }
         let action = RemoteCodeTabAction(action: .moveToTab, tab: remote.macTabID, session: id)
-        remote.run(failureTitle: String(localized: "无法移到新标签页")) {
+        remote.run(failureTitle: String(localized: "无法移到终端窗口")) {
             moved(try await remote.perform(action))
         }
     }

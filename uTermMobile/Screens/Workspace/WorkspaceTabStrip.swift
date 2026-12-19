@@ -38,23 +38,25 @@ final class MTabCloseFlow {
         macSupportsClosing && connected
     }
 
-    func request(_ tab: MWorkTab, close: @escaping (UUID) -> Void) {
-        let id = tab.id
-        // Code 标签页：里面有在这边起的会话在跑就照终端标签页问一句（确认后它们一起结束）。镜像那台 Mac 的会话不问：
-        // 关掉只断开镜像，Mac 上的会话照旧跑。
-        if let code = tab.history, code.remoteMac == nil, !code.localRunTerminals.isEmpty {
-            let tabName = tab.title
-            Task {
-                await probe.probe(id, tabName: tabName, activity: { await code.foregroundActivity() }) { prompt in
-                    if let prompt {
-                        pending = MTabClosePrompt(tabID: id, kind: .busy(prompt))
-                    } else {
-                        close(id)
-                    }
+    /// Code 页上「关闭这台主机」：里面有在这边起的会话在跑就照终端标签页问一句（确认后它们一起结束）。镜像那台 Mac 的会话
+    /// 不问：关掉只断开镜像，Mac 上的会话照旧跑。确认框按 `code.id` 挂（`MTabClosePrompt.tabID`）。
+    func request(code: ClaudeHistoryTab, close: @escaping (UUID) -> Void) {
+        let id = code.id
+        guard code.remoteMac == nil, !code.localRunTerminals.isEmpty else { return close(id) }
+        let name = code.hostName
+        Task {
+            await probe.probe(id, tabName: name, activity: { await code.foregroundActivity() }) { prompt in
+                if let prompt {
+                    pending = MTabClosePrompt(tabID: id, kind: .busy(prompt))
+                } else {
+                    close(id)
                 }
             }
-            return
         }
+    }
+
+    func request(_ tab: MWorkTab, close: @escaping (UUID) -> Void) {
+        let id = tab.id
         guard let term = tab.terminal else {
             close(id)
             return
@@ -114,9 +116,9 @@ struct WorkspaceTabStrip: View {
     var onSelect: (UUID) -> Void
     var onClose: (UUID) -> Void
     var onNew: (MConnectKind) -> Void
-    /// 「+」菜单里的「Code」：选一台主机打开它的 Code 标签页。nil = 不出这一项。
+    /// 「+」菜单里的「Code」：切到 Code 页。nil = 不出这一项。
     var onNewHistory: (() -> Void)? = nil
-    /// 终端标签长按菜单里的「历史会话」：打开这个标签那台主机（那台 Mac）的历史会话。
+    /// 终端标签长按菜单里的「历史会话」：到 Code 页看这个标签那台主机（那台 Mac）的历史会话。
     var onOpenHistory: (UUID) -> Void = { _ in }
     var onBack: () -> Void
     /// 切换当前终端标签的「终端 ⇄ Agent」模式。
@@ -515,11 +517,7 @@ struct WorkspaceTabChip: View {
         }
         // 挂在胶囊上而不是下面撑到 44pt 的命中区上：popover 的箭头要贴着看得见的标签。
         .modifier(TabCloseDialog(tabID: tab.id, prompt: closePrompt, onConfirm: onConfirmClose))
-        .alert("无法在后台继续运行", isPresented: $keepAliveRefused) {
-            Button("好", role: .cancel) {}
-        } message: {
-            Text("系统此刻没有允许。离开 App 约 30 秒后终端会暂停，可以稍后再试一次。")
-        }
+        .terminalKeepAliveRefusedAlert(isPresented: $keepAliveRefused)
         .padding(.vertical, (44 - pillHeight) / 2)   // 命中区 44pt
         .contentShape(Rectangle())
         .onTapGesture(perform: onSelect)
@@ -555,11 +553,8 @@ struct WorkspaceTabChip: View {
                     Label("移到另一侧", systemImage: "rectangle.righthalf.inset.filled.arrow.right")
                 }
             }
-            // Code 标签页里有会话在跑时同样可以「离开后继续运行」。
-            if tab.terminal != nil || !(tab.history?.runTerminals.isEmpty ?? true),
-               let keepAlive = activityCenter?.keepAlive, keepAlive.isSupported {
-                TerminalKeepAliveMenu(keepAlive: keepAlive, onRefused: { keepAliveRefused = true })
-            }
+            TerminalKeepAliveMenuItem(keepAlive: activityCenter?.keepAlive, hasTerminals: tab.terminal != nil,
+                                      onRefused: { keepAliveRefused = true })
             Button(role: .destructive, action: onClose) { Label("关闭", systemImage: "xmark") }
         }
         .accessibilityElement(children: .combine)
@@ -567,25 +562,18 @@ struct WorkspaceTabChip: View {
         .accessibilityAddTraits(activity == .active ? [.isButton, .isSelected] : .isButton)
     }
 
-    /// 标题前的类型图标：终端是常态不放；文件浏览、预览、Code 各一个。
+    /// 标题前的类型图标：终端是常态不放；文件浏览、预览各一个。
     private var kindIcon: String? {
         switch tab {
         case .terminal: return nil
         case .files: return "folder"
         case .preview: return "file"
-        case .history: return "code"
         }
     }
 
-    /// 终端里程序（Claude Code、Codex……）的状态；文件浏览没有。Code 标签页取里面跑着的会话里最要人处理的那条。
+    /// 终端里程序（Claude Code、Codex……）的状态；文件浏览没有。
     private var programStatus: ProgramStatusRecord? {
-        switch tab {
-        case .terminal(let t): return t.programStatus
-        case .history(let code):
-            let statuses = code.runTerminals.compactMap(\.programStatus)
-            return statuses.first { $0.tone == .needsAttention } ?? statuses.first
-        case .files, .preview: return nil
-        }
+        tab.terminal?.programStatus
     }
 
     /// 状态点：程序有状态时说程序（含义与配色同 mac 的标签），否则说连接——终端看 SSH 会话，文件浏览看 SFTP 会话。
@@ -611,12 +599,6 @@ struct WorkspaceTabChip: View {
             case .loading: return (M.warning, true)
             case .failed: return (M.danger, false)
             }
-        case .history(let h):
-            switch h.connection.phase {
-            case .ready: return (M.success, false)
-            case .connecting: return (M.warning, true)
-            case .failed: return (M.danger, false)
-            }
         }
     }
 }
@@ -635,9 +617,11 @@ extension WorkspaceTabChip {
 }
 
 /// 关标签前的确认。窄屏是底部操作表，宽屏是从这枚标签弹出的 popover（系统不显示「取消」，点外面即取消）。
-private struct TabCloseDialog: ViewModifier {
+/// Code 页「关闭这台主机」也用它（按钮换成 `busyActionTitle`）。
+struct TabCloseDialog: ViewModifier {
     let tabID: UUID
     @Binding var prompt: MTabClosePrompt?
+    var busyActionTitle: LocalizedStringKey = "关闭标签页"
     let onConfirm: (_ alsoOnMac: Bool) -> Void
 
     /// 收起动画期间 `prompt` 已清空，标题仍要有字。
@@ -655,7 +639,7 @@ private struct TabCloseDialog: ViewModifier {
                 Button("只在手机上关闭") { onConfirm(false) }
                 Button("同时关闭 Mac 上的终端", role: .destructive) { onConfirm(true) }
             case .busy:
-                Button("关闭标签页", role: .destructive) { onConfirm(false) }
+                Button(busyActionTitle, role: .destructive) { onConfirm(false) }
             }
             Button("取消", role: .cancel) {}
         } message: { prompt in

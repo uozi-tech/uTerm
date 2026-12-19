@@ -5,7 +5,7 @@ import UDesignKit
 import UIKit
 import UniformTypeIdentifiers
 
-/// Code 标签页详情里的一个控制台（配对的 Mac 上常驻的 Claude Code）：顶栏（返回、名字与状态、起停）、聊天、输入区。
+/// Code 详情里的一个控制台（配对的 Mac 上常驻的 Claude Code）：顶栏（返回、名字与状态、起停）、聊天、输入区。
 /// 聊天里的计划卡片能批准 / 跳过 / 写自己的想法（「其他」），权限确认能允许 / 拒绝，同 Mac 的控制台；都经远控链路交给 Mac 办，
 /// 状态以 Mac 推回来的为准（`ConsoleRemoteChat`）。顶栏的「终端」接入 Mac 上那个 shell（同接管普通终端），换掉聊天显示；
 /// Mac 没报 shell（没在跑、旧版本）时没有这个开关。

@@ -336,7 +336,7 @@ struct WorkspaceWindowView: View {
     private func workspaceCommandItems(server: ServerProfile) -> [CommandPaletteItem] {
         let workspace = self.workspace
         let openWindow = self.openWindow
-        let names = Dictionary(profiles.map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first })
+        let profiles = self.profiles
         return WorkspaceCommandPaletteFactory.items(
             profiles: profiles,
             workspace: workspace,
@@ -346,7 +346,7 @@ struct WorkspaceWindowView: View {
                 openImport: { openWindow(id: "import") },
                 openSettings: { openWindow(id: SettingsWindow.id) },
                 openCodeTab: {
-                    workspace.openCodeTabFromActivePane(fallbackServerID: server.id) { names[$0] ?? server.name }
+                    WorkspaceCodeEntry.open(workspace: workspace, fallback: server, profiles: profiles)
                 }))
     }
 

@@ -1,7 +1,7 @@
 import Foundation
 import Observation
 
-/// Code 标签页里「在这个标签页里继续聊天」的状态机：哪些会话正跑着一个活终端、详情此刻看的是哪一个、
+/// Code 里「在这个标签页里继续聊天」的状态机：哪些会话正跑着一个活终端、详情此刻看的是哪一个、
 /// 每个看终端还是看记录、新会话的占位怎么对上真实记录、终端里的程序退出后怎么回到记录。
 ///
 /// 不沾界面也不沾 UIKit：终端是泛型 `Terminal`（App 里是 `TermTab`，测试里随便一个类），终端的事由外面报进来
@@ -42,7 +42,7 @@ final class CodeRunBoard<Terminal: AnyObject> {
         /// 起的时候列表里已经有的记录：新会话认记录时不要它们（同一个目录里别的终端也在跑同一种工具时，它们一直在写，
         /// 修改时间比这个 run 起来还晚）。重新打开后接回的不知道，为空。
         var knownPaths: Set<String> = []
-        /// 镜像的是接管的那台 Mac 上 Code 标签页里的会话（`adoptMirrored`）：id 就是 Mac 上的会话 id，记录、结束都照 Mac 报的，
+        /// 镜像的是接管的那台 Mac 上 Code 里的会话（`adoptMirrored`）：id 就是 Mac 上的会话 id，记录、结束都照 Mac 报的，
         /// 本机不去认记录、不看程序退出。
         var isMirrored = false
         /// 新会话起的时候就定好的会话 ID（`AgentHistoryModel.newSessionLaunch`，小写）：认记录时按它认，不按目录与时间猜。
@@ -157,7 +157,7 @@ final class CodeRunBoard<Terminal: AnyObject> {
         return run
     }
 
-    /// 接管一台 Mac 时，把它的 Code 标签页里跑着的一个会话放进来（`RemoteCodeRunMirror`）。id 用 Mac 上的会话 id，
+    /// 接管一台 Mac 时，把它的 Code 窗口里跑着的一个会话放进来（`RemoteCodeRunMirror`）。id 用 Mac 上的会话 id，
     /// 不抢详情（看哪个由外面定）。已经有了返回已有的。
     @discardableResult
     func adoptMirrored(session: UUID, tool: AgentHistoryTool, directory: String, startedAt: Date, sessionPath: String?,

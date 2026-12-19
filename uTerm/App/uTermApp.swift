@@ -202,7 +202,7 @@ struct uTermApp: App {
                 relay: launchRelay
             )
             remoteServer.localShellOpener = .live(settings: remoteSettings, registry: terminalRegistry)
-            remoteServer.codeTabActions = .live(settings: remoteSettings, registry: terminalRegistry)
+            remoteServer.codeTabActions = .live(settings: remoteSettings)
             remoteServer.consoleActions = .live(settings: remoteSettings)
             RemoteRegistrySessions.consoleCatalog = { [weak remoteSettings] in
                 ConsoleRemote.catalog(allowed: remoteSettings?.isLocalShellEnabled ?? false)
@@ -349,17 +349,34 @@ struct uTermApp: App {
             UTermLifecycleDelegate.revealForNewWindow()
             return open.newLocalShell(directory: directory, forRemote: requester == .remote)
         }
-        // 点了控制台的通知：切到本机终端窗口的 Code 标签页、选中那个控制台。
+        // Code 窗口（每台主机一扇）：替远端开的锁着也挂内容，同新建本机终端。
+        CodeWindowRouter.shared.openWindow = { windowID, forRemote in
+            if forRemote {
+                AppLockRemoteAccess.shared.begin(lock)
+                AppLockRemoteAccess.shared.admit(windowID.id)
+            } else {
+                AppLockRemoteAccess.shared.admitIfActive(windowID.id)
+            }
+            UTermLifecycleDelegate.revealForNewWindow()
+            open(value: windowID)
+        }
+        CodeWindowRouter.shared.openTerminalWindow = { windowID in
+            UTermLifecycleDelegate.revealForNewWindow()
+            open(value: windowID)
+        }
+        // 点了控制台的通知：打开这台 Mac 的 Code 窗口、选中那个控制台。
         ConsoleNotifier.openConsole = { id in
             UTermLifecycleDelegate.revealForNewWindow()
-            LocalShellWindowRouter.shared.showConsole(id) { open(value: $0) }
+            CodeWindowRouter.shared.showConsole(id)
         }
         // 上次退出时留下的本机终端接回来。`open` 只能在 Scene 环境里拿到，所以在这里装；后台隐藏启动时等 GUI 打开。
-        LocalShellRestorer.shared.install { windowID, firstPaneID in
+        LocalShellRestorer.shared.install(openWindow: { windowID, firstPaneID in
             AppLockRemoteAccess.shared.admitIfActive(windowID)
             UTermLifecycleDelegate.revealForNewWindow()
             open(value: LocalShellWindowID(id: windowID, firstPaneID: firstPaneID))
-        }
+        }, openCodeWindow: { host, windowID in
+            CodeWindowRouter.shared.open(host, windowID: windowID)
+        })
         let container = modelContainer
         SSHSessionRestorer.shared.install(
             knownServerIDs: {
@@ -374,6 +391,9 @@ struct uTermApp: App {
                 } else {
                     open(value: TerminalWindowID(id: windowID, serverID: serverID))
                 }
+            },
+            openCodeWindow: { host, windowID in
+                CodeWindowRouter.shared.open(host, windowID: windowID)
             })
         // 后台唤起时等界面露出来再接回；如果入口装上之前界面已经被要求露出（用户打开了 uTerm、远控要终端），现在就接回。
         if !BackgroundLaunchMode.shouldStartHidden || UTermLifecycleDelegate.hasShownGUI {
@@ -653,7 +673,28 @@ struct uTermApp: App {
         .restorationBehavior(.disabled)
         .routesNewWindowToWelcome()
 
-        // Claude 历史会话：从终端标签页的右键菜单或命令面板打开，一台主机一个目录一个窗口（配对的 Mac 也算一台主机）。内容只读、只在内存里。
+        // Code 窗口：每台主机一扇（本机、一台 SSH 主机、一台配对的 Mac），里面是那台主机编码工具的会话，没有标签条。
+        // 会话的真值在 holder 里，同终端窗口由恢复器接回（`HeldCodeWindowSplit`），不用系统的窗口恢复。
+        WindowGroup(for: CodeWindowID.self) { $codeID in
+            CodeWindowView(windowID: codeID)
+                .modifier(AppAppearanceSync(preference: currentAppearance))
+                .modifier(LocaleOverride(locale: currentLocale))
+                .modifier(TitlebarDragRegion())
+                .appLockGate(lockModel, mountsContentWhileLocked: AppLockRemoteAccess.shared.mountsWhileLocked(codeID?.id))
+                .environment(forwardingCoordinator)
+                .environment(controlSettings)
+                .environment(terminalRegistry)
+                .environment(remoteMacs)
+                .environment(providerDirectory)
+                .bootstrapsAppServices(bootstrapAppServices)
+        }
+        .modelContainer(modelContainer)
+        .windowStyle(.hiddenTitleBar)
+        .defaultSize(width: 1180, height: 760)
+        .restorationBehavior(.disabled)
+        .routesNewWindowToWelcome()
+
+        // Claude 历史会话：只剩老版本配对的 Mac（不报 Code）还开它，一台主机一个目录一个窗口。内容只读、只在内存里。
         WindowGroup(for: ClaudeHistoryWindowID.self) { $historyID in
             ClaudeHistoryWindowView(windowID: historyID)
                 .modifier(AppAppearanceSync(preference: currentAppearance))

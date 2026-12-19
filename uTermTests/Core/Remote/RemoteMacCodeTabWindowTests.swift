@@ -1,9 +1,10 @@
 import XCTest
 @testable import uTerm
 
-/// Mac 控制 Mac：远程 Mac 窗口把那台 Mac 的 Code 标签页（63 号消息）开成这扇窗口里的 Code 标签页，里面的会话不再各开终端标签；
-/// 会话进出、标题、结束跟着那台 Mac；关掉只停镜像、重新接管之前不再开；「移到新标签页」的会话成了终端标签、放到前台；
-/// 排在那台 Mac 上它的位置，推回 Mac 的顺序里没有它；老 Mac（不报 Code 标签页、不认文件请求）照旧散标签。
+/// Mac 控制 Mac：那台 Mac 的 Code（63 号消息）在这台 Mac 上是那台 Mac 的 Code 窗口（`isCodeWindow`）：连上就开出 Code，
+/// 会话进出、标题、结束跟着那台 Mac，不接管它的终端。终端窗口里那台 Mac 的标签不开 Code、Code 里的会话也不各开终端标签；
+/// 「移到终端窗口」的会话在终端窗口里成了终端标签、放到前台；推回 Mac 的顺序里只有会话；老 Mac（不报 Code、不认文件请求）
+/// 照旧散标签，Code 窗口里没有 Code。
 /// 不连真 Mac：列表与 Code 标签页直接交给 `RemoteMacClient`（`receiveSessions` / `receiveCodeTabs`），握手能力与 64 / 8 号
 /// 消息由 `RemoteMacCodeTabHooks` 换成记下来的。
 @MainActor
@@ -19,7 +20,8 @@ final class RemoteMacCodeTabWindowTests: XCTestCase {
                         identity: RemoteIdentityStore(role: .hosts, storage: RemoteMemoryStorage()))
     }
 
-    private func makeModel(_ client: RemoteMacClient, supported: Bool = true) -> RemoteMacWindowModel {
+    /// `codeWindow`：那台 Mac 的 Code 窗口（缺省）；false = 终端窗口里那台 Mac 的标签。
+    private func makeModel(_ client: RemoteMacClient, supported: Bool = true, codeWindow: Bool = true) -> RemoteMacWindowModel {
         let hooks = RemoteMacCodeTabHooks(
             isSupported: { _ in supported },
             supportsActions: { [unowned self] _ in supportsActions },
@@ -29,7 +31,9 @@ final class RemoteMacCodeTabWindowTests: XCTestCase {
                 return reply
             },
             end: { [unowned self] _, session in ended.append(session) })
-        let model = RemoteMacWindowModel(client: client, codeHooks: hooks) { [unowned self] in started.append($0.id) }
+        let model = RemoteMacWindowModel(client: client, isCodeWindow: codeWindow, codeHooks: hooks) { [unowned self] in
+            started.append($0.id)
+        }
         addTeardownBlock { @MainActor in model.disposeAll() }
         return model
     }
@@ -50,7 +54,7 @@ final class RemoteMacCodeTabWindowTests: XCTestCase {
                           slot: slot, runs: runs, selectedRun: selected, selectedRecord: nil)
     }
 
-    /// 那台 Mac 推来一轮：先 Code 标签页、再会话列表（同真 Mac 的先后）。
+    /// 那台 Mac 推来一轮：先 Code、再会话列表（同真 Mac 的先后）。
     private func mac(_ client: RemoteMacClient, sessions: [UUID], codeTabs: [RemoteCodeTabInfo]?) {
         if let codeTabs { client.receiveCodeTabs(RemoteCodeTabsUpdate(tabs: codeTabs)) }
         client.receiveSessions(sessions.enumerated().map { session($1, order: $0) })
@@ -60,7 +64,7 @@ final class RemoteMacCodeTabWindowTests: XCTestCase {
         model.follow(client.listedSessionIDs, order: client.sessions.macTabOrder)
     }
 
-    /// 终端标签接着的会话（不含 Code 标签页）。
+    /// 终端标签接着的会话（不含 Code）。
     private func loose(_ model: RemoteMacWindowModel) -> [UUID] {
         model.panes.filter { $0.codeTab == nil }.map(\.id)
     }
@@ -71,25 +75,22 @@ final class RemoteMacCodeTabWindowTests: XCTestCase {
 
     // MARK: - 接管
 
-    func testTakeoverMirrorsTheCodeTabInsteadOfOpeningTerminalTabsForItsRuns() throws {
+    func testCodeWindowMirrorsTheCodeTabAndTakesNoTerminals() throws {
         let client = macClient()
         let (shell, inCode, macTab) = (UUID(), UUID(), UUID())
         mac(client, sessions: [shell, inCode], codeTabs: [codeTab(macTab, runs: [run(inCode, title: "修登录页")], slot: 1)])
         let model = makeModel(client)
         model.takeOver()
 
-        XCTAssertEqual(loose(model), [shell], "Code 标签页里的会话不另开终端标签")
+        XCTAssertEqual(loose(model), [], "Code 窗口不接管终端")
         let code = try code(model)
         XCTAssertEqual(code.remote?.macTabID, macTab)
-        XCTAssertEqual(code.remote?.opensForMirror, true)
         XCTAssertEqual(code.runs.map(\.id), [inCode])
         XCTAssertEqual(code.runs.first?.isMirrored, true)
         XCTAssertEqual(code.title(of: try XCTUnwrap(code.runs.first)), "修登录页", "标题用那台 Mac 侧栏上的")
-        XCTAssertEqual(Set(started), [shell, inCode], "两个终端都开始接入，各接一次")
-        XCTAssertEqual(started.count, 2)
-        XCTAssertEqual(model.active?.id, shell, "Code 标签页开在后台")
-        XCTAssertEqual(model.tabs.panes.map(\.id), [shell, try XCTUnwrap(model.codePane?.id)], "排在 Mac 上它的位置（shell 之后）")
-        XCTAssertEqual(model.layout, [[shell, macTab]], "顺序里 Code 标签页是 Mac 上它的 id")
+        XCTAssertEqual(started, [inCode], "只接入 Code 里的那个")
+        XCTAssertEqual(model.active?.id, model.codePane?.id, "Code 在前台")
+        XCTAssertEqual(model.layout, [[]], "Code 不在那台 Mac 的标签顺序里")
 
         // 同一份再推一次：什么都不动。
         started = []
@@ -98,20 +99,41 @@ final class RemoteMacCodeTabWindowTests: XCTestCase {
         XCTAssertEqual(code.runs.map(\.id), [inCode])
     }
 
-    func testCodeTabTakesItsSlotBeforeTheSessionsAfterIt() throws {
+    /// 终端窗口里那台 Mac 的标签：接管终端，不开 Code（不自动弹出 Code 窗口），Code 里的会话也不另开终端标签；
+    /// 标题栏的「Code」入口带着在跑的个数。
+    func testTerminalWindowLeavesCodeRunsOutAndOpensNoCode() throws {
+        let client = macClient()
+        let (shell, inCode, ended, macTab) = (UUID(), UUID(), UUID(), UUID())
+        mac(client, sessions: [shell, inCode],
+            codeTabs: [codeTab(macTab, runs: [run(inCode), run(ended, ended: Date())], slot: 0)])
+        let model = makeModel(client, codeWindow: false)
+        model.takeOver()
+        XCTAssertEqual(loose(model), [shell], "Code 里的会话不另开终端标签")
+        XCTAssertNil(model.codePane, "不开 Code")
+        XCTAssertEqual(started, [shell])
+        XCTAssertEqual(model.layout, [[shell]])
+        XCTAssertEqual(model.runningCodeSessions, 1, "入口上的个数只算在跑的")
+
+        // slot 怎么报都一样：终端窗口里没有 Code。
+        mac(client, sessions: [shell, inCode], codeTabs: [codeTab(macTab, runs: [run(inCode)], slot: 1)])
+        follow(model, client)
+        XCTAssertNil(model.codePane)
+        XCTAssertEqual(loose(model), [shell])
+    }
+
+    /// Code 窗口里只有 Code 一格，那台 Mac 报的位置（`slot`，老 Mac 还会报）不管。
+    func testCodeWindowIgnoresTheSlot() throws {
         let client = macClient()
         let (a, b, macTab) = (UUID(), UUID(), UUID())
         mac(client, sessions: [a, b], codeTabs: [codeTab(macTab, runs: [], slot: 0)])
         let model = makeModel(client)
         model.takeOver()
         let codeID = try XCTUnwrap(model.codePane?.id)
-        XCTAssertEqual(model.tabs.panes.map(\.id), [codeID, a, b], "slot 0：排在最前")
-        XCTAssertEqual(model.active?.id, a, "前台还是第一个终端")
+        XCTAssertEqual(model.tabs.panes.map(\.id), [codeID])
 
-        // Mac 上把 Code 标签页挪到 a 之后。
         mac(client, sessions: [a, b], codeTabs: [codeTab(macTab, runs: [], slot: 1)])
         follow(model, client)
-        XCTAssertEqual(model.tabs.panes.map(\.id), [a, codeID, b])
+        XCTAssertEqual(model.tabs.panes.map(\.id), [codeID])
     }
 
     func testFollowAddsUpdatesAndRemovesRuns() throws {
@@ -122,14 +144,14 @@ final class RemoteMacCodeTabWindowTests: XCTestCase {
         model.takeOver()
         let code = try code(model)
 
-        // 新会话：Code 标签页里先报了、列表还没到——等列表到了再加，不开终端标签。
+        // 新会话：Code 里先报了、列表还没到——等列表到了再加。
         client.receiveCodeTabs(RemoteCodeTabsUpdate(tabs: [codeTab(macTab, runs: [run(a), run(b)], slot: 1)]))
         follow(model, client)
         XCTAssertEqual(code.runs.map(\.id), [a])
         mac(client, sessions: [shell, a, b], codeTabs: nil)
         follow(model, client)
         XCTAssertEqual(code.runs.map(\.id), [a, b])
-        XCTAssertEqual(loose(model), [shell])
+        XCTAssertEqual(loose(model), [])
 
         // 改名、结束：照 Mac 改。
         let endedAt = Date(timeIntervalSince1970: 1_800_000_500)
@@ -141,27 +163,36 @@ final class RemoteMacCodeTabWindowTests: XCTestCase {
         XCTAssertEqual(first.endedAt, endedAt)
         XCTAssertEqual(code.runningCount, 1)
 
-        // Mac 上关掉 b：拿掉，不开终端标签。
+        // Mac 上关掉 b：拿掉。
         mac(client, sessions: [shell, a], codeTabs: [codeTab(macTab, runs: [run(a, ended: endedAt)], slot: 1)])
         follow(model, client)
         XCTAssertEqual(code.runs.map(\.id), [a])
-        XCTAssertEqual(loose(model), [shell])
+        XCTAssertEqual(loose(model), [])
 
-        // Mac 上的 Code 标签页没了：镜像才开出来的跟着关。
+        // Mac 上的 Code 没了：Code 窗口里的 Code 留着、只停镜像（Mac 上再开 Code 时又接上）。
         mac(client, sessions: [shell], codeTabs: [])
         follow(model, client)
-        XCTAssertNil(model.codePane)
-        XCTAssertEqual(loose(model), [shell])
+        XCTAssertNotNil(model.codePane)
+        XCTAssertTrue(code.runs.isEmpty)
+        XCTAssertNil(code.remote?.macTabID)
+        XCTAssertEqual(loose(model), [])
+        mac(client, sessions: [shell], codeTabs: [codeTab(macTab, runs: [], slot: 0)])
+        follow(model, client)
+        XCTAssertEqual(code.remote?.macTabID, macTab, "又接上")
     }
 
-    /// Mac 上「移到新标签页」（或者这边请它挪）：会话离开 Code 标签页、成了终端标签，开出来时放到前台。
+    /// 「移到终端窗口」（或者 Mac 上自己挪）：请那台 Mac 挪；会话离开 Code，在终端窗口里那台 Mac 的标签里开成终端标签、
+    /// 开出来时放到前台（Code 窗口经 `CodeWindowRouter.revealRemoteSession` 叫终端窗口的那一个 `bringToFront`）。
     func testRunMovedToATabBecomesATerminalTabInFront() async throws {
         let client = macClient()
         let (shell, a, macTab) = (UUID(), UUID(), UUID())
         mac(client, sessions: [shell, a], codeTabs: [codeTab(macTab, runs: [run(a)], slot: 1)])
         let model = makeModel(client)
+        let terminals = makeModel(client, codeWindow: false)
         model.takeOver()
+        terminals.takeOver()
         let code = try code(model)
+        XCTAssertEqual(loose(terminals), [shell])
 
         reply = a
         model.moveCodeRunToTab(a)
@@ -169,19 +200,22 @@ final class RemoteMacCodeTabWindowTests: XCTestCase {
         XCTAssertEqual(performed.map(\.knownAction), [.moveToTab])
         XCTAssertEqual(performed.first?.session, a)
         XCTAssertEqual(performed.first?.tab, macTab)
-        XCTAssertEqual(code.runs.map(\.id), [a], "Mac 推来新的 Code 标签页之前不动")
+        XCTAssertEqual(code.runs.map(\.id), [a], "Mac 推来新的 Code 之前不动")
+        terminals.bringToFront(a)
 
         started = []
         mac(client, sessions: [shell, a], codeTabs: [codeTab(macTab, runs: [], slot: 1)])
         follow(model, client)
+        follow(terminals, client)
         XCTAssertTrue(code.runs.isEmpty)
-        XCTAssertEqual(loose(model), [shell, a])
-        XCTAssertEqual(started, [a], "开成终端标签、重新接入")
-        XCTAssertEqual(model.active?.id, a, "放到前台")
+        XCTAssertEqual(loose(model), [], "Code 窗口里不开")
+        XCTAssertEqual(loose(terminals), [shell, a])
+        XCTAssertEqual(started, [a], "在终端窗口里开成终端标签、重新接入")
+        XCTAssertEqual(terminals.active?.id, a, "放到前台")
     }
 
-    /// 用户关掉镜像着的 Code 标签页：只断开（不请 Mac 结束会话），重新接管之前不再自动开，里面的会话也不另开终端标签。
-    func testUserClosingTheCodeTabStopsMirroringUntilTheNextTakeover() throws {
+    /// Code 窗格关掉（Code 窗口没有标签条，只有关窗口时会这样）：只断开，不请 Mac 结束会话、不挪会话。
+    func testClosingTheCodePaneOnlyStopsMirroring() throws {
         let client = macClient()
         let (shell, a, macTab) = (UUID(), UUID(), UUID())
         mac(client, sessions: [shell, a], codeTabs: [codeTab(macTab, runs: [run(a)], slot: 1)])
@@ -190,85 +224,81 @@ final class RemoteMacCodeTabWindowTests: XCTestCase {
         XCTAssertTrue(model.close(try XCTUnwrap(model.codePane?.id)))
         XCTAssertTrue(ended.isEmpty, "Mac 上的会话照常跑")
         XCTAssertTrue(performed.isEmpty)
+        XCTAssertEqual(loose(model), [], "里面的会话也不开成终端标签")
 
-        mac(client, sessions: [shell, a], codeTabs: [codeTab(macTab, runs: [run(a, title: "变了")], slot: 1)])
-        follow(model, client)
-        XCTAssertNil(model.codePane, "不再自动开")
-        XCTAssertEqual(loose(model), [shell], "里面的会话也不开成终端标签")
-
-        // 重新接管：又开出来。
+        // 再打开：又开出来。
         model.disposeAll()
         model.takeOver()
         XCTAssertNotNil(model.codePane)
         XCTAssertEqual(try code(model).runs.map(\.id), [a])
     }
 
-    /// 标签菜单「历史会话…」/ Code 按钮：用户自己开的 Code 标签页。那台 Mac 有了 Code 标签页就接上它；Mac 上那个没了，
-    /// 这个留着、只停镜像。
-    func testUserOpenedCodeTabBindsToTheMacsAndStaysWhenItGoes() throws {
+    /// 那台 Mac 上还没有 Code：Code 窗口照样开出 Code；那台 Mac 有了 Code 就接上它，Mac 上那个没了，这个留着、只停镜像。
+    func testCodeWindowBindsToTheMacsCodeAndStaysWhenItGoes() throws {
         let client = macClient()
         let (shell, a, macTab) = (UUID(), UUID(), UUID())
         mac(client, sessions: [shell], codeTabs: [])
         let model = makeModel(client)
         model.takeOver()
-        XCTAssertNil(model.codePane)
         XCTAssertTrue(model.offersCodeTab)
-
-        let id = model.openCodeTab()
-        XCTAssertEqual(model.active?.id, id, "用户开的放到前台")
-        XCTAssertNil(try code(model).remote?.macTabID, "那台 Mac 上还没有 Code 标签页")
-        XCTAssertEqual(model.layout, [[shell]], "没在镜像的 Code 标签页不在 Mac 的顺序里")
+        let id = try XCTUnwrap(model.codePane?.id, "连上就开出 Code")
+        XCTAssertEqual(model.active?.id, id)
+        XCTAssertNil(try code(model).remote?.macTabID, "那台 Mac 上还没有 Code")
         XCTAssertEqual(model.openCodeTab(), id, "已经开着就切过去")
 
         mac(client, sessions: [shell, a], codeTabs: [codeTab(macTab, runs: [run(a)], slot: 0)])
         follow(model, client)
         let code = try code(model)
-        XCTAssertEqual(model.codePane?.id, id, "接上用户开的那个，不另开")
+        XCTAssertEqual(model.codePane?.id, id, "接上这个，不另开")
         XCTAssertEqual(code.remote?.macTabID, macTab)
-        XCTAssertEqual(code.remote?.opensForMirror, false)
         XCTAssertEqual(code.runs.map(\.id), [a])
-        XCTAssertEqual(loose(model), [shell])
-        XCTAssertEqual(model.tabs.panes.map(\.id), [id, shell], "排到 Mac 上它的位置")
+        XCTAssertEqual(loose(model), [])
+        XCTAssertEqual(model.tabs.panes.map(\.id), [id])
 
         mac(client, sessions: [shell], codeTabs: [])
         follow(model, client)
-        XCTAssertEqual(model.codePane?.id, id, "用户自己开的留着")
+        XCTAssertEqual(model.codePane?.id, id, "留着")
         XCTAssertTrue(code.runs.isEmpty)
         XCTAssertNil(code.remote?.macTabID)
     }
 
-    /// 用户在这扇窗口里拖过标签：请那台 Mac 照着排的顺序里只有会话，没有 Code 标签页（Mac 不认它的 id）。
+    /// 终端窗口里用户拖过标签：请那台 Mac 照着排的顺序里只有会话（Code 不在这里）。
     func testOrderPushedToTheMacLeavesOutTheCodeTab() throws {
         let client = macClient()
-        let (a, b, macTab) = (UUID(), UUID(), UUID())
-        mac(client, sessions: [a, b], codeTabs: [codeTab(macTab, runs: [], slot: 1)])
-        let model = makeModel(client)
+        let (a, b, inCode, macTab) = (UUID(), UUID(), UUID(), UUID())
+        mac(client, sessions: [a, inCode, b], codeTabs: [codeTab(macTab, runs: [run(inCode)], slot: 1)])
+        let model = makeModel(client, codeWindow: false)
         model.takeOver()
-        let codeID = try XCTUnwrap(model.codePane?.id)
         let before = model.layout
-        XCTAssertEqual(before, [[a, macTab, b]])
+        XCTAssertEqual(before, [[a, b]])
 
         let tab = { (pane: UUID) in try XCTUnwrap(model.tabs.tabID(ofPane: pane)) }
         model.tabs.moveTab(try tab(b), to: .before(try tab(a)))
-        model.tabs.moveTab(try tab(codeID), to: .before(try tab(b)))
-        XCTAssertEqual(model.layout, [[macTab, b, a]])
+        XCTAssertEqual(model.layout, [[b, a]])
         XCTAssertEqual(model.macOrderPushes(from: before), [[b, a]])
     }
 
-    /// 那台 Mac 不报 Code 标签页、或者不认文件请求：照旧，每个会话一个终端标签，没有 Code 标签页可开。
+    /// 那台 Mac 不报 Code、或者不认文件请求：终端窗口里照旧每个会话一个终端标签；Code 窗口里没有 Code 可开（窗口里写
+    /// 「不支持 Code」，认得文件请求的给「查看历史会话」）。
     func testMacWithoutCodeTabSupportKeepsLooseTabs() {
         let client = macClient()
         let (shell, inCode, macTab) = (UUID(), UUID(), UUID())
         mac(client, sessions: [shell, inCode], codeTabs: [codeTab(macTab, runs: [run(inCode)], slot: 1)])
-        let model = makeModel(client, supported: false)
+        let model = makeModel(client, supported: false, codeWindow: false)
         model.takeOver()
         XCTAssertNil(model.codePane)
         XCTAssertEqual(loose(model), [shell, inCode])
         XCTAssertFalse(model.offersCodeTab)
         XCTAssertEqual(model.layout, [[shell, inCode]])
+        XCTAssertEqual(model.runningCodeSessions, 0)
+
+        let codeWindow = makeModel(client, supported: false)
+        codeWindow.takeOver()
+        XCTAssertNil(codeWindow.codePane)
+        XCTAssertEqual(loose(codeWindow), [])
     }
 
-    /// 「结束会话」请那台 Mac 结束（8 号消息），Mac 推来新的 Code 标签页之后才拿掉。
+    /// 「结束会话」请那台 Mac 结束（8 号消息），Mac 推来新的 Code 之后才拿掉。
     func testEndingARunAsksTheMacToCloseIt() throws {
         let client = macClient()
         let (a, macTab) = (UUID(), UUID())

@@ -603,7 +603,7 @@ final class CodeTabRunsTests: XCTestCase {
 
     // MARK: - 工作区
 
-    /// 关 Code 标签页：里面有程序在跑就照终端标签页问；确认后里面的会话一起结束。
+    /// Code 页上「关闭这台主机」：里面有程序在跑就照终端标签页问；确认后里面的会话一起结束。
     func testClosingAsksWhileSessionsRunAndEndsThem() async throws {
         let (container, host) = try container()
         let (tab, model, handles) = try await codeTab(host: host)
@@ -616,15 +616,14 @@ final class CodeTabRunsTests: XCTestCase {
 
         let flow = MTabCloseFlow()
         var closed: [UUID] = []
-        flow.request(try XCTUnwrap(ws.tab(tab.id))) { closed.append($0) }
+        flow.request(code: tab) { closed.append($0) }
         let asked = await MobileFakeTerminal.waitUntil { flow.pending != nil }
         XCTAssertTrue(asked, "有程序在跑：先问")
         XCTAssertEqual(flow.pending?.tabID, tab.id)
         XCTAssertEqual(closed, [])
 
-        let removed = try XCTUnwrap(ws.close(tab.id))
-        removed.shutdown()
-        removed.disposeSession()
+        ws.closeCodeByUser(tab.id)
+        XCTAssertTrue(ws.codes.isEmpty)
         XCTAssertTrue(tab.runs.runs.isEmpty, "里面的会话一起结束")
         XCTAssertEqual(run.terminal.controller.state, .disconnected)
         // 传输是丢给任务去关的：等一下。
@@ -635,14 +634,14 @@ final class CodeTabRunsTests: XCTestCase {
         }
         XCTAssertGreaterThan(closedCount, 0, "连接关掉")
 
-        // 没有会话在跑的 Code 标签页直接关。
+        // 没有会话在跑的直接关。
         let idle = MobileAgentHistoryFixture.tab(host: host, source: MobileAgentHistoryFixture.source())
         ws.openHistory(idle)
-        flow.request(try XCTUnwrap(ws.tab(idle.id))) { closed.append($0) }
+        flow.request(code: idle) { closed.append($0) }
         XCTAssertEqual(closed, [idle.id])
     }
 
-    /// 键盘归属、实时活动、深链接、归档：Code 标签页里跑着的会话照终端标签页那样算。
+    /// 键盘归属、实时活动、深链接、归档：Code 页里跑着的会话照终端标签页那样算。
     func testRunsCountAsTerminalsForKeyboardArchiveAndLinks() async throws {
         let (container, host) = try container()
         let (tab, model, _) = try await codeTab(host: host)
@@ -657,34 +656,42 @@ final class CodeTabRunsTests: XCTestCase {
         _ = await MobileFakeTerminal.waitUntilConnected(shell.controller)
 
         XCTAssertEqual(ws.allTerminals.map(\.term.id), [shell.id, run.terminal.id])
-        XCTAssertTrue(ws.allTerminals.allSatisfy { $0.paneID == ws.panes[0].id })
+        XCTAssertEqual(ws.allTerminals.map(\.paneID), [ws.panes[0].id, MobileWorkspace.codePageID], "Code 页算单独一格")
         ws.handKeyboard(to: tab.keyboardTerminal)
-        XCTAssertTrue(run.terminal.controller.ownsKeyboard, "Code 标签页在前台、详情是终端：键盘归它")
+        XCTAssertTrue(run.terminal.controller.ownsKeyboard, "Code 页在前、详情是终端：键盘归它")
         XCTAssertFalse(shell.controller.ownsKeyboard)
+        XCTAssertTrue(run.terminal.controller.keyboardIntent === ws.keyboardIntent(forPane: MobileWorkspace.codePageID))
+        ws.collapseKeyboardsOnLeave()
+        XCTAssertFalse(ws.keyboardIntent(forPane: MobileWorkspace.codePageID).collapsed, "收起工作区不替 Code 页收键盘")
 
         let archive = ws.terminalTabArchive(showsWorkspace: true)
         XCTAssertEqual(archive.tabs.map(\.sessionID), [shell.controller.hostSessionID, run.terminal.controller.hostSessionID],
-                       "仍按终端标签页记下会话 id（旧版读得懂），新版另记它属于哪个 Code 标签页（`CodeTabArchiveTests`）")
-        XCTAssertEqual(archive.activeIndex, 1, "前台是 Code 标签页里看着的那个会话")
+                       "仍按终端标签页记下会话 id（旧版读得懂），新版另记它属于哪台主机的 Code（`CodeTabArchiveTests`）")
+        XCTAssertEqual(archive.activeIndex, 0, "工作区前台的终端")
 
-        ws.activate(shell.id)
+        let other = ws.openHistory(MobileAgentHistoryFixture.tab(host: ServerProfile(), source: MobileAgentHistoryFixture.source()))
+        XCTAssertTrue(ws.activeCode === other)
         tab.select(try XCTUnwrap(model.visibleFiles.first { $0.tool == .claude }))
-        XCTAssertTrue(ws.revealTerminal(run.terminal.id), "灵动岛 / 通知的深链接找得到 Code 标签页里的会话")
-        XCTAssertEqual(ws.activeTab?.id, tab.id)
+        XCTAssertEqual(ws.revealTerminal(run.terminal.id), .code, "灵动岛 / 通知的深链接找得到 Code 页里的会话")
+        XCTAssertTrue(ws.activeCode === tab, "那台主机做 Code 页的当前主机")
         XCTAssertEqual(tab.runs.focusedID, run.id)
+        XCTAssertEqual(ws.revealTerminal(shell.id), .workspace)
+        XCTAssertNil(ws.revealTerminal(UUID()))
+        other.close()
 
-        // 挪成普通终端标签页：同一个终端，开在 Code 标签页那一格。
+        // 挪成普通终端标签页：同一个终端，开在工作区的聚焦格、到前台。
         let moved = try XCTUnwrap(tab.moveRunToTab(run.id, in: ws))
         XCTAssertTrue(moved === run.terminal)
         XCTAssertTrue(tab.runs.runs.isEmpty)
         XCTAssertEqual(ws.activeTab?.id, moved.id)
+        XCTAssertEqual(ws.tabs.map(\.id), [shell.id, moved.id])
         XCTAssertEqual(moved.controller.state, .connected, "挪过去不断开")
         ws.close(moved.id)?.shutdown()
         shell.controller.close()
         tab.close()
     }
 
-    /// 终端标签长按「历史会话」：开这台主机的 Code 标签页，定位到终端当前目录；已经开着的带到前台、再定位一次。
+    /// 终端标签长按「历史会话」：在 Code 页上开这台主机，定位到终端当前目录；已经开着的选回它、再定位一次。工作区不动。
     func testLongPressOpensTheCodeTabAtTheTerminalDirectory() async throws {
         let (container, host) = try container()
         let ws = MobileWorkspace()
@@ -696,16 +703,19 @@ final class CodeTabRunsTests: XCTestCase {
         XCTAssertTrue(reported)
 
         let code = try XCTUnwrap(ws.showCode(for: shell, container: container))
-        XCTAssertEqual(ws.activeTab?.id, code.id)
+        XCTAssertTrue(ws.activeCode === code)
+        XCTAssertEqual(ws.activeTab?.id, shell.id, "工作区不动")
+        XCTAssertEqual(ws.tabs.count, 1)
         XCTAssertEqual(code.pendingReveal?.directory, MobileAgentHistoryFixture.shop)
         XCTAssertEqual(code.connection.tools, AgentHistoryTool.allCases)
         code.pendingReveal = nil
 
-        ws.activate(shell.id)
+        let other = ws.openHistory(MobileAgentHistoryFixture.tab(host: ServerProfile(), source: MobileAgentHistoryFixture.source()))
         let again = try XCTUnwrap(ws.showCode(for: shell, container: container))
         XCTAssertTrue(again === code, "一台主机一个")
-        XCTAssertEqual(ws.activeTab?.id, code.id)
+        XCTAssertTrue(ws.activeCode === code, "选回它")
         XCTAssertEqual(code.pendingReveal?.directory, MobileAgentHistoryFixture.shop, "再定位一次")
+        other.close()
 
         let (demo, _) = MobileFakeTerminal.tab(host: DemoHostProfile.shared, .idle)
         XCTAssertNil(ws.showCode(for: demo, container: container), "体验主机没有")

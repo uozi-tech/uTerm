@@ -276,7 +276,7 @@ private struct CodeTabBrowser<Terminal: View>: View {
     private func runMenuItems(_ run: CodeTabModel.Run) -> [UDMenuItem] {
         var items: [UDMenuItem] = []
         if let onMoveToTab {
-            items.append(UDMenuItem(label: AgentHistoryText.moveToTab) { onMoveToTab(run.id) })
+            items.append(UDMenuItem(label: AgentHistoryText.moveToTerminalWindow) { onMoveToTab(run.id) })
         }
         if let onEndRun {
             if !items.isEmpty { items.append(.divider()) }

@@ -1,7 +1,7 @@
 import SwiftUI
 import UDesignKit
 
-/// Code 标签页的会话记录整份画成一个 Metal 文档（markdown-core），两端共用这一层：SwiftUI 的外壳、最上最下那一行、
+/// Code 的会话记录整份画成一个 Metal 文档（markdown-core），两端共用这一层：SwiftUI 的外壳、最上最下那一行、
 /// 「有新消息」的胶囊，和协调器（换文档、展开收起、往前 / 往后读一页、跟着末尾、搜索命中）。宿主视图是
 /// `AgentTranscriptMetalView`（两端共用的一层配置）：通用的 Metal 文档宿主 `MarkdownDocumentView`（两端各一个、接口相同：
 /// Mac 在 `uTerm/Features/Markdown/MarkdownDocumentView.swift`，iOS 在

@@ -49,7 +49,7 @@ struct TerminalWindowTitleBar<Trailing: View>: View {
             })
     }
 
-    /// 一个标签的样子：SSH 的取 `TerminalArea.descriptor`（Code 标签页带主机名，窗口里可能有几台），本机的取
+    /// 一个标签的样子：SSH 的取 `TerminalArea.descriptor`，本机的取
     /// `LocalShellTerminalArea.descriptor`。窗口里两种都有时，本机终端标签带一个电脑图标，一眼分得清。
     static func descriptor(_ id: UUID, model: TerminalWindowModel,
                            profiles: [UUID: ServerProfile]) -> UPaneTabDescriptor {
@@ -78,7 +78,7 @@ struct TerminalWindowTitleBar<Trailing: View>: View {
 
 /// 标题栏的「＋」：点一下出菜单（⌘T 仍是和当前标签同一台机器开新标签）。
 ///
-/// 菜单从上到下：本机终端、最近的工作区（子菜单）、Code 标签页；主机（多了按分组收进子菜单，见
+/// 菜单从上到下：本机终端、最近的工作区（子菜单）、Code（开当前标签那台主机的 Code 窗口）；主机（多了按分组收进子菜单，见
 /// `TerminalNewTabMenuLayout`）；配对的 Mac。
 private struct TerminalNewTabMenu: View {
     let model: TerminalWindowModel
@@ -167,7 +167,9 @@ struct LocalShellTabMenu: View {
             TerminalTabContextMenu(
                 title: pane.isTerminal ? pane.session.shellTitle ?? pane.defaultTitle : pane.defaultTitle,
                 directory: pane.isTerminal ? pane.workingDirectory : nil,
-                onOpenClaudeHistory: pane.isTerminal ? { model.showCodeTab(for: pane) } : nil,
+                onOpenClaudeHistory: pane.isTerminal ? {
+                    CodeWindowRouter.shared.showCode(.local, directory: LocalShellWindowModel.codeDirectory(pane))
+                } : nil,
                 onMoveToNewWindow: onMoveToNewWindow,
                 onClose: { model.requestCloseTab(windowTabID) })
         }

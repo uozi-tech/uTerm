@@ -2,8 +2,8 @@ import SwiftData
 import XCTest
 @testable import uTermMobile
 
-/// App 被系统结束后重新打开：Code 标签页照原样开回来（`MobileTerminalTabArchive.codeTabs`），里面的会话带着原来的会话 id
-/// 接回它里面；会话在 App 不在时已经结束的回到记录；旧版存的表照旧开、旧版读到新版的表不丢会话。
+/// App 被系统结束后重新打开：Code 页上的主机照原样放回来（`MobileTerminalTabArchive.codeTabs`），里面的会话带着原来的会话 id
+/// 接回它里面；会话在 App 不在时已经结束的回到记录；旧版存的表（含 Code 还是工作区标签页时存的）照旧开、旧版读到新版的表不丢会话。
 /// 终端接假传输，记录是手写的假数据源，不连任何真主机。
 @MainActor
 final class CodeTabArchiveTests: XCTestCase {
@@ -66,7 +66,7 @@ final class CodeTabArchiveTests: XCTestCase {
         MobileAgentHistoryFixture.tab(host: host, source: MobileAgentHistoryFixture.source(), directory: record.directory)
     }
 
-    /// 一个开着终端标签页与 Code 标签页（里面一个继续的会话、一个新会话）的工作区，Code 标签页在前台、看着继续的那个。
+    /// 一个开着终端标签页、Code 页上开着一台主机（里面一个继续的会话、一个新会话）的工作区，Code 看着继续的那个。
     private func liveWorkspace() async throws
         -> (MobileWorkspace, TermTab, ClaudeHistoryTab, resumed: CodeRunBoard<TermTab>.Run, fresh: CodeRunBoard<TermTab>.Run) {
         let ws = MobileWorkspace()
@@ -102,18 +102,18 @@ final class CodeTabArchiveTests: XCTestCase {
         let (ws, shell, tab, resumed, fresh) = try await liveWorkspace()
         let archive = ws.terminalTabArchive(showsWorkspace: true)
         let sessions = [shell, resumed.terminal, fresh.terminal].map(\.controller.hostSessionID)
-        XCTAssertEqual(archive.tabs.map(\.sessionID), sessions, "Code 标签页里的会话仍按终端标签页记（旧版读得懂）")
-        XCTAssertEqual(archive.tabs.map(\.codeTab), [nil, tab.id, tab.id], "标明它们属于哪个 Code 标签页")
+        XCTAssertEqual(archive.tabs.map(\.sessionID), sessions, "Code 里的会话仍按终端标签页记（旧版读得懂），排在后面")
+        XCTAssertEqual(archive.tabs.map(\.codeTab), [nil, tab.id, tab.id], "标明它们属于哪台主机的 Code")
         let code = try XCTUnwrap(archive.codeTabs?.first)
-        XCTAssertEqual(code.position, 1, "排在终端标签页后面")
+        XCTAssertEqual(code.position, 0, "Code 不在工作区里了：位置没有意义")
         XCTAssertEqual(code.record.host, host.id)
         XCTAssertEqual(code.record.directory, Self.shop)
         XCTAssertEqual(code.record.runs.map(\.session), Array(sessions.dropFirst()))
         XCTAssertEqual(code.record.runs.map(\.sessionID), ["x-tests", nil], "对上了的记工具 + 会话 ID，新会话没有")
         XCTAssertEqual(code.record.runs.map(\.tool), ["codex", "claude"])
         XCTAssertEqual(code.record.selectedRun, resumed.terminal.controller.hostSessionID)
-        XCTAssertEqual(archive.activeCodeTab, tab.id)
-        XCTAssertEqual(archive.activeIndex, 1, "旧字段指着它看着的那个会话")
+        XCTAssertEqual(archive.activeCodeTab, tab.id, "Code 页的当前主机")
+        XCTAssertEqual(archive.activeIndex, 0, "工作区前台的终端")
         let json = String(decoding: try JSONEncoder().encode(archive), as: UTF8.self)
         XCTAssertFalse(json.contains("订单服务") || json.contains(".jsonl"), "不存标题、记录文件的路径")
 
@@ -164,10 +164,12 @@ final class CodeTabArchiveTests: XCTestCase {
         let factory = ProbeFactory(.running("codex"))
         let opened = loaded.restore(into: ws, hosts: [host], transportFactory: factory.transportFactory,
                                     makeCodeTab: makeCodeTab, start: start)
-        XCTAssertEqual(ws.tabs.count, 2, "终端标签页 + Code 标签页，里面的会话不再各开一个")
+        XCTAssertEqual(ws.tabs.count, 1, "工作区里只有终端标签页，Code 里的会话不再各开一个")
         XCTAssertEqual(ws.terminalTabs.map(\.controller.hostSessionID), [shellSession])
-        let code = try XCTUnwrap(ws.tabs.last?.history)
-        XCTAssertEqual(ws.activeTab?.id, code.id, "它原来在前台")
+        XCTAssertEqual(ws.codes.count, 1, "Code 标签页放进 Code 页")
+        let code = try XCTUnwrap(ws.codes.first)
+        XCTAssertTrue(ws.activeCode === code, "它原来在前台：做 Code 页的当前主机")
+        XCTAssertEqual(ws.activeTab?.terminal?.controller.hostSessionID, shellSession)
         XCTAssertEqual(code.runs.runs.map(\.terminal.controller.hostSessionID), [resumedSession, freshSession])
         XCTAssertEqual(code.runs.focused?.terminal.controller.hostSessionID, resumedSession, "看的还是继续的那个")
         XCTAssertEqual(Set(opened.map(\.controller.hostSessionID)), [shellSession, resumedSession, freshSession])
@@ -212,7 +214,7 @@ final class CodeTabArchiveTests: XCTestCase {
         let factory = ProbeFactory(.idle)
         archive.restore(into: ws, hosts: [host], transportFactory: factory.transportFactory,
                         makeCodeTab: makeCodeTab, start: start)
-        let code = try XCTUnwrap(ws.tabs.first?.history)
+        let code = try XCTUnwrap(ws.codes.first)
         let ended = await MobileFakeTerminal.waitUntil(timeout: .seconds(5)) { code.runs.runs.isEmpty }
         XCTAssertTrue(ended, "停在提示符上：程序已经不在了")
         let back = await MobileFakeTerminal.waitUntil(timeout: .seconds(5)) {
@@ -232,7 +234,7 @@ final class CodeTabArchiveTests: XCTestCase {
         let ws2 = MobileWorkspace()
         let opened = other.restore(into: ws2, hosts: [host], transportFactory: ProbeFactory(.unknown).transportFactory,
                                    makeCodeTab: makeCodeTab, start: start)
-        let code2 = try XCTUnwrap(ws2.tabs.first?.history)
+        let code2 = try XCTUnwrap(ws2.codes.first)
         _ = await MobileFakeTerminal.waitUntilConnected(try XCTUnwrap(opened.first).controller)
         try await Task.sleep(for: .milliseconds(600))
         XCTAssertEqual(code2.runs.runs.count, 1)
@@ -240,8 +242,8 @@ final class CodeTabArchiveTests: XCTestCase {
         code2.close()
     }
 
-    /// 里面没有会话在跑的 Code 标签页也开回来（哪台主机即可），排在原来的位置。
-    func testEmptyCodeTabComesBackInPlace() throws {
+    /// 里面没有会话在跑的 Code 也放回 Code 页（哪台主机即可）；旧表里它夹在两个终端标签页中间，工作区里只剩那两个。
+    func testEmptyCodeTabComesBackOnTheCodePage() throws {
         let before = UUID(), after = UUID(), codeID = UUID()
         var archive = MobileTerminalTabArchive()
         archive.tabs = [.init(hostID: host.id, sessionID: before), .init(hostID: host.id, sessionID: after)]
@@ -249,12 +251,13 @@ final class CodeTabArchiveTests: XCTestCase {
         let ws = MobileWorkspace()
         let opened = archive.restore(into: ws, hosts: [host], transportFactory: ProbeFactory(.unknown).transportFactory,
                                      makeCodeTab: makeCodeTab, start: start)
-        XCTAssertEqual(ws.tabs.map { $0.history != nil }, [false, true, false])
-        XCTAssertEqual(ws.tabs.first?.terminal?.controller.hostSessionID, before)
-        XCTAssertEqual(ws.tabs.last?.terminal?.controller.hostSessionID, after)
-        XCTAssertTrue(ws.tabs[1].history?.runs.runs.isEmpty == true)
+        XCTAssertEqual(ws.tabs.compactMap(\.terminal?.controller.hostSessionID), [before, after])
+        let code = try XCTUnwrap(ws.codes.first)
+        XCTAssertEqual(ws.codes.count, 1)
+        XCTAssertTrue(code.runs.runs.isEmpty)
+        XCTAssertTrue(ws.activeCode === code, "Code 页上只有它")
         opened.forEach { $0.controller.close() }
-        ws.tabs[1].history?.close()
+        code.close()
 
         // 主机已经不在：不开。
         let gone = MobileWorkspace()
@@ -262,6 +265,38 @@ final class CodeTabArchiveTests: XCTestCase {
         missing.codeTabs = [.init(position: 0, record: CodeTabRecord(id: UUID(), host: UUID()))]
         missing.restore(into: gone, hosts: [host], makeCodeTab: makeCodeTab, start: start)
         XCTAssertTrue(gone.tabs.isEmpty)
+        XCTAssertTrue(gone.codes.isEmpty)
+    }
+
+    /// Code 还是工作区标签页时存的表：几台主机的 Code 标签页按原来的先后放进 Code 页；前台是其中一个（旧字段 `activeIndex`
+    /// 指着它的会话、没写 `activeCodeTab` 也认）时它做 Code 页的当前主机，工作区的前台落在剩下的终端标签页上。
+    func testCodeTabEraArchiveOrdersHostsAndPicksTheFrontOne() async throws {
+        let other = ServerProfile()
+        other.name = "db-01"
+        container.mainContext.insert(other)
+        let shell = UUID(), run = UUID(), first = UUID(), second = UUID()
+        var archive = MobileTerminalTabArchive()
+        archive.tabs = [.init(hostID: host.id, sessionID: shell),
+                        .init(hostID: other.id, sessionID: run, codeTab: second)]
+        archive.codeTabs = [
+            .init(position: 1, record: CodeTabRecord(id: second, host: other.id, runs: [
+                CodeRunRecord(session: run, tool: .claude, sessionID: nil, directory: Self.shop, startedAt: Date()),
+            ], selectedRun: run)),
+            .init(position: 0, record: CodeTabRecord(id: first, host: host.id)),
+        ]
+        archive.activeIndex = 1
+        let ws = MobileWorkspace()
+        let opened = archive.restore(into: ws, hosts: [host, other],
+                                     transportFactory: ProbeFactory(.running("claude")).transportFactory,
+                                     makeCodeTab: makeCodeTab, start: start)
+        XCTAssertEqual(ws.codes.map(\.host.id), [host.id, other.id], "照原来标签页的先后")
+        XCTAssertEqual(ws.activeCode?.host.id, other.id, "前台的那个 Code 标签页做当前主机")
+        XCTAssertEqual(ws.activeCode?.runs.runs.map(\.terminal.controller.hostSessionID), [run], "会话一个不少")
+        XCTAssertEqual(ws.terminalTabs.map(\.controller.hostSessionID), [shell])
+        XCTAssertEqual(ws.activeTab?.terminal?.controller.hostSessionID, shell)
+        XCTAssertEqual(Set(opened.map(\.controller.hostSessionID)), [shell, run])
+        opened.forEach { $0.controller.close() }
+        ws.codes.forEach { $0.close() }
     }
 
     // MARK: 新读旧、旧读新
@@ -280,7 +315,7 @@ final class CodeTabArchiveTests: XCTestCase {
                                      makeCodeTab: makeCodeTab, start: start)
         XCTAssertEqual(opened.map(\.controller.hostSessionID), [a, b])
         XCTAssertEqual(ws.activeTab?.id, opened.last?.id)
-        XCTAssertTrue(ws.tabs.allSatisfy { $0.history == nil })
+        XCTAssertTrue(ws.codes.isEmpty)
         opened.forEach { $0.controller.close() }
     }
 
@@ -307,7 +342,7 @@ final class CodeTabArchiveTests: XCTestCase {
         let opened = archive.restore(into: ws, hosts: [host], transportFactory: ProbeFactory(.unknown).transportFactory,
                                      start: start)
         XCTAssertEqual(opened.map(\.controller.hostSessionID), [shell, run])
-        XCTAssertTrue(ws.tabs.allSatisfy { $0.history == nil })
+        XCTAssertTrue(ws.codes.isEmpty)
         XCTAssertEqual(ws.activeTab?.id, opened.last?.id)
         opened.forEach { $0.controller.close() }
     }

@@ -3,7 +3,7 @@ import CryptoKit
 @preconcurrency import Network
 @testable import uTerm
 
-/// Mac 上的 Code 标签页经远控发给设备（63 号消息）：编解码、能力门禁、和会话列表的先后、标题节流、位置。
+/// Mac 上的 Code 经远控发给设备（63 号消息）：编解码、能力门禁、和会话列表的先后、标题节流；Code 是独立窗口之后不报位置。
 @MainActor
 final class RemoteCodeTabsTests: XCTestCase {
 
@@ -92,29 +92,26 @@ final class RemoteCodeTabsTests: XCTestCase {
 
     // MARK: - 位置
 
-    /// `slot` 是 Code 标签页在设备收到的会话列表里排在第几个之前：前面窗口的会话，加上同一窗口里排在它前面、
-    /// 此刻登记着的 shell。还没登记的（正在连接）不占位置。
-    func test_slot_counts_registered_sessions_before_the_code_tab_across_windows() {
+    /// Code 是独立窗口：不在 Mac 的标签顺序里占位置，`slot` 一律不报（nil，老设备照「不排」认，排在最后）；哪怕窗口
+    /// 自己报了也抹掉。窗口按登记标签顺序的先后，没登记的排在最后；关掉的窗口一并撤掉。
+    func test_slot_is_never_reported_and_windows_keep_their_order() {
         let registry = TerminalSessionRegistry()
-        let (a1, a2, b1, pending, loose) = (UUID(), UUID(), UUID(), UUID(), UUID())
+        let (a1, a2, b1, loose) = (UUID(), UUID(), UUID(), UUID())
         for id in [a1, a2, b1, loose] { register(id, in: registry) }
-        let first = UUID(), second = UUID()
+        let first = UUID(), second = UUID(), unordered = UUID()
         registry.setTabOrder(forWindow: first) { [a1, a2] }
-        registry.setTabOrder(forWindow: second) { [b1, pending] }
-        let codeID = UUID()
-        registry.setCodeTabs(forWindow: second) {
-            [.init(info: self.info(codeID, runs: []), precedingSessions: [b1, pending])]
-        }
-        XCTAssertEqual(registry.orderedEntries().map(\.id), [a1, a2, b1, loose])
-        XCTAssertEqual(registry.codeTabs().map(\.slot), [3])
+        registry.setTabOrder(forWindow: second) { [b1] }
+        let codeID = UUID(), firstCode = UUID(), looseCode = UUID()
+        registry.setCodeTabs(forWindow: unordered) { [self.info(looseCode, runs: [])] }
+        registry.setCodeTabs(forWindow: second) { [self.info(codeID, runs: [], slot: 3)] }
+        XCTAssertEqual(registry.codeTabs().map(\.slot), [nil, nil], "窗口报了也不发")
 
-        registry.setCodeTabs(forWindow: first) {
-            [.init(info: self.info(UUID(), runs: []), precedingSessions: [])]
-        }
-        XCTAssertEqual(registry.codeTabs().map(\.slot), [0, 3], "窗口按标签顺序登记的先后")
+        registry.setCodeTabs(forWindow: first) { [self.info(firstCode, runs: [])] }
+        XCTAssertEqual(registry.codeTabs().map(\.id), [firstCode, codeID, looseCode], "窗口按标签顺序登记的先后")
+        XCTAssertTrue(registry.codeTabs().allSatisfy { $0.slot == nil })
 
         registry.forgetWindow(first)
-        XCTAssertEqual(registry.codeTabs().map(\.id), [codeID], "关掉的窗口一并撤掉")
+        XCTAssertEqual(registry.codeTabs().map(\.id), [codeID, looseCode], "关掉的窗口一并撤掉")
     }
 
     private func register(_ id: UUID, in registry: TerminalSessionRegistry) {
@@ -125,18 +122,16 @@ final class RemoteCodeTabsTests: XCTestCase {
 
     // MARK: - 端到端（原始手机）
 
-    /// 一个本机终端窗口：标签顺序与 Code 标签页由测试摆。
+    /// 一个本机窗口：标签顺序与 Code 由测试摆。
     @MainActor
     @Observable
     final class FakeWindow {
         var order: [UUID]
         var codeTab: RemoteCodeTabInfo
-        var preceding: [UUID]
 
-        init(order: [UUID], codeTab: RemoteCodeTabInfo, preceding: [UUID]) {
+        init(order: [UUID], codeTab: RemoteCodeTabInfo) {
             self.order = order
             self.codeTab = codeTab
-            self.preceding = preceding
         }
     }
 
@@ -148,16 +143,16 @@ final class RemoteCodeTabsTests: XCTestCase {
         let run: UUID
     }
 
-    /// 一个 shell 标签、一个 Code 标签页（排在 shell 后面），里面跑着一个会话。
+    /// 一个 shell 标签、一个 Code，里面跑着一个会话。
     private func makeRig(features: [String] = RemoteConstants.localFeatures) async throws -> Rig {
         let registry = TerminalSessionRegistry()
         let shell = UUID(), run = UUID()
         register(shell, in: registry)
         register(run, in: registry)
-        let window = FakeWindow(order: [shell], codeTab: info(UUID(), runs: [self.run(run)]), preceding: [shell])
+        let window = FakeWindow(order: [shell], codeTab: info(UUID(), runs: [self.run(run)]))
         let windowID = UUID()
         registry.setTabOrder(forWindow: windowID) { window.order }
-        registry.setCodeTabs(forWindow: windowID) { [.init(info: window.codeTab, precedingSessions: window.preceding)] }
+        registry.setCodeTabs(forWindow: windowID) { [window.codeTab] }
         let server = RemoteHostServer(registry: registry,
                                       identity: RemoteIdentityStore(role: .controllers, storage: RemoteMemoryStorage()),
                                       localName: "测试 Mac", localID: UUID(), advertises: false, localFeatures: features)
@@ -210,10 +205,10 @@ final class RemoteCodeTabsTests: XCTestCase {
         XCTAssertEqual(Array(kinds.prefix(3)), [.codeTabs, .sessions, .programStatus])
         let tabs = try XCTUnwrap(new.inbox.codeTabs.first)
         XCTAssertEqual(tabs.first?.runs.map(\.session), [rig.run])
-        XCTAssertEqual(tabs.first?.slot, 1, "排在 shell 后面")
+        XCTAssertNil(tabs.first?.slot, "Code 是独立窗口，不报位置")
     }
 
-    /// Mac 关着 Code 标签页这项能力（老版本 Mac）：对声明了的设备也不发。
+    /// Mac 关着 Code 这项能力（老版本 Mac）：对声明了的设备也不发。
     func test_mac_without_the_feature_sends_nothing() async throws {
         let rig = try await makeRig(features: RemoteConstants.localFeatures.filter { $0 != RemoteFeature.codeTabs })
         defer { rig.server.stop() }
@@ -223,7 +218,7 @@ final class RemoteCodeTabsTests: XCTestCase {
         XCTAssertTrue(phone.inbox.of(.codeTabs).isEmpty)
     }
 
-    /// Code 标签页里新起一个会话：设备先收到归属（63）、再收到列着它的会话列表（20），不会先给它开一个终端标签页。
+    /// Code 里新起一个会话：设备先收到归属（63）、再收到列着它的会话列表（20），不会先给它开一个终端标签页。
     func test_new_run_reaches_the_phone_in_code_tabs_before_the_list_names_it() async throws {
         let rig = try await makeRig()
         defer { rig.server.stop() }
@@ -240,7 +235,7 @@ final class RemoteCodeTabsTests: XCTestCase {
         XCTAssertLessThan(owner, list)
     }
 
-    /// 会话挪出 Code 标签页（Mac 上「移到新标签页」）：设备先知道它不归 Code 标签页了，再收到它当标签排在哪的列表。
+    /// 会话挪出 Code（Mac 上「移到终端窗口」）：设备先知道它不归 Code 了，再收到它当标签排在哪的列表。
     func test_detached_run_leaves_code_tabs_before_the_reordered_list() async throws {
         let rig = try await makeRig()
         defer { rig.server.stop() }
@@ -250,7 +245,6 @@ final class RemoteCodeTabsTests: XCTestCase {
 
         rig.window.codeTab.runs = []
         rig.window.order = [rig.run, rig.shell]
-        rig.window.preceding = [rig.run, rig.shell]
         let reordered = await waitUntil {
             phone.inbox.index(after: before) { message in
                 message.kind == .sessions
@@ -295,10 +289,10 @@ final class RemoteCodeTabsTests: XCTestCase {
         XCTAssertLessThan(Date().timeIntervalSince(endedAt), 0.5, "结束马上到")
     }
 
-    // MARK: - SSH 主机的 Code 标签页（真的工作区窗口）
+    // MARK: - SSH 主机的 Code（真的 Code 窗口模型）
 
-    /// SSH 主机窗口里的 Code 标签页新起一个会话：同本机的一样，设备先收到它归哪个 Code 标签页（63，带着主机），
-    /// 再收到列着它的会话列表（20）；挪出去之后先收到它不归 Code 标签页了，再收到它当标签排在哪的列表。
+    /// SSH 主机的 Code 窗口里新起一个会话：同本机的一样，设备先收到它归哪个 Code（63，带着主机），
+    /// 再收到列着它的会话列表（20）；挪出去之后先收到它不归 Code 了，再收到它当标签排在哪的列表。
     func test_ssh_host_run_reaches_the_phone_in_code_tabs_before_the_list() async throws {
         let registry = TerminalSessionRegistry()
         let ssh = SSHCodeTabWindowRig(registry: registry)
@@ -320,7 +314,7 @@ final class RemoteCodeTabsTests: XCTestCase {
         XCTAssertEqual(first.id, codeID)
         XCTAssertEqual(first.serverID, ssh.host)
         XCTAssertEqual(first.serverName, ssh.hostName)
-        XCTAssertEqual(first.slot, 1, "排在终端标签页后面")
+        XCTAssertNil(first.slot, "Code 是独立窗口，不报位置")
 
         let run = try XCTUnwrap(code.startNewSession(tool: .claude, in: "/srv/shop"))
         let listed = await waitUntil { phone.inbox.firstIndex(ofSessionsListing: run.id) != nil }

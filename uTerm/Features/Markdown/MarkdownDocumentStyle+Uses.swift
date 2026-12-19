@@ -5,7 +5,7 @@ import UDesignKit
 // 各处的文档长什么样：只有字号、行高、栏宽、两边留的空、标题比例和底色，颜色都是 `Colors.document(on:)`。
 
 extension MarkdownDocumentStyle {
-    /// Code 标签页的会话记录：Mac 正文 14、行高 21（1.5 倍），一栏最宽 780、两边至少留 28；iOS 正文跟着「文字大小」
+    /// Code 的会话记录：Mac 正文 14、行高 21（1.5 倍），一栏最宽 780、两边至少留 28；iOS 正文跟着「文字大小」
     /// （默认 17）、两边留 16。标题按对话界面的比例（`TranscriptPlatform.headingScale`）。
     static var transcript: Self {
         let scale = TranscriptPlatform.headingScale
@@ -54,7 +54,7 @@ extension MarkdownDocumentStyle {
         return style
     }
 
-    /// 控制台的聊天：正文 14、行高约 1.66 倍、一栏最宽 760、两边至少留 18，坐在 Code 标签页的内容卡里。
+    /// 控制台的聊天：正文 14、行高约 1.66 倍、一栏最宽 760、两边至少留 18，坐在 Code 窗口的内容卡里。
     static var console: Self {
         Self(bodySize: .points(14), lineHeight: 1.66, columnWidth: 760, pagePadding: 18,
              headingScale: [22, 19, 17, 15, 14, 14].map { $0 / 14 }, colors: .document(on: MarkdownPlatformColor(UD.card)))

@@ -9,12 +9,12 @@ import UIKit
 /// `AgentHistoryModel` / `AgentHistoryListing` 里，这里只是标签与画面。
 ///
 /// 直连的主机上「继续这个会话」「＋新会话」就在这个标签页里起一个活终端（`runs`，见 `ClaudeHistoryTab+Runs`）；
-/// 配对的 Mac 认得 `codeTabAction` 时请它在它自己的 Code 标签页里开，再经镜像出现在这里（`ClaudeHistoryTab+MacActions`）；
+/// 配对的 Mac 认得 `codeTabAction` 时请它在它自己的 Code 窗口里开，再经镜像出现在这里（`ClaudeHistoryTab+MacActions`）；
 /// 老 Mac 照旧经接管开终端标签页（接管会把那台 Mac 的终端都镜像成标签页，放进这里会重复）。
-/// 直连主机的 Code 标签页还可以镜像接管着的那台 Mac 上这台主机的 Code 标签页（`mirrorClient`）：镜像过来的会话和这边起的
+/// 直连主机的 Code 还可以镜像接管着的那台 Mac 上这台主机的 Code（`mirrorClient`）：镜像过来的会话和这边起的
 /// 放在一起，Mac 认得 `code-tab-hosts` 时「继续」「＋」请 Mac 做，否则照旧在这边起。
 ///
-/// 列表与记录只在内存里：不落盘、不进 iCloud。直连主机的 Code 标签页连同里面跑着的会话记进归档
+/// 列表与记录只在内存里：不落盘、不进 iCloud。直连主机的 Code 连同里面跑着的会话记进归档
 /// （`MobileTerminalTabArchive`，只记是哪台主机、哪些会话、看着哪一个），App 被系统结束后照原样开回来、会话接回它里面
 /// （`restoreRuns`）；配对的 Mac 的不记（归档只管直连主机）。一台主机（一台 Mac）至多一个，再开就带到前台。
 @MainActor
@@ -23,7 +23,13 @@ final class ClaudeHistoryTab: Identifiable {
     let id = UUID()
     /// 直连的主机；配对的 Mac 是不入库的临时主机（`RemoteMacClient.filesTabHost`），只用来显示名字。
     let host: ServerProfile
+    /// 开的时候的主机名：主机被删（本机 / 同步）后、关掉前的那一次渲染用它兜底（`displayHostName`）。
     let hostName: String
+    /// 显示的主机名：主机已被删除（等着被 `MobileWorkspace.closeSessions(ofHost:)` 关掉）、或者是不入库的临时主机时
+    /// 用开的时候的快照，不去读已删除模型的属性。
+    var displayHostName: String {
+        host.isDeleted || host.modelContext == nil ? hostName : host.name
+    }
     /// 读的是这台配对过的 Mac（远控链路），不是 SSH 主机。
     let remoteMac: RemoteMacClient?
     let connection: AgentHistoryConnection
@@ -60,29 +66,29 @@ final class ClaudeHistoryTab: Identifiable {
     @ObservationIgnored var runRelay: HostKeyChallengeRelay?
     /// App 重新打开后要还原的「详情看的是哪一个」：列表读出来之后还原（`applyRestoredState`），用户先点了别的就作废。
     var restoredSelection: CodeRestoredSelection?
-    /// 镜像着接管的那台 Mac 上的哪个 Code 标签页（`ClaudeHistoryTab+Mirror`）；nil = 没在镜像。
+    /// 镜像着接管的那台 Mac 上的哪个 Code（`ClaudeHistoryTab+Mirror`）；nil = 没在镜像。
     var mirroredMacTabID: UUID?
-    /// 是接管时为了镜像才开出来的：Mac 上那个 Code 标签页没了就跟着关。用户自己开的（「＋」、终端标签长按）不关。
+    /// 是接管时为了镜像才开出来的：Mac 上那个 Code 没了就跟着关。用户自己开的（「＋」、终端标签长按）不关。
     var opensForMirror = false
-    /// 镜像着哪台 Mac 的 Code 标签页（`ClaudeHistoryTab+Mirror`）。配对的 Mac 的标签页就是 `remoteMac`；直连主机的标签页
-    /// 镜像那台 Mac 上这台主机的 Code 标签页时是那台 Mac（记录照旧经这边自己的 SSH 读，见 `remoteMac`），不镜像时为 nil。
+    /// 镜像着哪台 Mac 的 Code 窗口（`ClaudeHistoryTab+Mirror`）。配对的 Mac 的标签页就是 `remoteMac`；直连主机的标签页
+    /// 镜像那台 Mac 上这台主机的 Code 时是那台 Mac（记录照旧经这边自己的 SSH 读，见 `remoteMac`），不镜像时为 nil。
     @ObservationIgnored weak var mirrorClient: RemoteMacClient?
     /// 接管时在后台开出来、还没露出来过：等第一次露出来再连（`startIfDeferred`），接管时不去连一台用户不一定看的主机。
     @ObservationIgnored var startsWhenShown = false
     /// 镜像着的会话上点了「结束会话」：请那台 Mac 结束它（`RemoteMacClient.closeSessionOnMac`，消息 8）。测试换成记下来的。
     @ObservationIgnored var endOnMac: @MainActor (UUID) -> Void = { _ in }
-    /// 请那台 Mac 在它的 Code 标签页里做一件事（`RemoteMacClient.performCodeTabAction`，消息 64），返回做完之后的会话 id。
+    /// 请那台 Mac 在它的 Code 窗口里做一件事（`RemoteMacClient.performCodeTabAction`，消息 64），返回做完之后的会话 id。
     /// 测试换成假的（`ClaudeHistoryTab+MacActions`）。
     @ObservationIgnored var macCodeTabAction: @MainActor (RemoteCodeTabAction) async throws -> UUID = { _ in
         throw RemoteProtocolError.closed
     }
     /// 那台 Mac 认不认得 `codeTabAction`（`RemoteMacClient.supportsCodeTabActions`，握手时定）。测试换成固定的。
     @ObservationIgnored var macSupportsCodeTabActions: @MainActor () -> Bool = { false }
-    /// 那台 Mac 能不能在 SSH 主机的 Code 标签页里做事（`RemoteMacClient.supportsCodeTabHosts`）。测试换成固定的。
+    /// 那台 Mac 能不能在 SSH 主机的 Code 里做事（`RemoteMacClient.supportsCodeTabHosts`）。测试换成固定的。
     @ObservationIgnored var macSupportsCodeTabHosts: @MainActor () -> Bool = { false }
     /// 有一个请 Mac 做的事还没回复：这时再点不再发（`ClaudeHistoryTab+MacActions`）。
     var macActionInFlight = false
-    /// 请 Mac 做完了、回复里的那个会话还没出现在这里（Mac 推来的 Code 标签页晚于回复到）：出现时选上它。
+    /// 请 Mac 做完了、回复里的那个会话还没出现在这里（Mac 推来的 Code 列表晚于回复到）：出现时选上它。
     var pendingMacFocus: UUID?
     @ObservationIgnored var pendingMacFocusExpiry: Task<Void, Never>?
     /// 详情看着配对的 Mac 上的哪个控制台（`ClaudeHistoryTab+Consoles`）；nil = 没在看。看控制台时不看记录、不看跑着的会话。
@@ -130,8 +136,8 @@ final class ClaudeHistoryTab: Identifiable {
         attachMirror(client)
     }
 
-    /// 镜像起这台 Mac 的 Code 标签页：「结束会话」、请 Mac 做的事都发给它。配对的 Mac 开标签页时就接上；直连主机的标签页
-    /// 由工作区在第一次接上那台 Mac 上这台主机的 Code 标签页时接上（`MobileWorkspace.follow`）。
+    /// 镜像起这台 Mac 的 Code 窗口：「结束会话」、请 Mac 做的事都发给它。配对的 Mac 开标签页时就接上；直连主机的标签页
+    /// 由工作区在第一次接上那台 Mac 上这台主机的 Code 时接上（`MobileWorkspace.follow`）。
     func attachMirror(_ client: RemoteMacClient) {
         mirrorClient = client
         endOnMac = { [weak client] session in client?.closeSessionOnMac(session) }
@@ -228,10 +234,10 @@ struct ClaudeHistorySessionBody: View {
     var isFocused = true
     /// 用户点了这片终端（分屏时据此把焦点切到它所在的格）。
     var onInteract: (() -> Void)? = nil
-    /// 请 Mac 在它的 Code 标签页里做的事没做成（`ClaudeHistoryTab+MacActions`）：由工作区屏提示。
+    /// 请 Mac 在它的 Code 窗口里做的事没做成（`ClaudeHistoryTab+MacActions`）：由工作区屏提示。
     var onFailure: ((CodeActionFailure) -> Void)? = nil
     /// 配对的 Mac 上「继续这个会话」「＋」新会话：在那台 Mac 上开终端标签页跑这条命令（直连的主机就在这个标签页里跑）。
-    /// Mac 认得 `codeTabAction` 时不走这里，请它在它的 Code 标签页里开。
+    /// Mac 认得 `codeTabAction` 时不走这里，请它在它的 Code 窗口里开。
     var onRun: (_ command: String, _ directory: String) -> Void
 
     @Environment(\.modelContext) private var context
@@ -276,25 +282,33 @@ struct ClaudeHistorySessionBody: View {
         }
     }
 
-    /// 交给列表与详情的跑着的会话。「移到新标签页」：镜像那台 Mac 的请 Mac 挪（`moveMirroredRunToTab`），其余就地挪。
+    /// 交给列表与详情的跑着的会话。「移到新标签页」：镜像那台 Mac 的请 Mac 挪（`moveMirroredRunToTab`），其余就地挪；
+    /// 挪好了展开工作区看它。
     private var codeRuns: CodeTabRuns {
         let runs = CodeTabRuns(tab: tab, isFocused: isFocused, onInteract: onInteract, onFailure: onFailure)
         guard let workspace else { return runs }
         var withMove = runs
+        let store = store
         withMove.onMoveToTab = { [weak workspace] id in
             guard let workspace else { return }
             if tab.runs.run(id: id)?.isMirrored == true {
                 runs.perform(failureTitle: String(localized: "无法移到新标签页")) {
-                    try await tab.moveMirroredRunToTab(id, in: workspace)
+                    guard let source = try await tab.moveMirroredRunToTab(id, in: workspace) else { return }
+                    // Mac 推来新的列表之后它才成了终端标签页：等它出现再展开工作区（空的工作区连返回都没有）。
+                    let deadline = ContinuousClock.now + ClaudeHistoryTab.macFocusTimeout
+                    while workspace.existing(remote: source) == nil, ContinuousClock.now < deadline {
+                        try? await Task.sleep(for: .milliseconds(50))
+                    }
+                    if workspace.existing(remote: source) != nil { store?.showWorkspace = true }
                 }
-            } else {
-                _ = tab.moveRunToTab(id, in: workspace)
+            } else if tab.moveRunToTab(id, in: workspace) != nil {
+                store?.showWorkspace = true
             }
         }
         return withMove
     }
 
-    /// 面板里点了「开始」：收起面板，在选的目录里起选的工具（直连主机在这个标签页里，配对的 Mac 在它的 Code 标签页里
+    /// 面板里点了「开始」：收起面板，在选的目录里起选的工具（直连主机在这个标签页里，配对的 Mac 在它的 Code 窗口里
     /// 或者开终端标签页）。
     private func startNewSession(_ tool: AgentHistoryTool, in directory: String, history: AgentHistoryModel) {
         guard let launch = history.newSessionLaunch(tool: tool, directory: directory) else { return }
@@ -303,10 +317,10 @@ struct ClaudeHistorySessionBody: View {
         startNew(tool, command: launch.command, directory: directory, presetSessionID: launch.sessionID)
     }
 
-    /// 直连主机：就在这个标签页里起终端；配对的 Mac 认得 `codeTabAction` 就请它在它的 Code 标签页里开
+    /// 直连主机：就在这个标签页里起终端；配对的 Mac 认得 `codeTabAction` 就请它在它的 Code 窗口里开
     /// （`ClaudeHistoryTab+MacActions`），否则（或者没注入主机密钥裁决的用例）交给 `onRun` 开终端标签页。
     private func resume(_ file: AgentHistorySessionFile, in history: AgentHistoryModel) {
-        // 这份记录正在那台 Mac 的 Code 标签页里跑着（镜像过来的）：回到它的终端，不在 Mac 上再开一个。
+        // 这份记录正在那台 Mac 的 Code 窗口里跑着（镜像过来的）：回到它的终端，不在 Mac 上再开一个。
         if tab.focusRunningMirror(for: file) { return }
         guard let plan = history.resumeCommand(for: file) else { return }
         if tab.runsOnMacCodeTab {
@@ -338,7 +352,7 @@ struct ClaudeHistorySessionBody: View {
     }
 }
 
-/// Code 标签页交给列表与详情的东西：在标签页里跑着的会话，和它们的终端怎么挂。只挂列表与记录（不在 Code 标签页里）时为 nil。
+/// Code 交给列表与详情的东西：在标签页里跑着的会话，和它们的终端怎么挂。只挂列表与记录（不在 Code 里）时为 nil。
 struct CodeTabRuns {
     let tab: ClaudeHistoryTab
     var isFocused = true
@@ -351,7 +365,7 @@ struct CodeTabRuns {
     var board: CodeRunBoard<TermTab> { tab.runs }
 }
 
-/// 把「上下文」指到详情看着的那个会话的记录：控制台是它此刻那个 Claude 会话（Mac 报的最后一个会话 ID，同 Mac 的 Code 标签页），
+/// 把「上下文」指到详情看着的那个会话的记录：控制台是它此刻那个 Claude 会话（Mac 报的最后一个会话 ID，同 Mac 的 Code 窗口），
 /// 否则是露着的那个跑着的会话对上的记录。单独一层：找控制台的记录要读整张 `history.files`，列表一变只重算这一层。
 private struct CodeContextSync: ViewModifier {
     let history: AgentHistoryModel
@@ -373,7 +387,7 @@ private struct CodeContextSync: ViewModifier {
 }
 
 /// 列表与详情。宽的格子（iPad、展开的 Duo 横屏）左边列表一直在、右边是详情；窄的先是列表，点一条进到详情，左上角返回列表。
-/// 详情是一份记录（只读），或者在 Code 标签页里继续着的会话的活终端（「终端 / 记录」切换）。
+/// 详情是一份记录（只读），或者在 Code 里继续着的会话的活终端（「终端 / 记录」切换）。
 /// 对话里点进子代理的记录再一层层往里进，左上角一层层返回。
 ///
 /// 列表与详情一直挂着、只按格子宽窄摆位置（看不见的移到屏外）：终端是 `UIViewRepresentable`，换一个父视图重建的话
@@ -390,7 +404,7 @@ struct ClaudeHistoryBrowser: View {
     var reveal: Binding<AgentHistoryReveal?> = .constant(nil)
     /// 并排时列表收起来了（详情顶上的按钮再展开）。只在看着一份记录或一个跑着的会话时收：什么都没选时收起来就只剩空白。
     var listCollapsed: Binding<Bool> = .constant(false)
-    /// 在 Code 标签页里跑着的会话。
+    /// 在 Code 里跑着的会话。
     var code: CodeTabRuns? = nil
     let onResume: (AgentHistorySessionFile) -> Void
 
@@ -451,6 +465,8 @@ struct ClaudeHistoryBrowser: View {
             detail(showsBack: !wide, visible: showsDetail)
                 .environment(\.codeExpandList, expand)
         }
+        // 窄屏上详情盖住了列表：Code 页把导航栏和底部标签栏收起来（`CodeScreen`）。
+        .preference(key: CodeDetailCoversList.self, value: showsDetail && !wide && !collapsed)
     }
 
     private func setListCollapsed(_ value: Bool) {
@@ -516,7 +532,7 @@ struct ClaudeHistoryBrowser: View {
         }
     }
 
-    /// 这份记录正跑着（在 Code 标签页里继续着）：记录顶上「继续这个会话」换成「返回终端」，一键回去。
+    /// 这份记录正跑着（在 Code 里继续着）：记录顶上「继续这个会话」换成「返回终端」，一键回去。
     private func backToTerminal(for file: AgentHistorySessionFile) -> (() -> Void)? {
         guard let code, let run = code.board.run(forSession: file.path), run.isRunning else { return nil }
         return { code.tab.setShowsTerminal(run.id, true) }
@@ -563,7 +579,7 @@ private struct ClaudeHistoryList: View {
     let history: AgentHistoryModel
     let newSession: AgentHistoryNewSession?
     @Binding var reveal: AgentHistoryReveal?
-    /// Code 标签页里跑着的会话：不另起一块，就在它那份记录平常的那一行上（置顶了在「置顶」，否则在它那一组），
+    /// Code 里跑着的会话：不另起一块，就在它那份记录平常的那一行上（置顶了在「置顶」，否则在它那一组），
     /// 行上标它此刻的状态，点一下回到它的终端；列表里没有行的（还没对上记录的新会话）放在列表最顶上。
     /// 规则同 Mac（`AgentHistoryRunPlacement`）。
     var code: CodeTabRuns? = nil
@@ -587,7 +603,7 @@ private struct ClaudeHistoryList: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            // 顶上那一行下面不画横线（同 Mac 的 Code 标签页）。
+            // 顶上那一行下面不画横线（同 Mac 的 Code 窗口）。
             header
             searchBar
             // 列表读出来之前（读取中、没有记录、读不出）控制台照样在最上面；读出来之后在列表里滚。
@@ -649,7 +665,7 @@ private struct ClaudeHistoryList: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(MPressStyle())
-                .accessibilityLabel(Text("收起会话列表", comment: "Code 标签页：列表与对话并排时把列表收起来"))
+                .accessibilityLabel(Text("收起会话列表", comment: "Code：列表与对话并排时把列表收起来"))
             }
         }
         .padding(.trailing, 4)
@@ -724,7 +740,7 @@ private struct ClaudeHistoryList: View {
         .accessibilityValue(Text(AgentHistoryText.groupingName(grouping)))
     }
 
-    /// 「＋」：Code 标签页里弹出新会话面板（在那里选目录、选工具）；只挂列表的地方照旧是菜单——能开的工具在里面选，
+    /// 「＋」：Code 里弹出新会话面板（在那里选目录、选工具）；只挂列表的地方照旧是菜单——能开的工具在里面选，
     /// 开不了（不知道目录、这台主机上的工具都不能新开）时菜单里说明原因，手机上没有悬停提示，灰掉的按钮说不清为什么。
     @ViewBuilder private func newSessionButton(_ newSession: AgentHistoryNewSession) -> some View {
         if let present = newSession.present {
@@ -865,7 +881,7 @@ private struct ClaudeHistoryList: View {
     }
 
     /// 一行会话：点一下看它；长按菜单「置顶」/「取消置顶」（iOS 不做拖动排序：会和滚动、标签拖动抢手势），在跑的还有「结束会话」。
-    /// `run`：这份记录正在 Code 标签页里跑着——行上写它此刻的状态，点一下回到它的终端（同最顶上那几行）。
+    /// `run`：这份记录正在 Code 里跑着——行上写它此刻的状态，点一下回到它的终端（同最顶上那几行）。
     /// `host`：主机上那个会话此刻的状态（在别处开的也有）：只影响行右端的标记，操作照旧只对 `run` 有。
     private func row(_ file: AgentHistorySessionFile, showsTool: Bool,
                      run: CodeRunBoard<TermTab>.Run?, host: CodeRunStatus?) -> some View {
@@ -943,7 +959,7 @@ struct ClaudeHistoryRowMenu: ViewModifier {
     let pins: AgentHistoryPins?
     /// nil = 没有记录的行（列表最顶上还没对上记录的新会话），不能置顶。
     let file: AgentHistorySessionFile?
-    /// 在 Code 标签页里跑着（已结束的那一行上有「回到记录」「关闭」，不再出「结束会话」）。
+    /// 在 Code 里跑着（已结束的那一行上有「回到记录」「关闭」，不再出「结束会话」）。
     let isRunning: Bool
     /// 能不能删这一份（`history` 为 nil 时生效）。
     var canDelete = false
@@ -1012,7 +1028,7 @@ private struct ClaudeTranscriptView: View {
     let onOpenSubagent: (AgentSubagentLink) -> Void
     /// 从搜索命中处打开的：换回从末尾打开。
     var onJumpToLatest: () -> Void = {}
-    /// 这份记录正在 Code 标签页里继续着：「继续这个会话」换成「返回终端」。
+    /// 这份记录正在 Code 里继续着：「继续这个会话」换成「返回终端」。
     var onBackToTerminal: (() -> Void)? = nil
     /// 这份记录是「接着往下聊」串起来的几份之一：顶上给一条，能翻到之前 / 后来那段（同 Mac）。
     var continuation: AgentHistoryContinuation.Link? = nil
@@ -1020,7 +1036,7 @@ private struct ClaudeTranscriptView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            // 标题行下面不画横线（同 Mac 的 Code 标签页）。
+            // 标题行下面不画横线（同 Mac 的 Code 窗口）。
             header
             AgentTranscriptBanners(transcript: transcript, continuation: continuation,
                                    onJumpToLatest: onJumpToLatest, onOpenPart: onOpenPart)
@@ -1101,7 +1117,7 @@ private struct ClaudeTranscriptView: View {
             } else if transcript.subagent == nil {
                 // 按钮上只写「继续」，和标题收在一行（iPhone 竖屏也放得下）；读屏仍读全称。
                 MBtn(title: String(localized: "code.resume.short", defaultValue: "继续",
-                                   comment: "Code 标签页对话顶上的按钮：继续这个会话（短，和标题放在同一行）"),
+                                   comment: "Code 对话顶上的按钮：继续这个会话（短，和标题放在同一行）"),
                      icon: "run", kind: .tinted, height: 34, disabled: !canResume, action: onResume)
                     .fixedSize()
                     .accessibilityLabel(Text(AgentHistoryText.resumeSession))
@@ -1246,7 +1262,7 @@ private struct ClaudeHistoryState: View {
     }
 }
 
-/// App 重新打开后 Code 标签页详情要还原的那一个（`ClaudeHistoryTab.restoredSelection`）。
+/// App 重新打开后 Code 详情要还原的那一个（`ClaudeHistoryTab.restoredSelection`）。
 nonisolated enum CodeRestoredSelection: Equatable, Sendable {
     /// 一个跑着的会话（`CodeRunBoard.Run.id`）；`showsTranscript`：看的是它的记录。
     case run(UUID, showsTranscript: Bool)
@@ -1266,7 +1282,7 @@ struct CodeExpandListButton: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(MPressStyle())
-        .accessibilityLabel(Text("展开会话列表", comment: "Code 标签页：把收起的会话列表重新展开"))
+        .accessibilityLabel(Text("展开会话列表", comment: "Code：把收起的会话列表重新展开"))
     }
 }
 
@@ -1279,12 +1295,12 @@ final class CodeExpandListAction {
 }
 
 extension EnvironmentValues {
-    /// Code 标签页并排时列表收起来了：详情顶上的按钮用它重新展开。没收起为 nil。
+    /// Code 并排时列表收起来了：详情顶上的按钮用它重新展开。没收起为 nil。
     @Entry var codeExpandList: CodeExpandListAction? = nil
 }
 
 
-/// Code 标签页列表与详情的位置（纯算，`CodeBrowserLayoutTests` 核）。
+/// Code 列表与详情的位置（纯算，`CodeBrowserLayoutTests` 核）。
 ///
 /// 并排放得下时，收起的列表停在左边屏外紧挨着详情（-列表宽 - 1），列表宽度恒为列表宽、不随收起变宽：收起 / 展开是动画，
 /// 列表和详情一起平移，中间不露缝。以前收起时把列表扔到 -100_000，动画里它一帧都看不见——收起时列表当场没了、详情过几帧
@@ -1320,7 +1336,7 @@ nonisolated struct CodeBrowserLayout: Equatable {
 }
 
 /// 只裁左右、上下放开的裁剪形状（path 可以大过视图，SwiftUI 不和视图边界求交）。
-/// Code 标签页的两栏：列表、分隔线、详情按 `CodeBrowserLayout` 各自定宽、平移（收起 / 展开侧栏时一起滑）。
+/// Code 的两栏：列表、分隔线、详情按 `CodeBrowserLayout` 各自定宽、平移（收起 / 展开侧栏时一起滑）。
 ///
 /// 外框钉成整个格子的大小再裁：`ZStack` 的大小只看最宽的那一层、不算平移，不钉的话它只有详情那么宽，
 /// 裁剪框就把挪到列表右边的详情裁掉右边一截（列表多宽就裁多宽）——控制台的字、终端的行都在中间被截断

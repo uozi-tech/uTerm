@@ -4,7 +4,7 @@ import SwiftUI
 import XCTest
 @testable import uTermMobile
 
-/// 「历史会话」标签：放进工作区、一台主机一个、关掉放掉通道、远控 Mac 没有 `files` 能力时不给入口，
+/// Code：放进 Code 页（不占工作区的标签）、一台主机一个、关掉放掉通道、远控 Mac 没有 `files` 能力时不给入口，
 /// 几种工具混排时的分组、筛选、定位接到界面上，「继续这个会话」「＋新会话」开新终端标签页、行编辑器起来之后才打进命令。
 /// 文件读的是手写的假树（`MobileFakeClaudeTree`）或手写的假数据源（`MobileFakeAgentSource`），终端接假传输，
 /// 不建任何真实连接。
@@ -24,7 +24,7 @@ final class ClaudeHistoryTabTests: XCTestCase {
 
     // MARK: - 打开 / 关闭
 
-    func testOpensInFocusedPaneAndListsCommandLineSessions() async throws {
+    func testOpensOnCodePageAndListsCommandLineSessions() async throws {
         let ws = MobileWorkspace()
         let server = host()
         let (shell, _) = MobileFakeTerminal.tab(host: server, .idle)
@@ -33,10 +33,11 @@ final class ClaudeHistoryTabTests: XCTestCase {
 
         let history = ws.openHistory(MobileFakeClaudeHistory.tab(host: server, tree: tree))
 
-        XCTAssertEqual(ws.activeTab?.id, history.id, "开在聚焦格的前台")
-        XCTAssertEqual(ws.panes.count, 1)
-        XCTAssertEqual(ws.activeTab?.kind, .sftp)
-        XCTAssertEqual(ws.activeTab?.title, "prod-web-01")
+        XCTAssertTrue(ws.activeCode === history, "选成 Code 页的当前主机")
+        XCTAssertEqual(ws.codes.map(\.id), [history.id])
+        XCTAssertEqual(ws.tabs.map(\.id), [shell.id], "不占工作区的标签")
+        XCTAssertEqual(ws.activeTab?.id, shell.id, "工作区的前台不动")
+        XCTAssertEqual(history.displayHostName, "prod-web-01")
         let settled = await MobileFakeClaudeHistory.settle(history)
         XCTAssertTrue(settled)
         let model = try XCTUnwrap(history.connection.history)
@@ -61,16 +62,19 @@ final class ClaudeHistoryTabTests: XCTestCase {
         ws.open(.files(files))
         XCTAssertEqual(ws.activeTab?.id, files.id)
 
+        let other = ws.openHistory(MobileFakeClaudeHistory.tab(host: host("db-01"), tree: MobileClaudeFixture.standard()))
+        XCTAssertFalse(other === first)
+        XCTAssertTrue(ws.activeCode === other)
+
         let again = ws.openHistory(MobileFakeClaudeHistory.tab(host: server, tree: MobileClaudeFixture.standard()))
 
         XCTAssertTrue(again === first, "一台主机至多一个")
-        XCTAssertEqual(ws.tabs.count, 2)
-        XCTAssertEqual(ws.activeTab?.id, first.id, "带到前台")
-        // 打开主机（终端 / 文件）不会复用历史标签。
+        XCTAssertEqual(ws.codes.count, 2)
+        XCTAssertTrue(ws.activeCode === first, "选回它")
+        XCTAssertEqual(ws.tabs.map(\.id), [files.id])
+        XCTAssertEqual(ws.activeTab?.id, files.id, "工作区的前台不动")
+        // 打开主机（终端 / 文件）不会复用 Code。
         XCTAssertEqual(ws.existing(host: server.persistentModelID, kind: .sftp)?.id, files.id)
-        let other = ws.openHistory(MobileFakeClaudeHistory.tab(host: host("db-01"), tree: MobileClaudeFixture.standard()))
-        XCTAssertFalse(other === first)
-        XCTAssertEqual(ws.tabs.count, 3)
     }
 
     func testClosingReleasesTheFileChannel() async throws {
@@ -80,17 +84,16 @@ final class ClaudeHistoryTabTests: XCTestCase {
         let settled = await MobileFakeClaudeHistory.settle(history)
         XCTAssertTrue(settled)
 
-        let removed = try XCTUnwrap(ws.close(history.id))
-        removed.shutdown()
-        removed.disposeSession()
+        XCTAssertTrue(ws.closeCode(history.id) === history)
 
-        XCTAssertTrue(ws.isEmpty)
+        XCTAssertTrue(ws.codes.isEmpty)
+        XCTAssertNil(ws.activeCode)
         try await Task.sleep(for: .milliseconds(100))   // 关通道是丢给任务做的
         let closed = await tree.didClose
         XCTAssertTrue(closed, "关标签放掉文件通道")
     }
 
-    /// Code 标签页不当终端标签页记；只有已保存的直连主机的记进归档（`CodeTabArchiveTests`），配对的 Mac 的不记。
+    /// Code 不当终端标签页记；只有已保存的直连主机的记进归档（`CodeTabArchiveTests`），配对的 Mac 的不记。
     func testHistoryTabsAreArchivedOnlyForSavedDirectHosts() async throws {
         let ws = MobileWorkspace()
         let unsaved = ws.openHistory(MobileFakeClaudeHistory.tab(host: host(), tree: MobileClaudeFixture.standard()))
@@ -98,7 +101,7 @@ final class ClaudeHistoryTabTests: XCTestCase {
         let mac = ws.openHistory(ClaudeHistoryTab(pairedMac: client))
         XCTAssertTrue(ws.terminalTabs.isEmpty)
         let archive = ws.terminalTabArchive(showsWorkspace: true)
-        XCTAssertTrue(archive.tabs.isEmpty, "Code 标签页不当终端标签页记")
+        XCTAssertTrue(archive.tabs.isEmpty, "Code 不当终端标签页记")
         XCTAssertNil(archive.codeTabs, "没入库的主机、配对的 Mac 都不记（归档只管已保存的直连主机）")
         XCTAssertFalse(archive.showsWorkspace)
         unsaved.close()
@@ -267,6 +270,7 @@ final class ClaudeHistoryTabTests: XCTestCase {
         let history = ws.openHistory(ClaudeHistoryTab(pairedMac: client))
         XCTAssertTrue(history.remoteMac === client)
         XCTAssertEqual(ws.remoteTabIDs(of: client), [history.id], "断开整台 Mac 时一起收掉")
+        XCTAssertTrue(ws.remoteWorkspaceTabIDs(of: client).isEmpty, "不算工作区的标签")
 
         let failed = await MobileFakeTerminal.waitUntil(timeout: .seconds(30)) { history.connection.failureMessage != nil }
         XCTAssertTrue(failed)

@@ -4,12 +4,15 @@ import Observation
 
 /// 主标签（对齐设计稿 `shared.jsx` 的 `TABS`）。终端与文件浏览不占标签：从「主机」进入，
 /// 在盖住标签栏的全屏工作区里打开（多态标签 + 分屏，见 `MobileWorkspace` / `WorkspaceScreen`）。
+/// Code 是单独的一页（`CodeScreen`）：一台主机一份，状态在 `MobileWorkspace.codes`。
 enum MTab: String, CaseIterable, Identifiable {
-    case hosts, provider, commands, settings
+    case hosts, code, provider, commands, settings
     var id: String { rawValue }
     var label: String {
         switch self {
         case .hosts: return String(localized: "tab.hosts", defaultValue: "主机", comment: "底部标签与主机页标题（复数：Hosts）")
+        // 产品里的名字，各语言都不译。
+        case .code: return "Code"
         // 专有名词，各语言都不译；和设置里那一组共用一个键。
         case .provider: return String(localized: "Provider", comment: "设置分组：提供远程目标的服务")
         case .commands: return String(localized: "命令", comment: "底部标签")
@@ -19,6 +22,7 @@ enum MTab: String, CaseIterable, Identifiable {
     var icon: String {
         switch self {
         case .hosts: return "grid"
+        case .code: return "code"
         case .provider: return "display"
         case .commands: return "bolt"
         case .settings: return "gear"
@@ -98,6 +102,15 @@ final class MobileStore {
 
     /// 会话工作区是否盖在标签之上。返回主机列表时只是收起，会话不断。
     var showWorkspace = false
+
+    /// Code 页上「其他主机…」的选主机抽屉开着（键盘归属要让开，见 `WorkspaceScreen.keyboardOwner`）。
+    var codeHostPickerShown = false
+
+    /// 切到 Code 页：收起工作区（会话不断），底部标签换到 Code。看哪台主机由调用方在 `MobileWorkspace` 里先定好。
+    func showCodePage() {
+        showWorkspace = false
+        tab = .code
+    }
 
     /// 待工作区消费的打开请求（终端或文件浏览）。从主机列表 / 命令面板「连接」时写入。
     var openTarget: MOpenTarget?
@@ -217,13 +230,18 @@ final class MobileStore {
     /// 接管一台 Mac：它上面的全部终端各开一个标签，`focus` 放到前台。`focus` 可以是列表还没推到的
     /// 新终端（刚在 Mac 上开的本机 shell）。
     /// `typing`：`focus` 接上、行编辑器起来之后打进这行命令（「继续这个会话」）。
-    func takeOver(_ client: RemoteMacClient, focus: UUID, typing command: String? = nil) {
-        guard admits({ [weak self] in self?.takeOver(client, focus: focus, typing: command) }) else { return }
+    /// `revealingCode`：接管完切到 Code 页、看那台 Mac 上这台主机的 Code（`RemoteCodeTabInfo.serverID`；Mac 面板里点的是
+    /// Code 那一行，或者在 Code 页里请 Mac 开会话）。这时不展开工作区，由工作区屏接管完再切（找不到那台主机才展开工作区）。
+    func takeOver(_ client: RemoteMacClient, focus: UUID, typing command: String? = nil, revealingCode server: UUID? = nil) {
+        guard admits({ [weak self] in
+            self?.takeOver(client, focus: focus, typing: command, revealingCode: server)
+        }) else { return }
         var sessionIDs = client.sessions.map(\.id)
         if !sessionIDs.contains(focus) { sessionIDs.append(focus) }
         remoteTakeover = MRemoteTakeover(client: client, sessionIDs: sessionIDs, focus: focus,
-                                         order: client.sessions.macTabOrder, focusCommand: command)
-        showWorkspace = true
+                                         order: client.sessions.macTabOrder, focusCommand: command,
+                                         revealsCode: server)
+        if server == nil { showWorkspace = true }
     }
     func openSFTP(_ host: ServerProfile) { requestConnect(host, kind: .sftp) }
 

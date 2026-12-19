@@ -1,6 +1,6 @@
 # 控制台运行时与本机聊天（维护者说明）
 
-控制台 = 在某个目录里**常驻一个 `claude`**，用户在本机终端窗口的 **Code 标签页**里（侧栏顶上「控制台」一组）和它聊天、批准它的计划、答它的工具权限确认。
+控制台 = 在某个目录里**常驻一个 `claude`**，用户在本机的 **Code 窗口**里（侧栏顶上「控制台」一组；iOS 在底部标签栏的 Code 页）和它聊天、批准它的计划、答它的工具权限确认。
 目的是让「每天开一个新会话做分诊」这类工作流变成**一个连续的上下文**：同一个 Claude 会话，事件来了被叫醒，审批几小时后回来接着答。
 
 聊天这一层按 Claude Code 的 **channel**（`claude/channel` MCP 能力）做：Claude Code 拉起 uTerm 包里的桥接进程，桥接把聊天窗口
@@ -21,8 +21,8 @@
 | `uTerm/Features/Console/ConsoleRemoteChat.swift` | 设备一侧的聊天模型：按版本号增量同步、操作转给 Mac | 共享 |
 | `uTerm/Features/Console/ConsoleNotifier.swift` | Mac 的系统通知 | mac |
 | `uTerm/Core/Remote/RemoteConsoles.swift` | 远控线格式（列表、请求、回复、上限），远控进程也编 | 共享 |
-| `uTermMobile/Screens/Workspace/ClaudeHistoryTab+Consoles.swift`、`MobileConsoleView.swift`、`MobileConsoleNotifier.swift` | iOS：Code 标签页里的控制台、本地通知 | iOS |
-| `uTerm/Features/Console/Views/*` | Code 标签页里的控制台（`ConsoleCodeTab`：侧栏一组、右边详情、编辑表单）、聊天、计划卡片、权限确认 | mac |
+| `uTermMobile/Screens/Workspace/ClaudeHistoryTab+Consoles.swift`、`MobileConsoleView.swift`、`MobileConsoleNotifier.swift` | iOS：Code 页里的控制台、本地通知 | iOS |
+| `uTerm/Features/Console/Views/*` | Code 窗口里的控制台（`ConsoleCodeTab`：侧栏一组、右边详情、编辑表单）、聊天、计划卡片、权限确认 | mac |
 | `scripts/uterm-console-bridge` | 桥接（Python 3.9+ 标准库，channel MCP 服务）；构建期拷进 `Contents/Resources/` | — |
 | `scripts/uterm-console-bridge-selftest.py` | 桥接的离线自测（假 `console.sock`），`make check-cli` 跑 | — |
 | `scripts/tests/console-bridge-live-driver.py` + `uTermTests/Features/Console/ConsoleLiveBridgeTests` | 真桥接 × 真沙盒的端到端（默认跳过，见 §7） | — |
@@ -31,7 +31,7 @@
 
 - **起**：`ConsoleRuntime.start` 写 `~/.claude/channels/uterm/<id>/mcp.json`（真实主目录；entitlements 里 `/.claude/` 本来就有
   读写例外），只登记桥接一个 MCP 服务，环境变量交给它控制台 id、`console.sock` 路径、收附件的目录。然后开一个本机 shell，用
-  跟踪命令（同 Code 标签页，`startCodeCommand`）敲：
+  跟踪命令（同 Code 窗口里开的会话，`startCodeCommand`）敲：
 
   ```
   cd -- '<目录>' && claude --strict-mcp-config --mcp-config '<mcp.json>' --dangerously-load-development-channels server:uterm-console [--model X] -- '<开场白>'
@@ -207,11 +207,10 @@
   Claude 照旧请维护者敲。`keep` 两头都折成一行、去掉控制字符（`ConsoleWire.compactInstructions`）：它是敲进终端的按键。
   控制台没在跑时不敲，提示里照实说。
 
-## 5. 在 Code 标签页里
+## 5. 在 Code 窗口里
 
-控制台没有单独的窗口，在**本机**终端窗口的 Code 标签页里（SSH 主机、镜像别的 Mac 的 Code 标签页没有：控制台跑在这台 Mac 的
-holder 里）。菜单「文件 › 打开控制台」⌥⌘K 切到 Code 标签页并选中第一个控制台（`LocalShellWindowRouter.showConsole`；一个本机
-终端窗口都没有时开一个，只留 Code 标签页）。
+控制台没有单独的窗口，在**本机**的 Code 窗口里（SSH 主机、配对的 Mac 的 Code 窗口没有：控制台跑在这台 Mac 的 holder 里）。
+菜单「文件 › 打开控制台」⌥⌘K 打开（或带到前面）本机的 Code 窗口并选中第一个控制台（`CodeWindowRouter.showConsole`）。
 
 - **侧栏**：搜索框下面、历史列表上面一组「控制台」（`ConsoleCodeSidebarSection`，经 `AgentHistorySessionList.topSection`
   挂进去，搜索时不显示），组名右边「＋」新建，一行一个控制台（状态点、名字、状态），右键编辑 / 删除。
@@ -222,7 +221,7 @@ holder 里）。菜单「文件 › 打开控制台」⌥⌘K 切到 Code 标签
   就回去。控制台被删了回到起始页。
 - **历史列表不重复**：桥接从 `~/.claude/sessions/<父进程 pid>.json`（Claude Code 给每个活着的会话写的）读出所在会话的 ID，
   在 `hello` 里报（`ConsoleBridgeHello.session`，`/clear` 换了 ID 再报），聊天记录里记下（`ConsoleChatArchive.sessionIDs`，
-  最近 200 个）。Code 标签页把这些会话从历史列表里藏掉（`AgentHistoryModel.hiddenSessionIDs`）。
+  最近 200 个）。Code 窗口把这些会话从历史列表里藏掉（`AgentHistoryModel.hiddenSessionIDs`）。
 - **聊天**：整段一个 Metal 文档（`ConsoleChatFeed` + `AgentTranscriptMetalMessages`，markdown-core 画；几条消息的字能一起选，
   卡片、附件、你的消息下面那一行是嵌在文档里的原生视图；一打开交最近 400 条，往上翻再往前接；`ConsoleChatDocumentTests`、
   `ConsoleChatScrollTests`），计划卡片里的字是按内容定高的 Metal 文档（`MarkdownDocument(fitsContent:)`），记录与输入框最宽 760pt 居中；附件图片直接画缩略图（不放大小图），其他文件
@@ -239,7 +238,7 @@ holder 里）。菜单「文件 › 打开控制台」⌥⌘K 切到 Code 标签
 
 - **Mac 的系统通知**（`ConsoleNotifier`）：`ConsoleChatHub.attention` 是最近一件要你注意的事（`notify`、新的计划卡片、权限确认），
   `seq` 是那条记录创建时的版本号。比上次见过的大就发一条（标题 = 控制台名，副标题 = 哪一类事），你正看着那个控制台
-  （App 在前台、Code 标签页右边是它）时不发；同一个控制台后来的顶掉先前的。点通知回到那个控制台。全 App 只有一个通知
+  （App 在前台、Code 窗口右边是它）时不发；同一个控制台后来的顶掉先前的。点通知回到那个控制台。全 App 只有一个通知
   delegate（`TerminalAttentionCenter`），点击经 `consoleKey` 转回来。
 - **远控链路**（能力 `consoles`，消息 66 / 67 / 68，`RemoteConsoles.swift`；发之前都看对方的能力，老版本不认会断开）：
   Mac 在会话列表之后推控制台列表（名字、状态、版本号、等你处理的个数、`attention`），一样的不重发；设备看到某个控制台的
@@ -248,7 +247,7 @@ holder 里）。菜单「文件 › 打开控制台」⌥⌘K 切到 Code 标签
   毫秒时间起算，Mac 重启后一定比以前大。发消息（可带附件，每个 ≤ 3 MB）、按卡片、答权限、起停都是请求，Mac 那边照本机界面的
   同一个入口办。门禁是「允许打开本机终端」，没打开时列表是空的、请求回错误。远控进程里只转发：列表经 XPC 的
   `RemoteHostAgentSessions.consoles` 交过去，请求经 `RemoteHostAppRequest.consoleRequest` 转回 App 办。
-- **iOS**：配对的 Mac 的 Code 标签页列表最顶上一组「控制台」（列表读出来之前也在），点一个在详情里看聊天、批卡片、答权限、
+- **iOS**：Code 页上配对的 Mac 那台，列表最顶上一组「控制台」（列表读出来之前也在），点一个在详情里看聊天、批卡片、答权限、
   起停、发文字和照片 / 文件（照片转 JPEG、长边 2048）。顶栏的「终端」换掉聊天、接入 Mac 上那个 shell：列表里每个在跑的控制台带着
   它的会话 id（`RemoteConsoleInfo.terminal`），设备照接管普通终端的办法接（`ClaudeHistoryTab.openConsoleTerminal`，
   `TermTab(remote:)`），Mac 那边它不在 `TerminalSessionRegistry` 里（不进会话列表，接管全部终端时不带走），接入时由
@@ -256,7 +255,7 @@ holder 里）。菜单「文件 › 打开控制台」⌥⌘K 切到 Code 标签
   钉成手机的尺寸，关掉「终端」、换控制台、回到列表就断开。Claude 还没连上聊天时（刚启动、重新启动——包括提示条上的「更新桥接」）自动打开终端，
   让你在终端里确认开发中的 channel，连上聊天后自动开的终端收掉、回到聊天（`ClaudeHistoryTab.followConsoleStartup`，
   规则 `RemoteConsoleInfo.terminalAwaitingClaude`；你自己开着的终端不收）。关掉之后提示条上还有「打开终端」。这之前的 Mac 不报 `terminal`，没有这个开关。看着的控制台算「在看」，别的来了要你处理的事发本地
-  通知（`MobileConsoleNotifier`：同一条记录的版本号变大不算新的，第一次见到的从现在算起；点了打开那台 Mac 的 Code 标签页、选中它）。
+  通知（`MobileConsoleNotifier`：同一条记录的版本号变大不算新的，第一次见到的从现在算起；点了切到 Code 页上那台 Mac、选中它）。
   iOS 的通知 delegate 仍只有 `TerminalNotificationRouter` 一个，控制台的通知在前台也出横幅。
 - **离开 App 也要提醒**：uTerm 没有推送（要服务器上放团队的 APNs 钥匙，中继是用户自建的），iOS 被挂起后就收不到，回来连上时只补
   最近的一件。需要的话在控制台的编辑表单里打开「推送到手机」：启动命令带上 Claude Code 的 `--remote-control '<名字>'`，Claude
@@ -284,7 +283,7 @@ holder 里）。菜单「文件 › 打开控制台」⌥⌘K 切到 Code 标签
   ```
 
 - `ConsoleChatScrollTests`：往回翻时文档高度不变（滚动条不跳）。
-- `ConsoleCodeTabTests`：Code 标签页里选中控制台、回到会话、删除后的去处、历史列表藏掉控制台的会话。
+- `ConsoleCodeTabTests`：Code 窗口里选中控制台、回到会话、删除后的去处、历史列表藏掉控制台的会话。
 - `RemoteConsoleTests`：远控线格式、增量同步的版本号规则、列表的「等你处理」与 `attention`、真客户端对真服务端走一遍
   （含 `ConsoleRemoteChat`）；`ConsoleRemoteChatTests`：设备一侧的合并、同步、操作字段、附件缓存。
 - iOS `MobileConsoleTests`：本地通知只发新的一件、看着时不发、点击打开；选控制台与选记录互斥；照片编码。
