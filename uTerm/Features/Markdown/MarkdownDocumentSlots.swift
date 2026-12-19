@@ -376,6 +376,7 @@ final class MarkdownDocumentSlots {
     private func retire(_ id: String) {
         guard let slot = live.removeValue(forKey: id) else { return }
         if let key = source?.slotReuseKey(id), spares[key, default: []].count < Self.sparesPerKey {
+            // 先藏再给别的槽用：藏起来键盘焦点才离开。直接换内容的话，焦点留在「撤回」上，按空格撤回的就是新的那一条。
             slot.view.isHidden = true
             spares[key, default: []].append(slot)
         } else {

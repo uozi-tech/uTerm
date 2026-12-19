@@ -193,7 +193,7 @@ final class MarkdownDocumentSlotsMobileTests: XCTestCase {
             @State private var expanded = false
             var body: some View {
                 Color.blue.opacity(0.2).frame(height: expanded ? 90 : 40)
-                    .onChange(of: model.expand) { if model.expand == id { expanded = true } }
+                    .onChange(of: model.expand, initial: true) { if model.expand == id { expanded = true } }
             }
         }
     }
@@ -266,6 +266,7 @@ final class MarkdownDocumentSlotsMobileTests: XCTestCase {
         source.model.expand = "s0"
         await waitUntil { view.slotSizeForTesting("s0")?.height == 90 }
         XCTAssertEqual(view.slotSizeForTesting("s0")?.height, 90, "没展开，用例不作数")
+        source.model.expand = nil
         try await scroll(view, to: 3_000)
         await waitUntil { !view.liveSlotIDsForTesting.contains("s0") }
         XCTAssertTrue(view.spareSlotViewsForTesting.isEmpty, "带状态的槽也留着重用了")

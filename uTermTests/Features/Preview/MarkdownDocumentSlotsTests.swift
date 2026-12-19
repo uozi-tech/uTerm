@@ -257,7 +257,7 @@ final class MarkdownDocumentSlotsTests: XCTestCase {
             @State private var expanded = false
             var body: some View {
                 Color.blue.opacity(0.2).frame(height: expanded ? 90 : 40)
-                    .onChange(of: model.expand) { if model.expand == id { expanded = true } }
+                    .onChange(of: model.expand, initial: true) { if model.expand == id { expanded = true } }
             }
         }
     }
@@ -317,6 +317,78 @@ final class MarkdownDocumentSlotsTests: XCTestCase {
         XCTAssertEqual(view.liveSlotIDsForTesting, ["r99"])
     }
 
+    /// 键盘焦点停在一个槽的按钮上，滚走、视图换给了别的槽：焦点不跟过去，按空格哪个都不触发。
+    func testKeyboardFocusDoesNotMoveToTheNextSlot() async throws {
+        final class FocusSource: MarkdownDocumentSlotSource {
+            var pressed: [String] = []
+            func slotContent(_ id: String) -> AnyView? { AnyView(FocusableRow(id: id) { [weak self] in self?.pressed.append(id) }) }
+            func slotVersion(_ id: String) -> Int { 0 }
+            func slotReuseKey(_ id: String) -> String? { "row" }
+        }
+        let source = FocusSource()
+        let (view, window) = makeView(placement: .transparentOnScreen)
+        defer { window.orderOut(nil) }
+        view.slotSource = source
+        let markdown = (0..<40).map { paragraphs("第 \($0) 组", 2) + "\n\n" + MarkdownDocumentSlot.markdown(id: "r\($0)") }
+        view.setMarkdown(markdown.joined(separator: "\n\n"), isNewDocument: true, scrollsToEnd: false)
+        await waitUntil { view.liveSlotViewForTesting("r0") != nil }
+        let first = try XCTUnwrap(view.liveSlotViewForTesting("r0"))
+        func responder(in view: NSView) -> NSView? {
+            view.acceptsFirstResponder && !(view === first) ? view : view.subviews.lazy.compactMap { responder(in: $0) }.first
+        }
+        func pressSpace() throws {
+            for type in [NSEvent.EventType.keyDown, .keyUp] {
+                window.sendEvent(try XCTUnwrap(NSEvent.keyEvent(
+                    with: type, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                    windowNumber: window.windowNumber, context: nil, characters: " ", charactersIgnoringModifiers: " ",
+                    isARepeat: false, keyCode: 49)))
+            }
+        }
+        await waitUntil { responder(in: first) != nil }
+        let button = try XCTUnwrap(responder(in: first), "槽里没有能拿焦点的视图")
+        XCTAssertTrue(window.makeFirstResponder(button))
+        try pressSpace()
+        await waitUntil { source.pressed == ["r0"] }
+        XCTAssertEqual(source.pressed, ["r0"], "焦点在按钮上按空格没反应，下面的不作数")
+        source.pressed = []
+
+        let scrollView = try XCTUnwrap(view.firstScrollView())
+        var reused: String?
+        for y in stride(from: CGFloat(0), through: 3_000, by: 60) {
+            scrollView.contentView.scroll(to: NSPoint(x: 0, y: view.pageFrame.minY + y))
+            scrollView.reflectScrolledClipView(scrollView.contentView)
+            view.layoutSubtreeIfNeeded()
+            reused = view.liveSlotIDsForTesting.first { $0 != "r0" && view.liveSlotViewForTesting($0) === first }
+            if reused != nil { break }
+        }
+        XCTAssertNotNil(reused, "那个视图没换给别的槽，用例不作数")
+        XCTAssertFalse((window.firstResponder as? NSView)?.isDescendant(of: first) == true, "焦点还留在换给 \(reused ?? "") 的视图里")
+        try pressSpace()
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertEqual(source.pressed, [], "按空格触发了别的槽")
+    }
+
+    /// 能拿键盘焦点的一行（AppKit 的按钮：SwiftUI 的按钮要系统开着「键盘导航」才拿焦点，用例不能靠那个设置）。
+    private struct FocusableRow: NSViewRepresentable {
+        let id: String
+        let press: () -> Void
+
+        final class KeyButton: NSButton {
+            var press: () -> Void = {}
+            override var acceptsFirstResponder: Bool { true }
+            override func keyDown(with event: NSEvent) { if event.keyCode == 49 { press() } else { super.keyDown(with: event) } }
+        }
+
+        func makeNSView(context: Context) -> KeyButton { KeyButton(title: "", target: nil, action: nil) }
+        func updateNSView(_ button: KeyButton, context: Context) {
+            button.title = id
+            button.press = press
+        }
+        func sizeThatFits(_ proposal: ProposedViewSize, nsView: KeyButton, context: Context) -> CGSize? {
+            CGSize(width: proposal.width ?? 200, height: 30)
+        }
+    }
+
     /// 带状态的槽不重用：展开一张、滚远了再滚回来照旧是重建（收着），展开也不会带到别的槽上。
     func testStatefulSlotsAreRebuiltNotReused() async throws {
         let source = ReusingSource()
@@ -330,6 +402,7 @@ final class MarkdownDocumentSlotsTests: XCTestCase {
         source.model.expand = "s0"
         await waitUntil { view.slotSizeForTesting("s0")?.height == 90 }
         XCTAssertEqual(view.slotSizeForTesting("s0")?.height, 90, "没展开，用例不作数")
+        source.model.expand = nil
         try await scroll(view, to: view.pageFrame.minY + 3_000)
         await waitUntil { !view.liveSlotIDsForTesting.contains("s0") }
         XCTAssertTrue(view.spareSlotViewsForTesting.isEmpty, "带状态的槽也留着重用了")

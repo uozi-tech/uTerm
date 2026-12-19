@@ -555,14 +555,21 @@ final class ConsoleChatDocumentTests: XCTestCase {
             return try freshFooter(item, hub: hub, size: XCTUnwrap(view.liveSlotViewForTesting(id)).bounds.size)
         }
         let id = try XCTUnwrap(view.liveSlotIDsForTesting.first { view.slotFramesForTesting[$0].map { $0.minY > view.scrollOffsetForTesting } == true })
-        let row = try XCTUnwrap(view.liveSlotViewForTesting(id)), window = try XCTUnwrap(row.window as? ProbeWindow.Unconstrained)
+        let row = try XCTUnwrap(view.liveSlotViewForTesting(id)), window = try XCTUnwrap(row.window)
         XCTAssertEqual(try picture(of: id), try plain(id), "还没悬停就不一样，比不了")
-        window.fakedMouseLocation = row.convert(NSPoint(x: row.bounds.maxX - 20, y: row.bounds.midY), to: nil)
-        ProbeWindow.deliverRestingCursor(window)
         let before = try plain(id)
+        // 直接告诉这一行「指针进来了」（不发离开：滚走时要是没收到，正是会串到别的行上的情形）。
+        // 进入事件要带上真的追踪区编号，SwiftUI 按它认。
+        let point = row.convert(NSPoint(x: row.bounds.maxX - 20, y: row.bounds.midY), to: nil)
+        func areas(_ view: NSView) -> [NSTrackingArea] { view.trackingAreas + view.subviews.flatMap(areas) }
+        for area in areas(row) where area.options.contains(.mouseEnteredAndExited) {
+            (area.owner as? NSResponder)?.mouseEntered(with: try XCTUnwrap(NSEvent.enterExitEvent(
+                with: .mouseEntered, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                windowNumber: window.windowNumber, context: nil, eventNumber: 0,
+                trackingNumber: Int(bitPattern: Unmanaged.passUnretained(area).toOpaque()), userData: nil)))
+        }
         await waitUntil { (try? picture(of: id)) != before }
         XCTAssertNotEqual(try picture(of: id), before, "没悬停上，下面的不作数")
-        window.fakedMouseLocation = nil
         for distance in [-1_800, 1_800] as [CGFloat] {
             try await slide(view, by: distance)
             for id in view.liveSlotIDsForTesting { XCTAssertEqual(try picture(of: id), try plain(id), "\(id) 还亮着别的行的悬停") }
