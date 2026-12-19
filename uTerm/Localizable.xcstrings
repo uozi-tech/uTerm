@@ -329398,6 +329398,218 @@
         }
       }
     },
+    "没有自动解锁：%@ 上的「锁屏直操」插件需要更新。解锁后在它的「设置 › 远程控制」中点「更新插件」。" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "لم يُفتح القفل تلقائياً: يحتاج ملحق التحكم المباشر بشاشة القفل على %@ إلى تحديث. بعد فتح القفل انقر «تحديث الملحق» في الإعدادات › التحكم عن بُعد على ذلك الـ Mac."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nicht automatisch entsperrt: Das Plug-in „Sperrbildschirm-Steuerung“ auf %@ muss aktualisiert werden. Klicke nach dem Entsperren dort unter „Einstellungen › Fernsteuerung“ auf „Plug-in aktualisieren“."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Didn’t unlock automatically: the Lock Screen Control plug-in on %@ needs an update. After unlocking, click “Update Plug-in” in its Settings › Remote Control."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se desbloqueó automáticamente: hay que actualizar el plugin de control directo de la pantalla bloqueada en %@. Tras desbloquearlo, haz clic en “Actualizar plugin” en sus Ajustes › Control remoto."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pas de déverrouillage automatique : le module de contrôle direct de l’écran verrouillé sur %@ doit être mis à jour. Une fois déverrouillé, cliquez sur « Mettre à jour le module » dans ses Réglages › Contrôle à distance."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nessuno sblocco automatico: il plugin di controllo diretto della schermata di blocco su %@ va aggiornato. Dopo lo sblocco, fai clic su “Aggiorna plugin” nelle sue Impostazioni › Controllo remoto."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "自動でロック解除されませんでした：%@ の「ロック画面の直接操作」プラグインのアップデートが必要です。ロック解除後、その Mac の「設定 › リモート操作」で「プラグインをアップデート」をクリックしてください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "자동으로 잠금 해제되지 않음: %@의 ‘잠금 화면 직접 조작’ 플러그인을 업데이트해야 합니다. 잠금을 해제한 뒤 해당 Mac의 ‘설정 › 원격 제어’에서 ‘플러그인 업데이트’를 클릭하세요."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Niet automatisch ontgrendeld: de plug-in voor directe bediening van het toegangsscherm op %@ moet worden bijgewerkt. Klik na het ontgrendelen daar op “Werk plug-in bij” in Instellingen › Bediening op afstand."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nie odblokowano automatycznie: wtyczka bezpośredniej obsługi ekranu blokady na %@ wymaga aktualizacji. Po odblokowaniu kliknij tam „Aktualizuj wtyczkę” w Ustawienia › Zdalne sterowanie."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Não desbloqueou automaticamente: o plug-in de controle direto da tela bloqueada em %@ precisa ser atualizado. Depois de desbloquear, clique em “Atualizar plug-in” nos Ajustes › Controle remoto dele."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Автоматическая разблокировка не сработала: плагин прямого управления экраном блокировки на %@ нужно обновить. После разблокировки нажмите на нём «Обновить плагин» в разделе «Настройки › Удалённое управление»."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Låstes inte upp automatiskt: insticksprogrammet för direktstyrning av låsskärmen på %@ behöver uppdateras. Klicka på ”Uppdatera insticksprogram” i Inställningar › Fjärrstyrning där efter upplåsningen."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Otomatik olarak kilidi açılmadı: %@ üzerindeki Kilitli Ekranda Doğrudan Kontrol eklentisinin güncellenmesi gerekiyor. Kilidi açtıktan sonra o Mac’te Ayarlar › Uzaktan Kontrol bölümünde “Eklentiyi Güncelle”yi tıklayın."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Автоматичне розблокування не спрацювало: плагін прямого керування екраном блокування на %@ треба оновити. Після розблокування натисніть на ньому «Оновити плагін» в «Параметри › Віддалене керування»."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Không tự động mở khóa: plug-in điều khiển trực tiếp màn hình khóa trên %@ cần được cập nhật. Sau khi mở khóa, hãy bấm “Cập nhật plug-in” trong Cài đặt › Điều khiển từ xa trên máy đó."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "沒有自動解鎖：%@ 上的「鎖定畫面直接操作」外掛程式需要更新。解鎖後在它的「設定 › 遠端控制」中點「更新外掛程式」。"
+          }
+        }
+      }
+    },
+    "没有自动解锁：%@ 未安装「锁屏直操」插件。解锁后在它的「设置 › 远程控制」中点「授权」安装。" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "لم يُفتح القفل تلقائياً: ملحق التحكم المباشر بشاشة القفل غير مثبّت على %@. بعد فتح القفل انقر «منح الإذن» في الإعدادات › التحكم عن بُعد على ذلك الـ Mac لتثبيته."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nicht automatisch entsperrt: Auf %@ ist das Plug-in „Sperrbildschirm-Steuerung“ nicht installiert. Klicke nach dem Entsperren dort unter „Einstellungen › Fernsteuerung“ auf „Autorisieren“, um es zu installieren."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Didn’t unlock automatically: the Lock Screen Control plug-in isn’t installed on %@. After unlocking, click “Authorize” in its Settings › Remote Control to install it."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se desbloqueó automáticamente: %@ no tiene instalado el plugin de control directo de la pantalla bloqueada. Tras desbloquearlo, haz clic en “Autorizar” en sus Ajustes › Control remoto para instalarlo."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pas de déverrouillage automatique : le module de contrôle direct de l’écran verrouillé n’est pas installé sur %@. Une fois déverrouillé, cliquez sur « Autoriser » dans ses Réglages › Contrôle à distance pour l’installer."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nessuno sblocco automatico: su %@ non è installato il plugin di controllo diretto della schermata di blocco. Dopo lo sblocco, fai clic su “Autorizza” nelle sue Impostazioni › Controllo remoto per installarlo."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "自動でロック解除されませんでした：%@ に「ロック画面の直接操作」プラグインがインストールされていません。ロック解除後、その Mac の「設定 › リモート操作」で「許可」をクリックするとインストールできます。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "자동으로 잠금 해제되지 않음: %@에 ‘잠금 화면 직접 조작’ 플러그인이 설치되어 있지 않습니다. 잠금을 해제한 뒤 해당 Mac의 ‘설정 › 원격 제어’에서 ‘권한 부여’를 클릭해 설치하세요."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Niet automatisch ontgrendeld: de plug-in voor directe bediening van het toegangsscherm is niet geïnstalleerd op %@. Klik na het ontgrendelen daar op “Autoriseer” in Instellingen › Bediening op afstand om hem te installeren."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nie odblokowano automatycznie: na %@ nie zainstalowano wtyczki bezpośredniej obsługi ekranu blokady. Po odblokowaniu kliknij tam „Autoryzuj” w Ustawienia › Zdalne sterowanie, aby ją zainstalować."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Não desbloqueou automaticamente: o plug-in de controle direto da tela bloqueada não está instalado em %@. Depois de desbloquear, clique em “Autorizar” nos Ajustes › Controle remoto dele para instalar."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Автоматическая разблокировка не сработала: на %@ не установлен плагин прямого управления экраном блокировки. После разблокировки нажмите на нём «Разрешить» в разделе «Настройки › Удалённое управление», чтобы установить его."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Låstes inte upp automatiskt: insticksprogrammet för direktstyrning av låsskärmen är inte installerat på %@. Klicka på ”Ge behörighet” i Inställningar › Fjärrstyrning där efter upplåsningen för att installera det."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Otomatik olarak kilidi açılmadı: %@ üzerinde Kilitli Ekranda Doğrudan Kontrol eklentisi yüklü değil. Kilidi açtıktan sonra yüklemek için o Mac’te Ayarlar › Uzaktan Kontrol bölümünde “Yetkilendir”i tıklayın."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Автоматичне розблокування не спрацювало: на %@ не встановлено плагін прямого керування екраном блокування. Після розблокування натисніть на ньому «Авторизувати» в «Параметри › Віддалене керування», щоб установити його."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Không tự động mở khóa: %@ chưa cài plug-in điều khiển trực tiếp màn hình khóa. Sau khi mở khóa, hãy bấm “Cấp quyền” trong Cài đặt › Điều khiển từ xa trên máy đó để cài đặt."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "沒有自動解鎖：%@ 未安裝「鎖定畫面直接操作」外掛程式。解鎖後在它的「設定 › 遠端控制」中點「授權」安裝。"
+          }
+        }
+      }
+    },
     "没有要放掉的 Mac" : {
       "localizations" : {
         "ar" : {

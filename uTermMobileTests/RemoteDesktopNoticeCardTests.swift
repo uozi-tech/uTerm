@@ -18,17 +18,41 @@ final class RemoteDesktopNoticeCardTests: XCTestCase {
         }
     }
 
-    private func card(titles: [String]) -> some View {
+    /// 锁屏那层下面多一句「为什么没有自动解锁」：竖握不变宽，横握（小屏约 375 点高）也整张放得下。
+    func testAutoUnlockFootnoteFitsPortraitAndLandscape() throws {
+        let hint = try XCTUnwrap(RemoteDesktopAutoUnlockIssue.pluginMissing.hint(macName: "Jacky 的 MacBook Pro"))
+        let titles = ["解锁 Mac", "改用其他密码", "在锁屏上输入"]
+        for width in [320.0, 440.0] {
+            let size = fittingSize(of: card(titles: titles, footnote: hint), width: width)
+            XCTAssertLessThanOrEqual(size.width, width + 0.5)
+        }
+        // 底色铺满给它的那块，内容比那块高才会撑出去。
+        let landscape = fittingSize(of: card(titles: titles, footnote: hint), width: 667, height: 320)
+        XCTAssertLessThanOrEqual(landscape.height, 320.5, "横握时整张放得下")
+
+        for (name, size) in [("portrait", CGSize(width: 402, height: 700)), ("landscape", CGSize(width: 760, height: 380))] {
+            let renderer = ImageRenderer(content: card(titles: titles, footnote: hint)
+                .frame(width: size.width, height: size.height).background(.gray).environment(\.colorScheme, .dark))
+            renderer.scale = 2
+            let shot = XCTAttachment(image: try XCTUnwrap(renderer.uiImage))
+            shot.name = "unlock-hint-\(name)"
+            shot.lifetime = .keepAlways
+            add(shot)
+        }
+    }
+
+    private func card(titles: [String], footnote: String? = nil) -> some View {
         RemoteDesktopNoticeCard(spinner: false, title: "Mac Is Locked",
-                                message: "Enter this Mac's login password. After unlocking, the Mac screen turns black.") {
+                                message: "Enter this Mac's login password. After unlocking, the Mac screen turns black.",
+                                footnote: footnote) {
             ForEach(titles, id: \.self) { title in
                 MBtn(title: title, kind: .secondary, height: 42) {}.fixedSize()
             }
         }
     }
 
-    private func fittingSize(of view: some View, width: CGFloat) -> CGSize {
+    private func fittingSize(of view: some View, width: CGFloat, height: CGFloat = 2000) -> CGSize {
         let host = UIHostingController(rootView: view.environment(\.colorScheme, .dark))
-        return host.sizeThatFits(in: CGSize(width: width, height: 2000))
+        return host.sizeThatFits(in: CGSize(width: width, height: height))
     }
 }

@@ -52,6 +52,20 @@ nonisolated enum RemoteDesktopLockPrompt: Equatable {
     case caption(String)
 }
 
+nonisolated extension RemoteDesktopAutoUnlockIssue {
+    /// 解锁界面上的一句说明：为什么要输密码、去哪里弄好。
+    func hint(macName: String) -> String? {
+        switch self {
+        case .pluginMissing:
+            String(localized: "没有自动解锁：\(macName) 未安装「锁屏直操」插件。解锁后在它的「设置 › 远程控制」中点「授权」安装。")
+        case .pluginOutdated:
+            String(localized: "没有自动解锁：\(macName) 上的「锁屏直操」插件需要更新。解锁后在它的「设置 › 远程控制」中点「更新插件」。")
+        case .other:
+            nil
+        }
+    }
+}
+
 @MainActor
 extension RemoteDesktopSession {
     /// 按这一路画面的状态该盖什么；正常在放时为 nil。`showsClose`：失败 / 结束时给不给「关闭」。
@@ -108,6 +122,12 @@ extension RemoteDesktopSession {
         if watchOnly { return .caption(String(localized: "\(macName) 已锁定。旁观时不能解锁，要解锁先点「接管」。")) }
         if screen.unlockAvailable { return .unlock }
         return .caption(String(localized: "\(macName) 已锁定。在它的「设置 › 远程控制 › 高级」中开启「允许远程解锁」并授予「辅助功能」权限后，可在此解锁。"))
+    }
+
+    /// 盖着解锁入口时，下面说明为什么没有自动解锁；Mac 没说（老版本、插件正常）时为 nil。
+    func autoUnlockHint(macName: String) -> String? {
+        guard lockPrompt(macName: macName) == .unlock else { return nil }
+        return screen.autoUnlockIssue?.hint(macName: macName)
     }
 
     /// 屏上有系统验证框时显示什么。和锁屏提示一样只在画面正在传时显示；锁着时先解锁。

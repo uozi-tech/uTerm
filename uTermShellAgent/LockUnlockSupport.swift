@@ -1100,14 +1100,15 @@ nonisolated final class RemoteLockUnlockClient: @unchecked Sendable {
         }
     }
 
-    func isInstalled() async -> Bool {
-        await installState() == .installed
+    func installState() async -> RemoteLockUnlockInstallState {
+        await queryInstallState() ?? .notInstalled
     }
 
-    func installState() async -> RemoteLockUnlockInstallState {
+    /// 同 `installState`，但辅助服务没答上来时是 nil，不当成「没装」。
+    func queryInstallState() async -> RemoteLockUnlockInstallState? {
         await withCheckedContinuation { continuation in
             let done = OSAllocatedUnfairLock<Bool>(initialState: false)
-            let finish: @Sendable (RemoteLockUnlockInstallState) -> Void = { value in
+            let finish: @Sendable (RemoteLockUnlockInstallState?) -> Void = { value in
                 let first = done.withLock { flag -> Bool in
                     guard !flag else { return false }
                     flag = true
@@ -1115,11 +1116,11 @@ nonisolated final class RemoteLockUnlockClient: @unchecked Sendable {
                 }
                 if first { continuation.resume(returning: value) }
             }
-            guard let proxy = proxy(onError: { _ in finish(.notInstalled) }) else {
-                return finish(.notInstalled)
+            guard let proxy = proxy(onError: { _ in finish(nil) }) else {
+                return finish(nil)
             }
             proxy.lockUnlockPluginState { raw in
-                finish(RemoteLockUnlockInstallState(rawValue: raw) ?? .notInstalled)
+                finish(RemoteLockUnlockInstallState(rawValue: raw))
             }
         }
     }

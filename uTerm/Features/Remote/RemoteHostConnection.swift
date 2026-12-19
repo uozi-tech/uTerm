@@ -2096,7 +2096,7 @@ extension RemoteHostConnection {
         let center = DistributedNotificationCenter.default()
         for name in ["com.apple.screenIsLocked", "com.apple.screenIsUnlocked"] {
             let observer = center.addObserver(forName: Notification.Name(name), object: nil, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated { self?.sendScreenState() }
+                MainActor.assumeIsolated { self?.lockSituationChanged() }
             }
             lockObservers.append(observer)
         }
@@ -2142,6 +2142,16 @@ extension RemoteHostConnection {
         lockObservers.removeAll()
     }
 
+    /// 锁上 / 解开了，或「允许远程解锁」开关变了：推新状态。开流时没查过插件的（看着的时候才锁上），查完有变化再推一次。
+    func lockSituationChanged() {
+        sendScreenState()
+        guard let controller = server.screenController, controller.isLocked, server.desktopEnvironment.isUnlockEnabled() else { return }
+        Task { [weak self] in
+            guard let self, await server.refreshAutoUnlockIssue(), !isClosed else { return }
+            sendScreenState()
+        }
+    }
+
     /// 把当前锁屏 / 帘幕 / 安全输入状态推给主控端（传通道只推给那一路，不传则广播给当前全部桌面流）。
     func sendScreenState(to targetChannel: UInt32? = nil) {
         guard peerSupportsUnlock, let controller = server.screenController else { return }
@@ -2157,6 +2167,7 @@ extension RemoteHostConnection {
             locked: controller.isLocked, curtained: controller.isCurtained,
             unlockAvailable: server.desktopEnvironment.isUnlockEnabled() && (server.desktopViewer?.canControl ?? false),
             secureInput: secure ? true : nil)
+        if state.locked, state.unlockAvailable { state.autoUnlockIssue = server.autoUnlockIssue }
         if peerSupportsAuthPrompt {
             // 锁屏上不会有这类框；即使有也先解锁。
             state.authPrompt = reportableAuthPrompt(controller)

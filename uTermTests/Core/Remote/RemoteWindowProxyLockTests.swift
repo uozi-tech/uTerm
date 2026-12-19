@@ -16,6 +16,15 @@ final class RemoteWindowProxyLockTests: XCTestCase {
         XCTAssertEqual(RemoteWindowProxyHub.lockNotice(for: .unlock, macName: "Studio", unlocking: true, error: nil)?.working, true)
     }
 
+    func test_unlock_form_explains_why_it_did_not_unlock_by_itself() throws {
+        let notice = try XCTUnwrap(RemoteWindowProxyHub.lockNotice(for: .unlock, macName: "Studio", unlocking: false, error: "密码不对",
+                                                                   hint: "没装插件"))
+        XCTAssertEqual(notice.message, "密码不对\n没装插件")
+        let caption = try XCTUnwrap(RemoteWindowProxyHub.lockNotice(for: .caption("说明"), macName: "Studio", unlocking: false,
+                                                                    error: nil, hint: nil))
+        XCTAssertEqual(caption.message, "说明")
+    }
+
     func test_without_remote_unlock_only_a_caption_is_shown() throws {
         let notice = try XCTUnwrap(RemoteWindowProxyHub.lockNotice(for: .caption("说明"), macName: "Studio", unlocking: false, error: nil))
         XCTAssertNil(notice.form)

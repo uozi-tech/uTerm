@@ -448,6 +448,20 @@ nonisolated struct RemoteDesktopScreenState: Codable, Equatable, Sendable {
     /// Mac 此刻处在密码安全输入态（`IsSecureEventInputEnabled()`，如系统密码框、终端 `sudo`、浏览器密码栏）：
     /// 主控端据此切安全键盘并清空听写尾部缓冲，为 false 时省略。
     var secureInput: Bool? = nil
+    /// 锁着、允许远程解锁，却没有自动解锁的原因，主控端在解锁界面上说明。插件正常、没查到时不带；老主控端忽略这个键。
+    var autoUnlockIssue: RemoteDesktopAutoUnlockIssue? = nil
+}
+
+/// 这台 Mac 锁着时为什么没有免密码自动解锁（「锁屏直操」插件的状态）。
+nonisolated enum RemoteDesktopAutoUnlockIssue: String, Codable, Equatable, Sendable {
+    case pluginMissing
+    case pluginOutdated
+    /// 以后的 Mac 说出的新原因，老主控端不提示。
+    case other
+
+    init(from decoder: Decoder) throws {
+        self = Self(rawValue: try decoder.singleValueContainer().decode(String.self)) ?? .other
+    }
 }
 
 /// Mac 上一个等着验证身份的系统框：管理员授权（SecurityAgent）或 App 调 LocalAuthentication（coreautha）。

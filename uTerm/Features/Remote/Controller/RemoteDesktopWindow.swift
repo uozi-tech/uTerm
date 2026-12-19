@@ -1769,7 +1769,8 @@ struct RemoteDesktopContent: View {
             bottomCaption(text)
         case .unlock:
             notice(spinner: unlocking, title: String(localized: "\(client.macName) 已锁定"),
-                   message: unlockError ?? String(localized: "输入那台 Mac 的登录密码。解锁后进入帘幕，密码不会保存。")) {
+                   message: unlockError ?? String(localized: "输入那台 Mac 的登录密码。解锁后进入帘幕，密码不会保存。"),
+                   footnote: session.autoUnlockHint(macName: client.macName)) {
                 if !unlocking {
                     HStack(spacing: 8) {
                         UDTextField(placeholder: String(localized: "登录密码"), text: $password, autoFocus: true,
@@ -1856,7 +1857,7 @@ struct RemoteDesktopContent: View {
         notice(spinner: spinner, title: title, message: message, dim: dim) { EmptyView() }
     }
 
-    private func notice<Buttons: View>(spinner: Bool, title: String, message: String?, dim: Bool = false,
+    private func notice<Buttons: View>(spinner: Bool, title: String, message: String?, footnote: String? = nil, dim: Bool = false,
                                        @ViewBuilder buttons: () -> Buttons) -> some View {
         ZStack {
             Color.black.opacity(dim ? 0.45 : 0.75)
@@ -1875,6 +1876,14 @@ struct RemoteDesktopContent: View {
                 }
                 HStack(spacing: 10) { buttons() }
                     .padding(.top, 4)
+                if let footnote {
+                    Text(footnote)
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(.white.opacity(0.6))
+                        .multilineTextAlignment(.center)
+                        .frame(maxWidth: 420)
+                        .padding(.top, 4)
+                }
             }
             .padding(24)
         }

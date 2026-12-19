@@ -1087,8 +1087,12 @@ final class FakeScreenController: RemoteScreenController {
     var unlockSucceeds = true
     /// 下一次 `unlock` 报「有程序占着键盘」（优先于 `unlockSucceeds`）。
     var inputBlocked = false
-    /// 锁屏免密码授权插件是否已安装（测试默认 false，不改变现有手动密码解锁用例）。
-    var passwordlessUnlockAvailable = false
+    /// 「锁屏直操」插件的状态（测试默认没装，不改变现有手动密码解锁用例）；nil = 没查到。
+    var passwordlessState: RemoteLockUnlockInstallState? = .notInstalled
+    var passwordlessUnlockAvailable: Bool {
+        get { passwordlessState == .installed }
+        set { passwordlessState = newValue ? .installed : .notInstalled }
+    }
     var autoUnlockSucceeds = true
     private(set) var autoUnlockCalls = 0
     private(set) var curtainedAtAutoUnlockTrigger: [Bool] = []
@@ -1102,8 +1106,8 @@ final class FakeScreenController: RemoteScreenController {
 
     var isLocked: Bool { locked }
     private(set) var isCurtained = false
-    var isPasswordlessUnlockAvailable: Bool {
-        get async { passwordlessUnlockAvailable }
+    var passwordlessUnlockState: RemoteLockUnlockInstallState? {
+        get async { passwordlessState }
     }
 
     func wake() { wakeCalls += 1 }

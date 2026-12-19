@@ -654,7 +654,7 @@ final class RemoteWindowProxyHub {
     /// 那台 Mac 锁着屏时窗口上显示什么。锁着时系统不让提窗，点击、按键全落在登录界面上，而窗口的画面照常在出——
     /// 不说出来就是「点了没反应」。
     nonisolated static func lockNotice(for prompt: RemoteDesktopLockPrompt, macName: String, unlocking: Bool,
-                                       error: String?) -> WindowProxyWire.LockNotice? {
+                                       error: String?, hint: String? = nil) -> WindowProxyWire.LockNotice? {
         let title = String(localized: "\(macName) 已锁定")
         switch prompt {
         case .none:
@@ -664,7 +664,8 @@ final class RemoteWindowProxyHub {
         case .unlock:
             return WindowProxyWire.LockNotice(
                 title: title,
-                message: error ?? String(localized: "输入那台 Mac 的登录密码。解锁后进入帘幕，密码不会保存。"),
+                message: [error ?? String(localized: "输入那台 Mac 的登录密码。解锁后进入帘幕，密码不会保存。"), hint]
+                    .compactMap(\.self).joined(separator: "\n"),
                 form: .init(placeholder: String(localized: "登录密码"),
                             button: String(localized: "解锁", comment: "按钮：解锁那台 Mac")),
                 working: unlocking)
@@ -702,7 +703,8 @@ final class RemoteWindowProxyHub {
     private func refreshLock(of binding: WindowBinding, in proxy: ActiveAppProxy) -> WindowProxyWire.LockNotice? {
         let prompt = binding.session.lockPrompt(macName: proxy.mac.name)
         if prompt != .unlock { binding.unlockError = nil }
-        if let lock = Self.lockNotice(for: prompt, macName: proxy.mac.name, unlocking: binding.unlocking, error: binding.unlockError) {
+        if let lock = Self.lockNotice(for: prompt, macName: proxy.mac.name, unlocking: binding.unlocking, error: binding.unlockError,
+                                      hint: binding.session.autoUnlockHint(macName: proxy.mac.name)) {
             binding.activeAuthPrompt = nil
             binding.authError = nil
             binding.lock = lock

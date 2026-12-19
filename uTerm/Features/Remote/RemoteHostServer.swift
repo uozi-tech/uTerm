@@ -202,6 +202,9 @@ final class RemoteHostServer {
     @ObservationIgnored private var inFlightAutoUnlock: Task<RemoteUnlockAttempt, Never>?
     @ObservationIgnored private var inFlightAutoUnlockGeneration: UInt64 = 0
     @ObservationIgnored private var inFlightAutoUnlockWaiters = 0
+    @ObservationIgnored private var autoUnlockReady = false
+    /// 上次查到的、没法自动解锁的原因，随锁屏状态推给主控端。
+    @ObservationIgnored private(set) var autoUnlockIssue: RemoteDesktopAutoUnlockIssue?
     @ObservationIgnored private var externalLockObserver: NSObjectProtocol?
     @ObservationIgnored private var lastSelfLockInitiatedAt: ContinuousClock.Instant?
     private static let selfLockSuppressionWindow: Duration = .seconds(3)
@@ -1599,6 +1602,20 @@ final class RemoteHostServer {
         serverRemotelyUnlocked = false
     }
 
+    /// 重新查一次「锁屏直操」插件。返回给主控端看的原因（`autoUnlockIssue`）变没变。
+    @discardableResult
+    func refreshAutoUnlockIssue() async -> Bool {
+        let state = await screenController?.passwordlessUnlockState
+        autoUnlockReady = state == .installed
+        let issue: RemoteDesktopAutoUnlockIssue? = switch state {
+        case .notInstalled: .pluginMissing
+        case .outdated: .pluginOutdated
+        case .installed, nil: nil
+        }
+        defer { autoUnlockIssue = issue }
+        return issue != autoUnlockIssue
+    }
+
     /// Single-Flight 自动解锁入口：多个并发桌面流 / Computer Use 请求同时遇到锁屏时共用同一次 `autoUnlock`，
     /// 绝不互相踩踏撤幕帘；若当前已处于远控解锁或幕帘态，也把 `holderID` 登记进持有者集合共享生命周期。
     /// 返回 `true` 表示 `holderID` 已登记，调用方早退或结束时必须调用 `releaseCurtainHolder(holderID)`。
@@ -1634,7 +1651,8 @@ final class RemoteHostServer {
             return false
         }
         guard desktopEnvironment.isUnlockEnabled(), !inLocalCurtainReleaseCooldown else { return false }
-        guard await controller.isPasswordlessUnlockAvailable else {
+        await refreshAutoUnlockIssue()
+        guard autoUnlockReady else {
             AppLogger.notice("远程桌面：锁屏授权插件未安装或需更新，跳过免密码自动解锁", category: RemoteLog.category)
             return false
         }
@@ -1752,7 +1770,7 @@ final class RemoteHostServer {
     func desktopSettingsChanged() {
         if let agent { return agent.post(.desktopSettingsChanged) }
         guard let viewer = desktopViewer else { return }
-        connections[viewer.connection]?.sendScreenState()
+        connections[viewer.connection]?.lockSituationChanged()
     }
 
     func desktopAudioChanged(connection: RemoteHostConnection, channel: UInt32, on: Bool) {

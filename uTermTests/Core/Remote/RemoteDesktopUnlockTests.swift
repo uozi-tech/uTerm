@@ -110,6 +110,77 @@ final class RemoteDesktopUnlockTests: XCTestCase {
         XCTAssertEqual(session.lockPrompt(macName: "测试 Mac"), .none, "流停了：锁屏状态是旧值，不再叠一层")
     }
 
+    /// 锁着却没有自动解锁时要说明原因（2026-12-19 user：「为什么连接本机的时候，没有自动解锁」，其实是那台 Mac 没装
+    /// 「锁屏直操」插件，手机上什么都没说）。没装、要更新各说各的；插件正常或没查到就不说。
+    func test_unlock_screen_explains_why_it_did_not_unlock_by_itself() async throws {
+        let cases: [(RemoteLockUnlockInstallState?, RemoteDesktopAutoUnlockIssue?)] = [
+            (.notInstalled, .pluginMissing), (.outdated, .pluginOutdated), (.installed, nil), (nil, nil),
+        ]
+        for (plugin, issue) in cases {
+            let mac = FakeDesktopMac()
+            mac.screen.locked = true
+            mac.screen.passwordlessState = plugin
+            mac.screen.autoUnlockSucceeds = false
+            let server = try await makeServer(mac)
+            defer { server.stop() }
+            let client = try await makeClient(server)
+            defer { client.disconnect() }
+            let session = await startSession(client)
+            defer { session.stop() }
+            let lockedAvail = await waitUntil { session.screen.locked && session.screen.unlockAvailable }
+            XCTAssertTrue(lockedAvail)
+            XCTAssertEqual(session.screen.autoUnlockIssue, issue, "插件 \(String(describing: plugin))")
+            let hint = session.autoUnlockHint(macName: "测试 Mac")
+            XCTAssertEqual(hint != nil, issue != nil)
+            if let hint { XCTAssertTrue(hint.contains("测试 Mac"), hint) }
+        }
+    }
+
+    /// 开流时没查过插件的两种情况（看着的时候才锁上、锁着时才打开「允许远程解锁」）：查完补推一次。
+    func test_unlock_hint_arrives_when_remote_unlock_is_turned_on_while_locked() async throws {
+        let mac = FakeDesktopMac()
+        mac.unlockEnabled = false
+        mac.screen.locked = true
+        let server = try await makeServer(mac)
+        defer { server.stop() }
+        let client = try await makeClient(server)
+        defer { client.disconnect() }
+        let session = await startSession(client)
+        defer { session.stop() }
+        let lockedButOff = await waitUntil { session.screen.locked && !session.screen.unlockAvailable }
+        XCTAssertTrue(lockedButOff)
+        XCTAssertNil(session.screen.autoUnlockIssue, "没开远程解锁时说的是另一件事")
+        XCTAssertNil(session.autoUnlockHint(macName: "测试 Mac"))
+
+        mac.unlockEnabled = true
+        server.desktopSettingsChanged()
+        let explained = await waitUntil { session.screen.autoUnlockIssue == .pluginMissing }
+        XCTAssertTrue(explained)
+        XCTAssertNotNil(session.autoUnlockHint(macName: "测试 Mac"))
+
+        // 解开之后就不再说了。
+        let outcome = await session.unlock(password: "hunter2")
+        XCTAssertEqual(outcome, .unlocked)
+        let cleared = await waitUntil { !session.screen.locked && session.screen.autoUnlockIssue == nil }
+        XCTAssertTrue(cleared)
+        XCTAssertNil(session.autoUnlockHint(macName: "测试 Mac"))
+    }
+
+    /// 老 Mac 不带这个键；以后的 Mac 说出不认识的原因时照常解码、只是不提示。
+    func test_auto_unlock_issue_tolerates_old_and_newer_macs() throws {
+        func decode(_ json: String) throws -> RemoteDesktopScreenState {
+            try JSONDecoder().decode(RemoteDesktopScreenState.self, from: Data(json.utf8))
+        }
+        let base = #"{"locked":true,"curtained":false,"unlockAvailable":true"#
+        XCTAssertNil(try decode(base + "}").autoUnlockIssue)
+        XCTAssertEqual(try decode(base + #","autoUnlockIssue":"pluginMissing"}"#).autoUnlockIssue, .pluginMissing)
+        let newer = try decode(base + #","autoUnlockIssue":"somethingNew"}"#).autoUnlockIssue
+        XCTAssertEqual(newer, .other)
+        XCTAssertNil(newer?.hint(macName: "测试 Mac"))
+        let plain = try JSONEncoder().encode(RemoteDesktopScreenState(locked: false, curtained: false, unlockAvailable: true))
+        XCTAssertFalse(String(decoding: plain, as: UTF8.self).contains("autoUnlockIssue"), "没有原因时不占字节")
+    }
+
     func test_unlock_feature_offered_when_setting_on() async throws {
         let mac = FakeDesktopMac()
         let server = try await makeServer(mac)

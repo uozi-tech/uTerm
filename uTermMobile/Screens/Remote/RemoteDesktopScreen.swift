@@ -845,7 +845,8 @@ struct RemoteDesktopScreen: View {
             bottomCaption(text)
         case .unlock where !lockOverlayDismissed:
             let working = unlockPhase == .working
-            notice(spinner: working, title: String(localized: "Mac 已锁定"), message: lockMessage(session)) {
+            notice(spinner: working, title: String(localized: "Mac 已锁定"), message: lockMessage(session),
+                   footnote: session.autoUnlockHint(macName: client.macName)) {
                 if !working {
                     MBtn(title: vaultHasPassword ? String(localized: "解锁 Mac") : String(localized: "输入密码解锁"), kind: .primary, height: 42) {
                         beginUnlock(session)
@@ -1048,9 +1049,9 @@ struct RemoteDesktopScreen: View {
         notice(spinner: spinner, title: title, message: message, dim: dim) { EmptyView() }
     }
 
-    private func notice<Buttons: View>(spinner: Bool, title: String, message: String?, dim: Bool = false,
+    private func notice<Buttons: View>(spinner: Bool, title: String, message: String?, footnote: String? = nil, dim: Bool = false,
                                        @ViewBuilder buttons: @escaping () -> Buttons) -> some View {
-        RemoteDesktopNoticeCard(spinner: spinner, title: title, message: message, dim: dim, buttons: buttons)
+        RemoteDesktopNoticeCard(spinner: spinner, title: title, message: message, footnote: footnote, dim: dim, buttons: buttons)
     }
 }
 
@@ -1064,6 +1065,8 @@ struct RemoteDesktopNoticeCard<Buttons: View>: View {
     var spinner: Bool
     var title: String
     var message: String?
+    /// 按钮下面的一句小字，如为什么没有自动解锁。
+    var footnote: String? = nil
     var dim = false
     @ViewBuilder var buttons: () -> Buttons
 
@@ -1088,6 +1091,14 @@ struct RemoteDesktopNoticeCard<Buttons: View>: View {
                     VStack(spacing: 10) { buttons() }
                 }
                 .padding(.top, 4)
+                if let footnote {
+                    Text(footnote)
+                        .font(M.sans(12))
+                        .foregroundStyle(.white.opacity(0.6))
+                        .multilineTextAlignment(.center)
+                        .frame(maxWidth: 380)
+                        .padding(.top, 4)
+                }
             }
             .padding(24)
         }
