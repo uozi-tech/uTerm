@@ -278463,6 +278463,7 @@
       }
     },
     "无法远程使用触控 ID。可改用登录密码，或取消此请求。" : {
+      "extractionState" : "stale",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
@@ -278564,6 +278565,112 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "無法遠端使用 Touch ID。可改用登入密碼，或取消此請求。"
+          }
+        }
+      }
+    },
+    "无法远程使用触控 ID。请在此填入登录密码（可一并解封安全隔区），或取消此请求。" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "لا يمكن استخدام Touch ID عن بُعد. أدخل كلمة مرور تسجيل الدخول هنا (يمكن أن يؤدي ذلك أيضًا إلى فتح قفل Secure Enclave)، أو ألغِ هذا الطلب."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Touch ID kann nicht aus der Ferne verwendet werden. Gib hier das Anmeldepasswort ein (damit lässt sich auch die Secure Enclave entsperren) oder brich diese Anfrage ab."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Touch ID can’t be used remotely. Enter the login password here (this can also unlock the Secure Enclave), or cancel this request."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se puede usar Touch ID de forma remota. Introduce aquí la contraseña de inicio de sesión (también puede desbloquear Secure Enclave) o cancela esta solicitud."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Touch ID ne peut pas être utilisé à distance. Saisissez ici le mot de passe de session (cela peut aussi déverrouiller la Secure Enclave) ou annulez cette demande."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Touch ID non può essere usato da remoto. Inserisci qui la password di accesso (può sbloccare anche Secure Enclave) oppure annulla la richiesta."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Touch ID はリモートでは使えません。ここにログインパスワードを入力するか（Secure Enclave のロックも解除できます）、このリクエストをキャンセルしてください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Touch ID는 원격으로 사용할 수 없습니다. 여기에 로그인 암호를 입력하거나(Secure Enclave 잠금도 함께 해제할 수 있음) 이 요청을 취소하십시오."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Touch ID kan niet op afstand worden gebruikt. Voer hier het inlogwachtwoord in (dit kan ook de Secure Enclave ontgrendelen) of annuleer dit verzoek."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nie można użyć Touch ID zdalnie. Wpisz tutaj hasło logowania (może ono też odblokować Secure Enclave) lub anuluj to żądanie."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Não é possível usar o Touch ID remotamente. Digite aqui a senha de início de sessão (ela também pode desbloquear o Secure Enclave) ou cancele esta solicitação."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Touch ID нельзя использовать удалённо. Введите здесь пароль входа (он может также разблокировать Secure Enclave) или отмените запрос."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Touch ID kan inte användas på distans. Ange inloggningslösenordet här (det kan även låsa upp Secure Enclave) eller avbryt begäran."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Touch ID uzaktan kullanılamaz. Oturum açma parolasını buraya girin (bu, Secure Enclave kilidini de açabilir) veya bu isteği iptal edin."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Touch ID не можна використати віддалено. Введіть тут пароль входу (він може також розблокувати Secure Enclave) або скасуйте цей запит."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Không thể dùng Touch ID từ xa. Hãy nhập mật khẩu đăng nhập tại đây (cũng có thể mở khóa Secure Enclave) hoặc hủy yêu cầu này."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "無法遠端使用 Touch ID。請在此填入登入密碼（可一併解鎖安全隔離區），或取消此請求。"
           }
         }
       }
