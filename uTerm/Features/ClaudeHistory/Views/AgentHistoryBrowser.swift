@@ -1865,43 +1865,6 @@ struct AgentNewMessagesPill: View {
     }
 }
 
-/// 派子代理的调用下面的入口：点进去看那个子代理自己的记录。
-struct AgentSubagentEntry: View {
-    let link: AgentSubagentLink
-    let action: () -> Void
-
-    var body: some View {
-        Button(action: action) {
-            HStack(spacing: 6) {
-                Image(systemName: "arrow.turn.down.right")
-                    .flipsForRightToLeftLayoutDirection(true)
-                    .font(.system(size: 10.5, weight: .medium))
-                    .foregroundStyle(UD.accent)
-                Text(AgentHistoryText.subagentEntry)
-                    .font(.system(size: 11.5, weight: .medium))
-                    .foregroundStyle(UD.accent)
-                let detail = AgentHistoryText.subagentEntryDetail(link)
-                if !detail.isEmpty {
-                    Text(detail)
-                        .font(.system(size: 11))
-                        .foregroundStyle(UD.text4)
-                        .lineLimit(1)
-                }
-                Image(systemName: "chevron.forward")
-                    .font(.system(size: 9, weight: .semibold))
-                    .foregroundStyle(UD.text4)
-            }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 4)
-            .background { RoundedRectangle(cornerRadius: 6).fill(UD.accentSoft) }
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.udPlain)
-        .accessibilityElement(children: .combine)
-        .accessibilityAddTraits(.isButton)
-    }
-}
-
 // MARK: - 共用视图的平台一层（iOS 在 `ClaudeHistoryTab.swift` 里有同名的一份，见 `AgentHistoryListViews`）
 
 /// 空状态。
@@ -1935,11 +1898,6 @@ struct AgentHistoryProgressView: View {
     var body: some View { RemoteMacProgressView(text: text) }
 }
 
-/// 读取中（列表里的一小块）。
-struct AgentHistorySpinner: View {
-    var body: some View { UDIndeterminateBar().frame(width: 120) }
-}
-
 /// 横条、加载控件上的次要按钮。
 struct AgentHistoryActionButton: View {
     let title: String
@@ -1971,13 +1929,6 @@ struct AgentHistoryWarningNote: View {
 }
 
 extension View {
-    /// 右键「拷贝文字」。文字点了才取。
-    func agentTranscriptCopyMenu(_ text: @escaping () -> String) -> some View {
-        contextMenu {
-            Button(String(localized: "拷贝文字")) { AgentHistoryPasteboard.copy(text()) }
-        }
-    }
-
     /// 行、可展开那一行的按钮：不带按下的效果（悬停、选中的底色由行自己画）。
     func agentHistoryPressStyle() -> some View {
         buttonStyle(.udPlain)

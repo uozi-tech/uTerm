@@ -2,7 +2,7 @@ import SwiftUI
 import UDesignKit
 
 /// 会话记录 Metal 文档里由宿主画的一行（`AgentTranscriptArt`，文档里是一张行内图）：量尺寸、画成像素交给核心。
-/// 样子照现在的记录（`AgentDisclosureLine`、通知那一行、`AgentSubagentEntry`、`AgentPlanChecklist`、「显示全部」）：
+/// 可展开的一行、通知、子代理的入口、计划清单、「显示全部」都在这里画：
 /// 图标 16 宽、间距 8、标题 13.5、摘要 12.5 等宽或 13、出错的红胶囊、展开着的箭头朝下。两端共用（平台的差别在
 /// `TranscriptPlatform`）：iOS 的字跟着系统的「文字大小」缩放。
 ///
@@ -11,13 +11,13 @@ import UDesignKit
 @MainActor
 enum AgentTranscriptArtDrawing {
     fileprivate static let style = AgentTranscriptStyle.platform
-    /// 行上下各留的空（同 `AgentDisclosureLine` 的 `.padding(.vertical, 4)`）。
+    /// 行上下各留的空。
     private static let verticalPadding: CGFloat = 4
-    /// 子代理入口、计划清单缩进到标题文字下面（同现在的记录展开内容的缩进）。
+    /// 子代理入口、计划清单缩进到标题文字下面。
     fileprivate static var detailIndent: CGFloat { style.detailIndent }
 
     /// 你说的话贴身要多宽（点）：每一行按正文字体量，取最宽的，多给 4 点不让最后一个字因为舍入折下去。
-    /// 长消息（贴进来的日志）、有代码块或表格的不量，给一个大数，核心按一栏能给的最宽画（同现在的记录，1500 字节以上不量）。
+    /// 长消息（贴进来的日志）、有代码块或表格的不量，给一个大数，核心按一栏能给的最宽画（1500 字节以上不量）。
     /// `bodySize`：文档的正文字号（聊天的比会话记录的小）。
     nonisolated static func bubbleWidth(_ text: String, bodySize: CGFloat = TranscriptPlatform.bodySize) -> Int {
         let full = 4000
@@ -57,7 +57,7 @@ enum AgentTranscriptArtDrawing {
     }
 
     /// 画成核心要的像素：自上而下的行，每个像素 BGRA、颜色乘过 alpha（sRGB）。
-    /// `hovered`：指针在这一行上，可展开的行露出箭头（同 `AgentDisclosureLine` 悬停时）；箭头的位置一直留着，尺寸不变。
+    /// `hovered`：指针在这一行上，可展开的行露出箭头；箭头的位置一直留着，尺寸不变。
     static func pixels(of art: AgentTranscriptArt, size: CGSize, pixelWidth: Int, pixelHeight: Int,
                        appearance: TranscriptAppearance, hovered: Bool = false) -> (bytes: [UInt8], bytesPerRow: Int)? {
         guard pixelWidth > 0, pixelHeight > 0, size.width > 0, size.height > 0 else { return nil }
@@ -347,7 +347,7 @@ enum AgentTranscriptArtDrawing {
                 if !art.note.isEmpty {
                     self.note = Self.text(art.note, TranscriptPlatform.systemFont(size: 10 + bump), UD.text4)
                 }
-                // 箭头：展开着的朝下；收着的朝前、悬停时才画（同 `AgentDisclosureLine`）。
+                // 箭头：展开着的朝下；收着的朝前、悬停时才画。
                 if art.isExpandable {
                     chevron = Self.symbol(art.isOpen ? "chevron.down" : "chevron.forward", size: 9 + bump, weight: .semibold,
                                           color: TranscriptPlatform.color(UD.text4))
@@ -392,7 +392,7 @@ enum AgentTranscriptArtDrawing {
             case .entry:
                 return lineHeight + 8
             case .edge:
-                // 按钮 24 高；淡字上下多空一截（同现在的记录 `.padding(.vertical, 24)` 减掉行间距）。
+                // 按钮 24 高；淡字上下多空一截。
                 return isNote ? lineHeight + 24 : max(24, lineHeight)
             default:
                 return lineHeight

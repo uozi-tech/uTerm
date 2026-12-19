@@ -1,13 +1,11 @@
 import SwiftUI
 
-/// Agent 命令卡片（移动端）：Agent 生成命令 / 等待审批 / 已执行的卡片。
-/// 镜像 macOS `UDToolCall`（三段式：头部 → `$ command` → 输出 / 审批行），改用 `M`
-/// token + 触屏尺寸，去掉 macOS 的 ⌘↵ 键盘提示。
+/// Agent 命令卡片（移动端）：待确认、运行中的命令（头部 → `$ command` → 运行 / 跳过）。结束了的是对话文档里的一行
+/// （`AgentChatFeed.item(for:)`）。
 struct MToolCall: View {
     enum Status: Equatable {
         case pending
         case running
-        case done(output: String? = nil)
     }
 
     var label: String = String(localized: "运行命令")
@@ -19,8 +17,7 @@ struct MToolCall: View {
     var onRun: () -> Void = {}
     var onSkip: () -> Void = {}
 
-    private var isDone: Bool { if case .done = status { return true }; return false }
-    private var isRunning: Bool { if case .running = status { return true }; return false }
+    private var isRunning: Bool { status == .running }
     /// 审批按钮禁用：执行中，或调用方尚未进入「等待批准」。
     private var approvalsDisabled: Bool { isRunning || !approvalEnabled }
 
@@ -28,10 +25,8 @@ struct MToolCall: View {
         switch status {
         case .pending: return String(localized: "待确认")
         case .running: return String(localized: "运行中", comment: "工具调用状态")
-        case .done:    return String(localized: "已完成", comment: "工具调用状态")
         }
     }
-    private var statusColor: Color { isDone ? M.success : M.accent }
     /// 与底部「运行 / 跳过」钮同心：钮距卡片底边 8pt。
     private var shape: RoundedRectangle {
         RoundedRectangle(cornerRadius: MRadius.concentric(MRadius.sm, inset: 8), style: .continuous)
@@ -41,10 +36,7 @@ struct MToolCall: View {
         VStack(spacing: 0) {
             header
             commandRow
-            if case let .done(output) = status, let output, !output.isEmpty {
-                outputRow(output)
-            }
-            if case .pending = status { actions } else if case .running = status { actions }
+            actions
         }
         .background { shape.fill(M.panel) }
         .clipShape(shape)
@@ -59,8 +51,8 @@ struct MToolCall: View {
                 .font(M.sans(11.5)).foregroundStyle(M.text2).lineLimit(1)
                 .frame(maxWidth: .infinity, alignment: .leading)
             HStack(spacing: 4) {
-                Circle().fill(statusColor).frame(width: 5, height: 5)
-                Text(statusText).font(M.sans(10.5)).foregroundStyle(isDone ? M.success : M.text4)
+                Circle().fill(M.accent).frame(width: 5, height: 5)
+                Text(statusText).font(M.sans(10.5)).foregroundStyle(M.text4)
             }
         }
         .padding(.horizontal, 10).padding(.vertical, 8)
@@ -80,18 +72,6 @@ struct MToolCall: View {
         .padding(.horizontal, 10).padding(.vertical, 8)
         .frame(maxWidth: .infinity, alignment: .leading)
         // 卡片内不再垫一块更亮的底：与头部之间已有 hairline（「线或底色差，二选一」）。
-    }
-
-    private func outputRow(_ output: String) -> some View {
-        ScrollView {
-            Text(output)
-                .font(M.mono(11)).foregroundStyle(M.text2)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .textSelection(.enabled)
-        }
-        .frame(maxHeight: 160)
-        .padding(.horizontal, 10).padding(.vertical, 8)
-        .overlay(alignment: .top) { Rectangle().fill(M.divider).frame(height: 1) }
     }
 
     private var actions: some View {

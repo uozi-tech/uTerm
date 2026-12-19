@@ -2,7 +2,7 @@ import AppKit
 import XCTest
 @testable import uTerm
 
-/// 对话记录排成行：连续的工具调用折成一组（同 Claude Code Desktop），换了说话的一方才多空一截（纯函数）。
+/// 对话记录排成行：连续的工具调用折成一组（同 Claude Code Desktop）（纯函数）。
 final class AgentTranscriptLayoutTests: XCTestCase {
     private func call(_ id: String, _ name: String = "Bash", error: Bool = false) -> AgentTranscriptItem {
         let result = AgentToolResult(toolUseID: id, content: AgentClippedText("ok", limit: 100), isError: error, imageCount: 0)
@@ -24,7 +24,6 @@ final class AgentTranscriptLayoutTests: XCTestCase {
         XCTAssertEqual(layout.rows.map(\.id), ["u", "a1", "t1", "a2"])
         let tools = try XCTUnwrap(group(layout.rows[2]), "应折成一组")
         XCTAssertEqual(tools.items.map(\.id), ["t1", "t2", "t3"])
-        XCTAssertEqual(tools.names, ["Bash", "Read"])
         XCTAssertEqual(tools.expansionKey, "t1.group")
     }
 
@@ -47,20 +46,12 @@ final class AgentTranscriptLayoutTests: XCTestCase {
     /// 搜索命中、往前加页时按消息找它所在的那一行；命中在折起来的组里就展开那一组。
     func testRowLookupForItemsInsideGroup() {
         let layout = AgentTranscriptLayout(items: [answer("a"), call("t1"), call("t2"), call("t3")])
-        XCTAssertEqual(layout.rowID(for: "t3"), "t1")
-        XCTAssertEqual(layout.rowID(for: "a"), "a")
-        XCTAssertEqual(layout.rowID(for: "unknown"), "unknown")
         var expanded: Set<String> = []
+        XCTAssertEqual(layout.reveal("a", expanding: &expanded), "a")
+        XCTAssertEqual(layout.reveal("unknown", expanding: &expanded), "unknown")
+        XCTAssertEqual(expanded, [])
         XCTAssertEqual(layout.reveal("t2", expanding: &expanded), "t1")
         XCTAssertEqual(expanded, ["t1.group"])
-    }
-
-    /// 工具调用算回答那一方：「回答 → 一组调用 → 回答」是同一方，中间不多空；第一行上面不空。
-    /// 末尾整段排的那一段：从打开时那一页的第一条所在的行起；那一条并进了更早的组里就从那一组起。
-    func testRunStartsTreatToolGroupsAsAssistant() {
-        let layout = AgentTranscriptLayout(items: [user("u1"), answer("a1"), call("t1"), call("t2"), answer("a2"), user("u2")])
-        XCTAssertEqual(layout.rows.filter(\.startsRun).map(\.id), ["u1", "a1", "u2"])
-        XCTAssertEqual(layout.rows.filter(\.hasGapAbove).map(\.id), ["a1", "u2"])
     }
 
     func testGroupReportsErrors() {

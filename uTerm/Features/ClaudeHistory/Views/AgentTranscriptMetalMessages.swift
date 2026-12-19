@@ -53,7 +53,7 @@ struct AgentTranscriptMetalMessages: View {
         }
     }
 
-    /// 最上、最下那一行，照现在的记录（`AgentTranscriptLoadEarlier`、`AgentTranscriptLoadLater`、没有可显示的消息）。
+    /// 最上、最下那一行：出错重试、读取中、「加载更早 / 更晚的消息」、没有可显示的消息。
     static func edges(of transcript: any AgentTranscriptFeed) -> AgentTranscriptDocument.Edges {
         var edges = AgentTranscriptDocument.Edges()
         if let error = transcript.errorMessage {
@@ -177,7 +177,7 @@ private struct AgentTranscriptMetalRepresentable: TranscriptViewRepresentable {
                 view.slotSource = transcript.slotSource
                 view.keepsEndOnResize = transcript.keepsEndOnResize
                 view.followTolerance = transcript.followTolerance
-                // 聊天（垫了底的）：页面在垫底的那一点的顶上收尾，最后一条下面紧挨着输入区（同换过去之前）。
+                // 聊天（垫了底的）：页面在垫底的那一点的顶上收尾，最后一条下面紧挨着输入区。
                 view.trimsLastBlock = transcript.endsWithSpacer
                 // 聊天才这样（会话记录从命中处打开、往后一页页读时不能被拉到底）。
                 view.isFollowingEnd = transcript.keepsEndOnResize ? { [weak transcript] in transcript?.followsTail ?? false } : { false }
@@ -423,13 +423,7 @@ private struct AgentTranscriptMetalRepresentable: TranscriptViewRepresentable {
         }
 
         func linkClicked(_ link: String) {
-            if let key = AgentTranscriptDocument.expansionKey(fromLink: link) {
-                guard var document, let edit = document.toggle(key) else { return }
-                self.document = document
-                view?.replace(edit)
-            } else if let url = URL(string: link) {
-                openURL?(url)
-            }
+            if let url = URL(string: link) { openURL?(url) }
         }
 
         /// 用户自己滚动（滚轮、触控板、拖滚动条）：停在底上就跟着末尾走、「有新消息」消掉；往上翻了就不跟。

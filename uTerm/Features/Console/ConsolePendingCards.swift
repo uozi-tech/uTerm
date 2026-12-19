@@ -33,10 +33,6 @@ nonisolated enum ConsolePendingCards {
 final class ConsoleVisibleRows {
     private(set) var ids: Set<String> = []
 
-    func set(_ id: String, visible: Bool) {
-        if visible { ids.insert(id) } else { ids.remove(id) }
-    }
-
     /// 换成这一组（宿主报的可见范围；没变不写，读它的不重画）。
     func replace(_ ids: Set<String>) {
         if ids != self.ids { self.ids = ids }

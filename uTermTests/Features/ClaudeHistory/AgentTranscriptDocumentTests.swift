@@ -324,16 +324,6 @@ final class AgentTranscriptDocumentTests: XCTestCase {
         XCTAssertEqual(AgentTranscriptMarkup.codeSpan("`x"), "`` `x ``")
     }
 
-    func testExpansionLinksRoundTrip() {
-        for key in ["t1.open", "a b/c?.group", "msg_01:2.open"] {
-            let link = AgentTranscriptDocument.link(forKey: key)
-            XCTAssertTrue(link.hasPrefix("uterm://expand/"))
-            XCTAssertFalse(link.contains(" "), link)
-            XCTAssertEqual(AgentTranscriptDocument.expansionKey(fromLink: link), key)
-        }
-        XCTAssertNil(AgentTranscriptDocument.expansionKey(fromLink: "https://example.com"))
-    }
-
     /// 往前接一页时按哪里留住读者：开头和新的一页一样的那一截（同一行说话人、一样的话）不能用，要到第一处不同；
     /// 不是往前接的（末尾接了一条、一条都没变）没有。
     func testPrependAnchorSkipsTheOpeningBothPagesShare() throws {

@@ -694,16 +694,6 @@ enum AgentHistoryText {
                comment: "额度明细：这一行的数是另一次读到的、比整份旧，这是它自己的读取时间")
     }
 
-    /// 子代理的记录里，派它的那一方交给它的话（不是你说的）。
-    static var subagentTask: String {
-        String(localized: "任务", comment: "子代理记录里，派它的那一方交给它的话")
-    }
-
-    /// 连续几次工具调用折成的那一行（同 Claude Code Desktop）。
-    static func toolGroupTitle(_ count: Int) -> String {
-        String(localized: "\(count) 次工具调用", comment: "对话记录：连续几次工具调用折成一行时的标题")
-    }
-
     /// Antigravity 的后台任务做完了（系统消息里原本贴着整段输出，只留这一句）。
     nonisolated static var backgroundTaskFinished: String {
         String(localized: "后台任务已完成", comment: "对话记录：Agent 的后台任务结束的通知")
@@ -721,11 +711,6 @@ enum AgentHistoryText {
     /// 工具调用那一行上、结果出错时的小标记。
     static var toolFailed: String {
         String(localized: "出错", comment: "对话记录：工具调用的结果出错")
-    }
-
-    /// 工具结果里带的图片（不显示）。
-    static func resultImages(_ count: Int) -> String {
-        String(localized: "\(count) 张图片（不显示）")
     }
 
     static func oversized(_ bytes: Int) -> String {

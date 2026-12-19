@@ -3,8 +3,6 @@ import Foundation
 /// 连续两次以上的工具调用，折成一行（同 Claude Code Desktop）。
 nonisolated struct AgentToolGroup: Equatable, Sendable {
     let items: [AgentTranscriptItem]
-    /// 组里出现过的工具名，按第一次出现的先后，去重。
-    let names: [String]
     /// 组里有出错的结果。
     let hasError: Bool
     /// 折起来那一行的灰字：「运行命令 ×3、读取」（`AgentToolPresentation.groupSummary`）。
@@ -12,27 +10,18 @@ nonisolated struct AgentToolGroup: Equatable, Sendable {
 
     init(items: [AgentTranscriptItem]) {
         self.items = items
-        var seen: Set<String> = []
-        var names: [String] = []
-        var hasError = false
-        for item in items {
+        hasError = items.contains { item in
             switch item.kind {
-            case .toolCall(let call):
-                if seen.insert(call.name).inserted { names.append(call.name) }
-                if call.result?.isError == true { hasError = true }
-            case .toolResult(let result):
-                if result.isError { hasError = true }
-            default:
-                break
+            case .toolCall(let call): call.result?.isError == true
+            case .toolResult(let result): result.isError
+            default: false
             }
         }
-        self.names = names
-        self.hasError = hasError
         summary = AgentToolPresentation.groupSummary(items)
     }
 
     /// 取组里第一条的 ID：往前加了一页、这一组又并进了更早的调用时，组的 ID 会变成更早那条的，
-    /// 所以找行一律经 `AgentTranscriptLayout.rowID(for:)`。
+    /// 所以找行一律经 `AgentTranscriptLayout.reveal(_:expanding:)`。
     var id: String { items[0].id }
 
     /// 展开状态（`expanded` 集合里的键）。
@@ -51,13 +40,6 @@ nonisolated enum AgentTranscriptEntry: Equatable, Sendable {
         }
     }
 
-    fileprivate var role: AgentTranscriptItem.Role {
-        switch self {
-        case .item(let item): return item.role
-        case .tools: return .assistant
-        }
-    }
-
     fileprivate func contains(_ itemID: String) -> Bool {
         switch self {
         case .item(let item): return item.id == itemID
@@ -69,11 +51,6 @@ nonisolated enum AgentTranscriptEntry: Equatable, Sendable {
 nonisolated struct AgentTranscriptLayout: Sendable {
     nonisolated struct Row: Identifiable, Equatable, Sendable {
         let entry: AgentTranscriptEntry
-        /// 换了说话的一方。
-        let startsRun: Bool
-        /// 上面多空一截：换了说话的一方，且不是第一行（代替原来的「你」/「Claude」标签）。
-        let hasGapAbove: Bool
-
         var id: String { entry.id }
     }
 
@@ -121,14 +98,10 @@ nonisolated struct AgentTranscriptLayout: Sendable {
                               isGroupable: (AgentToolCall) -> Bool) {
         var pending: [AgentTranscriptItem] = []
         var pendingStart = 0
-        var last: AgentTranscriptItem.Role? = rows.last?.entry.role
 
         func append(_ entry: AgentTranscriptEntry, at index: Int) {
-            let role = entry.role
-            let startsRun = role != .system && role != last
-            rows.append(Row(entry: entry, startsRun: startsRun, hasGapAbove: startsRun && !rows.isEmpty))
+            rows.append(Row(entry: entry))
             starts.append(index)
-            last = role
         }
 
         func flush() {
@@ -158,11 +131,6 @@ nonisolated struct AgentTranscriptLayout: Sendable {
             }
         }
         flush()
-    }
-
-    /// 这条消息所在的那一行；不认识的 ID 原样返回。只在往前加页、搜索命中时用，现找即可。
-    func rowID(for itemID: String) -> String {
-        rows.first { $0.entry.contains(itemID) }?.id ?? itemID
     }
 
     /// 要露出这条消息：它在折起来的组里就把那一组展开。返回要滚到的那一行。

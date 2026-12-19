@@ -201,17 +201,6 @@ final class AgentComposerSupportTests: XCTestCase {
         XCTAssertNotNil(model.bannerError)
     }
 
-    func testToolCallPhaseFoldsFinishedStatuses() {
-        func call(_ status: ToolCallState.Status) -> ToolCallState {
-            ToolCallState(id: "x", name: "run_command", command: "ls", status: status)
-        }
-        XCTAssertEqual(call(.pending).phase, .pending)
-        XCTAssertEqual(call(.running).phase, .running)
-        XCTAssertEqual(call(.done).phase, .done)
-        XCTAssertEqual(call(.failed).phase, .done)
-        XCTAssertEqual(call(.skipped).phase, .done)
-    }
-
     func testSessionDisplayTitleFallsBackToNewChat() {
         XCTAssertEqual(ChatSession(title: "").displayTitle, "新对话")
         XCTAssertEqual(ChatSession(title: "查磁盘").displayTitle, "查磁盘")

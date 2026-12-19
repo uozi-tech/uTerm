@@ -2,7 +2,7 @@ import Foundation
 import Observation
 
 /// 聊天（Mac 侧栏的 Agent、终端窗口的 Agent、iOS 的 Agent、两端的控制台）一打开只把最近 `pageSize` 条消息交给文档，
-/// 滚到离顶近时（或点「加载更早的消息」）经协调器已有的 `loadEarlier` / `reachedStart` 再往前接一页；接的时候核心把读者
+/// 滚到离顶近时（或点「加载更早的消息」）经协调器已有的 `loadEarlier` 再往前接一页；接的时候核心把读者
 /// 看着的字留在原处（同会话记录往前读一页）。整段拼成一份 Markdown、交给核心解析，挂载的主线程时间跟着条数涨
 /// （2000 条控制台 258.9ms）；只交最近的一页就和条数无关了。
 ///
@@ -40,12 +40,6 @@ final class ChatTailWindow {
         firstID = id(messages[start])
         lastStart = start
         return start
-    }
-
-    /// 最近交给文档的窗口从第一条起（前面没有更早的了）。
-    var reachedStart: Bool {
-        _ = generation
-        return lastStart == 0
     }
 
     /// 往前接一页。

@@ -503,16 +503,9 @@ private struct ToolCardProbeHost: View {
     var body: some View {
         counter.bump()
         let call = model.messages.flatMap(\.toolCalls).first { $0.id == callID }
-        let status: MToolCall.Status = {
-            switch call?.status {
-            case .running: return .running
-            case .done, .failed, .skipped: return .done(output: call?.output)
-            default: return .pending
-            }
-        }()
         return MToolCall(label: call?.explanation ?? "运行命令",
                          command: call?.command ?? "",
-                         status: status)
+                         status: call?.status == .running ? .running : .pending)
     }
 }
 

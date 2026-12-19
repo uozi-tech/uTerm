@@ -6,7 +6,7 @@ import MarkdownCore
 /// 只是调用，不持有渲染器（建和放由宿主管：`mdcore_create` / `mdcore_destroy`）。核心自己保证同一时刻只有一个调用在动渲染器。
 nonisolated struct MarkdownCoreHandle: @unchecked Sendable {
     let ctx: UnsafeMutableRawPointer?
-    /// 页面最后核心留的空（一个 `page_padding` 高）裁掉多少：页面的高按少这么多算（宿主的 `trimsPageEnd`）。
+    /// 页面最后核心留的空（一个 `page_padding` 高）裁掉多少：页面的高按少这么多算（宿主的 `trimsLastBlock`，`measureEndTrim` 量）。
     var endTrim: Double = 0
 
     /// 一个标题（`mdcore_outline`）：第几个（按核心的顺序，滚过去用它，`headingTop`）、几级、源码里从第几行起（从 1 数）、
@@ -73,11 +73,17 @@ nonisolated struct MarkdownCoreHandle: @unchecked Sendable {
         return Self.string(target, length)
     }
 
-    /// 这一点上的图的地址（源码里写的那样）。
-    func imageAddress(at point: CGPoint) -> String? {
+    /// 这一点上的图：地址（源码里写的那样）和它的框（x 在视图里，y 是文档坐标）。
+    func image(at point: CGPoint) -> (address: String, frame: CGRect)? {
         var image = mdcore_image()
         guard mdcore_image_at(ctx, point.x, point.y, &image), let address = image.address else { return nil }
-        return String(decoding: UnsafeRawBufferPointer(start: address, count: image.address_length), as: UTF8.self)
+        let text = String(decoding: UnsafeRawBufferPointer(start: address, count: image.address_length), as: UTF8.self)
+        return (text, CGRect(x: image.x, y: image.y, width: image.width, height: image.height))
+    }
+
+    /// 这一点上的图的地址（源码里写的那样）。
+    func imageAddress(at point: CGPoint) -> String? {
+        image(at: point)?.address
     }
 
     func codeText(_ id: Int) -> String? {

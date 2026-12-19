@@ -114,47 +114,6 @@ final class AgentStreamingPolicyTests: XCTestCase {
             visibleMaxY: 1_000, contentHeight: .infinity))
     }
 
-    private typealias Tail = AgentScrollPolicy.TailGeometry
-
-    func testTailGeometryMeasuresContentBeyondViewport() {
-        let pinned = Tail(contentHeight: 1_000, containerHeight: 600, visibleMaxY: 1_000)
-        XCTAssertEqual(pinned.scrollableHeight, 400)
-        XCTAssertTrue(pinned.isNearBottom)
-        let short = Tail(contentHeight: 300, containerHeight: 600, visibleMaxY: 600)
-        XCTAssertEqual(short.scrollableHeight, 0)
-        XCTAssertEqual(Tail(contentHeight: .nan, containerHeight: 600, visibleMaxY: 600).scrollableHeight, 0)
-    }
-
-    func testRepinWhenPinnedContentGrows() {
-        // Markdown 重排把内容撑高 120pt：视口还停在旧底边。
-        let before = Tail(contentHeight: 1_000, containerHeight: 600, visibleMaxY: 1_000)
-        let after = Tail(contentHeight: 1_120, containerHeight: 600, visibleMaxY: 1_000)
-        XCTAssertTrue(AgentScrollPolicy.needsRepin(from: before, to: after))
-    }
-
-    func testRepinWhenQueueStripShrinksViewport() {
-        // 排队条带出现把视口挤矮 40pt：内容一点没变，底边照样被挤出去。
-        let before = Tail(contentHeight: 1_000, containerHeight: 600, visibleMaxY: 1_000)
-        let after = Tail(contentHeight: 1_000, containerHeight: 560, visibleMaxY: 960)
-        XCTAssertTrue(AgentScrollPolicy.needsRepin(from: before, to: after))
-    }
-
-    func testNoRepinWhenViewportWasAwayFromBottom() {
-        // 拖滚动条停在中段（没有手势相位，followsTail 仍是 true）：懒栈重估行高
-        // 把内容撑高也不能拽回底部。
-        let before = Tail(contentHeight: 3_000, containerHeight: 600, visibleMaxY: 1_400)
-        let after = Tail(contentHeight: 3_400, containerHeight: 600, visibleMaxY: 1_400)
-        XCTAssertFalse(AgentScrollPolicy.needsRepin(from: before, to: after))
-    }
-
-    func testNoRepinWhenScrollableHeightHoldsOrShrinks() {
-        let pinned = Tail(contentHeight: 1_000, containerHeight: 600, visibleMaxY: 1_000)
-        XCTAssertFalse(AgentScrollPolicy.needsRepin(
-            from: pinned, to: Tail(contentHeight: 1_000.3, containerHeight: 600, visibleMaxY: 1_000)))
-        XCTAssertFalse(AgentScrollPolicy.needsRepin(
-            from: pinned, to: Tail(contentHeight: 900, containerHeight: 600, visibleMaxY: 900)))
-    }
-
     /// 侧栏的对话（`AgentChatFeed`，整段一个 Metal 文档）：流式里还没有字的回答是「思考中」的槽；结算了的空消息
     /// （只带工具卡的）什么都不画，不画成「…」；有字的上面是说话人那一行加正文，没有闪烁的光标。
     /// 短对话靠上排（文档从页顶排起）在 `AssistantChatDocumentTests.testShortConversationStartsAtTheTop` 里测。
@@ -172,13 +131,14 @@ final class AgentStreamingPolicyTests: XCTestCase {
             ChatMessageRecord(roleRaw: "assistant", text: "答", orderIndex: 2),
         ]
         model.load(session)
-        let items = AgentChatFeed.items(of: model)
+        let feed = AgentChatFeed(model: model)
+        let items = feed.items
         XCTAssertEqual(items.map(\.kind).count, 3, "\(items.map(\.kind))")
         XCTAssertFalse(items.contains { if case .slot = $0.kind { return true } else { return false } },
                        "结算了的空消息不该有「思考中」")
         XCTAssertTrue(items.contains { $0.kind == .assistantText("答") })
         let document = AgentTranscriptDocument(rows: AgentTranscriptLayout(items: items) { _ in false }.rows,
-                                               labels: AgentChatFeed(model: model).documentLabels())
+                                               labels: feed.documentLabels())
         XCTAssertFalse(document.markdown.contains("…"), document.markdown)
         XCTAssertTrue(document.markdown.contains("](uterm-art:"), "回答上面有说话人那一行")
     }

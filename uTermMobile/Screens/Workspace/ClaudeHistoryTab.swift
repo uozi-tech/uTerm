@@ -1113,41 +1113,6 @@ private struct ClaudeTranscriptView: View {
     }
 }
 
-/// 派子代理的调用下面的入口：点进去看那个子代理自己的记录（Mac 是一行小标签，这里是整行、留够点按的高度）。
-struct AgentSubagentEntry: View {
-    let link: AgentSubagentLink
-    let action: () -> Void
-
-    var body: some View {
-        Button(action: action) {
-            HStack(spacing: 8) {
-                Image(systemName: "arrow.turn.down.right")
-                    .flipsForRightToLeftLayoutDirection(true)
-                    .font(.system(size: 12, weight: .medium)).foregroundStyle(M.accent)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(AgentHistoryText.subagentEntry)
-                        .font(M.sans(13.5, weight: .medium)).foregroundStyle(M.accent)
-                    let detail = AgentHistoryText.subagentEntryDetail(link)
-                    if !detail.isEmpty {
-                        Text(verbatim: detail)
-                            .font(M.sans(11.5)).foregroundStyle(M.text3)
-                            .lineLimit(1)
-                    }
-                }
-                Spacer(minLength: 0)
-                MIcon(name: "chev", size: 11, color: M.text4, weight: .semibold)
-            }
-            .padding(.horizontal, 12).padding(.vertical, 8)
-            .frame(minHeight: M.minTarget)
-            .background { RoundedRectangle(cornerRadius: MRadius.md, style: .continuous).fill(M.fillFaint) }
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(MPressStyle())
-        .accessibilityElement(children: .combine)
-        .accessibilityAddTraits(.isButton)
-    }
-}
-
 /// 往上翻着时末尾来了新内容：底部的「有新消息」，点了跳到底。同 Mac。
 struct AgentNewMessagesPill: View {
     let action: () -> Void
@@ -1202,11 +1167,6 @@ struct AgentHistoryProgressView: View {
     var body: some View { ClaudeHistoryProgress(text: text) }
 }
 
-/// 读取中（列表里的一小块）。
-struct AgentHistorySpinner: View {
-    var body: some View { ProgressView() }
-}
-
 /// 横条、加载控件上的次要按钮。
 struct AgentHistoryActionButton: View {
     let title: String
@@ -1228,15 +1188,6 @@ struct AgentHistoryActionButton: View {
 }
 
 extension View {
-    /// 长按「拷贝文字」（文字选择在手机上不好拖到整段）。文字点了才取。
-    func agentTranscriptCopyMenu(_ text: @escaping () -> String) -> some View {
-        mContextMenu(preview: RoundedRectangle(cornerRadius: MRadius.md, style: .continuous)) {
-            Button { AgentHistoryPasteboard.copy(text()) } label: {
-                Label("拷贝文字", systemImage: "doc.on.doc")
-            }
-        }
-    }
-
     /// 可展开那一行的按钮：按下缩一点、轻震。
     func agentHistoryPressStyle() -> some View {
         buttonStyle(MPressStyle())

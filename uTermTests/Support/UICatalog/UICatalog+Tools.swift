@@ -138,8 +138,8 @@ extension UICatalog {
                 return UICatalogRender(s.wrap(ClaudeHistoryWindowView(windowID: windowID, catalogModel: window)))
             },
             // 派了子代理的对话：调用下面有「查看子代理的记录」的入口。
-            UICatalogEntry("Claude 历史会话/子代理入口", source: "uTerm/Features/ClaudeHistory/Views/AgentHistoryBrowser.swift",
-                           symbol: "AgentSubagentEntry", size: CGSize(width: 1100, height: 720)) { stage in
+            UICatalogEntry("Claude 历史会话/子代理入口", source: "uTerm/Features/ClaudeHistory/Views/AgentTranscriptArtDrawing.swift",
+                           symbol: "AgentTranscriptArtDrawing", size: CGSize(width: 1100, height: 720)) { stage in
                 try await claudeHistoryRender(stage, opening: .subagents)
             },
             // 会话还开着：标题旁「正在更新」，往上翻着时末尾来了新内容，底部「有新消息」。

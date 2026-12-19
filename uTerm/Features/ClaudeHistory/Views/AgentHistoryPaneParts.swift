@@ -4,7 +4,7 @@ import UDesignKit
 /// 历史会话里两端共用的几块：对话页顶上的横条、加载控件、标题块、拷贝菜单项；列表的读取 / 空 / 失败状态与列表底部。
 /// 两端的标题行、列表本身仍各写（布局不同：手机上放不下要折两行、留 44pt 点按）。
 ///
-/// 两端各有一份同名的小件（控件出处不同）：`AgentHistoryActionButton`、`AgentHistorySpinner`、`AgentHistoryProgressView`、
+/// 两端各有一份同名的小件（控件出处不同）：`AgentHistoryActionButton`、`AgentHistoryProgressView`、
 /// `AgentHistoryStateView`、`AgentHistoryWarningNote`。
 
 /// 横条、加载控件上按钮的图标（两端的图标出处不同，`AgentHistoryActionButton` 各自对应）。
@@ -329,51 +329,6 @@ struct AgentTranscriptCopyItems: View {
         }
         Button { AgentHistoryPasteboard.copy(transcript.plainText) } label: {
             Label("拷贝已加载的对话", systemImage: "doc.on.doc")
-        }
-    }
-}
-
-/// 对话列表最顶上：出错重试、读取中、「加载更早的消息」。
-struct AgentTranscriptLoadEarlier: View {
-    let transcript: AgentTranscriptModel
-    let loadEarlier: () -> Void
-
-    var body: some View {
-        if let error = transcript.errorMessage {
-            HStack(spacing: 8) {
-                AgentHistoryWarningNote(text: error)
-                AgentHistoryActionButton(title: String(localized: "重试"), icon: .retry, action: loadEarlier)
-            }
-        } else if transcript.isLoading {
-            AgentHistorySpinner()
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 8)
-        } else if !transcript.reachedStart {
-            AgentHistoryActionButton(title: String(localized: "加载更早的消息"), icon: .up, action: loadEarlier)
-                .frame(maxWidth: .infinity)
-        }
-    }
-}
-
-/// 从命中处打开的：后面还有，「加载更晚的消息」（滚到底也会读，见 `AgentTranscriptMetalMessages` 的 `userScrolled`）。
-struct AgentTranscriptLoadLater: View {
-    let transcript: AgentTranscriptModel
-
-    var body: some View {
-        if !transcript.reachedEnd {
-            VStack(spacing: 8) {
-                if let error = transcript.laterErrorMessage {
-                    AgentHistoryWarningNote(text: error)
-                }
-                if transcript.isLoadingLater {
-                    AgentHistorySpinner().padding(.vertical, 8)
-                } else {
-                    AgentHistoryActionButton(title: AgentHistoryText.loadLater, icon: .down) {
-                        Task { await transcript.loadLater() }
-                    }
-                }
-            }
-            .frame(maxWidth: .infinity)
         }
     }
 }

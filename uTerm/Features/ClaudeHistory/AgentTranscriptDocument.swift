@@ -7,9 +7,9 @@ import Foundation
 ///
 /// 各种行：
 /// - 回答：原文照放，只把没写成链接的网址（Mac 的控制台还有文件路径）写成链接（`MarkdownAutolink`）。
-/// - 你说的话、命令：放进引用块（核心把引用里的字画成次要色；气泡等补丁，阶段 4 第 2 步）。
+/// - 你说的话、命令：靠右的气泡（核心补丁 #2，`Labels.bubbleWidth` 给它多宽）；没有量字的地方放进引用块。
 /// - 工具调用、思考、命令输出、压缩摘要、通知、图片、太大没读的：宿主画的一张行内图（`AgentTranscriptArt`，
-///   `![这一行的字](uterm-art:<编号>)`），和现在的记录那一行一个样（图标、小一号的灰字、出错的胶囊）。可展开的点了图展开，
+///   `![这一行的字](uterm-art:<编号>)`）：图标、小一号的灰字、出错的胶囊。可展开的点了图展开，
 ///   展开的内容是代码块（思考是引用块）。工具组展开成一个列表，每次调用一项，各自还能展开。
 ///
 /// 行与行之间空一行。每一段（这一行的 Markdown 加后面的空行）首尾相接、铺满整篇，区间按顺序排着。
@@ -29,7 +29,7 @@ nonisolated struct AgentTranscriptDocument: Sendable {
         var showAll: @Sendable (Int) -> String = { "显示全部（\($0) 字）" }
         var clippedNote: @Sendable (AgentClippedText) -> String = { "内容太长，只显示前 \($0.text.count) 字（共 \($0.totalCount) 字）。" }
         /// 你说的话贴身要多宽（点，正文字体量的）：大于 0 就画成靠右的气泡（核心补丁 #2，`> [!uterm-you-<宽>]`），
-        /// 0 = 放进引用块（没有量字的地方：测试、iOS）。Mac 的量法在 `AgentTranscriptArtDrawing.bubbleWidth`。
+        /// 0 = 放进引用块（没有量字的地方：测试）。量法在 `AgentTranscriptArtDrawing.bubbleWidth`。
         var bubbleWidth: @Sendable (String) -> Int = { _ in 0 }
         /// 一行命令（行内代码）放进气泡贴身要多宽，同上；0 = 照旧放进引用块。
         var codeBubbleWidth: @Sendable (String) -> Int = { _ in 0 }
@@ -299,15 +299,7 @@ nonisolated struct AgentTranscriptDocument: Sendable {
 
     /// 这个字节落在哪一行（顶上、底下那一行不算）。
     func rowID(atByte offset: Int) -> String? {
-        let offset = offset - topBytes
-        guard offset >= 0, offset < (starts.last ?? 0), !rowIDs.isEmpty else { return nil }
-        // 最后一个不大于 offset 的起点。
-        var low = 0, high = rowIDs.count - 1
-        while low < high {
-            let mid = (low + high + 1) / 2
-            if starts[mid] <= offset { low = mid } else { high = mid - 1 }
-        }
-        return rowIDs[low]
+        rowIndex(atByte: offset, clamped: false).map { rowIDs[$0] }
     }
 
     /// 和这一段源码有交叠的几行（顶上、底下那一行不算）。
@@ -324,6 +316,7 @@ nonisolated struct AgentTranscriptDocument: Sendable {
         var offset = offset - topBytes
         if clamped { offset = min(max(offset, 0), max(total - 1, 0)) }
         guard offset >= 0, offset < total else { return nil }
+        // 最后一个不大于 offset 的起点。
         var low = 0, high = rowIDs.count - 1
         while low < high {
             let mid = (low + high + 1) / 2
@@ -367,7 +360,7 @@ nonisolated struct AgentTranscriptDocument: Sendable {
         return starts
     }
 
-    /// 一行的字（右键「拷贝文字」），同现在的记录：一条消息的 `plainText`，工具组是每次调用的接起来。
+    /// 一行的字（右键「拷贝文字」）：一条消息的 `plainText`，工具组是每次调用的接起来。
     func plainText(ofRow id: String) -> String? {
         guard let index = rowIDs.firstIndex(of: id) else { return nil }
         switch rows[index].entry {
@@ -414,7 +407,7 @@ nonisolated struct AgentTranscriptDocument: Sendable {
         key.hasPrefix("subagent:") ? String(key.dropFirst("subagent:".count)) : nil
     }
 
-    /// 长内容「显示全部」的键，同现在的记录（`AgentTranscriptKey.full`）。
+    /// 长内容「显示全部」的键。
     static func fullKey(_ itemID: String) -> String { "\(itemID).full" }
 
     /// 记录最上那一行「加载更早的消息」/「重试」、最下那一行「加载更晚的消息」的键（`Edges`）。
@@ -445,26 +438,8 @@ nonisolated struct AgentTranscriptDocument: Sendable {
         return art[String(address.dropFirst(prefix.count))]
     }
 
-    // MARK: 链接
-
-    static let expandScheme = "uterm"
-    static let expandHost = "expand"
-
-    /// 一块展开内容的键：单条消息（工具调用、思考、输出、压缩摘要）用它，同现在的记录（`AgentTranscriptKey.open`）。
+    /// 一块展开内容的键：单条消息（工具调用、思考、输出、压缩摘要）用它。
     static func openKey(_ itemID: String) -> String { "\(itemID).open" }
-
-    static func link(forKey key: String) -> String {
-        let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-._~"))
-        let escaped = key.addingPercentEncoding(withAllowedCharacters: allowed) ?? key
-        return "\(expandScheme)://\(expandHost)/\(escaped)"
-    }
-
-    /// 链接是展开链接就给出它的键。
-    static func expansionKey(fromLink link: String) -> String? {
-        let prefix = "\(expandScheme)://\(expandHost)/"
-        guard link.hasPrefix(prefix) else { return nil }
-        return String(link.dropFirst(prefix.count)).removingPercentEncoding
-    }
 }
 
 // MARK: - 一行写成 Markdown
@@ -521,7 +496,7 @@ private nonisolated struct Writer {
             }
             speak(value, isMarkdown: true)
         case .command(let command):
-            // 同现在的记录：放进你说的话那种气泡，等宽字。一行的是行内代码、贴身宽；几行的是代码块、一栏宽。
+            // 放进你说的话那种气泡，等宽字。一行的是行内代码、贴身宽；几行的是代码块、一栏宽。
             let oneLine = !command.contains("\n")
             let width = oneLine ? labels.codeBubbleWidth(command) : labels.bubbleWidth("```")
             let body = oneLine ? Markup.codeSpan(command) : Markup.fence(command)
@@ -587,7 +562,7 @@ private nonisolated struct Writer {
                     // 计划画成清单：一步一行，做完的打勾、正在做的点亮、没做的空圈。
                     line += "\n\n" + checklist.map { picture(AgentTranscriptArt(step: $0)) }.joined(separator: "\n\n")
                 } else if !shown.detail.isEmpty {
-                    // 命令前面带一个 `$`，同现在的记录。
+                    // 命令前面带一个 `$`。
                     let detail = shown.kind == .shell ? "$ " + shown.detail : shown.detail
                     line += "\n\n" + Markup.fence(detail)
                     speak(detail)
@@ -680,8 +655,8 @@ private nonisolated struct Writer {
     }
 }
 
-/// 记录里由宿主画的一行（文档里是一张行内图）：图标、标题、灰字摘要、出错的胶囊、展开箭头，样子同现在的记录
-/// （`AgentDisclosureLine`）。两端共用的纯值；怎么画在 Mac 的 `AgentTranscriptArtDrawing`。
+/// 记录里由宿主画的一行（文档里是一张行内图）：图标、标题、灰字摘要、出错的胶囊、展开箭头。
+/// 两端共用的纯值；怎么画在 `AgentTranscriptArtDrawing`。
 nonisolated struct AgentTranscriptArt: Hashable, Sendable {
     nonisolated enum Kind: Hashable, Sendable {
         /// 一行：图标、标题、摘要。

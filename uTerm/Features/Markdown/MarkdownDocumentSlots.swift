@@ -190,21 +190,9 @@ final class MarkdownDocumentSlots {
     private var given: [String: CGSize] = [:]
     /// 摆好的位置（文档坐标）。
     private(set) var frames: [String: CGRect] = [:]
-    private var live: [String: LiveSlot] = [:]
+    /// 建好的槽的 SwiftUI 宿主。
+    private var live: [String: MarkdownSlotController] = [:]
     private var measurer: MarkdownSlotController?
-    /// 上一次建拆视图时的那一段（文档坐标）。
-    private var window: ClosedRange<CGFloat>?
-    private var columnWidth: CGFloat = 0
-
-    /// 一个建好的槽：SwiftUI 的宿主、它的版本。
-    private final class LiveSlot {
-        let controller: MarkdownSlotController
-        var version: Int
-        init(controller: MarkdownSlotController, version: Int) {
-            self.controller = controller
-            self.version = version
-        }
-    }
 
     // MARK: 文档
 
@@ -223,7 +211,7 @@ final class MarkdownDocumentSlots {
     private func dropMissing() {
         let ids = Set(index.entries.map(\.id))
         for (id, slot) in live where !ids.contains(id) {
-            slot.controller.view.removeFromSuperview()
+            slot.view.removeFromSuperview()
             live[id] = nil
         }
         for id in frames.keys where !ids.contains(id) { frames[id] = nil }
@@ -238,7 +226,6 @@ final class MarkdownDocumentSlots {
 
     /// 核心问这一槽多大：宽是一栏，高按内容量。不认识的答 0。
     func size(of id: String, columnWidth: CGFloat) -> CGSize {
-        self.columnWidth = columnWidth
         let size = CGSize(width: max(columnWidth, 1), height: height(of: id, width: columnWidth) ?? 0)
         given[id] = size
         return size
@@ -251,8 +238,7 @@ final class MarkdownDocumentSlots {
         if let known = measured[id], known.width == width, known.version == version { return known.height }
         guard let content = source.slotContent(id) else { return nil }
         if let slot = live[id] {
-            slot.controller.rootView = root(content, id: id)
-            slot.version = version
+            slot.rootView = root(content, id: id)
         }
         let measurer = measurer ?? Self.controller(root(content, id: nil))
         self.measurer = measurer
@@ -294,8 +280,7 @@ final class MarkdownDocumentSlots {
         for id in ids {
             let content = source.slotContent(id)
             if let slot = live[id], let content {
-                slot.controller.rootView = root(content, id: id)
-                slot.version = source.slotVersion(id)
+                slot.rootView = root(content, id: id)
             }
             measured[id] = nil
             guard let size = given[id] else { continue }
@@ -336,7 +321,7 @@ final class MarkdownDocumentSlots {
         frames = placed
         for (id, slot) in live {
             if let frame = placed[id] { setFrame(slot, frame) } else {
-                slot.controller.view.removeFromSuperview()
+                slot.view.removeFromSuperview()
                 live[id] = nil
             }
         }
@@ -350,16 +335,14 @@ final class MarkdownDocumentSlots {
 
     /// 建拆视图：`window`（文档坐标，视口上下各一屏）里的槽建好、摆好，外面的拆掉。滚动时只用摆好的位置算，不问核心。
     func updateLive(window: ClosedRange<CGFloat>) {
-        self.window = window
         guard let container, let source else { return }
         for (id, frame) in frames {
             let inside = frame.maxY >= window.lowerBound && frame.minY <= window.upperBound
             if inside, live[id] == nil {
                 guard let content = source.slotContent(id) else { continue }
                 let controller = Self.controller(root(content, id: id))
-                let slot = LiveSlot(controller: controller, version: source.slotVersion(id))
-                live[id] = slot
-                setFrame(slot, frame)
+                live[id] = controller
+                setFrame(controller, frame)
                 #if canImport(AppKit)
                 if let above { container.addSubview(controller.view, positioned: .above, relativeTo: above) } else {
                     container.addSubview(controller.view)
@@ -368,14 +351,14 @@ final class MarkdownDocumentSlots {
                 container.addSubview(controller.view)
                 #endif
             } else if !inside, let slot = live[id] {
-                slot.controller.view.removeFromSuperview()
+                slot.view.removeFromSuperview()
                 live[id] = nil
             }
         }
     }
 
-    private func setFrame(_ slot: LiveSlot, _ frame: CGRect) {
-        let view: MarkdownSlotPlatformView = slot.controller.view
+    private func setFrame(_ slot: MarkdownSlotController, _ frame: CGRect) {
+        let view: MarkdownSlotPlatformView = slot.view
         if view.frame != frame { view.frame = frame }
     }
 
@@ -398,7 +381,7 @@ final class MarkdownDocumentSlots {
     var liveViews: [(id: String, offset: Int, view: MarkdownSlotPlatformView)] {
         index.entries.compactMap { entry in
             live[entry.id].map { slot -> (id: String, offset: Int, view: MarkdownSlotPlatformView) in
-                let view: MarkdownSlotPlatformView = slot.controller.view
+                let view: MarkdownSlotPlatformView = slot.view
                 return (entry.id, entry.range.lowerBound, view)
             }
         }
@@ -408,7 +391,7 @@ final class MarkdownDocumentSlots {
     func contains(_ view: MarkdownSlotPlatformView?) -> Bool {
         var current = view
         while let candidate = current {
-            if live.values.contains(where: { $0.controller.view === candidate }) { return true }
+            if live.values.contains(where: { $0.view === candidate }) { return true }
             current = candidate.superview
         }
         return false
@@ -416,14 +399,4 @@ final class MarkdownDocumentSlots {
 
     var liveIDs: Set<String> { Set(live.keys) }
     func givenSize(_ id: String) -> CGSize? { given[id] }
-}
-
-extension MarkdownCoreHandle {
-    /// 这一点上的图：地址（源码里写的那样）和它的框（x 在视图里，y 是文档坐标）。
-    func image(at point: CGPoint) -> (address: String, frame: CGRect)? {
-        var image = mdcore_image()
-        guard mdcore_image_at(ctx, point.x, point.y, &image), let address = image.address else { return nil }
-        let text = String(decoding: UnsafeRawBufferPointer(start: address, count: image.address_length), as: UTF8.self)
-        return (text, CGRect(x: image.x, y: image.y, width: image.width, height: image.height))
-    }
 }

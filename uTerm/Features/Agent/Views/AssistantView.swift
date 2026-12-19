@@ -12,50 +12,6 @@ enum AssistantHeaderLayout {
     nonisolated static let dropdownTopInset: CGFloat = height + 2
 }
 
-/// Tool-call states stay domain-level in `ToolCallState`; this value translates them into the
-/// richer labels used by the Agent surface without collapsing failures and skips into success.
-nonisolated struct AgentToolCallPresentation: Equatable, Sendable {
-    enum Tone: Equatable, Sendable {
-        case accent, success, warning, danger, muted
-    }
-
-    let title: String
-    let systemImage: String
-    let tone: Tone
-    let isProgressVisible: Bool
-    let isApprovalVisible: Bool
-
-    static func resolve(_ call: ToolCallState) -> AgentToolCallPresentation {
-        switch call.status {
-        case .pending:
-            return AgentToolCallPresentation(
-                title: String(localized: "等待确认"), systemImage: "hand.raised.fill", tone: .warning,
-                isProgressVisible: false, isApprovalVisible: true)
-        case .running:
-            return AgentToolCallPresentation(
-                title: String(localized: "运行中", comment: "工具调用状态"), systemImage: "terminal.fill", tone: .accent,
-                isProgressVisible: true, isApprovalVisible: false)
-        case .done:
-            if let exitCode = call.exitCode, exitCode != 0 {
-                return AgentToolCallPresentation(
-                    title: String(localized: "退出码 \(String(exitCode))"), systemImage: "exclamationmark.triangle.fill",
-                    tone: .danger, isProgressVisible: false, isApprovalVisible: false)
-            }
-            return AgentToolCallPresentation(
-                title: String(localized: "已完成", comment: "工具调用状态"), systemImage: "checkmark.circle.fill", tone: .success,
-                isProgressVisible: false, isApprovalVisible: false)
-        case .failed:
-            return AgentToolCallPresentation(
-                title: String(localized: "执行失败"), systemImage: "xmark.circle.fill", tone: .danger,
-                isProgressVisible: false, isApprovalVisible: false)
-        case .skipped:
-            return AgentToolCallPresentation(
-                title: String(localized: "已跳过", comment: "工具调用状态"), systemImage: "forward.end.fill", tone: .muted,
-                isProgressVisible: false, isApprovalVisible: false)
-        }
-    }
-}
-
 /// Workspace Agent inspector: session navigation, streamed turns, tool approval/results,
 /// queued prompts and the composer live in one compact surface.
 ///
@@ -376,8 +332,8 @@ struct AssistantView: View {
     }
 }
 
-/// A compact execution trace for one Agent tool call. It keeps command approval, progress,
-/// result disclosure, exit status, and copying in the conversation instead of a separate modal.
+/// 对话里还要人看着的那条命令：待确认是完整卡片（命令、为什么要你确认、运行 / 跳过），运行中收成一行。结束了的是文档里的一行
+/// （`AgentChatFeed.item(for:)`）；刚结束、槽还没拆的那一拍照运行中画。
 private struct AgentToolCallCard: View {
     let call: ToolCallState
     let approvalEnabled: Bool
@@ -386,27 +342,12 @@ private struct AgentToolCallCard: View {
     let onRun: () -> Void
     let onSkip: () -> Void
 
-    @State private var isResultExpanded = false
     @State private var isCommandCopied = false
     /// 每拷贝一次加一：「已拷贝」的复位挂在它上面（`.task(id:)`），连点两下时第一次的计时器不会提前复位。
     @State private var commandCopiedToken = 0
     /// 命令行整行一个 `onHover`，只用来门控 tooltip（见 `HoverGatedHelp`）。
     @State private var isHoveringCommandRow = false
     @Environment(\.layoutDirection) private var layoutDirection
-
-    private var presentation: AgentToolCallPresentation {
-        AgentToolCallPresentation.resolve(call)
-    }
-
-    private var toneColor: Color {
-        switch presentation.tone {
-        case .accent: return UD.accent
-        case .success: return UD.success
-        case .warning: return UD.warning
-        case .danger: return UD.danger
-        case .muted: return UD.text3
-        }
-    }
 
     private var displayTitle: String {
         let explanation = call.explanation?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
@@ -417,168 +358,54 @@ private struct AgentToolCallCard: View {
         call.name == "run_command" ? "Shell" : call.name
     }
 
-    private var hasResult: Bool {
-        guard let output = call.output else { return false }
-        return !output.isEmpty
-    }
-
-    /// 执行中 / 已完成 / 已跳过收成一行；只有要人处理的（待确认、执行失败）用完整卡片。
-    private var isCompact: Bool {
-        call.status == .running || call.status == .done || call.status == .skipped
-    }
-
-    /// 待确认、失败用状态描边（设计语言 v2 白名单）；其余是中性细线。
-    private var cardStroke: Color {
-        switch call.status {
-        case .pending: return UD.warning.opacity(0.45)
-        case .failed: return UD.danger.opacity(0.4)
-        default: return UD.border
-        }
-    }
-
     var body: some View {
-        Group {
-            if isCompact {
-                compactRow
-            } else {
-                fullCard
-            }
-        }
-        .onAppear {
-            if call.status == .failed { isResultExpanded = true }
-        }
-        .onChange(of: call.status) { _, status in
-            if status == .failed { isResultExpanded = true }
-        }
+        if call.status == .pending { fullCard } else { runningRow }
     }
 
     private var fullCard: some View {
         VStack(spacing: 0) {
             header
             commandRow
-            if hasResult {
-                resultDisclosure
-            }
-            if presentation.isApprovalVisible {
-                actionFooter
-            }
+            actionFooter
         }
         .background { RoundedRectangle(cornerRadius: 10, style: .continuous).fill(UD.card) }
         .overlay {
             RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .strokeBorder(cardStroke, lineWidth: 1)
+                .strokeBorder(UD.warning.opacity(0.45), lineWidth: 1)
         }
         .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
     }
 
-    // MARK: 紧凑行
-
-    /// 怎么放行的：规则放行的只读命令、AI 代批。人工点的运行不标。
-    private var autoApprovalTag: String? {
-        guard call.approvalReason != nil else { return nil }
-        switch call.approvedByAI {
-        case nil: return String(localized: "只读 · 自动")
-        case true?: return String(localized: "AI 已批准")
-        case false?: return nil
-        }
-    }
-
-    private var compactRow: some View {
-        VStack(spacing: 0) {
-            // 没有输出时点了什么也不做；不用 `.disabled`，它会把整行文字压灰。
-            Button {
-                guard hasResult else { return }
-                withAnimation(.easeInOut(duration: 0.16)) { isResultExpanded.toggle() }
-            } label: {
-                HStack(spacing: 8) {
-                    compactGlyph
-                        .frame(width: 14, height: 14)
-                    Text(call.command.isEmpty ? displayTitle : call.command)
-                        .font(UD.mono(11))
-                        .foregroundStyle(call.status == .skipped ? UD.text4 : UD.text2)
-                        .strikethrough(call.status == .skipped, color: UD.text4)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        // 命令按终端的方向排（从右到左的界面语言下也左起，截断与否都对齐）；说明文字照常跟界面。
-                        .environment(\.layoutDirection, call.command.isEmpty ? layoutDirection : .leftToRight)
-                    if let tag = autoApprovalTag {
-                        Text(tag)
-                            .font(.system(size: 9.5))
-                            .foregroundStyle(UD.text4)
-                            .fixedSize()
-                    }
-                    if let exitCode = call.exitCode, exitCode != 0 {
-                        Text("退出码 \(String(exitCode))")
-                            .font(UD.mono(9.5))
-                            .foregroundStyle(UD.danger)
-                            .fixedSize()
-                    }
-                    Image(systemName: "chevron.down")
-                        .font(.system(size: 8.5, weight: .semibold))
-                        .foregroundStyle(UD.text4)
-                        .rotationEffect(.degrees(isResultExpanded ? 180 : 0))
-                        .opacity(hasResult ? 1 : 0)
-                }
-                .padding(.horizontal, 10)
-                .frame(height: 30)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.udPlain)
-            .contextMenu {
-                Button("拷贝命令", action: copyCommand)
-                    .disabled(call.command.isEmpty)
-            }
-            .accessibilityLabel(compactAccessibilityLabel)
-
-            if isResultExpanded, let output = call.output {
-                VStack(alignment: .leading, spacing: 6) {
-                    if let explanation = call.explanation, !explanation.isEmpty {
-                        Text(explanation)
-                            .font(.system(size: 10.5))
-                            .foregroundStyle(UD.text3)
-                    }
-                    outputText(output)
-                }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 8)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(UD.termBg)
-                .transition(.opacity.combined(with: .move(edge: .top)))
-            }
-        }
-        .background { RoundedRectangle(cornerRadius: 8, style: .continuous).fill(UD.uw03) }
-        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-        // 收起时灰底本身就是边界；展开后输出区是 `termBg`，浅色下和对话区同为纯白，
-        // 没有这圈线输出就散在页面上、看不出属于哪条命令。
-        .overlay {
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .strokeBorder(UD.border, lineWidth: 1)
-                .opacity(isResultExpanded ? 1 : 0)
-        }
-    }
-
-    @ViewBuilder
-    private var compactGlyph: some View {
-        switch call.status {
-        case .running:
+    private var runningRow: some View {
+        HStack(spacing: 8) {
             SpinningArc(color: UD.accent, size: 11, lineWidth: 1.5, trim: 0.3, duration: 0.9)
-        case .skipped:
-            Image(systemName: "forward.end.fill")
-                .font(.system(size: 9))
-                .foregroundStyle(UD.text4)
-        default:
-            let failed = (call.exitCode ?? 0) != 0
-            Image(systemName: failed ? "exclamationmark.circle.fill" : "checkmark.circle.fill")
-                .font(.system(size: 11))
-                .foregroundStyle(failed ? UD.danger : UD.success)
+                .frame(width: 14, height: 14)
+            Text(call.command.isEmpty ? displayTitle : call.command)
+                .font(UD.mono(11))
+                .foregroundStyle(UD.text2)
+                .lineLimit(1)
+                .truncationMode(.tail)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                // 命令按终端的方向排（从右到左的界面语言下也左起，截断与否都对齐）；说明文字照常跟界面。
+                .environment(\.layoutDirection, call.command.isEmpty ? layoutDirection : .leftToRight)
+            if let tag = AgentChatFeed.approvalTag(call) {
+                Text(tag)
+                    .font(.system(size: 9.5))
+                    .foregroundStyle(UD.text4)
+                    .fixedSize()
+            }
         }
-    }
-
-    private var compactAccessibilityLabel: String {
-        var parts = [presentation.title, call.command]
-        if let tag = autoApprovalTag { parts.append(tag) }
-        return parts.joined(separator: String(localized: "，", comment: "读屏标签各段之间的分隔符"))
+        .padding(.horizontal, 10)
+        .frame(height: 30)
+        .background { RoundedRectangle(cornerRadius: 8, style: .continuous).fill(UD.uw03) }
+        .contentShape(Rectangle())
+        .contextMenu {
+            Button("拷贝命令", action: copyCommand)
+                .disabled(call.command.isEmpty)
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel([String(localized: "运行中", comment: "工具调用状态"), call.command, AgentChatFeed.approvalTag(call)]
+            .compactMap(\.self).joined(separator: String(localized: "，", comment: "读屏标签各段之间的分隔符")))
     }
 
     // MARK: 完整卡片
@@ -587,9 +414,9 @@ private struct AgentToolCallCard: View {
         HStack(spacing: 9) {
             Image(systemName: "terminal")
                 .font(.system(size: 11, weight: .medium))
-                .foregroundStyle(toneColor)
+                .foregroundStyle(UD.warning)
                 .frame(width: 26, height: 26)
-                .background { RoundedRectangle(cornerRadius: 7).fill(toneColor.opacity(0.12)) }
+                .background { RoundedRectangle(cornerRadius: 7).fill(UD.warning.opacity(0.12)) }
 
             VStack(alignment: .leading, spacing: 2) {
                 Text(displayTitle)
@@ -603,23 +430,14 @@ private struct AgentToolCallCard: View {
             .frame(maxWidth: .infinity, alignment: .leading)
 
             HStack(spacing: 5) {
-                if presentation.isProgressVisible {
-                    ProgressView()
-                        .controlSize(.small)
-                        .scaleEffect(0.68)
-                        .frame(width: 11, height: 11)
-                } else {
-                    Image(systemName: presentation.systemImage)
-                        .font(.system(size: 9.5, weight: .medium))
-                        .foregroundStyle(toneColor)
-                }
-                Text(presentation.title)
-                    .font(.system(size: 9.5, weight: .medium))
-                    .foregroundStyle(toneColor)
+                Image(systemName: "hand.raised.fill")
+                Text("等待确认")
             }
+            .font(.system(size: 9.5, weight: .medium))
+            .foregroundStyle(UD.warning)
             .padding(.horizontal, 7)
             .frame(height: 22)
-            .background { Capsule().fill(toneColor.opacity(0.11)) }
+            .background { Capsule().fill(UD.warning.opacity(0.11)) }
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 9)
@@ -663,55 +481,6 @@ private struct AgentToolCallCard: View {
         .background(UD.termBg)
         .overlay(alignment: .top) { Rectangle().fill(UD.border).frame(height: 1) }
         .overlay(alignment: .bottom) { Rectangle().fill(UD.border).frame(height: 1) }
-    }
-
-    private var resultDisclosure: some View {
-        VStack(spacing: 0) {
-            Button {
-                withAnimation(.easeInOut(duration: 0.16)) {
-                    isResultExpanded.toggle()
-                }
-            } label: {
-                HStack(spacing: 7) {
-                    Image(systemName: "text.alignleft")
-                        .font(.system(size: 9.5))
-                    Text(call.status == .failed ? "错误输出" : "工具输出")
-                        .font(.system(size: 10.5, weight: .medium))
-                    if let exitCode = call.exitCode {
-                        Text("退出码 \(String(exitCode))")
-                            .font(UD.mono(9.5))
-                            .foregroundStyle(exitCode == 0 ? UD.text4 : UD.danger)
-                    }
-                    Spacer(minLength: 0)
-                    Image(systemName: "chevron.down")
-                        .font(.system(size: 8.5, weight: .semibold))
-                        .rotationEffect(.degrees(isResultExpanded ? 180 : 0))
-                }
-                .foregroundStyle(UD.text3)
-                .padding(.horizontal, 10)
-                .frame(height: 31)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.udPlain)
-
-            if isResultExpanded, let output = call.output {
-                outputText(output)
-                .padding(.horizontal, 10)
-                .padding(.bottom, 9)
-                .transition(.opacity.combined(with: .move(edge: .top)))
-            }
-        }
-    }
-
-    private func outputText(_ output: String) -> some View {
-        ScrollView {
-            Text(output)
-                .font(UD.mono(10.5))
-                .foregroundStyle(call.status == .failed ? UD.danger : UD.text3)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .textSelection(.enabled)
-        }
-        .frame(maxHeight: 140)
     }
 
     /// 待确认时底栏左侧那句话：AI 审批中 / 为什么要人确认 / 默认提示。
@@ -775,10 +544,6 @@ private struct AgentToolCallCard: View {
         .padding(.horizontal, 10)
         .padding(.vertical, 9)
         .frame(maxWidth: .infinity, alignment: .leading)
-        // 紧跟命令行时由命令行的底线分隔，再画一条就成了双线；只有隔着输出区才补顶线。
-        .overlay(alignment: .top) {
-            if hasResult { Rectangle().fill(UD.border).frame(height: 1) }
-        }
     }
 
     private func copyCommand() {

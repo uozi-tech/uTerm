@@ -244,7 +244,7 @@ final class ConsoleChatFeed: AgentTranscriptFeed {
     /// 拖动记录一拖就收键盘（同原来 iOS 控制台的 `.immediately`：输入框挂在 safeAreaInset 里，跟着手指收要拖过整块
     /// 输入区再滑进键盘才收得掉）。
     var keyboardDismissOnDrag: AgentTranscriptKeyboardDismiss { .immediately }
-    /// 停下来时离底边这么近算「在底上」，接着跟（iOS 原来的 `followTolerance` 40；Mac 由视图设成原来的 96）。
+    /// 停下来时离底边这么近算「在底上」，接着跟（iOS 40；Mac 由视图设成 96）。
     @ObservationIgnored var followTolerance: CGFloat = 40
     /// 有还没处理的卡片才要知道看得见哪几条（只有「待你处理 ↑」用）。
     var reportsVisibleRows: Bool { source().contains(where: ConsolePendingCards.needsAction) }

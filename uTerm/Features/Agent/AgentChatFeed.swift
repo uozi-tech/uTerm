@@ -123,17 +123,6 @@ final class AgentChatFeed: AgentTranscriptFeed {
         return items
     }
 
-    /// 消息换成记录的条目（见类型的说明）。
-    static func items(of model: AssistantModel) -> [AgentTranscriptItem] {
-        let messages = model.messages
-        let streaming = model.state == .streaming
-        return messages.enumerated().flatMap { index, message in
-            items(of: message, streamingTail: streaming && index == messages.count - 1,
-                  editing: message.id == model.editingMessageID)
-        }
-    }
-
-    /// 一条消息换成的条目。`streamingTail`：它是正在流式的最后一条；`editing`：它是正在编辑的那条你说的话。
     static func items(of message: ChatMessage, streamingTail: Bool, editing: Bool) -> [AgentTranscriptItem] {
         let key = message.id.uuidString
         switch message.role {
@@ -176,7 +165,7 @@ final class AgentChatFeed: AgentTranscriptFeed {
             tool.errorLabel = errorLabel
             tool.note = call.status == .skipped ? String(localized: "已跳过", comment: "工具调用状态") : approvalTag(call)
             tool.isSkipped = call.status == .skipped
-            // 执行失败的同原来的卡片，结果一开始就摊开；退出码不是 0 但跑完了的收成一行。
+            // 执行失败的结果一开始就摊开；退出码不是 0 但跑完了的收成一行。
             tool.startsOpen = call.status == .failed
             return AgentTranscriptItem(id: id, kind: .toolCall(tool))
         }
@@ -294,7 +283,7 @@ final class AgentChatFeed: AgentTranscriptFeed {
 
     // MARK: 点、右键、悬停、读屏
 
-    /// 你说的话：空闲时点了就地编辑（同原来的气泡）。
+    /// 你说的话：空闲时点了就地编辑。
     var canEdit: Bool { allowsEditing && !model.isBusy }
 
     private func userMessageID(_ itemID: String) -> UUID? {

@@ -60,12 +60,11 @@ final class AgentTurnUsageTests: XCTestCase {
 
     // MARK: 排版
 
-    /// 用量不排成一行，也不算「换了说话的一方」。
+    /// 用量不排成一行。
     func testLayoutSkipsUsage() {
         let usage = AgentTranscriptItem(id: "a.1", kind: .usage(AgentTurnUsage(model: nil, contextTokens: 10, outputTokens: 1)))
         let layout = AgentTranscriptLayout(items: [AgentTranscriptItem(id: "a.0", kind: .assistantText("好")), usage,
                                                    AgentTranscriptItem(id: "b.0", kind: .assistantText("再"))])
         XCTAssertEqual(layout.rows.map(\.id), ["a.0", "b.0"])
-        XCTAssertEqual(layout.rows.filter(\.startsRun).map(\.id), ["a.0"])
     }
 }

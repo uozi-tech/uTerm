@@ -66,14 +66,6 @@ nonisolated struct AgentTranscriptItem: Identifiable, Equatable, Sendable {
         }
     }
 
-    /// 有没有能拷贝的文字（图片占位、太大没读的那几条没有）。不拼字，重画时用。
-    var hasPlainText: Bool {
-        switch kind {
-        case .image, .oversized, .usage, .slot, .speaker: return false
-        default: return true
-        }
-    }
-
     /// 拷贝用的纯文字。
     var plainText: String {
         switch kind {
