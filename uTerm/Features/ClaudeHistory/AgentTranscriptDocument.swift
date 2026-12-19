@@ -705,7 +705,8 @@ nonisolated struct AgentTranscriptArt: Hashable, Sendable {
         /// 一段回答上面的说话人（聊天：头像加「Agent」）：只是标签，替代文字是空的，选字拷不走、读屏不念。
         case speaker
         /// 文档最后垫的一点（1 点高，什么都不画，聊天用）：核心把文档末尾的空行算进最后一块，垫了它最后一条消息的
-        /// 那一块才只是它自己（`AgentTranscriptFeed.endsWithSpacer`）。
+        /// 那一块才只是它自己（`AgentTranscriptBehavior.endsWithSpacer`）。拿掉它、按最后一个字裁页面不行：最后一条是你说的话时，
+        /// 气泡连着末尾的空行一起画，底下长出一截（2026-12-19 试过，`testBubbleBoxMatchesTheDrawnBubble` 拦着）。
         case spacer
     }
 
