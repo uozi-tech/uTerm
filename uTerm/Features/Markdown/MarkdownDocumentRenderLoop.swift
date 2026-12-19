@@ -112,6 +112,22 @@ nonisolated final class MarkdownDocumentRenderLoop: @unchecked Sendable {
         return body()
     }
 
+    /// 问位置的一遍（可能把视口里的字推走，`MarkdownReaderShift`）：中间不画，等着画的那一帧改画补过的位置。返回推走了多少。
+    func keepingReader(viewTop: Double, viewHeight: Double, _ body: (inout MarkdownReaderShift) -> Void) -> Double {
+        frameLock.lock()
+        defer { frameLock.unlock() }
+        var shift = MarkdownReaderShift(viewTop: viewTop, viewHeight: viewHeight)
+        body(&shift)
+        // 核心手里的位置是问之前取的，别让它照着还原（宿主自己补）。
+        MarkdownCoreHandle(ctx: ctx).retakePlace(at: viewTop + shift.distance)
+        if shift.distance != 0 {
+            lock.lock()
+            scrollY = viewTop + shift.distance
+            lock.unlock()
+        }
+        return shift.distance
+    }
+
     /// 在主线程上马上画一帧（先跑 `before`，它可以给出要画的位置），跟着这一轮的事务上屏。返回画的位置。
     @discardableResult
     func frameNow(at offset: Double, before: (() -> Double?)? = nil) -> Double {

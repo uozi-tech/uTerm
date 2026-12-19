@@ -249,7 +249,7 @@ final class ConsoleChatDocumentTests: XCTestCase {
         try await Task.sleep(for: .milliseconds(500))
         let middleFrame = try await settledFrame(view)
         let middle = try XCTUnwrap(middleFrame)
-        let changed = Self.changedFraction(before, middle)
+        let changed = Self.movedFraction(before, middle)
         print(String(format: "[console-window] 往前接一页前后画面变了 %.1f%%", changed * 100))
         XCTAssertLessThan(changed, 0.01, "往前接一页时视口跳了")
         await feed.loadEarlier()
@@ -277,16 +277,70 @@ final class ConsoleChatDocumentTests: XCTestCase {
         XCTAssertEqual(fresh.pendingAbove, [], "跳过去之后上面就没有了")
     }
 
-    /// 画布上一帧（等到连着两次一样）。
+    /// 画布上一帧（没有等着画的、连着四次一样才算停稳）。
     private func settledFrame(_ view: MarkdownDocumentView) async throws -> CGImage? {
-        var last = UICatalogRenderer.metalImage(view)
-        for _ in 0 ..< 20 {
+        var last: CGImage?, same = 0
+        for _ in 0 ..< 60 {
             try await Task.sleep(for: .milliseconds(50))
-            let next = UICatalogRenderer.metalImage(view)
-            if let next, let last, Self.changedFraction(last, next) == 0 { return next }
+            guard view.frameIsCurrent, let next = UICatalogRenderer.metalImage(view) else { same = 0; continue }
+            same = last.map { Self.changedFraction($0, next) == 0 } == true ? same + 1 : 0
+            if same == 3 { return next }
             last = next
         }
         return last
+    }
+
+    /// 往前接一页时画面不动，停在哪都一样：最顶上、顶上附近、早滚过一段又停下的地方。2026-12-19 只测了离顶 300pt 一处，
+    /// 550pt、8000pt 其实跳了好几条（摆槽时排到上面没排过的部分，把视口里的字推走了），停在最顶上的跳到了接上来那一页的开头。
+    func testLoadingEarlierKeepsTheViewportWhereverTheReaderIs() async throws {
+        let readable = MarkdownDocumentMetalLayer.readableForTests
+        MarkdownDocumentMetalLayer.readableForTests = true
+        defer { MarkdownDocumentMetalLayer.readableForTests = readable }
+        for offset in [0.0, 100, 300, 550, 2000, 8000] {
+            defer { closeAllWindows() }
+            let hub = makeHub()
+            for index in 0 ..< 450 {
+                try hub.send(text: "问题 \(index)", files: [])
+                try hub.post(ConsolePost(kind: ConsoleWire.PostKind.reply, text: "第 \(index) 条回答。"), files: [])
+            }
+            let feed = ConsoleChatFeed(items: { [hub] in hub.items })
+            let view = try await documentView(mount(hub, feed: feed))
+            feed.setFollowsTail(false)
+            let scroll = try XCTUnwrap(view.firstScrollView())
+            scroll.contentView.scroll(to: NSPoint(x: 0, y: view.pageFrame.minY + offset))
+            scroll.reflectScrolledClipView(scroll.contentView)
+            let before = try await settledFrame(view)
+            let first = try XCTUnwrap(before)
+            let rows = feed.visibleRows.ids
+            await feed.loadEarlier()
+            await waitUntil { view.sourceText.contains("问题 100\n") }
+            let after = try await settledFrame(view)
+            let changed = Self.movedFraction(first, try XCTUnwrap(after))
+            print(String(format: "[console-prepend] 离顶 %.0f：画面变了 %.3f%%", offset, changed * 100))
+            // 停在顶上时「加载更早的消息」那一行换成了接上来的最后一条，只有那一小条变。
+            XCTAssertLessThan(changed, offset < 60 ? 0.02 : 0.001, "离顶 \(offset) 往前接一页时视口跳了")
+            if offset >= 60 { XCTAssertEqual(feed.visibleRows.ids, rows, "离顶 \(offset)：看着的不是原来那几条了") }
+        }
+    }
+
+    /// 前后两帧里有多少像素对不上。上下差一个设备像素的算对上：滚动位置带小数，核心把字、气泡各自对齐到像素，
+    /// 挪过之后各自可能差一个。
+    static func movedFraction(_ a: CGImage, _ b: CGImage) -> Double {
+        guard a.width == b.width, a.height == b.height, a.bytesPerRow == b.bytesPerRow,
+              let da = a.dataProvider?.data as Data?, let db = b.dataProvider?.data as Data? else { return 1 }
+        let pa = [UInt8](da), pb = [UInt8](db)
+        var moved = 0, total = 0
+        for y in stride(from: 1, to: a.height - 1, by: 2) {
+            for x in stride(from: 0, to: a.width, by: 2) {
+                let i = y * a.bytesPerRow + x * 4
+                total += 1
+                let same = [0, -a.bytesPerRow, a.bytesPerRow].contains { shift in
+                    (0 ..< 4).allSatisfy { abs(Int(pa[i + $0]) - Int(pb[i + shift + $0])) <= 2 }
+                }
+                if !same { moved += 1 }
+            }
+        }
+        return total == 0 ? 1 : Double(moved) / Double(total)
     }
 
     /// 两帧里有多少像素不一样（隔 2 个取一个）。
@@ -314,9 +368,8 @@ final class ConsoleChatDocumentTests: XCTestCase {
 
     /// 打开一个有 500 / 2000 条消息的控制台：从建视图到画出第一帧的主线程时间。
     ///
-    /// 读数（2026-12-19，本机，Debug、透明在屏窗口，同一轮）：500 条挂载 100.0ms、第一帧 97.7ms；2000 条挂载 258.9ms、
-    /// 第一帧 257.3ms（一条消息约 0.13ms，跟着条数涨：整篇拼成一份 Markdown、交给核心解析）。2000 条超过 150ms，
-    /// 交回里单列了办法（先只给最近 N 条、往上翻再读，`loadEarlier` 已有），这里没有偷偷加分页。只打印、不设闸门。
+    /// 读数（2026-12-19，本机，Debug、透明在屏窗口）：一打开只交最近 400 条（`ChatTailWindow`）之后，500 条挂载 51.4ms、
+    /// 第一帧 45.1ms，2000 条挂载 50.2ms、第一帧 43.5ms，和条数无关。分页之前 2000 条挂载 258.9ms。只打印、不设闸门。
     func testMountCostFor500And2000Messages() async throws {
         var readings: [String] = []
         for count in [500, 2000] {

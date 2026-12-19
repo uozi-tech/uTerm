@@ -316,7 +316,8 @@ final class MarkdownDocumentSlots {
 
     /// 排版变了：问核心每个排到过的槽在哪（`range_place` 找那一块、`image_at` 读图的框）。
     /// `columnLeft` / `columnWidth`：一栏在视图里从哪起、多宽（读图的框时点在一栏中间）。
-    func place(core: MarkdownCoreHandle, columnLeft: CGFloat, columnWidth: CGFloat) {
+    /// `shift`：排到视口上面的槽把读者看着的字推走了多少，宿主挪滚动位置补上。
+    func place(core: MarkdownCoreHandle, columnLeft: CGFloat, columnWidth: CGFloat, shift: inout MarkdownReaderShift) {
         guard !index.entries.isEmpty else {
             if !frames.isEmpty { frames = [:] }
             return
@@ -324,7 +325,7 @@ final class MarkdownDocumentSlots {
         var placed: [String: CGRect] = [:]
         for entry in index.entries where placed[entry.id] == nil {
             guard let size = given[entry.id], size.height > 0,
-                  let place = core.place(of: entry.range) else { continue }
+                  let place = core.place(of: entry.range, shift: &shift) else { continue }
             let probe = CGPoint(x: columnLeft + min(size.width, columnWidth) / 2, y: (place.top + place.bottom) / 2)
             if let image = core.image(at: probe), image.address == entry.address {
                 placed[entry.id] = image.frame
@@ -339,6 +340,12 @@ final class MarkdownDocumentSlots {
                 live[id] = nil
             }
         }
+    }
+
+    /// 这个高度上是哪个槽（它在源码里从哪个字节起）；不在槽上为 nil。槽上没有字，问核心离哪个字近会落空。
+    func sourceOffset(atY y: CGFloat) -> Int? {
+        guard let id = frames.first(where: { $0.value.minY <= y && y < $0.value.maxY })?.key else { return nil }
+        return index.entries.first { $0.id == id }?.range.lowerBound
     }
 
     /// 建拆视图：`window`（文档坐标，视口上下各一屏）里的槽建好、摆好，外面的拆掉。滚动时只用摆好的位置算，不问核心。

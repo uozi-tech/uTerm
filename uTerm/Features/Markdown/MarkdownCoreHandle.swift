@@ -116,6 +116,28 @@ nonisolated struct MarkdownCoreHandle: @unchecked Sendable {
         return (top, bottom)
     }
 
+    /// 让核心下一次动排版之前重新取读者的位置。核心只在滚动位置变了时才重取（`mdcore_note_scroll` 同一个值不算），
+    /// 而问位置、画帧也会把字推走：不重取，它会照推走之前的记录「还原」，画面跳一截。
+    func retakePlace(at scrollY: Double) {
+        mdcore_note_scroll(ctx, scrollY.nextUp)
+        mdcore_note_scroll(ctx, scrollY)
+    }
+
+    /// 同 `place(of:)`，记下问的时候读者看着的字被推走了多少。
+    ///
+    /// 核心问到哪一块就排到哪一块，估的高换成真的，页面的顶不动：那一块在视口上面时，视口里的字跟着挪（核心只在自己换内容、
+    /// 换尺寸时把读者留在原处，问位置不算）。挪的就是页面高度的变化；排到视口下面的不影响读者。视口附近的早排过了，
+    /// 问它们高度不变；没排过的至少在视口下面一屏开外，所以按「离视口顶不到一屏」分得清上下。
+    func place(of range: Range<Int>, shift: inout MarkdownReaderShift) -> (top: Double, bottom: Double)? {
+        let before = pageArea.height
+        guard let place = place(of: range) else { return nil }
+        let delta = pageArea.height - before
+        if delta != 0, place.top - (shift.viewTop + shift.distance) < max(0, min(delta, shift.viewHeight)) {
+            shift.distance += delta
+        }
+        return place
+    }
+
     /// 页面上 `top...bottom` 这一段里能横着滚的块（宽表格、没折行的长代码行）。
     func scrollingCodes(top: CGFloat, bottom: CGFloat) -> [mdcore_scrolling_code] {
         var buffer = [mdcore_scrolling_code](repeating: mdcore_scrolling_code(), count: 16)
@@ -172,4 +194,11 @@ nonisolated struct MarkdownCoreHandle: @unchecked Sendable {
         }
         return nil
     }
+}
+
+/// 问位置的这一遍里，视口里的字被推走了多少（`MarkdownCoreHandle.place(of:shift:)`）。宿主问完把滚动位置挪这么多，画面不动。
+nonisolated struct MarkdownReaderShift {
+    let viewTop: Double
+    let viewHeight: Double
+    var distance = 0.0
 }

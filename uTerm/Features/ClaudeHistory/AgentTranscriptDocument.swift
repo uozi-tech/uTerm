@@ -172,6 +172,9 @@ nonisolated struct AgentTranscriptDocument: Sendable {
     var markdown: String { topPart + parts.joined() + bottomPart }
     var byteCount: Int { topBytes + (starts.last ?? 0) + bottomPart.utf8.count }
 
+    /// 第一行：编号、在整篇里从哪个字节起。
+    var firstRow: (id: String, start: Int)? { rowIDs.first.map { ($0, topBytes) } }
+
     /// 这一行在整篇里占的字节。
     func range(ofRow id: String) -> Range<Int>? {
         guard let index = rowIDs.firstIndex(of: id) else { return nil }

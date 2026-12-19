@@ -215,7 +215,11 @@ class MarkdownDocumentView: NSView {
         }
         images.onPixels = { [weak self] in self?.setNeedsDraw() }
         images.slots = slots
-        slots.giveSizes = { [weak self] sizes in self?.images.giveSlotSizes(sizes) }
+        slots.giveSizes = { [weak self] sizes in
+            guard let self else { return }
+            core.retakePlace(at: scrollY)
+            images.giveSlotSizes(sizes)
+        }
         slots.didResize = { [weak self] in
             self?.updatePageArea()
             self?.placeSlots()
@@ -338,12 +342,19 @@ class MarkdownDocumentView: NSView {
     /// 换上一篇 Markdown。同一份文档的新文字（接上了新消息、往前加了一页、编辑那一面改了字）核心只重排变了的块、
     /// 留住读者的位置和选区；`isNewDocument` 是另一份：清掉选区、丢掉读过的图，不停到末尾时回到顶上。
     /// `scrollsToEnd`：排完停到末尾。
-    func setMarkdown(_ markdown: String, isNewDocument: Bool, scrollsToEnd: Bool) {
+    /// `keeping`：前面接了内容，原来的这个字节（接之前的第一行）起都没变。正停在页面最顶上时核心的约定是「顶还是顶」，
+    /// 会跳到接上来的那一页的开头；给了它就按这一行把画面留在原处。
+    func setMarkdown(_ markdown: String, isNewDocument: Bool, scrollsToEnd: Bool, keeping: Int? = nil) {
         if !isNewDocument {
             // 同一篇换了内容（前面接了一页）：放在中间的那一段、要滚到的那一段按字节记的，跟着挪过去。
             let old = sourceText
             centeredRange = centeredRange.flatMap { MarkdownCoreHandle.remap($0, from: old, to: markdown) }
             pendingReveal = pendingReveal.flatMap { MarkdownCoreHandle.remap($0, from: old, to: markdown) }
+        }
+        core.retakePlace(at: scrollY)
+        if let keeping, !isNewDocument, !scrollsToEnd, laidOutSize != .zero,
+           let first = core.place(of: keeping..<keeping + 1), first.top >= scrollY, first.top < scrollY + visibleHeight {
+            mdcore_note_scroll(ctx, first.top + 1)
         }
         core.setMarkdown(markdown)
         slots.reset(source: markdown)
@@ -371,6 +382,7 @@ class MarkdownDocumentView: NSView {
     /// 换掉源码里的一段（`start..<end` 字节换成 `text`）。`announces`：告诉读屏元素表变了（展开一行多出来几项）；
     /// 流式时每 50 ms 换一次末尾，不必每次都叫读屏重读。
     func replace(start: Int, end: Int, with text: String, announces: Bool = true) {
+        core.retakePlace(at: scrollY)
         core.replace(start: start, end: end, with: text)
         slots.replace(start: start, end: end, with: text)
         documentGeneration += 1
@@ -396,8 +408,28 @@ class MarkdownDocumentView: NSView {
     private func placeSlots() {
         guard hasDocument, laidOutSize != .zero else { return }
         let width = columnWidth
-        slots.place(core: core, columnLeft: (bounds.width - width) / 2, columnWidth: width)
+        keepingReader { shift in
+            slots.place(core: core, columnLeft: (bounds.width - width) / 2, columnWidth: width, shift: &shift)
+        }
         updateLiveSlots()
+    }
+
+    /// 问一遍位置（`MarkdownCoreHandle.place(of:shift:)`）：排到视口上面没排过的部分、把读者看着的字推走了，就把滚动位置挪同样多。
+    /// 返回挪了多少。
+    @discardableResult
+    private func keepingReader(_ body: (inout MarkdownReaderShift) -> Void) -> Double {
+        let top = Double(scrollY)
+        let distance = renderLoop.keepingReader(viewTop: top, viewHeight: Double(visibleHeight), body)
+        guard abs(distance) > 0.01 else { return 0 }
+        let wasAtEnd = keepsEndOnGrowth && keepsEnd
+        let area = core.pageArea
+        setPageFrame(NSRect(x: 0, y: area.top, width: bounds.width, height: max(area.height, visibleHeight, 1)))
+        isScrollingItself = true
+        scrollView.contentView.scroll(to: NSPoint(x: 0, y: clamped(wasAtEnd ? page.frame.maxY - visibleHeight : top + distance)))
+        scrollView.reflectScrolledClipView(scrollView.contentView)
+        isScrollingItself = false
+        setNeedsDraw()
+        return distance
     }
 
     /// 视口上下各一屏里的槽建好视图，外面的拆掉。
@@ -414,12 +446,17 @@ class MarkdownDocumentView: NSView {
         guard let onVisibleRange, hasDocument, !mdcore_has_selection(ctx) else { return }
         let x = Double((bounds.width - columnWidth) / 2 + 1)
         func offset(_ y: CGFloat) -> Int? {
+            if let slot = slots.sourceOffset(atY: y) { return slot }
             guard mdcore_caret_set(ctx, x, Double(y)) else { return nil }
             let offset = mdcore_caret_offset(ctx)
             mdcore_caret_clear(ctx)
             return offset >= 0 ? offset : nil
         }
-        guard let top = offset(scrollY + 1), let bottom = offset(scrollY + max(visibleHeight, 1) - 1) else { return }
+        // 上沿、下沿正好压在没有字的地方（说话人那一行是图）时核心答不出：往视口里找最近的字。
+        let height = max(visibleHeight, 1)
+        let steps = stride(from: CGFloat(1), to: height, by: 12)
+        guard let top = steps.lazy.compactMap({ offset(scrollY + $0) }).first,
+              let bottom = steps.lazy.compactMap({ offset(scrollY + height - $0) }).first else { return }
         let range = min(top, bottom)..<max(top, bottom) + 1
         guard range != lastVisibleRange else { return }
         lastVisibleRange = range
@@ -503,7 +540,9 @@ class MarkdownDocumentView: NSView {
 
     /// 命中那一条的底色挪到它现在的位置（排版变了、栏宽变了之后）。
     private func placeMark() {
-        guard let range = markedRange, hasDocument, let place = core.place(of: range) else {
+        var found: (top: Double, bottom: Double)?
+        if let range = markedRange, hasDocument { keepingReader { found = core.place(of: range, shift: &$0) } }
+        guard let place = found else {
             mark.isHidden = true
             return
         }
@@ -589,9 +628,7 @@ class MarkdownDocumentView: NSView {
         let frame = NSRect(x: 0, y: area.top, width: bounds.width, height: max(area.height, visibleHeight, 1))
         guard page.frame != frame else { return }
         let wasAtEnd = keepsEndOnGrowth && hasDocument && laidOutSize != .zero && keepsEnd
-        page.frame = frame
-        page.setBoundsOrigin(frame.origin)
-        placeCanvas()
+        setPageFrame(frame)
         placeMark()
         // 停在底上（或用处正跟着末尾）的留在底上：差一点（2pt）也补，原来只在超出 `isAtEnd` 的 4pt 时才补。
         if wasAtEnd, abs(scrollY - clamped(frame.maxY - visibleHeight)) > 0.5 {
@@ -601,6 +638,12 @@ class MarkdownDocumentView: NSView {
             isScrollingItself = false
             setNeedsDraw()
         }
+    }
+
+    private func setPageFrame(_ frame: NSRect) {
+        page.frame = frame
+        page.setBoundsOrigin(frame.origin)
+        placeCanvas()
     }
 
     /// 把尺寸给核心、画一帧。同一个尺寸不重复给。
@@ -969,7 +1012,9 @@ class MarkdownDocumentView: NSView {
     fileprivate func accessibilityScreenFrame(of range: Range<Int>) -> NSRect {
         guard hasDocument, let window else { return .zero }
         if range.isEmpty { return window.convertToScreen(convert(bounds, to: nil)) }
-        guard let place = core.place(of: range) else { return .zero }
+        var found: (top: Double, bottom: Double)?
+        keepingReader { found = core.place(of: range, shift: &$0) }
+        guard let place = found else { return .zero }
         updatePageArea()
         let width = columnWidth
         let rect = NSRect(x: (bounds.width - width) / 2, y: place.top, width: width, height: max(place.bottom - place.top, 1))
@@ -1101,27 +1146,39 @@ class MarkdownDocumentView: NSView {
     }
 
     /// 那一段的那一条的上下（核心还没排好时 nil）。
-    private func boxPlace(_ index: Int, in boxes: MarkdownRowBoxes) -> (top: Double, bottom: Double)? {
+    private func boxPlace(_ index: Int, in boxes: MarkdownRowBoxes, shift: inout MarkdownReaderShift) -> (top: Double, bottom: Double)? {
         if let known = accessoryCache?.places[index] { return known }
-        guard let place = core.place(of: boxes.boxes[index].range) else { return nil }
+        guard let place = core.place(of: boxes.boxes[index].range, shift: &shift) else { return nil }
         accessoryCache?.places[index] = place
         return place
     }
 
     /// 这一点落在哪个框里：按上下二分找到那一段（框可以比那一段高出一点，前后两段也看一眼），再核对框。
+    /// 二分时排到了上面没排过的部分：画面留在原处，按挪过的位置再找（排过的不会再变，第二遍就准）。
     private func box(at point: NSPoint) -> (range: Range<Int>, frame: NSRect, band: NSRect)? {
+        var point = point
+        for _ in 0..<4 {
+            var found: (range: Range<Int>, frame: NSRect, band: NSRect)?
+            let distance = keepingReader { found = box(at: point, shift: &$0) }
+            if distance == 0 { return found }
+            point.y += distance
+        }
+        return nil
+    }
+
+    private func box(at point: NSPoint, shift: inout MarkdownReaderShift) -> (range: Range<Int>, frame: NSRect, band: NSRect)? {
         guard !hasSelection, let boxes = currentBoxes(), !boxes.boxes.isEmpty else { return nil }
         var low = 0, high = boxes.boxes.count - 1, near = 0
         while low <= high {
             let mid = (low + high) / 2
-            guard let place = boxPlace(mid, in: boxes) else { return nil }
+            guard let place = boxPlace(mid, in: boxes, shift: &shift) else { return nil }
             near = mid
             if point.y < place.top { high = mid - 1 } else if point.y > place.bottom { low = mid + 1 } else { break }
         }
         let width = columnWidth
         let left = (bounds.width - width) / 2
         for index in max(near - 1, 0)...min(near + 1, boxes.boxes.count - 1) {
-            guard let place = boxPlace(index, in: boxes) else { continue }
+            guard let place = boxPlace(index, in: boxes, shift: &shift) else { continue }
             let band = NSRect(x: left, y: place.top, width: width, height: place.bottom - place.top)
             let frame = boxes.boxes[index].frame(band)
             if frame.contains(point) { return (boxes.boxes[index].range, frame, band) }

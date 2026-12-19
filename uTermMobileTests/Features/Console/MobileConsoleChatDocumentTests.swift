@@ -105,6 +105,53 @@ final class MobileConsoleChatDocumentTests: XCTestCase {
         XCTAssertLessThan(gap, 20, "最后一条下面空了一大截")
     }
 
+    /// 往前接一页时读者看着的字不动，停在哪都一样（同 Mac 的 `testLoadingEarlierKeepsTheViewportWhereverTheReaderIs`）。
+    func testLoadingEarlierKeepsTheReaderWhereTheyAre() async throws {
+        let date = Date(timeIntervalSince1970: 1_800_000_000)
+        let items = (0 ..< 900).map { index in
+            ConsoleChatItem(id: "m\(index)", date: date, role: index % 2 == 0 ? .user : .claude, kind: .message,
+                            text: "第 \(index) 条消息")
+        }
+        for offset in [0.0, 100, 300, 550, 2000, 8000] {
+            let feed = ConsoleChatFeed(items: { items })
+            let (window, host) = MobileProbeWindow.make(
+                size: CGSize(width: 390, height: 760),
+                rootView: AnyView(AgentTranscriptMetalMessages(transcript: feed, style: .consoleMobile)))
+            defer { window.isHidden = true }
+            var found: MarkdownDocumentView?
+            await waitUntil {
+                window.layoutIfNeeded()
+                found = document(in: host.view)
+                return found?.hasDocument == true && found?.frameIsCurrent == true && !feed.visibleRows.ids.isEmpty
+            }
+            let view = try XCTUnwrap(found)
+            feed.setFollowsTail(false)
+            let scroll = view.scrollViewForTesting
+            let end = scroll.contentOffset.y
+            scroll.contentOffset = CGPoint(x: 0, y: -scroll.contentInset.top + offset)
+            await waitUntil { view.frameIsCurrent && scroll.contentOffset.y != end }
+            try await Task.sleep(for: .milliseconds(300))
+            // 视口里头一条有字的：它在屏幕上的高度前后要一样。
+            let visible = items.filter { feed.visibleRows.ids.contains($0.id) }.map(\.text)
+            func seen() -> (text: String, y: CGFloat)? {
+                for text in visible {
+                    guard let rect = view.pageRectForTesting(ofText: text + "\n") else { continue }
+                    let y = rect.minY - scroll.contentOffset.y
+                    if y >= 0, y < scroll.bounds.height - 40 { return (text, y) }
+                }
+                return nil
+            }
+            let before = try XCTUnwrap(seen(), "离顶 \(offset)：视口里没找到字")
+            await feed.loadEarlier()
+            await waitUntil { view.sourceText.contains("第 200 条消息\n") }
+            XCTAssertTrue(view.sourceText.contains("第 200 条消息\n"), "没接上")
+            try await Task.sleep(for: .milliseconds(500))
+            let after = try XCTUnwrap(view.pageRectForTesting(ofText: before.text + "\n")).minY - scroll.contentOffset.y
+            print(String(format: "[console-prepend] 离顶 %.0f：%@ 挪了 %.2fpt", offset, before.text, after - before.y))
+            XCTAssertEqual(after, before.y, accuracy: 1, "离顶 \(offset) 往前接一页时视口跳了")
+        }
+    }
+
     /// 计划卡片的说明画成按内容定高的 Metal 文档（`MarkdownDocument(fitsContent:)`）：高度正好是整段字，最后一行不截，
     /// 自己不滚（滚的是外面的聊天）。
     func testPlanTextIsADocumentSizedToItsContent() async throws {
