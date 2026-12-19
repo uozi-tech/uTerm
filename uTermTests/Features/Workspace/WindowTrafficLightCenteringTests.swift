@@ -56,6 +56,28 @@ final class WindowTrafficLightCenteringTests: XCTestCase {
         XCTAssertEqual(lightCenters(), expected)
     }
 
+    /// 连续改变窗口高度（拉高 / 压矮、顶边锚定）时，每一帧 `setFrame(..., display: true)` 上屏当刻红绿灯都必须已经在位，
+    /// 不能先掉回系统默认的 16pt 等下一轮异步 run loop 再拉回 19pt（否则实时拖高度时红绿灯会上下浮动 3pt）。
+    func testHeightResizeKeepsTrafficLightsCenteredSynchronouslyEveryFrame() {
+        openWindow()
+        for deltaH: CGFloat in [24, 48, -30, -60, 18, -12] {
+            var frame = window.frame
+            frame.origin.y -= deltaH
+            frame.size.height += deltaH
+            window.setFrame(frame, display: true)
+            XCTAssertEqual(lightCenters(), expected, "高度变化 \(deltaH)pt 当帧上屏时红绿灯不能偏移")
+        }
+        settle()
+        XCTAssertEqual(lightCenters(), expected)
+    }
+
+    func testTitleChangeRecenterBeforeDisplayWithoutRunLoopTurn() {
+        openWindow()
+        window.title = "htop — prod"
+        window.displayIfNeeded()
+        XCTAssertEqual(lightCenters(), expected, "改标题后同帧上屏前红绿灯即应归位")
+    }
+
     func testEditedFlagAndSubtitleKeepTrafficLightsCentered() {
         openWindow()
         window.isDocumentEdited = true

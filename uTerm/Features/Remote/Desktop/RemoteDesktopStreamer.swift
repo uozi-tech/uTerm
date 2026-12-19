@@ -2072,18 +2072,21 @@ nonisolated final class RemoteDesktopStreamer: @unchecked Sendable {
             self.link.queue.async {
                 self.isReadingButtons = false
                 guard !self.isStopped else { return }
-                // 刚开流时窗口常常正被挪动、调大小，按位置对不上辅助功能里的那个窗口，读不到：过一会儿再读。
-                // 2026-12-18 user：开窗后红绿灯没叠准，拖了一下窗口才好。锁着屏也读不到，解锁后靠它补上。
-                if frames == nil, self.knownButtons == nil, self.buttonRetries < Self.buttonRetryLimit {
-                    self.buttonRetries += 1
-                    self.link.queue.asyncAfter(deadline: .now() + .milliseconds(Self.buttonRetryMillis)) { [weak self] in
-                        self?.refreshWindowButtons()
+                // 刚开流或拖拽改尺寸途中，系统窗口表与辅助功能里的窗口尺寸常有瞬时偏差，按位置对不上时返回 nil：
+                // 保留已有 `knownButtons`（别清空退回左上角兜底块导致红绿灯跳动），并稍后重试以捕获取消遮挡或样式变化后的最新位置。
+                guard let frames else {
+                    if self.buttonRetries < Self.buttonRetryLimit {
+                        self.buttonRetries += 1
+                        self.link.queue.asyncAfter(deadline: .now() + .milliseconds(Self.buttonRetryMillis)) { [weak self] in
+                            self?.refreshWindowButtons()
+                        }
                     }
+                    return
                 }
-                if frames != nil { self.buttonRetries = 0 }
+                self.buttonRetries = 0
                 guard frames != self.knownButtons else { return }
                 self.knownButtons = frames
-                AppLogger.info("远程桌面：窗口红绿灯位置 \(frames.map { $0.map { "\(Int($0.minX)),\(Int($0.minY)) \(Int($0.width))×\(Int($0.height))" }.joined(separator: " ") } ?? "读不到")",
+                AppLogger.info("远程桌面：窗口红绿灯位置 \(frames.map { "\(Int($0.minX)),\(Int($0.minY)) \(Int($0.width))×\(Int($0.height))" }.joined(separator: " "))",
                                category: RemoteLog.category)
                 if self.isLive { self.sendGeometry(self.sentGeometry ?? .whole(self.targetBounds), refreshesButtons: false) }
             }

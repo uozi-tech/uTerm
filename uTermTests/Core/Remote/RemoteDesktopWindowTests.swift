@@ -1032,6 +1032,13 @@ final class RemoteDesktopWindowTests: XCTestCase {
         let arrived = await waitUntil { session.windowButtons == buttons }
         XCTAssertTrue(arrived, "\(session.windowButtons)")
 
+        // 拖拽改窗口高度途中辅助功能瞬时按旧位置对不上窗口（返回 nil）时，不能把已知红绿灯清空退回左上角兜底色块。
+        mac.windowButtonMisses.withLock { $0 = 1 }
+        mac.windows = [(id: 42, app: "设置", title: "A", bounds: CGRect(x: 200, y: 100, width: 900, height: 480))]
+        mac.latestSource?.report(.whole(CGRect(x: 200, y: 100, width: 900, height: 480)))
+        try await Task.sleep(for: .milliseconds(120))
+        XCTAssertEqual(session.windowButtons, buttons, "改高度途中瞬时漏读不能清空已知红绿灯位置")
+
         let plain = RemoteDesktopSession(client: client, maxWidth: 1800, maxHeight: 1200, windowID: 42)
         defer { plain.stop() }
         await plain.start()
@@ -1045,6 +1052,70 @@ final class RemoteDesktopWindowTests: XCTestCase {
         XCTAssertEqual(update.buttonFrames, [])
         update.windowButtons = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, .infinity]
         XCTAssertEqual(update.buttonFrames, [])
+    }
+
+    func test_proxy_window_height_changes_keep_traffic_lights_anchored() {
+        let buttons = [
+            CGRect(x: 14, y: 14, width: 14, height: 14),
+            CGRect(x: 34, y: 14, width: 14, height: 14),
+            CGRect(x: 54, y: 14, width: 14, height: 14),
+        ]
+        let screenVis = CGSize(width: 1512, height: 945)
+        let baselinePic = WindowProxyCanvasLayout.pictureFrame(
+            bounds: CGRect(x: 0, y: 0, width: 1000, height: 600),
+            framePixelSize: CGSize(width: 2000, height: 1200),
+            contentFraction: CGSize(width: 1, height: 1),
+            remoteWindowSize: CGSize(width: 1000, height: 600),
+            screenVisibleSize: screenVis,
+            fillsScreen: false
+        )
+        let baselineLights = WindowProxyCanvasLayout.trafficLightPlacement(
+            pictureFrame: baselinePic,
+            remoteWindowWidth: 1000,
+            remoteButtons: buttons
+        )
+
+        // 1. 压矮窗口高度（远端帧仍是 2000×1200 未追上）：红绿灯不能跟着高度比例往左上角缩。
+        let shrunkPic = WindowProxyCanvasLayout.pictureFrame(
+            bounds: CGRect(x: 0, y: 0, width: 1000, height: 420),
+            framePixelSize: CGSize(width: 2000, height: 1200),
+            contentFraction: CGSize(width: 1, height: 1),
+            remoteWindowSize: CGSize(width: 1000, height: 600),
+            screenVisibleSize: screenVis,
+            fillsScreen: false
+        )
+        XCTAssertEqual(
+            WindowProxyCanvasLayout.trafficLightPlacement(pictureFrame: shrunkPic, remoteWindowWidth: 1000, remoteButtons: buttons),
+            baselineLights
+        )
+
+        // 2. 拉高窗口高度 + 松手 retarget 新帧先到而旧 contentFraction 尚未复位：红绿灯依然保持原地不动。
+        let retargetMismatchPic = WindowProxyCanvasLayout.pictureFrame(
+            bounds: CGRect(x: 0, y: 0, width: 1000, height: 800),
+            framePixelSize: CGSize(width: 2000, height: 1600),
+            contentFraction: CGSize(width: 0.75, height: 1),
+            remoteWindowSize: CGSize(width: 1000, height: 800),
+            screenVisibleSize: screenVis,
+            fillsScreen: false
+        )
+        XCTAssertEqual(
+            WindowProxyCanvasLayout.trafficLightPlacement(pictureFrame: retargetMismatchPic, remoteWindowWidth: 1000, remoteButtons: buttons),
+            baselineLights
+        )
+
+        // 3. 瞬时漏读（incoming == nil）保留已知按钮位置。
+        XCTAssertEqual(WindowProxyCanvasLayout.mergedRemoteButtons(incoming: nil, previous: buttons), buttons)
+
+        // 4. 全屏模式依然按整屏等比完整放入（不裁边）。
+        let fullScreenPic = WindowProxyCanvasLayout.pictureFrame(
+            bounds: CGRect(x: 0, y: 0, width: 1512, height: 982),
+            framePixelSize: CGSize(width: 3840, height: 2160),
+            contentFraction: CGSize(width: 1, height: 1),
+            remoteWindowSize: CGSize(width: 1920, height: 1080),
+            screenVisibleSize: screenVis,
+            fillsScreen: true
+        )
+        XCTAssertEqual(fullScreenPic, CGRect(x: 0, y: 0, width: 1512, height: 851))
     }
 
     // MARK: 全屏

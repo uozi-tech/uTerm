@@ -692,7 +692,10 @@ final class WindowProxyAppDelegate: NSObject, NSApplicationDelegate, NSMenuDeleg
                                 let origin = CGPoint(x: geom.contentOriginX ?? 0, y: geom.contentOriginY ?? 0)
                                 let fraction = CGSize(width: geom.contentFractionW ?? 1, height: geom.contentFractionH ?? 1)
                                 ctrl.canvasView.updateContentGeometry(origin: origin, fraction: fraction)
-                                ctrl.canvasView.updateRemoteButtons(geom.buttons, windowWidth: geom.displayWidth)
+                                ctrl.canvasView.updateRemoteButtons(
+                                    geom.buttons,
+                                    windowSize: CGSize(width: geom.displayWidth, height: geom.displayHeight)
+                                )
                                 ctrl.setRemoteFullScreen(geom.fullScreen == true)
                                 ctrl.syncWindowSize(to: CGSize(width: geom.displayWidth, height: geom.displayHeight))
                             }
@@ -853,6 +856,9 @@ final class ProxyWindowController: NSObject, NSWindowDelegate {
         self.window = win
 
         let view = ProxyCanvasView(presenter: presenter, initialTitle: titleText, strings: strings)
+        if spec.displayWidth > 0, spec.displayHeight > 0 {
+            view.seedRemoteWindowSize(CGSize(width: spec.displayWidth, height: spec.displayHeight))
+        }
         view.onInput = onInput
         view.onPaste = onPaste
         view.onToggleSound = onToggleSound
@@ -1199,37 +1205,41 @@ final class ProxyCanvasView: NSView {
     /// 左、上、宽、高。
     private var lightsFrame: [NSLayoutConstraint] = []
     private var remoteButtons: [CGRect] = []
-    private var remoteWindowWidth: CGFloat = 0
+    private var remoteWindowSize = CGSize.zero
+
+    func seedRemoteWindowSize(_ size: CGSize) {
+        if remoteWindowSize.width <= 0, size.width > 0 {
+            remoteWindowSize = size
+        }
+    }
 
     /// 远端窗口自己的红绿灯在哪儿（点，相对它的左上角）。知道了就把本机的三个按钮正好叠在上面、不再垫底色；
     /// 不知道（老版本的 Mac、读不到）照旧放在左上角、垫一块标题栏颜色的底盖住远端的。
-    func updateRemoteButtons(_ values: [Double]?, windowWidth: Double) {
-        var frames: [CGRect] = []
-        if let values, values.count == 12, values.allSatisfy(\.isFinite) {
-            frames = stride(from: 0, to: 12, by: 4).map { CGRect(x: values[$0], y: values[$0 + 1], width: values[$0 + 2], height: values[$0 + 3]) }
-        }
-        guard frames != remoteButtons || CGFloat(windowWidth) != remoteWindowWidth else { return }
+    func updateRemoteButtons(_ values: [Double]?, windowSize: CGSize) {
+        let frames = WindowProxyCanvasLayout.mergedRemoteButtons(incoming: values, previous: remoteButtons)
+        let nextSize = windowSize.width > 0 && windowSize.height > 0 ? windowSize : remoteWindowSize
+        let changed = frames != remoteButtons || nextSize != remoteWindowSize
         remoteButtons = frames
-        remoteWindowWidth = CGFloat(windowWidth)
-        placeTrafficLights()
+        remoteWindowSize = nextSize
+        if changed {
+            syncMetalLayout()
+        } else {
+            placeTrafficLights()
+        }
     }
 
     private func placeTrafficLights() {
         guard lightsFrame.count == 4 else { return }
-        let scale = remoteWindowWidth > 0 && pictureFrame.width > 0 ? pictureFrame.width / remoteWindowWidth : 0
-        let spots = remoteButtons.map { CGRect(x: pictureFrame.minX + $0.minX * scale, y: pictureFrame.minY + $0.minY * scale,
-                                               width: $0.width * scale, height: $0.height * scale) }
-        guard scale > 0, spots.count == 3, let first = spots.first else {
-            for (constraint, value) in zip(lightsFrame, [6, 6, 92, 34] as [CGFloat]) where constraint.constant != value { constraint.constant = value }
-            trafficLightsView.spots = nil
-            return
-        }
-        // 四周留一圈：鼠标靠近这一组时三个按钮一起露出符号，和原生的一样。
-        let group = spots.dropFirst().reduce(first) { $0.union($1) }.insetBy(dx: -7, dy: -6)
-        for (constraint, value) in zip(lightsFrame, [group.minX, group.minY, group.width, group.height]) where abs(constraint.constant - value) > 0.01 {
+        let placement = WindowProxyCanvasLayout.trafficLightPlacement(
+            pictureFrame: pictureFrame,
+            remoteWindowWidth: remoteWindowSize.width,
+            remoteButtons: remoteButtons
+        )
+        let g = placement.groupFrame
+        for (constraint, value) in zip(lightsFrame, [g.minX, g.minY, g.width, g.height]) where abs(constraint.constant - value) > 0.01 {
             constraint.constant = value
         }
-        trafficLightsView.spots = spots.map { $0.offsetBy(dx: -group.minX, dy: -group.minY) }
+        trafficLightsView.spots = placement.spots
     }
 
     func setWindowActive(_ active: Bool) {
@@ -1413,7 +1423,6 @@ final class ProxyCanvasView: NSView {
     override func layout() {
         super.layout()
         syncMetalLayout()
-        placeTrafficLights()
     }
 
     func updateContentGeometry(origin: CGPoint, fraction: CGSize) {
@@ -1467,28 +1476,17 @@ final class ProxyCanvasView: NSView {
         let scale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2
         let fw = max(0.01, contentFraction.width)
         let fh = max(0.01, contentFraction.height)
-
-        var targetPicture = bounds
-        if framePixelSize.width >= 16, framePixelSize.height >= 16,
-           bounds.width >= 16, bounds.height >= 16 {
-            let effW = framePixelSize.width * fw
-            let effH = framePixelSize.height * fh
-            let frameAspect = effW / max(1, effH)
-            let boundsAspect = bounds.width / max(1, bounds.height)
-            // 拖拽过渡帧或远端窗口触达最小/最大约束时按帧真实比例等比适配并靠左上角锚定，绝不非等比压窄或拉伸文字。
-            if abs(frameAspect - boundsAspect) / max(frameAspect, boundsAspect) > 0.015 {
-                let fitScale = min(bounds.width / max(1, effW), bounds.height / max(1, effH))
-                targetPicture = CGRect(
-                    x: 0, y: 0,
-                    width: max(1, (effW * fitScale).rounded()),
-                    height: max(1, (effH * fitScale).rounded())
-                )
-            }
-        }
-        // 只差几行像素（窗口和画面尺寸差 1 点、取整）：没盖住的地方是系统补的黑。裁掉、别为它缩放整幅画面，缩了会发虚。
-        if fw > 0.9975 { targetPicture.size.width *= fw }
-        if fh > 0.9975 { targetPicture.size.height *= fh }
+        let screenVis = (window?.screen ?? NSScreen.main)?.visibleFrame.size
+        let targetPicture = WindowProxyCanvasLayout.pictureFrame(
+            bounds: bounds,
+            framePixelSize: framePixelSize,
+            contentFraction: contentFraction,
+            remoteWindowSize: remoteWindowSize,
+            screenVisibleSize: screenVis,
+            fillsScreen: trafficLightsView.isHidden
+        )
         pictureFrame = targetPicture
+        placeTrafficLights()
 
         let videoWidth = targetPicture.width / fw
         let videoHeight = targetPicture.height / fh
@@ -1641,7 +1639,7 @@ final class ProxyCanvasView: NSView {
             }
             return
         }
-        let scale = pictureFrame.width / overlay.windowSize.width
+        let scale = pictureFrame.width / max(1, overlay.windowSize.width)
         let area = CGRect(x: pictureFrame.minX + overlay.frame.minX * scale, y: pictureFrame.minY + overlay.frame.minY * scale,
                           width: overlay.frame.width * scale, height: overlay.frame.height * scale)
         let panel = popupPanel ?? ProxyPopupPanel(canvas: self)

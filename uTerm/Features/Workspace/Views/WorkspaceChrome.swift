@@ -1,4 +1,5 @@
 import UDesignKit
+import QuartzCore
 import SwiftUI
 import AppKit
 
@@ -391,8 +392,32 @@ struct WorkspaceWindowChrome: NSViewRepresentable {
 
         /// 当前窗口和它三个红绿灯上的通知观察者（换窗口时摘掉重挂，视图释放时摘掉）。
         /// 关窗时视图常常不经 `viewDidMoveToWindow(nil)` 就随窗口释放，不在 deinit 里摘，
-        /// 每关一个窗口就在通知中心里留下 8 个观察者。`nonisolated(unsafe)`：只在主线程读写，deinit 里要摘。
+        /// 每关一个窗口就在通知中心里留下 11 个观察者。`nonisolated(unsafe)`：只在主线程读写，deinit 里要摘。
         nonisolated(unsafe) private var windowObservers: [NSObjectProtocol] = []
+        private var layoutHook: TitlebarLayoutHookView?
+
+        /// 挂在系统 `NSTitlebarView`（红绿灯的直接父视图）里的零尺寸哨兵视图。
+        /// AppKit 在改高度、改标题、重排标题栏时走 `-[_NSThemeWidget setFrameOrigin:ignoreRentry:]` 复位红绿灯，
+        /// 期间重入锁生效，同步通知回调里改不回去；把本视图标脏后，AppKit 会在**同一帧上屏前**的布局阶段（父标题栏布局刚结束、
+        /// 重入锁已释放）立即回调 `layout()` 把红绿灯归位，消除跨帧异步修正造成的 3pt 上下浮动。
+        private final class TitlebarLayoutHookView: NSView {
+            var onLayout: (() -> Void)?
+
+            override init(frame frameRect: NSRect) {
+                super.init(frame: frameRect)
+                setAccessibilityElement(false)
+            }
+
+            @available(*, unavailable)
+            required init?(coder: NSCoder) { fatalError() }
+
+            override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+            override func layout() {
+                super.layout()
+                onLayout?()
+            }
+        }
 
         deinit {
             windowObservers.forEach(NotificationCenter.default.removeObserver)
@@ -446,7 +471,12 @@ struct WorkspaceWindowChrome: NSViewRepresentable {
         private func observeTitlebarRelayout() {
             windowObservers.forEach(NotificationCenter.default.removeObserver)
             windowObservers.removeAll()
-            guard let window else { return }
+            guard let window else {
+                layoutHook?.removeFromSuperview()
+                layoutHook = nil
+                return
+            }
+            ensureLayoutHook(in: window)
             for type in Self.trafficLightTypes {
                 guard let button = window.standardWindowButton(type) else { continue }
                 button.postsFrameChangedNotifications = true
@@ -466,14 +496,40 @@ struct WorkspaceWindowChrome: NSViewRepresentable {
                 NSWindow.didExitFullScreenNotification, NSWindow.didEnterFullScreenNotification,
                 NSWindow.didChangeScreenNotification, NSWindow.didChangeBackingPropertiesNotification,
             ]
-            windowObservers = names.map { name in
-                NotificationCenter.default.addObserver(forName: name, object: window, queue: .main) { [weak window] _ in
+            // `+=` 保留上面三个按钮的 `frameDidChangeNotification` 观察者；`queue: nil` 让 `didResize`
+            // 在 `setFrame(..., display: true)` 上屏之前同步完成标题栏局部布局与红绿灯居中，实时拖高度不闪 3pt。
+            windowObservers += names.map { name in
+                NotificationCenter.default.addObserver(forName: name, object: window, queue: nil) { [weak self, weak window] _ in
                     MainActor.assumeIsolated {
                         guard let window else { return }
+                        self?.ensureLayoutHook(in: window)
+                        if !window.styleMask.contains(.fullScreen) {
+                            window.standardWindowButton(.closeButton)?.superview?.superview?.layoutSubtreeIfNeeded()
+                            Self.centerTrafficLights(window)
+                        }
                         Self.scheduleTrafficLightCentering(in: window)
                     }
                 }
             }
+        }
+
+        private func ensureLayoutHook(in window: NSWindow) {
+            guard !window.styleMask.contains(.fullScreen),
+                  let container = window.standardWindowButton(.closeButton)?.superview,
+                  container.bounds.height < 60 else { return }
+            if let layoutHook, layoutHook.superview === container { return }
+            layoutHook?.removeFromSuperview()
+            let hook = TitlebarLayoutHookView(frame: .zero)
+            hook.onLayout = { [weak self, weak hook, weak window] in
+                guard self != nil else {
+                    hook?.removeFromSuperview()
+                    return
+                }
+                guard let window, !window.styleMask.contains(.fullScreen) else { return }
+                Self.centerTrafficLights(window)
+            }
+            container.addSubview(hook)
+            layoutHook = hook
         }
 
         /// 已经排了一次「回头把红绿灯挪回去」，还没跑。
@@ -484,15 +540,22 @@ struct WorkspaceWindowChrome: NSViewRepresentable {
             // 全屏时按钮在系统的浮层里，位置和进出场动画归系统。
             guard let window, !window.styleMask.contains(.fullScreen) else { return }
             // 先当场挪回去。AppKit 自己摆按钮的那一下（`-[_NSThemeWidget setFrameOrigin:ignoreRentry:]`）
-            // 不认回调里再写的位置，这时排到这一轮 run loop 后面再挪（三个按钮合成一次，在上屏之前）。
-            guard !Self.centerTrafficLight(button), !recenterPending else { return }
+            // 不认回调里再写的位置：标脏 `layoutHook` 让本帧上屏前的布局阶段立即归位，并兜底在 `.commonModes`
+            //（含拖拽改尺寸时的 `.eventTracking`）排一次 run loop 块。
+            guard !Self.centerTrafficLight(button) else { return }
+            ensureLayoutHook(in: window)
+            layoutHook?.needsLayout = true
+            guard !recenterPending else { return }
             recenterPending = true
-            DispatchQueue.main.async { [weak self] in
-                guard let self else { return }
-                self.recenterPending = false
-                guard let window = self.window else { return }
-                Self.centerTrafficLights(window)
+            CFRunLoopPerformBlock(CFRunLoopGetMain(), CFRunLoopMode.commonModes.rawValue) { [weak self] in
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    self.recenterPending = false
+                    guard let window = self.window, !window.styleMask.contains(.fullScreen) else { return }
+                    Self.centerTrafficLights(window)
+                }
             }
+            CFRunLoopWakeUp(CFRunLoopGetMain())
         }
 
         /// 自绘标题栏统一高度——所有自绘标题栏（workspace / SFTP / welcome / keys / settings）
@@ -532,7 +595,10 @@ struct WorkspaceWindowChrome: NSViewRepresentable {
             // AppKit 左下原点：container 顶边贴窗口顶，从顶往下 height/2 处放按钮中心。
             let y = container.bounds.height - selfDrawnTitleBarHeight / 2 - button.frame.height / 2
             guard abs(button.frame.origin.y - y) > 0.01 else { return true }
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
             button.setFrameOrigin(NSPoint(x: button.frame.origin.x, y: y))
+            CATransaction.commit()
             return abs(button.frame.origin.y - y) <= 0.01
         }
 

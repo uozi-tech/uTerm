@@ -1,3 +1,4 @@
+import CoreGraphics
 import Darwin
 import Foundation
 
@@ -388,5 +389,99 @@ nonisolated enum WindowProxyWire {
             offset += n
         }
         return true
+    }
+}
+
+/// 独立代理窗口画布的画面与红绿灯几何排版（纯函数，供 `ProxyCanvasView` 与单测共用）。
+nonisolated enum WindowProxyCanvasLayout {
+    struct TrafficLightPlacement: Equatable, Sendable {
+        var groupFrame: CGRect
+        var spots: [CGRect]?
+    }
+
+    static let fallbackTrafficLightsFrame = CGRect(x: 6, y: 6, width: 92, height: 34)
+
+    /// 计算视频画面在画布中的落点（左上角原点）。
+    /// - 全屏（`fillsScreen == true`）或尚不知道远端窗口点宽时，按 `min(widthScale, heightScale)` 等比完整放入画布；
+    /// - 普通窗口在拖拽改尺寸（尤其只改高度）的过渡帧期间，本机 `bounds` 已变而远端视频帧或 `contentFraction` 尚未追上，
+    ///   按远端窗口点宽 1:1（超出本机屏幕可见区时按屏幕上限等比）锚定左上角并由画布裁剪右边/下边，既不拉伸文字，也不会在压矮高度时
+    ///   把整条标题栏和左上角红绿灯跟着往左上角缩小浮动。
+    static func pictureFrame(bounds: CGRect,
+                             framePixelSize: CGSize,
+                             contentFraction: CGSize,
+                             remoteWindowSize: CGSize,
+                             screenVisibleSize: CGSize?,
+                             fillsScreen: Bool) -> CGRect {
+        let fw = max(0.01, contentFraction.width)
+        let fh = max(0.01, contentFraction.height)
+
+        var targetPicture = bounds
+        if framePixelSize.width >= 16, framePixelSize.height >= 16,
+           bounds.width >= 16, bounds.height >= 16 {
+            let effW = framePixelSize.width * fw
+            let effH = framePixelSize.height * fh
+            let frameAspect = effW / max(1, effH)
+            let boundsAspect = bounds.width / max(1, bounds.height)
+            if abs(frameAspect - boundsAspect) / max(frameAspect, boundsAspect) > 0.015 {
+                if !fillsScreen, remoteWindowSize.width > 0 {
+                    let screenFit: CGFloat
+                    if let vis = screenVisibleSize, vis.width > 0, vis.height > 0, remoteWindowSize.height > 0 {
+                        screenFit = min(1, min(vis.width / max(1, remoteWindowSize.width), vis.height / max(1, remoteWindowSize.height)))
+                    } else {
+                        screenFit = 1
+                    }
+                    let targetW = max(1, (remoteWindowSize.width * screenFit).rounded())
+                    targetPicture = CGRect(
+                        x: 0, y: 0,
+                        width: targetW,
+                        height: max(1, (targetW / max(0.01, frameAspect)).rounded())
+                    )
+                } else {
+                    let fitScale = min(bounds.width / max(1, effW), bounds.height / max(1, effH))
+                    targetPicture = CGRect(
+                        x: 0, y: 0,
+                        width: max(1, (effW * fitScale).rounded()),
+                        height: max(1, (effH * fitScale).rounded())
+                    )
+                }
+            }
+        }
+        // 只差几行像素（窗口和画面尺寸差 1 点、取整）：没盖住的地方是系统补的黑。裁掉、别为它缩放整幅画面，缩了会发虚。
+        if fw > 0.9975 { targetPicture.size.width *= fw }
+        if fh > 0.9975 { targetPicture.size.height *= fh }
+        return targetPicture
+    }
+
+    static func trafficLightPlacement(pictureFrame: CGRect,
+                                      remoteWindowWidth: CGFloat,
+                                      remoteButtons: [CGRect]) -> TrafficLightPlacement {
+        let scale = remoteWindowWidth > 0 && pictureFrame.width > 0 ? pictureFrame.width / remoteWindowWidth : 0
+        let spots = remoteButtons.map {
+            CGRect(x: pictureFrame.minX + $0.minX * scale, y: pictureFrame.minY + $0.minY * scale,
+                   width: $0.width * scale, height: $0.height * scale)
+        }
+        guard scale > 0, spots.count == 3, let first = spots.first else {
+            return TrafficLightPlacement(groupFrame: fallbackTrafficLightsFrame, spots: nil)
+        }
+        // 四周留一圈：鼠标靠近这一组时三个按钮一起露出符号，和原生的一样。
+        let group = spots.dropFirst().reduce(first) { $0.union($1) }.insetBy(dx: -7, dy: -6)
+        return TrafficLightPlacement(
+            groupFrame: group,
+            spots: spots.map { $0.offsetBy(dx: -group.minX, dy: -group.minY) }
+        )
+    }
+
+    /// 解析远端几何消息里的红绿灯位置；调大小途中辅助功能瞬时漏读（`values == nil`）时保留已知位置，
+    /// 避免退回左上角兜底色块造成红绿灯跳动。
+    static func mergedRemoteButtons(incoming values: [Double]?, previous: [CGRect]) -> [CGRect] {
+        if let values, values.count == 12, values.allSatisfy({ $0.isFinite && abs($0) < 100_000 }) {
+            let parsed = stride(from: 0, to: 12, by: 4).map {
+                CGRect(x: values[$0], y: values[$0 + 1], width: values[$0 + 2], height: values[$0 + 3])
+            }
+            if parsed.allSatisfy({ $0.width > 0 && $0.height > 0 }) {
+                return parsed
+            }
+        }
+        return previous
     }
 }
