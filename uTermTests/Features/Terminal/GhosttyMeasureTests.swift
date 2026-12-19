@@ -636,7 +636,7 @@ final class GhosttyMeasureTests: XCTestCase {
             }
             await sleep(Double(MeasureEnv.int("M6_GAP_MS", 30)) / 1000 + Double((i * 7919) % 31) / 1000)
         }
-        // 先关后端再放：`HolderConnection` 没 close 就释放会在 deinit 里撞 libdispatch 的断言（已知问题）。
+        // 先关后端再放：只放掉的话 shell 还留在 holder 里。
         if model == nil { await session.close() }
         return (latencies, parts, misses)
     }

@@ -26,6 +26,13 @@ nonisolated final class HolderConnection: @unchecked Sendable {
         setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &noSigPipe, socklen_t(MemoryLayout<Int32>.size))
     }
 
+    /// 没 `close()` 就被放掉也要收尾：libdispatch 不许释放没激活 / 挂起的 source（进程直接中断），不取消 fd 也不会还。
+    /// 可能在任何线程上。队列上的块都强引用着 `self`，走到这里说明它们都跑完了，状态不会再有别人碰。
+    /// 不回调 `onClosed`：没人持有这条连接了，回调也只该在连接的队列上。
+    deinit {
+        cancelSources()
+    }
+
     func start() {
         let read = DispatchSource.makeReadSource(fileDescriptor: fd, queue: queue)
         read.setEventHandler { [weak self] in self?.readAvailable() }
@@ -116,13 +123,20 @@ nonisolated final class HolderConnection: @unchecked Sendable {
     private func shutDown() {
         guard !isClosed else { return }
         isClosed = true
-        readSource?.cancel()
-        if !isWriteArmed { writeSource?.resume() }
-        writeSource?.cancel()
+        cancelSources()
         let closed = onClosed
         onClosed = nil
         onFrame = nil
         closed?()
+    }
+
+    /// 取消两个源（fd 由 `HolderSourceCounter` 在两个都取消完时还）。挂起的源收不到取消，也不能释放，先 `resume`。
+    private func cancelSources() {
+        readSource?.cancel()
+        readSource = nil
+        if !isWriteArmed { writeSource?.resume() }
+        writeSource?.cancel()
+        writeSource = nil
     }
 }
 

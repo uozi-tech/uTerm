@@ -39,8 +39,14 @@ actor HeldSessionCore {
             connection.close()
             return false
         }
-        self.connection = connection
         self.replay = replay
+        // 接回一个已经退出的 shell：holder 紧跟着回放就说退出了，`ended()` 可能先跑完，那时它手里还没有这条连接可关。
+        // 最后一屏照样交出去。
+        guard !isFinished else {
+            connection.close()
+            return true
+        }
+        self.connection = connection
         childPID = replay.hello.shellPID
         holderLink.install(connection)
         return true
@@ -55,8 +61,7 @@ actor HeldSessionCore {
         }
         return try await withCheckedThrowingContinuation { continuation in
             receiver.onReplayFinished = { result in
-                // 接入失败（如回包看不懂）时连接没人再持有：先关掉，免得写端 DispatchSource
-                // 没启动就随连接释放，libdispatch 直接崩（"Release of an inactive object"）。
+                // 接入失败（如回包看不懂）时连接没人再持有，在这里关掉。
                 if case .failure = result { connection.close() }
                 continuation.resume(with: result.map { (connection, $0) })
             }
