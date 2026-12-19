@@ -836,6 +836,19 @@ final class StyleGalleryTests: XCTestCase {
         let profiles = Array(try pc.mainContext.fetch(
             FetchDescriptor<ServerProfile>(sortBy: [SortDescriptor(\.sortOrder)])).prefix(6))
 
+        let short = AssistantModel(client: MobilePacedLLMClient(chunks: []), provider: provider, apiKey: "sk-probe")
+        short.attach(context: context)
+        MobileFakeAgent.replayShortChat(into: short, context: context)
+        for device in Self.devices where device.name == "iphone" {
+            try await shoot("agent-short", on: device) {
+                MobileAgentChat(model: short, host: host, tasks: MAgentTaskBag(),
+                                serverContext: "probe-node-01（root@10.0.0.11:22）")
+                    .environment(\.agentCommandExecutorFactory, .none)
+                    .modelContainer(c)
+            }
+        }
+        short.dispose()
+
         for device in Self.devices {
             let model = AssistantModel(client: MobilePacedLLMClient(chunks: []),
                                        provider: provider, apiKey: "sk-probe")

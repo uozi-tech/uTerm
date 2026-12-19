@@ -92,6 +92,9 @@ extension UICatalog {
             UICatalogEntry("Agent 侧栏/对话中", .panel, source: src, symbol: "AssistantView", size: size) { stage in
                 try agentSidebarRender(stage, session: UICatalogChat.diskSession(failed: true))
             },
+            UICatalogEntry("Agent 侧栏/短对话", .panel, source: src, symbol: "AssistantView", size: size) { stage in
+                try agentSidebarRender(stage, session: UICatalogChat.shortSession())
+            },
             UICatalogEntry("Agent 侧栏/待确认", .panel, source: src, symbol: "AgentToolCallCard", size: size) { stage in
                 try agentSidebarRender(stage, session: UICatalogChat.pendingSession())
             },
@@ -111,6 +114,9 @@ extension UICatalog {
         return [
             UICatalogEntry("终端窗口/Agent 模式", .panel, source: src, symbol: "TerminalAgentView", size: size) { stage in
                 try agentSidebarRender(stage, session: UICatalogChat.diskSession(failed: true), terminal: true)
+            },
+            UICatalogEntry("终端窗口/Agent 模式_短对话", .panel, source: src, symbol: "TerminalAgentView", size: size) { stage in
+                try agentSidebarRender(stage, session: UICatalogChat.shortSession(), terminal: true)
             },
             UICatalogEntry("终端窗口/Agent 模式_待确认", .panel, source: src, symbol: "TerminalAgentToolSlot", size: size) { stage in
                 try agentSidebarRender(stage, session: UICatalogChat.pendingSession(), terminal: true)
@@ -558,6 +564,32 @@ enum UICatalogChat {
     "explanation":"演练轮转规则","status":"done","exitCode":1,\
     "output":"error: /etc/logrotate.d/app:4 unknown option 'maxage7'"}
     """
+
+    /// 一屏看全的短对话：你说的话里带行内代码，回答里有代码块和一张小表（看气泡、代码、表格的颜色；iOS 同一份在
+    /// `MobileFakeAgent.replayShortChat`）。
+    @MainActor
+    static func shortSession() -> ChatSession {
+        let t = UICatalogFixtures.now
+        let session = ChatSession(title: "调大连接池", createdAt: t.addingTimeInterval(-60))
+        session.messages = [
+            ChatMessageRecord(roleRaw: "user", text: "把 `POOL_SIZE` 调到 20，改哪个文件？", orderIndex: 0,
+                              createdAt: t.addingTimeInterval(-60)),
+            ChatMessageRecord(roleRaw: "assistant", text: """
+            用 `systemd` 的覆盖文件改，不动包里带的那份：
+
+            ```ini
+            [Service]
+            Environment=POOL_SIZE=20
+            ```
+
+            | 项 | 现在 | 改后 |
+            |---|---|---|
+            | 连接池 | 5 | 20 |
+            | 超时 | 2s | 5s |
+            """, orderIndex: 1, createdAt: t.addingTimeInterval(-50)),
+        ]
+        return session
+    }
 
     /// 待确认：AI 要跑一条会改东西的命令，等你点运行。
     @MainActor

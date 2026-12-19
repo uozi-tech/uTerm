@@ -15,11 +15,31 @@ final class MarkdownDocumentStyleTests: XCTestCase {
         return result
     }
 
+    /// 叠到底色上之后的样子。
+    private static func over(_ color: NSColor, _ surface: NSColor, _ name: NSAppearance.Name) -> [Int] {
+        let top = rgba(color, name), under = rgba(surface, name), a = Double(top[3]) / 255
+        return (0 ..< 3).map { Int((Double(top[$0]) * a + Double(under[$0]) * (1 - a)).rounded()) }
+    }
+
+    private let styles: [(String, MarkdownDocumentStyle)] = [
+        ("会话记录", .transcript), ("侧栏 Agent", .agentSidebar), ("终端 Agent", .terminalAgent), ("控制台", .console),
+        ("计划卡片", .consoleCard()), ("文件预览", .preview),
+    ]
+
+    /// 代码块没有底（只有描边）；气泡里的行内代码和气泡分得开。
+    func testCodeHasNoGrayBlockAndInlineCodeStandsOutInABubble() {
+        for name in [NSAppearance.Name.aqua, .darkAqua] {
+            for (use, style) in styles {
+                let colors = style.colors, look = "\(use)（\(name.rawValue)）"
+                XCTAssertEqual(Self.rgba(colors.codeBlock, name), Self.rgba(colors.surface, name), "\(look)的代码块有底色")
+                let code = Self.over(colors.codeBackground, colors.surface, name)
+                let bubble = Self.over(colors.bubble, colors.surface, name)
+                XCTAssertGreaterThanOrEqual(abs(code[0] - bubble[0]), 6, "\(look)气泡里的行内代码和气泡分不开：\(code) \(bubble)")
+            }
+        }
+    }
+
     func testEveryBubbleIsTheSameSoftFill() {
-        let styles: [(String, MarkdownDocumentStyle)] = [
-            ("会话记录", .transcript), ("侧栏 Agent", .agentSidebar), ("终端 Agent", .terminalAgent), ("控制台", .console),
-            ("计划卡片", .consoleCard()), ("文件预览", .preview),
-        ]
         for name in [NSAppearance.Name.aqua, .darkAqua] {
             let soft = Self.rgba(NSColor(UD.fillSoft), name)
             for (use, style) in styles {

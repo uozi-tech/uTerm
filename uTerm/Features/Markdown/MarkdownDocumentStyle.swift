@@ -60,7 +60,7 @@ struct MarkdownDocumentStyle {
         /// 行内代码、表头的底（半透明的叠到 `surface` 上变成不透明的：核心画表头是一块圆角加一块方的，两块重叠那一截会深一档）。
         var codeBackground: MarkdownPlatformColor
         var codeBorder: MarkdownPlatformColor
-        /// 代码块卡片的底（同上，叠到 `surface` 上）。
+        /// 代码块卡片的底（同上）。和 `surface` 一样就是没有底、只剩描边。
         var codeBlock: MarkdownPlatformColor
         var rule: MarkdownPlatformColor
         var quoteBar: MarkdownPlatformColor
@@ -69,22 +69,27 @@ struct MarkdownDocumentStyle {
         var find: MarkdownPlatformColor
         /// 你说的话的气泡（核心补丁 #2，会话记录与聊天）。半透明的叠到 `surface` 上。
         var bubble: MarkdownPlatformColor
-        /// 文档底下垫的颜色（核心画在透明的画面上，底色归宿主）。
-        var surface: MarkdownPlatformColor
+        /// 文档底下垫的颜色（核心画在透明的画面上，底色归宿主）。换一面坐整份重取（`document(on:)`）：代码块的底就是它。
+        let surface: MarkdownPlatformColor
 
         /// 所有文档用的颜色，坐在 `surface` 上。气泡哪里都是 `UD.fillSoft`。
+        ///
+        /// 代码块没有底、只有描边，行内代码和表头只留一层很淡的底（2026-12-11 用户定：渲染内容里不用灰底，用描边）。
+        /// 淡到 3%：`UD` 里最淡的 `uw02` 也偏重；气泡里的行内代码还要和气泡分得开。链接用系统的链接色：强调色在深色下
+        /// 对底只有 3.2–3.6，正文里的小字不够看。
         static func document(on surface: MarkdownPlatformColor) -> Colors {
             #if canImport(AppKit)
-            let quoteBar = NSColor.tertiaryLabelColor, selectionEdge = NSColor.controlAccentColor
+            let link = NSColor.linkColor, quoteBar = NSColor.tertiaryLabelColor, selectionEdge = NSColor.controlAccentColor
             let selection = NSColor.selectedTextBackgroundColor, find = NSColor.findHighlightColor
             #else
-            let quoteBar = UIColor.tertiaryLabel, selectionEdge = UIColor.tintColor
+            let link = UIColor.link, quoteBar = UIColor.tertiaryLabel, selectionEdge = UIColor.tintColor
             let selection = UIColor.tintColor.withAlphaComponent(0.25), find = UIColor.systemYellow.withAlphaComponent(0.45)
             #endif
-            let code = MarkdownPlatformColor(UD.inputBg), line = MarkdownPlatformColor(UD.border)
+            let line = MarkdownPlatformColor(UD.border)
             return Colors(text: MarkdownPlatformColor(UD.text), secondary: MarkdownPlatformColor(UD.text2),
-                          link: MarkdownPlatformColor(UD.accent), codeBackground: code, codeBorder: line, codeBlock: code,
-                          rule: line, quoteBar: quoteBar, selection: selection, selectionEdge: selectionEdge, find: find,
+                          link: link, codeBackground: MarkdownPlatformColor(UD.dyn(.white(0.03), .black(0.03))),
+                          codeBorder: line, codeBlock: surface, rule: line, quoteBar: quoteBar, selection: selection,
+                          selectionEdge: selectionEdge, find: find,
                           bubble: MarkdownPlatformColor(UD.fillSoft), surface: surface)
         }
     }

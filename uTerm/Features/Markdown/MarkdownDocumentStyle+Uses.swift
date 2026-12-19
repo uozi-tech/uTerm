@@ -31,7 +31,7 @@ extension MarkdownDocumentStyle {
         var style = self
         style.columnWidth = nil
         style.pagePadding = 0
-        style.colors.surface = MarkdownPlatformColor(UD.card)
+        style.colors = .document(on: MarkdownPlatformColor(UD.card))
         if secondary { style.colors.text = style.colors.secondary }
         return style
     }
@@ -50,7 +50,7 @@ extension MarkdownDocumentStyle {
         var style = agentSidebar
         style.columnWidth = 760
         style.pagePadding = 24
-        style.colors.surface = MarkdownPlatformColor(UD.card)
+        style.colors = .document(on: MarkdownPlatformColor(UD.card))
         return style
     }
 

@@ -13,7 +13,7 @@ extension MarkdownDocumentStyle {
     /// 控制台的聊天：同 Code 标签页的会话记录，底色是控制台这一页的 `M.bg`。
     static var consoleMobile: Self {
         var style = Self.transcript
-        style.colors.surface = UIColor(M.bg)
+        style.colors = .document(on: UIColor(M.bg))
         return style
     }
 

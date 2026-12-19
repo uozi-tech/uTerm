@@ -179,6 +179,36 @@ enum MobileFakeAgent {
         model.load(session)
         return session
     }
+
+    /// 一屏看全的短对话：你说的话里带行内代码，回答里有代码块和一张小表（同 Mac 画廊的 `UICatalogChat.shortSession`）。
+    @MainActor
+    static func replayShortChat(into model: AssistantModel, context: ModelContext) {
+        let session = ChatSession(title: "调大连接池")
+        context.insert(session)
+        let records = [
+            ChatMessageRecord(roleRaw: "user", text: "把 `POOL_SIZE` 调到 20，改哪个文件？", orderIndex: 0),
+            ChatMessageRecord(roleRaw: "assistant", text: """
+            用 `systemd` 的覆盖文件改，不动包里带的那份：
+
+            ```ini
+            [Service]
+            Environment=POOL_SIZE=20
+            ```
+
+            | 项 | 现在 | 改后 |
+            |---|---|---|
+            | 连接池 | 5 | 20 |
+            | 超时 | 2s | 5s |
+            """, orderIndex: 1),
+        ]
+        for record in records {
+            record.session = session
+            context.insert(record)
+        }
+        session.messages = records
+        try? context.save()
+        model.load(session)
+    }
 }
 
 /// 按固定节拍吐 `LLMEvent` 的假后端。
