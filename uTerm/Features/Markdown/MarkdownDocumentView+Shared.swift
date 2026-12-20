@@ -70,6 +70,7 @@ extension MarkdownDocumentView {
     /// 换掉源码里的一段（`start..<end` 字节换成 `text`）。`announces`：告诉读屏元素表变了（展开一行多出来几项）；
     /// 流式时每 50 ms 换一次末尾，不必每次都叫读屏重读。
     func replace(start: Int, end: Int, with text: String, announces: Bool = true) {
+        images.prepareArt(in: text, scale: pixelScale, appearance: styleAppearance, hovered: isArtHovered)
         core.retakePlace(at: scrollY)
         core.replace(start: start, end: end, with: text)
         sourceLength += text.utf8.count - (end - start)
@@ -241,6 +242,7 @@ extension MarkdownDocumentView {
         guard bounds.size != laidOutSize || scale != laidOutScale else { return }
         // 视口变矮、变高时停在底上的留在底上（聊天：输入区上面多了一条排队的、输入框长高了）。按变之前的视口高判。
         let keepsEnd = keepsEndOnResize && keepsEndOnGrowth && laidOutSize != .zero && wasAtEnd(viewHeight: laidOutSize.height)
+        let isNewLayout = laidOutSize == .zero
         laidOutSize = bounds.size
         laidOutScale = scale
         // 栏宽变了：跟着它走的尺寸先算好，核心按新宽排完马上交给它，字和槽在同一帧里换到新的位置。
@@ -250,13 +252,13 @@ extension MarkdownDocumentView {
         let target = pendingScroll ?? (keepsEnd ? .end : nil)
         pendingScroll = nil
         isRelayingOut = true
-        drawNow { [ctx, endTrim, images] in
+        let layOut = { [self] () -> Double? in
             mdcore_resize(ctx, size.width, size.height, scale)
-            images?.give(refitted)
-            let core = MarkdownCoreHandle(ctx: ctx, endTrim: endTrim)
+            images.give(refitted)
+            let core = core
             switch target {
             case .reveal(let range):
-                if let y = core.revealTarget(range, viewHeight: viewHeight) { return y }
+                if let y = core.layOutReveal(range, sourceLength: sourceLength, viewHeight: viewHeight) { return y }
             case .heading(let index):
                 if let y = core.headingTarget(index, viewHeight: viewHeight) { return y }
             case .end:
@@ -268,11 +270,48 @@ extension MarkdownDocumentView {
             return MarkdownCoreHandle.clamped(target == .top ? page.top : offset, top: page.top, height: page.height,
                                               viewHeight: viewHeight)
         }
+        if isNewLayout { prepareView(layingOut: layOut) }
+        drawNow(before: layOut)
         placeMark()
         refreshSideways(force: true)
         isRelayingOut = false
         placeSlots()
         revealHeldArea()
+    }
+
+    /// 马上要换到没排过的一屏（刚换上文档、跳到末尾、跳到某一段）：画之前把那一屏排好，答完核心要的尺寸（行内图、槽），
+    /// 露着的行内图画好，上屏的第一帧就是完整的。等画完再答的话，每次打开会话工具行都先是一排占位的灰点，隔一两帧才换成字、
+    /// 下面的跟着挪（2026-12-20 用户报）。`layOut`：排好那一屏、给出视口的顶（画那一帧时还会再叫一次）。
+    /// 没露出来的行内图照旧等核心来要（画一张要零点几毫秒，排到的有几十张）；文档里要读文件的图不在这里等，读回来再补。
+    private func prepareView(layingOut layOut: () -> Double?) {
+        renderLoop.dropRequestedFrame()
+        // 答了尺寸要重排，重排又可能排到没问过的：一般两遍就齐，封个顶。
+        var top: Double?
+        for _ in 0..<4 {
+            top = layOut()
+            measureEndTrim()
+            guard images.answer(columnWidth: columnWidth, appearance: styleAppearance, hovered: isArtHovered) else { break }
+        }
+        guard inlineArt != nil, let top else { return }
+        images.drawArt(imageAddresses(from: top, to: top + visibleHeight), scale: pixelScale, appearance: styleAppearance,
+                       hovered: isArtHovered)
+    }
+
+    /// 页面上 `top...bottom` 这一段里的图的地址：沿着一栏的左边往下，隔几个点问核心那里是不是图（行内图都单独成行、靠左，
+    /// 展开的内容里的缩进一点）。
+    private func imageAddresses(from top: Double, to bottom: Double) -> [String] {
+        let left = (bounds.width - columnWidth) / 2
+        var found: [String] = []
+        var y = top
+        while y < bottom {
+            if let image = core.image(at: CGPoint(x: left + 2, y: y)) ?? core.image(at: CGPoint(x: left + 28, y: y)) {
+                found.append(image.address)
+                y = max(y, image.frame.maxY) + 2
+            } else {
+                y += 8
+            }
+        }
+        return found
     }
 
     /// 在主线程上马上画一帧（第一帧、新尺寸：要和窗口一起出现）。`before` 给要画的位置，滚动视图跟着去。
@@ -323,11 +362,17 @@ extension MarkdownDocumentView {
         pendingScroll = next
     }
 
+    /// 马上滚过去、画一帧；`target` 给出视口的顶。
+    private func jump(to target: @escaping (MarkdownDocumentView) -> Double?) {
+        let layOut = { [self] in target(self) }
+        prepareView(layingOut: layOut)
+        drawNow(before: layOut)
+    }
+
     /// 滚到页面底上。
     func scrollToEnd() {
         guard hasPageToDraw else { return scrollWhenLaidOut(.end) }
-        let viewHeight = visibleHeight
-        drawNow { [ctx, endTrim] in MarkdownCoreHandle(ctx: ctx, endTrim: endTrim).endTarget(viewHeight: viewHeight) }
+        jump { $0.core.endTarget(viewHeight: $0.visibleHeight) }
         placeSlots()
     }
 
@@ -335,8 +380,7 @@ extension MarkdownDocumentView {
     func reveal(_ range: Range<Int>) {
         centeredRange = range
         guard hasPageToDraw, laidOutSize != .zero else { return scrollWhenLaidOut(.reveal(range)) }
-        let viewHeight = visibleHeight
-        drawNow { [ctx, endTrim] in MarkdownCoreHandle(ctx: ctx, endTrim: endTrim).revealTarget(range, viewHeight: viewHeight) }
+        jump { $0.core.layOutReveal(range, sourceLength: $0.sourceLength, viewHeight: $0.visibleHeight) }
         placeMark()
     }
 
@@ -344,8 +388,7 @@ extension MarkdownDocumentView {
     func scrollToHeading(_ index: Int) {
         centeredRange = nil
         guard hasPageToDraw, laidOutSize != .zero else { return scrollWhenLaidOut(.heading(index)) }
-        let viewHeight = visibleHeight
-        drawNow { [ctx, endTrim] in MarkdownCoreHandle(ctx: ctx, endTrim: endTrim).headingTarget(index, viewHeight: viewHeight) }
+        jump { $0.core.headingTarget(index, viewHeight: $0.visibleHeight) }
         placeMark()
     }
 }

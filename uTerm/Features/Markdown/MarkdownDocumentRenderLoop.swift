@@ -130,6 +130,16 @@ nonisolated final class MarkdownDocumentRenderLoop: @unchecked Sendable {
         return shift.distance
     }
 
+    /// 主线程接下来要排几遍再画（`frameNow`）：等着画的那一帧不要了、正在画的等它画完，排到一半的不会先上屏。
+    func dropRequestedFrame() {
+        dispatchPrecondition(condition: .onQueue(.main))
+        lock.lock()
+        wantsFrame = false
+        lock.unlock()
+        frameLock.lock()
+        frameLock.unlock()
+    }
+
     /// 在主线程上马上画一帧（先跑 `before`，它可以给出要画的位置），跟着这一轮的事务上屏。返回画的位置。
     @discardableResult
     func frameNow(at offset: Double, before: (() -> Double?)? = nil) -> Double {

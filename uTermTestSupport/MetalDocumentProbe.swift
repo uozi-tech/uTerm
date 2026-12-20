@@ -36,6 +36,25 @@ struct MetalShot: Equatable {
         height = texture.height
     }
 
+    /// 主线程刚画的那一帧（`frameNow`）：核心的命令在它自己的队列上，等 GPU 画完再读。堵着主线程等，这一轮没结束
+    /// 显示链接不会画新的。
+    @MainActor static func ofFrameJustDrawn(_ layer: MarkdownDocumentMetalLayer) -> MetalShot? {
+        Thread.sleep(forTimeInterval: 0.05)
+        return MetalShot(layer)
+    }
+
+    /// 画的一样。容许整体上下差一个像素：停到的位置带零头时，滚动视图之后会把它对齐到整像素，这一下看不出来。
+    func looksSame(as other: MetalShot) -> Bool {
+        guard width == other.width, height == other.height else { return false }
+        let row = width * 4
+        return bytes.withUnsafeBytes { a in
+            other.bytes.withUnsafeBytes { b in
+                guard let a = a.baseAddress, let b = b.baseAddress else { return false }
+                return [(0, 0), (row, 0), (0, row)].contains { memcmp(a + $0.0, b + $0.1, bytes.count - row) == 0 }
+            }
+        }
+    }
+
     func alpha(_ x: Int, _ y: Int) -> UInt8 { bytes[(y * width + x) * 4 + 3] }
 
     /// 不透明度大于 `threshold` 的像素占多少（横竖都隔 `step` 个取一个）。

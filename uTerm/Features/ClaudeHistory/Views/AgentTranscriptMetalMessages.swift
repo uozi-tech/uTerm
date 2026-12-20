@@ -259,8 +259,10 @@ private struct AgentTranscriptMetalRepresentable: TranscriptViewRepresentable {
                 view.markedRange = highlightedItemID.flatMap { self.document?.range(ofItem: $0) }
                 if revealsHit, let range = view.markedRange { view.reveal(range) }
             } else if var document, edges != document.edges {
-                for edit in document.setEdges(edges) { view.replace(edit) }
+                let edits = document.setEdges(edges)
+                // 先换上新的文档：换掉那一段时宿主要按它查行内图（`prepareArt`）。
                 self.document = document
+                for edit in edits { view.replace(edit) }
                 view.markedRange = highlightedItemID.flatMap(document.range(ofItem:))
             }
             refreshSlots(items, transcript: transcript)
@@ -309,9 +311,10 @@ private struct AgentTranscriptMetalRepresentable: TranscriptViewRepresentable {
                 var opened: Set<String> = []
                 _ = layout.reveal(itemID, expanding: &opened)
                 for key in opened where !document.expanded.contains(key) {
-                    if let edit = document.toggle(key) { view.replace(edit) }
+                    guard let edit = document.toggle(key) else { continue }
+                    self.document = document
+                    view.replace(edit)
                 }
-                self.document = document
             }
             view.markedRange = document.range(ofItem: itemID)
             if scrolls, let range = view.markedRange { view.reveal(range) }

@@ -52,6 +52,35 @@ final class AgentTranscriptMetalMobileTests: XCTestCase {
         print("[metal-shot] \(url.path)")
     }
 
+    /// 打开时第一帧就是完整的：工具行不先画成一排占位的灰点再换成字（2026-12-20 用户报，Mac 上的用例见
+    /// `AgentTranscriptFirstFrameTests`）。
+    func testOpeningDrawsToolRowsInTheFirstFrame() async throws {
+        MarkdownDocumentMetalLayer.readableForTests = true
+        defer { MarkdownDocumentMetalLayer.readableForTests = false }
+        let size = CGSize(width: 390, height: 700)
+        let (window, host) = MobileProbeWindow.make(size: size, rootView: Color.clear)
+        defer { window.isHidden = true }
+        let view = AgentTranscriptMetalView(frame: CGRect(origin: .zero, size: size))
+        host.view.addSubview(view)
+        let items = (0..<60).flatMap { index in
+            [AgentTranscriptItem(id: "a\(index)", kind: .assistantText("第 \(index) 步：看一下这个文件。")),
+             AgentTranscriptItem(id: "t\(index)", kind: .toolCall(AgentToolCall(
+                toolUseID: "t\(index)", name: "Bash", summary: "cat step-\(index).log",
+                result: AgentToolResult(toolUseID: "t\(index)", content: AgentClippedText("ok", limit: 100), isError: false,
+                                        imageCount: 0))))]
+        }
+        let document = AgentTranscriptDocument(rows: AgentTranscriptLayout(items: items).rows)
+        view.artLookup = { document.art(forAddress: $0) }
+        view.setMarkdown(document.markdown, isNewDocument: true, scrollsToEnd: true)
+        let first = try XCTUnwrap(MetalShot.ofFrameJustDrawn(view.canvasLayer), "挂上就该画了第一帧")
+        try await Task.sleep(for: .milliseconds(500))
+        await waitUntil { view.frameIsCurrent }
+        let last = try XCTUnwrap(MetalShot.ofFrameJustDrawn(view.canvasLayer))
+        XCTAssertTrue(view.isAtEnd, "打开没停在末尾")
+        XCTAssertGreaterThan(last.inkFraction(), 0.005, "得画出了字")
+        XCTAssertTrue(first.looksSame(as: last), "第一帧和停稳之后的不一样")
+    }
+
     func testOpensAtEndDrawsAndVoiceOverExpandsARow() async throws {
         MarkdownDocumentMetalLayer.readableForTests = true
         defer { MarkdownDocumentMetalLayer.readableForTests = false }

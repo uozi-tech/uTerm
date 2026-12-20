@@ -115,6 +115,20 @@ nonisolated struct MarkdownCoreHandle: @unchecked Sendable {
         return Self.clamped(target, top: page.top, height: page.height, viewHeight: viewHeight)
     }
 
+    /// 同 `revealTarget`，先把那时视口里的都排出来。核心问到哪一块才排到哪一块，命中那一段上下没排过的是估的高，
+    /// 里面的图也还没来要尺寸。
+    func layOutReveal(_ range: Range<Int>, sourceLength: Int, viewHeight: CGFloat) -> Double? {
+        guard let top = revealTarget(range, viewHeight: viewHeight) else { return nil }
+        // 一块至少几个字，往外一小步一小步地问；排过的问一次是微秒级。
+        let step = 64
+        var offset = range.lowerBound - step
+        while offset > 0, let place = place(of: offset..<offset + 1), place.bottom > top { offset -= step }
+        offset = range.upperBound + step
+        while offset < sourceLength, let place = place(of: offset..<offset + 1), place.top < top + viewHeight { offset += step }
+        // 上面的排准了，命中那一段会跟着挪。
+        return revealTarget(range, viewHeight: viewHeight)
+    }
+
     /// 第 `index` 个标题滚到顶上时视口的顶在哪（标题上面留一点空）。
     func headingTarget(_ index: Int, viewHeight: CGFloat) -> Double? {
         guard let top = headingTop(index) else { return nil }

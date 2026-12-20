@@ -148,7 +148,7 @@ final class MarkdownDocumentImages {
     func answer(columnWidth: CGFloat, appearance: MarkdownPlatformAppearance, hovered: (String) -> Bool) -> Bool {
         guard !isClosed else { return false }
         var length = 0, pixelWidth = 0, pixelHeight = 0
-        var sizes: [(address: String, size: CGSize, pixelsWide: Int)] = []
+        var sizes: [NewSize] = []
         while let bytes = mdcore_image_wanted(ctx, &length, &pixelWidth, &pixelHeight) {
             let address = String(decoding: UnsafeRawBufferPointer(start: bytes, count: length), as: UTF8.self)
             if let slots, let id = MarkdownDocumentSlot.id(fromAddress: address) {
@@ -170,13 +170,8 @@ final class MarkdownDocumentImages {
                     sizes.append((address, size, 0))
                     continue
                 }
-                let size = art.size(of: address, maxWidth: columnWidth)
-                guard let drawn = art.pixels(of: address, size: size, pixelWidth: pixelWidth, pixelHeight: pixelHeight,
-                                             appearance: appearance, hovered: hovered(address)) else { continue }
-                artPixels[address] = (pixelWidth, pixelHeight)
-                drawn.bytes.withUnsafeBytes { pixels in
-                    mdcore_set_image_pixels(ctx, bytes, length, pixels.baseAddress, pixelWidth, pixelHeight, drawn.bytesPerRow)
-                }
+                giveArt(address, size: art.size(of: address, maxWidth: columnWidth), pixelWidth: pixelWidth,
+                        pixelHeight: pixelHeight, appearance: appearance, hovered: hovered(address))
                 continue
             }
             if pixelWidth <= 0 || pixelHeight <= 0 {
@@ -195,6 +190,58 @@ final class MarkdownDocumentImages {
         guard !sizes.isEmpty else { return false }
         giveSizes(sizes)
         return true
+    }
+
+    /// 文档里马上要换上 `text` 这一段（接上新消息、流式、展开一行）：里面没见过的行内图先把尺寸和像素交给核心，那一行画出来的
+    /// 第一帧就是完整的，不先闪一个占位的灰点。一次换上很多行的只管头尾各 `preparedArtPerSide` 张（露出来的在头上或者在末尾），
+    /// 别的照旧等核心来要。
+    func prepareArt(in text: String, scale: Double, appearance: MarkdownPlatformAppearance, hovered: (String) -> Bool) {
+        guard !isClosed, let art = inlineArt, artColumnWidth > 0 else { return }
+        var fresh: [String] = []
+        for piece in text.components(separatedBy: "](").dropFirst() {
+            let address = String(piece.prefix { $0 != ")" && $0 != "\n" })
+            if artSizes[address] == nil, art.owns(address) { fresh.append(address) }
+        }
+        guard !fresh.isEmpty else { return }
+        fresh = fresh.prefix(Self.preparedArtPerSide) + fresh.dropFirst(Self.preparedArtPerSide).suffix(Self.preparedArtPerSide)
+        giveSizes(fresh.map { address in
+            let size = art.size(of: address, maxWidth: artColumnWidth)
+            artSizes[address] = size
+            return (address, size, 0)
+        })
+        drawArt(fresh, scale: scale, appearance: appearance, hovered: hovered)
+    }
+
+    private static let preparedArtPerSide = 15
+
+    /// 给过尺寸、还没画过的这几张行内图画好交给核心，不等它画过一帧再来要：没有像素的图画出来是一个灰框。
+    /// 像素数照核心自己会要的算（`image_show`：宽向上取整，高按比例）。
+    func drawArt(_ addresses: [String], scale: Double, appearance: MarkdownPlatformAppearance, hovered: (String) -> Bool) {
+        for address in addresses where artPixels[address] == nil {
+            guard !isClosed, let size = artSizes[address], size.width > 0, size.height > 0 else { continue }
+            let width = (size.width * scale).rounded(.up)
+            giveArt(address, size: size, pixelWidth: Int(width), pixelHeight: max(Int((width * size.height / size.width).rounded()), 1),
+                    appearance: appearance, hovered: hovered(address))
+        }
+    }
+
+    private func giveArt(_ address: String, size: CGSize, pixelWidth: Int, pixelHeight: Int,
+                         appearance: MarkdownPlatformAppearance, hovered: Bool) {
+        guard let drawn = inlineArt?.pixels(of: address, size: size, pixelWidth: pixelWidth, pixelHeight: pixelHeight,
+                                            appearance: appearance, hovered: hovered) else { return }
+        artPixels[address] = (pixelWidth, pixelHeight)
+        Self.withBytes(of: address) { name, length in
+            drawn.bytes.withUnsafeBytes { pixels in
+                mdcore_set_image_pixels(ctx, name, length, pixels.baseAddress, pixelWidth, pixelHeight, drawn.bytesPerRow)
+            }
+        }
+    }
+
+    private static func withBytes<T>(of address: String, _ body: (UnsafePointer<CChar>?, Int) -> T) -> T {
+        var address = address
+        return address.withUTF8 { bytes in
+            bytes.withMemoryRebound(to: CChar.self) { body($0.baseAddress, $0.count) }
+        }
     }
 
     /// 要交给核心的一张图的新尺寸（`pixelsWide` 见 `mdcore_image_size`）。
@@ -240,11 +287,8 @@ final class MarkdownDocumentImages {
 
     /// 上一帧里这张图在视口里。
     private func isShown(_ address: String) -> Bool {
-        var address = address
         var width = 0, height = 0
-        return address.withUTF8 { bytes in
-            bytes.withMemoryRebound(to: CChar.self) { mdcore_image_shown(ctx, $0.baseAddress, $0.count, &width, &height) }
-        }
+        return Self.withBytes(of: address) { mdcore_image_shown(ctx, $0, $1, &width, &height) }
     }
 
     /// 把 `refit` 算好的尺寸交给核心（核心已经按新宽排过之后）。
@@ -264,7 +308,7 @@ final class MarkdownDocumentImages {
         giveSizes(sizes.map { ($0.address, $0.size, 1) })
     }
 
-    private func giveSizes(_ sizes: [(address: String, size: CGSize, pixelsWide: Int)]) {
+    private func giveSizes(_ sizes: [NewSize]) {
         let names = sizes.map { strdup($0.address) }
         defer { names.forEach { free($0) } }
         let answers = zip(sizes, names).map { entry, name in
@@ -306,14 +350,9 @@ final class MarkdownDocumentImages {
             guard let self, !isClosed, generation == self.generation else { return }
             rendering.remove(key)
             guard let drawn else { return }
-            var name = address
-            name.makeContiguousUTF8()
-            name.withUTF8 { bytes in
-                bytes.withMemoryRebound(to: CChar.self) { chars in
-                    drawn.bytes.withUnsafeBytes { pixels in
-                        mdcore_set_image_pixels(ctx, chars.baseAddress, chars.count, pixels.baseAddress, pixelWidth, pixelHeight,
-                                                drawn.bytesPerRow)
-                    }
+            Self.withBytes(of: address) { name, length in
+                drawn.bytes.withUnsafeBytes { pixels in
+                    mdcore_set_image_pixels(ctx, name, length, pixels.baseAddress, pixelWidth, pixelHeight, drawn.bytesPerRow)
                 }
             }
             onPixels?()
@@ -346,14 +385,9 @@ final class MarkdownDocumentImages {
         let size = art.size(of: address, maxWidth: artColumnWidth)
         guard let drawn = art.pixels(of: address, size: size, pixelWidth: pixels.width, pixelHeight: pixels.height,
                                      appearance: appearance, hovered: hovered) else { return false }
-        var name = address
-        name.makeContiguousUTF8()
-        name.withUTF8 { bytes in
-            bytes.withMemoryRebound(to: CChar.self) { chars in
-                drawn.bytes.withUnsafeBytes { buffer in
-                    mdcore_set_image_frame(ctx, chars.baseAddress, chars.count, buffer.baseAddress, pixels.width,
-                                           pixels.height, drawn.bytesPerRow)
-                }
+        Self.withBytes(of: address) { name, length in
+            drawn.bytes.withUnsafeBytes { buffer in
+                mdcore_set_image_frame(ctx, name, length, buffer.baseAddress, pixels.width, pixels.height, drawn.bytesPerRow)
             }
         }
         return true
