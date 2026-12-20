@@ -469,10 +469,10 @@ final class RemoteWindowProxyHub {
 
         session.onMenuRootUpdate = { [weak proxy] snap in
             guard let proxy, !proxy.closed else { return }
-            let dto = WindowProxyWire.MenuSnapshotDTO(
+            let dto = RemoteDesktopMenuSnapshot(
                 appName: snap.appName.isEmpty ? proxy.appName : snap.appName,
                 path: nil,
-                items: snap.items.map(Self.toDTO)
+                items: snap.items
             )
             if let data = try? JSONEncoder().encode(dto) {
                 proxy.send(kind: .menuSnapshot, windowID: 0, payload: data)
@@ -481,11 +481,7 @@ final class RemoteWindowProxyHub {
 
         session.onMenuSubmenuUpdate = { [weak proxy] path, items in
             guard let proxy, !proxy.closed else { return }
-            let dto = WindowProxyWire.MenuSnapshotDTO(
-                appName: proxy.appName,
-                path: path,
-                items: items.map(Self.toDTO)
-            )
+            let dto = RemoteDesktopMenuSnapshot(appName: proxy.appName, path: path, items: items)
             if let data = try? JSONEncoder().encode(dto) {
                 proxy.send(kind: .menuSnapshot, windowID: 0, payload: data)
             }
@@ -493,10 +489,7 @@ final class RemoteWindowProxyHub {
 
         session.onCursorImageUpdate = { [weak proxy] cur in
             guard let proxy, !proxy.closed else { return }
-            let dto = WindowProxyWire.Cursor(
-                png: cur.png, width: cur.width, height: cur.height, hotX: cur.hotX, hotY: cur.hotY
-            )
-            if let data = try? JSONEncoder().encode(dto) {
+            if let data = try? JSONEncoder().encode(cur) {
                 proxy.send(kind: .cursorImage, windowID: windowID, payload: data)
             }
         }
@@ -629,19 +622,13 @@ final class RemoteWindowProxyHub {
                 }
                 if proxy.activeWindowID == windowID, let snap = s.menuSnapshot, snap != lastMenu {
                     lastMenu = snap
-                    let dto = WindowProxyWire.MenuSnapshotDTO(
-                        appName: snap.appName, path: snap.path, items: snap.items.map(Self.toDTO)
-                    )
-                    if let data = try? JSONEncoder().encode(dto) {
+                    if let data = try? JSONEncoder().encode(snap) {
                         proxy.send(kind: .menuSnapshot, windowID: 0, payload: data)
                     }
                 }
                 if let cur = s.cursorImage, cur != lastCursor {
                     lastCursor = cur
-                    let dto = WindowProxyWire.Cursor(
-                        png: cur.png, width: cur.width, height: cur.height, hotX: cur.hotX, hotY: cur.hotY
-                    )
-                    if let data = try? JSONEncoder().encode(dto) {
+                    if let data = try? JSONEncoder().encode(cur) {
                         proxy.send(kind: .cursorImage, windowID: windowID, payload: data)
                     }
                 }
@@ -1023,10 +1010,10 @@ final class RemoteWindowProxyHub {
                                 proxy.activeWindowID = windowID
                                 if let binding = proxy.windows[windowID] {
                                     if let snap = binding.session.menuSnapshot {
-                                        let dto = WindowProxyWire.MenuSnapshotDTO(
+                                        let dto = RemoteDesktopMenuSnapshot(
                                             appName: snap.appName.isEmpty ? proxy.appName : snap.appName,
                                             path: nil,
-                                            items: snap.items.map(Self.toDTO)
+                                            items: snap.items
                                         )
                                         if let data = try? JSONEncoder().encode(dto) {
                                             proxy.send(kind: .menuSnapshot, windowID: 0, payload: data)
@@ -1135,20 +1122,6 @@ final class RemoteWindowProxyHub {
     }
 
     // MARK: - 转换辅助
-
-    private nonisolated static func toDTO(_ item: RemoteDesktopMenuItem) -> WindowProxyWire.MenuItemDTO {
-        WindowProxyWire.MenuItemDTO(
-            title: item.title,
-            path: item.path,
-            enabled: item.enabled,
-            isSeparator: item.isSeparator,
-            checked: item.checked,
-            keyEquivalent: item.keyEquivalent,
-            modifiers: item.modifiers,
-            hasSubmenu: item.hasSubmenu,
-            children: item.children?.map(toDTO)
-        )
-    }
 
     nonisolated static func toDesktopInput(_ event: WindowProxyWire.InputEvent) -> RemoteDesktopInput {
         switch event {

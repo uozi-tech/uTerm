@@ -10,52 +10,40 @@ struct VPNFormSheet: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.mAccent) private var accent
 
-    @State private var draft = VPNDraft()
-    @State private var original: VPNDraft?
-    @State private var testID = UUID()
-    @State private var testTask: Task<Void, Never>?
-    @State private var testGeneration = 0
-    @State private var testInFlight = false
-    @State private var testResult: (ok: Bool, message: String)?
-    @State private var approval = VPNCertificateApproval()
-    @State private var importing: ImportTarget?
-    @State private var importError: String?
-    @State private var saveError: VPNDraftSaveError?
+    @State private var model = VPNFormModel()
     @State private var confirmingDelete = false
-
-    private enum ImportTarget { case client, authority }
 
     var body: some View {
         NavigationStack {
             ScrollView {
                 VStack(spacing: 22) {
                     MInsetGroup(header: String(localized: "类型")) {
-                        Picker(String(localized: "类型"), selection: $draft.kind) {
+                        Picker(String(localized: "类型"), selection: $model.draft.kind) {
                             ForEach(VPNKind.allCases, id: \.self) { Text($0.label).tag($0) }
                         }
                         .pickerStyle(.menu)
                         .tint(accent)
                         .padding(.horizontal, 6).padding(.vertical, 4)
                         MRowDivider()
-                        Text(draft.kind.detail)
+                        Text(model.draft.kind.detail)
                             .font(M.sans(12.5)).foregroundStyle(M.text3)
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .padding(.horizontal, 14).padding(.vertical, 10)
                     }
 
                     MInsetGroup(header: String(localized: "服务器")) {
-                        input(String(localized: "名称", comment: "VPN 名称"), String(localized: "例如：公司 VPN"), $draft.name,
+                        input(String(localized: "名称", comment: "VPN 名称"), String(localized: "例如：公司 VPN"), $model.draft.name,
                               autocap: .sentences)
-                        input(String(localized: "服务器地址"), "vpn.example.com", $draft.server,
-                              last: draft.kind == .ciscoIPSec)
-                        if draft.kind != .ciscoIPSec {
-                            input(String(localized: "服务器标识"), String(localized: "可选"), $draft.remoteIdentifier, last: true)
+                        input(String(localized: "服务器地址"), "vpn.example.com", $model.draft.server,
+                              last: model.draft.kind == .ciscoIPSec)
+                        if model.draft.kind != .ciscoIPSec {
+                            input(String(localized: "服务器标识"), String(localized: "可选"), $model.draft.remoteIdentifier, last: true)
                         }
                     }
 
                     credentialGroup
 
-                    if draft.serverUsesCertificate { trustGroup }
+                    if model.draft.serverUsesCertificate { trustGroup }
 
                     testGroup
 
@@ -77,37 +65,33 @@ struct VPNFormSheet: View {
                     Button("取消") { dismiss() }
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("保存") { save() }.disabled(!draft.isValid).fontWeight(.semibold)
+                    Button("保存") {
+                        if model.save(to: vpn, context: context) { dismiss() }
+                    }
+                    .disabled(!model.draft.isValid).fontWeight(.semibold)
                 }
             }
         }
-        .onAppear(perform: load)
-        .onDisappear {
-            testTask?.cancel()
-            approval.answer(false)
+        .onAppear { model.load(from: vpn) }
+        .onDisappear { model.cleanup() }
+        .fileImporter(isPresented: Binding(get: { model.importing != nil }, set: { if !$0 { model.importing = nil } }),
+                      allowedContentTypes: model.allowedImportTypes) { result in
+            model.handleImport(result)
         }
-        .fileImporter(isPresented: Binding(get: { importing != nil }, set: { if !$0 { importing = nil } }),
-                      allowedContentTypes: importing == .authority ? VPNCertificateFile.authorityTypes
-                                                                   : VPNCertificateFile.clientTypes) { result in
-            handleImport(result)
-        }
-        .alert("信任这台服务器的证书？", item: Binding(get: { approval.request }, set: { _ in })) { request in
-            Button("信任") {
-                draft.pinnedFingerprints.insert(request.problem.fingerprintKey)
-                approval.answer(true)
-            }
-            Button("取消", role: .cancel) { approval.answer(false) }
+        .alert("信任这台服务器的证书？", item: Binding(get: { model.approval.request }, set: { _ in })) { request in
+            Button("信任") { model.approveServerCertificate(request) }
+            Button("取消", role: .cancel) { model.rejectServerCertificate() }
         } message: { request in
             Text(request.problem.explanation)
         }
-        .alert("导入失败", isPresented: Binding(get: { importError != nil }, set: { if !$0 { importError = nil } })) {
-            Button("好") { importError = nil }
+        .alert("导入失败", isPresented: Binding(get: { model.importError != nil }, set: { if !$0 { model.importError = nil } })) {
+            Button("好") { model.importError = nil }
         } message: {
-            Text(importError ?? "")
+            Text(model.importError ?? "")
         }
-        .alert("保存失败", item: $saveError) { error in
+        .alert("保存失败", item: $model.saveError) { error in
             Button("好") {
-                saveError = nil
+                model.saveError = nil
                 if error.profileWasSaved { dismiss() }
             }
         } message: { error in
@@ -126,30 +110,30 @@ struct VPNFormSheet: View {
 
     @ViewBuilder private var credentialGroup: some View {
         MInsetGroup(header: String(localized: "登录")) {
-            switch draft.kind {
+            switch model.draft.kind {
             case .ikev2SharedSecret:
-                secure(String(localized: "共享密钥"), $draft.sharedSecret)
-                input(String(localized: "本机标识"), String(localized: "可选"), $draft.localIdentifier, last: true)
+                secure(String(localized: "共享密钥"), $model.draft.sharedSecret)
+                input(String(localized: "本机标识"), String(localized: "可选"), $model.draft.localIdentifier, last: true)
             case .ikev2Password:
-                input(String(localized: "用户名"), "alice", $draft.username)
-                secure(String(localized: "密码"), $draft.password)
-                secure(String(localized: "共享密钥"), $draft.sharedSecret,
+                input(String(localized: "用户名"), "alice", $model.draft.username)
+                secure(String(localized: "密码"), $model.draft.password)
+                secure(String(localized: "共享密钥"), $model.draft.sharedSecret,
                        placeholder: String(localized: "可选（如 FortiGate）"))
-                input(String(localized: "本机标识"), String(localized: "可选，默认用用户名"), $draft.localIdentifier, last: true)
+                input(String(localized: "本机标识"), String(localized: "可选，默认用用户名"), $model.draft.localIdentifier, last: true)
             case .ikev2Certificate:
                 MInsetRow(label: String(localized: "客户端证书"),
-                          sub: draft.certificate == nil ? String(localized: "未导入（带私钥的 .p12）") : String(localized: "已导入"),
-                          trailing: Text(draft.certificate == nil ? "导入" : "替换").font(M.sans(15)).foregroundStyle(accent),
-                          onTap: { importing = .client })
-                secure(String(localized: "证书密码"), $draft.certificatePassword)
-                input(String(localized: "本机标识"), String(localized: "可选，默认用证书的主题"), $draft.localIdentifier, last: true)
+                          sub: model.draft.certificate == nil ? String(localized: "未导入（带私钥的 .p12）") : String(localized: "已导入"),
+                          trailing: Text(model.draft.certificate == nil ? "导入" : "替换").font(M.sans(15)).foregroundStyle(accent),
+                          onTap: { model.importing = .client })
+                secure(String(localized: "证书密码"), $model.draft.certificatePassword)
+                input(String(localized: "本机标识"), String(localized: "可选，默认用证书的主题"), $model.draft.localIdentifier, last: true)
             case .ciscoIPSec:
-                input(String(localized: "组名"), String(localized: "可选，留空走 Main Mode"), $draft.localIdentifier)
-                secure(String(localized: "组密码"), $draft.sharedSecret)
-                input(String(localized: "用户名"), String(localized: "可选（XAuth）"), $draft.username,
-                      last: draft.trimmedUsername.isEmpty)
-                if !draft.trimmedUsername.isEmpty {
-                    secure(String(localized: "密码"), $draft.password, last: true)
+                input(String(localized: "组名"), String(localized: "可选，留空走 Main Mode"), $model.draft.localIdentifier)
+                secure(String(localized: "组密码"), $model.draft.sharedSecret)
+                input(String(localized: "用户名"), String(localized: "可选（XAuth）"), $model.draft.username,
+                      last: model.draft.trimmedUsername.isEmpty)
+                if !model.draft.trimmedUsername.isEmpty {
+                    secure(String(localized: "密码"), $model.draft.password, last: true)
                 }
             }
         }
@@ -159,38 +143,38 @@ struct VPNFormSheet: View {
         MInsetGroup(header: String(localized: "服务器证书"),
                     footer: String(localized: "证书非公共机构签发时，导入其根证书，或在「测试连接」中核对后信任。")) {
             MInsetRow(label: String(localized: "根证书"),
-                      sub: draft.trustedCertificate.flatMap(VPNCertificateSummary.subject(der:))
+                      sub: model.draft.trustedCertificate.flatMap(VPNCertificateSummary.subject(der:))
                           ?? String(localized: "使用系统信任的证书"),
-                      last: draft.trustedCertificate == nil && draft.pinnedFingerprints.isEmpty,
-                      trailing: Text(draft.trustedCertificate == nil ? "导入" : "替换").font(M.sans(15)).foregroundStyle(accent),
-                      onTap: { importing = .authority })
-            if draft.trustedCertificate != nil {
+                      last: model.draft.trustedCertificate == nil && model.draft.pinnedFingerprints.isEmpty,
+                      trailing: Text(model.draft.trustedCertificate == nil ? "导入" : "替换").font(M.sans(15)).foregroundStyle(accent),
+                      onTap: { model.importing = .authority })
+            if model.draft.trustedCertificate != nil {
                 MInsetRow(label: String(localized: "移除根证书"), danger: true,
-                          last: draft.pinnedFingerprints.isEmpty,
-                          onTap: { draft.trustedCertificate = nil })
+                          last: model.draft.pinnedFingerprints.isEmpty,
+                          onTap: { model.draft.trustedCertificate = nil })
             }
-            if !draft.pinnedFingerprints.isEmpty {
-                MInsetRow(label: String(localized: "已信任 \(draft.pinnedFingerprints.count) 张服务器证书"),
+            if !model.draft.pinnedFingerprints.isEmpty {
+                MInsetRow(label: String(localized: "已信任 \(model.draft.pinnedFingerprints.count) 张服务器证书"),
                           last: true, trailing: Text("清除").font(M.sans(15)).foregroundStyle(M.danger),
-                          onTap: { draft.pinnedFingerprints = [] })
+                          onTap: { model.draft.pinnedFingerprints = [] })
             }
         }
     }
 
     private var testGroup: some View {
-        MInsetGroup(footer: draft.missingField) {
+        MInsetGroup(footer: model.draft.missingField) {
             HStack(spacing: 10) {
                 Button {
-                    if testInFlight { cancelTest() } else { startTest() }
+                    model.toggleTest()
                 } label: {
-                    Text(testInFlight ? "取消测试" : "测试连接").font(M.sans(15)).foregroundStyle(accent)
+                    Text(model.testInFlight ? "取消测试" : "测试连接").font(M.sans(15)).foregroundStyle(accent)
                 }
-                .disabled(!testInFlight && !draft.isValid)
+                .disabled(!model.testInFlight && !model.draft.isValid)
                 Spacer()
-                if testInFlight { ProgressView() }
+                if model.testInFlight { ProgressView() }
             }
             .padding(.horizontal, 14).padding(.vertical, 12)
-            if let result = testResult {
+            if let result = model.testResult {
                 MRowDivider()
                 Label(result.message, systemImage: result.ok ? "checkmark.circle.fill" : "xmark.octagon.fill")
                     .font(M.sans(13)).foregroundStyle(result.ok ? M.success : M.danger)
@@ -238,70 +222,5 @@ struct VPNFormSheet: View {
             .padding(.horizontal, 14).padding(.vertical, 12)
             if !last { MRowDivider() }
         }
-    }
-
-    // MARK: - 动作
-
-    private func load() {
-        guard let vpn else { return }
-        draft = VPNDraft(from: vpn)
-        original = draft
-        testID = vpn.id
-    }
-
-    private func save() {
-        do {
-            try draft.save(original: original, to: vpn, context: context)
-            dismiss()
-        } catch {
-            saveError = error
-        }
-    }
-
-    private func handleImport(_ result: Result<URL, Error>) {
-        let target = importing
-        importing = nil
-        guard case .success(let url) = result else { return }
-        do {
-            switch target {
-            case .client: draft.certificate = try VPNCertificateFile.read(url)
-            case .authority: draft.trustedCertificate = try VPNCertificateFile.readAuthority(url)
-            case nil: break
-            }
-        } catch {
-            importError = FriendlyError.describe(error)
-        }
-    }
-
-    private func startTest() {
-        testGeneration &+= 1
-        let generation = testGeneration
-        testResult = nil
-        testInFlight = true
-        let snapshot = draft.snapshot(id: testID)
-        let secrets = draft.secretReader
-        let approver = approval.approver
-        testTask = Task {
-            let outcome: (Bool, String)
-            do {
-                outcome = (true, try await VPNTester.run(snapshot, secrets: secrets, approve: approver).message)
-            } catch let error as VPNConnectError {
-                outcome = (false, error.detail)
-            } catch {
-                outcome = (false, FriendlyError.describe(error))
-            }
-            guard generation == testGeneration, !Task.isCancelled else { return }
-            testInFlight = false
-            testResult = outcome
-        }
-    }
-
-    private func cancelTest() {
-        testGeneration &+= 1
-        testTask?.cancel()
-        testTask = nil
-        approval.answer(false)
-        testInFlight = false
-        testResult = nil
     }
 }

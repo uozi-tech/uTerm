@@ -592,102 +592,22 @@ nonisolated final class ShellAgentServer: NSObject, NSXPCListenerDelegate, Local
         }
     }
 
-    /// 跑一个只读探测命令并收标准输出（带总时长上限）。
-    ///
-    /// 本进程把 `SIGCHLD` 设成了忽略（防止 holder 留僵尸），不能靠 `Process.waitUntilExit()` / `waitpid`：
-    /// 用 `posix_spawn` + 管道读到 EOF + `RemoteFileService.ExitWatch`（kqueue `NOTE_EXITSTATUS`），超时则整组 `SIGKILL`。
+    /// 跑一个只读探测命令并收标准输出（带总时长上限）。复用 `RemoteFileService.spawn`（`posix_spawn` + kqueue `ExitWatch`）。
     private static func runProbeCommand(_ executable: String, arguments: [String], timeout: TimeInterval) -> String? {
-        var pipeEnds: [Int32] = [-1, -1]
-        guard pipe(&pipeEnds) == 0 else { return nil }
-        let readEnd = pipeEnds[0]
-        let writeEnd = pipeEnds[1]
-        defer { close(readEnd) }
-        _ = fcntl(readEnd, F_SETFD, FD_CLOEXEC)
-        _ = fcntl(readEnd, F_SETFL, O_NONBLOCK)
-
-        var attributes: posix_spawnattr_t?
-        posix_spawnattr_init(&attributes)
-        defer { posix_spawnattr_destroy(&attributes) }
-        var noSignals = sigset_t()
-        sigemptyset(&noSignals)
-        var allSignals = sigset_t()
-        sigfillset(&allSignals)
-        posix_spawnattr_setsigmask(&attributes, &noSignals)
-        posix_spawnattr_setsigdefault(&attributes, &allSignals)
-        posix_spawnattr_setflags(&attributes, Int16(POSIX_SPAWN_SETSID | POSIX_SPAWN_CLOEXEC_DEFAULT
-            | POSIX_SPAWN_SETSIGMASK | POSIX_SPAWN_SETSIGDEF | POSIX_SPAWN_START_SUSPENDED))
-
-        var actions: posix_spawn_file_actions_t?
-        posix_spawn_file_actions_init(&actions)
-        defer { posix_spawn_file_actions_destroy(&actions) }
-        posix_spawn_file_actions_addopen(&actions, 0, "/dev/null", O_RDONLY, 0)
-        posix_spawn_file_actions_adddup2(&actions, writeEnd, 1)
-        posix_spawn_file_actions_addopen(&actions, 2, "/dev/null", O_WRONLY, 0)
-
-        let argv = [executable] + arguments
-        let cArguments = argv.map { strdup($0) } + [nil]
-        let cEnvironment = RemoteFileService.defaultEnvironment().map { strdup($0) } + [nil]
-        defer {
-            cArguments.forEach { free($0) }
-            cEnvironment.forEach { free($0) }
-        }
-
-        var pid: pid_t = 0
-        let spawned = posix_spawn(&pid, executable, &actions, &attributes, cArguments, cEnvironment)
-        close(writeEnd)
-        guard spawned == 0 else { return nil }
-
-        let watch = RemoteFileService.ExitWatch(pid)
-        defer { watch.close() }
-        kill(pid, SIGCONT)
-
-        let deadline = Date().addingTimeInterval(timeout)
-        let maxBytes = 256 * 1024
-        var output = Data()
-        var buffer = [UInt8](repeating: 0, count: 16 * 1024)
-        var timedOut = false
-        var status: Int32 = 0
-        var exited = false
-        var exitedAt: Date?
-
-        while true {
-            let remaining = deadline.timeIntervalSinceNow
-            if remaining <= 0 {
-                timedOut = true
-                break
-            }
-            var descriptor = pollfd(fd: readEnd, events: Int16(POLLIN), revents: 0)
-            let waitMs = Int32(max(1, min(100, Int(remaining * 1000))))
-            let ready = poll(&descriptor, 1, waitMs)
-            if ready > 0 {
-                let got = Darwin.read(readEnd, &buffer, buffer.count)
-                if got > 0 {
-                    if output.count < maxBytes {
-                        output.append(contentsOf: buffer[0..<min(got, maxBytes - output.count)])
-                    }
-                    continue
-                }
-                if got == 0 { break }
-                if errno != EAGAIN, errno != EINTR { break }
-            }
-            if !exited, watch.exited(status: &status) {
-                exited = true
-                exitedAt = Date()
-            }
-            if let exitedAt, Date().timeIntervalSince(exitedAt) > 0.2 { break }
-        }
-
-        if timedOut {
-            if !exited {
-                kill(-pid, SIGKILL)
-                _ = watch.exited(status: &status, wait: 0.2)
-            }
+        guard let spawned = try? RemoteFileService.spawn(
+            executable: executable,
+            arguments: [executable] + arguments,
+            directory: nil,
+            idleSeconds: timeout,
+            maxDuration: timeout,
+            maxBytes: 256 * 1024,
+            mergeStderr: false,
+            outputRetention: .head,
+            terminateGraceSeconds: 0
+        ), !spawned.result.timedOut else {
             return nil
         }
-        if !exited {
-            _ = watch.exited(status: &status, wait: 0.2)
-        }
-        return String(decoding: output, as: UTF8.self)
+        return String(decoding: spawned.output, as: UTF8.self)
     }
 
     func openSession(namespace: String, id: String, directory shellDirectory: String?, columns: Int, rows: Int, ownsResponsibility: Bool,

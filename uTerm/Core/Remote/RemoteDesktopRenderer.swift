@@ -23,9 +23,7 @@ nonisolated final class RemoteDesktopMetalPresenter: @unchecked Sendable {
     let layer: CAMetalLayer
     private let device: MTLDevice
     private let commandQueue: MTLCommandQueue
-    private let lanczosHState: MTLComputePipelineState?
-    private let lanczosVBGRAState: MTLRenderPipelineState?
-    private let lanczosV10BitState: MTLRenderPipelineState?
+    private let lanczos: RemoteLanczosMetalPipelines
 
     private let lock = NSLock()
     private var currentSize = CGSize.zero
@@ -37,127 +35,12 @@ nonisolated final class RemoteDesktopMetalPresenter: @unchecked Sendable {
     // 仅在渲染线程访问（由 RemoteDesktopPresenter 串行队列保护）
     private var intermediateTex: MTLTexture?
 
-    private static let shaderSource = """
-    #include <metal_stdlib>
-    using namespace metal;
-
-    struct LanczosParams {
-        uint srcW;
-        uint srcH;
-        uint dstW;
-        uint dstH;
-    };
-
-    static inline float3 srgbToLinear(float3 c) {
-        c = clamp(c, 0.0f, 1.0f);
-        float3 low = c / 12.92f;
-        float3 high = fast::powr((c + 0.055f) / 1.055f, 2.4f);
-        return select(high, low, c <= 0.04045f);
-    }
-
-    static inline float3 linearToSrgb(float3 l) {
-        l = clamp(l, 0.0f, 1.0f);
-        float3 low = l * 12.92f;
-        float3 high = 1.055f * fast::powr(l, 1.0f / 2.4f) - 0.055f;
-        return select(high, low, l <= 0.0031308f);
-    }
-
-    static inline float lanczos3(float x) {
-        float ax = fabs(x);
-        if (ax < 1e-6f) return 1.0f;
-        if (ax >= 3.0f) return 0.0f;
-        float pix = 3.14159265359f * ax;
-        float pix3 = pix / 3.0f;
-        return (fast::sin(pix) / pix) * (fast::sin(pix3) / pix3);
-    }
-
-    kernel void rdmaLanczos3H(texture2d<float, access::read> src [[texture(0)]],
-                              texture2d<half, access::write> dst [[texture(1)]],
-                              constant LanczosParams &p [[buffer(0)]],
-                              uint2 gid [[thread_position_in_grid]]) {
-        if (gid.x >= p.dstW || gid.y >= p.srcH) return;
-        float scale = max(1.0f, float(p.srcW) / float(p.dstW));
-        float support = 3.0f * scale;
-        float center = (float(gid.x) + 0.5f) * (float(p.srcW) / float(p.dstW)) - 0.5f;
-        int startX = max(0, int(floor(center - support)));
-        int endX = min(int(p.srcW) - 1, int(ceil(center + support)));
-        float3 sum = float3(0.0f);
-        float wsum = 0.0f;
-        for (int ix = startX; ix <= endX; ix++) {
-            float w = lanczos3((float(ix) - center) / scale);
-            float3 lin = srgbToLinear(src.read(uint2(uint(ix), gid.y)).rgb);
-            sum += lin * w;
-            wsum += w;
-        }
-        float3 outLin = (wsum > 1e-6f) ? (sum / wsum) : float3(0.0f);
-        dst.write(half4(half3(outLin), 1.0h), gid);
-    }
-
-    struct FullscreenOut {
-        float4 pos [[position]];
-    };
-
-    vertex FullscreenOut rdmaFullscreenVert(uint vid [[vertex_id]]) {
-        float2 pos[3] = { float2(-1.0f, -1.0f), float2(3.0f, -1.0f), float2(-1.0f, 3.0f) };
-        FullscreenOut out;
-        out.pos = float4(pos[vid], 0.0f, 1.0f);
-        return out;
-    }
-
-    fragment float4 rdmaLanczos3VFrag(FullscreenOut in [[stage_in]],
-                                      texture2d<half, access::read> midTex [[texture(0)]],
-                                      constant LanczosParams &p [[buffer(0)]]) {
-        uint x = min(uint(in.pos.x), p.dstW - 1);
-        uint y = min(uint(in.pos.y), p.dstH - 1);
-        float scale = max(1.0f, float(p.srcH) / float(p.dstH));
-        float support = 3.0f * scale;
-        float center = (float(y) + 0.5f) * (float(p.srcH) / float(p.dstH)) - 0.5f;
-        int startY = max(0, int(floor(center - support)));
-        int endY = min(int(p.srcH) - 1, int(ceil(center + support)));
-        float3 sum = float3(0.0f);
-        float wsum = 0.0f;
-        for (int iy = startY; iy <= endY; iy++) {
-            float w = lanczos3((float(iy) - center) / scale);
-            float3 lin = float3(midTex.read(uint2(x, uint(iy))).rgb);
-            sum += lin * w;
-            wsum += w;
-        }
-        float3 lin = (wsum > 1e-6f) ? (sum / wsum) : float3(0.0f);
-        return float4(linearToSrgb(lin), 1.0f);
-    }
-    """
-
-    private struct LanczosParams {
-        var srcW: UInt32
-        var srcH: UInt32
-        var dstW: UInt32
-        var dstH: UInt32
-    }
-
     init?() {
         guard let device = MTLCreateSystemDefaultDevice(),
               let queue = device.makeCommandQueue() else { return nil }
         self.device = device
         self.commandQueue = queue
-        if let lib = try? device.makeLibrary(source: Self.shaderSource, options: nil),
-           let hFn = lib.makeFunction(name: "rdmaLanczos3H"),
-           let vFn = lib.makeFunction(name: "rdmaFullscreenVert"),
-           let fFn = lib.makeFunction(name: "rdmaLanczos3VFrag") {
-            self.lanczosHState = try? device.makeComputePipelineState(function: hFn)
-            func makeRender(format: MTLPixelFormat) -> MTLRenderPipelineState? {
-                let d = MTLRenderPipelineDescriptor()
-                d.vertexFunction = vFn
-                d.fragmentFunction = fFn
-                d.colorAttachments[0].pixelFormat = format
-                return try? device.makeRenderPipelineState(descriptor: d)
-            }
-            self.lanczosVBGRAState = makeRender(format: .bgra8Unorm)
-            self.lanczosV10BitState = makeRender(format: .bgr10a2Unorm)
-        } else {
-            self.lanczosHState = nil
-            self.lanczosVBGRAState = nil
-            self.lanczosV10BitState = nil
-        }
+        self.lanczos = RemoteLanczosMetalPipelines(device: device)
 
         let metalLayer = CAMetalLayer()
         metalLayer.device = device
@@ -199,11 +82,7 @@ nonisolated final class RemoteDesktopMetalPresenter: @unchecked Sendable {
     }
 
     static func metalPixelFormat(for cvFormat: OSType) -> MTLPixelFormat? {
-        switch cvFormat {
-        case kCVPixelFormatType_32BGRA: return .bgra8Unorm
-        case kCVPixelFormatType_ARGB2101010LEPacked: return .bgr10a2Unorm
-        default: return nil
-        }
+        RemoteLanczosMetalPipelines.metalPixelFormat(for: cvFormat)
     }
 
     /// 决定输出 drawable 的物理像素尺寸与是否启用线性光 Lanczos-3 缩小。
@@ -241,8 +120,7 @@ nonisolated final class RemoteDesktopMetalPresenter: @unchecked Sendable {
             return false
         }
 
-        let renderPipe = pixelFormat == .bgr10a2Unorm ? lanczosV10BitState : lanczosVBGRAState
-        let canLanczos = lanczosHState != nil && renderPipe != nil
+        let canLanczos = lanczos.canLanczos(for: pixelFormat)
         let targetPixels = lock.withLock { desiredTargetPixels }
         let plan = Self.resolveOutputSize(srcWidth: srcWidth, srcHeight: srcHeight,
                                           targetPixels: targetPixels, canLanczos: canLanczos)
@@ -277,66 +155,24 @@ nonisolated final class RemoteDesktopMetalPresenter: @unchecked Sendable {
         }
         guard let cmd = commandQueue.makeCommandBuffer() else { return false }
 
-        if plan.usesLanczos, let hState = lanczosHState, let vState = renderPipe {
-            guard let mid = ensureIntermediateTexture(width: outWidth, height: srcHeight) else {
-                return false
-            }
-            var params = LanczosParams(srcW: UInt32(srcWidth), srcH: UInt32(srcHeight),
-                                       dstW: UInt32(outWidth), dstH: UInt32(outHeight))
-            // Pass 1: 水平线性光 Lanczos-3 (srcW×srcH -> outW×srcH, rgba16Float)
-            if let ce = cmd.makeComputeCommandEncoder() {
-                ce.setComputePipelineState(hState)
-                ce.setTexture(srcTexture, index: 0)
-                ce.setTexture(mid, index: 1)
-                ce.setBytes(&params, length: MemoryLayout<LanczosParams>.stride, index: 0)
-                let tg = MTLSize(width: 16, height: 16, depth: 1)
-                let grid = MTLSize(width: (outWidth + 15) / 16, height: (srcHeight + 15) / 16, depth: 1)
-                ce.dispatchThreadgroups(grid, threadsPerThreadgroup: tg)
-                ce.endEncoding()
-            } else {
-                return false
-            }
-            // Pass 2: 垂直线性光 Lanczos-3 + Display P3 TRC 编码直接写入 drawable
-            let rp = MTLRenderPassDescriptor()
-            rp.colorAttachments[0].texture = drawable.texture
-            rp.colorAttachments[0].loadAction = .dontCare
-            rp.colorAttachments[0].storeAction = .store
-            if let re = cmd.makeRenderCommandEncoder(descriptor: rp) {
-                re.setRenderPipelineState(vState)
-                re.setFragmentTexture(mid, index: 0)
-                re.setFragmentBytes(&params, length: MemoryLayout<LanczosParams>.stride, index: 0)
-                re.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
-                re.endEncoding()
-            } else {
+        if plan.usesLanczos {
+            guard RemoteLanczosMetalPipelines.encodeLanczos3(
+                commandBuffer: cmd, pipelines: lanczos, device: device,
+                intermediateTex: &intermediateTex, srcTexture: srcTexture,
+                dstTexture: drawable.texture, pixelFormat: pixelFormat
+            ) else {
                 return false
             }
         } else {
-            guard let blit = cmd.makeBlitCommandEncoder() else { return false }
-            blit.copy(from: srcTexture,
-                      sourceSlice: 0, sourceLevel: 0,
-                      sourceOrigin: MTLOrigin(x: 0, y: 0, z: 0),
-                      sourceSize: MTLSize(width: srcWidth, height: srcHeight, depth: 1),
-                      to: drawable.texture,
-                      destinationSlice: 0, destinationLevel: 0,
-                      destinationOrigin: MTLOrigin(x: 0, y: 0, z: 0))
-            blit.endEncoding()
+            guard RemoteLanczosMetalPipelines.encodeBlit(
+                commandBuffer: cmd, srcTexture: srcTexture, dstTexture: drawable.texture
+            ) else {
+                return false
+            }
         }
         cmd.present(drawable)
         cmd.commit()
         return true
-    }
-
-    private func ensureIntermediateTexture(width: Int, height: Int) -> MTLTexture? {
-        if let existing = intermediateTex, existing.width == width, existing.height == height {
-            return existing
-        }
-        let d = MTLTextureDescriptor.texture2DDescriptor(
-            pixelFormat: .rgba16Float, width: width, height: height, mipmapped: false)
-        d.usage = [.shaderRead, .shaderWrite]
-        d.storageMode = .private
-        let created = device.makeTexture(descriptor: d)
-        intermediateTex = created
-        return created
     }
 
     func setActive(_ isActive: Bool) {

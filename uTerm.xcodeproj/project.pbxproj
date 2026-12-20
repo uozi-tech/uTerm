@@ -572,6 +572,7 @@
 		5750524F585900000000000F /* Exceptions for "uTermFiles" folder in "uTermWindowProxy" target */ = {
 			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
 			membershipExceptions = (
+				RemoteDesktopSharedDTOs.swift,
 				RemotePopupOverlay.swift,
 			);
 			target = 5750524F5859000000000004 /* uTermWindowProxy */;
@@ -589,7 +590,6 @@
 			membershipExceptions = (
 				main.swift,
 				WindowProxyMetalPresenter.swift,
-				WindowProxyShaders.metal,
 			);
 			target = 85D6BEEE2FBC4E7E00FC90D8 /* uTerm */;
 		};
@@ -656,6 +656,7 @@
 				Core/Remote/RemoteDesktopFlow.swift,
 				Core/Remote/RemoteDesktopPasteEncoding.swift,
 				Core/Remote/RemoteDesktopProtocol.swift,
+				Core/Remote/RemotePixelBufferMetalSupport.swift,
 				Core/Remote/RemoteDeviceModel.swift,
 				Core/Remote/RemoteDirectHistory.swift,
 				Core/Remote/RemoteDirectPath.swift,

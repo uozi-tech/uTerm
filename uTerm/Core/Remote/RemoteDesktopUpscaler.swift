@@ -726,8 +726,7 @@ private nonisolated final class MetalFXSuperResolutionEngine: @unchecked Sendabl
             pipelines = nil
             return
         }
-        var cache: CVMetalTextureCache?
-        guard CVMetalTextureCacheCreate(nil, nil, dev, nil, &cache) == kCVReturnSuccess, let cache else {
+        guard let cache = RemoteMetalPixelBuffer.makeTextureCache(device: dev) else {
             device = nil
             commandQueue = nil
             pipelines = nil
@@ -739,35 +738,12 @@ private nonisolated final class MetalFXSuperResolutionEngine: @unchecked Sendabl
         textureCache = cache
     }
 
-    private static func formatInfo(_ format: OSType) -> (is444: Bool, tenBit: Bool, fullRange: Bool)? {
-        switch format {
-        case kCVPixelFormatType_444YpCbCr10BiPlanarFullRange:
-            return (true, true, true)
-        case kCVPixelFormatType_444YpCbCr10BiPlanarVideoRange:
-            return (true, true, false)
-        case kCVPixelFormatType_444YpCbCr8BiPlanarFullRange:
-            return (true, false, true)
-        case kCVPixelFormatType_444YpCbCr8BiPlanarVideoRange:
-            return (true, false, false)
-        case kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange:
-            return (false, true, false)
-        case kCVPixelFormatType_420YpCbCr10BiPlanarFullRange:
-            return (false, true, true)
-        case kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange:
-            return (false, false, false)
-        case kCVPixelFormatType_420YpCbCr8BiPlanarFullRange:
-            return (false, false, true)
-        default:
-            return nil
-        }
-    }
-
     func render(_ image: CVPixelBuffer, crop: CGRect, to output: (width: Int, height: Int),
                 qualityFactor: Float = 1.0,
                 destination: (Int, Int, OSType) -> CVPixelBuffer?) -> CVPixelBuffer? {
         let format = CVPixelBufferGetPixelFormatType(image)
         guard let device, let commandQueue, let pipelines, let textureCache,
-              let info = Self.formatInfo(format) else { return nil }
+              let info = RemoteYCbCrPixelFormat(cvPixelFormat: format) else { return nil }
 
         let srcW = CVPixelBufferGetWidth(image)
         let srcH = CVPixelBufferGetHeight(image)
@@ -815,28 +791,18 @@ private nonisolated final class MetalFXSuperResolutionEngine: @unchecked Sendabl
               let dst = destination(outW, outH, format) else { return nil }
         CVBufferPropagateAttachments(image, dst)
 
-        let yFmt: MTLPixelFormat = info.tenBit ? .r16Unorm : .r8Unorm
-        let uvFmt: MTLPixelFormat = info.tenBit ? .rg16Unorm : .rg8Unorm
-        let srcUVW = CVPixelBufferGetWidthOfPlane(image, 1)
-        let srcUVH = CVPixelBufferGetHeightOfPlane(image, 1)
         let dstUVW = CVPixelBufferGetWidthOfPlane(dst, 1)
         let dstUVH = CVPixelBufferGetHeightOfPlane(dst, 1)
 
-        var syRef: CVMetalTexture?
-        var suvRef: CVMetalTexture?
-        var dyRef: CVMetalTexture?
-        var duvRef: CVMetalTexture?
-        guard CVMetalTextureCacheCreateTextureFromImage(nil, textureCache, image, nil, yFmt, srcW, srcH, 0, &syRef) == kCVReturnSuccess,
-              let syRef, let srcYTex = CVMetalTextureGetTexture(syRef),
-              CVMetalTextureCacheCreateTextureFromImage(nil, textureCache, image, nil, uvFmt, srcUVW, srcUVH, 1, &suvRef) == kCVReturnSuccess,
-              let suvRef, let srcUVTex = CVMetalTextureGetTexture(suvRef),
-              CVMetalTextureCacheCreateTextureFromImage(nil, textureCache, dst, nil, yFmt, outW, outH, 0, &dyRef) == kCVReturnSuccess,
-              let dyRef, let dstYTex = CVMetalTextureGetTexture(dyRef),
-              CVMetalTextureCacheCreateTextureFromImage(nil, textureCache, dst, nil, uvFmt, dstUVW, dstUVH, 1, &duvRef) == kCVReturnSuccess,
-              let duvRef, let dstUVTex = CVMetalTextureGetTexture(duvRef),
+        guard let srcPlanes = RemoteMetalPixelBuffer.makeYCbCrTextures(cache: textureCache, buffer: image, format: info),
+              let dstPlanes = RemoteMetalPixelBuffer.makeYCbCrTextures(cache: textureCache, buffer: dst, format: info),
               let cmd = commandQueue.makeCommandBuffer() else {
             return nil
         }
+        // CoreVideo 要求在 GPU 读完纹理前保持 `CVMetalTexture` 存活，避免 Release -O 下过早释放触发缓存回收。
+        defer { withExtendedLifetime((srcPlanes, dstPlanes)) {} }
+        let (srcYTex, srcUVTex) = (srcPlanes.y, srcPlanes.uv)
+        let (dstYTex, dstUVTex) = (dstPlanes.y, dstPlanes.uv)
 
         let tg = MTLSize(width: 16, height: 16, depth: 1)
         var cp = CropParams(

@@ -177,9 +177,7 @@ nonisolated final class RemoteMetalLanczosScaler: @unchecked Sendable {
     private let pipelines: Pipelines
     private let textureCache: CVMetalTextureCache
     private let outputPool: CVPixelBufferPool
-    private let is444: Bool
-    private let tenBit: Bool
-    private let fullRange: Bool
+    private let ycbcrFormat: RemoteYCbCrPixelFormat
     private var midTexture: MTLTexture?
     private var flushCounter = 0
 
@@ -245,39 +243,13 @@ nonisolated final class RemoteMetalLanczosScaler: @unchecked Sendable {
 
     private static let pipelineCache = PipelineCache()
 
-    private static func formatDescriptor(_ format: OSType) -> (is444: Bool, tenBit: Bool, fullRange: Bool)? {
-        switch format {
-        case kCVPixelFormatType_444YpCbCr10BiPlanarFullRange:
-            return (true, true, true)
-        case kCVPixelFormatType_444YpCbCr10BiPlanarVideoRange:
-            return (true, true, false)
-        case kCVPixelFormatType_444YpCbCr8BiPlanarFullRange:
-            return (true, false, true)
-        case kCVPixelFormatType_444YpCbCr8BiPlanarVideoRange:
-            return (true, false, false)
-        case kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange:
-            return (false, true, false)
-        case kCVPixelFormatType_420YpCbCr10BiPlanarFullRange:
-            return (false, true, true)
-        case kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange:
-            return (false, false, false)
-        case kCVPixelFormatType_420YpCbCr8BiPlanarFullRange:
-            return (false, false, true)
-        default:
-            return nil
-        }
-    }
-
     init?(width: Int, height: Int, outputFormat: OSType) {
         guard width > 0, height > 0,
-              let desc = Self.formatDescriptor(outputFormat),
+              let ycbcrFormat = RemoteYCbCrPixelFormat(cvPixelFormat: outputFormat),
               let device = MTLCreateSystemDefaultDevice(),
               let commandQueue = device.makeCommandQueue(),
-              let pipelines = Self.pipelineCache.pipelines(for: device) else {
-            return nil
-        }
-        var cache: CVMetalTextureCache?
-        guard CVMetalTextureCacheCreate(nil, nil, device, nil, &cache) == kCVReturnSuccess, let cache else {
+              let pipelines = Self.pipelineCache.pipelines(for: device),
+              let cache = RemoteMetalPixelBuffer.makeTextureCache(device: device) else {
             return nil
         }
         let attributes: [CFString: Any] = [
@@ -299,9 +271,7 @@ nonisolated final class RemoteMetalLanczosScaler: @unchecked Sendable {
         self.pipelines = pipelines
         self.textureCache = cache
         self.outputPool = pool
-        self.is444 = desc.is444
-        self.tenBit = desc.tenBit
-        self.fullRange = desc.fullRange
+        self.ycbcrFormat = ycbcrFormat
     }
 
     func scale(_ image: CVPixelBuffer, crop: CGRect? = nil) -> CVPixelBuffer? {
@@ -328,27 +298,22 @@ nonisolated final class RemoteMetalLanczosScaler: @unchecked Sendable {
               let output = created else { return nil }
         RemoteFrameScaler.tag(output)
 
-        let yFormat: MTLPixelFormat = tenBit ? .r16Unorm : .r8Unorm
-        let uvFormat: MTLPixelFormat = tenBit ? .rg16Unorm : .rg8Unorm
         let uvW = CVPixelBufferGetWidthOfPlane(output, 1)
         let uvH = CVPixelBufferGetHeightOfPlane(output, 1)
 
-        var srcRef: CVMetalTexture?
-        var yRef: CVMetalTexture?
-        var uvRef: CVMetalTexture?
-        guard CVMetalTextureCacheCreateTextureFromImage(
-                nil, textureCache, image, nil, .bgra8Unorm_srgb, srcW, srcH, 0, &srcRef) == kCVReturnSuccess,
-              let srcRef, let srcTex = CVMetalTextureGetTexture(srcRef),
-              CVMetalTextureCacheCreateTextureFromImage(
-                nil, textureCache, output, nil, yFormat, width, height, 0, &yRef) == kCVReturnSuccess,
-              let yRef, let yTex = CVMetalTextureGetTexture(yRef),
-              CVMetalTextureCacheCreateTextureFromImage(
-                nil, textureCache, output, nil, uvFormat, uvW, uvH, 1, &uvRef) == kCVReturnSuccess,
-              let uvRef, let uvTex = CVMetalTextureGetTexture(uvRef),
+        guard let srcPlane = RemoteMetalPixelBuffer.makeTexture(
+                cache: textureCache, buffer: image, pixelFormat: .bgra8Unorm_srgb,
+                width: srcW, height: srcH, plane: 0),
+              let outPlanes = RemoteMetalPixelBuffer.makeYCbCrTextures(
+                cache: textureCache, buffer: output, format: ycbcrFormat),
               let cmd = commandQueue.makeCommandBuffer(),
               let enc = cmd.makeComputeCommandEncoder() else {
             return nil
         }
+        // CoreVideo 要求在 GPU 读完纹理前保持 `CVMetalTexture` 存活，避免 Release -O 下过早释放触发缓存回收。
+        defer { withExtendedLifetime((srcPlane, outPlanes)) {} }
+        let srcTex = srcPlane.texture
+        let (yTex, uvTex) = (outPlanes.y, outPlanes.uv)
 
         var hp = HParams(
             srcOriginX: Float(region.minX),
@@ -365,8 +330,8 @@ nonisolated final class RemoteMetalLanczosScaler: @unchecked Sendable {
             midRows: UInt32(midRows),
             dstW: UInt32(width),
             dstH: UInt32(height),
-            fullRange: fullRange ? 1 : 0,
-            tenBit: tenBit ? 1 : 0
+            fullRange: ycbcrFormat.fullRange ? 1 : 0,
+            tenBit: ycbcrFormat.tenBit ? 1 : 0
         )
 
         let tg = MTLSize(width: 16, height: 16, depth: 1)
@@ -378,7 +343,7 @@ nonisolated final class RemoteMetalLanczosScaler: @unchecked Sendable {
             MTLSize(width: (width + 15) / 16, height: (midRows + 15) / 16, depth: 1),
             threadsPerThreadgroup: tg)
 
-        if is444 {
+        if ycbcrFormat.is444 {
             enc.setComputePipelineState(pipelines.vertical444)
             enc.setTexture(mid, index: 0)
             enc.setTexture(yTex, index: 1)

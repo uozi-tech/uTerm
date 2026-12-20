@@ -13,35 +13,14 @@ import QuartzCore
 nonisolated final class ProxyMetalContext: @unchecked Sendable {
     let device: MTLDevice
     let commandQueue: MTLCommandQueue
-    let lanczosHState: MTLComputePipelineState?
-    let lanczosVBGRAState: MTLRenderPipelineState?
-    let lanczosV10BitState: MTLRenderPipelineState?
+    let lanczos: RemoteLanczosMetalPipelines
 
     init?() {
         guard let device = MTLCreateSystemDefaultDevice(),
               let queue = device.makeCommandQueue() else { return nil }
         self.device = device
         self.commandQueue = queue
-
-        if let lib = device.makeDefaultLibrary(),
-           let hFn = lib.makeFunction(name: "proxyLanczos3H"),
-           let vFn = lib.makeFunction(name: "proxyFullscreenVert"),
-           let fFn = lib.makeFunction(name: "proxyLanczos3VFrag") {
-            self.lanczosHState = try? device.makeComputePipelineState(function: hFn)
-            func makeRender(format: MTLPixelFormat) -> MTLRenderPipelineState? {
-                let d = MTLRenderPipelineDescriptor()
-                d.vertexFunction = vFn
-                d.fragmentFunction = fFn
-                d.colorAttachments[0].pixelFormat = format
-                return try? device.makeRenderPipelineState(descriptor: d)
-            }
-            self.lanczosVBGRAState = makeRender(format: .bgra8Unorm)
-            self.lanczosV10BitState = makeRender(format: .bgr10a2Unorm)
-        } else {
-            self.lanczosHState = nil
-            self.lanczosVBGRAState = nil
-            self.lanczosV10BitState = nil
-        }
+        self.lanczos = RemoteLanczosMetalPipelines(device: device)
     }
 }
 
@@ -61,13 +40,6 @@ nonisolated final class ProxyMetalPresenter: @unchecked Sendable {
     private enum PendingFrame {
         case surface(WindowProxySurfaceHold, width: Int, height: Int, pixelFormat: OSType)
         case bgra(width: Int, height: Int, bytesPerRow: Int, data: Data)
-    }
-
-    private struct LanczosParams {
-        var srcW: UInt32
-        var srcH: UInt32
-        var dstW: UInt32
-        var dstH: UInt32
     }
 
     private let lock = NSLock()
@@ -324,11 +296,7 @@ nonisolated final class ProxyMetalPresenter: @unchecked Sendable {
     }
 
     private static func metalFormat(_ pixelFormat: OSType) -> MTLPixelFormat? {
-        switch pixelFormat {
-        case kCVPixelFormatType_ARGB2101010LEPacked: .bgr10a2Unorm
-        case kCVPixelFormatType_32BGRA: .bgra8Unorm
-        default: nil
-        }
+        RemoteLanczosMetalPipelines.metalPixelFormat(for: pixelFormat)
     }
 
     private func renderSurfaceOnQueue(_ surface: IOSurfaceRef, width: Int, height: Int, pixelFormat: OSType) {
@@ -345,7 +313,10 @@ nonisolated final class ProxyMetalPresenter: @unchecked Sendable {
         let desc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: format, width: width, height: height, mipmapped: false)
         desc.usage = [.shaderRead]
         desc.storageMode = .shared
-        guard let srcTex = context.device.makeTexture(descriptor: desc, iosurface: surface, plane: 0) else { return }
+        guard let srcTex = context.device.makeTexture(descriptor: desc, iosurface: surface, plane: 0) else {
+            releaseUnackedOnQueue()
+            return
+        }
         renderTextureOnQueue(srcTex, pixelFormat: format)
     }
 
@@ -404,16 +375,12 @@ nonisolated final class ProxyMetalPresenter: @unchecked Sendable {
         if let callback { DispatchQueue.main.async { callback(size) } }
     }
 
-    private func lanczosPipeline(for format: MTLPixelFormat) -> MTLRenderPipelineState? {
-        format == .bgr10a2Unorm ? context.lanczosV10BitState : context.lanczosVBGRAState
-    }
-
     /// 画多大、要不要缩小。窗口还没挂载或 layout 还没跑出有效尺寸时返回 nil（帧留在 `latestFrame`，等 `notifyReady()` 补绘）。
     private func outputPlan(width srcW: Int, height srcH: Int, format: MTLPixelFormat?) -> (width: Int, height: Int, usesLanczos: Bool)? {
         guard let format else { return nil }
         let (isReady, targetPixels) = lock.withLock { (layerReady, desiredTargetPixels) }
         guard isReady else { return nil }
-        guard context.lanczosHState != nil, lanczosPipeline(for: format) != nil,
+        guard context.lanczos.canLanczos(for: format),
               targetPixels.width >= 64, targetPixels.height >= 64 else { return (srcW, srcH, false) }
         // 强制等比缩小，严禁分别夹紧宽/高导致画面被压窄或拉长。
         let uniformScale = min(1.0, min(targetPixels.width / CGFloat(srcW), targetPixels.height / CGFloat(srcH)))
@@ -510,7 +477,6 @@ nonisolated final class ProxyMetalPresenter: @unchecked Sendable {
         guard let plan = outputPlan(width: srcW, height: srcH, format: pixelFormat) else { return }
         let (outW, outH, usesLanczos) = plan
         reportFrameSize(CGSize(width: srcW, height: srcH))
-        let renderPipe = lanczosPipeline(for: pixelFormat)
         let outSize = CGSize(width: outW, height: outH)
 
         // 若目标 drawableSize / pixelFormat 变了，切到主线程更新 CAMetalLayer 后立即补绘（绝不 main.sync 死锁，绝不丢首帧）。
@@ -555,48 +521,26 @@ nonisolated final class ProxyMetalPresenter: @unchecked Sendable {
             scheduleDeferredReplayIfNeeded()
             return
         }
-        guard let cmd = context.commandQueue.makeCommandBuffer() else { return }
+        guard let cmd = context.commandQueue.makeCommandBuffer() else {
+            releaseUnackedOnQueue()
+            return
+        }
 
-        if usesLanczos, let hState = context.lanczosHState, let vState = renderPipe {
-            let mid: MTLTexture
-            if let existing = intermediateTex, existing.width == outW, existing.height == srcH {
-                mid = existing
-            } else {
-                let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba16Float, width: outW, height: srcH, mipmapped: false)
-                d.usage = [.shaderRead, .shaderWrite]
-                d.storageMode = .private
-                guard let created = context.device.makeTexture(descriptor: d) else { return }
-                intermediateTex = created
-                mid = created
-            }
-            var params = LanczosParams(srcW: UInt32(srcW), srcH: UInt32(srcH), dstW: UInt32(outW), dstH: UInt32(outH))
-            if let ce = cmd.makeComputeCommandEncoder() {
-                ce.setComputePipelineState(hState)
-                ce.setTexture(srcTexture, index: 0)
-                ce.setTexture(mid, index: 1)
-                ce.setBytes(&params, length: MemoryLayout<LanczosParams>.stride, index: 0)
-                ce.dispatchThreadgroups(MTLSize(width: (outW + 15) / 16, height: (srcH + 15) / 16, depth: 1),
-                                        threadsPerThreadgroup: MTLSize(width: 16, height: 16, depth: 1))
-                ce.endEncoding()
-            }
-            let rp = MTLRenderPassDescriptor()
-            rp.colorAttachments[0].texture = drawable.texture
-            rp.colorAttachments[0].loadAction = .dontCare
-            rp.colorAttachments[0].storeAction = .store
-            if let re = cmd.makeRenderCommandEncoder(descriptor: rp) {
-                re.setRenderPipelineState(vState)
-                re.setFragmentTexture(mid, index: 0)
-                re.setFragmentBytes(&params, length: MemoryLayout<LanczosParams>.stride, index: 0)
-                re.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
-                re.endEncoding()
-            }
-        } else if let blit = cmd.makeBlitCommandEncoder() {
-            blit.copy(from: srcTexture, sourceSlice: 0, sourceLevel: 0,
-                      sourceOrigin: MTLOrigin(x: 0, y: 0, z: 0),
-                      sourceSize: MTLSize(width: srcW, height: srcH, depth: 1),
-                      to: drawable.texture, destinationSlice: 0, destinationLevel: 0,
-                      destinationOrigin: MTLOrigin(x: 0, y: 0, z: 0))
-            blit.endEncoding()
+        let encoded: Bool
+        if usesLanczos {
+            encoded = RemoteLanczosMetalPipelines.encodeLanczos3(
+                commandBuffer: cmd, pipelines: context.lanczos, device: context.device,
+                intermediateTex: &intermediateTex, srcTexture: srcTexture,
+                dstTexture: drawable.texture, pixelFormat: pixelFormat
+            )
+        } else {
+            encoded = RemoteLanczosMetalPipelines.encodeBlit(
+                commandBuffer: cmd, srcTexture: srcTexture, dstTexture: drawable.texture
+            )
+        }
+        guard encoded else {
+            releaseUnackedOnQueue()
+            return
         }
         queuedFrames.withLock { $0 += 1 }
         drawable.addPresentedHandler { [presentedTimes, queuedFrames, arrived = latestArrival] shown in

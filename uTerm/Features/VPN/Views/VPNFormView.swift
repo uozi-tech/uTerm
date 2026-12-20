@@ -12,25 +12,7 @@ struct VPNFormView: View {
     /// 保存成功后（主机表单里新建 VPN 时据此选中它）。
     var onSaved: ((VPNProfile) -> Void)? = nil
 
-    @State private var draft = VPNDraft()
-    @State private var original: VPNDraft?
-    /// 测试连接用的 ID：新建时还没有 VPN，固定一个，免得每次测试换一条隧道键。
-    @State private var testID = UUID()
-    @State private var testTask: Task<Void, Never>?
-    @State private var testGeneration = 0
-    @State private var testInFlight = false
-    @State private var testResult: (ok: Bool, message: String)?
-    @State private var approval = VPNCertificateApproval()
-    @State private var importing: ImportTarget?
-    @State private var importError: String?
-    @State private var saveError: VPNDraftSaveError?
-
-    private enum ImportTarget: Identifiable {
-        case client, authority
-        var id: Self { self }
-    }
-
-    private let keychain = KeychainStore()
+    @State private var model = VPNFormModel()
 
     var body: some View {
         VStack(spacing: 0) {
@@ -41,7 +23,7 @@ struct VPNFormView: View {
                     kindSection
                     serverSection
                     credentialSection
-                    if draft.serverUsesCertificate { serverTrustSection }
+                    if model.draft.serverUsesCertificate { serverTrustSection }
                 }
                 .padding(.horizontal, 22).padding(.vertical, 20)
             }
@@ -52,34 +34,26 @@ struct VPNFormView: View {
         .frame(maxHeight: 680)
         .background(UD.bg)
         .background { WorkspaceWindowAppearance() }
-        .onAppear(perform: load)
-        .onDisappear {
-            testTask?.cancel()
-            approval.answer(false)
+        .onAppear { model.load(from: editing) }
+        .onDisappear { model.cleanup() }
+        .fileImporter(isPresented: Binding(get: { model.importing != nil }, set: { if !$0 { model.importing = nil } }),
+                      allowedContentTypes: model.allowedImportTypes) { result in
+            model.handleImport(result)
         }
-        .fileImporter(isPresented: Binding(get: { importing != nil }, set: { if !$0 { importing = nil } }),
-                      allowedContentTypes: importing == .authority ? VPNCertificateFile.authorityTypes
-                                                                   : VPNCertificateFile.clientTypes) { result in
-            handleImport(result)
-        }
-        .alert("信任这台服务器的证书？", item: Binding(get: { approval.request }, set: { _ in })) { request in
-            Button("信任") {
-                // 记进草稿：保存后正式连接直接放行这张证书。
-                draft.pinnedFingerprints.insert(request.problem.fingerprintKey)
-                approval.answer(true)
-            }
-            Button("取消", role: .cancel) { approval.answer(false) }
+        .alert("信任这台服务器的证书？", item: Binding(get: { model.approval.request }, set: { _ in })) { request in
+            Button("信任") { model.approveServerCertificate(request) }
+            Button("取消", role: .cancel) { model.rejectServerCertificate() }
         } message: { request in
             Text(request.problem.explanation)
         }
-        .alert("导入失败", isPresented: Binding(get: { importError != nil }, set: { if !$0 { importError = nil } })) {
-            Button("好") { importError = nil }
+        .alert("导入失败", isPresented: Binding(get: { model.importError != nil }, set: { if !$0 { model.importError = nil } })) {
+            Button("好") { model.importError = nil }
         } message: {
-            Text(importError ?? "")
+            Text(model.importError ?? "")
         }
-        .alert("保存失败", item: $saveError) { error in
+        .alert("保存失败", item: $model.saveError) { error in
             Button("好") {
-                saveError = nil
+                model.saveError = nil
                 if error.profileWasSaved { dismiss() }
             }
         } message: { error in
@@ -110,7 +84,7 @@ struct VPNFormView: View {
         DarkFormSection(title: String(localized: "类型")) {
             VStack(spacing: 6) {
                 ForEach(VPNKind.allCases, id: \.self) { kind in
-                    VPNKindRow(kind: kind, selected: draft.kind == kind) { draft.kind = kind }
+                    VPNKindRow(kind: kind, selected: model.draft.kind == kind) { model.draft.kind = kind }
                 }
             }
         }
@@ -119,16 +93,16 @@ struct VPNFormView: View {
     private var serverSection: some View {
         DarkFormSection(title: String(localized: "服务器")) {
             DarkFormField(label: String(localized: "名称", comment: "VPN 名称")) {
-                UDTextField(placeholder: String(localized: "例如：公司 VPN"), text: $draft.name)
+                UDTextField(placeholder: String(localized: "例如：公司 VPN"), text: $model.draft.name)
             }
             DarkFormField(label: String(localized: "服务器地址")) {
-                UDTextField(placeholder: "vpn.example.com", text: $draft.server, monospaced: true)
+                UDTextField(placeholder: "vpn.example.com", text: $model.draft.server, monospaced: true)
             }
-            if draft.kind != .ciscoIPSec {
+            if model.draft.kind != .ciscoIPSec {
                 DarkFormField(label: String(localized: "服务器标识"),
-                              hint: draft.serverUsesCertificate ? String(localized: "可选，默认核对服务器地址")
+                              hint: model.draft.serverUsesCertificate ? String(localized: "可选，默认核对服务器地址")
                                                                      : String(localized: "可选")) {
-                    UDTextField(placeholder: "vpn.example.com", text: $draft.remoteIdentifier, monospaced: true)
+                    UDTextField(placeholder: "vpn.example.com", text: $model.draft.remoteIdentifier, monospaced: true)
                 }
             }
         }
@@ -137,7 +111,7 @@ struct VPNFormView: View {
     @ViewBuilder
     private var credentialSection: some View {
         DarkFormSection(title: String(localized: "登录")) {
-            switch draft.kind {
+            switch model.draft.kind {
             case .ikev2SharedSecret:
                 sharedSecretField(label: String(localized: "共享密钥"))
                 localIdentifierField(hint: String(localized: "可选"))
@@ -150,16 +124,16 @@ struct VPNFormView: View {
             case .ikev2Certificate:
                 clientCertificateField
                 DarkFormField(label: String(localized: "证书密码"), hint: String(localized: "仅保存在系统钥匙串")) {
-                    UDTextField(placeholder: "••••••••", text: $draft.certificatePassword, isSecure: true, revealable: true)
+                    UDTextField(placeholder: "••••••••", text: $model.draft.certificatePassword, isSecure: true, revealable: true)
                 }
                 localIdentifierField(hint: String(localized: "可选，默认用证书的主题"))
             case .ciscoIPSec:
                 DarkFormField(label: String(localized: "组名"), hint: String(localized: "可选，留空走 Main Mode")) {
-                    UDTextField(placeholder: "vpn-group", text: $draft.localIdentifier, monospaced: true)
+                    UDTextField(placeholder: "vpn-group", text: $model.draft.localIdentifier, monospaced: true)
                 }
                 sharedSecretField(label: String(localized: "组密码"))
                 usernameField(hint: String(localized: "可选，服务器要求 XAuth 时填"))
-                if !draft.trimmedUsername.isEmpty { passwordField }
+                if !model.draft.trimmedUsername.isEmpty { passwordField }
             }
         }
     }
@@ -169,19 +143,19 @@ struct VPNFormView: View {
             DarkFormField(label: String(localized: "根证书"),
                           hint: String(localized: "可选，服务器证书不是公共机构签发的时导入")) {
                 certificateRow(
-                    title: draft.trustedCertificate.flatMap(VPNCertificateSummary.subject(der:)),
+                    title: model.draft.trustedCertificate.flatMap(VPNCertificateSummary.subject(der:)),
                     placeholder: String(localized: "使用系统信任的证书"),
                     importTitle: String(localized: "导入…"),
-                    onImport: { importing = .authority },
-                    onRemove: draft.trustedCertificate == nil ? nil : { draft.trustedCertificate = nil })
+                    onImport: { model.importing = .authority },
+                    onRemove: model.draft.trustedCertificate == nil ? nil : { model.draft.trustedCertificate = nil })
             }
-            if !draft.pinnedFingerprints.isEmpty {
+            if !model.draft.pinnedFingerprints.isEmpty {
                 HStack(spacing: 8) {
                     Image(systemName: "checkmark.seal").foregroundStyle(UD.success)
-                    Text("已信任 \(draft.pinnedFingerprints.count) 张服务器证书")
+                    Text("已信任 \(model.draft.pinnedFingerprints.count) 张服务器证书")
                         .font(.system(size: 12)).foregroundStyle(UD.text2)
                     Spacer()
-                    UDButton(title: String(localized: "清除"), style: .secondary) { draft.pinnedFingerprints = [] }
+                    UDButton(title: String(localized: "清除"), style: .secondary) { model.draft.pinnedFingerprints = [] }
                 }
             }
         }
@@ -191,35 +165,35 @@ struct VPNFormView: View {
 
     private func sharedSecretField(label: String, hint: String = String(localized: "仅保存在系统钥匙串")) -> some View {
         DarkFormField(label: label, hint: hint) {
-            UDTextField(placeholder: "••••••••", text: $draft.sharedSecret, isSecure: true, revealable: true)
+            UDTextField(placeholder: "••••••••", text: $model.draft.sharedSecret, isSecure: true, revealable: true)
         }
     }
 
     private func usernameField(hint: String?) -> some View {
         DarkFormField(label: String(localized: "用户名"), hint: hint) {
-            UDTextField(placeholder: "alice", text: $draft.username, monospaced: true)
+            UDTextField(placeholder: "alice", text: $model.draft.username, monospaced: true)
         }
     }
 
     private var passwordField: some View {
         DarkFormField(label: String(localized: "密码"), hint: String(localized: "仅保存在系统钥匙串")) {
-            UDTextField(placeholder: "••••••••", text: $draft.password, isSecure: true, revealable: true)
+            UDTextField(placeholder: "••••••••", text: $model.draft.password, isSecure: true, revealable: true)
         }
     }
 
     private func localIdentifierField(hint: String) -> some View {
         DarkFormField(label: String(localized: "本机标识"), hint: hint) {
-            UDTextField(placeholder: "client@example.com", text: $draft.localIdentifier, monospaced: true)
+            UDTextField(placeholder: "client@example.com", text: $model.draft.localIdentifier, monospaced: true)
         }
     }
 
     private var clientCertificateField: some View {
         DarkFormField(label: String(localized: "客户端证书"), hint: String(localized: "带私钥的 .p12 文件")) {
             certificateRow(
-                title: draft.certificate == nil ? nil : String(localized: "已导入"),
+                title: model.draft.certificate == nil ? nil : String(localized: "已导入"),
                 placeholder: String(localized: "未导入"),
-                importTitle: draft.certificate == nil ? String(localized: "导入…") : String(localized: "替换…"),
-                onImport: { importing = .client },
+                importTitle: model.draft.certificate == nil ? String(localized: "导入…") : String(localized: "替换…"),
+                onImport: { model.importing = .client },
                 onRemove: nil)
         }
     }
@@ -247,102 +221,36 @@ struct VPNFormView: View {
 
     private var footer: some View {
         HStack(spacing: 10) {
-            UDButton(title: testInFlight ? String(localized: "取消测试") : String(localized: "测试连接"), style: .secondary) {
-                if testInFlight { cancelTest() } else { startTest() }
+            UDButton(title: model.testInFlight ? String(localized: "取消测试") : String(localized: "测试连接"), style: .secondary) {
+                model.toggleTest()
             }
-            .disabled(!testInFlight && !draft.isValid)
+            .disabled(!model.testInFlight && !model.draft.isValid)
             .help("用已填写的设置建一次 VPN，看能不能连上，无需先保存")
 
-            if testInFlight {
+            if model.testInFlight {
                 UDIndeterminateBar().frame(width: 60)
-            } else if let result = testResult {
+            } else if let result = model.testResult {
                 Label(result.message, systemImage: result.ok ? "checkmark.circle.fill" : "xmark.octagon.fill")
                     .font(UD.caption)
                     .foregroundStyle(result.ok ? UD.success : UD.danger)
                     .lineLimit(1).truncationMode(.tail)
                     .frame(maxWidth: 240, alignment: .leading)
                     .help(result.message)
-            } else if let missing = draft.missingField {
+            } else if let missing = model.draft.missingField {
                 Text(missing).font(UD.caption).foregroundStyle(UD.text4)
             }
 
             Spacer(minLength: 8)
             UDButton(title: String(localized: "取消"), style: .secondary, trailingHint: "esc") { dismiss() }
                 .keyboardShortcut(.cancelAction)
-            UDButton(title: String(localized: "保存"), trailingHint: "⌘↵") { save() }
-                .keyboardShortcut(.return, modifiers: .command)
-                .disabled(!draft.isValid)
+            UDButton(title: String(localized: "保存"), trailingHint: "⌘↵") {
+                if model.save(to: editing, context: modelContext, onSaved: onSaved) { dismiss() }
+            }
+            .keyboardShortcut(.return, modifiers: .command)
+            .disabled(!model.draft.isValid)
         }
         .padding(.horizontal, 18).padding(.vertical, 12)
         .background(UD.panel)
-    }
-
-    // MARK: - 动作
-
-    private func load() {
-        guard let editing else { return }
-        draft = VPNDraft(from: editing, keychain: keychain)
-        original = draft
-        testID = editing.id
-    }
-
-    private func save() {
-        do {
-            if let vpn = try draft.save(original: original, to: editing, context: modelContext, keychain: keychain) {
-                onSaved?(vpn)
-            }
-            dismiss()
-        } catch {
-            saveError = error
-        }
-    }
-
-    private func handleImport(_ result: Result<URL, Error>) {
-        let target = importing
-        importing = nil
-        guard case .success(let url) = result else { return }
-        do {
-            switch target {
-            case .client: draft.certificate = try VPNCertificateFile.read(url)
-            case .authority: draft.trustedCertificate = try VPNCertificateFile.readAuthority(url)
-            case nil: break
-            }
-        } catch {
-            importError = FriendlyError.describe(error)
-        }
-    }
-
-    private func startTest() {
-        testGeneration &+= 1
-        let generation = testGeneration
-        testResult = nil
-        testInFlight = true
-        let snapshot = draft.snapshot(id: testID)
-        let secrets = draft.secretReader
-        let approver = approval.approver
-        testTask = Task {
-            let outcome: (Bool, String)
-            do {
-                let success = try await VPNTester.run(snapshot, secrets: secrets, approve: approver)
-                outcome = (true, success.message)
-            } catch let error as VPNConnectError {
-                outcome = (false, error.detail)
-            } catch {
-                outcome = (false, FriendlyError.describe(error))
-            }
-            guard generation == testGeneration, !Task.isCancelled else { return }
-            testInFlight = false
-            testResult = outcome
-        }
-    }
-
-    private func cancelTest() {
-        testGeneration &+= 1
-        testTask?.cancel()
-        testTask = nil
-        approval.answer(false)
-        testInFlight = false
-        testResult = nil
     }
 }
 

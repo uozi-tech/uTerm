@@ -185,40 +185,12 @@ nonisolated enum WindowProxyWire {
         var buttons: [Double]? = nil
     }
 
-    struct Cursor: Codable, Equatable, Sendable {
-        var png: Data
-        var width: Double
-        var height: Double
-        var hotX: Double
-        var hotY: Double
-    }
-
-    struct MenuItemDTO: Codable, Equatable, Sendable {
-        var title: String
-        var path: [Int]
-        var enabled: Bool = true
-        var isSeparator: Bool = false
-        var checked: Bool = false
-        var keyEquivalent: String? = nil
-        var modifiers: UInt32 = 0
-        var hasSubmenu: Bool = false
-        var children: [MenuItemDTO]? = nil
-    }
-
-    struct MenuSnapshotDTO: Codable, Equatable, Sendable {
-        var appName: String
-        var path: [Int]? = nil
-        var items: [MenuItemDTO]
-    }
-
-    struct MenuRequestDTO: Codable, Equatable, Sendable {
-        var path: [Int]? = nil
-    }
-
-    struct MenuInvokeDTO: Codable, Equatable, Sendable {
-        var path: [Int]
-        var expectedTitle: String
-    }
+    // 与 `RemoteDesktopProtocol` 共用 `uTermFiles/RemoteDesktopSharedDTOs.swift` 中的光标与菜单 DTO，零字段拷贝。
+    typealias Cursor = RemoteDesktopCursorImage
+    typealias MenuItemDTO = RemoteDesktopMenuItem
+    typealias MenuSnapshotDTO = RemoteDesktopMenuSnapshot
+    typealias MenuRequestDTO = RemoteDesktopMenuRequest
+    typealias MenuInvokeDTO = RemoteDesktopMenuInvoke
 
     struct FocusDTO: Codable, Equatable, Sendable {
         var isKey: Bool

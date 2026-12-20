@@ -12,13 +12,22 @@ nonisolated extension RemoteFileService {
         var output: Data
     }
 
-    /// 起一个子进程，把标准输出和标准错误合在一起收回来。没有标准输入。
+    nonisolated enum OutputRetention: Sendable {
+        /// 输出超限时保留最后一段（命令卡在哪、错在哪通常写在最后几行）。
+        case tail
+        /// 输出超限时只留前 `maxBytes` 字节，后续输出丢弃（适合探测命令）。
+        case head
+    }
+
+    /// 起一个子进程，收标准输出（默认把标准错误合在一起）。没有标准输入。
     ///
     /// - `idleSeconds`：连续这么久没有输出就判定卡住；`maxDuration`：总时长上限。到点终止整个进程组
-    ///   （先 TERM，3 秒后 KILL）。
-    /// - 输出超过 `maxBytes` 时只留最后一段：命令卡在哪、错在哪通常写在最后几行。
+    ///   （`terminateGraceSeconds > 0` 时先 TERM 等该时长再 KILL，否则直接 KILL）。
+    /// - `outputRetention`：输出超过 `maxBytes` 时保留头部还是尾部。
     static func spawn(executable: String, arguments: [String], directory: String?, environment: [String]? = nil,
-                      idleSeconds: TimeInterval, maxDuration: TimeInterval, maxBytes: Int) throws -> SpawnResult {
+                      idleSeconds: TimeInterval, maxDuration: TimeInterval, maxBytes: Int,
+                      mergeStderr: Bool = true, outputRetention: OutputRetention = .tail,
+                      terminateGraceSeconds: TimeInterval = 3) throws -> SpawnResult {
         var pipeEnds: [Int32] = [-1, -1]
         guard pipe(&pipeEnds) == 0 else { throw RemoteFileError(.failed, String(localized: "建管道失败：\(String(cString: strerror(errno)))")) }
         let readEnd = pipeEnds[0]
@@ -45,7 +54,11 @@ nonisolated extension RemoteFileService {
         defer { posix_spawn_file_actions_destroy(&actions) }
         posix_spawn_file_actions_addopen(&actions, 0, "/dev/null", O_RDONLY, 0)
         posix_spawn_file_actions_adddup2(&actions, writeEnd, 1)
-        posix_spawn_file_actions_adddup2(&actions, writeEnd, 2)
+        if mergeStderr {
+            posix_spawn_file_actions_adddup2(&actions, writeEnd, 2)
+        } else {
+            posix_spawn_file_actions_addopen(&actions, 2, "/dev/null", O_WRONLY, 0)
+        }
         if let directory { posix_spawn_file_actions_addchdir(&actions, directory) }
 
         let cArguments = arguments.map { strdup($0) } + [nil]
@@ -76,21 +89,35 @@ nonisolated extension RemoteFileService {
         var buffer = [UInt8](repeating: 0, count: 64 * 1024)
 
         func keep(_ count: Int) {
-            output.append(contentsOf: buffer[0..<count])
-            if output.count > maxBytes * 2 {
-                output = Data(output.suffix(maxBytes))
-                truncated = true
+            switch outputRetention {
+            case .tail:
+                output.append(contentsOf: buffer[0..<count])
+                if output.count > maxBytes * 2 {
+                    output = Data(output.suffix(maxBytes))
+                    truncated = true
+                }
+            case .head:
+                if output.count < maxBytes {
+                    let take = min(count, maxBytes - output.count)
+                    output.append(contentsOf: buffer[0..<take])
+                    if take < count { truncated = true }
+                } else {
+                    truncated = true
+                }
             }
         }
 
         loop: while true {
+            let now = Date()
             // 一直在刷输出的命令（`tail -f`、`yes`）走不到下面的检查，总时长在这里先看。
-            if !exited, Date().timeIntervalSince(started) > maxDuration {
+            if !exited, now.timeIntervalSince(started) > maxDuration {
                 timeoutReason = "max_duration"
                 break loop
             }
+            let remaining = max(0.001, maxDuration - now.timeIntervalSince(started))
+            let waitMs = Int32(max(1, min(100, Int(remaining * 1000))))
             var descriptor = pollfd(fd: readEnd, events: Int16(POLLIN), revents: 0)
-            let ready = poll(&descriptor, 1, 100)
+            let ready = poll(&descriptor, 1, waitMs)
             if ready > 0 {
                 let got = Darwin.read(readEnd, &buffer, buffer.count)
                 if got > 0 {
@@ -117,14 +144,15 @@ nonisolated extension RemoteFileService {
 
         var killed = false
         if timeoutReason != nil, !exited {
-            killed = terminateGroup(pid, watch: watch, status: &status)
+            killed = terminateGroup(pid, watch: watch, status: &status, graceSeconds: terminateGraceSeconds)
             exited = killed
         }
         if !exited {
             // 正常结束：管道已经关了，等它退出拿状态。
-            exited = watch.exited(status: &status, wait: 10)
+            let exitWait = terminateGraceSeconds > 0 ? 10.0 : min(10.0, max(0.2, maxDuration))
+            exited = watch.exited(status: &status, wait: exitWait)
         }
-        if output.count > maxBytes {
+        if outputRetention == .tail, output.count > maxBytes {
             output = Data(output.suffix(maxBytes))
             truncated = true
         }
@@ -137,12 +165,17 @@ nonisolated extension RemoteFileService {
                            output: output)
     }
 
-    /// 终止整个进程组：TERM，等 3 秒，还在就 KILL。回是否确实结束了。
-    private static func terminateGroup(_ pid: pid_t, watch: ExitWatch, status: inout Int32) -> Bool {
-        kill(-pid, SIGTERM)
-        if watch.exited(status: &status, wait: 3) { return true }
+    /// 终止整个进程组：`graceSeconds > 0` 时先 TERM 等该时长，还在就 KILL；否则直接 KILL。回是否确实结束了。
+    private static func terminateGroup(_ pid: pid_t, watch: ExitWatch, status: inout Int32,
+                                       graceSeconds: TimeInterval) -> Bool {
+        if graceSeconds > 0 {
+            kill(-pid, SIGTERM)
+            if watch.exited(status: &status, wait: graceSeconds) { return true }
+            kill(-pid, SIGKILL)
+            return watch.exited(status: &status, wait: 2)
+        }
         kill(-pid, SIGKILL)
-        return watch.exited(status: &status, wait: 2)
+        return watch.exited(status: &status, wait: 0.2)
     }
 
     /// 等一个子进程退出并拿到它的退出状态，不依赖 `waitpid`。

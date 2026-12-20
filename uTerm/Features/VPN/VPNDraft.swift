@@ -2,8 +2,8 @@ import Foundation
 import Security
 import SwiftData
 
-/// 新建 / 编辑 VPN 表单的草稿，两端共用（macOS `VPNFormView`、iOS `MobileVPNForm`）。
-/// 视图只持有 `@State var draft`，校验与写回都在这里。密钥字段是表单里的明文输入，保存时写进钥匙串。
+/// 新建 / 编辑 VPN 表单的草稿，两端共用（macOS `VPNFormView`、iOS `VPNFormSheet`）。
+/// 表单状态由 `VPNFormModel` 托管，字段校验与写回都在这里。密钥字段是表单里的明文输入，保存时写进钥匙串。
 struct VPNDraft: Equatable {
     var name = ""
     var kind: VPNKind = .ikev2SharedSecret
