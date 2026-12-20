@@ -317,7 +317,9 @@ accept 时按总数 16 收）：读完请求、知道是 `sftp-get` / `sftp-put`
   `killGraceSeconds` 秒还没 `exit` 就 `signal KILL` 并断开（服务端对断开的命令整组 HUP、5 秒后 KILL）。
 - **门槛**：开关照旧；之后 `connectionSpec` 依次要求账户授权着（否则 `auth_failed`）、目标可用（否则 `connect_failed` +
   Provider 给的原因）、这条连接第一次建立时过 `ProviderDirectory.confirmOpening`（用户开了「控制前先验证」时，连接池已握着的
-  不再验；取消回 `authorization_denied`）。缺通道：没有 `exec` / `terminal` 回 `host_sftp_only`，没有 `files` 回
+  不再验；取消回 `authorization_denied`）。建连时这台 Mac 锁着屏，隔区里的设备密钥（`WhenUnlocked`）签不了名，回
+  `device_locked`（`ProviderError.deviceLocked`，令牌不动、不自动重试，解锁后照常；和要重新授权的 `auth_failed` 分开，
+  和远程 Mac 锁屏的 `screen_locked` 也不是一回事）。缺通道：没有 `exec` / `terminal` 回 `host_sftp_only`，没有 `files` 回
   `invalid_request`。
 - **只有 SSH 才有的**（`ControlSSHOnly`）：`host-key` / `trust`（没有主机密钥）、`forward add`、`--sudo`（`sudo_not_enabled`）、
   `relay import`、当跳板机，一律回一句清楚的「不支持」，不建连。
@@ -888,7 +890,7 @@ utermctl disconnect [-H H]
 |---|---|
 | 0 | `ok` |
 | 1 | 其它非 ok（`operation_failed` / `invalid_request` / `not_implemented` / `file_exists` / 客户端的 `checksum_mismatch` …） |
-| 2 | 连不上 uTerm（`uterm_not_running` / `uterm_socket_stale` / `socket_path_too_long` / socket 错误 / 空响应 / `server_busy`）、客户端的本地 I/O 失败（`local_read_failed` / `local_write_failed` / `local_failure`），或客户端自己的前置检查没过（本地文件不存在 / 本地目标已存在 / `--resume` 无从续起或身份对不上或没有续传状态 / `--parallel` 超范围 / `--force` 与 `--resume` 同时给） |
+| 2 | 连不上 uTerm（`uterm_not_running` / `uterm_socket_stale` / `socket_path_too_long` / socket 错误 / 空响应 / `server_busy`）、这台 Mac 锁着屏（`device_locked`）、客户端的本地 I/O 失败（`local_read_failed` / `local_write_failed` / `local_failure`），或客户端自己的前置检查没过（本地文件不存在 / 本地目标已存在 / `--resume` 无从续起或身份对不上或没有续传状态 / `--parallel` 超范围 / `--force` 与 `--resume` 同时给） |
 | 3 | 门禁：`control_disabled` / `mutations_disabled` / `host_sftp_only` |
 | 4 | `*_not_found` / `*_ambiguous` |
 | 5 | `connect_failed` / `auth_failed` / `host_key_*` / `forward_failed` / `*_refused` |
