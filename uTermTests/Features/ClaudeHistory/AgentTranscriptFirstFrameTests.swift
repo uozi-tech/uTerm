@@ -111,6 +111,10 @@ final class AgentTranscriptFirstFrameTests: XCTestCase {
             let last = try await settled(view)
             XCTAssertTrue(first.looksSame(as: last), "跳到\(name)：第一帧和停稳之后的不一样")
         }
+        // 跳到过命中处再跳到末尾：停在末尾，不被拽回命中处。
+        view.scrollToEnd()
+        _ = try await settled(view)
+        XCTAssertTrue(view.isAtEnd, "跳到末尾之后又被拽回了命中处")
     }
 
     /// 正开着的会话接上一次新的工具调用（实时跟随）：那一行和它的图在同一帧里出来，不先闪一个灰点。

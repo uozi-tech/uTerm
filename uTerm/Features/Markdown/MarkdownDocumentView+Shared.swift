@@ -249,7 +249,8 @@ extension MarkdownDocumentView {
         let refitted = images.artColumnWidth != 0 && images.artColumnWidth != columnWidth
             ? images.refit(columnWidth: columnWidth, scale: scale, appearance: styleAppearance, hovered: isArtHovered) : []
         let size = bounds.size, offset = scrollY, viewHeight = visibleHeight
-        let target = pendingScroll ?? (keepsEnd ? .end : nil)
+        // 滚到中间的那一段（搜索命中）换了文档还留在中间：往后读了一页，之前底下没几行、放不到中间的这时放得到了。
+        let target = pendingScroll ?? (keepsEnd ? .end : isNewLayout ? centeredRange.map { .reveal($0) } : nil)
         pendingScroll = nil
         isRelayingOut = true
         let layOut = { [self] () -> Double? in
@@ -365,12 +366,16 @@ extension MarkdownDocumentView {
     /// 马上滚过去、画一帧；`target` 给出视口的顶。
     private func jump(to target: @escaping (MarkdownDocumentView) -> Double?) {
         let layOut = { [self] in target(self) }
+        let revision = mdcore_layout_revision(ctx)
         prepareView(layingOut: layOut)
         drawNow(before: layOut)
+        // 主线程上画的，`didChangeLayout` 不会来。
+        if mdcore_layout_revision(ctx) != revision { layoutChanged() }
     }
 
     /// 滚到页面底上。
     func scrollToEnd() {
+        centeredRange = nil
         guard hasPageToDraw else { return scrollWhenLaidOut(.end) }
         jump { $0.core.endTarget(viewHeight: $0.visibleHeight) }
         placeSlots()

@@ -84,6 +84,8 @@ final class MarkdownDocumentSlotsTests: XCTestCase {
         let live = try XCTUnwrap(view.liveSlotViewForTesting("a"))
         XCTAssertEqual(live.frame, frame, "视图就摆在核心排的那一块上")
         XCTAssertGreaterThan(frame.minY, 200, "在上面那几段下面")
+        // 视图随第一帧当场建好，等它真的出现过再滚走。
+        await waitUntil { state.builds == 1 }
 
         // 滚远了：拆掉。
         try await scroll(view, to: frame.maxY + 1_500)
