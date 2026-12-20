@@ -78,7 +78,7 @@ final class MobileRenderLintTests: XCTestCase {
 
     /// 已有历史遗留文件；禁止任何新文件在视图里现建 `DateFormatter()` / `ByteCountFormatter`。
     private static let allowedInlineFormatterFiles: Set<String> = [
-        "uTermMobile/Screens/Workspace/MobileConsoleView.swift",
+        "uTermMobile/Screens/Workspace/MobileConsoleAttachments.swift",
     ]
 
     /// `DateFormatter()` / `RelativeDateTimeFormatter()` /
