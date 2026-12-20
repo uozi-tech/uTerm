@@ -234,7 +234,8 @@ nonisolated final class RemoteRDMASenderChannel: @unchecked Sendable {
     private var preparedUploadTokens: Set<UInt64> = []
     private var bulkIdleWaiters: [@Sendable () -> Void] = []
     /// uploadPrepare 之后这么久还没等到 uploadFinish 就撤销预挂（对端那边已经失败或消息丢了），免得 QP2 一直被占着。
-    static let preparedUploadExpiry: Duration = .seconds(5)
+    /// 一旦收到对应的 uploadFinish 就会原子摘除预挂令牌，不会打断正在进行中的大文件上传。
+    nonisolated(unsafe) static var preparedUploadExpiry: Duration = .seconds(5)
 
     init(bridge: any LocalRDMABridgeClient, probeTimeoutMillis: Int = RemoteRDMASenderChannel.defaultProbeTimeoutMillis,
          onInput: (@Sendable (_ channel: UInt32, _ sequence: UInt32, _ payload: Data) -> Void)? = nil,
@@ -303,10 +304,9 @@ nonisolated final class RemoteRDMASenderChannel: @unchecked Sendable {
         return waiters
     }
 
-    private func finishBulkTask(releasingToken token: UInt64? = nil, holdingToken newToken: UInt64? = nil) {
+    private func finishBulkTask(holdingToken newToken: UInt64? = nil) {
         let waiters = lock.withLock { () -> [@Sendable () -> Void] in
             bulkTasksInFlight -= 1
-            if let token { preparedUploadTokens.remove(token) }
             if let newToken { preparedUploadTokens.insert(newToken) }
             return takeBulkIdleWaitersLocked()
         }
@@ -725,20 +725,31 @@ nonisolated final class RemoteRDMASenderChannel: @unchecked Sendable {
                 RemoteRDMABulkReply(requestID: request.requestID, ok: false, error: problem))))
             return
         }
-        let activeID: UUID? = lock.withLock {
-            guard case .active(let sid, _, _, _, let hasBulk) = state, hasBulk, sid == request.sessionID else { return nil }
+        let claim: (sessionID: UUID?, error: String?) = lock.withLock {
+            guard case .active(let sid, _, _, _, let hasBulk) = state, hasBulk, sid == request.sessionID else {
+                return (nil, "RDMA QP2 bulk unavailable")
+            }
+            if request.direction == .uploadFinish {
+                guard let token = request.transferToken else {
+                    return (nil, "missing transferToken")
+                }
+                // 进入 uploadFinish 立刻把令牌从预挂表摘除（同时 bulkTasksInFlight += 1 保持在途计数不断档），
+                // 防止超过 `preparedUploadExpiry`（5 s）的大文件上传被过期定时器误调 `rdmaBulkCancelReceive` 腰斩。
+                guard preparedUploadTokens.remove(token) != nil else {
+                    return (nil, "upload token expired")
+                }
+            }
             bulkTasksInFlight += 1
-            return sid
+            return (sid, nil)
         }
-        guard let sessionID = activeID else {
+        guard let sessionID = claim.sessionID else {
             link.send(RemoteMessage(.rdmaBulkReply, payload: RemoteJSON.encode(
-                RemoteRDMABulkReply(requestID: request.requestID, ok: false, error: "RDMA QP2 bulk unavailable"))))
+                RemoteRDMABulkReply(requestID: request.requestID, ok: false, error: claim.error ?? "RDMA QP2 bulk unavailable"))))
             return
         }
         Task.detached(priority: .userInitiated) { [weak self, bridge] in
             let reply: RemoteRDMABulkReply
             var heldToken: UInt64?
-            var releasedToken: UInt64?
             switch request.direction {
             case .download:
                 do {
@@ -766,7 +777,6 @@ nonisolated final class RemoteRDMASenderChannel: @unchecked Sendable {
                     reply = RemoteRDMABulkReply(requestID: request.requestID, ok: false, error: "missing transferToken")
                     break
                 }
-                releasedToken = token
                 do {
                     let received = try await bridge.rdmaBulkFinishReceive(
                         id: sessionID, token: token, timeoutMillis: 10_000)
@@ -779,11 +789,14 @@ nonisolated final class RemoteRDMASenderChannel: @unchecked Sendable {
                     reply = RemoteRDMABulkReply(requestID: request.requestID, ok: false, error: error.localizedDescription)
                 }
             }
-            link.send(RemoteMessage(.rdmaBulkReply, payload: RemoteJSON.encode(reply)))
-            guard let self else { return }
-            self.finishBulkTask(releasingToken: releasedToken, holdingToken: heldToken)
             if let heldToken {
-                self.expirePreparedUpload(token: heldToken, sessionID: sessionID)
+                // 先登记预挂令牌再回发 prepReply，避免本地极快环回下对端先发到 uploadFinish 时令牌还没入表。
+                self?.finishBulkTask(holdingToken: heldToken)
+                self?.expirePreparedUpload(token: heldToken, sessionID: sessionID)
+                link.send(RemoteMessage(.rdmaBulkReply, payload: RemoteJSON.encode(reply)))
+            } else {
+                link.send(RemoteMessage(.rdmaBulkReply, payload: RemoteJSON.encode(reply)))
+                self?.finishBulkTask()
             }
         }
     }

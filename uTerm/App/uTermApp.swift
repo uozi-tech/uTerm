@@ -40,15 +40,15 @@ struct uTermApp: App {
     @State private var remoteSettings: RemoteControlSettings
     @State private var remoteServer: RemoteHostServer
     /// 从这台 Mac 去控制别的 Mac（「我的 Mac」窗口）。不改本机默认中继：它也是本机被控时注册的那台。
-    @State private var remoteMacs = RemoteMacDirectory(
-        relayStore: BackgroundLaunchMode.isRunningInTestHost ? nil : RemoteRelayConfigStore(),
-        adoptsRelayAsDefault: false)
+    /// 声明处不给初值：`init` 里要传给 `ControlMacSessions` 并挂接共享文件夹，见 `cloudKitSync` 注释。
+    @State private var remoteMacs: RemoteMacDirectory
     /// 「我的设备」（设备组：你的设备各加入一次，之后互相认）。全 App 一个。
     @State private var deviceGroupService: RemoteDeviceGroupService
     /// 别的设备想加入你的设备组时弹的输码面板。
     private let deviceGroupPrompt: RemoteDeviceGroupPrompt?
     /// 本机共享给被控 Mac 的文件夹：那台 Mac 终端里的程序可以经远控链路反过来读写它们。
-    @State private var remoteFileSharing = RemoteFileSharingStore()
+    /// 声明处不给初值：`init` 里要闭入 `remoteMacs.fileSharing` / `onForget`。
+    @State private var remoteFileSharing: RemoteFileSharingStore
     /// 用户添加的 Provider 与它们的目标（欢迎窗口的 Provider 页、屏幕窗口、设置共用一份）。
     @State private var providerDirectory: ProviderDirectory
     /// 添加 Provider 的进度放在 App 级：切走设置页、或从 `uterm://provider` 链接进来，等批准的那一步都还在。
@@ -146,6 +146,12 @@ struct uTermApp: App {
         remoteServer.rdmaBridge = LocalShellService.shared.client
         _remoteSettings = State(initialValue: remoteSettings)
         _remoteServer = State(initialValue: remoteServer)
+        let remoteMacs = RemoteMacDirectory(
+            relayStore: BackgroundLaunchMode.isRunningInTestHost ? nil : RemoteRelayConfigStore(),
+            adoptsRelayAsDefault: false)
+        let remoteFileSharing = RemoteFileSharingStore()
+        _remoteMacs = State(initialValue: remoteMacs)
+        _remoteFileSharing = State(initialValue: remoteFileSharing)
         let providers = ProviderDirectory()
         _providerDirectory = State(initialValue: providers)
         let enrollment = ProviderEnrollment(directory: providers)

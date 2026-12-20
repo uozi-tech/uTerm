@@ -25,6 +25,8 @@ extension RemoteHostServer {
         if let holder = connections.values.first(where: { $0 !== connection && $0.holdsRDMA }) {
             let samePeer = holder.peerID != nil && holder.peerID == connection.peerID
             guard !holder.hasActiveDesktops, samePeer || streaming else { return }
+            // 被动后台连接（如另一进程的系统监控 quiet 连接）不抢正在用的非 quiet 连接；若要推桌面流（streaming）则照常接手。
+            if !streaming, connection.isQuiet, !holder.isQuiet { return }
             // 旧连接上有文件在传：现在让出就打断它。等传完（或旧连接断开）再交接。
             if holder.hasRDMABulkTransferInFlight {
                 deferRDMAHandoff(to: connection, streaming: streaming, until: holder)
@@ -70,6 +72,7 @@ extension RemoteHostServer {
               !connections.values.contains(where: \.holdsRDMA) else { return }
         let pick = connections.values.filter(\.canUseRDMA).max { lower, higher in
             if lower.hasActiveDesktops != higher.hasActiveDesktops { return !lower.hasActiveDesktops }
+            if lower.isQuiet != higher.isQuiet { return lower.isQuiet }
             return (lower.authorizedAt ?? .distantPast) < (higher.authorizedAt ?? .distantPast)
         }
         pick?.beginRDMANegotiation()

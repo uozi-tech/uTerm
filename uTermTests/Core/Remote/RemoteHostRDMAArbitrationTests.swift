@@ -209,6 +209,68 @@ final class RemoteHostRDMAArbitrationTests: XCTestCase {
         XCTAssertTrue(oldReleased, "让出时要通知旧连接那头，它马上转非活跃")
     }
 
+    /// 同一台设备的被动系统监控连接（`connect(quietly: true)`，例如正式版与开发版并存）不能抢活跃非 quiet 连接的 RDMA；
+    /// 等活跃连接真的断开后，再由 `rebalanceRDMA` 自动交接过去。
+    func test_quiet_background_connection_from_same_device_does_not_steal_rdma_until_active_closes() async throws {
+        let hostBridge = StubRDMABridge()
+        let rig = try await Rig.make(hostBridge: hostBridge, controllerBridge: StubRDMABridge())
+        defer { rig.tearDown() }
+        let firstActive = await waitUntil { rig.client.isRDMAActive }
+        XCTAssertTrue(firstActive)
+        XCTAssertEqual(hostBridge.senderPrepares, 1)
+
+        let quiet = rig.makeClient(identity: rig.clientIdentity, bridge: StubRDMABridge())
+        defer { quiet.disconnect() }
+        await quiet.connect(quietly: true)
+        XCTAssertEqual(quiet.state, .connected)
+        try? await Task.sleep(for: .milliseconds(400))
+        XCTAssertEqual(hostBridge.senderPrepares, 1, "被动 quiet 连接不该触发新的 RDMA 协商")
+        XCTAssertTrue(rig.client.isRDMAActive, "活跃非 quiet 连接的 RDMA 不该被被动连接抢走")
+        XCTAssertFalse(quiet.isRDMAActive)
+
+        rig.client.disconnect()
+        let handedOver = await waitUntil(8) { quiet.isRDMAActive }
+        XCTAssertTrue(handedOver, "活跃连接断开后，rebalanceRDMA 应把 RDMA 交给剩余连接")
+    }
+
+    /// 大文件经 QP2 上传耗时超过 `preparedUploadExpiry`（如 > 25 GB 耗 > 5 s）时，
+    /// 已进入 `uploadFinish` 的令牌不该被预挂过期定时器误调 `rdmaBulkCancelReceive` 腰斩，且后续传输仍可用 QP2。
+    func test_long_running_bulk_upload_exceeding_prepare_expiry_is_not_cancelled() async throws {
+        let previousExpiry = RemoteRDMASenderChannel.preparedUploadExpiry
+        RemoteRDMASenderChannel.preparedUploadExpiry = .milliseconds(120)
+        defer { RemoteRDMASenderChannel.preparedUploadExpiry = previousExpiry }
+
+        let hostBridge = StubRDMABridge(bulk: true, gateFinishReceive: true)
+        let controllerBridge = StubRDMABridge(bulk: true, bulkGateInitiallyOpen: true)
+        let rig = try await Rig.make(hostBridge: hostBridge, controllerBridge: controllerBridge)
+        defer { rig.tearDown() }
+        rig.server.fileAccess = RemoteFileAccess(refusal: { _ in nil }, perform: { _ in Data() })
+        let active = await waitUntil { rig.client.isRDMAActive }
+        XCTAssertTrue(active)
+
+        let src = Darwin.open("/dev/zero", O_RDONLY)
+        XCTAssertGreaterThanOrEqual(src, 0)
+        defer { Darwin.close(src) }
+
+        let client = rig.client
+        let upload1 = Task {
+            await client.rdmaUploadFile(localFD: src, remotePath: "/tmp/disk_m3.spk", offset: 0, length: 8 * 1024 * 1024)
+        }
+        let receiving = await waitUntil { hostBridge.bulkFinishReceivesStarted == 1 }
+        XCTAssertTrue(receiving)
+
+        // 模拟大文件传输耗时远超 `preparedUploadExpiry`（120 ms）。
+        try? await Task.sleep(for: .milliseconds(300))
+        hostBridge.openFinishReceiveGate()
+
+        let firstOK = await upload1.value
+        XCTAssertEqual(hostBridge.bulkCancelCount, 0, "已进入 uploadFinish 的大文件上传不该被预挂过期定时器取消")
+        XCTAssertTrue(firstOK, "超过 preparedUploadExpiry 的大文件上传应当成功走完 RDMA QP2")
+
+        let secondOK = await client.rdmaUploadFile(localFD: src, remotePath: "/tmp/disk_m3_2.spk", offset: 0, length: 4 * 1024 * 1024)
+        XCTAssertTrue(secondOK, "首次大文件上传完成后 QP2 仍应保持可用")
+    }
+
     // MARK: - 通道重建后已经在推的流
 
     /// RDMA 中途拆了：流热回退 HEVC、采集切回编码格式；之后重新连通，已经在推的这条流下一帧就走新通道，
@@ -381,15 +443,25 @@ private final class StubRDMABridge: LocalRDMABridgeClient, @unchecked Sendable {
     private var _senderPrepares = 0
     private var _isPlugged = true
     private var _bulkSendsStarted = 0
+    private var _bulkFinishReceivesStarted = 0
+    private var _bulkCancelCount = 0
     private var bulkGate: CheckedContinuation<Void, Never>?
     private var bulkGateOpen = false
+    private let gateFinishReceive: Bool
+    private var finishReceiveGate: CheckedContinuation<Void, Never>?
+    private var finishReceiveGateOpen = false
+    private var cancelledTokens: Set<UInt64> = []
     private var preparedLengths: [UInt64: UInt64] = [:]
     private var nextToken: UInt64 = 1
 
-    /// `bulk`：两端都带 QP2，能走批量传输。被控端的批量发送卡在 `openBulkGate()` 之前（模拟大文件正在传）。
-    init(answers: Bool = true, bulk: Bool = false) {
+    /// `bulk`：两端都带 QP2，能走批量传输。被控端的批量发送默认卡在 `openBulkGate()` 之前（模拟大文件正在传）；
+    /// `gateFinishReceive` 为 true 时 `rdmaBulkFinishReceive` 也会等 `openFinishReceiveGate()` 才结束。
+    init(answers: Bool = true, bulk: Bool = false, bulkGateInitiallyOpen: Bool = false, gateFinishReceive: Bool = false) {
         self.answers = answers
         self.bulk = bulk
+        self.bulkGateOpen = bulkGateInitiallyOpen
+        self.gateFinishReceive = gateFinishReceive
+        self.finishReceiveGateOpen = !gateFinishReceive
     }
 
     /// 雷电线插着没有：拔掉时端口断开、建不起会话、已有会话的活性监听报错。
@@ -401,12 +473,23 @@ private final class StubRDMABridge: LocalRDMABridgeClient, @unchecked Sendable {
     /// 被控端（发送方）准备过几次会话：每次协商一次。
     var senderPrepares: Int { lock.withLock { _senderPrepares } }
     var bulkSendsStarted: Int { lock.withLock { _bulkSendsStarted } }
+    var bulkFinishReceivesStarted: Int { lock.withLock { _bulkFinishReceivesStarted } }
+    var bulkCancelCount: Int { lock.withLock { _bulkCancelCount } }
 
     func openBulkGate() {
         let waiter = lock.withLock { () -> CheckedContinuation<Void, Never>? in
             bulkGateOpen = true
             defer { bulkGate = nil }
             return bulkGate
+        }
+        waiter?.resume()
+    }
+
+    func openFinishReceiveGate() {
+        let waiter = lock.withLock { () -> CheckedContinuation<Void, Never>? in
+            finishReceiveGateOpen = true
+            defer { finishReceiveGate = nil }
+            return finishReceiveGate
         }
         waiter?.resume()
     }
@@ -451,10 +534,38 @@ private final class StubRDMABridge: LocalRDMABridgeClient, @unchecked Sendable {
     }
 
     func rdmaBulkFinishReceive(id: UUID, token: UInt64, timeoutMillis: Int) async throws -> LocalRDMABulkTransferResult {
-        guard let length = lock.withLock({ preparedLengths.removeValue(forKey: token) }) else {
+        guard let length = lock.withLock({ () -> UInt64? in
+            _bulkFinishReceivesStarted += 1
+            return preparedLengths.removeValue(forKey: token)
+        }) else {
             throw LocalRDMABridgeError.failed("missing token")
         }
+        if gateFinishReceive {
+            await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+                let open = lock.withLock { () -> Bool in
+                    if finishReceiveGateOpen || cancelledTokens.contains(token) { return true }
+                    finishReceiveGate = continuation
+                    return false
+                }
+                if open { continuation.resume() }
+            }
+        }
+        let cancelled = lock.withLock { cancelledTokens.contains(token) }
+        if cancelled {
+            throw LocalRDMABridgeError.failed("RDMA bulk receive cancelled")
+        }
         return LocalRDMABulkTransferResult(bytesTransferred: length, sha256Hex: "stub-\(length)")
+    }
+
+    func rdmaBulkCancelReceive(id: UUID, token: UInt64) {
+        let waiter = lock.withLock { () -> CheckedContinuation<Void, Never>? in
+            _bulkCancelCount += 1
+            cancelledTokens.insert(token)
+            preparedLengths.removeValue(forKey: token)
+            defer { finishReceiveGate = nil }
+            return finishReceiveGate
+        }
+        waiter?.resume()
     }
 
     func rdmaBulkSend(id: UUID, handle: FileHandle?, path: String?, offset: UInt64, length: UInt64,

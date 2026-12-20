@@ -532,7 +532,7 @@ extension ControlHandler {
             try validate(ranges, size: size)
             context.setTotal(size)
             do {
-                if ranges == nil, await provider.tryBulkDownload(remotePath: target, localFD: fd, offset: 0, length: size) {
+                if ranges == nil, try await withHeartbeat({ await provider.tryBulkDownload(remotePath: target, localFD: fd, offset: 0, length: size) }) {
                     usedRDMABulk = true
                     onPiece(RemoteMacTransfer.Range(offset: 0, length: size))
                 } else {
@@ -568,7 +568,7 @@ extension ControlHandler {
                 _ = try await send(create, Data())
             }
             do {
-                if ranges == nil, await provider.tryBulkUpload(localFD: fd, remotePath: target, offset: 0, length: size) {
+                if ranges == nil, try await withHeartbeat({ await provider.tryBulkUpload(localFD: fd, remotePath: target, offset: 0, length: size) }) {
                     usedRDMABulk = true
                     onPiece(RemoteMacTransfer.Range(offset: 0, length: size))
                 } else {
