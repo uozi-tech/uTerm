@@ -1142,6 +1142,9 @@ nonisolated public enum ControlErrorCode: String, Codable, Sendable, CaseIterabl
     // 建连
     case connect_failed
     case auth_failed
+    /// 连 Provider 的目标要用本机的设备密钥签名，而运行 uTerm 的这台 Mac 锁着屏。授权还在：解锁后重试，不用重新授权。
+    /// （那台远程 Mac 的屏幕锁着是 `screen_locked`。）
+    case device_locked
     /// 信任过的主机这次只肯用 SHA-1 时代的旧算法：用户在 uTerm 里连一次、看过提示同意后才行。不重试。
     case weak_algorithms
 

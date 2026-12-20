@@ -108,8 +108,8 @@ actor ProviderAuthorization {
                     break
                 case .rejected(_, "RATE_LIMITED", _, let retryAfter):
                     interval = max(interval, min(60, retryAfter ?? interval * 2))
-                case .unreachable:
-                    // 手机切到浏览器去批准的那一阵网络请求常被掐断，这不是结果，接着等。
+                case .unreachable, .deviceLocked:
+                    // 手机切到浏览器去批准的那一阵网络请求常被掐断，等的时候锁了屏签不了名：都不是结果，接着等。
                     break
                 default:
                     throw error
@@ -237,11 +237,15 @@ actor ProviderAccountClient {
     // MARK: - 令牌
 
     private func identity() throws -> (ProviderAccount, ProviderRequestIdentity, ProviderTokenSecrets) {
-        guard let account = store.account(accountID), let tokenID = account.tokenID,
-              let key = store.key(for: accountID), let tokens = store.tokens(for: accountID) else {
-            throw ProviderError.needsAuthorization
+        do {
+            guard let account = try store.storedAccount(accountID), let tokenID = account.tokenID,
+                  let key = try store.key(for: accountID), let tokens = try store.tokens(for: accountID) else {
+                throw ProviderError.needsAuthorization
+            }
+            return (account, ProviderRequestIdentity(deviceID: account.deviceID, key: key, tokenID: tokenID), tokens)
+        } catch {
+            throw ProviderError.credentialFailure(error)
         }
-        return (account, ProviderRequestIdentity(deviceID: account.deviceID, key: key, tokenID: tokenID), tokens)
     }
 
     private func authorized(method: String, path: [String], body: Data? = nil, idempotencyKey: String? = nil,

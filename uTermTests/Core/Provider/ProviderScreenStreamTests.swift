@@ -302,6 +302,7 @@ final class ProviderScreenStreamTests: XCTestCase {
         XCTAssertNil(ProviderScreenStream.stopReason(for: .rejected(status: 503, code: "TARGET_UNAVAILABLE", message: "", retryAfter: nil)))
         XCTAssertNil(ProviderScreenStream.stopReason(for: .rejected(status: 429, code: "RATE_LIMITED", message: "", retryAfter: 3)))
         XCTAssertNil(ProviderScreenStream.stopReason(for: .unreachable("offline")))
+        XCTAssertNil(ProviderScreenStream.stopReason(for: .deviceLocked), "本机锁着：退避着等解锁，不停下要人重新授权")
 
         let broker = ProviderFakeBroker()
         broker.openError = .rejected(status: 429, code: "SESSION_LIMIT_REACHED", message: "", retryAfter: nil)

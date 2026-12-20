@@ -69,6 +69,29 @@ final class ProviderDirectoryTests: XCTestCase {
         XCTAssertEqual(directory.sections.first?.rows.count, 3)
     }
 
+    /// Mac 锁着时取目录：说的是锁屏，账户仍然授权着、目标照旧打得开；解锁后再取一次就恢复。
+    func testALockedMacIsReportedAsLockedAndRecoversAfterUnlocking() async throws {
+        let storage = ProviderLockableStorage()
+        let (store, account) = try ProviderTestFixture.authorizedStore(storage: storage)
+        let listing = ProviderFakeTransport.json(200, ["revision": "r1", "targets": [target("studio")]])
+        let transport = ProviderFakeTransport { _, _ in listing }
+        let directory = ProviderDirectory(store: store, cache: cache(), transport: transport, defaults: defaults(), authenticator: nil)
+        await directory.refresh()
+
+        storage.setLocked("")
+        await directory.refresh(force: true)
+        XCTAssertEqual(directory.problems[account.id], ProviderCopy.error(ProviderError.deviceLocked))
+        XCTAssertEqual(directory.accounts.first?.isAuthorized, true)
+        XCTAssertEqual(directory.sections.first?.unreachable, false)
+        XCTAssertEqual(directory.sections.first?.rows.map(\.canOpen), [true])
+        XCTAssertEqual(transport.calls.count, 1, "锁着时没有发请求")
+
+        storage.setLocked(nil)
+        await directory.refresh(force: true)
+        XCTAssertNil(directory.problems[account.id])
+        XCTAssertEqual(transport.calls.count, 2)
+    }
+
     func testEnrollmentShowsTheCodeOpensTheBrowserAndAddsTheAccount() async throws {
         let store = ProviderAccountStore(storage: RemoteMemoryStorage())
         nonisolated(unsafe) var approved = false

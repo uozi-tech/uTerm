@@ -155,6 +155,7 @@ PATH 里那份是用户在设置里开了「同时链接到 ~/.local/bin」才�
   `authorization_denied`，**不要自动重试**，先问用户。
 - `sftp get` / `put` 最多同时用 4 条通道（Provider 保证的路数）；路数满了会少开几条接着传，一条都开不出来回
   `server_busy`，稍后再试。
+- 运行 uTerm 的这台 Mac 锁着屏时签不了请求，回 `device_locked`：授权还在，用户解锁后重试就好，不用重新授权。
 - 运行 Provider 的人看得到经它的命令、文件与终端。
 
 ## 新建主机
@@ -428,6 +429,7 @@ Provider 是一个网络服务，它列出用户可远程控制的设备（Mac�
 | `host_key_changed` | 主机密钥变了（或信任库里有冲突记录）—— 命令行不给覆盖，回 uTerm 界面处理 |
 | `connect_failed` | 建连失败（消息是 SSH 原话，可能是网络或跳板机） |
 | `auth_failed` | 认证失败 —— 用户存的凭据不对，只能他自己改（Provider 的目标：这台设备的授权失效，要用户重新授权） |
+| `device_locked` | Provider 的目标：运行 uTerm 的这台 Mac 锁着屏，设备密钥暂时不可用 —— 请用户解锁这台 Mac 再重试，**不要让他重新授权**，也不要反复重试 |
 | `sudo_not_enabled` | `--sudo`：这台主机没在 uTerm 里打开「命令行自动 sudo」—— 请用户打开，或退回 `terminal open` |
 | `sudo_password_unavailable` | `--sudo`：sudo 要密码，uTerm 里没有能用的 —— 请用户在主机编辑里填「sudo 密码」 |
 | `sudo_password_rejected` | `--sudo`：主机拒绝了保存的密码，命令没跑 —— 不要重试，请用户核对 |
@@ -453,7 +455,7 @@ Provider 是一个网络服务，它列出用户可远程控制的设备（Mac�
 |---|---|
 | `0` | 成功 |
 | `1` | 其它：`operation_failed`、`invalid_request`、`port_in_use`、`rule_exists`、`host_exists`、`file_exists`、`checksum_mismatch` 等 |
-| `2` | 本地：连不上 uTerm、socket 出错、`server_busy`、`provider_busy`、本地文件读写失败、客户端自己的前置检查没过 |
+| `2` | 本地：连不上 uTerm、socket 出错、`server_busy`、`provider_busy`、`device_locked`、本地文件读写失败、客户端自己的前置检查没过 |
 | `3` | 门禁：`control_disabled` / `mutations_disabled` / `host_sftp_only` / `rule_protected` / `sudo_not_enabled` / `sudo_password_unavailable`，以及屏幕的 `authorization_denied` / `consent_denied` / `grant_stopped` / `stopped_on_mac` / `desktop_disabled` / `screen_permission` / `no_control` |
 | `4` | 找不到 / 有歧义（`*_not_found` / `*_ambiguous`，屏幕的 `window_gone`） |
 | `5` | 远端：建连 / 认证 / 主机密钥 / 连接方式（`weak_algorithms`）/ 转发失败 / `sudo_password_rejected` / `mac_too_old` / `provider_failed`，以及 `run_failed` 的全军覆没 |

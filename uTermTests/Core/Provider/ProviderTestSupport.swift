@@ -1,5 +1,6 @@
 import CryptoKit
 import Foundation
+import Security
 import XCTest
 @testable import uTerm
 
@@ -68,6 +69,9 @@ final class ProviderFakeTransport: ProviderHTTPTransport, @unchecked Sendable {
         self.respond = respond
     }
 
+    /// 只算应答、不记账：包一层改掉其中几次时用。
+    func answer(_ call: Call, _ index: Int) throws -> ProviderHTTPResponse { try respond(call, index) }
+
     var calls: [Call] { lock.withLock { recorded } }
     func calls(to suffix: String) -> [Call] { calls.filter { $0.path.hasSuffix(suffix) } }
 
@@ -100,13 +104,53 @@ final class ProviderFakeTransport: ProviderHTTPTransport, @unchecked Sendable {
     }
 }
 
+/// 读得出与读不出可以随时切换的存储：设备锁着时钥匙串回 `errSecInteractionNotAllowed`。写照常放行，
+/// 好看出「读不出来」有没有被当成「没有」、拿空的写了回去。
+final class ProviderLockableStorage: RemoteSecretStorage, @unchecked Sendable {
+    private let lock = NSLock()
+    private let items = RemoteMemoryStorage()
+    private var lockedPrefix: String?
+
+    /// 账号名以 `prefix` 开头的读不出来（空串 = 全部）；nil = 解锁。
+    func setLocked(_ prefix: String?) { lock.withLock { lockedPrefix = prefix } }
+
+    func load(_ account: String) throws -> Data? {
+        if let prefix = lock.withLock({ lockedPrefix }), account.hasPrefix(prefix) {
+            throw KeychainError.unexpectedStatus(errSecInteractionNotAllowed)
+        }
+        return try items.load(account)
+    }
+
+    func save(_ data: Data, account: String) throws { try items.save(data, account: account) }
+    func delete(_ account: String) throws { try items.delete(account) }
+}
+
+/// 签不出名的密钥：抛给定的错误。
+struct ProviderFailingKey: ProviderDeviceKey {
+    /// 锁着的 Mac 上隔区密钥签名时 CryptoKit 抛的（2026-12-20 量的，`AKSError` 是 kIOReturnNotPermitted）。
+    static let locked = ProviderFailingKey(domain: NSOSStatusErrorDomain, code: Int(errSecInteractionNotAllowed), aks: -536_870_174)
+    /// 没锁、但密文坏了时抛的。
+    static let damaged = ProviderFailingKey(domain: "CryptoTokenKit", code: -3, aks: -536_362_989)
+
+    var domain: String
+    var code: Int
+    var aks: Int
+
+    var publicKey: Data { Data(count: 65) }
+    var stored: Data { Data() }
+    func signature(for message: Data) throws -> Data {
+        throw NSError(domain: domain, code: code, userInfo: ["AKSError": aks])
+    }
+}
+
 enum ProviderTestFixture {
     static let client = ProviderClientInfo(deviceName: "Test Mac", platform: "macos", appVersion: "9.9.9")
     static let endpoint = ProviderEndpoint("https://provider.example.com/fleet")!
 
     /// 一个已经授权的账户，连同密钥与令牌存进一份内存里的存储。
-    static func authorizedStore(accessExpiresIn: TimeInterval = 900) throws -> (ProviderAccountStore, ProviderAccount) {
-        let store = ProviderAccountStore(storage: RemoteMemoryStorage())
+    static func authorizedStore(accessExpiresIn: TimeInterval = 900, storage: any RemoteSecretStorage = RemoteMemoryStorage())
+        throws -> (ProviderAccountStore, ProviderAccount) {
+        let store = ProviderAccountStore(storage: storage)
         let account = ProviderAccount(id: UUID(), baseURL: endpoint.text, name: "Example Fleet",
                                       deviceID: "device-1", addedAt: Date())
         try store.save(account)

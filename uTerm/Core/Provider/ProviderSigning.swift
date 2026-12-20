@@ -36,10 +36,8 @@ nonisolated enum ProviderDeviceKeys {
             guard let key = try? P256.Signing.PrivateKey(rawRepresentation: body) else { throw ProviderDeviceKeyError.unreadable }
             return SoftwareKey(key)
         case enclaveTag:
-            guard let key = try? SecureEnclave.P256.Signing.PrivateKey(dataRepresentation: Data(body)) else {
-                throw ProviderDeviceKeyError.unreadable
-            }
-            return EnclaveKey(key)
+            // 原样抛：是不是设备锁着，由 `ProviderError.credentialFailure` 看错误码。
+            return EnclaveKey(try SecureEnclave.P256.Signing.PrivateKey(dataRepresentation: Data(body)))
         default:
             throw ProviderDeviceKeyError.unreadable
         }

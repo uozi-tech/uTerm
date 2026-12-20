@@ -177,9 +177,9 @@ nonisolated struct PIDSniffer {
 }
 
 extension ControlConnectError {
-    /// Provider 通道打开 / 续会话失败，归到命令行认的几类。授权没了是 `authFailed`（要用户重新授权），路数满了是
-    /// `channelLimit`（稍后再来），网络一时不通、断了是可重试的 `connectFailed`，其余（目标没了、没权限、要更新的
-    /// uTerm、命令没能起来）重试也不会好，归 `connectRejected`。
+    /// Provider 通道打开 / 续会话失败，归到命令行认的几类。授权没了是 `authFailed`（要用户重新授权），这台 Mac 锁着是
+    /// `deviceLocked`（授权还在，解锁就好），路数满了是 `channelLimit`（稍后再来），网络一时不通、断了是可重试的
+    /// `connectFailed`，其余（目标没了、没权限、要更新的 uTerm、命令没能起来）重试也不会好，归 `connectRejected`。
     static func fromProvider(_ error: any Error) -> any Error {
         if error is CancellationError || error is ControlConnectError { return error }
         let channel: ProviderChannelError
@@ -192,6 +192,8 @@ extension ControlConnectError {
         switch channel {
         case .stopped(.needsAuthorization, _), .request(.needsAuthorization):
             return ControlConnectError.authFailed(text)
+        case .request(.deviceLocked):
+            return ControlConnectError.deviceLocked
         case .stopped(.busy, _):
             return ControlConnectError.channelLimit(text)
         case .request(.canceled):

@@ -1,4 +1,5 @@
 import Foundation
+import Security
 
 /// Provider 的地址（协议第 1 节的 `<base>`）：`https://`，可以带路径前缀，结尾不带 `/`，没有查询串。
 nonisolated struct ProviderEndpoint: Equatable, Sendable {
@@ -58,6 +59,8 @@ nonisolated enum ProviderError: Error, Equatable, Sendable {
     case needsNewerApp
     /// 这台设备的授权没了（被撤销、过期，或本机的密钥读不出来），要用户重新授权。
     case needsAuthorization
+    /// 这台设备锁着，密钥此刻不给用。授权还在：令牌留着，解锁后照常，请求也没有发出去过。
+    case deviceLocked
     case canceled
 
     var code: String? {
@@ -70,10 +73,26 @@ nonisolated enum ProviderError: Error, Equatable, Sendable {
         return nil
     }
 
-    /// 隔一阵再试有没有意义：网络问题、5xx、限速是；4xx 的其余不是。
+    /// 读令牌、密钥或签名时出的错：设备锁着（`errSecInteractionNotAllowed`）和密钥没了要分开，前者不能让用户重新授权。
+    ///
+    /// 隔区里的密钥只在解锁时能用，锁屏后 CryptoKit 签名抛的是 `NSOSStatusErrorDomain` 的 -25308；密文坏了抛的是
+    /// `CryptoTokenKit` 的 -3（2026-12-20 分别在锁着、没锁的 Mac 上量的）。钥匙串条目是 `AfterFirstUnlock`，
+    /// 开机后还没解锁过时才读不出来，`RemoteKeychainStorage` 抛的是同一个状态码。
+    static func credentialFailure(_ error: any Error) -> ProviderError {
+        let status: OSStatus?
+        if case KeychainError.unexpectedStatus(let code) = error {
+            status = code
+        } else {
+            let error = error as NSError
+            status = error.domain == NSOSStatusErrorDomain ? OSStatus(exactly: error.code) : nil
+        }
+        return status == errSecInteractionNotAllowed ? .deviceLocked : .needsAuthorization
+    }
+
+    /// 隔一阵再试有没有意义：网络问题、5xx、限速、本机锁着是；4xx 的其余不是。
     var isTransient: Bool {
         switch self {
-        case .unreachable: return true
+        case .unreachable, .deviceLocked: return true
         case .rejected(let status, let code, _, _):
             return status >= 500 || code == "RATE_LIMITED" || code == "IDEMPOTENCY_IN_PROGRESS"
         case .malformed, .needsNewerApp, .needsAuthorization, .canceled: return false
@@ -181,8 +200,8 @@ nonisolated struct ProviderRequester: Sendable {
         do {
             request.setValue(try signed.signature(with: identity.key), forHTTPHeaderField: "UTerm-Signature")
         } catch {
-            // 密钥用不了（隔区里的那把没了、钥匙串被清过）：这台设备签不出请求，只能重新授权。
-            throw ProviderError.needsAuthorization
+            // 设备锁着：解锁后再试。别的（隔区里的那把没了、钥匙串被清过）签不出请求，只能重新授权。
+            throw ProviderError.credentialFailure(error)
         }
         if !clientVersion.isEmpty { request.setValue(clientVersion, forHTTPHeaderField: "UTerm-Client-Version") }
         if let bearer = identity.bearer { request.setValue("Bearer " + bearer, forHTTPHeaderField: "Authorization") }

@@ -3393,7 +3393,9 @@ def exit_code_for(response):
     if code in (CODE_NOT_RUNNING, CODE_SOCKET_STALE, CODE_SOCKET_PATH_TOO_LONG,
                 "socket_error", "empty_response",
                 "server_busy", "local_read_failed", "local_write_failed",
-                "local_failure"):
+                "local_failure",
+                # 运行 uTerm 的这台 Mac 锁着屏，签不了名：请求没有发出去过。
+                "device_locked"):
         return EXIT_LOCAL
     if code in ("control_disabled", "mutations_disabled", "host_sftp_only", "rule_protected",
                 "sudo_not_enabled", "sudo_password_unavailable",
@@ -3443,12 +3445,12 @@ def exit_code_for(response):
 # ---------------------------------------------------------------------------
 
 # 这些码重试没有意义：门禁、找不到、参数不对、远端已存在、密钥没信任、连接方式变弱了（要用户在
-# uTerm 里确认），以及本地磁盘 / 本地文件问题（重试改变不了事实）。
+# uTerm 里确认）、这台 Mac 锁着屏（要人来解锁），以及本地磁盘 / 本地文件问题（重试改变不了事实）。
 PERMANENT_CODES = frozenset([
     "control_disabled", "mutations_disabled", "host_sftp_only",
     "sudo_not_enabled", "sudo_password_unavailable", "sudo_password_rejected",
     "invalid_request", "not_implemented", "file_exists", "file_too_large",
-    "permission_denied", "is_directory", "auth_failed", "weak_algorithms", "request_too_large",
+    "permission_denied", "is_directory", "auth_failed", "device_locked", "weak_algorithms", "request_too_large",
     "local_read_failed", "local_write_failed", "local_failure",
     CODE_NOT_RUNNING, CODE_SOCKET_STALE,
 ])

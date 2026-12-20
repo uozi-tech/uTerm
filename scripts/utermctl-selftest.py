@@ -1002,7 +1002,7 @@ def exercise(server, root, rejecting):
         ("host_not_found", 4), ("host_ambiguous", 4), ("rule_not_found", 4),
         ("key_not_found", 4), ("key_ambiguous", 4), ("host_exists", 1),
         ("terminal_ambiguous", 4), ("file_not_found", 4),
-        ("connect_failed", 5), ("auth_failed", 5), ("host_key_unknown", 5),
+        ("connect_failed", 5), ("auth_failed", 5), ("device_locked", 2), ("host_key_unknown", 5),
         ("host_key_changed", 5), ("weak_algorithms", 5), ("forward_failed", 5),
         ("sudo_not_enabled", 3), ("sudo_password_unavailable", 3), ("sudo_password_rejected", 5),
         ("command_timeout", 6), ("handler_timeout", 6), ("client_timeout", 6),
@@ -1559,6 +1559,7 @@ def exercise_socket_path_too_long():
     check("UTERM_CONTROL_SOCKET" not in (response or {}).get("message", ""), "消息不再给 UTERM_CONTROL_SOCKET 的办法")
     equal(client.exit_code_for(response or {}), client.EXIT_LOCAL, "socket_path_too_long 归本地这一档")
     check(not client.is_retryable("weak_algorithms"), "weak_algorithms（连接方式变弱了，要用户确认）不重试")
+    check(not client.is_retryable("device_locked"), "device_locked（这台 Mac 锁着屏，要人来解锁）不重试")
 
     refused = "uTerm 拒绝了按需启动：需要在 uTerm 设置 ▸ 命令行与技能 里同时打开……"
     check(client.socket_path_too_long_response(request, candidates("exampleuser"), refused) is None,

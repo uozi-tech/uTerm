@@ -43,8 +43,8 @@ final class ProviderAuthorizationTests: XCTestCase {
         XCTAssertEqual(account.name, "Example Fleet")
         XCTAssertEqual(account.accountName, "jacky")
         XCTAssertEqual(account.tokenID, "tok-1")
-        XCTAssertEqual(store.tokens(for: account.id)?.refreshToken, "rt-1")
-        XCTAssertNotNil(store.key(for: account.id))
+        XCTAssertEqual(try store.tokens(for: account.id)?.refreshToken, "rt-1")
+        XCTAssertNotNil(try store.key(for: account.id))
 
         // 申请与轮询都用新密钥签名、都不带令牌；整个轮询用同一个 Idempotency-Key。
         let apply = try XCTUnwrap(transport.calls(to: "/device/authorizations").first)
@@ -75,6 +75,26 @@ final class ProviderAuthorizationTests: XCTestCase {
             }
             XCTAssertTrue(store.accounts().isEmpty)
         }
+    }
+
+    /// 等批准的时候锁了屏：签不出名不是结果，解锁后接着等到批准。
+    func testLockingTheDeviceWhileWaitingForApprovalDoesNotEndThePoll() async throws {
+        let store = ProviderAccountStore(storage: RemoteMemoryStorage())
+        let approving = transport(approveOn: 1)
+        nonisolated(unsafe) var lockedPolls = 2
+        let lock = NSLock()
+        let transport = ProviderFakeTransport { call, index in
+            if call.path.hasSuffix("/device/token"), lock.withLock({ lockedPolls -= 1; return lockedPolls >= 0 }) {
+                throw ProviderError.deviceLocked
+            }
+            return try approving.answer(call, index)
+        }
+        let flow = try await ProviderAuthorization.begin(
+            endpoint: ProviderTestFixture.endpoint, client: ProviderTestFixture.client, store: store, transport: transport,
+            preferEnclave: false, sleep: providerTestSleep)
+        let account = try await flow.waitForApproval()
+        XCTAssertTrue(account.isAuthorized)
+        XCTAssertEqual(transport.calls(to: "/device/token").count, 3)
     }
 
     func testProviderThatNeedsANewerAppIsRefusedBeforeAnyKeyIsMade() async throws {
@@ -170,10 +190,83 @@ final class ProviderAccountClientTests: XCTestCase {
         } catch {
             XCTAssertEqual(error as? ProviderError, .needsAuthorization)
         }
-        XCTAssertNil(store.tokens(for: account.id))
+        XCTAssertNil(try store.tokens(for: account.id))
         XCTAssertEqual(store.account(account.id)?.isAuthorized, false)
         XCTAssertEqual(store.account(account.id)?.deviceID, "device-1", "账户与设备编号留着，重新授权时 Provider 认得出是同一台")
-        XCTAssertNotNil(store.key(for: account.id))
+        XCTAssertNotNil(try store.key(for: account.id))
+    }
+
+    /// Mac 锁屏后隔区里的密钥签不了名，以前一律报成「授权已失效，请重新授权」。
+    func testSigningWhileTheDeviceIsLockedIsNotALostAuthorization() {
+        let requester = ProviderRequester(endpoint: ProviderTestFixture.endpoint,
+                                          transport: ProviderFakeTransport { _, _ in throw ProviderError.canceled })
+        func failure(_ key: ProviderFailingKey) -> ProviderError? {
+            do {
+                _ = try requester.request(method: "GET", path: ["v1", "targets"],
+                                          identity: ProviderRequestIdentity(deviceID: "device-1", key: key))
+                return nil
+            } catch {
+                return error as? ProviderError
+            }
+        }
+        XCTAssertEqual(failure(.locked), .deviceLocked)
+        XCTAssertEqual(failure(.damaged), .needsAuthorization, "密钥真的坏了，只能重新授权")
+        XCTAssertTrue(ProviderError.deviceLocked.isTransient)
+        XCTAssertFalse(ProviderError.needsAuthorization.isTransient)
+        XCTAssertNotEqual(ProviderCopy.error(ProviderError.deviceLocked), ProviderCopy.error(ProviderError.needsAuthorization))
+    }
+
+    /// 名单、密钥、令牌哪一样因为锁着读不出来都一样：不发请求、不清令牌，解锁后照常。
+    func testLockedKeychainKeepsTheAuthorizationAndWorksAgainAfterUnlocking() async throws {
+        for prefix in ["", "accounts", "key.", "tokens."] {
+            let storage = ProviderLockableStorage()
+            let (store, account) = try ProviderTestFixture.authorizedStore(storage: storage)
+            let catalogue = catalogue()
+            let transport = ProviderFakeTransport { _, _ in catalogue }
+            let client = try XCTUnwrap(ProviderAccountClient(account: account, store: store, transport: transport,
+                                                             client: ProviderTestFixture.client))
+            storage.setLocked(prefix)
+            do {
+                _ = try await client.targets()
+                XCTFail("「\(prefix)」锁着时应当失败")
+            } catch {
+                XCTAssertEqual(error as? ProviderError, .deviceLocked, "「\(prefix)」")
+            }
+            XCTAssertTrue(transport.calls.isEmpty, "「\(prefix)」")
+
+            storage.setLocked(nil)
+            XCTAssertEqual(try store.tokens(for: account.id)?.accessToken, "at-0")
+            XCTAssertEqual(store.account(account.id), account)
+            guard case .catalog = try await client.targets() else { return XCTFail("解锁后应当照常") }
+        }
+    }
+
+    func testAMissingKeyStillNeedsAuthorization() async throws {
+        let storage = ProviderLockableStorage()
+        let (store, account) = try ProviderTestFixture.authorizedStore(storage: storage)
+        try storage.delete("key." + account.id.uuidString)
+        let transport = ProviderFakeTransport { _, _ in throw ProviderError.canceled }
+        let client = try XCTUnwrap(ProviderAccountClient(account: account, store: store, transport: transport,
+                                                         client: ProviderTestFixture.client))
+        do {
+            _ = try await client.targets()
+            XCTFail("应当要求重新授权")
+        } catch {
+            XCTAssertEqual(error as? ProviderError, .needsAuthorization)
+        }
+    }
+
+    /// 名单读不出来时改名单要报错，不能拿空名单写回去。
+    func testAnUnreadableAccountListIsNeverOverwritten() throws {
+        let storage = ProviderLockableStorage()
+        let (store, account) = try ProviderTestFixture.authorizedStore(storage: storage)
+        storage.setLocked("accounts")
+        var other = account
+        other.id = UUID()
+        XCTAssertThrowsError(try store.save(other))
+        XCTAssertThrowsError(try store.remove(other.id))
+        storage.setLocked(nil)
+        XCTAssertEqual(store.accounts(), [account])
     }
 
     func testLostRefreshResponseIsRetriedWithTheSameKeyAndTheSameRefreshToken() async throws {
@@ -196,7 +289,7 @@ final class ProviderAccountClientTests: XCTestCase {
             XCTAssertEqual((error as? ProviderError)?.isTransient, true)
         }
         let pending = try XCTUnwrap(store.account(account.id)?.pendingRefreshKey, "键在请求发出之前已经落盘")
-        XCTAssertEqual(store.tokens(for: account.id)?.refreshToken, "rt-0", "旧令牌还在")
+        XCTAssertEqual(try store.tokens(for: account.id)?.refreshToken, "rt-0", "旧令牌还在")
 
         // 换一个客户端对象，相当于进程重启之后再来。
         let restarted = try XCTUnwrap(ProviderAccountClient(account: account, store: store, transport: transport,
@@ -205,7 +298,7 @@ final class ProviderAccountClientTests: XCTestCase {
         let refreshes = transport.calls(to: "/device/refresh")
         XCTAssertEqual(refreshes.map { $0.headers["Idempotency-Key"] }, [pending, pending])
         XCTAssertEqual(refreshes.map { $0.headers["Authorization"] }, ["Bearer rt-0", "Bearer rt-0"])
-        XCTAssertEqual(store.tokens(for: account.id)?.refreshToken, "rt-2")
+        XCTAssertEqual(try store.tokens(for: account.id)?.refreshToken, "rt-2")
     }
 
     func testSessionGrantMustBeEncryptedAndCarryACredential() async throws {
@@ -255,8 +348,8 @@ final class ProviderAccountClientTests: XCTestCase {
         XCTAssertEqual(transport.calls.first?.path, "/fleet/v1/device")
         XCTAssertNotNil(transport.calls.first?.headers["Idempotency-Key"])
         XCTAssertTrue(store.accounts().isEmpty)
-        XCTAssertNil(store.key(for: account.id))
-        XCTAssertNil(store.tokens(for: account.id))
+        XCTAssertNil(try store.key(for: account.id))
+        XCTAssertNil(try store.tokens(for: account.id))
     }
 }
 
@@ -330,6 +423,24 @@ final class ProviderCatalogTests: XCTestCase {
             XCTFail("授权没了要让界面知道")
         } catch {
             XCTAssertEqual(error as? ProviderError, .needsAuthorization)
+        }
+    }
+
+    /// 本机锁着不是 Provider 连不上：目标照旧可用，报出来的是锁屏。
+    func testRefreshWhileTheDeviceIsLockedDoesNotMarkTheProviderUnreachable() async throws {
+        let storage = ProviderLockableStorage()
+        let (store, account) = try ProviderTestFixture.authorizedStore(storage: storage)
+        let client = try XCTUnwrap(ProviderAccountClient(account: account, store: store,
+                                                         transport: ProviderFakeTransport { _, _ in throw ProviderError.canceled },
+                                                         client: ProviderTestFixture.client))
+        var snapshot = ProviderCatalogSnapshot()
+        snapshot.apply(.init(revision: "r1", targets: [target("a")]), etag: nil, at: Date())
+        storage.setLocked("")
+        do {
+            _ = try await snapshot.refreshed(using: client)
+            XCTFail("锁着要让界面知道")
+        } catch {
+            XCTAssertEqual(error as? ProviderError, .deviceLocked)
         }
     }
 

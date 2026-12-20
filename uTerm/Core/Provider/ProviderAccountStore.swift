@@ -69,17 +69,22 @@ nonisolated final class ProviderAccountStore: @unchecked Sendable {
     }
 
     func accounts() -> [ProviderAccount] {
-        lock.withLock { loadList() }
+        (try? lock.withLock { try loadList() }) ?? []
     }
 
     func account(_ id: UUID) -> ProviderAccount? {
         accounts().first { $0.id == id }
     }
 
+    /// 同 `account(_:)`，但钥匙串读不出来时抛它的错误，不当成没有这个账户。
+    func storedAccount(_ id: UUID) throws -> ProviderAccount? {
+        try lock.withLock { try loadList() }.first { $0.id == id }
+    }
+
     /// 新增或整条替换。
     func save(_ account: ProviderAccount) throws {
         try lock.withLock {
-            var list = loadList()
+            var list = try loadList()
             if let index = list.firstIndex(where: { $0.id == account.id }) {
                 list[index] = account
             } else {
@@ -93,7 +98,7 @@ nonisolated final class ProviderAccountStore: @unchecked Sendable {
     @discardableResult
     func update(_ id: UUID, _ change: (inout ProviderAccount) -> Void) throws -> ProviderAccount? {
         try lock.withLock {
-            var list = loadList()
+            var list = try loadList()
             guard let index = list.firstIndex(where: { $0.id == id }) else { return nil }
             change(&list[index])
             try storeList(list)
@@ -104,31 +109,33 @@ nonisolated final class ProviderAccountStore: @unchecked Sendable {
     /// 连同它的密钥与令牌一起删。
     func remove(_ id: UUID) throws {
         try lock.withLock {
-            try storeList(loadList().filter { $0.id != id })
+            try storeList(try loadList().filter { $0.id != id })
             try storage.delete(Self.keyAccount(id))
             try storage.delete(Self.tokenAccount(id))
         }
     }
 
-    func key(for id: UUID) -> (any ProviderDeviceKey)? {
-        guard let stored = lock.withLock({ try? storage.load(Self.keyAccount(id)) }) else { return nil }
-        return try? ProviderDeviceKeys.restore(stored)
+    /// 没有返回 nil；有、但此刻读不出来（设备锁着、存的东西坏了）时抛错。
+    func key(for id: UUID) throws -> (any ProviderDeviceKey)? {
+        guard let stored = try lock.withLock({ try storage.load(Self.keyAccount(id)) }) else { return nil }
+        return try ProviderDeviceKeys.restore(stored)
     }
 
     func saveKey(_ key: any ProviderDeviceKey, for id: UUID) throws {
         try lock.withLock { try storage.save(key.stored, account: Self.keyAccount(id)) }
     }
 
-    func tokens(for id: UUID) -> ProviderTokenSecrets? {
-        guard let data = lock.withLock({ try? storage.load(Self.tokenAccount(id)) }) else { return nil }
-        return try? JSONDecoder().decode(ProviderTokenSecrets.self, from: data)
+    /// 同 `key(for:)`。
+    func tokens(for id: UUID) throws -> ProviderTokenSecrets? {
+        guard let data = try lock.withLock({ try storage.load(Self.tokenAccount(id)) }) else { return nil }
+        return try JSONDecoder().decode(ProviderTokenSecrets.self, from: data)
     }
 
     /// 先存令牌、再改名单里的到期时刻与 `tokenID`，并在同一步里清掉 `pendingRefreshKey`：
     /// 顺序反过来的话，中途被打断会留下「名单说有新令牌、钥匙串里还是旧的」。
     func saveTokens(_ pair: ProviderTokenPair, for id: UUID) throws {
         try lock.withLock {
-            var list = loadList()
+            var list = try loadList()
             guard let index = list.firstIndex(where: { $0.id == id }) else { return }
             let secrets = ProviderTokenSecrets(accessToken: pair.accessToken, refreshToken: pair.refreshToken)
             try storage.save(try JSONEncoder().encode(secrets), account: Self.tokenAccount(id))
@@ -144,7 +151,7 @@ nonisolated final class ProviderAccountStore: @unchecked Sendable {
     /// 授权没了：令牌删掉，账户与密钥留着，重新授权时沿用同一个 `deviceID` 的话 Provider 认得出是同一台。
     func clearTokens(for id: UUID) throws {
         try lock.withLock {
-            var list = loadList()
+            var list = try loadList()
             try storage.delete(Self.tokenAccount(id))
             guard let index = list.firstIndex(where: { $0.id == id }) else { return }
             list[index].tokenID = nil
@@ -155,8 +162,9 @@ nonisolated final class ProviderAccountStore: @unchecked Sendable {
         }
     }
 
-    private func loadList() -> [ProviderAccount] {
-        guard let data = try? storage.load(Self.listAccount) else { return [] }
+    /// 读不出来时抛错，不当成空的：改名单的几处拿空名单写回去会把账户全抹掉。
+    private func loadList() throws -> [ProviderAccount] {
+        guard let data = try storage.load(Self.listAccount) else { return [] }
         return (try? ProviderJSON.decoder().decode([ProviderAccount].self, from: data)) ?? []
     }
 

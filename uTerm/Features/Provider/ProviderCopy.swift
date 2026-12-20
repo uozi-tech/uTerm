@@ -73,6 +73,7 @@ nonisolated enum ProviderCopy {
         case .unreachable(let detail): return String(localized: "无法连接 Provider：\(detail)")
         case .needsNewerApp: return needsNewerApp
         case .needsAuthorization: return stopped(.needsAuthorization)
+        case .deviceLocked: return String(localized: "这台设备已锁屏，设备密钥暂时不可用，请先解锁。")
         case .malformed: return String(localized: "Provider 的响应无效。")
         case .canceled: return String(localized: "已取消", comment: "操作被取消")
         case .rejected(let status, let code, let message, _):

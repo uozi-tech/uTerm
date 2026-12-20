@@ -108,7 +108,7 @@ nonisolated struct ProviderCatalogCache: Sendable {
 
 nonisolated extension ProviderCatalogSnapshot {
     /// 取一次目录，返回并进去之后的快照。网络或 Provider 的暂时性错误只把快照标成连不上，不抛；
-    /// 要用户处理的（授权没了、需要更新的 uTerm）照抛。
+    /// 要用户处理的（授权没了、需要更新的 uTerm、本机锁着）照抛。
     ///
     /// 返回新值而不是原地改：调用方多半把快照放在被界面观察的属性里，原地改会让那个属性在等网络的
     /// 整段时间里处于独占访问中。
@@ -121,7 +121,7 @@ nonisolated extension ProviderCatalogSnapshot {
             case .catalog(let payload, let etag):
                 next.apply(payload, etag: etag, at: now())
             }
-        } catch let error as ProviderError where error.isTransient {
+        } catch let error as ProviderError where error.isTransient && error != .deviceLocked {
             next.markUnreachable()
         }
         return next

@@ -147,6 +147,8 @@ final class ControlProviderChannelsTests: XCTestCase {
         func code(_ error: any Error) -> ControlErrorCode? { (ControlConnectError.fromProvider(error) as? ControlConnectError)?.code }
         XCTAssertEqual(code(ProviderChannelError.stopped(.needsAuthorization, detail: nil)), .auth_failed)
         XCTAssertEqual(code(ProviderError.needsAuthorization), .auth_failed)
+        XCTAssertEqual(code(ProviderError.deviceLocked), .device_locked, "锁屏不是授权没了")
+        XCTAssertEqual(code(ProviderChannelError.from(.deviceLocked)), .device_locked)
         XCTAssertEqual(code(ProviderChannelError.stopped(.busy, detail: nil)), .server_busy)
         XCTAssertEqual(code(ProviderError.rejected(status: 429, code: "SESSION_LIMIT_REACHED", message: "", retryAfter: nil)),
                        .server_busy)
@@ -169,6 +171,23 @@ final class ControlProviderChannelsTests: XCTestCase {
         } catch let error as ControlConnectError {
             guard case .channelLimit = error else { return XCTFail("\(error)") }
         }
+    }
+
+    /// 这台 Mac 锁着屏：单独一个错误码，文案说的是解锁、不是重新授权；要人来解锁，所以不自动重试，
+    /// 也不把已经在传的通道停下。
+    func testEagerConnectSaysThisMacIsLocked() async throws {
+        let opener = ProviderChannelFakeOpener([.fail(.deviceLocked)])
+        do {
+            _ = try await ProviderExecChannel.connect(route(shell(opener)))
+            XCTFail("应当失败")
+        } catch let error as ControlConnectError {
+            XCTAssertEqual(error.code, .device_locked)
+            XCTAssertTrue(error.message(host: "shell").contains("shell"))
+            XCTAssertNotEqual(error.message(host: "shell"), ControlConnectError.authFailed("").message(host: "shell"))
+            XCTAssertFalse(error.isRetryableBorrowFailure)
+            XCTAssertFalse(ParallelTransfer.stopsAllWorkers(error))
+        }
+        XCTAssertEqual(opener.openCount, 1)
     }
 
     func testPIDSnifferReadsTheFirstLineAcrossChunks() {

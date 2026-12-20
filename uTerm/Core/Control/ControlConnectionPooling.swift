@@ -129,6 +129,9 @@ nonisolated enum ControlConnectError: Error, Sendable {
     /// 重试也不会好，`borrow` 不重试、并行传输的其余通道一起停。对外的码和文案同 `connectFailed`。
     case connectRejected(String)
     case authFailed(String)
+    /// 连 Provider 的目标要用本机的设备密钥签名，而这台 Mac 锁着屏，密钥不给用。授权还在，请求没有发出去过；
+    /// 要人来解锁，所以不自动重试。已经借到的通道不用再签名，照常传。
+    case deviceLocked
     /// 信任过的主机（或它的跳板机）这次只肯用 SHA-1 时代的旧算法，以前没同意过（`LegacyAlgorithmGate`）。
     /// 命令行不替用户放行，也没有选项能放行：没有指纹那样可以核对的东西，一个开关只会被顺手打开。
     /// 由用户在界面里连一次、看过提示再决定；之后命令行照常连。重试不会好。
@@ -154,6 +157,7 @@ extension ControlConnectError {
         case .hostKeyChanged: return .host_key_changed
         case .connectFailed, .connectRejected: return .connect_failed
         case .authFailed: return .auth_failed
+        case .deviceLocked: return .device_locked
         case .weakAlgorithms: return .weak_algorithms
         // 「稍后重试」语义，回 `server_busy` —— 客户端对这个码有退避重试。
         case .released, .channelLimit: return .server_busy
@@ -172,6 +176,8 @@ extension ControlConnectError {
             return String(localized: "连接「\(host)」失败：\(reason)")
         case .authFailed(let reason):
             return String(localized: "「\(host)」认证失败：\(reason)")
+        case .deviceLocked:
+            return String(localized: "没有连接「\(host)」：运行 uTerm 的这台 Mac 已锁屏，设备密钥暂时不可用。请让用户解锁这台 Mac 后重试，不用重新授权。")
         case .weakAlgorithms(let refusal):
             return refusal.isJumpHost
                 ? String(localized: "主机「\(host)」的跳板机（\(refusal.address)）以前用更安全的连接方式，这次要改用较旧、安全性较低的连接方式（SHA-1）才能连上。命令行不会替用户放行：请让用户在 uTerm 里连接这台主机一次，看过提示后选「仍然连接」，再重试。")
@@ -190,15 +196,17 @@ extension ControlConnectError {
         switch self {
         case .connectFailed, .released: return true
         case .authFailed, .connectRejected, .hostKeyUnknown, .hostKeyChanged, .weakAlgorithms, .channelLimit,
-             .localConfirmDenied:
+             .localConfirmDenied, .deviceLocked:
             return false
         }
     }
 
-    /// 别的通道再去借也只会同样失败：整次传输就此停下。`channelLimit` 不算——已经借到的照常传。
+    /// 别的通道再去借也只会同样失败：整次传输就此停下。`channelLimit`、`deviceLocked` 不算——已经借到的照常传。
     var stopsTransfer: Bool {
-        if case .channelLimit = self { return false }
-        return !isRetryableBorrowFailure
+        switch self {
+        case .channelLimit, .deviceLocked: return false
+        default: return !isRetryableBorrowFailure
+        }
     }
 
     /// 主机密钥两态里的指纹（其余为 nil）。
