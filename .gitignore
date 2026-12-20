@@ -12,12 +12,13 @@
 # vendored 包的本地构建产物
 vendor/tree-sitter-grammars/.build/
 vendor/tree-sitter-grammars/.swiftpm/
-vendor/swift-nio-ssh/.build/
-vendor/swift-nio-ssh/.swiftpm/
-vendor/Citadel/.build/
-vendor/Citadel/.swiftpm/
 vendor/libghostty-spm/.build/
 vendor/libghostty-spm/.swiftpm/
+
+# Python 缓存与 macOS 目录元数据
+__pycache__/
+*.py[cod]
+.DS_Store
 
 # 终端引擎的二进制不进版本库：make engine 按 vendor/libghostty-spm/ENGINE.lock 取、校验、解到这里
 vendor/libghostty-spm/BinaryTarget/*.xcframework
@@ -40,8 +41,9 @@ xcuserdata/
 uTerm/Services/SSH/HostHolder/Binaries/
 # 贡献者本地构建覆盖（见 Config/Local.xcconfig.example）
 Config/Local.xcconfig
-# internal/setup.sh 建的符号链接：发版 skill、内部 CLAUDE 说明
+# internal/setup.sh 建的符号链接：发版 / App Store skill、内部 CLAUDE 说明
 .claude/skills/release
+.claude/skills/appstore
 CLAUDE.local.md
 
 # Markdown 核心（vendor/markdown-core）的二进制不进版本库：make mdcore 按 vendor/markdown-core/MDCORE.lock 取或现编到这里

@@ -2,10 +2,7 @@
 
 > 对应 uTable 的同名文档。实施规划（真值源、分期、风险）在维护者的内部资料里。
 >
-> **当前状态：Wave 2 已合并（`feat/cli-skills`）。** 协议、服务端、设置、门禁分发、
-> pbxproj 排除清单、entitlements、app 接线、五组动作（主机 / 执行 / 文件 / 转发 /
-> 终端）的业务实现、客户端与四份技能文档都已落地，没有回 `not_implemented` 的路径。
-> 尚未做的是**真机联调**，见文末「已知限制」。
+> 协议、服务端、设置、门禁分发、主机 / 执行 / 文件 / 转发 / 终端 / 配对 Mac / 屏幕操作 / Provider 等动作、客户端与技能文档均已落地。
 
 ## 1. 组成
 
@@ -36,19 +33,18 @@
 | `uTerm/Services/SSH/BoundedExec.swift` | 「不可取消的远端调用 + 固定上限」外壳；现在只剩看门狗发 kill 这类一次性辅助调用在用。**两端共用** | ✅ |
 | `uTerm/Services/SSH/IOActivity.swift` | 「还在往前走」的 task-local 脉冲：SFTP 回包、看门狗每一拍打点，`ControlServer` 据此按静默续期。**两端共用** | ✅ |
 | `uTerm/Core/Skills/SkillTarget.swift` / `SkillInstaller.swift` / `SkillManagerModel.swift` | 技能安装：直接链到 app 包内 + 启动 / 打开设置页时自动对齐（见 §5） | ✅ |
-| `uTerm/Core/Skills/SkillDefinition.swift` | 4 份技能的 slug / 显示名 + `catalog`（内容在仓库文件里，构建期拷进 app 包） | ✅ |
+| `uTerm/Core/Skills/SkillDefinition.swift` | 技能 slug / 显示名 + `catalog`（内容在仓库文件里，构建期拷进 app 包；退役 4 技能 slug 在 `retiredSlugs`） | ✅ |
 | `uTerm/Core/Skills/SkillInstaller.swift` 里的 `BinLinkInstaller` | 可选的 `~/.local/bin/utermctl` 链接 | ✅ |
 | `uTerm/Features/Workspace/TerminalSessionRegistry.swift` | 跨窗口终端会话注册表（登记 / 解析 / `waitForSession` / 开窗闭包） | ✅ |
 | `uTerm/Features/Terminal/TerminalScreenReader.swift` | 把影子终端读出来的行裁成一屏文本（纯函数，单测友好） | ✅ |
 | `uTerm/Features/Settings/Views/CLISettingsView.swift` | 设置 ▸ 命令行与技能 | ✅ |
 | `scripts/utermctl` | Python 3 客户端（真值源） | ✅ |
 | `scripts/utermctl-selftest.py` | 客户端的离线自测（`make check-cli`） | ✅ |
-| `skills/uterm-{run,files,forward,terminal}/SKILL.md` | 技能文档（真值源） | ✅ |
+| `skills/uterm/`、`skills/uterm-provider/` | 技能文档与参考手册（真值源，原 4 份子技能已合并为 `skills/uterm/`） | ✅ |
 
-**所有新增的 `uTerm/` 下 Swift 文件都是 macOS-only**，必须同时加进
+上表中标明「两端共用」的文件同时编进 iOS；其余控制服务端与 macOS 专属文件均为 macOS-only，新增时必须同步加进
 `uTerm.xcodeproj/project.pbxproj` 里 `PBXFileSystemSynchronizedBuildFileExceptionSet`
-（对象 `10C0DE0000000000000000C0`）的 `membershipExceptions`。漏一个 iOS 构建就炸在
-AppKit import 上。
+（对象 `10C0DE0000000000000000C0`）的 `membershipExceptions`，否则 iOS 构建会因 AppKit import 失败。
 
 ## 2. 传输
 
@@ -627,8 +623,7 @@ utermctl ── socket ──▶ ControlHandler+Mac ──▶ RemoteMacFileProvi
 
 ### 屏幕：本机程序操作配对过的 Mac（computer use）
 
-`mac screen` / `mac click` / `mac type` …：本机的 AI 经 `utermctl` 截被控 Mac 的屏、点按打字。方案与取舍见
-`docs/computer-use-bridge-plan.md`，这里只记落地的形状。
+`mac screen` / `mac click` / `mac type` …：本机的 AI 经 `utermctl` 截被控 Mac 的屏、点按打字（原规划稿已随 P1 落地归入 git 历史，这里记当前落地的形状）。
 
 ```
 utermctl ─▶ ControlHandler+MacScreen ─▶ ControlScreenGrants.authorize（每次会话一问，面板 ControlScreenGrantPanel）

@@ -15,12 +15,13 @@ macOS と iOS / iPadOS のためのサーバ作業環境です。SSH ターミ�
 
 ## ソースからビルドする
 
-Xcode 27（またはそれ以降）、Go（ホスト上のセッション保持プロセス `holder/` のビルドに使用）、ネットワーク接続が必要です。
+Xcode 27（またはそれ以降）、Go（ホスト上のセッション保持プロセス `holder/` のビルドに使用）、Odin（`brew install odin`、`vendor/markdown-core` のビルドに使用）、ネットワーク接続が必要です。
 
 ```sh
 git clone https://github.com/uozi-tech/uTerm.git && cd uTerm
 cp Config/Local.xcconfig.example Config/Local.xcconfig   # 自分の Team ID と bundle id のプレフィックスを記入
 make engine     # ターミナルエンジン：初回は上流のソースからビルド（約 15 分、Zig と Ghostty のソースをダウンロード）
+make mdcore     # Markdown コア：初回は Odin でローカルビルド（約 3 分）
 make build      # または open uTerm.xcodeproj
 ```
 

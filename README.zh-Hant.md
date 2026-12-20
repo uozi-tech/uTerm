@@ -14,12 +14,13 @@ AI 助理；手機或另一台 Mac 還能透過區域網路或自架中繼，遠
 
 ## 從原始碼建置
 
-需要 Xcode 27（或更新版本）、Go（用來編譯主機上的工作階段保持程序 `holder/`）以及網路連線。
+需要 Xcode 27（或更新版本）、Go（用來編譯主機上的工作階段保持程序 `holder/`）、Odin（`brew install odin`，用來編譯 Markdown 核心 `vendor/markdown-core`）以及網路連線。
 
 ```sh
 git clone https://github.com/uozi-tech/uTerm.git && cd uTerm
 cp Config/Local.xcconfig.example Config/Local.xcconfig   # 填入你自己的 Team ID 與 bundle id 前綴
 make engine     # 終端機引擎：第一次會從上游原始碼編譯（約 15 分鐘，會下載 Zig 與 Ghostty 原始碼）
+make mdcore     # Markdown 核心：第一次會用 Odin 在本機編譯（約 3 分鐘）
 make build      # 或是 open uTerm.xcodeproj
 ```
 

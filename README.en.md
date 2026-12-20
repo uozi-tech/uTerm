@@ -15,12 +15,13 @@ integrated as a Swift package through [libghostty-spm](https://github.com/Lakr23
 
 ## Building from Source
 
-You need Xcode 27 (or newer), Go (to build the on-host session holder in `holder/`), and a network connection.
+You need Xcode 27 (or newer), Go (to build the on-host session holder in `holder/`), Odin (`brew install odin`, to build the Markdown core in `vendor/markdown-core`), and a network connection.
 
 ```sh
 git clone https://github.com/uozi-tech/uTerm.git && cd uTerm
 cp Config/Local.xcconfig.example Config/Local.xcconfig   # fill in your own Team ID and bundle id prefix
 make engine     # terminal engine: the first run builds it from upstream source (about 15 minutes; downloads Zig and the Ghostty source)
+make mdcore     # Markdown core: the first run builds it locally with Odin (about 3 minutes)
 make build      # or: open uTerm.xcodeproj
 ```
 

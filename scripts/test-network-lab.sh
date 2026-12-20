@@ -4,10 +4,10 @@
 # 用法：
 #   scripts/test-network-lab.sh
 #   LAB_PROFILES="wifi_weak,cell_weak" LAB_WORKLOADS="typing,scroll" scripts/test-network-lab.sh
-#   LAB_TRANSPORT="relay" LAB_ROUNDS=2 LAB_REPORT="docs/remote-network-lab-baseline.md" scripts/test-network-lab.sh
+#   LAB_TRANSPORT="relay" LAB_ROUNDS=2 LAB_REPORT="build/remote-network-lab-baseline.md" scripts/test-network-lab.sh
 set -eo pipefail
 
-report=${LAB_REPORT:-docs/remote-network-lab-report.md}
+report=${LAB_REPORT:-build/remote-network-lab-report.md}
 rounds=${LAB_ROUNDS:-1}
 work=$(mktemp -d)
 cleanup() { rm -rf "$work"; }
@@ -62,7 +62,7 @@ status=${PIPESTATUS[0]}
 set -e
 
 load_after=$(sysctl -n vm.loadavg)
-mkdir -p build
+mkdir -p build "$(dirname "$report")"
 cp "$log" "build/network-lab.log" 2>/dev/null || true
 
 table=$(awk '/<!-- network-lab:begin -->/{on=1; next} /<!-- network-lab:end -->/{on=0} on' "$log")

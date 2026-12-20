@@ -139,7 +139,7 @@ Mac 每 60 秒 ping 一次，20 秒没有回应就重连。中继 200 秒听不�
 
 ## 设备组信箱（服务端没改，1.3.0 可用）
 
-设备组（同一个人的几台设备，见 `docs/remote-device-group-design.md` §7.4、§17）不在同一网络时，经中继互相送名册记录。中继只会把 `client` 的信令转给 `host`，所以每台设备（Mac 和手机都算）拿默认配置里的成员密钥以 `host` 注册一个**信箱**：
+设备组（同一个人的几台设备，见 `docs/remote-device-group.md` §3）不在同一网络时，经中继互相送名册记录。中继只会把 `client` 的信令转给 `host`，所以每台设备（Mac 和手机都算）拿默认配置里的成员密钥以 `host` 注册一个**信箱**：
 
 - 主机 ID = SHA-256(`uterm-group-mailbox-v1` ‖ 设备 ID 的 16 字节) 取前 16 字节、版本位记成 8 的 UUID，不是设备 ID 本身（Mac 的远控已经用设备 ID 注册着，同一个 ID 会互相顶掉）。主机密钥是另一把只存本机的 P-256（和远控那把分开）。成员证书注册不了，只有证书的设备不开信箱。
 - 别的设备开一条 `client` 连接，`list` 看哪些信箱在线，往在线的信箱发 `signal`（`from` 是自己的设备 ID），信箱在同一个 `session` 上回。每台对端在一条 `client` 连接上固定用一个 `session`（中继给每条连接最多记 64 个、断开才清），重新握手也在同一个 `session` 上。`box` 是设备之间端到端加密的二进制再 base64（握手、分片见 `uTerm/Core/Remote/RemoteGroupRelayLink.swift`），一帧最大 30 KiB 明文，整条 JSON 约 42 KiB，在 64 KiB 以内。

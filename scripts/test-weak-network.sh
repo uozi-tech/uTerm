@@ -1,6 +1,6 @@
 #!/bin/bash
 # 弱网矩阵（RemoteWeakNetworkMatrixTests）：起一个本机 uterm-relay，带开关跑矩阵用例，把读数表写进
-# docs/remote-weak-network-baseline.md（WEAK_NET_REPORT 可改路径）。用例默认跳过，不进 test-fast。
+# build/remote-weak-network-baseline.md（WEAK_NET_REPORT 可改路径）。用例默认跳过，不进 test-fast。
 #
 # 用法：scripts/test-weak-network.sh [传给 xcodebuild 的其余参数...]
 #       WEAK_NET_ONLY="test_matrix_2_3g test_matrix_9_connect_through_relay" 只跑其中几条。
@@ -11,7 +11,7 @@ set -euo pipefail
 
 export TEST_RUNNER_UTERM_REPO_ROOT="${TEST_RUNNER_UTERM_REPO_ROOT:-$(cd "$(dirname "$0")/.." && pwd)}"
 
-report=${WEAK_NET_REPORT:-docs/remote-weak-network-baseline.md}
+report=${WEAK_NET_REPORT:-build/remote-weak-network-baseline.md}
 work=$(mktemp -d)
 relay_pid=""
 cleanup() {
@@ -60,6 +60,7 @@ TEST_RUNNER_UTERM_RELAY_VERSION="$relay_version" \
 status=${PIPESTATUS[0]}
 set -e
 load_after=$(sysctl -n vm.loadavg)
+mkdir -p "$(dirname "$report")"
 # 完整的 xcodebuild 输出留一份在报告旁边（逐轮读数、断言失败都在里面）。
 cp "$log" "${report%.md}.log" 2>/dev/null || true
 

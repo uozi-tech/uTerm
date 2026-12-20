@@ -14,12 +14,13 @@ AI 도우미를 제공하며, 휴대폰이나 다른 Mac에서 로컬 네트워�
 
 ## 소스에서 빌드하기
 
-Xcode 27(또는 이후 버전), Go(호스트에서 세션을 유지하는 프로세스 `holder/` 빌드용), 네트워크 연결이 필요합니다.
+Xcode 27(또는 이후 버전), Go(호스트에서 세션을 유지하는 프로세스 `holder/` 빌드용), Odin(`brew install odin`, `vendor/markdown-core` 빌드용), 네트워크 연결이 필요합니다.
 
 ```sh
 git clone https://github.com/uozi-tech/uTerm.git && cd uTerm
 cp Config/Local.xcconfig.example Config/Local.xcconfig   # 자신의 Team ID와 bundle id 접두사를 입력
 make engine     # 터미널 엔진: 처음에는 업스트림 소스에서 빌드(약 15분, Zig와 Ghostty 소스를 내려받음)
+make mdcore     # Markdown 코어: 처음에는 Odin으로 로컬 빌드(약 3분)
 make build      # 또는 open uTerm.xcodeproj
 ```
 

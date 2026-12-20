@@ -115,12 +115,10 @@
 ```swift
 // 探测本机可用 RDMA 端口（无活跃端口或无 librdma 时返回空数组）
 func rdmaListPorts(reply: @escaping @Sendable (Data) -> Void)
-// 建立 RDMA 会话并返回本端 3 条 QP 的 GID[0]/LID/QPN/PSN（现状见 §5.1：没有 rdmaBindSurface，接收端自建 surface 池）
+// 建立 RDMA 会话并返回本端 3 条 QP 的 GID[0]/LID/QPN/PSN（接收端辅助程序按 (channel, slot) 自建 IOSurface 池）
 func rdmaPrepareSession(_ sessionID: String, deviceName: String, reply: @escaping @Sendable (Data?, String?) -> Void)
 // 收到对端 rdmaOffer 后推进 INIT -> RTR -> RTS
 func rdmaConnectSession(_ sessionID: String, peerOffer: Data, reply: @escaping @Sendable (String?) -> Void)
-// 绑定 / 解绑某个桌面通道的双缓冲 IOSurface（NSXPCConnection 原生零拷贝传 IOSurface）
-func rdmaBindSurface(_ sessionID: String, channel: UInt32, slot: Int, surface: IOSurface, reply: @escaping @Sendable (String?) -> Void)
 // 被控端发送已就绪的 IOSurface 及脏条带位图（仅发送变动的 1 MiB 条带）
 func rdmaSendFrame(_ sessionID: String, channel: UInt32, slot: Int, frameSeq: UInt64, dirtyStripMask: UInt64, reply: @escaping @Sendable (String?) -> Void)
 // 销毁会话并释放 QP / MR
@@ -284,7 +282,7 @@ func rdmaCloseSession(_ sessionID: String)
   `proc_pid_rusage`（性能核用时、周期数）和文件增长的时间线。
 - **还没做**：5.3 的第 1、3、4、7 条，第 5 条的中途拔线，第 8 条的休眠再开。
 
-## 4. 安全与认证边界备忘
+## 6. 安全与认证边界备忘
 
 - **RDMA 不越权**：Apple Silicon 的硬件 DART（IOMMU）默认拒绝一切未注册内存，对端只能访问显式 `ibv_reg_mr` 的用户态缓冲区，无法触及内核、WindowServer、`SecurityAgent`、TCC 或 Secure Enclave。
 - **跨 Mac 验证体验**：日常解锁与管理员审批优先依赖同一 Apple Account 的 **Apple Watch**；手表未连时，回退到 uTerm 的 `RemoteAuthPrompt`（可进一步在 Mac 主控端结合本机 `LAContext` Touch ID 验本人后从本机钥匙串代填目标 Mac 登录密码）。

@@ -88,7 +88,7 @@ export TEST_RUNNER_UTERM_REPO_ROOT ?= $(WORKTREE_ROOT)
 
 .PHONY: help gallery gallery-diff test-fast test-dock test-relay-e2e test-provider-server test-provider-e2e test-weak-network test-network-lab relay-dist test-mobile-fast list print-version print-build set-version bump-patch bump-minor bump-major \
 	print-version-mobile set-version-mobile bump-patch-mobile bump-minor-mobile bump-major-mobile tag-mobile \
-	engine engine-build check-engine mdcore mdcore-build check-mdcore holder test-holder test-holder-e2e test-rdma-core build offload-build test test-mobile shard-test check-cli check-skills check-cloudkit-schema clean install \
+	engine engine-build check-engine mdcore mdcore-build check-mdcore holder test-holder test-holder-e2e test-rdma-core build offload-build test test-mobile shard-test check-cli check-scripts check-skills check-cloudkit-schema clean install \
 	sync-strings sync-strings-build check-strings check-translations tag
 
 help::
@@ -117,15 +117,16 @@ help::
 	@printf '%s\n' '  make test-relay-e2e                    Run end-to-end tests through a real uterm-relay'
 	@printf '%s\n' '  make test-provider-server              Run the reference Provider tests (provider-testserver/, Go)'
 	@printf '%s\n' '  make test-provider-e2e                 Run the Provider interop tests against the reference Provider (gateway, 4 link kinds, renew)'
-	@printf '%s\n' '  make test-weak-network                 Run the remote weak-network matrix, write docs/remote-weak-network-baseline.md'
-	@printf '%s\n' '  make test-network-lab                  Run the cellular + Wi-Fi weak-network lab, write docs/remote-network-lab-report.md'
+	@printf '%s\n' '  make test-weak-network                 Run the remote weak-network matrix, write build/remote-weak-network-baseline.md'
+	@printf '%s\n' '  make test-network-lab                  Run the cellular + Wi-Fi weak-network lab, write build/remote-network-lab-report.md'
 	@printf '%s\n' '  make relay-dist                        Build uterm-relay for linux amd64/arm64 into build/relay'
 	@printf '%s\n' '  make check-cli                         Self-test scripts/utermctl and the console bridge (no Xcode, no uTerm)'
+	@printf '%s\n' '  make check-scripts                     Run offline self-tests for build/sync/version/schema scripts'
 	@printf '%s\n' '  make check-skills                      Run the bundled skills / utermctl tests'
 	@printf '%s\n' '  make check-cloudkit-schema             Diff @Model against the deployed CloudKit schema'
 	@printf '%s\n' '  make sync-strings                      Build both targets, merge new strings into Localizable.xcstrings'
 	@printf '%s\n' '  make check-strings                     Same, but only fail if the catalog is behind the code'
-	@printf '%s\n' '  make check-translations                Fail if any catalog key lacks en/zh-Hant/ja/ko or has mismatched placeholders'
+	@printf '%s\n' '  make check-translations                Fail if any catalog key lacks any of the 17 target languages or has mismatched placeholders'
 	@printf '%s\n' '  make clean                             Remove build artifacts'
 	@printf '%s\n' '  make install                           Install the app to /Applications'
 	@printf '%s\n' ''
@@ -433,8 +434,8 @@ sync-strings: sync-strings-build $(SYNC_STRINGS_TOOL)
 check-strings: sync-strings-build $(SYNC_STRINGS_TOOL)
 	"$(SYNC_STRINGS_TOOL)" --catalog "$(STRINGS_CATALOG)" --check $(STRINGSDATA_ARGS)
 
-# 目录里每个要翻译的键都带齐 en / zh-Hant / ja / ko，格式占位与原文一致（scripts/translations.py，
-# 自测 scripts/translations.test.sh）。不用编译；新键先 `make sync-strings` 进目录，再按脚本说明翻译、merge。
+# 目录里每个要翻译的键都带齐 17 种目标语言（见 scripts/translations.py TARGET_LANGS），格式占位与原文一致。
+# 不用编译；新键先 `make sync-strings` 进目录，再按脚本说明翻译、merge。
 check-translations:
 	python3 -I scripts/translations.py check --catalog "$(STRINGS_CATALOG)"
 	bash scripts/translations.test.sh
@@ -446,6 +447,17 @@ check-cli:
 	python3 -B scripts/utermctl --help >/dev/null
 	python3 -B scripts/utermctl-selftest.py
 	python3 -B scripts/uterm-console-bridge-selftest.py
+
+# 构建 / 同步 / 版本 / schema 辅助脚本的离线自测（全离线，不依赖 Xcode 工程构建）。
+check-scripts:
+	bash scripts/bump-version.test.sh
+	bash scripts/check-cloudkit-schema.test.sh
+	bash scripts/fetch-ghostty-engine.test.sh
+	bash scripts/fetch-mdcore.test.sh
+	bash scripts/build-ghostty-engine.test.sh
+	bash scripts/sync-strings.test.sh
+	bash scripts/uterm-open.test.sh
+	bash scripts/test-scanner-serialization.sh
 
 # 技能构建产物闸：app 包内 Resources/Skills/ 下的文档（SKILL.md 与 references）与两份 utermctl 必须与仓库文件
 # 逐字节一致（构建阶段「Copy utermctl CLI and Skills」没漏、没坏），外加安装 / 自动对齐的
