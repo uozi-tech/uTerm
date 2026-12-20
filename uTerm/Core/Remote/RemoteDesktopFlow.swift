@@ -1264,26 +1264,32 @@ nonisolated struct RemoteDesktopEdgeInsets: Equatable {
 
 /// 触控板式指针：手指相对移动 → 指针在显示器上的相对移动。
 nonisolated enum RemoteTrackpad {
-    /// 手指移动 `delta`（视图点），速度 `speed`（视图点/秒）。
+    /// 手指移动 `delta`（视图点），指针在屏幕上走它的 `gain` 倍（随手指速度变，见 `acceleration`）。
     ///
-    /// 换算到显示器点时除以视口比例（放大后同样的手指位移走得更细），再乘一个随速度增长的加速系数：
-    /// 慢移精确到像素，快甩一下能横穿整屏。结果夹在显示器内。
-    static func advance(_ pointer: CGPoint, by delta: CGSize, speed: CGFloat,
+    /// 换算到显示器点时除以视口比例：放大后同样的手指位移走得更细。结果夹在显示器内。
+    static func advance(_ pointer: CGPoint, by delta: CGSize, gain: CGFloat,
                         viewport: RemoteDesktopViewport) -> CGPoint {
         let scale = viewport.scale
         let picture = viewport.pictureSize
         guard scale > 0, picture.width > 0, picture.height > 0 else { return pointer }
-        let gain = acceleration(speed: speed)
         let dx = delta.width / scale * gain / picture.width
         let dy = delta.height / scale * gain / picture.height
         return CGPoint(x: min(1, max(0, pointer.x + dx)), y: min(1, max(0, pointer.y + dy)))
     }
 
-    /// 指针增益：≤40 点/秒 减到一半（精确点中小目标），到 150 点/秒 回到 1，之后线性增长，最大 2.5 倍。
+    /// iPhone 屏幕一英寸约这么多点。
+    static let pointsPerInch: CGFloat = 160
+    static let maximumGain: CGFloat = 1.7
+
+    /// 指针增益：手指走一段，屏幕上的光标走它的几倍。
+    ///
+    /// 参照 MacBook 触控板默认跟踪速度：驱动报的加速曲线（`HIDAccelCurves`，`HIDAccelIndex` = 1）换算到屏幕上约是
+    /// 0.7 + s 倍（s 是手指的英寸/秒）。照搬过来在真机上收尾冲过头：手机屏只有 MacBook 的一半不到，同样的倍数占的屏幕
+    /// 多一倍。所以随速度涨的那部分减到 0.3，慢速抬到 0.8。都是试出来的（2026-12-20 user）：慢速减半时像速度在衰减；
+    /// 0.7 + s、封顶 2.5 时快停下还冲过头；0.8 + 0.45 s、封顶 2 时「可以再慢一点」。
     static func acceleration(speed: CGFloat) -> CGFloat {
-        let v = max(0, speed.isFinite ? speed : 0)
-        if v < 150 { return 0.5 + 0.5 * max(0, v - 40) / 110 }
-        return min(2.5, 1 + (v - 150) / 800)
+        let inchesPerSecond = max(0, speed.isFinite ? speed : 0) / pointsPerInch
+        return min(maximumGain, 0.8 + 0.3 * inchesPerSecond)
     }
 
     /// 拖拽时手指停在视图边缘：光标继续朝这条边走的速度（视图点/秒），越贴边越快。不在边缘时为零。

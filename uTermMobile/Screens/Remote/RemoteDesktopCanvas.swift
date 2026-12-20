@@ -131,6 +131,9 @@ final class RemoteDesktopCanvasView: UIView, UIPointerInteractionDelegate {
 
     /// 放大后光标离画面边缘至少留这么多（视图点）。
     private static let pointerMargin: CGFloat = 48
+    /// 最后一次本机输入之后节拍器再转这么久。发完一个位置就停的话，下一帧的触摸来时才叫醒它，它要到再下一帧才转：
+    /// 远端画面静止时手指每帧都在动，位置却隔一帧才发给 Mac（60 Hz 屏上 33 ms 一次），ProMotion 的 120 Hz 投票也跟着一停一起。
+    private static let inputKeepAlive: CFTimeInterval = 0.25
 
     private var viewport = RemoteDesktopViewport(contentSize: CGSize(width: 16, height: 10), viewSize: .zero,
                                                  bleedsIntoCorners: true)
@@ -145,10 +148,14 @@ final class RemoteDesktopCanvasView: UIView, UIPointerInteractionDelegate {
     /// 画面静止 250 ms 后自动停掉定时器省电。
     private var videoActiveUntil: CFTimeInterval = 0
     private let proMotionGate = ProMotionVoteGate()
-    private var gesture = RemoteTrackpadGesture()
+    private var gesture = RemoteTrackpadGesture(landingRadii: knownRadii)
+    /// 认得这根手指平时的接触半径之后，关掉再开不用重新认（只在内存里）。
+    private static var knownRadii: [CGFloat] = []
     /// 正在等按住时长的那根手指：计时到点前先看它是不是其实已经抬起（抬起事件可能晚到，见 `tick`）。
     private weak var holdTouch: UITouch?
     private var dragging = false
+    /// 左键按下时指针在哪：抬手时还在原处就是一次单击，接着再点要能算双击。
+    private var dragOrigin = CGPoint.zero
     private var dragLocation: CGPoint?
     /// 拖拽离开过边缘区才开始自动走：从边缘起手的拖拽不该一按下光标就自己跑。
     private var dragEdgeArmed = false
@@ -156,6 +163,7 @@ final class RemoteDesktopCanvasView: UIView, UIPointerInteractionDelegate {
     private var scrolling = false
     /// 双指滚动期间按屏幕 VSync（120Hz `CADisplayLink`）合并 240Hz 触摸位移，避免不等距微包突发在主控链路上抖动。
     private var pendingScrollDelta: CGSize = .zero
+    private var lastScrollNanos: UInt64 = 0
     private var momentum: CGPoint = .zero
     private var momentumActive = false
     /// Mac 报的光标是否在这块显示器上（光标挪到别的屏上时不画）。
@@ -223,6 +231,7 @@ final class RemoteDesktopCanvasView: UIView, UIPointerInteractionDelegate {
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
     func teardown() {
+        Self.knownRadii = gesture.landingRadii
         apply(gesture.cancel())
         stopMomentum()
         transitionSnapshot?.removeFromSuperview()
@@ -519,8 +528,8 @@ final class RemoteDesktopCanvasView: UIView, UIPointerInteractionDelegate {
         let lifted = holdTouch.map { $0.phase == .ended || $0.phase == .cancelled } ?? false
         apply(gesture.tick(at: link.timestamp, fingerLifted: lifted))
         let duration = link.targetTimestamp - link.timestamp
-        flushScrollDelta()
-        if momentumActive { stepMomentum(duration: duration) }
+        flushScrollDelta(at: link.targetTimestamp)
+        if momentumActive { stepMomentum(duration: duration, at: link.targetTimestamp) }
         let edgeMoving = stepDragEdge(duration: duration)
         let peekBefore = viewport.peekInsets
         let peeking = viewport.stepPeek(toward: peekTarget, duration: duration)
@@ -529,9 +538,11 @@ final class RemoteDesktopCanvasView: UIView, UIPointerInteractionDelegate {
             lastSentPointer = pointer
             session.send(.move(x: Float(pointer.x), y: Float(pointer.y)))
         }
-        let videoActive = CACurrentMediaTime() < videoActiveUntil
-        if !momentumActive && !scrolling && pendingScrollDelta == .zero && !videoActive && !edgeMoving && !peeking
-            && !gesture.needsTick && lastSentPointer == pointer {
+        let now = CACurrentMediaTime()
+        let videoActive = now < videoActiveUntil
+        let inputActive = now - lastLocalInput < Self.inputKeepAlive
+        if !momentumActive && !scrolling && pendingScrollDelta == .zero && !videoActive && !inputActive && !edgeMoving
+            && !peeking && !gesture.needsTick && lastSentPointer == pointer {
             link.isPaused = true
         }
     }
@@ -608,12 +619,13 @@ final class RemoteDesktopCanvasView: UIView, UIPointerInteractionDelegate {
 
     /// 时间一律取送达画布的这一刻，和 `tick` 的 `CADisplayLink` 同一个时钟（与 Moonlight 从
     /// touchesBegan 起计时一致）。不用 `UITouch.timestamp`：它和显示时钟对不上、或按下事件晚送到时，
-    /// 按下那一刻就已「按满 0.45 s」，每一下都成了按住左键——点击变长按、移动光标变拖选。
+    /// 按下那一刻就已「按满」，每一下都成了按住左键——点击变长按、移动光标变拖选。
     private func feedTouches(_ event: UIEvent?) {
         noteLocalInput()
         let active = (event?.touches(for: self) ?? []).filter { $0.phase != .ended && $0.phase != .cancelled }
         let touches = active.map {
-            RemoteTrackpadTouch(id: Int(bitPattern: ObjectIdentifier($0)), location: $0.location(in: self))
+            RemoteTrackpadTouch(id: Int(bitPattern: ObjectIdentifier($0)), location: $0.location(in: self),
+                                radius: $0.type == .direct ? $0.majorRadius : 0)
         }
         apply(gesture.update(touches, at: CACurrentMediaTime()))
         holdTouch = gesture.needsTick && active.count == 1 ? active.first : nil
@@ -689,7 +701,7 @@ final class RemoteDesktopCanvasView: UIView, UIPointerInteractionDelegate {
             layoutContent()
             return
         }
-        movePointer(by: delta, speed: speed)
+        movePointer(by: delta, gain: RemoteTrackpad.acceleration(speed: speed))
     }
 
     /// 捏合把光标留在了画面外时，让它跟着留在画面边上：否则下一次移动或点击都发生在看不见的地方，
@@ -709,23 +721,27 @@ final class RemoteDesktopCanvasView: UIView, UIPointerInteractionDelegate {
         return viewport.keepingVisible(pointer, margin: pointerMargin)
     }
 
-    private func movePointer(by delta: CGSize, speed: CGFloat) {
+    private func movePointer(by delta: CGSize, gain: CGFloat) {
         guard delta != .zero else { return }
-        pointer = RemoteTrackpad.advance(pointer, by: delta, speed: speed, viewport: viewport)
+        pointer = RemoteTrackpad.advance(pointer, by: delta, gain: gain, viewport: viewport)
         viewport.ensureVisible(pointer, margin: Self.pointerMargin)
         macCursorVisible = true
         layoutContent()
         wake()
     }
 
-    /// 点一下 = 按下 + 抬起。连点（0.35 s 内、位置几乎不动）自己数 clickCount，Mac 才认得出双击 / 三击，
+    /// 连点的两下最多隔这么久。触控板模式同 macOS 默认的双击间隔；触摸屏模式短一些：
+    /// 那里连点会把第二下挪到第一下的位置，隔久了多半是点旁边的另一个东西。
+    private var repeatInterval: CFTimeInterval { touchMode ? 0.35 : 0.5 }
+
+    /// 点一下 = 按下 + 抬起。连点（`repeatInterval` 内、位置几乎不动）自己数 clickCount，Mac 才认得出双击 / 三击，
     /// 也不用等系统的双击手势判定（那会让每次单击都晚 300 ms）。
     private func click(_ button: RemoteMouseButton) {
         guard session.canControl else { return }
         flushPointer()
         let now = CACurrentMediaTime()
         var count: UInt8 = 1
-        if button == .left, let last = lastClick, now - last.time < 0.35, isRepeat(of: last.point) {
+        if button == .left, let last = lastClick, now - last.time < repeatInterval, isRepeat(of: last.point) {
             count = min(3, last.count + 1)
             // 触摸屏模式下连点的几下手指落点差着几个点：都点在第一下的位置，双击才落在同一个目标上。
             if touchMode { pointer = last.point }
@@ -755,6 +771,7 @@ final class RemoteDesktopCanvasView: UIView, UIPointerInteractionDelegate {
         guard session.canControl else { return }
         flushPointer()
         dragging = true
+        dragOrigin = pointer
         dragLocation = nil
         dragEdgeArmed = false
         session.send(.button(.left, down: true, clickCount: 1, x: Float(pointer.x), y: Float(pointer.y),
@@ -769,6 +786,7 @@ final class RemoteDesktopCanvasView: UIView, UIPointerInteractionDelegate {
         flushPointer()
         session.send(.button(.left, down: false, clickCount: 1, x: Float(pointer.x), y: Float(pointer.y),
                              modifiers: keys.consume()))
+        lastClick = pointer == dragOrigin ? (CACurrentMediaTime(), pointer, 1) : nil
     }
 
     /// 手指停在边缘时光标继续走，放大后才能拖到屏幕外的位置。返回这一帧有没有在走。
@@ -781,8 +799,8 @@ final class RemoteDesktopCanvasView: UIView, UIPointerInteractionDelegate {
         }
         guard dragEdgeArmed else { return false }
         let dt = CGFloat(max(1.0 / 240, min(1.0 / 30, duration)))
-        // 150 点/秒是增益为 1 的速度：自动走的距离不再被慢速减半或加速放大。
-        movePointer(by: CGSize(width: velocity.width * dt, height: velocity.height * dt), speed: 150)
+        // 走多快由 `edgeVelocity` 定，不再乘手指的加速。
+        movePointer(by: CGSize(width: velocity.width * dt, height: velocity.height * dt), gain: 1)
         return true
     }
 
@@ -792,7 +810,7 @@ final class RemoteDesktopCanvasView: UIView, UIPointerInteractionDelegate {
         scrolling = true
         pendingScrollDelta = .zero
         flushPointer()
-        session.send(.scroll(dx: 0, dy: 0, phase: .began))
+        sendScroll(phase: .began)
         wake()
     }
 
@@ -810,12 +828,19 @@ final class RemoteDesktopCanvasView: UIView, UIPointerInteractionDelegate {
         wake()
     }
 
-    private func flushScrollDelta() {
+    /// 滚动都带本机时刻（和 Mac 主控端一样），被控端据此还原相邻两次的真实间隔：网络把几次攒到一起送到时，
+    /// 那边的 app 仍按原来的节奏算速度和惯性。时刻只增不减，倒退会被当成新的一次滚动。
+    private func sendScroll(dx: CGFloat = 0, dy: CGFloat = 0, phase: RemoteScrollPhase, at time: CFTimeInterval? = nil) {
+        lastScrollNanos = max(lastScrollNanos, UInt64((time ?? CACurrentMediaTime()) * 1e9))
+        session.send(.scroll(dx: Float(dx), dy: Float(dy), phase: phase, timestampNanos: lastScrollNanos))
+    }
+
+    private func flushScrollDelta(at time: CFTimeInterval? = nil) {
         guard scrolling, pendingScrollDelta != .zero else { return }
         let delta = pendingScrollDelta
         pendingScrollDelta = .zero
         let scale = max(0.01, viewport.scale)
-        session.send(.scroll(dx: Float(delta.width / scale), dy: Float(delta.height / scale), phase: .changed))
+        sendScroll(dx: delta.width / scale, dy: delta.height / scale, phase: .changed, at: time)
     }
 
     private func finishScroll(velocity: CGPoint) {
@@ -827,7 +852,7 @@ final class RemoteDesktopCanvasView: UIView, UIPointerInteractionDelegate {
         if Self.coasts(after: speed, targetIsTouchScreen: session.prefersDirectTouch) {
             momentum = speed
             momentumActive = true
-            session.send(.scroll(dx: 0, dy: 0, phase: .momentumBegan))
+            sendScroll(phase: .momentumBegan)
             wake()
         }
     }
@@ -845,18 +870,18 @@ final class RemoteDesktopCanvasView: UIView, UIPointerInteractionDelegate {
         flushScrollDelta()
         scrolling = false
         pendingScrollDelta = .zero
-        session.send(.scroll(dx: 0, dy: 0, phase: phase))
+        sendScroll(phase: phase)
     }
 
     /// 所有结束惯性的路径都走这里：Mac 上的 app 要收到结束信号，滚动状态才会复位。
     private func stopMomentum() {
         guard momentumActive else { return }
         momentumActive = false
-        session.send(.scroll(dx: 0, dy: 0, phase: .momentumEnded))
+        sendScroll(phase: .momentumEnded)
     }
 
     /// 惯性：速度按每秒衰减到约 5%（接近 macOS 触控板的手感），低于阈值结束。
-    private func stepMomentum(duration: CFTimeInterval) {
+    private func stepMomentum(duration: CFTimeInterval, at time: CFTimeInterval) {
         let dt = CGFloat(max(1.0 / 240, min(1.0 / 30, duration)))
         let decay = pow(0.05, dt)
         momentum = CGPoint(x: momentum.x * decay, y: momentum.y * decay)
@@ -864,7 +889,7 @@ final class RemoteDesktopCanvasView: UIView, UIPointerInteractionDelegate {
             stopMomentum()
             return
         }
-        session.send(.scroll(dx: Float(momentum.x * dt), dy: Float(momentum.y * dt), phase: .momentum))
+        sendScroll(dx: momentum.x * dt, dy: momentum.y * dt, phase: .momentum, at: time)
     }
 
     /// 点击 / 拖拽前先把最新的指针位置发出去（不等下一帧合并），保证点在手指看到的位置上。

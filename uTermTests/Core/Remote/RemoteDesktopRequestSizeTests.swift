@@ -94,9 +94,9 @@ final class RemoteDesktopRequestSizeTests: XCTestCase {
         let middle = viewport.viewPoint(normalized: CGPoint(x: 0.5, y: 0.5))
         XCTAssertEqual(middle.x, canvas.width / 2, accuracy: 1e-6)
         XCTAssertEqual(middle.y, canvas.height / 2, accuracy: 1e-6)
-        // 手指横扫过整块画布（增益 1 的速度），光标也正好横穿整块显示器。
+        // 手指横扫过整块画布（增益 1），光标也正好横穿整块显示器。
         let swept = RemoteTrackpad.advance(CGPoint(x: 0, y: 0), by: CGSize(width: canvas.width, height: canvas.height),
-                                           speed: 150, viewport: viewport)
+                                           gain: 1, viewport: viewport)
         XCTAssertEqual(swept.x, 1, accuracy: 1e-9)
         XCTAssertEqual(swept.y, 1, accuracy: 1e-9)
         // 放大后同样拉着，两个方向一样放大，拖不出边界。

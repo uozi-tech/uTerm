@@ -783,26 +783,33 @@ final class RemoteDesktopFlowTests: XCTestCase {
     func test_trackpad_moves_finer_when_zoomed_accelerates_and_clamps() {
         var viewport = RemoteDesktopViewport(contentSize: CGSize(width: 1000, height: 500), viewSize: CGSize(width: 500, height: 250))
         let start = CGPoint(x: 0.5, y: 0.5)
-        let slow = RemoteTrackpad.advance(start, by: CGSize(width: 10, height: 0), speed: 150, viewport: viewport)
+        let slow = RemoteTrackpad.advance(start, by: CGSize(width: 10, height: 0), gain: 1, viewport: viewport)
         // 适配比例 0.5：10 视图点 = 20 显示器点 = 0.02。
         XCTAssertEqual(slow.x, 0.52, accuracy: 1e-9)
         viewport.setZoom(4)
-        let zoomed = RemoteTrackpad.advance(start, by: CGSize(width: 10, height: 0), speed: 150, viewport: viewport)
+        let zoomed = RemoteTrackpad.advance(start, by: CGSize(width: 10, height: 0), gain: 1, viewport: viewport)
         XCTAssertEqual(zoomed.x, 0.505, accuracy: 1e-9, "放大 4 倍后同样的手指位移只走 1/4")
-        let fast = RemoteTrackpad.advance(start, by: CGSize(width: 10, height: 0), speed: 2000, viewport: viewport)
-        XCTAssertGreaterThan(fast.x - 0.5, zoomed.x - 0.5, "快甩加速")
-        XCTAssertEqual(RemoteTrackpad.acceleration(speed: 10_000), 2.5)
-        let clamped = RemoteTrackpad.advance(CGPoint(x: 0.99, y: 0.01), by: CGSize(width: 900, height: -900), speed: 0,
+        let fast = RemoteTrackpad.advance(start, by: CGSize(width: 10, height: 0), gain: 2, viewport: viewport)
+        XCTAssertGreaterThan(fast.x - 0.5, zoomed.x - 0.5, "增益大走得远")
+        let clamped = RemoteTrackpad.advance(CGPoint(x: 0.99, y: 0.01), by: CGSize(width: 900, height: -900), gain: 1,
                                              viewport: viewport)
         XCTAssertEqual(clamped, CGPoint(x: 1, y: 0))
     }
 
-    func test_trackpad_slows_down_for_precision_and_keeps_gain_continuous() {
-        XCTAssertEqual(RemoteTrackpad.acceleration(speed: 0), 0.5)
-        XCTAssertEqual(RemoteTrackpad.acceleration(speed: 40), 0.5)
-        XCTAssertEqual(RemoteTrackpad.acceleration(speed: 95), 0.75, accuracy: 1e-9)
-        XCTAssertEqual(RemoteTrackpad.acceleration(speed: 150), 1)
-        XCTAssertGreaterThan(RemoteTrackpad.acceleration(speed: 151), 1)
+    /// 慢慢对准时光标不能明显落后于手指，否则手指一慢就像速度在衰减。
+    func test_trackpad_keeps_up_with_a_slow_finger() {
+        XCTAssertGreaterThanOrEqual(RemoteTrackpad.acceleration(speed: 0), 0.8)
+        XCTAssertGreaterThan(RemoteTrackpad.acceleration(speed: 80), 0.9)
+    }
+
+    /// 快停下的那一段（300 点/秒以下）不能比手指快太多，否则收不住、冲过目标；快甩仍要走得远。
+    func test_trackpad_does_not_overshoot_while_slowing_down() {
+        XCTAssertLessThan(RemoteTrackpad.acceleration(speed: 150), 1.15)
+        XCTAssertLessThan(RemoteTrackpad.acceleration(speed: 300), 1.45)
+        XCTAssertEqual(RemoteTrackpad.acceleration(speed: 10_000), RemoteTrackpad.maximumGain)
+        XCTAssertEqual(RemoteTrackpad.acceleration(speed: .nan), 0.8)
+        let gains = stride(from: 0, through: 1200, by: 20).map { RemoteTrackpad.acceleration(speed: CGFloat($0)) }
+        XCTAssertEqual(gains, gains.sorted(), "越快倍数越大，没有回头")
     }
 
     func test_edge_velocity_points_to_the_nearest_edge_and_grows_toward_it() {

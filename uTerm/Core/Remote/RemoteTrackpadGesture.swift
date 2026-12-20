@@ -5,6 +5,8 @@ import Foundation
 nonisolated struct RemoteTrackpadTouch: Equatable {
     let id: Int
     let location: CGPoint
+    /// 接触半径（视图点）；0 = 不知道（鼠标、Pencil）。手机屏量不到力度，用力时指腹压扁、半径变大，拿它代替。
+    var radius: CGFloat = 0
 }
 
 /// 手势判定的结果，由画布落到指针、滚动和视口上。
@@ -46,10 +48,15 @@ nonisolated enum RemoteSwipeDirection: Equatable {
 
 /// 把触摸序列判定成触控板手势。
 ///
-/// 一次触摸只有一个意图，判定后锁定到抬手，不会中途改变：
-/// - 单指：移动超过 `moveThreshold` 走光标；不动地按住 `holdDuration` 开始拖拽；不动就抬起是单击。
-/// - 没有「轻点拖移」（点一下紧接着按住拖）：点完马上接着滑是常见的操作，真机上它屡屡变成意外的拖拽、
-///   把窗口拖走。拖拽只靠按住不动，与 Windows App 的鼠标指针模式一致。
+/// 一次触摸只有一个意图，判定后锁定到抬手，不会中途改变。触控板模式照 MacBook 触控板的规矩来；它靠按压力度按下左键，
+/// 手机屏量不到力度，改用「按实了拖」和「轻点两下拖移」：
+/// - 单指：移动超过 `moveThreshold` 走光标；`tapDuration` 之内不动就抬起是单击。
+/// - 按实了再移动（`isFirm`）就是拖拽，不用等。只在开始移动的那一刻看得出来：手指停着时系统不更新接触半径。
+/// - **轻轻搭着多久都不算按下**，之后滑开是移动光标，拿开什么也不发生。以前靠按住时长按下左键，0.45 秒嫌慢、0.25 秒
+///   搭着想一想就误触，时间分不出这两种意图（2026-12-20 user 定：去掉计时）。
+/// - 轻点之后在原处再按下、停住 `tapDragDwell`，接着移动就是拖拽（系统的「轻点两下拖移」）；停住了没动就抬起仍是第二下单击，双击照旧。**一落下就滑走的仍然是移动光标**：点完马上接着滑是常见的操作，
+///   以前不看停没停，真机上屡屡变成意外的拖拽、把窗口拖走。
+/// - 左键按着时：手指晃动不超过 `moveThreshold` 不算拖；另一根手指滑动也能接着拖，同在 MacBook 上一指按住、另一指移动。
 /// - 双指：不动就抬起是右键；动了就看每根手指的方向选定滚动或捏合（规则见 `twoFingerIntent`）。
 /// - 三指：一起走过 `swipeThreshold` 判成扫动，按主方向发一次 `swiped`，之后到全部抬起都不再有动作。
 ///   手指不会同时落下，单指 / 双指还没判定时来了第三根照样算三指。
@@ -58,7 +65,7 @@ nonisolated enum RemoteSwipeDirection: Equatable {
 /// 触摸屏模式（`mode = .touch`，只看一个窗口时可选）：没有指针，点哪里就是哪里，像用手机上的 App。
 /// - 单指轻点：在手指的位置单击。
 /// - 单指拖动：滚动手指下面的内容（先把指针放到落指处，Mac 把滚动交给指针下面的视图）。
-/// - 按住不动 `holdDuration`：指针放到手指的位置、不按键，就是悬停（出提示、露出按钮、展开子菜单）。
+/// - 按住不动 `touchHoldDuration`：指针放到手指的位置、不按键，就是悬停（出提示、露出按钮、展开子菜单）。
 ///   不动就抬手：不点击，指针留在那儿，展开的东西也留着。接着移动手指：从按住的位置按下左键，之后指针跟着
 ///   手指走（选文字、拖滑块、拖窗口），抬手松开。目标本身是触摸屏时没有悬停这一步（`holdHovers`）。
 /// - 双指轻点：在两指中间右键。双指拖动、捏合、三指扫动与触控板模式相同。
@@ -77,7 +84,27 @@ nonisolated struct RemoteTrackpadGesture {
     static let moveThreshold: CGFloat = 3
     /// 触摸屏模式下手指走出这么远才算拖动：直接点目标时手指落下、抬起之间会滑几个点，按触控板那 3 点算就全成了滚动。
     static let touchSlop: CGFloat = 10
-    static let holdDuration: TimeInterval = 0.45
+    /// 触控板模式：落指到抬手在这么久之内才算轻点，再久就是搭着。按实了的不限。
+    static let tapDuration: TimeInterval = 0.5
+    /// 接触半径到平时的这么多倍算按实了。Duo 报的半径一档 11.3 点，平时 22.7，按实了 34 以上（2026-12-20 实测两轮：
+    /// 用力按住再拖 20 次有 18 次在开始移动时就升了档、全部在拖的途中升过；搭着再滑、轻点 54 次一次都没有）。
+    static let firmRatio: CGFloat = 1.4
+    /// 用力按下去时手指会先滑几个点，已经被当成移动了：离落指处还在这么近之内按实的，仍然算拖拽。
+    /// 滑远了再变大不算：那多半是手指伸出去时压平了。
+    static let firmSlack: CGFloat = 12
+    /// 落指到开始移动至少隔这么久才看按没按实：一落下就滑走的一律是移动光标。
+    static let firmDwell: TimeInterval = 0.08
+    /// 平时的半径取最近这么多次落指的中位数；攒够 `minimumRadii` 次之前不判，手指粗细、握法因人而异。
+    private static let keptRadii = 15
+    private static let minimumRadii = 5
+    /// 触摸屏模式：按住不动这么久是悬停。不能太短：点得慢一点也得算点击，变成悬停就什么都没点到。
+    static let touchHoldDuration: TimeInterval = 0.45
+    /// 轻点抬手后这么久之内、离得不远又按下，才可能是「轻点两下拖移」。
+    static let tapDragGap: TimeInterval = 0.25
+    static let tapDragRadius: CGFloat = 40
+    /// 第二下要先停住这么久，期间挪动不超过 `tapDragStillness`，接着移动才算拖拽。
+    static let tapDragDwell: TimeInterval = 0.12
+    static let tapDragStillness: CGFloat = 2
     static let twoFingerTapDuration: TimeInterval = 0.35
     static let intentThreshold: CGFloat = 6
     /// 走不到这个距离的手指算还没起步：落指时接触点本身会晃几个点。
@@ -94,11 +121,20 @@ nonisolated struct RemoteTrackpadGesture {
     /// 主方向要比另一个方向大这么多倍，斜着扫不算。
     static let swipeDominance: CGFloat = 1.5
     private static let velocityWindow: TimeInterval = 0.1
+    /// 指针加速看最近这么久的手指速度。短到跟得上快慢变化，长到单次触摸的零头和抖动不影响增益。
+    private static let speedWindow: TimeInterval = 0.05
+    /// 手指慢下来时只看最近这么久（120 Hz 两步）：增益得立刻跟着降，晚几十毫秒光标就冲过目标。
+    private static let brakingWindow: TimeInterval = 0.015
+    /// 动着的手指每个显示帧都会报位置（60 Hz 屏 17 ms）。两次位置隔得比这久，多半是中间停着、不知道哪一刻才动起来
+    /// （也可能是主线程卡了一下）：这一步的速度只给它自己用，不进后面的平均，停顿拖不慢起步。
+    private static let longestMovingStep: TimeInterval = 0.025
 
     private enum Phase {
         case idle
         case pendingOne(id: Int, start: CGPoint, startTime: TimeInterval)
         case pointer(id: Int)
+        /// 轻点之后又按下并停住了：再动就是拖拽，不动就抬起是又一下单击。
+        case dragArmed(id: Int, start: CGPoint)
         case drag(id: Int)
         case hovering(id: Int, start: CGPoint)
         case pendingTwo(first: RemoteTrackpadTouch, second: RemoteTrackpadTouch, startTime: TimeInterval, moved: Bool)
@@ -121,9 +157,33 @@ nonisolated struct RemoteTrackpadGesture {
     private var phase = Phase.idle
     private var tracked = CGPoint.zero
     private var samples: [(time: TimeInterval, point: CGPoint)] = []
+    /// 最近每一步走的路程与用时，算指针加速用的速度。
+    private var steps: [(time: TimeInterval, length: CGFloat, duration: TimeInterval)] = []
+    /// 最近一步隔得太久、没进 `steps` 时它自己的速度。
+    private var looseSpeed: CGFloat = 0
     private var suppressesTap = false
+    /// 上一下单击抬手的时刻与位置。
+    private var lastTap: (time: TimeInterval, point: CGPoint)?
+    /// 正在判定的这一下是不是紧跟着上一下单击。
+    private var followsTap = false
+    /// 最近几次落指的半径。换一块画布时交给新的那个，不用从头认这根手指。
+    private(set) var landingRadii: [CGFloat] = []
+    /// 正在判定的这根手指现在的半径。
+    private var radius: CGFloat = 0
+    /// 这根手指落下的时刻与位置。
+    private var landing: (time: TimeInterval, point: CGPoint) = (0, .zero)
+    /// 抬起事件还没送到、但已经知道手指抬起了：什么时候知道的（见 `tick`）。
+    private var liftSeen: TimeInterval?
+    /// 左键按着时（触控板模式）每根手指上一次的位置，和还没发出去的晃动。
+    private var dragFingers: [Int: CGPoint] = [:]
+    private var dragWobble = CGSize.zero
+    private var dragMoved = false
 
-    /// 还在等按住时长到点：调用方要持续调 `tick`。
+    init(landingRadii: [CGFloat] = []) {
+        self.landingRadii = landingRadii
+    }
+
+    /// 手指落下、还没判定：调用方要持续调 `tick`。
     var needsTick: Bool {
         if case .pendingOne = phase { return true }
         return false
@@ -141,15 +201,24 @@ nonisolated struct RemoteTrackpadGesture {
         return actions
     }
 
-    /// 时间推进：判定按住。
+    /// 时间推进：判定触摸屏模式的按住，和轻点之后的第二下停没停住。
     ///
     /// `fingerLifted`：系统已经知道这根手指抬起了，只是抬起事件还没送到画布（父视图上的手势识别器
     /// 会扣住 touchesEnded 等自己判定失败，主线程忙时也会晚到）。这时计时到点也不能按下左键：
     /// 那会把一次轻点变成按住，Mac 上的点击全成了长按。等抬起事件到了照常算单击。
     mutating func tick(at time: TimeInterval, fingerLifted: Bool = false) -> [RemoteTrackpadAction] {
+        if fingerLifted { liftSeen = liftSeen ?? time }
         guard case .pendingOne(let id, let start, let startTime) = phase, !fingerLifted else { return [] }
-        guard time - startTime >= Self.holdDuration else { return [] }
-        if mode == .touch, holdHovers {
+        if followsTap, time - startTime >= Self.tapDragDwell {
+            followsTap = false
+            let now = samples.last?.point ?? start
+            if hypot(now.x - start.x, now.y - start.y) <= Self.tapDragStillness {
+                phase = .dragArmed(id: id, start: start)
+                return []
+            }
+        }
+        guard mode == .touch, time - startTime >= Self.touchHoldDuration else { return [] }
+        if holdHovers {
             phase = .hovering(id: id, start: start)
             return jump(to: start) + [.hoverBegan]
         }
@@ -160,6 +229,9 @@ nonisolated struct RemoteTrackpadGesture {
     private mutating func beginDrag(id: Int, from start: CGPoint) -> [RemoteTrackpadAction] {
         phase = .drag(id: id)
         tracked = start
+        dragFingers = [id: start]
+        dragWobble = .zero
+        dragMoved = false
         return jump(to: start) + [.dragBegan]
     }
 
@@ -168,7 +240,9 @@ nonisolated struct RemoteTrackpadGesture {
         let actions = endingActions
         phase = .idle
         suppressesTap = false
+        lastTap = nil
         samples = []
+        steps = []
         return actions
     }
 
@@ -180,6 +254,8 @@ nonisolated struct RemoteTrackpadGesture {
             return advancePendingOne(touches, id: id, start: start, startTime: startTime, at: time)
         case .pointer(let id):
             return advancePointer(touches, id: id, at: time)
+        case .dragArmed(let id, let start):
+            return advanceDragArmed(touches, id: id, start: start, at: time)
         case .drag(let id):
             return advanceDrag(touches, id: id, at: time)
         case .hovering(let id, let start):
@@ -210,12 +286,41 @@ nonisolated struct RemoteTrackpadGesture {
             let touch = touches[0]
             phase = .pendingOne(id: touch.id, start: touch.location, startTime: time)
             resetSamples(touch.location, at: time)
+            landing = (time, touch.location)
+            liftSeen = nil
+            radius = touch.radius
+            noteLandingRadius(touch.radius)
+            followsTap = mode == .trackpad && !suppressesTap && isRightAfterTap(touch.location, at: time)
+            lastTap = nil
         case 2:
             beginTwo(touches, at: time)
         default:
             beginThreeOrIgnore(touches)
         }
         return []
+    }
+
+    private mutating func noteLandingRadius(_ radius: CGFloat) {
+        guard radius > 0 else { return }
+        landingRadii.append(radius)
+        if landingRadii.count > Self.keptRadii { landingRadii.removeFirst() }
+    }
+
+    /// 手指是按实了，还是只搭着。
+    private func isFirm(at time: TimeInterval) -> Bool {
+        guard mode == .trackpad, radius > 0, landingRadii.count >= Self.minimumRadii,
+              time - landing.time >= Self.firmDwell else { return false }
+        return radius >= landingRadii.sorted()[landingRadii.count / 2] * Self.firmRatio
+    }
+
+    private func isRightAfterTap(_ point: CGPoint, at time: TimeInterval) -> Bool {
+        guard let lastTap, time - lastTap.time <= Self.tapDragGap else { return false }
+        return hypot(point.x - lastTap.point.x, point.y - lastTap.point.y) <= Self.tapDragRadius
+    }
+
+    /// 没动就抬手：是点了一下，还是搭够了拿开。
+    private func liftsAsTap(at time: TimeInterval) -> Bool {
+        mode == .touch || (liftSeen ?? time) - landing.time <= Self.tapDuration || isFirm(at: time)
     }
 
     private mutating func beginThreeOrIgnore(_ touches: [RemoteTrackpadTouch]) {
@@ -234,13 +339,16 @@ nonisolated struct RemoteTrackpadGesture {
                                             startTime: TimeInterval, at time: TimeInterval) -> [RemoteTrackpadAction] {
         if touches.isEmpty {
             phase = .idle
-            return suppressesTap ? [] : jump(to: start) + [.click(.left)]
+            guard !suppressesTap, liftsAsTap(at: time) else { return [] }
+            lastTap = (time, start)
+            return jump(to: start) + [.click(.left)]
         }
         guard touches.count == 1, touches[0].id == id else {
             if touches.count == 2 { beginTwo(touches, at: time) } else { beginThreeOrIgnore(touches) }
             return []
         }
         let location = touches[0].location
+        radius = touches[0].radius
         record(location, at: time)
         let slop = mode == .touch ? Self.touchSlop : Self.moveThreshold
         guard hypot(location.x - start.x, location.y - start.y) > slop else { return [] }
@@ -250,6 +358,9 @@ nonisolated struct RemoteTrackpadGesture {
             // 判定用掉的位移一起发：内容从第一下就和手指对齐。
             phase = .touchScrolling(id: id)
             return [.pointerJumped(to: start), .scrollBegan, .scrollMoved(delta)]
+        }
+        if isFirm(at: time) {
+            return beginDrag(id: id, from: start) + advanceDrag(touches, id: id, at: time)
         }
         phase = .pointer(id: id)
         return [.movePointer(delta, speed: speed(at: time))]
@@ -287,7 +398,12 @@ nonisolated struct RemoteTrackpadGesture {
                 return []
             }
             let location = touches[0].location
+            radius = touches[0].radius
             record(location, at: time)
+            if hypot(location.x - landing.point.x, location.y - landing.point.y) <= Self.firmSlack,
+               isFirm(at: time) {
+                return beginDrag(id: id, from: tracked) + advanceDrag(touches, id: id, at: time)
+            }
             let delta = stepTracked(to: location)
             if delta != .zero { return [.movePointer(delta, speed: speed(at: time))] }
         }
@@ -317,19 +433,74 @@ nonisolated struct RemoteTrackpadGesture {
         return []
     }
 
-    /// 拖拽只跟按下的那根手指：中途碰到别的手指不算结束，这根抬起才松开。
+    /// 轻点之后停住了：动了才按下左键，从停住的地方拖；又来了别的手指按多指手势判定。
+    private mutating func advanceDragArmed(_ touches: [RemoteTrackpadTouch], id: Int, start: CGPoint,
+                                           at time: TimeInterval) -> [RemoteTrackpadAction] {
+        switch touches.count {
+        case 0:
+            phase = .idle
+            guard liftsAsTap(at: time) else { return [] }
+            lastTap = (time, start)
+            return [.click(.left)]
+        case 2:
+            beginTwo(touches, at: time)
+        case 3:
+            beginThreeOrIgnore(touches)
+        default:
+            guard touches.count == 1, touches[0].id == id else {
+                phase = .ignored
+                return []
+            }
+            let location = touches[0].location
+            radius = touches[0].radius
+            record(location, at: time)
+            guard hypot(location.x - start.x, location.y - start.y) > Self.moveThreshold else { return [] }
+            return beginDrag(id: id, from: start) + advanceDrag(touches, id: id, at: time)
+        }
+        return []
+    }
+
+    /// 左键按到按下的那根手指抬起为止，中途碰到、抬起别的手指都不算结束。
     private mutating func advanceDrag(_ touches: [RemoteTrackpadTouch], id: Int,
                                       at time: TimeInterval) -> [RemoteTrackpadAction] {
         guard let touch = touches.first(where: { $0.id == id }) else {
             phase = touches.isEmpty ? .idle : .ignored
+            // 按下、没动、抬起就是一次单击：后面跟着的轻点、拖移同样接得上。
+            if mode == .trackpad, !dragMoved, touches.isEmpty { lastTap = (time, tracked) }
             return [.dragEnded]
         }
-        record(touch.location, at: time)
-        let delta = stepTracked(to: touch.location)
-        guard delta != .zero else { return [] }
-        // 触摸屏模式：拖着的东西就在手指下面，不经指针加速。
-        if mode == .touch { return [.pointerJumped(to: touch.location)] }
-        return [.dragMoved(delta, speed: speed(at: time), location: touch.location)]
+        if mode == .touch {
+            // 触摸屏模式：拖着的东西就在手指下面，只跟这根手指，不经指针加速。
+            return stepTracked(to: touch.location) == .zero ? [] : [.pointerJumped(to: touch.location)]
+        }
+        // 有手指抬起或落下：之前那一划的快慢到此为止，接着拖的这一划从头量。
+        if Set(touches.map(\.id)) != Set(dragFingers.keys) { resetSamples(tracked, at: time) }
+        let (delta, mover) = stepDragFingers(touches)
+        let liftedOther = dragFingers.count > touches.count
+        dragFingers = Dictionary(uniqueKeysWithValues: touches.map { ($0.id, $0.location) })
+        dragWobble.width += delta.width
+        dragWobble.height += delta.height
+        tracked = CGPoint(x: tracked.x + delta.width, y: tracked.y + delta.height)
+        record(tracked, at: time)
+        if !dragMoved { dragMoved = hypot(dragWobble.width, dragWobble.height) > Self.moveThreshold }
+        guard dragMoved, dragWobble != .zero else {
+            // 拖着的那根手指抬起了：位置换回按住的这根，不然停在边上抬起后光标会一直自己走。
+            return liftedOther && dragMoved ? [.dragMoved(.zero, speed: 0, location: touch.location)] : []
+        }
+        defer { dragWobble = .zero }
+        return [.dragMoved(dragWobble, speed: speed(at: time), location: mover?.location ?? touch.location)]
+    }
+
+    /// 这一次各手指里挪得最多的那根走了多少。不相加：两根手指一起挪时光标不该走双份。
+    private func stepDragFingers(_ touches: [RemoteTrackpadTouch]) -> (CGSize, RemoteTrackpadTouch?) {
+        var best = CGSize.zero
+        var mover: RemoteTrackpadTouch?
+        for touch in touches {
+            guard let last = dragFingers[touch.id] else { continue }
+            let step = CGSize(width: touch.location.x - last.x, height: touch.location.y - last.y)
+            if hypot(step.width, step.height) > hypot(best.width, best.height) { (best, mover) = (step, touch) }
+        }
+        return (best, mover)
     }
 
     private mutating func advancePendingTwo(_ touches: [RemoteTrackpadTouch], first: RemoteTrackpadTouch,
@@ -500,9 +671,20 @@ nonisolated struct RemoteTrackpadGesture {
 
     private mutating func resetSamples(_ point: CGPoint, at time: TimeInterval) {
         samples = [(time, point)]
+        steps = []
+        looseSpeed = 0
     }
 
     private mutating func record(_ point: CGPoint, at time: TimeInterval) {
+        if let last = samples.last, time > last.time {
+            let length = hypot(point.x - last.point.x, point.y - last.point.y)
+            if time - last.time <= Self.longestMovingStep {
+                steps.append((time, length, time - last.time))
+            } else {
+                looseSpeed = length / CGFloat(time - last.time)
+            }
+            steps.removeAll { time - $0.time >= Self.speedWindow }
+        }
         samples.append((time, point))
         samples.removeAll { time - $0.time > Self.velocityWindow }
     }
@@ -515,9 +697,17 @@ nonisolated struct RemoteTrackpadGesture {
         return CGPoint(x: (last.point.x - first.point.x) / duration, y: (last.point.y - first.point.y) / duration)
     }
 
+    /// 指针加速用的手指速度：最近一小段走过的**路程**除以时间。不用 `velocity`：它是首尾两点的净位移，手指掉头、画弧时
+    /// 远小于真实速度；它的窗口还把落指后的停顿算进来，每划一下的前 100 ms 都被判慢，光标起步就掉队。
     private func speed(at time: TimeInterval) -> CGFloat {
-        let value = velocity(at: time)
-        return hypot(value.x, value.y)
+        min(speed(at: time, over: Self.speedWindow), speed(at: time, over: Self.brakingWindow))
+    }
+
+    private func speed(at time: TimeInterval, over window: TimeInterval) -> CGFloat {
+        let recent = steps.filter { time - $0.time < window }
+        let duration = recent.reduce(0) { $0 + $1.duration }
+        guard duration > 0 else { return looseSpeed }
+        return recent.reduce(0) { $0 + $1.length } / CGFloat(duration)
     }
 
     private static func centroid(_ touches: [RemoteTrackpadTouch]) -> CGPoint {
