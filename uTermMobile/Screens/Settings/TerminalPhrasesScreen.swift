@@ -90,7 +90,6 @@ struct TerminalPhrasesScreen: View {
                 .font(isCommand ? M.mono(14) : M.sans(15))
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled(isCommand)
-                .keyboardType(isCommand ? .asciiCapable : .default)
                 .submitLabel(.done)
                 .onSubmit { add(kind) }
             Button { add(kind) } label: {

@@ -45,8 +45,8 @@ struct RemoteDesktopCanvas: UIViewRepresentable {
     var fitHeight: CGFloat?
     /// Mac 报来的系统光标形态（I 形、调整大小等）；nil 时画本地矢量箭头。
     var cursorImage: RemoteDesktopCursorImage?
-    /// Mac 此刻是否处在安全输入态（密码框聚焦 / `sudo`）。
-    var secureInput = false
+    /// 现在打的字确定是 Mac 的密码（`RemoteDesktopScreenState.expectsPassword`）。
+    var expectsPassword = false
 
     func makeUIView(context: Context) -> RemoteDesktopCanvasView {
         let view = RemoteDesktopCanvasView(session: session, keys: keys)
@@ -68,7 +68,7 @@ struct RemoteDesktopCanvas: UIViewRepresentable {
         view.updateStreamPixels(streamPixels)
         view.updateSizeTransition(active: session.isTransitioningSize, token: session.transitionToken)
         view.updateCursorImage(cursorImage ?? session.cursorImage)
-        view.setSecureInput(secureInput || session.screen.secureInput == true)
+        view.setExpectsPassword(expectsPassword)
         view.setTouchMode(touchMode)
         view.setKeyboardTrackpad(touchMode ? .caret : keyboardTrackpad)
         if view.fitHeight != fitHeight {
@@ -401,8 +401,8 @@ final class RemoteDesktopCanvasView: UIView, UIPointerInteractionDelegate {
         keyInput.trackpadMode = mode
     }
 
-    func setSecureInput(_ enabled: Bool) {
-        keyInput.secureInput = enabled
+    func setExpectsPassword(_ expected: Bool) {
+        keyInput.secureInput = expected
     }
 
     /// Mac 报来了系统光标图案（I 形、十字、缩放箭头等）：在非触摸模式下按其热点直接渲染，收不到时回退本地矢量箭头。

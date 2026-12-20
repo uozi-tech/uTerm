@@ -11,11 +11,15 @@ nonisolated struct RemoteDesktopScreenState: Codable, Equatable, Sendable {
     /// 屏上正等着验证的系统框（要 Touch ID 或登录密码的那种）。只发给声明了 `desktop-auth-prompt` 的对端；
     /// 老对端解码时忽略这个键。
     var authPrompt: RemoteDesktopAuthPrompt? = nil
-    /// Mac 此刻处在密码安全输入态（`IsSecureEventInputEnabled()`，如系统密码框、终端 `sudo`、浏览器密码栏）：
-    /// 主控端据此切安全键盘并清空听写尾部缓冲，为 false 时省略。
+    /// Mac 此刻开着安全输入（`IsSecureEventInputEnabled()`），为 false 时省略。这是整机的开关，不等于正在输密码：
+    /// 开着「安全键盘输入」的终端、后台的密码管理器也算。要不要换密码键盘看 `expectsPassword`。
     var secureInput: Bool? = nil
     /// 锁着、允许远程解锁，却没有自动解锁的原因，主控端在解锁界面上说明。插件正常、没查到时不带；老主控端忽略这个键。
     var autoUnlockIssue: RemoteDesktopAutoUnlockIssue? = nil
+
+    /// 现在打的字确定是密码：停在锁屏上，或者屏上有要密码的系统框。主控端只在这时换密码键盘——
+    /// 密码键盘切不到中文等输入法，只凭 `secureInput` 就换会让人一直打不了中文。
+    var expectsPassword: Bool { secureInput == true && (locked || authPrompt != nil) }
 }
 
 /// 这台 Mac 锁着时为什么没有免密码自动解锁（「锁屏直操」插件的状态）。

@@ -406,4 +406,75 @@ final class RemoteKeyInputRealKeyboardTests: XCTestCase {
                               .key(code: RemoteKeyMap.Key.delete, down: false, modifiers: [])])
         view.dismissKeyboard()
     }
+
+    /// 等到条件成立就往下走，不按固定时间等。
+    private func waitUntil(timeout: TimeInterval = 5, _ condition: () -> Bool) async throws -> Bool {
+        let deadline = Date(timeIntervalSinceNow: timeout)
+        while !condition() {
+            guard Date() < deadline else { return false }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        return true
+    }
+
+    /// Mac 报「安全输入」时手机照样能切到中文（2026-12-21 user：手机上只剩美式 QWERTY）。
+    /// Mac 看的是整机开关：1Password、开着「安全键盘输入」的终端在后台也算，不等于正在输密码。
+    /// 锁屏上才换密码键盘，解开后还能接着打中文，记住的语言也不被密码键盘冲掉。
+    func testChineseStillComposesWhileTheMacReportsSecureInput() async throws {
+        guard let chinese = UITextInputMode.activeInputModes.first(where: { $0.primaryLanguage?.hasPrefix("zh") == true }) else {
+            throw XCTSkip("模拟器没开中文键盘")
+        }
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.frame = scene.screen.bounds
+        window.isHidden = false
+        window.makeKey()
+        self.window = window
+        let view = RemoteKeyInputView(frame: CGRect(x: 0, y: 300, width: window.bounds.width, height: 48))
+        var sent: [RemoteDesktopInput] = []
+        view.send = { sent.append($0) }
+        window.addSubview(view)
+        XCTAssertTrue(view.becomeFirstResponder())
+
+        let implClass = try XCTUnwrap(NSClassFromString("UIKeyboardImpl") as AnyObject as? NSObject)
+        let add = NSSelectorFromString("addInputString:")
+        func type(_ letter: String) throws {
+            let impl = try XCTUnwrap(implClass.perform(NSSelectorFromString("activeInstance"))?.takeUnretainedValue() as? NSObject)
+            try XCTSkipUnless(impl.responds(to: add), "这个系统版本没有 addInputString:")
+            impl.perform(add, with: letter)
+        }
+
+        try switchKeyboard(to: chinese)
+        let switched = try await waitUntil { view.textInputMode?.primaryLanguage == chinese.primaryLanguage }
+        XCTAssertTrue(switched)
+        try type("n")
+        let composesNormally = try await waitUntil { view.markedTextRange != nil }
+        XCTAssertTrue(composesNormally, "自证：没有安全输入时能组字")
+
+        /// 换到 Mac 报来的状态，再打一个拼音字母，看有没有进组字。
+        func composes(under state: RemoteDesktopScreenState, _ name: String) async throws -> Bool {
+            view.setMarkedText(nil, selectedRange: NSRange(location: 0, length: 0))
+            view.secureInput = state.expectsPassword
+            // 换键盘排在主队列里，等它做完。
+            await withCheckedContinuation { done in DispatchQueue.main.async { done.resume() } }
+            sent = []
+            if !state.expectsPassword { try switchKeyboard(to: chinese) }
+            try type("n")
+            let reacted = try await waitUntil { view.markedTextRange != nil || !sent.isEmpty }
+            print("SECUREIME \(name) reacted=\(reacted) marked=\(view.markedTextRange != nil) sent=\(sent) saved=\(KeyboardLanguageMemory.remoteDesktop.savedLanguage ?? "nil")")
+            return view.markedTextRange != nil
+        }
+        func state(locked: Bool) -> RemoteDesktopScreenState {
+            RemoteDesktopScreenState(locked: locked, curtained: false, unlockAvailable: true, secureInput: true)
+        }
+
+        let composesUnlocked = try await composes(under: state(locked: false), "unlocked")
+        XCTAssertTrue(composesUnlocked, "Mac 报安全输入、但没在要密码时，中文键盘也要能组字")
+        let composesLocked = try await composes(under: state(locked: true), "locked")
+        XCTAssertFalse(composesLocked, "锁屏上打的是密码，不组字")
+        XCTAssertEqual(KeyboardLanguageMemory.remoteDesktop.savedLanguage, chinese.primaryLanguage, "密码键盘不冲掉记住的语言")
+        let composesAgain = try await composes(under: state(locked: false), "unlocked-again")
+        XCTAssertTrue(composesAgain, "解锁后还能接着打中文")
+        view.dismissKeyboard()
+    }
 }

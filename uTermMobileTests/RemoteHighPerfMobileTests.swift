@@ -32,6 +32,20 @@ final class RemoteHighPerfMobileTests: XCTestCase {
         XCTAssertFalse(view.isSecureTextEntry)
     }
 
+    /// 整机的安全输入开关不等于正在输密码：只有锁屏上、或屏上有要密码的系统框时才换密码键盘。
+    func testPasswordKeyboardNeedsMoreThanTheMacWideSecureInputSwitch() {
+        func state(locked: Bool = false, secure: Bool?, prompt: Bool = false) -> RemoteDesktopScreenState {
+            RemoteDesktopScreenState(locked: locked, curtained: false, unlockAvailable: true,
+                                     authPrompt: prompt ? RemoteDesktopAuthPrompt(id: 7, kind: .authorization) : nil,
+                                     secureInput: secure)
+        }
+        XCTAssertFalse(state(secure: true).expectsPassword, "后台的密码管理器、终端的「安全键盘输入」也会打开它")
+        XCTAssertTrue(state(locked: true, secure: true).expectsPassword, "锁屏密码框")
+        XCTAssertTrue(state(secure: true, prompt: true).expectsPassword, "系统密码框")
+        XCTAssertFalse(state(secure: nil, prompt: true).expectsPassword, "框还停在触控 ID 那一页")
+        XCTAssertFalse(state(secure: nil).expectsPassword)
+    }
+
     func testRemoteCursorImageRendersAndFallsBackCleanly() throws {
         let identity = RemoteIdentityStore(role: .hosts, storage: RemoteMemoryStorage())
         let client = RemoteMacClient(macName: "测试 Mac",

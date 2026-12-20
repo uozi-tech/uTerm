@@ -88,7 +88,8 @@ final class RemoteKeyInputView: UIView, UITextInput {
     var trackpadMode: RemoteKeyboardTrackpadMode = .defaultValue
     /// 键盘触控板在「移动鼠标指针」时交出的位移与速度（点 / 秒）。
     var movePointer: ((CGSize, CGFloat) -> Void)?
-    /// Mac 此刻聚焦在密码框上（`IsSecureEventInputEnabled()`）：切安全键盘，清空并停用组字留存与听写尾部改写。
+    /// 现在打的字确定是 Mac 的密码（`RemoteDesktopScreenState.expectsPassword`）：切安全键盘，清空并停用组字留存与
+    /// 听写尾部改写。安全键盘切不到中文，别拿 Mac 整机的安全输入开关直接赋值。
     var secureInput = false {
         didSet {
             guard secureInput != oldValue else { return }
@@ -181,8 +182,8 @@ final class RemoteKeyInputView: UIView, UITextInput {
     }
 
     @objc private func inputModeDidChange() {
-        // 只记自己是第一响应者时的切换：别处抢到键盘时系统换的语言，不是用户在这里选的。
-        guard isFirstResponder else { return }
+        // 只记自己是第一响应者时的切换：别处抢到键盘时系统换的语言，不是用户在这里选的。输密码时系统换成英文也不是。
+        guard isFirstResponder, !secureInput else { return }
         KeyboardLanguageMemory.remoteDesktop.record(super.textInputMode)
     }
 
