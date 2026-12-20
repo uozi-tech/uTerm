@@ -211,6 +211,7 @@ struct MobileTerminalTabRestorer: View {
     }
 
     private func restoreOnce() {
+        defer { workspace.awaitsRestore = false }
         guard !didRestore, let defaults else { return }
         guard subscriptions?.isEntitled ?? true else { return }
         didRestore = true

@@ -212,7 +212,7 @@ final class MobileConsoleChatDocumentTests: XCTestCase {
             let feed = ConsoleChatFeed(items: { items })
             let (window, host) = MobileProbeWindow.make(
                 size: CGSize(width: 390, height: 760),
-                rootView: AnyView(AgentTranscriptMetalMessages(transcript: feed, style: .consoleMobile,
+                rootView: AnyView(AgentTranscriptMetalMessages(transcript: feed, style: .transcript,
                                                                 behavior: MobileConsoleTranscript.behavior)))
             defer { window.isHidden = true }
             var found: MarkdownDocumentView?

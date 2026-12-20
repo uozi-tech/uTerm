@@ -5,7 +5,7 @@ import XCTest
 @testable import uTermMobile
 
 /// 底部标签栏里的 Code 页（`CodeScreen`）：挂在和 App 同一个外壳里（`MobileTabShellLayer` + `WorkspaceLayer`），
-/// 核入口改道、键盘归属、窄屏进详情时让开标签栏、外壳重建不丢、删主机关掉它的 Code。
+/// 核入口改道、默认打开上次的设备、键盘归属、窄屏进详情时让开标签栏、外壳重建不丢、删主机关掉它的 Code。
 /// 记录读假的数据源，终端接假传输，不连任何真主机。
 @MainActor
 final class CodePageTests: XCTestCase {
@@ -102,17 +102,148 @@ final class CodePageTests: XCTestCase {
         controller(UITabBarController.self, in: root)
     }
 
-    /// Code 页导航栏此刻的标题（选主机是「Code」，开了主机是主机名）。
+    /// Code 页导航栏此刻的标题（一台都没开着是「Code」，开了主机是主机名）。
     private func codeTitle(in root: UIViewController) -> String? {
         guard let tabs = tabBarController(in: root) else { return nil }
         return controller(UINavigationController.self, in: tabs.selectedViewController ?? tabs)?
             .navigationBar.topItem?.title
     }
 
+    /// Code 页此刻是整页的选主机列表（它能滚，空的那一页没有滚动视图）。
+    private func showsHostList(in root: UIViewController) -> Bool {
+        guard let page = tabBarController(in: root)?.selectedViewController?.view else { return false }
+        func scrolls(_ view: UIView) -> Bool { view is UIScrollView || view.subviews.contains(where: scrolls) }
+        return scrolls(page)
+    }
+
     /// 标签栏露着（没收起、在屏上）。
     private func tabBarShown(_ tabs: UITabBarController) -> Bool {
         !tabs.isTabBarHidden && !tabs.tabBar.isHidden && tabs.tabBar.alpha > 0.01
             && tabs.tabBar.frame.minY < tabs.view.bounds.maxY - 1
+    }
+
+    // MARK: - 控制台
+
+    /// 外层（App 的根）此刻的前后台，用例里能改。
+    @MainActor @Observable
+    final class PhaseStage { var phase: ScenePhase = .active }
+
+    private struct Phased<Content: View>: View {
+        let stage: PhaseStage
+        let content: Content
+        var body: some View { content.environment(\.scenePhase, stage.phase) }
+    }
+
+    /// 配对的 Mac 上看着一个控制台的 Code；Mac 是假的，记下来取了几次聊天。
+    private func consoleCode() async -> (code: ClaudeHistoryTab, chat: ConsoleRemoteChat, requests: () -> Int) {
+        let client = RemoteMacClient(macName: "测试 Mac", endpoint: .hostPort(host: "127.0.0.1", port: 1),
+                                     identity: RemoteIdentityStore(role: .hosts, storage: RemoteMemoryStorage()))
+        client.adoptFeaturesForTesting([RemoteFeature.consoles])
+        let console = UUID()
+        client.receiveConsoles(.init(consoles: [RemoteConsoleInfo(
+            id: console, name: "nginx-ui", directory: "/srv/nginx-ui", state: "running", connected: true,
+            revision: 1, waiting: 0, lastActivity: nil, attention: nil)]))
+        let tree = MobileFakeClaudeTree(home: MobileClaudeFixture.home, files: [])
+        let code = ClaudeHistoryTab(host: client.filesTabHost, connection: AgentHistoryConnection(
+            preferredDirectory: nil, tools: AgentHistoryTool.allCases, followsCurrentProject: false) { _ in tree },
+                                    remoteMac: client)
+        addTeardownBlock { @MainActor in code.close() }
+        await code.connection.open()
+        await MobileFakeClaudeHistory.settle(code)
+        var count = 0
+        let chat = ConsoleRemoteChat(consoleID: console) { request in
+            count += 1
+            return RemoteConsoleReply(requestID: request.requestID, revision: 1,
+                                      items: [ConsoleChatItem(role: .claude, kind: .message, text: "在")], reset: true)
+        }
+        code.consoleChats[console] = chat
+        code.selectConsole(console)
+        return (code, chat, { count })
+    }
+
+    /// 在 Code 页里打开控制台：App 在前台就去取聊天；从后台回来、先在后台挂上的也一样。
+    /// 2026-12-20 用户报：一直停在转圈。
+    func testConsoleOnTheCodePageLoadsItsChat() async throws {
+        for startsInBackground in [true, false] {
+            let (code, chat, requests) = await consoleCode()
+            let store = MobileStore()
+            store.tab = .code
+            let workspace = MobileWorkspace()
+            workspace.openHistory(code)
+            let stage = PhaseStage()
+            if startsInBackground { stage.phase = .background }
+            let (window, _) = MobileProbeWindow.make(size: CGSize(width: 951, height: 669),
+                                                     rootView: Phased(stage: stage, content: shell(store, workspace)))
+            try await Task.sleep(for: .milliseconds(600))
+            if startsInBackground {
+                XCTAssertEqual(requests(), 0, "在后台不取")
+                stage.phase = .inactive
+                try await Task.sleep(for: .milliseconds(100))
+                stage.phase = .active
+            }
+            for _ in 0 ..< 60 where chat.isLoading { try await Task.sleep(for: .milliseconds(50)) }
+            print("[code-console] background-first \(startsInBackground) requests \(requests()) loading \(chat.isLoading)")
+            XCTAssertFalse(chat.isLoading, "先在后台 \(startsInBackground)：取回来就不再转圈")
+            XCTAssertGreaterThan(requests(), 0)
+            window.isHidden = true
+        }
+    }
+
+    @MainActor @Observable
+    final class OuterEnvironment {
+        var phase = ScenePhase.inactive
+        var text = DynamicTypeSize.large
+        var width = UserInterfaceSizeClass.compact
+        var chrome = MChromeGeometry()
+    }
+
+    private struct OuterRoot<Content: View>: View {
+        let outer: OuterEnvironment
+        let content: Content
+        var body: some View {
+            content.environment(\.scenePhase, outer.phase).environment(\.dynamicTypeSize, outer.text)
+                .environment(\.horizontalSizeClass, outer.width).environment(\.mChrome, outer.chrome)
+        }
+    }
+
+    /// 外层环境里运行中会变的几样，一变就到标签页和工作区两层里面（两层都放在自己的 UIKit 宿主里）。
+    func testEnvironmentChangesReachBothLayers() async throws {
+        let outer = OuterEnvironment(), store = MobileStore()
+        let (_, root) = MobileProbeWindow.make(size: CGSize(width: 402, height: 874),
+                                               rootView: OuterRoot(outer: outer, content: shell(store, MobileWorkspace())))
+        try await Task.sleep(for: .milliseconds(400))
+        let tabs = try XCTUnwrap(controller(MobileTabShellController.self, in: root))
+        let workspace = try XCTUnwrap(controller(WorkspaceSlideController.self, in: root))
+        // 一次只变一样：一起变的话，传得进去的会带着传不进去的一起更新，看不出来。
+        func check(_ name: String, _ change: () -> Void, _ arrived: (EnvironmentValues) -> Bool) async throws {
+            change()
+            try await Task.sleep(for: .milliseconds(200))
+            let inTabs = arrived(tabs.hosting.rootView.environment), inWorkspace = arrived(workspace.hosting.rootView.environment)
+            print("[code-env] \(name) 标签页 \(inTabs) 工作区 \(inWorkspace)")
+            XCTAssertTrue(inTabs, "\(name) 没到标签页")
+            XCTAssertTrue(inWorkspace, "\(name) 没到工作区")
+        }
+        try await check("前台", { outer.phase = .active }) { $0.scenePhase == .active }
+        try await check("系统界面几何", { outer.chrome.containerMargins.leading = 33 }) { $0.mChrome.containerMargins.leading == 33 }
+        try await check("文字大小", { outer.text = .xxLarge }) { $0.dynamicTypeSize == .xxLarge }
+        try await check("宽窄", { outer.width = .regular }) { $0.horizontalSizeClass == .regular }
+        try await check("后台", { outer.phase = .background }) { $0.scenePhase == .background }
+    }
+
+    /// 列表与详情并排时没有导航栏那一行，两栏从顶上开始；窄屏照旧有（切换主机的下拉菜单在那里）。
+    func testSideBySideColumnsStartAtTheTop() async throws {
+        for (size, hidden) in [(CGSize(width: 951, height: 669), true), (CGSize(width: 402, height: 874), false)] {
+            let (code, _) = try await code(resume: false)
+            let store = MobileStore()
+            store.tab = .code
+            let workspace = MobileWorkspace()
+            workspace.openHistory(code)
+            let root = mountShell(store, workspace, size: size)
+            try await Task.sleep(for: .milliseconds(700))
+            let tabs = try XCTUnwrap(tabBarController(in: root))
+            let navigation = try XCTUnwrap(controller(UINavigationController.self, in: tabs.selectedViewController ?? tabs))
+            XCTAssertEqual(navigation.isNavigationBarHidden, hidden, "\(size)")
+        }
     }
 
     // MARK: - 入口
@@ -127,15 +258,16 @@ final class CodePageTests: XCTestCase {
         XCTAssertFalse(store.showWorkspace, "收起工作区（会话不断）")
     }
 
-    /// 还没开过主机：整页就是选主机；选一台就成了当前主机。
-    func testEmptyCodePageIsTheHostPickerAndPickingOpensTheHost() async throws {
+    /// 第一次用：整页是选主机的列表；打开一台就成了当前主机。之后全关掉也不再回到那个列表，是中间一个下拉菜单的空页。
+    func testFirstUseIsTheHostListAndLaterTheMenuPage() async throws {
         let store = MobileStore()
         store.tab = .code
         let workspace = MobileWorkspace()
         let shell = mountShell(store, workspace)
         let picker = await MobileFakeTerminal.waitUntil(timeout: .seconds(3)) { self.codeTitle(in: shell) == "Code" }
-        XCTAssertTrue(picker, "选主机那一页：\(String(describing: codeTitle(in: shell)))")
+        XCTAssertTrue(picker, "选主机的列表：\(String(describing: codeTitle(in: shell)))")
         XCTAssertNil(workspace.activeCode)
+        XCTAssertTrue(showsHostList(in: shell))
 
         let (code, _) = try await code(resume: false)
         workspace.openHistory(code)
@@ -144,13 +276,225 @@ final class CodePageTests: XCTestCase {
 
         workspace.closeCodeByUser(code.id)
         let backToPicker = await MobileFakeTerminal.waitUntil(timeout: .seconds(3)) { self.codeTitle(in: shell) == "Code" }
-        XCTAssertTrue(backToPicker, "关掉最后一台：回到选主机")
+        XCTAssertTrue(backToPicker, "关掉最后一台：空的那一页")
+        let menuPage = await MobileFakeTerminal.waitUntil(timeout: .seconds(2)) { !self.showsHostList(in: shell) }
+        XCTAssertTrue(menuPage, "打开过了：不再是整页列表")
+    }
+
+    // MARK: - 上次的设备
+
+    private func mac(_ name: String = "测试 Mac") throws -> (RemoteMacDirectory, RemoteMacDirectory.Mac) {
+        let identity = RemoteIdentityStore(role: .hosts, storage: RemoteMemoryStorage())
+        try identity.trust(RemotePeer(id: UUID(), name: name, publicKey: Data(repeating: 3, count: 32), pairedAt: .now))
+        let directory = RemoteMacDirectory(identity: identity, defaults: defaults, accountDevices: nil)
+        return (directory, try XCTUnwrap(directory.macs.first))
+    }
+
+    /// 只挂 Code 页，打开主机时接假的记录，不连真主机。
+    private func mountCodeScreen(_ store: MobileStore, _ workspace: MobileWorkspace, directory: RemoteMacDirectory? = nil) {
+        var screen = CodeScreen()
+        screen.makeServerCode = { host, _ in MobileAgentHistoryFixture.tab(host: host, source: MobileAgentHistoryFixture.source()) }
+        _ = MobileProbeWindow.make(size: CGSize(width: 402, height: 874), rootView: screen
+            .environment(store).environment(workspace).environment(directory)
+            .environment(HostKeyChallengeRelay()).environment(TerminalActivityCenter())
+            .modelContainer(container).defaultAppStorage(defaults)
+            .environment(\.mAccent, M.accent))
+        addTeardownBlock { @MainActor in workspace.codes.forEach { $0.close() } }
+    }
+
+    private var lastDevice: String? { defaults.string(forKey: DefaultsKey.mobileCodeLastDevice) }
+
+    private func opens(_ workspace: MobileWorkspace, _ device: AgentHistoryPinHost) async -> Bool {
+        await MobileFakeTerminal.waitUntil(timeout: .seconds(3)) { workspace.activeCode?.device == device }
+    }
+
+    /// 进 Code 页打开上次看的主机，不用再选。关掉它之后停在空的那一页，下次进来还是它。
+    func testOpensTheLastHostWhenThePageShows() async throws {
+        let device = AgentHistoryPinHost.server(host.id)
+        defaults.set(device.stored, forKey: DefaultsKey.mobileCodeLastDevice)
+        let store = MobileStore()
+        let workspace = MobileWorkspace()
+        mountCodeScreen(store, workspace)
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertTrue(workspace.codes.isEmpty, "还没进 Code 页：不去连")
+
+        store.tab = .code
+        let opened = await opens(workspace, device)
+        XCTAssertTrue(opened)
+
+        workspace.closeCodeByUser(try XCTUnwrap(workspace.activeCode?.id))
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertNil(workspace.activeCode, "用户关的：不马上又开出来")
+
+        store.tab = .hosts
+        try await Task.sleep(for: .milliseconds(100))
+        store.tab = .code
+        let again = await opens(workspace, device)
+        XCTAssertTrue(again, "下次进来还是上次的")
+    }
+
+    /// 上次看的是配对的 Mac：此刻没看到它在线也打开它（先等它被找到，连不上再说明原因）。
+    func testOpensTheLastMacEvenWhileItIsNotFoundYet() async throws {
+        let (directory, mac) = try mac()
+        XCTAssertFalse(mac.canConnect)
+        let device = AgentHistoryPinHost.pairedMac(try XCTUnwrap(mac.deviceID))
+        defaults.set(device.stored, forKey: DefaultsKey.mobileCodeLastDevice)
+        let store = MobileStore()
+        store.tab = .code
+        let workspace = MobileWorkspace()
+        mountCodeScreen(store, workspace, directory: directory)
+        let opened = await opens(workspace, device)
+        XCTAssertTrue(opened)
+        XCTAssertTrue(workspace.activeCode?.remoteMac === directory.existingClient(macID: mac.id))
+        XCTAssertNil(workspace.activeCode?.connection.failureMessage, "还在等它，不先报不在线")
+    }
+
+    /// 重新打开 App：等上次的标签页和 Code 开回来之后才打开上次的设备。
+    func testWaitsForTheRestoreBeforeOpeningTheLastHost() async throws {
+        let device = AgentHistoryPinHost.server(host.id)
+        defaults.set(device.stored, forKey: DefaultsKey.mobileCodeLastDevice)
+        let store = MobileStore()
+        store.tab = .code
+        let workspace = MobileWorkspace(awaitsRestore: true)
+        mountCodeScreen(store, workspace)
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertTrue(workspace.codes.isEmpty)
+
+        _ = MobileProbeWindow.make(size: CGSize(width: 10, height: 10), rootView: MobileTerminalTabRestorer()
+            .environment(store).environment(workspace).environment(HostKeyChallengeRelay()).modelContainer(container))
+        let opened = await opens(workspace, device)
+        XCTAssertTrue(opened, "恢复完（这里没有要恢复的）就打开")
+    }
+
+    /// 没订阅时不替用户去连；上次的主机已经删了就停在空的那一页。
+    func testDoesNotOpenWithoutEntitlementOrWhenTheHostIsGone() async throws {
+        let store = MobileStore()
+        store.tab = .code
+        let workspace = MobileWorkspace()
+        defaults.set(AgentHistoryPinHost.server(UUID()).stored, forKey: DefaultsKey.mobileCodeLastDevice)
+        mountCodeScreen(store, workspace)
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertTrue(workspace.codes.isEmpty, "那台主机已经不在了")
+
+        let subscriptions = SubscriptionStore(fixed: .inactive)
+        let locked = MobileStore()
+        locked.subscription = subscriptions
+        locked.tab = .code
+        let other = MobileWorkspace()
+        defaults.set(AgentHistoryPinHost.server(host.id).stored, forKey: DefaultsKey.mobileCodeLastDevice)
+        mountCodeScreen(locked, other)
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertFalse(subscriptions.isEntitled)
+        XCTAssertTrue(other.codes.isEmpty)
+    }
+
+    /// 切到哪台就记哪台；接管时在后台开出来的先不记，下次进 Code 页看到的还是它才算。
+    func testRemembersOnlyTheChosenDevice() async throws {
+        let (directory, mac) = try mac()
+        let store = MobileStore()
+        let workspace = MobileWorkspace()
+        mountCodeScreen(store, workspace, directory: directory)
+        let onMac = workspace.openHistory(ClaudeHistoryTab(pairedMac: directory.client(for: mac)), activate: false)
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertTrue(workspace.activeCode === onMac, "只有它，露着的是它")
+        XCTAssertNil(lastDevice, "人还在主机页，没看到它")
+        store.tab = .code
+        let shown = await MobileFakeTerminal.waitUntil(timeout: .seconds(2)) { self.lastDevice == onMac.device?.stored }
+        XCTAssertTrue(shown, "没有上次的：进来看到的这台就算")
+
+        let (code, _) = try await code(resume: false)
+        workspace.openHistory(code)
+        let server = await MobileFakeTerminal.waitUntil(timeout: .seconds(2)) {
+            self.lastDevice == AgentHistoryPinHost.server(self.host.id).stored
+        }
+        XCTAssertTrue(server)
+        workspace.activateCode(onMac.id)
+        let switched = await MobileFakeTerminal.waitUntil(timeout: .seconds(2)) { self.lastDevice == onMac.device?.stored }
+        XCTAssertTrue(switched)
+        XCTAssertEqual(onMac.device, mac.deviceID.map(AgentHistoryPinHost.pairedMac))
+    }
+
+    /// 下拉菜单里列哪些：不在线的 Mac、仅 SFTP 的主机也列；体验主机和已经开着的不重复列。
+    func testDeviceMenuListsEverythingNotOpenedYet() throws {
+        let (directory, mac) = try mac()
+        let files = ServerProfile()
+        files.name = "files"
+        files.sftpOnly = true
+        container.mainContext.insert(files)
+        var choices = CodeDeviceChoices(hosts: [host, files], directory: directory, opened: [])
+        XCTAssertEqual(choices.macs.map(\.id), [mac.id])
+        XCTAssertEqual(Set(choices.layout.topLevel), [host.id, files.id])
+        XCTAssertTrue(choices.host(files.id) === files)
+
+        let onMac = ClaudeHistoryTab(pairedMac: directory.client(for: mac))
+        let onHost = MobileAgentHistoryFixture.tab(host: host, source: MobileAgentHistoryFixture.source())
+        choices = CodeDeviceChoices(hosts: [host, files], directory: directory, opened: [onMac, onHost])
+        XCTAssertTrue(choices.macs.isEmpty)
+        XCTAssertEqual(choices.layout.topLevel, [files.id])
+        XCTAssertFalse(choices.isEmpty)
+        XCTAssertTrue(CodeDeviceChoices(hosts: [], directory: nil, opened: []).isEmpty)
+    }
+
+    /// 切换主机的菜单：挂上时一项都不建，点开才建，列的是那一刻没开着的；点一台就打开它。
+    func testHostMenuIsBuiltWhenOpened() async throws {
+        let (code, _) = try await code(resume: false)
+        let store = MobileStore()
+        store.tab = .code
+        let workspace = MobileWorkspace()
+        workspace.openHistory(code)
+        // 弹菜单要窗口真的可见、能点。
+        let (_, root) = MobileProbeWindow.make(placement: .visibleOnScreen, rootView: shell(store, workspace))
+        func button(in view: UIView) -> MLazyMenuUIButton? {
+            (view as? MLazyMenuUIButton) ?? view.subviews.lazy.compactMap { button(in: $0) }.first
+        }
+        let found = await MobileFakeTerminal.waitUntil(timeout: .seconds(3)) { button(in: root.view) != nil }
+        XCTAssertTrue(found, "页头要有切换主机的按钮")
+        let menu = try XCTUnwrap(button(in: root.view))
+        XCTAssertEqual(menu.accessibilityValue, code.displayHostName)
+        XCTAssertTrue(menu.menu?.children.allSatisfy { $0 is UIDeferredMenuElement } ?? false, "没点开就把菜单项建好了")
+
+        func titles(_ elements: [UIMenuElement]) -> [String] {
+            elements.flatMap { [$0.title] + titles(($0 as? UIMenu)?.children ?? []) }
+        }
+        let late = ServerProfile()
+        late.name = "late-host"
+        // 主机多了按分组收进子菜单，置顶的才在第一层。
+        late.isPinned = true
+        container.mainContext.insert(late)
+        try container.mainContext.save()
+        let items = menu.items()
+        XCTAssertTrue(titles(items).contains("late-host"), "刚加的主机也要列出来：\(titles(items))")
+        XCTAssertEqual(titles(items).filter { $0 == code.displayHostName }.count, 1, "开着的那台只在已开的里面")
+        XCTAssertEqual(titles(items).last, String(localized: "关闭这台主机"))
+
+        // 真的点开：系统弹出来的菜单里看得到它。
+        menu.performPrimaryAction()
+        func labels(_ view: UIView) -> [String] { [(view as? UILabel)?.text].compactMap { $0 } + view.subviews.flatMap(labels) }
+        let shown = await MobileFakeTerminal.waitUntil(timeout: .seconds(3)) {
+            UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.flatMap(\.windows)
+                .flatMap(labels).contains("late-host")
+        }
+        XCTAssertTrue(shown, "点开后菜单里要有主机")
+        menu.contextMenuInteraction?.dismissMenu()
+    }
+
+    /// 等 Mac 被找到：找得到了马上返回，一直找不到到点返回。
+    func testWaitingForAMacEndsWhenItIsFoundOrTimesOut() async throws {
+        let (directory, mac) = try mac()
+        let clock = ContinuousClock()
+        let timedOut = await clock.measure { await directory.waitUntilReachable(macID: mac.id, timeout: .milliseconds(200)) }
+        XCTAssertGreaterThanOrEqual(timedOut, .milliseconds(200))
+
+        let waiting = Task { await clock.measure { await directory.waitUntilReachable(macID: mac.id, timeout: .seconds(30)) } }
+        try directory.setCustomAddress("192.0.2.1", for: mac)
+        let found = await waiting.value
+        XCTAssertLessThan(found, .seconds(10))
     }
 
     // MARK: - 键盘
 
     /// 键盘归属只在工作区屏裁决：Code 页在前时给它露着的终端；工作区盖上来交给工作区的终端，收起时交回；
-    /// 切到别的标签、开着选主机抽屉时谁都不给。
+    /// 切到别的标签时谁都不给。
     func testKeyboardGoesToTheCodePageTerminalOnlyWhileItIsInFront() async throws {
         let store = MobileStore()
         store.tab = .hosts
@@ -181,13 +525,6 @@ final class CodePageTests: XCTestCase {
             runTerm.controller.ownsKeyboard && !shellTerm.controller.ownsKeyboard
         }
         XCTAssertTrue(back, "收起工作区（Code 页在下面）：交回 Code 页的终端")
-
-        store.codeHostPickerShown = true
-        let picking = await MobileFakeTerminal.waitUntil(timeout: .seconds(2)) { !runTerm.controller.ownsKeyboard }
-        XCTAssertTrue(picking, "选主机抽屉开着：谁都不给")
-        store.codeHostPickerShown = false
-        let afterPicking = await MobileFakeTerminal.waitUntil(timeout: .seconds(2)) { runTerm.controller.ownsKeyboard }
-        XCTAssertTrue(afterPicking)
 
         code.setShowsTerminal(try XCTUnwrap(run?.id), false)
         let record = await MobileFakeTerminal.waitUntil(timeout: .seconds(2)) { !runTerm.controller.ownsKeyboard }
@@ -231,6 +568,8 @@ final class CodePageTests: XCTestCase {
     /// `TerminalKeepAliveMenuItem`），开关的是全 App 那一个 `TerminalKeepAlive`。
     func testKeepAliveIsOfferedOnlyWhileTheHostHasRunsAndToggles() async throws {
         let keepAlive = TerminalKeepAlive()
+        var alertRequests = 0
+        keepAlive.requestAlerts = { alertRequests += 1 }
         let (idle, _) = try await code(resume: false)
         XCTAssertFalse(idle.offersKeepAlive)
         XCTAssertFalse(TerminalKeepAliveMenuItem.isOffered(keepAlive, hasTerminals: idle.offersKeepAlive), "没有会话：不给")
@@ -255,6 +594,8 @@ final class CodePageTests: XCTestCase {
             TerminalKeepAliveMenu.stop(keepAlive)
             XCTAssertFalse(keepAlive.isActive)
         }
+
+        XCTAssertEqual(alertRequests, 1, "点了才问通知授权")
 
         // 会话结束、收回记录：这一项跟着没了。
         busy.endRun(try XCTUnwrap(run?.id))

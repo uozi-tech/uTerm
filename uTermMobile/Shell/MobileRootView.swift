@@ -16,7 +16,7 @@ struct MobileRootView: View {
     @State private var hostKeyRelay = HostKeyChallengeRelay()
     /// 会话工作区（终端 + 文件浏览标签、分屏）在根视图持有（高于标签栏 ⇄ 侧栏外壳），
     /// 横屏切 size class 时不丢会话 / 不退回根目录。
-    @State private var workspace = MobileWorkspace()
+    @State private var workspace = MobileWorkspace(awaitsRestore: true)
     /// 终端状态上灵动岛 / 锁屏、后台提醒、「离开后继续运行」。
     @State private var activityCenter = TerminalActivityCenter()
     @Environment(\.modelContext) private var modelContext
@@ -179,15 +179,23 @@ private struct RemoteInstallConsentAlert: View {
 
 struct MobileTabShell: View {
     @Environment(MobileStore.self) private var store
+    @Environment(\.mChrome) private var chrome
 
     var body: some View {
         @Bindable var store = store
+        let compactIcons = chrome.hasSideStatusColumn
         TabView(selection: $store.tab) {
             ForEach(MTab.allCases) { tab in
-                Tab(tab.label, systemImage: MGlyph.symbol(tab.icon), value: tab) {
+                Tab(value: tab) {
                     tabContent(tab)
                         // iOS 26.1 以前的「正在运行」条：贴在每个标签自己的底部安全区里，不再写死让开标签栏的高度。
                         .modifier(ParallelRunAccessoryTabInset())
+                } label: {
+                    Label {
+                        Text(verbatim: tab.label)
+                    } icon: {
+                        if compactIcons { Image(uiImage: MTabGlyph.compact(tab.icon)) } else { Image(systemName: MGlyph.symbol(tab.icon)) }
+                    }
                 }
             }
         }
@@ -218,6 +226,42 @@ struct MobileTabShell: View {
         case .commands: CommandsScreen()
         case .settings: SettingsScreen()
         }
+    }
+}
+
+/// 标签栏竖在状态栏那一列里时（Duo 折叠、展开横屏）用的小一号图标。系统在那里照样按底部标签栏的大小画，
+/// 和上面状态栏的时间、信号挤在一列里显得太大（2026-12-20 用户报）：改成和时间差不多的字号。
+@MainActor
+enum MTabGlyph {
+    static let compactPointSize: CGFloat = 17
+
+    /// 画成定了大小的模板图：系统对符号图会套它自己的字号，写在符号上的字号不管用。照标签栏的惯例用实心的那一款。
+    static func compact(_ icon: String) -> UIImage {
+        if let cached = cache[icon] { return cached }
+        let name = MGlyph.symbol(icon)
+        let configuration = UIImage.SymbolConfiguration(pointSize: compactPointSize, weight: .medium)
+        guard let symbol = UIImage(systemName: name + ".fill", withConfiguration: configuration)
+            ?? UIImage(systemName: name, withConfiguration: configuration) else { return UIImage() }
+        let image = UIGraphicsImageRenderer(size: symbol.size).image { _ in symbol.draw(at: .zero) }
+            .withRenderingMode(.alwaysTemplate)
+        cache[icon] = image
+        return image
+    }
+
+    private static var cache: [String: UIImage] = [:]
+}
+
+extension EnvironmentValues {
+    /// 整份交给自己的 UIKit 宿主（标签页层、工作区层）时用它，不直接用 `context.environment`。
+    ///
+    /// SwiftUI 只在 `updateUIViewController` 读过的键变了时才再调它，整份转交一个键都不算读过：里面的页面就停在上一次更新时
+    /// 的环境。App 冷启动时挂上那一刻还不是前台，之后变成前台传不进来，Code 里的控制台只在前台取聊天，于是一直转圈
+    ///（2026-12-20 用户报）。所以交出去之前把运行中会变的键都读一遍；新加的键会变的也加在这里。
+    var forHosting: EnvironmentValues {
+        _ = (scenePhase, mChrome, colorScheme, colorSchemeContrast, horizontalSizeClass, verticalSizeClass)
+        _ = (dynamicTypeSize, legibilityWeight, layoutDirection, locale, displayScale, mAccent, isEnabled)
+        _ = (accessibilityReduceMotion, accessibilityReduceTransparency, accessibilityVoiceOverEnabled)
+        return self
     }
 }
 
@@ -260,11 +304,11 @@ private struct MobileTabShellHost: UIViewControllerRepresentable {
     let covered: Bool
 
     func makeUIViewController(context: Context) -> MobileTabShellController {
-        MobileTabShellController(rootView: MobileTabShellRoot(environment: context.environment))
+        MobileTabShellController(rootView: MobileTabShellRoot(environment: context.environment.forHosting))
     }
 
     func updateUIViewController(_ controller: MobileTabShellController, context: Context) {
-        controller.update(rootView: MobileTabShellRoot(environment: context.environment), covered: covered)
+        controller.update(rootView: MobileTabShellRoot(environment: context.environment.forHosting), covered: covered)
     }
 }
 
@@ -327,11 +371,11 @@ private struct WorkspaceSlideHost: UIViewControllerRepresentable {
     let visible: Bool
 
     func makeUIViewController(context: Context) -> WorkspaceSlideController {
-        WorkspaceSlideController(rootView: WorkspaceSlideRoot(environment: context.environment), visible: visible)
+        WorkspaceSlideController(rootView: WorkspaceSlideRoot(environment: context.environment.forHosting), visible: visible)
     }
 
     func updateUIViewController(_ controller: WorkspaceSlideController, context: Context) {
-        controller.update(rootView: WorkspaceSlideRoot(environment: context.environment))
+        controller.update(rootView: WorkspaceSlideRoot(environment: context.environment.forHosting))
         controller.setVisible(visible)
     }
 }

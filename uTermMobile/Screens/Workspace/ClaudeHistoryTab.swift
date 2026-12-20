@@ -32,6 +32,13 @@ final class ClaudeHistoryTab: Identifiable {
     }
     /// 读的是这台配对过的 Mac（远控链路），不是 SSH 主机。
     let remoteMac: RemoteMacClient?
+    /// 直连主机的 `ServerProfile.id`：开的时候记下，主机被删之后不再去读它。
+    private let serverID: UUID
+    /// 这是哪台设备（Code 页据此记住上次看的是哪台）。没配对过的 Mac（调试直连）为 nil。
+    var device: AgentHistoryPinHost? {
+        guard let remoteMac else { return .server(serverID) }
+        return remoteMac.knownDeviceID.map(AgentHistoryPinHost.pairedMac)
+    }
     let connection: AgentHistoryConnection
     /// 打开它的那个终端当时所在的目录（终端标签长按打开的）；「+」菜单开的没有终端，为 nil。
     /// 「＋」新会话开在这里；没有就说明原因（同 Mac 的独立历史窗口）。
@@ -108,6 +115,7 @@ final class ClaudeHistoryTab: Identifiable {
     init(host: ServerProfile, connection: AgentHistoryConnection, remoteMac: RemoteMacClient? = nil) {
         self.host = host
         self.hostName = host.name
+        self.serverID = host.id
         self.remoteMac = remoteMac
         self.connection = connection
         reveal(directory: connection.preferredDirectory)
@@ -124,14 +132,19 @@ final class ClaudeHistoryTab: Identifiable {
     }
 
     /// 配对过的 Mac：读它上面的记录。远控协议里没有终端的当前目录，不定位。
-    convenience init(pairedMac client: RemoteMacClient) {
+    /// `untilReachable`：每次去连之前先等它（这台 Mac 此刻可能还没被找到，见 `RemoteMacDirectory.waitUntilReachable`）。
+    convenience init(pairedMac client: RemoteMacClient, untilReachable: (@MainActor () async -> Void)? = nil) {
+        let connect = AgentHistoryAccess.pairedMac(client)
         self.init(host: client.filesTabHost,
                   connection: AgentHistoryConnection(preferredDirectory: nil, tools: AgentHistoryTool.allCases,
                                                      followsCurrentProject: false,
                                                      // 握手后才知道那台 Mac 的设备 ID（同 Mac 那头按它记置顶）。
                                                      pinHost: { client.macDeviceID.map(AgentHistoryPinHost.pairedMac) },
                                                      hostName: { client.macName },
-                                                     connect: AgentHistoryAccess.pairedMac(client)),
+                                                     connect: { hostKeys in
+                                                         await untilReachable?()
+                                                         return try await connect(hostKeys)
+                                                     }),
                   remoteMac: client)
         attachMirror(client)
     }

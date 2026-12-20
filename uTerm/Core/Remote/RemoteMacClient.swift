@@ -34,6 +34,8 @@ final class RemoteMacClient: Identifiable {
     private(set) var pairingRefused = false
     /// 握手后才知道的 Mac 设备 ID（「忘记这台 Mac」要用）。
     private(set) var macDeviceID: UUID?
+    /// 是哪台 Mac：握手报来的设备 ID，还没连上过时用配对记录里的。都没有（还没配对、调试直连）为 nil。
+    var knownDeviceID: UUID? { macDeviceID ?? expectedPeer?.id }
     /// 这条连接走的路，以及最近一次测到的往返时间（毫秒）。
     private(set) var path: RemoteLinkPath?
     var roundTripMillis: Int?
@@ -190,6 +192,15 @@ final class RemoteMacClient: Identifiable {
         let reply = try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<RemoteConsoleReply, Error>) in
             consoleWaiters[request.requestID] = continuation
             link.send(RemoteMessage(.consoleRequest, payload: RemoteJSON.encode(request)))
+            // 取聊天到点没回复就算没取到，再取一次就是；别的不设时限：消息、附件在慢的线路上传得久，
+            // 传着的时候报失败，用户会再发一遍。
+            guard request.knownAction == .history else { return }
+            let (id, limit) = (request.requestID, consoleReplyLimit)
+            Task { [weak self] in
+                try? await Task.sleep(for: limit)
+                self?.consoleWaiters.removeValue(forKey: id)?.resume(throwing: RemoteAttachError.unreachable(
+                    String(localized: "Mac 没有回应。可能已睡眠，或网络不稳定。")))
+            }
         }
         if let error = reply.error { throw RemoteAttachError.rejected(error) }
         return reply
@@ -322,6 +333,8 @@ final class RemoteMacClient: Identifiable {
     @ObservationIgnored var localShellWaiters: [UUID: CheckedContinuation<UUID, Error>] = [:]
     @ObservationIgnored private var codeTabActionWaiters: [UUID: CheckedContinuation<UUID, Error>] = [:]
     @ObservationIgnored private var consoleWaiters: [UUID: CheckedContinuation<RemoteConsoleReply, Error>] = [:]
+    /// 取控制台聊天等 Mac 回复的上限（测试改短）。比 Mac 上远控进程等 App 的 30 秒长：App 不在时它会回原因。
+    @ObservationIgnored var consoleReplyLimit: Duration = .seconds(45)
     @ObservationIgnored var workspaceWaiters: [UUID: CheckedContinuation<RemoteLocalWorkspaces?, Never>] = [:]
     @ObservationIgnored var imageWaiters: [UUID: CheckedContinuation<RemoteTerminalImageResult, Error>] = [:]
     @ObservationIgnored var vouchWaiters: [UUID: CheckedContinuation<RemoteVouchResult, Error>] = [:]

@@ -1,11 +1,16 @@
 import SwiftUI
+import UIKit
 import SwiftData
 
 /// 底部标签栏里的「Code」页：一台主机（或一台配对过的 Mac）上编码工具（Claude Code、Codex、Antigravity）的会话。
 ///
 /// 一台主机一份（`ClaudeHistoryTab`），由根视图持有的 `MobileWorkspace.codes` 管着（横竖屏、外壳重建不丢，键盘归属、
-/// 实时活动、归档、接管镜像和工作区的终端标签一起算）；这里只是画面。还没开过任何主机时整页就是选主机；开过之后是当前主机的
-/// 会话列表 / 记录 / 终端，页头一个菜单切换主机（已开的、「其他主机…」、「关闭这台主机」）。
+/// 实时活动、归档、接管镜像和工作区的终端标签一起算）；这里只是画面：当前主机的会话列表 / 记录 / 终端，一个下拉菜单切换
+/// 主机（`CodeHostMenu`）：窄屏上在页头，列表与详情并排时在列表顶上那一行。
+///
+/// 从没打开过任何一台时整页是选主机的列表（`CodeHostPicker`）。打开过之后就不再出它：进来默认打开上次看的那台
+/// （`lastDevice`，重新打开 App 后也是），换一台用下拉菜单；一台都没开着（都关了、上次那台已经删了）是一页空的，中间一个
+/// 同样的下拉菜单。
 ///
 /// 键盘不在这里交：工作区屏是唯一的仲裁者（`WorkspaceScreen.keyboardOwner`），Code 页在前时它把键盘交给这里露着的终端。
 /// 窄屏上进到一份记录、一个终端、一个控制台时导航栏和底部标签栏一起让开（终端要占满，键盘条才放得下）。
@@ -13,34 +18,55 @@ struct CodeScreen: View {
     @Environment(MobileStore.self) private var store
     @Environment(MobileWorkspace.self) private var workspace
     @Environment(\.modelContext) private var context
-    @Environment(TerminalActivityCenter.self) private var activityCenter: TerminalActivityCenter?
-    /// 选主机抽屉要列的那些（同主机页）。
+    @Environment(\.mAccent) private var accent
+    @Environment(RemoteMacDirectory.self) private var remoteMacs: RemoteMacDirectory?
+    /// 下拉菜单要列的那些（同主机页）。
     @Query(sort: [SortDescriptor(\ServerProfile.sortOrder)]) private var hosts: [ServerProfile]
+    /// 上次看的是哪台设备（`AgentHistoryPinHost.stored`，空串 = 还没有）。
+    @AppStorage(DefaultsKey.mobileCodeLastDevice) private var lastDevice = ""
+    /// 打开一台已保存的主机（测试换成不连真主机的）。
+    var makeServerCode: @MainActor (ServerProfile, ModelContainer) -> ClaudeHistoryTab = {
+        ClaudeHistoryTab(server: $0, directory: nil, container: $1)
+    }
     /// 「继续这个会话」等没做成（那台 Mac 不能新建终端等）。
     @State private var actionError: CodeActionFailure?
-    /// 「关闭这台主机」前的确认（里面有在这边起的会话还在跑）。
-    @State private var closeFlow = MTabCloseFlow()
-    /// 菜单里点了「离开后继续运行」，系统没让。
-    @State private var keepAliveRefused = false
+    @State private var switcher = CodeHostSwitcher()
+    /// 这一页有多宽：放得下列表与详情并排时不要导航栏。
+    @State private var pageWidth: CGFloat = 0
+    @Environment(\.mChrome) private var chrome
     /// 当前主机在窄屏上露着详情、列表让开了（`CodeDetailCoversList`）：导航栏、底部标签栏一起收起。
     @State private var detailCoversList = false
+
+    /// 列表与详情并排（Duo 展开横屏、iPad、大屏 iPhone 横屏）：导航栏会在两栏上面单占一行，只为放一个主机名。
+    /// 收掉它，切换主机的下拉菜单挪到列表顶上那一行（`codeHostSwitcher`），两栏都从顶上开始。
+    private var sideBySide: Bool { pageWidth >= ClaudeHistoryBrowser.sideBySideMinWidth }
 
     /// Code 页在屏上：底部标签选在 Code、工作区没盖着。
     private var pageVisible: Bool { store.tab == .code && !store.showWorkspace }
 
+    /// 可以打开上次的设备了：Code 页在屏上，而且上次的标签页已经开回来（`MobileWorkspace.awaitsRestore`）。
+    /// 只在它变成 true 时开一次：用户关掉最后一台之后停在空的那一页，不马上又开出来。
+    private var readyForLastDevice: Bool { pageVisible && !workspace.awaitsRestore }
+
     var body: some View {
-        @Bindable var store = store
         NavigationStack {
             if let active = workspace.activeCode {
                 hostPage(active)
-            } else {
+            } else if lastDevice.isEmpty {
                 MScreen(title: "Code", embedsNavigationStack: false) {
-                    CodeHostPicker(hosts: hosts, onPick: open)
+                    CodeHostPicker(hosts: hosts, onOpenMac: open, onOpenHost: open)
                         .padding(.horizontal, 16)
                 }
+            } else {
+                emptyPage
             }
         }
-        .sheet(isPresented: $store.codeHostPickerShown) { otherHostSheet.mSheetContentMargins() }
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { pageWidth = $0 }
+        .onChange(of: readyForLastDevice, initial: true) { _, ready in if ready { openLastDevice() } }
+        // 只记选过的那台：接管时在后台开出来、还没人看的不算。
+        .onChange(of: workspace.chosenCode?.device, initial: true) { _, device in
+            if let device { lastDevice = device.stored }
+        }
         .alert(actionError?.title ?? "", item: $actionError) { _ in
             Button("好", role: .cancel) { actionError = nil }
         } message: { error in
@@ -51,7 +77,9 @@ struct CodeScreen: View {
     // MARK: - 一台主机
 
     private func hostPage(_ active: ClaudeHistoryTab) -> some View {
-        ZStack {
+        switcher.openMac = open
+        switcher.openHost = open
+        return ZStack {
             // 开过的主机都挂着、只露当前那一台：换回来时列表的滚动位置、详情里看着的都还在，跑着的终端不用重建。
             ForEach(workspace.codes) { code in
                 let current = code.id == active.id
@@ -66,89 +94,91 @@ struct CodeScreen: View {
                 .transformPreference(CodeDetailCoversList.self) { if !current { $0 = false } }
             }
         }
+        .environment(\.codeHostSwitcher, sideBySide ? switcher : nil)
+        // 没有导航栏、顶边也没有安全区（Duo 展开横屏）：顶上那一行离屏幕边留一点。
+        .safeAreaPadding(.top, sideBySide && chrome.safeAreaInsets.top == 0 ? M.topBreath : 0)
         .onPreferenceChange(CodeDetailCoversList.self) { covers in detailCoversList = covers }
         // 铺到状态栏、导航栏后面：不铺就透出系统的底（深色是纯黑），和下面的列表、记录分成两截。
         .background { M.surface.ignoresSafeArea() }
         .navigationTitle(Text(verbatim: active.displayHostName))
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            ToolbarItem(placement: .principal) { hostMenu(active) }
+            ToolbarItem(placement: .principal) { CodeHostMenu(active: active, switcher: switcher) }
         }
-        .toolbarVisibility(detailCoversList ? .hidden : .automatic, for: .navigationBar, .tabBar)
+        .toolbarVisibility(detailCoversList || sideBySide ? .hidden : .automatic, for: .navigationBar)
+        .toolbarVisibility(detailCoversList ? .hidden : .automatic, for: .tabBar)
         .animation(.easeOut(duration: 0.2), value: detailCoversList)
-    }
-
-    /// 页头的主机切换：已开的主机（当前那台打勾）、「其他主机…」、「关闭这台主机」。
-    private func hostMenu(_ active: ClaudeHistoryTab) -> some View {
-        MMenu {
-            ForEach(workspace.codes) { code in
-                Button { workspace.activateCode(code.id) } label: {
-                    Label {
-                        Text(verbatim: code.displayHostName)
-                    } icon: {
-                        Image(systemName: code.id == active.id ? "checkmark" : MGlyph.symbol(code.remoteMac != nil ? "mac" : "server"))
-                    }
-                }
-            }
-            Divider()
-            // 同工作区标签条长按菜单里那一项（同一份逻辑）：这台主机里有会话在跑才给。
-            TerminalKeepAliveMenuItem(keepAlive: activityCenter?.keepAlive, hasTerminals: active.offersKeepAlive,
-                                      onRefused: { keepAliveRefused = true })
-            Button { store.codeHostPickerShown = true } label: {
-                Label("其他主机…", systemImage: MGlyph.symbol("plus"))
-            }
-            Button(role: .destructive) { requestClose(active) } label: {
-                Label("关闭这台主机", systemImage: MGlyph.symbol("x"))
-            }
-        } label: {
-            HStack(spacing: 5) {
-                Text(verbatim: active.displayHostName)
-                    .font(M.sans(16, weight: .semibold, upTo: M.barTextLimit))
-                    .foregroundStyle(M.text)
-                    .lineLimit(1)
-                Image(systemName: "chevron.down")
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(M.text3)
-            }
-            .frame(minHeight: M.minTarget)
-            .contentShape(Rectangle())
-        }
-        .terminalKeepAliveRefusedAlert(isPresented: $keepAliveRefused)
-        .accessibilityLabel(Text("切换主机"))
-        .accessibilityValue(Text(verbatim: active.displayHostName))
-        // 挂在页头的按钮上：宽屏下确认框从这里弹出。
-        .modifier(TabCloseDialog(tabID: active.id, prompt: $closeFlow.pending, busyActionTitle: "关闭这台主机") { _ in
-            workspace.closeCodeByUser(active.id)
-        })
-    }
-
-    /// 「关闭这台主机」：里面有在这边起的会话还在跑就先问（同关终端标签页），镜像那台 Mac 的不问（关掉只断开镜像）。
-    private func requestClose(_ code: ClaudeHistoryTab) {
-        closeFlow.request(code: code) { id in workspace.closeCodeByUser(id) }
     }
 
     // MARK: - 选主机
 
-    private func open(_ code: ClaudeHistoryTab) {
-        store.codeHostPickerShown = false
-        workspace.openHistory(code)
-    }
-
-    /// 「其他主机…」：选一台主机（或一台配对过的 Mac）。
-    private var otherHostSheet: some View {
-        NavigationStack {
-            ScrollView {
-                CodeHostPicker(hosts: hosts, onPick: open)
-                    .padding(16)
-            }
-            .background(M.canvas)
-            .navigationTitle(Text(verbatim: "Code"))
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("取消") { store.codeHostPickerShown = false } }
+    /// 以前打开过、此刻一台都没开着：还在等着把上次的开回来时转圈，否则中间一个下拉菜单选一台。
+    private var emptyPage: some View {
+        Group {
+            if workspace.awaitsRestore {
+                ProgressView()
+            } else if CodeDeviceChoices(hosts: hosts, directory: remoteMacs, opened: workspace.codes).isEmpty {
+                Text("没有可连接的主机").font(M.sans(14)).foregroundStyle(M.text3)
+            } else {
+                VStack(spacing: 14) {
+                    MIcon(name: "code", size: 30, color: M.text4, weight: .light)
+                        .frame(width: 64, height: 64)
+                        .background(M.fillFaint)
+                        .clipShape(Circle())
+                    Text("查看主机或 Mac 上的 AI 编码会话").font(M.sans(14)).foregroundStyle(M.text3)
+                        .multilineTextAlignment(.center)
+                    MLazyMenu(title: String(localized: "选择主机"), items: {
+                        CodeDeviceChoices(hosts: CodeDeviceChoices.hosts(in: context), directory: remoteMacs, opened: workspace.codes)
+                            .menuElements(openMac: open, openHost: open)
+                    }) { pickerLabel }
+                }
+                .padding(.horizontal, 30)
             }
         }
-        .presentationDetents([.medium, .large])
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background { M.surface.ignoresSafeArea() }
+        .navigationTitle(Text(verbatim: "Code"))
+        .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private var pickerLabel: some View {
+        HStack(spacing: 6) {
+            Text("选择主机").font(M.sans(16, weight: .semibold))
+            Image(systemName: "chevron.down").font(.system(size: 12, weight: .semibold))
+        }
+        .foregroundStyle(accent)
+        .padding(.horizontal, 18)
+        .frame(minHeight: M.minTarget)
+        .background(accent.opacity(0.14))
+        .clipShape(RoundedRectangle(cornerRadius: MRadius.lg))
+    }
+
+    /// 打开上次看的那台。已经选着一台、那台已经不在了（删了主机、忘了那台 Mac）就不动；没订阅时也不替用户去连
+    /// （同恢复上次的标签页）。
+    private func openLastDevice() {
+        guard workspace.chosenCode == nil, store.subscription?.isEntitled ?? true else { return }
+        switch AgentHistoryPinHost(stored: lastDevice) {
+        case .server(let id):
+            if let host = hosts.first(where: { $0.id == id && !DemoHostProfile.isDemo($0) }) { open(host) }
+        case .pairedMac(let id):
+            if let mac = remoteMacs?.macs.first(where: { $0.deviceID == id }) { open(mac) }
+        case .local, nil:
+            break
+        }
+        // 上次的开不了，页上却已经露着一台（接管时在后台开出来的）：就当选了它，下次默认也是它。
+        if workspace.chosenCode == nil, let shown = workspace.activeCode { workspace.activateCode(shown.id) }
+    }
+
+    private func open(_ host: ServerProfile) {
+        workspace.openHistory(makeServerCode(host, context.container))
+    }
+
+    /// 此刻没看到它在线也照开：先等它被找到再连，连不上时页面上说明原因、可以重试。
+    private func open(_ mac: RemoteMacDirectory.Mac) {
+        guard let remoteMacs else { return }
+        workspace.openHistory(ClaudeHistoryTab(pairedMac: remoteMacs.client(for: mac)) { [weak remoteMacs] in
+            await remoteMacs?.waitUntilReachable(macID: mac.id)
+        })
     }
 
     // MARK: - 在新终端里跑
@@ -167,31 +197,25 @@ struct CodeScreen: View {
     }
 }
 
-/// 选一台主机看它的 Code：配对过的 Mac 在前，已保存的主机在后（体验主机没有）。没有一台可选时说一句。
-/// Code 页还没开过主机时整页就是它，开过之后在「其他主机…」的抽屉里。
-struct CodeHostPicker: View {
+/// 第一次用 Code 时的整页选择：配对过的 Mac 在前，已保存的主机在后（体验主机没有）。没有一台可选时说一句。
+private struct CodeHostPicker: View {
     let hosts: [ServerProfile]
-    let onPick: (ClaudeHistoryTab) -> Void
+    let onOpenMac: (RemoteMacDirectory.Mac) -> Void
+    let onOpenHost: (ServerProfile) -> Void
     @Environment(RemoteMacDirectory.self) private var remoteMacs: RemoteMacDirectory?
-    @Environment(\.modelContext) private var context
     @Environment(\.mAccent) private var accent
 
     var body: some View {
         let candidates = hosts.filter { !DemoHostProfile.isDemo($0) }
+        let macs = remoteMacs?.pairedMacs ?? []
         MCardList {
-            if let macs = remoteMacs {
-                ForEach(macs.pairedMacs) { mac in
-                    row(icon: "mac", title: mac.name, subtitle: String(localized: "本机")) {
-                        onPick(ClaudeHistoryTab(pairedMac: macs.client(for: mac)))
-                    }
-                }
+            ForEach(macs) { mac in
+                row(icon: "mac", title: mac.name, subtitle: String(localized: "本机")) { onOpenMac(mac) }
             }
             ForEach(candidates) { host in
-                row(icon: "server", title: host.name, subtitle: host.displayEndpoint) {
-                    onPick(ClaudeHistoryTab(server: host, directory: nil, container: context.container))
-                }
+                row(icon: "server", title: host.name, subtitle: host.displayEndpoint) { onOpenHost(host) }
             }
-            if candidates.isEmpty && (remoteMacs?.pairedMacs.isEmpty ?? true) {
+            if candidates.isEmpty && macs.isEmpty {
                 Text("没有可连接的主机").font(M.sans(14)).foregroundStyle(M.text3)
                     .frame(maxWidth: .infinity).padding(.top, 40)
             }
@@ -219,6 +243,64 @@ struct CodeHostPicker: View {
             .clipShape(RoundedRectangle(cornerRadius: MRadius.card))
         }
         .buttonStyle(MPressStyle())
+    }
+}
+
+/// Code 页下拉菜单里还没开着的设备：配对过的 Mac（不在线的也列，点了再等它），和已保存的主机（体验主机不列；主机多了
+/// 按分组收进子菜单，同 Mac 终端窗口的「＋」）。
+@MainActor
+struct CodeDeviceChoices {
+    let macs: [RemoteMacDirectory.Mac]
+    let layout: TerminalNewTabMenuLayout
+    private let hostsByID: [UUID: ServerProfile]
+
+    var isEmpty: Bool { macs.isEmpty && hostsByID.isEmpty }
+
+    init(hosts: [ServerProfile], directory: RemoteMacDirectory?, opened: [ClaudeHistoryTab]) {
+        macs = (directory?.macs ?? []).filter { mac in
+            guard let client = directory?.existingClient(macID: mac.id) else { return true }
+            return !opened.contains { $0.remoteMac === client }
+        }
+        let openedHosts = Set(opened.filter { $0.remoteMac == nil }.map(\.host.persistentModelID))
+        let rest = hosts.filter { !DemoHostProfile.isDemo($0) && !openedHosts.contains($0.persistentModelID) }.uniquedByID()
+        layout = TerminalNewTabMenuLayout(hosts: rest.map(TerminalNewTabMenuLayout.Host.init), includesSFTPOnly: true)
+        hostsByID = Dictionary(uniqueKeysWithValues: rest.map { ($0.id, $0) })
+    }
+
+    func host(_ id: UUID) -> ServerProfile? { hostsByID[id] }
+}
+
+extension CodeDeviceChoices {
+    /// 已保存的主机，顺序同主机页。
+    static func hosts(in context: ModelContext) -> [ServerProfile] {
+        (try? context.fetch(FetchDescriptor<ServerProfile>(sortBy: [SortDescriptor(\.sortOrder)]))) ?? []
+    }
+
+    /// 下拉菜单里的项，点开时才建（`MLazyMenu`）。
+    func menuElements(openMac: @escaping (RemoteMacDirectory.Mac) -> Void,
+                      openHost: @escaping (ServerProfile) -> Void) -> [UIMenuElement] {
+        func hostActions(_ ids: [UUID]) -> [UIMenuElement] {
+            ids.compactMap { id in
+                host(id).map { host in
+                    UIAction(title: host.name, image: UIImage(systemName: MGlyph.symbol("server"))) { _ in openHost(host) }
+                }
+            }
+        }
+        var sections: [UIMenuElement] = []
+        if !macs.isEmpty {
+            sections.append(UIMenu(title: String(localized: "我的 Mac"), options: .displayInline, children: macs.map { mac in
+                UIAction(title: mac.name, image: UIImage(systemName: MGlyph.symbol("mac"))) { _ in openMac(mac) }
+            }))
+        }
+        if !layout.topLevel.isEmpty || !layout.groups.isEmpty {
+            let groups = layout.groups.map { group in
+                UIMenu(title: group.name ?? String(localized: "未分组"), image: UIImage(systemName: "folder"),
+                       children: hostActions(group.hostIDs))
+            }
+            sections.append(UIMenu(title: String(localized: "主机"), options: .displayInline,
+                                   children: hostActions(layout.topLevel) + groups))
+        }
+        return sections
     }
 }
 

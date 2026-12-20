@@ -1,10 +1,10 @@
 import Foundation
 
-/// 终端窗口「＋」菜单里主机那一节怎么排。
+/// 终端窗口「＋」菜单、手机 Code 页切换设备的菜单里，主机那一节怎么排。
 ///
 /// 主机少（`flatLimit` 台以内）直接平铺：置顶的在前，其余按名称。主机多了平铺就是一长条，按分组收进子菜单：
 /// 置顶的仍在第一层，每个分组一个子菜单，没分组的收进「未分组」；一个分组都没有时就只有置顶的加一个装着其余
-/// 主机的子菜单。「仅 SFTP」的主机不列（开不了终端）。
+/// 主机的子菜单。「仅 SFTP」的主机默认不列（开不了终端）；只读记录的地方（Code）要列。
 nonisolated struct TerminalNewTabMenuLayout: Equatable {
     struct Group: Equatable {
         /// nil = 「未分组」（界面上的名字由视图给）。
@@ -32,9 +32,9 @@ nonisolated struct TerminalNewTabMenuLayout: Equatable {
         self.groups = groups
     }
 
-    init(hosts: [Host]) {
+    init(hosts: [Host], includesSFTPOnly: Bool = false) {
         let byName: (Host, Host) -> Bool = { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
-        let choices = hosts.filter { !$0.sftpOnly }
+        let choices = hosts.filter { includesSFTPOnly || !$0.sftpOnly }
         guard choices.count > Self.flatLimit else {
             let sorted = choices.sorted { lhs, rhs in
                 lhs.isPinned != rhs.isPinned ? lhs.isPinned : byName(lhs, rhs)

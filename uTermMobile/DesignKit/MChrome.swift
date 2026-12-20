@@ -122,6 +122,12 @@ nonisolated extension MChromeGeometry {
         return width >= 44 ? (edge, width, 0) : nil
     }
 
+    /// 贴着屏幕左上角的一行（顶边、左边都没有安全区：Duo 展开横屏），左边要让出多少才避开圆角。
+    var topLeadingCornerInset: CGFloat {
+        guard safeAreaInsets.top == 0, safeAreaInsets.leading == 0 else { return 0 }
+        return topBar.map { max($0.minX - screen.minX, 0) } ?? containerMargins.leading
+    }
+
     /// 放在侧列里的按钮的横向中心，离状态栏那一侧屏幕边多远。
     ///
     /// 系统状态栏里的时间、信号不在安全区那一列的正中，而在系统给侧边竖栏划的区域的中线上，往屏幕里偏约 6pt

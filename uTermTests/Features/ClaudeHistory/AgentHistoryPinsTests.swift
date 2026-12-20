@@ -50,6 +50,12 @@ final class AgentHistoryPinsTests: XCTestCase {
         XCTAssertEqual(AgentHistoryPinHost.server(id).stored, "server:6F1C2B0E-2D7A-4B5C-9E8F-0A1B2C3D4E5F")
         XCTAssertEqual(AgentHistoryPinHost.pairedMac(id).stored, "mac:6F1C2B0E-2D7A-4B5C-9E8F-0A1B2C3D4E5F")
         XCTAssertEqual(AgentHistoryPinHost.local.stored, "local")
+        for host in [AgentHistoryPinHost.server(id), .pairedMac(id), .local] {
+            XCTAssertEqual(AgentHistoryPinHost(stored: host.stored), host, "读得回来")
+        }
+        for bad in ["", "server:", "mac:x", "vm:6F1C2B0E-2D7A-4B5C-9E8F-0A1B2C3D4E5F", "6F1C2B0E-2D7A-4B5C-9E8F-0A1B2C3D4E5F"] {
+            XCTAssertNil(AgentHistoryPinHost(stored: bad), "认不出的：\(bad)")
+        }
     }
 
     func testPinsKeepOrderPerHostAndPersist() throws {

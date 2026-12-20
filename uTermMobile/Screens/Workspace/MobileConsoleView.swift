@@ -72,7 +72,8 @@ struct MobileConsoleView: View {
                                       detail: String(localized: "Mac 上删掉了它，或者和 Mac 的连接断了。", comment: "iOS 控制台"))
             }
         }
-        .background(M.bg)
+        // 同旁边的列表、右边状态栏那一列一个底色。
+        .background(M.surface)
         .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.bottom } action: { bottomSafeArea = $0 }
         .onChange(of: isActive) { _, active in
             if !active { composerFocused = false }

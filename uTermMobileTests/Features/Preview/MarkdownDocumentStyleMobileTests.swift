@@ -8,7 +8,7 @@ import XCTest
 final class MarkdownDocumentStyleMobileTests: XCTestCase {
     func testEveryUseHasTheSameBubbleAndNoGrayCodeBlocks() {
         let styles: [(String, MarkdownDocumentStyle)] = [
-            ("会话记录", .transcript), ("Agent", .mobileAgent), ("控制台", .consoleMobile), ("计划卡片", .consoleCard()),
+            ("会话记录", .transcript), ("Agent", .mobileAgent), ("计划卡片", .consoleCard()),
             ("文件预览", .preview),
         ]
         func rgba(_ color: UIColor, _ look: UIUserInterfaceStyle) -> [Int] {

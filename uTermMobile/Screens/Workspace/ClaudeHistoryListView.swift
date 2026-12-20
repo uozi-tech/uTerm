@@ -29,6 +29,10 @@ struct ClaudeHistoryList: View {
     @State private var pendingDelete: AgentHistorySessionFile?
     /// 右键「重命名…」：那一行原地换成输入框（共用的 `AgentHistoryRenaming`）。
     @State private var renaming = AgentHistoryRenaming()
+    @Environment(\.mAccent) private var accent
+
+    /// 列表与详情并排时不为 nil：顶上那一行放切换主机的下拉菜单，「分组与显示」收成一个图标、挪到搜索框右边。
+    @Environment(\.codeHostSwitcher) private var hostSwitcher
 
     private var grouping: AgentHistoryGrouping {
         AgentHistoryListPreferences.effectiveGrouping(groupingRaw, isMultiTool: history.isMultiTool)
@@ -70,9 +74,12 @@ struct ClaudeHistoryList: View {
     private var searchBar: some View {
         @Bindable var history = history
         return VStack(alignment: .leading, spacing: 4) {
-            MSearchField(text: $history.searchText, placeholder: AgentHistoryText.searchPlaceholder)
-                .submitLabel(.search)
-                .onSubmit { history.submitSearch() }
+            HStack(spacing: 0) {
+                MSearchField(text: $history.searchText, placeholder: AgentHistoryText.searchPlaceholder)
+                    .submitLabel(.search)
+                    .onSubmit { history.submitSearch() }
+                if hostSwitcher != nil { optionsMenu.padding(.trailing, -6) }
+            }
             if let problem = history.searchProblem {
                 Text(AgentHistoryText.searchProblem(problem))
                     .font(M.sans(12.5)).foregroundStyle(M.warning)
@@ -87,7 +94,11 @@ struct ClaudeHistoryList: View {
     /// 放在搜索框上面一行而不是和它挤一行：窄的格子（Duo 分屏 330pt）里搜索框还要留得下提示字。
     private var header: some View {
         HStack(spacing: 2) {
-            optionsMenu
+            if let hostSwitcher, let code {
+                CodeHostRow(tab: code.tab, switcher: hostSwitcher)
+            } else {
+                optionsMenu
+            }
             Spacer(minLength: 0)
             if let newSession { newSessionButton(newSession) }
             if let onCollapse {
@@ -112,6 +123,11 @@ struct ClaudeHistoryList: View {
             let next = AgentHistoryListing.toggling(tool, shown: history.shownTools, available: history.availableTools)
             shownToolsRaw = AgentHistoryListPreferences.encodeTools(next)
         })
+    }
+
+    /// 只看了其中几种工具（不是全部）。
+    private var showsSomeTools: Bool {
+        history.isMultiTool && history.effectiveTools.count < history.availableTools.count
     }
 
     private var optionsMenu: some View {
@@ -151,23 +167,31 @@ struct ClaudeHistoryList: View {
                 }
             }
         } label: {
-            HStack(spacing: 5) {
+            if hostSwitcher != nil {
+                // 只看了其中几种工具时染成强调色：收成图标后没有地方写个数。
                 Image(systemName: "line.3.horizontal.decrease")
-                    .font(.system(size: 13, weight: .semibold)).foregroundStyle(M.text2)
-                Text(AgentHistoryText.groupingName(grouping))
-                    .font(M.sans(14, weight: .semibold)).foregroundStyle(M.text)
-                    .lineLimit(1)
-                // 只看了其中几种：标签上带个数，免得以为别的工具没有记录。
-                if history.isMultiTool, history.effectiveTools.count < history.availableTools.count {
-                    Text(verbatim: "\(history.effectiveTools.count)/\(history.availableTools.count)")
-                        .font(M.mono(11.5, weight: .medium)).foregroundStyle(M.text3)
+                    .font(.system(size: 15, weight: .medium)).foregroundStyle(showsSomeTools ? accent : M.text2)
+                    .frame(width: M.minTarget, height: M.minTarget)
+                    .contentShape(Rectangle())
+            } else {
+                HStack(spacing: 5) {
+                    Image(systemName: "line.3.horizontal.decrease")
+                        .font(.system(size: 13, weight: .semibold)).foregroundStyle(M.text2)
+                    Text(AgentHistoryText.groupingName(grouping))
+                        .font(M.sans(14, weight: .semibold)).foregroundStyle(M.text)
+                        .lineLimit(1)
+                    // 只看了其中几种：标签上带个数，免得以为别的工具没有记录。
+                    if showsSomeTools {
+                        Text(verbatim: "\(history.effectiveTools.count)/\(history.availableTools.count)")
+                            .font(M.mono(11.5, weight: .medium)).foregroundStyle(M.text3)
+                    }
+                    Image(systemName: "chevron.up.chevron.down")
+                        .font(.system(size: 11, weight: .semibold)).foregroundStyle(M.text3)
                 }
-                Image(systemName: "chevron.up.chevron.down")
-                    .font(.system(size: 11, weight: .semibold)).foregroundStyle(M.text3)
+                .padding(.horizontal, 14)
+                .frame(minHeight: M.minTarget)
+                .contentShape(Rectangle())
             }
-            .padding(.horizontal, 14)
-            .frame(minHeight: M.minTarget)
-            .contentShape(Rectangle())
         }
         .accessibilityLabel(Text("分组与显示"))
         .accessibilityValue(Text(AgentHistoryText.groupingName(grouping)))

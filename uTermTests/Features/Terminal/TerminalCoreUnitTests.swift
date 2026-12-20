@@ -139,6 +139,8 @@ final class TerminalNewTabMenuLayoutTests: XCTestCase {
         let layout = TerminalNewTabMenuLayout(hosts: [a, b, c, sftp])
         XCTAssertEqual(layout.topLevel, [c.id, b.id, a.id], "置顶在前，其余按名称；仅 SFTP 的不列")
         XCTAssertTrue(layout.groups.isEmpty)
+        let reading = TerminalNewTabMenuLayout(hosts: [a, b, c, sftp], includesSFTPOnly: true)
+        XCTAssertEqual(reading.topLevel, [c.id, b.id, a.id, sftp.id], "只读记录的地方（Code）仅 SFTP 的也列")
     }
 
     func testManyHostsAreGroupedIntoSubmenus() {

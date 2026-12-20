@@ -411,7 +411,7 @@ struct WorkspaceScreen: View {
     // MARK: - 键盘
 
     /// 此刻该拿键盘的终端：工作区展开时是聚焦格的前台标签（终端模式，且上面没有新建抽屉）；收起时 Code 页在前就是
-    /// Code 页当前主机露着的那个终端（上面没有选主机抽屉）。键盘只有这一处在分，Code 页自己不交键盘。
+    /// Code 页当前主机露着的那个终端。键盘只有这一处在分，Code 页自己不交键盘。
     private var keyboardOwner: TermTab? {
         guard store.showWorkspace else {
             return codePageFront ? workspace.activeCode?.keyboardTerminal : nil
@@ -423,9 +423,9 @@ struct WorkspaceScreen: View {
         }
     }
 
-    /// Code 页露在最上面（工作区收着、底部标签选在 Code、上面没有选主机抽屉）。
+    /// Code 页露在最上面（工作区收着、底部标签选在 Code）。
     private var codePageFront: Bool {
-        !store.showWorkspace && store.tab == .code && !store.codeHostPickerShown
+        !store.showWorkspace && store.tab == .code
     }
 
     /// 键盘只归一个标签：先把归属逐会话下发（立即生效，丢了归属的终端当场收键盘、
@@ -720,8 +720,8 @@ private struct ProviderEntryRequests: ViewModifier {
     }
 }
 
-/// Code 页里键盘换主（单独成一层：工作区屏的修饰链已经长到类型检查超时）：Code 页到前面 / 退下去（切底部标签、选主机
-/// 抽屉开关）、它露着的终端变了（换了主机、换了看的会话、在终端与记录之间切换）时，键盘归属重新裁决。
+/// Code 页里键盘换主（单独成一层：工作区屏的修饰链已经长到类型检查超时）：Code 页到前面 / 退下去（切底部标签）、
+/// 它露着的终端变了（换了主机、换了看的会话、在终端与记录之间切换）时，键盘归属重新裁决。
 private struct CodePageKeyboardSync: ViewModifier {
     var codeFront: Bool
     var codeKeyboardTerminal: UUID?

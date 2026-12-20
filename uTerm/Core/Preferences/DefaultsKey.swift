@@ -189,6 +189,8 @@ nonisolated enum DefaultsKey {
     static let mobileTerminalKeyboardLanguage = "mobile.terminal.keyboardLanguage"
     /// iOS：终端状态上灵动岛和锁屏（`TerminalActivityCenter`，Bool，缺省开）。只存本机。
     static let mobileLiveActivity = "mobile.liveActivity"
+    /// iOS：Code 页上次看的是哪台设备（`AgentHistoryPinHost.stored`），进 Code 页默认打开它。只存本机。
+    static let mobileCodeLastDevice = "mobile.codeLastDevice"
     /// macOS：控制台列表（`ConsoleProfileStore`，JSON）。只存本机：目录与 Claude Code 都是这台 Mac 上的。
     static let consoleProfiles = "console.profiles"
 

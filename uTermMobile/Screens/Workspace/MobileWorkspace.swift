@@ -178,6 +178,9 @@ final class MobileWorkspace {
     private(set) var codes: [ClaudeHistoryTab] = []
     /// Code 页此刻看的是哪一个（`activeCode`）。
     private var activeCodeID: UUID?
+    /// 还没把上次的标签页和 Code 开回来（`MobileTerminalTabRestorer`，要先等订阅状态）。这时 Code 页先不打开上次的设备：
+    /// 抢在前面开了，归档里那台主机的 Code 就放不回来，里面的会话会散成普通终端标签页。
+    var awaitsRestore: Bool
     private(set) var panes: [MPane]
     /// 接管中的 Mac，以及它的终端列表对账状态。
     private var follows: [RemoteFollow] = []
@@ -206,10 +209,11 @@ final class MobileWorkspace {
     /// 只在宽度允许并排时才拿它否决叠放，所以竖屏弹出键盘压矮了高度也不会翻成左右。
     nonisolated static let stackedMinHeight: CGFloat = 480
 
-    init() {
+    init(awaitsRestore: Bool = false) {
         let pane = MPane()
         panes = [pane]
         focusedPaneID = pane.id
+        self.awaitsRestore = awaitsRestore
     }
 
     var isEmpty: Bool { tabs.isEmpty }
@@ -260,10 +264,11 @@ final class MobileWorkspace {
 
     // MARK: - Code 页
 
-    /// Code 页此刻看的那台主机：选过的那个，没选过（或它关了）就是第一个。一个都没开过为 nil（Code 页是选主机）。
-    var activeCode: ClaudeHistoryTab? {
-        codes.first { $0.id == activeCodeID } ?? codes.first
-    }
+    /// Code 页此刻看的那台主机：选过的那个，没选过（或它关了）就是第一个。一个都没开着为 nil。
+    var activeCode: ClaudeHistoryTab? { chosenCode ?? codes.first }
+
+    /// 选成当前主机的那个。还没选过（只有接管时在后台开出来的）为 nil。
+    var chosenCode: ClaudeHistoryTab? { code(activeCodeID) }
 
     func code(_ id: UUID?) -> ClaudeHistoryTab? {
         guard let id else { return nil }

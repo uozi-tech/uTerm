@@ -54,6 +54,21 @@ nonisolated enum AgentHistoryPinHost: Hashable, Sendable {
         case .pairedMac(let id): return "mac:" + id.uuidString
         }
     }
+
+    /// 从 `stored` 读回来；认不出的为 nil。
+    init?(stored: String) {
+        if stored == Self.local.stored {
+            self = .local
+            return
+        }
+        guard let colon = stored.firstIndex(of: ":"),
+              let id = UUID(uuidString: String(stored[stored.index(after: colon)...])) else { return nil }
+        switch stored[..<colon] {
+        case "server": self = .server(id)
+        case "mac": self = .pairedMac(id)
+        default: return nil
+        }
+    }
 }
 
 /// 存下来的一条：哪个会话、什么时候置顶的（超了上限丢最早置顶的那条要用）。顺序 = 数组的顺序 = 列表里的顺序。

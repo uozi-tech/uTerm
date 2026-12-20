@@ -10,13 +10,6 @@ extension MarkdownDocumentStyle {
              headingScale: [24, 20, 18, 16, 15, 15].map { $0 / 15 }, colors: .document(on: UIColor(M.surface)))
     }
 
-    /// 控制台的聊天：同 Code 的会话记录，底色是控制台这一页的 `M.bg`。
-    static var consoleMobile: Self {
-        var style = Self.transcript
-        style.colors = .document(on: UIColor(M.bg))
-        return style
-    }
-
     /// 控制台计划卡片里的一段字（说明、详情、要发出的内容、Claude 的备注）。
-    static func consoleCard(secondary: Bool = false) -> Self { consoleMobile.inCard(secondary: secondary) }
+    static func consoleCard(secondary: Bool = false) -> Self { transcript.inCard(secondary: secondary) }
 }

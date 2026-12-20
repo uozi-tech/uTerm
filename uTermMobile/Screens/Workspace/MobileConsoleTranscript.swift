@@ -57,7 +57,7 @@ struct MobileConsoleTranscript: View {
                     .scrollDismissesKeyboard(.immediately)
             } else {
                 let feed = feed
-                AgentTranscriptMetalMessages(transcript: feed, style: .consoleMobile, behavior: Self.behavior, control: control)
+                AgentTranscriptMetalMessages(transcript: feed, style: .transcript, behavior: Self.behavior, control: control)
                     // 上面还有等你处理的卡片（计划没批完、权限没答）：顶部给个「待你处理 ↑」，点一下到最近的那张（同 Mac）。
                     .overlay(alignment: .top) {
                         ConsolePendingCardsJump(feed: feed) { id in feed.jump(toCard: id) { control.reveal(itemID: $0) } }
@@ -74,6 +74,10 @@ struct MobileConsoleTranscript: View {
     @ViewBuilder private var emptyState: some View {
         if chat.isLoading {
             ProgressView().frame(maxWidth: .infinity).padding(.top, 40)
+        } else if !chat.hasLoaded {
+            ClaudeHistoryState(icon: "warn", title: String(localized: "无法读取聊天记录"), message: chat.error ?? "",
+                               actionTitle: String(localized: "重试")) { Task { await chat.reload() } }
+                .padding(.top, 20)
         } else {
             VStack(spacing: 6) {
                 Text("在这里和控制台里的 Claude 对话").font(M.sans(15, weight: .medium)).foregroundStyle(M.text2)

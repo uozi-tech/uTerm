@@ -103,9 +103,6 @@ final class MobileStore {
     /// 会话工作区是否盖在标签之上。返回主机列表时只是收起，会话不断。
     var showWorkspace = false
 
-    /// Code 页上「其他主机…」的选主机抽屉开着（键盘归属要让开，见 `WorkspaceScreen.keyboardOwner`）。
-    var codeHostPickerShown = false
-
     /// 切到 Code 页：收起工作区（会话不断），底部标签换到 Code。看哪台主机由调用方在 `MobileWorkspace` 里先定好。
     func showCodePage() {
         showWorkspace = false

@@ -431,6 +431,63 @@ final class RemoteHostAgentTests: XCTestCase {
         client.disconnect()
     }
 
+    /// 控制台的聊天经 App → 远控进程 → 设备（正式版走的就是这条）：一份留满 1000 条、约 1 MB 的聊天，设备上的聊天模型
+    /// 取得到最近一页，不停在「正在加载」（2026-12-20 用户报）。
+    func test_console_chat_reaches_the_phone_through_the_agent() async throws {
+        let rig = await Rig(grace: .seconds(30))
+        defer { rig.tearDown() }
+        let directory = FileManager.default.temporaryDirectory.appending(path: "agent-console-\(UUID().uuidString.prefix(6))")
+        let suite = "agent-console-\(UUID().uuidString)"
+        defer {
+            RemoteRegistrySessions.consoleCatalog = nil
+            UserDefaults().removePersistentDomain(forName: suite)
+            try? FileManager.default.removeItem(at: directory)
+        }
+        let store = ConsoleProfileStore(defaults: try XCTUnwrap(UserDefaults(suiteName: suite)))
+        let profile = ConsoleProfile(name: "nginx-ui", directory: "/srv/nginx-ui", startPrompt: "/triage")
+        store.upsert(profile)
+        let storage = ConsoleChatStorage(directory: directory)
+        var archive = ConsoleChatArchive()
+        archive.items = (0 ..< ConsoleChatArchive.capacity).map { index in
+            let plan = index % 5 == 0
+                ? ConsolePlanCard(planID: "P\(index)", title: "第 \(index) 批", items: [ConsolePlanItem(key: "pr#\(index)", summary: "合并")])
+                : nil
+            return ConsoleChatItem(date: Date(timeIntervalSince1970: 1_800_000_000 + Double(index)), role: .claude,
+                                   kind: plan == nil ? .message : .plan,
+                                   text: String(repeating: "第 \(index) 条：检查服务账号的权限。", count: 24), plan: plan)
+        }
+        try storage.save(archive)
+        let runtime = ConsoleRuntime(store: store, makeHub: { ConsoleChatHub(consoleID: $0, storage: storage) })
+        RemoteRegistrySessions.consoleCatalog = { ConsoleRemote.catalog(store: store, runtime: runtime, allowed: true) }
+        rig.appServer.consoleActions = RemoteConsoleActor {
+            await ConsoleRemote.perform($0, store: store, runtime: runtime, allowed: true)
+        }
+        rig.startApp()
+        let listening = await waitUntil { rig.agentServer?.port != nil }
+        XCTAssertTrue(listening)
+        let port = try XCTUnwrap(rig.agentServer?.port)
+        let client = RemoteMacClient(macName: "测试 Mac",
+                                     endpoint: .hostPort(host: "127.0.0.1", port: NWEndpoint.Port(rawValue: port)!),
+                                     identity: RemoteIdentityStore(role: .hosts, storage: RemoteMemoryStorage()))
+        let connecting = Task { await client.connect() }
+        let asked = await waitUntil { !rig.appServer.pairingRequests.isEmpty }
+        XCTAssertTrue(asked)
+        rig.appServer.approvePairing(try XCTUnwrap(rig.appServer.pairingRequests.first?.id))
+        await connecting.value
+        let listed = await waitUntil { client.consoles?.first?.id == profile.id }
+        XCTAssertTrue(listed)
+
+        let chat = ConsoleRemoteChat(consoleID: profile.id, client: client)
+        chat.listed(revision: client.consoles?.first?.revision)
+        let loaded = await waitUntil(10) { !chat.isLoading }
+        XCTAssertTrue(loaded, "聊天该取得回来")
+        XCTAssertNil(chat.error)
+        XCTAssertEqual(chat.items.count, RemoteConsoleLimits.historyPage)
+        XCTAssertEqual(chat.items.last?.id, archive.items.last?.id)
+        XCTAssertTrue(chat.hasEarlier)
+        client.disconnect()
+    }
+
     /// 设备上亲手排过 Mac 的标签：请求经远控进程转给 App，App 的窗口照着排（`TerminalSessionRegistry.arrangeTabs`）。
     func test_device_arrangement_reaches_the_app_windows_through_the_agent() async throws {
         let rig = await Rig(grace: .seconds(30))

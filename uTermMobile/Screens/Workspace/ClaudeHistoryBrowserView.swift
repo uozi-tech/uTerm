@@ -23,6 +23,7 @@ struct ClaudeHistorySessionBody: View {
     @Environment(HostKeyChallengeRelay.self) private var relay: HostKeyChallengeRelay?
     @Environment(MobileWorkspace.self) private var workspace: MobileWorkspace?
     @Environment(MobileStore.self) private var store: MobileStore?
+    @Environment(\.codeHostSwitcher) private var hostSwitcher
 
     var body: some View {
         Group {
@@ -47,6 +48,10 @@ struct ClaudeHistorySessionBody: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        // 还没连上、连不上时没有列表，切换主机的下拉菜单放在同一个位置（左上角）。
+        .overlay(alignment: .topLeading) {
+            if let hostSwitcher, tab.connection.history == nil { CodeHostRow(tab: tab, switcher: hostSwitcher) }
+        }
         .background(M.surface, ignoresSafeAreaEdges: .mSessionBody)
         // 接管时在后台开出来的直连主机标签页：第一次露出来才连那台主机。
         .onChange(of: isActive, initial: true) { _, active in if active { tab.startIfDeferred() } }
@@ -473,6 +478,7 @@ nonisolated enum CodeRestoredSelection: Equatable, Sendable {
 /// 收起了列表时详情顶上「展开会话列表」（记录与跑着的会话的终端都用它）。
 struct CodeExpandListButton: View {
     let action: CodeExpandListAction
+    @Environment(\.mChrome) private var chrome
 
     var body: some View {
         Button { action() } label: {
@@ -482,6 +488,8 @@ struct CodeExpandListButton: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(MPressStyle())
+        // 这时它在页面最左上角：让开屏幕圆角（图标两边各有 14pt 留白，算在内）。
+        .padding(.leading, max(chrome.topLeadingCornerInset - 14, 0))
         .accessibilityLabel(Text("展开会话列表", comment: "Code：把收起的会话列表重新展开"))
     }
 }
@@ -554,11 +562,12 @@ struct CodeBrowserColumns<ListContent: View, DetailContent: View>: View {
                 .offset(x: frames.listX)
                 .allowsHitTesting(frames.showsList)
                 .accessibilityHidden(!frames.showsList)
-            // 列表一直滚到屏幕底边（Home 指示条下面），分隔线跟着画到底，不停在安全区上沿（2026-11-29 用户报）。
+            // 列表一直滚到屏幕底边（Home 指示条下面），分隔线跟着画到底，不停在安全区上沿（2026-11-29 用户报）；
+            // 上面也画到顶，两栏从屏幕顶上就分开（2026-12-20 用户报顶上空一截）。
             Rectangle().fill(M.divider)
                 .frame(width: 1)
                 .frame(maxHeight: .infinity)
-                .ignoresSafeArea(.container, edges: .bottom)
+                .ignoresSafeArea(.container, edges: .vertical)
                 .offset(x: frames.dividerX)
             detail()
                 .frame(width: frames.detailWidth, height: size.height)

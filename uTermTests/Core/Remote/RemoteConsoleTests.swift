@@ -415,4 +415,46 @@ final class RemoteConsoleTests: XCTestCase {
         }
         XCTAssertEqual(client.state, .connected, "被拒不断开连接")
     }
+
+    /// Mac 收了请求却一直不回（App 卡住、回复丢了）：到时限按「没回应」失败，设备上的聊天不再转圈、说明原因；
+    /// 连接不断，之后照样能再取。
+    func test_a_reply_that_never_comes_ends_the_wait() async throws {
+        let (store, runtime, profile) = fixture()
+        let hub = try XCTUnwrap(runtime.hub(for: profile.id))
+        try hub.post(ConsolePost(kind: ConsoleWire.PostKind.reply, text: "在"), files: [])
+        RemoteRegistrySessions.consoleCatalog = { ConsoleRemote.catalog(store: store, runtime: runtime, allowed: true) }
+        let server = RemoteHostServer(registry: TerminalSessionRegistry(),
+                                      identity: RemoteIdentityStore(role: .controllers, storage: RemoteMemoryStorage()),
+                                      localName: "测试 Mac", localID: UUID(), advertises: false)
+        var answers = false
+        server.consoleActions = RemoteConsoleActor { request in
+            while !answers { try? await Task.sleep(for: .milliseconds(20)) }
+            return await ConsoleRemote.perform(request, store: store, runtime: runtime, allowed: true)
+        }
+        server.start()
+        defer { server.stop() }
+        _ = await waitUntil { server.port != nil }
+        let client = RemoteMacClient(macName: "测试 Mac",
+                                     endpoint: .hostPort(host: "127.0.0.1", port: NWEndpoint.Port(rawValue: try XCTUnwrap(server.port))!),
+                                     identity: RemoteIdentityStore(role: .hosts, storage: RemoteMemoryStorage()))
+        client.consoleReplyLimit = .milliseconds(300)
+        let connecting = Task { await client.connect() }
+        _ = await waitUntil { !server.pairingRequests.isEmpty }
+        server.approvePairing(try XCTUnwrap(server.pairingRequests.first?.id))
+        await connecting.value
+
+        let chat = ConsoleRemoteChat(consoleID: profile.id, client: client)
+        chat.listed(revision: 1)
+        let ended = await waitUntil(3) { !chat.isLoading }
+        XCTAssertTrue(ended, "没有回复也不能一直转圈")
+        XCTAssertNotNil(chat.error)
+        XCTAssertTrue(chat.items.isEmpty)
+        XCTAssertEqual(client.state, .connected, "只是这一次没取到，连接不动")
+
+        answers = true
+        await chat.sync()
+        XCTAssertNil(chat.error)
+        XCTAssertEqual(chat.items.map(\.text), ["在"], "再取一次就有了")
+        client.disconnect()
+    }
 }

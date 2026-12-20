@@ -63,6 +63,104 @@ final class CodePageBackgroundTests: XCTestCase {
         }
     }
 
+    /// Duo 展开横屏（951×669，右边 84pt 是状态栏那一列）：列表、控制台、状态栏那一列、最顶上是同一个底色；
+    /// 主机名那一行在最顶上，不再空一截（2026-12-20 用户报）。收起列表、还没取到聊天的样子也各拍一张。
+    func testUnfoldedDuoIsOneBackgroundUpToTheStatusColumn() async throws {
+        let container = try MobileFixtures.modelContainer(seed: .smoke)
+        let suite = "CodePageBackgroundTests.duo.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let client = RemoteMacClient(macName: "Jacky 的 MacBook Pro", endpoint: .hostPort(host: "127.0.0.1", port: 1),
+                                     identity: RemoteIdentityStore(role: .hosts, storage: RemoteMemoryStorage()))
+        client.adoptFeaturesForTesting([RemoteFeature.consoles, RemoteFeature.localShell])
+        let console = UUID()
+        client.receiveConsoles(.init(consoles: [RemoteConsoleInfo(
+            id: console, name: "nginx-ui-console", directory: "/srv/nginx-ui", state: "running", connected: true,
+            revision: 1, waiting: 6, lastActivity: nil, attention: nil)]))
+        let source = MobileAgentHistoryFixture.source()
+        let code = ClaudeHistoryTab(host: client.filesTabHost, connection: AgentHistoryConnection(
+            preferredDirectory: nil, tools: AgentHistoryTool.allCases, followsCurrentProject: false,
+            makeSource: { _, _ in source },
+            connect: { _ in MobileFakeClaudeTree(home: MobileClaudeFixture.home, files: []) }), remoteMac: client)
+        await code.connection.open()
+        _ = await MobileFakeClaudeHistory.settle(code)
+        defer { code.close() }
+        var fails = true
+        let chat = ConsoleRemoteChat(consoleID: console) { request in
+            if fails { throw RemoteAttachError.unreachable("Mac 没有回应。可能已睡眠，或网络不稳定。") }
+            return RemoteConsoleReply(requestID: request.requestID, revision: 1, items: [
+                ConsoleChatItem(role: .claude, kind: .message, text: "两个 PR 都过了 CI，要不要现在合并？"),
+                ConsoleChatItem(role: .user, kind: .message, text: "先合第一个")], reset: true)
+        }
+        code.consoleChats[console] = chat
+        code.selectConsole(console)
+        let store = MobileStore(), workspace = MobileWorkspace()
+        store.tab = .code
+        workspace.openHistory(code)
+
+        let size = CGSize(width: 951, height: 669)
+        var chrome = MChromeGeometry()
+        chrome.root = CGRect(x: 0, y: 0, width: size.width - 84, height: size.height)
+        chrome.safeAreaInsets = EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 84)
+        chrome.topBar = CGRect(x: 24, y: 10, width: 820, height: 48)
+        let host = UIHostingController(rootView: ZStack { MobileTabShellLayer(); WorkspaceLayer() }
+            .environment(store).environment(workspace).environment(HostKeyChallengeRelay()).environment(TerminalActivityCenter())
+            .environment(LANSyncCoordinator(role: .receiver, preferences: SharedPreferencesSync(),
+                                            dataStore: LANSyncDataStore(container: container)))
+            .environment(RemoteMacDirectory(identity: RemoteIdentityStore(role: .hosts, storage: RemoteMemoryStorage()),
+                                            defaults: defaults))
+            .environment(CloudKitSyncMonitor())
+            .modelContainer(container).defaultAppStorage(defaults)
+            .environment(\.mChrome, chrome).environment(\.scenePhase, .active)
+            .environment(\.mAccent, M.accent).tint(M.accent))
+        let scene = try XCTUnwrap(MobileProbeWindow.activeScene())
+        let window = UIWindow(windowScene: scene)
+        window.rootViewController = host
+        window.windowLevel = MobileProbeWindow.level
+        window.isHidden = false
+        window.frame = CGRect(origin: .zero, size: size)
+        // 把这台模拟器自己的安全区抵掉，只留右边那一列。
+        let own = window.safeAreaInsets
+        host.additionalSafeAreaInsets = UIEdgeInsets(top: -own.top, left: -own.left, bottom: -own.bottom, right: 84 - own.right)
+        defer { window.isHidden = true; window.rootViewController = nil }
+        let shots = ProcessInfo.processInfo.environment["UTERM_STYLE_SHOTS_DIR"].map { URL(fileURLWithPath: $0) }
+
+        func shoot(_ name: String) async throws {
+            window.layoutIfNeeded()
+            try await Task.sleep(for: .milliseconds(900))
+            let image = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in
+                window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
+            }
+            if let shots { try image.pngData()?.write(to: shots.appendingPathComponent("code-duo-\(name).png")) }
+            let pixels = try XCTUnwrap(image.cgImage.flatMap(Pixels.init))
+            // 列表右边沿、详情（标题行上沿、中间）、状态栏那一列的上中下。
+            let points = [CGPoint(x: 296, y: 3), CGPoint(x: 600, y: 3), CGPoint(x: 860, y: 300), CGPoint(x: 875, y: 3),
+                          CGPoint(x: 945, y: 200), CGPoint(x: 945, y: 660)]
+            let colors = points.map { pixels[Int($0.x * image.scale), Int($0.y * image.scale)] }
+            print("[code-duo] \(name) \(colors)")
+            for (point, color) in zip(points, colors) {
+                XCTAssertTrue(zip(color, colors[0]).allSatisfy { abs(Int($0) - Int($1)) <= 2 },
+                              "\(name)：\(point) 是 \(color)，列表是 \(colors[0])")
+            }
+        }
+        for style in [UIUserInterfaceStyle.dark, .light] {
+            window.overrideUserInterfaceStyle = style
+            let mode = style == .dark ? "dark" : "light"
+            if fails {
+                try await shoot("failed-" + mode)
+                XCTAssertFalse(chat.hasLoaded)
+                fails = false
+                await chat.reload()
+                XCTAssertTrue(chat.hasLoaded)
+                XCTAssertNil(chat.error)
+            }
+            try await shoot("console-" + mode)
+            code.listCollapsed = true
+            try await shoot("collapsed-" + mode)
+            code.listCollapsed = false
+        }
+    }
+
     private func check(_ name: String, _ window: UIWindow, includesContent: Bool = true) async throws {
         window.layoutIfNeeded()
         try await Task.sleep(for: .milliseconds(1_200))

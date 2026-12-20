@@ -58,7 +58,8 @@ struct MobileConsoleComposer: View {
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: MRadius.concentric(34 / 2, inset: 8), style: .continuous)
         VStack(alignment: .leading, spacing: 6) {
-            if let message = problem ?? chat.error {
+            // 聊天还没读出来时，原因写在上面那一页（`MobileConsoleTranscript`），这里不再写一遍。
+            if let message = problem ?? (chat.hasLoaded ? chat.error : nil) {
                 Label(message, systemImage: "exclamationmark.triangle")
                     .font(M.sans(12.5)).foregroundStyle(M.warning)
                     .padding(.leading, 10)

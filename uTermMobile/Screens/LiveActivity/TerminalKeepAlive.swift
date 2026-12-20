@@ -27,6 +27,9 @@ final class TerminalKeepAlive {
     /// 开始 / 结束都告诉 `TerminalActivityCenter`（实时活动换底行、后台时该暂停了）。
     @ObservationIgnored var onChange: () -> Void = {}
 
+    /// 请求通知授权。测试换成空的：系统弹框没人点，App 就一直不在前台，后面等前台的用例会卡死。
+    @ObservationIgnored var requestAlerts: @MainActor () -> Void = TerminalKeepAlive.requestSystemAlerts
+
     @ObservationIgnored private var startedAt: Date?
     @ObservationIgnored private var ticker: Task<Void, Never>?
     @ObservationIgnored private var auto = TerminalKeepAliveAutoEnd()
@@ -51,7 +54,7 @@ final class TerminalKeepAlive {
     @discardableResult
     func start(minutes: Int, now: Date = Date()) -> Bool {
         guard #available(iOS 26.0, *) else { return false }
-        Self.requestAlerts()
+        requestAlerts()
         let wasActive = isActive
         guard lease.submit(title: Self.title, subtitle: status().subtitle) else { return false }
         // 已经在保持时再选一档：从现在起重新算。
@@ -133,7 +136,7 @@ final class TerminalKeepAlive {
 
     /// 保持期间要靠通知叫人回来：这里请求正常的提醒（之前并行执行要过的是静默授权，通知不会弹出来）。
     /// 是用户点了菜单才问，系统弹框有上下文。
-    private static func requestAlerts() {
+    private static func requestSystemAlerts() {
         Task {
             let granted = (try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound])) ?? false
             AppLogger.notice("keep-alive: alerts authorized=\(granted)", category: TerminalActivityCenter.logCategory)
@@ -203,7 +206,7 @@ struct TerminalKeepAliveMenu: View {
     /// 「停止后台保持」。
     static func stop(_ keepAlive: TerminalKeepAlive) { keepAlive.stop() }
 
-    private static func label(minutes: Int) -> String {
+    static func label(minutes: Int) -> String {
         minutes % 60 == 0 ? String(localized: "\(minutes / 60) 小时") : String(localized: "\(minutes) 分钟")
     }
 }
@@ -225,6 +228,21 @@ struct TerminalKeepAliveMenuItem: View {
         if Self.isOffered(keepAlive, hasTerminals: hasTerminals), let keepAlive {
             TerminalKeepAliveMenu(keepAlive: keepAlive, onRefused: onRefused)
         }
+    }
+
+    /// 同一项，给点开时才建的菜单（`MLazyMenu`）用。不给时为空。
+    static func elements(_ keepAlive: TerminalKeepAlive?, hasTerminals: Bool, onRefused: @escaping () -> Void) -> [UIMenuElement] {
+        guard isOffered(keepAlive, hasTerminals: hasTerminals), let keepAlive else { return [] }
+        if let until = keepAlive.until {
+            return [UIAction(title: String(localized: "停止后台保持（到 \(until.formatted(date: .omitted, time: .shortened))）"),
+                             image: UIImage(systemName: "stop.circle")) { _ in TerminalKeepAliveMenu.stop(keepAlive) }]
+        }
+        return [UIMenu(title: String(localized: "离开后继续运行"), image: UIImage(systemName: "hourglass"),
+                       children: TerminalKeepAlive.durations.map { minutes in
+                           UIAction(title: TerminalKeepAliveMenu.label(minutes: minutes)) { _ in
+                               TerminalKeepAliveMenu.choose(minutes: minutes, on: keepAlive, onRefused: onRefused)
+                           }
+                       })]
     }
 }
 

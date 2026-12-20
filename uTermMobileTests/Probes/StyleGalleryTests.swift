@@ -511,7 +511,7 @@ final class StyleGalleryTests: XCTestCase {
 
     // MARK: - 历史会话：只有 Claude Code（假的 ~/.claude/projects，几种工具的数据源都建，只有它有记录）
 
-    /// Code 页：还没开过主机时整页是选主机；列表、对话、空态。宽屏（展开的 Duo、iPad）列表与对话左右并排，
+    /// Code 页：第一次用时整页是选主机；列表、对话、空态。宽屏（展开的 Duo、iPad）列表与对话左右并排，
     /// 窄屏点进对话、左上角返回（导航栏与底部标签栏让开）。
     func testClaudeHistoryTab() async throws {
         defer { MobileProbeWindow.closeAll() }
@@ -911,7 +911,7 @@ final class StyleGalleryTests: XCTestCase {
         await chat.sync()
         for device in Self.devices where ["duo-unfolded", "iphone", "ipad"].contains(device.name) {
             try await shoot("console-chat", on: device, settle: .milliseconds(900)) {
-                MobileConsoleTranscript(chat: chat).background(M.bg)
+                MobileConsoleTranscript(chat: chat).background(M.surface)
             }
         }
     }

@@ -486,7 +486,8 @@ final class RemoteMacDirectory {
         }
     }
 
-    /// 某台 Mac 的远控客户端（同一台 Mac 复用同一个，标签之间共用一条连接）。只对在线的 Mac 调。
+    /// 某台 Mac 的远控客户端（同一台 Mac 复用同一个，标签之间共用一条连接）。此刻找不到的也可以先要：
+    /// 它没有局域网的路，等 `rebuild` 看到这台 Mac 时补上。
     func client(for mac: Mac) -> RemoteMacClient {
         let client: RemoteMacClient
         if let existing = clients[mac.id] {
@@ -1004,6 +1005,17 @@ final class RemoteMacDirectory {
     var pairedMacs: [Mac] {
         refreshRelayHostsIfStale()
         return macs.filter(\.canConnect)
+    }
+
+    /// 等到这台 Mac 找得到（局域网里看到、在中继上、或者设了自定义地址）再返回，最多等 `timeout`；本来就找得到的不等。
+    /// App 刚打开时 Bonjour 和中继都还没回话，这时就去连会报「Mac 不在线」。到点还没找到也返回，由连接自己报原因。
+    func waitUntilReachable(macID: String, timeout: Duration = .seconds(4)) async {
+        if isActivated, !isBrowsing { startBrowsing() }
+        refreshRelayHostsIfStale()
+        let deadline = ContinuousClock.now + timeout
+        while mac(id: macID)?.canConnect == false, ContinuousClock.now < deadline, !Task.isCancelled {
+            try? await Task.sleep(for: .milliseconds(100))
+        }
     }
 
     /// 重新读本机信任（配对 / 忘记之后、回到前台时）。

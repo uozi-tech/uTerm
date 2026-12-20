@@ -6,7 +6,7 @@ import XCTest
 
 /// 工作区（终端标签页）整层滑回主机列表、或从主机列表滑出来的那 0.28 秒：逐拍记显示节拍的间隔，
 /// 主线程卡住时抄调用栈，看是谁占了那几拍。Code 不在工作区里了（底部标签栏的 Code 页）：Code 的几条量的是
-/// 在 Code 页上关掉最后一台主机（换成选主机）、从别的标签切回 Code 页、从主机页打开 Code 页这几下。
+/// 在 Code 页上关掉最后一台主机（换成空的那一页）、从别的标签切回 Code 页、从主机页打开 Code 页这几下。
 ///
 /// 挂的是和 App 同一个外壳（`MobileTabShell` + `WorkspaceLayer`），终端是真的 Ghostty surface（输出走假 SSH 后端），
 /// Code 接假的文件树，主机用 `.realistic`（100 台，在 `HostsScreen.eagerHostLimit` 以内、卡片不懒加载）。
@@ -52,7 +52,7 @@ final class WorkspaceCloseToHostsProbeTests: XCTestCase {
         assertSmooth(reading, label: "关终端")
     }
 
-    /// Code 页上关掉最后一台主机：整页换成选主机（100 台主机的列表），不带动画，同底部标签之间换页——
+    /// Code 页上关掉最后一台主机：整页换成空的那一页，不带动画，同底部标签之间换页——
     /// 和同一个外壳里切到命令页比，不比它重一半以上。
     func testClosingLastCodeHostWithoutDroppingFrames() async throws {
         defer { MobileProbeWindow.closeAll() }
@@ -144,6 +144,10 @@ final class WorkspaceCloseToHostsProbeTests: XCTestCase {
     private func mount(_ kind: Kind?) async throws -> Rig {
         let container = try MobileFixtures.modelContainer(seed: .realistic)
         let host = try XCTUnwrap(MobileFixtures.firstServer(in: container))
+        // Code 页记着上次的设备：用一次性的偏好，别让上一条用例开过的主机在这一条里自己打开。
+        let suite = "WorkspaceCloseToHostsProbeTests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        addTeardownBlock { UserDefaults().removePersistentDomain(forName: suite) }
         let relay = HostKeyChallengeRelay()
         let store = MobileStore()
         store.tab = .hosts
@@ -186,6 +190,7 @@ final class WorkspaceCloseToHostsProbeTests: XCTestCase {
         .environment(CloudKitSyncMonitor())
         .environment(\.mAccent, M.accent)
         .modelContainer(container)
+        .defaultAppStorage(defaults)
         let (window, hosting) = MobileProbeWindow.make(placement: .visibleOnScreen, rootView: root)
         hosting.safeAreaRegions = .all
         window.makeKeyAndVisible()

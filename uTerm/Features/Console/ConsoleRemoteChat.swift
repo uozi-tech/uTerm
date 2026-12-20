@@ -15,6 +15,8 @@ final class ConsoleRemoteChat {
     private(set) var hasEarlier = false
     /// 第一次取到之前为 true。
     private(set) var isLoading = true
+    /// 取到过至少一次。没取到过又不在取，就是没读出来（`error` 说原因），界面给「重试」。
+    private(set) var hasLoaded = false
     /// 最近一次没做成的原因（给人看的）。
     var error: String?
     /// 正在发的请求个数（按钮转圈）。
@@ -53,6 +55,12 @@ final class ConsoleRemoteChat {
         Task { await sync() }
     }
 
+    /// 没读出来时点「重试」。
+    func reload() async {
+        isLoading = true
+        await sync()
+    }
+
     /// 取变了的记录。同时只跑一次：跑着时又要取，跑完再取一次。
     func sync() async { await sync(waitsForQuiet: true) }
 
@@ -79,6 +87,7 @@ final class ConsoleRemoteChat {
 
     /// 合进一次 `history` 回复（测试直接调）。
     func apply(_ reply: RemoteConsoleReply) {
+        hasLoaded = true
         let incoming = reply.items ?? []
         if reply.reset == true {
             items = incoming
