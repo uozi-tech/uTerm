@@ -446,7 +446,7 @@ final class RemoteHostServer {
     /// 看过屏幕的设备连上来、此刻没人在看：先把显示器准备好（`RemoteDesktopEnvironment.prewarmDisplays`）。
     /// 准备完还没人开流就照常排上拆屏，和看完走了一样。
     private func prewarmDesktop(for connection: RemoteHostConnection) {
-        guard desktopViewer == nil, desktopEnvironment.isEnabled(), let peerID = connection.peerID,
+        guard !connection.isQuiet, desktopViewer == nil, desktopEnvironment.isEnabled(), let peerID = connection.peerID,
               let size = desktopRequestSizes[peerID] else { return }
         let environment = desktopEnvironment
         let name = connection.peerName

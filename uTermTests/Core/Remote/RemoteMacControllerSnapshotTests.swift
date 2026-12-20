@@ -30,7 +30,7 @@ final class RemoteMacControllerSnapshotTests: XCTestCase {
     }
 
     private func shoot<Content: View>(_ name: String, size: NSSize, dark: Bool, into dir: URL,
-                                      @ViewBuilder content: () -> Content) async throws {
+                                      settle: Duration = .milliseconds(600), @ViewBuilder content: () -> Content) async throws {
         let host = NSHostingView(rootView: AnyView(content()
             .environment(\.colorScheme, dark ? .dark : .light)
             .frame(width: size.width, height: size.height)))
@@ -40,7 +40,7 @@ final class RemoteMacControllerSnapshotTests: XCTestCase {
         windows.append(window)
         window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
         host.layoutSubtreeIfNeeded()
-        try await Task.sleep(for: .milliseconds(600))
+        try await Task.sleep(for: settle)
         host.layoutSubtreeIfNeeded()
         host.displayIfNeeded()
         let rep = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
@@ -73,6 +73,53 @@ final class RemoteMacControllerSnapshotTests: XCTestCase {
                 }
             }
         }
+    }
+
+    /// 系统监控：经真服务端连上、收到真实数据的详情栏；窗口最矮时按钮还在，上面的内容滚动。
+    func testRenderSystemMonitor() async throws {
+        let dir = try directory()
+        let suite = "RemoteMacControllerSnapshotTests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let identity = RemoteIdentityStore(role: .hosts, storage: RemoteMemoryStorage())
+        let server = RemoteHostServer(registry: TerminalSessionRegistry(),
+                                      identity: RemoteIdentityStore(role: .controllers, storage: RemoteMemoryStorage()),
+                                      localName: "办公室 Mac Studio", localID: UUID(), advertises: false)
+        server.start()
+        defer { server.stop() }
+        while server.port == nil { try await Task.sleep(for: .milliseconds(5)) }
+        try server.trust(RemotePeer(id: RemoteLocalDevice.id(), name: "这台 Mac",
+                                    publicKey: try identity.localIdentity().publicKey.rawRepresentation, pairedAt: .now))
+        defaults.set("127.0.0.1:\(try XCTUnwrap(server.port))", forKey: DefaultsKey.remoteDebugEndpoint)
+        let directory = RemoteMacDirectory(identity: identity, defaults: defaults, adoptsRelayAsDefault: false,
+                                           accountDevices: nil)
+        let mac = try XCTUnwrap(directory.macs.first)
+        let client = directory.acquireClient(for: mac)
+        defer { directory.releaseClient(macID: mac.id) }
+        // 先攒一段曲线，再交给界面画。
+        let monitor = RemoteSystemMonitor()
+        let run = Task { await monitor.run(mac, directory: directory) }
+        defer { run.cancel() }
+        while monitor.stats == nil { try await Task.sleep(for: .milliseconds(20)) }
+        let real = try XCTUnwrap(monitor.stats)
+        for step in 0..<40 {
+            var sample = real
+            sample.cpu = 0.35 + 0.25 * sin(Double(step) / 4)
+            monitor.receive(sample)
+        }
+        XCTAssertEqual(client.state, .connected)
+        for dark in [false, true] {
+            try await shoot("system-monitor", size: NSSize(width: 320, height: 260), dark: dark, into: dir) {
+                RemoteSystemStatsView(monitor: monitor).padding(20).background(UD.panel)
+            }
+            for (name, height) in [("my-macs-monitor", 660.0), ("my-macs-monitor-short", 400.0)] {
+                try await shoot(name, size: NSSize(width: 860, height: height), dark: dark, into: dir, settle: .seconds(2)) {
+                    RemoteMacsPane().environment(directory)
+                        .environment(RemoteFileSharingStore(defaults: defaults))
+                }
+            }
+        }
+        print("[remote-shots] dir=\(dir.path)")
     }
 
     func testRenderRemoteMacWindows() async throws {

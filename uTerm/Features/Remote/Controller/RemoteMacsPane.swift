@@ -347,6 +347,24 @@ private struct RemoteMacDetailPanel: View {
     private var connectedClient: RemoteMacClient? { client?.state == .connected ? client : nil }
 
     var body: some View {
+        VStack(spacing: 0) {
+            // 窗口拉矮、共享的文件夹多时上面这段滚动，底下的按钮始终看得见。
+            ScrollView {
+                details.padding(EdgeInsets(top: 22, leading: 20, bottom: 16, trailing: 20))
+            }
+            .scrollBounceBehavior(.basedOnSize)
+            actions.padding(EdgeInsets(top: 0, leading: 20, bottom: 16, trailing: 20))
+        }
+        .frame(width: 320)
+        .frame(maxHeight: .infinity)
+        // 分区方案 v3.3：与左侧列表同为卡面色，靠 1pt 竖线分开（同主机详情）。
+        .overlay(alignment: .leading) { Rectangle().fill(UD.border).frame(width: 1) }
+        .task(id: mac.id) { await track() }
+        // 连上 / 断开时列表里的「在线 · 公网」也该跟着变，不等中继下一拍。
+        .onChange(of: client?.state) { _, _ in directory.refreshLiveStatusNow() }
+    }
+
+    private var details: some View {
         VStack(alignment: .leading, spacing: 0) {
             header
             if isNearby {
@@ -370,18 +388,11 @@ private struct RemoteMacDetailPanel: View {
                 if let sharing {
                     RemoteSharedFoldersSection(mac: mac, store: sharing).padding(.top, 22)
                 }
+                if mac.isOnline || connectedClient != nil {
+                    RemoteSystemStatsSection(mac: mac).padding(.top, 22)
+                }
             }
-            Spacer(minLength: 16)
-            actions
         }
-        .padding(EdgeInsets(top: 22, leading: 20, bottom: 16, trailing: 20))
-        .frame(width: 320)
-        .frame(maxHeight: .infinity)
-        // 分区方案 v3.3：与左侧列表同为卡面色，靠 1pt 竖线分开（同主机详情）。
-        .overlay(alignment: .leading) { Rectangle().fill(UD.border).frame(width: 1) }
-        .task(id: mac.id) { await track() }
-        // 连上 / 断开时列表里的「在线 · 公网」也该跟着变，不等中继下一拍。
-        .onChange(of: client?.state) { _, _ in directory.refreshLiveStatusNow() }
     }
 
     /// 连接是开窗口时才建的、目录不通知：看着详情时每秒取一次。拿到之后它自己是 `@Observable`。
@@ -453,6 +464,14 @@ private struct RemoteMacDetailPanel: View {
         mac.relay?.name ?? relayServerName ?? String(localized: "未设置")
     }
 
+    private func presentWindowWall() {
+        // 墙开着时占住连接：系统监控放手（窗口被盖住、换了选中）不能把它断掉。
+        let client = directory.acquireClient(for: mac)
+        RemoteWindowWallPanel.present(RemoteWindowWallModel(client: client), over: NSApp.keyWindow,
+                                      actions: .init(onPick: onOpenWindow, onOpenScreen: onOpenScreen,
+                                                     onDismiss: { directory.releaseClient(macID: mac.id) }))
+    }
+
     @ViewBuilder
     private var actions: some View {
         if isNearby {
@@ -465,11 +484,8 @@ private struct RemoteMacDetailPanel: View {
                     .keyboardShortcut(.return, modifiers: [])
                     .disabled(!mac.canConnect)
                 HStack(spacing: 8) {
-                    DetailActionButton(title: "打开窗口", systemImage: "macwindow.on.rectangle") {
-                        RemoteWindowWallPanel.present(RemoteWindowWallModel(client: directory.client(for: mac)), over: NSApp.keyWindow,
-                                                      actions: .init(onPick: onOpenWindow, onOpenScreen: onOpenScreen))
-                    }
-                    .disabled(!mac.canConnect)
+                    DetailActionButton(title: "打开窗口", systemImage: "macwindow.on.rectangle", action: presentWindowWall)
+                        .disabled(!mac.canConnect)
                     DetailActionButton(title: "打开终端", systemImage: "terminal", action: onOpenTerminal)
                         .disabled(!mac.canConnect)
                 }

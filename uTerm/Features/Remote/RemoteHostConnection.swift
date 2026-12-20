@@ -121,6 +121,8 @@ final class RemoteHostConnection {
     private(set) var peerPlatform: String?
     /// 对端握手时报的机型商品名。老版本不报。
     private(set) var peerModel: String?
+    /// 这条连接不是人点开的（`RemoteHello.quiet`）。
+    private(set) var isQuiet = false
     /// 通过认证的时刻。同一台设备连着不止一条时，用最新的那条。
     private(set) var authorizedAt: Date?
 
@@ -183,6 +185,8 @@ final class RemoteHostConnection {
     var windowTopologyMonitor: (any RemoteDesktopWindowTopologyMonitoring)?
     /// 每次订阅 / 退订 +1：订阅时要先等授权查询，等的时候退订了，回来就不该再建监控器。
     var windowTopologySubscription: UInt64 = 0
+    /// 主控端在看系统监控：定时采样、推过去。退订或断开时取消。
+    private var systemStatsTask: Task<Void, Never>?
     /// 定时看屏上有没有验证框或密码安全输入态变化（开着桌面流时挂）与上次报出去的状态。
     var authPromptWatch: Task<Void, Never>?
     var lastAuthPrompt: RemoteDesktopAuthPrompt?
@@ -293,6 +297,7 @@ final class RemoteHostConnection {
             peerKey = peer.staticKey
             peerPlatform = peer.platform
             peerModel = peer.deviceModel
+            isQuiet = peer.quiet == true
             peerSendsHeartbeat = peer.supports(RemoteFeature.heartbeat)
             peerTakesClipboard = peer.supports(RemoteFeature.desktopClipboard)
             peerSupportsUnlock = peer.supports(RemoteFeature.desktopUnlock)
@@ -719,6 +724,10 @@ final class RemoteHostConnection {
         case .desktopWindowTopologySubscribe:
             guard let sub = try? RemoteJSON.decode(RemoteDesktopWindowTopologySubscribe.self, from: message.payload) else { return }
             handleWindowTopologySubscribe(sub.enabled)
+        case .systemStatsSubscribe:
+            guard server.localFeatures.contains(RemoteFeature.systemStats),
+                  let request = try? RemoteJSON.decode(RemoteSystemStatsSubscribe.self, from: message.payload) else { return }
+            pushSystemStats(request.enabled)
         case .desktopUnlock:
             guard var request = try? RemoteJSON.decode(RemoteDesktopUnlockRequest.self, from: message.payload) else { return }
             let password = request.password
@@ -786,7 +795,7 @@ final class RemoteHostConnection {
              .desktopScreenState, .desktopUnlockResult, .desktopCursorImage, .desktopAudioFormat, .desktopAudioFrame,
              .linkAck, .linkFragment, .programStatus, .terminalSnapshot, .fileReply, .vouchResult, .revokeSiblingResult,
              .desktopWindowList, .desktopAppList, .desktopAppLaunchResult, .desktopGeometry, .desktopMenuSnapshot, .desktopPopupOverlay, .desktopWindowTopology, .desktopAuthPromptResult, .codeTabs, .codeTabActionResult,
-             .consoles, .consoleReply, .lanDatagramPort, .computerUseOpened, .computerUseReply:
+             .consoles, .consoleReply, .lanDatagramPort, .computerUseOpened, .computerUseReply, .systemStats:
             break
         }
     }
@@ -868,6 +877,23 @@ final class RemoteHostConnection {
         guard subscribedToSessions, peerTakesCodeTabs, let tabs = server.sessions.codeTabs(), tabs != sentCodeTabs else { return }
         sentCodeTabs = tabs
         link.send(RemoteMessage(.codeTabs, payload: RemoteJSON.encode(RemoteCodeTabsUpdate(tabs: tabs))))
+    }
+
+    private func pushSystemStats(_ enabled: Bool) {
+        systemStatsTask?.cancel()
+        systemStatsTask = nil
+        guard enabled else { return }
+        let link = self.link
+        systemStatsTask = Task.detached(priority: .utility) {
+            var sampler = RemoteSystemSampler()
+            // CPU 与网速要两次才算得出来：先垫一次，第一份就是全的。
+            _ = sampler.sample()
+            try? await Task.sleep(for: .milliseconds(500))
+            while !Task.isCancelled {
+                link.send(RemoteMessage(.systemStats, payload: RemoteJSON.encode(sampler.sample())))
+                try? await Task.sleep(for: RemoteSystemStats.interval)
+            }
+        }
     }
 
     /// 程序状态：订阅时的全量快照，之后是变了的会话。只发给认得这条消息、且订阅了会话列表的设备。
@@ -1019,6 +1045,7 @@ final class RemoteHostConnection {
         rdmaSender?.close()
         rdmaSender = nil
         stopWindowTopology()
+        pushSystemStats(false)
         let unanswered = attachTally.reset()
         attachKeys.removeAll()
         if isAuthorized {

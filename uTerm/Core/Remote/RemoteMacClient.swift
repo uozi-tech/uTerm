@@ -139,6 +139,28 @@ final class RemoteMacClient: Identifiable {
         link.send(RemoteMessage(.desktopWindowTopologySubscribe,
                                 payload: RemoteJSON.encode(RemoteDesktopWindowTopologySubscribe(enabled: enabled))))
     }
+    /// Mac 会推自己的系统指标（`system-stats`）。
+    var supportsSystemStats: Bool { macFeatures.contains(RemoteFeature.systemStats) }
+    /// 在看系统指标的界面。有人看才让 Mac 采样，重连后自动重新订阅。
+    @ObservationIgnored private var systemStatsWatchers: [UUID: @MainActor (RemoteSystemStats) -> Void] = [:]
+
+    /// 开始看这台 Mac 的系统指标；`handler` 传 nil 就是不看了。
+    func watchSystemStats(_ watcher: UUID, _ handler: (@MainActor (RemoteSystemStats) -> Void)?) {
+        let wasWatched = !systemStatsWatchers.isEmpty
+        systemStatsWatchers[watcher] = handler
+        if wasWatched == systemStatsWatchers.isEmpty { sendSystemStatsSubscription() }
+    }
+
+    private func sendSystemStatsSubscription() {
+        guard state == .connected, let link, supportsSystemStats else { return }
+        let request = RemoteSystemStatsSubscribe(enabled: !systemStatsWatchers.isEmpty)
+        link.send(RemoteMessage(.systemStatsSubscribe, payload: RemoteJSON.encode(request)))
+    }
+
+    func receiveSystemStats(_ stats: RemoteSystemStats) {
+        for handler in systemStatsWatchers.values { handler(stats) }
+    }
+
     /// Mac 能把声音传过来（认得 `desktopAudio`）。
     var supportsDesktopAudio: Bool { macFeatures.contains(RemoteFeature.desktopAudio) }
     var supportsDesktopAudioLossless: Bool { macFeatures.contains(RemoteFeature.desktopAudioLossless) }
@@ -502,13 +524,21 @@ final class RemoteMacClient: Identifiable {
     // MARK: - 连接与配对
 
     /// 确保已连上并通过配对。首次配对时会一直等到 Mac 上的人作出决定（或超时）。
-    func connect() async {
+    /// `quietly`：不是用户点的（看系统监控）。那台 Mac 已经不认得本机、要人审批时就作罢，不让审批框一直挂在那边；
+    /// 也不让它为此叫醒显示器。
+    func connect(quietly: Bool = false) async {
         if state == .connected { return }
         if connectTask == nil {
+            connectsQuietly = quietly
             connectTask = Task { await runConnect() }
+        } else if !quietly {
+            connectsQuietly = false
         }
         await connectTask?.value
     }
+
+    /// 这次建连只有 `connect(quietly: true)` 在等。
+    @ObservationIgnored private var connectsQuietly = false
 
     /// 用户主动打开时（Mac 详情、远程桌面）：网络问题导致的失败自动再试两次，期间界面显示「正在重试」，
     /// 不让人对着失败页自己反复点。永久性失败（拒绝配对、身份变了）不重试。
@@ -714,7 +744,8 @@ final class RemoteMacClient: Identifiable {
                                     pairingProof: proof,
                                     deviceModel: RemoteDeviceModel.current(),
                                     platform: RemoteDevicePlatform.current.rawValue,
-                                    terminalEngine: TerminalEngineVersion.current)
+                                    terminalEngine: TerminalEngineVersion.current,
+                                    quiet: connectsQuietly ? true : nil)
             let established = try await link.establish(role: .initiator, hello: hello, staticKey: staticKey,
                                                        ephemeralKey: ephemeral, handshakeKeys: dialed.handshakeKeys)
             // 连上的不是要找的那台（同一地址上换了台机器，或有人冒充）：不往下走。
@@ -846,12 +877,14 @@ final class RemoteMacClient: Identifiable {
                 link?.send(RemoteMessage(.desktopWindowTopologySubscribe,
                                          payload: RemoteJSON.encode(RemoteDesktopWindowTopologySubscribe(enabled: true))))
             }
+            if !systemStatsWatchers.isEmpty { sendSystemStatsSubscription() }
             resumeOutcome()
             // 一个标签把连接接回来了：同一台 Mac 的其它标签与桌面流还睡在各自的退避里（没人看的最长一分钟），
             // 叫醒它们在这条现成的连接上接入，不必各自再等、再建连。
             retryGate.kick()
         case .awaitingApproval:
             state = .awaitingApproval(pendingCode)
+            if connectsQuietly { link?.close(RemoteProtocolError.notPaired) }
         case .rejected:
             // 自定义地址上被拒：Mac 没有放行这台设备走这条路，不是配对被拒。说明原因，还有别的路（中继）就接着试。
             if path == .customAddress {

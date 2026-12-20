@@ -608,6 +608,26 @@ final class RemoteMacDesktopTests: XCTestCase {
         XCTAssertEqual(rig.mac.prewarmedViewerPixels.count, count, "有人在看时不预建")
     }
 
+    /// 只是看一眼系统监控：不为它叫醒显示器、建虚拟屏。之后人点开的那次照常预备。
+    func test_quiet_connection_does_not_prewarm_the_display() async throws {
+        let rig = try await makeRig()
+        defer { rig.client.disconnect() }
+        let session = RemoteDesktopSession(client: rig.client, maxWidth: 2560, maxHeight: 1656)
+        await session.start()
+        XCTAssertEqual(session.state, .streaming)
+        session.stop()
+        _ = await waitUntil { rig.mac.displayUse.last == false }
+        for quietly in [true, false] {
+            rig.client.disconnect()
+            _ = await waitUntil { rig.client.state != .connected }
+            await rig.client.connect(quietly: quietly)
+            XCTAssertEqual(rig.client.state, .connected)
+        }
+        let prewarmed = await waitUntil { !rig.mac.prewarmedViewerPixels.isEmpty }
+        XCTAssertTrue(prewarmed)
+        XCTAssertEqual(rig.mac.prewarmedViewerPixels.count, 1, "只有人点开的那次")
+    }
+
     func test_screen_window_connects_then_streams_and_stops_the_stream_on_close() async throws {
         let rig = try await makeRig()
         defer { rig.client.disconnect() }

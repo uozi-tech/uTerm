@@ -71,7 +71,8 @@ nonisolated enum RemoteConstants {
                                   RemoteFeature.arrangeSessions, RemoteFeature.terminalReplay,
                                   RemoteFeature.codeTabs, RemoteFeature.codeTabActions,
                                   RemoteFeature.codeTabHosts, RemoteFeature.consoles,
-                                  RemoteFeature.lanMediaDatagrams, RemoteFeature.computerUse]
+                                  RemoteFeature.lanMediaDatagrams, RemoteFeature.computerUse,
+                                  RemoteFeature.systemStats]
         #if os(macOS)
         features.append(RemoteFeature.rdmaRaw)
         #endif
@@ -255,6 +256,9 @@ nonisolated enum RemoteFeature {
     /// 给程序用的屏幕操作（computer use，`docs/computer-use-bridge-plan.md`）：Mac 认得 70 / 72 / 74，回 71 / 73 / 74。
     /// 主控端只对声明了的 Mac 发：老 Mac 收到 70 会断开整条连接。
     static let computerUse = "computer-use"
+    /// 系统监控：Mac 认得 `systemStatsSubscribe`（92），订阅期间推 `systemStats`（93）。
+    /// 主控端只对声明了的 Mac 订阅：老 Mac 收到 92 会断开整条连接。
+    static let systemStats = "system-stats"
     /// 雷电 RDMA 零编码原始像素数据面（`docs/remote-thunderbolt-rdma-plan.md`）：两端均为 macOS 且在局域网直连上
     /// 均声明时，握手后经 75–78 号消息协商 2-QP UC RDMA 会话，直接零拷贝传输原生 BGRA8 IOSurface；不通或中途断开则热回退 HEVC。
     static let rdmaRaw = "rdma-raw-v1"
@@ -511,6 +515,11 @@ nonisolated struct RemoteMessage: Equatable, Sendable {
         /// 主控端 → Mac（桌面通道）：对正在看的窗口执行动作（如点击独立窗口绿灯切换原生全屏）。
         /// 负载 = `RemoteDesktopWindowAction`（JSON）。只发给声明了 `desktop-window-action` 的 Mac。
         case desktopWindowAction = 91
+        /// 主控端 → Mac（通道 0）：订阅 / 退订系统指标。负载 = `RemoteSystemStatsSubscribe`（JSON）。
+        /// 只发给声明了 `system-stats` 的 Mac。
+        case systemStatsSubscribe = 92
+        /// Mac → 主控端（通道 0）：一份系统指标。负载 = `RemoteSystemStats`（JSON）。只发给订阅了的。
+        case systemStats = 93
     }
 
     var kind: Kind
@@ -873,6 +882,8 @@ nonisolated struct RemoteHello: Codable, Equatable, Sendable {
     /// 终端引擎的版本（`TerminalEngineVersion.current`）。终端镜像的快照是引擎的二进制格式，两端不同就不接入终端
     /// （见 `RemoteTerminalEngine`）；远程桌面不受影响。
     var terminalEngine: String? = nil
+    /// 这次连接不是人点开的（看系统监控时自动连的）：Mac 不必为它预备显示器。老版本不带这个键。
+    var quiet: Bool? = nil
 
     func supports(_ feature: String) -> Bool {
         features?.contains(feature) ?? false

@@ -182,7 +182,6 @@ private struct SparklinePopover: View {
 
     private var sparkline: some View {
         GeometryReader { geo in
-            let pts = points(in: geo.size)
             ZStack {
                 ForEach([25.0, 50.0, 75.0], id: \.self) { pct in
                     let y = geo.size.height * (1 - pct / 100)
@@ -192,36 +191,14 @@ private struct SparklinePopover: View {
                     }
                     .stroke(UD.border, lineWidth: 1)
                 }
-                if pts.count >= 2 {
-                    Path { p in
-                        p.move(to: CGPoint(x: pts[0].x, y: geo.size.height))
-                        for pt in pts { p.addLine(to: pt) }
-                        p.addLine(to: CGPoint(x: pts[pts.count - 1].x, y: geo.size.height))
-                        p.closeSubpath()
-                    }
-                    .fill(LinearGradient(colors: [color.opacity(0.35), color.opacity(0)],
-                                         startPoint: .top, endPoint: .bottom))
-                    Path { p in
-                        p.move(to: pts[0])
-                        for pt in pts.dropFirst() { p.addLine(to: pt) }
-                    }
-                    .stroke(color, lineWidth: 1.4)
+                if history.count >= 2 {
+                    Sparkline(samples: history.map { $0 / 100 }, color: color)
                 } else {
                     Text("采集中…")
                         .font(UD.mono(10)).foregroundStyle(UD.text4)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
             }
-        }
-    }
-
-    private func points(in size: CGSize) -> [CGPoint] {
-        guard history.count >= 2 else { return [] }
-        let stepX = size.width / CGFloat(history.count - 1)
-        return history.enumerated().map { i, v in
-            let clamped = min(100, max(0, v))
-            return CGPoint(x: CGFloat(i) * stepX,
-                           y: size.height * CGFloat(1 - clamped / 100))
         }
     }
 }

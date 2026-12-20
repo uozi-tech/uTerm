@@ -36,3 +36,11 @@
 
 - `relay/` 为独立 Go 模块（TCP 中继 + UDP STUN，只转发不解密，见 `relay/PROTOCOL.md` 与 `relay/README.md`）。测试需加 `GOWORK=off`（`cd relay && GOWORK=off go test -race ./...`），端到端跑 `make test-relay-e2e`。成员私钥严禁写入日志。
 - 远程桌面音频经真实 `uterm-relay` 端到端用例在 `make test-relay-e2e` 中校验（需启用 `link-flow`）；弱网仿真脚本 `make test-weak-network` / `make test-network-lab` 报告输出至 `build/`。
+
+## 4. 系统监控（「我的 Mac」详情）
+
+协议能力 `system-stats`，消息 92 `systemStatsSubscribe` / 93 `systemStats`。主控端有人在看才订阅，被控端每 2 秒采一次（`RemoteSystemSampler`）推过去；退订、断开就停。老 Mac 收到 92 会断开整条连接，只对声明了的发。
+
+- **采样跑在带沙盒的远控进程里**（2026-12-20 探针）：`host_statistics` / `getloadavg` / 卷容量都放行；**网卡计数必须走 `IFMIB`**，`NET_RT_IFLIST2` 给沙盒进程只报低 32 位。CPU 计数是 32 位的，按绕回相减。
+- **看详情就会去连那台 Mac**（`RemoteSystemMonitor`，和窗口共用一条连接，走 `acquireClient` / `releaseClient`）：窗口最小化、被完全盖住、锁屏时放手。
+- 自动连一律用 `connect(quietly: true)`：那台 Mac 已经不认得本机时当场作罢，不在那边留一个审批框；握手带 `quiet`，没接显示器的 Mac 不会为它叫醒屏幕、预建虚拟屏。
