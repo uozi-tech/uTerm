@@ -413,6 +413,121 @@ final class MarkdownDocumentSlotsTests: XCTestCase {
         XCTAssertFalse(view.liveSlotViewForTesting("s0") === first)
     }
 
+    // MARK: 栏宽变了（拖分隔条、改窗口宽）
+
+    /// 高度跟着宽走的槽（一段会折行的字），数着内容要过几次、每个视图的状态是不是原来那份。
+    final class WrappingSource: MarkdownDocumentSlotSource {
+        private(set) var contentRequests = 0
+
+        func slotContent(_ id: String) -> AnyView? {
+            contentRequests += 1
+            return AnyView(Text(verbatim: id + String(repeating: " wraps at the width of the column", count: 6 + id.count % 3 * 4))
+                .font(.system(size: 13)).frame(maxWidth: .infinity, alignment: .leading).padding(10))
+        }
+        func slotVersion(_ id: String) -> Int { 0 }
+    }
+
+    private func wrappingDocument(slots: Int) -> String {
+        (0..<slots).map { paragraphs("第 \($0) 组", 2) + "\n\n" + MarkdownDocumentSlot.markdown(id: "s\($0)") }.joined(separator: "\n\n")
+    }
+
+    /// 每一段都叫核心排过（没排过的段落高是估的，按之前排到过哪些各不相同）之后的页面高、每个槽离页顶多远。
+    private func fullLayout(_ view: MarkdownDocumentView, slots: Int) -> (height: CGFloat, tops: [CGFloat]) {
+        for index in 0..<slots {
+            for part in 0..<2 { _ = view.pageRectForTesting(ofText: "第 \(index) 组 第 \(part) 段") }
+        }
+        view.updatePageArea()
+        view.placeSlots()
+        let frames = view.slotFramesForTesting
+        return (view.pageFrame.height, (0..<slots).map { (frames["s\($0)"]?.minY ?? -1) - view.pageFrame.minY })
+    }
+
+    /// 直接按这个宽打开的一份：拖完停稳了该和它一样。
+    private func sizesOpened(at width: CGFloat, markdown: String, slots: Int) async
+        -> (sizes: [String: CGSize], layout: (height: CGFloat, tops: [CGFloat])) {
+        let (view, window) = makeView(size: NSSize(width: width, height: 480))
+        defer { window.orderOut(nil) }
+        let source = WrappingSource()
+        view.slotSource = source
+        view.setMarkdown(markdown, isNewDocument: true, scrollsToEnd: false)
+        await waitUntil { view.slotFramesForTesting.count == slots }
+        try? await Task.sleep(for: .milliseconds(200))
+        let ids = (0..<slots).map { "s\($0)" }
+        return (Dictionary(uniqueKeysWithValues: ids.compactMap { id in view.slotSizeForTesting(id).map { (id, $0) } }),
+                fullLayout(view, slots: slots))
+    }
+
+    /// 2026-12-20 用户报：控制台里拖聊天和终端之间的分隔条很卡。以前栏宽每变一次就叫核心忘掉全部的图，整篇每个槽都另建一份
+    /// 重量一遍高；量完之前占位是空的，露着的卡片被拆掉重建（闪一下，展开的详情收回去）。
+    /// 拖的时候：露着的槽还是那几个视图、每一步都按新宽摆好，不为别的槽建东西；停稳了和直接按这个宽打开的一样。
+    func testChangingTheWidthKeepsTheSlotsAndSettlesToTheSameLayout() async throws {
+        let count = 60
+        let markdown = wrappingDocument(slots: count)
+        let (view, window) = makeView(placement: .transparentOnScreen)
+        defer { window.orderOut(nil) }
+        let source = WrappingSource()
+        view.slotSource = source
+        view.setMarkdown(markdown, isNewDocument: true, scrollsToEnd: false)
+        await waitUntil { view.slotFramesForTesting.count == count }
+        try await scroll(view, to: view.pageFrame.minY + view.pageFrame.height / 2)
+        func shown() -> [String] {
+            let top = view.scrollOffsetForTesting
+            return view.slotFramesForTesting.filter { $0.value.maxY > top && $0.value.minY < top + 480 }.map(\.key).sorted()
+        }
+        let first = shown()
+        XCTAssertFalse(first.isEmpty, "视口里得有槽")
+        let views = Dictionary(uniqueKeysWithValues: view.liveSlotIDsForTesting.map { ($0, view.liveSlotViewForTesting($0)) })
+        let asked = source.contentRequests
+
+        var kept = 0
+        for width in stride(from: CGFloat(615), through: 420, by: -5) {
+            view.setFrameSize(NSSize(width: width, height: 480))
+            for id in shown() {
+                let slot = try XCTUnwrap(view.liveSlotViewForTesting(id), "宽 \(width)：露着的槽 \(id) 没有视图")
+                let frame = try XCTUnwrap(view.slotFramesForTesting[id])
+                XCTAssertEqual(slot.frame, frame, "宽 \(width)：\(id) 没摆在占位上")
+                XCTAssertEqual(frame.width, view.columnWidth, accuracy: 1, "宽 \(width)：\(id) 没按新宽排")
+                if let old = views[id] { XCTAssertTrue(old === slot, "宽 \(width)：\(id) 重建过"); kept += 1 }
+            }
+            try await Task.sleep(for: .milliseconds(8))
+        }
+        XCTAssertGreaterThan(kept, 40, "露着的还是原来那几个")
+        XCTAssertLessThan(source.contentRequests - asked, 20, "拖的时候不为没露出来的槽建视图、量高度")
+
+        let opened = await sizesOpened(at: 420, markdown: markdown, slots: count)
+        await waitUntil { (0..<count).allSatisfy { view.slotSizeForTesting("s\($0)") == opened.sizes["s\($0)"] } }
+        for index in 0..<count {
+            XCTAssertEqual(view.slotSizeForTesting("s\(index)"), opened.sizes["s\(index)"], "停稳后 s\(index) 的高该按新宽量过")
+        }
+        await waitUntil { view.slotFramesForTesting.count == count }
+        XCTAssertEqual(view.slotFramesForTesting.count, count, "停稳后全部重新摆好")
+        let settled = fullLayout(view, slots: count)
+        XCTAssertEqual(settled.height, opened.layout.height, accuracy: 1, "页面高和直接按这个宽打开的一样")
+        for index in 0..<count {
+            XCTAssertEqual(settled.tops[index], opened.layout.tops[index], accuracy: 1, "s\(index) 的位置和直接按这个宽打开的一样")
+        }
+    }
+
+    /// 停在底上的（聊天）：拖的每一步都还在底上。
+    func testChangingTheWidthStaysAtTheEnd() async throws {
+        let (view, window) = makeView(placement: .transparentOnScreen)
+        defer { window.orderOut(nil) }
+        let source = WrappingSource()
+        view.slotSource = source
+        view.keepsEndOnResize = true
+        view.setMarkdown(wrappingDocument(slots: 40), isNewDocument: true, scrollsToEnd: true)
+        await waitUntil { view.slotFramesForTesting.count == 40 }
+        for width in Array(stride(from: CGFloat(610), through: 420, by: -10)) + Array(stride(from: CGFloat(430), through: 620, by: 10)) {
+            view.setFrameSize(NSSize(width: width, height: 480))
+            XCTAssertTrue(view.isAtEnd, "宽 \(width)：离开了底部")
+            try await Task.sleep(for: .milliseconds(8))
+            XCTAssertTrue(view.isAtEnd, "宽 \(width)：后来离开了底部")
+        }
+        try await Task.sleep(for: .milliseconds(800))
+        XCTAssertTrue(view.isAtEnd, "停稳之后还在底部")
+        XCTAssertNotNil(view.liveSlotViewForTesting("s39"), "最后那张露着")
+    }
+
     /// 量 200 个槽都排到过之后重摆一遍要多久（平时跳过）。
     func testPlacingTwoHundredSlotsCost() async throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["UTERM_MEASURE_MARKDOWN"] == "1", "只在要读数时跑")

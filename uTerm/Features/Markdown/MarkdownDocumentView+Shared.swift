@@ -136,6 +136,20 @@ extension MarkdownDocumentView {
             self?.setNeedsDraw()
             self?.scheduleHeldReveal()
         }
+        slots.layOut = { [weak self] range in
+            guard let self, laidOutSize != .zero else { return }
+            keepingReader { _ = self.core.place(of: range, shift: &$0) }
+        }
+        slots.catchUp = { [weak self] in
+            guard let self else { return false }
+            return images.redrawNextStaleArt(scale: pixelScale, appearance: styleAppearance, hovered: isArtHovered)
+        }
+        slots.didSettle = { [weak self] in
+            guard let self else { return }
+            updatePageArea()
+            placeSlots()
+            setNeedsDraw()
+        }
         giveStyleToCore()
     }
 
@@ -229,15 +243,16 @@ extension MarkdownDocumentView {
         let keepsEnd = keepsEndOnResize && keepsEndOnGrowth && laidOutSize != .zero && wasAtEnd(viewHeight: laidOutSize.height)
         laidOutSize = bounds.size
         laidOutScale = scale
-        if images.artColumnWidth != 0, images.artColumnWidth != columnWidth {
-            images.forgetArt()
-            mdcore_forget_images(ctx)
-        }
+        // 栏宽变了：跟着它走的尺寸先算好，核心按新宽排完马上交给它，字和槽在同一帧里换到新的位置。
+        let refitted = images.artColumnWidth != 0 && images.artColumnWidth != columnWidth
+            ? images.refit(columnWidth: columnWidth, scale: scale, appearance: styleAppearance, hovered: isArtHovered) : []
         let size = bounds.size, offset = scrollY, viewHeight = visibleHeight
         let target = pendingScroll ?? (keepsEnd ? .end : nil)
         pendingScroll = nil
-        drawNow { [ctx, endTrim] in
+        isRelayingOut = true
+        drawNow { [ctx, endTrim, images] in
             mdcore_resize(ctx, size.width, size.height, scale)
+            images?.give(refitted)
             let core = MarkdownCoreHandle(ctx: ctx, endTrim: endTrim)
             switch target {
             case .reveal(let range):
@@ -255,6 +270,7 @@ extension MarkdownDocumentView {
         }
         placeMark()
         refreshSideways(force: true)
+        isRelayingOut = false
         placeSlots()
         revealHeldArea()
     }
@@ -366,17 +382,26 @@ extension MarkdownDocumentView {
     func placeSlots() {
         guard hasDocument, laidOutSize != .zero else { return }
         let width = columnWidth
+        let (window, visible) = slotWindow
         keepingReader { shift in
-            slots.place(core: core, columnLeft: (bounds.width - width) / 2, columnWidth: width, shift: &shift)
+            slots.place(core: core, columnLeft: (bounds.width - width) / 2, columnWidth: width, window: window,
+                        visible: visible, shift: &shift)
         }
         updateLiveSlots()
     }
 
+    /// 槽的视图建在哪一段里（视口上下各一屏）、视口（文档坐标）。
+    private var slotWindow: (window: ClosedRange<CGFloat>, visible: ClosedRange<CGFloat>) {
+        let height = max(visibleHeight, 1)
+        return (scrollY - height...scrollY + height * 2, scrollY...scrollY + height)
+    }
+
     /// 视口上下各一屏里的槽建好视图，外面的拆掉。
     func updateLiveSlots(scrolled: Bool = false) {
-        guard hasDocument else { return }
-        let height = max(visibleHeight, 1)
-        slots.updateLive(window: scrollY - height...scrollY + height * 2)
+        // 正按新宽排：滚动位置是新的、槽摆的位置还是旧的，这时候拆建全是错的（`relayout` 摆完会再来）。
+        guard hasDocument, !isRelayingOut else { return }
+        let (window, visible) = slotWindow
+        slots.updateLive(window: window, visible: visible)
         // 问一次要借两次光标，核心的显示列表跟着作废：滚动时滚过一小段才再问。
         if scrolled, abs(scrollY - visibleRangeAsked) < Self.visibleRangeStep { return }
         reportVisibleRange()

@@ -17,6 +17,8 @@ import UIKit
 //   （`mdcore_set_image_sizes`）：只重排那一段，读者看着的字留在原处（核心保），下面的跟着挪。
 // - 位置：每次排版变了用 `mdcore_range_place` 找到那一段、`mdcore_image_at` 读出图的框（文档坐标），视图摆在那里。
 //   只摆核心问过尺寸的槽（排到过的块），没排到的不去逼核心排。
+// - 栏宽变了（拖分隔条、改窗口宽，一秒几十次）：露着的槽当场按新宽量、摆好，和字同一帧；别的留着旧的高，宽停稳了再分小片
+//   补量、整篇重摆（`refit` / `settle`）。不叫核心忘掉重问：那样整篇每个槽都要另建一份重量一遍。
 // - 生灭：只给视口上下各一屏里的槽建视图，滚远了拆掉。状态都在用处的模型里，视图随时能重建。新建一个宿主，第一次
 //   更新和排版要十几毫秒：自己不带状态、很多条长一个样的槽给 `slotReuseKey`，滚出去的藏起来，下一个同键的换上内容接着用。
 // - Mac 的视图在滚动视图的文档视图里、画布上面，跟着原生滚动；iOS 的在 `UIScrollView` 里、画布下面
@@ -142,6 +144,10 @@ nonisolated struct MarkdownSlotIndex: Equatable, Sendable {
     }
 }
 
+nonisolated private extension ClosedRange<CGFloat> {
+    func shifted(by distance: Double) -> Self { lowerBound + distance...upperBound + distance }
+}
+
 #if canImport(AppKit)
 typealias MarkdownSlotPlatformView = NSView
 private typealias MarkdownSlotController = NSHostingController<MarkdownSlotRoot>
@@ -220,11 +226,31 @@ final class MarkdownDocumentSlots {
     private var spares: [String: [MarkdownSlotController]] = [:]
     private static let sparesPerKey = 4
     private var measurer: MarkdownSlotController?
+    /// 栏宽变了、高度还是按旧宽量的槽：停稳了再量。
+    private var stale: Set<String> = []
+    /// 非 nil = 栏宽还在变（拖分隔条、改窗口宽），或者刚停下、还没收完尾：只摆视口附近的槽（`near`）。
+    private var settling: Task<Void, Never>?
+    /// 栏宽停下来这么久算停稳。
+    private static let settleDelay: Duration = .milliseconds(200)
+    /// 主线程上一次最多连着干这么久，再让一让（滚动、打字）。
+    private static let settleSlice: Duration = .milliseconds(4)
+    /// 栏宽还在变时，视口附近（`updateLive` 的那一段）的槽是 `index.entries` 里的哪几个；nil = 不知道，整篇摆一遍。
+    private var near: Range<Int>?
+    /// 上一次建拆视图按的那一段、那时的视口（文档坐标）。
+    private var lastWindow: ClosedRange<CGFloat>?
+    private var lastVisible: ClosedRange<CGFloat> = 0...0
+    /// 叫核心把这一段排出来（读者看着的字留在原处）。
+    var layOut: ((Range<Int>) -> Void)?
+    /// 栏宽停稳后宿主自己要补的活（视口外面的行内图按新宽重画），一次一件；没有了返回 false。
+    var catchUp: (() -> Bool)?
+    /// 栏宽停稳了：每个槽按新宽量过、整篇按新宽排过，宿主全部重摆一遍。
+    var didSettle: (() -> Void)?
 
     // MARK: 文档
 
     func reset(source text: String) {
         index = MarkdownSlotIndex(source: text)
+        near = nil
         dropMissing()
         dropSpares()
     }
@@ -242,9 +268,12 @@ final class MarkdownDocumentSlots {
         for id in frames.keys where !ids.contains(id) { frames[id] = nil }
     }
 
-    /// 核心忘了全部的图（栏宽、外观变了）：之后会重新问尺寸。
+    /// 核心忘了全部的图（外观变了）：之后会重新问尺寸。
     func forgetSizes() {
         given = [:]
+        stale = []
+        settling?.cancel()
+        settling = nil
     }
 
     // MARK: 尺寸
@@ -288,6 +317,78 @@ final class MarkdownDocumentSlots {
         return min(max(ceil(height), 1), maxHeight)
     }
 
+    /// 栏宽变了，核心手里的尺寸换成新宽。拖着的时候一秒变几十次，只量露在视口里的，而且就用它们自己量：
+    /// 另建一份量要好几毫秒一个（卡片里的字各是一个 Metal 文档），整篇一两百个就是半秒。别的先留着旧的高、
+    /// 停稳了再量（`settle`）；那之前露出来的，按新宽排过自己会报（`reported`）。
+    func refit(columnWidth: CGFloat) -> [(address: String, size: CGSize)] {
+        let width = max(columnWidth, 1)
+        var sizes: [(address: String, size: CGSize)] = []
+        for (id, old) in given where old.width != width {
+            var size = CGSize(width: width, height: old.height)
+            if let slot = live[id], let frame = frames[id], isVisible(frame) {
+                size.height = remeasure(slot, id: id, width: width)
+                stale.remove(id)
+            } else if old.height > 0 {
+                stale.insert(id)
+            }
+            given[id] = size
+            sizes.append((MarkdownDocumentSlot.address(id: id), size))
+        }
+        if settling == nil || near == nil { near = entriesNearby() }
+        settling?.cancel()
+        settling = Task { [weak self] in
+            try? await Task.sleep(for: Self.settleDelay)
+            guard !Task.isCancelled else { return }
+            await self?.settle()
+        }
+        return sizes
+    }
+
+    /// 用建着的那份自己量它在这个宽下多高。它在高度上撑满（`MarkdownSlotRoot`）：给 0 高，答的是内容自己的高。
+    private func remeasure(_ slot: MarkdownSlotController, id: String, width: CGFloat) -> CGFloat {
+        let height = Self.clampedHeight(slot.sizeThatFits(in: CGSize(width: width, height: 0)).height)
+        measured[id] = Measured(width: width, version: source?.slotVersion(id) ?? 0, height: height)
+        return height
+    }
+
+    private func isVisible(_ frame: CGRect) -> Bool {
+        frame.maxY >= lastVisible.lowerBound && frame.minY <= lastVisible.upperBound
+    }
+
+    /// 栏宽停稳了：留着旧高的按新宽量，整篇按新宽排完（问到哪核心才排到哪，一次排完要上百毫秒），再一起交给核心、全部重摆。
+    /// 干一会儿让一让；宽又变了就停下，`refit` 已经重新记下了。
+    private func settle() async {
+        var changed: [(String, CGSize)] = []
+        var sliceStart = ContinuousClock.now
+        func rest() async -> Bool {
+            if ContinuousClock.now - sliceStart > Self.settleSlice {
+                try? await Task.sleep(for: Self.settleSlice)
+                sliceStart = .now
+            }
+            return !Task.isCancelled
+        }
+        while let id = stale.popFirst() {
+            if let size = given[id],
+               let height = live[id].map({ remeasure($0, id: id, width: size.width) }) ?? height(of: id, width: size.width),
+               abs(height - size.height) > 0.5 {
+                changed.append((id, CGSize(width: size.width, height: height)))
+            }
+            guard await rest() else { return }
+        }
+        var next = 0
+        while next < index.entries.count {
+            layOut?(index.entries[next].range)
+            next += 1
+            guard await rest() else { return }
+        }
+        while catchUp?() == true {
+            guard await rest() else { return }
+        }
+        settling = nil
+        give(changed)
+        didSettle?()
+    }
+
     private func root(_ content: AnyView, id: String?) -> MarkdownSlotRoot {
         MarkdownSlotRoot(content: content, report: id.map { id in { [weak self] height in self?.reported(id, height: height) } })
     }
@@ -329,26 +430,67 @@ final class MarkdownDocumentSlots {
     /// 排版变了：问核心每个排到过的槽在哪（`range_place` 找那一块、`image_at` 读图的框）。
     /// `columnLeft` / `columnWidth`：一栏在视图里从哪起、多宽（读图的框时点在一栏中间）。
     /// `shift`：排到视口上面的槽把读者看着的字推走了多少，宿主挪滚动位置补上。
-    func place(core: MarkdownCoreHandle, columnLeft: CGFloat, columnWidth: CGFloat, shift: inout MarkdownReaderShift) {
+    /// `window` / `visible`：同 `updateLive`（补之前的位置）。
+    func place(core: MarkdownCoreHandle, columnLeft: CGFloat, columnWidth: CGFloat, window: ClosedRange<CGFloat>,
+               visible: ClosedRange<CGFloat>, shift: inout MarkdownReaderShift) {
         guard !index.entries.isEmpty else {
             if !frames.isEmpty { frames = [:] }
             return
         }
-        var placed: [String: CGRect] = [:]
-        for entry in index.entries where placed[entry.id] == nil {
+        func frame(of entry: MarkdownSlotIndex.Entry) -> CGRect? {
             guard let size = given[entry.id], size.height > 0,
-                  let place = core.place(of: entry.range, shift: &shift) else { continue }
+                  let place = core.place(of: entry.range, shift: &shift) else { return nil }
             let probe = CGPoint(x: columnLeft + min(size.width, columnWidth) / 2, y: (place.top + place.bottom) / 2)
-            if let image = core.image(at: probe), image.address == entry.address {
-                placed[entry.id] = image.frame
-            } else if let image = core.image(at: CGPoint(x: columnLeft + 2, y: probe.y)), image.address == entry.address {
-                placed[entry.id] = image.frame
+            if let image = core.image(at: probe), image.address == entry.address { return image.frame }
+            if let image = core.image(at: CGPoint(x: columnLeft + 2, y: probe.y)), image.address == entry.address { return image.frame }
+            return nil
+        }
+        var entries = index.entries[...]
+        if settling != nil, let start = near {
+            near = entriesNearby(from: start.clamped(to: 0..<entries.count), window: window) { entry in
+                // 排到上面的把这一块推下去多少，视口就要跟着挪多少：按挪之前的位置比。
+                frame(of: entry)?.offsetBy(dx: 0, dy: -shift.distance)
             }
+            entries = near.map { index.entries[$0] } ?? []
+        }
+        var placed: [String: CGRect] = [:]
+        for entry in entries where placed[entry.id] == nil {
+            placed[entry.id] = frame(of: entry)
         }
         frames = placed
+        lastWindow = window.shifted(by: shift.distance)
+        lastVisible = visible.shifted(by: shift.distance)
         for (id, slot) in live {
             if let frame = placed[id] { setFrame(slot, frame) } else { retire(id) }
         }
+    }
+
+    /// 上一次建拆视图的那一段里是哪几个槽；一个都没有时是空的一段，位置在视口那里。按摆好的位置算，不问核心。
+    private func entriesNearby() -> Range<Int>? {
+        guard let window = lastWindow else { return nil }
+        let entries = index.entries
+        let low = entries.firstIndex { entry in frames[entry.id].map { $0.maxY >= window.lowerBound } ?? false } ?? entries.count
+        let high = entries.lastIndex { entry in frames[entry.id].map { $0.minY <= window.upperBound } ?? false }.map { $0 + 1 } ?? 0
+        return low..<max(low, high)
+    }
+
+    /// 栏宽还在变：从 `start`（变之前视口附近的那几个）往上往下找，到出了 `window` 为止。每问一个核心就排到那里，
+    /// 整篇都问的话每一步都是整篇重排一遍。
+    private func entriesNearby(from start: Range<Int>, window: ClosedRange<CGFloat>,
+                               frame: (MarkdownSlotIndex.Entry) -> CGRect?) -> Range<Int> {
+        let entries = index.entries
+        var low = start.lowerBound, high = start.upperBound
+        while low > 0 {
+            if let above = frame(entries[low - 1]), above.maxY < window.lowerBound { break }
+            low -= 1
+        }
+        while high < entries.count {
+            if let below = frame(entries[high]), below.minY > window.upperBound { break }
+            high += 1
+        }
+        while low < high, let first = frame(entries[low]), first.maxY < window.lowerBound { low += 1 }
+        while low < high, let last = frame(entries[high - 1]), last.minY > window.upperBound { high -= 1 }
+        return low..<high
     }
 
     /// 这个高度上是哪个槽（它在源码里从哪个字节起）；不在槽上为 nil。槽上没有字，问核心离哪个字近会落空。
@@ -357,15 +499,22 @@ final class MarkdownDocumentSlots {
         return index.entries.first { $0.id == id }?.range.lowerBound
     }
 
-    /// 建拆视图：`window`（文档坐标，视口上下各一屏）里的槽建好、摆好，外面的拆掉。滚动时只用摆好的位置算，不问核心。
-    func updateLive(window: ClosedRange<CGFloat>) {
+    /// 建拆视图：`window`（文档坐标，视口 `visible` 上下各一屏）里的槽建好、摆好，外面的拆掉。滚动时只用摆好的位置算，不问核心。
+    /// 栏宽还在变时只建露在视口里的：重排会让边上的在一屏开外进进出出，每进一次就新建一遍。
+    func updateLive(window: ClosedRange<CGFloat>, visible: ClosedRange<CGFloat>) {
+        lastWindow = window
+        lastVisible = visible
         guard let container, let source else { return }
         func inside(_ frame: CGRect) -> Bool { frame.maxY >= window.lowerBound && frame.minY <= window.upperBound }
         // 先收出去的：进来的正好用上它们。
         for id in live.keys {
             if let frame = frames[id], !inside(frame) { retire(id) }
         }
-        for (id, frame) in frames where live[id] == nil && inside(frame) {
+        if settling != nil {
+            // 原来在视口外、只挪了位置的，露出来了按新宽排。
+            for (id, slot) in live { if let frame = frames[id] { setFrame(slot, frame) } }
+        }
+        for (id, frame) in frames where live[id] == nil && (settling == nil ? inside(frame) : isVisible(frame)) {
             guard let content = source.slotContent(id) else { continue }
             if let key = source.slotReuseKey(id), let spare = spares[key]?.popLast() {
                 live[id] = spare
@@ -407,6 +556,9 @@ final class MarkdownDocumentSlots {
 
     private func setFrame(_ slot: MarkdownSlotController, _ frame: CGRect) {
         let view: MarkdownSlotPlatformView = slot.view
+        var frame = frame
+        // 栏宽还在变、没露在视口里：只挪过去，不叫它按新宽重排。
+        if settling != nil, !isVisible(frame) { frame.size = view.frame.size }
         if view.frame != frame { view.frame = frame }
     }
 

@@ -36,7 +36,7 @@ typealias MarkdownImageSource = @MainActor (String) async -> MarkdownPicture?
 @MainActor
 protocol MarkdownDocumentInlineArt: AnyObject {
     func owns(_ address: String) -> Bool
-    /// 多大（点）；一行最宽到这一栏（`maxWidth`）。
+    /// 多大（点）；一行最宽到这一栏（`maxWidth`）。答的宽比 `maxWidth` 窄 = 没被它截短：栏宽变了、只要还放得下就不再问。
     func size(of address: String, maxWidth: CGFloat) -> CGSize
     func pixels(of address: String, size: CGSize, pixelWidth: Int, pixelHeight: Int,
                 appearance: MarkdownPlatformAppearance, hovered: Bool) -> (bytes: [UInt8], bytesPerRow: Int)?
@@ -100,7 +100,11 @@ final class MarkdownDocumentImages {
 
     /// 给过核心像素的行内图（地址 → 核心要的像素尺寸）：Mac 悬停时按这个尺寸重画一张换上去。
     private var artPixels: [String: (width: Int, height: Int)] = [:]
-    /// 上次答行内图尺寸时的栏宽：栏宽变了就让核心重要尺寸（一行最宽到栏宽，摘要截得不一样）。
+    /// 答过核心的行内图尺寸。
+    private var artSizes: [String: CGSize] = [:]
+    /// 尺寸跟着栏宽变了、像素还是旧宽画的行内图（不在视口里，没有当场重画）：停稳了再画。
+    private var staleArt: Set<String> = []
+    /// 核心手里的行内图、槽的尺寸是按多宽的一栏答的（一行最宽到栏宽，摘要截得不一样）：栏宽变了要换（`refit`）。0 = 还没答过。
     private(set) var artColumnWidth: CGFloat = 0
 
     private var pictures: [String: MarkdownPicture] = [:]
@@ -128,9 +132,11 @@ final class MarkdownDocumentImages {
         rendering = []
     }
 
-    /// 外观、栏宽变了：行内图要按新颜色、新栏宽重画。核心随后重要一遍尺寸和像素（文档里的图从手里的那份答）。
+    /// 外观变了：行内图要按新颜色重画。核心随后重要一遍尺寸和像素（文档里的图从手里的那份答）。
     func forgetArt() {
         artPixels = [:]
+        artSizes = [:]
+        staleArt = []
         artColumnWidth = 0
         // 调它的地方随后都让核心忘掉全部的图（`mdcore_forget_images`）：槽的尺寸核心也会重新问。
         slots?.forgetSizes()
@@ -159,7 +165,9 @@ final class MarkdownDocumentImages {
             }
             if let art = inlineArt, art.owns(address) {
                 if pixelWidth <= 0 || pixelHeight <= 0 {
-                    sizes.append((address, art.size(of: address, maxWidth: columnWidth), 0))
+                    let size = art.size(of: address, maxWidth: columnWidth)
+                    artSizes[address] = size
+                    sizes.append((address, size, 0))
                     continue
                 }
                 let size = art.size(of: address, maxWidth: columnWidth)
@@ -187,6 +195,62 @@ final class MarkdownDocumentImages {
         guard !sizes.isEmpty else { return false }
         giveSizes(sizes)
         return true
+    }
+
+    /// 要交给核心的一张图的新尺寸（`pixelsWide` 见 `mdcore_image_size`）。
+    typealias NewSize = (address: String, size: CGSize, pixelsWide: Int)
+
+    /// 栏宽变了（拖分隔条、改窗口宽：一秒几十次）：跟着栏宽走的尺寸换成新的，由宿主在核心按新宽排之后交给它（`give`）。
+    /// 不叫核心忘掉重问（`mdcore_forget_images`）：那样整篇每个槽都要重新量一遍高，量完之前占位是空的，卡片闪一下、
+    /// 里面的状态（展开的详情）跟着丢（2026-12-20 用户报：拖分隔条很卡）。
+    /// `scale`：一个点几个像素，看得见的行内图按它当场重画。
+    func refit(columnWidth: CGFloat, scale: Double, appearance: MarkdownPlatformAppearance,
+               hovered: (String) -> Bool) -> [NewSize] {
+        guard !isClosed else { return [] }
+        let old = artColumnWidth
+        artColumnWidth = columnWidth
+        var sizes: [NewSize] = (slots?.refit(columnWidth: columnWidth) ?? []).map { ($0.address, $0.size, 1) }
+        guard let art = inlineArt else { return sizes }
+        for (address, size) in artSizes where size.width >= old || size.width > columnWidth {
+            let fitted = art.size(of: address, maxWidth: columnWidth)
+            guard fitted != size else { continue }
+            artSizes[address] = fitted
+            sizes.append((address, fitted, 0))
+            guard artPixels[address] != nil else { continue }
+            // 核心只在像素不够时才再要：变窄了它拿旧的压扁了画。看得见的现在就重画，别的停稳了再画。
+            staleArt.insert(address)
+            if isShown(address) { redrawStaleArt(address, scale: scale, appearance: appearance, hovered: hovered(address)) }
+        }
+        return sizes
+    }
+
+    /// 栏宽停稳了：视口外面那些行内图按新宽重画，一次一张。没有要画的了返回 false。
+    func redrawNextStaleArt(scale: Double, appearance: MarkdownPlatformAppearance, hovered: (String) -> Bool) -> Bool {
+        guard !isClosed, let address = staleArt.first else { return false }
+        redrawStaleArt(address, scale: scale, appearance: appearance, hovered: hovered(address))
+        return true
+    }
+
+    private func redrawStaleArt(_ address: String, scale: Double, appearance: MarkdownPlatformAppearance, hovered: Bool) {
+        staleArt.remove(address)
+        guard let size = artSizes[address] else { return }
+        artPixels[address] = (max(Int((size.width * scale).rounded()), 1), max(Int((size.height * scale).rounded()), 1))
+        _ = repaintArt(address, appearance: appearance, hovered: hovered)
+    }
+
+    /// 上一帧里这张图在视口里。
+    private func isShown(_ address: String) -> Bool {
+        var address = address
+        var width = 0, height = 0
+        return address.withUTF8 { bytes in
+            bytes.withMemoryRebound(to: CChar.self) { mdcore_image_shown(ctx, $0.baseAddress, $0.count, &width, &height) }
+        }
+    }
+
+    /// 把 `refit` 算好的尺寸交给核心（核心已经按新宽排过之后）。
+    func give(_ sizes: [NewSize]) {
+        guard !isClosed, !sizes.isEmpty else { return }
+        giveSizes(sizes)
     }
 
     /// 交给核心的大小：图自己的大小，太高的按比例缩到 `MarkdownImageLayout.maxPreviewHeight`（宽由核心按一栏缩）。

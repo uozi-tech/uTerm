@@ -39,6 +39,8 @@ class MarkdownDocumentView: UIView {
     var hasDocument = false
     var laidOutSize = CGSize.zero
     var laidOutScale = 0.0
+    /// `relayout` 正在换尺寸：滚动位置已经是新的，槽还没按新的位置摆。
+    var isRelayingOut = false
     /// 下一次排版完滚到哪。
     var pendingScroll: MarkdownPendingScroll?
     /// 源码有多少字节（UTF-8）：宿主自己记着，不为取个长度把全文拷两遍。
@@ -451,11 +453,14 @@ class MarkdownDocumentView: UIView {
     /// 答核心要的图（行内图当场画；没有悬停，可展开的行收着时箭头一直画着，点按的样子）。
     func answerImageRequests() {
         guard hasDocument else { return }
-        if images.answer(columnWidth: columnWidth, appearance: traitCollection, hovered: { _ in true }) {
+        if images.answer(columnWidth: columnWidth, appearance: traitCollection, hovered: isArtHovered) {
             updatePageArea()
         }
         setNeedsDraw()
     }
+
+    /// 没有悬停：可展开的行一直露着箭头。
+    func isArtHovered(_ address: String) -> Bool { true }
 
     // MARK: 点按、长按选字
 

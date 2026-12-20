@@ -44,6 +44,8 @@ class MarkdownDocumentView: NSView {
     var hasDocument = false
     var laidOutSize = NSSize.zero
     var laidOutScale = 0.0
+    /// `relayout` 正在换尺寸：滚动位置已经是新的，槽还没按新的位置摆。
+    var isRelayingOut = false
     /// 下一次排版完滚到哪。
     var pendingScroll: MarkdownPendingScroll?
     /// 源码有多少字节（UTF-8）：宿主自己记着，不为取个长度把全文拷两遍。
@@ -556,11 +558,14 @@ class MarkdownDocumentView: NSView {
     /// 答核心要的图（行内图当场画，文档里的图向 `imageSource` 要）。
     func answerImageRequests() {
         guard hasDocument else { return }
-        if images.answer(columnWidth: columnWidth, appearance: effectiveAppearance, hovered: { [hoveredArt] in $0 == hoveredArt }) {
+        if images.answer(columnWidth: columnWidth, appearance: effectiveAppearance, hovered: isArtHovered) {
             updatePageArea()
         }
         setNeedsDraw()
     }
+
+    /// 指针在这一张行内图上（画成露出箭头的）。
+    func isArtHovered(_ address: String) -> Bool { address == hoveredArt }
 
     fileprivate func pressArt(_ address: String) { inlineArt?.press(address) }
 

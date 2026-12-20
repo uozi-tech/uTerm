@@ -158,6 +158,67 @@ final class AgentTranscriptMetalViewTests: XCTestCase {
         XCTAssertGreaterThan(inked, total / 200)
     }
 
+    /// 栏宽变了（拖分隔条、改窗口宽）：截短了的工具行按新宽重画，和直接按这个宽打开的画得一样；不是把旧的那张压扁、拉宽。
+    /// 露着的当场换，视口外面的停稳了换（滚过去看）。
+    func testToolRowsAreRedrawnWhenTheWidthChanges() async throws {
+        // 中间隔一句话：连着的工具调用会折成一组。
+        let items = (0..<50).flatMap { index in
+            [AgentTranscriptItem(id: "a\(index)", kind: .assistantText("第 \(index) 步。")),
+             AgentTranscriptItem(id: "t\(index)", kind: .toolCall(AgentToolCall(
+                toolUseID: "t\(index)", name: "Bash", summary: "step \(index) " + String(repeating: "a long command that is cut at the end ", count: 8),
+                result: AgentToolResult(toolUseID: "t\(index)", content: AgentClippedText("ok", limit: 100), isError: false, imageCount: 0))))]
+        }
+        let document = AgentTranscriptDocument(rows: AgentTranscriptLayout(items: items).rows)
+        func open(width: CGFloat) -> (AgentTranscriptMetalView, NSWindow) {
+            let view = AgentTranscriptMetalView(frame: .zero)
+            view.canvasLayer.framebufferOnly = false
+            view.canvasLayer.keepsLastDrawable = true
+            view.artLookup = { document.art(forAddress: $0) }
+            view.frame = NSRect(x: 0, y: 0, width: width, height: 520)
+            let window = ProbeWindow.make(contentRect: view.frame, contentView: view, placement: .transparentOnScreen)
+            view.setMarkdown(document.markdown, isNewDocument: true, scrollsToEnd: false)
+            return (view, window)
+        }
+        func shot(_ view: AgentTranscriptMetalView, atEnd: Bool) async throws -> MetalShot {
+            if atEnd { view.scrollToEnd() }
+            try await Task.sleep(for: .milliseconds(300))
+            await waitUntil { view.frameIsCurrent }
+            return try XCTUnwrap(MetalShot(view.canvasLayer))
+        }
+        /// 每一列的墨量差多少（占总墨量）：压扁、拉宽了的字每一列都对不上；页顶的零头让一行上下错一个像素的不算。
+        func difference(_ a: MetalShot, _ b: MetalShot) -> Double {
+            guard a.width == b.width, a.height == b.height else { return 1 }
+            func columns(_ shot: MetalShot) -> [Int] {
+                (0..<shot.width).map { x in (0..<shot.height).reduce(0) { $0 + Int(shot.alpha(x, $1)) } }
+            }
+            let left = columns(a), right = columns(b)
+            return Double(zip(left, right).reduce(0) { $0 + abs($1.0 - $1.1) }) / Double(max(left.reduce(0, +), 1))
+        }
+        for (from, to) in [(CGFloat(720), CGFloat(460)), (460, 720)] {
+            let (view, window) = open(width: from)
+            defer { window.orderOut(nil) }
+            // 整篇滚一遍：视口外面的那些也画过像素。
+            _ = try await shot(view, atEnd: true)
+            let top = try XCTUnwrap(view.firstScrollView())
+            top.contentView.scroll(to: NSPoint(x: 0, y: view.pageFrame.minY))
+            top.reflectScrolledClipView(top.contentView)
+            _ = try await shot(view, atEnd: false)
+            for step in 1...10 {
+                view.setFrameSize(NSSize(width: from + (to - from) * CGFloat(step) / 10, height: 520))
+                try await Task.sleep(for: .milliseconds(8))
+            }
+            let (fresh, freshWindow) = open(width: to)
+            defer { freshWindow.orderOut(nil) }
+            for atEnd in [false, true] {
+                let expected = try await shot(fresh, atEnd: atEnd), dragged = try await shot(view, atEnd: atEnd)
+                XCTAssertGreaterThan(expected.inkFraction(), 0.01, "得画出了字")
+                let off = difference(expected, dragged)
+                print("[transcript-width] \(Int(from)) → \(Int(to)) \(atEnd ? "end" : "top"): \(off)")
+                XCTAssertLessThan(off, 0.05, "\(from) → \(to)，\(atEnd ? "末尾" : "开头")：工具行没按新宽重画")
+            }
+        }
+    }
+
     /// 右键：没选中字时是「拷贝文字」，拷的是点到的那一行；选中了字就是拷贝选中的字。
     func testRightClickCopiesTheRow() async throws {
         let view = AgentTranscriptMetalView(frame: .zero)
