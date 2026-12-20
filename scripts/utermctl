@@ -6076,9 +6076,10 @@ CONTROLLER_AGENT_RULES_BLOCK = "\n".join([
     "",
     "This Mac is paired with a Thunderbolt (RDMA zero-copy) compute & storage Mac via `utermctl` (`~/.local/bin/utermctl` or the `uterm` skill). All compute dock commands **automatically fall back to local execution with 0 errors when unplugged/offline**.",
     "",
-    "- **Check status / mirror workspace**: `utermctl workspace status` / `utermctl workspace init` / `utermctl workspace sync` (canonical path `/Users/Shared/Workspace/<org>/<repo>` unifies paths across both Macs for compilation cache hits).",
-    "- **Heavy builds / compilation**: Prefer `utermctl offload -- <build-command>` (e.g. `utermctl offload -- xcodebuild ... build`, automatically delta-syncing and sharing `/Users/Shared/Workspace/.uterm/cas-cache`; add `--pull <rel-path>` to pull artifacts back via RDMA).",
-    "- **Large XCTest suites**: Prefer `utermctl shard-test --scheme <Scheme>` to shard test classes 65:35 across remote + local Mac concurrently using historical timings (`~/.uterm/test-timings.json`).",
+    "- **Default for builds & tests**: Run compilation and test commands (`xcodebuild`, `swift build`/`test`, `go build`/`test`, `cargo build`/`test`, `make build`/`test`, `pnpm`/`npm` build & test, etc.) via `utermctl offload -- <command>` by default — do **not** skip offload just because a change looks small or targets a single module/test. Works for any repository under `~/Workspace` (auto delta-syncs to `/Users/Shared/Workspace/<org>/<repo>` and shares `/Users/Shared/Workspace/.uterm/cas-cache`; pass `--pull <rel-path>` to pull artifacts back via RDMA).",
+    "- **When to run locally instead**: Only bypass `utermctl offload` when a command requires local-only resources — e.g. local code-signing certificates/Keychain, an attached physical device, a local iOS Simulator / interactive GUI window, or inspecting local-only runtime state.",
+    "- **Full XCTest suites**: Use `utermctl shard-test --scheme <Scheme>` to shard test classes 65:35 across the remote + local Mac concurrently using historical timings (`~/.uterm/test-timings.json`).",
+    "- **Workspace management**: `utermctl workspace status` / `utermctl workspace init` / `utermctl workspace sync` (if a repository is outside `~/Workspace`, register it once with `utermctl workspace init --remote-path /Users/Shared/Workspace/<org>/<repo>`).",
     "- **Parallel background agent sandboxes**: Use `utermctl workspace spawn-agent --branch <branch> [--command \"<cmd>\"]` to spin up an isolated APFS CoW `git worktree` on the remote Mac without touching the local working tree.",
     "- For full flags & JSON schemas, read the `uterm` skill (`references/compute-dock.md`).",
     AGENT_RULES_END,
@@ -6661,6 +6662,21 @@ def pull_remote_artifact(mac_id, remote_root, local_root, rel_item):
         shutil.rmtree(stage, ignore_errors=True)
 
 
+def wrap_remote_developer_dir(cmd):
+    """远端若 xcode-select 仍指着 CommandLineTools 且装有 Xcode.app，自动补 DEVELOPER_DIR。
+    命令里已显式指定 DEVELOPER_DIR、不涉及 Xcode/Swift/Make 工具链、或远端已切好 Xcode 时原样不动。"""
+    if "DEVELOPER_DIR=" in cmd:
+        return cmd
+    if not re.search(r"\b(xcodebuild|xcrun|swift|swiftc|make)\b", cmd):
+        return cmd
+    probe = (
+        'if [ -z "${DEVELOPER_DIR:-}" ] && [ -d /Applications/Xcode.app/Contents/Developer ] '
+        '&& [ "$(xcode-select -p 2>/dev/null)" = "/Library/Developer/CommandLineTools" ]; then '
+        'export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer; fi'
+    )
+    return "{ %s\n%s\n}" % (probe, cmd)
+
+
 def do_offload(args):
     cmd = command_string(args)
     reg_entry, local_dir, remote_dir = resolve_registered_workspace(args.dir)
@@ -6719,12 +6735,12 @@ def do_offload(args):
             return s_resp
         offload_info["syncDurationMs"] = int((time.time() - s0) * 1000)
 
-    remote_cmd = cmd
+    remote_cmd = wrap_remote_developer_dir(cmd)
     if args.cas:
         canonical_root = (reg_entry or {}).get("canonicalRoot") or WORKSPACE_DEFAULT_CANONICAL_ROOT
         cas_dir = canonical_root.rstrip("/") + "/.uterm/cas-cache"
         exports = " ".join("%s=%s" % (k, shlex.quote(v)) for k, v in cas_env_exports(cas_dir).items())
-        remote_cmd = "mkdir -p %s && export %s && %s" % (shlex.quote(cas_dir), exports, cmd)
+        remote_cmd = "mkdir -p %s && export %s && %s" % (shlex.quote(cas_dir), exports, remote_cmd)
 
     # 从这里起命令已经交给那台 Mac：不管成败都不再在本机重跑。
     run_resp = send_request(new_request(
@@ -6920,7 +6936,7 @@ def do_shard_test(args):
         cas_dir = canonical_root.rstrip("/") + "/.uterm/cas-cache"
         exports = " ".join("%s=%s" % (k, shlex.quote(v)) for k, v in cas_env_exports(cas_dir).items())
         rcmd = "mkdir -p %s && export %s && %s" % (
-            shlex.quote(cas_dir), exports, build_xc_cmd(remote_classes, r_dd))
+            shlex.quote(cas_dir), exports, wrap_remote_developer_dir(build_xc_cmd(remote_classes, r_dd)))
         r = send_request(new_request("mac-run", mac={"target": mac["id"]}, path=remote_dir,
                                      command=rcmd, timeoutSeconds=600, maxDurationSeconds=7200,
                                      maxLines=4000, maxBytes=1048576))

@@ -2356,6 +2356,43 @@ def exercise_compute_dock_rules(client, root):
         check("Mac Studio" not in block and "MacBook" not in block
               and set(re.findall(r"/Users/([^/`\s]+)", block)) <= {"Shared"},
               "受管段落不写死机型与个人路径")
+    check("Default for builds & tests" in client.CONTROLLER_AGENT_RULES_BLOCK
+          and "do **not** skip offload" in client.CONTROLLER_AGENT_RULES_BLOCK,
+          "受管段落明确默认使用 offload 而不因改动小跳过")
+
+    # Python 侧与 Swift 侧 ComputeDockRulesInstaller.controllerBlock 保持逐行一致
+    swift_installer = os.path.join(os.path.dirname(CLIENT), "..", "uTerm", "Core", "Skills", "SkillInstaller.swift")
+    if os.path.isfile(swift_installer):
+        swift_src = open(swift_installer, encoding="utf-8").read()
+        m_swift = re.search(r"static let controllerBlock: String = \[(.*?)\]\.joined\(separator: \"\\n\"\)", swift_src, re.S)
+        check(m_swift is not None, "能定位 Swift 侧 controllerBlock 定义")
+        if m_swift:
+            swift_lines = []
+            for raw_line in m_swift.group(1).splitlines():
+                stripped = raw_line.strip().rstrip(",")
+                if not stripped:
+                    continue
+                if stripped == "startMarker":
+                    swift_lines.append(client.AGENT_RULES_START)
+                elif stripped == "endMarker":
+                    swift_lines.append(client.AGENT_RULES_END)
+                elif stripped.startswith('"') and stripped.endswith('"'):
+                    swift_lines.append(json.loads(stripped))
+            equal("\n".join(swift_lines), client.CONTROLLER_AGENT_RULES_BLOCK,
+                  "Python 与 Swift 侧受管规则段落字节级一致")
+
+    # 远端 DEVELOPER_DIR 兜底包装
+    equal(client.wrap_remote_developer_dir("go test ./..."), "go test ./...",
+          "非 Xcode 命令不包 DEVELOPER_DIR 探针")
+    equal(client.wrap_remote_developer_dir("DEVELOPER_DIR=/x xcodebuild -version"),
+          "DEVELOPER_DIR=/x xcodebuild -version",
+          "已显式指定 DEVELOPER_DIR 时不重复包装")
+    wrapped_xc = client.wrap_remote_developer_dir("xcodebuild build")
+    check("xcode-select -p" in wrapped_xc and "export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer" in wrapped_xc
+          and wrapped_xc.endswith("\nxcodebuild build\n}"),
+          "xcodebuild 命令自动包远端 DEVELOPER_DIR 兜底")
+    check("xcode-select -p" in client.wrap_remote_developer_dir("make build"),
+          "make 命令自动包远端 DEVELOPER_DIR 兜底")
 
 
 if __name__ == "__main__":

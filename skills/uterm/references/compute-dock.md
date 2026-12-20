@@ -82,6 +82,7 @@
 - **前置同步有冲突就停下**（`sync_conflict`），命令不会交给那台 Mac，两边文件都不动。
 - **退出码**：那台 Mac 上的命令退出码非 0、被信号终止（`result.exitCode` 为空）或超时，`offload` 都以非 0 退出（`code` 为 `nonzero_exit` / `command_timeout`）。**命令一旦交给那台 Mac，不论成败都不会再在本机重跑**；只有一开始就找不到在线的算力 Mac 时才在本机执行，JSON 里 `offload.mode` 为 `"local"`（在那台 Mac 上执行时为 `"remote"`）。
 - **共享编译缓存**：执行时默认注入 `COMPILATION_CACHE_ENABLE_CACHING=YES`、`LLVM_CAS_PATH=/Users/Shared/Workspace/.uterm/cas-cache`、`SCCACHE_DIR=…/cas-cache-sccache`（在本机执行时指向 `~/Library/Caches/uTerm/cas-local`）；不想注入加 `--no-cas`。
+- **Xcode `DEVELOPER_DIR` 兜底**：命令含 `xcodebuild` / `xcrun` / `swift` / `make` 且未显式传 `DEVELOPER_DIR=` 时，若远端 `xcode-select -p` 仍指着 `/Library/Developer/CommandLineTools` 而 `/Applications/Xcode.app` 已安装，会自动补上 `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer`（`shard-test` 同理）。
 - `--pull` 的目录产物先解到旁边的临时目录、再整个换上去，失败时本机原来的那份还在。
 
 ## 5. 双机分片并行跑单测（`shard-test`）
