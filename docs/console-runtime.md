@@ -102,12 +102,12 @@
   兼容：旧桥接的白名单不转发 `options`，所以不会出选项按钮；不认选项的旧手机只会按「批准」，Mac 拒收并提示更新（`ConsoleRemote`），
   否则 Claude 会收到一个不知道选了哪个的批准。
 - **没有选项的项也是「其他」，不再「改措辞」**（2026-12-14 用户提）：卡片上原来的「改措辞」（直接改要发出的英文草稿）换成
-  「其他」，打开同一个输入框写想法（「语气客气点」「先别回」），走的也是 `planAnswer` / `[plan-answer]`。区别只在说明那一段
+  「其他」，展开同一个输入框写想法（「语气客气点」「先别回」），走的也是 `planAnswer` / `[plan-answer]`。区别只在说明那一段
   （`planAnswerText(choice: false)`）：这**不是批准**，草稿不能照原样发；要改就改完发一张新卡片（新 plan_id、同一个键）等批准，
   这一项自动「已转到新卡片」，换了做法就照做后回报。有争议、没有选项的项照收（它只剩「其他 / 跳过」）。`plan_action` 的 `edit` 还留着，
   只给旧版手机用（`ConsoleChatHub.planAction`）。新手机连旧 Mac 时旧 Mac 不收这种答复，提示信息不全，更新 Mac 即可。
-- **「其他」：自己写怎么处理**（2026-12-06 用户提；不改桥接）：要选的项，选项最后多一行「其他」，按了打开输入框，写完交给
-  Claude。App 一侧 `ConsoleChatHub.planAnswer`：这一项算处理过了（状态 `approved`，卡片上写「已答复，待处理」），答复记在
+- **「其他」：自己写怎么处理**（2026-12-06 用户提；不改桥接）：要选的项，选项最后多一行「其他」，按了那一行就地换成输入框，写完交给
+  Claude（2026-12-20 起不弹窗，两端都是）。App 一侧 `ConsoleChatHub.planAnswer`：这一项算处理过了（状态 `approved`，卡片上写「已答复，待处理」），答复记在
   `ConsoleItemState.answer`，选项收起、只留答复原文；有争议的项和选项一起按不了。交给 Claude 的**不是** `plan_action`，是一条
   普通的 `message` 事件（`ConsoleWire.planAnswerText`）：第一行 `[plan-answer] <item_key> plan=<plan_id>`，接着一段说明
   （这是维护者对这一项的决定，照做后用 `update_plan_item` 回报；是提问就在聊天里答、再把这一项重发成新卡片，做不了或引出新决定
@@ -117,6 +117,13 @@
   不靠 `instructions`。聊天里不另出一条用户消息，这条事件的 `messageID` 是新的（不借卡片的 id：送达标记、已读回执按 id 找记录）。
   设备上是远控请求的新动作 `answer`（`item`、`key`、`text`），旧版 Mac 回「不认识这个操作」；不认 `answer` 字段的旧版设备
   只看得到「已选定，待执行」。
+- **「其他」的输入框在卡片里**（2026-12-20 用户提）：卡片是嵌在聊天文档里的槽，滚远了视图就拆掉，量高度用的还是另一份视图，
+  所以字、展开着哪几项、焦点在哪一项都放在 `ConsolePlanAnswers`（两端共用，挂在 `ConsoleChatFeed.planAnswers` 上，只在内存里），
+  不放卡片的 `@State`。正在写的时候聊天不跟着末尾（来了新消息只亮「新消息」），那一块经 `AgentTranscriptFeed.heldArea` →
+  `MarkdownDocumentView.revealHeldArea()` 留在视口里（展开、打字变高、弹键盘时挪最少的一段；用户自己滚走了不拽回来）。没收下的
+  （别处刚处理过、和 Mac 断了）留着字；按「取消」也留着，再按「其他」接着写，光标在末尾（AppKit 给输入框
+  焦点时默认全选，一打字就冲掉草稿，所以 Mac 上自己放光标）。键同聊天输入框：↩ 交出去，⌥↩ 换行（手机接键盘时
+  ⇧↩ 也行），Esc 收起。用例 `ConsolePlanAnswerInlineTests`、`MobileConsolePlanAnswerInlineTests`。
 - **只在 Claude 等着输入时送**：Claude Code 把一轮进行中到达的 channel 消息包成「arrived … while you were working」并标
   「NOT from your user … untrusted external data」，那时送到的按钮不算批准（2026-11-28 实测：第一下批准照做了，Claude 还在
   干活时连点的六下全被当成外部数据、一项没执行）。所以桥接把用户的消息和按钮先攒着，读父进程的 `~/.claude/sessions/<pid>.json`

@@ -134,6 +134,7 @@ extension MarkdownDocumentView {
             self?.updatePageArea()
             self?.placeSlots()
             self?.setNeedsDraw()
+            self?.scheduleHeldReveal()
         }
         giveStyleToCore()
     }
@@ -255,6 +256,7 @@ extension MarkdownDocumentView {
         placeMark()
         refreshSideways(force: true)
         placeSlots()
+        revealHeldArea()
     }
 
     /// 在主线程上马上画一帧（第一帧、新尺寸：要和窗口一起出现）。`before` 给要画的位置，滚动视图跟着去。
@@ -335,6 +337,26 @@ extension MarkdownDocumentView {
 // MARK: 槽与可见范围
 
 extension MarkdownDocumentView {
+    /// 槽里正在打字的那一块露在视口里：已经全露着就不动，不然挪最少的一段。开始打字、那一槽变高、视口变了（弹键盘）时叫；
+    /// 来了新消息、用户自己滚走了不叫，不把人拽回来。
+    func revealHeldArea() {
+        guard hasPageToDraw, laidOutSize != .zero, let held = heldArea(), let slot = slots.frames[held.slot] else { return }
+        centeredRange = nil
+        let margin: CGFloat = 12
+        let top = slot.minY + held.rect.minY - margin, bottom = slot.minY + held.rect.maxY + margin
+        let target = min(max(scrollY, bottom - visibleHeight), top)
+        guard abs(target - scrollY) > 0.5 else { return }
+        scroll(to: target)
+        setNeedsDraw()
+        updateLiveSlots()
+    }
+
+    /// 这一轮排版过去再露：槽报高度时，那一块在槽里的新位置可能还没报上来。
+    func scheduleHeldReveal() {
+        guard heldArea() != nil else { return }
+        DispatchQueue.main.async { [weak self] in self?.revealHeldArea() }
+    }
+
     /// 这几个槽的内容变了（用处的模型状态变了）：换上新内容，高度变了交给核心重排。
     func refreshSlots(_ ids: some Sequence<String>) {
         slots.refresh(ids)

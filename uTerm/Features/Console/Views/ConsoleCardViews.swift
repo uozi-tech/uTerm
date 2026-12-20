@@ -8,8 +8,8 @@ import UDesignKit
 struct ConsolePlanCardView: View {
     let item: ConsoleChatItem
     let hub: ConsoleChatHub
-    /// 正在给哪一项写自己的答复（「其他」）。
-    @State private var answering: ConsolePlanItem?
+    /// 正在写的答复（「其他」）。
+    let answers: ConsolePlanAnswers
 
     var body: some View {
         if let plan = item.plan {
@@ -36,18 +36,14 @@ struct ConsolePlanCardView: View {
                                            hub.planAction(itemID: item.id, key: planItem.key, action: action,
                                                           option: option)
                                        },
-                                       onOther: { answering = planItem })
+                                       answerID: .init(itemID: item.id, key: planItem.key), answers: answers,
+                                       onAnswer: { hub.planAnswer(itemID: item.id, key: planItem.key, text: $0) })
                         .padding(.horizontal, 16)
                         .padding(.vertical, 13)
                 }
             }
             .background(UD.card, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
             .overlay { RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(UD.border) }
-            .sheet(item: $answering) { planItem in
-                ConsoleAnswerEditor(planItem: planItem) { text in
-                    hub.planAnswer(itemID: item.id, key: planItem.key, text: text)
-                }
-            }
         }
     }
 
@@ -68,8 +64,10 @@ private struct ConsolePlanItemRow: View {
     let state: ConsoleItemState?
     /// 按了什么；`choose` 带选项 id。
     let onAction: (ConsoleWire.PlanAction, String?) -> Void
-    /// 按了「其他」（选项最后那一行，或没有选项的项「跳过」左边的按钮）：打开输入框自己写。
-    let onOther: () -> Void
+    /// 按了「其他」（选项最后那一行，或没有选项的项「跳过」左边的按钮）：就地展开输入框自己写。
+    let answerID: ConsolePlanAnswers.ID
+    let answers: ConsolePlanAnswers
+    let onAnswer: (String) -> Bool
     @State private var expanded = false
 
     private var status: String { state?.status ?? ConsoleWire.ItemStatus.pending }
@@ -119,7 +117,8 @@ private struct ConsolePlanItemRow: View {
             }
             if isPending, let options = planItem.options, !options.isEmpty {
                 ConsolePlanOptions(options: options, enabled: planItem.contested != true,
-                                   onChoose: { onAction(.choose, $0) }, onOther: onOther)
+                                   isAnswering: isAnswering, onChoose: { onAction(.choose, $0) },
+                                   onOther: { answers.open(answerID) }) { answerField }
             } else if isPending, planItem.contested == true {
                 Text(ConsoleCopy.contestedItem).font(UD.caption).foregroundStyle(UD.text3)
                     .fixedSize(horizontal: false, vertical: true)
@@ -127,6 +126,7 @@ private struct ConsolePlanItemRow: View {
             if let note = state?.note, !note.isEmpty {
                 MarkdownDocument(source: note, style: .consoleCard(size: 12.5, secondary: true), fitsContent: true)
             }
+            if isPending, !planItem.isChoice, isAnswering { answerField }
             if hasDetail || isPending {
                 HStack(spacing: 8) {
                     if hasDetail {
@@ -167,12 +167,14 @@ private struct ConsolePlanItemRow: View {
 
     private var hasDetail: Bool { planItem.detail != nil || draft != nil }
     private var isPending: Bool { ConsoleCopy.isPending(status) }
+    private var isAnswering: Bool { answers.isOpen(answerID) }
+    private var answerField: some View { ConsoleAnswerField(id: answerID, answers: answers, onSubmit: onAnswer) }
 
     @ViewBuilder private var actions: some View {
         HStack(spacing: 6) {
             // 要选的项的「其他」在选项最后一行。不直接改草稿：写下想法，Claude 来改（2026-12-14 用户提）。
-            if !planItem.isChoice {
-                UDButton(title: ConsoleCopy.otherOption, style: .ghost, height: 24, action: onOther)
+            if !planItem.isChoice, !isAnswering {
+                UDButton(title: ConsoleCopy.otherOption, style: .ghost, height: 24) { answers.open(answerID) }
             }
             UDButton(title: String(localized: "跳过", comment: "计划卡片：跳过这一项"), style: .secondary,
                      height: 24) { onAction(.skip, nil) }
@@ -188,21 +190,27 @@ private struct ConsolePlanItemRow: View {
 /// 一项的选项：一个选项一个按钮，竖着排（标题下面一行说这样做会怎样，读完就能按）。几个按钮画成一样的，Claude 建议的
 /// 那个只多一枚「建议」：画成强调色像是已经选中了，按下去倒像「再点一次才算选」（2026-11-29 用户报）。
 /// 按下就是带着这个选项批准，不再二次确认（同「批准」按钮）。有争议时按不了。
-/// 最后一行「其他」不是 Claude 给的：按了打开输入框，自己写怎么处理（2026-12-06 用户提）。
-private struct ConsolePlanOptions: View {
+/// 最后一行「其他」不是 Claude 给的：按了那一行就地换成输入框，自己写怎么处理（2026-12-06 用户提；2026-12-20 起不弹窗）。
+private struct ConsolePlanOptions<AnswerField: View>: View {
     let options: [ConsolePlanOption]
     let enabled: Bool
+    let isAnswering: Bool
     let onChoose: (String) -> Void
     let onOther: () -> Void
+    @ViewBuilder let answerField: () -> AnswerField
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             ForEach(options) { option in
                 ConsolePlanOptionButton(option: option) { onChoose(option.id) }
             }
-            ConsolePlanOptionButton(option: ConsolePlanOption(id: "other", label: ConsoleCopy.otherOption,
-                                                              detail: ConsoleCopy.otherOptionDetail),
-                                    symbol: "square.and.pencil", action: onOther)
+            if isAnswering {
+                answerField()
+            } else {
+                ConsolePlanOptionButton(option: ConsolePlanOption(id: "other", label: ConsoleCopy.otherOption,
+                                                                  detail: ConsoleCopy.otherOptionDetail),
+                                        symbol: "square.and.pencil", action: onOther)
+            }
             if !enabled {
                 Text(ConsoleCopy.contestedChoice).font(UD.caption).foregroundStyle(UD.text3)
             }
@@ -214,7 +222,7 @@ private struct ConsolePlanOptions: View {
 
 private struct ConsolePlanOptionButton: View {
     let option: ConsolePlanOption
-    /// 右边那枚图标：选项是「按下即定」的箭头，「其他」是「打开输入框」的笔。
+    /// 右边那枚图标：选项是「按下即定」的箭头，「其他」是「自己写」的笔。
     var symbol = "chevron.forward"
     let action: () -> Void
     @State private var hovering = false
@@ -287,42 +295,62 @@ private struct ConsoleStatusBadge: View {
     }
 }
 
-/// 自己写怎么处理这一项（「其他」）：从空的写起，交出去就算这一项处理过了。
-private struct ConsoleAnswerEditor: View {
-    let planItem: ConsolePlanItem
-    let onSubmit: (String) -> Void
-    @State private var text = ""
+/// 自己写怎么处理这一项（「其他」）：就在卡片里写，交出去就算这一项处理过了。键同聊天的输入框：↩ 交出去，⌥↩ 换行，Esc 收起。
+private struct ConsoleAnswerField: View {
+    let id: ConsolePlanAnswers.ID
+    let answers: ConsolePlanAnswers
+    let onSubmit: (String) -> Bool
     @FocusState private var focused: Bool
-    @Environment(\.dismiss) private var dismiss
+    @State private var caret: TextSelection?
+    /// 这一次焦点是程序给的：光标放到末尾。AppKit 默认全选，接着写之前的草稿时第一个字就把它冲掉。
+    @State private var caretGoesToEnd = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text(ConsoleCopy.otherOptionDetail).font(.headline)
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text(verbatim: planItem.key).font(.system(size: 11, design: .monospaced)).foregroundStyle(UD.text3)
-                Text(planItem.summary).font(.system(size: 12.5)).foregroundStyle(UD.text2)
-                    .fixedSize(horizontal: false, vertical: true)
+        let shape = RoundedRectangle(cornerRadius: 8, style: .continuous)
+        VStack(alignment: .leading, spacing: 8) {
+            TextField(text: answers.text(id), selection: $caret,
+                      prompt: Text(ConsoleCopy.otherOptionDetail).foregroundStyle(UD.text3), axis: .vertical) {
+                Text(ConsoleCopy.otherOptionDetail)
             }
-            TextEditor(text: $text)
+                .textFieldStyle(.plain)
                 .font(.system(size: 13))
+                .foregroundStyle(UD.text)
+                .lineLimit(2...8)
                 .focused($focused)
-                .frame(minWidth: 520, minHeight: 120)
-                .scrollContentBackground(.hidden)
-                .padding(6)
-                .background(UD.inputBg, in: RoundedRectangle(cornerRadius: 8))
-            Text(ConsoleCopy.otherOptionHint).font(UD.caption).foregroundStyle(UD.text3)
-            HStack {
-                Spacer()
-                UDButton(title: String(localized: "取消"), style: .secondary) { dismiss() }
-                UDButton(title: String(localized: "交给 Claude", comment: "计划卡片：提交自己写的答复")) {
-                    onSubmit(text)
-                    dismiss()
-                }
-                .disabled(ConsoleWire.planAnswer(text) == nil)
+                .onSubmit(submit)
+                .onExitCommand { answers.cancel(id) }
+            HStack(alignment: .center, spacing: 6) {
+                Text(ConsoleCopy.otherOptionHint).font(UD.caption).foregroundStyle(UD.text3)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 8)
+                UDButton(title: String(localized: "取消"), style: .secondary, height: 24) { answers.cancel(id) }
+                UDButton(title: String(localized: "交给 Claude", comment: "计划卡片：提交自己写的答复"), height: 24,
+                         action: submit)
+                    .disabled(!answers.canSubmit(id))
             }
         }
-        .padding(18)
-        .onAppear { focused = true }
+        .padding(.horizontal, 11)
+        .padding(.vertical, 9)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .overlay(shape.strokeBorder(UD.border))
+        .contentShape(shape)
+        .onTapGesture(perform: focusAtEnd)
+        .onChange(of: focused) { _, isFocused in
+            guard isFocused, caretGoesToEnd else { return }
+            caretGoesToEnd = false
+            caret = TextSelection(insertionPoint: answers.text(id).wrappedValue.endIndex)
+        }
+        .modifier(ConsolePlanAnswerTracking(id: id, answers: answers, focused: $focused, takeFocus: focusAtEnd))
+    }
+
+    private func focusAtEnd() {
+        guard !focused else { return }
+        caretGoesToEnd = true
+        focused = true
+    }
+
+    private func submit() {
+        answers.submit(id) { onSubmit($0) }
     }
 }
 

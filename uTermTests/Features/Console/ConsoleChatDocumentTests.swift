@@ -475,7 +475,7 @@ final class ConsoleChatDocumentTests: XCTestCase {
             return item
         }
         let feed = ConsoleChatFeed(items: { items })
-        feed.slotView = { slot, item in ConsoleChatSlots.content(slot, item: item, hub: hub) { _ in } }
+        feed.slotView = { slot, item in ConsoleChatSlots.content(slot, item: item, hub: hub, answers: ConsolePlanAnswers()) { _ in } }
         let host = NSHostingView(rootView: AgentTranscriptMetalMessages(
             transcript: feed, style: .console, behavior: .chat(followTolerance: AgentScrollPolicy.bottomTolerance),
             control: AgentTranscriptMetalControl()))
@@ -494,7 +494,7 @@ final class ConsoleChatDocumentTests: XCTestCase {
     /// 同一条新建一份、一样大，画出来什么样。
     private func freshFooter(_ item: ConsoleChatItem, hub: ConsoleChatHub, size: NSSize) throws -> Data {
         let id = ConsoleChatFeed.Slot.footer(item.id)
-        let host = NSHostingView(rootView: ConsoleChatSlots.content(id, item: item, hub: hub) { _ in }
+        let host = NSHostingView(rootView: ConsoleChatSlots.content(id, item: item, hub: hub, answers: ConsolePlanAnswers()) { _ in }
             .frame(width: size.width, height: size.height, alignment: .topLeading))
         host.frame = NSRect(origin: .zero, size: size)
         let window = ProbeWindow.make(contentRect: host.frame, contentView: host, placement: .transparentOnScreen)

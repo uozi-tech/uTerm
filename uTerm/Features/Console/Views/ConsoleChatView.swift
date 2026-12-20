@@ -310,8 +310,8 @@ private struct ConsoleTranscript: View {
     private var feed: ConsoleChatFeed {
         let feed = chatFeed ?? feeds.feed(for: hub)
         feed.linksPaths = true
-        feed.slotView = { [hub, editing = $editing] slot, item in
-            ConsoleChatSlots.content(slot, item: item, hub: hub) { editing.wrappedValue = $0 }
+        feed.slotView = { [hub, answers = feed.planAnswers, editing = $editing] slot, item in
+            ConsoleChatSlots.content(slot, item: item, hub: hub, answers: answers) { editing.wrappedValue = $0 }
         }
         return feed
     }
@@ -495,10 +495,10 @@ struct ConsolePendingAttachmentTile: View {
 enum ConsoleChatSlots {
     @MainActor
     static func content(_ slot: ConsoleChatFeed.Slot, item: ConsoleChatItem, hub: ConsoleChatHub,
-                        edit: @escaping (ConsoleChatItem) -> Void) -> AnyView {
+                        answers: ConsolePlanAnswers, edit: @escaping (ConsoleChatItem) -> Void) -> AnyView {
         switch slot {
         case .plan:
-            return AnyView(ConsolePlanCardView(item: item, hub: hub).padding(.vertical, 2))
+            return AnyView(ConsolePlanCardView(item: item, hub: hub, answers: answers).padding(.vertical, 2))
         case .permission:
             return AnyView(ConsolePermissionView(item: item, hub: hub).padding(.vertical, 2))
         case .attachments:

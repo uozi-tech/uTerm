@@ -160,7 +160,7 @@ nonisolated enum ConsoleCopy {
         String(localized: "console.plan.other", defaultValue: "其他", comment: "计划卡片：选项最后一行或按钮，点了自己写怎么处理这一项")
     }
 
-    /// 「其他」下面那一行，也是输入框的标题。
+    /// 「其他」下面那一行，也是输入框空着时的占位。
     static var otherOptionDetail: String {
         String(localized: "自己写怎么处理这一项", comment: "计划卡片：「其他」选项的说明，也是输入框的标题")
     }

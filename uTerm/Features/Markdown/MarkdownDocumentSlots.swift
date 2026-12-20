@@ -150,8 +150,22 @@ typealias MarkdownSlotPlatformView = UIView
 private typealias MarkdownSlotController = UIHostingController<MarkdownSlotRoot>
 #endif
 
+extension EnvironmentValues {
+    /// 这一份槽的内容只拿来量高度、不在界面上：别抢焦点，也别往模型里报东西。
+    @Entry var isMeasuringMarkdownSlot = false
+}
+
+/// 槽里正在打字的那一块：哪个槽、在槽里的位置（`MarkdownSlotRoot.space`）。
+nonisolated struct MarkdownHeldArea: Equatable, Sendable {
+    var slot: String
+    var rect: CGRect
+}
+
 /// 槽里的 SwiftUI：内容按自己合适的高度排（竖着不撑满），顶对齐；建好的视图里内容高度变了报上来。
 struct MarkdownSlotRoot: View {
+    /// 槽自己的坐标（左上角是原点）。
+    nonisolated static let space = "markdown-slot"
+
     let content: AnyView
     /// nil = 量高度用的那一份（不撑满，`sizeThatFits` 才给得出内容的高）。
     var report: ((CGFloat) -> Void)?
@@ -164,8 +178,9 @@ struct MarkdownSlotRoot: View {
             fitted
                 .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { height in report(height) }
                 .frame(maxHeight: .infinity, alignment: .top)
+                .coordinateSpace(.named(Self.space))
         } else {
-            fitted
+            fitted.environment(\.isMeasuringMarkdownSlot, true)
         }
     }
 }

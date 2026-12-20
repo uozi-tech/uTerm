@@ -163,6 +163,8 @@ class MarkdownDocumentView: NSView {
     /// 用处此刻跟着末尾（没被用户往上翻走）：视口变了、内容变高了也留在底上，哪怕程序、系统的滚动刚把它带离了底边
     /// （键盘收起时系统带着滚上去一截）。
     var isFollowingEnd: () -> Bool = { false }
+    /// 槽里正在打字的那一块（控制台计划卡片的「其他」）；nil = 没有。有的时候不跟着末尾，新内容、键盘都不把它顶出视口。
+    var heldArea: () -> MarkdownHeldArea? = { nil }
     /// 视图变矮、变高时停在底上的留在底上（聊天开；会话记录照旧留在原来的滚动位置）。
     var keepsEndOnResize = false
     /// 这份文档的第一帧在主线程上画完的时刻（`CACurrentMediaTime`），探针量打开耗时用。换文档清零。
@@ -313,6 +315,7 @@ class MarkdownDocumentView: NSView {
 
     /// 停在底上：正在滚的时候只认正好在底上，停下了离底不超过 `followTolerance` 也算，用处正跟着末尾也算。
     private var keepsEnd: Bool {
+        if heldArea() != nil { return false }
         if isUserScrolling { return isAtEnd }
         return isNearEnd || isFollowingEnd()
     }
@@ -337,6 +340,7 @@ class MarkdownDocumentView: NSView {
 
     /// 视口变之前（那时高 `viewHeight`）算不算停在底上：正在滚的只认正好在底上。
     func wasAtEnd(viewHeight: CGFloat) -> Bool {
+        if heldArea() != nil { return false }
         let end = page.frame.maxY - viewHeight
         return isUserScrolling ? scrollY >= end - 4 : scrollY >= end - max(followTolerance, 4) || isFollowingEnd()
     }

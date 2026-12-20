@@ -138,6 +138,8 @@ class MarkdownDocumentView: UIView {
     /// 用处此刻跟着末尾（没被用户往上翻走）：视口变了、内容变高了也留在底上，哪怕程序、系统的滚动刚把它带离了底边
     /// （键盘收起时系统带着滚上去一截）。
     var isFollowingEnd: () -> Bool = { false }
+    /// 槽里正在打字的那一块（控制台计划卡片的「其他」）；nil = 没有。有的时候不跟着末尾，新内容、键盘都不把它顶出视口。
+    var heldArea: () -> MarkdownHeldArea? = { nil }
     /// 手指正拖着：用户接手了，这期间重排不按「跟着末尾」拉回底边（停下时再报 `onUserScroll`）。
     private var isDragging = false
     /// 视图变矮、变高时停在底上的留在底上（聊天开；会话记录照旧）。
@@ -287,7 +289,7 @@ class MarkdownDocumentView: UIView {
     }
 
     /// 停在底上：离底不超过 `followTolerance`，或用处正跟着末尾（手指拖着时不算）。
-    private var keepsEnd: Bool { isNearEnd || (!isDragging && isFollowingEnd()) }
+    private var keepsEnd: Bool { heldArea() == nil && (isNearEnd || (!isDragging && isFollowingEnd())) }
 
     // MARK: 排版与画帧
 
@@ -304,7 +306,8 @@ class MarkdownDocumentView: UIView {
 
     /// 视口变之前（那时高 `viewHeight`）算不算停在底上：手指拖着时不按「跟着末尾」算。
     func wasAtEnd(viewHeight: CGFloat) -> Bool {
-        scrollY >= pageTop + max(pageHeight, viewHeight) - viewHeight - max(followTolerance, 4) || (!isDragging && isFollowingEnd())
+        if heldArea() != nil { return false }
+        return scrollY >= pageTop + max(pageHeight, viewHeight) - viewHeight - max(followTolerance, 4) || (!isDragging && isFollowingEnd())
     }
 
     func announceLayoutChange() { UIAccessibility.post(notification: .layoutChanged, argument: nil) }

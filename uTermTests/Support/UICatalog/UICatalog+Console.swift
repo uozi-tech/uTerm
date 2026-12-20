@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import UDesignKit
 import XCTest
 @testable import uTerm
 
@@ -58,6 +59,22 @@ extension UICatalog {
                 let files = try ConsoleCatalogFixture.pendingFiles()
                 return UICatalogRender(s.wrap(ConsoleChatView(hub: hub, isRunning: true, onShowTerminal: {},
                                                               catalogPendingFiles: files)),
+                                       cleanup: { fixture.cleanup() })
+            },
+            // 计划卡片的「其他」就地展开成输入框：一项带选项（写了字），一项不带（空着）。
+            UICatalogEntry("控制台/计划卡片_自己写答复", source: "uTerm/Features/Console/Views/ConsoleCardViews.swift",
+                           symbol: "ConsoleAnswerField", size: CGSize(width: 760, height: 1180)) { stage in
+                let s = try stage.session()
+                let fixture = try ConsoleCatalogFixture()
+                let hub = try XCTUnwrap(fixture.selected.flatMap { fixture.runtime.hub(for: $0) })
+                let feed = ConsoleChatFeed(items: { [weak hub] in hub?.items ?? [] })
+                let card = try XCTUnwrap(hub.items.first { $0.kind == .plan }).id
+                let choice = ConsolePlanAnswers.ID(itemID: card, key: "orders_export")
+                feed.planAnswers.text(choice).wrappedValue = "先加分页，导出接口下个版本再改。"
+                feed.planAnswers.open(.init(itemID: card, key: "pr#123"))
+                feed.planAnswers.open(choice)
+                return UICatalogRender(s.wrap(ConsoleChatView(hub: hub, isRunning: true, onShowTerminal: {}, chatFeed: feed)
+                    .background(UD.bg)),
                                        cleanup: { fixture.cleanup() })
             },
             // 一个控制台都没有：只有一行「控制台 ＋」。

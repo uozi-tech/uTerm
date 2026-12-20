@@ -125,7 +125,7 @@ final class MobileConsoleChatDocumentTests: XCTestCase {
             for id in live {
                 let slot = try XCTUnwrap(ConsoleChatFeed.Slot(id: id)), shown = try XCTUnwrap(view.liveSlotViewForTesting(id))
                 let item = try XCTUnwrap(items.first { $0.id == slot.itemID })
-                let fresh = UIHostingController(rootView: MobileConsoleSlots.content(slot, item: item, chat: chat) { _ in }
+                let fresh = UIHostingController(rootView: MobileConsoleSlots.content(slot, item: item, chat: chat, answers: ConsolePlanAnswers()) { _ in }
                     .frame(width: shown.bounds.width, height: shown.bounds.height, alignment: .topLeading))
                 fresh.safeAreaRegions = []
                 fresh.view.backgroundColor = .clear

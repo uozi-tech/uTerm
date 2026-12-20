@@ -33,6 +33,7 @@ struct AgentTranscriptMetalMessages: View {
             AgentTranscriptMetalRepresentable(transcript: transcript, items: transcript.items,
                                               subagentCount: transcript.subagentCount,
                                               edges: Self.edges(of: transcript, behavior: behavior),
+                                              isWriting: transcript.isWritingInSlot,
                                               highlightedItemID: transcript.highlightedItemID,
                                               focusGeneration: transcript.focusGeneration,
                                               style: style, behavior: behavior, control: control,
@@ -108,6 +109,7 @@ private struct AgentTranscriptMetalRepresentable: TranscriptViewRepresentable {
     let items: [AgentTranscriptItem]
     let subagentCount: Int
     let edges: AgentTranscriptDocument.Edges
+    let isWriting: Bool
     let highlightedItemID: String?
     let focusGeneration: Int
     let style: MarkdownDocumentStyle?
@@ -143,6 +145,7 @@ private struct AgentTranscriptMetalRepresentable: TranscriptViewRepresentable {
         view.followTolerance = behavior.followTolerance
         view.trimsLastBlock = behavior.endsWithSpacer
         if behavior.countsFollowingAsAtEnd { view.isFollowingEnd = { [weak coordinator] in coordinator?.followsTail ?? false } }
+        view.heldArea = { [weak coordinator] in coordinator?.heldArea }
         #if os(iOS)
         view.onBodySizeChange = { [weak coordinator] in coordinator?.bodySizeChanged() }
         switch behavior.keyboardDismissOnDrag {
@@ -162,7 +165,7 @@ private struct AgentTranscriptMetalRepresentable: TranscriptViewRepresentable {
         context.coordinator.openURL = openURL
         context.coordinator.onOpenSubagent = onOpenSubagent
         context.coordinator.update(transcript: transcript, items: items, subagentCount: subagentCount, edges: edges,
-                                   highlightedItemID: highlightedItemID, focusGeneration: focusGeneration)
+                                   isWriting: isWriting, highlightedItemID: highlightedItemID, focusGeneration: focusGeneration)
     }
 
     @MainActor
@@ -182,8 +185,9 @@ private struct AgentTranscriptMetalRepresentable: TranscriptViewRepresentable {
         private var reachedEnd = true
 
         func update(transcript: any AgentTranscriptFeed, items: [AgentTranscriptItem], subagentCount: Int,
-                    edges: AgentTranscriptDocument.Edges, highlightedItemID: String?, focusGeneration: Int) {
+                    edges: AgentTranscriptDocument.Edges, isWriting: Bool, highlightedItemID: String?, focusGeneration: Int) {
             guard let view else { return }
+            writingChanged(to: isWriting, transcript: transcript, view: view)
             let id = ObjectIdentifier(transcript)
             let isNew = id != transcriptID
             // 这一次换上的内容让页面变高时跟不跟到底：按换之前读没读到末尾（读完最后一页的那一次不跟，不跳过那一页）。
@@ -197,7 +201,7 @@ private struct AgentTranscriptMetalRepresentable: TranscriptViewRepresentable {
                 let start = CACurrentMediaTime()
                 defer { view.updateDurations.append((CACurrentMediaTime() - start) * 1000) }
                 transcript.itemsWillChange()
-                let follows = !isNew && reachedEnd && transcript.followsTail
+                let follows = !isNew && reachedEnd && transcript.followsTail && !isWriting
                 let subagentsChanged = subagentCount != self.subagentCount
                 self.subagentCount = subagentCount
                 var expanded = isNew ? [] : document?.expanded ?? []
@@ -277,6 +281,20 @@ private struct AgentTranscriptMetalRepresentable: TranscriptViewRepresentable {
                 let refocus = focusGeneration != self.focusGeneration
                 self.focusGeneration = focusGeneration
                 focus(on: highlightedItemID, scrolls: refocus)
+            }
+        }
+
+        private var isWriting = false
+        var heldArea: MarkdownHeldArea? { transcript?.heldArea }
+
+        /// 开始在槽里打字：不跟着末尾，那一块露出来。打完了按停在哪算跟不跟。跟随状态露在界面上，等这一轮更新过去再改。
+        private func writingChanged(to isWriting: Bool, transcript: any AgentTranscriptFeed, view: AgentTranscriptMetalView) {
+            guard isWriting != self.isWriting else { return }
+            self.isWriting = isWriting
+            if isWriting { view.scheduleHeldReveal() }
+            Task { @MainActor [weak self, weak transcript, weak view] in
+                guard let self, let transcript, let view, self.isWriting == isWriting else { return }
+                transcript.setFollowsTail(!isWriting && view.isNearEnd)
             }
         }
 

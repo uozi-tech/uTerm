@@ -72,6 +72,9 @@ final class ConsoleChatFeed: AgentTranscriptChatFeed {
     /// 回复里的文件路径写成能点的链接（Mac：路径就在这台机器上，点了交给 `ConsoleLinkOpener`；iOS 打不开 Mac 上的文件）。
     @ObservationIgnored var linksPaths = false
 
+    /// 计划卡片里正在写的答复（「其他」）：字、展开着哪几项都在这里，槽拆了再建还在。
+    let planAnswers = ConsolePlanAnswers()
+
     private(set) var hasNewBelow = false
     @ObservationIgnored private(set) var followsTail = true
     /// 跟着底部时看到的最后一条：往上翻着时之后来的（不算状态行，`ConsoleUnseenMessages`）才亮「新消息」。
@@ -222,6 +225,11 @@ final class ConsoleChatFeed: AgentTranscriptChatFeed {
         case .permission: return Self.entryID(itemID, Slot.permission(itemID).id)
         default: return nil
         }
+    }
+
+    var isWritingInSlot: Bool { planAnswers.writing != nil }
+    var heldArea: MarkdownHeldArea? {
+        planAnswers.writingArea.map { MarkdownHeldArea(slot: Slot.plan($0.id.itemID).id, rect: $0.rect) }
     }
 
     // MARK: 往前接
