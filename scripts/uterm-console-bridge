@@ -9,7 +9,7 @@ front end:
 * ``uterm`` transport (implemented): the chat window inside uTerm, reached over
   the app's ``console.sock`` (actions ``console-hello`` / ``-poll`` / ``-post``
   / ``-fetch``; file contents travel as file descriptors via SCM_RIGHTS).
-* ``im`` transport (reserved): the company IM, see CHAT-FLOW.md. Selected with
+* ``im`` transport (reserved): external IM transport. Selected with
   ``UTERM_CONSOLE_TRANSPORT=im``; not implemented yet, the bridge then stays up
   but every tool call reports that the IM transport is not available.
 
@@ -480,7 +480,7 @@ class UTermTransport:
 
 
 class IMTransport:
-    """Reserved: the company IM (see CHAT-FLOW.md, table 2). Not implemented yet.
+    """Reserved: external IM transport. Not implemented yet.
 
     The real implementation keeps an outbound WebSocket / long-poll to the IM
     server, enforces the sender allowlist and pairing, maps card callbacks to
@@ -664,15 +664,88 @@ def make_transport():
     return UTermTransport(socket_path, console_id)
 
 
+class ClaudeSessionProbe:
+    """Inspects the parent Claude Code session status and main-loop transcript."""
+
+    def __init__(self, session_record_fn=claude_session_record,
+                 turn_ended_at_fn=main_turn_ended_at,
+                 submitted_steers_fn=submitted_steers):
+        self.session_record = session_record_fn
+        self.turn_ended_at = turn_ended_at_fn
+        self.submitted_steers = submitted_steers_fn
+
+    def is_ready(self, delivered_at):
+        """Whether a delivery now starts its own turn (see READY_STATUSES).
+
+        Unknown status (no session file, an older Claude Code) delivers at once,
+        as before. "busy" counts as ready when the main turn has ended and only
+        background subagents are running (`main_turn_ended_at`). After a delivery,
+        the next one waits until Claude has taken it (status changed since) or
+        PICKUP_SECONDS have passed.
+        """
+        record = self.session_record()
+        status = record.get("status") if record else None
+        if not isinstance(status, str):
+            return True
+        if status in READY_STATUSES:
+            changed = record.get("statusUpdatedAt")
+            changed = changed / 1000.0 if isinstance(changed, (int, float)) else None
+        elif status == "busy":
+            # Busy may only mean background subagents: ready if the main turn has ended.
+            changed = self.turn_ended_at(record.get("sessionId"))
+            if changed is None:
+                return False
+        else:
+            return False
+        if delivered_at is None:
+            return True
+        if changed is not None and changed > delivered_at:
+            return True
+        return time.time() - delivered_at > PICKUP_SECONDS
+
+    def ready_since(self, since):
+        """Whether Claude is at the prompt with a status update newer than `since`."""
+        record = self.session_record()
+        if not record or record.get("status") not in READY_STATUSES:
+            return False
+        changed = record.get("statusUpdatedAt")
+        changed = changed / 1000.0 if isinstance(changed, (int, float)) else None
+        return changed is not None and changed > since
+
+    def steer_block_reason(self, event):
+        """Why a held message cannot be steered right now, or None if steering is allowed."""
+        record = self.session_record()
+        status = record.get("status") if record else None
+        if event.get("attachments"):
+            return "attachments"
+        if status in ("waiting", "blocked"):
+            return "prompt"
+        if status in READY_STATUSES:
+            return "pickup"
+        if status != "busy":
+            return "unknown"
+        return None
+
+    def find_submitted_steers(self, message_ids):
+        if not message_ids:
+            return set()
+        record = self.session_record()
+        session = record.get("sessionId") if record else None
+        return self.submitted_steers(session, list(message_ids))
+
+
 # ---------------------------------------------------------------------------
-# MCP server
+# Inbound delivery, steering & compaction queue
 # ---------------------------------------------------------------------------
 
-class Bridge:
-    def __init__(self, transport, inbox, out=None, dormant=False):
-        # 休眠：控制台目录的本地配置里登记的那份（只为让 Claude Code 启动时认得这个名字）。控制台自己起的会话
-        # 用 --mcp-config 里同名的那份顶掉它；普通会话起到的是这份：不声明 channel、没有工具、不连 uTerm。
-        self.dormant = dormant
+class InboundDispatcher:
+    """Holds, merges, steers, and delivers chat events into Claude Code one turn at a time."""
+
+    def __init__(self, transport, probe, notify, download):
+        self.transport = transport
+        self.probe = probe
+        self.notify = notify
+        self.download = download
         # Messages and button presses held until Claude is waiting at the prompt.
         self.held = []
         self.delivered_at = None
@@ -682,9 +755,299 @@ class Bridge:
         # "since"}. uTerm says what became of each ("message_steer_result"); until it is seen in the
         # transcript they are watched there (the text may sit in the terminal's input box).
         self.steering = {}
-        self.submitted_steers = submitted_steers
-        self.session_record = claude_session_record
-        self.turn_ended_at = main_turn_ended_at
+
+    def poll_wait(self):
+        if self.held or self.pending_compact:
+            return HOLD_POLL_SECONDS
+        return STEER_WATCH_SECONDS if self.steering else POLL_SECONDS
+
+    def request_compact(self, keep):
+        if self.probe.session_record() is None:
+            raise BridgeError("cannot tell when this session is idle (no session status); "
+                              "ask the maintainer to run /compact instead")
+        self.pending_compact = (keep, time.time())
+        return ("compaction requested: uTerm will type `/compact %s` into this session's terminal once this "
+                "turn ends. End the turn now and do not start other work in it." % keep)
+
+    def flush_compact(self):
+        """Hand a requested /compact to uTerm once the turn that asked for it has ended.
+
+        Messages and presses held for Claude go first (they are the maintainer's turns); the
+        compaction waits until Claude is back at the prompt after them.
+        """
+        if not self.pending_compact or self.held or self.transport is None:
+            return
+        keep, requested_at = self.pending_compact
+        since = max(requested_at, self.delivered_at or 0)
+        if not self.probe.ready_since(since):
+            return  # still the status from before the request (or before the last delivery)
+        self.pending_compact = None
+        try:
+            self.transport.post({"kind": "compact", "text": keep})
+        except (BridgeError, OSError) as error:
+            log("could not hand /compact to uTerm: %s" % error)
+            return
+        self.delivered_at = time.time()
+
+    def deliver(self, event):
+        self.deliver_batch([event])
+
+    def deliver_batch(self, events):
+        queued_messages = []
+        for event in events:
+            kind = event.get("kind")
+            if kind in ("message", "plan_action"):
+                self.held.append(event)
+                if kind == "message" and event.get("messageID"):
+                    queued_messages.append(event)
+            elif kind == "message_revision":
+                self.apply_revision(event)
+            elif kind == "message_steer":
+                self.steer(event)
+            elif kind == "message_steer_result":
+                self.steer_result(event)
+            elif kind == "permission_verdict":
+                request_id = event.get("requestID") or ""
+                behavior = event.get("behavior")
+                if behavior in ("allow", "deny") and request_id:
+                    self.notify("notifications/claude/channel/permission",
+                                {"request_id": request_id, "behavior": behavior})
+            # Unknown kinds from a newer app are skipped.
+        self.flush_held()
+        # Still held: Claude is busy (or an earlier event in this poll just started a turn).
+        # Tell the chat once, so the maintainer knows it waits for this turn to end.
+        held_ids = {id(item) for item in self.held}
+        still_held = [event["messageID"] for event in queued_messages if id(event) in held_ids]
+        if still_held:
+            self.post_receipt(still_held, "queued")
+
+    def apply_revision(self, event):
+        """The maintainer edited or recalled a message (bridge 5).
+
+        Still held here: change it in place, so Claude only ever sees the final text (or
+        nothing). Already handed over: hold a notice for Claude's next turn. A notice for
+        the same message that has not gone out yet is replaced by the newer one.
+        """
+        message_id = event.get("messageID") or ""
+        action = event.get("action")
+        if not message_id or action not in ("edit", "recall"):
+            return
+        if action == "edit" and not (event.get("text") or "").strip():
+            return
+        if action == "recall":
+            self.steering.pop(message_id, None)
+        self.held = [item for item in self.held
+                     if not (item.get("kind") == "message_revision" and item.get("messageID") == message_id)]
+        for index, item in enumerate(self.held):
+            if item.get("kind") == "message" and item.get("messageID") == message_id:
+                if action == "recall":
+                    del self.held[index]
+                else:
+                    item["text"] = event["text"]
+                return
+        self.held.append(event)
+
+    def steer(self, event):
+        """The maintainer wants a held message in the turn Claude is working on (bridge 6, reasons 7).
+
+        A channel message mid-turn would be marked untrusted, so uTerm types it into the
+        terminal instead; only this side knows whether that is safe now. Busy with the main
+        turn: take it out of the held ones and tell uTerm to type it ("steer"); uTerm checks again
+        right before each keypress and says what it did ("message_steer_result"). Otherwise keep it
+        held and say why ("blocked" + reason): "prompt" (waiting / blocked: keypresses would land in
+        that prompt), "attachments" (cannot be typed), "pickup" (just handed Claude the message
+        before, its turn is about to start), "unknown". Ready, or no longer held: it goes out (or
+        went out) as usual.
+        """
+        message_id = event.get("messageID") or ""
+        index = next((i for i, item in enumerate(self.held)
+                      if item.get("kind") == "message" and item.get("messageID") == message_id), None)
+        if not message_id or index is None or self.probe.is_ready(self.delivered_at):
+            return
+        reason = self.probe.steer_block_reason(self.held[index])
+        post = {"kind": "steer", "replyTo": message_id, "status": "blocked" if reason else "steer"}
+        if reason:
+            post["reason"] = reason
+        try:
+            self.transport.post(post)
+        except (BridgeError, OSError) as error:
+            # uTerm never heard: the message stays held and goes out when the turn ends.
+            log("could not post a steer: %s" % error)
+            return
+        if not reason:
+            self.steering[message_id] = {"event": self.held.pop(index), "index": index, "since": time.time()}
+
+    def steer_result(self, event):
+        """What uTerm did with a message it was asked to type (bridge 7).
+
+        "kept": it typed nothing (a prompt came up, Claude's status changed): the message is held
+        again where it was and goes out when the turn ends. "sent": typed and Enter pressed.
+        "pasted": typed, but Enter was not pressed (the state changed in between): the text waits
+        in the input box for the maintainer, watched in the transcript (`watch_steers`).
+        """
+        message_id = event.get("messageID") or ""
+        entry = self.steering.get(message_id)
+        if not entry:
+            return
+        action = event.get("action")
+        if action == "kept":
+            del self.steering[message_id]
+            self.held.insert(min(entry["index"], len(self.held)), entry["event"])
+        elif action == "sent":
+            del self.steering[message_id]
+
+    def watch_steers(self):
+        """Tell uTerm ("read") when a steered message shows up in the transcript as the maintainer's words.
+
+        For one left in the input box this is how uTerm learns that the maintainer sent it there,
+        and stops holding back further typing into the terminal.
+        """
+        if not self.steering or self.transport is None:
+            return
+        now = time.time()
+        for message_id in [m for m, e in self.steering.items() if now - e["since"] > STEER_WATCH_LIMIT_SECONDS]:
+            del self.steering[message_id]
+        found = self.probe.find_submitted_steers(self.steering) if self.steering else set()
+        if not found:
+            return
+        for message_id in found:
+            self.steering.pop(message_id, None)
+        self.post_receipt(sorted(found), "read")
+
+    def deliver_revision(self, event):
+        meta = self.base_meta(event)
+        message_id = meta.get("message_id", "")
+        if event.get("action") == "recall":
+            meta["event_kind"] = "message_recall"
+            content = ("[message-recalled] message_id=%s\n"
+                       "The maintainer withdrew their earlier message %s. Disregard it." % (message_id, message_id))
+        else:
+            meta["event_kind"] = "message_edit"
+            text = (event.get("text") or "").replace("```", "'''")
+            content = ("[message-edited] message_id=%s\n"
+                       "The maintainer changed their earlier message %s. This is what they meant:\n"
+                       "```\n%s\n```" % (message_id, message_id, text))
+        self.notify("notifications/claude/channel", {"content": content, "meta": meta})
+
+    def base_meta(self, event):
+        meta = {"chat_id": meta_value(self.transport_console_id()), "user": "maintainer",
+                "ts": meta_value(event.get("sentAt") or now_iso())}
+        if event.get("messageID"):
+            meta["message_id"] = meta_value(event["messageID"])
+        return meta
+
+    def transport_console_id(self):
+        return getattr(self.transport, "console_id", "") or "uterm"
+
+    def deliver_message(self, event):
+        meta = self.base_meta(event)
+        meta["event_kind"] = "message"
+        others = []
+        image_index = 0
+        for attachment in event.get("attachments") or []:
+            if attachment.get("kind") in IMAGE_KINDS:
+                try:
+                    path = self.download(attachment.get("id", ""), attachment.get("name"))
+                except (BridgeError, OSError) as error:
+                    log("image download failed: %s" % error)
+                    others.append(attachment)
+                    continue
+                image_index += 1
+                key = "image_path" if image_index == 1 else "image_path_%d" % image_index
+                meta[key] = meta_value(path)
+            else:
+                others.append(attachment)
+        if others:
+            meta["attachment_count"] = str(len(others))
+            meta["attachments"] = meta_value("; ".join(
+                "%s (%s, %s, id %s)" % (safe_name(a.get("name", "")), a.get("mime", ""),
+                                         human_size(a.get("size", 0)), a.get("id", ""))
+                for a in others))
+        self.notify("notifications/claude/channel", {"content": event.get("text") or "", "meta": meta})
+        if event.get("messageID"):
+            self.post_receipt([event["messageID"]], "read")
+
+    def post_receipt(self, message_ids, state):
+        """Read receipts in the chat ("queued" while Claude is busy, "read" once handed over). Best effort:
+        an older app ignores the kind, and a failed post must not stop the delivery."""
+        if self.transport is None:
+            return
+        try:
+            self.transport.post({"kind": "receipt", "receipt": {"messageIDs": message_ids, "state": state}})
+        except (BridgeError, OSError) as error:
+            log("could not post a receipt: %s" % error)
+
+    def flush_held(self):
+        """Deliver held messages one turn at a time while Claude is at the prompt.
+
+        Button presses on the same card made in a row go out together, as one turn.
+        """
+        while self.held and self.probe.is_ready(self.delivered_at):
+            first = self.held.pop(0)
+            if first.get("kind") == "plan_action":
+                batch = [first]
+                while (self.held and self.held[0].get("kind") == "plan_action"
+                       and self.held[0].get("planID") == first.get("planID")):
+                    batch.append(self.held.pop(0))
+                sent = self.deliver_plan_actions(batch)
+            elif first.get("kind") == "message_revision":
+                self.deliver_revision(first)
+                sent = True
+            else:
+                self.deliver_message(first)
+                sent = True
+            if sent and self.probe.session_record() is not None:
+                self.delivered_at = time.time()
+
+    def deliver_plan_actions(self, events):
+        lines, edits, actions, delivered = [], [], [], []
+        plan_id = events[0].get("planID") or ""
+        for event in events:
+            action = event.get("action")
+            key = event.get("itemKey") or ""
+            if action not in ("approve", "skip", "edit", "choose") or not key or not plan_id:
+                continue
+            press = "%s %s" % (action, key)
+            if action == "choose":
+                option = event.get("option") or ""
+                if not is_plan_key(option):
+                    continue
+                press += " option=%s" % option
+            lines.append("[plan-action] %s plan=%s" % (press, plan_id))
+            actions.append(press)
+            delivered.append(event)
+            if action == "edit" and event.get("text"):
+                edits.append("New wording for %s:\n```\n%s\n```" % (key, event["text"].replace("```", "'''")))
+        if not lines:
+            return False
+        first = delivered[0]
+        meta = self.base_meta(first)
+        # Every press has its own id; the card's message id goes in card_id.
+        meta.pop("message_id", None)
+        meta.update({"event_kind": "plan_action", "plan_id": meta_value(plan_id),
+                     "message_id": meta_value(first.get("actionID") or ""),
+                     "card_id": meta_value(first.get("messageID") or ""),
+                     "actions": meta_value(", ".join(actions))})
+        if len(delivered) == 1:
+            only = delivered[0]
+            meta.update({"item_key": meta_value(only.get("itemKey") or ""), "action": only.get("action"),
+                         "action_id": meta_value(only.get("actionID") or "")})
+            if only.get("action") == "choose":
+                meta["option"] = meta_value(only.get("option") or "")
+        content = "\n".join(lines) + ("\n\n" + "\n\n".join(edits) if edits else "")
+        self.notify("notifications/claude/channel", {"content": content, "meta": meta})
+        return True
+
+
+# ---------------------------------------------------------------------------
+# MCP server
+# ---------------------------------------------------------------------------
+
+class Bridge:
+    def __init__(self, transport, inbox, out=None, dormant=False):
+        # 休眠：控制台目录的本地配置里登记的那份（只为让 Claude Code 启动时认得这个名字）。控制台自己起的会话
+        # 用 --mcp-config 里同名的那份顶掉它；普通会话起到的是这份：不声明 channel、没有工具、不连 uTerm。
+        self.dormant = dormant
         self.transport = transport
         self.inbox = inbox
         self.out = out or sys.stdout
@@ -692,6 +1055,64 @@ class Bridge:
         self.started = False
         self.stopping = threading.Event()
         self.state_dir = os.path.dirname(os.path.abspath(inbox)) if inbox else ""
+        self.probe = ClaudeSessionProbe()
+        self.inbound = InboundDispatcher(transport, self.probe, self.notify, self.download)
+
+    @property
+    def held(self):
+        return self.inbound.held
+
+    @held.setter
+    def held(self, value):
+        self.inbound.held = value
+
+    @property
+    def delivered_at(self):
+        return self.inbound.delivered_at
+
+    @delivered_at.setter
+    def delivered_at(self, value):
+        self.inbound.delivered_at = value
+
+    @property
+    def pending_compact(self):
+        return self.inbound.pending_compact
+
+    @pending_compact.setter
+    def pending_compact(self, value):
+        self.inbound.pending_compact = value
+
+    @property
+    def steering(self):
+        return self.inbound.steering
+
+    @steering.setter
+    def steering(self, value):
+        self.inbound.steering = value
+
+    @property
+    def session_record(self):
+        return self.probe.session_record
+
+    @session_record.setter
+    def session_record(self, value):
+        self.probe.session_record = value
+
+    @property
+    def turn_ended_at(self):
+        return self.probe.turn_ended_at
+
+    @turn_ended_at.setter
+    def turn_ended_at(self, value):
+        self.probe.turn_ended_at = value
+
+    @property
+    def submitted_steers(self):
+        return self.probe.submitted_steers
+
+    @submitted_steers.setter
+    def submitted_steers(self, value):
+        self.probe.submitted_steers = value
 
     # -- output ------------------------------------------------------------
 
@@ -858,38 +1279,10 @@ class Bridge:
         Typing /compact mid-turn would queue it behind the running turn at best, so this needs the
         session status; without it (an older Claude Code) Claude has to ask the maintainer instead.
         """
-        keep = compact_keep(args.get("keep"))
-        if self.session_record() is None:
-            raise BridgeError("cannot tell when this session is idle (no session status); "
-                              "ask the maintainer to run /compact instead")
-        self.pending_compact = (keep, time.time())
-        return ("compaction requested: uTerm will type `/compact %s` into this session's terminal once this "
-                "turn ends. End the turn now and do not start other work in it." % keep)
+        return self.inbound.request_compact(compact_keep(args.get("keep")))
 
     def flush_compact(self):
-        """Hand a requested /compact to uTerm once the turn that asked for it has ended.
-
-        Messages and presses held for Claude go first (they are the maintainer's turns); the
-        compaction waits until Claude is back at the prompt after them.
-        """
-        if not self.pending_compact or self.held or self.transport is None:
-            return
-        keep, requested_at = self.pending_compact
-        record = self.session_record()
-        if not record or record.get("status") not in READY_STATUSES:
-            return
-        changed = record.get("statusUpdatedAt")
-        changed = changed / 1000.0 if isinstance(changed, (int, float)) else None
-        since = max(requested_at, self.delivered_at or 0)
-        if changed is None or changed <= since:
-            return  # still the status from before the request (or before the last delivery)
-        self.pending_compact = None
-        try:
-            self.transport.post({"kind": "compact", "text": keep})
-        except (BridgeError, OSError) as error:
-            log("could not hand /compact to uTerm: %s" % error)
-            return
-        self.delivered_at = time.time()
+        self.inbound.flush_compact()
 
     def download(self, attachment_id, name=None):
         if not attachment_id or not all(c.isalnum() or c == "-" for c in attachment_id):
@@ -949,18 +1342,15 @@ class Bridge:
                         log("connected (%s)" % self.transport.name)
                     greeted = True
                     reported_session = session
-                if self.held or self.pending_compact:
-                    wait = HOLD_POLL_SECONDS
-                else:
-                    wait = STEER_WATCH_SECONDS if self.steering else POLL_SECONDS
+                wait = self.inbound.poll_wait()
                 result = self.transport.poll(cursor, wait)
                 events = result.get("events") or []
                 if events:
-                    self.deliver_batch(events)
+                    self.inbound.deliver_batch(events)
                 cursor = int(result.get("cursor", cursor))
-                self.flush_held()
-                self.flush_compact()
-                self.watch_steers()
+                self.inbound.flush_held()
+                self.inbound.flush_compact()
+                self.inbound.watch_steers()
                 backoff = 1.0
             except (BridgeError, OSError, ValueError) as error:
                 if greeted:
@@ -970,293 +1360,22 @@ class Bridge:
                 backoff = min(backoff * 2, 15.0)
 
     def deliver(self, event):
-        self.deliver_batch([event])
+        self.inbound.deliver(event)
 
     def deliver_batch(self, events):
-        queued_messages = []
-        for event in events:
-            kind = event.get("kind")
-            if kind in ("message", "plan_action"):
-                self.held.append(event)
-                if kind == "message" and event.get("messageID"):
-                    queued_messages.append(event)
-            elif kind == "message_revision":
-                self.apply_revision(event)
-            elif kind == "message_steer":
-                self.steer(event)
-            elif kind == "message_steer_result":
-                self.steer_result(event)
-            elif kind == "permission_verdict":
-                request_id = event.get("requestID") or ""
-                behavior = event.get("behavior")
-                if behavior in ("allow", "deny") and request_id:
-                    self.notify("notifications/claude/channel/permission",
-                                {"request_id": request_id, "behavior": behavior})
-            # Unknown kinds from a newer app are skipped.
-        self.flush_held()
-        # Still held: Claude is busy (or an earlier event in this poll just started a turn).
-        # Tell the chat once, so the maintainer knows it waits for this turn to end.
-        held_ids = {id(item) for item in self.held}
-        still_held = [event["messageID"] for event in queued_messages if id(event) in held_ids]
-        if still_held:
-            self.post_receipt(still_held, "queued")
+        self.inbound.deliver_batch(events)
 
     def apply_revision(self, event):
-        """The maintainer edited or recalled a message (bridge 5).
-
-        Still held here: change it in place, so Claude only ever sees the final text (or
-        nothing). Already handed over: hold a notice for Claude's next turn. A notice for
-        the same message that has not gone out yet is replaced by the newer one.
-        """
-        message_id = event.get("messageID") or ""
-        action = event.get("action")
-        if not message_id or action not in ("edit", "recall"):
-            return
-        if action == "edit" and not (event.get("text") or "").strip():
-            return
-        if action == "recall":
-            self.steering.pop(message_id, None)
-        self.held = [item for item in self.held
-                     if not (item.get("kind") == "message_revision" and item.get("messageID") == message_id)]
-        for index, item in enumerate(self.held):
-            if item.get("kind") == "message" and item.get("messageID") == message_id:
-                if action == "recall":
-                    del self.held[index]
-                else:
-                    item["text"] = event["text"]
-                return
-        self.held.append(event)
-
-    def steer(self, event):
-        """The maintainer wants a held message in the turn Claude is working on (bridge 6, reasons 7).
-
-        A channel message mid-turn would be marked untrusted, so uTerm types it into the
-        terminal instead; only this side knows whether that is safe now. Busy with the main
-        turn: take it out of the held ones and tell uTerm to type it ("steer"); uTerm checks again
-        right before each keypress and says what it did ("message_steer_result"). Otherwise keep it
-        held and say why ("blocked" + reason): "prompt" (waiting / blocked: keypresses would land in
-        that prompt), "attachments" (cannot be typed), "pickup" (just handed Claude the message
-        before, its turn is about to start), "unknown". Ready, or no longer held: it goes out (or
-        went out) as usual.
-        """
-        message_id = event.get("messageID") or ""
-        index = next((i for i, item in enumerate(self.held)
-                      if item.get("kind") == "message" and item.get("messageID") == message_id), None)
-        if not message_id or index is None or self.claude_ready():
-            return
-        record = self.session_record()
-        status = record.get("status") if record else None
-        reason = None
-        if self.held[index].get("attachments"):
-            reason = "attachments"
-        elif status in ("waiting", "blocked"):
-            reason = "prompt"
-        elif status in READY_STATUSES:
-            reason = "pickup"
-        elif status != "busy":
-            reason = "unknown"
-        post = {"kind": "steer", "replyTo": message_id, "status": "blocked" if reason else "steer"}
-        if reason:
-            post["reason"] = reason
-        try:
-            self.transport.post(post)
-        except (BridgeError, OSError) as error:
-            # uTerm never heard: the message stays held and goes out when the turn ends.
-            log("could not post a steer: %s" % error)
-            return
-        if not reason:
-            self.steering[message_id] = {"event": self.held.pop(index), "index": index, "since": time.time()}
-
-    def steer_result(self, event):
-        """What uTerm did with a message it was asked to type (bridge 7).
-
-        "kept": it typed nothing (a prompt came up, Claude's status changed): the message is held
-        again where it was and goes out when the turn ends. "sent": typed and Enter pressed.
-        "pasted": typed, but Enter was not pressed (the state changed in between): the text waits
-        in the input box for the maintainer, watched in the transcript (`watch_steers`).
-        """
-        message_id = event.get("messageID") or ""
-        entry = self.steering.get(message_id)
-        if not entry:
-            return
-        action = event.get("action")
-        if action == "kept":
-            del self.steering[message_id]
-            self.held.insert(min(entry["index"], len(self.held)), entry["event"])
-        elif action == "sent":
-            del self.steering[message_id]
+        self.inbound.apply_revision(event)
 
     def watch_steers(self):
-        """Tell uTerm ("read") when a steered message shows up in the transcript as the maintainer's words.
-
-        For one left in the input box this is how uTerm learns that the maintainer sent it there,
-        and stops holding back further typing into the terminal.
-        """
-        if not self.steering or self.transport is None:
-            return
-        now = time.time()
-        for message_id in [m for m, e in self.steering.items() if now - e["since"] > STEER_WATCH_LIMIT_SECONDS]:
-            del self.steering[message_id]
-        record = self.session_record()
-        session = record.get("sessionId") if record else None
-        found = self.submitted_steers(session, list(self.steering)) if self.steering else set()
-        if not found:
-            return
-        for message_id in found:
-            self.steering.pop(message_id, None)
-        self.post_receipt(sorted(found), "read")
-
-    def deliver_revision(self, event):
-        meta = self.base_meta(event)
-        message_id = meta.get("message_id", "")
-        if event.get("action") == "recall":
-            meta["event_kind"] = "message_recall"
-            content = ("[message-recalled] message_id=%s\n"
-                       "The maintainer withdrew their earlier message %s. Disregard it." % (message_id, message_id))
-        else:
-            meta["event_kind"] = "message_edit"
-            text = (event.get("text") or "").replace("```", "'''")
-            content = ("[message-edited] message_id=%s\n"
-                       "The maintainer changed their earlier message %s. This is what they meant:\n"
-                       "```\n%s\n```" % (message_id, message_id, text))
-        self.notify("notifications/claude/channel", {"content": content, "meta": meta})
-
-    def base_meta(self, event):
-        meta = {"chat_id": meta_value(self.transport_console_id()), "user": "maintainer",
-                "ts": meta_value(event.get("sentAt") or now_iso())}
-        if event.get("messageID"):
-            meta["message_id"] = meta_value(event["messageID"])
-        return meta
-
-    def transport_console_id(self):
-        return getattr(self.transport, "console_id", "") or "uterm"
-
-    def deliver_message(self, event):
-        meta = self.base_meta(event)
-        meta["event_kind"] = "message"
-        others = []
-        image_index = 0
-        for attachment in event.get("attachments") or []:
-            if attachment.get("kind") in IMAGE_KINDS:
-                try:
-                    path = self.download(attachment.get("id", ""), attachment.get("name"))
-                except (BridgeError, OSError) as error:
-                    log("image download failed: %s" % error)
-                    others.append(attachment)
-                    continue
-                image_index += 1
-                key = "image_path" if image_index == 1 else "image_path_%d" % image_index
-                meta[key] = meta_value(path)
-            else:
-                others.append(attachment)
-        if others:
-            meta["attachment_count"] = str(len(others))
-            meta["attachments"] = meta_value("; ".join(
-                "%s (%s, %s, id %s)" % (safe_name(a.get("name", "")), a.get("mime", ""),
-                                         human_size(a.get("size", 0)), a.get("id", ""))
-                for a in others))
-        self.notify("notifications/claude/channel", {"content": event.get("text") or "", "meta": meta})
-        if event.get("messageID"):
-            self.post_receipt([event["messageID"]], "read")
-
-    def post_receipt(self, message_ids, state):
-        """Read receipts in the chat ("queued" while Claude is busy, "read" once handed over). Best effort:
-        an older app ignores the kind, and a failed post must not stop the delivery."""
-        if self.transport is None:
-            return
-        try:
-            self.transport.post({"kind": "receipt", "receipt": {"messageIDs": message_ids, "state": state}})
-        except (BridgeError, OSError) as error:
-            log("could not post a receipt: %s" % error)
+        self.inbound.watch_steers()
 
     def claude_ready(self):
-        """Whether a delivery now starts its own turn (see READY_STATUSES).
-
-        Unknown status (no session file, an older Claude Code) delivers at once,
-        as before. "busy" counts as ready when the main turn has ended and only
-        background subagents are running (`main_turn_ended_at`). After a delivery, the next one waits until Claude has taken it
-        (status changed since) or PICKUP_SECONDS have passed.
-        """
-        record = self.session_record()
-        status = record.get("status") if record else None
-        if not isinstance(status, str):
-            return True
-        if status in READY_STATUSES:
-            changed = record.get("statusUpdatedAt")
-            changed = changed / 1000.0 if isinstance(changed, (int, float)) else None
-        elif status == "busy":
-            # Busy may only mean background subagents: ready if the main turn has ended.
-            changed = self.turn_ended_at(record.get("sessionId"))
-            if changed is None:
-                return False
-        else:
-            return False
-        if self.delivered_at is None:
-            return True
-        if changed is not None and changed > self.delivered_at:
-            return True
-        return time.time() - self.delivered_at > PICKUP_SECONDS
+        return self.probe.is_ready(self.inbound.delivered_at)
 
     def flush_held(self):
-        """Deliver held messages one turn at a time while Claude is at the prompt.
-
-        Button presses on the same card made in a row go out together, as one turn.
-        """
-        while self.held and self.claude_ready():
-            first = self.held.pop(0)
-            if first.get("kind") == "plan_action":
-                batch = [first]
-                while (self.held and self.held[0].get("kind") == "plan_action"
-                       and self.held[0].get("planID") == first.get("planID")):
-                    batch.append(self.held.pop(0))
-                sent = self.deliver_plan_actions(batch)
-            elif first.get("kind") == "message_revision":
-                self.deliver_revision(first)
-                sent = True
-            else:
-                self.deliver_message(first)
-                sent = True
-            if sent and self.session_record() is not None:
-                self.delivered_at = time.time()
-
-    def deliver_plan_actions(self, events):
-        lines, edits, actions, delivered = [], [], [], []
-        plan_id = events[0].get("planID") or ""
-        for event in events:
-            action = event.get("action")
-            key = event.get("itemKey") or ""
-            if action not in ("approve", "skip", "edit", "choose") or not key or not plan_id:
-                continue
-            press = "%s %s" % (action, key)
-            if action == "choose":
-                option = event.get("option") or ""
-                if not is_plan_key(option):
-                    continue
-                press += " option=%s" % option
-            lines.append("[plan-action] %s plan=%s" % (press, plan_id))
-            actions.append(press)
-            delivered.append(event)
-            if action == "edit" and event.get("text"):
-                edits.append("New wording for %s:\n```\n%s\n```" % (key, event["text"].replace("```", "'''")))
-        if not lines:
-            return False
-        first = delivered[0]
-        meta = self.base_meta(first)
-        # Every press has its own id; the card's message id goes in card_id.
-        meta.pop("message_id", None)
-        meta.update({"event_kind": "plan_action", "plan_id": meta_value(plan_id),
-                     "message_id": meta_value(first.get("actionID") or ""),
-                     "card_id": meta_value(first.get("messageID") or ""),
-                     "actions": meta_value(", ".join(actions))})
-        if len(delivered) == 1:
-            only = delivered[0]
-            meta.update({"item_key": meta_value(only.get("itemKey") or ""), "action": only.get("action"),
-                         "action_id": meta_value(only.get("actionID") or "")})
-            if only.get("action") == "choose":
-                meta["option"] = meta_value(only.get("option") or "")
-        content = "\n".join(lines) + ("\n\n" + "\n\n".join(edits) if edits else "")
-        self.notify("notifications/claude/channel", {"content": content, "meta": meta})
-        return True
+        self.inbound.flush_held()
 
     # -- main loop ---------------------------------------------------------
 
