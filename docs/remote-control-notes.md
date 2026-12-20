@@ -39,7 +39,7 @@
 
 ## 4. 系统监控（「我的 Mac」详情）
 
-协议能力 `system-stats`，消息 92 `systemStatsSubscribe` / 93 `systemStats`。主控端有人在看才订阅，被控端每 2 秒采一次（`RemoteSystemSampler`）推过去；退订、断开就停。老 Mac 收到 92 会断开整条连接，只对声明了的发。
+协议能力 `system-stats`，消息 92 `systemStatsSubscribe` / 93 `systemStats`。被控端在远程控制开着时一直每 2 秒采一次、留最近 2 分钟的 CPU（`RemoteSystemRecorder`）；主控端有人在看才订阅，第一份带上整段曲线（`cpuHistory`），之后只推新的一份。老 Mac 收到 92 会断开整条连接，只对声明了的发。
 
 - **采样跑在带沙盒的远控进程里**（2026-12-20 探针）：`host_statistics` / `getloadavg` / 卷容量都放行；**网卡计数必须走 `IFMIB`**，`NET_RT_IFLIST2` 给沙盒进程只报低 32 位。CPU 计数是 32 位的，按绕回相减。
 - **看详情就会去连那台 Mac**（`RemoteSystemMonitor`，和窗口共用一条连接，走 `acquireClient` / `releaseClient`）：窗口最小化、被完全盖住、锁屏时放手。

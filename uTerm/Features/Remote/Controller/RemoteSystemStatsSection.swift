@@ -2,17 +2,12 @@ import AppKit
 import SwiftUI
 import UDesignKit
 
-/// 收一台 Mac 的系统指标：没连着就连上（和窗口共用一条连接），断了接着重连，任务取消就放手。
+/// 看一台 Mac 的系统指标：没连着就连上（和窗口共用一条连接），断了接着重连，任务取消就放手。
 @MainActor
 @Observable
 final class RemoteSystemMonitor {
-    /// 折线的长度：约 2 分钟。
-    static let historyLimit = 60
-
-    private(set) var stats: RemoteSystemStats?
-    /// CPU 占用，0…1，旧的在前。
-    private(set) var cpuHistory: [Double] = []
-    /// 上一次没连上的原因。
+    private(set) var feed: RemoteSystemStatsFeed?
+    /// 没连上的原因，连上就清掉。
     private(set) var failure: String?
     /// 连上了，但那台 Mac 上的 uTerm 还不会报系统指标。
     private(set) var macNeedsUpdate = false
@@ -20,20 +15,16 @@ final class RemoteSystemMonitor {
     /// 一直跑到任务取消。
     func run(_ mac: RemoteMacDirectory.Mac, directory: RemoteMacDirectory) async {
         let client = directory.acquireClient(for: mac)
-        let watcher = UUID()
-        client.watchSystemStats(watcher) { [weak self] in self?.receive($0) }
+        feed = client.systemStats
+        client.watchSystemStats(true)
         defer {
-            client.watchSystemStats(watcher, nil)
+            client.watchSystemStats(false)
             directory.releaseClient(macID: mac.id)
         }
 
         var failures = 0
         while !Task.isCancelled {
-            if client.state != .connected {
-                stats = nil
-                cpuHistory = []
-                if client.canAutoReconnect { await client.connect(quietly: true) }
-            }
+            if client.state != .connected, client.canAutoReconnect { await client.connect(quietly: true) }
             switch client.state {
             case .connected:
                 failure = nil
@@ -48,13 +39,6 @@ final class RemoteSystemMonitor {
             _ = await client.retryGate.wait(failures == 0 ? .seconds(1)
                 : RemoteReconnectPolicy.delay(failures: failures, outage: .zero, watched: true))
         }
-    }
-
-    func receive(_ stats: RemoteSystemStats) {
-        self.stats = stats
-        guard let cpu = stats.cpu else { return }
-        cpuHistory.append(cpu)
-        if cpuHistory.count > Self.historyLimit { cpuHistory.removeFirst() }
     }
 }
 
@@ -73,7 +57,9 @@ struct RemoteSystemStatsSection: View {
     }
 
     var body: some View {
-        RemoteSystemStatsView(monitor: monitor)
+        // 刚打开、还没接上时先用这台 Mac 上次的数。
+        RemoteSystemStatsView(feed: monitor.feed ?? directory.existingClient(macID: mac.id)?.systemStats,
+                              failure: monitor.failure, macNeedsUpdate: monitor.macNeedsUpdate)
             .background(WindowVisibilityReader { windowVisible = $0 })
             .task(id: Session(key: mac.publicKey, visible: windowVisible)) {
                 if windowVisible { await monitor.run(mac, directory: directory) }
@@ -108,25 +94,27 @@ private struct WindowVisibilityReader: NSViewRepresentable {
 
 /// CPU、内存、磁盘、网络四行。
 struct RemoteSystemStatsView: View {
-    let monitor: RemoteSystemMonitor
+    let feed: RemoteSystemStatsFeed?
+    var failure: String?
+    var macNeedsUpdate = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 6) {
                 Text("系统监控").tracking(0.5).accessibilityAddTraits(.isHeader)
                 Spacer(minLength: 0)
-                if let stats = monitor.stats {
+                if let stats = feed?.latest {
                     Text("已运行 \(UTermFormat.uptime(seconds: stats.uptime))", comment: "系统监控：开机到现在多久，如「2d 22h」")
                 }
             }
             .font(.system(size: 10.5))
             .foregroundStyle(UD.text3)
-            if monitor.macNeedsUpdate {
+            if macNeedsUpdate {
                 note(String(localized: "请将那台 Mac 上的 uTerm 更新到最新版。"))
-            } else if monitor.stats == nil, let failure = monitor.failure {
+            } else if let failure {
                 note(failure)
             } else {
-                metrics(monitor.stats)
+                metrics(feed?.latest)
             }
         }
     }
@@ -143,7 +131,7 @@ struct RemoteSystemStatsView: View {
     @ViewBuilder
     private func metrics(_ stats: RemoteSystemStats?) -> some View {
         row("CPU", detail: stats.map(Self.cpuDetail), fraction: stats?.cpu) {
-            Sparkline(samples: monitor.cpuHistory, color: UD.accent, capacity: RemoteSystemMonitor.historyLimit)
+            Sparkline(samples: feed?.cpuHistory ?? [], color: UD.accent, capacity: RemoteSystemStats.historyLimit)
                 .frame(height: 32)
                 .overlay(alignment: .bottom) { Rectangle().fill(UD.border).frame(height: 1) }
                 .accessibilityHidden(true)

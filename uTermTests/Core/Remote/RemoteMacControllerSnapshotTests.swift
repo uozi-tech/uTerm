@@ -100,17 +100,18 @@ final class RemoteMacControllerSnapshotTests: XCTestCase {
         let monitor = RemoteSystemMonitor()
         let run = Task { await monitor.run(mac, directory: directory) }
         defer { run.cancel() }
-        while monitor.stats == nil { try await Task.sleep(for: .milliseconds(20)) }
-        let real = try XCTUnwrap(monitor.stats)
+        while client.systemStats.latest == nil { try await Task.sleep(for: .milliseconds(20)) }
+        let real = try XCTUnwrap(client.systemStats.latest)
         for step in 0..<40 {
             var sample = real
+            sample.cpuHistory = nil
             sample.cpu = 0.35 + 0.25 * sin(Double(step) / 4)
-            monitor.receive(sample)
+            client.systemStats.receive(sample)
         }
         XCTAssertEqual(client.state, .connected)
         for dark in [false, true] {
             try await shoot("system-monitor", size: NSSize(width: 320, height: 260), dark: dark, into: dir) {
-                RemoteSystemStatsView(monitor: monitor).padding(20).background(UD.panel)
+                RemoteSystemStatsView(feed: client.systemStats).padding(20).background(UD.panel)
             }
             for (name, height) in [("my-macs-monitor", 660.0), ("my-macs-monitor-short", 400.0)] {
                 try await shoot(name, size: NSSize(width: 860, height: height), dark: dark, into: dir, settle: .seconds(2)) {

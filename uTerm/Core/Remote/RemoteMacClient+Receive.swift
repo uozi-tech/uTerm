@@ -155,7 +155,7 @@ extension RemoteMacClient {
             onWindowTopologyUpdate?(update)
         case .systemStats:
             guard let stats = try? RemoteJSON.decode(RemoteSystemStats.self, from: message.payload) else { return }
-            receiveSystemStats(stats)
+            systemStats.receive(stats)
         case .revokeSiblingResult:
             guard let result = try? RemoteJSON.decode(RemoteSiblingRevokeResult.self, from: message.payload),
                   let waiter = revokeWaiters.removeValue(forKey: result.requestID) else { return }

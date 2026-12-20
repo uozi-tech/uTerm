@@ -248,6 +248,7 @@ final class RemoteHostServer {
     /// 上次看到的 Code 标签页：变的只是标题、记录路径时并进节流（`codeTabPush`），别的马上推。
     @ObservationIgnored var observedCodeTabs: [RemoteCodeTabInfo]?
     @ObservationIgnored var codeTabPush: Task<Void, Never>?
+    @ObservationIgnored let systemRecorder = RemoteSystemRecorder()
 
     init(sessions: any RemoteHostSessions,
          identity: RemoteIdentityStore = RemoteIdentityStore(role: .controllers),
@@ -315,6 +316,7 @@ final class RemoteHostServer {
             listener.start(queue: DispatchQueue(label: "com.uozi.uTerm.remote.listener"))
             self.listener = listener
             startRDMAPortWatch()
+            if localFeatures.contains(RemoteFeature.systemStats) { systemRecorder.start() }
             // 监听失败后 listener 置空但 isRunning 仍为真，设置一变又会进来：旧的观察链靠代次作废，
             // 不然每进来一次多挂一条，每次变化推送 N 遍。
             observationGeneration &+= 1
@@ -353,6 +355,7 @@ final class RemoteHostServer {
         }
         serverRemotelyUnlocked = false
         stopRDMAPortWatch()
+        systemRecorder.stop()
         listener?.cancel()
         listener = nil
         port = nil

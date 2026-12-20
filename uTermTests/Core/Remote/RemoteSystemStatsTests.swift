@@ -45,31 +45,75 @@ final class RemoteSystemStatsTests: XCTestCase {
 
     // MARK: - 端到端
 
-    func test_monitor_connects_receives_reconnects_and_lets_go() async throws {
+    /// 打开就是整段曲线；断线重连、关掉再打开都不从空白攒起。
+    func test_curve_is_there_at_once_and_survives_reconnecting_and_reopening() async throws {
         let rig = try await makeRig()
         defer { rig.server.stop() }
+        let recorded = await waitUntil { rig.server.systemRecorder.cpuHistory.count >= 2 }
+        XCTAssertTrue(recorded, "没人看也在记")
+        let feed = rig.directory.client(for: rig.mac).systemStats
         let monitor = RemoteSystemMonitor()
         let run = Task { await monitor.run(rig.mac, directory: rig.directory) }
         defer { run.cancel() }
 
-        let arrived = await waitUntil { monitor.stats != nil }
+        let arrived = await waitUntil { feed.latest != nil }
         XCTAssertTrue(arrived, "\(monitor.failure ?? "没有失败原因")")
-        XCTAssertNotNil(monitor.stats?.cpu, "第一份就是全的")
-        XCTAssertNotNil(monitor.stats?.received)
-        XCTAssertEqual(monitor.cpuHistory.count, 1)
-        let more = await waitUntil { monitor.cpuHistory.count >= 2 }
+        XCTAssertGreaterThanOrEqual(feed.cpuHistory.count, 2, "第一份就带上整段曲线")
+        XCTAssertEqual(feed.cpuHistory, Array(rig.server.systemRecorder.cpuHistory.prefix(feed.cpuHistory.count)))
+        XCTAssertNotNil(feed.latest?.cpu)
+        XCTAssertNotNil(feed.latest?.received)
+        XCTAssertNotNil(feed.latest?.diskAvailable)
+        let first = feed.cpuHistory.count
+        let more = await waitUntil { feed.cpuHistory.count > first }
         XCTAssertTrue(more, "订阅期间一直推")
 
         for connection in rig.server.connections.values { connection.close() }
-        let cleared = await waitUntil { monitor.stats == nil }
-        XCTAssertTrue(cleared, "断了不留旧数")
-        let back = await waitUntil { monitor.stats != nil }
-        XCTAssertTrue(back, "重连后自动重新订阅：\(monitor.failure ?? "")")
+        let dropped = await waitUntil { rig.server.authorizedConnectionCount == 0 }
+        XCTAssertTrue(dropped)
+        XCTAssertGreaterThan(feed.cpuHistory.count, first, "重连期间留着上次的")
+        let second = feed.cpuHistory.count
+        let resumed = await waitUntil { feed.cpuHistory.count > second }
+        XCTAssertTrue(resumed, "重连后自动重新订阅：\(monitor.failure ?? "")")
 
         run.cancel()
         await run.value
         let released = await waitUntil { rig.server.authorizedConnectionCount == 0 }
         XCTAssertTrue(released, "没有别的窗口在用，详情关掉就断开")
+        let closed = feed.cpuHistory.count
+        let kept = await waitUntil { rig.server.systemRecorder.cpuHistory.count > closed }
+        XCTAssertTrue(kept)
+
+        let reopened = RemoteSystemMonitor()
+        let again = Task { await reopened.run(rig.mac, directory: rig.directory) }
+        defer { again.cancel() }
+        let caughtUp = await waitUntil(1) { feed.cpuHistory.count > closed }
+        XCTAssertTrue(caughtUp, "关着的那段也补上了，不用等下一拍")
+        XCTAssertTrue(reopened.feed === feed)
+    }
+
+    func test_recorder_keeps_two_minutes_and_starts_over_after_sleep() async {
+        let recorder = RemoteSystemRecorder()
+        var got: [RemoteSystemStats] = []
+        let watcher = UUID()
+        var sampler = RemoteSystemSampler()
+        var stats = sampler.sample()
+        let start = ContinuousClock.now
+        for step in 0..<70 {
+            stats.cpu = Double(step) / 100
+            recorder.record(stats, at: start + RemoteSystemStats.interval * step)
+        }
+        XCTAssertEqual(recorder.cpuHistory.count, RemoteSystemStats.historyLimit)
+        XCTAssertEqual(recorder.cpuHistory.last, 0.69)
+        recorder.watch(watcher) { got.append($0) }
+        XCTAssertEqual(got.last?.cpuHistory, recorder.cpuHistory, "来看的马上拿到整段")
+        recorder.record(stats, at: start + RemoteSystemStats.interval * 70)
+        XCTAssertEqual(got.count, 2)
+        XCTAssertNil(got.last?.cpuHistory, "之后只推新的一份")
+        recorder.record(stats, at: start + .seconds(3600))
+        XCTAssertEqual(got.last?.cpuHistory, [0.69], "睡过一觉：从头来，看着的那边也换掉")
+        recorder.watch(watcher, nil)
+        recorder.record(stats, at: start + .seconds(3602))
+        XCTAssertEqual(got.count, 3)
     }
 
     func test_monitor_leaves_a_connection_other_windows_hold() async throws {
@@ -78,7 +122,7 @@ final class RemoteSystemStatsTests: XCTestCase {
         let client = rig.directory.acquireClient(for: rig.mac)
         let monitor = RemoteSystemMonitor()
         let run = Task { await monitor.run(rig.mac, directory: rig.directory) }
-        let arrived = await waitUntil { monitor.stats != nil }
+        let arrived = await waitUntil { client.systemStats.latest != nil }
         XCTAssertTrue(arrived, monitor.failure ?? "")
         run.cancel()
         await run.value
@@ -97,7 +141,7 @@ final class RemoteSystemStatsTests: XCTestCase {
         let client = try XCTUnwrap(rig.directory.existingClient(macID: rig.mac.id))
         XCTAssertFalse(client.supportsSystemStats)
         try await Task.sleep(for: .seconds(1))
-        XCTAssertNil(monitor.stats)
+        XCTAssertNil(client.systemStats.latest)
         XCTAssertTrue(monitor.macNeedsUpdate)
         XCTAssertEqual(client.state, .connected, "没发出去，老 Mac 不会断开连接")
     }

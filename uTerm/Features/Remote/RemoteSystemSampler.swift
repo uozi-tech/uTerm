@@ -5,8 +5,6 @@ import Foundation
 ///
 /// 跑在带沙盒的远控进程里，只用沙盒放行的接口（2026-12-20 探针逐项核过）。磁盘容量要读几毫秒到几十毫秒，别在主线程上调。
 nonisolated struct RemoteSystemSampler {
-    /// 磁盘容量变得慢、读得贵，隔这么久才重读。
-    private static let diskLifetime: Duration = .seconds(30)
     /// `mach_host_self()` 每调一次多一个端口引用，只取一次。
     private static let host = mach_host_self()
 
@@ -14,10 +12,11 @@ nonisolated struct RemoteSystemSampler {
     private var traffic: (received: UInt64, sent: UInt64, at: ContinuousClock.Instant)?
     private var disk: (available: UInt64, total: UInt64, at: ContinuousClock.Instant)?
 
-    mutating func sample() -> RemoteSystemStats {
+    /// 磁盘容量变得慢、读得贵：上次读的没超过 `diskLifetime` 就接着用。
+    mutating func sample(diskLifetime: Duration = .seconds(30)) -> RemoteSystemStats {
         let now = ContinuousClock.now
         let rates = networkRates(now: now)
-        refreshDisk(now: now)
+        refreshDisk(now: now, lifetime: diskLifetime)
         var load = 0.0
         let hasLoad = getloadavg(&load, 1) == 1
         return RemoteSystemStats(cpu: cpuUsage(), cores: ProcessInfo.processInfo.activeProcessorCount,
@@ -71,8 +70,8 @@ nonisolated struct RemoteSystemSampler {
 
     // MARK: - 磁盘
 
-    private mutating func refreshDisk(now: ContinuousClock.Instant) {
-        if let disk, now - disk.at < Self.diskLifetime { return }
+    private mutating func refreshDisk(now: ContinuousClock.Instant, lifetime: Duration) {
+        if let disk, now - disk.at < lifetime { return }
         let keys: Set<URLResourceKey> = [.volumeTotalCapacityKey, .volumeAvailableCapacityForImportantUsageKey,
                                          .volumeAvailableCapacityKey]
         guard let values = try? URL(fileURLWithPath: "/").resourceValues(forKeys: keys),
@@ -115,5 +114,59 @@ nonisolated struct RemoteSystemSampler {
             sent += row.ifmd_data.ifi_obytes
         }
         return (received, sent)
+    }
+}
+
+/// 被控端一直记着最近两分钟的 CPU：谁来看，第一份就带上整段曲线，不用从空白攒起。
+/// 没人看时每 2 秒也只是读几个计数（约 0.4 ms），磁盘容量十分钟才读一次。
+@MainActor
+final class RemoteSystemRecorder {
+    private(set) var cpuHistory: [Double] = []
+    private var latest: RemoteSystemStats?
+    private var recordedAt: ContinuousClock.Instant?
+    private var watchers: [UUID: (RemoteSystemStats) -> Void] = [:]
+    private var loop: Task<Void, Never>?
+
+    private var isWatched: Bool { !watchers.isEmpty }
+
+    func start() {
+        guard loop == nil else { return }
+        loop = Task.detached(priority: .utility) { [weak self] in
+            var sampler = RemoteSystemSampler()
+            // CPU 与网速要两次才算得出来：先垫一次。
+            _ = sampler.sample()
+            try? await Task.sleep(for: .milliseconds(500))
+            while !Task.isCancelled, let watched = await self?.isWatched {
+                await self?.record(sampler.sample(diskLifetime: watched ? .seconds(30) : .seconds(600)))
+                try? await Task.sleep(for: RemoteSystemStats.interval, tolerance: .milliseconds(200))
+            }
+        }
+    }
+
+    func stop() {
+        loop?.cancel()
+        loop = nil
+    }
+
+    /// 开始把指标交给 `send`，手上有的马上给；传 nil 就是不看了。
+    func watch(_ watcher: UUID, _ send: ((RemoteSystemStats) -> Void)?) {
+        watchers[watcher] = send
+        if let send, let latest { send(withHistory(latest)) }
+    }
+
+    func record(_ stats: RemoteSystemStats, at now: ContinuousClock.Instant = .now) {
+        // Mac 睡过、停过一阵：中间缺了一段，接在一起画就不对了，从头来。
+        let continues = recordedAt.map { now - $0 < RemoteSystemStats.interval * 5 } ?? false
+        if !continues { cpuHistory.removeAll() }
+        recordedAt = now
+        latest = stats
+        if let cpu = stats.cpu { cpuHistory = Array((cpuHistory + [cpu]).suffix(RemoteSystemStats.historyLimit)) }
+        for send in watchers.values { send(continues ? stats : withHistory(stats)) }
+    }
+
+    private func withHistory(_ stats: RemoteSystemStats) -> RemoteSystemStats {
+        var stats = stats
+        stats.cpuHistory = cpuHistory
+        return stats
     }
 }

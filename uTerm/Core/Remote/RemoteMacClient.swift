@@ -141,24 +141,21 @@ final class RemoteMacClient: Identifiable {
     }
     /// Mac 会推自己的系统指标（`system-stats`）。
     var supportsSystemStats: Bool { macFeatures.contains(RemoteFeature.systemStats) }
-    /// 在看系统指标的界面。有人看才让 Mac 采样，重连后自动重新订阅。
-    @ObservationIgnored private var systemStatsWatchers: [UUID: @MainActor (RemoteSystemStats) -> Void] = [:]
+    /// 这台 Mac 的系统指标，断开后留着上次的。
+    let systemStats = RemoteSystemStatsFeed()
+    /// 有几处界面在看系统指标。有人看才让 Mac 推，重连后自动重新订阅。
+    @ObservationIgnored private var systemStatsWatchers = 0
 
-    /// 开始看这台 Mac 的系统指标；`handler` 传 nil 就是不看了。
-    func watchSystemStats(_ watcher: UUID, _ handler: (@MainActor (RemoteSystemStats) -> Void)?) {
-        let wasWatched = !systemStatsWatchers.isEmpty
-        systemStatsWatchers[watcher] = handler
-        if wasWatched == systemStatsWatchers.isEmpty { sendSystemStatsSubscription() }
+    /// 开始 / 不再看这台 Mac 的系统指标，要成对调。
+    func watchSystemStats(_ watching: Bool) {
+        systemStatsWatchers += watching ? 1 : -1
+        if systemStatsWatchers == (watching ? 1 : 0) { sendSystemStatsSubscription() }
     }
 
     private func sendSystemStatsSubscription() {
         guard state == .connected, let link, supportsSystemStats else { return }
-        let request = RemoteSystemStatsSubscribe(enabled: !systemStatsWatchers.isEmpty)
+        let request = RemoteSystemStatsSubscribe(enabled: systemStatsWatchers > 0)
         link.send(RemoteMessage(.systemStatsSubscribe, payload: RemoteJSON.encode(request)))
-    }
-
-    func receiveSystemStats(_ stats: RemoteSystemStats) {
-        for handler in systemStatsWatchers.values { handler(stats) }
     }
 
     /// Mac 能把声音传过来（认得 `desktopAudio`）。
@@ -877,7 +874,7 @@ final class RemoteMacClient: Identifiable {
                 link?.send(RemoteMessage(.desktopWindowTopologySubscribe,
                                          payload: RemoteJSON.encode(RemoteDesktopWindowTopologySubscribe(enabled: true))))
             }
-            if !systemStatsWatchers.isEmpty { sendSystemStatsSubscription() }
+            if systemStatsWatchers > 0 { sendSystemStatsSubscription() }
             resumeOutcome()
             // 一个标签把连接接回来了：同一台 Mac 的其它标签与桌面流还睡在各自的退避里（没人看的最长一分钟），
             // 叫醒它们在这条现成的连接上接入，不必各自再等、再建连。

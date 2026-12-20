@@ -1,4 +1,5 @@
 import Foundation
+import Observation
 
 /// 主控端 → Mac：开始 / 停止推系统指标（92 号消息）。
 nonisolated struct RemoteSystemStatsSubscribe: Codable, Equatable, Sendable {
@@ -8,6 +9,8 @@ nonisolated struct RemoteSystemStatsSubscribe: Codable, Equatable, Sendable {
 /// Mac → 主控端：这台 Mac 此刻的系统指标（93 号消息），订阅期间每 `interval` 一份。读不到的项为 nil。
 nonisolated struct RemoteSystemStats: Codable, Equatable, Sendable {
     static let interval: Duration = .seconds(2)
+    /// CPU 曲线留几个点：约 2 分钟。
+    static let historyLimit = 60
 
     /// 全部核心合计的占用，0…1。
     var cpu: Double?
@@ -25,6 +28,8 @@ nonisolated struct RemoteSystemStats: Codable, Equatable, Sendable {
     var sent: Double?
     /// 开机到现在的秒数（含睡眠）。
     var uptime: Double
+    /// 最近两分钟的 CPU 占用（含这一份），旧的在前。只有订阅后的第一份、或曲线从头来过时才带。
+    var cpuHistory: [Double]?
 
     var memoryFraction: Double? { memoryUsed.flatMap { Self.fraction($0, of: memoryTotal) } }
 
@@ -35,5 +40,19 @@ nonisolated struct RemoteSystemStats: Codable, Equatable, Sendable {
 
     private static func fraction(_ part: UInt64, of total: UInt64) -> Double? {
         total > 0 ? min(1, Double(part) / Double(total)) : nil
+    }
+}
+
+/// 主控端收到的一台 Mac 的系统指标。跟着 `RemoteMacClient` 走：关掉详情再打开，先显示上次的，连上后马上换成新的。
+@MainActor
+@Observable
+final class RemoteSystemStatsFeed {
+    private(set) var latest: RemoteSystemStats?
+    /// CPU 占用，0…1，旧的在前。
+    private(set) var cpuHistory: [Double] = []
+
+    func receive(_ stats: RemoteSystemStats) {
+        latest = stats
+        cpuHistory = Array((stats.cpuHistory ?? cpuHistory + [stats.cpu].compactMap(\.self)).suffix(RemoteSystemStats.historyLimit))
     }
 }
