@@ -630,6 +630,14 @@ class MarkdownDocumentView: NSView {
         setNeedsDraw()
     }
 
+    /// 松手时：从嵌入槽（聊天里的卡片）按下、选中的只有占位那张图，就放掉。那样的选区没有字、也不画底色（核心补丁 0007），
+    /// 留着的话看不见，下一次单击却只用来取消它，右键也没有菜单。
+    fileprivate func dropSlotSelection(from down: NSPoint) {
+        guard hasSelection, slots.sourceOffset(atY: down.y) != nil, (selectedText ?? "").isEmpty else { return }
+        mdcore_select_none(ctx)
+        setNeedsDraw()
+    }
+
     fileprivate func updatePointerShape(at point: NSPoint) {
         guard hasDocument else { return }
         hoverCode(at: point)
@@ -1200,6 +1208,7 @@ private final class DocumentPageArea: NSView {
             downLink = nil
             downArt = nil
         }
+        if let down = downPoint { owner?.dropSlotSelection(from: down) }
         guard let down = downPoint, abs(point.x - down.x) + abs(point.y - down.y) < 3, event.clickCount == 1 else { return }
         if let link = downLink {
             owner?.onLink?(link)

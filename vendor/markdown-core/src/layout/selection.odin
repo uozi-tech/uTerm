@@ -296,6 +296,21 @@ selected_part :: proc(para: ^Para, b: ^document.Block, block: int, line: Line, f
 	return start, end, start < end
 }
 
+// uTerm patch #7: the address of an image that only holds the place of a
+// view of the host (`MarkdownDocumentSlot`): the page draws nothing there.
+@(private)
+HOST_VIEW_ADDRESS :: "uterm-slot:"
+
+// uTerm patch #7: the bytes from `start` to `end` of a paragraph are the
+// image of a view of the host. It gets no highlight: the color would show
+// around the corners of the view, or over it where the view is below.
+@(private)
+host_view_at :: proc(l: ^Layout, para: ^Para, start, end: int) -> bool {
+	span := document.span_at(para.src, start)
+	target, has := document.image_target(l.doc, span^)
+	return has && span.end >= end && strings.has_prefix(target.address, HOST_VIEW_ADDRESS)
+}
+
 // Makes the highlight quads of the selection between y0 and y1 (points).
 selection_quads :: proc(l: ^Layout, s: document.Selection, y0, y1: f64, scale: f32, origin_y: f64, out: ^[dynamic]base.Quad) {
 	from, to, ok := document.selection_range(s)
@@ -337,6 +352,9 @@ selection_quads :: proc(l: ^Layout, s: document.Selection, y0, y1: f64, scale: f
 					continue // a long block: only its lines in the range
 				}
 				start, end := selected_part(para, b, block, line, from, to) or_continue
+				if b.pictured && host_view_at(l, para, start, end) {
+					continue
+				}
 				line = shaped_line(l, p, i)^
 				x1 := text.line_x_for_index(line.line, start - para.base)
 				x2 := text.line_x_for_index(line.line, end - para.base)

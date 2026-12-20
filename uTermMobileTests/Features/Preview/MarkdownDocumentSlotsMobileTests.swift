@@ -165,6 +165,35 @@ final class MarkdownDocumentSlotsMobileTests: XCTestCase {
         XCTAssertGreaterThan(index, 0)
     }
 
+    /// 选区盖过槽时，槽那一块不铺选中的底色。iOS 的画布在槽上面，铺了的话整张卡片都蒙上一层（2026-12-20 用户在 Mac 上报）。
+    func testSelectionDoesNotPaintOverTheSlot() async throws {
+        let state = SlotState()
+        state.heights = ["a": 90]
+        let source = Source(state: state)
+        let (view, window) = makeView()
+        defer { window.isHidden = true }
+        view.canvasLayer.framebufferOnly = false
+        view.canvasLayer.keepsLastDrawable = true
+        view.slotSource = source
+        view.setMarkdown("槽上面的字 Alpha。\n\n" + MarkdownDocumentSlot.markdown(id: "a") + "\n\n槽下面的字 Omega。\n",
+                         isNewDocument: true, scrollsToEnd: false)
+        await waitUntil { view.liveSlotIDsForTesting.contains("a") }
+        let slot = try XCTUnwrap(view.slotFramesForTesting["a"])
+        func painted(_ rect: CGRect) -> Double? {
+            guard view.frameIsCurrent, let shot = MetalShot(view.canvasLayer) else { return nil }
+            let scale = CGFloat(shot.width) / view.bounds.width, top = view.scrollViewForTesting.contentOffset.y
+            let rows = max(0, Int((rect.minY - top) * scale))..<min(shot.height, Int((rect.maxY - top) * scale))
+            let columns = max(0, Int(rect.minX * scale))..<min(shot.width, Int(rect.maxX * scale))
+            let count = rows.reduce(0) { sum, y in sum + columns.count(where: { shot.alpha($0, y) > 0 }) }
+            return Double(count) / Double(max(rows.count * columns.count, 1))
+        }
+        view.selectAll(nil)
+        let text = CGRect(x: slot.minX, y: slot.minY - 60, width: 100, height: 60)
+        await waitUntil { (painted(text) ?? 0) > 0.3 }
+        XCTAssertGreaterThan(try XCTUnwrap(painted(text)), 0.3, "字的选中底色没画，用例不作数")
+        XCTAssertEqual(try XCTUnwrap(painted(slot.insetBy(dx: 0, dy: -3))), 0, "槽上蒙了选中的底色")
+    }
+
     // MARK: 重用
 
     /// 会重用的一种（`r…`，自己不带状态）和不重用的一种（`s…`，带 `@State` 的展开）。

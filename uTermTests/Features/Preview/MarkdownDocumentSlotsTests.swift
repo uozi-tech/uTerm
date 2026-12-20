@@ -200,6 +200,86 @@ final class MarkdownDocumentSlotsTests: XCTestCase {
         XCTAssertFalse(copied.contains("按我"), copied)
     }
 
+    /// 选区盖过槽时，槽那一块不铺选中的底色：槽里是卡片，底色会从圆角和上下的缝里露出一圈（2026-12-20 用户报）。
+    func testSelectionDoesNotPaintBehindTheSlot() async throws {
+        let state = SlotState()
+        state.heights = ["a": 90]
+        let source = Source(state: state)
+        let (view, window) = makeView(size: NSSize(width: 620, height: 600))
+        defer { window.orderOut(nil) }
+        view.canvasLayer.framebufferOnly = false
+        view.canvasLayer.keepsLastDrawable = true
+        view.slotSource = source
+        view.setMarkdown("槽上面的字 Alpha。\n\n" + MarkdownDocumentSlot.markdown(id: "a") + "\n\n槽下面的字 Omega。\n",
+                         isNewDocument: true, scrollsToEnd: false)
+        await waitUntil { view.liveSlotIDsForTesting.contains("a") }
+        let slot = try XCTUnwrap(view.slotFramesForTesting["a"])
+        view.selectAll(nil)
+        // 字的底色画出来了（字的行里不透明的比光有字时多得多），这一帧才算数。
+        let text = NSRect(x: slot.minX, y: slot.minY - 60, width: 100, height: 60)
+        await waitUntil { (Self.paintedFraction(view, in: text) ?? 0) > 0.3 }
+        XCTAssertGreaterThan(try XCTUnwrap(Self.paintedFraction(view, in: text)), 0.3, "字的选中底色没画，用例不作数")
+        XCTAssertEqual(try XCTUnwrap(Self.paintedFraction(view, in: slot.insetBy(dx: 0, dy: -3))), 0, "槽的四周露出了选中的底色")
+    }
+
+    /// 连点、按着拖过卡片里没有控件的地方：松手后不留选区（没有字可拷，留着的话下一次单击只用来取消它、右键也没有菜单）。
+    /// 从卡片拖到外面的字上照样选字。
+    func testClicksAndDragsInsideASlotSelectNothing() async throws {
+        let state = SlotState()
+        state.heights = ["a": 90]
+        let source = Source(state: state)
+        let (view, window) = makeView(size: NSSize(width: 620, height: 600), placement: .transparentOnScreen)
+        defer { window.orderOut(nil) }
+        let pasteboard = NSPasteboard(name: NSPasteboard.Name("uterm-slots-\(UUID().uuidString)"))
+        defer { pasteboard.releaseGlobally() }
+        pasteboard.clearContents()
+        pasteboard.setString("原来的", forType: .string)
+        view.pasteboard = pasteboard
+        view.slotSource = source
+        view.setMarkdown("槽上面的字 Alpha。\n\n" + MarkdownDocumentSlot.markdown(id: "a") + "\n\n槽下面的字 Omega。\n",
+                         isNewDocument: true, scrollsToEnd: false)
+        await waitUntil { view.liveSlotIDsForTesting.contains("a") }
+        try await Task.sleep(for: .milliseconds(200))
+        let slot = try XCTUnwrap(view.slotFramesForTesting["a"])
+        let page = try XCTUnwrap(view.firstScrollView()?.documentView)
+        // 经窗口派发：先落到槽的 SwiftUI 视图，它不收的再交给页面，同真的鼠标。
+        func send(_ type: NSEvent.EventType, _ point: NSPoint, clicks: Int = 1) {
+            window.sendEvent(NSEvent.mouseEvent(with: type, location: page.convert(point, to: nil), modifierFlags: [],
+                                                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                                                context: nil, eventNumber: 0, clickCount: clicks, pressure: 1)!)
+        }
+        let middle = NSPoint(x: slot.midX, y: slot.midY)
+        for clicks in 1...3 {
+            send(.leftMouseDown, middle, clicks: clicks)
+            send(.leftMouseUp, middle, clicks: clicks)
+            XCTAssertFalse(view.hasSelection, "点第 \(clicks) 下选中了卡片")
+        }
+        send(.leftMouseDown, NSPoint(x: slot.minX + 10, y: slot.midY))
+        send(.leftMouseDragged, NSPoint(x: slot.maxX - 10, y: slot.midY))
+        send(.leftMouseUp, NSPoint(x: slot.maxX - 10, y: slot.midY))
+        XCTAssertFalse(view.hasSelection, "在卡片里拖一下选中了卡片")
+        view.copy(nil)
+        XCTAssertEqual(pasteboard.string(forType: .string), "原来的", "没有选中的字，拷贝却动了剪贴板")
+
+        let below = NSPoint(x: slot.maxX - 4, y: slot.maxY + 20)
+        send(.leftMouseDown, middle)
+        send(.leftMouseDragged, NSPoint(x: slot.midX, y: slot.maxY + 10))
+        send(.leftMouseDragged, below)
+        send(.leftMouseUp, below)
+        view.copy(nil)
+        XCTAssertTrue(pasteboard.string(forType: .string)?.contains("Omega") == true, "从卡片拖到下面的字上选不到字")
+    }
+
+    /// 画面上这一块（文档坐标，从页顶没滚过）有多少像素画了东西；还没有这一刻的画面为 nil。
+    private static func paintedFraction(_ view: MarkdownDocumentView, in rect: NSRect) -> Double? {
+        guard view.frameIsCurrent, let shot = MetalShot(view.canvasLayer) else { return nil }
+        let scale = CGFloat(shot.width) / view.bounds.width, top = view.scrollOffsetForTesting
+        let rows = max(0, Int((rect.minY - top) * scale))..<min(shot.height, Int((rect.maxY - top) * scale))
+        let columns = max(0, Int(rect.minX * scale))..<min(shot.width, Int(rect.maxX * scale))
+        let painted = rows.reduce(0) { sum, y in sum + columns.count(where: { shot.alpha($0, y) > 0 }) }
+        return Double(painted) / Double(max(rows.count * columns.count, 1))
+    }
+
     /// 槽里的按钮点得到（经窗口派发，同真的点击）；读屏的子元素里有槽的视图，排在它在文档里的位置。
     func testSlotControlsReceiveClicksAndAccessibility() async throws {
         let state = SlotState()

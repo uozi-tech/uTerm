@@ -73,6 +73,11 @@ Markdown 核心：Odin 写的，md4c 解析 + CoreText 排版 + Metal 画字，C
   表的开头、结尾时这张表没有字。两头都在同一张表、一格里选一段、列表、代码块、图不变（`reader_copy` 调 `text_between` 的两头都在
   同一块里，走不到这里）。
 
+- **0007 `host-view-selection`**（`src/layout/selection.odin`）：选区盖过嵌入槽（地址 `uterm-slot:…` 的图，宿主在那里摆自己的视图，
+  `MarkdownDocumentSlot`）时不铺选中的底色。槽里是卡片，Mac 上视图在画布上面，底色从圆角和上下的缝里露出一圈；iOS 上视图在画布
+  下面，整张卡片蒙上一层。2026-12-20 用户报（选中控制台的计划卡片，四周一圈蓝；连点三下、在卡片里拖一下都会选中）。只认整行就是那张图的（槽都单独成一段）；
+  真的图片照旧有底色，拷贝不变（槽的替代文字是空的，本来就拷不出字）。
+
 `build.sh` 其余原样用：它本来就按环境变量 `ARCHS`、`MACOSX_DEPLOYMENT_TARGET` 编，输出目录由参数给；单架构时它出的是只含一个架构的
 胖文件，`build-mdcore.sh` 拆回普通静态库。
 
