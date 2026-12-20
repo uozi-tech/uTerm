@@ -57,6 +57,18 @@ remote "mkdir -p '$dir' && test -x '$developer/usr/bin/xcodebuild'" >/dev/null |
     exit 69
 }
 
+# 一个 scheme 有好几个测试计划，每个各出一份 .xctestrun。没指定就跑全量的那个，编译、挑文件、复核都认同一个名字：
+# 只挑最新的一份，会挑中只有探针的 Probes，几乎全跳过还报成功。
+plan=
+args=("$@")
+for ((i = 0; i < ${#args[@]}; i++)); do
+    [ "${args[i]}" = -testPlan ] && plan=${args[i + 1]:-}
+done
+if [ -z "$plan" ]; then
+    plan="${scheme}All"
+    set -- -testPlan "$plan" "$@"
+fi
+
 if ! xcodebuild build-for-testing -scheme "$scheme" -destination "$destination" "$@" >>"$log" 2>&1; then
     printf '%s\n' "build-for-testing failed; see $log" >&2
     exit 1
@@ -67,8 +79,8 @@ for ((i = 0; i < ${#args[@]}; i++)); do
     [ "${args[i]}" = -derivedDataPath ] && derived=${args[i + 1]}
 done
 products="$derived/Build/Products"
-testrun=$(cd "$products" && ls -t "$scheme"_*.xctestrun 2>/dev/null | head -n 1)
-[ -n "$testrun" ] || { printf '%s\n' "no .xctestrun in $products" >&2; exit 1; }
+testrun=$(cd "$products" && ls -t "${scheme}_${plan}"_*.xctestrun 2>/dev/null | head -n 1)
+[ -n "$testrun" ] || { printf '%s\n' "no .xctestrun for test plan $plan in $products" >&2; exit 1; }
 
 # 有一批用例读仓库里的源码：同步过去并把远端路径经 TEST_RUNNER_UTERM_REPO_ROOT 交给远端用例（testRepoRoot）。
 sync_json=$("${ctl[@]}" workspace sync -M "$mac" --direction up --format json 2>>"$log") || {
@@ -154,7 +166,7 @@ summary=$(python3 -I -c "$summarize" "$work/summary.json" 2>>"$log") || {
     printf '%s\n' "no test results came back ($dir/test.log there)" >&2
     exit 1
 }
-printf 'compute Mac (%s workers, %ss): %s\n' "$workers" "$((SECONDS - start))" "$(head -n 1 <<<"$summary")"
+printf 'compute Mac (%s, %s workers, %ss): %s\n' "$plan" "$workers" "$((SECONDS - start))" "$(head -n 1 <<<"$summary")"
 case "$summary" in *" 0 total"*) printf '%s\n' "no tests ran" >&2; exit 1 ;; esac
 failed=$(tail -n +2 <<<"$summary")
 [ -n "$failed" ] || exit 0
