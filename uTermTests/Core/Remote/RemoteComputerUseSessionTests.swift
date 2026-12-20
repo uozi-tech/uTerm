@@ -292,8 +292,10 @@ final class RemoteComputerUseSessionTests: XCTestCase {
         var (reply, _) = await session.perform(request(.screenshot(.init())))
         XCTAssertNil(reply.error)
         XCTAssertEqual(mac.captureRequests.last?.target.bounds.origin, CGPoint(x: 200, y: 150), "截的是窗口此刻的位置")
+        mac.windows.append((id: 43, app: "Safari", title: "", bounds: mac.windows[0].bounds))
+        mac.windowsOnOtherSpaces = [43]
         (reply, _) = await session.perform(request(.windows))
-        XCTAssertEqual(reply.windows?.map(\.id), [42])
+        XCTAssertEqual(reply.windows?.map(\.id), [42], "程序屏幕会话仍只列当前桌面上的窗口")
         mac.windows = []
         (reply, _) = await session.perform(request(.move(x: 0.5, y: 0.5)))
         XCTAssertEqual(reply.error?.code, "window_gone")

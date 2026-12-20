@@ -89,17 +89,18 @@ nonisolated enum RemoteWindowThumbnail {
     /// 几个一起截：窗口清单只查一次，截图和编码各自并行、不占主线程（同一条线程上还有流控）。
     @concurrent
     static func capture(_ ids: [UInt32], pixels: Int) async -> [UInt32: Data] {
-        guard let content = try? await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true) else { return [:] }
-        let listed = content.windows.filter { ids.contains($0.windowID) && $0.frame.width >= 1 && $0.frame.height >= 1 }
-        var shots = listed.map { window in
-            shot(window.windowID, filter: SCContentFilter(desktopIndependentWindow: window), size: window.frame.size, pixels: pixels)
-        }
-        // 主窗口藏着、App 自己铺满了屏幕的：截它的整屏。
-        for id in Set(ids).subtracting(listed.map(\.windowID)) {
-            guard let (entry, found) = RemoteDesktopWindows.viewed(id: id), let full = found,
-                  let app = content.applications.first(where: { $0.processID == entry.pid }),
-                  let capture = OwnFullScreenCapture(app: app, displays: content.displays).capture(for: full.backdrop.bounds) else { continue }
-            shots.append(shot(id, filter: capture.filter, size: full.backdrop.bounds.size, pixels: pixels))
+        guard let content = try? await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false) else { return [:] }
+        let shots = Set(ids).compactMap { id -> Shot? in
+            let window = content.windows.first { $0.windowID == id }
+            // 完整列表里也有自绘全屏藏起来的主窗口，仍然要截 App 铺满的那一屏。
+            if window?.isOnScreen != true, let (entry, found) = RemoteDesktopWindows.viewed(id: id), let full = found {
+                guard let app = content.applications.first(where: { $0.processID == entry.pid }),
+                      let capture = OwnFullScreenCapture(app: app, displays: content.displays).capture(for: full.backdrop.bounds)
+                else { return nil }
+                return shot(id, filter: capture.filter, size: full.backdrop.bounds.size, pixels: pixels)
+            }
+            guard let window, window.frame.width >= 1, window.frame.height >= 1 else { return nil }
+            return shot(id, filter: SCContentFilter(desktopIndependentWindow: window), size: window.frame.size, pixels: pixels)
         }
         return await withTaskGroup(of: (UInt32, Data?).self) { group in
             for shot in shots {

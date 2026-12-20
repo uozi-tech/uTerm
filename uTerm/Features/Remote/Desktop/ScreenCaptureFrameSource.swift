@@ -226,7 +226,9 @@ nonisolated final class ScreenCaptureFrameSource: NSObject, RemoteDesktopFrameSo
             let window = try await windowCapture(windowID)
             let full = window.ownFullScreen.flatMap { bounds in window.app?.capture(for: bounds).map { (capture: $0, bounds: bounds) } }
             let region = full?.bounds ?? window.frame
-            let fixed = (full?.capture ?? window.fixed).flatMap { fixed in fixed.sourceRect(for: region).map { (fixed.filter, $0) } }
+            // 别的桌面上没有能框住这扇窗口的可见区域，第一帧就得跟着窗口采。
+            let initialCapture = full?.capture ?? (window.isOnScreen ? window.fixed : nil)
+            let fixed = initialCapture.flatMap { fixed in fixed.sourceRect(for: region).map { (fixed.filter, $0) } }
             filter = fixed?.0 ?? window.follow
             sourceRect = fixed?.1 ?? .zero
             queue.sync {
@@ -322,13 +324,13 @@ nonisolated final class ScreenCaptureFrameSource: NSObject, RemoteDesktopFrameSo
     /// 只含这一个窗口的 filter。窗口刚被提到最前、刚换了桌面时列表里可能还没有它：同显示器一样等一会儿。
     private func windowCapture(_ windowID: UInt32) async throws
         -> (follow: SCContentFilter, fixed: FixedWindowCapture?, frame: CGRect, pid: pid_t?,
-            app: OwnFullScreenCapture?, ownFullScreen: CGRect?) {
+            app: OwnFullScreenCapture?, ownFullScreen: CGRect?, isOnScreen: Bool) {
         let clock = ContinuousClock()
         let started = clock.now
         while true {
             let full = RemoteDesktopWindows.viewed(id: windowID)?.full
-            // App 自己做的全屏：看的窗口藏着，只列屏幕上的就没有它。
-            let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: full == nil)
+            // 其他桌面和 App 自绘全屏藏起来的主窗口都要能按号找到。
+            let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
             if let window = content.windows.first(where: { $0.windowID == windowID }) {
                 let display = content.displays.first { $0.frame.contains(CGPoint(x: window.frame.midX, y: window.frame.midY)) }
                 let fixed = display.map {
@@ -336,7 +338,7 @@ nonisolated final class ScreenCaptureFrameSource: NSObject, RemoteDesktopFrameSo
                 }
                 return (SCContentFilter(desktopIndependentWindow: window), fixed, window.frame, window.owningApplication?.processID,
                         window.owningApplication.map { OwnFullScreenCapture(app: $0, displays: content.displays) },
-                        full?.backdrop.bounds)
+                        full?.backdrop.bounds, window.isOnScreen)
             }
             if clock.now - started >= Self.listingLimit { throw RemoteDesktopCaptureError.windowNotFound }
             try? await Task.sleep(for: Self.listingRetry)

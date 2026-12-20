@@ -420,7 +420,7 @@ final class RemoteComputerUseSession {
         case .cursor:
             break
         case .windows:
-            reply.windows = environment.listWindows()
+            reply.windows = environment.listWindows(.onScreen)
         case .focusWindow(let id):
             if let refusal = refusal(for: action, consentConfirmed: request.consentConfirmed == true) {
                 reply.error = refusal

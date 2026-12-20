@@ -101,12 +101,12 @@ final class RemoteDesktopWindowIconTests: XCTestCase {
             RemoteDesktopWindows.Entry(id: id, pid: pid, app: app, title: "", bounds: CGRect(origin: .zero, size: size),
                                        layer: layer, alpha: 1)
         }
-        let icons = RemoteDesktopWindows.appIcons(for: [
+        let icons = RemoteDesktopWindows.appIcons(for: RemoteDesktopWindows.listable([
             entry(1, "测试宿主"),
             entry(2, "测试宿主"),
             entry(3, "状态栏", layer: 25),
             entry(4, "小面板", size: CGSize(width: 100, height: 40)),
-        ])
+        ]))
         XCTAssertEqual(Set(icons.keys), ["测试宿主"])
     }
 }

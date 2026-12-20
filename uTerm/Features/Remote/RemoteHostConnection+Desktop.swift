@@ -398,16 +398,16 @@ extension RemoteHostConnection {
             let range = RemoteDesktopWindowListRequest.thumbnailPixelRange
             let pixels = min(range.upperBound, max(range.lowerBound, request.thumbnailPixels ?? 480))
             // 只给列表里有的窗口截：主控端拿不到列表之外的窗口的画面。
-            let listed = Set(environment.listWindows().map(\.id))
+            let listed = Set(environment.listWindows(.allSpaces).map(\.id))
             let wanted = ids.prefix(RemoteDesktopWindowListRequest.thumbnailBatch).filter(listed.contains)
             let found = await environment.windowThumbnails(wanted, pixels)
             list.thumbnails = Dictionary(uniqueKeysWithValues: found.map { (String($0.key), $0.value) })
         } else {
-            list.windows = environment.listWindows()
+            list.windows = environment.listWindows(.allSpaces)
             // 图标只给认得它的主控端；只带列表里出现的 App。
             if peerSupportsWindowIcons {
                 let apps = Set(list.windows.map(\.app))
-                let icons = environment.listWindowIcons().filter { apps.contains($0.key) }
+                let icons = environment.listWindowIcons(list.windows).filter { apps.contains($0.key) }
                 if !icons.isEmpty { list.icons = icons }
             }
         }

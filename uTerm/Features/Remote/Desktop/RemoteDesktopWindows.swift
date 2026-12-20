@@ -41,13 +41,14 @@ nonisolated enum RemoteDesktopWindows {
 
     /// 能单独看的那些：普通层级、看得见、不太小；App 自己做的全屏算一扇（见 `OwnFullScreen`）。
     /// 顺序不变；附带远端 PID 与 Bundle ID 供融合模式按 App 聚合。
-    static func listable(_ entries: [Entry], screens: [CGRect] = screens(),
+    static func listable(_ entries: [Entry], otherSpaces: [Entry] = [], screens: [CGRect] = screens(),
                          hiddenWindows: (pid_t) -> [Entry] = { windows(ofPID: $0, onScreenOnly: false) },
+                         lookup: (UInt32) -> Entry? = { entry(id: $0) },
                          isRegularApp: (pid_t) -> Bool = { NSRunningApplication(processIdentifier: $0)?.activationPolicy == .regular },
                          bundleIDForPID: (pid_t) -> String? = { NSRunningApplication(processIdentifier: $0)?.bundleIdentifier }) -> [RemoteDesktopWindowSummary] {
         var bundleCache: [pid_t: String?] = [:]
         var pidsWithWindows = Set(entries.lazy.filter(isOrdinary).map(\.pid))
-        let listed = entries.enumerated().compactMap { index, entry -> Entry? in
+        var listed = entries.enumerated().compactMap { index, entry -> Entry? in
             if isOrdinary(entry) { return isAttachment(entry, behind: entries.dropFirst(index + 1)) ? nil : entry }
             // 只补给一扇普通窗口都不在屏上的 App：平时就铺着透明浮层的工具不会因此多出一扇。
             guard !pidsWithWindows.contains(entry.pid), isFullScreenPiece(entry),
@@ -55,6 +56,15 @@ nonisolated enum RemoteDesktopWindows {
                   isRegularApp(entry.pid) else { return nil }
             pidsWithWindows.insert(entry.pid)
             return full.representative(hidden: hiddenWindows(entry.pid).filter(isOrdinary))
+        }
+        // 别的桌面可以有坐标完全相同的独立窗口，不能拿当前桌面的前后顺序判断它是不是附属面板。
+        // 整张表还包含 App 已 orderOut 的内部窗口。按号仍能查到、能交给 target 的才补进来。
+        if !otherSpaces.isEmpty {
+            var seen = Set(listed.map(\.id))
+            for candidate in otherSpaces where isOrdinary(candidate) && seen.insert(candidate.id).inserted {
+                guard let window = lookup(candidate.id), window.pid == candidate.pid, isOrdinary(window) else { continue }
+                listed.append(window)
+            }
         }
         return listed.map { entry in
             let bid: String?
@@ -129,11 +139,11 @@ nonisolated enum RemoteDesktopWindows {
             .flatMap(entry(from:))
     }
 
-    /// 每块显示器的范围（全局坐标）。任何线程。
+    /// 每块显示器的范围（全局坐标）。列窗口时屏幕可能还没唤醒，仍要能认出铺满它的窗口。
     static func screens() -> [CGRect] {
         var count: UInt32 = 0
         var ids = [CGDirectDisplayID](repeating: 0, count: 16)
-        guard CGGetActiveDisplayList(UInt32(ids.count), &ids, &count) == .success else { return [] }
+        guard CGGetOnlineDisplayList(UInt32(ids.count), &ids, &count) == .success else { return [] }
         return ids.prefix(Int(count)).map(CGDisplayBounds)
     }
 
@@ -148,12 +158,27 @@ nonisolated enum RemoteDesktopWindows {
         }
     }
 
-    static func list() -> [RemoteDesktopWindowSummary] { listable(onScreenEntries()) }
+    enum Scope { case onScreen, allSpaces }
+
+    /// 窗口选择器跨显示器、跨桌面。当前桌面的窗口保留原来的层叠顺序和自绘全屏识别。
+    static func list(_ scope: Scope = .allSpaces, pids: Set<pid_t>? = nil) -> [RemoteDesktopWindowSummary] {
+        // optionAll 返回的顺序和屏幕上的层叠顺序不同，不能用来判断遮挡或附属面板。
+        let visible = onScreenEntries().filter { pids?.contains($0.pid) ?? true }
+        guard scope == .allSpaces else { return listable(visible) }
+        let options: CGWindowListOption = [.optionAll, .excludeDesktopElements]
+        guard let raw = CGWindowListCopyWindowInfo(options, kCGNullWindowID) as? [[String: Any]] else { return listable(visible) }
+        let others = raw.compactMap { info -> Entry? in
+            guard info[kCGWindowIsOnscreen as String] as? Bool != true,
+                  let window = entry(from: info), pids?.contains(window.pid) ?? true else { return nil }
+            return window
+        }
+        return listable(visible, otherSpaces: others, hiddenWindows: { pid in others.filter { $0.pid == pid } })
+    }
 
     /// 融合模式拓扑快照：返回所有屏幕可见可投射窗口，同时保留此前已见但此刻最小化的窗口（标记 `minimized = true`），
     /// 以便主控端对最小化窗口走 `desktopPause` 节流而非误判成关闭。
     static func topologySnapshot(previousByID: [UInt32: RemoteDesktopWindowSummary]) -> [RemoteDesktopWindowSummary] {
-        let onScreen = list()
+        let onScreen = list(.onScreen)
         let onScreenIDs = Set(onScreen.map(\.id))
         guard !previousByID.isEmpty else { return onScreen }
         var result = onScreen
@@ -209,20 +234,16 @@ nonisolated enum RemoteDesktopWindows {
 
     /// 能单独看的窗口各自所属 App 的图标：按 App 名取（同名的取最前面那个窗口的进程），PNG。取不到的不在结果里。
     @MainActor
-    static func appIcons(for entries: [Entry]) -> [String: Data] {
-        let listed = Set(listable(entries).map(\.id))
+    static func appIcons(for listed: [RemoteDesktopWindowSummary]) -> [String: Data] {
         var icons: [String: Data] = [:]
-        for entry in entries where listed.contains(entry.id) && icons[entry.app] == nil && !entry.app.isEmpty {
+        for entry in listed where icons[entry.app] == nil && !entry.app.isEmpty {
             guard icons.count < iconLimit else { break }
-            guard let image = NSRunningApplication(processIdentifier: entry.pid)?.icon,
+            guard let pid = entry.pid, let image = NSRunningApplication(processIdentifier: pid)?.icon,
                   let png = png(of: image, pixels: iconPixels) else { continue }
             icons[entry.app] = png
         }
         return icons
     }
-
-    @MainActor
-    static func appIcons() -> [String: Data] { appIcons(for: onScreenEntries()) }
 
     /// 把图标画成 `pixels` 见方的 PNG。
     @MainActor

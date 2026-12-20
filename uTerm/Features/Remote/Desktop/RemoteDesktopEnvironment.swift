@@ -47,9 +47,9 @@ struct RemoteDesktopEnvironment {
     /// 此刻接着的全部显示器（主显示器在前）。
     var listDisplays: @MainActor () -> [RemoteDesktopDisplaySummary] = { [] }
     /// 此刻能单独看的窗口，最前面的在前。
-    var listWindows: @MainActor () -> [RemoteDesktopWindowSummary] = { [] }
+    var listWindows: @MainActor (RemoteDesktopWindows.Scope) -> [RemoteDesktopWindowSummary] = { _ in [] }
     /// 这些窗口所属 App 的图标（PNG），键是 App 名。只在主控端要图标时才调。
-    var listWindowIcons: @MainActor () -> [String: Data] = { [:] }
+    var listWindowIcons: @MainActor ([RemoteDesktopWindowSummary]) -> [String: Data] = { _ in [:] }
     /// 装着的 App（不含图标）。扫盘在后台线程做。
     var listApps: @MainActor () async -> [RemoteDesktopApp] = { [] }
     /// 这几个 App 的图标（PNG），键是 `RemoteDesktopApp.id`。
@@ -165,8 +165,8 @@ struct RemoteDesktopEnvironment {
                 RemoteExtendedVirtualDisplay.release(owner: owner)
             },
             listDisplays: { RemoteDesktopEnvironment.activeDisplays() },
-            listWindows: { RemoteDesktopWindows.list() },
-            listWindowIcons: { RemoteDesktopWindows.appIcons() },
+            listWindows: { RemoteDesktopWindows.list($0) },
+            listWindowIcons: { RemoteDesktopWindows.appIcons(for: $0) },
             listApps: { await RemoteDesktopApps.list() },
             appIcons: { ids in await RemoteDesktopApps.icons(for: ids) },
             launchApp: { id, activate in try await RemoteDesktopApps.launch(id: id, activate: activate) },

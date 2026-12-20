@@ -50,6 +50,26 @@ final class RemoteOwnFullScreenTests: XCTestCase {
         XCTAssertEqual(list(fullScreen + [main]).map(\.id), [36363], "主窗口也在屏幕上：不另补一条")
     }
 
+    func test_picker_appends_addressable_windows_across_displays_and_spaces() {
+        let external = entry(10, screens[1], layer: 0)
+        let other = entry(11, pid: xcode.pid, app: xcode.app, CGRect(x: 150, y: 100, width: 600, height: 400), layer: 0)
+        let another = entry(12, pid: 30, app: "Safari", title: "Web", screens[1], layer: 0)
+        let listed = RemoteDesktopWindows.listable(
+            [xcode, external], otherSpaces: [other, another, other, external, sidebar] + hidden, screens: screens,
+            lookup: { id in [other, another].first { $0.id == id } }, bundleIDForPID: { _ in nil })
+        XCTAssertEqual(listed.map(\.id), [9, 10, 11, 12], "保留前后顺序，同一个 App 在别的桌面上重叠的无标题窗口也要列出")
+        XCTAssertEqual(listed.last?.app, "Safari")
+    }
+
+    func test_other_spaces_do_not_replace_the_current_full_screen_or_duplicate_its_main_window() {
+        let listed = RemoteDesktopWindows.listable(
+            fullScreen, otherSpaces: [main, xcode], screens: screens, hiddenWindows: { _ in self.hidden },
+            lookup: { id in [self.main, self.xcode].first { $0.id == id } },
+            isRegularApp: { _ in true }, bundleIDForPID: { _ in nil })
+        XCTAssertEqual(listed.map(\.id), [main.id, xcode.id])
+        XCTAssertEqual(listed.first?.width, backdrop.bounds.width)
+    }
+
     func test_animating_pieces_do_not_count_yet() {
         // 进、出的动画里那几扇是缩着、几乎透明的（实录 2258×1270、透明度 0.0016）。
         let shrunk = entry(37873, CGRect(x: 23, y: 13, width: 2258, height: 1270), layer: 2, alpha: 0.0016)

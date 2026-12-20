@@ -106,7 +106,7 @@ nonisolated enum RemoteDesktopApps {
                 .filter { $0.bundleURL.map(realPath) == id }
                 .map(\.processIdentifier))
             guard !pids.isEmpty else { return [] }
-            return RemoteDesktopWindows.listable(RemoteDesktopWindows.onScreenEntries().filter { pids.contains($0.pid) })
+            return RemoteDesktopWindows.list(.allSpaces, pids: pids)
         })
     }
 

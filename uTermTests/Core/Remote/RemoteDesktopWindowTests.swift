@@ -1064,6 +1064,7 @@ final class RemoteDesktopWindowTests: XCTestCase {
 
     func test_thumbnails_come_only_for_listed_windows() async throws {
         let mac = FakeDesktopMac()
+        mac.windowsOnOtherSpaces = [43]
         mac.windowThumbnails = [42: Data("a".utf8), 43: Data("b".utf8), 99: Data("x".utf8)]
         let (server, client) = try await makeRig(mac: mac)
         defer { server.stop() }

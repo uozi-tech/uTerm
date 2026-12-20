@@ -792,6 +792,7 @@ final class FakeDesktopMac {
     private(set) var openedDisplays: [UInt32] = []
     /// 能单独看的窗口：号 → 位置（全局坐标，点）。按 2 倍屏算像素。
     var windows: [(id: UInt32, app: String, title: String, bounds: CGRect)] = []
+    var windowsOnOtherSpaces: Set<UInt32> = []
     /// 假装的 App 图标（键是 App 名）。
     var windowIcons: [String: Data] = [:]
     /// 装着的 App、假装的图标（键是 App 的 id）。
@@ -925,13 +926,14 @@ final class FakeDesktopMac {
                                                 width: $0.bounds.width, height: $0.bounds.height, isMain: $0.id == 7)
                 }
             },
-            listWindows: { [weak self] in
-                (self?.windows ?? []).map {
+            listWindows: { [weak self] scope in
+                guard let self else { return [] }
+                return windows.filter { scope == .allSpaces || !windowsOnOtherSpaces.contains($0.id) }.map {
                     RemoteDesktopWindowSummary(id: $0.id, app: $0.app, title: $0.title,
                                                width: $0.bounds.width, height: $0.bounds.height)
                 }
             },
-            listWindowIcons: { [weak self] in self?.windowIcons ?? [:] },
+            listWindowIcons: { [weak self] _ in self?.windowIcons ?? [:] },
             listApps: { [weak self] in self?.apps ?? [] },
             appIcons: { [weak self] ids in (self?.appIcons ?? [:]).filter { ids.contains($0.key) } },
             launchApp: { [weak self] id, activate in
