@@ -103,9 +103,7 @@ final class WelcomeDragPayloadTests: XCTestCase {
 
     /// 专属类型必须在 Info.plist 里登记（`exportedAs:` 的要求），否则 LaunchServices 运行时报警告、类型也不可靠。
     func testTypesAreDeclaredInInfoPlist() throws {
-        let root = URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent().deletingLastPathComponent()
-            .deletingLastPathComponent().deletingLastPathComponent()
+        let root = testRepoRoot()
         let plist = try String(contentsOf: root.appendingPathComponent("Info.plist"), encoding: .utf8)
         XCTAssertTrue(plist.contains("<string>\(UTType.utermWelcomeHost.identifier)</string>"))
         XCTAssertTrue(plist.contains("<string>\(UTType.utermWelcomeGroup.identifier)</string>"))

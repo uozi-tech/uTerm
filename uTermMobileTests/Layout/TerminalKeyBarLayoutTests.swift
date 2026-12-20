@@ -142,12 +142,12 @@ final class TerminalKeyBarLayoutTests: XCTestCase {
     /// 标签条上的玻璃不用 `.interactive()`：按住时系统把玻璃放大一圈，贴着屏幕边的返回钮伸出屏幕、又被下面的正文
     /// 盖掉一截（用户实测：长按返回钮膨胀后被截断）。放大是系统画的，量不到，这里核源码（真机上读不到源码，跳过）。
     func testWorkspaceGlassDoesNotInflateOnPress() throws {
-        let source = URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        #if !targetEnvironment(simulator)
+        throw XCTSkip("读不到源码（真机）")
+        #endif
+        let source = testRepoRoot()
             .appendingPathComponent("uTermMobile/Screens/Workspace/WorkspaceTabStrip.swift")
-        guard let text = try? String(contentsOf: source, encoding: .utf8) else {
-            throw XCTSkip("读不到源码（真机）")
-        }
+        let text = try String(contentsOf: source, encoding: .utf8)
         let code = text.split(separator: "\n", omittingEmptySubsequences: false)
             .map { line in line.range(of: "//").map { String(line[..<$0.lowerBound]) } ?? String(line) }
         XCTAssertTrue(code.contains { $0.contains("glassEffect(") }, "没找到玻璃效果，核对文件是不是挪了")
@@ -159,12 +159,14 @@ final class TerminalKeyBarLayoutTests: XCTestCase {
     /// 这段动画是系统在真手指松开时给被按的按钮加的，用例里合成不了触摸（模拟器里真点按、录屏核过），这里守写法；
     /// 真机上读不到源码，跳过。
     func testKeyBarButtonsUseTheKeyPressStyle() throws {
-        let root = URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        #if !targetEnvironment(simulator)
+        throw XCTSkip("读不到源码（真机）")
+        #endif
+        let root = testRepoRoot()
         var checked = 0
         for path in ["uTermMobile/DesignKit/MKeyBar.swift", "uTermMobile/Screens/Terminal/TerminalKeyBar.swift",
                      "uTermMobile/Screens/Remote/RemoteDesktopKeyBar.swift"] {
-            guard let text = try? String(contentsOf: root.appendingPathComponent(path), encoding: .utf8) else { continue }
+            let text = try String(contentsOf: root.appendingPathComponent(path), encoding: .utf8)
             checked += 1
             let code = text.split(separator: "\n", omittingEmptySubsequences: false)
                 .map { line in line.range(of: "//").map { String(line[..<$0.lowerBound]) } ?? String(line) }

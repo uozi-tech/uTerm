@@ -98,10 +98,6 @@ final class ParallelRunLogicTests: XCTestCase {
     }
 
     private var repoRoot: URL {
-        URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
+        testRepoRoot()
     }
 }

@@ -4,8 +4,7 @@ import XCTest
 
 /// 主机上的会话保持进程在 App 这头的常量、命令和打包的二进制（全离线）。
 final class HostHolderTests: XCTestCase {
-    private static let repositoryRoot = URL(fileURLWithPath: #filePath)
-        .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+    private static let repositoryRoot = testRepoRoot()
 
     private func source(_ path: String) throws -> String {
         try String(contentsOf: Self.repositoryRoot.appendingPathComponent(path), encoding: .utf8)

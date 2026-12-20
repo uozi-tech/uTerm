@@ -68,11 +68,7 @@ final class TerminalEngineLockTests: XCTestCase {
     // MARK: - 读清单
 
     private static func lock() throws -> [String: String] {
-        let url = URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent()   // Terminal
-            .deletingLastPathComponent()   // Features
-            .deletingLastPathComponent()   // uTermTests
-            .deletingLastPathComponent()   // 仓库根
+        let url = testRepoRoot()
             .appendingPathComponent("vendor/libghostty-spm/ENGINE.lock")
         let text = try String(contentsOf: url, encoding: .utf8)
         var values: [String: String] = [:]

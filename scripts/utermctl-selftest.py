@@ -2394,6 +2394,128 @@ def exercise_compute_dock_rules(client, root):
     check("xcode-select -p" in client.wrap_remote_developer_dir("make build"),
           "make 命令自动包远端 DEVELOPER_DIR 兜底")
 
+    # Xcode 27 CAS + Prefix Mapping 命令行参数注入
+    cas_injected = client.inject_xcodebuild_cas_args(
+        "xcodebuild -project uTerm.xcodeproj -scheme uTerm -derivedDataPath build/DerivedData build",
+        "/Users/Shared/Workspace/.uterm/cas-cache",
+        "/Users/Shared/Workspace/uozi/uTerm",
+    )
+    check("COMPILATION_CACHE_ENABLE_CACHING=YES" in cas_injected
+          and "COMPILATION_CACHE_CAS_PATH=/Users/Shared/Workspace/.uterm/cas-cache" in cas_injected
+          and "COMPILER_INDEX_STORE_ENABLE=NO" in cas_injected
+          and "INDEX_ENABLE_DATA_STORE=NO" in cas_injected
+          and "SWIFT_ENABLE_PREFIX_MAPPING=YES" in cas_injected
+          and "SWIFT_OTHER_PREFIX_MAPPINGS=/Users/Shared/Workspace/uozi/uTerm/build/DerivedData=/^dd /Users/Shared/Workspace/uozi/uTerm=/^wt" in cas_injected
+          and "CLANG_OTHER_PREFIX_MAPPINGS=/Users/Shared/Workspace/uozi/uTerm/build/DerivedData=/^dd /Users/Shared/Workspace/uozi/uTerm=/^wt" in cas_injected,
+          "xcodebuild build 自动注入 CAS / /^dd + /^wt Prefix Mapping / 关索引参数")
+    equal(client.inject_xcodebuild_cas_args("xcodebuild -version", "/cas", "/wt"),
+          "xcodebuild -version", "xcodebuild -version 不注入构建参数")
+    equal(client.inject_xcodebuild_cas_args("xcodebuild -list -project uTerm.xcodeproj", "/cas", "/wt"),
+          "xcodebuild -list -project uTerm.xcodeproj", "xcodebuild -list 不注入构建参数")
+    equal(client.inject_xcodebuild_cas_args("make build && echo ok", "/cas", "/wt"),
+          "make build && echo ok", "复合 shell 命令不改写命令行参数")
+    equal(client.inject_xcodebuild_cas_args(
+        "xcodebuild -exportArchive -archivePath a.xcarchive -exportPath build -exportOptionsPlist o.plist",
+        "/cas", "/wt"),
+        "xcodebuild -exportArchive -archivePath a.xcarchive -exportPath build -exportOptionsPlist o.plist",
+        "-exportArchive 的 -exportPath build 不误判为 build 动作")
+    equal(client.inject_xcodebuild_cas_args("xcodebuild -scheme uTerm build -showBuildSettings", "/cas", "/wt"),
+          "xcodebuild -scheme uTerm build -showBuildSettings", "-showBuildSettings 不注入构建参数")
+    equal(client.inject_xcodebuild_cas_args("xcodebuild -scheme uTerm build # comment", "/cas", "/wt"),
+          "xcodebuild -scheme uTerm build # comment", "含 shell 注释不追加到注释内")
+    env_wrapped = client.inject_xcodebuild_cas_args(
+        "env DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer xcodebuild -scheme uTerm -derivedDataPath /tmp/dd archive",
+        "/cas", "/wt",
+    )
+    check("COMPILATION_CACHE_ENABLE_CACHING=YES" in env_wrapped
+          and "SWIFT_OTHER_PREFIX_MAPPINGS=/private/tmp/dd=/^dd /wt=/^wt" in env_wrapped,
+          "env 包装的 xcodebuild archive 照常注入 CAS 并规范化 /tmp 为 /private/tmp")
+    default_action = client.inject_xcodebuild_cas_args(
+        "xcrun xcodebuild -project uTerm.xcodeproj -scheme uTerm", "/cas", "/wt")
+    check("COMPILATION_CACHE_ENABLE_CACHING=YES" in default_action,
+          "xcrun 包装与省略默认 build 动作的 xcodebuild 同样注入 CAS")
+    spaced = client.xcode_cas_build_args("/cas", "/Users/Jane Doe/repo", "/Users/Jane Doe/dd")
+    check("SWIFT_OTHER_PREFIX_MAPPINGS=/Users/Jane\\ Doe/dd=/^dd /Users/Jane\\ Doe/repo=/^wt" in spaced,
+          "含空格路径在 StringList 映射中做反斜杠转义")
+    keep_override = client.inject_xcodebuild_cas_args(
+        "xcodebuild -scheme uTerm build COMPILER_INDEX_STORE_ENABLE=YES COMPILATION_CACHE_CAS_PATH=/custom",
+        "/cas", "/wt",
+    )
+    equal(keep_override.count("COMPILER_INDEX_STORE_ENABLE="), 1, "已显式指定的键不重复注入")
+    equal(keep_override.count("COMPILATION_CACHE_CAS_PATH="), 1, "已显式指定的 CAS 路径不被覆盖")
+    cas_exports = client.cas_env_exports("/Users/Shared/Workspace/.uterm/cas-cache")
+    equal(cas_exports.get("UTERM_CAS_PATH"), "/Users/Shared/Workspace/.uterm/cas-cache",
+          "cas_env_exports 导出 UTERM_CAS_PATH 供 Makefile 复用")
+    equal(cas_exports.get("COMPILATION_CACHE_CAS_PATH"), "/Users/Shared/Workspace/.uterm/cas-cache",
+          "cas_env_exports 使用正确的 COMPILATION_CACHE_CAS_PATH 键名")
+
+    # 软链路径（如 /tmp → /private/tmp）也能命中已登记工作区
+    state_dir = os.path.join(root, "reg-state")
+    os.makedirs(state_dir, exist_ok=True)
+    real_ws = os.path.join(root, "real-ws")
+    sub_ws = os.path.join(real_ws, "pkg")
+    os.makedirs(sub_ws, exist_ok=True)
+    link_ws = os.path.join(root, "link-ws")
+    os.symlink(real_ws, link_ws)
+    client.save_json_atomic(os.path.join(state_dir, "workspaces.json"), {"workspaces": [
+        {"localPath": os.path.realpath(real_ws), "canonicalPath": "/Users/Shared/Workspace/review/demo",
+         "canonicalRoot": "/Users/Shared/Workspace", "macID": "mac-studio", "macName": "Dock", "exclude": []},
+    ]})
+    orig_state_dir = client.uterm_state_dir
+    orig_send = client.send_request
+    try:
+        client.uterm_state_dir = lambda: state_dir
+        entry, resolved_local, resolved_remote = client.resolve_registered_workspace(link_ws)
+        check(entry is not None and resolved_remote == "/Users/Shared/Workspace/review/demo"
+              and resolved_local == os.path.realpath(real_ws),
+              "软链路径也能命中已登记工作区")
+        entry2, _loc2, resolved_sub = client.resolve_registered_workspace(os.path.join(link_ws, "pkg"))
+        check(entry2 is not None and resolved_sub == "/Users/Shared/Workspace/review/demo/pkg",
+              "软链路径下的子目录保留相对路径")
+
+        # 冷态未连接、局域网可达打平时，优先选已登记工作区最多的算力 Mac
+        cold_macs = [
+            {"id": "mac-other", "name": "Other", "role": "host", "connected": False, "onLocalNetwork": True},
+            {"id": "mac-studio", "name": "Dock", "role": "host", "connected": False, "onLocalNetwork": True},
+        ]
+        client.send_request = lambda req: {"ok": True, "mac": {"macs": cold_macs}}
+        chosen = client.discover_compute_mac()
+        equal((chosen or {}).get("id"), "mac-studio", "冷态同局域网打平时优先已登记算力 Mac")
+
+        rdma_macs = [
+            {"id": "mac-other", "name": "Other", "role": "host", "connected": True,
+             "rdmaActive": True, "rdmaLinkGbps": 80, "onLocalNetwork": True},
+            {"id": "mac-studio", "name": "Dock", "role": "host", "connected": False, "onLocalNetwork": True},
+        ]
+        client.send_request = lambda req: {"ok": True, "mac": {"macs": rdma_macs}}
+        chosen_rdma = client.discover_compute_mac()
+        equal((chosen_rdma or {}).get("id"), "mac-other", "有活跃 RDMA 时仍优先 RDMA 主机")
+
+        # workspace init 同步失败时不写入脏登记项
+        fail_ws = os.path.join(root, "init-fail-ws")
+        os.makedirs(fail_ws, exist_ok=True)
+        orig_reconcile = client.reconcile_workspace
+        orig_ensure = client.ensure_local_canonical_symlink
+        try:
+            client.send_request = lambda req: (
+                {"ok": True, "mac": {"macs": cold_macs}} if req.get("action") == "macs"
+                else {"ok": True, "result": {"exitCode": 0, "output": ""}}
+            )
+            client.ensure_local_canonical_symlink = lambda _l, _c: (True, None)
+            client.reconcile_workspace = lambda *_a, **_kw: {"ok": False, "code": "invalid_request", "message": "boom"}
+            init_args = client.build_parser().parse_args([
+                "workspace", "init", "--remote-path", "/Users/Shared/Workspace/review/fail-ws", fail_ws,
+            ])
+            resp_fail = client.do_workspace(init_args, "workspace-init")
+            equal(resp_fail.get("code"), "invalid_request", "workspace init 同步失败原样返回错误")
+            equal(len(client.load_workspace_registry()), 1, "workspace init 同步失败时不污染 workspaces.json")
+        finally:
+            client.reconcile_workspace = orig_reconcile
+            client.ensure_local_canonical_symlink = orig_ensure
+    finally:
+        client.uterm_state_dir = orig_state_dir
+        client.send_request = orig_send
+
 
 if __name__ == "__main__":
     sys.exit(main())

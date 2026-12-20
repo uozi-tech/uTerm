@@ -70,9 +70,23 @@ products="$derived/Build/Products"
 testrun=$(cd "$products" && ls -t "$scheme"_*.xctestrun 2>/dev/null | head -n 1)
 [ -n "$testrun" ] || { printf '%s\n' "no .xctestrun in $products" >&2; exit 1; }
 
-# 有一批用例读仓库里的源码。
-"${ctl[@]}" workspace sync -M "$mac" --direction up >>"$log" 2>&1 || {
+# 有一批用例读仓库里的源码：同步过去并把远端路径经 TEST_RUNNER_UTERM_REPO_ROOT 交给远端用例（testRepoRoot）。
+sync_json=$("${ctl[@]}" workspace sync -M "$mac" --direction up --format json 2>>"$log") || {
+    printf '%s\n' "$sync_json" >>"$log"
     printf '%s\n' "workspace sync failed; see $log" >&2
+    exit 1
+}
+remote_repo_export=$(printf '%s' "$sync_json" | python3 -I -c '
+import json, shlex, sys
+try: d = json.load(sys.stdin)
+except Exception: sys.exit(1)
+if not d.get("ok"): sys.exit(1)
+w = d.get("workspace") or {}
+path = (w.get("remotePath") or w.get("canonicalPath") or "").strip()
+if not path: sys.exit(1)
+print("export TEST_RUNNER_UTERM_REPO_ROOT=" + shlex.quote(path))') || {
+    printf '%s\n' "$sync_json" >>"$log"
+    printf '%s\n' "workspace sync did not return a remote repo path; see $log" >&2
     exit 1
 }
 
@@ -81,6 +95,7 @@ trap 'rm -rf "$work"' EXIT
 cat > "$work/run.sh" <<RUN
 #!/bin/sh
 export DEVELOPER_DIR='$developer'
+$remote_repo_export
 cd '$dir' || exit 1
 rm -rf ./products ./result.xcresult ./summary.json ./status
 mkdir products && tar -xf products.tar -C products && rm -f products.tar || { echo 1 > status; exit 1; }
@@ -149,7 +164,7 @@ while IFS= read -r id; do only+=("-only-testing:$id"); done <<<"$failed"
 serial="$out/$scheme-dock-recheck.xcresult"
 rm -rf "$serial"
 start=$SECONDS
-xcodebuild test-without-building -scheme "$scheme" -destination "$destination" "$@" \
+TEST_RUNNER_UTERM_REPO_ROOT="$root" xcodebuild test-without-building -scheme "$scheme" -destination "$destination" "$@" \
     -parallel-testing-enabled NO -resultBundlePath "$serial" "${only[@]}" >>"$log" 2>&1
 xcrun xcresulttool get test-results summary --path "$serial" > "$work/serial.json" 2>>"$log"
 recheck=$(python3 -I -c "$summarize" "$work/serial.json" 2>>"$log") || {

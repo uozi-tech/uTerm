@@ -236,10 +236,6 @@ final class CAMotionCostTests: XCTestCase {
     }
 
     private static var repoRoot: URL {
-        URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent()   // 去掉文件名 → Views
-            .deletingLastPathComponent()   // Shared
-            .deletingLastPathComponent()   // uTermTests
-            .deletingLastPathComponent()   // 仓库根
+        testRepoRoot()
     }
 }

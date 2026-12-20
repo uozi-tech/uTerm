@@ -6,8 +6,7 @@ import XCTest
 /// 渲染结果由系统菜单决定，单测里读不到颜色，所以这里守的是调用方式。
 final class MMenuTintLintTests: XCTestCase {
     func testMobileMenusResetInheritedTint() throws {
-        let root = URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent().deletingLastPathComponent()
+        let root = testRepoRoot()
             .appendingPathComponent("uTermMobile")
         let pattern = try NSRegularExpression(pattern: #"(?<![A-Za-z])Menu\s*(\{|\()|\.contextMenu\b"#)
         let enumerator = try XCTUnwrap(FileManager.default.enumerator(at: root, includingPropertiesForKeys: nil))

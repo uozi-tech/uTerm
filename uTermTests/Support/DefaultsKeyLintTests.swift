@@ -64,10 +64,7 @@ final class DefaultsKeyLintTests: XCTestCase {
     }
 
     static var repoRoot: URL {
-        URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent()   // Support
-            .deletingLastPathComponent()   // uTermTests
-            .deletingLastPathComponent()   // repo
+        testRepoRoot()
     }
 
     /// `uTerm/` 与 `uTermMobile/` 下的全部 .swift（两个 app target 的生产源码）。
@@ -81,6 +78,7 @@ final class DefaultsKeyLintTests: XCTestCase {
                 out.append(url)
             }
         }
+        XCTAssertGreaterThan(out.count, 300, "夹具失效：没扫到生产源码（\(repoRoot.path)）")
         return out.sorted { $0.path < $1.path }
     }
 }

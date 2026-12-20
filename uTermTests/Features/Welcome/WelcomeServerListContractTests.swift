@@ -286,10 +286,6 @@ final class WelcomeServerListContractTests: XCTestCase {
     }
 
     private static var repoRoot: URL {
-        URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
+        testRepoRoot()
     }
 }

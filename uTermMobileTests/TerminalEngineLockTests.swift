@@ -12,9 +12,7 @@ final class TerminalEngineLockTests: XCTestCase {
         #if !targetEnvironment(simulator)
             throw XCTSkip("清单在开发机的仓库里，真机上读不到；这条在模拟器上跑")
         #else
-            let url = URL(fileURLWithPath: #filePath)
-                .deletingLastPathComponent()   // uTermMobileTests
-                .deletingLastPathComponent()   // 仓库根
+            let url = testRepoRoot()
                 .appendingPathComponent("vendor/libghostty-spm/ENGINE.lock")
             let text = try String(contentsOf: url, encoding: .utf8)
             let versions = text.components(separatedBy: .newlines)

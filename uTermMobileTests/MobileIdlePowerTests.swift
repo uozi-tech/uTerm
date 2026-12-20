@@ -35,8 +35,7 @@ final class MobileIdlePowerTests: XCTestCase {
         #if !targetEnvironment(simulator)
         throw XCTSkip("扫的是 Mac 上的源码目录，真机读不到；在模拟器上跑")
         #endif
-        let root = URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent().deletingLastPathComponent()
+        let root = testRepoRoot()
             .appendingPathComponent("uTermMobile")
         let pattern = try NSRegularExpression(pattern: #"\.repeatForever\b|Timer\.publish\s*\("#)
         let enumerator = try XCTUnwrap(FileManager.default.enumerator(at: root, includingPropertiesForKeys: nil))

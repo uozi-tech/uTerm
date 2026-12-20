@@ -35,6 +35,6 @@ cleanup() {
     rmdir "$workdir" 2>/dev/null || true
 }
 trap cleanup EXIT
-TEST_RUNNER_UTERM_REMOTE_HOST_LIVE=1 xcodebuild -project uTerm.xcodeproj -scheme uTerm -destination 'platform=macOS' \
+TEST_RUNNER_UTERM_REPO_ROOT="$PWD" TEST_RUNNER_UTERM_REMOTE_HOST_LIVE=1 xcodebuild -project uTerm.xcodeproj -scheme uTerm -destination 'platform=macOS' \
     -derivedDataPath "$derived" -enableCodeCoverage NO test-without-building \
     -only-testing:uTermTests/RemoteHostAgentLiveTests

@@ -24,6 +24,31 @@ if [ -n "${LAB_ONLY:-}" ]; then
     done
 fi
 
+export TEST_RUNNER_UTERM_REPO_ROOT="${TEST_RUNNER_UTERM_REPO_ROOT:-$(cd "$(dirname "$0")/.." && pwd)}"
+
+has_scheme=0
+for arg in "$@"; do
+    if [ "$arg" = "-scheme" ]; then
+        has_scheme=1
+        break
+    fi
+done
+
+xc_args=()
+if [ "$has_scheme" -eq 0 ]; then
+    xc_args+=(
+        -project uTerm.xcodeproj
+        -scheme uTerm
+        -configuration Debug
+        -destination platform=macOS
+        -derivedDataPath build/DerivedData
+        -disableAutomaticPackageResolution
+        -skipPackageUpdates
+        -enableCodeCoverage NO
+    )
+fi
+xc_args+=("$@")
+
 set +e
 TEST_RUNNER_UTERM_NETWORK_LAB=1 \
 TEST_RUNNER_UTERM_LAB_ROUNDS="$rounds" \
@@ -31,17 +56,8 @@ TEST_RUNNER_UTERM_LAB_TRANSPORT="${LAB_TRANSPORT:-}" \
 TEST_RUNNER_UTERM_LAB_PROFILES="${LAB_PROFILES:-}" \
 TEST_RUNNER_UTERM_LAB_WORKLOADS="${LAB_WORKLOADS:-}" \
     xcodebuild test \
-        -project uTerm.xcodeproj \
-        -scheme uTerm \
-        -configuration Debug \
-        -destination platform=macOS \
-        -derivedDataPath build/DerivedData \
-        -disableAutomaticPackageResolution \
-        -skipPackageUpdates \
-        CODE_SIGNING_ALLOWED=NO \
-        -enableCodeCoverage NO \
         -parallel-testing-enabled NO \
-        "${only[@]}" "$@" 2>&1 | tee "$log" | grep -E '^\[网络实验台\]|Test Case .*(passed|failed|skipped)|error:|\*\* TEST'
+        "${only[@]}" "${xc_args[@]}" 2>&1 | tee "$log" | grep -E '^\[网络实验台\]|Test Case .*(passed|failed|skipped)|error:|\*\* TEST'
 status=${PIPESTATUS[0]}
 set -e
 

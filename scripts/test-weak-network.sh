@@ -9,6 +9,8 @@
 #       WEAK_NET_CONTENT=full,typing,scroll,area 画面怎么变（逗号分隔，默认四种全跑）。
 set -euo pipefail
 
+export TEST_RUNNER_UTERM_REPO_ROOT="${TEST_RUNNER_UTERM_REPO_ROOT:-$(cd "$(dirname "$0")/.." && pwd)}"
+
 report=${WEAK_NET_REPORT:-docs/remote-weak-network-baseline.md}
 work=$(mktemp -d)
 relay_pid=""

@@ -60,6 +60,30 @@ ifeq ($(origin BUILD_NUMBER),undefined)
 BUILD_NUMBER := $(shell echo $$(( $$(git rev-list --count HEAD) + $$(cat Config/BuildNumberOffset 2>/dev/null || echo 0) )))
 endif
 BUILD_NUMBER_ARG = UTERM_BUILD_NUMBER=$(BUILD_NUMBER)
+
+# Xcode 27 编译缓存（CAS）+ Prefix Mapping + 关索引：跨 DerivedData / worktree / 双机近 100% 命中。
+# SWIFT_ENABLE_PROJECT_PREFIX_MAPPING 只覆盖 PROJECT_TEMP_DIR / BUILT_PRODUCTS_DIR，额外映射
+# $(DERIVED_DATA_ABS)=/^dd 以覆盖 GeneratedModuleMaps 与 SourcePackages（并解开 /tmp 等符号链接）。
+# utermctl offload 会通过 UTERM_CAS_PATH 传入母舰共享目录（/Users/Shared/Workspace/.uterm/cas-cache）；
+# 本机默认复用全局 Xcode CAS。临时关闭可传空值：make build XCODE_CACHE_ARGS=
+XCODE_CAS_PATH ?= $(or $(UTERM_CAS_PATH),$(HOME)/Library/Developer/Xcode/DerivedData/CompilationCache.noindex)
+WORKTREE_ROOT := $(realpath $(CURDIR))
+DERIVED_DATA_ABS := $(shell python3 -B -c 'import os,sys; p=os.path.abspath(sys.argv[1]); print(os.path.join(os.path.realpath(os.path.dirname(p)), os.path.basename(p)))' "$(DERIVED_DATA)")
+XCODE_PREFIX_MAPPINGS := $(subst $(eval) ,\ ,$(DERIVED_DATA_ABS))=/^dd $(subst $(eval) ,\ ,$(WORKTREE_ROOT))=/^wt
+XCODE_CACHE_ARGS ?= \
+	COMPILATION_CACHE_ENABLE_CACHING=YES \
+	COMPILATION_CACHE_CAS_PATH="$(XCODE_CAS_PATH)" \
+	SWIFT_ENABLE_PREFIX_MAPPING=YES \
+	SWIFT_ENABLE_PROJECT_PREFIX_MAPPING=YES \
+	CLANG_ENABLE_PREFIX_MAPPING=YES \
+	CLANG_ENABLE_PROJECT_PREFIX_MAPPING=YES \
+	SWIFT_OTHER_PREFIX_MAPPINGS="$(XCODE_PREFIX_MAPPINGS)" \
+	CLANG_OTHER_PREFIX_MAPPINGS="$(XCODE_PREFIX_MAPPINGS)" \
+	COMPILER_INDEX_STORE_ENABLE=NO \
+	INDEX_ENABLE_DATA_STORE=NO
+# 开启 Prefix Mapping 后 #filePath 会改写为 /^src 或 /^wt，由测试 helper（testRepoRoot）优先读这个环境变量。
+export TEST_RUNNER_UTERM_REPO_ROOT ?= $(WORKTREE_ROOT)
+
 .DEFAULT_GOAL := help
 
 .PHONY: help gallery gallery-diff test-fast test-dock test-relay-e2e test-provider-server test-provider-e2e test-weak-network test-network-lab relay-dist test-mobile-fast list print-version print-build set-version bump-patch bump-minor bump-major \
@@ -216,22 +240,24 @@ build: engine mdcore holder
 		-configuration "$(CONFIGURATION)" \
 		-destination "$(DESTINATION)" \
 		-derivedDataPath "$(DERIVED_DATA)" $(BUILD_NUMBER_ARG) \
+		$(XCODE_CACHE_ARGS) \
 		$(SIGNING_ARGS) \
 		build
 
 # 雷电算力母舰卸载构建（母舰在线时自动增量热镜像并复用共享 LLVM CAS 缓存，拔线离线时 0 报错退回本机执行）。
 offload-build: engine mdcore holder
-	python3 scripts/utermctl offload -- xcodebuild \
+	python3 -B scripts/utermctl offload -- xcodebuild \
 		-project "$(PROJECT)" \
 		-scheme "$(SCHEME)" \
 		-configuration "$(TEST_CONFIGURATION)" \
 		-destination "$(DESTINATION)" \
+		-derivedDataPath "$(DERIVED_DATA)" $(BUILD_NUMBER_ARG) \
 		$(PACKAGE_ARGS) \
 		build
 
 # 双机算力叠加分片并行跑 XCTest（默认按历史耗时 65% 母舰 + 35% 本机切分，离线自动退回本机）。
 shard-test: engine mdcore holder
-	python3 scripts/utermctl shard-test \
+	$(BUILD_NUMBER_ARG) python3 -B scripts/utermctl shard-test \
 		--project "$(PROJECT)" \
 		--scheme "$(SCHEME)" \
 		--configuration "$(TEST_CONFIGURATION)" \
@@ -244,6 +270,7 @@ test: engine mdcore holder
 		-configuration "$(TEST_CONFIGURATION)" \
 		-destination "$(DESTINATION)" \
 		-derivedDataPath "$(DERIVED_DATA)" $(BUILD_NUMBER_ARG) \
+		$(XCODE_CACHE_ARGS) \
 		test
 
 # 并行全量，失败用例再串行复核一遍，见 scripts/test-parallel.sh。
@@ -253,7 +280,8 @@ test-fast: engine mdcore holder
 		-configuration "$(TEST_CONFIGURATION)" \
 		-derivedDataPath "$(DERIVED_DATA)" $(BUILD_NUMBER_ARG) \
 		-enableCodeCoverage NO \
-		$(PACKAGE_ARGS)
+		$(PACKAGE_ARGS) \
+		$(XCODE_CACHE_ARGS)
 
 # 全量放到配对的算力 Mac 上跑，失败的回本机串行复核；本机可以同时打包（另开一个终端 make export-app）。
 test-dock: engine mdcore holder
@@ -262,7 +290,8 @@ test-dock: engine mdcore holder
 		-configuration "$(TEST_CONFIGURATION)" \
 		-derivedDataPath "$(DERIVED_DATA)" $(BUILD_NUMBER_ARG) \
 		-enableCodeCoverage NO \
-		$(PACKAGE_ARGS)
+		$(PACKAGE_ARGS) \
+		$(XCODE_CACHE_ARGS)
 
 # 起一个真实的 uterm-relay 跑经它的端到端用例。中继自身的测试：cd relay && GOWORK=off go test ./...
 test-relay-e2e: engine mdcore holder
@@ -273,7 +302,8 @@ test-relay-e2e: engine mdcore holder
 		-destination "$(DESTINATION)" \
 		-derivedDataPath "$(DERIVED_DATA)" $(BUILD_NUMBER_ARG) \
 		-enableCodeCoverage NO \
-		$(PACKAGE_ARGS)
+		$(PACKAGE_ARGS) \
+		$(XCODE_CACHE_ARGS)
 
 # 参考 Provider（provider-testserver/，Go，只用于测试）的自测：控制面、通道、链路与四种走法。
 test-provider-server:
@@ -291,7 +321,8 @@ test-provider-e2e: engine mdcore holder
 		-destination "$(DESTINATION)" \
 		-derivedDataPath "$(DERIVED_DATA)" $(BUILD_NUMBER_ARG) \
 		-enableCodeCoverage NO \
-		$(PACKAGE_ARGS)
+		$(PACKAGE_ARGS) \
+		$(XCODE_CACHE_ARGS)
 
 test-weak-network: engine mdcore holder
 	scripts/test-weak-network.sh \
@@ -301,10 +332,19 @@ test-weak-network: engine mdcore holder
 		-destination "$(DESTINATION)" \
 		-derivedDataPath "$(DERIVED_DATA)" $(BUILD_NUMBER_ARG) \
 		-enableCodeCoverage NO \
-		$(PACKAGE_ARGS)
+		$(PACKAGE_ARGS) \
+		$(XCODE_CACHE_ARGS)
 
 test-network-lab: engine mdcore holder
-	scripts/test-network-lab.sh
+	scripts/test-network-lab.sh \
+		-project "$(PROJECT)" \
+		-scheme "$(SCHEME)" \
+		-configuration "$(TEST_CONFIGURATION)" \
+		-destination "$(DESTINATION)" \
+		-derivedDataPath "$(DERIVED_DATA)" $(BUILD_NUMBER_ARG) \
+		-enableCodeCoverage NO \
+		$(PACKAGE_ARGS) \
+		$(XCODE_CACHE_ARGS)
 
 # 中继打包：交叉编译两个架构 + SHA256SUMS + latest.json + install.sh，放进 build/relay/，整个目录传到任意静态
 # 下载地址即可（UTERM_RELAY_BASE_URL 指向它）。版本取 relay/cmd/uterm-relay/main.go 的 version。
@@ -332,7 +372,8 @@ test-mobile-fast: engine mdcore holder
 		-configuration "$(TEST_CONFIGURATION)" \
 		-derivedDataPath "$(DERIVED_DATA)" $(BUILD_NUMBER_ARG) \
 		-enableCodeCoverage NO \
-		$(MOBILE_PACKAGE_ARGS)
+		$(MOBILE_PACKAGE_ARGS) \
+		$(XCODE_CACHE_ARGS)
 
 # iOS/iPadOS：宿主是 uTermMobile.app，跑在模拟器上。测试 bundle 靠 TEST_HOST 取符号，
 # Frameworks 阶段是空的（见 uTermMobileTests/README.md）。
@@ -345,6 +386,7 @@ test-mobile: engine mdcore holder
 		-destination "$(MOBILE_DESTINATION)" \
 		-derivedDataPath "$(DERIVED_DATA)" $(BUILD_NUMBER_ARG) \
 		$(MOBILE_PACKAGE_ARGS) \
+		$(XCODE_CACHE_ARGS) \
 		test
 
 # 把代码里的文案合进 String Catalog，不用在 Xcode 里按 ⌘B。
@@ -372,7 +414,8 @@ sync-strings-build: engine mdcore holder
 		-configuration "$(TEST_CONFIGURATION)" \
 		-destination "$(DESTINATION)" \
 		-derivedDataPath "$(DERIVED_DATA)" $(BUILD_NUMBER_ARG) \
-		$(PACKAGE_ARGS)
+		$(PACKAGE_ARGS) \
+		$(XCODE_CACHE_ARGS)
 	xcodebuild build -quiet \
 		-project "$(PROJECT)" \
 		-scheme "$(MOBILE_SCHEME)" \
@@ -380,6 +423,7 @@ sync-strings-build: engine mdcore holder
 		-destination "generic/platform=iOS Simulator" \
 		-derivedDataPath "$(DERIVED_DATA)" $(BUILD_NUMBER_ARG) \
 		$(MOBILE_PACKAGE_ARGS) \
+		$(XCODE_CACHE_ARGS) \
 		ARCHS=arm64
 
 sync-strings: sync-strings-build $(SYNC_STRINGS_TOOL)
@@ -399,9 +443,9 @@ check-translations:
 # 命令行客户端的离线自测：起一个假的 Unix socket 服务端，把每个子命令跑一遍
 # （请求编码 / 输出格式化 / 退出码映射）。不需要 Xcode，也不需要 uTerm 在跑。
 check-cli:
-	python3 scripts/utermctl --help >/dev/null
-	python3 scripts/utermctl-selftest.py
-	python3 scripts/uterm-console-bridge-selftest.py
+	python3 -B scripts/utermctl --help >/dev/null
+	python3 -B scripts/utermctl-selftest.py
+	python3 -B scripts/uterm-console-bridge-selftest.py
 
 # 技能构建产物闸：app 包内 Resources/Skills/ 下的文档（SKILL.md 与 references）与两份 utermctl 必须与仓库文件
 # 逐字节一致（构建阶段「Copy utermctl CLI and Skills」没漏、没坏），外加安装 / 自动对齐的
@@ -413,7 +457,9 @@ check-skills: check-cli engine mdcore holder
 		-configuration "$(TEST_CONFIGURATION)" \
 		-destination "$(DESTINATION)" \
 		-derivedDataPath "$(DERIVED_DATA)" $(BUILD_NUMBER_ARG) \
-		-enableCodeCoverage NO
+		-enableCodeCoverage NO \
+		$(PACKAGE_ARGS) \
+		$(XCODE_CACHE_ARGS)
 	xcodebuild test-without-building \
 		-project "$(PROJECT)" \
 		-scheme "$(SCHEME)" \
@@ -443,6 +489,7 @@ gallery: engine mdcore holder
 		-derivedDataPath "$(DERIVED_DATA)" $(BUILD_NUMBER_ARG) \
 		-enableCodeCoverage NO \
 		$(PACKAGE_ARGS) \
+		$(XCODE_CACHE_ARGS) \
 		-quiet
 	TEST_RUNNER_UI_GALLERY_OUT="$(abspath $(GALLERY_DIR))" TEST_RUNNER_UI_GALLERY_FILTER="$(GALLERY_FILTER)" \
 	xcodebuild test-without-building \

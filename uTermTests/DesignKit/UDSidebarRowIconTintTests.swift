@@ -125,10 +125,7 @@ final class UDSidebarRowIconTintTests: XCTestCase {
 
     /// 欢迎页侧栏的接线不能掉：分组行必须把分组色传给 `UDSidebarRow`。
     func testWelcomeSidebarPassesGroupColorAsIconColor() throws {
-        let root = URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
+        let root = testRepoRoot()
         let source = try String(contentsOf: root.appendingPathComponent(
             "uTerm/Features/Welcome/Views/WelcomeSidebar.swift"), encoding: .utf8)
         XCTAssertTrue(source.contains("iconColor: g.color"),

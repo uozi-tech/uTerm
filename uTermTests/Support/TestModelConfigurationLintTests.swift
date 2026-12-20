@@ -113,10 +113,7 @@ final class TestModelConfigurationLintTests: XCTestCase {
     }
 
     private static var repoRoot: URL {
-        URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent()   // Support
-            .deletingLastPathComponent()   // uTermTests
-            .deletingLastPathComponent()   // repo
+        testRepoRoot()
     }
 
     /// `uTermTests/` 与 `uTermMobileTests/` 下的全部 .swift。

@@ -77,10 +77,6 @@ final class AgentMessageWindowTests: XCTestCase {
     }
 
     private var repoRoot: URL {
-        URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent()   // Agent
-            .deletingLastPathComponent()   // Features
-            .deletingLastPathComponent()   // uTermTests
-            .deletingLastPathComponent()   // repo
+        testRepoRoot()
     }
 }

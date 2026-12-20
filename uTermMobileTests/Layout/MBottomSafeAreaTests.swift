@@ -441,11 +441,12 @@ final class MBottomSafeAreaTests: XCTestCase {
     /// 测试宿主里合成的触摸到不了 SwiftUI 的手势（全屏一个 `onTapGesture` 都不响应），UIKit 的 `hitTest` 又看不到
     /// SwiftUI 按命中形状分手势，所以这里守的是写法：`MHorizontalClip` 只许拿来裁画面。
     func testHorizontalClipIsNeverUsedAsHitShape() throws {
-        let root = URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        #if !targetEnvironment(simulator)
+        throw XCTSkip("读不到源码目录（真机上跑）")
+        #endif
+        let root = testRepoRoot()
             .appendingPathComponent("uTermMobile")
-        // 真机上读不到 Mac 上的源码目录（#filePath 是编译时的路径）：在模拟器上守。
-        guard FileManager.default.fileExists(atPath: root.path) else { throw XCTSkip("读不到源码目录（真机上跑）") }
+        XCTAssertTrue(FileManager.default.fileExists(atPath: root.path), "找不到源码目录：\(root.path)")
         let enumerator = try XCTUnwrap(FileManager.default.enumerator(at: root, includingPropertiesForKeys: nil))
         var scanned = 0
         var offenders: [String] = []

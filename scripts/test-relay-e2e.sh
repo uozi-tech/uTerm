@@ -5,6 +5,8 @@
 # 用法：scripts/test-relay-e2e.sh [传给 xcodebuild 的其余参数...]
 set -euo pipefail
 
+export TEST_RUNNER_UTERM_REPO_ROOT="${TEST_RUNNER_UTERM_REPO_ROOT:-$(cd "$(dirname "$0")/.." && pwd)}"
+
 work=$(mktemp -d)
 relay_pid=""
 cleanup() {

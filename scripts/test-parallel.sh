@@ -17,6 +17,8 @@ destination=$2
 workers=$3
 shift 3
 
+export TEST_RUNNER_UTERM_REPO_ROOT="${TEST_RUNNER_UTERM_REPO_ROOT:-$(cd "$(dirname "$0")/.." && pwd)}"
+
 results_dir=build/test-results
 parallel_bundle="$results_dir/$scheme-parallel.xcresult"
 serial_bundle="$results_dir/$scheme-serial.xcresult"

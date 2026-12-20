@@ -12,8 +12,7 @@ final class SubscriptionPaywallShotTests: XCTestCase {
         guard let dir = ProcessInfo.processInfo.environment["UTERM_STYLE_SHOTS_DIR"], !dir.isEmpty else {
             throw XCTSkip("未设置 UTERM_STYLE_SHOTS_DIR")
         }
-        let url = URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let url = testRepoRoot()
             .appendingPathComponent("Config/uTerm.storekit")
         let session = try SKTestSession(contentsOf: url)
         session.resetToDefaultState()

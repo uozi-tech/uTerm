@@ -101,11 +101,7 @@ final class SFTPFileTableColumnLayoutTests: XCTestCase {
     }
 
     private var repoRoot: URL {
-        URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
+        testRepoRoot()
     }
 
     private func sourceCodeWithoutLineComments(_ source: String) -> String {

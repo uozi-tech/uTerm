@@ -109,15 +109,10 @@ final class GestureChainLintTests: XCTestCase {
     // MARK: - 扫描
 
     private static var repoRoot: URL {
-        URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent()   // Support
-            .deletingLastPathComponent()   // uTermTests
-            .deletingLastPathComponent()   // repo
+        testRepoRoot()
     }
 
-    /// 只留仓库内相对路径。不能用 `repoRoot.path` 前缀相减：`#filePath` 里记的是
-    /// 编译时那份路径（`/tmp/…`），而 `FileManager` 枚举出来的是解过符号链接的
-    /// `/private/tmp/…`，相减会剩下半截 `/private`。直接从源码根目录名切。
+    /// 只留仓库内相对路径。直接从源码根目录名切，不依赖 `repoRoot.path` 前缀字符串相减。
     ///
     /// `uTermMobile` 要排在前面：`/uTerm/` 匹配不到 `/uTermMobile/`（后者
     /// 「uTerm」后面跟的不是 `/`），但顺序写反了以后加新根就容易踩。

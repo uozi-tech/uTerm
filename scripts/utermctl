@@ -5152,6 +5152,8 @@ def build_compute_dock_parser(sub, shared):
                    help=_("分给远端的测试耗时比例（0..1，默认 0.65）"))
     p.add_argument("--only", action="append", default=[],
                    help=_("只跑这些测试类（如 RemoteMacDesktopTests），可重复"))
+    p.add_argument("--no-cas", dest="cas", action="store_false", default=True,
+                   help=_("不注入共享编译缓存的环境变量"))
     p.add_argument("--dry-run", action="store_true", help=_("只打印分片计划，不执行测试"))
 
 
@@ -5189,7 +5191,8 @@ def canonical_workspace_path(local_dir, canonical_root=WORKSPACE_DEFAULT_CANONIC
     norm_root = canonical_root.rstrip("/")
     if abs_local == norm_root or abs_local.startswith(norm_root + "/"):
         return abs_local
-    m = re.match(r"^/Users/[^/]+/Workspace(?:/(.*))?$", abs_local)
+    real_local = os.path.realpath(abs_local)
+    m = re.match(r"^/Users/[^/]+/Workspace(?:/(.*))?$", real_local)
     if m and m.group(1):
         return norm_root + "/" + m.group(1).rstrip("/")
     return None
@@ -5208,15 +5211,17 @@ def load_workspace_registry():
 def resolve_registered_workspace(local_dir):
     """(登记项, 本地绝对路径, 远端路径)。登记过的用登记的路径；没登记的按 ~/Workspace 自动映射，
     映射不出来时远端路径是 None（调用方用 `require_remote_path` 报错）。"""
-    abs_local = os.path.abspath(os.path.expanduser(local_dir))
+    abs_local = os.path.realpath(os.path.expanduser(local_dir))
     best = None
+    best_root = None
     for entry in load_workspace_registry():
-        root = entry["localPath"]
+        root = os.path.realpath(os.path.expanduser(entry["localPath"]))
         if abs_local == root or abs_local.startswith(root.rstrip("/") + "/"):
-            if best is None or len(root) > len(best["localPath"]):
+            if best is None or len(root) > len(best_root):
                 best = entry
+                best_root = root
     if best:
-        rel = os.path.relpath(abs_local, best["localPath"])
+        rel = os.path.relpath(abs_local, best_root)
         rel = "" if rel == "." else rel.replace(os.sep, "/")
         remote = best["canonicalPath"].rstrip("/") + ("/" + rel if rel else "")
         return best, abs_local, remote
@@ -5243,6 +5248,15 @@ def maybe_auto_reconcile_agent_rules(macs):
         auto_reconcile_rdma_agent_rules(macs)
     except Exception:      # noqa: BLE001 —— 规则文件维护出任何问题都不能挡住正事
         pass
+
+
+def registered_compute_mac_counts():
+    counts = {}
+    for entry in load_workspace_registry():
+        mid = entry.get("macID")
+        if mid:
+            counts[mid] = counts.get(mid, 0) + 1
+    return counts
 
 
 def discover_compute_mac(preferred=None, require_rdma=False):
@@ -5274,11 +5288,13 @@ def discover_compute_mac(preferred=None, require_rdma=False):
     else:
         online = [m for m in macs if m.get("rdmaActive") or m.get("connected") or m.get("onLocalNetwork")]
         if online:
+            reg_counts = registered_compute_mac_counts()
             online.sort(key=lambda m: (
                 bool(m.get("rdmaActive")),
                 int(m.get("rdmaLinkGbps") or 0),
                 bool(m.get("connected")),
                 bool(m.get("onLocalNetwork")),
+                reg_counts.get(m.get("id"), 0),
             ), reverse=True)
             chosen = online[0]
 
@@ -6347,7 +6363,7 @@ def ensure_local_canonical_symlink(local_dir, canonical_path):
 
 def do_workspace(args, action):
     if action == "workspace-init":
-        local_dir = os.path.abspath(os.path.expanduser(args.local))
+        local_dir = os.path.realpath(os.path.expanduser(args.local))
         if not os.path.isdir(local_dir):
             fail(_("本地工作区目录不存在：{path}").format(path=local_dir))
         canonical_root = args.canonical_root.rstrip("/")
@@ -6359,7 +6375,8 @@ def do_workspace(args, action):
             canonical = canonical_workspace_path(local_dir, canonical_root)
             require_remote_path(local_dir, canonical)
         for entry in load_workspace_registry():
-            if entry["localPath"] != local_dir and entry["canonicalPath"].rstrip("/") == canonical.rstrip("/"):
+            entry_real = os.path.realpath(os.path.expanduser(entry["localPath"]))
+            if entry_real != local_dir and entry["canonicalPath"].rstrip("/") == canonical.rstrip("/"):
                 fail(_("那台 Mac 上的 {remote} 已经登记给了 {local}，两个工作区不能共用一个远端目录。"
                        "用 --remote-path 换一个").format(remote=canonical, local=entry["localPath"]))
         mac = discover_compute_mac(args.mac)
@@ -6377,7 +6394,13 @@ def do_workspace(args, action):
         if (r_init.get("result") or {}).get("exitCode") != 0:
             return workspace_failure("nonzero_exit", _("在那台 Mac 上建目录失败：{output}").format(
                 output=((r_init.get("result") or {}).get("output") or "").strip()[-400:]))
-        entries = [w for w in load_workspace_registry() if w.get("localPath") != local_dir]
+
+        sync_resp = reconcile_workspace(local_dir, mac["id"], canonical,
+                                        direction="auto", exclude=args.exclude)
+        if not sync_resp.get("ok"):
+            return sync_resp
+        entries = [w for w in load_workspace_registry()
+                   if os.path.realpath(os.path.expanduser(w.get("localPath") or "")) != local_dir]
         entries.append({
             "localPath": local_dir,
             "canonicalPath": canonical,
@@ -6387,11 +6410,6 @@ def do_workspace(args, action):
             "exclude": list(args.exclude or []),
         })
         save_json_atomic(workspace_registry_path(), {"workspaces": entries})
-
-        sync_resp = reconcile_workspace(local_dir, mac["id"], canonical,
-                                        direction="auto", exclude=args.exclude)
-        if not sync_resp.get("ok"):
-            return sync_resp
         sync_resp["workspace"]["canonicalLinked"] = linked
         if link_note:
             sync_resp["workspace"]["canonicalLinkNote"] = link_note
@@ -6556,7 +6574,14 @@ def do_workspace(args, action):
              shlex.quote(wt_path), shlex.quote(wt_path), shlex.quote(args.branch),
              shlex.quote(args.branch), shlex.quote(wt_path))
         if args.command:
-            wt_cmd += " && cd %s && (%s)" % (shlex.quote(wt_path), args.command)
+            cas_dir = canonical_root.rstrip("/") + "/.uterm/cas-cache"
+            wt_exports = dict(cas_env_exports(cas_dir), TEST_RUNNER_UTERM_REPO_ROOT=wt_path)
+            wt_export_str = " ".join("%s=%s" % (k, shlex.quote(v)) for k, v in wt_exports.items())
+            wt_user_cmd = wrap_remote_developer_dir(
+                inject_xcodebuild_cas_args(args.command, cas_dir, wt_path, is_local=False)
+            )
+            wt_cmd += " && mkdir -p %s && export %s && cd %s && (%s)" % (
+                shlex.quote(cas_dir), wt_export_str, shlex.quote(wt_path), wt_user_cmd)
         run_resp = send_request(new_request("mac-run", mac={"target": mac["id"]},
                                             command=wt_cmd, timeoutSeconds=300, maxDurationSeconds=3600))
         mark_remote_exit(run_resp)
@@ -6586,12 +6611,198 @@ def mark_remote_exit(response):
     return response
 
 
+DEFAULT_LOCAL_CAS_DIR = os.path.expanduser("~/Library/Developer/Xcode/DerivedData/CompilationCache.noindex")
+
+_XCODEBUILD_BUILD_ACTIONS = frozenset({
+    "build", "build-for-testing", "test", "test-without-building", "analyze", "archive",
+})
+_XCODEBUILD_NO_SETTINGS_FLAGS = frozenset({
+    "-list", "-version", "-showsdks", "-help", "-usage", "-license", "-checkFirstLaunchStatus",
+    "-exportArchive", "-exportNotarizedApp", "-resolvePackageDependencies", "-create-xcframework",
+    "-showBuildSettings", "-showdestinations", "-exportLocalizations", "-importLocalizations",
+    "-downloadPlatform", "-downloadAllPlatforms", "-find-executable", "-find-library", "clean",
+})
+_XCODEBUILD_VALUE_FLAGS = frozenset({
+    "-project", "-workspace", "-scheme", "-target", "-configuration", "-destination",
+    "-derivedDataPath", "-archivePath", "-exportPath", "-exportOptionsPlist",
+    "-resultBundlePath", "-clonedSourcePackagesDirPath", "-xcconfig", "-sdk", "-arch",
+    "-jobs", "-testPlan", "-xctestrun", "-destination-timeout", "-maximum-concurrent-test-device-destinations",
+    "-maximum-concurrent-test-simulator-destinations", "-parallel-testing-worker-count",
+    "-parallel-testing-enabled", "-enableCodeCoverage", "-packageCachePath",
+    "-scmProvider", "-authenticationKeyPath", "-authenticationKeyID", "-authenticationKeyIssuerID",
+})
+_XCODEBUILD_PROJECT_FLAGS = frozenset({"-project", "-workspace", "-scheme", "-target"})
+_SHELL_META_RE = re.compile(r"(&&|\|\||[;|\n`&#<>]|[$]\()")
+
+
+def local_cas_dir():
+    return os.environ.get("UTERM_CAS_PATH") or DEFAULT_LOCAL_CAS_DIR
+
+
+def canonicalize_mac_path(path, is_local=False):
+    """对齐 macOS 常见符号链接前缀（/tmp → /private/tmp、/var → /private/var），本机路径额外解符号链接。"""
+    if is_local:
+        return os.path.realpath(os.path.expanduser(path))
+    norm = os.path.normpath(path)
+    if norm == "/tmp" or norm.startswith("/tmp/"):
+        return "/private" + norm
+    if norm == "/var" or norm.startswith("/var/"):
+        return "/private" + norm
+    return norm
+
+
 def cas_env_exports(cas_dir):
     return {
+        "UTERM_CAS_PATH": cas_dir,
         "COMPILATION_CACHE_ENABLE_CACHING": "YES",
+        "COMPILATION_CACHE_CAS_PATH": cas_dir,
         "LLVM_CAS_PATH": cas_dir,
         "SCCACHE_DIR": cas_dir + "-sccache",
     }
+
+
+def xcode_cas_build_args(cas_dir, worktree_root=None, derived_path=None):
+    """Xcode 27 CAS + Prefix Mapping + 关 Index Store 的命令行构建参数。
+    xcodebuild 不认同名环境变量，必须以 KEY=VALUE 命令行参数传入才会生效。
+    SWIFT_ENABLE_PROJECT_PREFIX_MAPPING 只覆盖 PROJECT_TEMP_DIR / BUILT_PRODUCTS_DIR，
+    需额外映射 derived_path=/^dd 覆盖 GeneratedModuleMaps 与 SourcePackages。"""
+    args = [
+        "COMPILATION_CACHE_ENABLE_CACHING=YES",
+        "COMPILATION_CACHE_CAS_PATH=" + cas_dir,
+        "COMPILER_INDEX_STORE_ENABLE=NO",
+        "INDEX_ENABLE_DATA_STORE=NO",
+    ]
+    mappings = []
+    for raw, alias in ((derived_path, "/^dd"), (worktree_root, "/^wt")):
+        if not raw or "=" in raw:
+            continue
+        escaped = raw.rstrip("/").replace(" ", r"\ ")
+        mappings.append(escaped + "=" + alias)
+    if mappings:
+        mapping = " ".join(mappings)
+        args += [
+            "SWIFT_ENABLE_PREFIX_MAPPING=YES",
+            "SWIFT_ENABLE_PROJECT_PREFIX_MAPPING=YES",
+            "CLANG_ENABLE_PREFIX_MAPPING=YES",
+            "CLANG_ENABLE_PROJECT_PREFIX_MAPPING=YES",
+            "SWIFT_OTHER_PREFIX_MAPPINGS=" + mapping,
+            "CLANG_OTHER_PREFIX_MAPPINGS=" + mapping,
+        ]
+    return args
+
+
+def _skip_xcodebuild_wrappers(tokens):
+    """跳过前置 KEY=VALUE、env、nice、xcrun 包装，返回指向 xcodebuild 的下标；不是则返回 None。"""
+    idx = 0
+    n = len(tokens)
+    while idx < n:
+        tok = tokens[idx]
+        if re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", tok):
+            idx += 1
+            continue
+        base = os.path.basename(tok)
+        if base == "env":
+            idx += 1
+            while idx < n:
+                t = tokens[idx]
+                if t in ("-u", "-P", "-S", "-C") and idx + 1 < n:
+                    idx += 2
+                elif t.startswith("-") and t != "--":
+                    idx += 1
+                elif t == "--":
+                    idx += 1
+                    break
+                elif re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", t):
+                    idx += 1
+                else:
+                    break
+            continue
+        if base == "nice":
+            idx += 1
+            if idx < n and tokens[idx] == "-n" and idx + 1 < n:
+                idx += 2
+            elif idx < n and re.match(r"^-[0-9]+$", tokens[idx]):
+                idx += 1
+            continue
+        if base == "xcrun":
+            idx += 1
+            while idx < n and tokens[idx].startswith("-"):
+                if tokens[idx] in ("--sdk", "--toolchain", "-sdk") and idx + 1 < n:
+                    idx += 2
+                else:
+                    idx += 1
+            continue
+        return idx if base == "xcodebuild" else None
+    return None
+
+
+def inject_xcodebuild_cas_args(cmd, cas_dir, worktree_root=None, is_local=False):
+    """单条 xcodebuild 构建/测试命令：把 CAS / Prefix Mapping / 关索引以命令行参数补齐。
+    复合 shell 命令（含 && / | / # / 重定向）或非构建子模式（-version / -list / -exportArchive 等）原样不动；
+    支持 env / nice / xcrun 包装；调用方已显式传的键不覆盖。"""
+    if not cmd or _SHELL_META_RE.search(cmd):
+        return cmd
+    try:
+        tokens = shlex.split(cmd)
+    except ValueError:
+        return cmd
+    idx = _skip_xcodebuild_wrappers(tokens)
+    if idx is None:
+        return cmd
+    rest = tokens[idx + 1:]
+    derived_path = None
+    existing_keys = set()
+    has_build_action = False
+    has_project_flag = False
+    has_other_action = False
+    i = 0
+    while i < len(rest):
+        t = rest[i]
+        if t in _XCODEBUILD_NO_SETTINGS_FLAGS:
+            return cmd
+        if t.startswith("-derivedDataPath="):
+            raw_dd = t.split("=", 1)[1]
+            i += 1
+        elif t == "-derivedDataPath" and i + 1 < len(rest):
+            raw_dd = rest[i + 1]
+            i += 2
+        else:
+            raw_dd = None
+            if t in _XCODEBUILD_PROJECT_FLAGS:
+                has_project_flag = True
+            if t in _XCODEBUILD_VALUE_FLAGS and i + 1 < len(rest):
+                i += 2
+                continue
+            if t.startswith("-"):
+                i += 1
+                continue
+            if "=" in t:
+                existing_keys.add(t.split("=", 1)[0])
+            elif t in _XCODEBUILD_BUILD_ACTIONS:
+                has_build_action = True
+            else:
+                has_other_action = True
+            i += 1
+            continue
+        if raw_dd:
+            if raw_dd.startswith("~"):
+                derived_path = canonicalize_mac_path(raw_dd, is_local=True) if is_local else None
+            elif os.path.isabs(raw_dd):
+                derived_path = canonicalize_mac_path(raw_dd, is_local=is_local)
+            elif worktree_root:
+                derived_path = canonicalize_mac_path(os.path.join(worktree_root, raw_dd), is_local=is_local)
+            else:
+                derived_path = canonicalize_mac_path(raw_dd, is_local=is_local)
+    if not has_build_action and not (has_project_flag and not has_other_action):
+        return cmd
+    norm_wt = canonicalize_mac_path(worktree_root, is_local=is_local) if worktree_root else None
+    extra = [
+        a for a in xcode_cas_build_args(cas_dir, norm_wt, derived_path=derived_path)
+        if a.split("=", 1)[0] not in existing_keys
+    ]
+    if not extra:
+        return cmd
+    return cmd + " " + " ".join(shlex.quote(a) for a in extra)
 
 
 def safe_pull_relative(local_root, rel_item):
@@ -6690,11 +6901,14 @@ def do_offload(args):
                     "message": _("没有在线的算力 Mac，且指定了 --require-remote：不在本机执行")}
         # 拔线或那台 Mac 不在：命令还没在任何地方跑过，原样在本机执行
         env = dict(os.environ)
+        env["TEST_RUNNER_UTERM_REPO_ROOT"] = local_dir
+        local_cmd = cmd
         if args.cas:
-            local_cas = os.path.expanduser("~/Library/Caches/uTerm/cas-local")
+            local_cas = local_cas_dir()
             os.makedirs(local_cas, exist_ok=True)
             env.update(cas_env_exports(local_cas))
-        proc = subprocess.run(cmd, shell=True, cwd=local_dir, env=env,
+            local_cmd = inject_xcodebuild_cas_args(cmd, local_cas, local_dir, is_local=True)
+        proc = subprocess.run(local_cmd, shell=True, cwd=local_dir, env=env,
                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         dur = int((time.time() - t0) * 1000)
         ok = proc.returncode == 0
@@ -6735,12 +6949,20 @@ def do_offload(args):
             return s_resp
         offload_info["syncDurationMs"] = int((time.time() - s0) * 1000)
 
-    remote_cmd = wrap_remote_developer_dir(cmd)
+    effective_cmd = cmd
+    remote_exports = {"TEST_RUNNER_UTERM_REPO_ROOT": remote_dir}
+    cas_dir = None
     if args.cas:
         canonical_root = (reg_entry or {}).get("canonicalRoot") or WORKSPACE_DEFAULT_CANONICAL_ROOT
         cas_dir = canonical_root.rstrip("/") + "/.uterm/cas-cache"
-        exports = " ".join("%s=%s" % (k, shlex.quote(v)) for k, v in cas_env_exports(cas_dir).items())
+        remote_exports.update(cas_env_exports(cas_dir))
+        effective_cmd = inject_xcodebuild_cas_args(cmd, cas_dir, remote_dir, is_local=False)
+    remote_cmd = wrap_remote_developer_dir(effective_cmd)
+    exports = " ".join("%s=%s" % (k, shlex.quote(v)) for k, v in remote_exports.items())
+    if cas_dir:
         remote_cmd = "mkdir -p %s && export %s && %s" % (shlex.quote(cas_dir), exports, remote_cmd)
+    else:
+        remote_cmd = "export %s && %s" % (exports, remote_cmd)
 
     # 从这里起命令已经交给那台 Mac：不管成败都不再在本机重跑。
     run_resp = send_request(new_request(
@@ -6902,7 +7124,9 @@ def do_shard_test(args):
             fail(_("没有找到 .xcodeproj，请用 --project 指定"))
         project = projs[0]
 
-    def build_xc_cmd(cls_list, derived_path):
+    build_number = os.environ.get("UTERM_BUILD_NUMBER")
+
+    def build_xc_cmd(cls_list, derived_path, cas_dir, worktree_root):
         parts = [
             "xcodebuild", "test",
             "-project", project,
@@ -6914,6 +7138,10 @@ def do_shard_test(args):
         ]
         if args.configuration:
             parts += ["-configuration", args.configuration]
+        if build_number:
+            parts.append("UTERM_BUILD_NUMBER=" + build_number)
+        if getattr(args, "cas", True) and cas_dir:
+            parts += xcode_cas_build_args(cas_dir, worktree_root, derived_path=derived_path)
         for c in cls_list:
             parts.append("-only-testing:%s/%s" % (args.target, c))
         return shlex.join(parts)
@@ -6933,10 +7161,17 @@ def do_shard_test(args):
             return
         canonical_root = (reg_entry or {}).get("canonicalRoot") or WORKSPACE_DEFAULT_CANONICAL_ROOT
         r_dd = canonical_root.rstrip("/") + "/.uterm/DerivedData-shard"
-        cas_dir = canonical_root.rstrip("/") + "/.uterm/cas-cache"
-        exports = " ".join("%s=%s" % (k, shlex.quote(v)) for k, v in cas_env_exports(cas_dir).items())
-        rcmd = "mkdir -p %s && export %s && %s" % (
-            shlex.quote(cas_dir), exports, wrap_remote_developer_dir(build_xc_cmd(remote_classes, r_dd)))
+        use_cas = getattr(args, "cas", True)
+        cas_dir = (canonical_root.rstrip("/") + "/.uterm/cas-cache") if use_cas else None
+        r_exports = {"TEST_RUNNER_UTERM_REPO_ROOT": remote_dir}
+        if use_cas:
+            r_exports.update(cas_env_exports(cas_dir))
+        exports = " ".join("%s=%s" % (k, shlex.quote(v)) for k, v in r_exports.items())
+        xc = wrap_remote_developer_dir(build_xc_cmd(remote_classes, r_dd, cas_dir, remote_dir))
+        if use_cas:
+            rcmd = "mkdir -p %s && export %s && %s" % (shlex.quote(cas_dir), exports, xc)
+        else:
+            rcmd = "export %s && %s" % (exports, xc)
         r = send_request(new_request("mac-run", mac={"target": mac["id"]}, path=remote_dir,
                                      command=rcmd, timeoutSeconds=600, maxDurationSeconds=7200,
                                      maxLines=4000, maxBytes=1048576))
@@ -6955,10 +7190,14 @@ def do_shard_test(args):
         l0 = time.time()
         l_dd = os.path.join(local_dir, "build", "DerivedData-local-shard")
         env = dict(os.environ)
-        local_cas = os.path.expanduser("~/Library/Caches/uTerm/cas-local")
-        os.makedirs(local_cas, exist_ok=True)
-        env.update(cas_env_exports(local_cas))
-        proc = subprocess.run(build_xc_cmd(local_classes, l_dd), shell=True, cwd=local_dir, env=env,
+        use_cas = getattr(args, "cas", True)
+        local_cas = local_cas_dir() if use_cas else None
+        if use_cas:
+            os.makedirs(local_cas, exist_ok=True)
+            env.update(cas_env_exports(local_cas))
+        env["TEST_RUNNER_UTERM_REPO_ROOT"] = local_dir
+        proc = subprocess.run(build_xc_cmd(local_classes, l_dd, local_cas, local_dir),
+                              shell=True, cwd=local_dir, env=env,
                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         results["local"] = {
             "ok": proc.returncode == 0,

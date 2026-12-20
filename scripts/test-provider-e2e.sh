@@ -64,13 +64,26 @@ done
 # iOS 的入口用例（uTermMobileTests/ProviderEntryInteropTests）默认不跑：要起模拟器、慢。
 # 打开：UTERM_PROVIDER_E2E_MOBILE=1；换模拟器：UTERM_PROVIDER_E2E_MOBILE_DESTINATION='platform=iOS Simulator,name=…'。
 mobile=${UTERM_PROVIDER_E2E_MOBILE:-0}
+export TEST_RUNNER_UTERM_REPO_ROOT="${TEST_RUNNER_UTERM_REPO_ROOT:-$(cd "$(dirname "$0")/.." && pwd)}"
+xcode_args=("$@")
 mobile_args=(
     -project "${UTERM_PROVIDER_E2E_PROJECT:-uTerm.xcodeproj}"
     -scheme "${UTERM_PROVIDER_E2E_MOBILE_SCHEME:-uTermMobile}"
     -destination "${UTERM_PROVIDER_E2E_MOBILE_DESTINATION:-platform=iOS Simulator,name=iPhone 18 Pro}"
     -derivedDataPath "${UTERM_PROVIDER_E2E_DERIVED_DATA:-build/DerivedData}"
+    -onlyUsePackageVersionsFromResolvedFile
+    -enableCodeCoverage NO
     -only-testing:uTermMobileTests/ProviderEntryInteropTests
 )
+prev=""
+for arg in "${xcode_args[@]+"${xcode_args[@]}"}"; do
+    if [ "$prev" != "-destination" ]; then
+        case "$arg" in
+            [A-Za-z_]*=*) mobile_args+=("$arg") ;;
+        esac
+    fi
+    prev="$arg"
+done
 
 run_mode() {
     local mode=$1
@@ -119,7 +132,6 @@ run_mode() {
     return "$status"
 }
 
-xcode_args=("$@")
 modes=${UTERM_PROVIDER_E2E_MODES:-"gateway tcp relay-ws relay-uterm ice renew"}
 failed=()
 for mode in $modes; do

@@ -169,8 +169,7 @@ final class SubscriptionStoreKitTests: XCTestCase {
 
     override func setUp() async throws {
         try await super.setUp()
-        let url = URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent().deletingLastPathComponent()
+        let url = testRepoRoot()
             .appendingPathComponent("Config/uTerm.storekit")
         session = try SKTestSession(contentsOf: url)
         session.resetToDefaultState()

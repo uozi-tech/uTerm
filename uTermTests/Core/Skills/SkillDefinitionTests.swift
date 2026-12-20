@@ -9,13 +9,9 @@ import XCTest
 /// 这里守两件事：**包里的东西与仓库逐字节一致**（构建阶段没漏、没坏、没被误删），以及
 /// 文档本身的几条不变量。`make check-skills` 只跑这一个文件加安装器那份。
 final class SkillDefinitionTests: XCTestCase {
-    /// 从本测试文件路径回推仓库根：`<repo>/uTermTests/Core/Skills/SkillDefinitionTests.swift`。
+    /// 仓库根目录（兼容 Prefix Mapping 与跨机测试，见 `TestRepoRoot.swift`）。
     private var repositoryRoot: URL {
-        URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
+        testRepoRoot()
     }
 
     private func repositoryFileData(_ relativePath: String) throws -> Data {
