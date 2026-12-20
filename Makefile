@@ -88,7 +88,7 @@ export TEST_RUNNER_UTERM_REPO_ROOT ?= $(WORKTREE_ROOT)
 
 .PHONY: help gallery gallery-diff test-fast test-unit test-probes test-dock test-relay-e2e test-provider-server test-provider-e2e test-weak-network test-network-lab relay-dist test-mobile-fast test-mobile-unit test-mobile-probes list print-version print-build set-version bump-patch bump-minor bump-major \
 	print-version-mobile set-version-mobile bump-patch-mobile bump-minor-mobile bump-major-mobile tag-mobile \
-	engine engine-build check-engine mdcore mdcore-build check-mdcore holder test-holder test-holder-e2e test-rdma-core build offload-build test test-mobile shard-test check-cli check-scripts check-skills check-cloudkit-schema clean install \
+	engine engine-build check-engine mdcore mdcore-build check-mdcore holder test-holder test-holder-e2e test-rdma-core build offload-build test test-mobile shard-test build-utermctl check-cli check-scripts check-skills check-cloudkit-schema clean install \
 	sync-strings sync-strings-build check-strings check-translations tag
 
 help::
@@ -124,6 +124,7 @@ help::
 	@printf '%s\n' '  make test-weak-network                 Run the remote weak-network matrix, write build/remote-weak-network-baseline.md'
 	@printf '%s\n' '  make test-network-lab                  Run the cellular + Wi-Fi weak-network lab, write build/remote-network-lab-report.md'
 	@printf '%s\n' '  make relay-dist                        Build uterm-relay for linux amd64/arm64 into build/relay'
+	@printf '%s\n' '  make build-utermctl                    Rebuild scripts/utermctl from scripts/utermctl_src/'
 	@printf '%s\n' '  make check-cli                         Self-test scripts/utermctl and the console bridge (no Xcode, no uTerm)'
 	@printf '%s\n' '  make check-scripts                     Run offline self-tests for build/sync/version/schema scripts'
 	@printf '%s\n' '  make check-skills                      Run the bundled skills / utermctl tests'
@@ -497,7 +498,11 @@ check-translations:
 
 # 命令行客户端的离线自测：起一个假的 Unix socket 服务端，把每个子命令跑一遍
 # （请求编码 / 输出格式化 / 退出码映射）。不需要 Xcode，也不需要 uTerm 在跑。
+build-utermctl:
+	python3 -B scripts/build-utermctl.py
+
 check-cli:
+	python3 -B scripts/build-utermctl.py --check
 	python3 -B scripts/utermctl --help >/dev/null
 	python3 -B scripts/utermctl-selftest.py
 	python3 -B scripts/uterm-console-bridge-selftest.py

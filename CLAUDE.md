@@ -9,7 +9,7 @@ uTerm 是**原生多语言**项目：源语言简体中文（`zh-Hans`），App 
 | App 界面（macOS + iOS 共用） | `uTerm/Localizable.xcstrings`（18 种语言） | `make sync-strings` → `make check-translations` |
 | 共享包 uAppKit | `Sources/<target>/Localizable.xcstrings`（`bundle: .module`） | 改 uAppKit 时同步翻译，发 tag 后升级 |
 | Info.plist 权限与名称 | `uTerm/InfoPlist.xcstrings`、`uTermMobile/InfoPlist.xcstrings`、`Config/uterm-holder/<lang>.lproj/`、`uTermRemoteHost/<lang>.lproj/` | 同步所有已支持语言 |
-| 命令行客户端 | `scripts/utermctl` 的 `TRANSLATIONS`（5 种：`zh-Hans/en/zh-Hant/ja/ko`） | `make check-cli` |
+| 命令行客户端 | `scripts/utermctl_src/02_messages.py` 的 `TRANSLATIONS`（5 种：`zh-Hans/en/zh-Hant/ja/ko`，改完跑 `make build-utermctl` 生成 `scripts/utermctl`） | `make check-cli` |
 | README | `README.md` + `README.{en,zh-Hant,ja,ko}.md`（5 份） | 改一份同步改全部 5 份 |
 | 官网 / App Store（维护者私有） | `internal/website/`、App Store Connect | `internal/website/scripts/build-i18n.py --check` |
 

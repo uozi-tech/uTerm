@@ -565,12 +565,20 @@ def last(server):
     return server.requests[-1]
 
 
+def exercise_bundle_sync():
+    print("单文件合包一致性")
+    builder = os.path.join(os.path.dirname(os.path.abspath(__file__)), "build-utermctl.py")
+    proc = subprocess.run([sys.executable, "-B", builder, "--check"], capture_output=True, text=True)
+    check(proc.returncode == 0, "scripts/utermctl 与 scripts/utermctl_src/ 逐字节一致")
+
+
 def main():
     root = tempfile.mkdtemp(prefix="utermctl-")
     server = FakeServer(os.path.join(root, "s.sock"))
     rejecting = RejectingServer(os.path.join(root, "reject.sock"))
     transfers = TransferServer(os.path.join(root, "transfer.sock"))
     try:
+        exercise_bundle_sync()
         exercise(server, root, rejecting)
         exercise_screen(server, root)
         exercise_transfers(transfers, root)
