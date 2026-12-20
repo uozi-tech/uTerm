@@ -175,8 +175,7 @@ final class WorkspaceModelTests: XCTestCase {
     }
 
     /// 预览标签拖进终端组：组件不认识这个载荷，转给 app 的 `onForeignDrop`。
-    /// 同步拖拽源优先，不依赖 provider 的异步回调。
-    func testDropRegisteredFileBufferDragSourceCreatesFileTab() async {
+    func testDropFileBufferProviderCreatesFileTab() async {
         let ws = WorkspaceModel()
         _ = ws.openServer(profileID: UUID(), title: "target")
         await ws.filePreviewModel.open(path: "/tmp/readme.md", fileSize: 0, mtime: nil)
@@ -187,12 +186,14 @@ final class WorkspaceModelTests: XCTestCase {
             return
         }
 
-        ws.beginDrag(.fileBuffer(buffer.id))
-        XCTAssertTrue(ws.dropForeignPayload([], ontoGroup: groupID, zone: .bottom))
-        XCTAssertNil(ws.dragSource)
+        let provider = FileBufferDragPayload.itemProvider(bufferID: buffer.id)
+        XCTAssertTrue(ws.dropForeignPayload([provider], ontoGroup: groupID, zone: .bottom))
+        await waitUntil(.seconds(2)) {
+            ws.terminalTabs.activeTab?.groups.groupCount == 2
+                && ws.terminalTabs.panes.filter { $0.payload.fileBuffer?.id == buffer.id }.count == 1
+        }
         XCTAssertEqual(ws.terminalTabs.activeTab?.groups.groupCount, 2)
-        XCTAssertEqual(
-            ws.terminalTabs.panes.filter { $0.payload.fileBuffer?.id == buffer.id }.count, 1)
+        XCTAssertEqual(ws.terminalTabs.panes.filter { $0.payload.fileBuffer?.id == buffer.id }.count, 1)
     }
 
     func testSnapshotSkipsFileBufferTabs() {

@@ -50,10 +50,6 @@ struct MobileApp: App {
         #if DEBUG
             GhosttyScrollDebugSwitch.apply()
         #endif
-        if !TestHostEnvironment.isActive {
-            RemoteLegacyRoster.withdrawLocalDevice()
-            RemoteLegacyDevices.retireLocalLeftovers()
-        }
         LaunchTiming.initFinished()
     }
 

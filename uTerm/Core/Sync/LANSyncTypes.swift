@@ -68,13 +68,6 @@ nonisolated struct LANSyncScope: OptionSet, Codable, Sendable {
     static let all: LANSyncScope = [.config, .history]
 }
 
-nonisolated struct LANSyncRequest: Codable, Sendable {
-    let version: Int
-    let deviceID: String
-    let deviceName: String
-    let pairingCode: String
-}
-
 nonisolated enum LANSyncConstants {
     static let serviceType = "_uterm-sync._tcp"
     /// v3：发送方发起、接收方确认、CryptoKit AEAD 业务帧。

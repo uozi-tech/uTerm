@@ -274,7 +274,7 @@ struct WorkspaceSplitGeometry {
     }
 }
 
-/// 投放提示（对齐 macOS `PaneDropHighlight`）：停边 = 那一侧 4pt accent 条 + 10% 填充；
+/// 投放提示：停边 = 那一侧 4pt accent 条 + 10% 填充；
 /// 并进 = 2pt 描边 + 6% 填充（只描边时「并进这一格」看起来像没选中）。
 struct WorkspaceDropHighlight: View {
     let target: MDropTarget

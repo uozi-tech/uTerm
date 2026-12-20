@@ -1109,7 +1109,7 @@ final class AgentHistoryRowDragLayerView: NSView, NSDraggingSource {
 ///
 /// 系统把拖动图（`NSDraggingItem` 的图）画成半透明的：卡片本身的底不透明（`AgentHistoryPinDragPreview`），
 /// 拖起来底下那一行的字还是透上来，两行字叠在一起（2026-12-11 用户录屏）。面板里画出来就是它本来的样子。
-/// 同 `DragGhostWindowBridge` 的做法；这里拖动源是 AppKit 的，位置跟着拖动会话的回调走，不用轮询。
+/// 这里拖动源是 AppKit 的，位置跟着拖动会话的回调走，不用轮询。
 @MainActor
 final class AgentHistoryDragGhost {
     private(set) var panel: NSPanel?

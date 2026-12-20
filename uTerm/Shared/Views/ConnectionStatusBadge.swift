@@ -39,29 +39,3 @@ nonisolated struct ConnectionStatusDisplay: Equatable, Sendable {
         }
     }
 }
-
-/// 彩色圆点 +（可选）文字的连接状态徽标。
-struct ConnectionStatusBadge: View {
-    let state: TerminalSession.ConnectionState
-    /// true = 圆点 + 文字；false = 仅圆点（紧凑，用于工具栏）。
-    var showsLabel: Bool = true
-
-    var body: some View {
-        let display = ConnectionStatusDisplay(state: state)
-        HStack(spacing: 5) {
-            Circle()
-                .fill(display.tint.color)
-                .frame(width: 8, height: 8)
-            if showsLabel {
-                Text(display.label)
-                    .font(UD.caption)
-                    .foregroundStyle(UD.text3)
-            }
-        }
-        .help(display.label)
-        // 仅圆点（紧凑）模式下没有可见文字，显式给 VoiceOver 念读状态文案；
-        // 含文字模式合并为一个元素，避免「圆点 + 文案」分两次念。
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(Text(display.label))
-    }
-}

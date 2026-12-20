@@ -11,17 +11,13 @@ import XCTest
 @MainActor
 final class LocalShellSplitRenderProbeTests: XCTestCase {
 
-    /// 真 shell 走一遍：开在选中的目录 → `cd` 到别处 → 进最近列表 → 「＋」变成菜单 → 选它开出的 shell 落在那里。
+    /// 真 shell 走一遍：开在选中的目录 → `cd` 到别处 → 进最近列表 → 选它开出的 shell 落在那里。
     func test_new_tab_menu_lists_the_directory_a_real_shell_moved_to() async throws {
         let model = LocalShellWindowModel()
         let windowID = UUID()
         LocalShellWindowRouter.shared.register(windowID: windowID, window: nil, model: model)
         let window = ProbeWindow.make(contentRect: NSRect(x: 0, y: 0, width: 960, height: 560))
-        // 「＋」在标题栏的标签条后面（`LocalShellNewTabButton`），终端区在下面。
-        let host = NSHostingView(rootView: VStack(spacing: 0) {
-            LocalShellNewTabButton(model: model)
-            LocalShellTerminalArea(model: model)
-        })
+        let host = NSHostingView(rootView: LocalShellTerminalArea(model: model))
         host.frame = NSRect(origin: .zero, size: NSSize(width: 960, height: 560))
         window.contentView = host
         defer {
@@ -39,9 +35,8 @@ final class LocalShellSplitRenderProbeTests: XCTestCase {
         XCTAssertEqual(LocalShellWorkspaces.shared.recent.first, "/usr/lib")
         XCTAssertEqual(LocalShellWindowRouter.shared.openDirectories, ["/usr/lib"])
 
-        await waitUntil("「＋」变成菜单") { self.popUpButton(in: host) != nil }
-        // 菜单项是 SwiftUI 点开时才生成的，这里读不到。验它的数据源和选中后走的同一个入口。
-        let listed = LocalShellWorkspaces.shared.list(open: LocalShellWindowRouter.shared.openDirectories)
+        // 验菜单与选中后共用的离线数据源。
+        let listed = await LocalShellWorkspaces.shared.listOffMain(open: LocalShellWindowRouter.shared.openDirectories)
         XCTAssertEqual(listed.first, "/usr/lib")
 
         let second = model.addTab(directory: try XCTUnwrap(listed.first))
@@ -50,11 +45,6 @@ final class LocalShellSplitRenderProbeTests: XCTestCase {
         let backend = try XCTUnwrap(secondPane.session.backend as? LocalShellBackend)
         let started = await backend.workingDirectory()
         XCTAssertEqual(started, "/usr/lib")
-    }
-
-    private func popUpButton(in view: NSView) -> NSPopUpButton? {
-        if let button = view as? NSPopUpButton { return button }
-        return view.subviews.lazy.compactMap { self.popUpButton(in: $0) }.first
     }
 
     func test_dragging_a_tab_to_the_edge_shows_both_shells_side_by_side() async throws {

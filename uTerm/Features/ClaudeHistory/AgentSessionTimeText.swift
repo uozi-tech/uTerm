@@ -86,24 +86,3 @@ struct AgentSessionTimeText: View {
             .onDisappear { AgentSessionTimeClock.shared.release() }
     }
 }
-
-/// 保留旧的日程类型（供任何外部引用兼容）。
-nonisolated struct AgentSessionTimeSchedule: TimelineSchedule {
-    let interval: TimeInterval
-
-    func entries(from startDate: Date, mode: TimelineScheduleMode) -> Entries {
-        let step = max(interval, 0.01)
-        let start = (startDate.timeIntervalSinceReferenceDate / step).rounded(.down) * step
-        return Entries(upcoming: start, step: step)
-    }
-
-    struct Entries: Sequence, IteratorProtocol {
-        var upcoming: TimeInterval
-        let step: TimeInterval
-
-        mutating func next() -> Date? {
-            defer { upcoming += step }
-            return Date(timeIntervalSinceReferenceDate: upcoming)
-        }
-    }
-}

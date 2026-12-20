@@ -4,10 +4,8 @@ import SwiftData
 // MARK: - iOS 侧的旧名：状态机与状态类型都与 macOS 共用（`uTerm/Features/ParallelRun/`）
 
 typealias PMode = ParallelViewMode
-typealias PStatus = ParallelRunStatus
 typealias PTone = ParallelLaneTone
 typealias PLine = ParallelTermLine
-typealias PFailure = ParallelLaneFailure
 typealias PAgentStep = ParallelAgentStep
 typealias PServerState = ParallelServerState
 

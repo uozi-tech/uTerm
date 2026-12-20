@@ -100,9 +100,6 @@ nonisolated enum SettingsPlatform: Hashable, Sendable {
     #endif
 }
 
-/// 旧名：macOS 设置窗早先叫它 tab。
-typealias SettingsTab = SettingsSection
-
 /// macOS 设置窗记住的分区（`@AppStorage(SettingsTabSelection.key)`）。
 /// 「关于」菜单与命令面板写这个键再打开设置窗，深链到对应分区。
 nonisolated enum SettingsTabSelection {

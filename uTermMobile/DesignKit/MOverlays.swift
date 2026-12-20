@@ -92,45 +92,6 @@ private struct MEscapeAction: ViewModifier {
     }
 }
 
-// MARK: - 删除确认对话框（设计稿 `ConfirmDialog`）
-
-struct MConfirmDialog: View {
-    var title: String
-    var message: String
-    var danger: Bool = false
-    var confirmLabel: String = String(localized: "确认")
-    var onCancel: () -> Void
-    var onConfirm: () -> Void
-    @Environment(\.mAccent) private var accent
-
-    /// 左上角图标块与弹窗外框同心（距边 20pt）；底部按钮距底边 16pt，恰好与 `MRadius.dialog` 同心。
-    private let iconRadius = MRadius.inner(of: MRadius.dialog, inset: 20)
-
-    var body: some View {
-        VStack(spacing: 0) {
-            HStack(alignment: .top, spacing: 13) {
-                MIcon(name: "warn", size: 19, color: M.danger)
-                    .frame(width: 38, height: 38)
-                    .background(M.danger.opacity(0.14))
-                    .overlay { RoundedRectangle(cornerRadius: iconRadius).stroke(M.danger.opacity(0.3), lineWidth: 1) }
-                    .clipShape(RoundedRectangle(cornerRadius: iconRadius))
-                VStack(alignment: .leading, spacing: 5) {
-                    Text(title).font(M.sans(15.5, weight: .semibold)).foregroundStyle(M.text)
-                    Text(message).font(M.sans(13)).foregroundStyle(M.text2).lineSpacing(2)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                Spacer(minLength: 0)
-            }
-            HStack(spacing: 10) {
-                MBtn(title: String(localized: "取消"), kind: .secondary, full: true, height: 46, action: onCancel)
-                MBtn(title: confirmLabel, kind: danger ? .danger : .primary, full: true, height: 46, action: onConfirm)
-            }
-            .padding(.top, 18)
-        }
-        .padding(.horizontal, 20).padding(.top, 20).padding(.bottom, 16)
-    }
-}
-
 // MARK: - 弹窗内容安全边距
 
 /// `.sheet` 弹窗里内容与弹窗边的距离。弹窗四角是大圆角（iOS 26 与屏幕圆角同心），屏内那套

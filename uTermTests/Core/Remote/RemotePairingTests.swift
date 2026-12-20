@@ -86,15 +86,6 @@ final class RemotePairingTests: XCTestCase {
                        "本机长期密钥两个方向共用")
     }
 
-    func test_legacy_roster_withdraw_removes_only_this_device() throws {
-        let storage = RemoteMemorySyncedStorage()
-        let mine = UUID(), other = UUID()
-        try storage.save(Data("mine".utf8), account: mine.uuidString)
-        try storage.save(Data("other".utf8), account: other.uuidString)
-        RemoteLegacyRoster.withdraw(id: mine, storage: storage)
-        XCTAssertEqual(storage.loadAll(), [Data("other".utf8)])
-    }
-
     // MARK: - 端到端
 
     private struct Rig {

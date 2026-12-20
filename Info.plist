@@ -37,16 +37,6 @@
 	<array>
 		<dict>
 			<key>UTTypeIdentifier</key>
-			<string>com.uozi.uterm.pane-id</string>
-			<key>UTTypeDescription</key>
-			<string>uTerm pane drag identifier</string>
-			<key>UTTypeConformsTo</key>
-			<array>
-				<string>public.data</string>
-			</array>
-		</dict>
-		<dict>
-			<key>UTTypeIdentifier</key>
 			<string>com.uozi.uterm.agent-history-pin</string>
 			<key>UTTypeDescription</key>
 			<string>uTerm pinned session drag marker</string>

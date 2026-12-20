@@ -1,3 +1,4 @@
+#if DEBUG
 import UDesignKit
 import SwiftUI
 
@@ -253,3 +254,4 @@ private struct UDMenubarActionRow: View {
         .frame(width: 460, height: 560)
         .background(Color.black)
 }
+#endif

@@ -117,24 +117,6 @@ nonisolated struct RemotePairingInvitation: Equatable, Sendable {
     }
 }
 
-// MARK: - 旧版 iCloud 名册的清理
-
-/// 之前的测试版里，同一 Apple ID 的设备把公开身份写进 iCloud 钥匙串的名册，对得上就直接信任。现在所有设备都要
-/// 配对，名册不再读；每台设备升级后撤下自己那一条，免得还没升级的设备继续凭它放行本机。
-nonisolated enum RemoteLegacyRoster {
-    static let service = "com.uozi.uTerm.remote.roster"
-
-    static func withdraw(id: UUID, storage: any RemoteSyncedStorage = RemoteLocalState.syncedStorage(service: service)) {
-        try? storage.delete(account: id.uuidString)
-    }
-
-    /// 启动时调：同步钥匙串的删除可能要等 iCloud，放到后台线程。
-    static func withdrawLocalDevice() {
-        let id = RemoteLocalDevice.id()
-        Task.detached(priority: .utility) { withdraw(id: id) }
-    }
-}
-
 // MARK: - base64url
 
 nonisolated extension Data {

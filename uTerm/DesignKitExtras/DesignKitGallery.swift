@@ -1,3 +1,4 @@
+#if DEBUG
 import UDesignKit
 import SwiftUI
 
@@ -486,3 +487,4 @@ private struct UDTextFieldDemo: View {
 #Preview {
     DesignKitGallery()
 }
+#endif

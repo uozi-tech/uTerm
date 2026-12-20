@@ -109,28 +109,6 @@ final class RemoteDeviceGroupCopyTests: XCTestCase {
         XCTAssertTrue(details[2].contains("iPad") && details[2].contains("2"), details[2])
     }
 
-    // MARK: - 旧数据
-
-    func test_retiring_legacy_data_clears_the_old_roster_and_local_accounts_only() throws {
-        let synced = RemoteMemorySyncedStorage()
-        try synced.save(Data([1]), account: "device.x")
-        try synced.save(Data([2]), account: "message.y")
-        let secrets = RemoteMemoryStorage()
-        for account in RemoteLegacyDevices.localAccounts { try secrets.save(Data([3]), account: account) }
-        try secrets.save(Data([4]), account: "identity")
-        try secrets.save(Data([5]), account: RemoteGroupLocalStore.stateAccount)
-
-        RemoteLegacyDevices.retire(synced: synced, secrets: secrets)
-        XCTAssertTrue(synced.loadAll().isEmpty)
-        for account in RemoteLegacyDevices.localAccounts { XCTAssertNil(try secrets.load(account)) }
-        XCTAssertEqual(try secrets.load("identity"), Data([4]), "远控身份不动")
-        XCTAssertEqual(try secrets.load(RemoteGroupLocalStore.stateAccount), Data([5]), "设备组的状态不动")
-
-        // 再来一遍什么都没有，也不出错。
-        RemoteLegacyDevices.retire(synced: synced, secrets: secrets)
-        XCTAssertNotEqual(RemoteLegacyDevices.service, RemoteGroupRoster.service)
-    }
-
     func test_removed_device_status_names_the_last_mac_and_counts_otherwise() {
         func row(_ hosts: [String]) -> RemoteDeviceGroup.RemovedDevice {
             RemoteDeviceGroup.RemovedDevice(id: Data([1]), deviceID: UUID(), name: "iPad", waitingHosts: hosts)

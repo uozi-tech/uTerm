@@ -20,9 +20,7 @@ import XCTest
 /// - `ghostty-sync`：Ghostty 终端，iOS 上唯一的行为（引擎 wakeup 也在主线程同步重画，
 ///   `TerminalSurfaceCoordinator.wakeupDrawsSynchronously`）；
 /// - `uiscrollview`：一个普通 UIScrollView（1200 行 UILabel），内容由合成器平移——「满分」基准。
-/// 原来还有两个被测对象，现在传进来会跳过（XCTSkip）：
-/// - `ghostty-free`（「渲染不同步」，第六轮）：本地包里那个 A/B 开关已经拿掉，iOS 定死同步重画；
-/// - `swiftterm`（换引擎之前的终端标签）：旧引擎已经从 App 里拿掉。
+/// 原来还有 `ghostty-free`（「渲染不同步」，第六轮），本地包里那个 A/B 开关已经拿掉，iOS 定死同步重画，传进来会跳过（XCTSkip）。
 /// 两个对象都没有手指、起不了 UIKit 的减速（伪造 pan 调 `handlePan:` 试过不行），都由 display link 每拍按**同一条**
 /// 三次缓出曲线设 contentOffset（按物理像素取整）：和 UIScrollView 自己减速是同一个机制（主线程 display link 回调里改
 /// bounds，本轮 runloop 末尾 CA 提交），而且两个对象走的是同一条位移曲线，可以直接叠着比。
@@ -424,8 +422,6 @@ final class ScrollGlassTraceTests: XCTestCase {
         case "ghostty-free":
             throw XCTSkip("ghostty-free（「渲染不同步」，引擎 wakeup 不在主线程同步重画）量不了了：本地包里的 A/B 开关已删，"
                 + "iOS 定死同步重画（TerminalSurfaceCoordinator.wakeupDrawsSynchronously = true），只剩 ghostty-sync")
-        case "swiftterm":
-            throw XCTSkip("swiftterm 量不了了：旧终端引擎已经从 App 里拿掉，iOS 终端只剩 Ghostty（参照基准用 uiscrollview）")
         case "uiscrollview": try await runScrollView(subject: subject)
         default: XCTFail("不认识的被测对象：\(subject)")
         }

@@ -9,28 +9,6 @@ import UniformTypeIdentifiers
 /// 终端区标签的载荷就是 `PaneModel` —— 一条终端会话与一个标签 1:1，不可共享。
 typealias TerminalTab = UPaneTab<PaneModel>
 
-/// `UPaneGroups` 的 5 投放区。app 自己也有一个同名 `PaneDropZone`
-/// （`Views/PaneDropZone.swift`，预览区仍在用），同模块类型会遮蔽导入的同名类型，
-/// 故终端区一律用这个别名指组件那一个。
-typealias GroupDropZone = UPaneGroups.PaneDropZone
-
-/// 终端区那一套 `UPaneGroups` 参数里**唯一需要反复权衡**的一项，单独拎出来，
-/// 免得散落在多处。
-enum TerminalPaneAreaTuning {
-    /// 终端区的保活策略。
-    ///
-    /// **暂定 `.activeTabPerGroup`，待 Release 构建复测确认。** 曾有一轮实测说
-    /// 「隐藏但挂载的终端在全速重绘、拍平挂载太贵」，但那轮跑的是 **Debug** 构建，
-    /// 而 VT 解析成本 Debug 与 Release 实测差 9.4×，绘制的加速比未知 —— 结论可能
-    /// 反转成「可以用 `.allTabs`」。见 uAppKit `docs/pane-groups-design.md` §3.1
-    /// 与「未确认清单」第 2 条。
-    ///
-    /// 改成 `.allTabs` 只需要动这一行：切标签会从「重挂 NSView」变成「纯透明度
-    /// 翻转」，scrollback 两种取法都不丢（`GhosttyHostView` 本来就复用
-    /// `TerminalSession` 持有的那个 NSView，重挂只是 attach/detach）。
-    static let keepAlive: UPaneGroupsPolicy.KeepAlive = .activeTabPerGroup
-}
-
 /// 整个终端工作区：终端区的标签 + 三栏 UI 状态 + 左/右栏的内置 model。
 ///
 /// 终端区是浏览器 / iTerm2 的模型：一条标签条，**每个标签里一棵分屏树**（`TerminalTabsModel`），
@@ -86,11 +64,6 @@ final class WorkspaceModel {
     /// 远端文件「在本机打开」：数据库交给 uTable，其余下载后交外部应用并监听回传。
     let externalOpen: ExternalOpenCoordinator
 
-    /// 当前 workspace 内正在拖拽的源。用于 drop 时同步分发，避免依赖
-    /// `NSItemProvider.loadDataRepresentation` 的异步回调决定 UI 是否更新。
-    private(set) var dragSource: WorkspaceDragSource?
-
-    @ObservationIgnored private var dragEndPollTask: Task<Void, Never>?
     @ObservationIgnored private var agentBackgroundRefreshTask: Task<Void, Never>?
     @ObservationIgnored private var agentRefreshGeneration = UUID()
 
@@ -276,7 +249,6 @@ final class WorkspaceModel {
         if frozenSnapshot == nil {
             frozenSnapshot = makeSnapshot(agentState: assistantModel.snapshot())
         }
-        endDrag()
         assistantModel.dispose()
         agentBackgroundRefreshTask?.cancel()
         agentBackgroundRefreshTask = nil
@@ -735,53 +707,15 @@ final class WorkspaceModel {
         }
     }
 
-    /// 记录一次 workspace 内拖拽源。`.onDrag` 没有结束回调，因此与 pane
-    /// drag state 一样轮询鼠标释放兜底清理。
-    func beginDrag(_ source: WorkspaceDragSource) {
-        dragSource = source
-        dragEndPollTask?.cancel()
-        dragEndPollTask = Task { @MainActor [weak self] in
-            while !Task.isCancelled {
-                try? await Task.sleep(for: .milliseconds(30))
-                if Task.isCancelled { return }
-                if (NSEvent.pressedMouseButtons & 1) == 0 {
-                    // Give SwiftUI/AppKit's drop target a brief chance to run
-                    // `performDrop` before clearing the in-process source.
-                    // Successful drops still clear immediately via
-                    // `dropDragSource`.
-                    try? await Task.sleep(for: .milliseconds(120))
-                    if Task.isCancelled { return }
-                    self?.endDrag()
-                    return
-                }
-            }
-        }
-    }
-
-    /// 清除当前 workspace 拖拽源。幂等。
-    func endDrag() {
-        dragSource = nil
-        dragEndPollTask?.cancel()
-        dragEndPollTask = nil
-    }
-
     /// 外来拖拽落到终端区的某个组（组件的 `onForeignDrop`）。
     /// 终端区自己的标签拖拽由 `UPaneGroups` 全权处理（真移动，不复制、不关源），
     /// 这里只剩「预览标签的文件 buffer → 终端组」这一种外来载荷。
-    ///
-    /// **同步拖拽源优先**：不依赖 `NSItemProvider.loadDataRepresentation` 的异步
-    /// 回调决定 UI 是否更新；provider 只作兜底。
     @discardableResult
     func dropForeignPayload(_ providers: [NSItemProvider], ontoGroup groupID: UUID,
-                            zone: GroupDropZone) -> Bool {
-        if case .fileBuffer(let bufferID)? = dragSource {
-            endDrag()
-            return dropFileBuffer(bufferID, ontoGroup: groupID, zone: zone)
-        }
+                            zone: PaneDropZone) -> Bool {
         guard let provider = providers.first(where: {
             $0.hasItemConformingToTypeIdentifier(UTType.utermFileBufferID.identifier)
         }) else { return false }
-        endDrag()
         FileBufferDragPayload.load(from: provider) { [weak self] bufferID in
             guard let bufferID else { return }
             Task { @MainActor in
@@ -797,7 +731,7 @@ final class WorkspaceModel {
     /// `id` 可能是预览**标签** id（`UPaneGroupArea` 写进拖拽载荷的就是它），也可能是
     /// buffer id（旧路径 / 测试），由 `buffer(forDragPayloadID:)` 统一解析。只按 buffer id
     /// 查的话，从预览区拖标签到终端组会静默失败。
-    func dropFileBuffer(_ id: UUID, ontoGroup groupID: UUID, zone: GroupDropZone) -> Bool {
+    func dropFileBuffer(_ id: UUID, ontoGroup groupID: UUID, zone: PaneDropZone) -> Bool {
         guard let buffer = filePreviewModel.buffer(forDragPayloadID: id) else { return false }
         return dropFileBuffer(buffer, ontoGroup: groupID, zone: zone)
     }
@@ -805,7 +739,7 @@ final class WorkspaceModel {
     /// 测试与内部调用用重载：允许直接传入已持有的 FileBuffer。
     @discardableResult
     func dropFileBuffer(_ buffer: FileBuffer, ontoGroup groupID: UUID,
-                        zone: GroupDropZone) -> Bool {
+                        zone: PaneDropZone) -> Bool {
         guard let tab = terminalTabs.tab(containingGroup: groupID),
               let target = tab.groups.groups[groupID]?.activeTab else { return false }
         // 文件窗格跟着落点那一格的服务器走。

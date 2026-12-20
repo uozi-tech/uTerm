@@ -19,8 +19,6 @@
 		54534D4F420900000000000F /* TreeSitterYAML in Frameworks */ = {isa = PBXBuildFile; productRef = 54534D4F420900000000000D /* TreeSitterYAML */; };
 		54534D4F420A00000000000F /* TreeSitterTOML in Frameworks */ = {isa = PBXBuildFile; productRef = 54534D4F420A00000000000D /* TreeSitterTOML */; };
 		54534D4F420B00000000000F /* TreeSitterINI in Frameworks */ = {isa = PBXBuildFile; productRef = 54534D4F420B00000000000D /* TreeSitterINI */; };
-		10C0DE0000000000000000E3 /* SwiftASN1 in Frameworks */ = {isa = PBXBuildFile; productRef = 10C0DE0000000000000000D3 /* SwiftASN1 */; };
-		10C0DE0000000000000000E4 /* _CryptoExtras in Frameworks */ = {isa = PBXBuildFile; productRef = 10C0DE0000000000000000D4 /* _CryptoExtras */; };
 		11C9AA437B69DB1986D60B81 /* Cocoa.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = DC2B686538A588EAD56ECE6E /* Cocoa.framework */; };
 		368F5B1883E2F8C03A0CA924 /* TreeSitterSwift in Frameworks */ = {isa = PBXBuildFile; productRef = F69B4D721E44A1052DC55327 /* TreeSitterSwift */; };
 		3905415EDC215B42B9FCE745 /* TreeSitterJavaScript in Frameworks */ = {isa = PBXBuildFile; productRef = 7AC61AE33CA931E6FC3126D2 /* TreeSitterJavaScript */; };
@@ -524,8 +522,6 @@
 				Features/Welcome/Views/WelcomeToolbar.swift,
 				Features/Welcome/Views/WelcomeView.swift,
 				Features/Workspace/CloseIntent.swift,
-				Features/Workspace/PaneDragPayload.swift,
-				Features/Workspace/PaneDragState.swift,
 				Features/Workspace/PaneModel.swift,
 				Features/Workspace/PortForwardWindowID.swift,
 				Features/Workspace/SFTPWindowID.swift,
@@ -533,10 +529,6 @@
 				Features/Workspace/TerminalFilePaneOwners.swift,
 				Features/Workspace/TerminalSessionRegistry.swift,
 				Features/Workspace/TerminalTabsModel.swift,
-				Features/Workspace/Views/PaneDragGhostLayer.swift,
-				Features/Workspace/Views/PaneDropDelegate.swift,
-				Features/Workspace/Views/PaneDropZone.swift,
-				Features/Workspace/Views/PaneGhostCard.swift,
 				Features/Workspace/Views/PaneView.swift,
 				Features/Workspace/Views/SFTPSidebar.swift,
 				Features/Workspace/Views/SplitContainerView.swift,
@@ -552,7 +544,6 @@
 				Features/Workspace/Views/WorkspaceWindowView.swift,
 				Features/Workspace/WorkspaceCodeTabActions.swift,
 				Features/Workspace/WorkspaceCommands.swift,
-				Features/Workspace/WorkspaceDragSource.swift,
 				Features/Workspace/WorkspaceModel.swift,
 				Features/Workspace/WorkspaceRemoteCodeTabs.swift,
 				Features/Workspace/WorkspaceSnapshot.swift,
@@ -563,10 +554,8 @@
 				Services/Update/AppUpdater.swift,
 				Shared/Views/ClickSelectActivate.swift,
 				Shared/Views/ConnectionStatusBadge.swift,
-				Shared/Views/DragGhostWindowBridge.swift,
 				Shared/Views/HostKeyPromptView.swift,
 				Shared/Views/HostKeySheet.swift,
-				Shared/Views/ViewFrameProbe.swift,
 			);
 			target = 10C0DE0000000000000000A1 /* uTermMobile */;
 		};
@@ -954,8 +943,6 @@
 				4A55494345000000000000A4 /* CJuice in Frameworks */,
 				4B43500000000000000000A4 /* CKCP in Frameworks */,
 				5A53544400000000000000A4 /* CZstd in Frameworks */,
-				10C0DE0000000000000000E3 /* SwiftASN1 in Frameworks */,
-				10C0DE0000000000000000E4 /* _CryptoExtras in Frameworks */,
 				4748535400000000000000A2 /* GhosttyTerminal in Frameworks */,
 				4748535400000000000000A4 /* GhosttyKit in Frameworks */,
 				4748535400000000000000A6 /* GhosttyVt in Frameworks */,
@@ -1187,8 +1174,6 @@
 				4A55494345000000000000A2 /* CJuice */,
 				4B43500000000000000000A2 /* CKCP */,
 				5A53544400000000000000A2 /* CZstd */,
-				10C0DE0000000000000000D3 /* SwiftASN1 */,
-				10C0DE0000000000000000D4 /* _CryptoExtras */,
 				4748535400000000000000A1 /* GhosttyTerminal */,
 				4748535400000000000000A3 /* GhosttyKit */,
 				4748535400000000000000A5 /* GhosttyVt */,
@@ -1553,8 +1538,6 @@
 			packageReferences = (
 				5541504B0000000000000000 /* XCRemoteSwiftPackageReference "uAppKit" */,
 				SPRK00000000000000000000 /* XCRemoteSwiftPackageReference "Sparkle" */,
-				A50000000000000000000000 /* XCRemoteSwiftPackageReference "swift-asn1" */,
-				B1C2D3E4F5A6789BCDEF0000 /* XCRemoteSwiftPackageReference "swift-crypto" */,
 				CE7EF0F0F0F0F0F0F0F00000 /* XCLocalSwiftPackageReference "vendor/CodeEditTextView" */,
 				TC000000000000000000000 /* XCRemoteSwiftPackageReference "swift-tree-sitter" */,
 				TC000200000000000000000 /* XCRemoteSwiftPackageReference "tree-sitter-go" */,
@@ -3048,22 +3031,6 @@
 				minimumVersion = 2.3.0;
 			};
 		};
-		A50000000000000000000000 /* XCRemoteSwiftPackageReference "swift-asn1" */ = {
-			isa = XCRemoteSwiftPackageReference;
-			repositoryURL = "https://github.com/apple/swift-asn1.git";
-			requirement = {
-				kind = upToNextMajorVersion;
-				minimumVersion = 1.7.1;
-			};
-		};
-		B1C2D3E4F5A6789BCDEF0000 /* XCRemoteSwiftPackageReference "swift-crypto" */ = {
-			isa = XCRemoteSwiftPackageReference;
-			repositoryURL = "https://github.com/apple/swift-crypto.git";
-			requirement = {
-				kind = upToNextMajorVersion;
-				minimumVersion = 4.0.0;
-			};
-		};
 		DD7AB4FBC0DEDD0514728E59 /* XCRemoteSwiftPackageReference "tree-sitter-swift" */ = {
 			isa = XCRemoteSwiftPackageReference;
 			repositoryURL = "https://github.com/alex-pinkus/tree-sitter-swift.git";
@@ -3195,16 +3162,6 @@
 			isa = XCSwiftPackageProductDependency;
 			package = 4742E918F5558B5571B78474 /* XCLocalSwiftPackageReference "vendor/tree-sitter-grammars" */;
 			productName = TreeSitterPython;
-		};
-		10C0DE0000000000000000D3 /* SwiftASN1 */ = {
-			isa = XCSwiftPackageProductDependency;
-			package = A50000000000000000000000 /* XCRemoteSwiftPackageReference "swift-asn1" */;
-			productName = SwiftASN1;
-		};
-		10C0DE0000000000000000D4 /* _CryptoExtras */ = {
-			isa = XCSwiftPackageProductDependency;
-			package = B1C2D3E4F5A6789BCDEF0000 /* XCRemoteSwiftPackageReference "swift-crypto" */;
-			productName = _CryptoExtras;
 		};
 		4147454E544B495400000001 /* AgentKit */ = {
 			isa = XCSwiftPackageProductDependency;

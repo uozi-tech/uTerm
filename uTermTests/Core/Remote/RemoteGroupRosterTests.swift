@@ -32,7 +32,6 @@ final class RemoteGroupRosterTests: XCTestCase {
 
     func test_roster_uses_its_own_service() {
         XCTAssertEqual(RemoteGroupRoster.service, "com.uozi.uTerm.remote.group")
-        XCTAssertNotEqual(RemoteGroupRoster.service, RemoteLegacyDevices.service)
         XCTAssertNotEqual(RemoteGroupLocalStore.stateAccount, RemoteIdentityStore.vouchAccount)
     }
 

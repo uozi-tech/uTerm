@@ -350601,6 +350601,7 @@
       }
     },
     "确认" : {
+      "extractionState" : "stale",
       "localizations" : {
         "ar" : {
           "stringUnit" : {

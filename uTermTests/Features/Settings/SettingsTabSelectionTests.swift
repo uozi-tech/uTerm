@@ -7,7 +7,7 @@ final class SettingsTabSelectionTests: XCTestCase {
     }
 
     func test_about_menu_target_selects_about_tab() {
-        XCTAssertEqual(SettingsTabSelection.aboutMenuTarget, SettingsTab.about.rawValue)
+        XCTAssertEqual(SettingsTabSelection.aboutMenuTarget, SettingsSection.about.rawValue)
         XCTAssertEqual(SettingsTabSelection.tab(from: SettingsTabSelection.aboutMenuTarget), .about)
     }
 

@@ -126,8 +126,6 @@ struct uTermApp: App {
         if !BackgroundLaunchMode.isRunningInTestHost {
             // 往主机上放东西（状态栏转接）之前的确认框。
             RemoteInstallConsentAlert.install()
-            RemoteLegacyRoster.withdrawLocalDevice()
-            RemoteLegacyDevices.retireLocalLeftovers()
         }
         let remoteServer = RemoteHostServer(registry: terminalRegistry,
                                             relayStore: BackgroundLaunchMode.isRunningInTestHost ? nil : RemoteRelayConfigStore(),

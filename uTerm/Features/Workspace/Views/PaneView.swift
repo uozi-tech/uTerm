@@ -2,15 +2,6 @@ import UDesignKit
 import SwiftUI
 import SwiftData
 
-/// 面板头部小图标按钮的命中区尺寸。终端区的窗格头已随本次改造删除，但预览区
-/// （`PreviewArea`）还在用同一套尺寸，故留在这里。
-enum PaneHeaderButtonLayout {
-    nonisolated static let hitWidth: CGFloat = 28
-    nonisolated static let hitHeight: CGFloat = 22
-    nonisolated static let iconSize: CGFloat = 11
-    nonisolated static let cornerRadius: CGFloat = 5
-}
-
 /// 一个终端标签的面板内容：终端窗格按连接状态显示，文件窗格显示文件预览。
 ///
 /// **只剩内容。** 标题 / 关闭 / 分屏 / 拖拽手柄都搬到了组件的标签条上，旧的 22px

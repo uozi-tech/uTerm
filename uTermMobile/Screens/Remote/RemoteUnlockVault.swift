@@ -118,20 +118,3 @@ final class KeychainRemoteUnlockStore: RemoteUnlockPasswordStore {
         return status == errSecSuccess || status == errSecInteractionNotAllowed
     }
 }
-
-/// 内存实现：测试与预览用，不碰钥匙串、不触发生物识别。
-@MainActor
-final class MemoryRemoteUnlockStore: RemoteUnlockPasswordStore {
-    private var passwords: [UUID: String] = [:]
-    /// 模拟 Face ID 失败：置非 nil 时 `password(forMac:)` 抛这个错。
-    var readError: Error?
-
-    func password(forMac macID: UUID, reason: String) async throws -> String? {
-        if let readError { throw readError }
-        return passwords[macID]
-    }
-
-    func save(_ password: String, forMac macID: UUID) throws { passwords[macID] = password }
-    func remove(forMac macID: UUID) { passwords[macID] = nil }
-    func hasPassword(forMac macID: UUID) -> Bool { passwords[macID] != nil }
-}
