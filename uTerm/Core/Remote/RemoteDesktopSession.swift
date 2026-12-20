@@ -33,9 +33,9 @@ final class RemoteDesktopSession {
         }
     }
 
-    private(set) var state: State = .idle
+    var state: State = .idle
     /// 开流成功了、第一帧还没解出来（界面上显示「正在等待画面」，不是一片黑）。
-    private(set) var awaitingFirstFrame = false
+    var awaitingFirstFrame = false
     /// 第一次打开失败后正在自动重试：界面显示「正在重试」与上次的原因，而不是失败页。
     private(set) var retryReason: String?
     /// 连接中界面上的一行进度：还在建连时用连接的进度，连上之后是开流的进度。
@@ -46,10 +46,10 @@ final class RemoteDesktopSession {
         return nil
     }
     /// 正在开的这一路流的时间线（请求、回复、第一帧）。
-    @ObservationIgnored private var openTrace: RemoteConnectTrace?
+    @ObservationIgnored var openTrace: RemoteConnectTrace?
     @ObservationIgnored private var openAttempt = 0
     /// 最近一次开流成功时 Mac 报的信息（显示器尺寸、能不能控制）。
-    private(set) var info: RemoteDesktopInfo?
+    var info: RemoteDesktopInfo?
     /// 每秒刷新一次的读数（帧率、码率、解码耗时），给界面上的小字用。
     private(set) var stats = RemoteDesktopReceiverStats.Snapshot()
     /// 最近 60 秒的性能探针采样历史（每秒一拍，性能 HUD 的曲线与最高值用）。
@@ -67,7 +67,7 @@ final class RemoteDesktopSession {
     /// 用户点开屏幕的时刻。第一次开流时记进时间线：「点按钮 → 开流」这段界面上的等待不在开屏时间线里。
     @ObservationIgnored var openRequestedAt: ContinuousClock.Instant?
     /// Mac 报来的画面往返（≈ 一次操作到看见结果）；老 Mac 不报，一直是 nil。
-    private(set) var latency: RemoteDesktopLatency?
+    var latency: RemoteDesktopLatency?
     /// Mac 的锁屏 / 帘幕状态（支持远程解锁的 Mac 才发）。
     private(set) var screen = RemoteDesktopScreenState(locked: false, curtained: false, unlockAvailable: false)
     /// 这台 Mac 支持远程解锁（能收到锁屏状态、能发解锁请求）。
@@ -84,34 +84,34 @@ final class RemoteDesktopSession {
         /// Mac 没开开关、采集停了、耳机拔了……附带原因。按钮复位为关。
         case unavailable(String)
     }
-    private(set) var audioState: AudioState = .off
+    var audioState: AudioState = .off
     /// 这台 Mac 能传声音。
     var supportsAudio: Bool { client.supportsDesktopAudio }
     /// 每秒刷新一次的声音读数（调试信息用）。
     private(set) var audioStats = RemoteAudioReceiver.Snapshot()
-    @ObservationIgnored private var wantsAudio = false
-    @ObservationIgnored private let audioOutput: (any RemoteAudioOutput)?
-    @ObservationIgnored private var audioPlaying = false
+    @ObservationIgnored var wantsAudio = false
+    @ObservationIgnored let audioOutput: (any RemoteAudioOutput)?
+    @ObservationIgnored var audioPlaying = false
     nonisolated let audioReceiver: RemoteAudioReceiver
-    @ObservationIgnored private var unlockWaiters: [UUID: CheckedContinuation<RemoteDesktopUnlockResult.Outcome, Never>] = [:]
-    @ObservationIgnored private var authPromptWaiters:
+    @ObservationIgnored var unlockWaiters: [UUID: CheckedContinuation<RemoteDesktopUnlockResult.Outcome, Never>] = [:]
+    @ObservationIgnored var authPromptWaiters:
         [UUID: CheckedContinuation<RemoteDesktopAuthPromptResult.Outcome, Never>] = [:]
 
     nonisolated let receiver: RemoteDesktopReceiver
     let client: RemoteMacClient
     private let codec: RemoteVideoCodec
-    private var maxWidth: Int
-    private var maxHeight: Int
+    var maxWidth: Int
+    var maxHeight: Int
     /// 本机每个点几个像素（见 `RemoteDesktopStartRequest.pointScale`）。
     private let pointScale: Double?
     /// 本机屏幕支持的最高刷新率（ProMotion 为 120，未指定时不特报）。
-    private let maxFrameRate: Int?
+    let maxFrameRate: Int?
     /// 要看的显示器（nil = 那台 Mac 的主显示器）。`switchDisplay` 改它再重开流。
     private(set) var displayID: UInt32?
     /// 是否请求被控 Mac 按需建一块独立 2× HiDPI 虚拟扩展屏（`RemoteExtendedVirtualDisplay`）。
     private(set) var usesVirtualDisplay = false
     /// 只看这一个窗口（nil = 整块显示器）。`switchWindow` 改它再重开流。
-    private(set) var windowID: UInt32?
+    var windowID: UInt32?
     /// 只看一个窗口时，请 Mac 先把窗口调成这么大（点）。nil = 不动窗口。
     private(set) var windowFit: CGSize?
     /// 看着一个窗口时请 Mac 把它保持在最前。
@@ -124,12 +124,12 @@ final class RemoteDesktopSession {
     private(set) var windowIndependentInput = true
     /// 只看一个窗口时，内容占视频帧的比例（从 `contentOrigin` 起算）：窗口改了大小、菜单伸出窗口后，视频帧的右边或下边会空出来，
     /// 画布把空的那截裁掉。整块显示器时恒为 1。
-    private(set) var contentFraction = CGSize(width: 1, height: 1)
+    var contentFraction = CGSize(width: 1, height: 1)
     /// 同上，但差几行像素也照实记（`contentFraction` 把不到千分之二的差当成没有：为它缩放整幅画面会发虚）。
     /// 独立窗口据此裁掉边上补的黑，见 `ProxyCanvasView.syncMetalLayout`。
-    @ObservationIgnored private(set) var exactContentFraction = CGSize(width: 1, height: 1)
+    @ObservationIgnored var exactContentFraction = CGSize(width: 1, height: 1)
     /// 内容在视频帧内的左上角起点比例（0…1，通常为 0）。
-    private(set) var contentOrigin = CGPoint.zero
+    var contentOrigin = CGPoint.zero
     /// 正在原地换窗口尺寸或切换同窗口尺寸：画布可挂上一张旧画面的微模糊快照，新尺寸首帧到位后交叉淡入（参考 Apple `SSFrameBufferView`）。
     private(set) var isTransitioningSize = false
     /// 每次新尺寸画面就绪时递增，驱动画布结束交叉淡入动画。
@@ -138,13 +138,13 @@ final class RemoteDesktopSession {
     private let wantsCursorImages: Bool
     /// Mac 报来的光标此刻的样子（开流时要了才有）。
     private(set) var cursorImage: RemoteDesktopCursorImage?
-    @ObservationIgnored private var attachment: RemoteAttachment?
+    @ObservationIgnored var attachment: RemoteAttachment?
     /// 画面不经 `client` 的连接来（见文件末尾「外部画面源」）。有它时起停、输入、暂停、粘贴都交给它。
-    @ObservationIgnored private let external: (any RemoteDesktopExternalSource)?
+    @ObservationIgnored let external: (any RemoteDesktopExternalSource)?
     /// 外部画面源自己量出来的网络往返（毫秒），读数里的「网络」一项用它。nil = 没量，或不是外部画面源。
-    private(set) var externalRoundTripMillis: Int?
+    var externalRoundTripMillis: Int?
     /// 外部画面源走的哪条路（读数条上显示，「局域网」「中继」「网关」）。
-    private(set) var externalPathLabel: String?
+    var externalPathLabel: String?
     /// 外部画面源要告诉人的一句话（没能自动解锁、这样东西贴不过去）。界面接上后用自己的提示条显示。
     @ObservationIgnored var onNote: (@MainActor (String) -> Void)?
     /// 远端光标形状即时变更回调（供独立代理窗口零延迟同步指针形态，无需轮询）。
@@ -152,20 +152,20 @@ final class RemoteDesktopSession {
     /// 远端窗口几何与有效内容裁切比例即时变更回调（供独立代理窗口零延迟同步宽高比与裁切）。
     @ObservationIgnored var onGeometryUpdate: (@MainActor (CGSize, CGPoint, CGSize) -> Void)?
     @ObservationIgnored private weak var attachedUpscaler: RemoteDesktopUpscaler?
-    @ObservationIgnored private var pasteUploader: RemoteDesktopPasteUploader?
+    @ObservationIgnored var pasteUploader: RemoteDesktopPasteUploader?
     @ObservationIgnored private var reconnectTask: Task<Void, Never>?
     @ObservationIgnored private var statsTask: Task<Void, Never>?
-    @ObservationIgnored private var isStopped = false
-    @ObservationIgnored private var generation = 0
+    @ObservationIgnored var isStopped = false
+    @ObservationIgnored var generation = 0
     @ObservationIgnored private var channelCloses = 0
-    @ObservationIgnored private var nextInputSequence: UInt32 = 0
-    @ObservationIgnored private var lastBarrierInputSequence: UInt32 = 0
+    @ObservationIgnored var nextInputSequence: UInt32 = 0
+    @ObservationIgnored var lastBarrierInputSequence: UInt32 = 0
     /// 直连 UDP 离散输入快道的最近 1–3 条滑动冗余窗口，丢单包时下一键自带补发而不必等 KCP 重传。
-    @ObservationIgnored private var recentFastDiscreteInputs: [RemoteDesktopControlDatagram.FastDiscreteInput] = []
+    @ObservationIgnored var recentFastDiscreteInputs: [RemoteDesktopControlDatagram.FastDiscreteInput] = []
     /// App 在后台。重连开出的新流在 Mac 那边从不暂停起步，开好后要按它再暂停一次。
-    @ObservationIgnored private var backgrounded = false
+    @ObservationIgnored var backgrounded = false
     /// 本会话在共享连接上登记快判据（`expectSteadyTraffic`）与 UDP 视频数据报通道所有权时用的唯一令牌。
-    @ObservationIgnored private let steadyTrafficToken = UUID()
+    @ObservationIgnored let steadyTrafficToken = UUID()
     @ObservationIgnored private let datagramOwnerID = UUID()
     @ObservationIgnored private let autoRestoreAudio: Bool
     /// 以下两项给独立窗口用，`start()` 之前设。伸出窗口外的菜单单独送来（在连接队列上调，负载见 `RemotePopupOverlay`）；
@@ -796,7 +796,7 @@ final class RemoteDesktopSession {
         syncUpscalerNominalSize()
     }
 
-    private func syncUpscalerNominalSize() {
+    func syncUpscalerNominalSize() {
         attachedUpscaler?.setNominalStreamSize(width: info?.streamWidth ?? 0, height: info?.streamHeight ?? 0)
     }
 
@@ -898,295 +898,6 @@ final class RemoteDesktopSession {
         reconnectTask = nil
     }
 
-    // MARK: - 输入与控制
-
-    /// 发一次输入（任意线程可调的连接发送，这里只取当前通道）。
-    /// 指针移动同时经伴随 / 直连 UDP 快道发一份（带单调序号），避开局域网 Wi-Fi 上 TCP 偶发重传造成的移动粘滞。
-    func send(_ input: RemoteDesktopInput) {
-        if let external {
-            if canControl { external.send(input) }
-            return
-        }
-        guard let attachment, canControl else { return }
-        nextInputSequence &+= 1
-        let sequence = nextInputSequence
-        let payload = input.encoded()
-        #if os(macOS)
-        if client.isRDMAActive {
-            client.sendRDMAInput(channel: attachment.channel, sequence: sequence, payload: payload)
-        }
-        #endif
-        if case let .move(x, y) = input {
-            receiver.activeVideoChannel?.sendDesktopPointerMove(
-                sequence: sequence, barrierSequence: lastBarrierInputSequence,
-                x: x, y: y, channel: attachment.channel)
-        } else {
-            let barrier = lastBarrierInputSequence
-            lastBarrierInputSequence = sequence
-            if payload.count <= RemoteDesktopControlDatagram.maxDiscreteInputPayloadBytes,
-               let fastChannel = receiver.activeVideoChannel {
-                recentFastDiscreteInputs.append(RemoteDesktopControlDatagram.FastDiscreteInput(
-                    sequence: sequence, barrierSequence: barrier, payload: payload))
-                while recentFastDiscreteInputs.count > RemoteDesktopControlDatagram.maxDiscreteInputBatch
-                    || recentFastDiscreteInputs.reduce(0, { $0 + $1.payload.count }) > RemoteDesktopControlDatagram.maxDiscreteInputBatchBytes {
-                    recentFastDiscreteInputs.removeFirst()
-                }
-                fastChannel.sendDesktopDiscreteInputs(recentFastDiscreteInputs, channel: attachment.channel)
-            } else {
-                recentFastDiscreteInputs.removeAll(keepingCapacity: true)
-            }
-        }
-        attachment.link.send(RemoteMessage(.desktopInput, channel: attachment.channel, payload: payload))
-    }
-
-    /// 能不能把手机上的图片 / 文字粘贴过去：有控制权，且 Mac 认得粘贴消息。
-    var canPaste: Bool { canControl && (external?.acceptsPaste ?? client.supportsDesktopPaste) }
-
-    /// 把一张图片或一段文字粘贴进 Mac 当前的前台 app（Mac 写剪贴板后按 ⌘V）。
-    func paste(_ content: RemoteDesktopPaste) {
-        if let external {
-            guard canPaste else { return }
-            do { try external.paste(content) } catch { onNote?(error.localizedDescription) }
-            return
-        }
-        uploader()?.enqueue(content)
-    }
-
-    /// 同上，等内容全部交给链路才返回；发送的进度报给 `PasteProgressReporter`。不能粘贴、半路断开时抛错。
-    func pasteAndWait(_ content: RemoteDesktopPaste) async throws {
-        if let external {
-            guard canPaste else { throw RemoteProtocolError.closed }
-            try external.paste(content)
-            return
-        }
-        guard let uploader = uploader() else { throw RemoteProtocolError.closed }
-        let sink = PasteProgressReporter.sink
-        let progress: (@Sendable (Int, Int) -> Void)? = sink.map { sink in
-            { @Sendable sent, total in sink(PasteProgress.sending(sent, of: total)) }
-        }
-        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-            uploader.enqueue(content, progress: progress) { error in
-                if let error { continuation.resume(throwing: error) } else { continuation.resume() }
-            }
-        }
-    }
-
-    /// 能不能把文件（视频）贴过去：要有控制权，Mac 还得认得 `desktopPasteFile`。
-    var canPasteFiles: Bool { canPaste && client.supportsDesktopPasteFiles }
-
-    /// 粘贴一样东西并等它全部交给链路：图片 / 文字同 `pasteAndWait(_:)`；文件边读边传，Mac 收齐后放进剪贴板、按 ⌘V。
-    func pasteAndWait(_ item: RemoteDesktopPasteItem) async throws {
-        switch item {
-        case .content(let content):
-            try await pasteAndWait(content)
-        case .file(let url, let name):
-            guard let uploader = uploader() else { throw RemoteProtocolError.closed }
-            guard client.supportsDesktopPasteFiles else { throw RemoteDesktopPasteFileError.macTooOld }
-            let sink = PasteProgressReporter.sink
-            let progress: (@Sendable (Int, Int) -> Void)? = sink.map { sink in
-                { @Sendable sent, total in sink(PasteProgress.sending(sent, of: total)) }
-            }
-            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-                uploader.enqueueFile(at: url, name: name, progress: progress) { error in
-                    if let error { continuation.resume(throwing: error) } else { continuation.resume() }
-                }
-            }
-        }
-    }
-
-    private func uploader() -> RemoteDesktopPasteUploader? {
-        guard let attachment, canPaste else { return nil }
-        if pasteUploader?.isFor(link: attachment.link, channel: attachment.channel) != true {
-            pasteUploader = RemoteDesktopPasteUploader(link: attachment.link, channel: attachment.channel,
-                                                       supportsChunks: client.supportsDesktopPasteChunks)
-        }
-        return pasteUploader
-    }
-
-    /// App 退到后台 / 回到前台。后台时画面没人看（显示层也不出图）。
-    ///
-    /// - 新 Mac（认得 `desktopPause`）：请它停止推流——iOS 给的约 30 s 后台时间里不再收满码率的帧，省电省射频；
-    ///   回前台发「恢复」，Mac 恢复时自带关键帧。
-    /// - 老 Mac：发了会被当未知消息断开整条连接，所以不发，Mac 照旧推流；接收端照收照确认、不解码不渲染，
-    ///   回前台另要一个关键帧。见 `RemoteDesktopReceiver.setPaused`。
-    ///
-    /// 新 Mac 也同样让接收端暂停：暂停消息到达之前已在路上的帧照样只回确认、不解码。
-    /// 回前台（包括从 inactive 回来）总会拿到一个关键帧，与改动前每次回前台都要关键帧的行为一致。
-    func setBackgrounded(_ backgrounded: Bool) {
-        if let external {
-            self.backgrounded = backgrounded
-            external.setPaused(backgrounded)
-            return
-        }
-        self.backgrounded = backgrounded
-        receiver.setPaused(backgrounded)
-        attachment?.link.expectSteadyTraffic(!backgrounded, token: steadyTrafficToken)
-        if backgrounded {
-            sendPause(true)
-        } else {
-            client.retryGate.kick()
-            if !sendPause(false) {
-                requestKeyframe()
-            }
-        }
-    }
-
-    /// 发暂停 / 恢复。没有流（重连中）或 Mac 不认得时返回 false。
-    @discardableResult
-    private func sendPause(_ paused: Bool) -> Bool {
-        guard let attachment, client.supportsDesktopPause else { return false }
-        attachment.link.send(RemoteMessage(.desktopPause, channel: attachment.channel,
-                                           payload: RemoteJSON.encode(RemoteDesktopPauseRequest(paused: paused))))
-        return true
-    }
-
-    // MARK: - 声音
-
-    /// 打开 / 关闭声音（远程桌面工具栏上的扬声器按钮，见 `toggleAudio`）。
-    func setAudio(_ on: Bool) {
-        guard supportsAudio else { return }
-        wantsAudio = on
-        if on {
-            audioState = .starting
-            startAudioPlayback()
-        } else {
-            audioState = .off
-            stopAudioPlayback()
-        }
-        // 本机播放没能打开时 `startAudioPlayback` 已把 `wantsAudio` 复位：这时不能再叫 Mac 开声音，
-        // 不然 Mac 一路采集、编码、发送，手机这头没人放。
-        requestAudio(wantsAudio)
-    }
-
-    private func requestAudio(_ on: Bool) {
-        guard let attachment else { return }
-        let request = RemoteDesktopAudioRequest(
-            enabled: on, codecs: RemoteDesktopAudioRequest.codecs(lossless: client.supportsDesktopAudioLossless),
-            windowAppOnly: audioFollowsWindowApp ? true : nil)
-        attachment.link.send(RemoteMessage(.desktopAudio, channel: attachment.channel, payload: RemoteJSON.encode(request)))
-    }
-
-    private func audioFormatArrived(_ format: RemoteDesktopAudioFormat, generation arrived: Int) {
-        guard arrived == generation, !isStopped else { return }
-        guard wantsAudio else {
-            // 手机已经不要声音了，Mac 却开起了一条（开关交错到达）：叫它停下，免得白白采集、发送。
-            if format.codec != nil { requestAudio(false) }
-            return
-        }
-        if format.codec == nil {
-            wantsAudio = false
-            stopAudioPlayback()
-            audioState = .unavailable(format.message ?? String(localized: "Mac 没有传来声音"))
-        } else {
-            audioState = .playing
-        }
-    }
-
-    private func startAudioPlayback() {
-        guard !audioPlaying, let audioOutput else { return }
-        let receiver = audioReceiver
-        audioOutput.onInterrupted = { [weak self] reason in self?.audioInterrupted(reason) }
-        let clock = ContinuousClock()
-        let started = clock.now
-        // 开屏时间线还开着（首帧还没上屏）就记下开声音占了主线程多久：这段时间「正在连接」那层撤不掉。
-        // 播放引擎在自己的队列上启动（`RemoteAudioEnginePlayer`），这里应当只有几毫秒。
-        defer {
-            openTrace?.event(String(localized: "开声音占主线程 \(RemoteConnectTrace.millis(clock.now - started)) ms"))
-        }
-        do {
-            try audioOutput.start(pull: { receiver.pull(into: $0, frames: $1) })
-            audioPlaying = true
-        } catch {
-            #if os(macOS)
-            audioState = .unavailable(String(localized: "这台 Mac 上无法播放声音：\(error.localizedDescription)"))
-            #else
-            audioState = .unavailable(String(localized: "手机上无法播放声音：\(error.localizedDescription)"))
-            #endif
-            wantsAudio = false
-        }
-    }
-
-    private func stopAudioPlayback() {
-        guard audioPlaying else { return }
-        audioPlaying = false
-        audioOutput?.stop()
-    }
-
-    private func audioInterrupted(_ reason: String) {
-        guard wantsAudio else { return }
-        setAudio(false)
-        audioState = .unavailable(reason)
-    }
-
-    /// 回到前台等场合主动要一个关键帧（解码出错时接收端会自己要）。
-    func requestKeyframe() {
-        receiver.requestKeyframe(force: true)
-    }
-
-    /// 用密码解锁 Mac 的锁屏。密码来自手机本机钥匙串（Face ID 取出），只经加密信道发一次。
-    func unlock(password: String) async -> RemoteDesktopUnlockResult.Outcome {
-        guard let attachment, supportsUnlock, !watchOnly else { return .notAllowed }
-        let requestID = UUID()
-        let request = RemoteDesktopUnlockRequest(requestID: requestID, password: password)
-        attachment.link.send(RemoteMessage(.desktopUnlock, channel: attachment.channel, payload: RemoteJSON.encode(request)))
-        return await withCheckedContinuation { continuation in
-            unlockWaiters[requestID] = continuation
-            // Mac 解锁要叫醒锁屏（约 2 秒）+ 输入 + 轮询 6 秒，再留出链路余量；超时当失败处理。
-            Task { [weak self] in
-                try? await Task.sleep(for: .seconds(15))
-                self?.unlockWaiters.removeValue(forKey: requestID)?.resume(returning: .timedOut)
-            }
-        }
-    }
-
-    /// 开 / 关帘幕（手机顶栏手动控制）。
-    func setCurtain(_ on: Bool) {
-        // 2026-12-11：解锁后帘幕关不掉、重连才关得上，Mac 那边一条请求都没收到；记下手机这头发没发、发在哪条通道上。
-        guard let attachment, supportsUnlock, !watchOnly else {
-            AppLogger.notice("远程桌面：没发\(on ? "开" : "关")帘幕请求（通道 \(self.attachment.map { String($0.channel) } ?? "无")，"
-                             + "支持解锁 \(self.supportsUnlock)，旁观 \(self.watchOnly)）", category: RemoteLog.category)
-            return
-        }
-        AppLogger.notice("远程桌面：发\(on ? "开" : "关")帘幕请求（通道 \(attachment.channel)，状态 \(String(describing: self.state))，"
-                         + "上次推来的锁屏 \(self.screen.locked) 帘幕 \(self.screen.curtained)）", category: RemoteLog.category)
-        let request = RemoteDesktopCurtainRequest(on: on)
-        let link = attachment.link
-        link.send(RemoteMessage(.desktopCurtain, channel: attachment.channel, payload: RemoteJSON.encode(request))) { error in
-            // 链路接走这条请求时才回调（被链路排队的闸门拦着时一直不回）：两条日志之间隔多久，就是它在手机上排了多久。
-            AppLogger.notice("远程桌面：\(on ? "开" : "关")帘幕请求已交给网络\(error.map { "（出错：\($0.localizedDescription)）" } ?? "")",
-                             category: RemoteLog.category)
-        }
-        link.queue.async {
-            guard let state = link.linkFlowState else { return }
-            AppLogger.notice("远程桌面：帘幕请求排队时链路在途 \(state.inPipe) B / 预算 \(state.budget) B，排着 \(state.queued) B，"
-                             + "最小往返 \(state.roundTripNanos.map { "\($0 / 1_000_000) ms" } ?? "—")", category: RemoteLog.category)
-        }
-    }
-
-    /// 回应 Mac 屏上的系统验证框：`fill` 让 Mac 改用密码、填入登录密码并确认；`cancel` 取消那个框。
-    /// 密码来自本机（钥匙串或刚输入的），只经加密信道发一次。
-    func answerAuthPrompt(_ prompt: RemoteDesktopAuthPrompt, action: RemoteDesktopAuthPromptRequest.Action,
-                          password: String? = nil) async -> RemoteDesktopAuthPromptResult.Outcome {
-        guard let attachment, supportsAuthPrompt, !watchOnly else { return .notAllowed }
-        let requestID = UUID()
-        let request = RemoteDesktopAuthPromptRequest(requestID: requestID, promptID: prompt.id, action: action,
-                                                     password: action == .fill ? password : nil)
-        attachment.link.send(RemoteMessage(.desktopAuthPrompt, channel: attachment.channel,
-                                           payload: RemoteJSON.encode(request)))
-        return await withCheckedContinuation { continuation in
-            authPromptWaiters[requestID] = continuation
-            // Mac 要切前台、改用密码、打字，再等框关掉（约 4 秒），留出链路余量；超时当失败处理。
-            Task { [weak self] in
-                try? await Task.sleep(for: .seconds(15))
-                self?.authPromptWaiters.removeValue(forKey: requestID)?.resume(returning: .timedOut)
-            }
-        }
-    }
-
-    private func unlockResultArrived(_ result: RemoteDesktopUnlockResult) {
-        unlockWaiters.removeValue(forKey: result.requestID)?.resume(returning: result.outcome)
-    }
-
     private func startStatsTicker() {
         statsTask?.cancel()
         let receiver = self.receiver
@@ -1233,133 +944,5 @@ final class RemoteDesktopSession {
                 }
             }
         }
-    }
-}
-
-// MARK: - 界面画廊
-
-extension RemoteDesktopSession {
-    /// 界面画廊（宣传截图）用：不连 Mac，把 `image` 当成 Mac 送来的画面，经画布的显示管线上屏。
-    /// `windowID` 给了是「只看一个窗口」，nil 是整块屏幕。先让 `RemoteDesktopScreen` 带着这个会话（`started:`）
-    /// 挂上画布，再调它。App 里不调。
-    func showGalleryWindow(_ image: CVPixelBuffer, windowID: UInt32?, title: String?, pointSize: CGSize) {
-        var shown = RemoteDesktopInfo(requestID: UUID())
-        shown.displayWidth = pointSize.width
-        shown.displayHeight = pointSize.height
-        shown.streamWidth = CVPixelBufferGetWidth(image)
-        shown.streamHeight = CVPixelBufferGetHeight(image)
-        shown.canControl = true
-        shown.windowID = windowID
-        shown.windowTitle = title
-        info = shown
-        self.windowID = windowID
-        contentFraction = CGSize(width: 1, height: 1)
-        exactContentFraction = contentFraction
-        contentOrigin = .zero
-        awaitingFirstFrame = false
-        state = .streaming
-        receiver.showGalleryImage(image)
-    }
-}
-
-// MARK: - 外部画面源
-
-/// 画面与输入不走这个 App 自己的远程连接（Provider）。界面照旧只读 `RemoteDesktopSession`：起停、输入、暂停、
-/// 粘贴由会话转给它，它把状态与解好的画面推回会话（`externalStateChanged`、`externalConfigured`、
-/// `RemoteDesktopReceiver.showExternalImage`）。和上面的界面画廊一样不经 `RemoteMacClient`，
-/// 所以这种会话的 `client` 只是个名字（`RemoteMacClient.standIn`）。
-@MainActor
-protocol RemoteDesktopExternalSource: AnyObject {
-    /// 开始（或失败、结束后重新开始）供画面。
-    func open(_ session: RemoteDesktopSession)
-    func close()
-    func send(_ input: RemoteDesktopInput)
-    /// 画面没人看了（退到后台、窗口最小化）/ 又有人看了。
-    func setPaused(_ paused: Bool)
-    var acceptsPaste: Bool { get }
-    /// 贴不过去的（它只收文字，来的是图片）抛一个带说明的错。
-    func paste(_ content: RemoteDesktopPaste) throws
-    /// 目标是触摸屏：点哪里就是哪里，手机的画布不用触控板式的指针。
-    var prefersDirectTouch: Bool { get }
-    /// 目标自己的指针已经画在画面里。界面这时不再显示本机的指针：两个指针大小、快慢都不一样，叠不到一起。
-    var pictureCarriesPointer: Bool { get }
-    /// 目标自己的实体键。Mac 的工具栏各画成一个按钮，iOS 排在悬浮的快捷操作面板里。
-    var actions: [RemoteDesktopExternalAction] { get }
-    /// 目标上要从屏幕边缘起手的系统手势（App 切换器、控制中心……）。只给 iOS：手指在那里起手会撞上本机自己的系统手势，
-    /// Mac 上用鼠标拖没有这个问题。
-    var gestures: [RemoteDesktopExternalAction] { get }
-    func perform(_ action: RemoteDesktopExternalAction)
-    /// 看画面的这台设备转成了横的 / 竖的，目标能转就跟着转。
-    func follow(landscape: Bool)
-}
-
-nonisolated struct RemoteDesktopExternalAction: Identifiable, Equatable, Sendable {
-    let id: String
-    /// SF Symbol。
-    let symbol: String
-    let title: String
-    /// 常要连着点几下的（音量、旋转）：点了之后面板不收起。
-    var repeats = false
-}
-
-extension RemoteDesktopSession {
-    var isExternal: Bool { external != nil }
-    var prefersDirectTouch: Bool { external?.prefersDirectTouch ?? false }
-    var pictureCarriesPointer: Bool { external?.pictureCarriesPointer ?? false }
-    /// 此刻工具栏上该有的额外按钮；不能控制时一个也没有。
-    var externalActions: [RemoteDesktopExternalAction] { canControl ? external?.actions ?? [] : [] }
-    var externalGestures: [RemoteDesktopExternalAction] { canControl ? external?.gestures ?? [] : [] }
-    /// 开流时要的最大像素与帧率，外部画面源照着向它那头要。
-    var requestedPixels: (width: Int, height: Int) { (maxWidth, maxHeight) }
-    var requestedFrameRate: Int? { maxFrameRate }
-
-    func perform(_ action: RemoteDesktopExternalAction) {
-        guard canControl else { return }
-        external?.perform(action)
-    }
-
-    func followDevice(landscape: Bool) {
-        external?.follow(landscape: landscape)
-    }
-
-    /// 外部画面源的状态变了。关掉之后迟到的不理。
-    func externalStateChanged(_ new: State) {
-        guard !isStopped, state != new else { return }
-        awaitingFirstFrame = false
-        state = new
-    }
-
-    /// 外部画面源报来画面的尺寸与能不能控制。`controlNote`：只能看时底部的那句说明。
-    func externalConfigured(displaySize: CGSize, streamWidth: Int, streamHeight: Int, canControl: Bool,
-                            controlNote: String?) {
-        guard !isStopped else { return }
-        var shown = info ?? RemoteDesktopInfo(requestID: UUID())
-        shown.displayWidth = displaySize.width
-        shown.displayHeight = displaySize.height
-        shown.streamWidth = streamWidth
-        shown.streamHeight = streamHeight
-        shown.canControl = canControl
-        shown.controlNote = controlNote
-        guard info != shown else { return }
-        info = shown
-        syncUpscalerNominalSize()
-    }
-
-    /// 外部画面源量到的延迟与网络往返。没变就不写，免得读着它的界面白白重算。
-    func externalMeasured(latency measured: RemoteDesktopLatency?, roundTripMillis: Int?) {
-        guard !isStopped else { return }
-        if latency != measured { latency = measured }
-        if externalRoundTripMillis != roundTripMillis { externalRoundTripMillis = roundTripMillis }
-    }
-
-    /// 外部画面源走的路变了。
-    func externalRouted(_ label: String?) {
-        guard !isStopped, externalPathLabel != label else { return }
-        externalPathLabel = label
-    }
-
-    func externalNote(_ text: String) {
-        guard !isStopped else { return }
-        onNote?(text)
     }
 }

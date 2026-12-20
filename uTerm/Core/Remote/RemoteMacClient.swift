@@ -21,10 +21,10 @@ final class RemoteMacClient: Identifiable {
     nonisolated var id: String { macName }
     nonisolated let macName: String
     private(set) var state: State = .idle
-    private(set) var sessions: [RemoteSessionInfo] = []
+    var sessions: [RemoteSessionInfo] = []
     /// 这条连接上最新收到的终端列表；还没收到（刚连上、断开了）时为 nil。那时 `sessions` 也是空的，
     /// 但不代表 Mac 上没有终端。
-    private(set) var listedSessionIDs: [UUID]?
+    var listedSessionIDs: [UUID]?
     /// 这条连接上最新收到的 Mac 的 Code 标签页（63 号消息）。nil = 还没收到：老 Mac 不发、刚连上、断开了。
     /// 那时设备照旧把每个会话开成终端标签页。新 Mac 先发它再发会话列表，收到列表时它已经在了。
     private(set) var codeTabs: [RemoteCodeTabInfo]?
@@ -36,7 +36,7 @@ final class RemoteMacClient: Identifiable {
     private(set) var macDeviceID: UUID?
     /// 这条连接走的路，以及最近一次测到的往返时间（毫秒）。
     private(set) var path: RemoteLinkPath?
-    private(set) var roundTripMillis: Int?
+    var roundTripMillis: Int?
     /// 这台 Mac 报的可选能力（握手后才有；老版本 Mac 为空）。
     private(set) var macFeatures: [String] = []
     /// 正在连接时走到了哪一步（界面显示进度）。不在连接时为 nil。
@@ -90,17 +90,17 @@ final class RemoteMacClient: Identifiable {
     /// 雷电 RDMA 激活状态或协商速率变更时通知目录刷新列表行。
     @ObservationIgnored var onRDMAStateChange: (@MainActor (_ active: Bool, _ linkGbps: Int?) -> Void)?
     /// 本条连接是否已连通雷电 RDMA 零编码数据面。
-    private(set) var isRDMAActive = false
+    var isRDMAActive = false
     /// 雷电 RDMA 数据面协商速率（Gbps），未激活时为 nil。
-    private(set) var rdmaLinkGbps: Int?
+    var rdmaLinkGbps: Int?
     /// 雷电 RDMA QP0 实测真实往返延迟（微秒），未走 RDMA 或尚未测出时为 nil。
-    private(set) var rdmaRoundTripMicros: Int?
+    var rdmaRoundTripMicros: Int?
     #if os(macOS)
     /// 雷电 RDMA 零编码 XPC 桥接（默认接本机 `uTermShellAgent.xpc`，测试可替换成假件）。
     @ObservationIgnored var rdmaBridge: (any LocalRDMABridgeClient)? = LocalShellService.shared.client
-    @ObservationIgnored private nonisolated let rdmaReceiverLock = NSLock()
-    @ObservationIgnored private nonisolated(unsafe) var rdmaReceiver: RemoteRDMAReceiverChannel?
-    @ObservationIgnored private var rdmaBulkWaiters: [UUID: CheckedContinuation<RemoteRDMABulkReply, Error>] = [:]
+    @ObservationIgnored nonisolated let rdmaReceiverLock = NSLock()
+    @ObservationIgnored nonisolated(unsafe) var rdmaReceiver: RemoteRDMAReceiverChannel?
+    @ObservationIgnored var rdmaBulkWaiters: [UUID: CheckedContinuation<RemoteRDMABulkReply, Error>] = [:]
     #endif
     /// 当前连接脚下所走的本机网卡名（如 `bridge0`、`en0`、`lo0`），未连上或未知时为 nil。
     private(set) var activeInterfaceName: String?
@@ -232,7 +232,7 @@ final class RemoteMacClient: Identifiable {
         if codeTabs != update.tabs { codeTabs = update.tabs }
     }
     /// 各会话的程序状态。要在单枚标签自己的 body 里读（同 `TerminalSession.programStatus`）。
-    private(set) var programStatusBook = RemoteProgramStatusBook()
+    var programStatusBook = RemoteProgramStatusBook()
 
     /// 标签上显示的程序状态：`idle` 与在这台设备上看过的结果不显示。
     func programStatus(for sessionID: UUID) -> ProgramStatusRecord? {
@@ -266,7 +266,7 @@ final class RemoteMacClient: Identifiable {
     @ObservationIgnored private var programStatusLookers: [UUID: @MainActor () -> Bool] = [:]
 
     /// 局域网里能找到它时的地址；nil = 此刻局域网里没有。
-    @ObservationIgnored private var endpoint: NWEndpoint?
+    @ObservationIgnored var endpoint: NWEndpoint?
     @ObservationIgnored private var customEndpoint: NWEndpoint?
     /// 跨公网连它的办法（配了中继、知道它的公钥才有）。
     typealias InternetDialer = @Sendable (_ context: RemoteDialContext) async throws -> RemoteDialedPath
@@ -277,14 +277,14 @@ final class RemoteMacClient: Identifiable {
     @ObservationIgnored var onRelayConfig: (@MainActor (RemoteRelayConfig) -> Void)?
     /// 这次连接让本机新记住了这台 Mac（局域网审批通过、或第一次连邀请里的 Mac）：目录据此把它挪进「已配对」。
     @ObservationIgnored var onPaired: (@MainActor () -> Void)?
-    @ObservationIgnored private let identity: RemoteIdentityStore
+    @ObservationIgnored let identity: RemoteIdentityStore
     /// 要连的是哪台 Mac（设备 ID + 长期公钥，来自本机配对记录或邀请）。握手出来对不上就拒绝。nil = 还没配对
     /// （局域网里发现的新 Mac、调试直连），按「认识就核对、不认识就等 Mac 审批」处理。
     @ObservationIgnored private var expectedPeer: RemotePeer?
     /// 扫码拿到的一次性令牌：下一次握手带上凭据，Mac 核对通过就直接信任这台手机。配上后清掉。
     @ObservationIgnored var pairingToken: Data?
-    @ObservationIgnored private let table = RemoteChannelTable()
-    @ObservationIgnored private var link: RemoteLink?
+    @ObservationIgnored let table = RemoteChannelTable()
+    @ObservationIgnored var link: RemoteLink?
     /// 当前连接启用了链路排队（`link-flow`）。诊断和测试用。
     var usesLinkFlow: Bool {
         guard let link else { return false }
@@ -293,27 +293,27 @@ final class RemoteMacClient: Identifiable {
     @ObservationIgnored private var connectTask: Task<Void, Never>?
     @ObservationIgnored private var outcomeWaiter: CheckedContinuation<Void, Never>?
     /// 按会话 ID 等接入结果；`token` 认出是哪一次接入（超时只作废自己那一次）。
-    @ObservationIgnored private var attachWaiters: [UUID: (token: UUID, continuation: CheckedContinuation<UInt32, Error>)] = [:]
+    @ObservationIgnored var attachWaiters: [UUID: (token: UUID, continuation: CheckedContinuation<UInt32, Error>)] = [:]
     /// 接入的先后：正看着的标签先发，没人看的排队（`RemoteAttachScheduler`）。排着队的按 token 等放行。
-    @ObservationIgnored private var attachScheduler = RemoteAttachScheduler()
-    @ObservationIgnored private var queuedAttachSends: [UUID: CheckedContinuation<Void, Error>] = [:]
+    @ObservationIgnored var attachScheduler = RemoteAttachScheduler()
+    @ObservationIgnored var queuedAttachSends: [UUID: CheckedContinuation<Void, Error>] = [:]
     /// 这条连接上接入的耗时（落盘日志，`RemoteAttachTally`）。
-    @ObservationIgnored private var attachTally = RemoteAttachTally()
-    @ObservationIgnored private var desktopWaiters: [UUID: CheckedContinuation<(UInt32, RemoteDesktopInfo), Error>] = [:]
-    @ObservationIgnored private var localShellWaiters: [UUID: CheckedContinuation<UUID, Error>] = [:]
+    @ObservationIgnored var attachTally = RemoteAttachTally()
+    @ObservationIgnored var desktopWaiters: [UUID: CheckedContinuation<(UInt32, RemoteDesktopInfo), Error>] = [:]
+    @ObservationIgnored var localShellWaiters: [UUID: CheckedContinuation<UUID, Error>] = [:]
     @ObservationIgnored private var codeTabActionWaiters: [UUID: CheckedContinuation<UUID, Error>] = [:]
     @ObservationIgnored private var consoleWaiters: [UUID: CheckedContinuation<RemoteConsoleReply, Error>] = [:]
-    @ObservationIgnored private var workspaceWaiters: [UUID: CheckedContinuation<RemoteLocalWorkspaces?, Never>] = [:]
-    @ObservationIgnored private var imageWaiters: [UUID: CheckedContinuation<RemoteTerminalImageResult, Error>] = [:]
-    @ObservationIgnored private var vouchWaiters: [UUID: CheckedContinuation<RemoteVouchResult, Error>] = [:]
-    @ObservationIgnored private var windowListWaiters: [UUID: CheckedContinuation<RemoteDesktopWindowList, Error>] = [:]
-    @ObservationIgnored private var appListWaiters: [UUID: CheckedContinuation<RemoteDesktopAppList, Error>] = [:]
-    @ObservationIgnored private var appLaunchWaiters: [UUID: CheckedContinuation<RemoteDesktopAppLaunchResult, Error>] = [:]
-    @ObservationIgnored private var revokeWaiters: [UUID: CheckedContinuation<RemoteSiblingRevokeResult, Error>] = [:]
+    @ObservationIgnored var workspaceWaiters: [UUID: CheckedContinuation<RemoteLocalWorkspaces?, Never>] = [:]
+    @ObservationIgnored var imageWaiters: [UUID: CheckedContinuation<RemoteTerminalImageResult, Error>] = [:]
+    @ObservationIgnored var vouchWaiters: [UUID: CheckedContinuation<RemoteVouchResult, Error>] = [:]
+    @ObservationIgnored var windowListWaiters: [UUID: CheckedContinuation<RemoteDesktopWindowList, Error>] = [:]
+    @ObservationIgnored var appListWaiters: [UUID: CheckedContinuation<RemoteDesktopAppList, Error>] = [:]
+    @ObservationIgnored var appLaunchWaiters: [UUID: CheckedContinuation<RemoteDesktopAppLaunchResult, Error>] = [:]
+    @ObservationIgnored var revokeWaiters: [UUID: CheckedContinuation<RemoteSiblingRevokeResult, Error>] = [:]
     /// 程序的屏幕会话（computer use）：等开好的、等回复的，和此刻开着的会话通道。
-    @ObservationIgnored private var computerUseOpenWaiters: [UUID: CheckedContinuation<(UInt32, RemoteComputerUseInfo), Error>] = [:]
-    @ObservationIgnored private var computerUseWaiters: [UUID: (channel: UInt32, continuation: CheckedContinuation<(RemoteComputerUseReply, Data?), Error>)] = [:]
-    @ObservationIgnored private var computerUseChannels: Set<UInt32> = []
+    @ObservationIgnored var computerUseOpenWaiters: [UUID: CheckedContinuation<(UInt32, RemoteComputerUseInfo), Error>] = [:]
+    @ObservationIgnored var computerUseWaiters: [UUID: (channel: UInt32, continuation: CheckedContinuation<(RemoteComputerUseReply, Data?), Error>)] = [:]
+    @ObservationIgnored var computerUseChannels: Set<UInt32> = []
     /// 一个屏幕会话结束了（Mac 发来 73，或连接断了）：通道与原因。命令行的屏幕授权层据此收尾。
     @ObservationIgnored var onComputerUseClosed: (@MainActor (UInt32, RemoteComputerUseClose.Reason) -> Void)?
     /// 等文件应答的请求。应答在连接队列上直接交付，不经主线程（传文件时一秒几十条）。
@@ -327,7 +327,7 @@ final class RemoteMacClient: Identifiable {
     /// 被控端就不会把它算进去——Mac 上只有一路 RDMA，同一台设备的新连接会接手，临时连接一连上就会把正式连接的
     /// RDMA 接走、打断正在传的文件。
     @ObservationIgnored var participatesInRDMA = true
-    @ObservationIgnored private var peer: RemoteHello?
+    @ObservationIgnored var peer: RemoteHello?
     @ObservationIgnored private let heartbeat: RemoteHeartbeat
     /// 各个标签与桌面流的退避等待都挂在这里，网络恢复、回到前台时一起叫醒。
     nonisolated let retryGate = RemoteRetryGate()
@@ -797,7 +797,7 @@ final class RemoteMacClient: Identifiable {
         return (millis, lost)
     }
 
-    private func finishPong(token: Int?, millis: Double?) {
+    func finishPong(token: Int?, millis: Double?) {
         guard let waiter = pongWaiter, token == nil || waiter.token == token else { return }
         pongWaiter = nil
         waiter.continuation.resume(returning: millis)
@@ -806,7 +806,7 @@ final class RemoteMacClient: Identifiable {
     @ObservationIgnored private var failureIsPermanent = false
 
     /// 连接没成功时该抛给调用方的错误。
-    private var connectionFailure: Error {
+    var connectionFailure: Error {
         guard case .failed(let message) = state else { return RemoteProtocolError.closed }
         return failureIsPermanent ? RemoteAttachError.rejected(message) : RemoteAttachError.unreachable(message)
     }
@@ -816,7 +816,7 @@ final class RemoteMacClient: Identifiable {
         return false
     }
 
-    private func handlePairing(_ pairing: RemotePairingState) {
+    func handlePairing(_ pairing: RemotePairingState) {
         // 这边已经判了失败（比如连上的不是要找的那台 Mac）：Mac 在那之前发出的配对结果还在路上，不能把状态改回去。
         guard !isFailed else { return }
         switch pairing {
@@ -895,7 +895,7 @@ final class RemoteMacClient: Identifiable {
         disconnect()
     }
 
-    private func linkClosed(_ closedLink: RemoteLink, error: Error?) {
+    func linkClosed(_ closedLink: RemoteLink, error: Error?) {
         guard closedLink === link else { return }
         let unanswered = attachTally.reset()
         if state == .connected, let connectedAt {
@@ -971,910 +971,5 @@ final class RemoteMacClient: Identifiable {
         let closedReason = String(localized: "与 Mac 的连接已断开")
         fileWaiters.failAll(RemoteFileError(.unreachable, closedReason))
         for sink in table.removeAll() { sink.onClosed(closedReason, false) }
-    }
-
-    // MARK: - 收消息
-
-    /// 在连接队列上分发：终端字节直接交给通道的接收方；控制消息跳回主线程。
-    private nonisolated static func route(_ message: RemoteMessage, link: RemoteLink, table: RemoteChannelTable,
-                                          client: RemoteMacClient?) {
-        switch message.kind {
-        case .output:
-            table.sink(message.channel)?.onOutput(message.payload)
-        case .terminalSnapshot:
-            if let piece = RemoteTerminalSnapshotPiece.decode(message.payload) {
-                table.sink(message.channel)?.onSnapshot?(piece.data, piece.isFirst, piece.isLast)
-            }
-        case .desktopFrame, .desktopCursor, .desktopClipboard, .desktopLatency, .desktopScreenState, .desktopUnlockResult,
-             .desktopCursorImage, .desktopAudioFormat, .desktopAudioFrame, .desktopGeometry, .desktopMenuSnapshot, .desktopAuthPromptResult,
-             .desktopPopupOverlay:
-            table.sink(message.channel)?.onMessage?(message, link)
-        case .desktopStarted:
-            // 同 `attached`：在队列上先绑定通道，紧随其后的第一帧（关键帧）才不会丢。
-            if let info = try? RemoteJSON.decode(RemoteDesktopInfo.self, from: message.payload), info.failure == nil {
-                table.bind(sessionID: info.requestID, channel: message.channel)
-            }
-            DispatchQueue.main.async { MainActor.assumeIsolated { client?.handleControl(message) } }
-        case .closed:
-            table.remove(message.channel)?.onClosed(String(decoding: message.payload, as: UTF8.self), true)
-        case .attached:
-            if let result = try? RemoteJSON.decode(RemoteAttachResult.self, from: message.payload), result.error == nil {
-                table.bind(sessionID: result.sessionID, channel: message.channel)
-            }
-            DispatchQueue.main.async { MainActor.assumeIsolated { client?.handleControl(message) } }
-        case .computerUseReply:
-            // 一张截图几百 KB：拆帧在连接队列上做，主线程只认领等着它的那一次请求。
-            guard let (reply, image) = try? RemoteComputerUseReplyFrame.decode(message.payload) else { return }
-            let channel = message.channel
-            DispatchQueue.main.async {
-                MainActor.assumeIsolated { client?.receiveComputerUseReply(reply, image: image, channel: channel) }
-            }
-        case .fileReply:
-            client?.fileWaiters.deliver(message.payload)
-        case .fileRequest:
-            DispatchQueue.main.async { MainActor.assumeIsolated { client?.handleSharedFileRequest(message.payload, link: link) } }
-        #if os(macOS)
-        case .rdmaWake:
-            if let wake = try? RemoteJSON.decode(RemoteRDMAWake.self, from: message.payload) {
-                client?.handleRDMAWakeOnQueue(wake)
-            }
-        #endif
-        case .pong:
-            let precise = link.latestRoundTrip.map { $0 * 1000 }
-            let millis = precise.map { Int($0.rounded()) }
-            DispatchQueue.main.async {
-                MainActor.assumeIsolated {
-                    if client?.roundTripMillis != millis { client?.roundTripMillis = millis }
-                    client?.finishPong(token: nil, millis: precise)
-                }
-            }
-        default:
-            DispatchQueue.main.async { MainActor.assumeIsolated { client?.handleControl(message) } }
-        }
-    }
-
-    /// 标签名变化时列表每秒都可能来一次。id 没变就不写 `listedSessionIDs`，不让跟随逻辑白跑。
-    func receiveSessions(_ list: [RemoteSessionInfo]) {
-        if sessions != list { sessions = list }
-        let ids = list.map(\.id)
-        if listedSessionIDs != ids {
-            listedSessionIDs = ids
-            programStatusBook.retain(Set(ids))
-        }
-    }
-
-    private func handleControl(_ message: RemoteMessage) {
-        switch message.kind {
-        case .pairing:
-            if let raw = message.payload.first, let pairing = RemotePairingState(rawValue: raw) {
-                handlePairing(pairing)
-            }
-        case .relayConfig:
-            if let config = RemoteRelayConfig(importing: message.payload) { onRelayConfig?(config) }
-        case .sessions:
-            if let list = try? RemoteJSON.decode([RemoteSessionInfo].self, from: message.payload) {
-                receiveSessions(list)
-            }
-        case .attached:
-            guard let result = try? RemoteJSON.decode(RemoteAttachResult.self, from: message.payload),
-                  let waiter = attachWaiters.removeValue(forKey: result.sessionID)?.continuation else { return }
-            if let error = result.error {
-                table.cancel(sessionID: result.sessionID)
-                // 暂时的失败（Mac 上的 uTerm 正在重启）不能当成会话结束：标签照常退避重试，App 回来就接上。
-                waiter.resume(throwing: result.retryable == true ? RemoteAttachError.unreachable(error)
-                                                                 : RemoteAttachError.rejected(error))
-            } else {
-                waiter.resume(returning: message.channel)
-            }
-        case .desktopStarted:
-            guard let info = try? RemoteJSON.decode(RemoteDesktopInfo.self, from: message.payload),
-                  let waiter = desktopWaiters.removeValue(forKey: info.requestID) else { return }
-            if info.failure != nil { table.cancel(sessionID: info.requestID) }
-            waiter.resume(returning: (message.channel, info))
-        case .localShellOpened:
-            guard let result = try? RemoteJSON.decode(RemoteOpenLocalShellResult.self, from: message.payload),
-                  let waiter = localShellWaiters.removeValue(forKey: result.requestID) else { return }
-            if let sessionID = result.sessionID {
-                waiter.resume(returning: sessionID)
-            } else {
-                waiter.resume(throwing: RemoteAttachError.rejected(result.error ?? String(localized: "Mac 无法打开本机终端")))
-            }
-        case .localWorkspaces:
-            guard let workspaces = try? RemoteJSON.decode(RemoteLocalWorkspaces.self, from: message.payload),
-                  let waiter = workspaceWaiters.removeValue(forKey: workspaces.requestID) else { return }
-            waiter.resume(returning: workspaces)
-        case .programStatus:
-            if let update = try? RemoteJSON.decode(RemoteProgramStatusUpdate.self, from: message.payload) {
-                receiveProgramStatus(update)
-            }
-        case .codeTabs:
-            if let update = try? RemoteJSON.decode(RemoteCodeTabsUpdate.self, from: message.payload) {
-                receiveCodeTabs(update)
-            }
-        case .codeTabActionResult:
-            guard let result = try? RemoteJSON.decode(RemoteCodeTabActionResult.self, from: message.payload) else { return }
-            receiveCodeTabActionResult(result)
-        case .consoles:
-            if let update = try? RemoteJSON.decode(RemoteConsolesUpdate.self, from: message.payload) {
-                receiveConsoles(update)
-            }
-        case .consoleReply:
-            guard let reply = try? RemoteJSON.decode(RemoteConsoleReply.self, from: message.payload) else { return }
-            receiveConsoleReply(reply)
-        case .terminalImageResult:
-            guard let result = try? RemoteJSON.decode(RemoteTerminalImageResult.self, from: message.payload),
-                  let waiter = imageWaiters.removeValue(forKey: result.requestID) else { return }
-            waiter.resume(returning: result)
-        case .vouchResult:
-            guard let result = try? RemoteJSON.decode(RemoteVouchResult.self, from: message.payload),
-                  let waiter = vouchWaiters.removeValue(forKey: result.requestID) else { return }
-            waiter.resume(returning: result)
-        case .desktopWindowList:
-            guard let list = try? RemoteJSON.decode(RemoteDesktopWindowList.self, from: message.payload),
-                  let waiter = windowListWaiters.removeValue(forKey: list.requestID) else { return }
-            waiter.resume(returning: list)
-        case .desktopAppList:
-            guard let list = try? RemoteJSON.decode(RemoteDesktopAppList.self, from: message.payload),
-                  let waiter = appListWaiters.removeValue(forKey: list.requestID) else { return }
-            waiter.resume(returning: list)
-        case .desktopAppLaunchResult:
-            guard let result = try? RemoteJSON.decode(RemoteDesktopAppLaunchResult.self, from: message.payload),
-                  let waiter = appLaunchWaiters.removeValue(forKey: result.requestID) else { return }
-            waiter.resume(returning: result)
-        case .desktopWindowTopology:
-            guard let update = try? RemoteJSON.decode(RemoteDesktopWindowTopologyUpdate.self, from: message.payload) else { return }
-            onWindowTopologyUpdate?(update)
-        case .revokeSiblingResult:
-            guard let result = try? RemoteJSON.decode(RemoteSiblingRevokeResult.self, from: message.payload),
-                  let waiter = revokeWaiters.removeValue(forKey: result.requestID) else { return }
-            waiter.resume(returning: result)
-        case .computerUseOpened:
-            guard let info = try? RemoteJSON.decode(RemoteComputerUseInfo.self, from: message.payload) else { return }
-            guard let waiter = computerUseOpenWaiters.removeValue(forKey: info.requestID) else {
-                // 等的那一方已经超时走了，Mac 却开好了：关掉，别让它一直挂着指示条。
-                if info.failure == nil, let link {
-                    link.send(RemoteMessage(.computerUseClose, channel: message.channel,
-                                            payload: RemoteJSON.encode(RemoteComputerUseClose(reason: .released))))
-                }
-                return
-            }
-            if info.failure == nil { computerUseChannels.insert(message.channel) }
-            waiter.resume(returning: (message.channel, info))
-        case .computerUseClose:
-            let reason = (try? RemoteJSON.decode(RemoteComputerUseClose.self, from: message.payload))?.reason ?? .error
-            endComputerUseChannel(message.channel, reason: reason)
-        #if os(macOS)
-        case .rdmaOffer:
-            guard path != .relay, let link,
-                  let offer = try? RemoteJSON.decode(RemoteRDMAOffer.self, from: message.payload) else { return }
-            handleRDMAOffer(offer, link: link)
-        case .rdmaReady:
-            guard let link,
-                  let ready = try? RemoteJSON.decode(RemoteRDMAReady.self, from: message.payload) else { return }
-            currentRDMAReceiver()?.handleHostReady(ready, link: link)
-        case .rdmaTeardown:
-            guard let teardown = try? RemoteJSON.decode(RemoteRDMATeardown.self, from: message.payload) else { return }
-            currentRDMAReceiver()?.handleTeardown(teardown)
-        case .rdmaBulkReply:
-            guard let reply = try? RemoteJSON.decode(RemoteRDMABulkReply.self, from: message.payload) else { return }
-            rdmaBulkWaiters.removeValue(forKey: reply.requestID)?.resume(returning: reply)
-        #endif
-        default:
-            break
-        }
-    }
-
-    #if os(macOS)
-    private nonisolated func currentRDMAReceiver() -> RemoteRDMAReceiverChannel? {
-        rdmaReceiverLock.withLock { rdmaReceiver }
-    }
-
-    private nonisolated func handleRDMAWakeOnQueue(_ wake: RemoteRDMAWake) {
-        currentRDMAReceiver()?.handleWake(wake)
-    }
-
-    private func handleRDMAOffer(_ offer: RemoteRDMAOffer, link: RemoteLink) {
-        guard let bridge = rdmaBridge else {
-            link.send(RemoteMessage(.rdmaReady, payload: RemoteJSON.encode(
-                RemoteRDMAReady(sessionID: offer.sessionID, accepted: false, reason: "rdma_bridge_disabled"))))
-            return
-        }
-        closeRDMAReceiver()
-        let table = self.table
-        let receiver = RemoteRDMAReceiverChannel(
-            bridge: bridge,
-            onRawFrame: { channel, image, metadata in
-                table.sink(channel)?.onRawFrame?(image, metadata)
-            },
-            onStateChange: { [weak self] active, gbps in
-                DispatchQueue.main.async {
-                    MainActor.assumeIsolated {
-                        self?.isRDMAActive = active
-                        self?.rdmaLinkGbps = gbps
-                        if !active { self?.rdmaRoundTripMicros = nil }
-                        self?.onRDMAStateChange?(active, gbps)
-                    }
-                }
-            },
-            onRTTMicros: { [weak self] micros in
-                DispatchQueue.main.async {
-                    MainActor.assumeIsolated {
-                        self?.rdmaRoundTripMicros = micros
-                    }
-                }
-            }
-        )
-        rdmaReceiverLock.withLock { rdmaReceiver = receiver }
-        receiver.handleHostOffer(offer, link: link)
-    }
-
-    /// 经雷电 RDMA QP0 直发远程桌面输入事件（微秒级直达，绕过 Wi-Fi TCP 抖动）。
-    @discardableResult
-    nonisolated func sendRDMAInput(channel: UInt32, sequence: UInt32, payload: Data) -> Bool {
-        currentRDMAReceiver()?.sendInput(channel: channel, sequence: sequence, payload: payload) ?? false
-    }
-
-    /// 上报本机 `CAMetalDisplayLink` 的 VBlank 相位给 RDMA 引擎，由 QP0 PING 同步至被控端。
-    nonisolated func updateRDMAVBlank(targetNanos: UInt64, periodNanos: UInt32) {
-        currentRDMAReceiver()?.updateVBlank(targetNanos: targetNanos, periodNanos: periodNanos)
-    }
-
-    private func closeRDMAReceiver() {
-        let old = rdmaReceiverLock.withLock { () -> RemoteRDMAReceiverChannel? in
-            let current = rdmaReceiver
-            rdmaReceiver = nil
-            return current
-        }
-        old?.close()
-    }
-
-    /// 经雷电 RDMA QP2 直传下载大文件到 `localFD`。返回 `true` 表示已完成且 SHA-256 校验通过，`false` 退回 TCP。
-    func rdmaDownloadFile(remotePath: String, localFD: Int32, offset: UInt64, length: UInt64) async -> Bool {
-        guard state == .connected, link != nil,
-              let receiver = currentRDMAReceiver(), receiver.isBulkActive else { return false }
-        return await receiver.downloadFile(remotePath: remotePath, localFD: localFD, offset: offset, length: length) { [weak self] request in
-            guard let self else { throw RemoteProtocolError.closed }
-            return try await self.exchangeRDMABulk(request)
-        }
-    }
-
-    /// 经雷电 RDMA QP2 直传上传 `localFD` 到远端 `remotePath`。返回 `true` 表示已完成且 SHA-256 校验通过，`false` 退回 TCP。
-    func rdmaUploadFile(localFD: Int32, remotePath: String, offset: UInt64, length: UInt64) async -> Bool {
-        guard state == .connected, link != nil,
-              let receiver = currentRDMAReceiver(), receiver.isBulkActive else { return false }
-        return await receiver.uploadFile(localFD: localFD, remotePath: remotePath, offset: offset, length: length) { [weak self] request in
-            guard let self else { throw RemoteProtocolError.closed }
-            return try await self.exchangeRDMABulk(request)
-        }
-    }
-
-    private func exchangeRDMABulk(_ request: RemoteRDMABulkRequest) async throws -> RemoteRDMABulkReply {
-        guard state == .connected, let link else { throw RemoteProtocolError.closed }
-        return try await withCheckedThrowingContinuation { continuation in
-            rdmaBulkWaiters[request.requestID] = continuation
-            link.send(RemoteMessage(.rdmaBulkRequest, payload: RemoteJSON.encode(request)))
-        }
-    }
-    #endif
-
-    // MARK: - 接入
-
-    /// 接入 Mac 上的一个终端。返回后输出开始经 `sink` 流入（第一帧是快照）。
-    ///
-    /// `watched`：这个标签此刻有没有人看。有人看的马上发；没人看的排队，同时只放几个在途（见 `RemoteAttachScheduler`）。
-    func attach(sessionID: UUID, size: RemoteGridSize, sink: RemoteChannelSink,
-                watched: Bool = true) async throws -> RemoteAttachment {
-        await connect()
-        guard state == .connected, let link else {
-            throw connectionFailure
-        }
-        // 那台 Mac 的终端引擎和本机快照格式不互认：两边都认得回放流就由 Mac 改发回放流（收到时在本机重画，见
-        // `RemoteTerminalReplay.restorable`），否则它发来的快照解不开，不接入（Mac 那边也会拒绝）。
-        let replayBothWays = peer?.supports(RemoteFeature.terminalReplay) == true
-            && RemoteConstants.localFeatures.contains(RemoteFeature.terminalReplay)
-        guard RemoteTerminalEngine.snapshotFormat(peer: peer?.terminalEngine, replayBothWays: replayBothWays) != nil else {
-            throw RemoteAttachError.rejected(RemoteTerminalEngine.mismatchMessage)
-        }
-        let token = UUID()
-        let begun = ContinuousClock.now
-        attachTally.begin(token, at: begun)
-        if !attachScheduler.request(token, sessionID: sessionID, watched: watched) {
-            do {
-                try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-                    queuedAttachSends[token] = continuation
-                }
-            } catch {
-                _ = attachTally.end(token, sessionID: sessionID, error: error.localizedDescription)
-                throw error
-            }
-            // 放行时连接已经换了（断开会以「已断开」交还排队者，这里只是兜底）。
-            guard self.link === link, state == .connected else {
-                attachSlotFreed(token)
-                _ = attachTally.end(token, sessionID: sessionID, error: RemoteProtocolError.closed.localizedDescription)
-                throw RemoteProtocolError.closed
-            }
-        }
-        defer { attachSlotFreed(token) }
-        table.expect(sessionID: sessionID, sink: sink)
-        let timeout = attachReplyTimeout
-        let timer = Task { [weak self, weak link] in
-            // 按醒着的时间算：挂起回来不让几十个接入同时到点，把一条可能还活着的连接断掉。
-            guard (try? await RemoteAwakeClock.sleep(for: timeout)) != nil else { return }
-            self?.attachTimedOut(sessionID: sessionID, token: token, link: link)
-        }
-        defer { timer.cancel() }
-        do {
-            let channel = try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<UInt32, Error>) in
-                attachWaiters.removeValue(forKey: sessionID)?.continuation.resume(throwing: RemoteProtocolError.closed)
-                attachWaiters[sessionID] = (token, continuation)
-                link.send(RemoteMessage(.attach, payload: RemoteJSON.encode(
-                    RemoteAttachRequest(sessionID: sessionID, cols: size.cols, rows: size.rows))))
-            }
-            attachEnded(token, sessionID: sessionID, watched: watched, since: begun, error: nil)
-            return RemoteAttachment(link: link, channel: channel)
-        } catch {
-            attachEnded(token, sessionID: sessionID, watched: watched, since: begun, error: error)
-            throw error
-        }
-    }
-
-    /// 排着队的那个标签被切到眼前：马上发它的接入，不再等前面的。
-    func promoteAttach(sessionID: UUID) {
-        for token in attachScheduler.promote(sessionID: sessionID) {
-            queuedAttachSends.removeValue(forKey: token)?.resume()
-        }
-    }
-
-    private func attachSlotFreed(_ token: UUID) {
-        for next in attachScheduler.finish(token) {
-            queuedAttachSends.removeValue(forKey: next)?.resume()
-        }
-    }
-
-    /// 接入结束的落盘日志：失败逐个记（连接断开导致的不记，断开那条日志里有）；正看着的慢了单独记；一批结束记一行汇总。
-    private func attachEnded(_ token: UUID, sessionID: UUID, watched: Bool, since begun: ContinuousClock.Instant,
-                             error: Error?) {
-        let took = RemoteConnectTrace.millis(ContinuousClock.now - begun)
-        let session = sessionID.uuidString.prefix(8)
-        if let error {
-            switch error {
-            case RemoteProtocolError.closed, RemoteProtocolError.timeout: break
-            default:
-                AppLogger.notice("远控：\(self.macName) 接入终端 \(session) 失败（\(took) ms）：\(error.localizedDescription)",
-                                 category: RemoteLog.category)
-            }
-        } else if watched, took >= 1000 {
-            AppLogger.notice("远控：\(self.macName) 正看着的终端 \(session) 接入用了 \(took) ms", category: RemoteLog.category)
-        }
-        if let summary = attachTally.end(token, sessionID: sessionID, error: error?.localizedDescription) {
-            AppLogger.notice("远控：\(self.macName) \(summary.logLine)", category: RemoteLog.category)
-        }
-    }
-
-    /// Mac 一直没回接入结果：断开这条连接重连，而不是在同一条连接上再要一次（迟到的回执会和下一次接入对错号）。
-    /// 断开时所有等待都以「连接已断开」结束，各个标签照常退避重连。
-    private func attachTimedOut(sessionID: UUID, token: UUID, link: RemoteLink?) {
-        guard let link, self.link === link, attachWaiters[sessionID]?.token == token else { return }
-        AppLogger.notice("远控：\(self.macName) \(RemoteConnectTrace.millis(self.attachReplyTimeout) / 1000) 秒没回接入结果，"
-                         + "断开重连", category: RemoteLog.category)
-        link.close(RemoteProtocolError.timeout)
-    }
-
-    func detach(_ attachment: RemoteAttachment) {
-        attachment.link.send(RemoteMessage(.detach, channel: attachment.channel))
-        _ = table.remove(attachment.channel)
-    }
-
-    /// 这台 Mac 能不能开本机终端（老 Mac 收到 `openLocalShell` 会断开整条连接）。
-    var supportsLocalShell: Bool { macFeatures.contains(RemoteFeature.localShell) }
-
-    /// 这台 Mac 认不认担保（老 Mac 收到 `vouchDevice` 会断开整条连接）。连上之后才知道。
-    var supportsDeviceVouch: Bool { macFeatures.contains(RemoteFeature.deviceVouch) }
-
-    /// 这台 Mac 认不认撤销同组设备。
-    var supportsSiblingRevoke: Bool { macFeatures.contains(RemoteFeature.siblingRevoke) }
-
-    /// 请 Mac 撤销同一组里丢了的那台设备。Mac 版本太旧抛 `RemoteAttachError.rejected`；Mac 不肯撤看结果。
-    func revokeSibling(_ deviceID: UUID, publicKey: Data) async throws -> RemoteSiblingRevokeResult {
-        await connect()
-        guard state == .connected, let link else {
-            throw connectionFailure
-        }
-        guard supportsSiblingRevoke else {
-            throw RemoteAttachError.rejected(String(localized: "Mac 上的 uTerm 版本太旧，不支持代为撤销。请先更新，或在那台 Mac 上撤销。"))
-        }
-        let request = RemoteSiblingRevokeRequest(requestID: UUID(), deviceID: deviceID, publicKey: publicKey)
-        return try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<RemoteSiblingRevokeResult, Error>) in
-            revokeWaiters[request.requestID] = continuation
-            link.send(RemoteMessage(.revokeSibling, payload: RemoteJSON.encode(request)))
-        }
-    }
-
-    /// 请 Mac 记下同一个人的另一台设备（和本机同在一个设备组里）。Mac 版本太旧抛 `RemoteAttachError.rejected`；
-    /// 连不上照常抛连接失败。Mac 不肯记不算错误，看结果里的 `outcome`。
-    func vouch(for device: RemoteGroupDevice) async throws -> RemoteVouchResult {
-        await connect()
-        guard state == .connected, let link else {
-            throw connectionFailure
-        }
-        guard supportsDeviceVouch else {
-            throw RemoteAttachError.rejected(String(localized: "Mac 上的 uTerm 版本太旧，不支持为其他设备开通。请先更新，或在该设备上单独配对。"))
-        }
-        let request = RemoteVouchRequest(requestID: UUID(), deviceID: device.id, name: device.name, model: device.model,
-                                         platform: device.platform, publicKey: device.publicKey)
-        return try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<RemoteVouchResult, Error>) in
-            vouchWaiters[request.requestID] = continuation
-            link.send(RemoteMessage(.vouchDevice, payload: RemoteJSON.encode(request)))
-        }
-    }
-
-    /// 远程桌面放大后能不能按看得见的那块重新取画面（老 Mac 收到 `desktopRegion` 会断开整条连接）。
-    var supportsDesktopRegion: Bool { macFeatures.contains(RemoteFeature.desktopRegion) }
-
-    /// 远程桌面能不能只看一个窗口（老 Mac 不认开流请求里的 `windowID`，收到 `desktopWindows` 会断开整条连接）。
-    var supportsDesktopWindows: Bool { macFeatures.contains(RemoteFeature.desktopWindows) }
-
-    /// 那台 Mac 上此刻能单独看的窗口，最前面的在前。Mac 版本太旧抛 `RemoteAttachError.rejected`；列不出来
-    ///（没开远程桌面、没授权）不算错误，看结果里的 `message`。
-    func desktopWindows() async throws -> RemoteDesktopWindowList {
-        try await requestWindows(RemoteDesktopWindowListRequest(requestID: UUID()))
-    }
-
-    var supportsDesktopWindowThumbnails: Bool { macFeatures.contains(RemoteFeature.desktopWindowThumbnails) }
-
-    /// 这几个窗口此刻的缩略图（JPEG，长边约 `pixels` 像素），键是窗口号。一次最多 `thumbnailBatch` 个；
-    /// Mac 不支持、截不到的返回里没有。
-    func desktopWindowThumbnails(_ ids: [UInt32], pixels: Int) async throws -> [UInt32: Data] {
-        guard supportsDesktopWindowThumbnails, !ids.isEmpty else { return [:] }
-        let list = try await requestWindows(RemoteDesktopWindowListRequest(
-            requestID: UUID(), thumbnailsFor: Array(ids.prefix(RemoteDesktopWindowListRequest.thumbnailBatch)), thumbnailPixels: pixels))
-        var result: [UInt32: Data] = [:]
-        for (key, data) in list.thumbnails ?? [:] { if let id = UInt32(key) { result[id] = data } }
-        return result
-    }
-
-    private func requestWindows(_ request: RemoteDesktopWindowListRequest) async throws -> RemoteDesktopWindowList {
-        await connect()
-        guard state == .connected, let link else { throw connectionFailure }
-        guard supportsDesktopWindows else {
-            throw RemoteAttachError.rejected(String(localized: "Mac 上的 uTerm 版本太旧，不支持窗口模式。请先更新。"))
-        }
-        return try await withCheckedThrowingContinuation { continuation in
-            windowListWaiters[request.requestID] = continuation
-            link.send(RemoteMessage(.desktopWindows, payload: RemoteJSON.encode(request)))
-        }
-    }
-
-    /// 能不能列出那台 Mac 装着的 App 并打开一个（老 Mac 收到 `desktopApps` 会断开整条连接）。
-    var supportsDesktopApps: Bool { macFeatures.contains(RemoteFeature.desktopApps) }
-
-    /// 那台 Mac 上装着的 App（不含图标）。列不出来（没开远程桌面）不算错误，看结果里的 `message`。
-    func desktopApps() async throws -> RemoteDesktopAppList {
-        try await requestApps(RemoteDesktopAppsRequest(requestID: UUID()))
-    }
-
-    /// 其中几个 App 的图标（PNG），键是 `RemoteDesktopApp.id`。一次最多 `RemoteDesktopAppsRequest.iconBatch` 个。
-    func desktopAppIcons(_ ids: [String]) async throws -> [String: Data] {
-        try await requestApps(RemoteDesktopAppsRequest(requestID: UUID(), iconsFor: ids)).icons ?? [:]
-    }
-
-    /// 打开那台 Mac 上的一个 App，等它的窗口出来（最多十几秒）。
-    func launchDesktopApp(_ id: String, activate: Bool) async throws -> RemoteDesktopAppLaunchResult {
-        let link = try await appsLink()
-        let request = RemoteDesktopAppLaunchRequest(requestID: UUID(), id: id, activate: activate)
-        return try await withCheckedThrowingContinuation { continuation in
-            appLaunchWaiters[request.requestID] = continuation
-            link.send(RemoteMessage(.desktopAppLaunch, payload: RemoteJSON.encode(request)))
-        }
-    }
-
-    private func requestApps(_ request: RemoteDesktopAppsRequest) async throws -> RemoteDesktopAppList {
-        let link = try await appsLink()
-        return try await withCheckedThrowingContinuation { continuation in
-            appListWaiters[request.requestID] = continuation
-            link.send(RemoteMessage(.desktopApps, payload: RemoteJSON.encode(request)))
-        }
-    }
-
-    private func appsLink() async throws -> RemoteLink {
-        await connect()
-        guard state == .connected, let link else { throw connectionFailure }
-        guard supportsDesktopApps else {
-            throw RemoteAttachError.rejected(String(localized: "Mac 上的 uTerm 版本太旧，不支持打开 App。请先更新。"))
-        }
-        return link
-    }
-
-    /// 关远控标签时能不能连 Mac 上的终端一起关（老 Mac 收到 `closeSession` 会断开整条连接）。
-    var supportsCloseSession: Bool { macFeatures.contains(RemoteFeature.closeSession) }
-
-    /// 请 Mac 关掉它上面的一条会话（所在标签连同连接 / shell）。只发不等：手机这边随后照常关自己的标签，
-    /// Mac 关掉以后会话列表会推来新的一份。没连着或 Mac 不支持时什么也不做。
-    func closeSessionOnMac(_ sessionID: UUID) {
-        guard state == .connected, let link, supportsCloseSession else { return }
-        link.send(RemoteMessage(.closeSession, payload: RemoteJSON.encode(RemoteCloseSessionRequest(sessionID: sessionID))))
-    }
-
-    /// 设备上排过的标签顺序能不能让 Mac 跟着排（老 Mac 收到 `arrangeSessions` 会断开整条连接）。
-    var supportsArrangeSessions: Bool { macFeatures.contains(RemoteFeature.arrangeSessions) }
-
-    /// 请 Mac 照设备上的顺序排它的标签（`RemoteArrangeSessionsRequest`）。只发不等：排完 Mac 会推新的会话列表。
-    /// 没连着、Mac 不支持或顺序里不到两个标签时什么也不做。
-    func arrangeSessionsOnMac(_ order: [UUID]) {
-        guard order.count > 1, state == .connected, let link, supportsArrangeSessions else { return }
-        link.send(RemoteMessage(.arrangeSessions, payload: RemoteJSON.encode(RemoteArrangeSessionsRequest(order: order))))
-    }
-
-    /// 远控终端里能不能贴图片（老 Mac 收到 `terminalImage` 会断开整条连接）。
-    var supportsTerminalImage: Bool { macFeatures.contains(RemoteFeature.terminalImage) }
-
-    /// 贴图等 Mac 回复的上限：SSH 会话要先把图片传到服务器上。
-    private static let terminalImageTimeout = Duration.seconds(60)
-
-    /// 把一张图片交给接入的终端，等 Mac 处理完：本机 shell 放进 Mac 剪贴板并按了 Ctrl+V（`.clipboard`），
-    /// SSH 会话传成了服务器上的文件（`.file`，路径由调用方粘进终端）。
-    func sendTerminalImage(_ image: TerminalImage, over attachment: RemoteAttachment) async throws -> TerminalImageDelivery {
-        guard supportsTerminalImage else {
-            throw TerminalImageError.unsupported(String(localized: "Mac 上的 uTerm 版本太旧，不支持向终端粘贴图片。请先更新。"))
-        }
-        guard image.data.count <= RemoteTerminalImageRequest.maxImageBytes else {
-            throw TerminalImageError.unsupported(String(localized: "图片太大"))
-        }
-        // 重连的空档里调用方手上可能还是旧连接的接入：发出去不会有回音，断开时也不会被收尾（只认当前连接）。
-        guard attachment.link === link else { throw RemoteProtocolError.closed }
-        let request = RemoteTerminalImageRequest(requestID: UUID(), image: image)
-        let requestID = request.requestID
-        // 整张图是一条消息，量不出发了多少：发出去之前停在「发送」的起点，链路接走之后进「等对方处理」。
-        // 进度的接收方要在这个任务里取，下面的回调在链路队列上。
-        let progress = PasteProgressReporter.sink
-        progress?(PasteProgress(.sending))
-        let result = try await withCheckedThrowingContinuation {
-            (continuation: CheckedContinuation<RemoteTerminalImageResult, Error>) in
-            imageWaiters[requestID] = continuation
-            let link = attachment.link, channel = attachment.channel
-            link.queue.async {
-                // 几 MB 的拼装不放主线程。
-                link.sendOnQueue(RemoteMessage(.terminalImage, channel: channel, payload: request.encoded())) { error in
-                    if error == nil { progress?(PasteProgress(.finishing)) }
-                }
-            }
-            // Mac 一直不回（处理途中出错、旧版本丢了请求）也不能让贴图一直转圈。
-            Task { [weak self] in
-                try? await Task.sleep(for: Self.terminalImageTimeout)
-                self?.imageWaiters.removeValue(forKey: requestID)?.resume(throwing: RemoteProtocolError.timeout)
-            }
-        }
-        if let error = result.error { throw TerminalImageError.unsupported(error) }
-        return result.path.map { .file(path: $0) } ?? .clipboard
-    }
-
-    /// 请 Mac 开一个本机 shell（Mac 上同时弹出它的终端窗口），返回会话 id；之后照常 `attach`。
-    /// Mac 上没开「允许打开本机终端」、辅助程序没授权等情况抛 `RemoteAttachError.rejected`，带给人看的原因；
-    /// 连不上 Mac 抛 `.unreachable`。
-    func openLocalShell(directory: String? = nil) async throws -> UUID {
-        await connect()
-        guard state == .connected, let link else {
-            throw connectionFailure
-        }
-        guard supportsLocalShell else {
-            throw RemoteAttachError.rejected(String(localized: "Mac 上的 uTerm 版本太旧，不支持新建本机终端。请先更新。"))
-        }
-        let requestID = UUID()
-        return try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<UUID, Error>) in
-            localShellWaiters[requestID] = continuation
-            link.send(RemoteMessage(.openLocalShell, payload: RemoteJSON.encode(RemoteOpenLocalShellRequest(requestID: requestID, directory: directory))))
-        }
-    }
-
-    /// 问 Mac 最近的工作区，给「开在哪」用。连不上、老 Mac、Mac 没开本机终端都回 nil 或空列表：这时不用问，
-    /// 直接走 `openLocalShell()`，开不了的原因由它报。
-    func localWorkspaces() async -> RemoteLocalWorkspaces? {
-        await connect()
-        guard state == .connected, let link, macFeatures.contains(RemoteFeature.localWorkspaces) else { return nil }
-        let requestID = UUID()
-        return await withCheckedContinuation { continuation in
-            workspaceWaiters[requestID] = continuation
-            link.send(RemoteMessage(.listLocalWorkspaces, payload: RemoteJSON.encode(RemoteLocalWorkspacesRequest(requestID: requestID))))
-        }
-    }
-}
-
-// MARK: - 文件
-
-extension RemoteMacClient {
-    /// 这台 Mac 认得文件请求（老 Mac 收到 `fileRequest` 会断开整条连接）。
-    var supportsFiles: Bool { macFeatures.contains(RemoteFeature.files) }
-
-    /// 发一条文件请求，等应答。打包、压缩、解包都不在主线程上做。被控端回了错误就抛 `RemoteFileError`。
-    nonisolated func performFile(_ request: RemoteFileRequest, body: Data = Data(),
-                                 timeout: Duration? = nil) async throws -> (reply: RemoteFileReply, body: Data) {
-        var request = request
-        request.acceptsCompression = true
-        let payload = RemoteFileCodec.packRequest(request, body: body, compress: true)
-        let raw = try await sendFile(payload, id: request.id, timeout: timeout ?? RemoteFileTimeouts.limit(for: request))
-        let (reply, data) = try RemoteFileCodec.unpackReply(raw)
-        if let error = reply.error { throw error }
-        return (reply, data)
-    }
-
-    private func sendFile(_ payload: Data, id: UUID, timeout: Duration) async throws -> Data {
-        await connect()
-        guard state == .connected, let link else {
-            let reason: String
-            if case .failed(let message) = state { reason = message } else { reason = String(localized: "没有连上 Mac") }
-            throw RemoteFileError(.unreachable, reason)
-        }
-        guard supportsFiles else {
-            throw RemoteFileError(.unsupported, String(localized: "Mac 上的 uTerm 版本太旧，不支持远程访问文件。请先更新。"))
-        }
-        return try await fileWaiters.exchange(payload, id: id, timeout: timeout, peer: "Mac") { payload in
-            link.send(RemoteMessage(.fileRequest, channel: RemoteConstants.fileChannel, payload: payload))
-        }
-    }
-
-    /// 被控的 Mac 反过来要读写本机的文件：只在用户给它共享了文件夹时放行，而且只放行那些文件夹里的。
-    /// 主程序不解释内容，只为了过门禁和记日志看一眼头。
-    fileprivate func handleSharedFileRequest(_ payload: Data, link: RemoteLink) {
-        let send: @Sendable (Data) -> Void = { reply in
-            link.queue.async {
-                link.sendOnQueue(RemoteMessage(.fileReply, channel: RemoteConstants.fileChannel, payload: reply),
-                                 countsTowardBackpressure: false)
-            }
-        }
-        func refuse(_ error: RemoteFileError) {
-            send(RemoteFileCodec.packReply(.failure(RemoteFileCodec.requestID(of: payload) ?? UUID(), error), compress: false))
-        }
-        guard let access = fileSharing else {
-            refuse(RemoteFileError(.unsupported, String(localized: "那台设备不提供文件")))
-            return
-        }
-        guard let (request, _) = try? RemoteFileCodec.decode(RemoteFileRequest.self, from: payload) else {
-            refuse(RemoteFileError(.invalid, String(localized: "请求解不开")))
-            return
-        }
-        let scope = access.scope() ?? RemoteFileScope(roots: [])
-        // 什么都没共享时，只有「问共享了什么」照常回（回一个空列表）。
-        if scope.roots.isEmpty, request.op != .roots {
-            refuse(RemoteFileError(.disabled, String(localized: "那台 Mac 未向这台 Mac 共享文件夹。请用户在那台 Mac 的「我的 Mac」页选中这台 Mac，添加共享文件夹。")))
-            return
-        }
-        if request.op.isMutation, request.op != .write {
-            AppLogger.info("远控：\(self.macName) 改共享文件夹里的东西 \(request.op.rawValue) \(request.path ?? "")",
-                           category: RemoteLog.category)
-        }
-        Task.detached {
-            send(await access.perform(payload, scope))
-        }
-    }
-}
-
-// MARK: - 桌面
-
-extension RemoteMacClient {
-    /// 这条连接此刻仍是客户端当前活跃的那一条。
-    func isCurrentConnectedLink(_ candidate: RemoteLink) -> Bool {
-        state == .connected && link === candidate
-    }
-
-    /// 开一条桌面流。返回 Mac 的回复：`info.failure != nil` 表示被拒（没开开关、没授权……），
-    /// 此时没有通道可用。成功后视频帧与光标经 `sink.onMessage` 在连接队列上流入（第一帧是关键帧）。
-    ///
-    /// 调用前应已确认 `supportsDesktop`；这里再挡一次，老 Mac 收到桌面消息会断开整条连接。
-    /// `prepareVideo`：这条连接能从数据报通道收视频时调用，要在开流之前挂好接收端（第一帧可能比回复先到）。
-    func startDesktop(_ request: RemoteDesktopStartRequest, sink: RemoteChannelSink,
-                      prepareVideo: ((any RemoteVideoDatagramChannel, RemoteLink) -> Void)? = nil) async throws
-        -> (attachment: RemoteAttachment, info: RemoteDesktopInfo) {
-        await connect()
-        guard state == .connected, let link else {
-            throw connectionFailure
-        }
-        guard supportsDesktop else { throw RemoteDesktopError.macTooOld }
-        await link.waitForCompanionVideo(limit: .milliseconds(120))
-        // 等待伴随 UDP 探测或切回主线程期间，旧连接可能已经断开并跑完 `linkClosed`（2026-12-09 Duo 回前台复现）：
-        // 不能再往旧连接发开流，也不能在 `linkClosed` 清空之后把等待塞进 `desktopWaiters`。
-        guard self.link === link, state == .connected, !Task.isCancelled else {
-            throw Task.isCancelled ? CancellationError() : RemoteProtocolError.closed
-        }
-        var request = request
-        if let video = link.videoChannel, let prepareVideo {
-            prepareVideo(video, link)
-            request.videoDatagrams = true
-        }
-        let startRequest = request
-        let requestID = startRequest.requestID
-        table.expect(sessionID: requestID, sink: sink)
-        let timeout = desktopReplyTimeout
-        let timer = Task { [weak self, weak link] in
-            guard (try? await RemoteAwakeClock.sleep(for: timeout)) != nil else { return }
-            self?.desktopStartTimedOut(requestID: requestID, link: link)
-        }
-        defer { timer.cancel() }
-        let (channel, info) = try await withTaskCancellationHandler {
-            try await withCheckedThrowingContinuation {
-                (continuation: CheckedContinuation<(UInt32, RemoteDesktopInfo), Error>) in
-                guard self.link === link, self.state == .connected, !Task.isCancelled else {
-                    self.table.cancel(sessionID: requestID)
-                    continuation.resume(throwing: Task.isCancelled ? CancellationError() : RemoteProtocolError.closed)
-                    return
-                }
-                self.desktopWaiters.removeValue(forKey: requestID)?.resume(throwing: RemoteProtocolError.closed)
-                self.desktopWaiters[requestID] = continuation
-                link.send(RemoteMessage(.desktopStart, payload: RemoteJSON.encode(startRequest))) { [weak self] error in
-                    guard let error else { return }
-                    DispatchQueue.main.async {
-                        MainActor.assumeIsolated {
-                            guard let self, let waiter = self.desktopWaiters.removeValue(forKey: requestID) else { return }
-                            self.table.cancel(sessionID: requestID)
-                            waiter.resume(throwing: error)
-                        }
-                    }
-                }
-            }
-        } onCancel: {
-            Task { @MainActor [weak self] in
-                guard let self, let waiter = self.desktopWaiters.removeValue(forKey: requestID) else { return }
-                self.table.cancel(sessionID: requestID)
-                waiter.resume(throwing: CancellationError())
-            }
-        }
-        guard self.link === link, state == .connected else {
-            if info.failure == nil { _ = table.remove(channel) }
-            throw RemoteProtocolError.closed
-        }
-        return (RemoteAttachment(link: link, channel: channel), info)
-    }
-
-    /// Mac 一直没回桌面开流结果：断开这条连接触发重连，不在假死连接上一直挂着。
-    private func desktopStartTimedOut(requestID: UUID, link: RemoteLink?) {
-        guard desktopWaiters[requestID] != nil else { return }
-        if let link, self.link === link {
-            AppLogger.notice("远控：\(self.macName) \(RemoteConnectTrace.millis(self.desktopReplyTimeout) / 1000) 秒没回开流结果，"
-                             + "断开重连", category: RemoteLog.category)
-            link.close(RemoteProtocolError.timeout)
-        } else if let waiter = desktopWaiters.removeValue(forKey: requestID) {
-            table.cancel(sessionID: requestID)
-            waiter.resume(throwing: RemoteProtocolError.timeout)
-        }
-    }
-
-    func stopDesktop(_ attachment: RemoteAttachment) {
-        attachment.link.send(RemoteMessage(.desktopStop, channel: attachment.channel))
-        _ = table.remove(attachment.channel)
-    }
-}
-
-// MARK: - 程序的屏幕会话（computer use）
-
-/// 一个开着的屏幕会话：在哪条连接、哪个通道上，和 Mac 开会话时报的目标与能力。
-nonisolated struct RemoteComputerUseHandle: Sendable {
-    let link: RemoteLink
-    let channel: UInt32
-    let info: RemoteComputerUseInfo
-}
-
-nonisolated enum RemoteComputerUseClientError: LocalizedError, Equatable {
-    /// Mac 上的 uTerm 不认得屏幕会话。
-    case macTooOld
-    /// Mac 拒绝了（没开远程桌面、没有屏幕录制授权、窗口没了……）。
-    case openFailed(RemoteComputerUseInfo.Failure, String)
-    /// 会话结束了（Mac 上点了停止、闲太久、主控端放掉了）。
-    case closed(RemoteComputerUseClose.Reason)
-
-    var errorDescription: String? {
-        switch self {
-        case .macTooOld:
-            return String(localized: "那台 Mac 上的 uTerm 版本太旧，不支持程序操作屏幕。请先更新。")
-        case .openFailed(_, let message):
-            return message
-        case .closed(let reason):
-            switch reason {
-            case .stoppedOnMac: return String(localized: "那台 Mac 上有人点了「停止」，结束了程序对屏幕的操作")
-            case .idle: return String(localized: "屏幕会话闲置太久，已经结束")
-            case .released, .targetGone, .error: return String(localized: "屏幕会话已经结束")
-            }
-        }
-    }
-}
-
-extension RemoteMacClient {
-    /// 那台 Mac 认得屏幕会话（老 Mac 收到 70 会断开整条连接）。
-    var supportsComputerUse: Bool { macFeatures.contains(RemoteFeature.computerUse) }
-
-    static let computerUseOpenTimeout: Duration = .seconds(20)
-
-    /// 这个会话还开着（同一条连接、Mac 没关）。
-    func isComputerUseOpen(_ handle: RemoteComputerUseHandle) -> Bool {
-        handle.link === link && computerUseChannels.contains(handle.channel)
-    }
-
-    /// 开一个程序的屏幕会话。Mac 拒绝抛 `RemoteComputerUseClientError.openFailed`，老 Mac 抛 `.macTooOld`。
-    func openComputerUse(_ request: RemoteComputerUseOpenRequest) async throws -> RemoteComputerUseHandle {
-        await connect()
-        guard state == .connected, let link else { throw connectionFailure }
-        guard supportsComputerUse else { throw RemoteComputerUseClientError.macTooOld }
-        let requestID = request.requestID
-        let timeout = Self.computerUseOpenTimeout
-        let (channel, info) = try await withCheckedThrowingContinuation {
-            (continuation: CheckedContinuation<(UInt32, RemoteComputerUseInfo), Error>) in
-            computerUseOpenWaiters.removeValue(forKey: requestID)?.resume(throwing: RemoteProtocolError.closed)
-            computerUseOpenWaiters[requestID] = continuation
-            link.send(RemoteMessage(.computerUseOpen, payload: RemoteJSON.encode(request)))
-            Task { [weak self] in
-                try? await Task.sleep(for: timeout)
-                self?.computerUseOpenWaiters.removeValue(forKey: requestID)?.resume(throwing: RemoteProtocolError.timeout)
-            }
-        }
-        if let failure = info.failure {
-            throw RemoteComputerUseClientError.openFailed(failure, info.message ?? String(localized: "Mac 拒绝了屏幕会话"))
-        }
-        return RemoteComputerUseHandle(link: link, channel: channel, info: info)
-    }
-
-    /// 发一条请求，等 Mac 的回复（连同截图字节）。会话已经结束抛 `RemoteComputerUseClientError.closed`。
-    func performComputerUse(_ handle: RemoteComputerUseHandle, _ request: RemoteComputerUseRequest,
-                            timeout: Duration) async throws -> (reply: RemoteComputerUseReply, image: Data?) {
-        guard handle.link === link, computerUseChannels.contains(handle.channel) else {
-            throw RemoteComputerUseClientError.closed(.targetGone)
-        }
-        let requestID = request.requestID
-        let (reply, image) = try await withCheckedThrowingContinuation {
-            (continuation: CheckedContinuation<(RemoteComputerUseReply, Data?), Error>) in
-            computerUseWaiters[requestID] = (handle.channel, continuation)
-            handle.link.send(RemoteMessage(.computerUseRequest, channel: handle.channel, payload: RemoteJSON.encode(request)))
-            Task { [weak self] in
-                try? await Task.sleep(for: timeout)
-                self?.computerUseWaiters.removeValue(forKey: requestID)?.continuation.resume(throwing: RemoteProtocolError.timeout)
-            }
-        }
-        return (reply, image)
-    }
-
-    /// 主控端放掉一个会话（Mac 上的指示条随之消失）。
-    func closeComputerUse(_ handle: RemoteComputerUseHandle, reason: RemoteComputerUseClose.Reason) {
-        guard computerUseChannels.remove(handle.channel) != nil else { return }
-        if handle.link === link {
-            handle.link.send(RemoteMessage(.computerUseClose, channel: handle.channel,
-                                           payload: RemoteJSON.encode(RemoteComputerUseClose(reason: reason))))
-        }
-        failComputerUseWaiters(channel: handle.channel, reason: reason)
-    }
-
-    fileprivate func receiveComputerUseReply(_ reply: RemoteComputerUseReply, image: Data?, channel: UInt32) {
-        guard let waiter = computerUseWaiters[reply.requestID], waiter.channel == channel else { return }
-        computerUseWaiters[reply.requestID] = nil
-        waiter.continuation.resume(returning: (reply, image))
-    }
-
-    fileprivate func endComputerUseChannel(_ channel: UInt32, reason: RemoteComputerUseClose.Reason) {
-        guard computerUseChannels.remove(channel) != nil else { return }
-        failComputerUseWaiters(channel: channel, reason: reason)
-        onComputerUseClosed?(channel, reason)
-    }
-
-    private func failComputerUseWaiters(channel: UInt32, reason: RemoteComputerUseClose.Reason) {
-        for (id, waiter) in computerUseWaiters where waiter.channel == channel {
-            computerUseWaiters[id] = nil
-            waiter.continuation.resume(throwing: RemoteComputerUseClientError.closed(reason))
-        }
-    }
-}
-
-nonisolated enum RemoteDesktopError: LocalizedError, Equatable {
-    /// Mac 上的 uTerm 是 P1 的版本，不认桌面消息。
-    case macTooOld
-
-    var errorDescription: String? {
-        switch self {
-        case .macTooOld: return String(localized: "Mac 上的 uTerm 版本太旧，不支持远程桌面。请先更新。")
-        }
-    }
-}
-
-extension RemoteMacClient {
-    /// 不连任何 Mac 的客户端。外部画面源的会话（`RemoteDesktopExternalSource`）要一个名字给界面用，
-    /// 别的都是空的：没有能力位，也从不建连。
-    static func standIn(name: String) -> RemoteMacClient {
-        RemoteMacClient(macName: name, endpoint: .hostPort(host: .ipv4(.loopback), port: 9),
-                        identity: RemoteIdentityStore(role: .hosts, storage: RemoteMemoryStorage()))
     }
 }

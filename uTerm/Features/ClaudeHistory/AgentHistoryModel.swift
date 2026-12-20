@@ -51,7 +51,7 @@ final class AgentHistoryModel {
     /// 范围里的记录文件，新的在前（还没读过信息的也在里面），已经按「只看哪几种工具」筛过。
     private(set) var files: [AgentHistorySessionFile] = []
     /// 范围里的全部记录文件（没筛过）。
-    @ObservationIgnored private var listedFiles: [AgentHistorySessionFile] = []
+    @ObservationIgnored var listedFiles: [AgentHistorySessionFile] = []
     /// 这台主机上有记录的工具，按 `AgentHistoryTool.allCases` 的先后。只有一种时界面不出工具标记、「工具」分组和「显示」。
     private(set) var availableTools: [AgentHistoryTool] = []
     /// 「显示」里勾的工具；nil = 全部。实际生效的见 `effectiveTools`。
@@ -60,25 +60,25 @@ final class AgentHistoryModel {
     private(set) var toolFailures: [AgentHistoryTool: String] = [:]
     /// 折起来的组（`AgentHistoryGroup.id`）。只在内存里。
     var collapsedGroups: Set<String> = []
-    private(set) var metadata: [String: AgentHistorySessionMetadata] = [:]
+    var metadata: [String: AgentHistorySessionMetadata] = [:]
     /// 预计算的侧栏列表不可变快照：排序、续聊过滤、主机运行状态都在数据提交时算好一次，视图 `body` 直接消费。
     private(set) var listSnapshot: AgentHistoryListSnapshot = .empty
     /// `files` 从头数起，信息已经连续读到的有几份（兼容诊断读取）。
     var resolvedCount: Int { listSnapshot.resolvedPrefixCount }
-    private(set) var selectedFile: AgentHistorySessionFile?
+    var selectedFile: AgentHistorySessionFile?
     /// 选中会话的主对话。
-    private(set) var transcript: AgentTranscriptModel?
+    var transcript: AgentTranscriptModel?
     /// 从主对话一层层点进去的子代理记录，最里面的在最后。
-    private(set) var subagentStack: [AgentTranscriptModel] = []
+    var subagentStack: [AgentTranscriptModel] = []
     /// 最近看过又切走的几份主对话（从末尾打开、第一页已经读到的），最近切走的在最后。切回来接着用：不重读、右边不出
     /// 「读取中」（实测本机切一次 50–75 ms，其中读第一页 15–30 ms；SSH 上是至少四次往返）。切走期间文件里新写的由
     /// 实时跟随接上，文件被换掉的它会整份重读。只在内存里，子代理那几层不留。
-    @ObservationIgnored private var recentTranscripts: [RecentTranscript] = []
+    @ObservationIgnored var recentTranscripts: [RecentTranscript] = []
 
     /// 鼠标在这一行上按下了、还没松手时先读着的那一份（`prefetch`）；一次只有一份。
-    @ObservationIgnored private var prefetched: AgentTranscriptModel?
+    @ObservationIgnored var prefetched: AgentTranscriptModel?
 
-    private struct RecentTranscript {
+    struct RecentTranscript {
         let model: AgentTranscriptModel
         /// 切走那一刻列表里记的文件大小：切回来时大出一页以上（切走期间写了很多）就不接着用，从末尾重读。
         let size: UInt64
@@ -99,15 +99,15 @@ final class AgentHistoryModel {
     /// 批次提交元数据：一次攒够这么多条或等一个极短窗口统一提交，避免每读完一条就重排整棵列表。
     @ObservationIgnored private let metadataBatchSize = 8
     @ObservationIgnored private let metadataBatchDelay: Duration = .milliseconds(50)
-    @ObservationIgnored private var pendingMetadata: [String: (metadata: AgentHistorySessionMetadata, key: AgentHistorySessionFile.CacheKey?)] = [:]
+    @ObservationIgnored var pendingMetadata: [String: (metadata: AgentHistorySessionMetadata, key: AgentHistorySessionFile.CacheKey?)] = [:]
     @ObservationIgnored private var metadataCommitTask: Task<Void, Never>?
     /// 每份信息是照哪个（路径、大小、修改时间）读的：刷新后文件变了就重读。
-    @ObservationIgnored private var metadataKeys: [String: AgentHistorySessionFile.CacheKey] = [:]
+    @ObservationIgnored var metadataKeys: [String: AgentHistorySessionFile.CacheKey] = [:]
     /// `files` 的 $O(1)$ 路径查找表（每次 `files` 更新时同步重建）。
-    @ObservationIgnored private var fileByPath: [String: AgentHistorySessionFile] = [:]
-    @ObservationIgnored private var queued: [AgentHistorySessionFile] = []
+    @ObservationIgnored var fileByPath: [String: AgentHistorySessionFile] = [:]
+    @ObservationIgnored var queued: [AgentHistorySessionFile] = []
     @ObservationIgnored private var inFlight: Set<String> = []
-    @ObservationIgnored private var failed: Set<String> = []
+    @ObservationIgnored var failed: Set<String> = []
     /// 上一趟重列时还没列完的工具（合成的数据源先交出了列完的那几种，见 `AgentHistoryCompositeSource.patience`）：
     /// 它们上一次列到的会话留着，列完了再列一次。
     @ObservationIgnored private var pendingTools: Set<AgentHistoryTool> = []
@@ -116,15 +116,15 @@ final class AgentHistoryModel {
     /// 单调递增的实时活跃时间（按路径）：看过对话的最新消息时刻、主机上看到它在干活的最后那一刻。
     /// 持久化到 SQLite 索引库，后台重列不清空（仅在记录元数据追上时裁剪）；刻意标为 `@ObservationIgnored`，
     /// 只有导致排序或主机状态真正变化时才更新 `listSnapshot`，避免每 4 秒轮询重绘整条侧栏。
-    @ObservationIgnored private var liveActivityRecorded: [String: Date] = [:]
+    @ObservationIgnored var liveActivityRecorded: [String: Date] = [:]
     /// 分组结果记忆化缓存（视图 `body` 里复用，避免每次重绘重跑 `projectGroups` / `disambiguatedTitles`）。
     @ObservationIgnored private var snapshotRevision = 0
-    @ObservationIgnored private var metadataRevision = 0
+    @ObservationIgnored var metadataRevision = 0
     @ObservationIgnored private var cachedGroups: CachedGroups?
     /// 打开着的对话多久看一次文件末尾（测试换成不真睡的）。
     @ObservationIgnored let followTiming: AgentTranscriptFollowTiming
     /// 平台说对话现在看不看得见（`setTranscriptVisible`）。
-    @ObservationIgnored private var transcriptVisible = false
+    @ObservationIgnored var transcriptVisible = false
 
     /// 搜索的上限（测试换成小的）。
     @ObservationIgnored let searchLimits: AgentHistorySearchLimits
@@ -264,103 +264,12 @@ final class AgentHistoryModel {
     // MARK: - 账号额度
 
     /// 各种工具最近一次状态栏的数据（Claude Code、Antigravity，经状态栏转接，`AgentStatusLineBridge`）。
-    private(set) var statusLines: [AgentHistoryTool: AgentStatusLineSnapshot] = [:]
+    var statusLines: [AgentHistoryTool: AgentStatusLineSnapshot] = [:]
     /// 装转接的那一趟（每个列表只装一次；同时来的几次都等它装完，之后拼的命令才确定带 `--settings`）。
-    @ObservationIgnored private var statusLineInstall: Task<Void, Never>?
+    @ObservationIgnored var statusLineInstall: Task<Void, Never>?
     /// 能不能往这台主机上放状态栏转接（问用户，`RemoteInstallConsentCenter`）：true 放；false 用户拒绝了，主机上已有的删掉；
     /// nil 这次没问到，什么都不动。闭包本身为 nil = 不放也不问。由 `AgentHistoryConnection` 按主机给：这台 Mac 自己不用问。
     @ObservationIgnored var statusLineInstallApproval: (@Sendable () async -> Bool?)?
-
-    /// 侧栏底部的账号额度：每种工具一行，取最新的一份；正在看的会话那种工具排第一（`currentSessionTool`），其余按工具顺序。Codex 取列表读到的记录里最后一次记下的（`metadata.rateLimits`），
-    /// Claude Code、Antigravity 取状态栏转接存下的。取的是这种工具最后一次记下的，之后没再用过：过了重置时间的时间窗
-    /// 按用了 0 算（`didReset`），不藏起来。时间窗最紧的在前（`AgentRateLimits.tightestFirst`）。
-    func accountLimits(now: Date = Date()) -> [AgentAccountLimits] {
-        var latest: [AgentHistoryTool: (limits: AgentRateLimits, at: Date?)] = [:]
-        let withLimits = metadata.filter { $0.value.rateLimits != nil }
-        let toolByPath = withLimits.isEmpty ? [:]
-            : Dictionary(listedFiles.map { ($0.path, $0.tool) }, uniquingKeysWith: { first, _ in first })
-        for (path, metadata) in withLimits {
-            guard let limits = metadata.rateLimits, let tool = toolByPath[path] else { continue }
-            if latest[tool] == nil || (metadata.rateLimitsAt ?? .distantPast) > (latest[tool]?.at ?? .distantPast) {
-                latest[tool] = (limits, metadata.rateLimitsAt)
-            }
-        }
-        // 正在看的会话最后一轮带的额度（Codex 每轮都写）：列表的元数据要等重列才更新，它跟着记录（开着的 2 秒跟一次、
-        // 没开的隔 10 秒读一次末尾），比元数据新就用它。
-        if let focused = focusedTurnUsage, let limits = focused.usage.rateLimits, !limits.windows.isEmpty,
-           latest[focused.tool] == nil || (focused.at ?? .distantPast) > (latest[focused.tool]?.at ?? .distantPast) {
-            latest[focused.tool] = (limits, focused.at)
-        }
-        for (tool, snapshot) in statusLines {
-            guard let limits = snapshot.rateLimits else { continue }
-            latest[tool] = (limits, snapshot.at)
-        }
-        let current = currentSessionTool
-        let tools = AgentHistoryTool.allCases.filter { $0 == current } + AgentHistoryTool.allCases.filter { $0 != current }
-        return tools.compactMap { tool in
-            guard let entry = latest[tool], !entry.limits.windows.isEmpty else { return nil }
-            let windows = entry.limits.windows.map { window -> AgentRateLimits.Window in
-                guard let resets = window.resetsAt, resets <= now else { return window }
-                var reset = window
-                reset.usedPercent = 0
-                reset.resetsAt = nil
-                reset.didReset = true
-                return reset
-            }
-            // 「截至」只算还没重置的时间窗，取其中最新那份读数的时间：重置了的那一行说的是「到点了」，不是哪一次读到的数
-            // （实机：三个时间窗都已重置，下面却写着十七小时前的时间）。比它旧不少的那几行各写各的（`staleReadingTime`）。
-            let live = windows.filter { !$0.didReset }
-            let at = live.isEmpty ? nil : (live.compactMap(\.observedAt).max() ?? entry.at)
-            let activeModels = currentSessionModels(for: tool)
-            return AgentAccountLimits(tool: tool, limits: entry.limits,
-                                      windows: AgentRateLimits.tightestFirst(windows, activeModels: activeModels),
-                                      at: at)
-        }
-    }
-
-    /// 装好状态栏转接（每个列表一次，之后起的会话才带 `--settings`），再读一遍状态栏的数据。列完会话后调。
-    ///
-    /// 往主机上放东西之前先问用户（`statusLineInstallApproval`）：只有这台主机上有记录、而且要装的工具才算，
-    /// 一样都不要装就不问。不同意就不装、并删掉主机上已有的；没问到就什么都不动。两种情况读额度的探针都不跑，
-    /// 额度只从不用写文件的地方读。
-    func prepareStatusLines() async {
-        if statusLineInstall == nil {
-            let available = Set(availableTools)
-            let candidates = parts.filter { available.contains($0.tool) }
-            let approval = statusLineInstallApproval
-            statusLineInstall = Task {
-                var wanted: [any AgentHistorySource] = []
-                for part in candidates where await part.wantsStatusLine() { wanted.append(part) }
-                guard !wanted.isEmpty, let approval else { return }
-                switch await approval() {
-                case true?:
-                    for part in wanted { await part.prepareStatusLine() }
-                case false?:
-                    // 拒绝了：加确认之前装过的也删掉，起会话的命令不带 --settings。
-                    for part in wanted { await part.removeStatusLine() }
-                case nil:
-                    return
-                }
-            }
-        }
-        await statusLineInstall?.value
-        await refreshStatusLines()
-    }
-
-    /// 重读状态栏的数据（侧栏底部露着时隔一会儿调一次：跑着的会话一直在写）。这一次读不到的（断线、读到半截）留着上次的，
-    /// 不清掉：清掉了额度就空在那儿、直到下一次读成（实机反馈「有时获取不到、卡住」）。
-    func refreshStatusLines() async {
-        var found: [AgentHistoryTool: AgentStatusLineSnapshot] = [:]
-        for part in parts {
-            if let snapshot = await part.statusLineSnapshot() {
-                found[part.tool] = snapshot
-            } else if let previous = statusLines[part.tool] {
-                found[part.tool] = previous
-            }
-        }
-        if found != statusLines { statusLines = found }
-        applyStatusLineWindow()
-    }
 
     // MARK: - 正在看的会话的上下文
 
@@ -378,112 +287,7 @@ final class AgentHistoryModel {
         }
     }
     /// `contextSessionPath` 那个会话最后一次的用量和它的时间（记录没开着时自己读末尾一页得到）。
-    private var contextUsage: (path: String, usage: AgentTurnUsage, at: Date?)?
-
-    /// 正在看的会话（开着的记录，或 `contextSessionPath`）最后一轮的用量、它是哪种工具的、什么时候的。
-    private var focusedTurnUsage: (tool: AgentHistoryTool, usage: AgentTurnUsage, at: Date?)? {
-        if let transcript, contextSessionPath == nil || transcript.file.path == contextSessionPath {
-            return transcript.latestUsage.map { (transcript.file.tool, $0.usage, $0.at) }
-        }
-        guard let contextUsage, contextUsage.path == contextSessionPath, let file = file(at: contextUsage.path) else {
-            return nil
-        }
-        return (file.tool, contextUsage.usage, contextUsage.at)
-    }
-
-    /// 正在看的会话的文件（开着的记录，或 `contextSessionPath`）；没在看时为 nil。
-    private var currentSessionFile: AgentHistorySessionFile? {
-        if let transcript, contextSessionPath == nil || transcript.file.path == contextSessionPath {
-            return transcript.file
-        }
-        return contextSessionPath.flatMap { file(at: $0) }
-    }
-
-    /// 正在看的会话是哪种工具的（开着的记录，或 `contextSessionPath`；记录还找不到时用平台给的 `contextSessionTool`）；
-    /// 没在看时为 nil。额度优先放这种工具的。
-    var currentSessionTool: AgentHistoryTool? { currentSessionFile?.tool ?? contextSessionTool }
-
-    /// 正在看的会话（属于 `tool` 时）此刻在用的模型名，用于决定细分模型额度（如 Fable）是否参与「最紧」排序。
-    /// 同时参考这个会话的状态栏（`/model` 切换立刻更新）与记录里最后一轮的模型（非 uTerm 启动或在别处续聊的会话），
-    /// 取较新的一份；没在看这种工具的会话、或不知道模型时返回空。
-    func currentSessionModels(for tool: AgentHistoryTool) -> [String] {
-        guard let file = currentSessionFile, file.tool == tool else { return [] }
-        let statusModel = statusLines[tool]?.model(forSession: file.sessionID)
-        let turn = focusedTurnUsage.flatMap { $0.tool == tool ? $0 : nil }
-        let turnModel = turn?.usage.model
-        if let statusModel, !statusModel.names.isEmpty {
-            // SFTP 文件修改时间只精确到秒，给 1 秒余量避免同一轮里被记录的毫秒时间戳反超。
-            if let turnModel, let turnAt = turn?.at, let statusAt = statusModel.at,
-               turnAt.timeIntervalSince(statusAt) > 1 {
-                return [turnModel]
-            }
-            return statusModel.names
-        }
-        return turnModel.map { [$0] } ?? []
-    }
-
-    /// 侧栏底部、Duo 那一列显示的上下文：看着的会话的记录开着就用它的，否则用单独读到的。
-    var currentContextUsage: AgentTurnUsage? {
-        if let transcript, contextSessionPath == nil || transcript.file.path == contextSessionPath {
-            return transcript.latestUsage?.usage
-        }
-        guard let contextUsage, contextUsage.path == contextSessionPath else { return nil }
-        return contextUsage.usage
-    }
-
-    /// 这个会话 ID 的记录在哪（控制台此刻那个 Claude 会话 → 它的记录，交给 `contextSessionPath`）；列表里还没有为 nil。
-    func path(forSessionID sessionID: String) -> String? {
-        files.first { $0.sessionID == sessionID }?.path
-    }
-
-    /// 额度和上下文一起重读（露着它们的视图隔一会儿调一次，见 `agentUsageRefresh`）。
-    func refreshUsage() async {
-        await refreshStatusLines()
-        await refreshContextUsage()
-    }
-
-    /// 正看着一个会话、它的记录没开着、上下文还没读到（读失败了、会话刚开还没有回应、列表还没列到它）：要尽快再读。
-    var contextUsageMissing: Bool {
-        guard let path = contextSessionPath, transcript?.file.path != path else { return false }
-        return currentContextUsage == nil
-    }
-
-    /// 读 `contextSessionPath` 那个会话记录末尾的一页，取最后一次用量（窗口按状态栏记下的补上）。
-    /// 读不到不重试，由露着它的视图按 `AgentUsageRefresh.delay` 隔一会儿再调（会话在跑，一直在长）。
-    ///
-    /// 它的记录开着时用量取记录里的（`currentContextUsage`），不另读一份。但记录只在看得见时才跟着文件末尾走：Mac 右边是
-    /// 这个会话的终端、点进了子代理那一层时它不跟，数就停在打开记录那一刻，和单独读末尾的那一端对不上（实机「手机上和
-    /// 电脑上显示的上下文数值不一致」）。所以没在跟时这里替它读一次末尾。
-    func refreshContextUsage() async {
-        if let transcript, contextSessionPath == nil || transcript.file.path == contextSessionPath {
-            if !transcript.isFollowing { await transcript.catchUp() }
-            return
-        }
-        guard let path = contextSessionPath, let file = file(at: path) else { return }
-        guard let page = try? await source.transcript(for: file).loadPrevious(), contextSessionPath == path else { return }
-        for item in page.items.reversed() {
-            guard case .usage(var usage) = item.kind else { continue }
-            if usage.contextWindow == nil {
-                let snapshot = statusLines[file.tool]
-                usage.contextWindow = snapshot?.contextWindow(forSession: file.sessionID)
-                    ?? usage.model.flatMap { snapshot?.modelWindows[AgentStatusLineBridge.modelKey($0)] }
-            }
-            if contextUsage?.path != path || contextUsage?.usage != usage || contextUsage?.at != item.timestamp {
-                contextUsage = (path, usage, item.timestamp)
-            }
-            return
-        }
-    }
-
-    /// 状态栏知道窗口多大（Claude 的）而记录里不写：正在看的就是那个会话时，标题旁的上下文按它算百分比。
-    private func applyStatusLineWindow() {
-        guard let transcript else { return }
-        let snapshot = statusLines[transcript.file.tool]
-        let window = snapshot?.contextWindow(forSession: transcript.file.sessionID)
-        if transcript.knownContextWindow != window { transcript.knownContextWindow = window }
-        let models = snapshot?.modelWindows ?? [:]
-        if transcript.knownModelWindows != models { transcript.knownModelWindows = models }
-    }
+    var contextUsage: (path: String, usage: AgentTurnUsage, at: Date?)?
 
     /// 合在一起的数据源拆开（不是合成的就是它自己）。
     var parts: [any AgentHistorySource] {
@@ -536,7 +340,7 @@ final class AgentHistoryModel {
         fill()
     }
 
-    private func setFiles(_ next: [AgentHistorySessionFile]) {
+    func setFiles(_ next: [AgentHistorySessionFile]) {
         files = next
         var index: [String: AgentHistorySessionFile] = [:]
         index.reserveCapacity(next.count)
@@ -1042,7 +846,7 @@ final class AgentHistoryModel {
     }
 
     /// 窗口内有未读/变更记录，或有效行数还没够 `displayLimit` 就接着排队读。
-    private func fill() {
+    func fill() {
         guard !files.isEmpty else { return }
         let haveEligible = listSnapshot.allEligibleOrdered.count + pendingEligibleCount()
         let deficit = max(0, displayLimit - haveEligible)
@@ -1167,7 +971,7 @@ final class AgentHistoryModel {
         }
     }
 
-    private func rebuildListSnapshot() {
+    func rebuildListSnapshot() {
         let next = AgentHistoryListSnapshot(
             files: files,
             metadata: metadata,
@@ -1186,280 +990,7 @@ final class AgentHistoryModel {
         }
     }
 
-    // MARK: - 删除
-
-    /// 这一份能不能删（它那种工具的数据源能删）。
-    func canDelete(_ file: AgentHistorySessionFile) -> Bool {
-        source(for: file.tool)?.supportsDelete ?? false
-    }
-
-    /// 删掉一个会话在主机上的记录（用户确认过），删掉了就从列表、置顶、搜索结果里拿掉；正开着的关掉。
-    /// 列表上的一行可能是「接着往下聊」串起来的几份（`AgentHistoryContinuation`）：前面那几份一起删，不然删了这一行，
-    /// 之前那段又冒出来。删不掉照常抛，列表不动（前面那几份删到一半失败的，删掉了的照样拿掉）。
-    func delete(_ file: AgentHistorySessionFile) async throws {
-        guard let part = source(for: file.tool), part.supportsDelete else { throw AgentHistoryDeleteError.unsupported }
-        var parts: [AgentHistorySessionFile] = []
-        var current = file
-        while let previous = listSnapshot.continuation.previous(of: current),
-              !parts.contains(where: { $0.path == previous.path }) {
-            parts.append(previous)
-            current = previous
-        }
-        try await part.delete(file)
-        forget(file)
-        for previous in parts {
-            try await part.delete(previous)
-            forget(previous)
-        }
-    }
-
-    func canRename(_ file: AgentHistorySessionFile) -> Bool {
-        source(for: file.tool)?.supportsRename ?? false
-    }
-
-    /// 改会话的名字（写回记录）。列表那一行、对话顶上的标题马上换，不等重读；空的名字不改。改不了照常抛，标题不动。
-    func rename(_ file: AgentHistorySessionFile, to title: String) async throws {
-        let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return }
-        guard let part = source(for: file.tool), part.supportsRename else { throw AgentHistoryDeleteError.renameUnsupported }
-        try await part.rename(file, to: trimmed)
-        metadata[file.path]?.title = trimmed
-        metadataRevision += 1
-        rebuildListSnapshot()
-        storeInCache()
-    }
-
-    /// 一份记录已经从主机上删掉了：内存里关于它的都拿掉，不等下一次重列。
-    private func forget(_ file: AgentHistorySessionFile) {
-        let path = file.path
-        if selectedFile?.path == path { select(nil) }
-        listedFiles.removeAll { $0.path == path }
-        setFiles(files.filter { $0.path != path })
-        metadata[path] = nil
-        metadataKeys[path] = nil
-        pendingMetadata[path] = nil
-        liveActivityRecorded[path] = nil
-        recentTranscripts.removeAll { $0.model.file.path == path }
-        if prefetched?.file.path == path { prefetched = nil }
-        queued.removeAll { $0.path == path }
-        failed.remove(path)
-        search?.sessions.removeAll { $0.file.path == path }
-        metadataRevision += 1
-        rebuildListSnapshot()
-        // 同一个会话（工具 + ID）别处还有一份记录（回退过的 Codex 线程）就还留着置顶。
-        let key = AgentHistoryPinKey(file)
-        if let pins, pins.isPinned(key), self.file(for: key) == nil { pins.unpin(key) }
-        fill()
-        storeInCache()
-    }
-
-    /// 列表（`files`）里这一份记录；没列到（还没重列、被「显示」筛掉）或 `path` 为 nil 时为 nil（$O(1)$）。
-    /// 选中的会话必须在 `files` 里：重列、改「显示」时不在里面的选中会被取消（`setShownTools`、`adopt`）。
-    func file(at path: String?) -> AgentHistorySessionFile? {
-        guard let path else { return nil }
-        return fileByPath[path]
-    }
-
-    /// 列表里对上这个键（工具 + 会话 ID）的记录；同一个键有好几份时取第一份（$O(1)$）。
-    func file(for key: AgentHistoryPinKey?) -> AgentHistorySessionFile? {
-        guard let key else { return nil }
-        return listSnapshot.continuation.file(for: key)
-    }
-
-    /// 按工具 + 会话 ID（不分大小写）$O(1)$ 查列表里的记录。
-    func file(tool: AgentHistoryTool, sessionID: String) -> AgentHistorySessionFile? {
-        listSnapshot.continuation.file(tool: tool, sessionID: sessionID)
-    }
-
-    func select(_ file: AgentHistorySessionFile?) {
-        guard file?.path != selectedFile?.path else { return }
-        open(file, at: nil)
-    }
-
-    /// 列表里这个会话那一行该用的更新的时间：正开着的取对话已加载内容里最新那条的（实时跟随时跟着变），看过又切走的
-    /// 或主机上看到它在干活的取记下的。不比列表里记的（`recordedActivity`）新就是 nil。
-    ///
-    /// 「正开着的」按 `transcript` 自己是哪份记录认，不按 `selectedFile`：`open` 里先换 `selectedFile`、后换 `transcript`，
-    /// 中间重排列表的那一下按 `selectedFile` 认，会把上一份对话读到的时间算到刚选中的这一行上——它和上一次选中的那行
-    /// 成了同一刻，跳到那行的正下方（用户报的：点一行它就往上挪）。
-    func liveActivity(of file: AgentHistorySessionFile) -> Date? {
-        var latest = liveActivityRecorded[file.path]
-        if let transcript, transcript.file.path == file.path, let open = transcript.lastActivity,
-           latest.map({ open > $0 }) ?? true {
-            latest = open
-        }
-        guard let latest, latest > recordedActivity(of: file) else { return nil }
-        return latest
-    }
-
-    /// 列表里记的最后活跃：读到的最后一条消息的时间；还没读到（信息没读过）才用文件修改时间。不直接用修改时间：
-    /// Claude Code 会往结束了的会话末尾补写簿记行，修改时间一刷新，几天前的会话就跳到最上面，和行上写的时间对不上
-    /// （行上写的一直是最后一条消息的时间，实机「排序很乱」）。
-    func recordedActivity(of file: AgentHistorySessionFile) -> Date {
-        metadata[file.path]?.lastActivity ?? file.modifiedAt
-    }
-
-    /// 侧栏排序、按日期分组、行上写的时间都用它：最后一条消息的时间（`recordedActivity`）与 `liveActivity` 取新的。
-    func lastActivity(of file: AgentHistorySessionFile) -> Date {
-        liveActivity(of: file) ?? recordedActivity(of: file)
-    }
-
-    /// 记录一次实时活跃时间（只增不减），仅当确实影响列表排序或可见集合时更新快照。
-    private func recordLiveActivity(_ date: Date, for path: String) {
-        if liveActivityRecorded[path].map({ date > $0 }) ?? true {
-            liveActivityRecorded[path] = date
-            rebuildListSnapshot()
-        }
-    }
-
-    /// 要换掉正开着的对话了：记下在它里面读到的最新时间。
-    private func rememberActivity() {
-        guard let transcript, let seen = transcript.lastActivity else { return }
-        let path = transcript.file.path
-        if liveActivityRecorded[path].map({ seen > $0 }) ?? true {
-            liveActivityRecorded[path] = seen
-            rebuildListSnapshot()
-        }
-    }
-
-    /// 打开一份对话：`hit` 为 nil 从末尾打开，否则从命中那一行打开并高亮它。
-    private func open(_ file: AgentHistorySessionFile?, at hit: AgentHistorySearchHit?) {
-        rememberActivity()
-        selectedFile = file
-        stopFollowingAll()
-        keepCurrentTranscript(replacedBy: file)
-        subagentStack = []
-        // 按下时先读着的那份：选的就是它（从末尾打开）才用，选了别的就不要了。
-        let pressed = hit == nil && prefetched?.file.path == file?.path ? prefetched : nil
-        prefetched = nil
-        guard let file else {
-            transcript = nil
-            return
-        }
-        if hit == nil, let kept = takeRecentTranscript(for: file) {
-            kept.prepareForReopen()
-            transcript = kept
-            applyStatusLineWindow()
-            updateFollowing()
-            return
-        }
-        let model = pressed ?? AgentTranscriptModel(
-            file: file,
-            pager: hit.map { source.transcript(for: file, around: $0.anchor) } ?? source.transcript(for: file),
-            source: source, target: .session(file), followTiming: followTiming, opensAt: hit?.itemID)
-        model.onActivity = { [weak self] date in
-            self?.recordLiveActivity(date, for: file.path)
-        }
-        transcript = model
-        // 先读着的那份第一页可能已经回来了：它读到的时间这时才记（没选它就不动列表）。记在换上 `transcript` 之后：
-        // 记的时候会重排列表，那一下选中的和开着的要是同一份。
-        if let seen = model.lastActivity { recordLiveActivity(seen, for: file.path) }
-        applyStatusLineWindow()
-        updateFollowing()
-        if pressed == nil { Task { await model.loadEarlier() } }
-    }
-
-    /// 鼠标在这一行上按下了、还没松手（Mac 的侧栏，点按在松手时才算数）：先把它的第一页读着。松手选中它时接着用
-    /// 这一份，按下到松手那一百来毫秒不白等；没选它（拖去置顶、松在别处、选了别的）就丢掉。已经开着、留着的不读。
-    func prefetch(_ file: AgentHistorySessionFile) {
-        let path = file.path
-        guard path != selectedFile?.path, prefetched?.file.path != path,
-              !recentTranscripts.contains(where: { $0.model.file.path == path }) else { return }
-        let model = AgentTranscriptModel(file: file, pager: source.transcript(for: file), source: source,
-                                         target: .session(file), followTiming: followTiming)
-        prefetched = model
-        Task { await model.loadEarlier() }
-    }
-
-    /// 按下时先读着的是哪一份（测试看）。
-    var prefetchedPath: String? { prefetched?.file.path }
-
-    /// 按下时先读着的那份第一页回来了没有（测试看：等它回来再松手）。
-    var prefetchedHasFirstPage: Bool { prefetched?.hasFirstPage ?? false }
-
-    /// 要换掉正开着的主对话了：值得留的留下（`recentTranscripts`）。换成同一份记录的另一种开法（从命中处打开、
-    /// 「跳到最新」）时不留：那是要重读。
-    private func keepCurrentTranscript(replacedBy next: AgentHistorySessionFile?) {
-        guard let transcript, transcript.canBeKept, transcript.file.path != next?.path else { return }
-        let path = transcript.file.path
-        recentTranscripts.removeAll { $0.model.file.path == path }
-        recentTranscripts.append(RecentTranscript(model: transcript, size: file(at: path)?.size ?? transcript.file.size))
-        if recentTranscripts.count > AgentTranscriptLimits.keptTranscripts {
-            recentTranscripts.removeFirst(recentTranscripts.count - AgentTranscriptLimits.keptTranscripts)
-        }
-    }
-
-    /// 留着的这一份对话，拿出来接着用；没留过、或者切走之后文件长了一页以上的为 nil（后者连同留着的一起丢掉）。
-    private func takeRecentTranscript(for file: AgentHistorySessionFile) -> AgentTranscriptModel? {
-        guard let index = recentTranscripts.firstIndex(where: { $0.model.file.path == file.path }) else { return nil }
-        let kept = recentTranscripts.remove(at: index)
-        guard file.size <= kept.size + UInt64(AgentTranscriptLimits.pageBytes) else { return nil }
-        return kept.model
-    }
-
-    /// 留着几份看过的对话（测试看）。
-    var recentTranscriptCount: Int { recentTranscripts.count }
-
-    /// 点了一条命中：打开那份对话并停在那一条上。已经开着、那一条也已经读进来了就只是滚过去。
-    func openHit(_ hit: AgentHistorySearchHit, in session: AgentHistorySearchSession) {
-        if metadata[session.file.path] == nil {
-            metadata[session.file.path] = session.metadata
-            metadataKeys[session.file.path] = session.file.cacheKey
-            metadataRevision += 1
-            rebuildListSnapshot()
-        }
-        if selectedFile?.path == session.file.path, let transcript, transcript.items.contains(where: { $0.id == hit.itemID }) {
-            if !subagentStack.isEmpty {
-                for level in subagentStack { level.setFollowing(false) }
-                subagentStack = []
-                updateFollowing()
-            }
-            transcript.focus(on: hit.itemID)
-            return
-        }
-        open(session.file, at: hit)
-    }
-
-    /// 从命中处打开的对话换回普通的从末尾打开（「跳到最新」）。
-    func jumpToLatest() {
-        guard let file = selectedFile else { return }
-        reopen(file)
-    }
-
-    /// 这一份重新从末尾读（会话刚跑完、「跳到最新」）：正开着的、留着的那份都不接着用。
-    func reopen(_ file: AgentHistorySessionFile) {
-        recentTranscripts.removeAll { $0.model.file.path == file.path }
-        prefetched = nil
-        open(file, at: nil)
-    }
-
     // MARK: - 搜索
-
-    /// 一次搜索的状态。有它时列表区显示搜索结果。
-    struct Search: Equatable {
-        enum Phase: Equatable {
-            /// 范围里的会话还在列，列完马上搜。
-            case waiting
-            case searching
-            case finished
-            /// 用户点了取消。
-            case stopped
-            case failed(String)
-        }
-
-        let query: AgentHistorySearchQuery
-        var phase: Phase
-        var sessions: [AgentHistorySearchSession] = []
-        var searched = 0
-        var total = 0
-        /// 命中到了上限，后面没再找。
-        var truncated = false
-        /// 范围里有这么多份压缩过的记录没搜：主机上没有解压的工具（Codex 的旧记录要 `zstd`）。
-        var unsearched = 0
-
-        var hitCount: Int { sessions.reduce(0) { $0 + $1.hits.count } }
-        var isRunning: Bool { phase == .waiting || phase == .searching }
-    }
 
     /// 搜索框里的字（界面绑定）。改了（和搜着的不一样了）或者清空，就丢掉在途的搜索与结果，回到列表。
     /// 只在内存里：不存「最近搜索」。
@@ -1473,306 +1004,32 @@ final class AgentHistoryModel {
             }
         }
     }
-    private(set) var search: Search?
+    var search: Search?
     /// 按回车时搜索词不合规矩（太短、太长、有控制字符）。
-    private(set) var searchProblem: AgentHistorySearchQuery.Problem?
-    @ObservationIgnored private var searchTask: Task<Void, Never>?
-    @ObservationIgnored private var searchGeneration = 0
-
-    /// 按回车：搜。每次搜索都是主机上的命令，所以不随着打字搜。
-    func submitSearch() {
-        switch AgentHistorySearchQuery.validate(searchText) {
-        case .failure(let problem):
-            cancelSearch()
-            search = nil
-            searchProblem = problem
-        case .success(let query):
-            searchProblem = nil
-            startSearch(query)
-        }
-    }
-
-    /// 停下在途的搜索，已经出来的结果留着。
-    func stopSearch() {
-        guard let current = search, current.isRunning else { return }
-        cancelSearch()
-        search?.phase = .stopped
-    }
-
-    /// 清空搜索框：回到原来的列表（选中的会话、滚动位置都还在）。
-    func clearSearch() {
-        searchText = ""
-        cancelSearch()
-        search = nil
-        searchProblem = nil
-    }
-
-    private func cancelSearch() {
-        searchGeneration += 1
-        searchTask?.cancel()
-        searchTask = nil
-    }
-
-    private func startSearch(_ query: AgentHistorySearchQuery) {
-        cancelSearch()
-        guard allowsSearch else {
-            search = Search(query: query, phase: .failed(AgentHistoryText.searchCannotExecute))
-            return
-        }
-        // 范围里的会话还没列完：等 `setScope` 列完再来。
-        guard !isListing, phase != .loading else {
-            search = Search(query: query, phase: .waiting)
-            return
-        }
-        // 范围里的会话全是不能搜的工具的：不发命令，直接说明。
-        let excluded = searchExcludedTools
-        if !files.isEmpty, Set(files.map(\.tool)).isSubset(of: excluded) {
-            search = Search(query: query, phase: .failed(AgentHistoryText.searchUnsupported(excluded)))
-            return
-        }
-        search = Search(query: query, phase: .searching, total: files.count)
-        let generation = searchGeneration
-        let files = self.files
-        let source = self.source
-        let limits = searchLimits
-        searchTask = Task { [weak self] in
-            // 先问一句有没有搜不了的（数据源在列表那一步多半已经知道了，不另外费时间）。
-            var unsearched = 0
-            for tool in Set(files.map(\.tool)) {
-                guard let reporter = self?.source(for: tool) as? any AgentHistorySearchCoverageReporting else { continue }
-                unsearched += await reporter.searchCoverage(of: files.filter { $0.tool == tool }).unsearchable
-            }
-            self?.noteUnsearched(unsearched, generation: generation)
-            do {
-                try await source.search(query, in: files, limits: limits) { [weak self] event in
-                    await self?.apply(event, generation: generation)
-                }
-            } catch {
-                self?.searchFailed(error, generation: generation)
-            }
-        }
-    }
-
-    private func apply(_ event: AgentHistorySearchEvent, generation: Int) {
-        guard generation == searchGeneration, var current = search else { return }
-        switch event {
-        case .progress(let searched, let total):
-            current.searched = searched
-            current.total = total
-        case .session(let session):
-            // 几种工具同时搜，各路报来的先后穿插：按会话的新旧插进去（同一种工具本来就是新的先报，顺序不变）。
-            let index = current.sessions.firstIndex { $0.file.modifiedAt < session.file.modifiedAt }
-            current.sessions.insert(session, at: index ?? current.sessions.endIndex)
-        case .finished(let truncated):
-            current.truncated = truncated
-            current.phase = .finished
-            searchTask = nil
-        }
-        search = current
-    }
-
-    private func noteUnsearched(_ count: Int, generation: Int) {
-        guard generation == searchGeneration, count > 0 else { return }
-        search?.unsearched = count
-    }
-
-    private func searchFailed(_ error: any Error, generation: Int) {
-        guard generation == searchGeneration, search != nil else { return }
-        searchTask = nil
-        if error is CancellationError { return }
-        search?.phase = .failed(AgentHistoryText.searchFailure(error))
-    }
+    var searchProblem: AgentHistorySearchQuery.Problem?
+    @ObservationIgnored var searchTask: Task<Void, Never>?
+    @ObservationIgnored var searchGeneration = 0
 
     // MARK: - 主机上正在运行的会话
 
     /// 主机上正在运行的会话（`AgentHistorySource.liveSessions`，不管在哪开的）。列表露着时隔几秒读一次
     /// （`setLiveSessionsVisible`）；读不到（断线、辅助程序重启）留着上一次的，不清空。只用来排序与在行的右端标状态。
-    private(set) var liveSessions: [AgentLiveSession] = []
+    var liveSessions: [AgentLiveSession] = []
     /// 多久读一次（测试换成不真睡的）。
     @ObservationIgnored var liveTiming = AgentHistoryLiveTiming.standard
-    @ObservationIgnored private var livePolling: Task<Void, Never>?
-
-    /// 记录路径 → 主机上那个会话此刻的状态（直接从预计算快照读取，$O(1)$）。
-    var hostRunStatuses: [String: CodeRunStatus] { listSnapshot.hostRunStatuses }
-
-    /// 读一次。读到了返回 true（没变且顺序未变时不动 `listSnapshot`，列表不重画）；读不到留着上一次的，返回 false。
-    /// `now`：这一趟读到的时刻（测试给定）。
-    @discardableResult
-    func refreshLiveSessions(now: Date = Date()) async -> Bool {
-        guard let found = try? await source.liveSessions() else { return false }
-        let ordered = AgentLiveSession.ordered(found)
-        let liveChanged = ordered != liveSessions
-        if liveChanged { liveSessions = ordered }
-        let statuses = AgentHistoryLiveRuns.statuses(ordered, index: listSnapshot.continuation)
-        let activityChanged = noteWorkingSessions(at: now, statuses: statuses)
-        if liveChanged || activityChanged {
-            let previous = listSnapshot
-            rebuildListSnapshot()
-            if listSnapshot != previous { storeInCache() }
-        }
-        return true
-    }
-
-    /// 主机上正在干活的会话：最后活跃时间记成这一刻（只增不减）。记录的修改时间要等下一次重列才新，不记的话在跑的会话排不上去；
-    /// 跑完了（停在输入框、等人、退出）不再更新，行停在最后一次看到它干活的位置，不往下跳。
-    @discardableResult
-    private func noteWorkingSessions(at now: Date, statuses: [String: CodeRunStatus]) -> Bool {
-        var changed = false
-        for (path, status) in statuses {
-            guard case .program(let record) = status, record.state == .working else { continue }
-            if liveActivityRecorded[path].map({ $0 < now }) ?? true {
-                liveActivityRecorded[path] = now
-                changed = true
-            }
-        }
-        return changed
-    }
-
-    /// 平台告诉它列表现在露没露着：Mac 是侧栏摆着（收成窄轨、切走了标签页、App 进了后台都不算），iOS 是标签在前台、
-    /// 列表在屏上、App 不在后台。露着时马上读一次，之后隔 `liveTiming.interval` 读一次，读不到逐次拉长；不露就停。
-    /// 跑不了命令的主机（`allowsSearch` 为 false）不读。
-    func setLiveSessionsVisible(_ visible: Bool) {
-        guard visible, allowsSearch else {
-            livePolling?.cancel()
-            livePolling = nil
-            return
-        }
-        guard livePolling == nil else { return }
-        let timing = liveTiming
-        livePolling = Task { [weak self] in
-            var failures = 0
-            while !Task.isCancelled {
-                guard let succeeded = await self?.refreshLiveSessions() else { return }
-                failures = succeeded ? 0 : failures + 1
-                do { try await timing.sleep(timing.delay(afterFailures: failures)) } catch { return }
-            }
-        }
-    }
-
-    /// 正在定时读（测试看）。
-    var isPollingLiveSessions: Bool { livePolling != nil }
+    @ObservationIgnored var livePolling: Task<Void, Never>?
 
     // MARK: - 列表露出来时跟上主机
 
     /// 隔多久重列（测试换成短的）。
     @ObservationIgnored var relistTiming = AgentHistoryRelistTiming.standard
 
-    @ObservationIgnored private var relistPolling: Task<Void, Never>?
+    @ObservationIgnored var relistPolling: Task<Void, Never>?
     /// 上一次整个重列是什么时候开始的（`reload`；只重列几个项目的 `refreshProjects` 不算）。nil = 还没列过。
-    @ObservationIgnored private var lastListingStarted: ContinuousClock.Instant?
+    @ObservationIgnored var lastListingStarted: ContinuousClock.Instant?
     /// 正在跑的 `reload` 有几趟（列项目那一步还不算 `isListing`）。
-    @ObservationIgnored private var reloadsInFlight = 0
+    @ObservationIgnored var reloadsInFlight = 0
 
-    /// 平台告诉它列表现在露没露着（露着的意思同 `setLiveSessionsVisible`，主机上在跑的会话照它读）。
-    ///
-    /// 另外跟上主机上的记录：别的设备删了会话、新起了会话，这一端开着的列表原来只在下拉刷新、本设备的会话跑完时才重列
-    /// （用户报的：Mac 上删了一个会话，iOS 上开着的 Code 标签页里它一直还在）。露出来时离上一次列表超过
-    /// `relistTiming.staleAfter` 就悄悄重列一次（不闪「正在读取」），露着的时候隔 `interval` 再看一次；不露就停。
-    /// 列目录不用跑命令，只许 SFTP 的主机也照样重列。
-    func setListVisible(_ visible: Bool) {
-        setLiveSessionsVisible(visible)
-        guard visible else {
-            relistPolling?.cancel()
-            relistPolling = nil
-            return
-        }
-        guard relistPolling == nil else { return }
-        let timing = relistTiming
-        relistPolling = Task { [weak self] in
-            while !Task.isCancelled {
-                guard await self?.relistIfStale() != nil else { return }
-                do { try await timing.sleep(timing.interval) } catch { return }
-            }
-        }
-    }
-
-    /// 露着时在定时看要不要重列（测试看）。
-    var isPollingRelist: Bool { relistPolling != nil }
-
-    /// 离上一次列表够久了就悄悄重列。还没列过（刚打开，`start` 正要列）、正在列、搜着（重列会把搜索在主机上整个重跑一遍）、
-    /// 停在失败页（等用户点「重试」）都不动。
-    private func relistIfStale() async {
-        guard phase == .ready || phase == .empty, !isListing, reloadsInFlight == 0, search == nil,
-              let lastListingStarted, ContinuousClock.now - lastListingStarted >= relistTiming.staleAfter else { return }
-        await reload(showsLoading: false)
-    }
-
-    // MARK: - 实时跟随
-
-    /// 平台告诉它对话现在看不看得见：Mac 是窗口开着且没缩到程序坞，iOS 是标签在前台且 App 不在后台。
-    /// 看得见时只有正在显示的那一层（`displayedTranscript`）盯着文件末尾，别的层都停。
-    func setTranscriptVisible(_ visible: Bool) {
-        guard visible != transcriptVisible else { return }
-        transcriptVisible = visible
-        updateFollowing()
-    }
-
-    private func updateFollowing() {
-        let top = displayedTranscript
-        for level in [transcript].compactMap({ $0 }) + subagentStack {
-            level.setFollowing(transcriptVisible && level === top)
-        }
-    }
-
-    private func stopFollowingAll() {
-        transcript?.setFollowing(false)
-        for level in subagentStack { level.setFollowing(false) }
-    }
-
-    /// 正在显示的那一层：点进了子代理就是最里面那份，否则是主对话。
-    var displayedTranscript: AgentTranscriptModel? { subagentStack.last ?? transcript }
-
-    /// 从正在显示的那一层点进它派出的一个子代理。只读，没有「继续这个会话」。
-    func openSubagent(_ link: AgentSubagentLink) {
-        guard let parent = displayedTranscript else { return }
-        let model = AgentTranscriptModel(file: parent.file, pager: source.subagentTranscript(for: link.file),
-                                         source: source, target: .subagent(link.file), subagent: link,
-                                         followTiming: followTiming)
-        subagentStack.append(model)
-        updateFollowing()
-        Task { await model.loadEarlier() }
-    }
-
-    /// 返回上一层（最里面那份子代理记录关掉，内容随之丢掉）。
-    func closeSubagent() {
-        guard !subagentStack.isEmpty else { return }
-        subagentStack.removeLast().setFollowing(false)
-        updateFollowing()
-    }
-
-    /// 在终端里继续选中的会话要敲的命令。目录用记录里对得上项目的那个，对不上用终端当前目录对上的项目目录。
-    func resumeCommand(for file: AgentHistorySessionFile) -> (command: String, directory: String)? {
-        let info = metadata[file.path]
-        let directory = info?.resumeDirectory ?? file.project.directory
-            ?? (currentProject?.id == file.project.id && currentProject?.tool == file.tool ? currentProject?.directory : nil)
-        guard let directory, let source = source(for: file.tool),
-              let command = source.resumeCommand(sessionID: file.sessionID, directory: directory) else {
-            return nil
-        }
-        return (command, directory)
-    }
-
-    /// 在 `directory` 里新开一个某种工具的会话要敲的命令；那种工具不在终端里用、或者目录不合法为 nil。
-    func newSessionCommand(tool: AgentHistoryTool, directory: String) -> String? {
-        source(for: tool)?.newSessionCommand(directory: directory)
-    }
-
-    /// 新开一个会话：命令行收得了会话 ID 的工具（Claude Code 的 `--session-id`）先定好 ID，带着它起；
-    /// 收不了的退回普通的新会话命令，`sessionID` 为 nil（事后再去对记录）。
-    func newSessionLaunch(tool: AgentHistoryTool, directory: String) -> (command: String, sessionID: String?)? {
-        let sessionID = UUID().uuidString.lowercased()
-        if let command = source(for: tool)?.newSessionCommand(directory: directory, sessionID: sessionID) {
-            return (command, sessionID)
-        }
-        return newSessionCommand(tool: tool, directory: directory).map { ($0, nil) }
-    }
-
-    /// 「＋」新会话能选的工具：这台主机上有记录的（一种都没有就是建了数据源的那几种），能在终端里新开的。
-    func newSessionTools(directory: String?) -> [AgentHistoryTool] {
-        guard let directory else { return [] }
-        let candidates = availableTools.isEmpty ? configuredTools : availableTools
-        return candidates.filter { newSessionCommand(tool: $0, directory: directory) != nil }
-    }
 }
 
 extension AgentHistoryModel.Phase {
