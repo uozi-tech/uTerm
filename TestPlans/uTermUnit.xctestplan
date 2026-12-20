@@ -1,0 +1,66 @@
+{
+  "configurations": [
+    {
+      "id": "4A100000-0000-0000-0000-000000000002",
+      "name": "Configuration 1",
+      "options": {}
+    }
+  ],
+  "defaultOptions": {},
+  "testTargets": [
+    {
+      "target": {
+        "containerPath": "container:uTerm.xcodeproj",
+        "identifier": "B00000000000000000000006",
+        "name": "uTermTests"
+      },
+      "skippedTests": [
+        "AgentE2ETests",
+        "AgentHistoryAllToolsLocalLiveTests",
+        "AgentHistoryDropEndLatencyProbeTests",
+        "AgentHistoryIndexLocalLiveTests",
+        "AgentHistoryLoadMoreLocalLiveTests",
+        "AgentHistoryLoadTimingTests",
+        "AgentHistorySwitchTimingLocalLiveTests",
+        "AgentHistoryTransientFailureLocalLiveTests",
+        "AgentTranscriptMetalOpenProbeTests",
+        "AntigravityHistoryLocalLiveTests",
+        "ClaudeHistoryLiveSSHTests",
+        "ClaudeHistoryLocalLiveTests",
+        "ClaudeLiveSessionsLocalLiveTests",
+        "CodeTabNewSessionLiveSSHTests",
+        "CodexHistoryLiveSSHTests",
+        "CodexHistoryLocalLiveTests",
+        "ConsoleLiveBridgeTests",
+        "ControlLiveServeHarnessTests",
+        "ControlProviderInteropTests",
+        "GhosttyMacScrollBenchTests",
+        "GhosttyMeasureTests",
+        "HostDetailPanelSnapshotTests",
+        "LegacyAlgorithmLiveSSHTests",
+        "MarkdownLargeDocumentProbeTests",
+        "ParallelTransferBenchmarkTests",
+        "PersistentSSHConnectionLiveTests",
+        "ProviderChannelInteropTests",
+        "ProviderEntryInteropTests",
+        "ProviderLinkInteropTests",
+        "ProviderPaneSnapshotTests",
+        "RemoteCodeTabHarnessTests",
+        "RemoteFilesHarnessTests",
+        "RemoteGroupRelayMailboxEndToEndTests",
+        "RemoteHostAgentLiveTests",
+        "RemoteMacControllerSnapshotTests",
+        "RemoteNetworkLabTests",
+        "RemoteRelayEndToEndTests",
+        "RemoteSimulatorHarnessTests",
+        "RemoteWeakNetworkMatrixTests",
+        "SSHStreamE2ETests",
+        "SettingsPageSnapshotTests",
+        "SupervisedExecLiveSSHTests",
+        "UICatalogSnapshotTests",
+        "VPNPrehopLiveTests"
+      ]
+    }
+  ],
+  "version": 1
+}

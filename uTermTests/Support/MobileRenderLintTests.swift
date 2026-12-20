@@ -1,24 +1,12 @@
 import Foundation
 import XCTest
 
-/// `uTermMobile/` 的渲染形态 lint。
+/// `uTermMobile/` 的渲染形态纯文本 lint。
 ///
-/// ## 为什么 iOS 只能靠文本 lint
+/// 跑在 macOS 的 `uTermTests` 里，不建窗、不依赖模拟器启动，几百毫秒内守住几类渲染反模式
+/// （整表 fetch、单击+长按同链、行体现建 formatter），防止修过的问题悄悄再长出来。
 ///
-/// iOS 端**没有测试 target**，而且这台机器上 Xcode 26.6 的 iOS 平台组件没装、
-/// 模拟器 runtime 一个都没有（`xcrun simctl list runtimes` 空），
-/// 连 `xcodebuild -destination 'generic/platform=iOS Simulator'` 都过不去
-/// （详见 `docs/scroll-perf-findings.md` 的「uTermMobile」一节）。
-/// 桌面那套 AppKit 探针夹具（`ProbeWindow` / `ProbeMetrics`）在 iOS 上 0% 可用。
-///
-/// 所以这里退到**纯文本扫描**：跑在 macOS 的 `uTermTests` 里，不建窗、不 import，
-/// 但至少能让这一轮修掉的几种形态「不能悄悄再长出来」。
-///
-/// ## 判红 vs 只打印
-///
-/// 只有**能机器判准**的才判红。剩下的形态（懒栈、`@Query` 规模、行体 formatter）
-/// 都有正当的例外——小规模档换懒栈反而更慢、主机列表就是要拿全表——
-/// 机器分不出「该改」和「本来就对」，所以只列清单给人看。
+/// 其余仅供人工盘点的宽口径报告（非 lazy 栈、无界 `@Query`）需设 `UTERM_LINT_REPORTS=1` 才执行。
 final class MobileRenderLintTests: XCTestCase {
 
     // MARK: - 判红：整表 fetch 不许进渲染路径
@@ -55,44 +43,83 @@ final class MobileRenderLintTests: XCTestCase {
             """)
     }
 
-    // MARK: - 提示：单击 + 长按挂在同一条链上
+    // MARK: - 闸门：单击 + 长按同链（白名单棘轮）
+
+    /// 已有显式防重入时间戳守卫的已知文件；禁止任何新文件再挂「单击 + 长按同链」。
+    private static let allowedTapAndLongPressFiles: Set<String> = [
+        "uTermMobile/Screens/SFTP/FilesSessionBody.swift",
+    ]
 
     /// SwiftUI 里 `.onTapGesture` 与 `.onLongPressGesture` 同链时，
     /// 「长按满时长触发一次、抬手时**再**派发一次 tap」是有可能的 ——
     /// 真发生了就是「长按一个目录：动作面板弹出来的同时目录也被打开了」。
-    ///
-    /// 这台机器上没有可用的 iOS 模拟器 runtime，没法把它证实或证伪，
-    /// 所以不判红，只列清单；`SFTPScreen` 那一处已经加了**两种情况下都正确**的
-    /// 时间戳守卫（长按刚触发过就吃掉紧随的 tap）。
-    func testReportTapAndLongPressOnTheSameChain() throws {
-        var hits: [String] = []
+    func testNoTapAndLongPressOnTheSameChain() throws {
+        var offenders: [String] = []
         for file in try GestureChainLintTests.mobileFiles() {
+            let rel = Self.relative(file)
             let source = try String(contentsOf: file, encoding: .utf8)
             for chain in GestureChainLintTests.modifierChains(in: source) {
                 let compact = chain.text.replacingOccurrences(of: " ", with: "")
                 guard compact.contains(".onLongPressGesture"),
                       GestureChainLintTests.hasSingleTap(chain.text) else { continue }
-                hits.append("\(Self.relative(file)):\(chain.line)")
+                if !Self.allowedTapAndLongPressFiles.contains(rel) {
+                    offenders.append("\(rel):\(chain.line)")
+                }
             }
         }
-        print("[mobile-lint] 单击 + 长按同链：\(hits.count) 处（仅提示）")
-        for h in hits { print("[mobile-lint]   - \(h)") }
+        XCTAssertTrue(offenders.isEmpty, """
+            `uTermMobile/` 新增了「单击 + 长按同链」（\(offenders.count) 处）：
+            \(offenders.joined(separator: "\n"))
+            请拆分手势或改用 `Button` + `.contextMenu`；若确需共存并已加时间戳守卫，请登记白名单。
+            """)
     }
 
-    // MARK: - 提示：非 lazy 容器 + 每行一个 Button
+    // MARK: - 闸门：行体现建 formatter（白名单棘轮）
 
-    /// 桌面那轮量出来的主因是「密集网格里每行挂 `Button`」；
-    /// 但同一轮的**反例**也很硬：小规模档把 `VStack` 换成 `LazyVStack` 反而更慢
-    /// （见 `docs/scroll-perf-findings.md`）。所以这条**只列不判** ——
-    /// 要换懒栈得先有读数，不能照着清单无脑改。
+    /// 已有历史遗留文件；禁止任何新文件在视图里现建 `DateFormatter()` / `ByteCountFormatter`。
+    private static let allowedInlineFormatterFiles: Set<String> = [
+        "uTermMobile/Screens/Workspace/MobileConsoleView.swift",
+    ]
+
+    /// `DateFormatter()` / `RelativeDateTimeFormatter()` /
+    /// `ByteCountFormatter.string(fromByteCount:` 都是几十微秒级的构造开销，
+    /// 摊到逐行调用就是掉帧。数字 / 时间统一走 `UFormat`（uAppKit）与
+    /// `UTermFormat`（`uTerm/Shared/Formatting`），两者都是纯函数、不建 formatter。
+    func testNoFormattersBuiltInline() throws {
+        let needles = ["DateFormatter()", "RelativeDateTimeFormatter()",
+                       "ByteCountFormatter()", "ByteCountFormatter.string("]
+        var offenders: [String] = []
+        for file in try GestureChainLintTests.mobileFiles() {
+            let rel = Self.relative(file)
+            let source = try String(contentsOf: file, encoding: .utf8)
+            for (i, line) in source.components(separatedBy: "\n").enumerated() {
+                let trimmed = line.trimmingCharacters(in: .whitespaces)
+                guard !trimmed.hasPrefix("//"), needles.contains(where: { trimmed.contains($0) })
+                else { continue }
+                if !Self.allowedInlineFormatterFiles.contains(rel) {
+                    offenders.append("\(rel):\(i + 1)  \(trimmed)")
+                }
+            }
+        }
+        XCTAssertTrue(offenders.isEmpty, """
+            `uTermMobile/` 新增了视图内现建 formatter（\(offenders.count) 处）：
+            \(offenders.joined(separator: "\n"))
+            请改用 `UFormat` / `UTermFormat` 纯函数格式化，避免滚动掉帧。
+            """)
+    }
+
+    // MARK: - 按需盘点报告（UTERM_LINT_REPORTS=1）
+
+    /// 非 lazy 容器 + 每行一个 Button 盘点报告（需设 `UTERM_LINT_REPORTS=1`）。
     func testReportNonLazyStackWithButtonRows() throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["UTERM_LINT_REPORTS"] == "1",
+                          "盘点报告默认跳过；设置 TEST_RUNNER_UTERM_LINT_REPORTS=1 可输出清单")
         var hits: [String] = []
         for file in try GestureChainLintTests.mobileFiles() {
             let source = try String(contentsOf: file, encoding: .utf8)
             let lines = source.components(separatedBy: "\n")
             for (i, line) in lines.enumerated() {
                 guard line.contains("VStack("), !line.contains("LazyVStack") else { continue }
-                // 往下看 40 行：同一段里既有 `ForEach(` 又有 `Button` / `NavigationLink`。
                 let window = lines[i..<min(i + 40, lines.count)].joined(separator: "\n")
                 guard window.contains("ForEach("),
                       window.contains("Button") || window.contains("NavigationLink") else { continue }
@@ -104,20 +131,15 @@ final class MobileRenderLintTests: XCTestCase {
         for h in hits { print("[mobile-lint]   - \(h)") }
     }
 
-    // MARK: - 提示：无界 @Query
-
-    /// `@Query` 不带 `fetchLimit` 时会把整张表取出来物化。
-    /// 正当的例外很多（主机列表本来就要全表），所以只列不判 ——
-    /// 看的时候问一句「这张表的规模是不是等于用户的库」：
-    /// `ChatSession`（聊天历史）/ `KnownHost`（指纹）会一直长，
-    /// `ServerProfile` / `ServerGroup` 不会。
+    /// 无界 `@Query` 盘点报告（需设 `UTERM_LINT_REPORTS=1`）。
     func testReportUnboundedQueries() throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["UTERM_LINT_REPORTS"] == "1",
+                          "盘点报告默认跳过；设置 TEST_RUNNER_UTERM_LINT_REPORTS=1 可输出清单")
         var hits: [String] = []
         for file in try GestureChainLintTests.mobileFiles() {
             let source = try String(contentsOf: file, encoding: .utf8)
             for (i, line) in source.components(separatedBy: "\n").enumerated() {
                 let trimmed = line.trimmingCharacters(in: .whitespaces)
-                // 注释里提到 `@Query` 的不算（这一轮的改动注释里到处都是）。
                 guard !trimmed.hasPrefix("//"), trimmed.contains("@Query"),
                       !trimmed.contains("fetchLimit"), !trimmed.contains("Queries.")
                 else { continue }
@@ -125,29 +147,6 @@ final class MobileRenderLintTests: XCTestCase {
             }
         }
         print("[mobile-lint] @Query 无 fetchLimit：\(hits.count) 处（仅提示）")
-        for h in hits { print("[mobile-lint]   - \(h)") }
-    }
-
-    // MARK: - 提示：行体里现建 formatter
-
-    /// `DateFormatter()` / `RelativeDateTimeFormatter()` /
-    /// `ByteCountFormatter.string(fromByteCount:` 都是几十微秒级的构造开销，
-    /// 摊到逐行调用就是掉帧。数字 / 时间统一走 `UFormat`（uAppKit）与
-    /// `UTermFormat`（`uTerm/Shared/Formatting`），两者都是纯函数、不建 formatter。
-    func testReportFormattersBuiltInline() throws {
-        let needles = ["DateFormatter()", "RelativeDateTimeFormatter()",
-                       "ByteCountFormatter()", "ByteCountFormatter.string("]
-        var hits: [String] = []
-        for file in try GestureChainLintTests.mobileFiles() {
-            let source = try String(contentsOf: file, encoding: .utf8)
-            for (i, line) in source.components(separatedBy: "\n").enumerated() {
-                let trimmed = line.trimmingCharacters(in: .whitespaces)
-                guard !trimmed.hasPrefix("//"), needles.contains(where: { trimmed.contains($0) })
-                else { continue }
-                hits.append("\(Self.relative(file)):\(i + 1)  \(trimmed)")
-            }
-        }
-        print("[mobile-lint] 行体现建 formatter：\(hits.count) 处（仅提示）")
         for h in hits { print("[mobile-lint]   - \(h)") }
     }
 

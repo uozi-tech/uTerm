@@ -29,8 +29,19 @@
       selectedLauncherIdentifier = "Xcode.DebuggerFoundation.Launcher.LLDB"
       shouldUseLaunchSchemeArgsEnv = "YES"
       language = "zh-Hans"
-      region = "CN"
-      shouldAutocreateTestPlan = "YES">
+      region = "CN">
+      <TestPlans>
+         <TestPlanReference
+            reference = "container:TestPlans/uTermMobileAll.xctestplan"
+            default = "YES">
+         </TestPlanReference>
+         <TestPlanReference
+            reference = "container:TestPlans/uTermMobileUnit.xctestplan">
+         </TestPlanReference>
+         <TestPlanReference
+            reference = "container:TestPlans/uTermMobileProbes.xctestplan">
+         </TestPlanReference>
+      </TestPlans>
       <Testables>
          <TestableReference
             skipped = "NO">

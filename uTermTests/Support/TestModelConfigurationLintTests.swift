@@ -73,7 +73,8 @@ final class TestModelConfigurationLintTests: XCTestCase {
         XCTAssertGreaterThan(keys.count, 10, "夹具失效：应该能从同步清单读到十几个键")
 
         var offenders: [String] = []
-        for file in try Self.testSwiftFiles() where file.path.contains("/uTermTests/") {
+        for file in try Self.testSwiftFiles()
+        where file.path.contains("/uTermTests/") || file.path.contains("/uTermTestSupport/") {
             let source = try String(contentsOf: file, encoding: .utf8)
             for match in source.matches(of: /UserDefaults\.standard\.(?:set|removeObject)\([^"\n]*"([^"\n]+)"/)
             where keys.contains(String(match.output.1)) {
@@ -116,10 +117,10 @@ final class TestModelConfigurationLintTests: XCTestCase {
         testRepoRoot()
     }
 
-    /// `uTermTests/` 与 `uTermMobileTests/` 下的全部 .swift。
+    /// `uTermTests/`、`uTermMobileTests/` 与 `uTermTestSupport/` 下的全部 .swift。
     static func testSwiftFiles() throws -> [URL] {
         var out: [URL] = []
-        for root in ["uTermTests", "uTermMobileTests"] {
+        for root in ["uTermTests", "uTermMobileTests", "uTermTestSupport"] {
             let dir = repoRoot.appendingPathComponent(root)
             guard let e = FileManager.default.enumerator(
                 at: dir, includingPropertiesForKeys: [.isRegularFileKey]) else { continue }

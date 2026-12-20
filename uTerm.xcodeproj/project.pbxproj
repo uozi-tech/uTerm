@@ -917,6 +917,11 @@
 			path = uTermMobileTests;
 			sourceTree = "<group>";
 		};
+		B20000000000000000000002 /* uTermTestSupport */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = uTermTestSupport;
+			sourceTree = "<group>";
+		};
 /* End PBXFileSystemSynchronizedRootGroup section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -1079,6 +1084,7 @@
 				10C0DE0000000000000000B0 /* uTermMobile */,
 				B00000000000000000000002 /* uTermTests */,
 				B10000000000000000000002 /* uTermMobileTests */,
+				B20000000000000000000002 /* uTermTestSupport */,
 				85D6BEF02FBC4E7E00FC90D8 /* Products */,
 				BA95191881030915DA025947 /* Frameworks */,
 				918FC87C7A998A6853AEEDED /* uTermBackgroundLauncher */,
@@ -1451,6 +1457,7 @@
 			);
 			fileSystemSynchronizedGroups = (
 				B00000000000000000000002 /* uTermTests */,
+				B20000000000000000000002 /* uTermTestSupport */,
 			);
 			name = uTermTests;
 			packageProductDependencies = (
@@ -1475,6 +1482,7 @@
 			);
 			fileSystemSynchronizedGroups = (
 				B10000000000000000000002 /* uTermMobileTests */,
+				B20000000000000000000002 /* uTermTestSupport */,
 			);
 			name = uTermMobileTests;
 			productName = uTermMobileTests;

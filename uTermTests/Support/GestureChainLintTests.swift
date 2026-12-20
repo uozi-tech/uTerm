@@ -65,15 +65,10 @@ final class GestureChainLintTests: XCTestCase {
             """)
     }
 
-    /// 提示性扫描（**只打印，不判红**）：显式颜色被选中态整个盖掉的三元式，
-    /// 形如 `selected ? UD.accent : (groupColor ?? UD.text3)` ——
-    /// 选中行会丢掉分组彩色 / 状态色这类**信息性**着色，只剩一个 accent。
-    /// 有时是设计要的（选中行统一反白），有时是抄行视图时顺手带过来的 bug，
-    /// 机器分不出来，所以只列清单给人看，绝不判红。
-    ///
-    /// 两档：严格档是任务点名的那个形状；宽松档是同一族（同一行里既有
-    /// `? UD.<色>` 又有 `??` 兜底）。两档都空也照样打印 0，好让人知道扫过了。
+    /// 按需盘点报告（需设 `UTERM_LINT_REPORTS=1`）：显式颜色被选中态整个盖掉的三元式。
     func testReportSelectionOverridesExplicitColor() throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["UTERM_LINT_REPORTS"] == "1",
+                          "盘点报告默认跳过；设置 TEST_RUNNER_UTERM_LINT_REPORTS=1 可输出清单")
         // 色源在 macOS 是 `UD.<色>`，在 iOS 是 `M.<色>` 或环境里的 `accent`
         //（`@Environment(\.mAccent)`）——三种形态一起认，否则 iOS 侧等于没扫。
         let tint = #"(?:UD|M)\.[A-Za-z0-9_]+|accent"#

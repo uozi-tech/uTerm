@@ -86,7 +86,7 @@ export TEST_RUNNER_UTERM_REPO_ROOT ?= $(WORKTREE_ROOT)
 
 .DEFAULT_GOAL := help
 
-.PHONY: help gallery gallery-diff test-fast test-dock test-relay-e2e test-provider-server test-provider-e2e test-weak-network test-network-lab relay-dist test-mobile-fast list print-version print-build set-version bump-patch bump-minor bump-major \
+.PHONY: help gallery gallery-diff test-fast test-unit test-probes test-dock test-relay-e2e test-provider-server test-provider-e2e test-weak-network test-network-lab relay-dist test-mobile-fast test-mobile-unit test-mobile-probes list print-version print-build set-version bump-patch bump-minor bump-major \
 	print-version-mobile set-version-mobile bump-patch-mobile bump-minor-mobile bump-major-mobile tag-mobile \
 	engine engine-build check-engine mdcore mdcore-build check-mdcore holder test-holder test-holder-e2e test-rdma-core build offload-build test test-mobile shard-test check-cli check-scripts check-skills check-cloudkit-schema clean install \
 	sync-strings sync-strings-build check-strings check-translations tag
@@ -106,10 +106,14 @@ help::
 	@printf '%s\n' '  make shard-test                        Run XCTest sharded across Thunderbolt compute dock + local Mac'
 	@printf '%s\n' '  make test-mobile                       Run uTermMobileTests on an iOS Simulator'
 	@printf '%s\n' '  make test-fast                         Run tests in parallel, recheck failures serially'
+	@printf '%s\n' '  make test-unit                         Run macOS unit test plan (skip env-gated probes/live/snapshots)'
+	@printf '%s\n' '  make test-probes                       Run macOS opt-in probe/live/snapshot test plan'
 	@printf '%s\n' '  make test-dock                         Run the full suite on a paired compute Mac, recheck failures here'
 	@printf '%s\n' '  make gallery [GALLERY_FILTER=子串]       Render every macOS window (light+dark) → build/ui-gallery/latest/index.html'
 	@printf '%s\n' '  make gallery-diff GALLERY_BEFORE=dir     Compare a saved gallery run with latest (changed only)'
 	@printf '%s\n' '  make test-mobile-fast                  Same for uTermMobileTests'
+	@printf '%s\n' '  make test-mobile-unit                  Run iOS unit test plan (skip uTermMobileTests/Probes)'
+	@printf '%s\n' '  make test-mobile-probes                Run iOS Probes test plan (uTermMobileTests/Probes)'
 	@printf '%s\n' '  make holder                            Build the host session holder (holder/, Go) into the app resources'
 	@printf '%s\n' '  make test-holder                       Run the session holder tests (unit + real PTY)'
 	@printf '%s\n' '  make test-holder-e2e                   Run the session holder end-to-end tests through a real sshd (docker)'
@@ -284,6 +288,31 @@ test-fast: engine mdcore holder
 		$(PACKAGE_ARGS) \
 		$(XCODE_CACHE_ARGS)
 
+# 仅跑 macOS 常规单测（uTermUnit.xctestplan：跳过依赖 UTERM_* 环境变量的探针/真机/截图套件）。
+test-unit: engine mdcore holder
+	scripts/test-parallel.sh "$(SCHEME)" "$(DESTINATION)" "$(TEST_WORKERS)" \
+		-project "$(PROJECT)" \
+		-testPlan uTermUnit \
+		-configuration "$(TEST_CONFIGURATION)" \
+		-derivedDataPath "$(DERIVED_DATA)" $(BUILD_NUMBER_ARG) \
+		-enableCodeCoverage NO \
+		$(PACKAGE_ARGS) \
+		$(XCODE_CACHE_ARGS)
+
+# 按需跑 macOS 探针/压测/截图/真机套件（uTermProbes.xctestplan，配合对应 TEST_RUNNER_UTERM_* 环境变量）。
+test-probes: engine mdcore holder
+	xcodebuild \
+		-project "$(PROJECT)" \
+		-scheme "$(SCHEME)" \
+		-testPlan uTermProbes \
+		-configuration "$(TEST_CONFIGURATION)" \
+		-destination "$(DESTINATION)" \
+		-derivedDataPath "$(DERIVED_DATA)" $(BUILD_NUMBER_ARG) \
+		-enableCodeCoverage NO \
+		$(PACKAGE_ARGS) \
+		$(XCODE_CACHE_ARGS) \
+		test
+
 # 全量放到配对的算力 Mac 上跑，失败的回本机串行复核；本机可以同时打包（另开一个终端 make export-app）。
 test-dock: engine mdcore holder
 	scripts/test-dock.sh "$(SCHEME)" "$(DESTINATION)" "$(DOCK_TEST_WORKERS)" \
@@ -375,6 +404,31 @@ test-mobile-fast: engine mdcore holder
 		-enableCodeCoverage NO \
 		$(MOBILE_PACKAGE_ARGS) \
 		$(XCODE_CACHE_ARGS)
+
+# 仅跑 iOS 常规单测（uTermMobileUnit.xctestplan：跳过 uTermMobileTests/Probes/ 下的 46 个探针/截图套件）。
+test-mobile-unit: engine mdcore holder
+	scripts/test-parallel.sh "$(MOBILE_SCHEME)" "$(MOBILE_DESTINATION)" "$(MOBILE_TEST_WORKERS)" \
+		-project "$(PROJECT)" \
+		-testPlan uTermMobileUnit \
+		-configuration "$(TEST_CONFIGURATION)" \
+		-derivedDataPath "$(DERIVED_DATA)" $(BUILD_NUMBER_ARG) \
+		-enableCodeCoverage NO \
+		$(MOBILE_PACKAGE_ARGS) \
+		$(XCODE_CACHE_ARGS)
+
+# 按需跑 iOS 探针与截图套件（uTermMobileProbes.xctestplan）。
+test-mobile-probes: engine mdcore holder
+	xcodebuild \
+		-project "$(PROJECT)" \
+		-scheme "$(MOBILE_SCHEME)" \
+		-testPlan uTermMobileProbes \
+		-configuration "$(TEST_CONFIGURATION)" \
+		-destination "$(MOBILE_DESTINATION)" \
+		-derivedDataPath "$(DERIVED_DATA)" $(BUILD_NUMBER_ARG) \
+		-enableCodeCoverage NO \
+		$(MOBILE_PACKAGE_ARGS) \
+		$(XCODE_CACHE_ARGS) \
+		test
 
 # iOS/iPadOS：宿主是 uTermMobile.app，跑在模拟器上。测试 bundle 靠 TEST_HOST 取符号，
 # Frameworks 阶段是空的（见 uTermMobileTests/README.md）。

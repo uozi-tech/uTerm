@@ -1,0 +1,20 @@
+{
+  "configurations": [
+    {
+      "id": "4A100000-0000-0000-0000-000000000001",
+      "name": "Configuration 1",
+      "options": {}
+    }
+  ],
+  "defaultOptions": {},
+  "testTargets": [
+    {
+      "target": {
+        "containerPath": "container:uTerm.xcodeproj",
+        "identifier": "B00000000000000000000006",
+        "name": "uTermTests"
+      }
+    }
+  ],
+  "version": 1
+}
