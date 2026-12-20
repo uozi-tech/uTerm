@@ -87,6 +87,17 @@ nonisolated enum SkillTarget: String, CaseIterable, Sendable {
         }
     }
 
+    /// Claude Code 全局配置文件（`~/.claude/settings.json`）；其它工具回 nil。
+    /// 供雷电 RDMA 算力底座激活后自动维护 `PreToolUse` 编译卸载 Hook。
+    func claudeSettingsFileURL(homeDirectoryURL: URL) -> URL? {
+        switch self {
+        case .claude:
+            homeDirectoryURL.appending(path: ".claude/settings.json").standardizedFileURL
+        case .antigravity, .codex, .cursor, .codebuddy:
+            nil
+        }
+    }
+
     /// **真实**的用户家目录。
     ///
     /// Release 构建开了沙盒，`NSHomeDirectory()` 与

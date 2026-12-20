@@ -13,6 +13,7 @@
 - 读不了、不是 UTF-8、或标记不成对（缺一个、重复）的文件一律不动，`--status` 里报 `blockMalformed`。
 - 只是两台 Mac 都有 RDMA 端口、从没连通过的用户不写。
 - 给另一台 Mac 写规则只发生在用户显式运行 `workspace init` 时，输出里会列出写了哪些文件、怎么退订。
+- **Claude Code 自动卸载 Hook**：若已安装 Claude Code 的 uTerm 技能，同步在 `~/.claude/settings.json` 的 `hooks.PreToolUse` 里维护一条受管 Hook（`~/.local/bin/utermctl workspace claude-hook`）。算力 Mac 在线时，自动将 `~/Workspace` 下的单条编译/测试命令透明包装为 `utermctl offload`，对带管道/本机日志重定向的复合命令给出改写提示；本机签名/真机/Simulator 命令自动放行，拔线或 uTerm 未运行时零延迟放行。临时强制本机执行可在命令前加 `LOCAL_BUILD=1`，或在环境变量设 `UTERM_COMPUTE_DOCK_HOOK_DISABLE=1`；`workspace agent-rules --disable` 与卸载技能时会连同该 Hook 一起摘除（母舰 Mac 不会写入该 Hook）。
 
 ```sh
 "$UTERMCTL" workspace agent-rules --status

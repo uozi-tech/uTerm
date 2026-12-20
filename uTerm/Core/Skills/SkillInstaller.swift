@@ -550,6 +550,9 @@ nonisolated struct ComputeDockRulesInstaller: Sendable {
     static let optOutRelativePath = ".local/bin/.uterm-no-agent-rules"
     static let startMarker = "<!-- uterm-compute-dock -->"
     static let endMarker = "<!-- /uterm-compute-dock -->"
+    static let claudeHookCommand = "~/.local/bin/utermctl workspace claude-hook"
+    static let claudeHookMarker = "utermctl workspace claude-hook"
+    static let claudeHookTimeoutSeconds = 5
 
     static let controllerBlock: String = [
         startMarker,
@@ -617,27 +620,161 @@ nonisolated struct ComputeDockRulesInstaller: Sendable {
             return
         }
         // 读不了、不是 UTF-8、标记不成对（缺一个或重复）一律不动：宁可不写，也不能盖掉用户的规则。
-        guard let file = Self.readRulesFile(fileURL),
-              let updated = Self.upsertingBlock(Self.controllerBlock, into: file.text),
+        if let file = Self.readRulesFile(fileURL),
+           let updated = Self.upsertingBlock(Self.controllerBlock, into: file.text),
+           updated != file.text {
+            try Data(updated.utf8).write(to: file.writeURL, options: .atomic)
+        }
+        if target == .claude {
+            try reconcileClaudeHook()
+        }
+    }
+
+    func remove(target: SkillTarget) throws {
+        if let fileURL = target.globalInstructionFileURL(homeDirectoryURL: homeDirectoryURL),
+           SkillInstaller.fileType(at: fileURL) != nil,
+           let file = Self.readRulesFile(fileURL),
+           file.text.contains(Self.startMarker) || file.text.contains(Self.endMarker),
+           let stripped = Self.removingBlock(from: file.text),
+           stripped != file.text {
+            if stripped.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+               SkillInstaller.fileType(at: fileURL) == S_IFREG {
+                try? FileManager.default.removeItem(at: fileURL)
+            } else {
+                try Data(stripped.utf8).write(to: file.writeURL, options: .atomic)
+            }
+        }
+        if target == .claude {
+            try removeClaudeHook()
+        }
+    }
+
+    private func reconcileClaudeHook() throws {
+        guard let settingsURL = SkillTarget.claude.claudeSettingsFileURL(homeDirectoryURL: homeDirectoryURL),
+              let file = Self.readRulesFile(settingsURL),
+              let updated = Self.upsertingClaudeHook(into: file.text),
               updated != file.text
         else { return }
         try Data(updated.utf8).write(to: file.writeURL, options: .atomic)
     }
 
-    func remove(target: SkillTarget) throws {
-        guard let fileURL = target.globalInstructionFileURL(homeDirectoryURL: homeDirectoryURL),
-              SkillInstaller.fileType(at: fileURL) != nil,
-              let file = Self.readRulesFile(fileURL),
-              file.text.contains(Self.startMarker) || file.text.contains(Self.endMarker),
-              let stripped = Self.removingBlock(from: file.text),
-              stripped != file.text
+    private func removeClaudeHook() throws {
+        guard let settingsURL = SkillTarget.claude.claudeSettingsFileURL(homeDirectoryURL: homeDirectoryURL),
+              SkillInstaller.fileType(at: settingsURL) != nil,
+              let file = Self.readRulesFile(settingsURL),
+              let updated = Self.removingClaudeHook(from: file.text),
+              updated != file.text
         else { return }
-        if stripped.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-           SkillInstaller.fileType(at: fileURL) == S_IFREG {
-            try? FileManager.default.removeItem(at: fileURL)
-        } else {
-            try Data(stripped.utf8).write(to: file.writeURL, options: .atomic)
+        try Data(updated.utf8).write(to: file.writeURL, options: .atomic)
+    }
+
+    private static var managedClaudeHookEntry: [String: Any] {
+        [
+            "matcher": "Bash",
+            "hooks": [
+                [
+                    "type": "command",
+                    "command": claudeHookCommand,
+                    "timeout": claudeHookTimeoutSeconds,
+                ] as [String: Any],
+            ],
+        ]
+    }
+
+    private static func isManagedClaudeHookEntry(_ entry: Any) -> Bool {
+        guard let dict = entry as? [String: Any],
+              (dict["matcher"] as? String) == "Bash",
+              let hooks = dict["hooks"] as? [Any]
+        else { return false }
+        return hooks.contains { item in
+            guard let itemDict = item as? [String: Any],
+                  let command = itemDict["command"] as? String
+            else { return false }
+            return command.contains(claudeHookMarker)
         }
+    }
+
+    private static func isExactManagedClaudeHookEntry(_ entry: Any) -> Bool {
+        guard let dict = entry as? [String: Any],
+              dict.count == 2,
+              (dict["matcher"] as? String) == "Bash",
+              let hooks = dict["hooks"] as? [Any],
+              hooks.count == 1,
+              let item = hooks[0] as? [String: Any],
+              item.count == 3,
+              (item["type"] as? String) == "command",
+              (item["command"] as? String) == claudeHookCommand,
+              let timeout = item["timeout"] as? NSNumber,
+              CFGetTypeID(timeout) != CFBooleanGetTypeID(),
+              timeout.intValue == claudeHookTimeoutSeconds
+        else { return false }
+        return true
+    }
+
+    private static func parseClaudeSettingsObject(_ text: String) -> [String: Any]? {
+        if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return [:]
+        }
+        guard let data = text.data(using: .utf8),
+              let raw = try? JSONSerialization.jsonObject(with: data, options: []),
+              let root = raw as? [String: Any]
+        else { return nil }
+        if let hooksAny = root["hooks"] {
+            guard let hooks = hooksAny as? [String: Any] else { return nil }
+            if let preAny = hooks["PreToolUse"], !(preAny is [Any]) {
+                return nil
+            }
+        }
+        return root
+    }
+
+    private static func serializeClaudeSettings(_ root: [String: Any]) -> String? {
+        guard JSONSerialization.isValidJSONObject(root),
+              let data = try? JSONSerialization.data(
+                  withJSONObject: root,
+                  options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+              ),
+              var text = String(data: data, encoding: .utf8)
+        else { return nil }
+        if !text.hasSuffix("\n") { text.append("\n") }
+        return text
+    }
+
+    /// 往 `~/.claude/settings.json` 写入受管 `PreToolUse` Hook；已存在且一致返回原文（不重写），损坏 JSON 返回 nil。
+    static func upsertingClaudeHook(into existing: String) -> String? {
+        guard var root = parseClaudeSettingsObject(existing) else { return nil }
+        var hooks = (root["hooks"] as? [String: Any]) ?? [:]
+        let pre = (hooks["PreToolUse"] as? [Any]) ?? []
+        let managed = pre.filter { isManagedClaudeHookEntry($0) }
+        if managed.count == 1, isExactManagedClaudeHookEntry(managed[0]) {
+            return existing
+        }
+        var updatedPre = pre.filter { !isManagedClaudeHookEntry($0) }
+        updatedPre.append(managedClaudeHookEntry)
+        hooks["PreToolUse"] = updatedPre
+        root["hooks"] = hooks
+        return serializeClaudeSettings(root)
+    }
+
+    /// 从 `~/.claude/settings.json` 摘除受管 `PreToolUse` Hook；本来没有返回原文，损坏 JSON 返回 nil。
+    static func removingClaudeHook(from existing: String) -> String? {
+        guard var root = parseClaudeSettingsObject(existing) else { return nil }
+        guard var hooks = root["hooks"] as? [String: Any],
+              let pre = hooks["PreToolUse"] as? [Any],
+              pre.contains(where: { isManagedClaudeHookEntry($0) })
+        else { return existing }
+        let remaining = pre.filter { !isManagedClaudeHookEntry($0) }
+        if remaining.isEmpty {
+            hooks.removeValue(forKey: "PreToolUse")
+        } else {
+            hooks["PreToolUse"] = remaining
+        }
+        if hooks.isEmpty {
+            root.removeValue(forKey: "hooks")
+        } else {
+            root["hooks"] = hooks
+        }
+        return serializeClaudeSettings(root)
     }
 
     /// 规则文件的内容与真正要写的位置。不存在（父目录在）时内容为空、写到原路径；是符号链接时写到它指向的文件

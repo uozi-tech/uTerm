@@ -1483,6 +1483,7 @@ def exercise_on_demand_launch(root):
         return popen
 
     client.time.sleep = lambda seconds: None
+    client.is_uterm_running = lambda: False
     ready_socket = os.path.join(prefs, "ready.sock")
     client.socket_paths = lambda: [ready_socket]
     client.exchange = lambda path, request, *rest: {"ok": True}
@@ -1533,6 +1534,40 @@ def exercise_on_demand_launch(root):
         check(not started and "无法唤起" in (message or "") and "Unable to find" in (message or ""),
               "open 失败 → 报无法唤起并带上原因")
 
+        # 5. uTerm 已经在运行但接口没就绪（如命令行开关关着、读不到偏好）：绝不调 open -gjW（会触发 reopen 抢前台）。
+        before_running = len(launched)
+        client.is_uterm_running = lambda: True
+        client.subprocess.Popen = fake_popen(FakeLauncher(None))
+        started, message = client.start_background_and_wait()
+        check(not started and message == client.RUNNING_NOT_READY_MESSAGE,
+              "uTerm 已在运行但接口未就绪 → 报 RUNNING_NOT_READY_MESSAGE")
+        equal(len(launched), before_running, "uTerm 已在运行时绝不调 open -gjW")
+        client.is_uterm_running = lambda: False
+
+        # 6. socket 路径本身被系统权限拒绝（EPERM/EACCES）：不吞成不存在、不调 open -gjW。
+        denied_dir = os.path.join(prefs, "denied-dir")
+        os.makedirs(denied_dir)
+        denied_sock = os.path.join(denied_dir, "control.sock")
+        os.chmod(denied_dir, 0)
+        try:
+            before_perm = len(launched)
+            client.socket_paths = lambda: [denied_sock, os.path.join(prefs, "missing.sock")]
+            client.subprocess.Popen = fake_popen(FakeLauncher(None))
+            response = client.send_request({"id": "perm", "action": "ping"})
+            equal(response["code"], "socket_error", "socket 目录无权访问 → socket_error")
+            check("无权访问" in response["message"], "socket 无权访问时说明权限原因")
+            equal(len(launched), before_perm, "socket 无权访问时绝不调 open -gjW")
+
+            # 前面的候选无权访问、后面的候选可连：仍走后面的候选。
+            open(ready_socket, "w").close()
+            client.socket_paths = lambda: [denied_sock, ready_socket]
+            response = client.send_request({"id": "perm-fallback", "action": "ping"})
+            check(response.get("ok") is True, "前一个候选无权访问但后续候选可连时仍可连通")
+            os.remove(ready_socket)
+        finally:
+            os.chmod(denied_dir, 0o700)
+            client.socket_paths = lambda: [ready_socket]
+
     os.chmod(unreadable, 0o600)
 
 
@@ -1555,6 +1590,10 @@ def exercise_socket_path_too_long():
 
     response = client.socket_path_too_long_response(request, candidates("exampleuser"), not_ready)
     equal((response or {}).get("code"), client.CODE_SOCKET_PATH_TOO_LONG, "11 个字符 + 接口没就绪 → socket_path_too_long")
+    response_running = client.socket_path_too_long_response(
+        request, candidates("exampleuser"), client.RUNNING_NOT_READY_MESSAGE)
+    equal((response_running or {}).get("code"), client.CODE_SOCKET_PATH_TOO_LONG,
+          "11 个字符 + uTerm 已在运行但接口没就绪 → socket_path_too_long")
     check("更新" in (response or {}).get("message", ""), "消息让用户更新 uTerm")
     check("UTERM_CONTROL_SOCKET" not in (response or {}).get("message", ""), "消息不再给 UTERM_CONTROL_SOCKET 的办法")
     equal(client.exit_code_for(response or {}), client.EXIT_LOCAL, "socket_path_too_long 归本地这一档")
@@ -2513,6 +2552,98 @@ def exercise_compute_dock_rules(client, root):
         finally:
             client.reconcile_workspace = orig_reconcile
             client.ensure_local_canonical_symlink = orig_ensure
+
+        # Claude Code PreToolUse Hook 自动维护（~/.claude/settings.json）与退订摘除
+        hook_home = make_rules_home(root, "claude-hook-home", tools=("claude",))
+        settings_json = os.path.join(hook_home, ".claude", "settings.json")
+        existing_settings = {
+            "theme": "auto",
+            "hooks": {
+                "PreToolUse": [{"matcher": "Edit", "hooks": [{"type": "command", "command": "echo keep"}]}],
+                "Stop": [{"hooks": [{"type": "command", "command": "echo stop"}]}],
+            },
+        }
+        write_file(settings_json, (json.dumps(existing_settings, indent=2) + "\n").encode("utf-8"))
+        equal(client.auto_reconcile_rdma_agent_rules(
+            [{"id": "m1", "name": "mini", "role": "host", "connected": True, "rdmaActive": False}],
+            home_dir=hook_home), False, "非 RDMA 不写 Claude PreToolUse Hook")
+        check("claude-hook" not in open(settings_json, encoding="utf-8").read(), "非 RDMA 时 settings.json 原封不动")
+
+        equal(client.auto_reconcile_rdma_agent_rules(live, home_dir=hook_home), True, "RDMA 激活写入 Claude Hook")
+        loaded = json.loads(open(settings_json, encoding="utf-8").read())
+        equal(loaded.get("theme"), "auto", "写入 Hook 保留用户原有设置")
+        equal(len((loaded.get("hooks") or {}).get("Stop") or []), 1, "写入 Hook 保留用户其它事件 Hook")
+        pre_hooks = (loaded.get("hooks") or {}).get("PreToolUse") or []
+        equal(len(pre_hooks), 2, "写入 Hook 保留用户原有 PreToolUse 并追加受管项")
+        check(any("utermctl workspace claude-hook" in json.dumps(x) for x in pre_hooks), "受管 Hook 命令正确")
+        s_mtime = os.stat(settings_json).st_mtime_ns
+        client.auto_reconcile_rdma_agent_rules(live, home_dir=hook_home)
+        equal(os.stat(settings_json).st_mtime_ns, s_mtime, "Hook 已存在且一致时不重写 settings.json")
+
+        st = client.apply_local_agent_rules(hook_home, enable=False)
+        claude_st = [t for t in st["targets"] if t["tool"] == "claude"][0]
+        equal(claude_st.get("claudeHookActive"), False, "--disable 后 claudeHookActive 为 False")
+        loaded_after = json.loads(open(settings_json, encoding="utf-8").read())
+        equal(len((loaded_after.get("hooks") or {}).get("PreToolUse") or []), 1, "--disable 精确摘除受管 Hook，保留用户 Hook")
+        equal(loaded_after.get("theme"), "auto", "--disable 保留用户设置")
+
+        # 损坏的 settings.json 不改动
+        bad_json = b"{ not valid json\n"
+        write_file(settings_json, bad_json)
+        client.apply_local_agent_rules(hook_home, enable=True)
+        equal(file_bytes(settings_json), bad_json, "损坏的 settings.json 一个字节都不改")
+
+        # 母舰不写卸载 Hook
+        mothership_home = make_rules_home(root, "mothership-no-hook", tools=("claude",))
+        m_script = client.mothership_agent_rules_script()
+        subprocess.run([sys.executable, "-I", "-c", m_script], env={"HOME": mothership_home, "PATH": "/usr/bin:/bin"},
+                       capture_output=True, text=True, timeout=15)
+        check(not os.path.exists(os.path.join(mothership_home, ".claude", "settings.json")),
+              "母舰端绝不写入 Claude 卸载 Hook")
+
+        # claude-hook 决策矩阵：单条透明包装 / 复合拦截提醒 / 白名单与离线放行
+        fake_mac = {"id": "mac-studio", "name": "Studio", "role": "host", "connected": True, "rdmaActive": True}
+        ev = lambda cmd, cwd=real_ws, mac=fake_mac, hd=hook_home: client.evaluate_claude_pretool_hook(
+            {"tool_name": "Bash", "cwd": cwd, "tool_input": {"command": cmd, "description": "run"}},
+            home_dir=hd, discover_mac_fn=(lambda _p: mac),
+        )
+        # 解除前面 hook_home 的退订（上一轮 apply_local_agent_rules(enable=True) 已删除退订哨兵）
+        d_go = ev("go test ./...")
+        check(d_go is not None and d_go["hookSpecificOutput"]["permissionDecision"] == "allow"
+              and d_go["hookSpecificOutput"]["updatedInput"]["command"].startswith("~/.local/bin/utermctl offload --dir ")
+              and d_go["hookSpecificOutput"]["updatedInput"]["command"].endswith(" -- go test ./...")
+              and d_go["hookSpecificOutput"]["updatedInput"].get("description") == "run",
+              "单条 go test 静默包装为 utermctl offload 并保留原 tool_input 字段")
+
+        d_sub = ev("cd pkg && swift test")
+        check(d_sub is not None and d_sub["hookSpecificOutput"]["permissionDecision"] == "allow"
+              and "-c 'cd pkg && swift test'" in d_sub["hookSpecificOutput"]["updatedInput"]["command"],
+              "子目录 cd pkg && swift test 同步仓库根并进子目录执行")
+
+        d_xc = ev("xcodebuild -project App.xcodeproj -scheme App -configuration Debug build")
+        check(d_xc is not None and d_xc["hookSpecificOutput"]["permissionDecision"] == "allow",
+              "单条 xcodebuild build 静默卸载")
+
+        d_pipe = ev("go test ./... | tail -n 20")
+        check(d_pipe is not None and d_pipe["hookSpecificOutput"]["permissionDecision"] == "deny"
+              and "LOCAL_BUILD=1" in d_pipe["hookSpecificOutput"]["permissionDecisionReason"],
+              "带管道的复合编译命令返回 deny 并给出 offload 与 LOCAL_BUILD=1 指引")
+
+        d_redir = ev("xcodebuild build -scheme App > /private/tmp/build.log 2>&1")
+        check(d_redir is not None and d_redir["hookSpecificOutput"]["permissionDecision"] == "deny",
+              "重定向到 /private/tmp 的命令不盲目包装，返回 deny 指引")
+
+        equal(ev("utermctl offload -- go test ./..."), None, "已走 utermctl offload 直接放行")
+        equal(ev("LOCAL_BUILD=1 go test ./..."), None, "带 LOCAL_BUILD=1 直接放行")
+        equal(ev("xcodebuild -project App.xcodeproj -scheme App -destination 'platform=iOS Simulator,name=iPhone' test"),
+              None, "iOS Simulator 命中本机白名单直接放行")
+        equal(ev("xcodebuild -project App.xcodeproj -scheme App -sdk iphoneos build"),
+              None, "iphoneos 真机命中本机白名单直接放行")
+        equal(ev("xcodebuild -version"), None, "xcodebuild -version 只读查询直接放行")
+        equal(ev("git status --short"), None, "普通非编译命令直接放行")
+        equal(ev("python3 - <<'EOF'\nprint('xcodebuild build')\nEOF"), None, "python heredoc 编辑脚本不误拦")
+        equal(ev("go test ./...", mac=None), None, "拔线离线无在线算力 Mac 时直接放行")
+        equal(ev("go test ./...", cwd="/tmp"), None, "未登记的非 ~/Workspace 目录直接放行")
     finally:
         client.uterm_state_dir = orig_state_dir
         client.send_request = orig_send

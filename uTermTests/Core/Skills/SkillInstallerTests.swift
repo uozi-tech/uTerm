@@ -864,4 +864,57 @@ final class SkillInstallerTests: XCTestCase {
         XCTAssertEqual(try String(contentsOf: dotfile, encoding: .utf8), "# from dotfiles\n")
     }
 
+    /// Claude Code `~/.claude/settings.json` 受管 PreToolUse Hook：非 RDMA 不碰、RDMA 写入且保留其它设置、
+    /// 幂等、卸载摘除、损坏 JSON 不动、符号链接保留。
+    func testComputeDockRulesMaintainClaudePreToolUseHook() throws {
+        try makeToolDirectory(.claude)
+        try installer().install(target: .claude)
+        let settingsFile = try XCTUnwrap(SkillTarget.claude.claudeSettingsFileURL(homeDirectoryURL: home))
+        let initialJSON = """
+        {
+          "theme": "auto",
+          "hooks": {
+            "PreToolUse": [
+              {
+                "matcher": "Edit",
+                "hooks": [
+                  { "type": "command", "command": "echo keep" }
+                ]
+              }
+            ]
+          }
+        }
+        """
+        try initialJSON.write(to: settingsFile, atomically: true, encoding: .utf8)
+
+        let rules = computeDockRulesInstaller()
+        rules.reconcileAll(rdmaEligible: false)
+        XCTAssertEqual(try String(contentsOf: settingsFile, encoding: .utf8), initialJSON, "非 RDMA 不改 settings.json")
+
+        rules.reconcileAll(rdmaEligible: true)
+        let afterEnable = try String(contentsOf: settingsFile, encoding: .utf8)
+        XCTAssertTrue(afterEnable.contains(ComputeDockRulesInstaller.claudeHookCommand))
+        XCTAssertTrue(afterEnable.contains("echo keep"))
+        XCTAssertTrue(afterEnable.contains("\"theme\""))
+
+        // 幂等：重复对齐字节不变
+        rules.reconcileAll(rdmaEligible: true)
+        XCTAssertEqual(try String(contentsOf: settingsFile, encoding: .utf8), afterEnable)
+
+        // 卸载技能：只摘除受管 Hook，保留用户原有 Hook 与其它字段
+        try rules.remove(target: .claude)
+        let afterRemove = try String(contentsOf: settingsFile, encoding: .utf8)
+        XCTAssertFalse(afterRemove.contains(ComputeDockRulesInstaller.claudeHookMarker))
+        XCTAssertTrue(afterRemove.contains("echo keep"))
+        XCTAssertTrue(afterRemove.contains("\"theme\""))
+
+        // 损坏 JSON 一律不动
+        let malformed = Data("{ broken json\n".utf8)
+        try malformed.write(to: settingsFile)
+        rules.reconcileAll(rdmaEligible: true)
+        XCTAssertEqual(try Data(contentsOf: settingsFile), malformed)
+        XCTAssertNil(ComputeDockRulesInstaller.upsertingClaudeHook(into: "[1, 2, 3]"))
+        XCTAssertNil(ComputeDockRulesInstaller.removingClaudeHook(from: "{\"hooks\": \"bad\"}"))
+    }
+
 }
