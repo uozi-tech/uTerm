@@ -462,6 +462,15 @@ final class ConsoleChatDocumentTests: XCTestCase {
 
     // MARK: 你的消息下面那一行重用
 
+    /// 逐个像素比的两边都用它开窗：窗口自己先显示过一次，再放内容。还没显示过的窗口里第一次画着色的系统图标（排着的那一行的
+    /// 沙漏），颜色的取整和显示过的差 1 级（在外接的 DELL U2720Q 上量到的），画好的那张还一直留着：内容一样也比不相等。
+    private func settledWindow(_ content: NSView) -> NSWindow {
+        let window = ProbeWindow.make(contentRect: content.frame, placement: .transparentOnScreen)
+        window.displayIfNeeded()
+        window.contentView = content
+        return window
+    }
+
     /// 每条的时间、回执、「已编辑」都不一样的几十条，直接交给文档（不经 hub，回执能写死）。
     private func mountFooters(_ count: Int) -> (host: NSView, items: [ConsoleChatItem], hub: ConsoleChatHub) {
         let hub = makeHub()
@@ -480,7 +489,7 @@ final class ConsoleChatDocumentTests: XCTestCase {
             transcript: feed, style: .console, behavior: .chat(followTolerance: AgentScrollPolicy.bottomTolerance),
             control: AgentTranscriptMetalControl()))
         host.frame = NSRect(x: 0, y: 0, width: 760, height: 320)
-        windows.append(ProbeWindow.make(contentRect: host.frame, contentView: host, placement: .transparentOnScreen))
+        windows.append(settledWindow(host))
         return (host, items, hub)
     }
 
@@ -497,7 +506,7 @@ final class ConsoleChatDocumentTests: XCTestCase {
         let host = NSHostingView(rootView: ConsoleChatSlots.content(id, item: item, hub: hub, answers: ConsolePlanAnswers()) { _ in }
             .frame(width: size.width, height: size.height, alignment: .topLeading))
         host.frame = NSRect(origin: .zero, size: size)
-        let window = ProbeWindow.make(contentRect: host.frame, contentView: host, placement: .transparentOnScreen)
+        let window = settledWindow(host)
         defer { window.orderOut(nil) }
         return try picture(host)
     }
