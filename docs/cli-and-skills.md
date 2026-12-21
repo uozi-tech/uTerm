@@ -632,14 +632,14 @@ utermctl ─▶ ControlHandler+MacScreen ─▶ ControlScreenGrants.authorize（
                 │                          └▶ ControlMacScreens（每台 Mac 一个屏幕会话，记坐标基准）
                 ▼
        RemoteMacClient.openComputerUse / performComputerUse ──70/72 ▶ 被控端 RemoteHostConnection
-                                                              ◀ 71/73 ─ RemoteComputerUseSession（采集 + 注入，指示条）
+                                                              ◀ 71/73 ─ RemoteComputerUseSession（采集 + 注入，菜单栏提示）
 ```
 
 - **门禁只有一道**：`ControlScreenGrants`（内存里，键是被控 Mac 的设备 ID，绑定批准时的调用方进程 pid + 启动时刻）。
   不受「允许执行命令与写入」管，没有设置开关、没有「总是允许」，命令行没有能代替点击的参数。调用方从
   `LOCAL_PEERPID`（`ControlServer.peerPID`）往上找第一个不是 shell / `utermctl` / 脚本解释器的祖先进程
   （`ControlScreenCallerResolver`）；`--agent` / `UTERM_AGENT_NAME` 只作面板上的「自称」。结束：调用方退出、
-  闲置 15 分钟、`mac-release`、两头指示条上的「停止」。等批复期间服务端往连接上写
+  闲置 15 分钟、`mac-release`、主控端指示条或被控端菜单栏图标里的「停止」。等批复期间服务端往连接上写
   `{"event":"notice","notice":"awaiting_approval"}`（`ControlRequestContext.postNotice`），客户端打到 stderr。
 - **坐标**：线上是 0…1 的归一化坐标（左上为原点）；像素只在主控端出现。`ControlMacScreens` 记每台 Mac 最近一次
   **整屏**截图的像素尺寸，`mac-act` 的像素按它换算（`RemoteComputerUseGeometry`）；带 `region` 的截图不改基准。
@@ -650,7 +650,7 @@ utermctl ─▶ ControlHandler+MacScreen ─▶ ControlScreenGrants.authorize（
   屏上有系统隐私授权框（`UserNotificationCenter` 弹的 TCC 框）时输入动作回 `consent_prompt`、附框的截图；`ControlMacScreens`
   收到后经 `ControlScreenGrants.confirm` 在同一个面板上问人这一个动作（服务端提示行 `awaiting_consent`），批了带
   `consentConfirmed` 重发，拒绝回 `consent_denied`，不缓存。
-- **共存**：屏幕会话不是 `desktopViewer`，人的远程桌面照常；被控端的指示条每个程序会话一条
+- **共存**：屏幕会话不是 `desktopViewer`，人的远程桌面照常；被控端菜单栏图标（`RemoteDesktopIndicator`）里每个程序会话一组
   （`RemoteHostServer.agentViewers`，远控进程经 XPC 状态 `agentViewers` 镜像给 App）。
 - 用例：`RemoteComputerUseProtocolTests` / `GeometryTests` / `PlannerTests` / `SessionTests`、`ControlScreenGrantsTests`、
   `RemoteComputerUseEndToEndTests`（真链路 + 假审批）、`RemoteComputerUseAgentStateTests`、`ControlServerTests` 里的 peerPID / 提示行。

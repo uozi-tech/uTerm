@@ -4,18 +4,17 @@ import SwiftUI
 import XCTest
 @testable import uTerm
 
-/// 远程桌面指示条（屏幕顶部那条「×× 正在控制这台 Mac」）的阴影要在面板里淡完。
+/// 主控端浮动指示条（屏幕顶部那条「claude 正在操作「××」的屏幕 · 停止」）的阴影要在面板里淡完。
 ///
 /// 面板按内容大小定、本身透明无窗口阴影，阴影是 SwiftUI 画在内容里的。四周留白不够时，阴影会在
 /// 窗口边上被齐刷刷截断，看上去是胶囊外面套了个灰色矩形。这里把视图按面板的大小渲染出来，
-/// 量最外一圈像素的不透明度。
+/// 量最外一圈像素的不透明度。（被控端那条已改成菜单栏图标，见 `RemoteDesktopIndicatorMenuTests`。）
 @MainActor
-final class RemoteDesktopIndicatorRenderTests: XCTestCase {
+final class ControlScreenGrantIndicatorRenderTests: XCTestCase {
 
     func test_shadow_fades_out_before_the_panel_edge() throws {
-        let viewer = RemoteHostServer.DesktopViewer(connection: UUID(), channel: 1, deviceName: "iPhone",
-                                                    canControl: true, isControlling: true)
-        let host = NSHostingView(rootView: RemoteDesktopIndicatorView(viewer: viewer, onDisconnect: {}))
+        let item = ControlScreenGrantIndicatorView.Item(id: "mac", macName: "工作室 Mac", callerName: "claude")
+        let host = NSHostingView(rootView: ControlScreenGrantIndicatorView(items: [item], onStop: { _ in }))
         let size = host.fittingSize
         host.frame = NSRect(origin: .zero, size: size)
         let window = ProbeWindow.make(contentRect: host.frame, styleMask: [.borderless], contentView: host,

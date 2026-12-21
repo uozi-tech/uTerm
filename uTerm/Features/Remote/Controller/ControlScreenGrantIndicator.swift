@@ -4,7 +4,7 @@ import UDesignKit
 
 /// 本机命令行里的程序正操作着某台配对过的 Mac 的屏幕时，屏幕顶部正中常驻一条：「claude 正在操作「工作室 Mac」· 停止」。
 /// 每份授权一条。点「停止」立即结束那份授权（命令行正在等的那次回 `grant_stopped`，那台 Mac 上的提示条随之消失）。
-/// 和被控端的 `RemoteDesktopIndicator` 是同一种浮动面板，不抢焦点。
+/// 浮动面板，不抢焦点（被控端那头的提示在菜单栏里，见 `RemoteDesktopIndicator`）。
 @MainActor
 final class ControlScreenGrantIndicator {
     private let grants: ControlScreenGrants
@@ -59,7 +59,7 @@ final class ControlScreenGrantIndicator {
         panel.setContentSize(size)
         if let screen = NSScreen.main {
             let visible = screen.visibleFrame
-            let top = RemoteDesktopIndicatorView.shadowInsets.top
+            let top = ControlScreenGrantIndicatorView.shadowInsets.top
             panel.setFrameOrigin(NSPoint(x: visible.midX - size.width / 2, y: visible.maxY - size.height + top - 8))
         }
         panel.orderFrontRegardless()
@@ -96,6 +96,14 @@ struct ControlScreenGrantIndicatorView: View {
     let items: [Item]
     let onStop: (String) -> Void
 
+    static let shadowRadius: CGFloat = 12
+    static let shadowOffset: CGFloat = 4
+    /// 阴影要在面板里淡完：面板按内容大小定，四周不留够，阴影会在窗口边上被截成一个矩形。
+    /// 留 2.5 倍半径、再按偏移往下挪，最外一圈的不透明度才降到 1/255 以下（2 倍时还剩约 3/255，看得出来）。
+    static let shadowSpread = shadowRadius * 2.5
+    static let shadowInsets = EdgeInsets(top: shadowSpread - shadowOffset, leading: shadowSpread,
+                                         bottom: shadowSpread + shadowOffset, trailing: shadowSpread)
+
     var body: some View {
         VStack(spacing: 8) {
             ForEach(items) { item in
@@ -120,12 +128,12 @@ struct ControlScreenGrantIndicatorView: View {
                 .padding(.horizontal, 8)
                 .padding(.vertical, 6)
                 .background { Capsule().fill(UD.panel)
-                    .shadow(color: .black.opacity(0.16), radius: RemoteDesktopIndicatorView.shadowRadius,
-                            y: RemoteDesktopIndicatorView.shadowOffset) }
+                    .shadow(color: .black.opacity(0.16), radius: Self.shadowRadius,
+                            y: Self.shadowOffset) }
                 .fixedSize()
                 .help("本机的程序正在操作那台 Mac。点「停止」立即结束。")
             }
         }
-        .padding(RemoteDesktopIndicatorView.shadowInsets)
+        .padding(ControlScreenGrantIndicatorView.shadowInsets)
     }
 }

@@ -126,8 +126,8 @@ final class RemoteDesktopWatchTests: XCTestCase {
         let viewer = try XCTUnwrap(rig.server.desktopViewer)
         XCTAssertTrue(viewer.isWatching)
         XCTAssertFalse(viewer.canControl)
-        XCTAssertEqual(RemoteDesktopIndicatorView.title(viewer),
-                       String(localized: "\(viewer.deviceName) 正在观看这台 Mac"), "被控端指示条写「正在观看」")
+        XCTAssertEqual(RemoteDesktopIndicator.title(viewer),
+                       String(localized: "\(viewer.deviceName) 正在观看这台 Mac"), "被控端菜单栏提示写「正在观看」")
         XCTAssertTrue(rig.mac.independentInputs.isEmpty, "没建注入器")
 
         let canvas = RemoteDesktopCanvasNSView(session: session)
@@ -198,7 +198,7 @@ final class RemoteDesktopWatchTests: XCTestCase {
         XCTAssertEqual(presses, [true, false], "\(rig.mac.injector.all)")
         let controlling = await waitUntil { rig.server.desktopViewer?.isControlling == true }
         XCTAssertTrue(controlling)
-        XCTAssertEqual(RemoteDesktopIndicatorView.title(try XCTUnwrap(rig.server.desktopViewer)),
+        XCTAssertEqual(RemoteDesktopIndicator.title(try XCTUnwrap(rig.server.desktopViewer)),
                        String(localized: "\(viewer.deviceName) 正在控制这台 Mac"))
     }
 
