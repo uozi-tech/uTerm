@@ -160,6 +160,23 @@ UTERM_CONTROL_SOCKET="$HOME/Library/Containers/com.uozi.uTerm/Data/Library/Appli
 的 `sudo -n` 仍要密码（`-k` 不留时间戳）。实测发现 sudo-rs 会给 `-p` 的提示加外壳，已在 `scrub`
 里去掉并复验。**没在真机上测**：密码错误（只有单测）、传统 sudo、密钥登录主机单独填的 sudo 密码。
 
+Provider 的目标同样可以 `--sudo`（`ControlHandler.requireSudoGrant` / `sudoMode(for:_:)` 按 `ControlHost` 分开）。
+通道是协议第 12 节的 `exec-v1`：`start` 带 `stdin: true`，密码作为二进制消息送一行，随后 `{"t":"eof"}`
+（`ProviderExecChannel.execStreaming(_:stdin:onOutput:)`）；命令由目标账户的登录 shell 以 `-c` 执行，`sudo -S` 读到的
+就是这一行，计划、看门狗、`scrub` 与拒绝判定和 SSH 完全同一套。授权与密码不放 `CLISudoGrants` / `KeychainStore`，
+而是跟着 Provider 账户存（`ProviderSudoSettings`，`ProviderAccountStore` 的 `elevation.<账户 id>` 一条，只存本机钥匙串、
+不同步；和账户的其余条目不同，它是 `WhenUnlockedThisDeviceOnly`，同 SSH 主机的密码只在解锁时读得出来）：`granted`（打开了的目标的 `ProviderHostID`）、`passwords`（目标自己的）、`sharedPassword`（账户的默认）。
+原因：主机编号由 Provider 地址与目标 id 算出，移除 Provider 再添加回来编号不变，放在 `UserDefaults` 里的授权会悄悄
+回来；跟着账户存，`ProviderAccountStore.remove` 一次删干净。用哪个密码：目标自己的 → 账户的默认 → `sudo -n`
+（Provider 没有「登录密码」可退）。默认密码只给已经打开授权的目标用，授权仍一个目标一个目标地开：Provider 以后新列出
+的目标不会因为有默认密码就能被命令行 sudo。钥匙串读不出来时 `hosts` 的 `cliSudo` 按 false，`run` 报
+`sudo_password_unavailable`（`run-many` 的整批预检不拦它，逐台准备时这一台失败），不当成「没授权」也不退到 `sudo -n`。
+界面：目标卡片右键「命令行自动 sudo…」、管理 Provider 里账户的「…」→「默认 sudo 密码…」（`ProviderSudoForm`，只在 Mac 上）。
+拒绝 / 要密码时的提示指向 Provider 页而不是主机编辑表单（`RunTarget.isProvider`）。
+单测：`ControlProviderHostsTests`（假连接池记下每次执行的命令与标准输入：密码走标准输入、没授权不建连、`sudo -n`、
+默认与覆盖、与 SSH 主机混跑、整批拒绝、`quick-run`、二次提示判拒绝并杀进程组、钥匙串读不出只算这一台）、
+`ProviderSudoSettingsTests`（存取、随账户删除、读不出时抛错、坏了能覆盖）。**没有对真 Provider 测过**（2026-12-21）。
+
 ### 不做的（明确拒绝，不留后门）
 
 - 导出私钥 / 密码 / 口令：协议里根本没有这些字段。
@@ -321,8 +338,8 @@ accept 时按总数 16 收）：读完请求、知道是 `sftp-get` / `sftp-put`
   `device_locked`（`ProviderError.deviceLocked`，令牌不动、不自动重试，解锁后照常；和要重新授权的 `auth_failed` 分开，
   和远程 Mac 锁屏的 `screen_locked` 也不是一回事）。缺通道：没有 `exec` / `terminal` 回 `host_sftp_only`，没有 `files` 回
   `invalid_request`。
-- **只有 SSH 才有的**（`ControlSSHOnly`）：`host-key` / `trust`（没有主机密钥）、`forward add`、`--sudo`（`sudo_not_enabled`）、
-  `relay import`、当跳板机，一律回一句清楚的「不支持」，不建连。
+- **只有 SSH 才有的**（`ControlSSHOnly`）：`host-key` / `trust`（没有主机密钥）、`forward add`、`relay import`、当跳板机，
+  一律回一句清楚的「不支持」，不建连。`--sudo` 两种都支持，Provider 目标的授权与密码见上文「`--sudo`」一节。
 - **`mac` 组**：`kind: mac` 且有 `files` 或 `exec` 的目标也列在 `macs` 里（`role: provider`，不会被算力底座的自动发现当成
   `host`），`--mac` 与配对过的 Mac、主控设备混合解析（`providerMac`）。执行器 `ControlProviderFiles` 收的就是
   `RemoteFileRequest`，套进 `RemoteMacFileProvider(send:)`，`performMac` 一行不改：SFTP 能做的用 SFTP（lstat、符号链接、改时间、

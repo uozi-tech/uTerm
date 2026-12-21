@@ -281,7 +281,8 @@ nonisolated public struct ControlRequest: Codable, Sendable, Equatable {
     /// `run*` 的**静默**超时：连续这么多秒没有任何输出才判定卡住并终止。
     public var timeoutSeconds: Int?
     /// `run` / `run-many` / `quick-run`：用 sudo 跑。密码由 uTerm 从钥匙串取、只经 exec 通道的标准输入送出，
-    /// 调用方拿不到；每台主机要在界面里打开「命令行自动 sudo」（`CLISudoGrants`）。
+    /// 调用方拿不到；每台主机要在界面里打开「命令行自动 sudo」（SSH 主机 `CLISudoGrants`，Provider 目标
+    /// `ProviderSudoSettings`）。
     public var sudo: Bool?
     /// `run*` 的总时长上限（兜底，防 `tail -f` 这类永不静默的命令一直占着名额）。
     public var maxDurationSeconds: Int?

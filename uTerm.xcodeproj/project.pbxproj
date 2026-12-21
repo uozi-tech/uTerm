@@ -368,6 +368,7 @@
 				Features/Provider/Mac/ProviderFilesWindow.swift,
 				Features/Provider/Mac/ProviderPane.swift,
 				Features/Provider/Mac/ProviderSettingsGroup.swift,
+				Features/Provider/Mac/ProviderSudoForm.swift,
 				Features/Provider/Mac/ProviderViewerWindow.swift,
 				Features/Remote/Agent/RemoteForwardedSessions.swift,
 				Features/Remote/Agent/RemoteHostAgentProtocol.swift,

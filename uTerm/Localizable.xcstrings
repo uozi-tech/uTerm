@@ -4755,6 +4755,112 @@
         }
       }
     },
+    "「%@」（Provider「%@」）没有允许命令行自动 sudo。请让用户在 uTerm 的 Provider 页里右键这个目标，选「命令行自动 sudo…」打开；或者改用 `utermctl terminal open -H %@ -- sudo …`，让用户在终端里自己输密码。" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "«%1$@» (Provider «%2$@») لا يسمح بـ sudo التلقائي من سطر الأوامر. اطلب من المستخدم النقر بزر الماوس الأيمن على هذا الهدف في صفحة Provider في uTerm وتشغيله من «sudo التلقائي من سطر الأوامر…»، أو استخدم بدلًا من ذلك `utermctl terminal open -H %3$@ -- sudo …` ليكتب المستخدم كلمة المرور في الطرفية بنفسه."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "„%1$@“ (Provider „%2$@“) erlaubt kein automatisches sudo per Befehlszeile. Bitte den Benutzer, dieses Ziel in uTerm auf der Provider-Seite mit der rechten Maustaste anzuklicken und es unter „Automatisches sudo per Befehlszeile…“ einzuschalten, oder verwende stattdessen `utermctl terminal open -H %3$@ -- sudo …`, damit der Benutzer das Passwort selbst im Terminal eingibt."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%1$@” (Provider “%2$@”) doesn't allow command-line sudo. Ask the user to right-click this target on the Provider page in uTerm and turn it on under “Command-Line sudo…”, or use `utermctl terminal open -H %3$@ -- sudo …` instead so the user types the password in the terminal."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%1$@” (Provider “%2$@”) no permite sudo automático desde la línea de comandos. Pide al usuario que haga clic derecho en este destino en la página Provider de uTerm y lo active en “sudo automático desde la línea de comandos…”, o usa en su lugar `utermctl terminal open -H %3$@ -- sudo …` para que el usuario escriba la contraseña en el terminal."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "« %1$@ » (Provider « %2$@ ») n’autorise pas sudo automatique en ligne de commande. Demandez à l’utilisateur de faire un clic droit sur cette cible dans la page Provider de uTerm et de l’activer dans « sudo automatique en ligne de commande… », ou utilisez plutôt `utermctl terminal open -H %3$@ -- sudo …` pour que l’utilisateur saisisse lui-même le mot de passe dans le terminal."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%1$@” (Provider “%2$@”) non consente sudo automatico da riga di comando. Chiedi all’utente di fare clic destro su questa destinazione nella pagina Provider di uTerm e attivarlo da “sudo automatico da riga di comando…”, oppure usa `utermctl terminal open -H %3$@ -- sudo …` così che l’utente inserisca la password nel terminale."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "「%1$@」（Provider「%2$@」）ではコマンドラインの自動 sudo が許可されていません。ユーザに uTerm の Provider ページでこのターゲットを右クリックし、「コマンドラインの自動 sudo…」からオンにしてもらうか、代わりに `utermctl terminal open -H %3$@ -- sudo …` を使い、ユーザにターミナルでパスワードを入力してもらってください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "‘%1$@’(Provider ‘%2$@’)은(는) 명령줄 자동 sudo를 허용하지 않습니다. 사용자가 uTerm의 Provider 페이지에서 이 대상을 오른쪽 클릭해 ‘명령줄 자동 sudo…’에서 켜도록 하거나, 대신 `utermctl terminal open -H %3$@ -- sudo …`를 사용해 사용자가 터미널에서 직접 비밀번호를 입력하게 하십시오."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%1$@” (Provider “%2$@”) staat geen automatische sudo via opdrachtregel toe. Vraag de gebruiker om op de Provider-pagina in uTerm met de rechtermuisknop op dit doel te klikken en het aan te zetten onder “Automatische sudo via opdrachtregel…”, of gebruik in plaats daarvan `utermctl terminal open -H %3$@ -- sudo …` zodat de gebruiker het wachtwoord zelf in de terminal typt."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "„%1$@” (Provider „%2$@”) nie zezwala na automatyczne sudo z wiersza poleceń. Poproś użytkownika, aby kliknął ten cel prawym przyciskiem na stronie Provider w uTerm i włączył je w „Automatyczne sudo z wiersza poleceń…”, albo użyj zamiast tego `utermctl terminal open -H %3$@ -- sudo …`, aby użytkownik sam wpisał hasło w terminalu."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%1$@” (Provider “%2$@”) não permite sudo automático pela linha de comando. Peça ao usuário para clicar com o botão direito neste destino na página Provider do uTerm e ativá-lo em “sudo automático pela linha de comando…”, ou use `utermctl terminal open -H %3$@ -- sudo …` para que o usuário digite a senha no terminal."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "«%1$@» (Provider «%2$@») не разрешает автоматический sudo из командной строки. Попросите пользователя щёлкнуть эту цель правой кнопкой на странице Provider в uTerm и включить его в «Автоматический sudo из командной строки…» или вместо этого используйте `utermctl terminal open -H %3$@ -- sudo …`, чтобы пользователь сам ввёл пароль в терминале."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "”%1$@” (Provider ”%2$@”) tillåter inte automatisk sudo från kommandoraden. Be användaren högerklicka på målet på Provider-sidan i uTerm och slå på det under ”Automatisk sudo från kommandoraden…”, eller använd i stället `utermctl terminal open -H %3$@ -- sudo …` så att användaren själv skriver lösenordet i terminalen."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%1$@” (Provider “%2$@”) komut satırından otomatik sudo’ya izin vermiyor. Kullanıcıdan uTerm’deki Provider sayfasında bu hedefe sağ tıklayıp “Komut Satırından Otomatik sudo…” altında açmasını isteyin ya da bunun yerine `utermctl terminal open -H %3$@ -- sudo …` kullanarak parolayı kullanıcının terminalde kendisinin girmesini sağlayın."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "«%1$@» (Provider «%2$@») не дозволяє автоматичний sudo з командного рядка. Попросіть користувача клацнути цю ціль правою кнопкою на сторінці Provider в uTerm і ввімкнути його в «Автоматичний sudo з командного рядка…» або натомість використайте `utermctl terminal open -H %3$@ -- sudo …`, щоб користувач сам ввів пароль у терміналі."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%1$@” (Provider “%2$@”) không cho phép sudo tự động từ dòng lệnh. Hãy nhờ người dùng nhấp chuột phải vào mục tiêu này trong trang Provider của uTerm và bật trong “sudo tự động từ dòng lệnh…”, hoặc dùng `utermctl terminal open -H %3$@ -- sudo …` để người dùng tự nhập mật khẩu trong terminal."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "「%1$@」（Provider「%2$@」）沒有允許命令列自動 sudo。請讓使用者在 uTerm 的 Provider 頁面右鍵點按這個目標，選「命令列自動 sudo…」開啟；或者改用 `utermctl terminal open -H %3$@ -- sudo …`，讓使用者在終端機裡自己輸入密碼。"
+          }
+        }
+      }
+    },
     "「%@」（Provider「%@」）没有开放命令通道，不能用 run 跑命令。%@" : {
       "localizations" : {
         "ar" : {
@@ -9332,6 +9438,112 @@
         }
       }
     },
+    "「%@」拒绝了 uTerm 保存的 sudo 密码，命令没有执行。请让用户在 uTerm 的 Provider 页里右键这个目标，在「命令行自动 sudo…」里核对 sudo 密码（没填时用的是这个 Provider 的默认 sudo 密码）。" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "رفض «%@» كلمة مرور sudo المحفوظة في uTerm، ولم يُشغَّل الأمر. اطلب من المستخدم النقر بزر الماوس الأيمن على هذا الهدف في صفحة Provider في uTerm والتحقق من كلمة مرور sudo في «sudo التلقائي من سطر الأوامر…» (تُستخدم كلمة مرور sudo الافتراضية لهذا الـ Provider إذا كانت فارغة)."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "„%@“ hat das in uTerm gespeicherte sudo-Passwort abgelehnt; der Befehl wurde nicht ausgeführt. Bitte den Benutzer, dieses Ziel in uTerm auf der Provider-Seite mit der rechten Maustaste anzuklicken und unter „Automatisches sudo per Befehlszeile…“ das sudo-Passwort zu prüfen (ist es leer, wird das Standard-sudo-Passwort dieses Providers verwendet)."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%@” rejected the sudo password saved in uTerm; the command was not run. Ask the user to right-click this target on the Provider page in uTerm and check the sudo password under “Command-Line sudo…” (this Provider's default sudo password is used when it's blank)."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%@” rechazó la contraseña de sudo guardada en uTerm; el comando no se ejecutó. Pide al usuario que haga clic derecho en este destino en la página Provider de uTerm y revise la contraseña de sudo en “sudo automático desde la línea de comandos…” (si está en blanco se usa la contraseña de sudo predeterminada de este Provider)."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "« %@ » a refusé le mot de passe sudo enregistré dans uTerm ; la commande n’a pas été exécutée. Demandez à l’utilisateur de faire un clic droit sur cette cible dans la page Provider de uTerm et de vérifier le mot de passe sudo dans « sudo automatique en ligne de commande… » (vide, c’est le mot de passe sudo par défaut de ce Provider qui est utilisé)."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%@” ha rifiutato la password di sudo salvata in uTerm; il comando non è stato eseguito. Chiedi all’utente di fare clic destro su questa destinazione nella pagina Provider di uTerm e controllare la password di sudo in “sudo automatico da riga di comando…” (se vuota si usa la password di sudo predefinita di questo Provider)."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "「%@」は uTerm に保存された sudo パスワードを拒否しました。コマンドは実行されていません。ユーザに uTerm の Provider ページでこのターゲットを右クリックし、「コマンドラインの自動 sudo…」で sudo パスワードを確認してもらってください（空欄の場合はこの Provider のデフォルトの sudo パスワードが使われます）。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "‘%@’이(가) uTerm에 저장된 sudo 비밀번호를 거부해 명령이 실행되지 않았습니다. 사용자가 uTerm의 Provider 페이지에서 이 대상을 오른쪽 클릭해 ‘명령줄 자동 sudo…’에서 sudo 비밀번호를 확인하도록 하십시오(비어 있으면 이 Provider의 기본 sudo 비밀번호를 사용합니다)."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%@” heeft het in uTerm bewaarde sudo-wachtwoord geweigerd; de opdracht is niet uitgevoerd. Vraag de gebruiker om op de Provider-pagina in uTerm met de rechtermuisknop op dit doel te klikken en het sudo-wachtwoord te controleren onder “Automatische sudo via opdrachtregel…” (leeg betekent dat het standaard sudo-wachtwoord van deze Provider wordt gebruikt)."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "„%@” odrzucił hasło sudo zapisane w uTerm; polecenie nie zostało uruchomione. Poproś użytkownika, aby kliknął ten cel prawym przyciskiem na stronie Provider w uTerm i sprawdził hasło sudo w „Automatyczne sudo z wiersza poleceń…” (gdy jest puste, używane jest domyślne hasło sudo tej usługi Provider)."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%@” rejeitou a senha do sudo salva no uTerm; o comando não foi executado. Peça ao usuário para clicar com o botão direito neste destino na página Provider do uTerm e conferir a senha do sudo em “sudo automático pela linha de comando…” (em branco, usa-se a senha do sudo padrão deste Provider)."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "«%@» отклонил пароль sudo, сохранённый в uTerm; команда не выполнена. Попросите пользователя щёлкнуть эту цель правой кнопкой на странице Provider в uTerm и проверить пароль sudo в «Автоматический sudo из командной строки…» (если поле пустое, используется пароль sudo по умолчанию для этого Provider)."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "”%@” avvisade sudo-lösenordet som sparats i uTerm; kommandot kördes inte. Be användaren högerklicka på målet på Provider-sidan i uTerm och kontrollera sudo-lösenordet under ”Automatisk sudo från kommandoraden…” (om det är tomt används standardlösenordet för sudo för denna Provider)."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%@”, uTerm’de kayıtlı sudo parolasını reddetti; komut çalıştırılmadı. Kullanıcıdan uTerm’deki Provider sayfasında bu hedefe sağ tıklayıp “Komut Satırından Otomatik sudo…” altında sudo parolasını kontrol etmesini isteyin (boşsa bu Provider’ın varsayılan sudo parolası kullanılır)."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "«%@» відхилив пароль sudo, збережений в uTerm; команду не виконано. Попросіть користувача клацнути цю ціль правою кнопкою на сторінці Provider в uTerm і перевірити пароль sudo в «Автоматичний sudo з командного рядка…» (якщо поле порожнє, використовується типовий пароль sudo цього Provider)."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%@” đã từ chối mật khẩu sudo lưu trong uTerm; lệnh chưa được chạy. Hãy nhờ người dùng nhấp chuột phải vào mục tiêu này trong trang Provider của uTerm và kiểm tra mật khẩu sudo trong “sudo tự động từ dòng lệnh…” (nếu để trống thì dùng mật khẩu sudo mặc định của Provider này)."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "「%@」拒絕了 uTerm 儲存的 sudo 密碼，指令沒有執行。請讓使用者在 uTerm 的 Provider 頁面右鍵點按這個目標，在「命令列自動 sudo…」裡核對 sudo 密碼（沒填時用的是這個 Provider 的預設 sudo 密碼）。"
+          }
+        }
+      }
+    },
     "「%@」无结果" : {
       "localizations" : {
         "ar" : {
@@ -9757,6 +9969,7 @@
       }
     },
     "「%@」是 Provider「%@」的目标，暂不支持 --sudo。需要 sudo 时用 `utermctl terminal open -H %@ -- sudo …`，让用户在终端里自己输密码。" : {
+      "extractionState" : "stale",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
@@ -10495,6 +10708,112 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "「%@」現在可以連線這台 Mac。若不認識，請到「設定 › 遠端控制 › 已配對的裝置」裡撤銷它。"
+          }
+        }
+      }
+    },
+    "「%@」的 sudo 需要密码，但 uTerm 里没有可用的。请让用户在 uTerm 的 Provider 页里右键这个目标，在「命令行自动 sudo…」里填写 sudo 密码，或者给这个 Provider 设一个默认 sudo 密码。" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يحتاج sudo على «%@» إلى كلمة مرور، لكن لا توجد في uTerm كلمة مرور صالحة للاستخدام. اطلب من المستخدم النقر بزر الماوس الأيمن على هذا الهدف في صفحة Provider في uTerm وتعبئة كلمة مرور sudo في «sudo التلقائي من سطر الأوامر…»، أو تعيين كلمة مرور sudo افتراضية لهذا الـ Provider."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "sudo auf „%@“ benötigt ein Passwort, aber uTerm hat keines, das es verwenden kann. Bitte den Benutzer, dieses Ziel in uTerm auf der Provider-Seite mit der rechten Maustaste anzuklicken und unter „Automatisches sudo per Befehlszeile…“ das sudo-Passwort einzutragen oder für diesen Provider ein Standard-sudo-Passwort festzulegen."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "sudo on “%@” needs a password, but uTerm has none it can use. Ask the user to right-click this target on the Provider page in uTerm and fill in the sudo password under “Command-Line sudo…”, or set a default sudo password for this Provider."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "sudo en “%@” necesita una contraseña, pero uTerm no tiene ninguna que pueda usar. Pide al usuario que haga clic derecho en este destino en la página Provider de uTerm y escriba la contraseña de sudo en “sudo automático desde la línea de comandos…”, o que defina una contraseña de sudo predeterminada para este Provider."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "sudo sur « %@ » demande un mot de passe, mais uTerm n’en a aucun d’utilisable. Demandez à l’utilisateur de faire un clic droit sur cette cible dans la page Provider de uTerm et de saisir le mot de passe sudo dans « sudo automatique en ligne de commande… », ou de définir un mot de passe sudo par défaut pour ce Provider."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "sudo su “%@” richiede una password, ma uTerm non ne ha una utilizzabile. Chiedi all’utente di fare clic destro su questa destinazione nella pagina Provider di uTerm e inserire la password di sudo in “sudo automatico da riga di comando…”, oppure di impostare una password di sudo predefinita per questo Provider."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "「%@」の sudo にはパスワードが必要ですが、uTerm に使えるものがありません。ユーザに uTerm の Provider ページでこのターゲットを右クリックし、「コマンドラインの自動 sudo…」で sudo パスワードを入力してもらうか、この Provider にデフォルトの sudo パスワードを設定してもらってください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "‘%@’의 sudo에 비밀번호가 필요하지만 uTerm에 사용할 수 있는 비밀번호가 없습니다. 사용자가 uTerm의 Provider 페이지에서 이 대상을 오른쪽 클릭해 ‘명령줄 자동 sudo…’에서 sudo 비밀번호를 입력하거나, 이 Provider의 기본 sudo 비밀번호를 설정하도록 하십시오."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "sudo op “%@” vraagt om een wachtwoord, maar uTerm heeft er geen dat het kan gebruiken. Vraag de gebruiker om op de Provider-pagina in uTerm met de rechtermuisknop op dit doel te klikken en het sudo-wachtwoord in te vullen onder “Automatische sudo via opdrachtregel…”, of een standaard sudo-wachtwoord voor deze Provider in te stellen."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "sudo na „%@” wymaga hasła, ale uTerm nie ma żadnego, którego mógłby użyć. Poproś użytkownika, aby kliknął ten cel prawym przyciskiem na stronie Provider w uTerm i wpisał hasło sudo w „Automatyczne sudo z wiersza poleceń…” albo ustawił domyślne hasło sudo dla tej usługi Provider."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O sudo em “%@” precisa de senha, mas o uTerm não tem nenhuma que possa usar. Peça ao usuário para clicar com o botão direito neste destino na página Provider do uTerm e preencher a senha do sudo em “sudo automático pela linha de comando…”, ou definir uma senha do sudo padrão para este Provider."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "sudo на «%@» требует пароль, но в uTerm нет подходящего. Попросите пользователя щёлкнуть эту цель правой кнопкой на странице Provider в uTerm и ввести пароль sudo в «Автоматический sudo из командной строки…» или задать для этого Provider пароль sudo по умолчанию."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "sudo på ”%@” kräver ett lösenord, men uTerm har inget som kan användas. Be användaren högerklicka på målet på Provider-sidan i uTerm och fylla i sudo-lösenordet under ”Automatisk sudo från kommandoraden…”, eller ange ett standardlösenord för sudo för denna Provider."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%@” üzerindeki sudo parola istiyor, ancak uTerm’de kullanılabilecek bir parola yok. Kullanıcıdan uTerm’deki Provider sayfasında bu hedefe sağ tıklayıp “Komut Satırından Otomatik sudo…” altında sudo parolasını girmesini ya da bu Provider için varsayılan bir sudo parolası belirlemesini isteyin."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "sudo на «%@» потребує пароль, але в uTerm немає придатного. Попросіть користувача клацнути цю ціль правою кнопкою на сторінці Provider в uTerm і ввести пароль sudo в «Автоматичний sudo з командного рядка…» або задати для цього Provider типовий пароль sudo."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "sudo trên “%@” cần mật khẩu, nhưng uTerm không có mật khẩu nào dùng được. Hãy nhờ người dùng nhấp chuột phải vào mục tiêu này trong trang Provider của uTerm và nhập mật khẩu sudo trong “sudo tự động từ dòng lệnh…”, hoặc đặt mật khẩu sudo mặc định cho Provider này."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "「%@」的 sudo 需要密碼，但 uTerm 裡沒有可用的。請讓使用者在 uTerm 的 Provider 頁面右鍵點按這個目標，在「命令列自動 sudo…」裡填寫 sudo 密碼，或者給這個 Provider 設定一個預設 sudo 密碼。"
           }
         }
       }
@@ -121944,6 +122263,112 @@
         }
       }
     },
+    "允许命令行（utermctl run --sudo）在这个目标上用 sudo 执行命令，密码由 uTerm 自动输入，不会交给调用方。只对这台 Mac 生效。" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يسمح لسطر الأوامر (utermctl run --sudo) بتشغيل الأوامر باستخدام sudo على هذا الهدف. يُدخل uTerm كلمة المرور بنفسه ولا يسلّمها أبدًا للجهة المستدعية. ينطبق على هذا الـ Mac فقط."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Erlaubt der Befehlszeile (utermctl run --sudo), auf diesem Ziel Befehle mit sudo auszuführen. uTerm gibt das Passwort selbst ein und gibt es nie an den Aufrufer weiter. Gilt nur für diesen Mac."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lets the command line (utermctl run --sudo) run commands with sudo on this target. uTerm types the password itself and never hands it to the caller. Applies to this Mac only."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Permite que la línea de comandos (utermctl run --sudo) ejecute comandos con sudo en este destino. uTerm escribe la contraseña por sí mismo y nunca se la entrega a quien llama. Solo se aplica a este Mac."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Permet à la ligne de commande (utermctl run --sudo) d’exécuter des commandes avec sudo sur cette cible. uTerm saisit lui-même le mot de passe et ne le transmet jamais à l’appelant. S’applique uniquement à ce Mac."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Consente alla riga di comando (utermctl run --sudo) di eseguire comandi con sudo su questa destinazione. uTerm inserisce da sé la password e non la passa mai al chiamante. Vale solo per questo Mac."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "コマンドライン（utermctl run --sudo）がこのターゲットで sudo を使ってコマンドを実行できるようにします。パスワードは uTerm が自動で入力し、呼び出し側には渡しません。この Mac でのみ有効です。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "명령줄(utermctl run --sudo)이 이 대상에서 sudo로 명령을 실행할 수 있게 합니다. 비밀번호는 uTerm이 직접 입력하며 호출한 쪽에는 전달하지 않습니다. 이 Mac에서만 적용됩니다."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Laat de opdrachtregel (utermctl run --sudo) opdrachten met sudo uitvoeren op dit doel. uTerm vult het wachtwoord zelf in en geeft het nooit aan de aanroeper. Geldt alleen voor deze Mac."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pozwala wierszowi poleceń (utermctl run --sudo) uruchamiać polecenia przez sudo na tym celu. uTerm sam wpisuje hasło i nigdy nie przekazuje go wywołującemu. Dotyczy tylko tego Maca."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Permite que a linha de comando (utermctl run --sudo) execute comandos com sudo neste destino. O uTerm digita a senha sozinho e nunca a entrega a quem chamou. Vale só para este Mac."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Разрешает командной строке (utermctl run --sudo) выполнять команды через sudo на этой цели. uTerm сам вводит пароль и никогда не передаёт его вызывающей стороне. Действует только на этом Mac."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Låter kommandoraden (utermctl run --sudo) köra kommandon med sudo på det här målet. uTerm fyller i lösenordet själv och lämnar det aldrig till anroparen. Gäller bara den här Macen."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Komut satırının (utermctl run --sudo) bu hedefte sudo ile komut çalıştırmasına izin verir. Parolayı uTerm kendisi girer ve çağırana asla vermez. Yalnızca bu Mac için geçerlidir."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Дозволяє командному рядку (utermctl run --sudo) виконувати команди через sudo на цій цілі. uTerm сам вводить пароль і ніколи не передає його стороні, що викликає. Діє лише на цьому Mac."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cho phép dòng lệnh (utermctl run --sudo) chạy lệnh bằng sudo trên mục tiêu này. uTerm tự nhập mật khẩu và không bao giờ giao nó cho bên gọi. Chỉ áp dụng cho máy Mac này."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "允許命令列（utermctl run --sudo）在這個目標上用 sudo 執行指令，密碼由 uTerm 自動輸入，不會交給呼叫方。只對這台 Mac 生效。"
+          }
+        }
+      }
+    },
     "允许命令行（utermctl run --sudo）在这台主机上用 sudo 执行命令，密码由 uTerm 自动输入，不会交给调用方。只对这台 Mac 生效。" : {
       "localizations" : {
         "ar" : {
@@ -159219,6 +159644,112 @@
         }
       }
     },
+    "可选，留空则用这个 Provider 的默认 sudo 密码" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "اختياري. إذا تُرك فارغًا تُستخدم كلمة مرور sudo الافتراضية لهذا الـ Provider."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Optional. Wenn leer, wird das Standard-sudo-Passwort dieses Providers verwendet."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Optional. If blank, this Provider's default sudo password is used."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Opcional. Si se deja en blanco, se usa la contraseña de sudo predeterminada de este Provider."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Facultatif. Si vide, le mot de passe sudo par défaut de ce Provider est utilisé."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Facoltativo. Se vuoto, si usa la password di sudo predefinita di questo Provider."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "任意。空欄ならこの Provider のデフォルトの sudo パスワードを使います"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "선택 사항. 비워 두면 이 Provider의 기본 sudo 비밀번호를 사용합니다"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Optioneel. Als dit leeg is, wordt het standaard sudo-wachtwoord van deze Provider gebruikt."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Opcjonalne. Jeśli puste, używane jest domyślne hasło sudo tej usługi Provider."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Opcional. Em branco, usa a senha do sudo padrão deste Provider."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Необязательно. Если пусто, используется пароль sudo по умолчанию для этого Provider."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Valfritt. Om tomt används standardlösenordet för sudo för denna Provider."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "İsteğe bağlı. Boş bırakılırsa bu Provider’ın varsayılan sudo parolası kullanılır."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Необов’язково. Якщо порожньо, використовується типовий пароль sudo цього Provider."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tùy chọn. Nếu để trống, dùng mật khẩu sudo mặc định của Provider này."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "選填，留空則用這個 Provider 的預設 sudo 密碼"
+          }
+        }
+      }
+    },
     "可选，留空走 Main Mode" : {
       "localizations" : {
         "ar" : {
@@ -169048,6 +169579,112 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "命令列自動 sudo"
+          }
+        }
+      }
+    },
+    "命令行自动 sudo…" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "sudo التلقائي من سطر الأوامر…"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Automatisches sudo per Befehlszeile…"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Command-Line sudo…"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "sudo automático desde la línea de comandos…"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "sudo automatique en ligne de commande…"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "sudo automatico da riga di comando…"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "コマンドラインの自動 sudo…"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "명령줄 자동 sudo…"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Automatische sudo via opdrachtregel…"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Automatyczne sudo z wiersza poleceń…"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "sudo automático pela linha de comando…"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Автоматический sudo из командной строки…"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Automatisk sudo från kommandoraden…"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Komut Satırından Otomatik sudo…"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Автоматичний sudo з командного рядка…"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "sudo tự động từ dòng lệnh…"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "命令列自動 sudo…"
           }
         }
       }
@@ -193049,6 +193686,112 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "密碼登入的主機不用 --key；要用金鑰登入就拿掉 --auth password"
+          }
+        }
+      }
+    },
+    "密码经 Provider 送到目标，Provider 的运营者看得到。只保存在这台 Mac 的钥匙串里。" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تصل كلمة المرور إلى الهدف عبر Provider، لذا يستطيع من يشغّل Provider رؤيتها. تُحفظ في سلسلة مفاتيح هذا الـ Mac فقط."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Das Passwort gelangt über den Provider zum Ziel, der Betreiber des Providers kann es also sehen. Es wird nur im Schlüsselbund dieses Macs gespeichert."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The password reaches the target through the Provider, so whoever runs the Provider can see it. It's stored only in this Mac's keychain."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La contraseña llega al destino a través del Provider, así que quien opera el Provider puede verla. Solo se guarda en el llavero de este Mac."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Le mot de passe atteint la cible via le Provider : l’exploitant du Provider peut donc le voir. Il est stocké uniquement dans le Trousseau de ce Mac."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La password arriva alla destinazione tramite il Provider, quindi chi gestisce il Provider può vederla. Viene salvata solo nel Portachiavi di questo Mac."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "パスワードは Provider を経由してターゲットに送られるため、Provider の運営者から見えます。この Mac のキーチェーンにのみ保存されます。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "비밀번호는 Provider를 거쳐 대상에 전달되므로 Provider 운영자가 볼 수 있습니다. 이 Mac의 키체인에만 저장됩니다."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Het wachtwoord bereikt het doel via de Provider, dus de beheerder van de Provider kan het zien. Het wordt alleen opgeslagen in de Sleutelhanger van deze Mac."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hasło trafia do celu przez usługę Provider, więc jej operator może je zobaczyć. Jest przechowywane wyłącznie w Pęku kluczy tego Maca."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A senha chega ao destino pelo Provider, então quem opera o Provider pode vê-la. Ela fica armazenada apenas nas Chaves deste Mac."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Пароль доходит до цели через Provider, поэтому владелец Provider может его увидеть. Он хранится только в Связке ключей этого Mac."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lösenordet når målet via Provider, så den som driver Provider kan se det. Det sparas bara i den här Macens nyckelring."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Parola hedefe Provider üzerinden ulaşır; bu yüzden Provider'ı işletenler onu görebilir. Yalnızca bu Mac’in Anahtar Zinciri’nde saklanır."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Пароль потрапляє до цілі через Provider, тож власник Provider може його побачити. Він зберігається лише у В'язці ключів цього Mac."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mật khẩu được gửi tới mục tiêu qua Provider, nên người vận hành Provider có thể thấy nó. Mật khẩu chỉ được lưu trong Chuỗi khóa của máy Mac này."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "密碼經 Provider 送到目標，Provider 的營運者看得到。只儲存在這台 Mac 的鑰匙圈裡。"
           }
         }
       }
@@ -239934,6 +240677,112 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "打開「啟用命令列介面」與「允許執行指令與寫入」，並給所用的 AI 工具安裝 uterm 技能"
+          }
+        }
+      }
+    },
+    "打开了「命令行自动 sudo」、又没有单独填 sudo 密码的目标用这个密码。每个目标仍要在 Provider 页里右键单独打开。" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تستخدم هذه الكلمةَ الأهدافُ التي شُغّل فيها «sudo التلقائي من سطر الأوامر» دون كلمة مرور sudo خاصة بها. لا يزال يجب تشغيل كل هدف على حدة بالنقر عليه بزر الماوس الأيمن في صفحة Provider."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wird von Zielen verwendet, bei denen „Automatisches sudo per Befehlszeile“ eingeschaltet ist, die aber kein eigenes sudo-Passwort haben. Jedes Ziel muss weiterhin einzeln über sein Kontextmenü auf der Provider-Seite eingeschaltet werden."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Used by targets that have “Command-Line sudo” turned on but no sudo password of their own. Each target still has to be turned on separately from its right-click menu on the Provider page."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lo usan los destinos que tienen activado “sudo automático desde la línea de comandos” pero no tienen contraseña de sudo propia. Cada destino debe seguir activándose por separado desde su menú contextual en la página Provider."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Utilisé par les cibles où « sudo automatique en ligne de commande » est activé mais qui n’ont pas leur propre mot de passe sudo. Chaque cible doit toujours être activée séparément depuis son menu contextuel dans la page Provider."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Usata dalle destinazioni con “sudo automatico da riga di comando” attivo ma senza una password di sudo propria. Ogni destinazione va comunque attivata singolarmente dal menu contestuale nella pagina Provider."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "「コマンドラインの自動 sudo」がオンで、個別の sudo パスワードが入力されていないターゲットはこのパスワードを使います。各ターゲットは引き続き Provider ページで右クリックして個別にオンにする必要があります。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "‘명령줄 자동 sudo’를 켰지만 따로 sudo 비밀번호를 입력하지 않은 대상은 이 비밀번호를 사용합니다. 각 대상은 여전히 Provider 페이지에서 오른쪽 클릭해 따로 켜야 합니다."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wordt gebruikt door doelen waarvoor “Automatische sudo via opdrachtregel” aan staat maar die geen eigen sudo-wachtwoord hebben. Elk doel moet nog steeds apart worden aangezet via het contextmenu op de Provider-pagina."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Używane przez cele, które mają włączone „Automatyczne sudo z wiersza poleceń”, ale nie mają własnego hasła sudo. Każdy cel nadal trzeba włączyć osobno z jego menu kontekstowego na stronie Provider."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Usada pelos destinos com “sudo automático pela linha de comando” ativado que não têm senha do sudo própria. Cada destino ainda precisa ser ativado separadamente pelo menu de contexto na página Provider."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Используется целями, у которых включён «Автоматический sudo из командной строки», но нет собственного пароля sudo. Каждую цель всё равно нужно включить отдельно через контекстное меню на странице Provider."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Används av mål där ”Automatisk sudo från kommandoraden” är på men som saknar eget sudo-lösenord. Varje mål måste fortfarande slås på separat via sin snabbmeny på Provider-sidan."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“Komut Satırından Otomatik sudo” açık olup kendi sudo parolası olmayan hedefler bu parolayı kullanır. Her hedefin yine de Provider sayfasında sağ tıklama menüsünden ayrı ayrı açılması gerekir."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Використовується цілями, у яких увімкнено «Автоматичний sudo з командного рядка», але немає власного пароля sudo. Кожну ціль однаково треба ввімкнути окремо через контекстне меню на сторінці Provider."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dùng cho các mục tiêu đã bật “sudo tự động từ dòng lệnh” nhưng chưa có mật khẩu sudo riêng. Mỗi mục tiêu vẫn phải được bật riêng từ menu chuột phải trong trang Provider."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "開啟了「命令列自動 sudo」、又沒有單獨填 sudo 密碼的目標會用這個密碼。每個目標仍要在 Provider 頁面右鍵點按，個別開啟。"
           }
         }
       }
@@ -394986,6 +395835,112 @@
         }
       }
     },
+    "读取钥匙串失败：%@" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تعذّرت قراءة سلسلة المفاتيح: %@"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Schlüsselbund konnte nicht gelesen werden: %@"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Couldn't read the keychain: %@"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se pudo leer el llavero: %@"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Impossible de lire le Trousseau : %@"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Impossibile leggere il Portachiavi: %@"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "キーチェーンを読み取れませんでした：%@"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "키체인을 읽지 못했습니다: %@"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kan de Sleutelhanger niet lezen: %@"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nie udało się odczytać Pęku kluczy: %@"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Não foi possível ler as Chaves: %@"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Не удалось прочитать Связку ключей: %@"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kunde inte läsa nyckelringen: %@"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Anahtar Zinciri okunamadı: %@"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Не вдалося прочитати В'язку ключів: %@"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Không đọc được Chuỗi khóa: %@"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "讀取鑰匙圈失敗：%@"
+          }
+        }
+      }
+    },
     "读本地文件失败" : {
       "localizations" : {
         "ar" : {
@@ -461996,6 +462951,218 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "預設"
+          }
+        }
+      }
+    },
+    "默认 sudo 密码" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "كلمة مرور sudo الافتراضية"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Standard-sudo-Passwort"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Default sudo Password"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Contraseña de sudo predeterminada"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mot de passe sudo par défaut"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Password di sudo predefinita"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "デフォルトの sudo パスワード"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "기본 sudo 비밀번호"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Standaard sudo-wachtwoord"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Domyślne hasło sudo"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Senha do sudo padrão"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Пароль sudo по умолчанию"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Standardlösenord för sudo"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Varsayılan sudo Parolası"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Типовий пароль sudo"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mật khẩu sudo mặc định"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "預設 sudo 密碼"
+          }
+        }
+      }
+    },
+    "默认 sudo 密码…" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "كلمة مرور sudo الافتراضية…"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Standard-sudo-Passwort…"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Default sudo Password…"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Contraseña de sudo predeterminada…"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mot de passe sudo par défaut…"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Password di sudo predefinita…"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "デフォルトの sudo パスワード…"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "기본 sudo 비밀번호…"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Standaard sudo-wachtwoord…"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Domyślne hasło sudo…"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Senha do sudo padrão…"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Пароль sudo по умолчанию…"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Standardlösenord för sudo…"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Varsayılan sudo Parolası…"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Типовий пароль sudo…"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mật khẩu sudo mặc định…"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "預設 sudo 密碼…"
           }
         }
       }

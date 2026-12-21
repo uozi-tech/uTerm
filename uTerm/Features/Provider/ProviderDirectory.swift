@@ -208,6 +208,18 @@ final class ProviderDirectory {
         reload()
     }
 
+    // MARK: - 命令行自动 sudo
+
+    /// 这个账户的「命令行自动 sudo」（`ProviderSudoSettings`）。读不出来时抛错。
+    func sudoSettings(for accountID: UUID) throws -> ProviderSudoSettings {
+        try store.sudoSettings(for: accountID)
+    }
+
+    /// 改这个账户的「命令行自动 sudo」。只有界面调：命令行没有能改它的动作。
+    func updateSudoSettings(for accountID: UUID, _ change: (inout ProviderSudoSettings) -> Void) throws {
+        try store.updateSudoSettings(for: accountID, change)
+    }
+
     // MARK: - 打开之前的本机验证
 
     /// 这个目标现在能不能打开：只看的不验；能控制的验一次，五分钟内不再验。设备上什么验证方式都没有时放行。

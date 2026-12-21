@@ -109,7 +109,8 @@ PATH 里那份是用户在设置里开了「同时链接到 ~/.local/bin」才�
 `awk` 能写文件），假的「只读模式」比没有更糟。所以哪怕只是想看看磁盘水位，也需要
 用户把第二个开关打开。碰到 `mutations_disabled` 就直说，不要试图用别的动作绕过去。
 
-`run --sudo` 在第二个开关之外还要**按主机**的授权：用户在 uTerm 里编辑那台主机、打开「命令行自动 sudo」。
+`run --sudo` 在第二个开关之外还要**按主机**的授权：用户在 uTerm 里编辑那台主机、打开「命令行自动 sudo」
+（Provider 的目标是在 Provider 页里右键它，选「命令行自动 sudo…」）。
 这个授权只在这台 Mac 上、不随 iCloud 同步，命令行没有能打开它的动作（见下文「用 sudo 跑」）。
 
 ## 主机怎么指定
@@ -130,7 +131,7 @@ PATH 里那份是用户在设置里开了「同时链接到 ~/.local/bin」才�
   终端注入对它一律返回 `host_sftp_only`。这是用户的定性，不要劝他改，也不要绕。
 - `jumpHost` 非空说明要经跳板机，首连更慢。
 - `cliConnected: true` 说明命令行这边已经握着连接，下一条命令会快。
-- `cliSudo: true` 说明用户允许命令行对这台主机 `run --sudo`；`false` 时别加 `--sudo`。
+- `cliSudo: true` 说明用户允许命令行对这台主机 `run --sudo`；`false` 时别加 `--sudo`。Provider 的目标也有这个字段。
 - `group` 是用户自己的分组名（如「生产」「测试」），在挑主机时比名字更能说明风险。
 
 ### Provider 的目标也是主机
@@ -149,8 +150,10 @@ PATH 里那份是用户在设置里开了「同时链接到 ~/.local/bin」才�
 和 SSH 主机不同的几处：
 
 - **没有主机密钥**：不会有 `host_key_unknown`，`host-key` / `trust` 对它回 `invalid_request`，不需要。
-- **不支持**端口转发、`--sudo`、部署中继、当跳板机（回 `invalid_request` / `sudo_not_enabled`，说的就是不支持，别绕）。
-  要 sudo 用 `terminal open -H <目标> -- sudo …` 让用户自己输密码。
+- **不支持**端口转发、部署中继、当跳板机（回 `invalid_request`，说的就是不支持，别绕）。
+- `--sudo` 照常可用（见「用 sudo 跑」），授权与密码在 uTerm 的 Provider 页里设：右键目标选「命令行自动 sudo…」；
+  一个 Provider 还可以有一个默认 sudo 密码（管理 Provider 里账户的「…」→「默认 sudo 密码…」），给没单独填密码的目标用。
+  授权仍是一个目标一个目标地开。
 - 用户打开了「控制前先验证」时，命令行第一次连一个目标会在这台 Mac 上弹出身份验证；用户取消回
   `authorization_denied`，**不要自动重试**，先问用户。
 - `sftp get` / `put` 最多同时用 4 条通道（Provider 保证的路数）；路数满了会少开几条接着传，一条都开不出来回
@@ -288,19 +291,21 @@ PATH 里那份是用户在设置里开了「同时链接到 ~/.local/bin」才�
 "$UTERMCTL" quick-run 重启服务 --sudo
 ```
 
-- **密码不经过你**：uTerm 从钥匙串取，只经 SSH 通道的标准输入送给 `sudo -S`，不进命令行（远端 `ps`
-  看不见）、不进响应。用哪个：用户在主机编辑里另填的「sudo 密码」优先；没填时密码登录的主机用登录密码；
+- **密码不经过你**：uTerm 从钥匙串取，只经 SSH 通道（Provider 的目标是它的命令通道）的标准输入送给 `sudo -S`，
+  不进命令行（远端 `ps` 看不见）、不进响应。用哪个：SSH 主机是用户在主机编辑里另填的「sudo 密码」优先，没填时
+  密码登录的主机用登录密码；Provider 的目标是它自己的 sudo 密码优先，没填时用这个 Provider 的默认 sudo 密码。
   都没有就跑 `sudo -n`，只有免密 sudo（或登录用户本来就是 root）能过。**不要**自己拼 `echo … | sudo -S`、
   也不要让用户把密码发到对话里。
 - 命令本身照常写，**不要再自己加 `sudo`**：uTerm 会包成 `sudo … -- /bin/sh -c '<命令>'`，管道、`;`、
   重定向都在 root 的 shell 里跑。命令读不到标准输入（是 `/dev/null`）。
 - 结果里 `sudo: true`；`exitCode` 仍是命令自己的退出码。
 - 失败几种：
-  - `sudo_not_enabled`：这台主机没打开「命令行自动 sudo」。请用户在 uTerm 里编辑这台主机打开；用户不想开，
-    就退回 `terminal open -H <主机> -- sudo <命令>`，让他在窗口里自己输密码（见
-    [references/terminal.md](references/terminal.md)）。不要反复重试，也不要劝他「为了方便」打开。
+  - `sudo_not_enabled`：这台主机没打开「命令行自动 sudo」。请用户在 uTerm 里编辑这台主机打开（Provider 的目标：
+    在 Provider 页里右键它，选「命令行自动 sudo…」）；用户不想开，就退回 `terminal open -H <主机> -- sudo <命令>`，
+    让他在窗口里自己输密码（见 [references/terminal.md](references/terminal.md)）。不要反复重试，也不要劝他
+    「为了方便」打开。
   - `sudo_password_unavailable`：sudo 要密码但 uTerm 里没有能用的（没存、钥匙串读不出、密码里有换行）。
-    请用户在主机编辑里填「sudo 密码」。
+    请用户在主机编辑里填「sudo 密码」（Provider 的目标：在「命令行自动 sudo…」里填，或给这个 Provider 设默认 sudo 密码）。
   - `sudo_password_rejected`：主机拒绝了保存的密码。uTerm 一看到 sudo 第二次要密码就终止进程组，命令**没有**跑。
     不要重试（每次都算一次失败的 sudo，可能被锁）；请用户核对那台主机的 sudo 密码。
 - 超时与平时一样按静默判，但以 sudo 起的进程属于 root：TERM 先到 sudo，由 sudo 转给命令；命令无视
@@ -399,7 +404,7 @@ Provider 是一个网络服务，它列出用户可远程控制的设备（Mac�
 ```sh
 "$UTERMCTL" provider list --format table
 "$UTERMCTL" provider add https://provider.example.com/fleet   # 也收 uterm://provider 链接
-"$UTERMCTL" provider remove "Example Fleet"                   # 地址、名字或 id；会撤销这台设备的授权
+"$UTERMCTL" provider remove "Example Fleet"                   # 地址、名字或 id；会撤销这台设备的授权，命令行自动 sudo 的设置一并删掉
 ```
 
 `provider add` 有两处要用户动手，你替不了：先在 uTerm 里点「添加」（90 秒内），再在打开的浏览器里登录并批准，
@@ -430,8 +435,8 @@ Provider 是一个网络服务，它列出用户可远程控制的设备（Mac�
 | `connect_failed` | 建连失败（消息是 SSH 原话，可能是网络或跳板机） |
 | `auth_failed` | 认证失败 —— 用户存的凭据不对，只能他自己改（Provider 的目标：这台设备的授权失效，要用户重新授权） |
 | `device_locked` | Provider 的目标：运行 uTerm 的这台 Mac 锁着屏，设备密钥暂时不可用 —— 请用户解锁这台 Mac 再重试，**不要让他重新授权**，也不要反复重试 |
-| `sudo_not_enabled` | `--sudo`：这台主机没在 uTerm 里打开「命令行自动 sudo」—— 请用户打开，或退回 `terminal open` |
-| `sudo_password_unavailable` | `--sudo`：sudo 要密码，uTerm 里没有能用的 —— 请用户在主机编辑里填「sudo 密码」 |
+| `sudo_not_enabled` | `--sudo`：这台主机没在 uTerm 里打开「命令行自动 sudo」（Provider 的目标在 Provider 页里右键它打开）—— 请用户打开，或退回 `terminal open` |
+| `sudo_password_unavailable` | `--sudo`：sudo 要密码，uTerm 里没有能用的 —— 请用户在主机编辑里填「sudo 密码」（Provider 的目标在它的「命令行自动 sudo…」里填，或设 Provider 的默认 sudo 密码） |
 | `sudo_password_rejected` | `--sudo`：主机拒绝了保存的密码，命令没跑 —— 不要重试，请用户核对 |
 | `weak_algorithms` | 信任过的主机这次只肯用 SHA-1 时代的旧连接方式 —— 请用户在 uTerm 里连一次并确认，不要重试（见「主机密钥」） |
 | `command_timeout` | 静默超时或撞上总时长上限（看 `timeoutReason`）；`killed: false` 时**命令可能还在远端继续跑** |

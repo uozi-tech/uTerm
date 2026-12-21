@@ -29,6 +29,8 @@ private struct ProviderSettingsContent: View {
     @State private var removing: ProviderAccount?
     /// 单独的开关：对话框收起时 `removing` 留着，标题不会在退场动画里变成空的。
     @State private var confirmingRemove = false
+    /// 「默认 sudo 密码…」打开的那个账户。
+    @State private var sudoAccount: ProviderAccount?
 
     var body: some View {
         SettingsGroup(title: String(localized: "Provider", comment: "设置分组：提供远程目标的服务"),
@@ -71,6 +73,9 @@ private struct ProviderSettingsContent: View {
         } message: { _ in
             Text("这台设备的授权将被撤销，目标从列表中移除。")
         }
+        .sheet(item: $sudoAccount) { account in
+            ProviderSudoForm(directory: directory, scope: .account(account))
+        }
     }
 
     private var removeTitle: String {
@@ -92,6 +97,9 @@ private struct ProviderSettingsContent: View {
                     .disabled(enrollment.isBusy)
                 }
                 SettingsMoreMenu(items: [
+                    UDMenuItem(label: String(localized: "默认 sudo 密码…"), systemImage: "lock.shield") {
+                        sudoAccount = account
+                    },
                     UDMenuItem(label: String(localized: "移除…", comment: "移除 Provider 的菜单项"),
                                systemImage: "trash", danger: true) {
                         removing = account

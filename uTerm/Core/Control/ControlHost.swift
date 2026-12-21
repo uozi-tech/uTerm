@@ -3,8 +3,8 @@ import Foundation
 /// 命令行里的一台主机：用户保存的 SSH 主机，或 Provider 列出的一个目标（终端、文件、命令都经 Provider 的通道）。
 ///
 /// 对调用方是透明的：两种都用同一个 `-H` 指定（名字的三级匹配、歧义、UUID 直达规则一样，见 `HostResolver`），
-/// `run` / `sftp` / `terminal` 的请求与输出形状一样。只有 SSH 才有的东西（主机密钥、端口转发、`--sudo`、跳板机、
-/// 部署中继）对 Provider 目标回一句清楚的「不支持」。
+/// `run` / `sftp` / `terminal` 的请求与输出形状一样，`run --sudo` 也一样（授权与密码在 Provider 页里设）。只有 SSH 才有的
+/// 东西（主机密钥、端口转发、跳板机、部署中继）对 Provider 目标回一句清楚的「不支持」。
 enum ControlHost {
     case ssh(ServerProfile)
     case provider(ControlProviderHost)
@@ -67,7 +67,7 @@ struct ControlHostCatalog {
 
 /// 只有 SSH 主机才有的东西。对 Provider 目标用它说清楚，不装作能用。
 enum ControlSSHOnly {
-    case hostKey, forward, sudo, relay, jumpHost
+    case hostKey, forward, relay, jumpHost
 
     func failure(_ target: ControlProviderHost) -> ControlFailure {
         let name = target.name
@@ -77,8 +77,6 @@ enum ControlSSHOnly {
             return ControlFailure(code: .invalid_request, message: String(localized: "「\(name)」是 Provider「\(provider)」的目标，没有 SSH 主机密钥：连接由 Provider 的授权保护，不需要也不能 trust。直接 run / sftp 即可。"))
         case .forward:
             return ControlFailure(code: .invalid_request, message: String(localized: "「\(name)」是 Provider「\(provider)」的目标，命令行暂不支持对它做端口转发。"))
-        case .sudo:
-            return ControlFailure(code: .sudo_not_enabled, message: String(localized: "「\(name)」是 Provider「\(provider)」的目标，暂不支持 --sudo。需要 sudo 时用 `utermctl terminal open -H \(name) -- sudo …`，让用户在终端里自己输密码。"))
         case .relay:
             return ControlFailure(code: .invalid_request, message: String(localized: "「\(name)」是 Provider「\(provider)」的目标，暂不支持在它上面部署中继。"))
         case .jumpHost:
@@ -130,13 +128,15 @@ extension ControlHandler {
         case .ssh(let profile):
             return hostSnapshot(profile, held: held, deps)
         case .provider(let target):
-            return providerSnapshot(target, held: held)
+            return providerSnapshot(target, held: held, deps)
         }
     }
 
     /// 旧字段给合理的值：`host` / `port` 是 Provider 的地址，`username` 是批准这台设备的账户，`authMethod` 是
-    /// `provider`；没有命令与终端、只有文件的目标 `sftpOnly` 为 true。
-    private func providerSnapshot(_ target: ControlProviderHost, held: Set<UUID>) -> ControlHostSnapshot {
+    /// `provider`；没有命令与终端、只有文件的目标 `sftpOnly` 为 true。`cliSudo` 是 Provider 页里给这个目标的授权
+    /// （读不出来时按没有）。
+    private func providerSnapshot(_ target: ControlProviderHost, held: Set<UUID>,
+                                  _ deps: Dependencies) -> ControlHostSnapshot {
         let base = target.account.endpoint?.base
         var snapshot = ControlHostSnapshot(
             id: target.id.uuidString,
@@ -149,7 +149,8 @@ extension ControlHandler {
             sftpOnly: !target.has(.exec) && !target.has(.terminal),
             pinned: false,
             cliConnected: held.contains(target.id),
-            activeForwards: 0
+            activeForwards: 0,
+            cliSudo: (try? deps.providers?.directory.sudoSettings(for: target.account.id))?.allows(target.id) ?? false
         )
         snapshot.kind = "provider"
         snapshot.provider = target.account.name

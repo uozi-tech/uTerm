@@ -15,6 +15,8 @@ struct ProviderPane: View {
     @State private var managing = false
     /// 这一次是从「添加 Provider」打开的：地址框直接拿到焦点。
     @State private var adding = false
+    /// 右键菜单里点了「命令行自动 sudo…」的那个目标。
+    @State private var sudoRow: ProviderDirectory.Row?
 
     var body: some View {
         Group {
@@ -41,6 +43,9 @@ struct ProviderPane: View {
             RemoteManageSheet(title: String(localized: "管理 Provider")) {
                 ProviderSettingsGroup(startsAdding: adding)
             }
+        }
+        .sheet(item: $sudoRow) { row in
+            ProviderSudoForm(directory: directory, scope: .target(row))
         }
         // 从链接或命令行来的添加：确认与核对码都在管理面板里，替用户打开它。
         .onChange(of: enrollment?.needsAttention, initial: true) { _, needed in
@@ -141,6 +146,12 @@ struct ProviderPane: View {
                             .disabled(!row.offers(entry))
                         }
                         if !row.target.entryPoints.isEmpty { Divider() }
+                        // 命令行的 `run --sudo` 走命令通道：没有它的目标不给这一项。
+                        if row.target.has(.exec) {
+                            Button { sudoRow = row } label: {
+                                Label(String(localized: "命令行自动 sudo…"), systemImage: "lock.shield")
+                            }
+                        }
                         Button("刷新列表") { refresh() }
                     }
             }

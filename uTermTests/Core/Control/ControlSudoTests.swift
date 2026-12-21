@@ -152,22 +152,22 @@ final class ControlSudoTests: XCTestCase {
         return profile
     }
 
-    /// 从包好的命令里取出这次的提示标记（`-p <标记>`）。
-    private nonisolated static func marker(in command: String) -> String? {
+    /// 从包好的命令里取出这次的提示标记（`-p <标记>`）。`ControlProviderHostsTests` 的 sudo 用例也用这三个。
+    nonisolated static func marker(in command: String) -> String? {
         guard let range = command.range(of: "-p __UTERM_SUDO_") else { return nil }
         let start = command.index(range.lowerBound, offsetBy: 3)
         return String(command[start...].prefix { $0 != " " })
     }
 
     /// 从包好的命令里取出开始哨兵：命令行里它被 `''` 断开（外层再转义成 `'\''`），去掉引号与反斜杠拼回去。
-    private nonisolated static func started(in command: String) -> String? {
+    nonisolated static func started(in command: String) -> String? {
         guard let range = command.range(of: "echo __UTERM_") else { return nil }
         let raw = command[range.upperBound...].prefix { $0.isHexDigit || "_'\\ABCDEFGHIJKLMNOPQRSTUVWXYZ".contains($0) }
         return "__UTERM_" + raw.filter { $0 != "'" && $0 != "\\" }
     }
 
     /// 模拟远端：先报 pid，再按 `body` 吐输出，最后带上退出码哨兵。
-    private nonisolated static func wire(_ body: String, exit: Int) -> [String] {
+    nonisolated static func wire(_ body: String, exit: Int) -> [String] {
         ["\(SSHCommandExecutor.pidMarker):4242\n", body, "\n\(SSHCommandExecutor.sentinel):\(exit)\n"]
     }
 

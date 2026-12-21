@@ -45,9 +45,8 @@ extension ControlHandler {
         let limits = Self.limits(request)
         var sudo: ControlSudo.Mode?
         if request.sudo == true {
-            let profile = try sshProfile(host, for: .sudo)
-            try requireSudoGrant(profile, deps)
-            sudo = try sudoMode(for: profile).get()
+            try requireSudoGrant(host, deps)
+            sudo = try sudoMode(for: host, deps).get()
         }
         let name = host.name
 
@@ -325,6 +324,9 @@ extension ControlHandler {
         let name: String
         /// 非 nil = `run --sudo`，以及这台主机拿什么回答 sudo 的提示。
         var sudo: ControlSudo.Mode? = nil
+
+        /// Provider 的目标：sudo 失败时让用户去 Provider 页改，而不是去主机编辑表单。
+        var isProvider: Bool { spec.ssh == nil }
     }
 
     /// 按名字 / UUID 逐个解析。**任一主机解析失败整条拒绝**（不部分执行）；
@@ -348,7 +350,7 @@ extension ControlHandler {
         var merged = 0
         for host in try await resolveHosts(needles, deps) {
             try requireCapable(host, action: action)
-            if sudo { try requireSudoGrant(sshProfile(host, for: .sudo), deps) }
+            if sudo { try requireSudoGrant(host, deps) }
             guard seen.insert(host.id).inserted else {
                 merged += 1
                 continue
@@ -403,9 +405,8 @@ extension ControlHandler {
         var mode: ControlSudo.Mode?
         if sudo {
             do throws(ControlFailure) {
-                let profile = try sshProfile(host, for: .sudo)
-                try requireSudoGrant(profile, deps)
-                mode = try sudoMode(for: profile).get()
+                try requireSudoGrant(host, deps)
+                mode = try sudoMode(for: host, deps).get()
             } catch {
                 return failed(error.code, error.message)
             }
@@ -428,17 +429,60 @@ extension ControlHandler {
 
     // MARK: - sudo
 
-    /// 主机级授权：「命令行自动 sudo」只能在主机编辑表单里打开，命令行没有动作能改它。
-    func requireSudoGrant(_ profile: ServerProfile, _ deps: Dependencies) throws(ControlFailure) {
-        guard !deps.settings.sudoGrants.allows(profile.id) else { return }
-        throw ControlFailure(
+    /// 主机级授权：「命令行自动 sudo」SSH 主机只能在主机编辑表单里打开（`CLISudoGrants`），Provider 目标只能在
+    /// Provider 页里打开（`ProviderSudoSettings`），命令行没有动作能改它们。
+    ///
+    /// Provider 目标的授权在钥匙串里，此刻读不出来时这里不拦：逐台准备时 `sudoMode` 还会再读一次，读不出来报
+    /// `sudo_password_unavailable`、读出来没授权报 `sudo_not_enabled`，都不会没确认授权就跑。
+    func requireSudoGrant(_ host: ControlHost, _ deps: Dependencies) throws(ControlFailure) {
+        switch host {
+        case .ssh(let profile):
+            guard !deps.settings.sudoGrants.allows(profile.id) else { return }
+            throw ControlFailure(
+                code: .sudo_not_enabled,
+                message: String(localized: "主机「\(profile.name)」没有允许命令行自动 sudo。请让用户在 uTerm 里编辑这台主机，打开「命令行自动 sudo」；或者改用 `utermctl terminal open -H \(profile.name) -- sudo …`，让用户在终端里自己输密码。")
+            )
+        case .provider(let target):
+            guard let settings = try? providerSudoSettings(target, deps), !settings.allows(target.id) else { return }
+            throw Self.providerSudoNotEnabled(target)
+        }
+    }
+
+    private static func providerSudoNotEnabled(_ target: ControlProviderHost) -> ControlFailure {
+        ControlFailure(
             code: .sudo_not_enabled,
-            message: String(localized: "主机「\(profile.name)」没有允许命令行自动 sudo。请让用户在 uTerm 里编辑这台主机，打开「命令行自动 sudo」；或者改用 `utermctl terminal open -H \(profile.name) -- sudo …`，让用户在终端里自己输密码。")
+            message: String(localized: "「\(target.name)」（Provider「\(target.account.name)」）没有允许命令行自动 sudo。请让用户在 uTerm 的 Provider 页里右键这个目标，选「命令行自动 sudo…」打开；或者改用 `utermctl terminal open -H \(target.name) -- sudo …`，让用户在终端里自己输密码。")
         )
     }
 
-    /// 拿什么回答 sudo 的提示：单独存的 sudo 密码优先，没有时密码登录的主机用登录密码，都没有就只试免密 sudo。
-    func sudoMode(for profile: ServerProfile) -> Result<ControlSudo.Mode, ControlFailure> {
+    /// 账户的「命令行自动 sudo」。没有目录（测试没给）时当作什么都没打开。
+    private func providerSudoSettings(_ target: ControlProviderHost, _ deps: Dependencies) throws -> ProviderSudoSettings {
+        guard let directory = deps.providers?.directory else { return ProviderSudoSettings() }
+        return try directory.sudoSettings(for: target.account.id)
+    }
+
+    /// 拿什么回答 sudo 的提示。SSH 主机：单独存的 sudo 密码优先，没有时密码登录的主机用登录密码。Provider 目标：
+    /// 目标自己的 sudo 密码优先，没有时用账户的默认 sudo 密码。都没有就只试免密 sudo。
+    func sudoMode(for host: ControlHost, _ deps: Dependencies) -> Result<ControlSudo.Mode, ControlFailure> {
+        switch host {
+        case .ssh(let profile):
+            return sudoMode(for: profile)
+        case .provider(let target):
+            let settings: ProviderSudoSettings
+            do {
+                settings = try providerSudoSettings(target, deps)
+            } catch {
+                return .failure(ControlFailure(
+                    code: .sudo_password_unavailable,
+                    message: String(localized: "读取主机「\(target.name)」的 sudo 密码失败：\(FriendlyError.describe(error))")
+                ))
+            }
+            guard settings.allows(target.id) else { return .failure(Self.providerSudoNotEnabled(target)) }
+            return Self.sudoMode(password: settings.password(for: target.id), host: target.name)
+        }
+    }
+
+    private func sudoMode(for profile: ServerProfile) -> Result<ControlSudo.Mode, ControlFailure> {
         let keychain: any KeychainReading = HostConnectionSpec.keychainOverride ?? KeychainStore()
         let password: String?
         do {
@@ -456,11 +500,15 @@ extension ControlHandler {
                 message: String(localized: "读取主机「\(profile.name)」的 sudo 密码失败：\(FriendlyError.describe(error))")
             ))
         }
+        return Self.sudoMode(password: password, host: profile.name)
+    }
+
+    private static func sudoMode(password: String?, host: String) -> Result<ControlSudo.Mode, ControlFailure> {
         guard let password, !password.isEmpty else { return .success(.passwordless) }
         guard ControlSudo.isUsablePassword(password) else {
             return .failure(ControlFailure(
                 code: .sudo_password_unavailable,
-                message: String(localized: "主机「\(profile.name)」保存的 sudo 密码里有换行，sudo 只读一行，没法自动输入。")
+                message: String(localized: "主机「\(host)」保存的 sudo 密码里有换行，sudo 只读一行，没法自动输入。")
             ))
         }
         return .success(.password(password))
@@ -578,7 +626,7 @@ extension ControlHandler {
                 sudo: sudoFlag
             )
             if let plan {
-                classifySudo(&run, plan: plan, watch: watch)
+                classifySudo(&run, plan: plan, watch: watch, provider: target.isProvider)
             }
             return RunOutcome(result: run, connectError: nil)
         case .stalled(let stalled) where stalled.reason == .aborted:
@@ -592,7 +640,7 @@ extension ControlHandler {
                     durationMs: elapsed,
                     killed: stalled.kill == .signalled,
                     errorCode: ControlErrorCode.sudo_password_rejected.rawValue,
-                    errorMessage: sudoRejectedMessage(target.name),
+                    errorMessage: sudoRejectedMessage(target.name, provider: target.isProvider),
                     sudo: sudoFlag
                 ),
                 connectError: nil
@@ -658,7 +706,8 @@ extension ControlHandler {
     private nonisolated static func classifySudo(
         _ run: inout ControlRunResult,
         plan: ControlSudo.Plan,
-        watch: ControlSudo.PromptWatch?
+        watch: ControlSudo.PromptWatch?,
+        provider: Bool
     ) {
         let started = watch?.commandStarted ?? false
         switch plan.mode {
@@ -668,21 +717,26 @@ extension ControlHandler {
                 output: run.output, exitCode: run.exitCode)
             else { return }
             run.errorCode = ControlErrorCode.sudo_password_rejected.rawValue
-            run.errorMessage = sudoRejectedMessage(run.host)
+            run.errorMessage = sudoRejectedMessage(run.host, provider: provider)
         case .passwordless:
             guard ControlSudo.requiresPassword(commandStarted: started, output: run.output, exitCode: run.exitCode)
             else { return }
             run.errorCode = ControlErrorCode.sudo_password_unavailable.rawValue
-            run.errorMessage = sudoNoPasswordMessage(run.host)
+            run.errorMessage = sudoNoPasswordMessage(run.host, provider: provider)
         }
     }
 
-    private nonisolated static func sudoRejectedMessage(_ host: String) -> String {
-        String(localized: "主机「\(host)」拒绝了 uTerm 保存的 sudo 密码，命令没有执行。请让用户在 uTerm 里编辑这台主机，核对「sudo 密码」（没填时用的是登录密码）。")
+    /// 去哪儿改密码：SSH 主机在主机编辑表单里，Provider 目标在 Provider 页里（目标的，或账户的默认）。
+    private nonisolated static func sudoRejectedMessage(_ host: String, provider: Bool) -> String {
+        provider
+            ? String(localized: "「\(host)」拒绝了 uTerm 保存的 sudo 密码，命令没有执行。请让用户在 uTerm 的 Provider 页里右键这个目标，在「命令行自动 sudo…」里核对 sudo 密码（没填时用的是这个 Provider 的默认 sudo 密码）。")
+            : String(localized: "主机「\(host)」拒绝了 uTerm 保存的 sudo 密码，命令没有执行。请让用户在 uTerm 里编辑这台主机，核对「sudo 密码」（没填时用的是登录密码）。")
     }
 
-    private nonisolated static func sudoNoPasswordMessage(_ host: String) -> String {
-        String(localized: "主机「\(host)」的 sudo 需要密码，但 uTerm 里没有可用的。请让用户在 uTerm 里编辑这台主机，填写「sudo 密码」。")
+    private nonisolated static func sudoNoPasswordMessage(_ host: String, provider: Bool) -> String {
+        provider
+            ? String(localized: "「\(host)」的 sudo 需要密码，但 uTerm 里没有可用的。请让用户在 uTerm 的 Provider 页里右键这个目标，在「命令行自动 sudo…」里填写 sudo 密码，或者给这个 Provider 设一个默认 sudo 密码。")
+            : String(localized: "主机「\(host)」的 sudo 需要密码，但 uTerm 里没有可用的。请让用户在 uTerm 里编辑这台主机，填写「sudo 密码」。")
     }
 
     nonisolated static func timeoutMessage(_ stalled: SupervisedExec.Stalled, limits: RunLimits) -> String {

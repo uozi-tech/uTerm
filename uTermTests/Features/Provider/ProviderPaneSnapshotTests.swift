@@ -133,4 +133,35 @@ final class ProviderPaneSnapshotTests: XCTestCase {
         }
         print("PROVIDER_SHOTS_DIR=\(dir.path)")
     }
+
+    /// 「命令行自动 sudo」：目标没打开、目标打开了（账户有默认密码时的提示）、账户的默认 sudo 密码。
+    func testRenderProviderSudoForm() async throws {
+        let dir = try directory()
+        let (store, account) = try ProviderTestFixture.authorizedStore()
+        let catalog = ProviderFakeTransport.json(200, ["revision": "r1", "targets": [
+            Self.target("ci-runner-arm64-07", kind: "host", group: "CI", features: ["terminal", "files", "exec"]),
+            Self.target("build-02", kind: "host", group: "CI", features: ["terminal", "exec"]),
+        ]])
+        let directory = ProviderDirectory(store: store, cache: ProviderCatalogCache(
+            directory: FileManager.default.temporaryDirectory.appendingPathComponent("provider-sudo-\(UUID().uuidString)")),
+            transport: ProviderFakeTransport { _, _ in catalog }, defaults: defaults(), authenticator: nil)
+        await directory.refresh()
+        let rows = try XCTUnwrap(directory.sections.first?.rows)
+        try directory.updateSudoSettings(for: account.id) { settings in
+            settings.setAllowed(true, for: rows[1].hostID)
+            settings.sharedPassword = "shared"
+        }
+        for dark in [false, true] {
+            try await shoot("provider-sudo-off", size: NSSize(width: 480, height: 230), dark: dark, into: dir) {
+                ProviderSudoForm(directory: directory, scope: .target(rows[0]))
+            }
+            try await shoot("provider-sudo-on", size: NSSize(width: 480, height: 290), dark: dark, into: dir) {
+                ProviderSudoForm(directory: directory, scope: .target(rows[1]))
+            }
+            try await shoot("provider-sudo-account", size: NSSize(width: 480, height: 320), dark: dark, into: dir) {
+                ProviderSudoForm(directory: directory, scope: .account(account))
+            }
+        }
+        print("PROVIDER_SHOTS_DIR=\(dir.path)")
+    }
 }

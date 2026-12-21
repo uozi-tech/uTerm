@@ -254,9 +254,14 @@ nonisolated protocol RemoteSecretStorage: Sendable {
 
 nonisolated struct RemoteKeychainStorage: RemoteSecretStorage {
     private let service: String
+    /// 新写入的条目什么时候读得出来。默认首次解锁之后（锁屏时也能用）；放密码的条目给
+    /// `kSecAttrAccessibleWhenUnlockedThisDeviceOnly`，和 `KeychainStore.accessibility` 一样只在解锁时可用。
+    private let accessibility: String
 
-    init(service: String = "com.uozi.uTerm.remote") {
+    init(service: String = "com.uozi.uTerm.remote",
+         accessibility: String = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly as String) {
         self.service = service
+        self.accessibility = accessibility
     }
 
     private func query(_ account: String) -> [String: Any] {
@@ -288,7 +293,7 @@ nonisolated struct RemoteKeychainStorage: RemoteSecretStorage {
         guard status == errSecItemNotFound else { throw KeychainError.unexpectedStatus(status) }
         var add = q
         add[kSecValueData as String] = data
-        add[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+        add[kSecAttrAccessible as String] = accessibility
         let addStatus = SecItemAdd(add as CFDictionary, nil)
         guard addStatus == errSecSuccess else { throw KeychainError.unexpectedStatus(addStatus) }
     }
