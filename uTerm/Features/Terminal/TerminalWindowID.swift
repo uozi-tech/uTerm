@@ -8,7 +8,8 @@ import Foundation
 /// - `serverID`：连这台主机（字段名沿用旧版，旧数据照样能解）；
 /// - `firstPaneID`：第一个标签的会话 id 预先定好（手机、命令行按它等会话登记），主机与本机 shell 都用；
 /// - `directory`：没有 `serverID` 时开一个本机 shell，开在这个目录；
-/// - `macID`：接管这台配对的 Mac 的终端（`RemoteMacDirectory.Mac.id`）。
+/// - `macID`：接管这台配对的 Mac 的终端（`RemoteMacDirectory.Mac.id`）；
+/// - `isStandaloneCLI`：`utermctl terminal open` 单独开出来的临时终端窗口，不领接回会话、也不登记进共享标签路由。
 /// 都没有时窗口里只有接回来的会话。
 ///
 /// 相等与哈希只看 `id`：SSH 与本机两个恢复器各自按同一个窗口 id 请求开窗口时，第二次落到已经开着的那个窗口上。
@@ -18,11 +19,16 @@ nonisolated struct TerminalWindowID: Codable, Hashable, Sendable, Identifiable {
     var firstPaneID: UUID?
     var directory: String?
     var macID: String?
+    /// `utermctl terminal open` 独立开窗标记（可选以保持旧 JSON 的 `Codable` 向后兼容）。
+    var isStandaloneCLI: Bool? = nil
 
-    init(id: UUID, serverID: UUID, firstPaneID: UUID? = nil) {
+    var isTransientCLIWindow: Bool { isStandaloneCLI == true }
+
+    init(id: UUID, serverID: UUID, firstPaneID: UUID? = nil, isStandaloneCLI: Bool = false) {
         self.id = id
         self.serverID = serverID
         self.firstPaneID = firstPaneID
+        self.isStandaloneCLI = isStandaloneCLI ? true : nil
     }
 
     init(id: UUID, firstPaneID: UUID? = nil, directory: String? = nil) {

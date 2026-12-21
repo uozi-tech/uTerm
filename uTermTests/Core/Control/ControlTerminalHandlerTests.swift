@@ -418,6 +418,34 @@ final class ControlTerminalHandlerTests: XCTestCase {
         XCTAssertEqual(response.code, ControlErrorCode.host_not_found.rawValue)
     }
 
+    /// 命令行 `terminal-open` 优先走 `openCLITerminal`（独立临时窗 + 借用焦点），不走界面内共用的 `openTerminal`。
+    func testTerminalOpenPrefersCLIOpenerOverInAppOpener() async throws {
+        let fixture = try makeFixture()
+        let profile = insertProfile(fixture, name: "web")
+        let registry = fixture.registry
+        let entryID = UUID()
+        var inAppCalls = 0
+        var cliCalls = 0
+        registry.openTerminal = { _ in
+            inAppCalls += 1
+            return UUID()
+        }
+        registry.openCLITerminal = { serverID in
+            cliCalls += 1
+            registry.register(TerminalSessionEntry(
+                id: entryID, serverID: serverID, serverName: "web",
+                windowID: UUID(), windowKind: TerminalWindowKind.terminal,
+                title: "web", connectedAt: Date()))
+            return entryID
+        }
+        let response = await fixture.handler.handle(ControlRequest(
+            action: .terminalOpen, host: profile.name))
+        XCTAssertTrue(response.ok, response.message)
+        XCTAssertEqual(cliCalls, 1)
+        XCTAssertEqual(inAppCalls, 0)
+        XCTAssertEqual(response.terminals?.first?.id, entryID.uuidString)
+    }
+
     // MARK: terminal-open -- <命令> / terminal-wait
 
     /// 开窗口时注册一条真连上的会话，返回 (handler 要的 profile 名, 会话, 后端)。

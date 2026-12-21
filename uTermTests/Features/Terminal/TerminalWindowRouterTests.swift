@@ -151,4 +151,36 @@ final class TerminalWindowRouterTests: XCTestCase {
         XCTAssertEqual(opened.count, 1)
         XCTAssertEqual(windows.count, 1)
     }
+
+    /// `utermctl terminal open` 单独开出的临时 CLI 窗口（`isStandaloneCLI: true`）不登记进共享 `TerminalWindowRouter`，
+    /// 后续「在终端中打开」不会把无关标签塞进这扇临时窗。
+    func testStandaloneCLIWindowDoesNotRegisterAsSharedTabTarget() async throws {
+        let config = ModelConfiguration(isStoredInMemoryOnly: true, cloudKitDatabase: .none)
+        let container = try ModelContainer(for: Schema(ModelRegistry.types), configurations: config)
+        let profile = ServerProfile()
+        profile.name = "cli-host"
+        profile.host = "127.0.0.1"
+        profile.port = 1
+        profile.username = "nobody"
+        container.mainContext.insert(profile)
+        try container.mainContext.save()
+
+        let cliWindowID = TerminalWindowID(id: UUID(), serverID: profile.id, firstPaneID: UUID(), isStandaloneCLI: true)
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 600),
+                              styleMask: [.titled, .closable], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = NSHostingView(rootView: TerminalWindowView(windowID: cliWindowID)
+            .terminalWindowTestEnvironment(container: container))
+        window.orderFront(nil)
+        defer {
+            window.contentView = nil
+            window.close()
+        }
+
+        try await Task.sleep(for: .milliseconds(250))
+        XCTAssertFalse(TerminalWindowRouter.shared.windowIDsByRecency.contains(cliWindowID.id))
+        var newlyOpened: [TerminalWindowID] = []
+        _ = TerminalWindowRouter.shared.openTab(serverID: profile.id) { newlyOpened.append($0) }
+        XCTAssertEqual(newlyOpened.count, 1, "共享路由不应把标签送进 CLI 独立临时窗")
+    }
 }

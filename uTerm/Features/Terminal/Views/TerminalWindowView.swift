@@ -61,6 +61,7 @@ struct TerminalWindowView: View {
     @Environment(ProviderDirectory.self) private var providerDirectory: ProviderDirectory?
 
     private var workspace: WorkspaceModel { model.ssh }
+    private var isStandaloneCLI: Bool { windowID?.isTransientCLIWindow == true }
 
     /// SSH 那一边的标签连的：已保存的主机，或 Provider 的目标（只有终端，没有端口转发、Agent、状态栏）。
     private enum AreaHost {
@@ -128,9 +129,9 @@ struct TerminalWindowView: View {
             model.perform(shortcut, window: window)
         })
         .commandPalette(model: palette) { terminalCommandItems() }
-        // 登记成「在终端中打开」的落点：别处打开主机时作为新标签送进来。
+        // 登记成「在终端中打开」的落点：别处打开主机时作为新标签送进来。CLI 独立临时窗不参与共享路由。
         .background {
-            if let windowID {
+            if let windowID, !isStandaloneCLI {
                 TerminalWindowRouterBinding(windowID: windowID.id) { request in
                     guard !model.queueUntilReady(request) else { return }
                     openTab(serverID: request.serverID, paneID: request.paneID)
@@ -138,7 +139,8 @@ struct TerminalWindowView: View {
             }
         }
         // 窗口里的配对的 Mac：各自跟着那台 Mac 走；标签都关了的拿掉；登记成「打开配对的 Mac」的落点。
-        .modifier(RemoteMacWindowBindings(model: model, windowID: windowID?.id, isCatalog: isCatalog) { macID in
+        .modifier(RemoteMacWindowBindings(model: model, windowID: windowID?.id, isCatalog: isCatalog,
+                                          isStandaloneCLI: isStandaloneCLI) { macID in
             openRemote(macID: macID)
         })
         // 等开窗口带来的那台主机查得到再开：`@Query` 打开 store / CloudKit 导入的瞬间主机可能短暂查不到，
@@ -150,7 +152,7 @@ struct TerminalWindowView: View {
         .onChange(of: controlActiveState, initial: true) { _, state in
             guard let windowID, !isCatalog else { return }
             registry.setKeyWindow(windowID: windowID.id, isKey: state == .key)
-            if state == .key {
+            if state == .key, !isStandaloneCLI {
                 TerminalWindowRouter.shared.markActive(windowID: windowID.id)
                 LocalShellWindowRouter.shared.markActive(windowID: windowID.id)
                 RemoteMacTabRouter.shared.markActive(windowID: windowID.id)
@@ -285,12 +287,14 @@ struct TerminalWindowView: View {
         TerminalTabHub.shared.register(windowID: windowID.id, model: model)
         // 从别的窗口拖出来的：接过那个标签就是全部内容。
         if TerminalTabHub.shared.claimTearOff(windowID: windowID.id, into: model) { return }
-        let held = await SSHSessionRestorer.shared.claim(windowID: windowID.id)
-        if !held.isEmpty {
-            workspace.adoptHeldSessions(held, knownServerIDs: Set(profiles.map(\.id)))
-            workspace.reattachHeldSessions(held, profiles: profiles, modelContainer: modelContext.container)
+        if !windowID.isTransientCLIWindow {
+            let held = await SSHSessionRestorer.shared.claim(windowID: windowID.id)
+            if !held.isEmpty {
+                workspace.adoptHeldSessions(held, knownServerIDs: Set(profiles.map(\.id)))
+                workspace.reattachHeldSessions(held, profiles: profiles, modelContainer: modelContext.container)
+            }
+            LocalShellRestorer.shared.adoptPending(windowID: windowID.id, into: model.local)
         }
-        LocalShellRestorer.shared.adoptPending(windowID: windowID.id, into: model.local)
         // 按标签数，不按会话数。Code 里的会话恢复器已经交给了 Code 窗口（`HeldCodeWindowSplit`），不会领到这里来。
         guard model.isEmpty else { return }
         if let serverID = windowID.serverID {
@@ -487,8 +491,12 @@ private struct TerminalWindowChromeBindings: ViewModifier {
                 model?.hostWindow = window
                 if let window, let windowID { TerminalTabHub.shared.placeIfPending(windowID: windowID.id, window: window) }
             })
-            // 登记成「新开本机终端」的落点：手机、命令行、菜单新开的本机 shell 作为新标签送进来。
-            .background(LocalShellWindowRouterBinding(windowID: windowID?.id, model: model.local))
+            // 登记成「新开本机终端」的落点：手机、命令行、菜单新开的本机 shell 作为新标签送进来。CLI 独立临时窗不参与共享路由。
+            .background {
+                if windowID?.isTransientCLIWindow != true {
+                    LocalShellWindowRouterBinding(windowID: windowID?.id, model: model.local)
+                }
+            }
     }
 }
 
@@ -636,6 +644,7 @@ private struct RemoteMacWindowBindings: ViewModifier {
     let model: TerminalWindowModel
     let windowID: UUID?
     let isCatalog: Bool
+    var isStandaloneCLI: Bool = false
     let open: @MainActor (String) -> Void
 
     @Environment(RemoteMacDirectory.self) private var remoteMacs
@@ -646,7 +655,7 @@ private struct RemoteMacWindowBindings: ViewModifier {
                 ForEach(model.remotes, id: \.macID) { entry in
                     RemoteMacFollower(model: entry.model, macID: entry.macID)
                 }
-                if let windowID, !isCatalog {
+                if let windowID, !isCatalog, !isStandaloneCLI {
                     RemoteMacTabRouterBinding(windowID: windowID, hosts: { [weak model] in model?.remote($0) != nil },
                                               open: open)
                 }

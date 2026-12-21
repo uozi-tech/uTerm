@@ -101,7 +101,7 @@ extension ControlHandler {
                 }
             }
             let hostName = host.name
-            guard let open = deps.registry.openTerminal else {
+            guard let open = deps.registry.openCLITerminal ?? deps.registry.openTerminal else {
                 throw ControlFailure(
                     code: .app_not_ready,
                     message: String(localized: "uTerm 还没接好开窗口的入口（主窗口尚未出现？）")

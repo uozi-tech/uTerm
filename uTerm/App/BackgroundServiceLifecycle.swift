@@ -256,6 +256,7 @@ final class UTermLifecycleDelegate: NSObject, NSApplicationDelegate {
 
     @discardableResult
     static func showGUI(handlingReopen: Bool = false) -> GUIPresentation {
+        CLIBorrowedWindowFocus.shared.cancel()
         revealForNewWindow()
         if let window = ReopenWindowPicker.pick(frontToBack: NSApp.orderedWindows) {
             window.makeKeyAndOrderFront(nil)
@@ -284,12 +285,316 @@ final class UTermLifecycleDelegate: NSObject, NSApplicationDelegate {
     }
 
     static func moveToBackground() {
+        CLIBorrowedWindowFocus.shared.cancel()
         backgroundedWindows.hideAll()
         NSApp.setActivationPolicy(.accessory)
     }
 
     static func quitCompletely() {
         NSApp.terminate(nil)
+    }
+}
+
+/// 命令行 `terminal-open` 临时借用前台焦点的协调器。
+///
+/// 痛点：`utermctl terminal open` 从别的 App（编辑器、终端、浏览器）唤起窗口让用户输入密码或确认后，
+/// 用户关掉这扇窗口时：
+/// 1. 不能在开窗时把后台藏着的欢迎窗 / 旧会话窗口一并 `orderFront`，也不能先激活 App 再建窗口（那样会把已有的 uTerm 窗口先带到最前）；
+/// 2. 关掉这扇 CLI 窗口时，不能让 AppKit 在 uTerm 内部自动挑下一扇窗口（如欢迎窗、Code 窗）顶上来挡住原先最上层的窗口，
+///    而是要把焦点交还给唤起前的外部 App（若此前是 `.accessory` 且已无其它可见窗口，则一并退回 `.accessory`）。
+///
+/// 如果用户在这扇窗口开着期间主动点了 uTerm 的**其它**普通窗口（不含本窗口的确认 sheet 和浮动 `NSPanel`），
+/// 说明用户已经留在了 uTerm 里操作，此时取消借用，关窗按常规流程走。
+@MainActor
+final class CLIBorrowedWindowFocus: NSObject {
+    static let shared = CLIBorrowedWindowFocus()
+
+    struct RunningAppTarget: Equatable {
+        let pid: pid_t
+        let isTerminated: () -> Bool
+        let yieldAndActivate: @MainActor () -> Void
+
+        static func == (lhs: Self, rhs: Self) -> Bool { lhs.pid == rhs.pid }
+    }
+
+    struct Environment {
+        var myPID: pid_t
+        var isAppActive: @MainActor () -> Bool
+        var currentExternalApp: @MainActor () -> RunningAppTarget?
+        var activationPolicy: @MainActor () -> NSApplication.ActivationPolicy
+        var setActivationPolicy: @MainActor (NSApplication.ActivationPolicy) -> Void
+        var activateSelf: @MainActor () -> Void
+        var deactivateSelf: @MainActor () -> Void
+        var activateExternal: @MainActor (RunningAppTarget) -> Void
+        var visibleRegularWindows: @MainActor () -> [NSWindow]
+        var now: () -> ContinuousClock.Instant
+    }
+
+    private struct WeakWindow {
+        weak var window: NSWindow?
+    }
+
+    private struct BorrowSession {
+        var targetApp: RunningAppTarget?
+        var wasAccessory: Bool
+        var pendingSince: [UUID: ContinuousClock.Instant]
+        var attachedWindows: [UUID: WeakWindow]
+    }
+
+    static let pendingAttachTimeout: Duration = .seconds(5)
+
+    private var env: Environment
+    private let notificationCenter: NotificationCenter
+    private var workspaceObserver: NSObjectProtocol?
+    private weak var lastRegularExternalApp: NSRunningApplication?
+    private var session: BorrowSession?
+
+    var hasActiveBorrow: Bool { session != nil }
+
+    init(
+        environment: Environment? = nil,
+        notificationCenter: NotificationCenter = .default,
+        observeWorkspace: Bool = true
+    ) {
+        self.notificationCenter = notificationCenter
+        self.env = environment ?? Environment(
+            myPID: ProcessInfo.processInfo.processIdentifier,
+            isAppActive: { NSApp.isActive },
+            currentExternalApp: { nil },
+            activationPolicy: { NSApp.activationPolicy() },
+            setActivationPolicy: { NSApp.setActivationPolicy($0) },
+            activateSelf: { NSApp.activate(ignoringOtherApps: true) },
+            deactivateSelf: { NSApp.deactivate() },
+            activateExternal: { $0.yieldAndActivate() },
+            visibleRegularWindows: { NSApp.windows.filter { $0.isVisible && !($0 is NSPanel) } },
+            now: { ContinuousClock.now }
+        )
+        super.init()
+        if environment == nil {
+            self.env.currentExternalApp = { [weak self] in self?.resolveLiveExternalApp() }
+        }
+        installObservers(observeWorkspace: observeWorkspace)
+    }
+
+    isolated deinit {
+        notificationCenter.removeObserver(self)
+        if let workspaceObserver {
+            NSWorkspace.shared.notificationCenter.removeObserver(workspaceObserver)
+        }
+    }
+
+    func beginWindow(windowID: UUID) {
+        pruneSession()
+        if !env.isAppActive() {
+            let external = env.currentExternalApp()
+            if session == nil {
+                session = BorrowSession(
+                    targetApp: external,
+                    wasAccessory: env.activationPolicy() != .regular,
+                    pendingSince: [windowID: env.now()],
+                    attachedWindows: [:]
+                )
+            } else {
+                if let external { session?.targetApp = external }
+                session?.pendingSince[windowID] = env.now()
+            }
+            if env.activationPolicy() != .regular {
+                env.setActivationPolicy(.regular)
+            }
+        } else if session != nil {
+            session?.pendingSince[windowID] = env.now()
+        }
+    }
+
+    func attach(window: NSWindow, windowID: UUID) {
+        guard session != nil else { return }
+        guard session?.pendingSince[windowID] != nil || session?.attachedWindows[windowID] != nil else { return }
+        if session?.attachedWindows[windowID]?.window === window { return }
+        session?.pendingSince.removeValue(forKey: windowID)
+        session?.attachedWindows[windowID] = WeakWindow(window: window)
+        if window.isMiniaturized { window.deminiaturize(nil) }
+        window.makeMain()
+        window.makeKeyAndOrderFront(nil)
+        env.activateSelf()
+    }
+
+    func noteExternalRegularAppActivated(_ target: RunningAppTarget) {
+        if session != nil {
+            session?.targetApp = target
+        }
+    }
+
+    func cancel() {
+        session = nil
+    }
+
+    // MARK: - 观察与收尾
+
+    private func installObservers(observeWorkspace: Bool) {
+        notificationCenter.addObserver(
+            self, selector: #selector(handleWindowDidBecomeKey(_:)),
+            name: NSWindow.didBecomeKeyNotification, object: nil)
+        notificationCenter.addObserver(
+            self, selector: #selector(handleWindowWillClose(_:)),
+            name: NSWindow.willCloseNotification, object: nil)
+        guard observeWorkspace else { return }
+        workspaceObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didActivateApplicationNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] note in
+            let pid = (note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication)?.processIdentifier
+            MainActor.assumeIsolated {
+                guard let self, let pid, pid != self.env.myPID,
+                      let app = NSRunningApplication(processIdentifier: pid),
+                      !app.isTerminated,
+                      app.activationPolicy == .regular else { return }
+                self.lastRegularExternalApp = app
+                self.noteExternalRegularAppActivated(Self.makeTarget(app))
+            }
+        }
+    }
+
+    @objc private func handleWindowDidBecomeKey(_ note: Notification) {
+        guard let current = session, let keyWindow = note.object as? NSWindow else { return }
+        if keyWindow is NSPanel { return }
+        if current.attachedWindows.values.contains(where: { $0.window === keyWindow || $0.window === keyWindow.sheetParent }) {
+            return
+        }
+        let now = env.now()
+        if current.pendingSince.values.contains(where: { now - $0 < Self.pendingAttachTimeout }) {
+            return
+        }
+        cancel()
+    }
+
+    @objc private func handleWindowWillClose(_ note: Notification) {
+        guard let closingWindow = note.object as? NSWindow, var current = session else { return }
+        guard let matchedID = current.attachedWindows.first(where: { $0.value.window === closingWindow })?.key else {
+            return
+        }
+        current.attachedWindows.removeValue(forKey: matchedID)
+        current.pendingSince.removeValue(forKey: matchedID)
+        prune(&current)
+        if !current.attachedWindows.isEmpty || !current.pendingSince.isEmpty {
+            session = current
+            return
+        }
+        session = nil
+        if env.isAppActive() {
+            let target = (current.targetApp.flatMap { !$0.isTerminated() ? $0 : nil }) ?? env.currentExternalApp()
+            if let target {
+                env.activateExternal(target)
+            }
+            env.deactivateSelf()
+        }
+        if current.wasAccessory, !env.visibleRegularWindows().contains(where: { $0 !== closingWindow }) {
+            let env = self.env
+            DispatchQueue.main.async { [weak self] in
+                MainActor.assumeIsolated {
+                    guard self?.session == nil, env.visibleRegularWindows().isEmpty else { return }
+                    env.setActivationPolicy(.accessory)
+                }
+            }
+        }
+    }
+
+    private func pruneSession() {
+        guard var current = session else { return }
+        prune(&current)
+        if current.attachedWindows.isEmpty && current.pendingSince.isEmpty {
+            session = nil
+        } else {
+            session = current
+        }
+    }
+
+    private func prune(_ current: inout BorrowSession) {
+        let now = env.now()
+        current.attachedWindows = current.attachedWindows.filter { entry in
+            guard let window = entry.value.window else { return false }
+            return window.isVisible
+        }
+        current.pendingSince = current.pendingSince.filter { now - $0.value < Self.pendingAttachTimeout }
+    }
+
+    private func resolveLiveExternalApp() -> RunningAppTarget? {
+        let myPID = env.myPID
+        let front = NSWorkspace.shared.frontmostApplication
+        if let front, front.processIdentifier != myPID, !front.isTerminated, front.activationPolicy == .regular {
+            return Self.makeTarget(front)
+        }
+        if let last = lastRegularExternalApp, !last.isTerminated {
+            return Self.makeTarget(last)
+        }
+        if let topmost = Self.topmostOnScreenExternalRegularApp(excludingPID: myPID) {
+            return topmost
+        }
+        if let front, front.processIdentifier != myPID, !front.isTerminated {
+            return Self.makeTarget(front)
+        }
+        return nil
+    }
+
+    private static func makeTarget(_ app: NSRunningApplication) -> RunningAppTarget {
+        RunningAppTarget(
+            pid: app.processIdentifier,
+            isTerminated: { app.isTerminated },
+            yieldAndActivate: {
+                NSApp.yieldActivation(to: app)
+                _ = app.activate(from: .current, options: [])
+            }
+        )
+    }
+
+    private static func topmostOnScreenExternalRegularApp(excludingPID myPID: pid_t) -> RunningAppTarget? {
+        guard let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else {
+            return nil
+        }
+        for info in list {
+            guard (info[kCGWindowLayer as String] as? Int) == 0,
+                  (info[kCGWindowAlpha as String] as? Double ?? 1) > 0.01,
+                  let pid = info[kCGWindowOwnerPID as String] as? pid_t,
+                  pid != myPID,
+                  let app = NSRunningApplication(processIdentifier: pid),
+                  !app.isTerminated,
+                  app.activationPolicy == .regular else { continue }
+            return makeTarget(app)
+        }
+        return nil
+    }
+}
+
+/// 挂在 `TerminalWindowID` Scene 外层（应用锁之外）：窗口建好即通知 `CLIBorrowedWindowFocus` 只把这扇窗口带到最前并登记关窗收尾。
+struct CLIBorrowedWindowProbe: NSViewRepresentable {
+    let windowID: UUID?
+
+    func makeNSView(context: Context) -> ProbeView { ProbeView(windowID: windowID) }
+
+    func updateNSView(_ nsView: ProbeView, context: Context) {
+        nsView.windowID = windowID
+        nsView.attachIfNeeded()
+    }
+
+    final class ProbeView: NSView {
+        var windowID: UUID?
+
+        init(windowID: UUID?) {
+            self.windowID = windowID
+            super.init(frame: .zero)
+        }
+
+        required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            attachIfNeeded()
+        }
+
+        func attachIfNeeded() {
+            guard let window, let windowID else { return }
+            CLIBorrowedWindowFocus.shared.attach(window: window, windowID: windowID)
+        }
     }
 }
 

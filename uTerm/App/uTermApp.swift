@@ -345,6 +345,13 @@ struct uTermApp: App {
             await SSHSessionRestorer.shared.windowsOpened()
             return TerminalWindowRouter.shared.openTab(serverID: serverID) { open(value: $0) }
         }
+        terminalRegistry.openCLITerminal = { serverID in
+            let windowID = UUID()
+            let paneID = UUID()
+            CLIBorrowedWindowFocus.shared.beginWindow(windowID: windowID)
+            open(value: TerminalWindowID(id: windowID, serverID: serverID, firstPaneID: paneID, isStandaloneCLI: true))
+            return paneID
+        }
         let lock = lockModel
         terminalRegistry.openLocalShell = { directory, requester in
             // 远端要的：别在这台 Mac 上弹 Touch ID（Mac 前可能没有人，远端也按不了）。先让掉首验再露出界面——
@@ -645,6 +652,7 @@ struct uTermApp: App {
                 .modifier(LocaleOverride(locale: currentLocale))
                 .modifier(TitlebarDragRegion())
                 .appLockGate(lockModel, mountsContentWhileLocked: AppLockRemoteAccess.shared.mountsWhileLocked(termID?.id))
+                .background(CLIBorrowedWindowProbe(windowID: termID?.id))
                 .environment(forwardingCoordinator)
                 .environment(controlSettings)
                 .environment(terminalRegistry)

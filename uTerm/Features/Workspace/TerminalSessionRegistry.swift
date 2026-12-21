@@ -99,6 +99,10 @@ final class TerminalSessionRegistry {
     ///   异步：刚唤起 uTerm 时先等上次的终端窗口接回来，不然会多开一个窗口。
     var openTerminal: (@MainActor (UUID) async -> UUID?)?
 
+    /// 命令行 `terminal-open` 专用的开窗入口：单独开一扇终端窗口；若 uTerm 原本不在前台，只把这扇窗口带出来并记下原先的前台 App，
+    /// 关窗时交还焦点且不把 uTerm 的其它窗口顶上来。未设置时（如单测只注入了 `openTerminal`）回退到 `openTerminal`。
+    var openCLITerminal: (@MainActor (UUID) async -> UUID?)?
+
     /// 开一个本机终端（工作目录为参数，nil = 主目录）：有本机终端窗口就加一个标签进去，没有才开窗口。返回**会话** id（预先定好的），
     /// 调用方用 `waitForSession(id:)` 等它登记——窗口里可能已经有别的会话，不能按窗口等。
     /// 注入方式与 `openTerminal` 相同；手机远控的「新建本机终端」用它。
