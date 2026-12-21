@@ -160,7 +160,15 @@ struct MobileConsoleDocumentViewer: View {
                         message: String(localized: "没能从 Mac 取到这个文件。", comment: "控制台：手机上打开 Markdown 附件失败"),
                         actionTitle: String(localized: "关闭"), action: { dismiss() })
         case .loaded(let text, _):
-            MarkdownDocument(source: text, documentID: info.id, style: .preview)
+            // 铺满上下两头：标题栏下面也画字、栏是磨玻璃（栏占的高交给文档，页面顶停在栏下面）；底下不留 Home 条那一截，
+            // 滚到底时最后一行由文档自己停在 Home 条上面。
+            GeometryReader { proxy in
+                MarkdownDocument(source: text, documentID: info.id, style: .preview, topInset: proxy.safeAreaInsets.top)
+                    .overlay(alignment: .top) {
+                        Rectangle().fill(.bar).frame(height: proxy.safeAreaInsets.top)
+                    }
+            }
+            .ignoresSafeArea(edges: .vertical)
         }
     }
 

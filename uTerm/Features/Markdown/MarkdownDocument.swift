@@ -9,6 +9,7 @@ import SwiftUI
 /// - 图：`imageSource` 给源码里的地址回一张图（读、解码由它在后台做），没有来源的画核心的小方框。
 /// - 大纲、跳到标题经 `control`（`MarkdownDocumentControl`）。
 /// - `fitsContent`：按内容定高、不自己滚动（嵌在卡片里的一段字），高度报给 SwiftUI，滚动交给外面。
+/// - `topInset`（iOS）：视图伸到磨玻璃标题栏下面时栏占的高，页面顶停在它下面，往上滚时字从栏下面滑过。Mac 不用。
 struct MarkdownDocument: View {
     let source: String
     /// 哪一篇（文件路径）：变了就当另一篇。
@@ -17,13 +18,14 @@ struct MarkdownDocument: View {
     var imageSource: MarkdownImageSource?
     var control: MarkdownDocumentControl?
     var fitsContent = false
+    var topInset: CGFloat = 0
     /// 按内容定高的：宿主报页面高变了就加一，SwiftUI 重新问尺寸（只 `invalidateIntrinsicContentSize` 它不重问）。
     @State private var fitRevision = 0
 
     var body: some View {
         MarkdownDocumentRepresentable(source: source, documentID: documentID, style: style, imageSource: imageSource,
-                                      control: control, fitsContent: fitsContent, fitRevision: fitRevision,
-                                      onFittingHeightChange: { fitRevision += 1 })
+                                      control: control, fitsContent: fitsContent, topInset: topInset,
+                                      fitRevision: fitRevision, onFittingHeightChange: { fitRevision += 1 })
     }
 }
 
@@ -57,6 +59,7 @@ private struct MarkdownDocumentRepresentable: DocumentViewRepresentable {
     let imageSource: MarkdownImageSource?
     let control: MarkdownDocumentControl?
     let fitsContent: Bool
+    let topInset: CGFloat
     let fitRevision: Int
     let onFittingHeightChange: () -> Void
     @Environment(\.openURL) private var openURL
@@ -93,6 +96,9 @@ private struct MarkdownDocumentRepresentable: DocumentViewRepresentable {
 
     private func update(_ view: MarkdownDocumentView, context: Context) {
         view.fitsContent = fitsContent
+        #if !canImport(AppKit)
+        view.topInset = topInset
+        #endif
         if fitsContent {
             // 交给宿主之后再加（不在 SwiftUI 更新视图的这一轮里改状态）。
             view.onFittingHeightChange = { Task { @MainActor in onFittingHeightChange() } }

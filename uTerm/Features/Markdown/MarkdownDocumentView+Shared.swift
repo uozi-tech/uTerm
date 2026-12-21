@@ -248,7 +248,8 @@ extension MarkdownDocumentView {
         // 栏宽变了：跟着它走的尺寸先算好，核心按新宽排完马上交给它，字和槽在同一帧里换到新的位置。
         let refitted = images.artColumnWidth != 0 && images.artColumnWidth != columnWidth
             ? images.refit(columnWidth: columnWidth, scale: scale, appearance: styleAppearance, hovered: isArtHovered) : []
-        let size = bounds.size, offset = scrollY, viewHeight = visibleHeight
+        let size = bounds.size, offset = scrollY, viewHeight = visibleHeight, inset = topInset
+        let readable = max(viewHeight - inset, 1)
         // 滚到中间的那一段（搜索命中）换了文档还留在中间：往后读了一页，之前底下没几行、放不到中间的这时放得到了。
         let target = pendingScroll ?? (keepsEnd ? .end : isNewLayout ? centeredRange.map { .reveal($0) } : nil)
         pendingScroll = nil
@@ -257,19 +258,20 @@ extension MarkdownDocumentView {
             mdcore_resize(ctx, size.width, size.height, scale)
             images.give(refitted)
             let core = core
+            // 核心按露出来的那一截（`readableHeight`）算位置，给出的顶再往上让出盖住的那一截。
             switch target {
             case .reveal(let range):
-                if let y = core.layOutReveal(range, sourceLength: sourceLength, viewHeight: viewHeight) { return y }
+                if let y = core.layOutReveal(range, sourceLength: sourceLength, viewHeight: readable) { return y - inset }
             case .heading(let index):
-                if let y = core.headingTarget(index, viewHeight: viewHeight) { return y }
+                if let y = core.headingTarget(index, viewHeight: readable) { return y - inset }
             case .end:
-                return core.endTarget(viewHeight: viewHeight)
+                return core.endTarget(viewHeight: readable) - inset
             case .top, nil:
                 break
             }
             let page = core.pageArea
-            return MarkdownCoreHandle.clamped(target == .top ? page.top : offset, top: page.top, height: page.height,
-                                              viewHeight: viewHeight)
+            return MarkdownCoreHandle.clamped(target == .top ? page.top - inset : offset, top: page.top - inset,
+                                              height: page.height + inset, viewHeight: viewHeight)
         }
         if isNewLayout { prepareView(layingOut: layOut) }
         drawNow(before: layOut)
@@ -340,7 +342,8 @@ extension MarkdownDocumentView {
     /// 排版变了：滚到中间的那一段放回中间（用户还没自己滚的话）。
     private func recenter() {
         guard let range = centeredRange, hasPageToDraw, laidOutSize != .zero,
-              let target = core.revealTarget(range, viewHeight: visibleHeight) else { return }
+              let readableTop = core.revealTarget(range, viewHeight: readableHeight) else { return }
+        let target = readableTop - topInset
         updatePageArea()
         guard abs(target - scrollY) > 0.5 else { return }
         scroll(to: target)
@@ -351,6 +354,10 @@ extension MarkdownDocumentView {
 // MARK: 滚到某处
 
 extension MarkdownDocumentView {
+    /// 视口里露出来、读得清的那一截高：去掉顶上被盖住的（`topInset`）。滚到标题、搜索命中、末尾都按它算，
+    /// 算出的顶再减去 `topInset`，要看的那一行停在盖住的那一截下面。
+    var readableHeight: CGFloat { max(visibleHeight - topInset, 1) }
+
     /// 视口停在页面底上（差几个点也算）。
     var isAtEnd: Bool { !hasDocument || scrollY >= endScrollY - 4 }
 
@@ -377,7 +384,7 @@ extension MarkdownDocumentView {
     func scrollToEnd() {
         centeredRange = nil
         guard hasPageToDraw else { return scrollWhenLaidOut(.end) }
-        jump { $0.core.endTarget(viewHeight: $0.visibleHeight) }
+        jump { $0.core.endTarget(viewHeight: $0.readableHeight) - $0.topInset }
         placeSlots()
     }
 
@@ -385,7 +392,10 @@ extension MarkdownDocumentView {
     func reveal(_ range: Range<Int>) {
         centeredRange = range
         guard hasPageToDraw, laidOutSize != .zero else { return scrollWhenLaidOut(.reveal(range)) }
-        jump { $0.core.layOutReveal(range, sourceLength: $0.sourceLength, viewHeight: $0.visibleHeight) }
+        jump { view in
+            view.core.layOutReveal(range, sourceLength: view.sourceLength, viewHeight: view.readableHeight)
+                .map { $0 - view.topInset }
+        }
         placeMark()
     }
 
@@ -393,7 +403,7 @@ extension MarkdownDocumentView {
     func scrollToHeading(_ index: Int) {
         centeredRange = nil
         guard hasPageToDraw, laidOutSize != .zero else { return scrollWhenLaidOut(.heading(index)) }
-        jump { $0.core.headingTarget(index, viewHeight: $0.visibleHeight) }
+        jump { view in view.core.headingTarget(index, viewHeight: view.readableHeight).map { $0 - view.topInset } }
         placeMark()
     }
 }
@@ -408,7 +418,7 @@ extension MarkdownDocumentView {
         centeredRange = nil
         let margin: CGFloat = 12
         let top = slot.minY + held.rect.minY - margin, bottom = slot.minY + held.rect.maxY + margin
-        let target = min(max(scrollY, bottom - visibleHeight), top)
+        let target = min(max(scrollY, bottom - visibleHeight), top - topInset)
         guard abs(target - scrollY) > 0.5 else { return }
         scroll(to: target)
         setNeedsDraw()

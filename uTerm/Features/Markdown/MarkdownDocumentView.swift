@@ -326,6 +326,8 @@ class MarkdownDocumentView: NSView {
 
     var scrollY: CGFloat { scrollView.contentView.bounds.origin.y }
     var visibleHeight: CGFloat { scrollView.contentView.bounds.height }
+    /// 视口顶上被盖住的高（iOS 的标题栏磨玻璃下面也画字）；Mac 没有，恒 0。
+    var topInset: CGFloat { 0 }
 
     /// 停在页面底上时视口的顶。
     var endScrollY: CGFloat { page.frame.maxY - visibleHeight }

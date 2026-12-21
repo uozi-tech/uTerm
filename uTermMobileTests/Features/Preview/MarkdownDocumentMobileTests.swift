@@ -94,4 +94,44 @@ final class MarkdownDocumentMobileTests: XCTestCase {
         view.dragSelectForTesting(from: middle, to: CGPoint(x: middle.x, y: middle.y + table.height / 3))
         XCTAssertEqual(view.selectedText, "cpu\nmem\n", "只选了一列的两格")
     }
+
+    /// 伸到磨玻璃标题栏下面的整屏文档（控制台的 Markdown 附件，2026-12-21 用户要「顶部磨玻璃」）：页面顶停在栏下面、
+    /// 能往上滚到栏下面去；跳到标题停在栏下面；转屏栏变高变矮时停在顶上的留在顶上；末尾不受影响。
+    func testTopInsetKeepsPageBelowTheBarAndLetsTextScrollUnderIt() throws {
+        let size = CGSize(width: 390, height: 800)
+        let (window, host) = MobileProbeWindow.make(size: size, rootView: Color.clear)
+        defer { window.isHidden = true }
+        let view = MarkdownDocumentView(frame: CGRect(origin: .zero, size: size), style: .preview)
+        host.view.addSubview(view)
+        view.topInset = 90
+        let sections = (1...12).map { "## Part \($0)\n\n" + String(repeating: "Some words to fill the page. ", count: 30) }
+        view.setMarkdown("# Title\n\n" + sections.joined(separator: "\n\n"), isNewDocument: true, scrollsToEnd: false)
+        view.layoutIfNeeded()
+
+        func onScreen(_ text: String) throws -> CGFloat {
+            try XCTUnwrap(view.pageRectForTesting(ofText: text)).minY - view.scrollY
+        }
+        let titleTop = try onScreen("Title")
+        XCTAssertGreaterThanOrEqual(titleTop, 90, "打开时页面顶在栏下面")
+        XCTAssertLessThan(titleTop, 90 + 40)
+        let scroll = view.scrollViewForTesting
+        XCTAssertEqual(-scroll.contentInset.top, scroll.contentOffset.y, accuracy: 0.5, "停在能滚到的最顶上")
+
+        let part = try XCTUnwrap(view.headings.first { $0.title == "Part 6" }, "\(view.headings.map(\.title))")
+        view.scrollToHeading(part.index)
+        let headingTop = try onScreen("Part 6")
+        XCTAssertGreaterThanOrEqual(headingTop, 90, "跳到的标题停在栏下面")
+        XCTAssertLessThan(headingTop, 90 + 30)
+
+        view.scrollToHeading(0)
+        view.topInset = 50
+        let rotatedTop = try onScreen("Title")
+        XCTAssertGreaterThanOrEqual(rotatedTop, 50, "栏变矮了还停在顶上")
+        XCTAssertLessThan(rotatedTop, 50 + 40)
+
+        view.scrollToEnd()
+        XCTAssertTrue(view.isAtEnd)
+        XCTAssertEqual(view.scrollY, scroll.contentSize.height - scroll.bounds.height, accuracy: 0.5,
+                       "末尾就是能滚到的最底下")
+    }
 }

@@ -146,6 +146,17 @@ class MarkdownDocumentView: UIView {
     private var isDragging = false
     /// 视图变矮、变高时停在底上的留在底上（聊天开；会话记录照旧）。
     var keepsEndOnResize = false
+    /// 视口顶上被盖住的高（伸到标题栏下面、栏是磨玻璃的整屏文档）：页面顶停在它下面，往上滚时字从栏下面滑过。
+    /// 停在顶上时改了（转屏、栏变高）跟着留在顶上。默认 0：从视图顶边开始。
+    var topInset: CGFloat = 0 {
+        didSet {
+            guard topInset != oldValue else { return }
+            let wasAtTop = hasDocument && laidOutSize != .zero && scrollY <= pageTop - oldValue + 0.5
+            updatePageArea()
+            if wasAtTop { scroll(to: pageTop - topInset) }
+            setNeedsDraw()
+        }
+    }
     var pasteboard: UIPasteboard = .general
     var updateDurations: [Double] = []
     var firstFrameTime: CFTimeInterval?
@@ -300,22 +311,23 @@ class MarkdownDocumentView: UIView {
     var visibleHeight: CGFloat { max(scrollView.bounds.height - bottomInset, 1) }
     private var bottomInset: CGFloat { safeAreaInsets.bottom }
     private var laidOutBottomInset: CGFloat = -1
+    private var laidOutTopInset: CGFloat = -1
 
-    /// 停在页面底上时视口的顶。
-    var endScrollY: CGFloat { pageTop + max(pageHeight, visibleHeight) - visibleHeight }
+    /// 停在页面底上时视口的顶（页面不满一屏时就是顶：页面顶停在 `topInset` 下面）。
+    var endScrollY: CGFloat { pageTop + max(pageHeight - visibleHeight, -topInset) }
     var pixelScale: Double { Double(window?.screen.scale ?? traitCollection.displayScale) }
     var styleAppearance: UITraitCollection { traitCollection }
 
     /// 视口变之前（那时高 `viewHeight`）算不算停在底上：手指拖着时不按「跟着末尾」算。
     func wasAtEnd(viewHeight: CGFloat) -> Bool {
         if heldArea() != nil { return false }
-        return scrollY >= pageTop + max(pageHeight, viewHeight) - viewHeight - max(followTolerance, 4) || (!isDragging && isFollowingEnd())
+        return scrollY >= pageTop + max(pageHeight - viewHeight, -topInset) - max(followTolerance, 4) || (!isDragging && isFollowingEnd())
     }
 
     func announceLayoutChange() { UIAccessibility.post(notification: .layoutChanged, argument: nil) }
 
     private func clamped(_ y: CGFloat) -> CGFloat {
-        MarkdownCoreHandle.clamped(y, top: pageTop, height: max(pageHeight, visibleHeight), viewHeight: visibleHeight)
+        MarkdownCoreHandle.clamped(y, top: pageTop - topInset, height: pageHeight + topInset, viewHeight: visibleHeight)
     }
 
     func scroll(to y: CGFloat) {
@@ -337,14 +349,14 @@ class MarkdownDocumentView: UIView {
         if mdcore_layout_revision(ctx) != revision { layoutChanged() }
     }
 
-    /// 页面在核心里的范围给滚动视图：内容坐标就是文档坐标，顶用负的内边距抵掉。
+    /// 页面在核心里的范围给滚动视图：内容坐标就是文档坐标，顶用负的内边距抵掉（再让出 `topInset`）。
     func updatePageArea() {
         measureEndTrim()
         let area = core.pageArea
         reportFittingHeight()
         let top = area.top, height = area.height
         guard top != pageTop || height != pageHeight || scrollView.contentSize.width != bounds.width
-            || laidOutBottomInset != bottomInset else { return }
+            || laidOutBottomInset != bottomInset || laidOutTopInset != topInset else { return }
         let wasAtEnd = keepsEndOnGrowth && hasDocument && laidOutSize != .zero && keepsEnd
         setPage(top: top, height: height)
         placeMark()
@@ -359,11 +371,12 @@ class MarkdownDocumentView: UIView {
         pageTop = top
         pageHeight = height
         laidOutBottomInset = bottomInset
+        laidOutTopInset = topInset
         isScrollingItself = true
-        scrollView.contentInset = UIEdgeInsets(top: -top, left: 0, bottom: 0, right: 0)
-        scrollView.verticalScrollIndicatorInsets.bottom = bottomInset
+        scrollView.contentInset = UIEdgeInsets(top: topInset - top, left: 0, bottom: 0, right: 0)
+        scrollView.verticalScrollIndicatorInsets = UIEdgeInsets(top: topInset, left: 0, bottom: bottomInset, right: 0)
         scrollView.contentSize = CGSize(width: bounds.width,
-                                        height: top + max(height + bottomInset, scrollView.bounds.height, 1))
+                                        height: top + max(height + bottomInset, scrollView.bounds.height - topInset, 1))
         isScrollingItself = false
         placeCanvas()
     }
@@ -581,9 +594,12 @@ class MarkdownDocumentView: UIView {
             codeCopy.hide()
             return
         }
-        // 按钮盖在画布上面（自己的坐标），滚动时收起，所以按当时的位置摆一次就行。
+        // 按钮盖在画布上面（自己的坐标），滚动时收起，所以按当时的位置摆一次就行。块顶被标题栏盖住时往下挪到栏下面
+        // （不出这一块）。
         let size = codeCopy.intrinsicContentSize
-        codeCopy.show(id: block.id, frame: CGRect(x: block.x + block.width - size.width - 8, y: block.y + 6 - scrollY,
+        let blockTop = block.y - scrollY, lowest = blockTop + block.height - size.height - 6
+        let y = max(blockTop + 6, min(topInset + 6, lowest))
+        codeCopy.show(id: block.id, frame: CGRect(x: block.x + block.width - size.width - 8, y: y,
                                                   width: size.width, height: size.height))
     }
 
