@@ -60,6 +60,26 @@ final class MChromeDuoReadingsTests: XCTestCase {
         XCTAssertEqual(unfolded.statusColumnControlCenter, 48, "右边一列从右沿量")
     }
 
+    /// 实机反馈（2026-11-29）：Duo 展开横握，右边那一列里的额度圆环按列宽居中，比上面的时间、信号偏外。
+    /// 右边一列跟着时间；左边一列（合上横握）照旧按列宽居中，跟着时间会贴边（更早的实机反馈）。
+    func testSideLimitsFollowTheTimeOnlyInTheTrailingColumn() throws {
+        let unfolded = chrome(screen: CGSize(width: 951, height: 669), trailing: 84,
+                              occlusion: [region(867, 0, 84, 124)], verticalBar: .trailing,
+                              sideBar: CGRect(x: 879, y: 124, width: 48, height: 500))
+        XCTAssertEqual(unfolded.sideLimitsCenter, 48, "跟着时间，离右沿 48，不是列中线 42")
+
+        let folded = chrome(screen: CGSize(width: 678, height: 466), leading: 84,
+                            occlusion: [region(29, 29, 37, 37), region(0, 0, 84, 82)], verticalBar: .leading,
+                            sideBar: CGRect(x: 24, y: 82, width: 48, height: 350))
+        XCTAssertEqual(folded.sideLimitsCenter, 42)
+
+        let reverse = chrome(screen: CGSize(width: 678, height: 466), trailing: 84,
+                             occlusion: [region(612, 400, 37, 37)], verticalBar: nil)
+        XCTAssertEqual(reverse.sideLimitsCenter, 42, "没有状态栏的那一列按列宽居中")
+        XCTAssertNil(chrome(screen: CGSize(width: 402, height: 874), top: 62, occlusion: [], verticalBar: nil)
+            .sideLimitsCenter)
+    }
+
     func testSideControlsFallBackToTheColumnMiddle() {
         XCTAssertEqual(unfoldedLandscape.statusColumnControlCenter, 42, "没量到竖栏区域")
         let outside = chrome(screen: CGSize(width: 951, height: 669), trailing: 84,

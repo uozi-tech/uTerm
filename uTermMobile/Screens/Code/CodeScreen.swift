@@ -36,6 +36,10 @@ struct CodeScreen: View {
     @Environment(\.mChrome) private var chrome
     /// 当前主机在窄屏上露着详情、列表让开了（`CodeDetailCoversList`）：导航栏、底部标签栏一起收起。
     @State private var detailCoversList = false
+    /// 系统标签栏在哪（全局坐标，`MTabBarFrameProbe`）：Duo 横握时它竖在状态栏那一列的下半截，额度放在它上面。
+    @State private var tabBarFrame: CGRect?
+    /// 这一页（一台主机那一层）在哪（全局坐标）：把侧列里的额度从这一页挪过去。
+    @State private var pageFrame: CGRect = .zero
 
     /// 列表与详情并排（Duo 展开横屏、iPad、大屏 iPhone 横屏）：导航栏会在两栏上面单占一行，只为放一个主机名。
     /// 收掉它，切换主机的下拉菜单挪到列表顶上那一行（`codeHostSwitcher`），两栏都从顶上开始。
@@ -76,9 +80,18 @@ struct CodeScreen: View {
 
     // MARK: - 一台主机
 
+    /// 状态栏在侧边一列（Duo 横握）、这一列放得下时，额度那一块的位置（全局坐标）；否则额度照旧在会话列表底部。
+    private func sideLimitsFrame(_ active: ClaudeHistoryTab) -> CGRect? {
+        guard pageVisible, let column = chrome.sideColumn, let center = chrome.sideLimitsCenter,
+              active.connection.history != nil else { return nil }
+        return CodeSideLimitsPlacement.frame(column: column, center: center, screen: chrome.screen, root: chrome.root,
+                                             tabBar: tabBarFrame, tabs: MTab.allCases.count)
+    }
+
     private func hostPage(_ active: ClaudeHistoryTab) -> some View {
         switcher.openMac = open
         switcher.openHost = open
+        let side = sideLimitsFrame(active)
         return ZStack {
             // 开过的主机都挂着、只露当前那一台：换回来时列表的滚动位置、详情里看着的都还在，跑着的终端不用重建。
             ForEach(workspace.codes) { code in
@@ -95,6 +108,20 @@ struct CodeScreen: View {
             }
         }
         .environment(\.codeHostSwitcher, sideBySide ? switcher : nil)
+        // 额度放进了状态栏那一列：会话列表底部不再列（也不再读，那一列自己读）。
+        .environment(\.agentHistoryHidesAccountLimits, side != nil)
+        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { pageFrame = $0 }
+        .overlay(alignment: .topLeading) {
+            if let side, let history = active.connection.history {
+                CodeSideAccountLimits(history: history, width: side.width, height: side.height)
+                    .offset(x: side.minX - pageFrame.minX, y: side.minY - pageFrame.minY)
+            }
+        }
+        .background {
+            MTabBarFrameProbe { frame in if frame != tabBarFrame { tabBarFrame = frame } }
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+        }
         // 没有导航栏、顶边也没有安全区（Duo 展开横屏）：顶上那一行离屏幕边留一点。
         .safeAreaPadding(.top, sideBySide && chrome.safeAreaInsets.top == 0 ? M.topBreath : 0)
         .onPreferenceChange(CodeDetailCoversList.self) { covers in detailCoversList = covers }

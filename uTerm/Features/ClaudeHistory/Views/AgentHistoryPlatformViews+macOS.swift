@@ -103,4 +103,16 @@ extension View {
     }
 
     func agentHistoryScrollChrome() -> some View { self }
+
+    /// 贴在会话列表底部的条（账号额度、上下文），不画常驻的分割线。铺一层不透明的底（同列表的卡片色）、列表在它
+    /// 上面截止：Mac 的柔和边缘效果几乎是透明的，后面会话的标题会从这一行后面透出来（实机反馈）。
+    func agentHistoryBottomBar<Bar: View>(@ViewBuilder _ bar: () -> Bar) -> some View {
+        safeAreaInset(edge: .bottom, spacing: 0) { bar().background(UD.card) }
+    }
+
+    /// 底部那一条的内容：一行，左右留白同列表底部那几句。
+    func agentHistoryBottomBarCard() -> some View {
+        padding(AgentHistoryListStyle.platform.accountLimitsPadding)
+            .frame(maxWidth: .infinity, alignment: .leading)
+    }
 }

@@ -108,6 +108,79 @@ extension View {
     func agentHistoryScrollChrome() -> some View {
         mKeepsScrollContentInSafeArea()
     }
+
+    /// 贴在会话列表底部的条（账号额度、上下文）。iOS 26 起挂在 `safeAreaBar` 里，列表滚到它下面时系统做柔和的滚动边缘
+    /// 效果；以前退回 `safeAreaInset`。条本身是一张卡片（`agentHistoryBottomBarCard`），离底边多远见 `AgentHistoryUsageDock`。
+    func agentHistoryBottomBar<Bar: View>(@ViewBuilder _ bar: () -> Bar) -> some View {
+        modifier(AgentHistoryBottomDock(bar: bar()))
+    }
+
+    /// 底部那一条的底：一张玻璃卡片（同右边对话的输入框），左右与列表的行对齐。
+    func agentHistoryBottomBarCard() -> some View {
+        modifier(AgentHistoryBottomBarCard())
+    }
+}
+
+// MARK: - 列表底部的额度卡片
+
+/// 列表底部那张卡片离屏幕底边多远。
+///
+/// 原来贴在安全区上沿、没有自己的底：Duo 上比右边的输入框高出一截，下面还露着一行被虚化的会话，看着像额度压在列表上
+///（2026-12-21 用户报）。现在和输入框一个位置——底下只有 Home 指示条时同样压进去（`MobileConsoleView.composerBottomPadding`），
+/// 两栏的卡片底边齐平。底下还有标签栏（窄屏 iPhone 上列表露着时）或者键盘时不压，离它们 8pt。
+nonisolated enum AgentHistoryUsageDock {
+    /// Home 指示条那一截最多这么高（竖屏 34、Duo 展开横屏 38、iPad 20）。安全区比它高，说明底下还有标签栏或者键盘。
+    static let homeIndicatorMaxInset: CGFloat = 44
+
+    /// 卡片底边的留白（负的就是压进安全区）。
+    static func bottomPadding(safeArea: CGFloat) -> CGFloat {
+        safeArea <= homeIndicatorMaxInset ? MobileConsoleView.composerBottomPadding(safeArea: safeArea) : 8
+    }
+}
+
+extension EnvironmentValues {
+    /// 列表底部那张卡片底边的留白（`AgentHistoryUsageDock.bottomPadding`），由挂它的那一层量好安全区传下来。
+    @Entry var agentHistoryBottomBarPadding: CGFloat = 8
+}
+
+/// 把底部那一条挂到列表上，量列表的底部安全区，交给卡片定位。卡片自己加留白（不在这一层加负的留白）：什么都不显示时
+/// 这一条是空的，负留白会让列表底部的让位变成负数。
+private struct AgentHistoryBottomDock<Bar: View>: ViewModifier {
+    let bar: Bar
+    @State private var bottomSafeArea: CGFloat = 0
+
+    func body(content: Content) -> some View {
+        let docked = bar.environment(\.agentHistoryBottomBarPadding,
+                                     AgentHistoryUsageDock.bottomPadding(safeArea: bottomSafeArea))
+        Group {
+            if #available(iOS 26.0, *) {
+                content
+                    .safeAreaBar(edge: .bottom, spacing: 0) { docked }
+                    .scrollEdgeEffectStyle(.soft, for: .bottom)
+            } else {
+                content.safeAreaInset(edge: .bottom, spacing: 0) { docked }
+            }
+        }
+        .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.bottom } action: { bottomSafeArea = $0 }
+    }
+}
+
+/// 卡片：iOS 26 液态玻璃、更早是 `.bar` 材质（`mComposerSurface`，同输入框），圆角同输入框。左右各让 8pt，
+/// 里面再留 12pt：额度的第一个图标和列表每一行的图标对齐（列表外边 8 + 行内 12）。
+private struct AgentHistoryBottomBarCard: ViewModifier {
+    @Environment(\.agentHistoryBottomBarPadding) private var bottomPadding
+
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: MRadius.concentric(34 / 2, inset: 8), style: .continuous)
+        content
+            .padding(.horizontal, 12)
+            .padding(.vertical, 6)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .mComposerSurface(shape)
+            .padding(.horizontal, 8)
+            .padding(.top, 6)
+            .padding(.bottom, bottomPadding)
+    }
 }
 
 // MARK: - 状态

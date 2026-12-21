@@ -89,22 +89,13 @@ struct AgentTranscriptTitleBlock: View {
 
     /// 标题和「正在更新」「上下文」放得下一行就一行；放不下时标题独占第一行，两个标记挪到第二行开头、跟着目录与时间：
     /// 标记是定宽的，挤在一行里标题会被压得只剩一两个字（iPhone 竖屏、英文界面，2026-11-29 用户反馈）。
+    /// 怎么摆由 `AgentTranscriptTitleLayout` 定，每一块只有一份（原来用 `ViewThatFits` 写两种排法，「上下文」点开的
+    /// 「用量」弹框在两种排法里各存一份开关，排法一换可能留下一份过期的「开着」）。
     var body: some View {
-        ViewThatFits(in: .horizontal) {
-            VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 8) {
-                    title.fixedSize(horizontal: true, vertical: false)
-                    badges
-                }
-                detail
-            }
-            VStack(alignment: .leading, spacing: 3) {
-                title
-                HStack(spacing: 6) {
-                    badges
-                    detail
-                }
-            }
+        AgentTranscriptTitleLayout {
+            title
+            HStack(spacing: AgentTranscriptTitleLayout.badgeSpacing) { badges }
+            detail
         }
     }
 
@@ -119,6 +110,8 @@ struct AgentTranscriptTitleBlock: View {
         if transcript.isUpdating { AgentUpdatingBadge() }
         if let reading = transcript.latestUsage {
             AgentTranscriptUsageBadge(usage: reading.usage, at: reading.at)
+                // 换了一份记录就是新的标记：「用量」弹框不带到下一个会话。
+                .id(transcript.file.path)
         }
     }
 
@@ -131,6 +124,67 @@ struct AgentTranscriptTitleBlock: View {
             .textSelection(.enabled)
             // 理想宽度不算它：整行路径 · 分支 · 时间常常三百来点，算进去哪一种都放不下。放下之后自己截断。
             .frame(minWidth: 0, idealWidth: 0, maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+/// 标题块的两种摆法（子视图依次是标题、标记、目录 · 分支 · 时间）：
+/// - 标题按自己的宽度加上标记放得下一行：标题、标记同一行，下面一行是目录与时间；
+/// - 放不下：标题独占一行（放不下的截断），下面一行开头是标记，后面跟目录与时间。
+/// 两行之内都按竖直方向居中对齐（同 `HStack` 的默认）。目录与时间的理想宽度是 0，不参与「放不放得下」。
+struct AgentTranscriptTitleLayout: Layout {
+    static let badgeSpacing: CGFloat = 6
+    /// 一行里标题与标记之间。
+    static let titleBadgeSpacing: CGFloat = 8
+    /// 第二行里标记与目录之间。
+    static let badgeDetailSpacing: CGFloat = 6
+    static let oneLineRowSpacing: CGFloat = 2
+    static let twoLineRowSpacing: CGFloat = 3
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        arrange(width: proposal.width, subviews: subviews).size
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let arrangement = arrange(width: bounds.width, subviews: subviews)
+        for (index, frame) in arrangement.frames.enumerated() where index < subviews.count {
+            subviews[index].place(at: CGPoint(x: bounds.minX + frame.minX, y: bounds.minY + frame.minY),
+                                  proposal: ProposedViewSize(frame.size))
+        }
+    }
+
+    /// 标题和标记按理想宽度放进一行要多宽（没有标记时就是标题）。
+    static func oneLineWidth(title: CGFloat, badges: CGFloat) -> CGFloat {
+        badges > 0 ? title + titleBadgeSpacing + badges : title
+    }
+
+    private func arrange(width proposed: CGFloat?, subviews: Subviews) -> (size: CGSize, frames: [CGRect]) {
+        guard subviews.count == 3 else { return (.zero, []) }
+        let (title, badges, detail) = (subviews[0], subviews[1], subviews[2])
+        let titleIdeal = title.sizeThatFits(.unspecified)
+        let badgesSize = badges.sizeThatFits(.unspecified)
+        let oneLine = Self.oneLineWidth(title: titleIdeal.width, badges: badgesSize.width)
+        let width = proposed ?? oneLine
+        if oneLine <= width {
+            let rowHeight = max(titleIdeal.height, badgesSize.height)
+            let detailSize = detail.sizeThatFits(ProposedViewSize(width: width, height: nil))
+            let top = rowHeight + Self.oneLineRowSpacing
+            return (CGSize(width: width, height: top + detailSize.height), [
+                CGRect(x: 0, y: (rowHeight - titleIdeal.height) / 2, width: titleIdeal.width, height: titleIdeal.height),
+                CGRect(x: titleIdeal.width + Self.titleBadgeSpacing, y: (rowHeight - badgesSize.height) / 2,
+                       width: badgesSize.width, height: badgesSize.height),
+                CGRect(x: 0, y: top, width: detailSize.width, height: detailSize.height),
+            ])
+        }
+        let titleSize = title.sizeThatFits(ProposedViewSize(width: width, height: nil))
+        let lead = badgesSize.width > 0 ? badgesSize.width + Self.badgeDetailSpacing : 0
+        let detailSize = detail.sizeThatFits(ProposedViewSize(width: max(0, width - lead), height: nil))
+        let rowHeight = max(badgesSize.height, detailSize.height)
+        let top = titleSize.height + Self.twoLineRowSpacing
+        return (CGSize(width: width, height: top + rowHeight), [
+            CGRect(x: 0, y: 0, width: min(titleSize.width, width), height: titleSize.height),
+            CGRect(x: 0, y: top + (rowHeight - badgesSize.height) / 2, width: badgesSize.width, height: badgesSize.height),
+            CGRect(x: lead, y: top + (rowHeight - detailSize.height) / 2, width: detailSize.width, height: detailSize.height),
+        ])
     }
 }
 
@@ -188,6 +242,8 @@ private struct AgentTranscriptUsageBadge: View {
             AgentUsageDetail(usage: usage, at: at)
                 .presentationCompactAdaptation(.popover)
         }
+        // 标记不在了（换会话时记录重读、用量还没读到）弹框跟着收掉，再出来时不自己弹。
+        .onDisappear { showsDetail = false }
         .accessibilityLabel(Text(AgentHistoryText.usageBadge(usage)))
     }
 }
@@ -368,44 +424,59 @@ struct AgentHistoryListContent<List: View>: View {
     }
 }
 
-/// 侧栏最底下一行：账号额度 + 正在看的会话的上下文。Mac 只放一个额度（正在看的会话那种工具的，没有时放全局最紧的）+ 上下文（悬停看全部、点开看明细）；
-/// iOS 列表底部每种工具放最紧的一个时间窗（`AgentAccountLimits.headline`，点开看这种工具的全部明细）。
+/// 侧栏最底下一条：账号额度 + 正在看的会话的上下文。两端都按需只放一个额度：正在看的会话那种工具的，它没有额度时放
+/// 几种里用得最多的那个时间窗（`AgentAccountLimits.headline(of:preferring:)`；不用把每种工具都摆出来，2026-12-21 用户定），
+/// 点开看全部工具、全部时间窗的明细（Mac 悬停这一行也看得到全部）。
 /// 每一项是小圆环（颜色按程度蓝 / 黄 / 红）+ 名字 + 用了几成，字不上色；只有一种工具有额度时不放工具图标。
-/// 放不下时额度与上下文分两行、再放不下才去掉名字。露着时按 `AgentUsageRefresh` 重读状态栏的数据。
+/// 这一条贴在哪、自己的底是什么样两端各管（`agentHistoryBottomBar` / `agentHistoryBottomBarCard`）。
+/// 露着时按 `AgentUsageRefresh` 重读状态栏的数据。平台把额度放到了别处时（`agentHistoryHidesAccountLimits`）不列、也不读。
 private struct AgentHistoryAccountLimits: View {
     let history: AgentHistoryModel
+    @Environment(\.agentHistoryHidesAccountLimits) private var hidden
+    /// 明细开着。整条只有这一份：iOS 的几种排法（`ViewThatFits`）里各有一份按钮，开关要是各存各的，换会话时排法一换，
+    /// 可能留下一份过期的「开着」又弹出来。
     @State private var showsDetail = false
 
     var body: some View {
-        let rows = history.accountLimits()
+        let rows = hidden ? [] : history.accountLimits()
         // 标题旁那个标记滚不到、或者右边露着终端时也看得到上下文。
-        let context = history.currentContextUsage
+        let context = hidden ? nil : history.currentContextUsage
         let style = AgentHistoryListStyle.platform
-        // 上面不画分割线：贴在列表底部的条（`agentHistoryBottomBar`），列表从它下面滚过时系统做滚动边缘效果，
-        // 没东西在下面时它和列表是同一块底（同 Apple 的做法、也同「填充即边界」）。
+        // 外面这一层一直在（什么都没有时也在）：重读的任务挂在它上面，没读到数据时也照样去读。
         VStack(spacing: 0) {
             if !rows.isEmpty || context != nil {
                 #if os(macOS)
                 // Mac：只一行——额度里最紧的那一个（带名字）+ 上下文；悬停这一行看全部，点开看明细。
                 macLine(rows, context: context)
                     .font(.scaledSystem(size: style.noteSize))
-                    .padding(style.accountLimitsPadding)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .agentHistoryBottomBarCard()
                 #else
-                // 一行放得下就一行；放不下额度一行、上下文一行（都带名字）；再放不下才去掉名字。
+                // 一行放得下就一行；放不下先去掉额度的名字（点开看得到），再放不下额度一行、上下文一行。
+                // 上下文一直带名字：只写个数（「13.6万」）看不出是什么。
+                let headline = AgentAccountLimits.headline(of: rows, preferring: history.currentSessionTool)
                 ViewThatFits(in: .horizontal) {
-                    items(rows, context: context, labeled: true)
-                    stacked(rows, context: context, labeled: true)
-                    items(rows, context: context, labeled: false)
-                    stacked(rows, context: context, labeled: false)
+                    line(headline, showsTool: rows.count > 1, context: context, labeled: true)
+                    line(headline, showsTool: rows.count > 1, context: context, labeled: false)
+                    stacked(headline, showsTool: rows.count > 1, context: context, labeled: true)
+                    stacked(headline, showsTool: rows.count > 1, context: context, labeled: false)
                 }
                 .font(.scaledSystem(size: style.noteSize))
-                .padding(style.accountLimitsPadding)
-                .frame(maxWidth: .infinity, alignment: .leading)
+                .popover(isPresented: $showsDetail) {
+                    VStack(alignment: .leading, spacing: 0) {
+                        ForEach(rows, id: \.tool) { row in
+                            AgentAccountLimitsDetail(row: row)
+                        }
+                    }
+                    .presentationCompactAdaptation(.popover)
+                }
+                // 这一条不在了（挪去了侧边那一列、没有数据了）明细跟着收掉，再出来时不自己弹。
+                .onDisappear { showsDetail = false }
+                .agentHistoryBottomBarCard()
                 #endif
             }
         }
-        .agentUsageRefresh(history)
+        // 被别处接走时（`hidden`）由那里重读，这里不再读一份。
+        .agentUsageRefresh(history, active: !hidden)
     }
 
     #if os(macOS)
@@ -453,50 +524,62 @@ private struct AgentHistoryAccountLimits: View {
         }
         .fixedSize()
     }
-    #endif
+    #else
+    private typealias Headline = (row: AgentAccountLimits, window: AgentRateLimits.Window)
 
-    private func items(_ rows: [AgentAccountLimits], context: AgentTurnUsage?, labeled: Bool) -> some View {
-        HStack(spacing: 12) {
-            ForEach(rows, id: \.tool) { row in
-                group(row, showsTool: rows.count > 1, labeled: labeled)
+    /// 一行：额度靠左，上下文靠右（它说的是正在看的那个会话，不是账号）。
+    private func line(_ headline: Headline?, showsTool: Bool, context: AgentTurnUsage?, labeled: Bool) -> some View {
+        HStack(spacing: Self.groupSpacing) {
+            if let headline { group(headline.row, showsTool: showsTool, labeled: labeled) }
+            if let context {
+                if headline != nil { Spacer(minLength: 0) }
+                contextItem(context)
             }
-            if let context { AgentContextUsageItem(usage: context, labeled: labeled) }
         }
-        .fixedSize()
     }
 
     /// 额度一行、上下文一行。
-    private func stacked(_ rows: [AgentAccountLimits], context: AgentTurnUsage?, labeled: Bool) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            if !rows.isEmpty {
-                HStack(spacing: 12) {
-                    ForEach(rows, id: \.tool) { row in
-                        group(row, showsTool: rows.count > 1, labeled: labeled)
-                    }
-                }
-            }
-            if let context { AgentContextUsageItem(usage: context, labeled: labeled) }
+    private func stacked(_ headline: Headline?, showsTool: Bool, context: AgentTurnUsage?, labeled: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            if let headline { group(headline.row, showsTool: showsTool, labeled: labeled) }
+            if let context { contextItem(context) }
+        }
+    }
+
+    /// 这种工具最紧的那一项：有几种工具时前面放工具图标，看得出是哪一种的。点开是全部工具的明细。
+    /// 按自己的宽度摆（`fixedSize`）：放不下由外面的 `ViewThatFits` 换一种排法，不截成「31…」。
+    private func group(_ row: AgentAccountLimits, showsTool: Bool, labeled: Bool) -> some View {
+        AgentAccountLimitsGroup(row: row, showsTool: showsTool, labeled: labeled, height: Self.lineHeight) {
+            showsDetail = true
         }
         .fixedSize()
     }
 
-    /// 一种工具最紧的那一项：几种工具都有额度时前面放工具图标分开它们。点开是这种工具的全部额度。
-    private func group(_ row: AgentAccountLimits, showsTool: Bool, labeled: Bool) -> some View {
-        AgentAccountLimitsGroup(row: row, showsTool: showsTool, labeled: labeled)
+    private func contextItem(_ usage: AgentTurnUsage) -> some View {
+        AgentContextUsageItem(usage: usage, labeled: true)
+            .frame(minHeight: Self.lineHeight)
+            .fixedSize()
     }
+
+    /// 一行的高度：额度那几项点开看明细，整行高都能点。
+    private static let lineHeight: CGFloat = 32
+    private static let groupSpacing: CGFloat = 14
+    #endif
 }
 
+/// 一种工具最紧的那一项。点开明细的开关不在这里（见 `AgentHistoryAccountLimits.showsDetail`）。
 private struct AgentAccountLimitsGroup: View {
     let row: AgentAccountLimits
     let showsTool: Bool
     let labeled: Bool
-
-    @State private var showsDetail = false
+    /// 能点的高度（整行高）。
+    var height: CGFloat? = nil
+    let onOpen: () -> Void
 
     var body: some View {
         if let window = row.headline {
             let style = AgentHistoryListStyle.platform
-            Button { showsDetail.toggle() } label: {
+            Button(action: onOpen) {
                 HStack(spacing: 6) {
                     if showsTool {
                         AgentHistoryToolBadge(tool: row.tool, size: style.toolBadgeSize - 2)
@@ -506,13 +589,10 @@ private struct AgentAccountLimitsGroup: View {
                                    value: "\(Int(window.usedPercent.rounded()))%")
                         .help(AgentHistoryText.rateLimitHelp(window, tool: row.tool))
                 }
+                .frame(minHeight: height)
                 .contentShape(Rectangle())
             }
             .agentHistoryPressStyle()
-            .popover(isPresented: $showsDetail) {
-                AgentAccountLimitsDetail(row: row)
-                    .presentationCompactAdaptation(.popover)
-            }
         }
     }
 }
@@ -647,25 +727,6 @@ extension AgentUsageLevel {
     }
 }
 
-private extension View {
-    /// 贴在会话列表底部的条（账号额度、上下文），不画常驻的分割线。Mac 上铺一层不透明的底（同列表的卡片色）、列表在它
-    /// 上面截止：Mac 的柔和边缘效果几乎是透明的，后面会话的标题会从这一行后面透出来（实机反馈）。iOS 26 起用
-    /// `safeAreaBar`，列表滚到它下面时系统做柔和的滚动边缘效果；iOS 26 以前退回 `safeAreaInset`（同样不画线）。
-    @ViewBuilder
-    func agentHistoryBottomBar<Bar: View>(@ViewBuilder _ bar: () -> Bar) -> some View {
-        #if os(macOS)
-        safeAreaInset(edge: .bottom, spacing: 0) { bar().background(UD.card) }
-        #else
-        if #available(iOS 26.0, *) {
-            safeAreaBar(edge: .bottom, spacing: 0, content: bar)
-                .scrollEdgeEffectStyle(.soft, for: .bottom)
-        } else {
-            safeAreaInset(edge: .bottom, spacing: 0, content: bar)
-        }
-        #endif
-    }
-}
-
 /// 隔多久重读一次额度与上下文：缺着上下文（读失败、会话刚开还没有回应）时 5 秒，否则 10 秒（跑着的会话每轮都在变；
 /// 每次读的是状态栏那个小文件和会话记录末尾一页，`~/.claude.json` 隔一分钟才重读，见 `ClaudeHistorySource`）。原来只在列表底部那一行露着时
 /// 每 60 秒读一次，Duo 侧边那一列不读、读失败也不补，实机「获取不到、卡住，换个会话才出来」。
@@ -678,10 +739,16 @@ nonisolated enum AgentUsageRefresh {
     }
 }
 
+extension EnvironmentValues {
+    /// 侧栏底部不列账号额度：平台把它放到了别处（iPhone Duo 横握时放进状态栏那一列，`CodeSideAccountLimits`）。
+    @Entry var agentHistoryHidesAccountLimits = false
+}
+
 extension View {
-    /// 露着额度 / 上下文的视图挂上它：露着时按 `AgentUsageRefresh.delay` 重读。
-    func agentUsageRefresh(_ history: AgentHistoryModel) -> some View {
-        task(id: ObjectIdentifier(history)) {
+    /// 露着额度 / 上下文的视图挂上它：露着时按 `AgentUsageRefresh.delay` 重读。`active` 为 false 时不读（同一份数据另有视图在读）。
+    func agentUsageRefresh(_ history: AgentHistoryModel, active: Bool = true) -> some View {
+        task(id: AgentUsageRefreshID(history: ObjectIdentifier(history), active: active)) {
+            guard active else { return }
             while !Task.isCancelled {
                 try? await Task.sleep(for: AgentUsageRefresh.delay(contextMissing: history.contextUsageMissing))
                 guard !Task.isCancelled else { return }
@@ -689,4 +756,9 @@ extension View {
             }
         }
     }
+}
+
+private struct AgentUsageRefreshID: Equatable {
+    let history: ObjectIdentifier
+    let active: Bool
 }
