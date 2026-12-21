@@ -256,6 +256,7 @@ struct RemoteWindowOptionsPage: View {
                 Text(detail).font(.footnote).foregroundStyle(M.text3)
             }
         }
+        .tint(M.accent)
     }
 }
 

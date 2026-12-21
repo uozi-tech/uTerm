@@ -97,7 +97,7 @@ extension ProgramStatusRecord {
     @MainActor var tabDot: SwiftUI.Color {
         switch tone {
         case .needsAttention: UD.warning
-        case .working: UD.accent
+        case .working: UD.accentInk
         case .done: UD.success
         case .failed: UD.danger
         case .idle: UD.text4

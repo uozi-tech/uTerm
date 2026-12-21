@@ -356,7 +356,7 @@ struct MKeyBarNote: View {
             if let progress {
                 ProgressView(value: progress)
                     .progressViewStyle(.linear)
-                    .tint(M.accent)
+                    .tint(M.accentInk)
                     .frame(width: 180)
                     .accessibilityLabel(text)
             }

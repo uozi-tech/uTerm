@@ -134,9 +134,9 @@ struct FileBrowserContent: View {
         if isDropTargeted {
             if case .browsing = model.state {
                 ZStack {
-                    Rectangle().fill(UD.accent.opacity(0.08))
+                    Rectangle().fill(UD.accentInk.opacity(0.08))
                     RoundedRectangle(cornerRadius: 6)
-                        .strokeBorder(UD.accent.opacity(0.85), style: StrokeStyle(lineWidth: 1.5, dash: [6, 5]))
+                        .strokeBorder(UD.accentLine, style: StrokeStyle(lineWidth: 1.5, dash: [6, 5]))
                         .padding(8)
                     Label("上传到当前目录", systemImage: "arrow.up.doc.fill")
                         .font(.system(size: 12, weight: .medium))

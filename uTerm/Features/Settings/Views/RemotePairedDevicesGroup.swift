@@ -29,7 +29,7 @@ struct RemotePairedDevicesGroup: View {
                 ForEach(server.trustedPeers) { peer in
                     let online = server.connectedPeerIDs.contains(peer.id)
                     SettingsListRow(icon: settingsDeviceSymbol(for: peer),
-                                    tint: online ? UD.success : UD.accent,
+                                    tint: online ? UD.success : UD.accentInk,
                                     title: peer.displayName,
                                     subtitle: subtitle(for: peer, online: online)) {
                         SettingsMoreMenu(items: menuItems(for: peer), help: String(localized: "撤销后这台设备要重新配对才能连接"))

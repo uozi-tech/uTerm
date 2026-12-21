@@ -182,7 +182,7 @@ extension AgentSafety {
     @MainActor var tint: Color {
         switch self {
         case .confirm:  return UD.text3
-        case .readAuto: return UD.accent
+        case .readAuto: return UD.accentInk
         case .auto:     return UD.warning
         }
     }

@@ -74,7 +74,7 @@ struct GlobalForwardingWindowView: View {
                 Text("\(summary.activeTotal) 条隧道活跃")
             }
             HStack(spacing: 6) {
-                Image(systemName: "bolt.fill").font(.system(size: 9)).foregroundStyle(UD.accent)
+                Image(systemName: "bolt.fill").font(.system(size: 9)).foregroundStyle(UD.accentInk)
                 Text("\(summary.launchTotal) 条保持连接")
             }
             Spacer()
@@ -97,10 +97,10 @@ struct GlobalForwardingWindowView: View {
                 Image(systemName: "plus").font(.system(size: 10, weight: .semibold))
                 Text("新建").font(.system(size: 11.5, weight: .medium))
             }
-            .foregroundStyle(UD.accentInk)
+            .foregroundStyle(UD.actionInk)
             .padding(.horizontal, 9)
             .frame(height: 22)
-            .background { RoundedRectangle(cornerRadius: 6).fill(UD.accentSoft) }
+            .background { RoundedRectangle(cornerRadius: 6).fill(UD.actionFill) }
         }
         .buttonStyle(.udPlain)
         .popover(isPresented: $newPickerOpen, arrowEdge: .bottom) { newHostPicker }
@@ -144,7 +144,7 @@ struct GlobalForwardingWindowView: View {
             if let p = profiles.first(where: { $0.id == ref.id }) { beginNew(on: p) }
         } label: {
             HStack(spacing: 10) {
-                Circle().fill(UD.accent).frame(width: 6, height: 6)
+                Circle().fill(UD.accentInk).frame(width: 6, height: 6)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(ref.name).font(.system(size: 12.5, weight: .medium)).foregroundStyle(UD.text).lineLimit(1)
                     Text(ref.endpoint).font(UD.mono(11)).foregroundStyle(UD.text4).lineLimit(1).truncationMode(.middle)
@@ -505,7 +505,7 @@ struct StartupAutomationBanner: View {
         HStack(spacing: 14) {
             ZStack {
                 RoundedRectangle(cornerRadius: 9).fill(UD.accentSoft)
-                Image(systemName: "bolt.fill").font(.system(size: 15)).foregroundStyle(UD.accent)
+                Image(systemName: "bolt.fill").font(.system(size: 15)).foregroundStyle(UD.accentInk)
             }
             .frame(width: 34, height: 34)
 
@@ -519,8 +519,8 @@ struct StartupAutomationBanner: View {
 
             if model.phase == .running {
                 HStack(spacing: 6) {
-                    ProgressView().controlSize(.small).tint(UD.accent)
-                    Text("运行中").font(.system(size: 11.5)).foregroundStyle(UD.accent)
+                    ProgressView().controlSize(.small).tint(UD.accentInk)
+                    Text("运行中").font(.system(size: 11.5)).foregroundStyle(UD.accentInk)
                 }
             } else if model.phase == .done, failCount > 0, model.autoStartEnabled {
                 Button(action: onReconnect) {

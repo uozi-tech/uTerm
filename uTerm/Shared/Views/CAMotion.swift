@@ -44,7 +44,7 @@ import UIKit
 /// （如 HostDot 的 `0.18 × 0.18 = 0.0324`），视觉逐参数等价。
 struct PulseDot: View {
     /// 圆点与光晕的颜色（同色，光晕靠 `peakOpacity` 压淡）。
-    var color: Color = UD.accentDefault
+    var color: Color = UD.accentInkDefault
     /// 实心核心点直径。
     var coreSize: CGFloat = 8
     /// 光晕静止直径（动画在此基础上做 `scale`）。
@@ -96,7 +96,7 @@ struct PulseDot: View {
 ///
 /// Reduce Motion 时常显（不闪），与原 SwiftUI 实现一致。
 struct BlinkingBar: View {
-    var color: Color = UD.accentDefault
+    var color: Color = UD.accentInkDefault
     var width: CGFloat = 4
     var height: CGFloat = 12
     var cornerRadius: CGFloat = 1
@@ -134,7 +134,7 @@ struct BlinkingBar: View {
 ///
 /// Reduce Motion 时静置（弧还在，只是不转），与原 SwiftUI 实现一致。
 struct SpinningArc: View {
-    var color: Color = UD.accentDefault
+    var color: Color = UD.accentInkDefault
     var size: CGFloat = 88
     var lineWidth: CGFloat = 3
     /// 弧长占整圈的比例。

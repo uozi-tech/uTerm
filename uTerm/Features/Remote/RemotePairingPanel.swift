@@ -99,7 +99,7 @@ private struct RemotePairingPanelView: View {
                 Image(systemName: request.deviceSymbol == "iphone" ? "iphone.radiowaves.left.and.right"
                                                                    : request.deviceSymbol)
                     .font(.system(size: 22))
-                    .foregroundStyle(UD.accent)
+                    .foregroundStyle(UD.accentInk)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(RemotePairingCopy.panelTitle(request.deviceName))
                         .font(.system(size: 14, weight: .semibold))

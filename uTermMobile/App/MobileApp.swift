@@ -100,7 +100,7 @@ private struct MobileLaunchRoot: View {
             MobileRootView()
                 // 跟随系统时，后台期间停在离开那一刻的外观（系统拍切换器快照时会把外观翻过去再翻回来），见 `MAppearanceHold`。
                 .mPreferredColorScheme(appearance.colorScheme)
-                .tint(M.accent)
+                .tint(M.accentInk)
 
             if showSplash {
                 SplashView()

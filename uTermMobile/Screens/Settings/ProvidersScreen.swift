@@ -119,7 +119,7 @@ private struct ProviderListRow: View {
                 .font(M.mono(14, weight: .semibold))
                 .foregroundStyle(accent)
                 .frame(width: 32, height: 32)
-                .background { RoundedRectangle(cornerRadius: MRadius.sm).fill(accent.opacity(0.14)) }
+                .background { RoundedRectangle(cornerRadius: MRadius.sm).fill(M.accentTint) }
             VStack(alignment: .leading, spacing: 2) {
                 Text(provider.name.isEmpty ? provider.kind.displayName : provider.name)
                     .font(M.sans(15, weight: .medium)).foregroundStyle(M.text).lineLimit(1)

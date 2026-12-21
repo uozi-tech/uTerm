@@ -48,7 +48,7 @@ struct ParallelShellPane: View {
     private var running: Bool { state.status == .running }
     private var failed: Bool { state.status == .failed }
     private var stateTint: Color {
-        running ? UD.accent : (failed ? UD.danger : UD.success)
+        running ? UD.accentInk : (failed ? UD.danger : UD.success)
     }
 
     var body: some View {
@@ -215,7 +215,7 @@ struct ParTermLinesView: View {
     @ViewBuilder
     static func prefix(_ kind: ParallelTermLine.Kind) -> some View {
         switch kind {
-        case .cmd: Text("$").foregroundStyle(UD.accent)
+        case .cmd: Text("$").foregroundStyle(UD.accentInk)
         case .ok:  Text("✓").foregroundStyle(UD.success)
         case .err: Text("✕").foregroundStyle(UD.danger)
         case .out: Text(" ").foregroundStyle(.clear)
@@ -237,7 +237,7 @@ struct ParTermLinesView: View {
 struct RunningCaret: View {
     var body: some View {
         RoundedRectangle(cornerRadius: 1)
-            .fill(UD.accent)
+            .fill(UD.accentInk)
             .frame(width: 7, height: 13)
     }
 }

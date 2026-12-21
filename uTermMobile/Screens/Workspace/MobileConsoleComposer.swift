@@ -49,7 +49,6 @@ struct MobileConsoleComposer: View {
     @State private var importing = false
     @State private var problem: String?
     @State private var sending = false
-    @Environment(\.mAccent) private var accent
 
     private var canSend: Bool {
         !sending && (!text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !files.isEmpty)
@@ -105,7 +104,7 @@ struct MobileConsoleComposer: View {
                             .font(.system(size: 15, weight: .bold))
                             .foregroundStyle(.white)
                             .frame(width: 34, height: 34)
-                            .background { Circle().fill(canSend ? accent : M.text4.opacity(0.5)) }
+                            .background { Circle().fill(canSend ? M.accent : M.text4.opacity(0.5)) }
                             .frame(width: M.minTarget, height: M.minTarget)
                             .contentShape(Rectangle())
                     }

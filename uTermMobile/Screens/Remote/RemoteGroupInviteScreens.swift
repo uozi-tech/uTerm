@@ -85,6 +85,7 @@ struct RemoteGroupInviteCodeSheet: View {
                                 .frame(maxWidth: .infinity, minHeight: 50)
                         }
                         .buttonStyle(.borderedProminent)
+                        .tint(M.accent)
                         MBtn(title: copied ? RemoteDeviceGroupCopy.linkCopied : RemoteDeviceGroupCopy.copyLink,
                              kind: .secondary, full: true) {
                             UIPasteboard.general.url = invitation.url

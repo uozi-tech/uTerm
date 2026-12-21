@@ -39,7 +39,7 @@ final class CodePageBackgroundTests: XCTestCase {
                                             defaults: defaults))
             .environment(CloudKitSyncMonitor())
             .modelContainer(container).defaultAppStorage(defaults)
-            .environment(\.mAccent, M.accent).tint(M.accent))
+            .environment(\.mAccent, M.accentInk).tint(M.accentInk))
 
         for style in [UIUserInterfaceStyle.dark, .light] {
             window.overrideUserInterfaceStyle = style

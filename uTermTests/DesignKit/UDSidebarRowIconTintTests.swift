@@ -11,8 +11,9 @@ import XCTest
 /// 参数把圆点画成分组色（`WelcomeSidebar.navRow(iconColor: g.color)`），于是选中
 /// 某个分组时那个圆点被染成 accent 蓝，行里再也看不出这是哪个分组（用户报的问题）。
 ///
-/// uAppKit v1.4.1 改成 `iconColor ?? (selected ? UD.accent : UD.text3)`：显式传的
-/// 颜色是语义色，选中态不覆盖；没传的调用方照旧「选中变 accent」。
+/// uAppKit v1.4.1 改成 `iconColor ?? (selected ? UD.accentInk : UD.text3)`：显式传的
+/// 颜色是语义色，选中态不覆盖；没传的调用方照旧「选中变 accent」。`accentInk` 在日间是强调色本身，
+/// 暗夜下选蓝色时是白色（2026-12-21 用户定：暗夜不拿蓝色当文字图标），所以「变 accent」按两种外观分别量。
 ///
 /// 判据取**离屏渲染出来的墨迹**而不是源码字符串 —— 组件在另一个仓库，源码闸门
 /// 钉不住它。两臂同一份夹具、只差 `iconColor`，所以差只归因到这一处。
@@ -39,7 +40,8 @@ final class UDSidebarRowIconTintTests: XCTestCase {
     private static let groupRed = Color(.sRGB, red: 0.90, green: 0.16, blue: 0.16)
 
     /// 渲染一行，返回图标区的平均 sRGB。
-    private func iconInk(selected: Bool, iconColor: Color?) throws -> (r: Double, g: Double, b: Double) {
+    private func iconInk(selected: Bool, iconColor: Color?,
+                         appearance: NSAppearance.Name = .darkAqua) throws -> (r: Double, g: Double, b: Double) {
         let row = ZStack {
             UD.bg
             UDSidebarRow(systemImage: "circle.fill",
@@ -53,13 +55,13 @@ final class UDSidebarRowIconTintTests: XCTestCase {
 
         let host = NSHostingView(rootView: AnyView(row))
         host.frame = NSRect(origin: .zero, size: Self.size)
-        host.appearance = NSAppearance(named: .darkAqua)
+        host.appearance = NSAppearance(named: appearance)
         // 判据是像素，不是时间 —— 走屏外档。
         let window = ProbeWindow.make(contentRect: NSRect(origin: .zero, size: Self.size),
                                       styleMask: [.borderless],
                                       contentView: host,
                                       placement: .offScreen)
-        window.appearance = NSAppearance(named: .darkAqua)
+        window.appearance = NSAppearance(named: appearance)
         windows.append(window)
         ProbeWindow.isolateHostWindows(keeping: windows)
         host.layoutSubtreeIfNeeded()
@@ -97,10 +99,15 @@ final class UDSidebarRowIconTintTests: XCTestCase {
         XCTAssertGreaterThan(tinted.r, tinted.b + 0.05,
                              "选中行的圆点必须仍是传进来的分组色（红），"
                              + "实得 rgb=(\(tinted.r), \(tinted.g), \(tinted.b))")
-        // ② 没传颜色的那臂：仍旧跟随选中态变成 accent（蓝）——这条不能被顺手改掉。
-        XCTAssertGreaterThan(accent.b, accent.r + 0.05,
-                             "没传 iconColor 的选中行必须仍是 accent 蓝，"
-                             + "实得 rgb=(\(accent.r), \(accent.g), \(accent.b))")
+        // ② 没传颜色的那臂：仍旧跟随选中态——这条不能被顺手改掉。日间变成 accent（蓝）；
+        //    暗夜变白：不带色相，且比没选中时明显更亮。
+        let lightAccent = try iconInk(selected: true, iconColor: nil, appearance: .aqua)
+        XCTAssertGreaterThan(lightAccent.b, lightAccent.r + 0.05,
+                             "日间没传 iconColor 的选中行必须仍是 accent 蓝，"
+                             + "实得 rgb=(\(lightAccent.r), \(lightAccent.g), \(lightAccent.b))")
+        let idle = try iconInk(selected: false, iconColor: nil)
+        XCTAssertEqual(accent.b, accent.r, accuracy: 0.01, "暗夜选中行的图标不该带蓝")
+        XCTAssertGreaterThan(accent.r, idle.r + 0.1, "暗夜选中行的图标必须比没选中时亮")
         // ③ 两臂必须真的不同 —— 否则上面两条可能都在量同一片背景。
         let delta = abs(tinted.r - accent.r) + abs(tinted.g - accent.g) + abs(tinted.b - accent.b)
         XCTAssertGreaterThan(delta, 0.1, "两臂墨迹必须有肉眼可见的差：delta=\(delta)")

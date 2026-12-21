@@ -16,7 +16,6 @@ struct MCodeField: View {
     var isError: Bool = false
     var onComplete: (String) -> Void = { _ in }
 
-    @Environment(\.mAccent) private var accent
     @FocusState private var focused: Bool
 
     /// 只留数字、截到 `length` 位（规则在两端共用的 `CodeFieldInput`）。
@@ -78,7 +77,7 @@ struct MCodeField: View {
             .background(M.card, in: RoundedRectangle(cornerRadius: MRadius.lg, style: .continuous))
             .overlay {
                 RoundedRectangle(cornerRadius: MRadius.lg, style: .continuous)
-                    .strokeBorder(isError ? M.danger : (isCurrent ? accent : M.divider), lineWidth: isCurrent || isError ? 2 : 1)
+                    .strokeBorder(isError ? M.danger : (isCurrent ? M.accentLine : M.divider), lineWidth: isCurrent || isError ? 2 : 1)
             }
             .animation(.easeOut(duration: 0.12), value: isCurrent)
     }

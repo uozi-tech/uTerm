@@ -166,7 +166,7 @@ private struct ProviderRow: View {
 
     var body: some View {
         HStack(spacing: 10) {
-            SettingsListIcon.monogram(String(provider.name.prefix(1)).uppercased(), UD.accent)
+            SettingsListIcon.monogram(String(provider.name.prefix(1)).uppercased(), UD.accentInk)
 
             VStack(alignment: .leading, spacing: 2) {
                 Text(provider.name.isEmpty ? String(localized: "未命名") : provider.name)

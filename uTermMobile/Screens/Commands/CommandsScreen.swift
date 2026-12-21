@@ -268,7 +268,7 @@ struct CommandFormSheet: View {
                 Text("\(picked)/\(gHosts.count)").font(M.mono(11)).foregroundStyle(M.text4)
                 Spacer(minLength: 6)
                 Text(all ? "取消整组" : "选择整组")
-                    .font(M.sans(11.5)).foregroundStyle(some ? M.accent : M.text4)
+                    .font(M.sans(11.5)).foregroundStyle(some ? M.accentInk : M.text4)
             }
             .padding(.horizontal, 14).padding(.vertical, 9).frame(minHeight: 44)
             .background(UD.fillSoft)   // 容器已是卡片面，组头再深一档区分
@@ -295,7 +295,7 @@ struct CommandFormSheet: View {
             }
             .padding(.leading, 16).padding(.trailing, 14).padding(.vertical, 9)
             .frame(minHeight: 50)
-            .background(on ? M.accent.opacity(0.12) : .clear)
+            .background(on ? M.accentTint : .clear)
             .contentShape(Rectangle())
             .overlay(alignment: .bottom) {
                 if !last { MRowDivider(inset: 46) }

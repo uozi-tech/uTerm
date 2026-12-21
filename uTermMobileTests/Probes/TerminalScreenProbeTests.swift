@@ -46,7 +46,7 @@ final class TerminalScreenProbeTests: XCTestCase {
                              store: MobileStore) -> some View {
         TerminalSessionBody(tab: tab, isActive: true, onClose: {})
             .environment(store)
-            .environment(\.mAccent, M.accent)
+            .environment(\.mAccent, M.accentInk)
             .modelContainer(container)
     }
 
@@ -57,7 +57,7 @@ final class TerminalScreenProbeTests: XCTestCase {
             .environment(store)
             .environment(relay)
             .environment(sessions)
-            .environment(\.mAccent, M.accent)
+            .environment(\.mAccent, M.accentInk)
             .modelContainer(container)
     }
 
@@ -393,7 +393,7 @@ final class TerminalScreenProbeTests: XCTestCase {
                     Spacer()
                     TerminalKeyBar(controller: controller, panel: expanded ? .keys : nil)
                 }
-                .environment(\.mAccent, M.accent))
+                .environment(\.mAccent, M.accentInk))
             let shot = await rig.snapshot()
             rig.report(nil, shot, nil)
             attachProbePNG(shot.png, name: label)
@@ -445,7 +445,7 @@ final class TerminalScreenProbeTests: XCTestCase {
             rig.mount(WorkspaceTabStrip(tabs: sessions.tabs, activeID: sessions.focusedPane.activeID,
                                         onSelect: { _ in }, onClose: { _ in },
                                         onNew: { _ in }, onBack: {}, onAgent: {})
-                .environment(\.mAccent, M.accent))
+                .environment(\.mAccent, M.accentInk))
             return (rig, sessions)
         }
 

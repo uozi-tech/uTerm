@@ -177,7 +177,7 @@ final class MacWorkspaceDialogTests: XCTestCase {
         defer { MobileProbeWindow.closeAll() }
         let workspaces = RemoteLocalWorkspaces(requestID: UUID(), home: "/Users/me",
                                                directories: ["/Users/me/Workspace/uTerm", "/opt/app"])
-        let root = Harness(workspaces: workspaces, onPick: { _ in }).environment(\.mAccent, M.accent)
+        let root = Harness(workspaces: workspaces, onPick: { _ in }).environment(\.mAccent, M.accentInk)
         let (window, _) = MobileProbeWindow.make(size: CGSize(width: 402, height: 874),
                                                  placement: .visibleOnScreen,
                                                  isolateHost: true, rootView: root)

@@ -22,18 +22,19 @@ final class AccentColorTests: XCTestCase {
     }
 
     func testBlueSpecsMatchPalettePrimary() {
-        // 组件库调色板（Ant Design 预设）主色 base · hover · pressed，逐级变亮。
+        // 组件库调色板（Ant Design 预设）主色 base · hover · pressed，日间逐级变亮。
         XCTAssertEqual(AccentColor.blue.accentSpec(dark: true),   UD.ColorSpec.hex(0x1668DC))
         XCTAssertEqual(AccentColor.blue.accentSpec(dark: false),  UD.ColorSpec.hex(0x1677FF))
-        XCTAssertEqual(AccentColor.blue.hoverSpec(dark: true),    UD.ColorSpec.hex(0x3C89E8))
+        // 暗夜的蓝只当实心底，上面压白字：悬停只略亮、按下加深，白字都 ≥4.5:1。
+        XCTAssertEqual(AccentColor.blue.hoverSpec(dark: true),    UD.ColorSpec.hex(0x2472E0))
         XCTAssertEqual(AccentColor.blue.hoverSpec(dark: false),   UD.ColorSpec.hex(0x4096FF))
-        XCTAssertEqual(AccentColor.blue.pressedSpec(dark: true),  UD.ColorSpec.hex(0x65A9F3))
+        XCTAssertEqual(AccentColor.blue.pressedSpec(dark: true),  UD.ColorSpec.hex(0x1259C0))
         XCTAssertEqual(AccentColor.blue.pressedSpec(dark: false), UD.ColorSpec.hex(0x69B1FF))
-        // 日间文字即主色；暗夜深底上用提亮的 #4C9BF5（uAppKit 1.22.3 起，深色对比度调整）。
-        XCTAssertEqual(AccentColor.blue.inkSpec(dark: true),      UD.ColorSpec.hex(0x4C9BF5))
+        // 日间文字即主色；暗夜下文字图标不用蓝，用白（2026-12-21 用户定）。
+        XCTAssertEqual(AccentColor.blue.inkSpec(dark: true),      UD.ColorSpec.hex(0xFFFFFF))
         XCTAssertEqual(AccentColor.blue.inkSpec(dark: false),     UD.ColorSpec.hex(0x1677FF))
-        // softSpec（深 10% / 浅 12%）。14% 那一档叫 `UD.accentTint`（选中 / 主操作底），是另一个 token。
-        XCTAssertEqual(AccentColor.blue.softSpec(dark: true),     UD.ColorSpec.hex(0x1668DC, 0.10))
+        // softSpec（深 = 白 10% / 浅 = 蓝 12%）。14% 那一档叫 `UD.accentTint`（选中 / 主操作底），是另一个 token。
+        XCTAssertEqual(AccentColor.blue.softSpec(dark: true),     UD.ColorSpec.white(0.10))
         XCTAssertEqual(AccentColor.blue.softSpec(dark: false),    UD.ColorSpec.hex(0x1677FF, 0.12))
     }
 

@@ -92,7 +92,7 @@ struct SFTPPermissionSheet: View {
         HStack(spacing: 12) {
             Text(octal)
                 .font(.system(size: 24, weight: .bold, design: .monospaced))
-                .foregroundStyle(UD.accent).tracking(1)
+                .foregroundStyle(UD.accentInk).tracking(1)
             Rectangle().fill(UD.border).frame(width: 1, height: 22)
             Text(symbolic)
                 .font(UD.mono(14)).foregroundStyle(UD.text2).tracking(1)

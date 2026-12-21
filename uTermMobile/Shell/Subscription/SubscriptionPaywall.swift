@@ -24,6 +24,7 @@ struct SubscriptionPaywall: View {
         .subscriptionStorePolicyDestination(url: Self.privacyURL, for: .privacyPolicy)
         .onInAppPurchaseStart { _ in subscriptions.purchaseStarted() }
         .onInAppPurchaseCompletion { _, result in await subscriptions.purchaseCompleted(result) }
+        // 系统拿它铺「订阅」按钮的实心底，上面是白字。
         .tint(M.accent)
         .overlay { SubscriptionPurchaseProgress(phase: subscriptions.purchasePhase) }
         .animation(.easeOut(duration: 0.15), value: subscriptions.purchasePhase)
@@ -43,7 +44,7 @@ struct SubscriptionPurchaseProgress: View {
             ZStack {
                 Color.black.opacity(0.18).ignoresSafeArea()
                 VStack(spacing: 12) {
-                    ProgressView().controlSize(.large).tint(M.accent)
+                    ProgressView().controlSize(.large).tint(M.accentInk)
                     Text(message).font(M.sans(15, weight: .medium)).foregroundStyle(M.text)
                         .multilineTextAlignment(.center)
                 }
@@ -103,7 +104,7 @@ struct SubscriptionPaywallHeader: View {
 
     private func feature(_ symbol: String, _ text: LocalizedStringKey) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 10) {
-            Image(systemName: symbol).foregroundStyle(M.accent).frame(width: 22)
+            Image(systemName: symbol).foregroundStyle(M.accentInk).frame(width: 22)
             Text(text).font(M.sans(14.5)).foregroundStyle(M.text).fixedSize(horizontal: false, vertical: true)
         }
     }

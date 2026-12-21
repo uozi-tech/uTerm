@@ -51,7 +51,7 @@ struct RemoteControlBanner: View {
         HStack(spacing: 8) {
             Image(systemName: symbol)
                 .font(.system(size: 11, weight: .semibold))
-                .foregroundStyle(UD.accent)
+                .foregroundStyle(UD.accentInk)
             Text("\(deviceName) 正在接管")
                 .font(.system(size: 11.5, weight: .medium))
                 .foregroundStyle(UD.text)
@@ -60,7 +60,7 @@ struct RemoteControlBanner: View {
             Button("断开", action: onDisconnect)
                 .buttonStyle(.udPlain)
                 .font(.system(size: 11.5, weight: .semibold))
-                .foregroundStyle(UD.accent)
+                .foregroundStyle(UD.accentInk)
         }
         .padding(.horizontal, 12)
         .frame(height: 28)

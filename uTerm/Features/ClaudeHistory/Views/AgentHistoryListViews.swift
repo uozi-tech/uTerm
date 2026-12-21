@@ -394,7 +394,7 @@ struct AgentHistorySearchResults: View {
                 Button(AgentHistoryText.stopSearch) { history.stopSearch() }
                     .agentHistoryPressStyle()
                     .font(.scaledSystem(size: style.noteSize + 0.5, weight: .medium))
-                    .foregroundStyle(UD.accent)
+                    .foregroundStyle(UD.accentInk)
                     .frame(minHeight: style.stopButtonMinHeight)
             }
             .padding(.horizontal, 6)
@@ -477,7 +477,7 @@ private struct AgentHistorySearchHitRow: View {
                 Text(AgentHistoryText.roleLabel(hit.role, tool: tool))
                     .font(.scaledSystem(size: style.roleSize, weight: .semibold))
                     .foregroundStyle(UD.text4)
-                Text(AgentHistorySnippetText.attributed(hit.snippet, match: UD.accent))
+                Text(AgentHistorySnippetText.attributed(hit.snippet, match: UD.accentInk))
                     .font(.scaledSystem(size: style.snippetSize))
                     .foregroundStyle(UD.text2)
                     .lineLimit(3)

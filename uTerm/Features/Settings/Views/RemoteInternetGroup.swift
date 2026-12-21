@@ -117,7 +117,7 @@ struct RemoteInternetGroup: View {
     /// 中继：没配置时「导入配置」+「让 AI 部署」；配置后显示版本，其余动作收进更多菜单。
     @ViewBuilder private var relayRow: some View {
         if let config = server.relayConfig {
-            SettingsListRow(icon: "server.rack", tint: UD.info,
+            SettingsListRow(icon: "server.rack", tint: UD.accentInk,
                             title: String(localized: "中继"),
                             subtitle: RemoteControlPresentation.relaySubtitle(config, version: server.relayUpdates.runningVersion)) {
                 SettingsMoreMenu(items: [

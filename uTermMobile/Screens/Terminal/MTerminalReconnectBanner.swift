@@ -52,7 +52,7 @@ struct MTerminalAttentionBanner: View {
             Button(action: onRetry) {
                 Text("重试")
                     .font(.footnote.weight(.semibold))
-                    .foregroundStyle(M.accent)
+                    .foregroundStyle(M.accentInk)
                     .padding(.vertical, 6)
                     // 字只有 28pt 高：点的范围撑到 44pt，提示条不变高。
                     .mHitOutset(horizontal: 8, vertical: 8)
@@ -80,7 +80,7 @@ struct MTerminalDisconnectedBanner: View {
             Button(action: onReconnect) {
                 Text("重新连接")
                     .font(.footnote.weight(.semibold))
-                    .foregroundStyle(M.accent)
+                    .foregroundStyle(M.accentInk)
                     .padding(.vertical, 6)
                     // 字只有 28pt 高：点的范围撑到 44pt，提示条不变高。
                     .mHitOutset(horizontal: 8, vertical: 8)

@@ -39,7 +39,7 @@ final class TabCloseDialogAnchorTests: XCTestCase {
         let prompt = MTabClosePrompt(tabID: tabs[0].id, kind: .remote(macName: "Mac"))
 
         let root = Harness(tabs: tabs, prompt: prompt)
-            .environment(\.mAccent, M.accent)
+            .environment(\.mAccent, M.accentInk)
             .modelContainer(container)
         let (window, _) = MobileProbeWindow.make(size: CGSize(width: 1000, height: 700),
                                                  placement: .visibleOnScreen,

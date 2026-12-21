@@ -43,7 +43,7 @@ struct ConsoleChatView: View {
         }
         .overlay {
             if isDropTargeted {
-                RoundedRectangle(cornerRadius: 10).strokeBorder(UD.accent, lineWidth: 2).padding(6)
+                RoundedRectangle(cornerRadius: 10).strokeBorder(UD.accentLine, lineWidth: 2).padding(6)
                     .allowsHitTesting(false)
             }
         }
@@ -387,7 +387,7 @@ struct ConsoleJumpPill<Label: View>: View {
     }
 
     private var icon: some View {
-        Image(systemName: systemImage).font(.system(size: 10, weight: .semibold)).foregroundStyle(UD.accent)
+        Image(systemName: systemImage).font(.system(size: 10, weight: .semibold)).foregroundStyle(UD.accentInk)
     }
 }
 
@@ -574,7 +574,7 @@ private struct ConsoleUserMessageFooter: View {
                         .opacity(item.interruptible == false ? 0.4 : 1)
                 }
                 .buttonStyle(.udPlain)
-                .foregroundStyle(UD.accent)
+                .foregroundStyle(UD.accentInk)
                 .padding(.trailing, 4)
             }
             if let delivery = ConsoleCopy.delivery(delivered: item.delivered, receipt: item.receipt,

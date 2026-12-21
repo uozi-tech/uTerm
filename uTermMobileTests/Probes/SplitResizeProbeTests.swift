@@ -37,7 +37,7 @@ final class SplitResizeProbeTests: XCTestCase {
             container: c, relay: relay)
         let term = try XCTUnwrap(work.terminalTabs.first)
         let root = WorkspaceScreen().environment(store).environment(relay).environment(work)
-            .environment(\.mAccent, M.accent).modelContainer(c)
+            .environment(\.mAccent, M.accentInk).modelContainer(c)
         _ = MobileProbeWindow.make(placement: .visibleOnScreen, isolateHost: true, rootView: root)
         _ = await MobileFakeTerminal.waitUntilConnected(term.controller)
         try await Task.sleep(for: .seconds(4))
@@ -94,7 +94,7 @@ final class SplitResizeProbeTests: XCTestCase {
             container: c, relay: relay)
         let term = try XCTUnwrap(work.terminalTabs.first)
         let host = UIHostingController(rootView: WorkspaceScreen().environment(store).environment(relay).environment(work)
-            .environment(\.mAccent, M.accent).modelContainer(c))
+            .environment(\.mAccent, M.accentInk).modelContainer(c))
         let win = UIWindow(windowScene: try XCTUnwrap(MobileProbeWindow.activeScene()))
         win.windowLevel = .alert + 1
         win.rootViewController = host

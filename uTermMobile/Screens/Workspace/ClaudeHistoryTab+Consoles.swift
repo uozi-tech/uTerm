@@ -165,7 +165,7 @@ private struct CodeConsoleRow: View {
 extension ConsoleCopy.Tone {
     var mColor: Color {
         switch self {
-        case .accent: M.accent
+        case .accent: M.accentInk
         case .success: M.success
         case .warning: M.warning
         case .danger: M.danger

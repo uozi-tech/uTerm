@@ -94,7 +94,7 @@ final class CoveredLayersFreezeTests: XCTestCase {
             .environment(CloudKitSyncMonitor())
             .modelContainer(container)
             .defaultAppStorage(defaults)
-            .environment(\.mAccent, M.accent)))
+            .environment(\.mAccent, M.accentInk)))
         await settle(host)
         return Shell(window: window, host: host, store: store, stage: stage)
     }
@@ -325,7 +325,7 @@ final class CoveredLayersFreezeTests: XCTestCase {
                 .modelContainer(container)
                 .defaultAppStorage(defaults)
                 .environment(\.horizontalSizeClass, .regular)
-                .environment(\.mAccent, M.accent)))
+                .environment(\.mAccent, M.accentInk)))
         await settle(host, .milliseconds(600))
         // 记录是面积最大的那个滚动视图（列表 300pt 宽，顶上的导航栏很矮）。之后一直盯这同一个视图——
         // 终端自己也有滚动视图，和记录占同一块地方、照常跟着容器走。
@@ -399,7 +399,7 @@ final class CoveredLayersFreezeTests: XCTestCase {
                 .modelContainer(container)
                 .defaultAppStorage(defaults)
                 .environment(\.agentCommandExecutorFactory, .none)
-                .environment(\.mAccent, M.accent)))
+                .environment(\.mAccent, M.accentInk)))
         await settle(host, .milliseconds(500))
         // Agent 对话的消息列表：不是终端自己的滚动视图、又有一屏那么大的（键盘条的横向滚动条很矮）。
         func isTerminal(_ view: UIView) -> Bool { String(describing: type(of: view)).contains("TerminalScrollDriver") }
@@ -465,7 +465,7 @@ final class CoveredLayersFreezeTests: XCTestCase {
                 .modelContainer(container)
                 .defaultAppStorage(defaults)
                 .environment(\.horizontalSizeClass, .regular)
-                .environment(\.mAccent, M.accent)))
+                .environment(\.mAccent, M.accentInk)))
         await settle(host, .milliseconds(600))
         // 面积最大的两个滚动视图：记录（右边，宽）和会话列表（左边 300pt 宽）。
         func area(_ view: UIView) -> CGFloat { view.bounds.width * view.bounds.height }

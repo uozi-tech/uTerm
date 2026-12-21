@@ -208,7 +208,7 @@ struct ServerFormView: View {
                 HStack(alignment: .top, spacing: 9) {
                     Image(systemName: "folder")
                         .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(UD.accent)
+                        .foregroundStyle(UD.accentInk)
                         .padding(.top, 1)
                     Text("\(Text("仅 SFTP 文件传输").foregroundStyle(UD.text).fontWeight(.medium))。该主机将只能浏览与传输文件，\(Text("终端会话与命令执行均被禁用").foregroundStyle(UD.text3))。")
                     .font(.system(size: 11.5))
@@ -220,7 +220,7 @@ struct ServerFormView: View {
                 .padding(ServerFormLayout.infoCardPadding)
                 .background {
                     RoundedRectangle(cornerRadius: 8)
-                        .fill(UD.accent.opacity(0.11))
+                        .fill(UD.accentSoft)
                 }
             }
         }

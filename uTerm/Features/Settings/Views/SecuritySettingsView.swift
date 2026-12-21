@@ -30,7 +30,7 @@ struct SecuritySettingsView: View {
                                 subtitle: String(localized: "\(counts.keys) 个密钥")) {
                     UDButton(title: String(localized: "打开…", comment: "打开对应管理窗口的按钮"), style: .secondary) { openWindow(id: "keys") }
                 }
-                SettingsListRow(icon: "tag.fill", tint: UD.info, title: String(localized: "主机分组"),
+                SettingsListRow(icon: "tag.fill", tint: UD.accentInk, title: String(localized: "主机分组"),
                                 subtitle: String(localized: "\(counts.groups) 个分组")) {
                     UDButton(title: String(localized: "打开…", comment: "打开对应管理窗口的按钮"), style: .secondary) { openWindow(id: "groups") }
                 }

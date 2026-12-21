@@ -448,7 +448,7 @@ final class GhosttyOnScreenScrollTests: XCTestCase {
         let rig = MobileProbeRig(label: "ghostty-onscreen")
         rig.mount(WorkspaceScreen()
             .environment(store).environment(relay).environment(sessions)
-            .environment(\.mAccent, M.accent).modelContainer(container))
+            .environment(\.mAccent, M.accentInk).modelContainer(container))
         tab.controller.start(profile: server, container: container, relay: relay)
         let connected = await MobileFakeTerminal.waitUntilConnected(tab.controller)
         XCTAssertTrue(connected)

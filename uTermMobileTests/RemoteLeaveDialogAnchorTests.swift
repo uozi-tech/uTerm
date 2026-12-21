@@ -37,7 +37,7 @@ final class RemoteLeaveDialogAnchorTests: XCTestCase {
     func testPopoverPointsAtTheMenuButton() async throws {
         defer { MobileProbeWindow.closeAll() }
         let (window, _) = MobileProbeWindow.make(size: CGSize(width: 1000, height: 700), placement: .visibleOnScreen,
-                                                 isolateHost: true, rootView: Harness().environment(\.mAccent, M.accent))
+                                                 isolateHost: true, rootView: Harness().environment(\.mAccent, M.accentInk))
         let controller = try XCTUnwrap(window.rootViewController)
         var dialog: UIViewController?
         for _ in 0..<50 where dialog == nil {

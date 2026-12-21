@@ -14,7 +14,7 @@ struct SyncDiagnosticsSheet: View {
                 Text(SyncDiagnosticsPresentation.title).font(M.sans(17, weight: .semibold)).foregroundStyle(M.text)
                 Spacer()
                 Button("完成") { dismiss() }
-                    .font(M.sans(15)).foregroundStyle(M.accent)
+                    .font(M.sans(15)).foregroundStyle(M.accentInk)
             }
             // 头部与底部按钮不在滚动内容里，`mSheetContentMargins` 管不到，直接按弹窗边距排
             .padding(.horizontal, MSheetMetrics.contentInset).padding(.top, 18).padding(.bottom, 14)

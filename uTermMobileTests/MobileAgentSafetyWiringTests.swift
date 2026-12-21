@@ -58,7 +58,7 @@ final class MobileAgentSafetyWiringTests: XCTestCase {
         rig.mount(
             MobileAgentChat(model: model, host: host, tasks: MAgentTaskBag())
                 .modelContainer(container)
-                .environment(\.mAccent, M.accent)
+                .environment(\.mAccent, M.accentInk)
                 // 不注入的话默认 `.live` 会去解析 keychain / 建 SSH 连接。
                 .environment(\.agentCommandExecutorFactory, .none)
                 .defaultAppStorage(defaults))

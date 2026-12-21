@@ -202,7 +202,7 @@ struct VPNFormView: View {
                                 onImport: @escaping () -> Void, onRemove: (() -> Void)?) -> some View {
         HStack(spacing: 8) {
             Image(systemName: title == nil ? "doc.badge.plus" : "checkmark.seal.fill")
-                .foregroundStyle(title == nil ? UD.text4 : UD.accent)
+                .foregroundStyle(title == nil ? UD.text4 : UD.accentInk)
             Text(title ?? placeholder)
                 .font(.system(size: 12.5))
                 .foregroundStyle(title == nil ? UD.text4 : UD.text)
@@ -265,7 +265,7 @@ private struct VPNKindRow: View {
             HStack(alignment: .top, spacing: 10) {
                 Image(systemName: selected ? "largecircle.fill.circle" : "circle")
                     .font(.system(size: 13))
-                    .foregroundStyle(selected ? UD.accent : UD.text4)
+                    .foregroundStyle(selected ? UD.accentInk : UD.text4)
                     .padding(.top, 1)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(kind.label).font(.system(size: 12.5, weight: .medium)).foregroundStyle(UD.text)

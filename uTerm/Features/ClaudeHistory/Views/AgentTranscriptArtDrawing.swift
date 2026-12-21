@@ -480,10 +480,10 @@ enum AgentTranscriptArtDrawing {
             case .divider:
                 title = Self.text(art.title, TranscriptPlatform.systemFont(size: 11 + bump, weight: .medium), UD.text3)
             case .action:
-                title = Self.text(art.title, TranscriptPlatform.readingFont(size: 11 + bump), UD.accent)
+                title = Self.text(art.title, TranscriptPlatform.readingFont(size: 11 + bump), UD.accentInk)
             case .entry:
-                icon = Self.symbol(art.symbol, size: 10.5, weight: .medium, color: TranscriptPlatform.color(UD.accent))
-                title = Self.text(art.title, TranscriptPlatform.systemFont(size: 11.5, weight: .medium), UD.accent)
+                icon = Self.symbol(art.symbol, size: 10.5, weight: .medium, color: TranscriptPlatform.color(UD.accentInk))
+                title = Self.text(art.title, TranscriptPlatform.systemFont(size: 11.5, weight: .medium), UD.accentInk)
                 if !art.subtitle.isEmpty {
                     subtitle = Self.text(art.subtitle, TranscriptPlatform.systemFont(size: 11), UD.text4, truncates: true)
                 }
@@ -491,7 +491,7 @@ enum AgentTranscriptArtDrawing {
             case .step(let mark):
                 let tint: Color = switch mark {
                 case .done: UD.success
-                case .active: UD.accent
+                case .active: UD.accentInk
                 case .pending: UD.text4
                 }
                 icon = Self.symbol(art.symbol, size: 11 + bump, weight: .regular, color: TranscriptPlatform.color(tint))
@@ -499,7 +499,7 @@ enum AgentTranscriptArtDrawing {
             case .spacer:
                 title = NSAttributedString()
             case .speaker:
-                icon = Self.symbol(art.symbol, size: 9.5, weight: .medium, color: TranscriptPlatform.color(UD.accent))
+                icon = Self.symbol(art.symbol, size: 9.5, weight: .medium, color: TranscriptPlatform.color(UD.accentInk))
                 title = Self.text(art.title, TranscriptPlatform.systemFont(size: 10.5, weight: .semibold), UD.text3)
             case .line:
                 let note = art.isNote

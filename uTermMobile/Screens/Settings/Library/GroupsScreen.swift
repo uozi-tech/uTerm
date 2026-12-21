@@ -60,7 +60,7 @@ struct GroupsScreen: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
-                Button { creating = true } label: { MIcon(name: "plus", size: 18, color: M.accent) }
+                Button { creating = true } label: { MIcon(name: "plus", size: 18, color: M.accentInk) }
                     .accessibilityLabel(Text("新建分组"))
             }
         }
@@ -305,7 +305,7 @@ struct GroupDetailView: View {
             Text(label).font(M.sans(12.5, weight: .medium))
                 .foregroundStyle(tab == i ? accent : M.text3)
                 .padding(.horizontal, 11).padding(.vertical, 5)
-                .background(tab == i ? accent.opacity(0.14) : .clear)
+                .background(tab == i ? M.accentTint : .clear)
                 .clipShape(RoundedRectangle(cornerRadius: MRadius.xs))
                 .contentShape(Rectangle())   // 整段可点，不必点到文字
         }.buttonStyle(MPressStyle())
@@ -327,7 +327,7 @@ struct GroupDetailView: View {
                 Text(tab == 0 ? "移出" : "添加").font(M.sans(12.5, weight: .medium))
                     .foregroundStyle(tab == 0 ? M.text2 : accent)
                     .padding(.horizontal, 12).padding(.vertical, 4).frame(minHeight: 30)
-                    .background(tab == 0 ? M.fillMed : accent.opacity(0.14))
+                    .background(tab == 0 ? M.fillMed : M.accentTint)
                     .clipShape(RoundedRectangle(cornerRadius: MRadius.sm))
             }.buttonStyle(MPressStyle())
         }

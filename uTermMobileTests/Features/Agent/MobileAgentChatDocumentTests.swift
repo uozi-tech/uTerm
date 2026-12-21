@@ -54,7 +54,7 @@ final class MobileAgentChatDocumentTests: XCTestCase {
         rig.mount(
             MobileAgentChat(model: model, host: host, tasks: MAgentTaskBag(), chatFeed: feed)
                 .modelContainer(container)
-                .environment(\.mAccent, M.accent)
+                .environment(\.mAccent, M.accentInk)
                 .environment(\.agentCommandExecutorFactory, .none))
         return Fixture(model: model, feed: feed, rig: rig, container: container)
     }

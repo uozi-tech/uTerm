@@ -79,9 +79,9 @@ final class StyleGalleryTests: XCTestCase {
             let root = view()
                 .environment(\.colorScheme, style == .dark ? .dark : .light)
                 .environment(\.horizontalSizeClass, device.hSize)
-                .environment(\.mAccent, M.accent)
+                .environment(\.mAccent, M.accentInk)
                 .environment(\.dynamicTypeSize, dynamicType?.size ?? .large)
-                .tint(M.accent)
+                .tint(M.accentInk)
                 .frame(width: device.size.width, height: device.size.height)
             let (window, host) = MobileProbeWindow.make(size: device.size, rootView: root)
             window.overrideUserInterfaceStyle = style

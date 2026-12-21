@@ -253,7 +253,7 @@ struct RemoteDiagnosticsContent: View {
                     }
                     ProgressView(value: Double(model.current.count), total: Double(max(1, model.currentTotal)))
                         .progressViewStyle(.linear)
-                        .tint(UD.accent)
+                        .tint(UD.accentInk)
                 }
                 .settingsRowPadding()
             } else {

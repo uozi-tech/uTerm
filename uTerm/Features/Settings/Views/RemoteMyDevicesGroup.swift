@@ -120,7 +120,7 @@ struct RemoteMyDevicesGroup: View {
     // MARK: 还没进组
 
     private func joinRow(_ model: RemoteDeviceGroup) -> some View {
-        SettingsListRow(icon: symbol(for: model.local), tint: UD.accent, title: model.local.name,
+        SettingsListRow(icon: symbol(for: model.local), tint: UD.accentInk, title: model.local.name,
                         subtitle: [RemoteDeviceGroupCopy.thisDevice, RemoteDeviceGroupCopy.notJoined].joined(separator: " · ")) {
             if !isShowingCode(model) {
                 UDButton(title: String(localized: "加入", comment: "加入设备组"), style: .secondary) {
@@ -175,7 +175,7 @@ struct RemoteMyDevicesGroup: View {
             SettingsInlineNote(tone: .neutral, text: RemoteDeviceGroupCopy.awaiting(waiting))
         }
         ForEach(model.members) { row in
-            SettingsListRow(icon: symbol(for: row.device), tint: UD.accent, title: row.device.name,
+            SettingsListRow(icon: symbol(for: row.device), tint: UD.accentInk, title: row.device.name,
                             subtitle: RemoteDeviceGroupCopy.memberSubtitle(row)) {
                 SettingsMoreMenu(items: [menuItem(for: row, model: model)])
             }

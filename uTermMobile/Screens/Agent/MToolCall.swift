@@ -51,7 +51,7 @@ struct MToolCall: View {
                 .font(M.sans(11.5)).foregroundStyle(M.text2).lineLimit(1)
                 .frame(maxWidth: .infinity, alignment: .leading)
             HStack(spacing: 4) {
-                Circle().fill(M.accent).frame(width: 5, height: 5)
+                Circle().fill(M.accentInk).frame(width: 5, height: 5)
                 Text(statusText).font(M.sans(10.5)).foregroundStyle(M.text4)
             }
         }
@@ -61,7 +61,7 @@ struct MToolCall: View {
 
     private var commandRow: some View {
         HStack(alignment: .top, spacing: 7) {
-            Text("$").foregroundStyle(M.accent)
+            Text("$").foregroundStyle(M.accentInk)
             Text(command)
                 .foregroundStyle(M.text)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -82,15 +82,15 @@ struct MToolCall: View {
                         ProgressView().controlSize(.small).scaleEffect(0.8).frame(width: 14, height: 14)
                         Text("运行中").font(M.sans(12.5, weight: .semibold)).foregroundStyle(M.text3)
                     } else {
-                        MIcon(name: "run", size: 11, color: approvalsDisabled ? M.text4 : M.accent)
+                        MIcon(name: "run", size: 11, color: approvalsDisabled ? M.text4 : M.actionInk)
                         Text("运行").font(M.sans(12.5, weight: .semibold))
-                            .foregroundStyle(approvalsDisabled ? M.text4 : M.accent)
+                            .foregroundStyle(approvalsDisabled ? M.text4 : M.actionInk)
                     }
                 }
                 .padding(.horizontal, 14).frame(height: 34)
                 .background {
                     RoundedRectangle(cornerRadius: MRadius.sm)
-                        .fill(M.accent.opacity(approvalsDisabled ? 0.08 : 0.14))
+                        .fill(approvalsDisabled ? M.actionFillDisabled : M.actionFill)
                 }
                 .contentShape(Rectangle())
             }

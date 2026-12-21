@@ -235,7 +235,7 @@ struct DesignKitGallery: View {
                     UDGroupChip("生产环境")
                     UDCountBadge(12)
                     UDCountBadge(4, accent: true)
-                    UDHostDot(color: UD.accent, pulse: true)
+                    UDHostDot(color: UD.accentInk, pulse: true)
                     UDHostDot(color: UD.success, pulse: true)
                     UDKbd("⌘K")
                     UDKeyCombo(["⌘", "⇧", "N"])
@@ -270,7 +270,7 @@ struct DesignKitGallery: View {
                 UDSessionsDropdown(sessions: .sample)
                 VStack(spacing: 22) {
                     UDMenu(width: 184, head: "模型", items: [
-                        UDMenuItem(label: "claude-sonnet", dotColor: UD.accent, active: true),
+                        UDMenuItem(label: "claude-sonnet", dotColor: UD.accentInk, active: true),
                         UDMenuItem(label: "claude-opus", dotColor: UD.accentViolet),
                         UDMenuItem(label: "claude-haiku", dotColor: UD.success),
                     ])

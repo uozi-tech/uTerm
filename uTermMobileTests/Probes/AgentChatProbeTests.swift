@@ -107,7 +107,7 @@ final class AgentChatProbeTests: XCTestCase {
                             tasks: MAgentTaskBag(),
                             serverContext: "probe-node-01（root@10.0.0.11:22）")
                 .modelContainer(bench.container)
-                .environment(\.mAccent, M.accent))
+                .environment(\.mAccent, M.accentInk))
         if let executor {
             view = AnyView(view.environment(\.agentCommandExecutorFactory, .stub(executor)))
         } else {
@@ -460,7 +460,7 @@ final class AgentChatProbeTests: XCTestCase {
         let rig = MobileProbeRig(label: "sessions-menu", size: Self.screen)
         let mountMS = rig.mount(
             SessionMenuProbeHost(sessions: Array(sessions.prefix(20)), model: model)
-                .environment(\.mAccent, M.accent))
+                .environment(\.mAccent, M.accentInk))
         let shot = await rig.snapshot()
         rig.report(nil, shot, nil)
         attachProbePNG(shot.png, name: "sessions-menu")

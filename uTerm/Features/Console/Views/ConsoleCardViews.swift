@@ -15,7 +15,7 @@ struct ConsolePlanCardView: View {
         if let plan = item.plan {
             VStack(alignment: .leading, spacing: 0) {
                 HStack(spacing: 8) {
-                    Image(systemName: "checklist").font(.system(size: 13, weight: .medium)).foregroundStyle(UD.accent)
+                    Image(systemName: "checklist").font(.system(size: 13, weight: .medium)).foregroundStyle(UD.accentInk)
                     Text(plan.title).font(.system(size: 14.5, weight: .semibold)).foregroundStyle(UD.text)
                         .lineLimit(2)
                     progress(plan)
@@ -92,7 +92,7 @@ private struct ConsolePlanItemRow: View {
             }
             if let chosen = planItem.option(state?.option) {
                 HStack(alignment: .firstTextBaseline, spacing: 5) {
-                    Image(systemName: "checkmark.circle.fill").font(.system(size: 11)).foregroundStyle(UD.accent)
+                    Image(systemName: "checkmark.circle.fill").font(.system(size: 11)).foregroundStyle(UD.accentInk)
                     // 说明另起一行、和「选了…」左对齐（同 iOS）：并排时说明挤在右边一窄列里折行。
                     VStack(alignment: .leading, spacing: 2) {
                         Text(ConsoleCopy.chosen(chosen.label)).font(.system(size: 12.5, weight: .medium))
@@ -106,7 +106,7 @@ private struct ConsolePlanItemRow: View {
             }
             if let answer = state?.answer {
                 HStack(alignment: .firstTextBaseline, spacing: 5) {
-                    Image(systemName: "text.bubble.fill").font(.system(size: 11)).foregroundStyle(UD.accent)
+                    Image(systemName: "text.bubble.fill").font(.system(size: 11)).foregroundStyle(UD.accentInk)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(ConsoleCopy.ownAnswer).font(.system(size: 12, weight: .medium)).foregroundStyle(UD.text3)
                         Text(verbatim: answer).font(.system(size: 12.5)).foregroundStyle(UD.text)
@@ -239,7 +239,7 @@ private struct ConsolePlanOptionButton: View {
                         if recommended {
                             Text(ConsoleCopy.recommended)
                                 .font(.system(size: 10, weight: .medium))
-                                .foregroundStyle(UD.accent)
+                                .foregroundStyle(UD.accentInk)
                                 .padding(.horizontal, 5)
                                 .padding(.vertical, 1)
                                 .background(UD.accentSoft, in: RoundedRectangle(cornerRadius: 4, style: .continuous))

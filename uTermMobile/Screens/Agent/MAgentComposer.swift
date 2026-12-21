@@ -23,7 +23,6 @@ struct MAgentComposer: View {
 
     @FocusState private var focused: Bool
     @State private var pickingModel = false
-    @Environment(\.mAccent) private var accent
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -200,7 +199,7 @@ struct MAgentComposer: View {
                         .font(.system(size: 15, weight: .bold))
                         .foregroundStyle(.white)
                         .frame(width: 34, height: 34)
-                        .background { Circle().fill(model.hasDraft ? accent : M.text4.opacity(0.5)) }
+                        .background { Circle().fill(model.hasDraft ? M.accent : M.text4.opacity(0.5)) }
                 }
                 .buttonStyle(MPressStyle())
                 .disabled(!model.hasDraft)
@@ -264,7 +263,7 @@ extension AgentSafety {
     var mTint: Color {
         switch self {
         case .confirm:  return M.text3
-        case .readAuto: return M.accent
+        case .readAuto: return M.accentInk
         case .auto:     return M.warning
         }
     }
@@ -359,7 +358,7 @@ struct MModelPickerSheet: View {
             }
             Spacer(minLength: 8)
             if selected {
-                Image(systemName: "checkmark").font(.system(size: 14, weight: .semibold)).foregroundStyle(M.accent)
+                Image(systemName: "checkmark").font(.system(size: 14, weight: .semibold)).foregroundStyle(M.accentInk)
             }
         }
         .contentShape(Rectangle())

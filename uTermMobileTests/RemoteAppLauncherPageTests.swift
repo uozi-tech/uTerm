@@ -32,8 +32,8 @@ final class RemoteAppLauncherPageTests: XCTestCase {
                 NavigationStack { RemoteAppLauncherPage(launcher: launcher) { _ in } }
                     .presentationBackground(M.canvas)
             }
-            .environment(\.mAccent, M.accent)
-            .tint(M.accent)
+            .environment(\.mAccent, M.accentInk)
+            .tint(M.accentInk)
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let window = UIWindow(windowScene: scene)
         window.frame = scene.screen.bounds
@@ -74,7 +74,7 @@ final class RemoteAppLauncherPageTests: XCTestCase {
                     .presentationDetents([.medium, .large])
                     .presentationBackground(M.canvas)
             }
-            .environment(\.mAccent, M.accent).tint(M.accent)
+            .environment(\.mAccent, M.accentInk).tint(M.accentInk)
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let window = UIWindow(windowScene: scene)
         window.frame = scene.screen.bounds

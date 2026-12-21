@@ -101,8 +101,8 @@ final class MobileLockWindow {
             let window = UIWindow(windowScene: scene)
             window.windowLevel = .alert + 1
             window.rootViewController = UIHostingController(rootView: MobileLockCover(model: model)
-                .environment(\.mAccent, M.accent)
-                .tint(M.accent))
+                .environment(\.mAccent, M.accentInk)
+                .tint(M.accentInk))
             window.rootViewController?.view.backgroundColor = .clear
             window.overrideUserInterfaceStyle = colorScheme == .dark ? .dark : .light
             window.isHidden = false
@@ -141,13 +141,13 @@ struct MobileLockCover: View {
             M.bg.ignoresSafeArea()
             VStack(spacing: 20) {
                 ULogo(size: 72)
-                MIcon(name: biometry.icon, size: 34, color: M.accent)
+                MIcon(name: biometry.icon, size: 34, color: M.accentInk)
                 Text(message)
                     .font(M.sans(15))
                     .foregroundStyle(M.text2)
                     .multilineTextAlignment(.center)
                 if case .authenticating = model.state {
-                    ProgressView().tint(M.accent)
+                    ProgressView().tint(M.accentInk)
                 } else {
                     MBtn(title: String(localized: "解锁"), icon: "lock") {
                         Task { await model.authenticate() }

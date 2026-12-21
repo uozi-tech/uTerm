@@ -24,7 +24,7 @@ final class SubscriptionPaywallShotTests: XCTestCase {
         for style in [UIUserInterfaceStyle.light, .dark] {
             let root = SubscriptionPaywall()
                 .environment(subscriptions)
-                .environment(\.mAccent, M.accent)
+                .environment(\.mAccent, M.accentInk)
             let (window, host) = MobileProbeWindow.make(placement: .visibleOnScreen, rootView: root)
             window.overrideUserInterfaceStyle = style
             host.view.backgroundColor = style == .dark ? .black : .white
@@ -57,7 +57,7 @@ final class SubscriptionPaywallShotTests: XCTestCase {
                 }
             }
             .environment(subscriptions)
-            .environment(\.mAccent, M.accent)
+            .environment(\.mAccent, M.accentInk)
             let (window, host) = MobileProbeWindow.make(placement: .visibleOnScreen, rootView: root)
             window.overrideUserInterfaceStyle = style
             try await Task.sleep(for: .seconds(1))

@@ -151,7 +151,7 @@ struct QuickCommandForm: View {
             .frame(minHeight: 34)
             .background { RoundedRectangle(cornerRadius: UD.Radius.md, style: .continuous).fill(UD.inputBg) }
             .overlay { RoundedRectangle(cornerRadius: UD.Radius.md, style: .continuous)
-                .strokeBorder(serverPopoverOpen ? UD.accent : .clear, lineWidth: 1) }
+                .strokeBorder(serverPopoverOpen ? UD.accentLine : .clear, lineWidth: 1) }
             .contentShape(Rectangle())
         }
         .buttonStyle(.udPlain)
@@ -229,7 +229,7 @@ struct QuickCommandForm: View {
                     Spacer()
                     Text(state.all ? "取消整组" : "选择整组")
                         .font(.system(size: 10.5))
-                        .foregroundStyle(state.some ? UD.accent : UD.text4)
+                        .foregroundStyle(state.some ? UD.accentInk : UD.text4)
                 }
                 .padding(.horizontal, 8)
                 .padding(.vertical, 6)

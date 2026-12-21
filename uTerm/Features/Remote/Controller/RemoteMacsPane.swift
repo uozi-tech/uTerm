@@ -227,13 +227,13 @@ struct RemoteMacsPane: View {
 
     /// 状态点的颜色：在线绿、没配对强调色、不在线灰。
     static func tint(of mac: RemoteMacDirectory.Mac) -> Color {
-        if mac.source == .nearby { return UD.accent }
+        if mac.source == .nearby { return UD.accentInk }
         return mac.isOnline ? UD.success : UD.text4
     }
 
-    /// 图标的颜色：强调色（蓝）；不在线的灰掉，跟状态点一致。在线与否由状态点表达，图标不再跟着变绿。
+    /// 图标的颜色：强调色；不在线的灰掉，跟状态点一致。在线与否由状态点表达，图标不再跟着变绿。
     static func iconTint(of mac: RemoteMacDirectory.Mac) -> Color {
-        mac.source == .nearby || mac.canConnect ? UD.accent : UD.text4
+        mac.source == .nearby || mac.canConnect ? UD.accentInk : UD.text4
     }
 }
 
@@ -620,7 +620,7 @@ struct RemotePairingOtherMacSheet: View {
                     VStack(spacing: 0) {
                         ForEach(directory.otherNearbyMacs) { mac in
                             HStack(spacing: 10) {
-                                SettingsListIcon.symbol("desktopcomputer", UD.accent)
+                                SettingsListIcon.symbol("desktopcomputer", UD.accentInk)
                                 Text(mac.name)
                                     .font(.system(size: 13, weight: .medium))
                                     .foregroundStyle(UD.text)

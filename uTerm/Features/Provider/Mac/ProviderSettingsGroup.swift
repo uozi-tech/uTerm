@@ -87,7 +87,7 @@ private struct ProviderSettingsContent: View {
 
     private func accountRow(_ account: ProviderAccount) -> some View {
         let attention = !account.isAuthorized || directory.problems[account.id] != nil
-        return SettingsListRow(icon: "server.rack", tint: attention ? UD.caution : UD.accent,
+        return SettingsListRow(icon: "server.rack", tint: attention ? UD.caution : UD.accentInk,
                                title: account.name, subtitle: subtitle(for: account)) {
             HStack(spacing: 8) {
                 if !account.isAuthorized, let endpoint = account.endpoint {

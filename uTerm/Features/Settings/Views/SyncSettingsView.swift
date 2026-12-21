@@ -38,7 +38,7 @@ struct SyncSettingsView: View {
                     SettingsStatusLabel(symbol: lan.symbol, tone: lan.tone, text: lanSync.status.label)
                 }
                 ForEach(lanSync.peers) { peer in
-                    SettingsListRow(icon: settingsDeviceSymbol(for: peer.name), tint: UD.accent,
+                    SettingsListRow(icon: settingsDeviceSymbol(for: peer.name), tint: UD.accentInk,
                                     title: peer.name, subtitle: String(localized: "已在局域网发现")) {
                         UDButton(title: String(localized: "发送同步", comment: "局域网同步：发送数据"), style: .secondary, systemImage: "arrow.up.circle") {
                             lanSync.sendSync(to: peer)

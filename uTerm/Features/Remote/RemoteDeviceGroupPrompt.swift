@@ -124,7 +124,7 @@ struct RemoteDeviceGroupPromptView: View {
             HStack(alignment: .top, spacing: 10) {
                 Image(systemName: settingsDeviceSymbol(for: request.candidate))
                     .font(.system(size: 22))
-                    .foregroundStyle(UD.accent)
+                    .foregroundStyle(UD.accentInk)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(request.status == .verifying ? RemoteDeviceGroupCopy.verifyingTitle
                                                       : RemoteDeviceGroupCopy.requestTitle(request.candidate))

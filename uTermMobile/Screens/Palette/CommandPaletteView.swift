@@ -143,7 +143,7 @@ struct CommandPaletteView: View {
             HStack(spacing: 12) {
                 MIcon(name: icon, size: 16, color: tinted ? accent : M.text2)
                     .frame(width: 32, height: 32)
-                    .background(tinted ? accent.opacity(0.14) : M.button)
+                    .background(tinted ? M.accentTint : M.button)
                     .clipShape(RoundedRectangle(cornerRadius: MRadius.sm))
                 VStack(alignment: .leading, spacing: 2) {
                     highlight(title).font(M.sans(15)).foregroundStyle(M.text).lineLimit(large ? 3 : 1)
@@ -171,6 +171,8 @@ struct CommandPaletteView: View {
         }
         var match = AttributedString(String(text[r]))
         match.foregroundColor = accent
+        // 暗夜下命中的字和正文都是白的，靠底色标出来。
+        match.backgroundColor = M.accentTint
         match.inlinePresentationIntent = .stronglyEmphasized
         return Text(AttributedString(String(text[..<r.lowerBound])) + match
             + AttributedString(String(text[r.upperBound...])))

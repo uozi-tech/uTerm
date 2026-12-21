@@ -571,7 +571,7 @@ struct RemoteDesktopContent: View {
         HStack(spacing: 4) {
             Image(systemName: "rectangle.badge.plus")
                 .font(.system(size: 9.5, weight: .semibold))
-                .foregroundStyle(UD.accent)
+                .foregroundStyle(UD.accentInk)
             Text("虚拟扩展屏", comment: "远程桌面：按需创建的独立虚拟扩展屏标记")
                 .font(.system(size: 11, weight: .medium))
                 .foregroundStyle(.white.opacity(0.85))
@@ -581,8 +581,8 @@ struct RemoteDesktopContent: View {
         .padding(.vertical, 2.5)
         .background {
             Capsule()
-                .fill(UD.accent.opacity(0.16))
-                .overlay { Capsule().strokeBorder(UD.accent.opacity(0.32), lineWidth: 0.5) }
+                .fill(UD.accentInk.opacity(0.16))
+                .overlay { Capsule().strokeBorder(UD.accentLine.opacity(0.32), lineWidth: 0.5) }
         }
         .fixedSize()
         .accessibilityElement(children: .combine)
@@ -855,7 +855,7 @@ struct RemoteDesktopContent: View {
     private var statusDot: Color {
         if case .awaitingApproval = client.state { return UD.warning }
         switch session.state {
-        case .streaming: return session.watchOnly ? UD.accent : session.canControl ? UD.success : UD.warning
+        case .streaming: return session.watchOnly ? UD.accentInk : session.canControl ? UD.success : UD.warning
         case .idle, .connecting, .reconnecting: return .white.opacity(0.35)
         case .failed, .ended, .unsupported: return UD.danger
         }

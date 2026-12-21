@@ -91,7 +91,7 @@ struct SplitterHandle: View {
                             hot: dragging || hovering)
         case .gap:
             Capsule()
-                .fill(dragging ? UD.accent : UD.text4)
+                .fill(dragging ? UD.accentInk : UD.text4)
                 .frame(width: orientation == .vertical ? 2 : 24,
                        height: orientation == .vertical ? 24 : 2)
                 .opacity(dragging || hovering ? 1 : 0)

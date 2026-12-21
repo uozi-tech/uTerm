@@ -13,6 +13,7 @@ struct TerminalActivityWidget: Widget {
         } dynamicIsland: { context in
             let state = context.displayState
             let top = state.rows.first
+            // 灵动岛永远是黑底，颜色按深色取。
             return DynamicIsland {
                 DynamicIslandExpandedRegion(.leading) {
                     TerminalGlyph(tone: top?.tone, paused: state.paused)
@@ -49,12 +50,12 @@ struct TerminalActivityWidget: Widget {
                     .font(.system(size: 15, weight: .heavy).monospacedDigit())
                     .lineLimit(1)
                     .fixedSize()
-                    .foregroundStyle(state.paused ? .secondary : (top?.tone.color ?? .secondary))
+                    .foregroundStyle(state.paused ? .secondary : (top?.tone.color(in: .dark) ?? .secondary))
             } minimal: {
                 TerminalGlyph(tone: top?.tone, paused: state.paused)
             }
             .widgetURL(TerminalActivityAttributes.link(tab: top?.id))
-            .keylineTint(top?.tone.color ?? .secondary)
+            .keylineTint(top?.tone.color(in: .dark) ?? .secondary)
         }
     }
 }

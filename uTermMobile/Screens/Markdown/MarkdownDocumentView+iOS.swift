@@ -180,7 +180,7 @@ class MarkdownDocumentView: UIView {
         mark.layer.cornerRadius = 10
         mark.isHidden = true
         let bar = UIView(frame: CGRect(x: 0, y: 0, width: 3, height: 0))
-        bar.backgroundColor = UIColor(UD.accent)
+        bar.backgroundColor = UIColor(UD.accentInk)
         bar.autoresizingMask = [.flexibleHeight]
         bar.tag = 1
         mark.addSubview(bar)

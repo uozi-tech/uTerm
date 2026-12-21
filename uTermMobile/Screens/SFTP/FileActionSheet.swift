@@ -244,7 +244,7 @@ struct FileActionSheet: View {
     private var header: some View {
         HStack(spacing: 12) {
             MIcon(name: isFolder ? "folder" : "file", size: 18, color: accent)
-                .frame(width: 38, height: 38).background(accent.opacity(0.14))
+                .frame(width: 38, height: 38).background(M.accentTint)
                 .clipShape(RoundedRectangle(cornerRadius: MRadius.md))
             VStack(alignment: .leading, spacing: 1) {
                 Text(entry.name).font(M.sans(16, weight: .semibold)).foregroundStyle(M.text).lineLimit(1)

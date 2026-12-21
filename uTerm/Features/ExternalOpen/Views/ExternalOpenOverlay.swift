@@ -81,7 +81,7 @@ private struct ExternalOpenToastView: View {
         case .success:
             Image(systemName: "checkmark.circle.fill").foregroundStyle(UD.success)
         case .info:
-            Image(systemName: "info.circle.fill").foregroundStyle(UD.accent)
+            Image(systemName: "info.circle.fill").foregroundStyle(UD.accentInk)
         case .failure:
             Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(UD.danger)
         }
@@ -114,7 +114,7 @@ struct ExternalSyncChip: View {
             HStack(spacing: 6) {
                 Image(systemName: hasFailure ? "exclamationmark.arrow.triangle.2.circlepath"
                                              : "arrow.triangle.2.circlepath")
-                    .foregroundStyle(hasFailure ? UD.danger : UD.accent)
+                    .foregroundStyle(hasFailure ? UD.danger : UD.accentInk)
                 Text("正在同步 \(coordinator.sessions.count) 个外部编辑的文件")
                     .foregroundStyle(UD.text3)
             }

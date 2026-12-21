@@ -44,8 +44,8 @@ final class PromoGalleryTests: XCTestCase {
         for style in [UIUserInterfaceStyle.light, .dark] {
             let root = view()
                 .environment(\.horizontalSizeClass, device.hSize)
-                .environment(\.mAccent, M.accent)
-                .tint(M.accent)
+                .environment(\.mAccent, M.accentInk)
+                .tint(M.accentInk)
                 .frame(width: device.size.width, height: device.size.height)
             let (window, host) = MobileProbeWindow.make(size: device.size, rootView: root)
             window.overrideUserInterfaceStyle = style
@@ -70,8 +70,8 @@ final class PromoGalleryTests: XCTestCase {
         let style: UIUserInterfaceStyle = dark ? .dark : .light
         let root = view()
             .environment(\.horizontalSizeClass, device.hSize)
-            .environment(\.mAccent, M.accent)
-            .tint(M.accent)
+            .environment(\.mAccent, M.accentInk)
+            .tint(M.accentInk)
             .frame(width: device.size.width, height: device.size.height)
         let (window, host) = MobileProbeWindow.make(size: device.size, rootView: root)
         window.overrideUserInterfaceStyle = style
@@ -353,8 +353,8 @@ final class PromoGalleryTests: XCTestCase {
         }
         window.overrideUserInterfaceStyle = dark ? .dark : .light
         let host = PromoHostingController(rootView: AnyView(view()
-            .environment(\.mAccent, M.accent)
-            .tint(M.accent)
+            .environment(\.mAccent, M.accentInk)
+            .tint(M.accentInk)
             .mMeasuresChrome()
             .persistentSystemOverlays(.hidden)))
         window.rootViewController = host

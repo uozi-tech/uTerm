@@ -15,7 +15,7 @@ struct AgentNewMessagesPill: View {
                 Text(AgentHistoryText.newMessages)
                     .font(.system(size: 11.5, weight: .medium))
             }
-            .foregroundStyle(UD.accent)
+            .foregroundStyle(UD.accentInk)
             .padding(.horizontal, 12)
             .padding(.vertical, 6)
             // 浮层的底色（浅色下是白的），不用强调色整块铺：它盖在对话上，只是个提示。

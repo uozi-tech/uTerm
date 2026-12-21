@@ -37,7 +37,7 @@ struct VPNSelectorView: View {
     private func trigger(open: Bool) -> some View {
         HStack(spacing: 10) {
             if let vpn = selected {
-                Image(systemName: "lock.shield").font(.system(size: 12)).foregroundStyle(UD.accent)
+                Image(systemName: "lock.shield").font(.system(size: 12)).foregroundStyle(UD.accentInk)
                 Text(vpn.name).font(.system(size: 13, weight: .medium)).foregroundStyle(UD.text)
                 Text(vpn.server).font(UD.mono(11)).foregroundStyle(UD.text3).lineLimit(1).truncationMode(.middle)
             } else if selectedID != nil {
@@ -54,7 +54,7 @@ struct VPNSelectorView: View {
         .background { RoundedRectangle(cornerRadius: 7, style: .continuous).fill(UD.fillFaint) }
         .overlay {
             RoundedRectangle(cornerRadius: 7, style: .continuous)
-                .strokeBorder(open ? UD.accent : .clear, lineWidth: 1)
+                .strokeBorder(open ? UD.accentLine : .clear, lineWidth: 1)
         }
         .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
         .accessibilityLabel(Text("VPN"))

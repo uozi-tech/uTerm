@@ -31,7 +31,7 @@ struct EmptyServersState: View {
             .background {
                 Circle()
                     .fill(RadialGradient(
-                        colors: [UD.accent.opacity(0.10), .clear],
+                        colors: [UD.accentInk.opacity(0.10), .clear],
                         center: .center, startRadius: 0, endRadius: 230))
                     .frame(width: 460, height: 460)
                     .blur(radius: 20)
@@ -46,7 +46,7 @@ struct EmptyServersState: View {
     // MARK: pieces
 
     private var wordmark: some View {
-        Text("u\(Text("Term").foregroundStyle(UD.accent))")
+        Text("u\(Text("Term").foregroundStyle(UD.accentInk))")
             .font(.system(size: 36, weight: .thin))
             .foregroundStyle(UD.text)
             .tracking(-1.2)
@@ -58,7 +58,7 @@ struct EmptyServersState: View {
                 .font(.system(size: 13, design: .monospaced))
                 .foregroundStyle(UD.text3)
             Rectangle()
-                .fill(UD.accent)
+                .fill(UD.accentInk)
                 .frame(width: 6, height: 13)
         }
     }

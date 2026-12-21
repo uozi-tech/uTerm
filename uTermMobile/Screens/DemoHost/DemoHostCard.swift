@@ -12,7 +12,7 @@ struct DemoHostCard: View {
             HStack(spacing: 10) {
                 MIcon(name: "term", size: 18, color: accent, weight: .semibold)
                     .frame(width: HostAvatar.defaultSize, height: HostAvatar.defaultSize)
-                    .background(accent.opacity(0.12))
+                    .background(M.accentTint)
                     .clipShape(RoundedRectangle(cornerRadius: MRadius.sm))
                 VStack(alignment: .leading, spacing: 3) {
                     // 辅助功能档标题和角标并排时标题被挤成一字一行：改成上下放。

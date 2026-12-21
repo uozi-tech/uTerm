@@ -108,11 +108,11 @@ final class UDColorTests: XCTestCase {
 
     /// uTerm 自有 DesignKit 时期 rowSelected = 中性黑 6%；收编到 UDesignKit 共享包后
     /// 改为 uTable canonical 的 v2 规则——导航类选中态（列表行 / pill / ⌘K 行 / 底部导航）
-    /// = accent 14% 填充（与 `UD.accentTint` 同档），无 accent 描边。固定蓝，不随强调色切换。
+    /// = accent 14% 填充（与 `UD.accentTint` 同档），无 accent 描边。暗夜下选蓝色时不染蓝，是白 14%（2026-12-21 用户定）。
     @MainActor
     func test_row_selected_is_blue_accent_tint() {
         assertHex(UD.rowSelected, .aqua,     0x1677FF, alpha: 0.12, "rowSelected light = 蓝 accent@12%")
-        assertHex(UD.rowSelected, .darkAqua, 0x1668DC, alpha: 0.20, "rowSelected dark = 蓝 accent@20%（uAppKit 1.22.3 起）")
+        assertHex(UD.rowSelected, .darkAqua, 0xFFFFFF, alpha: 0.14, "rowSelected dark = 白@14%")
     }
 
     // MARK: - 输入底：v2 淡灰无描边（深=白 6% / 浅=黑 5%）

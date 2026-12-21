@@ -15,10 +15,10 @@ struct RemoteGroupInviteGroup: View {
             if let failure {
                 SettingsInlineNote(tone: .warning, text: failure)
             }
-            SettingsListRow(icon: "qrcode", tint: UD.accent, title: RemoteDeviceGroupCopy.inviteRowTitle) {
+            SettingsListRow(icon: "qrcode", tint: UD.accentInk, title: RemoteDeviceGroupCopy.inviteRowTitle) {
                 UDButton(title: RemoteDeviceGroupCopy.inviteAction, style: .secondary) { invite() }
             }
-            SettingsListRow(icon: "link", tint: UD.accent, title: RemoteDeviceGroupCopy.joinWithInviteRowTitle) {
+            SettingsListRow(icon: "link", tint: UD.accentInk, title: RemoteDeviceGroupCopy.joinWithInviteRowTitle) {
                 UDButton(title: String(localized: "粘贴链接…"), style: .secondary) { pasting = true }
                     .disabled(isJoining)
             }

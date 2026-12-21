@@ -18,7 +18,7 @@ struct MobileConsolePlanCard: View {
         if let plan = item.plan {
             VStack(alignment: .leading, spacing: 0) {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Image(systemName: "checklist").font(.system(size: 14, weight: .medium)).foregroundStyle(M.accent)
+                    Image(systemName: "checklist").font(.system(size: 14, weight: .medium)).foregroundStyle(M.accentInk)
                     Text(verbatim: plan.title).font(M.sans(15.5, weight: .semibold)).foregroundStyle(M.text)
                         .fixedSize(horizontal: false, vertical: true)
                     Spacer(minLength: 6)
@@ -93,7 +93,7 @@ private struct MobileConsolePlanItemRow: View {
                 .fixedSize(horizontal: false, vertical: true)
             if let chosen = planItem.option(state?.option) {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    Image(systemName: "checkmark.circle.fill").font(.system(size: 13)).foregroundStyle(M.accent)
+                    Image(systemName: "checkmark.circle.fill").font(.system(size: 13)).foregroundStyle(M.accentInk)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(ConsoleCopy.chosen(chosen.label)).font(M.sans(14, weight: .medium)).foregroundStyle(M.text)
                         if let detail = chosen.detail {
@@ -104,7 +104,7 @@ private struct MobileConsolePlanItemRow: View {
             }
             if let answer = state?.answer {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    Image(systemName: "text.bubble.fill").font(.system(size: 13)).foregroundStyle(M.accent)
+                    Image(systemName: "text.bubble.fill").font(.system(size: 13)).foregroundStyle(M.accentInk)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(ConsoleCopy.ownAnswer).font(M.sans(13, weight: .medium)).foregroundStyle(M.text3)
                         Text(verbatim: answer).font(M.sans(14)).foregroundStyle(M.text)
@@ -224,10 +224,10 @@ private struct MobileConsolePlanOptions<AnswerField: View>: View {
                     Text(verbatim: option.label).font(M.sans(15, weight: .semibold)).foregroundStyle(M.text)
                     if recommended {
                         Text(ConsoleCopy.recommended)
-                            .font(M.sans(11, weight: .medium)).foregroundStyle(M.accent)
+                            .font(M.sans(11, weight: .medium)).foregroundStyle(M.accentInk)
                             .padding(.horizontal, 6)
                             .padding(.vertical, 1)
-                            .background(M.accent.opacity(0.14), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+                            .background(M.accentTint, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
                     }
                 }
                 if let detail = option.detail, !detail.isEmpty {

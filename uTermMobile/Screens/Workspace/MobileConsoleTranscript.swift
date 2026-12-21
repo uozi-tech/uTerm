@@ -117,7 +117,7 @@ struct ConsoleJumpPill<Label: View>: View {
     }
 
     private var icon: some View {
-        Image(systemName: systemImage).font(.system(size: 12, weight: .semibold)).foregroundStyle(M.accent)
+        Image(systemName: systemImage).font(.system(size: 12, weight: .semibold)).foregroundStyle(M.accentInk)
     }
 }
 
@@ -177,7 +177,7 @@ private struct MobileConsoleUserFooter: View {
                             .disabled(item.interruptible == false)
                             .opacity(item.interruptible == false ? 0.4 : 1)
                     }
-                    .font(M.sans(13, weight: .medium)).foregroundStyle(M.accent)
+                    .font(M.sans(13, weight: .medium)).foregroundStyle(M.accentInk)
                     .buttonStyle(.plain)
                 }
                 HStack(spacing: 4) {

@@ -1082,7 +1082,7 @@ private final class DocumentRowMark: NSView {
     override func updateLayer() {
         effectiveAppearance.performAsCurrentDrawingAppearance {
             layer?.backgroundColor = NSColor(UD.accentSoft).cgColor
-            bar.backgroundColor = NSColor(UD.accent).cgColor
+            bar.backgroundColor = NSColor(UD.accentInk).cgColor
         }
     }
 

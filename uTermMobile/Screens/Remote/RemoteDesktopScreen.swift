@@ -110,7 +110,6 @@ struct RemoteDesktopScreen: View {
     @State private var screenSize: CGSize?
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.displayScale) private var displayScale
-    @Environment(\.mAccent) private var accent
 
     var body: some View {
         GeometryReader { geometry in
@@ -707,7 +706,7 @@ struct RemoteDesktopScreen: View {
             .font(.system(size: 15, weight: .semibold))
             .foregroundStyle(.white)
             .frame(width: 36, height: 32)
-            .background(active ? AnyShapeStyle(accent) : AnyShapeStyle(Color.white.opacity(0.14)))
+            .background(active ? AnyShapeStyle(M.accent) : AnyShapeStyle(Color.white.opacity(0.14)))
             .clipShape(RoundedRectangle(cornerRadius: 8))
             // 看着 36×32，点的范围撑到 44×44，顶栏不变高、按钮间距不变（按钮之间隔 8pt，左右各撑 4pt 正好接上）。
             .mHitOutset(horizontal: (M.minTarget - 36) / 2, vertical: (M.minTarget - 32) / 2)

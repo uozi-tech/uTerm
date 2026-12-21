@@ -183,7 +183,7 @@ struct MobileAgentChat: View {
                 Image(systemName: "sparkles")
                     .font(.system(size: 20)).foregroundStyle(accent)
                     .frame(width: 40, height: 40)
-                    .background(accent.opacity(0.14), in: RoundedRectangle(cornerRadius: MRadius.md, style: .continuous))
+                    .background(M.accentTint, in: RoundedRectangle(cornerRadius: MRadius.md, style: .continuous))
                 Text("用自然语言操作 \(host.name)")
                     .font(M.sans(18, weight: .semibold)).foregroundStyle(M.text)
                 Text("描述你想做的事，Agent 会生成命令，按审批档位决定是否先征求你的确认，再在远端执行。")

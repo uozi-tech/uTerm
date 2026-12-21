@@ -29,7 +29,7 @@ struct KeySelectorView: View {
             }
             .padding(.horizontal, 10).frame(height: 32)
             .background { RoundedRectangle(cornerRadius: 7).fill(UD.fillFaint) }
-            .overlay { RoundedRectangle(cornerRadius: 7).strokeBorder(open ? UD.accent : .clear, lineWidth: 1) }
+            .overlay { RoundedRectangle(cornerRadius: 7).strokeBorder(open ? UD.accentLine : .clear, lineWidth: 1) }
         }
         .buttonStyle(.udPlain)
         .popover(isPresented: $open, arrowEdge: .bottom) {
@@ -79,7 +79,7 @@ struct KeySelectorView: View {
                     Text(key.typeLabel).font(UD.mono(11)).foregroundStyle(UD.text4)
                 }
                 Spacer(minLength: 0)
-                if isSel { Image(systemName: "checkmark").font(.system(size: 11, weight: .semibold)).foregroundStyle(UD.accent) }
+                if isSel { Image(systemName: "checkmark").font(.system(size: 11, weight: .semibold)).foregroundStyle(UD.accentInk) }
             }
             .padding(.horizontal, 10).padding(.vertical, 8)
             .background { RoundedRectangle(cornerRadius: 6).fill(isSel ? UD.accentSoft : Color.clear) }
@@ -100,7 +100,7 @@ struct JumpHostSelectorView: View {
         Button { open.toggle() } label: {
             HStack(spacing: 10) {
                 if let h = selected {
-                    Circle().fill(UD.accent).frame(width: 6, height: 6)
+                    Circle().fill(UD.accentInk).frame(width: 6, height: 6)
                     Text(h.name).font(.system(size: 13, weight: .medium)).foregroundStyle(UD.text)
                     Text(endpoint(h)).font(UD.mono(11)).foregroundStyle(UD.text3).lineLimit(1).truncationMode(.middle)
                 } else {
@@ -111,7 +111,7 @@ struct JumpHostSelectorView: View {
             }
             .padding(.horizontal, 10).frame(height: 32)
             .background { RoundedRectangle(cornerRadius: 7).fill(UD.fillFaint) }
-            .overlay { RoundedRectangle(cornerRadius: 7).strokeBorder(open ? UD.accent : .clear, lineWidth: 1) }
+            .overlay { RoundedRectangle(cornerRadius: 7).strokeBorder(open ? UD.accentLine : .clear, lineWidth: 1) }
         }
         .buttonStyle(.udPlain)
         .popover(isPresented: $open, arrowEdge: .bottom) {
@@ -144,7 +144,7 @@ struct JumpHostSelectorView: View {
         let isSel = h.id == selected?.id
         return Button { onPick(h.id) } label: {
             HStack(spacing: 10) {
-                Circle().fill(UD.accent).frame(width: 6, height: 6)
+                Circle().fill(UD.accentInk).frame(width: 6, height: 6)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(h.name).font(.system(size: 12.5, weight: .medium)).foregroundStyle(UD.text)
                     Text(endpoint(h)).font(UD.mono(11)).foregroundStyle(UD.text4).lineLimit(1)
@@ -155,7 +155,7 @@ struct JumpHostSelectorView: View {
                         .padding(.horizontal, 6).padding(.vertical, 1)
                         .background { RoundedRectangle(cornerRadius: 3).fill(UD.fillFaint) }
                 }
-                if isSel { Image(systemName: "checkmark").font(.system(size: 11, weight: .semibold)).foregroundStyle(UD.accent) }
+                if isSel { Image(systemName: "checkmark").font(.system(size: 11, weight: .semibold)).foregroundStyle(UD.accentInk) }
             }
             .padding(.horizontal, 10).padding(.vertical, 8)
             .background { RoundedRectangle(cornerRadius: 6).fill(isSel ? UD.accentSoft : Color.clear) }
@@ -186,7 +186,7 @@ private struct KeyGlyph: View {
     var size: CGFloat = 20
     var body: some View {
         let tint: Color = switch type {
-        case .ed25519: UD.accent
+        case .ed25519: UD.accentInk
         case .rsa: Color(hex: 0xFBBF24)
         case .ecdsaP256, .ecdsaP384, .ecdsaP521: Color(hex: 0x34D399)
         }

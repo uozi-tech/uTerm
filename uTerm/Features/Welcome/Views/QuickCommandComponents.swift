@@ -71,13 +71,13 @@ struct QCParallelIcon: View {
 
 // MARK: - 提示符字形图标 PromptGlyph
 
-/// `>_` 字形图标块。AI 介入时染固定紫 `UD.aiAccent`，否则用连接强调色 `UD.accent`。
+/// `>_` 字形图标块。AI 介入时染固定紫 `UD.aiAccent`，否则用强调色 `UD.accentInk`。
 /// 圆角方块（tint 14% 底 + tint 字形），用于列表行 / 详情头 / 空态。
 struct QCPromptGlyph: View {
     var size: CGFloat = 30
     var ai: Bool = false
 
-    private var tint: Color { ai ? UD.aiAccent : UD.accent }
+    private var tint: Color { ai ? UD.aiAccent : UD.accentInk }
 
     var body: some View {
         RoundedRectangle(cornerRadius: size * 8 / 30, style: .continuous)

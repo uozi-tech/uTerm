@@ -53,8 +53,8 @@ struct MobileRootView: View {
         .environment(hostKeyRelay)
         .environment(workspace)
         .mobileLANSyncHost()
-        .environment(\.mAccent, M.accent)
-        .tint(M.accent)
+        .environment(\.mAccent, M.accentInk)
+        .tint(M.accentInk)
         // ⌘K 硬件快捷键（iPad 外接键盘）：唤起命令面板。
         .background {
             Button("命令面板") { store.showPalette = true }
@@ -68,8 +68,8 @@ struct MobileRootView: View {
         .fullScreenCover(isPresented: $store.showPalette) {
             CommandPaletteView()
                 .environment(store)
-                .environment(\.mAccent, M.accent)
-                .tint(M.accent)
+                .environment(\.mAccent, M.accentInk)
+                .tint(M.accentInk)
         }
         // 并行执行：命令详情「运行」触发，全屏覆盖呈现真实多台广播。会话由 store 持有，
         // 关掉全屏页也继续跑；再次打开拿回同一个控制器（不会重跑）。
@@ -80,8 +80,8 @@ struct MobileRootView: View {
                             onRerun: { store.parallelRerun(session) },
                             onClose: { store.closeParallel(session) })
                 .environment(store)
-                .environment(\.mAccent, M.accent)
-                .tint(M.accent)
+                .environment(\.mAccent, M.accentInk)
+                .tint(M.accentInk)
         }
         // 远程桌面：看 / 控制 Mac 的屏幕，全屏覆盖（横竖屏都可用）。
         .fullScreenCover(item: $store.remoteDesktop) { req in
@@ -89,8 +89,8 @@ struct MobileRootView: View {
                                 initialWindow: req.windowID) {
                 store.remoteDesktop = nil
             }
-                .environment(\.mAccent, M.accent)
-                .tint(M.accent)
+                .environment(\.mAccent, M.accentInk)
+                .tint(M.accentInk)
         }
         // Provider 的目标：看 / 控制 Mac 桌面或 iOS 虚拟机，用的是同一个远程桌面全屏页。
         // 建好的会话交给它（`started:`），它不替外来的会话开流，这里在出现时开；关掉时由它停。
@@ -99,8 +99,8 @@ struct MobileRootView: View {
                 store.providerViewer = nil
             }
                 .task { await request.session.start() }
-                .environment(\.mAccent, M.accent)
-                .tint(M.accent)
+                .environment(\.mAccent, M.accentInk)
+                .tint(M.accentInk)
         }
         // 添加 Provider 的链接：确认后切到 Provider 标签、在那里的管理页开始添加（要用到 `store`，所以挂在这一层）。
         .modifier(ProviderLinkHandler(store: store))
@@ -116,7 +116,7 @@ struct MobileRootView: View {
                                           onTrust: { hostKeyRelay.resolve(true, for: challenge.id, byUser: true) })
                     }
                 }
-                .environment(\.mAccent, M.accent)
+                .environment(\.mAccent, M.accentInk)
                 .transition(.opacity)
             }
         }

@@ -101,7 +101,7 @@ final class TerminalScrollWhileOutputProbeTests: XCTestCase {
         let rig = MobileProbeRig(label: "scroll-output")
         rig.mount(WorkspaceScreen()
             .environment(store).environment(relay).environment(sessions)
-            .environment(\.mAccent, M.accent).modelContainer(c))
+            .environment(\.mAccent, M.accentInk).modelContainer(c))
         tab.controller.start(profile: host, container: c, relay: relay)
         let connected = await MobileFakeTerminal.waitUntilConnected(tab.controller)
         XCTAssertTrue(connected)

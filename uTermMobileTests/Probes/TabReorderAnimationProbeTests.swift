@@ -73,7 +73,7 @@ final class TabReorderAnimationProbeTests: XCTestCase {
         workspace.activate(ids[0])
         let drag = WorkspaceTabDragTracker()
         let root = StripHost(workspace: workspace, drag: drag, frames: WorkspaceStripFrames())
-            .environment(\.mAccent, M.accent)
+            .environment(\.mAccent, M.accentInk)
             .environment(\.mChrome, chrome(for: device))
             .frame(width: device.width, height: 120)
         let (window, host) = MobileProbeWindow.make(size: CGSize(width: device.width, height: 120), rootView: root)

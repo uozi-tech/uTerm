@@ -527,7 +527,7 @@ struct AgentHistoryPinDropStrip: View {
                 .font(.system(size: 11.5, weight: .medium))
                 .lineLimit(1)
         }
-        .foregroundStyle(isTargeted ? UD.accent : UD.text3)
+        .foregroundStyle(isTargeted ? UD.accentInk : UD.text3)
         .frame(maxWidth: .infinity)
         .frame(height: 30)
         .background { RoundedRectangle(cornerRadius: 6).fill(isTargeted ? UD.accentSoft : UD.fillSoft) }

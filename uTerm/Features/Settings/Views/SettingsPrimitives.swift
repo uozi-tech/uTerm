@@ -13,7 +13,7 @@ import SwiftUI
 //         SettingsPageHeader(title: "通用", subtitle: "启动与更新")
 //         SettingsGroup(title: "启动", footer: "…") {
 //             SettingsRow(label: "启动时") { … }
-//             SettingsListRow(icon: "key", tint: UD.accent, title: "SSH 密钥", subtitle: "3 把") { … }
+//             SettingsListRow(icon: "key", tint: UD.accentInk, title: "SSH 密钥", subtitle: "3 把") { … }
 //         }
 //     }
 
@@ -597,7 +597,7 @@ struct SettingsNumberField: View {
                 .frame(width: width, height: 28)
                 .background { RoundedRectangle(cornerRadius: 7).fill(UD.inputBg) }
                 .overlay { RoundedRectangle(cornerRadius: 7)
-                    .strokeBorder(focused ? UD.accent : .clear, lineWidth: 1) }
+                    .strokeBorder(focused ? UD.accentLine : .clear, lineWidth: 1) }
                 .animation(.easeOut(duration: 0.15), value: focused)
                 .accessibilityValue(suffix.map { "\(value) \($0)" } ?? "\(value)")
             if let suffix {
@@ -615,7 +615,7 @@ extension SettingsTone {
         switch self {
         case .muted:   return UD.text3
         case .neutral: return UD.text2
-        case .active:  return UD.accent
+        case .active:  return UD.accentInk
         case .warning: return UD.caution
         case .success: return UD.success
         case .danger:  return UD.danger

@@ -71,12 +71,13 @@ struct TerminalRowView: View {
     let state: TerminalActivityAttributes.ContentState
     let compact: Bool
 
+    @Environment(\.colorScheme) private var colorScheme
     private var paused: Bool { state.paused }
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
             Circle()
-                .fill(paused ? Color.secondary : row.tone.color)
+                .fill(paused ? Color.secondary : row.tone.color(in: colorScheme))
                 .frame(width: 8, height: 8)
                 .alignmentGuide(.firstTextBaseline) { $0[.bottom] - 1 }
             if compact {
@@ -123,7 +124,7 @@ struct TerminalRowView: View {
             }
         } else if state.sharedStatus == nil {
             Text(verbatim: row.shortStatus)
-                .foregroundStyle(paused ? Color.secondary : row.tone.color)
+                .foregroundStyle(paused ? Color.secondary : row.tone.color(in: colorScheme))
                 .lineLimit(1)
                 .fixedSize()
         }
@@ -169,19 +170,20 @@ struct TerminalFooterView: View {
 struct TerminalGlyph: View {
     let tone: TerminalActivityAttributes.Tone?
     let paused: Bool
+    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
         Image(systemName: "apple.terminal.fill")
-            .foregroundStyle(paused ? .secondary : (tone?.color ?? .secondary))
+            .foregroundStyle(paused ? .secondary : (tone?.color(in: colorScheme) ?? .secondary))
     }
 }
 
 extension TerminalActivityAttributes.Tone {
-    /// 与 App 里标签页圆点同义：等人处理 = 橙，运行中 = 蓝，完成 = 绿，出错 = 红。
-    var color: Color {
+    /// 与 App 里标签页圆点同义：等人处理 = 橙，运行中 = 蓝（深色底上是白），完成 = 绿，出错 = 红。
+    func color(in scheme: ColorScheme) -> Color {
         switch self {
         case .attention: .orange
-        case .working: .blue
+        case .working: scheme == .dark ? .white : .blue
         case .done: .green
         case .failed: .red
         }

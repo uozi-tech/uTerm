@@ -108,7 +108,7 @@ struct TerminalAgentView: View {
         VStack(spacing: 22) {
             VStack(spacing: 12) {
                 Image(systemName: "sparkles")
-                    .font(.system(size: 24)).foregroundStyle(UD.accent)
+                    .font(.system(size: 24)).foregroundStyle(UD.accentInk)
                     .frame(width: 48, height: 48)
                     .background { RoundedRectangle(cornerRadius: 14).fill(UD.accentSoft) }
                 VStack(spacing: 5) {

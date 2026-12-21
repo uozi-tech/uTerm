@@ -11,7 +11,7 @@ struct TerminalReconnectBanner: View {
             banner {
                 Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(UD.caution)
                 Text(attention).foregroundStyle(UD.text)
-                Button("重试") { status.retry() }.foregroundStyle(UD.accent)
+                Button("重试") { status.retry() }.foregroundStyle(UD.accentInk)
             }
         } else if status.isReconnecting {
             banner {

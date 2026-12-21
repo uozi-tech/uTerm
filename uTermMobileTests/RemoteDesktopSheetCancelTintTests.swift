@@ -24,6 +24,31 @@ final class RemoteDesktopSheetCancelTintTests: XCTestCase {
         try await assertCancelNeutral(system: .light)
     }
 
+    /// 弹层右上角的确认按钮同理：深色下用根视图给的 `M.accentInk`，既不是蓝字，也不是白底上的白字。
+    func testSheetConfirmIsReadableAndNotBlueInDark() async throws {
+        let root = Color.black
+            .sheet(isPresented: .constant(true)) {
+                NavigationStack {
+                    Color.black.navigationTitle("编辑主机").navigationBarTitleDisplayMode(.inline)
+                        .toolbar {
+                            ToolbarItem(placement: .confirmationAction) { Button("保存") {}.fontWeight(.semibold) }
+                        }
+                }
+            }
+            .environment(\.mAccent, M.accentInk)
+            .tint(M.accentInk)
+        let (window, bar) = try await present(root, system: .dark)
+        let frame = CGRect(x: bar.maxX - bar.width * 0.3, y: bar.minY, width: bar.width * 0.3, height: bar.height)
+        let pixels = window.rgbPixels(in: frame)
+        attach(window, frame, name: "confirm-dark")
+        XCTAssertFalse(pixels.isEmpty)
+        let blue = pixels.filter { Int($0.b) - Int(max($0.r, $0.g)) > 40 }.count
+        let bright = pixels.filter { min($0.r, $0.g, $0.b) > 200 }.count
+        XCTAssertLessThan(Double(blue) / Double(pixels.count), 0.005, "「保存」是蓝的")
+        XCTAssertGreaterThan(bright, 0, "「保存」的字看不见")
+        XCTAssertLessThan(Double(bright) / Double(pixels.count), 0.15, "「保存」成了一整块白")
+    }
+
     private func assertCancelNeutral(system: UIUserInterfaceStyle) async throws {
         let client = RemoteMacClient(macName: "测试 Mac", endpoint: .hostPort(host: "127.0.0.1", port: 9),
                                      identity: RemoteIdentityStore(role: .hosts, storage: RemoteMemoryStorage()))
@@ -34,9 +59,21 @@ final class RemoteDesktopSheetCancelTintTests: XCTestCase {
                 RemoteDesktopWindowPicker(session: session, canvasSize: CGSize(width: 800, height: 400))
             }
             .environment(\.colorScheme, .dark)
-            .environment(\.mAccent, M.accent)
-            .tint(M.accent)
+            .environment(\.mAccent, M.accentInk)
+            .tint(M.accentInk)
+        let (window, barFrame) = try await present(root, system: system)
+        let frame = CGRect(x: barFrame.minX, y: barFrame.minY, width: barFrame.width * 0.3, height: barFrame.height)
+        let pixels = window.rgbPixels(in: frame)
+        attach(window, frame, name: "cancel-\(system == .dark ? "dark" : "light")")
+        XCTAssertFalse(pixels.isEmpty)
+        // 强调色（暗夜下约 18,127,226）蓝比红、绿都高出一大截；白字、灰玻璃三者差不多。
+        let tinted = pixels.filter { Int($0.b) - Int(max($0.r, $0.g)) > 40 }
+        XCTAssertLessThan(Double(tinted.count) / Double(pixels.count), 0.005,
+                          "「取消」染成了强调色（系统 \(system == .dark ? "深色" : "浅色")，\(tinted.count)/\(pixels.count) 个蓝像素）")
+    }
 
+    /// 挂上窗口，等弹层里的导航栏出来、动画停稳；返回它在窗口里的位置。
+    private func present(_ root: some View, system: UIUserInterfaceStyle) async throws -> (UIWindow, CGRect) {
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let window = UIWindow(windowScene: scene)
         window.frame = scene.screen.bounds
@@ -57,20 +94,15 @@ final class RemoteDesktopSheetCancelTintTests: XCTestCase {
         let navigationBar = try XCTUnwrap(bar, "弹层里没有导航栏")
         try await Task.sleep(for: .seconds(1)) // 等弹出动画停稳
 
-        let barFrame = window.convert(navigationBar.bounds, from: navigationBar)
-        let frame = CGRect(x: barFrame.minX, y: barFrame.minY, width: barFrame.width * 0.3, height: barFrame.height)
-        let pixels = window.rgbPixels(in: frame)
-        if let image = window.snapshot(in: frame) {
-            let attachment = XCTAttachment(image: image)
-            attachment.name = "cancel-\(system == .dark ? "dark" : "light")"
-            attachment.lifetime = .keepAlways
-            add(attachment)
-        }
-        XCTAssertFalse(pixels.isEmpty)
-        // 强调色（暗夜下约 18,127,226）蓝比红、绿都高出一大截；白字、灰玻璃三者差不多。
-        let tinted = pixels.filter { Int($0.b) - Int(max($0.r, $0.g)) > 40 }
-        XCTAssertLessThan(Double(tinted.count) / Double(pixels.count), 0.005,
-                          "「取消」染成了强调色（系统 \(system == .dark ? "深色" : "浅色")，\(tinted.count)/\(pixels.count) 个蓝像素）")
+        return (window, window.convert(navigationBar.bounds, from: navigationBar))
+    }
+
+    private func attach(_ window: UIWindow, _ frame: CGRect, name: String) {
+        guard let image = window.snapshot(in: frame) else { return }
+        let attachment = XCTAttachment(image: image)
+        attachment.name = name
+        attachment.lifetime = .keepAlways
+        add(attachment)
     }
 }
 

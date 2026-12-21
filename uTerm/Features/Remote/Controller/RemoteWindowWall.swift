@@ -338,7 +338,7 @@ struct RemoteWindowWall: View {
                         .lineLimit(1)
                         .truncationMode(.tail)
                     if actions.current == .window(window.id) {
-                        Image(systemName: "checkmark.circle.fill").font(.system(size: 12)).foregroundStyle(UD.accent)
+                        Image(systemName: "checkmark.circle.fill").font(.system(size: 12)).foregroundStyle(UD.accentInk)
                             .accessibilityLabel(Text("正在查看"))
                     }
                     Spacer(minLength: opensSeparately ? 22 : 0)
@@ -403,7 +403,7 @@ struct RemoteWindowWall: View {
 
     @ViewBuilder private func highlight(_ selected: Bool) -> some View {
         RoundedRectangle(cornerRadius: 12, style: .continuous).fill(selected ? UD.accentTint : .clear)
-        RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(selected ? UD.accent : .clear, lineWidth: 2)
+        RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(selected ? UD.accentLine : .clear, lineWidth: 2)
     }
 
     @ViewBuilder

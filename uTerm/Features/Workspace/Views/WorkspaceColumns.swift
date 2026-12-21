@@ -103,7 +103,7 @@ struct ColumnResizer: View {
             PaneDividerLine(axis: .vertical, hot: hot)
         case .gap:
             Capsule()
-                .fill(startWidth != nil ? UD.accent : UD.text4)
+                .fill(startWidth != nil ? UD.accentInk : UD.text4)
                 .frame(width: 2, height: 24)
                 .opacity(hot ? 1 : 0)
                 .animation(UDPaneDividerHighlight.animation, value: hot)

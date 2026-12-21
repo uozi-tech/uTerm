@@ -59,12 +59,14 @@ struct KeyImportSheet: View {
                                     Label("从文件导入", systemImage: "folder")
                                 }
                                 .buttonStyle(.bordered)
+                                .tint(accent)
                                 Spacer(minLength: 0)
                             }
                             // PasteButton 不认 .large，两颗都停在默认尺寸才等高。
                             .labelStyle(.titleAndIcon)
                             .buttonBorderShape(.roundedRectangle(radius: 9))
-                            .tint(accent)
+                            // 「粘贴」是系统画的实心底白字。
+                            .tint(M.accent)
                         }
                     }
 

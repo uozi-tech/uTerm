@@ -435,7 +435,7 @@ struct MKeyCap: View {
             .padding(.horizontal, fill ? 4 : 10)
             .frame(minWidth: MKeyCapMetrics.minWidth, maxWidth: fill ? .infinity : nil,
                    minHeight: MKeyCapMetrics.height, maxHeight: MKeyCapMetrics.height)
-            .background(active ? accent.opacity(0.14) : M.button)
+            .background(active ? M.accentTint : M.button)
             .clipShape(RoundedRectangle(cornerRadius: MRadius.sm))
             .padding(.vertical, fill ? 0 : MKeyCapMetrics.verticalHitInset)
             .contentShape(Rectangle())
@@ -454,7 +454,7 @@ struct MKeyIconCap: View {
             .font(.system(size: 15, weight: .medium))
             .foregroundStyle(active ? accent : M.text)
             .frame(width: MKeyCapMetrics.minWidth, height: MKeyCapMetrics.height)
-            .background(active ? accent.opacity(0.14) : M.button)
+            .background(active ? M.accentTint : M.button)
             .clipShape(RoundedRectangle(cornerRadius: MRadius.sm))
             .padding(.vertical, MKeyCapMetrics.verticalHitInset)
             .contentShape(Rectangle())

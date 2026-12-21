@@ -48,7 +48,20 @@ enum M {
     static var text4: Color { UD.text4 }
 
     // 强调（用户可切换；读 AccentState）
+    //
+    // 暗夜下选蓝色时，蓝只当实心底（上面压白字），文字、图标、淡底、描边都是中性白，所以这几个不能混用：
+    /// 实心底（主按钮、开关、勾选、发送），上面的文字图标用白色。
     static var accent: Color { UD.accent }
+    /// 文字、图标、状态点、进度。环境里的 `mAccent` 和根视图的 `.tint` 给的是这个。
+    static var accentInk: Color { UD.accentInk }
+    /// 选中 / 强调的淡底，上面配 `accentInk`。
+    static var accentTint: Color { UD.accentTint }
+    /// 聚焦、选中、拖放的描边。
+    static var accentLine: Color { UD.accentLine }
+    /// 主操作（`MBtn` 的 `.tinted`）的底与字：暗夜下选蓝色时是实心蓝底白字，其余是淡底 + 同色字。
+    static var actionFill: Color { UD.actionFill }
+    static var actionFillDisabled: Color { UD.actionFillDisabled }
+    static var actionInk: Color { UD.actionInk }
     static var aiAccent: Color { UD.aiAccent }
 
     // 语义状态

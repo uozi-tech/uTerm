@@ -284,10 +284,10 @@ struct WorkspaceDropHighlight: View {
         switch target {
         case .pane:
             RoundedRectangle(cornerRadius: MRadius.sm)
-                .strokeBorder(accent, lineWidth: 2)
+                .strokeBorder(M.accentLine, lineWidth: 2)
                 .background { RoundedRectangle(cornerRadius: MRadius.sm).fill(accent.opacity(0.06)) }
         case .edge(let edge):
-            Rectangle().fill(accent.opacity(0.10))
+            Rectangle().fill(M.accentTint)
                 .overlay(alignment: alignment(edge)) {
                     Rectangle().fill(accent)
                         .frame(width: edge == .leading || edge == .trailing ? 4 : nil,

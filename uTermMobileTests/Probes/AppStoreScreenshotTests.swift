@@ -354,8 +354,8 @@ final class AppStoreScreenshotTests: XCTestCase {
         }
         window.overrideUserInterfaceStyle = dark ? .dark : .light
         let host = ScreenshotHostingController(rootView: AnyView(view()
-            .environment(\.mAccent, M.accent)
-            .tint(M.accent)
+            .environment(\.mAccent, M.accentInk)
+            .tint(M.accentInk)
             .mMeasuresChrome()
             .persistentSystemOverlays(.hidden)))
         host.view.backgroundColor = dark ? .black : .white

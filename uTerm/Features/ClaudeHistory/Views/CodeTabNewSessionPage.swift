@@ -62,7 +62,7 @@ struct CodeTabNewSessionPage: View {
                     VStack(spacing: 2) {
                         Text("新建控制台…")
                             .font(.system(size: 12, weight: .medium))
-                            .foregroundStyle(UD.accent)
+                            .foregroundStyle(UD.accentInk)
                         Text("常驻一个 Claude Code，在这里聊天、批准它的计划")
                             .font(.caption)
                             .foregroundStyle(UD.text3)

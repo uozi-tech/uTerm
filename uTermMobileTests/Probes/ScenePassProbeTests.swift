@@ -256,8 +256,8 @@ final class ScenePassProbeTests: XCTestCase {
                 .environment(CloudKitSyncMonitor())
                 .modelContainer(container)
                 .defaultAppStorage(defaults)
-                .environment(\.mAccent, M.accent)
-                .tint(M.accent)
+                .environment(\.mAccent, M.accentInk)
+                .tint(M.accentInk)
                 .mMeasuresChrome()
                 .modifier(AppRoot(holdsAppearance: environment["UTERM_PASS_HOLD"] != "0"))))
         window.rootViewController = host

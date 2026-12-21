@@ -205,7 +205,7 @@ struct CLISettingsView: View {
 
     private func statusPill(_ status: SkillInstallStatus) -> some View {
         let color: Color = switch status {
-        case .installed: UD.accent
+        case .installed: UD.accentInk
         case .brokenLink: UD.caution
         case .conflict: UD.danger
         case .notInstalled: UD.text4

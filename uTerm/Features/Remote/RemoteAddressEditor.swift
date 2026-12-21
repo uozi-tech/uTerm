@@ -53,7 +53,7 @@ struct RemoteAddressEditor: View {
 
     private var header: some View {
         HStack(spacing: UD.Space.md) {
-            UDSettingsListIcon.symbol("desktopcomputer", UD.accent)
+            UDSettingsListIcon.symbol("desktopcomputer", UD.accentInk)
             VStack(alignment: .leading, spacing: UD.Space.xxs) {
                 Text("自定义直连地址")
                     #if os(macOS)

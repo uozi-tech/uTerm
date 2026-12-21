@@ -53,7 +53,7 @@ struct SSHConfigImportView: View {
 
     private func stepLabel(_ title: String, _ p: Phase) -> some View {
         Text(title).font(UD.caption)
-            .foregroundStyle(phase == p ? UD.accent : UD.text4)
+            .foregroundStyle(phase == p ? UD.accentInk : UD.text4)
     }
 
     // MARK: pick
@@ -126,7 +126,7 @@ struct SSHConfigImportView: View {
         let identityFull = h.identityFile.map { "  ·  " + $0 } ?? ""
         return HStack(spacing: 10) {
             Image(systemName: selection.contains(row.id) ? "checkmark.square.fill" : "square")
-                .foregroundStyle(disabled ? UD.text4 : (selection.contains(row.id) ? UD.accent : UD.text3))
+                .foregroundStyle(disabled ? UD.text4 : (selection.contains(row.id) ? UD.accentInk : UD.text3))
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {
                     Text(h.alias).font(UD.body).foregroundStyle(UD.text)
@@ -229,7 +229,7 @@ struct SSHConfigImportView: View {
             Text("新建 \(result.created) · 更新 \(result.updated) · 导入密钥 \(result.keysImported) · 关联已有密钥 \(result.keysLinked) · 跳过密钥 \(result.keysSkipped)")
                 .font(UD.caption).foregroundStyle(UD.text3)
             HStack(spacing: 10) {
-                Button("再次导入") { phase = .pick; rows = []; selection = [] }.buttonStyle(.udPlain).foregroundStyle(UD.accent)
+                Button("再次导入") { phase = .pick; rows = []; selection = [] }.buttonStyle(.udPlain).foregroundStyle(UD.accentInk)
             }
             .padding(.top, 8)
             Spacer()

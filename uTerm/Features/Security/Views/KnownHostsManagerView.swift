@@ -184,7 +184,7 @@ private struct KnownHostsTitleBar: View {
             HStack(spacing: 9) {
                 Image(systemName: "shield")
                     .font(.system(size: 12))
-                    .foregroundStyle(UD.accent)
+                    .foregroundStyle(UD.accentInk)
                 Text("已知主机指纹")
                     .font(.system(size: 13, weight: .medium))
                     .foregroundStyle(UD.text)

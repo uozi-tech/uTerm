@@ -29,7 +29,7 @@ struct AgentNewMessagesPill: View {
                 Image(systemName: "arrow.down").font(.system(size: 12, weight: .semibold))
                 Text(AgentHistoryText.newMessages).font(M.sans(13.5, weight: .medium))
             }
-            .foregroundStyle(M.accent)
+            .foregroundStyle(M.accentInk)
             .padding(.horizontal, 14)
             .frame(minHeight: 36)
             // 浮层的底色（浅色下是白的），同 Mac。

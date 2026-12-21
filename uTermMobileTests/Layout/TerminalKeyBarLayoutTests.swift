@@ -215,7 +215,7 @@ final class TerminalKeyBarLayoutTests: XCTestCase {
             }
             .background(Color.white)
             .environment(\.colorScheme, .light)
-            .environment(\.mAccent, M.accent)
+            .environment(\.mAccent, M.accentInk)
         }
     }
 
@@ -301,7 +301,7 @@ final class TerminalKeyBarLayoutTests: XCTestCase {
             }
             .background(Color.white)
             .environment(\.colorScheme, .light)
-            .environment(\.mAccent, M.accent)
+            .environment(\.mAccent, M.accentInk)
         }
     }
 
@@ -421,7 +421,7 @@ final class TerminalKeyBarLayoutTests: XCTestCase {
         }
         .background(Color.white)
         .environment(\.colorScheme, .light)
-        .environment(\.mAccent, M.accent)
+        .environment(\.mAccent, M.accentInk)
         let (window, host) = width.map {
             MobileProbeWindow.make(size: CGSize(width: $0, height: 400), rootView: root)
         } ?? MobileProbeWindow.make(placement: .visibleOnScreen, rootView: root)

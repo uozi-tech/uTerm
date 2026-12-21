@@ -131,7 +131,7 @@ struct RemoteSystemStatsView: View {
     @ViewBuilder
     private func metrics(_ stats: RemoteSystemStats?) -> some View {
         row("CPU", detail: stats.map(Self.cpuDetail), fraction: stats?.cpu) {
-            Sparkline(samples: feed?.cpuHistory ?? [], color: UD.accent, capacity: RemoteSystemStats.historyLimit)
+            Sparkline(samples: feed?.cpuHistory ?? [], color: UD.accentInk, capacity: RemoteSystemStats.historyLimit)
                 .frame(height: 32)
                 .overlay(alignment: .bottom) { Rectangle().fill(UD.border).frame(height: 1) }
                 .accessibilityHidden(true)
@@ -165,7 +165,7 @@ struct RemoteSystemStatsView: View {
     }
 
     private func bar(_ fraction: Double?) -> some View {
-        UDLinearBar(progress: fraction ?? 0, color: UD.accent, height: 4).accessibilityHidden(true)
+        UDLinearBar(progress: fraction ?? 0, color: UD.accentInk, height: 4).accessibilityHidden(true)
     }
 
     private func rate(_ symbol: String, _ label: String, _ bytesPerSecond: Double?) -> some View {

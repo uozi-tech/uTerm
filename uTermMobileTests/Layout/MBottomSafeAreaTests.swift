@@ -200,7 +200,7 @@ final class MBottomSafeAreaTests: XCTestCase {
         let size = CGSize(width: 600, height: 400)
         let (window, hosting) = MobileProbeWindow.make(
             size: size, placement: .visibleOnScreen, isolateHost: true,
-            rootView: FilesFooterHarness(probe: probe).environment(\.mAccent, M.accent))
+            rootView: FilesFooterHarness(probe: probe).environment(\.mAccent, M.accentInk))
         hosting.safeAreaRegions = .container
         hosting.additionalSafeAreaInsets.bottom = bottomInset - window.safeAreaInsets.bottom
         hosting.view.setNeedsLayout()
@@ -236,7 +236,7 @@ final class MBottomSafeAreaTests: XCTestCase {
             size: size, placement: .visibleOnScreen, isolateHost: true,
             rootView: QuickCommandDetailView(cmd: cmd, onActionRowFrame: { probe.rowFrame = $0 })
                 .environment(MobileStore())
-                .environment(\.mAccent, M.accent)
+                .environment(\.mAccent, M.accentInk)
                 .modelContainer(container))
         hosting.safeAreaRegions = .container
         hosting.additionalSafeAreaInsets.bottom = 34 - window.safeAreaInsets.bottom

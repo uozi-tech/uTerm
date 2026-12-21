@@ -117,7 +117,7 @@ struct SFTPPathBar: View {
                     // 文件系统根 `/` —— 只用磁盘图标，不写「root」文字，避免和真正的
                     // /root 目录撞名。
                     Image(systemName: "internaldrive.fill").font(.system(size: 11))
-                        .foregroundStyle(isLast ? UD.accent : UD.accent.opacity(0.85))
+                        .foregroundStyle(isLast ? UD.accentInk : UD.accentInk.opacity(0.85))
                 } else {
                     Text(name)
                         .font(.system(size: 13, weight: isLast ? .medium : .regular))
@@ -205,8 +205,8 @@ struct SFTPToolButton: View {
     }
 }
 
-/// 路径栏「在工作区打开」显眼按钮：accent 着色淡底 + 终端图标 + 文案。对齐设计稿
-/// `pages/sftp.jsx` 里操作菜单左侧那枚强调按钮（着色态，非实心）。
+/// 路径栏「在工作区打开」显眼按钮：主操作配色（`UD.actionFill`）+ 终端图标 + 文案。对齐设计稿
+/// `pages/sftp.jsx` 里操作菜单左侧那枚强调按钮。
 struct SFTPOpenWorkspaceButton: View {
     let action: () -> Void
     @State private var hover = false
@@ -215,14 +215,14 @@ struct SFTPOpenWorkspaceButton: View {
         Button(action: action) {
             HStack(spacing: 7) {
                 Image(systemName: "terminal").font(.system(size: 12))
-                    .foregroundStyle(UD.accentInk)
+                    .foregroundStyle(UD.actionInk)
                 Text("在工作区打开").font(.system(size: 13, weight: .medium))
-                    .foregroundStyle(UD.accentInk)
+                    .foregroundStyle(UD.actionInk)
             }
             .padding(.horizontal, 12).frame(height: 32)
             .background {
                 RoundedRectangle(cornerRadius: 8)
-                    .fill(hover ? UD.accent.opacity(0.22) : UD.accentSoft)
+                    .fill(hover ? UD.actionFillHover : UD.actionFill)
             }
         }
         .buttonStyle(.udPlain)

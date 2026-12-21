@@ -53,12 +53,12 @@ struct TrueColorOfferBanner: View {
     private var actions: some View {
         if case .available = offer {
             Button("启用真彩…") { isConfirming = true }
-                .foregroundStyle(UD.accent)
+                .foregroundStyle(UD.accentInk)
             Button("不再询问") { session.dismissTrueColorOfferForHost() }
                 .foregroundStyle(UD.text3)
         } else {
             Button("好") { session.closeTrueColorOffer() }
-                .foregroundStyle(UD.accent)
+                .foregroundStyle(UD.accentInk)
         }
     }
 }

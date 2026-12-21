@@ -79,10 +79,10 @@ struct FindReplaceBar: View {
         Button(action: action) {
             Text(verbatim: label).font(.system(size: 11, weight: .medium))
                 .frame(width: 22, height: 18)
-                .foregroundStyle(isOn ? UD.text : UD.text3)
+                .foregroundStyle(isOn ? UD.accentInk : UD.text3)
                 .background {
                     RoundedRectangle(cornerRadius: 3)
-                        .fill(isOn ? UD.accent.opacity(0.6) : Color.clear)
+                        .fill(isOn ? UD.accentTint : Color.clear)
                 }
         }
         .buttonStyle(.udPlain)

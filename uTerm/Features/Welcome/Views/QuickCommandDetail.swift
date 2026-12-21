@@ -43,7 +43,9 @@ struct QuickCommandDetail: View {
     }
 
     private var serverCount: Int { command.serverIDs.count }
-    private var runTint: Color { command.aiAssisted ? UD.aiAccent : UD.accent }
+    /// 「运行」按钮的实心底，上面是白字。
+    private var runFill: Color { command.aiAssisted ? UD.aiAccent : UD.accent }
+    private var runInk: Color { command.aiAssisted ? UD.aiAccent : UD.accentInk }
     private var isRunning: Bool { runner.isRunning(command.id) }
 
     /// 目标服务器（已删除的服务器仍占位展示）。
@@ -233,7 +235,7 @@ struct QuickCommandDetail: View {
     private var commandBlock: some View {
         ZStack(alignment: .topTrailing) {
             HStack(alignment: .top, spacing: 0) {
-                Text("$ ").foregroundStyle(runTint)
+                Text("$ ").foregroundStyle(runInk)
                 Text(command.command).foregroundStyle(UD.text)
                 Spacer(minLength: 0)
             }
@@ -327,7 +329,7 @@ struct QuickCommandDetail: View {
                 .foregroundStyle(.white)
                 .frame(maxWidth: .infinity)
                 .frame(height: 40)
-                .background { RoundedRectangle(cornerRadius: 9, style: .continuous).fill(runTint) }
+                .background { RoundedRectangle(cornerRadius: 9, style: .continuous).fill(runFill) }
                 .opacity(isRunning ? 0.7 : 1)
             }
             .buttonStyle(.udPlain)

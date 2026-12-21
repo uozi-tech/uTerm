@@ -61,15 +61,15 @@ struct UCodeField: View {
         let digit = index < digits.count ? String(digits[index]) : ""
         // 当前位 = 下一个要输入的位；输满后是最后一位。
         let isCurrent = focused && index == min(digits.count, length - 1)
-        let border: Color = isError ? UD.danger : (isCurrent ? UD.accent : .clear)
-        let ring: Color = isError ? UD.danger.opacity(0.12) : (isCurrent ? UD.accent.opacity(0.13) : .clear)
+        let border: Color = isError ? UD.danger : (isCurrent ? UD.accentLine : .clear)
+        let ring: Color = isError ? UD.danger.opacity(0.12) : (isCurrent ? UD.accentInk.opacity(0.13) : .clear)
         return ZStack {
             Text(digit)
                 .font(UD.mono(22, weight: .semibold))
                 .foregroundStyle(UD.text)
             if isCurrent, digit.isEmpty {
                 RoundedRectangle(cornerRadius: 1)
-                    .fill(UD.accent)
+                    .fill(UD.accentInk)
                     .frame(width: 2, height: 22)
             }
         }

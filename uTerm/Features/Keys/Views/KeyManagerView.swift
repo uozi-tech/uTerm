@@ -254,7 +254,7 @@ private struct KeyAvatar: View {
 
     var body: some View {
         let tint: Color = switch type {
-        case .ed25519: UD.accent
+        case .ed25519: UD.accentInk
         case .rsa: Color(hex: 0xFBBF24)
         case .ecdsaP256, .ecdsaP384, .ecdsaP521: Color(hex: 0x34D399)
         }
@@ -275,7 +275,7 @@ private struct KeysTitleBar: View {
             HStack(spacing: 9) {
                 Image(systemName: "key.fill")
                     .font(.system(size: 12))
-                    .foregroundStyle(UD.accent)
+                    .foregroundStyle(UD.accentInk)
                 Text("密钥管理")
                     .font(.system(size: 13, weight: .medium))
                     .foregroundStyle(UD.text)

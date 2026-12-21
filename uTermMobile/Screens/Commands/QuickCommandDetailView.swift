@@ -226,7 +226,7 @@ struct QuickCommandDetailView: View {
 
     private var actionBar: some View {
         HStack(spacing: 10) {
-            MBtn(title: runLabel, icon: cmd.aiAssisted ? "spark" : "run", kind: .primary, full: true, height: 48, tint: tint) {
+            MBtn(title: runLabel, icon: cmd.aiAssisted ? "spark" : "run", kind: .primary, full: true, height: 48, ai: cmd.aiAssisted) {
                 store.runCommand(cmd, hosts: hosts)
             }
             Button { editing = true } label: {

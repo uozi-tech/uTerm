@@ -84,7 +84,7 @@ final class CodePageTests: XCTestCase {
         .environment(CloudKitSyncMonitor())
         .modelContainer(container)
         .defaultAppStorage(defaults)
-        .environment(\.mAccent, M.accent)
+        .environment(\.mAccent, M.accentInk)
     }
 
     /// 外壳里的第一个这种控制器（沿子控制器往下找）。

@@ -188,7 +188,7 @@ final class WorkspaceCloseToHostsProbeTests: XCTestCase {
         .environment(lan)
         .environment(RemoteMacDirectory(identity: RemoteIdentityStore(role: .hosts, storage: RemoteMemoryStorage())))
         .environment(CloudKitSyncMonitor())
-        .environment(\.mAccent, M.accent)
+        .environment(\.mAccent, M.accentInk)
         .modelContainer(container)
         .defaultAppStorage(defaults)
         let (window, hosting) = MobileProbeWindow.make(placement: .visibleOnScreen, rootView: root)

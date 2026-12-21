@@ -92,7 +92,7 @@ struct ControlScreenGrantView: View {
             HStack(alignment: .top, spacing: 10) {
                 Image(systemName: "cursorarrow.motionlines")
                     .font(.system(size: 22))
-                    .foregroundStyle(UD.accent)
+                    .foregroundStyle(UD.accentInk)
                 VStack(alignment: .leading, spacing: 4) {
                     Text("允许「\(request.caller.name)」查看并操作「\(request.macName)」的屏幕？")
                         .font(.system(size: 14, weight: .semibold))

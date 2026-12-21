@@ -161,7 +161,7 @@ private struct PermissionGuideRow: View {
         HStack(alignment: .center, spacing: PermissionGuideMetrics.iconSpacing) {
             Image(systemName: kind.symbol)
                 .font(.system(size: 13, weight: .medium))
-                .foregroundStyle(UD.accent)
+                .foregroundStyle(UD.accentInk)
                 .frame(width: PermissionGuideMetrics.iconSize, height: PermissionGuideMetrics.iconSize)
                 .background { RoundedRectangle(cornerRadius: 7, style: .continuous).fill(UD.accentSoft) }
             VStack(alignment: .leading, spacing: 2) {

@@ -228,12 +228,12 @@ private struct CommandPaletteKindIcon: View {
     var body: some View {
         let isHost = kind == .host
         RoundedRectangle(cornerRadius: 7, style: .continuous)
-            .fill(isHost ? UD.accent.opacity(0.10) : UD.dyn(.white(0.055), .black(0.065)))
+            .fill(isHost ? UD.accentSoft : UD.dyn(.white(0.055), .black(0.065)))
             .frame(width: 26, height: 26)
             .overlay {
                 Image(systemName: kind.symbol)
                     .font(.system(size: 12))
-                    .foregroundStyle(isHost ? UD.accent : UD.text2)
+                    .foregroundStyle(isHost ? UD.accentInk : UD.text2)
             }
     }
 }
@@ -259,8 +259,8 @@ private func commandPaletteHighlighted(_ text: String, query: String, base: Colo
         let hi = attr.index(lo, offsetByCharacters: length)
         let hlFont: Font = mono ? .system(size: size, weight: .semibold, design: .monospaced)
                                 : .system(size: size, weight: .semibold)
-        attr[lo..<hi].foregroundColor = UD.accent
-        attr[lo..<hi].backgroundColor = UD.accent.opacity(0.13)
+        attr[lo..<hi].foregroundColor = UD.accentInk
+        attr[lo..<hi].backgroundColor = UD.accentSoft
         attr[lo..<hi].font = hlFont
     }
     return Text(attr)

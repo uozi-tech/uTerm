@@ -13,12 +13,9 @@ struct MBtn: View {
     var full: Bool = false
     var height: CGFloat = 50
     var disabled: Bool = false
-    /// 覆盖强调色（默认读 `mAccent` = 蓝）。AI 介入命令的 CTA 传 `M.aiAccent` 走紫。
-    var tint: Color? = nil
+    /// AI 介入命令的主按钮：`.primary` 的实心底换成 AI 紫。
+    var ai = false
     var action: () -> Void
-
-    @Environment(\.mAccent) private var envAccent
-    private var accent: Color { tint ?? envAccent }
 
     var body: some View {
         Button(action: { if !disabled { action() } }) {
@@ -44,16 +41,16 @@ struct MBtn: View {
     private var fg: Color {
         switch kind {
         case .primary, .danger: return .white
-        case .tinted: return accent
+        case .tinted: return M.actionInk
         case .dangerTint: return M.danger
         case .secondary: return M.text
         }
     }
     private var bg: Color {
         switch kind {
-        case .primary: return accent
+        case .primary: return ai ? M.aiAccent : M.accent
         case .danger: return M.danger
-        case .tinted: return accent.opacity(0.14)
+        case .tinted: return M.actionFill
         case .dangerTint: return .clear
         case .secondary: return M.button
         }
@@ -75,7 +72,6 @@ struct MRoundBtn: View {
     var title: String
     var filled: Bool = false
     var action: () -> Void
-    @Environment(\.mAccent) private var accent
 
     @Environment(\.mToolbarItem) private var inToolbar
 
@@ -96,9 +92,9 @@ struct MRoundBtn: View {
         }
         if filled {
             if #available(iOS 26.0, *) {
-                button.buttonStyle(.glassProminent).tint(accent)
+                button.buttonStyle(.glassProminent).tint(M.accent)
             } else {
-                button.buttonStyle(.borderedProminent).tint(accent)
+                button.buttonStyle(.borderedProminent).tint(M.accent)
             }
         } else {
             button
@@ -111,7 +107,7 @@ struct MRoundBtn: View {
                   color: filled ? .white : M.text2,
                   weight: filled ? .semibold : .medium)
                 .frame(width: 36, height: 36)
-                .background(filled ? accent : M.button)
+                .background(filled ? M.accent : M.button)
                 .clipShape(Circle())
                 // 视觉 36pt，命中区补到 44pt（HIG）。
                 .frame(width: M.minTarget, height: M.minTarget)
@@ -166,7 +162,6 @@ struct MInput: View {
 
     @FocusState private var focused: Bool
     @State private var revealed = false
-    @Environment(\.mAccent) private var accent
 
     var body: some View {
         HStack(spacing: 8) {
@@ -190,7 +185,7 @@ struct MInput: View {
         }
         .padding(.horizontal, 13).padding(.vertical, 11)
         .background(M.inputBg)
-        .overlay { RoundedRectangle(cornerRadius: MRadius.lg).stroke(focused ? accent : .clear, lineWidth: 1) }
+        .overlay { RoundedRectangle(cornerRadius: MRadius.lg).stroke(focused ? M.accentLine : .clear, lineWidth: 1) }
         .clipShape(RoundedRectangle(cornerRadius: MRadius.lg))
         .task {
             guard autofocus else { return }
@@ -234,7 +229,6 @@ struct MTextArea: View {
     var placeholder: String = ""
     var minHeight: CGFloat = 90
     @FocusState private var focused: Bool
-    @Environment(\.mAccent) private var accent
 
     var body: some View {
         ZStack(alignment: .topLeading) {
@@ -255,7 +249,7 @@ struct MTextArea: View {
         }
         .frame(minHeight: minHeight, alignment: .topLeading)
         .background(M.inputBg)
-        .overlay { RoundedRectangle(cornerRadius: MRadius.lg).stroke(focused ? accent : .clear, lineWidth: 1) }
+        .overlay { RoundedRectangle(cornerRadius: MRadius.lg).stroke(focused ? M.accentLine : .clear, lineWidth: 1) }
         .clipShape(RoundedRectangle(cornerRadius: MRadius.lg))
     }
 }
@@ -267,7 +261,6 @@ struct MTextArea: View {
 struct MSwitch: View {
     let label: String
     @Binding var on: Bool
-    @Environment(\.mAccent) private var accent
 
     init(_ label: String, on: Binding<Bool>) {
         self.label = label
@@ -275,7 +268,7 @@ struct MSwitch: View {
     }
 
     var body: some View {
-        Toggle(isOn: $on) { Text(verbatim: label) }.labelsHidden().tint(accent)
+        Toggle(isOn: $on) { Text(verbatim: label) }.labelsHidden().tint(M.accent)
     }
 }
 
@@ -303,7 +296,7 @@ struct MCheck: View {
             ZStack {
                 // v2：未选中用中灰填充成形，选中实心 accent + 白勾，不描边
                 Circle()
-                    .fill(active ? accent : M.fillMed)
+                    .fill(active ? M.accent : M.fillMed)
                     .frame(width: 22, height: 22)
                 if checked {
                     MIcon(name: "check", size: 13, color: .white, weight: .bold)
@@ -373,7 +366,7 @@ struct MChip: View {
         .foregroundStyle(fg)
         .padding(.horizontal, 8).padding(.vertical, 2.5)
         // 中性 chip 用 fillSoft：常嵌在 fillFaint 卡片里，深一档才成形
-        .background(tone == .accent ? accent.opacity(0.12) : UD.fillSoft)
+        .background(tone == .accent ? M.accentTint : UD.fillSoft)
         .clipShape(RoundedRectangle(cornerRadius: MRadius.xs))
     }
     private var fg: Color { tone == .accent ? accent : M.text3 }
@@ -675,7 +668,7 @@ struct MSegmented<T: Hashable>: View {
                         .lineLimit(1).minimumScaleFactor(0.8)
                         .foregroundStyle(active ? accent : M.text2)
                         .frame(maxWidth: .infinity).frame(height: 30)
-                        .background(active ? accent.opacity(0.14) : .clear)
+                        .background(active ? M.accentTint : .clear)
                         .clipShape(RoundedRectangle(cornerRadius: MRadius.sm))
                         // 画出来 30pt 高，能点的补到 44pt（上下各伸进外框 7pt，不改排版）。
                         .padding(.vertical, 7)
@@ -699,7 +692,6 @@ struct MSearchField: View {
     @Binding var text: String
     var placeholder: String = String(localized: "搜索")
     @FocusState private var focused: Bool
-    @Environment(\.mAccent) private var accent
     var body: some View {
         HStack(spacing: 8) {
             MIcon(name: "search", size: 14, color: M.text3)
@@ -721,7 +713,7 @@ struct MSearchField: View {
         // 默认档 38pt；字放大后跟着长高（辅助功能档），不裁字。
         .padding(.horizontal, 12).padding(.vertical, 4).frame(minHeight: 38)
         .background(M.inputBg)
-        .overlay { RoundedRectangle(cornerRadius: MRadius.md).stroke(focused ? accent : .clear, lineWidth: 1) }
+        .overlay { RoundedRectangle(cornerRadius: MRadius.md).stroke(focused ? M.accentLine : .clear, lineWidth: 1) }
         .clipShape(RoundedRectangle(cornerRadius: MRadius.md))
     }
 }
@@ -729,7 +721,7 @@ struct MSearchField: View {
 // MARK: - Accent 环境注入
 
 extension EnvironmentValues {
-    @Entry var mAccent: Color = .blue
+    @Entry var mAccent: Color = UD.accentInkDefault
 }
 
 // MARK: - 卡片列表（弹性间距）

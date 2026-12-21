@@ -76,7 +76,7 @@ struct AssistantView: View {
                     .fill(UD.accentTint)
                 Image(systemName: "sparkles")
                     .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(UD.accent)
+                    .foregroundStyle(UD.accentInk)
             }
             .frame(width: 28, height: 28)
 
@@ -350,7 +350,7 @@ private struct AgentToolCallCard: View {
 
     private var runningRow: some View {
         HStack(spacing: 8) {
-            SpinningArc(color: UD.accent, size: 11, lineWidth: 1.5, trim: 0.3, duration: 0.9)
+            SpinningArc(color: UD.accentInk, size: 11, lineWidth: 1.5, trim: 0.3, duration: 0.9)
                 .frame(width: 14, height: 14)
             Text(call.command.isEmpty ? displayTitle : call.command)
                 .font(UD.mono(11))
@@ -418,7 +418,7 @@ private struct AgentToolCallCard: View {
     private var commandRow: some View {
         HStack(alignment: .top, spacing: 8) {
             Text("$")
-                .foregroundStyle(UD.accent)
+                .foregroundStyle(UD.accentInk)
             Text(call.command.isEmpty ? String(localized: "正在接收工具参数…") : call.command)
                 .foregroundStyle(call.command.isEmpty ? UD.text4 : UD.text2)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -468,7 +468,7 @@ private struct AgentToolCallCard: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
                 if isReviewing {
-                    SpinningArc(color: UD.accent, size: 9, lineWidth: 1.5, trim: 0.3, duration: 0.9)
+                    SpinningArc(color: UD.accentInk, size: 9, lineWidth: 1.5, trim: 0.3, duration: 0.9)
                         .alignmentGuide(.firstTextBaseline) { $0[.bottom] - 1 }
                 } else {
                     Image(systemName: approvalNote.isWarning ? "exclamationmark.shield.fill" : "hand.raised.fill")
@@ -481,19 +481,19 @@ private struct AgentToolCallCard: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             HStack(spacing: 7) {
-                // 设计语言 v2 主按钮：accent 14% 底 + accent 字。
+                // 主操作配色（`UD.actionFill`）。
                 Button(action: onRun) {
                     HStack(spacing: 6) {
                         Image(systemName: "play.fill").font(.system(size: 8))
                         Text("运行").font(.system(size: 11, weight: .semibold))
                         Text("⌘↵").font(UD.mono(9.5)).opacity(0.7)
                     }
-                    .foregroundStyle(approvalEnabled ? UD.accent : UD.text4)
+                    .foregroundStyle(approvalEnabled ? UD.actionInk : UD.text4)
                     .padding(.horizontal, 10)
                     .frame(height: 27)
                     .background {
                         RoundedRectangle(cornerRadius: 7)
-                            .fill(approvalEnabled ? UD.accentTint : UD.accentTintDisabled)
+                            .fill(approvalEnabled ? UD.actionFill : UD.actionFillDisabled)
                     }
                     .contentShape(RoundedRectangle(cornerRadius: 7))
                 }
@@ -601,7 +601,7 @@ private struct AssistantConversationEmptyState: View {
                         .fill(UD.accentTint)
                     Image(systemName: "sparkles")
                         .font(.system(size: 19, weight: .medium))
-                        .foregroundStyle(UD.accent)
+                        .foregroundStyle(UD.accentInk)
                 }
                 .frame(width: 42, height: 42)
 
@@ -630,7 +630,7 @@ private struct AssistantConversationEmptyState: View {
                         HStack(spacing: 8) {
                             Image(systemName: "arrow.up.right")
                                 .font(.system(size: 9, weight: .semibold))
-                                .foregroundStyle(UD.accent)
+                                .foregroundStyle(UD.accentInk)
                             Text(prompt)
                                 .font(.system(size: 12))
                                 .foregroundStyle(UD.text2)
@@ -708,7 +708,7 @@ struct AssistantThinkingSlot: View {
             HStack(spacing: 7) {
                 Image(systemName: "sparkles")
                     .font(.system(size: 9.5, weight: .medium))
-                    .foregroundStyle(UD.accent)
+                    .foregroundStyle(UD.accentInk)
                     .frame(width: 20, height: 20)
                     .background { RoundedRectangle(cornerRadius: 6).fill(UD.accentTint) }
                 Text("Agent")
@@ -747,7 +747,7 @@ private struct AssistantEditSlot: View {
                 }
                 .buttonStyle(.udPlain).accessibilityLabel("取消").help("取消")
                 Button { feed.commitEditing(serverContext: serverContext) } label: {
-                    Text("✓").font(.system(size: 12)).foregroundStyle(UD.accent)
+                    Text("✓").font(.system(size: 12)).foregroundStyle(UD.accentInk)
                         .frame(width: 26, height: 24).contentShape(Rectangle())
                 }
                 .buttonStyle(.udPlain).accessibilityLabel("重发").help("重发（截断其后并重新生成）")

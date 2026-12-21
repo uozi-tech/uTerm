@@ -206,9 +206,9 @@ struct SFTPBrowserView: View {
     private var dropOverlay: some View {
         if isDropTargeted {
             ZStack {
-                Rectangle().fill(UD.accent.opacity(0.08))
+                Rectangle().fill(UD.accentInk.opacity(0.08))
                 RoundedRectangle(cornerRadius: 8)
-                    .strokeBorder(UD.accent.opacity(0.85), style: StrokeStyle(lineWidth: 1.5, dash: [7, 5]))
+                    .strokeBorder(UD.accentLine, style: StrokeStyle(lineWidth: 1.5, dash: [7, 5]))
                     .padding(12)
                 Label("拖放文件上传到 \(model.currentPath)", systemImage: "arrow.up.doc.fill")
                     .font(.system(size: 13, weight: .medium))

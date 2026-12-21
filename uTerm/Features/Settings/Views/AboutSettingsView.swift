@@ -43,7 +43,7 @@ struct AboutSettingsView: View {
         var attributed = AttributedString("u")
         attributed.foregroundColor = UD.text
         var term = AttributedString("Term")
-        term.foregroundColor = UD.accent
+        term.foregroundColor = UD.accentInk
         attributed.append(term)
         return Text(attributed)
             .font(.system(size: 24, weight: .light))

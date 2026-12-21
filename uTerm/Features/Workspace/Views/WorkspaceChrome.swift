@@ -167,7 +167,7 @@ struct WSIconButton: View {
         Button(action: action) {
             Image(systemName: systemName)
                 .font(.system(size: 13))
-                .foregroundStyle(selected ? UD.accent : (hover ? UD.text : UD.text3))
+                .foregroundStyle(selected ? UD.accentInk : (hover ? UD.text : UD.text3))
                 .frame(width: 28, height: 26)
                 .background {
                     RoundedRectangle(cornerRadius: 6)

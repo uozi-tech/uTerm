@@ -208,11 +208,11 @@ struct WelcomeView: View {
         .overlay {
             if isDropTargeted {
                 RoundedRectangle(cornerRadius: 10)
-                    .strokeBorder(UD.accent, style: StrokeStyle(lineWidth: 2, dash: [6, 4]))
+                    .strokeBorder(UD.accentLine, style: StrokeStyle(lineWidth: 2, dash: [6, 4]))
                     .padding(8)
                     .overlay(alignment: .bottom) {
                         Text("松开以导入 SSH 配置")
-                            .font(UD.caption).foregroundStyle(UD.accent)
+                            .font(UD.caption).foregroundStyle(UD.accentInk)
                             .padding(.horizontal, 10).padding(.vertical, 4)
                             .background(UD.panel, in: Capsule())
                             .padding(.bottom, 24)

@@ -140,7 +140,7 @@ private struct VPNRow: View {
         HStack(spacing: 10) {
             Image(systemName: "lock.shield")
                 .font(.system(size: 15))
-                .foregroundStyle(UD.accent)
+                .foregroundStyle(UD.accentInk)
                 .frame(width: 24)
             VStack(alignment: .leading, spacing: 2) {
                 Text(vpn.name).font(.system(size: 13, weight: .medium)).foregroundStyle(UD.text).lineLimit(1)
@@ -181,7 +181,7 @@ private struct VPNDetailPanel: View {
                 HStack(spacing: 12) {
                     Image(systemName: "lock.shield.fill")
                         .font(.system(size: 26))
-                        .foregroundStyle(UD.accent)
+                        .foregroundStyle(UD.accentInk)
                     VStack(alignment: .leading, spacing: 3) {
                         Text(vpn.name).font(.system(size: 17, weight: .semibold)).foregroundStyle(UD.text)
                         Text(vpn.kind.label).font(.system(size: 12)).foregroundStyle(UD.text3)
@@ -209,7 +209,7 @@ private struct VPNDetailPanel: View {
                     } else {
                         ForEach(hosts) { host in
                             HStack(spacing: 8) {
-                                Circle().fill(UD.accent).frame(width: 6, height: 6)
+                                Circle().fill(UD.accentInk).frame(width: 6, height: 6)
                                 Text(host.name).font(.system(size: 12.5)).foregroundStyle(UD.text)
                                 Text(host.displayEndpoint).font(UD.mono(11)).foregroundStyle(UD.text4).lineLimit(1)
                             }

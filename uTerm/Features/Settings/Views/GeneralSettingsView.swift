@@ -49,7 +49,7 @@ struct GeneralSettingsView: View {
             SettingsRow(label: String(localized: "自动检查更新")) {
                 UDToggle(Bindable(appUpdater).automaticallyChecksForUpdates)
             }
-            SettingsListRow(icon: "arrow.down.circle", tint: UD.accent,
+            SettingsListRow(icon: "arrow.down.circle", tint: UD.accentInk,
                             title: "uTerm \(AppUpdater.currentVersionString)",
                             subtitle: lastCheckLine) {
                 UDButton(title: String(localized: "检查更新"), style: .secondary) {

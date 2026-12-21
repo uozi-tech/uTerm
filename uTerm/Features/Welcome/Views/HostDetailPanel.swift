@@ -273,7 +273,7 @@ private struct EndpointCopyChip: View {
                 .padding(.vertical, 1)
                 .background {
                     RoundedRectangle(cornerRadius: 4, style: .continuous)
-                        .fill(hover ? UD.accent.opacity(0.14) : .clear)
+                        .fill(hover ? UD.accentTint : .clear)
                 }
                 .contentShape(Rectangle())
         }
@@ -323,12 +323,12 @@ struct SftpOnlyBadge: View {
                 .font(.system(size: 11, weight: .medium))
                 .tracking(0.2)
         }
-        .foregroundStyle(UD.accent)
+        .foregroundStyle(UD.accentInk)
         .padding(.horizontal, 9)
         .padding(.vertical, 3)
         .background {
             RoundedRectangle(cornerRadius: 5)
-                .fill(UD.accent.opacity(0.12))
+                .fill(UD.accentSoft)
         }
         .fixedSize()
     }

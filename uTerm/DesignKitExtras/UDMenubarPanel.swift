@@ -186,13 +186,13 @@ private struct UDMenubarRunningRow: View {
             } label: {
                 Text("聚焦")
                     .font(UD.font(11.5, weight: .medium))
-                    .foregroundStyle(UD.accentInk)
+                    .foregroundStyle(UD.actionInk)
                     .padding(.vertical, 4)
                     .padding(.horizontal, 12)
                     .background {
-                        // 「驾驶舱」高亮：accent 14% 底 + accent 文字、无描边（v2）。
+                        // 主操作配色、无描边。
                         RoundedRectangle(cornerRadius: 7)
-                            .fill(UD.accentSoft)
+                            .fill(UD.actionFill)
                     }
                     .contentShape(RoundedRectangle(cornerRadius: 7))
             }

@@ -138,7 +138,7 @@ struct ParallelBroadcastBar: View {
     let startedAt: Date
     let finishedAt: Date?
 
-    private var tint: Color { mode == .ai ? UD.aiAccent : UD.accent }
+    private var tint: Color { mode == .ai ? UD.aiAccent : UD.accentInk }
     private var pct: Double { total == 0 ? 0 : Double(doneCount) / Double(total) }
 
     var body: some View {
@@ -235,7 +235,7 @@ struct ParallelStatusBar: View {
     let failedCount: Int
     let allDone: Bool
 
-    private var tint: Color { mode == .ai ? UD.aiAccent : UD.accent }
+    private var tint: Color { mode == .ai ? UD.aiAccent : UD.accentInk }
 
     var body: some View {
         HStack(spacing: 14) {

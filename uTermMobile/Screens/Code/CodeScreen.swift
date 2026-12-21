@@ -256,7 +256,7 @@ private struct CodeHostPicker: View {
             HStack(spacing: 12) {
                 MIcon(name: icon, size: 18, color: accent)
                     .frame(width: 38, height: 38)
-                    .background(accent.opacity(0.12))
+                    .background(M.accentTint)
                     .clipShape(RoundedRectangle(cornerRadius: MRadius.md))
                 VStack(alignment: .leading, spacing: 2) {
                     Text(verbatim: title).font(M.sans(15.5, weight: .semibold)).foregroundStyle(M.text)

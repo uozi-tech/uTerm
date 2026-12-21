@@ -22,7 +22,7 @@ final class SplitLayoutProbeTests: XCTestCase {
             container: c, relay: relay)
         for tab in work.terminalTabs { _ = await MobileFakeTerminal.waitUntilConnected(tab.controller) }
         let root = WorkspaceScreen().environment(store).environment(relay).environment(work)
-            .environment(\.mAccent, M.accent).modelContainer(c)
+            .environment(\.mAccent, M.accentInk).modelContainer(c)
         let (win, _) = MobileProbeWindow.make(size: portrait, placement: .visibleOnScreen,
                                               isolateHost: true, rootView: root)
         try await Task.sleep(for: .seconds(1))
@@ -213,7 +213,7 @@ final class SplitLayoutProbeTests: XCTestCase {
                               onSelect: { _ in }, onClose: { _ in }, onNew: { _ in }, onBack: {}, onAgent: {},
                               showsAgentButton: false)
             Color.clear
-        }.environment(\.mAccent, M.accent))
+        }.environment(\.mAccent, M.accentInk))
     }
 
     /// 路径条右边是刷新按钮，碰不到右侧安全区；滚动区贴着的是左侧。
@@ -222,7 +222,7 @@ final class SplitLayoutProbeTests: XCTestCase {
         let provider = MobileFakeSFTPProvider(tree: MobileFakeSFTPTree(directories: [deep: []], home: deep))
         let tab = FileTab(host: ServerProfile(), controller: await MobileFakeSFTP.controller(provider: provider, path: deep))
         try await assertScrollRowStaysInSafeArea(side: .left, root: FilesSessionBody(tab: tab, onClose: {})
-            .environment(\.mAccent, M.accent))
+            .environment(\.mAccent, M.accentInk))
     }
 
     /// 状态栏占着顶行的设备（灵动岛 / 刘海 iPhone、iPad）：工作区不伸进顶部安全区，标签条排在状态栏下面。
@@ -244,7 +244,7 @@ final class SplitLayoutProbeTests: XCTestCase {
             container: c, relay: relay)
         for tab in work.terminalTabs { _ = await MobileFakeTerminal.waitUntilConnected(tab.controller) }
         let root = WorkspaceScreen().environment(store).environment(relay).environment(work)
-            .environment(\.mAccent, M.accent).modelContainer(c).mMeasuresChrome()
+            .environment(\.mAccent, M.accentInk).modelContainer(c).mMeasuresChrome()
         let (win, host) = MobileProbeWindow.make(placement: .visibleOnScreen, isolateHost: true, rootView: root)
         host.safeAreaRegions = .all
         try await Task.sleep(for: .seconds(3))

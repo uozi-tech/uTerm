@@ -717,10 +717,10 @@ struct AgentHistoryListFooter: View {
 }
 
 extension AgentUsageLevel {
-    /// 蓝（强调色）、黄、红。
+    /// 强调色、黄、红。
     var color: Color {
         switch self {
-        case .normal: return UD.accent
+        case .normal: return UD.accentInk
         case .warning: return UD.warning
         case .critical: return UD.danger
         }

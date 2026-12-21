@@ -289,7 +289,7 @@ private struct ProviderTargetCard: View {
 
     private var avatar: some View {
         let metrics = HostAvatarMetrics(size: Self.avatarSize)
-        let tint = row.canOpen ? UD.accent : UD.text4
+        let tint = row.canOpen ? UD.accentInk : UD.text4
         return Image(systemName: symbol)
             .font(.system(size: Self.avatarSize * 0.45, weight: .medium))
             .foregroundStyle(tint)

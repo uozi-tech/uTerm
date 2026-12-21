@@ -122,7 +122,7 @@ struct KeyImportView: View {
         .overlay {
             if dropTargeted {
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .strokeBorder(UD.accent, lineWidth: 2)
+                    .strokeBorder(UD.accentLine, lineWidth: 2)
             }
         }
         .appKitDrop(of: [.fileURL], isTargeted: $dropTargeted) { providers in

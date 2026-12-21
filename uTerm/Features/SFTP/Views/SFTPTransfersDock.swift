@@ -126,7 +126,7 @@ struct SFTPTransfersDock: View {
         let aggPct = summary.aggregateFraction
         Button { open.toggle() } label: {
             HStack(spacing: 8) {
-                statusIcon("arrow.up", color: UD.accent, weight: .medium,
+                statusIcon("arrow.up", color: UD.accentInk, weight: .medium,
                            yOffset: SFTPTransfersDockLayout.statusArrowYOffset)
                 Text(allUp ? "正在上传 \(summary.activeCount) 个文件" : "正在传输 \(summary.activeCount) 个文件")
                     .foregroundStyle(UD.text2)
@@ -177,7 +177,7 @@ struct SFTPTransfersDock: View {
     }
 
     private func arrow(_ d: FileBrowserModel.TransferDirection) -> some View {
-        statusIcon(d == .up ? "arrow.up" : "arrow.down", color: UD.accent, weight: .medium,
+        statusIcon(d == .up ? "arrow.up" : "arrow.down", color: UD.accentInk, weight: .medium,
                    yOffset: SFTPTransfersDockLayout.statusArrowYOffset)
     }
     private func statusIcon(_ systemName: String,
@@ -281,7 +281,7 @@ struct SFTPTransfersPanel: View {
             Spacer()
             if aggSpeed > 0 {
                 HStack(spacing: 6) {
-                    Image(systemName: "arrow.up").font(.system(size: 10)).foregroundStyle(UD.accent)
+                    Image(systemName: "arrow.up").font(.system(size: 10)).foregroundStyle(UD.accentInk)
                     Text(UTermFormat.transferRate(aggSpeed)).font(UD.mono(11)).foregroundStyle(UD.text3)
                 }
             }
@@ -344,12 +344,12 @@ struct SFTPTransferRow: View {
                         .foregroundStyle(item.status == .done ? UD.text2 : UD.text)
                         .lineLimit(1).truncationMode(.middle).frame(maxWidth: .infinity, alignment: .leading)
                     if item.status == .active {
-                        Text(UTermFormat.progress(fraction)).font(UD.mono(11)).foregroundStyle(UD.accent)
+                        Text(UTermFormat.progress(fraction)).font(UD.mono(11)).foregroundStyle(UD.accentInk)
                     }
                 }
                 if item.status == .active || item.status == .queued {
                     UDLinearBar(progress: item.status == .active ? fraction : 0,
-                                color: item.status == .queued ? UD.text4 : UD.accent, height: 4)
+                                color: item.status == .queued ? UD.text4 : UD.accentInk, height: 4)
                 }
                 Text(subtitle.0).font(UD.mono(10.5)).foregroundStyle(subtitle.1)
                     .lineLimit(1).truncationMode(.tail)

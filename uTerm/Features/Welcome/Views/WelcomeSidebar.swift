@@ -58,7 +58,7 @@ private struct SidebarProfileDropModifier: ViewModifier {
                 .overlay {
                     if isTargeted {
                         RoundedRectangle(cornerRadius: 6)
-                            .strokeBorder(UD.accent, lineWidth: 1)
+                            .strokeBorder(UD.accentLine, lineWidth: 1)
                             .padding(.horizontal, 8)
                             .allowsHitTesting(false)
                     }
@@ -95,7 +95,7 @@ private struct WelcomeSidebarGroupDragModifier: ViewModifier {
             .overlay {
                 if isProfileTargeted {
                     RoundedRectangle(cornerRadius: 6)
-                        .strokeBorder(UD.accent, lineWidth: 1)
+                        .strokeBorder(UD.accentLine, lineWidth: 1)
                         .padding(.horizontal, 8)
                         .allowsHitTesting(false)
                 }

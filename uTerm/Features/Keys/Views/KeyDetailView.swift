@@ -220,7 +220,7 @@ private struct WrapChips: View {
             // 按主机 ID：同名的两台主机各画一个标签，增删主机时标签也不会按位置错位。
             ForEach(hosts, id: \.id) { host in
                 HStack(spacing: 5) {
-                    Circle().fill(UD.accent).frame(width: 6, height: 6)
+                    Circle().fill(UD.accentInk).frame(width: 6, height: 6)
                     Text(host.name).font(UD.mono(11.5)).foregroundStyle(UD.text2)
                 }
                 .padding(.leading, 8).padding(.trailing, 9).padding(.vertical, 4)
@@ -234,7 +234,7 @@ private struct KeyAvatarLarge: View {
     let type: SSHKeyKind
     var body: some View {
         let tint: Color = switch type {
-        case .ed25519: UD.accent
+        case .ed25519: UD.accentInk
         case .rsa: Color(hex: 0xFBBF24)
         case .ecdsaP256, .ecdsaP384, .ecdsaP521: Color(hex: 0x34D399)
         }

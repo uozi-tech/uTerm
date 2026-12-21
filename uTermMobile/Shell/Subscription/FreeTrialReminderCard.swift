@@ -12,7 +12,7 @@ struct FreeTrialReminderCard: View {
         HStack(spacing: 10) {
             MIcon(name: "clock", size: 18, color: accent, weight: .semibold)
                 .frame(width: HostAvatar.defaultSize, height: HostAvatar.defaultSize)
-                .background(accent.opacity(0.12))
+                .background(M.accentTint)
                 .clipShape(RoundedRectangle(cornerRadius: MRadius.sm))
             VStack(alignment: .leading, spacing: 3) {
                 Text("免费体验还剩 \(daysLeft) 天").font(M.sans(15, weight: .semibold)).foregroundStyle(M.text)
@@ -24,7 +24,7 @@ struct FreeTrialReminderCard: View {
             Button(action: onSubscribe) {
                 Text("订阅").font(M.sans(14, weight: .semibold)).foregroundStyle(accent)
                     .padding(.horizontal, 12).padding(.vertical, 7)
-                    .background(accent.opacity(0.12), in: Capsule())
+                    .background(M.accentTint, in: Capsule())
             }
             .buttonStyle(.plain)
             .accessibilityIdentifier("free-trial-reminder-subscribe")

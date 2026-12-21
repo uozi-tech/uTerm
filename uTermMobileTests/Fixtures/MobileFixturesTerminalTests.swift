@@ -276,7 +276,7 @@ final class MobileFixturesTerminalTests: XCTestCase {
         let rig = MobileProbeRig(label: "fake-term-e2e")
         rig.mount(TerminalSessionBody(tab: tab, isActive: true, onClose: {})
             .environment(MobileStore())
-            .environment(\.mAccent, M.accent)
+            .environment(\.mAccent, M.accentInk)
             .modelContainer(c))
         tab.controller.start(profile: h, container: c, relay: relay)
         let probeOK8 = await MobileFakeTerminal.waitUntilConnected(tab.controller)

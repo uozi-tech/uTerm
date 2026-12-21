@@ -133,7 +133,7 @@ enum ConsoleStatePresentation {
 extension ConsoleCopy.Tone {
     var color: Color {
         switch self {
-        case .accent: UD.accent
+        case .accent: UD.accentInk
         case .success: UD.success
         case .warning: UD.warning
         case .danger: UD.danger

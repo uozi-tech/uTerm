@@ -24,7 +24,7 @@ final class HostKeyTrustModalLayoutTests: XCTestCase {
             HostKeyTrustModal(challenge: challenge, onCancel: {}, onTrust: {})
         }
         .frame(width: width + 44)
-        .environment(\.mAccent, M.accent)
+        .environment(\.mAccent, M.accentInk)
     }
 
     /// 窄屏上提示框的字会折成多行：弹层要按折行后的高度长高，不能把字挤出框底。
@@ -94,7 +94,7 @@ final class HostKeyTrustModalLayoutTests: XCTestCase {
                     if keyboard > 0 { Color.gray.opacity(0.5).frame(height: keyboard) }
                 }
                 .background(M.bg)
-                .environment(\.mAccent, M.accent)
+                .environment(\.mAccent, M.accentInk)
                 let (window, host) = MobileProbeWindow.make(size: size, placement: .visibleOnScreen, rootView: root)
                 defer { MobileProbeWindow.close(window) }
                 for _ in 0..<6 {
