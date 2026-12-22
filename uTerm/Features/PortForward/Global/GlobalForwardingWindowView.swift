@@ -107,7 +107,7 @@ struct GlobalForwardingWindowView: View {
     }
 
     /// 新建时的主机选择弹窗：按**分组**分区列出全部主机（复用 `QuickCommandLogic.grouped` 的分组
-    /// 逻辑 + `QuickCommandHostRef`，行样式对齐 `JumpHostSelectorView` 的名称 + 端点）。单选：点一台
+    /// 逻辑 + `QuickCommandHostRef`，列表与跳板机、快捷命令选主机共用 `HostPickerList`）。单选：点一台
     /// = 在其上新建转发。
     private var newHostPicker: some View {
         let refs = profiles.map {
@@ -120,42 +120,13 @@ struct GlobalForwardingWindowView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, 12).padding(.top, 8).padding(.bottom, 6)
             Rectangle().fill(UD.border).frame(height: 1)
-            ScrollView {
-                VStack(alignment: .leading, spacing: 2) {
-                    ForEach(QuickCommandLogic.grouped(refs), id: \.group) { group in
-                        Text(group.group.uppercased())
-                            .font(.system(size: 10.5, weight: .semibold)).tracking(0.5)
-                            .foregroundStyle(UD.text3)
-                            .padding(.horizontal, 8).padding(.top, 8).padding(.bottom, 2)
-                        ForEach(group.hosts) { ref in newHostRow(ref) }
-                    }
-                }
-                .padding(4)
+            HostPickerList(rows: HostPickerList.Row.grouped(refs, selectsGroups: false), kind: .action, maxHeight: 300) { id in
+                newPickerOpen = false
+                if let host = profiles.first(where: { $0.id == id }) { beginNew(on: host) }
             }
-            .frame(maxHeight: 300)
         }
         .frame(width: 320)
         .background(UD.overlay)
-    }
-
-    private func newHostRow(_ ref: QuickCommandHostRef) -> some View {
-        Button {
-            newPickerOpen = false
-            if let p = profiles.first(where: { $0.id == ref.id }) { beginNew(on: p) }
-        } label: {
-            HStack(spacing: 10) {
-                Circle().fill(UD.accentInk).frame(width: 6, height: 6)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(ref.name).font(.system(size: 12.5, weight: .medium)).foregroundStyle(UD.text).lineLimit(1)
-                    Text(ref.endpoint).font(UD.mono(11)).foregroundStyle(UD.text4).lineLimit(1).truncationMode(.middle)
-                }
-                Spacer(minLength: 0)
-                Image(systemName: "plus.circle.fill").font(.system(size: 12.5)).foregroundStyle(UD.text4)
-            }
-            .padding(.horizontal, 10).padding(.vertical, 7)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.udPlain)
     }
 
     /// 空态（无任何规则时列表区显示）。列表组件复用它。

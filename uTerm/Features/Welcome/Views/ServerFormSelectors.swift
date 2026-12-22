@@ -126,42 +126,17 @@ struct JumpHostSelectorView: View {
                         .font(.system(size: 12)).foregroundStyle(UD.text4)
                         .padding(.vertical, 20).padding(.horizontal, 12)
                 } else {
-                    ScrollView {
-                        VStack(spacing: 2) {
-                            ForEach(hosts) { h in hostRow(h) }
-                        }
-                        .padding(4)
-                    }
-                    .frame(maxHeight: 240)
+                    HostPickerList(rows: hosts.map { h in
+                                       .host(.init(id: h.id, name: h.name, endpoint: endpoint(h),
+                                                   groupTag: h.group.flatMap { $0.isEmpty ? nil : $0 }))
+                                   },
+                                   kind: .single, selected: Set([selected?.id].compactMap { $0 }),
+                                   maxHeight: 240, onPick: onPick)
                 }
             }
             .frame(width: 320)
             .background(UD.panelHi)
         }
-    }
-
-    private func hostRow(_ h: ServerProfile) -> some View {
-        let isSel = h.id == selected?.id
-        return Button { onPick(h.id) } label: {
-            HStack(spacing: 10) {
-                Circle().fill(UD.accentInk).frame(width: 6, height: 6)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(h.name).font(.system(size: 12.5, weight: .medium)).foregroundStyle(UD.text)
-                    Text(endpoint(h)).font(UD.mono(11)).foregroundStyle(UD.text4).lineLimit(1)
-                }
-                Spacer(minLength: 0)
-                if let g = h.group, !g.isEmpty {
-                    Text(g).font(.system(size: 10)).foregroundStyle(UD.text4)
-                        .padding(.horizontal, 6).padding(.vertical, 1)
-                        .background { RoundedRectangle(cornerRadius: 3).fill(UD.fillFaint) }
-                }
-                if isSel { Image(systemName: "checkmark").font(.system(size: 11, weight: .semibold)).foregroundStyle(UD.accentInk) }
-            }
-            .padding(.horizontal, 10).padding(.vertical, 8)
-            .background { RoundedRectangle(cornerRadius: 6).fill(isSel ? UD.accentSoft : Color.clear) }
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.udPlain)
     }
 
     private func endpoint(_ h: ServerProfile) -> String {

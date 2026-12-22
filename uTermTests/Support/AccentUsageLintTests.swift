@@ -20,6 +20,8 @@ final class AccentUsageLintTests: XCTestCase {
         ("QuickCommandDetail.swift", "var runFill: Color"),
         ("ParallelRunChrome.swift", "systemImage: \"terminal\", tint: UD.accent"),
         ("DesignKitGallery.swift", "swatchRow([("),
+        // AppKit 画的勾选框实心底（`setFill`），上面是白勾。
+        ("HostPickerList.swift", "NSColor(UD.accent)).setFill()"),
         // 输入框的光标与选区把手，和别的 `TextField` 从根视图 `.tint(M.accent)` 得到的一样。
         ("PlainTextEditor.swift", "editor.tintColor = UIColor(M.accent)"),
     ]

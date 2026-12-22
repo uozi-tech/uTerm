@@ -585,6 +585,7 @@
 				Shared/Views/ConnectionStatusBadge.swift,
 				Shared/Views/HostKeyPromptView.swift,
 				Shared/Views/HostKeySheet.swift,
+				Shared/Views/HostPickerList.swift,
 			);
 			target = 10C0DE0000000000000000A1 /* uTermMobile */;
 		};

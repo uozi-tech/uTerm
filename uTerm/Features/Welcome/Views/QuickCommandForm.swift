@@ -169,15 +169,12 @@ struct QuickCommandForm: View {
                     .padding(.vertical, 18)
                     .padding(.horizontal, 12)
             } else {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 2) {
-                        ForEach(QuickCommandLogic.grouped(hostRefs), id: \.group) { group in
-                            groupSection(name: group.group, hosts: group.hosts)
-                        }
-                    }
-                    .padding(4)
-                }
-                .frame(maxHeight: 240)
+                HostPickerList(rows: HostPickerList.Row.grouped(hostRefs, selectsGroups: true),
+                               kind: .multiple, selected: selected, maxHeight: 240,
+                               onPick: { selected.formSymmetricDifference([$0]) },
+                               onToggleGroup: { ids in
+                                   if ids.allSatisfy(selected.contains) { selected.subtract(ids) } else { selected.formUnion(ids) }
+                               })
 
                 HStack(spacing: 8) {
                     Text("\(selected.count) / \(hostRefs.count) 台 · 并行执行")
@@ -207,75 +204,8 @@ struct QuickCommandForm: View {
         !hostRefs.isEmpty && selected.count == hostRefs.count
     }
 
-    @ViewBuilder
-    private func groupSection(name: String, hosts: [QuickCommandHostRef]) -> some View {
-        let state = QuickCommandLogic.groupState(hosts, selected: selected)
-        let picked = hosts.filter { selected.contains($0.id) }.count
-
-        VStack(alignment: .leading, spacing: 0) {
-            Button {
-                let ids = hosts.map(\.id)
-                if state.all { selected.subtract(ids) } else { selected.formUnion(ids) }
-            } label: {
-                HStack(spacing: 9) {
-                    QCGroupCheck(on: state.all, partial: state.some && !state.all)
-                    Text(name.uppercased())
-                        .font(.system(size: 10.5, weight: .semibold))
-                        .tracking(0.5)
-                        .foregroundStyle(UD.text3)
-                    Text("\(picked)/\(hosts.count)")
-                        .font(.system(size: 10.5, design: .monospaced))
-                        .foregroundStyle(UD.text4)
-                    Spacer()
-                    Text(state.all ? "取消整组" : "选择整组")
-                        .font(.system(size: 10.5))
-                        .foregroundStyle(state.some ? UD.accentInk : UD.text4)
-                }
-                .padding(.horizontal, 8)
-                .padding(.vertical, 6)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.udPlain)
-            // 勾选只画在复选框上，读屏要另报「已选」。
-            .accessibilityAddTraits(state.all ? [.isSelected] : [])
-
-            ForEach(hosts) { host in
-                hostRow(host)
-            }
-        }
-    }
-
-    @ViewBuilder
-    private func hostRow(_ host: QuickCommandHostRef) -> some View {
-        let on = selected.contains(host.id)
-        Button {
-            if on { selected.remove(host.id) } else { selected.insert(host.id) }
-        } label: {
-            HStack(spacing: 10) {
-                QCCheckbox(checked: on)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(host.name)
-                        .font(.system(size: 12.5, weight: .medium))
-                        .foregroundStyle(UD.text)
-                        .lineLimit(1)
-                    Text(host.endpoint)
-                        .font(.system(size: 11, design: .monospaced))
-                        .foregroundStyle(UD.text4)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                }
-                Spacer(minLength: 0)
-            }
-            .padding(.leading, 14)
-            .padding(.trailing, 10)
-            .padding(.vertical, 7)
-            .background { RoundedRectangle(cornerRadius: 6, style: .continuous)
-                .fill(on ? UD.accentSoft : .clear) }
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.udPlain)
-        .accessibilityAddTraits(on ? [.isSelected] : [])
-    }
+    /// 两个编辑框随内容长高；贴进来一整个脚本时到这么多行为止，再多在框里滚。
+    private static let editorLines = 1...24
 
     // MARK: AI 指令（自然语言）
 
@@ -292,12 +222,9 @@ struct QuickCommandForm: View {
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
                 .opacity(intent.isEmpty ? 1 : 0)
-            TextEditor(text: $intent)
-                .font(.system(size: 13))
-                .foregroundStyle(UD.text)
-                .scrollContentBackground(.hidden)
+            PlainTextEditor(text: $intent, font: .systemFont(ofSize: 13), textColor: UD.text, lines: Self.editorLines,
+                            minHeight: 48)
                 .padding(EdgeInsets(top: 8, leading: 9, bottom: 8, trailing: 8))
-                .frame(minHeight: 64)
         }
         .background { RoundedRectangle(cornerRadius: 8, style: .continuous).fill(UD.aiAccent.opacity(0.08)) }
     }
@@ -314,12 +241,9 @@ struct QuickCommandForm: View {
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
                 .opacity(command.isEmpty ? 1 : 0)
-            TextEditor(text: $command)
-                .font(.system(size: 12.5, design: .monospaced))
-                .foregroundStyle(UD.text)
-                .scrollContentBackground(.hidden)
+            PlainTextEditor(text: $command, font: .monospacedSystemFont(ofSize: 12.5, weight: .regular), textColor: UD.text,
+                            lines: Self.editorLines, minHeight: 64)
                 .padding(EdgeInsets(top: 8, leading: 9, bottom: 8, trailing: 8))
-                .frame(minHeight: 80)
         }
         // 可编辑输入用 inputBg（可见灰底、无描边）——区别于只读命令展示块的 panelHi。
         .background { RoundedRectangle(cornerRadius: 8, style: .continuous).fill(UD.inputBg) }
@@ -372,44 +296,5 @@ private struct QCField<Content: View>: View {
             }
             content
         }
-    }
-}
-
-// MARK: - 勾选件
-
-/// 单台复选框（16×16）。选中 = accent 填充 + 白勾。
-private struct QCCheckbox: View {
-    let checked: Bool
-    var body: some View {
-        RoundedRectangle(cornerRadius: 4, style: .continuous)
-            .fill(checked ? UD.accent : UD.fillMed)
-            .overlay {
-                if checked {
-                    Image(systemName: "checkmark")
-                        .font(.system(size: 8, weight: .bold))
-                        .foregroundStyle(.white)
-                }
-            }
-            .frame(width: 16, height: 16)
-    }
-}
-
-/// 分组三态勾选（全选 = 勾 / 半选 = 横线 / 未选 = 空）。
-private struct QCGroupCheck: View {
-    let on: Bool
-    let partial: Bool
-    private var active: Bool { on || partial }
-
-    var body: some View {
-        RoundedRectangle(cornerRadius: 4, style: .continuous)
-            .fill(active ? UD.accent : UD.fillMed)
-            .overlay {
-                if on {
-                    Image(systemName: "checkmark").font(.system(size: 8, weight: .bold)).foregroundStyle(.white)
-                } else if partial {
-                    Image(systemName: "minus").font(.system(size: 9, weight: .bold)).foregroundStyle(.white)
-                }
-            }
-            .frame(width: 16, height: 16)
     }
 }
