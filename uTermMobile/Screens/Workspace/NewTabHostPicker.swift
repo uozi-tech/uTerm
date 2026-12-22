@@ -30,9 +30,7 @@ struct NewTabHostPicker: View {
     var body: some View {
         let sections = Self.sections(hosts, kind: kind)
         let groupColors = ServerGroupTint.colors(for: groups)
-        // 懒加载的取舍同首页（`HomeScreen.eagerHostLimit`）。
-        let lazy = hosts.count > HomeScreen.eagerHostLimit
-        MCardList(alignment: .leading, lazy: lazy) {
+        MCardList(alignment: .leading, lazy: false) {
             if let macs {
                 // 一台 Mac 都没有时不出标题（行也不出）。
                 if !macs.pairedMacs.isEmpty {
@@ -49,13 +47,12 @@ struct NewTabHostPicker: View {
             } else {
                 ForEach(sections, id: \.name) { section in
                     MSectionLabel(ServerGrouping.sectionTitle(section.name, count: section.hosts.count))
-                    MCardGrid(minColumnWidth: Self.minColumnWidth, lazy: lazy) {
-                        ForEach(section.hosts) { host in
-                            HostCard(info: HostCardInfo(host),
-                                     groupColor: ServerGroupTint.color(for: host.group, colors: groupColors),
-                                     onOpen: { onOpenHost(host) })
-                                .equatable()
-                        }
+                    MCardWindow(ids: section.hosts.map(ObjectIdentifier.init), minColumnWidth: Self.minColumnWidth) { index in
+                        let host = section.hosts[index]
+                        HostCard(info: HostCardInfo(host),
+                                 groupColor: ServerGroupTint.color(for: host.group, colors: groupColors),
+                                 onOpen: { onOpenHost(host) })
+                            .equatable()
                     }
                 }
             }

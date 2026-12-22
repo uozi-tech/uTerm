@@ -39,9 +39,6 @@ struct HomeScreen: View {
     /// 「免费体验还剩 N 天」的提示上次被关掉的时间（秒，0 = 没关过）。
     @AppStorage(DefaultsKey.freeTrialReminderDismissedAt) private var trialReminderDismissedAt = 0.0
 
-    /// 不超过这么多台时不用懒加载（为什么见 `MCardList.lazy`）。更多时卡片全部常驻太贵，仍走懒加载。
-    static let eagerHostLimit = 120
-
     /// 设备卡片的最小列宽。比别的卡片网格（`M.cardMinColumnWidth`，300）小一点：卡片只有两行，Duo 合上横握
     ///（可用 562pt）排得下两列，iPad 11 寸横屏除去侧栏（888pt）排得下三列。
     nonisolated static let minColumnWidth: CGFloat = 272
@@ -66,7 +63,6 @@ struct HomeScreen: View {
         let hosts = hosts
         let filter = store.homeFilter
         let groupColors = ServerGroupTint.colors(for: groups)
-        let lazy = hosts.count > Self.eagerHostLimit
         let short = Self.isShort(chrome)
 
         return MScreen(title: MTab.home.label,
@@ -117,16 +113,15 @@ struct HomeScreen: View {
                                     message: String(localized: "添加一台主机，即可连接终端、浏览文件或运行命令。"),
                                     actionTitle: String(localized: "添加主机"), action: { creating = true })
                     } else {
-                        // 宽屏（iPhone Duo 展开 / iPad / 横屏）一行排 2–3 张卡（MCardGrid 按宽度定列数），
+                        // 宽屏（iPhone Duo 展开 / iPad / 横屏）一行排 2–3 张卡（MCardWindow 按宽度定列数），
                         // 窄屏连成一列。分组标题在网格外，独占一行。
-                        MCardList(alignment: .leading, lazy: lazy) {
+                        MCardList(alignment: .leading, lazy: false) {
                             ForEach(HomeHostSection.sections(hosts, filter: filter)) { section in
                                 MSectionLabel(ServerGrouping.sectionTitle(section.title, count: section.hosts.count))
-                                MCardGrid(minColumnWidth: Self.minColumnWidth, lazy: lazy, joinsSingleColumn: true) {
-                                    ForEach(section.hosts) { host in
-                                        card(host, groupColors: groupColors, last: host === section.hosts.last,
-                                             showsTime: filter == .recent)
-                                    }
+                                MCardWindow(ids: section.hosts.map(ObjectIdentifier.init), minColumnWidth: Self.minColumnWidth,
+                                            joinsSingleColumn: true, menu: { actions(section.hosts[$0]).menuElements() }) { index in
+                                    card(section.hosts[index], groupColors: groupColors, last: index == section.hosts.count - 1,
+                                         showsTime: filter == .recent)
                                 }
                             }
                         }
@@ -231,11 +226,15 @@ struct HomeScreen: View {
                  groupColor: ServerGroupTint.color(for: host.group, colors: groupColors),
                  last: last, showsTime: showsTime,
                  onOpen: { inspecting = host },
-                 actions: HostCard.Actions(onConnect: { store.openTerminal(host) },
-                                           onSFTP: { store.openSFTP(host) },
-                                           onEdit: { editing = host },
-                                           onDelete: { pendingDelete = host }))
+                 actions: actions(host))
             .equatable()
+    }
+
+    private func actions(_ host: ServerProfile) -> HostCard.Actions {
+        HostCard.Actions(onConnect: { store.openTerminal(host) },
+                         onSFTP: { store.openSFTP(host) },
+                         onEdit: { editing = host },
+                         onDelete: { pendingDelete = host })
     }
 
     private func delete(_ host: ServerProfile) {
@@ -327,6 +326,19 @@ struct HostCard: View, Equatable {
         var onSFTP: () -> Void
         var onEdit: () -> Void
         var onDelete: () -> Void
+
+        /// `separatesDelete`：「…」菜单里「删除」前面有一条分隔线，长按菜单没有。
+        func menuElements(separatesDelete: Bool = false) -> [UIMenuElement] {
+            func item(_ title: String, _ symbol: String, attributes: UIMenuElement.Attributes = [],
+                      run: @escaping () -> Void) -> UIAction {
+                UIAction(title: title, image: UIImage(systemName: symbol), attributes: attributes) { _ in run() }
+            }
+            let delete = item(String(localized: "删除"), "trash", attributes: .destructive, run: onDelete)
+            return [item(String(localized: "连接终端"), "terminal", run: onConnect),
+                    item(String(localized: "浏览文件"), "folder", run: onSFTP),
+                    item(String(localized: "编辑"), "pencil", run: onEdit),
+                    separatesDelete ? UIMenu(options: .displayInline, children: [delete]) : delete]
+        }
     }
 
     let info: HostCardInfo
@@ -366,26 +378,22 @@ struct HostCard: View, Equatable {
                         .lineLimit(1).layoutPriority(-1)
                 }
                 if let actions {
-                    MMenu {
-                        Button { actions.onConnect() } label: { Label("连接终端", systemImage: "terminal") }
-                        Button { actions.onSFTP() } label: { Label("浏览文件", systemImage: "folder") }
-                        Button { actions.onEdit() } label: { Label("编辑", systemImage: "pencil") }
-                        Divider()
-                        Button(role: .destructive) { actions.onDelete() } label: { Label("删除", systemImage: "trash") }
-                    } label: {
+                    MLazyMenu(title: String(localized: "更多操作"),
+                              items: { actions.menuElements(separatesDelete: true) }) {
                         MIcon(name: "ellipsis", size: 18, color: M.text3)
                             .frame(width: M.minTarget, height: M.minTarget)
                             .contentShape(Rectangle())
                             .contentShape(.hoverEffect, Circle())
                     }
                     .padding(.vertical, -5).padding(.trailing, -6)   // 命中区 44pt，不撑高卡片
-                    .accessibilityLabel(Text("更多操作"))
                 }
             }
             .mDeviceChrome(last: last)
         }
         .buttonStyle(MPressStyle())
-        .modifier(HostCardContextMenu(actions: actions))
+        .contentShape(.hoverEffect, RoundedRectangle(cornerRadius: MRadius.card))
+        // 平常的长按菜单由 `MCardWindow` 统一挂；辅助功能字号下它退回普通网格，卡片自己挂。
+        .modifier(HostCardContextMenu(actions: large ? actions : nil))
     }
 
     /// 分组色色块 + 首字母，角标 = 在线状态（见 `HostAvatar`）。

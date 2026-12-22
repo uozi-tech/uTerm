@@ -49,6 +49,7 @@ final class MLazyMenuUIButton: UIButton {
     init() {
         super.init(frame: .zero)
         showsMenuAsPrimaryAction = true
+        isPointerInteractionEnabled = true
         // 往上弹时系统默认把顺序倒过来：固定成写的顺序。
         preferredMenuElementOrder = .fixed
         // `uncached`：每次点开都重新建，列的总是此刻的。

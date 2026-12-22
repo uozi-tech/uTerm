@@ -9,7 +9,7 @@ import XCTest
 /// 在 Code 页上关掉最后一台主机（换成空的那一页）、从别的标签切回 Code 页、从主机页打开 Code 页这几下。
 ///
 /// 挂的是和 App 同一个外壳（`MobileTabShell` + `WorkspaceLayer`），终端是真的 Ghostty surface（输出走假 SSH 后端），
-/// Code 接假的文件树，主机用 `.realistic`（100 台，在 `HomeScreen.eagerHostLimit` 以内、卡片不懒加载）。
+/// Code 接假的文件树，主机用 `.realistic`（100 台）。
 /// 关标签走 `store.teardownTabIDs`——和标签条关闭钮同一套收尾（断连、清理、收回主机列表）。
 ///
 /// 实测报的问题（2026-11-26）：终端、Code 标签页整个关掉回到主机列表时掉帧。改前读数（iPhone 18 Pro 模拟器，60 Hz）：

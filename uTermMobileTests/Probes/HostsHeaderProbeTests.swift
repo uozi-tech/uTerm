@@ -69,10 +69,10 @@ final class HostsHeaderProbeTests: XCTestCase {
 
     /// 懒加载的估高在滚动中不断被修正，真机上（手指甩动 + 真实数据）修正时整块内容被挪位：滑回顶部偏移正常，
     /// 内容却往下错开 317pt，手指不动就一直空着。程序滚动挪不动内容，复现不了错位本身，但能复现它的前提：
-    /// 总高度在变。主机数量在 `eagerHostLimit` 以内时总高度必须从头到尾不变。
+    /// 总高度在变。多少台主机都不许变（卡片等高，见 `MCardWindow`）。
     func testHostsContentHeightStaysConstantWhileScrolling() async throws {
         defer { MobileProbeWindow.closeAll() }
-        for (servers, groups) in [(23, 5), (23, 12), (HomeScreen.eagerHostLimit, 10)] {
+        for (servers, groups) in [(23, 5), (23, 12), (120, 10), (600, 10)] {
             let seed = MobileFixtures.Seed(servers: servers, groups: groups, keys: 4, commands: 0, runs: 0, sessions: 0)
             let container = try MobileFixtures.modelContainer(seed: seed)
             let window = try await mount(HomeScreen(), container: container)
