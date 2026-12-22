@@ -85,9 +85,10 @@ final class CodeEditorController: NSObject {
         case .plainText:   langId = ""
         case .image:       langId = ""
         }
-        if let entry = GrammarRegistry.entry(for: langId) {
-            return TreeSitterHighlighter(language: entry.language,
-                                         highlightsQueryText: entry.highlightsQueryText)
+        // 只问注册了没有：查询的编译（几十到几百毫秒）留给高亮的后台，不在打开文件的主线程上等。
+        // 查询用不起来的，它自己退到规则高亮。
+        if GrammarRegistry.hasGrammar(for: langId) {
+            return TreeSitterHighlighter(languageID: langId)
         } else if !langId.isEmpty {
             return PatternSyntaxHighlighter(language: langId)
         } else {
@@ -142,6 +143,7 @@ final class CodeEditorController: NSObject {
     private var sameWordDebounce: Task<Void, Never>?
 
     // MARK: 高亮（Track C 实现）
+    /// `pairs`：互不重叠、按位置排好的着色段（`SyntaxHighlighter`）。
     func applyHighlights(_ pairs: [(NSRange, NSColor)]) {
         guard let textView, let storage = textView.textStorage else { return }
         latestHighlights = pairs
@@ -150,20 +152,14 @@ final class CodeEditorController: NSObject {
 
     private func applyCachedHighlights(to storage: NSTextStorage, in target: NSRange) {
         guard let textView, target.length > 0 else { return }
-        storage.beginEditing()
-        storage.removeAttribute(.foregroundColor, range: target)
-        storage.addAttribute(.foregroundColor,
-                             value: EditorTheme.foreground,
-                             range: target)
-        for (range, color) in latestHighlights where range.location < NSMaxRange(target) {
-            let intersection = NSIntersectionRange(range, target)
-            if intersection.length > 0, NSMaxRange(intersection) <= storage.length {
-                storage.addAttribute(.foregroundColor, value: color, range: intersection)
-            }
-        }
-        storage.endEditing()
         highlightedApplicationRange = target
-        textView.layoutManager.invalidateLayoutForRange(target)
+        let changes = EditorHighlightWindow.changes(in: storage, target: target, runs: latestHighlights,
+                                                    base: EditorTheme.foreground)
+        guard !changes.isEmpty else { return }
+        // 只改了属性的编辑，排版那边（`TextLayoutManager` 收 storage 的通知）自己作废从头一处到末一处改动的那几行。
+        storage.beginEditing()
+        for (range, color) in changes { storage.addAttribute(.foregroundColor, value: color, range: range) }
+        storage.endEditing()
         textView.needsLayout = true
         textView.needsDisplay = true
     }

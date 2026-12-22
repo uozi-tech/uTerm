@@ -40,6 +40,10 @@ extension TextView {
             var rect = scrollView.documentVisibleRect
             rect.origin.y += scrollView.contentInsets.top
             return rect.pixelAligned
+        } else if window == nil {
+            // uTerm 补丁 #6：还没挂到任何地方，一行也看不见。NSView 这时答的是整个 bounds（高 = 整篇），
+            // `layoutLines()` 会给全文每一行排版、建视图。见 UTERM-PATCHES.md。
+            return .zero
         } else {
             return super.visibleRect
         }

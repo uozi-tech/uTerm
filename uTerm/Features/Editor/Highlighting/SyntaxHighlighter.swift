@@ -2,7 +2,8 @@
 import Foundation
 import AppKit
 
-/// 把源码 → `[(NSRange, NSColor)]` 高亮指令。Track C 实现 tree-sitter 版；
+/// 把源码 → `[(NSRange, NSColor)]` 高亮指令：互不重叠、按位置排好的着色段（`SyntaxHighlightRuns`），
+/// 没给到的文字是正文色。Track C 实现 tree-sitter 版；
 /// 未注册语言走 NoopHighlighter（零开销）。
 @MainActor
 protocol SyntaxHighlighter: AnyObject {

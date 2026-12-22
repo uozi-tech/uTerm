@@ -10,8 +10,8 @@ private actor PatternHighlightWorker {
         rules = PatternHighlightRules.make(language: language)
     }
 
-    func highlights(in text: String) -> [SyntaxHighlightToken] {
-        PatternHighlightRules.tokens(in: text, rules: rules)
+    func highlights(in text: String) -> [SyntaxHighlightRuns.Run] {
+        SyntaxHighlightRuns.runs(PatternHighlightRules.tokens(in: text, rules: rules), length: (text as NSString).length)
     }
 }
 
@@ -56,11 +56,11 @@ final class PatternSyntaxHighlighter: SyntaxHighlighter {
                     return
                 }
             }
-            let tokens = await worker.highlights(in: text)
+            let runs = await worker.highlights(in: text)
             guard !Task.isCancelled,
                   let self,
                   self.generation == requestedGeneration else { return }
-            apply(tokens.map { ($0.range, EditorTheme.color(for: $0.captureName)) })
+            apply(runs.map { ($0.range, EditorTheme.color(for: $0.role)) })
         }
     }
 }

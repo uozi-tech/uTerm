@@ -242,6 +242,20 @@ manifest 删掉 swift-collections 包依赖与 `Collections` product。
 升级时：上游若还在用 `Deque`，照上面重做；若上游别处新用了 swift-collections，要么一样换掉，要么接受
 那三个动态 framework（功能不受影响，只是包大一点）。
 
+## 补丁 #6：还没挂上视图时不把整篇当成看得见的
+
+文件：`Sources/CodeEditTextView/TextView/TextView+Layout.swift`
+
+`TextView.visibleRect` 没有滚动视图时退回 `NSView.visibleRect`，而还没进窗口、没有父视图的 `NSView` 答的是整个 `bounds`。
+`scrollView.documentView = textView` 的途中 AppKit 会调 `viewWillMove(toWindow:)`，那里直接 `layoutLines()`：这时父视图还没接上、
+高度已经是整篇的，于是给全文每一行排版、各建一个 `LineFragmentView`，挂上之后再一个个回收。一份 200 KB 的源码打开要 1.2 秒，
+1.5 MB 的 32 秒（`CodeEditorCostTests`，`-O`）；回收的视图还有一半留在视图树里（`ViewReuseQueue`），之后每次排版都要遍历它们。
+
+改法：没有滚动视图、也不在窗口里时答 `.zero`，只排开头 `verticalLayoutPadding` 那几行，挂上之后照常按视口排。
+由 `EditorIncrementalHighlightTests.testOpeningALongFileOnlyLaysOutWhatIsVisible` 拦着。
+
+升级时：搜 `return super.visibleRect`，上游没处理就重放。
+
 ## manifest 改动（相对上游）
 
 `Package.swift` 两处裁剪，源码不受影响（另见补丁 #5 删掉的 swift-collections 依赖）：
@@ -267,6 +281,6 @@ product 依赖改指向本地包。`TextStory` 仍由本包 manifest 从远程�
    `TextSelectionManager.swift` 里的 `cachedLineBreakFill` 存储属性）与补丁 #3（搜
    `CGRectArray+BoundingRect.swift` 里的 `$0.maxY < $1.maxY`），
    再按上面两条重做 manifest 裁剪。
-3. 补丁 #4 只是警告清理，上游若已修掉直接跳过。补丁 #5 搜 `import DequeModule`。
+3. 补丁 #4 只是警告清理，上游若已修掉直接跳过。补丁 #5 搜 `import DequeModule`，补丁 #6 搜 `return super.visibleRect`。
 4. 更新本文件顶部的基线 tag / revision。
 5. 用各补丁的验证方法确认横向滚动与 ⌘A 选区右缘仍然正确。

@@ -50,7 +50,8 @@ nonisolated enum SyntaxTokenizer {
 }
 
 /// 把会互相重叠的 token 摊平成互不重叠、按位置排好的着色段：后面的 token 盖住前面的（同 Mac 编辑器上色的顺序）。
-/// 没被任何 token 盖到的文字不出段。iOS 用它一段一段拼 `AttributedString`（按 `NSRange` 逐个设属性是 O(n²)）。
+/// 没被任何 token 盖到的文字不出段。iOS 用它一段一段拼 `AttributedString`（按 `NSRange` 逐个设属性是 O(n²)），
+/// Mac 编辑器用它只给可视区附近、颜色变了的文字换色（`EditorHighlightWindow`）。
 nonisolated enum SyntaxHighlightRuns {
     struct Run: Equatable, Sendable {
         let range: NSRange
@@ -61,11 +62,14 @@ nonisolated enum SyntaxHighlightRuns {
         guard length > 0, !tokens.isEmpty else { return [] }
         // 0 = 没上色，否则是 role.rawValue + 1。
         var roles = [UInt8](repeating: 0, count: length)
+        // 一门语言的 capture 名只有几十个，token 有几万个：认角色要比好多次字符串，记下来。
+        var known: [String: UInt8] = [:]
         for token in tokens {
             let start = max(0, token.range.location)
             let end = min(length, NSMaxRange(token.range))
             guard start < end else { continue }
-            let value = SyntaxColorRole.role(for: token.captureName).rawValue + 1
+            let value = known[token.captureName] ?? SyntaxColorRole.role(for: token.captureName).rawValue + 1
+            known[token.captureName] = value
             for i in start..<end { roles[i] = value }
         }
         var runs: [Run] = []

@@ -158,6 +158,12 @@ private struct CodeEditorViewRepresentable: NSViewRepresentable {
         return scrollView
     }
 
+    /// 给多大占多大。不自己答的话，SwiftUI 每次排版都去问 AppKit 的 `fittingSize`：把编辑器里每个子视图（一行一个）的约束
+    /// 全加进布局引擎算一遍，滚一步、按一个键都要付。
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: NSScrollView, context: Context) -> CGSize? {
+        proposal.replacingUnspecifiedDimensions(by: .zero)
+    }
+
     static func dismantleNSView(_ scrollView: NSScrollView, coordinator: CodeEditorController) {
         coordinator.removeKeyEventMonitor()
     }

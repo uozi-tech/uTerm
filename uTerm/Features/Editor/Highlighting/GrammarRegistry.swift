@@ -30,13 +30,14 @@ nonisolated enum GrammarRegistry {
     struct Entry: Sendable {
         let language: Language
         let highlightsQueryText: String
+        /// 上面那段编译好的（挑查询时就编过了，留着用）。
+        let query: Query
     }
 
     /// 每门语言只建一次：`makeEntry` 要从 bundle 读 .scm、编译查询、再拿样例解析校验，
     /// 聊天代码块每次求 body 都会来问（Agent 流式时曾占主线程 5%）。未注册的语言记成 nil。
     /// iOS 的文件预览在后台线程上高亮，所以加锁。
     private static let entries = Mutex<[String: Entry?]>([:])
-    private static let queries = Mutex<[String: Query]>([:])
 
     static func entry(for language: String) -> Entry? {
         entries.withLock { cache in
@@ -48,16 +49,10 @@ nonisolated enum GrammarRegistry {
     }
 
     /// 编译好的高亮查询（按语言缓存）。没有 grammar 的语言返回 nil。
-    static func query(for language: String) -> Query? {
-        guard let entry = entry(for: language) else { return nil }
-        return queries.withLock { cache in
-            if let cached = cache[language] { return cached }
-            guard let data = entry.highlightsQueryText.data(using: .utf8),
-                  let query = try? Query(language: entry.language, data: data) else { return nil }
-            cache[language] = query
-            return query
-        }
-    }
+    static func query(for language: String) -> Query? { entry(for: language)?.query }
+
+    /// 这门语言注册了 grammar（不编译查询，随时能问）。查询用不用得起来要 `entry(for:)` 才知道。
+    static func hasGrammar(for language: String) -> Bool { grammar(for: language) != nil }
 
     /// 现在给这门语言高亮不用等：它的查询已经编译好，或者它用不上 tree-sitter（没有 grammar、查询用不起来，走规则高亮）。
     ///
@@ -65,20 +60,15 @@ nonisolated enum GrammarRegistry {
     /// 在主线程的 body 里高亮的（`CodeHighlighter`），靠这个判断要不要先画不上色的、放到后台编译（`CodeHighlighter.warmUp`）。
     /// 不等锁：别的线程正在编译（拿着锁）也算没好。
     static func isWarm(_ language: String) -> Bool {
-        guard grammar(for: language) != nil else { return true }
-        let unusable: Bool? = entries.withLockIfAvailable { cache in
-            if case .some(.none) = cache[language] { return true }
-            return false
-        }
-        if unusable == true { return true }
-        return queries.withLockIfAvailable { $0[language] != nil } ?? false
+        guard hasGrammar(for: language) else { return true }
+        // 有记录就是编过了：编好了，或者记着用不起来。
+        return entries.withLockIfAvailable { $0[language] != nil } ?? false
     }
 
     private static func makeEntry(for language: String) -> Entry? {
         guard let grammar = grammar(for: language) else { return nil }
-        let query = loadQuery(named: language, language: grammar)
-        guard !query.isEmpty else { return nil }
-        return Entry(language: grammar, highlightsQueryText: query)
+        guard let (text, query) = loadQuery(named: language, language: grammar) else { return nil }
+        return Entry(language: grammar, highlightsQueryText: text, query: query)
     }
 
     private static func grammar(for language: String) -> Language? {
@@ -113,7 +103,7 @@ nonisolated enum GrammarRegistry {
 
     /// 加载 highlights query 文本。优先用 grammar 包自带的 highlights.scm；
     /// 找不到走内置 fallback（仅 keyword/string/number/comment 四色）。
-    private static func loadQuery(named language: String, language grammar: Language) -> String {
+    private static func loadQuery(named language: String, language grammar: Language) -> (text: String, query: Query)? {
         // Grammar SPM packages ship queries as bundle resources.
         // The bundle resource path depends on SPM layout; try common patterns.
         let baseBundleName = bundleBaseNames[language] ?? "TreeSitter\(language.capitalized)"
@@ -128,42 +118,43 @@ nonisolated enum GrammarRegistry {
                let bundle = Bundle(url: bundleURL),
                let url = bundle.url(forResource: "highlights", withExtension: "scm", subdirectory: "queries"),
                let text = try? String(contentsOf: url, encoding: .utf8),
-               canUseQuery(text, language: grammar, sample: sampleSnippets[language] ?? "") {
-                return text
+               let query = usableQuery(text, language: grammar, sample: sampleSnippets[language] ?? "") {
+                return (text, query)
             }
         }
         if let fallback = fallbackQueries[language],
-           canUseQuery(fallback, language: grammar, sample: sampleSnippets[language] ?? "") {
-            return fallback
+           let query = usableQuery(fallback, language: grammar, sample: sampleSnippets[language] ?? "") {
+            return (fallback, query)
         }
-        return ""
+        return nil
     }
 
-    private static func canUseQuery(_ text: String, language: Language, sample: String) -> Bool {
+    /// 编译这段查询，拿样例试一遍；编译不过、在样例上什么都认不出来的为 nil。
+    private static func usableQuery(_ text: String, language: Language, sample: String) -> Query? {
         guard !text.isEmpty,
               !sample.isEmpty,
               let data = text.data(using: .utf8),
               let query = try? Query(language: language, data: data) else {
-            return false
+            return nil
         }
 
         let parser = Parser()
         do {
             try parser.setLanguage(language)
         } catch {
-            return false
+            return nil
         }
-        guard let tree = parser.parse(sample), let root = tree.rootNode else { return false }
+        guard let tree = parser.parse(sample), let root = tree.rootNode else { return nil }
         let cursor = query.execute(node: root, in: tree)
         while let match = cursor.next() {
             if match.captures.contains(where: { capture in
                 let range = capture.node.range
                 return range.location != NSNotFound && range.length > 0
             }) {
-                return true
+                return query
             }
         }
-        return false
+        return nil
     }
 
     private static let bundleBaseNames: [String: String] = [
