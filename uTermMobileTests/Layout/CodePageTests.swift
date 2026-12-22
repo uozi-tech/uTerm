@@ -63,12 +63,13 @@ final class CodePageTests: XCTestCase {
 
     /// 和 App 同一个外壳（不含根视图上的链接处理）。
     private func mountShell(_ store: MobileStore, _ workspace: MobileWorkspace,
-                            size: CGSize = CGSize(width: 402, height: 874)) -> UIHostingController<some View> {
-        let (_, host) = MobileProbeWindow.make(size: size, rootView: shell(store, workspace))
+                            size: CGSize = CGSize(width: 402, height: 874),
+                            directory: RemoteMacDirectory? = nil) -> UIHostingController<some View> {
+        let (_, host) = MobileProbeWindow.make(size: size, rootView: shell(store, workspace, directory: directory))
         return host
     }
 
-    private func shell(_ store: MobileStore, _ workspace: MobileWorkspace) -> some View {
+    private func shell(_ store: MobileStore, _ workspace: MobileWorkspace, directory: RemoteMacDirectory? = nil) -> some View {
         ZStack {
             MobileTabShellLayer()
             WorkspaceLayer()
@@ -79,8 +80,8 @@ final class CodePageTests: XCTestCase {
         .environment(TerminalActivityCenter())
         .environment(LANSyncCoordinator(role: .receiver, preferences: SharedPreferencesSync(),
                                         dataStore: LANSyncDataStore(container: container)))
-        .environment(RemoteMacDirectory(identity: RemoteIdentityStore(role: .hosts, storage: RemoteMemoryStorage()),
-                                        defaults: defaults))
+        .environment(directory ?? RemoteMacDirectory(identity: RemoteIdentityStore(role: .hosts, storage: RemoteMemoryStorage()),
+                                                     defaults: defaults))
         .environment(CloudKitSyncMonitor())
         .modelContainer(container)
         .defaultAppStorage(defaults)
@@ -364,6 +365,103 @@ final class CodePageTests: XCTestCase {
             .environment(store).environment(workspace).environment(HostKeyChallengeRelay()).modelContainer(container))
         let opened = await opens(workspace, device)
         XCTAssertTrue(opened, "恢复完（这里没有要恢复的）就打开")
+    }
+
+    // MARK: - 重新打开 App 后恢复接管
+
+    /// Mac 推来它的 Code（里面跑着 `run`）和终端列表。
+    private func push(_ client: RemoteMacClient, run: UUID, path: String, shell: UUID) {
+        let local = RemoteConstants.localShellServerID
+        client.receiveCodeTabs(RemoteCodeTabsUpdate(tabs: [RemoteCodeTabInfo(
+            id: UUID(), serverID: local, serverName: "本机", directory: "/Users/me/app", slot: nil,
+            runs: [RemoteCodeTabInfo.Run(session: run, tool: AgentHistoryTool.claude.rawValue, directory: "/Users/me/app",
+                                         startedAt: Date(), sessionID: "s1", path: path, title: "修登录页", endedAt: nil)],
+            selectedRun: run, selectedRecord: nil)]))
+        client.receiveSessions([shell, run].enumerated().map { index, id in
+            RemoteSessionInfo(id: id, serverID: local, serverName: "本机", title: "zsh", windowKind: "terminal", order: index)
+        })
+    }
+
+    /// 重新打开 App、直接进 Code 页（上次看的是这台 Mac），Mac 推来列表。`subscribed` 为 false = 订阅过期了。
+    private func relaunch(_ directory: RemoteMacDirectory, _ mac: RemoteMacDirectory.Mac, run: UUID, path: String, shell: UUID,
+                          subscribed: Bool = true) async throws -> (MobileStore, MobileWorkspace, ClaudeHistoryTab) {
+        let store = MobileStore()
+        if !subscribed {
+            // `MobileStore` 只弱引用它。
+            let subscriptions = SubscriptionStore(fixed: .inactive)
+            store.subscription = subscriptions
+            addTeardownBlock { @MainActor in _ = subscriptions }
+        }
+        store.tab = .code
+        let workspace = MobileWorkspace(takeoverMemory: MobileTakeoverMemory(defaults: defaults))
+        _ = mountShell(store, workspace, directory: directory)
+        if !subscribed { workspace.openHistory(ClaudeHistoryTab(pairedMac: directory.client(for: mac))) }
+        let opened = await opens(workspace, .pairedMac(try XCTUnwrap(mac.deviceID)))
+        XCTAssertTrue(opened)
+        let code = try XCTUnwrap(workspace.activeCode)
+        addTeardownBlock { @MainActor in
+            workspace.terminalTabs.forEach { $0.controller.close() }
+            code.close()
+        }
+        XCTAssertTrue(workspace.followedClients.isEmpty, "Mac 的列表还没到：先不接管")
+        push(directory.client(for: mac), run: run, path: path, shell: shell)
+        return (store, workspace, code)
+    }
+
+    /// 用户报的（2026-12-22 Duo）：接管着 Mac，App 重启后 Code 页自动打开它，在跑的会话却全都要点「继续」。
+    /// 恢复上次的接管：会话直接是活终端，普通终端在工作区后台，人留在 Code 页。
+    func testReopeningTheAppRestoresTheTakeoverOfTheLastMac() async throws {
+        let (directory, mac) = try mac()
+        let device = AgentHistoryPinHost.pairedMac(try XCTUnwrap(mac.deviceID))
+        defaults.set(device.stored, forKey: DefaultsKey.mobileCodeLastDevice)
+        let (run, shell, path) = (UUID(), UUID(), "/Users/me/.claude/projects/app/s1.jsonl")
+        // 上一次运行：接管着，没有断开，App 就没了。
+        let before = MobileWorkspace(takeoverMemory: MobileTakeoverMemory(defaults: defaults))
+        _ = before.takeOver(MRemoteTakeover(client: directory.client(for: mac), sessionIDs: [shell], focus: shell))
+
+        let again = try reopened(mac)
+        let (store, workspace, code) = try await relaunch(again, mac, run: run, path: path, shell: shell)
+
+        let live = await MobileFakeTerminal.waitUntil(timeout: .seconds(3)) { code.runs.run(forSession: path)?.isMirrored == true }
+        XCTAssertTrue(live, "在跑的会话接成活终端：记录顶上是「返回终端」，不是「继续」")
+        XCTAssertEqual(workspace.followedClients.count, 1)
+        XCTAssertEqual(workspace.terminalTabs.compactMap { $0.remote?.sessionID }, [shell], "普通终端在工作区里（后台）")
+        XCTAssertEqual(store.tab, .code)
+        XCTAssertFalse(store.showWorkspace, "人留在 Code 页")
+    }
+
+    /// 手动断开过的、从没接管过的、没订阅的：只读记录，不替用户接管。
+    func testReopeningTheAppDoesNotTakeOverWhatWasDisconnected() async throws {
+        let (directory, mac) = try mac()
+        let device = AgentHistoryPinHost.pairedMac(try XCTUnwrap(mac.deviceID))
+        defaults.set(device.stored, forKey: DefaultsKey.mobileCodeLastDevice)
+        let (run, shell, path) = (UUID(), UUID(), "/Users/me/.claude/projects/app/s1.jsonl")
+        let before = MobileWorkspace(takeoverMemory: MobileTakeoverMemory(defaults: defaults))
+        let client = directory.client(for: mac)
+        let takeover = MRemoteTakeover(client: client, sessionIDs: [shell], focus: shell)
+
+        _ = before.takeOver(takeover)
+        _ = before.endTakeover(of: client)
+        let disconnected = try reopened(mac)
+        let (_, workspace, code) = try await relaunch(disconnected, mac, run: run, path: path, shell: shell)
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertTrue(workspace.followedClients.isEmpty, "手动断开过")
+        XCTAssertTrue(code.runs.runs.isEmpty)
+        MobileProbeWindow.closeAll()
+
+        _ = before.takeOver(takeover)
+        let locked = try reopened(mac)
+        let (_, other, _) = try await relaunch(locked, mac, run: run, path: path, shell: shell, subscribed: false)
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertTrue(other.followedClients.isEmpty, "没订阅")
+    }
+
+    /// 重新打开 App 之后的名册：同一台 Mac，新的客户端（还没连过）。
+    private func reopened(_ mac: RemoteMacDirectory.Mac) throws -> RemoteMacDirectory {
+        let identity = RemoteIdentityStore(role: .hosts, storage: RemoteMemoryStorage())
+        try identity.trust(RemotePeer(id: try XCTUnwrap(mac.deviceID), name: mac.name,
+                                      publicKey: Data(repeating: 3, count: 32), pairedAt: .now))
+        return RemoteMacDirectory(identity: identity, defaults: defaults, accountDevices: nil)
     }
 
     /// 没订阅时不替用户去连；上次的主机已经删了就停在空的那一页。

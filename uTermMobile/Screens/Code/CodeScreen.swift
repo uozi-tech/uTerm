@@ -67,6 +67,7 @@ struct CodeScreen: View {
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { pageWidth = $0 }
         .onChange(of: readyForLastDevice, initial: true) { _, ready in if ready { openLastDevice() } }
+        .modifier(CodeTakeoverRestore(pageVisible: pageVisible))
         // 只记选过的那台：接管时在后台开出来、还没人看的不算。
         .onChange(of: workspace.chosenCode?.device, initial: true) { _, device in
             if let device { lastDevice = device.stored }

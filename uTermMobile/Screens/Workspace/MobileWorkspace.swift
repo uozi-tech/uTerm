@@ -209,7 +209,11 @@ final class MobileWorkspace {
     /// 只在宽度允许并排时才拿它否决叠放，所以竖屏弹出键盘压矮了高度也不会翻成左右。
     nonisolated static let stackedMinHeight: CGFloat = 480
 
-    init(awaitsRestore: Bool = false) {
+    /// 重新打开 App 后还记得接管着哪些 Mac。nil（测试）= 不记。
+    @ObservationIgnored private let takeoverMemory: MobileTakeoverMemory?
+
+    init(awaitsRestore: Bool = false, takeoverMemory: MobileTakeoverMemory? = nil) {
+        self.takeoverMemory = takeoverMemory
         let pane = MPane()
         panes = [pane]
         focusedPaneID = pane.id
@@ -491,6 +495,7 @@ final class MobileWorkspace {
     /// `revealsCode` 给了时（Mac 面板里点的是 Code 那一行）同样选上 Mac 上那台主机的 Code。
     func takeOver(_ takeover: MRemoteTakeover) -> RemoteTabChanges {
         let client = takeover.client
+        if let mac = client.knownDeviceID { takeoverMemory?.remember(mac) }
         follows.removeAll { $0.client === client }
         follows.append(RemoteFollow(client: client, state: RemoteTakeoverState(takingOver: [])))
         var changes = RemoteTabChanges()
@@ -534,9 +539,23 @@ final class MobileWorkspace {
     /// 接管中的 Mac。Mac 上的终端全关了也算，之后新开的还要接上；手动断开才结束（`stopFollowing`）。
     var followedClients: [RemoteMacClient] { follows.map(\.client) }
 
+    /// 上次接管着这台 Mac、没有手动断开，而这次打开 App 之后还没接管（`CodeTakeoverRestore`）。
+    func canResumeTakeover(of client: RemoteMacClient) -> Bool {
+        guard let mac = client.knownDeviceID, !follows.contains(where: { $0.client === client }) else { return false }
+        return takeoverMemory?.contains(mac) ?? false
+    }
+
+    /// 恢复上次的接管：只记成跟着它，它的终端与 Code 由紧接着的 `follow` 在后台接上（工作区屏看着 `followedClients`），
+    /// 不切页面、不抢前台。
+    func resumeTakeover(of client: RemoteMacClient) {
+        guard canResumeTakeover(of: client) else { return }
+        follows.append(RemoteFollow(client: client, state: RemoteTakeoverState(takingOver: [])))
+    }
+
     /// 不再跟着这台 Mac。镜像着它上面 SSH 主机的 Code、又不跟着收掉的直连主机的 Code（用户自己开的、里面有在这边起的
     /// 会话，见 `closesWithMirror`）只停镜像：再没人跟着 Mac 推来的变化，留着镜像就是一张不动的画面。
     func stopFollowing(_ client: RemoteMacClient) {
+        if let mac = client.knownDeviceID { takeoverMemory?.forget(mac) }
         follows.removeAll { $0.client === client }
         for code in codeTabs(of: client) where Self.onlyDetachesWhenUnfollowed(code) {
             code.stopMirroring()

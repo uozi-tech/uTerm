@@ -16,7 +16,10 @@ struct MobileRootView: View {
     @State private var hostKeyRelay = HostKeyChallengeRelay()
     /// 会话工作区（终端 + 文件浏览标签、分屏）在根视图持有（高于标签栏 ⇄ 侧栏外壳），
     /// 横屏切 size class 时不丢会话 / 不退回根目录。
-    @State private var workspace = MobileWorkspace(awaitsRestore: true)
+    @State private var workspace = MobileWorkspace(
+        awaitsRestore: true,
+        // 测试宿主和正式版共用一份偏好，不碰（同 `MobileTerminalTabRestorer`）。
+        takeoverMemory: TestHostEnvironment.isActive ? nil : MobileTakeoverMemory(defaults: .standard))
     /// 终端状态上灵动岛 / 锁屏、后台提醒、「离开后继续运行」。
     @State private var activityCenter = TerminalActivityCenter()
     @Environment(\.modelContext) private var modelContext

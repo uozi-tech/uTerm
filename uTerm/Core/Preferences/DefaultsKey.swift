@@ -191,6 +191,8 @@ nonisolated enum DefaultsKey {
     static let mobileLiveActivity = "mobile.liveActivity"
     /// iOS：Code 页上次看的是哪台设备（`AgentHistoryPinHost.stored`），进 Code 页默认打开它。只存本机。
     static let mobileCodeLastDevice = "mobile.codeLastDevice"
+    /// iOS：接管着、还没手动断开的 Mac（设备 ID 的字符串数组，`MobileTakeoverMemory`）。只存本机。
+    static let mobileTakenOverMacs = "mobile.takenOverMacs"
     /// macOS：控制台列表（`ConsoleProfileStore`，JSON）。只存本机：目录与 Claude Code 都是这台 Mac 上的。
     static let consoleProfiles = "console.profiles"
 
