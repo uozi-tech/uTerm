@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// 主机页顶部的「体验主机」卡：不用服务器，直接开一个模拟的终端 / 文件页。不受订阅限制。
+/// 首页的「体验主机」卡：不用服务器，直接开一个模拟的终端 / 文件页。不受订阅限制。
 struct DemoHostCard: View {
     var onTerminal: () -> Void
     var onFiles: () -> Void

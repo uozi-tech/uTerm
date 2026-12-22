@@ -2,30 +2,19 @@ import SwiftUI
 import SwiftData
 import Observation
 
-/// 主标签（对齐设计稿 `shared.jsx` 的 `TABS`）。终端与文件浏览不占标签：从「主机」进入，
+/// 主标签。首页放全部能连的设备（SSH 主机、配对的 Mac、Provider 的目标）；终端与文件浏览不占标签：从首页进入，
 /// 在盖住标签栏的全屏工作区里打开（多态标签 + 分屏，见 `MobileWorkspace` / `WorkspaceScreen`）。
 /// Code 是单独的一页（`CodeScreen`）：一台主机一份，状态在 `MobileWorkspace.codes`。
 enum MTab: String, CaseIterable, Identifiable {
-    case hosts, code, provider, commands, settings
+    case home, code, commands, settings
     var id: String { rawValue }
     var label: String {
         switch self {
-        case .hosts: return String(localized: "tab.hosts", defaultValue: "主机", comment: "底部标签与主机页标题（复数：Hosts）")
+        case .home: return String(localized: "tab.home", defaultValue: "首页", comment: "底部标签与首页标题：全部设备")
         // 产品里的名字，各语言都不译。
         case .code: return "Code"
-        // 专有名词，各语言都不译；和设置里那一组共用一个键。
-        case .provider: return String(localized: "Provider", comment: "设置分组：提供远程目标的服务")
         case .commands: return String(localized: "命令", comment: "底部标签")
         case .settings: return String(localized: "设置", comment: "底部标签")
-        }
-    }
-    var icon: String {
-        switch self {
-        case .hosts: return "grid"
-        case .code: return "code"
-        case .provider: return "display"
-        case .commands: return "bolt"
-        case .settings: return "gear"
         }
     }
 }
@@ -54,7 +43,7 @@ struct MRemoteFilesRequest: Equatable {
     static func == (lhs: MRemoteFilesRequest, rhs: MRemoteFilesRequest) -> Bool { lhs.token == rhs.token }
 }
 
-/// 打开 Provider 目标的终端或文件（Provider 页的卡片发起），等工作区消费：终端开成标签、文件开成文件标签。
+/// 打开 Provider 目标的终端或文件（首页的卡片发起），等工作区消费：终端开成标签、文件开成文件标签。
 struct MProviderEntryRequest: Equatable {
     /// `ProviderDirectory.Row.hostID`。
     let hostID: UUID
@@ -76,7 +65,13 @@ struct MRemoteDesktopRequest: Identifiable {
     var windowID: UInt32? = nil
 }
 
-/// 一次打开 Provider 的目标（Provider 页的卡片发起），用远程桌面的全屏页呈现。会话由发起处建好但不开始
+/// 刚看过的 Mac 屏幕，首页「继续」里列出来，点一下再开。只记在内存里。
+struct MRecentDesktop {
+    let client: RemoteMacClient
+    let openedAt: Date
+}
+
+/// 一次打开 Provider 的目标（首页的卡片发起），用远程桌面的全屏页呈现。会话由发起处建好但不开始
 /// （`ProviderDesktopSource.session`），全屏页出现时开始、消失时由远程桌面页 `stop()`。
 struct MProviderViewerRequest: Identifiable {
     let id = UUID()
@@ -84,7 +79,7 @@ struct MProviderViewerRequest: Identifiable {
     let session: RemoteDesktopSession
 }
 
-/// 打开了一个添加 Provider 的链接、用户也同意了：Provider 页把管理页推出来，在那里开始添加。
+/// 打开了一个添加 Provider 的链接、用户也同意了：首页弹出管理页，在那里开始添加。
 struct MProviderLinkRequest: Hashable {
     let id = UUID()
     let endpoint: ProviderEndpoint
@@ -98,7 +93,10 @@ struct MProviderLinkRequest: Hashable {
 @MainActor
 @Observable
 final class MobileStore {
-    var tab: MTab = .hosts
+    var tab: MTab = .home
+
+    /// 首页只看哪一部分设备。iPad 横屏的侧栏也改它。
+    var homeFilter: HomeFilter = .all
 
     /// 会话工作区是否盖在标签之上。返回主机列表时只是收起，会话不断。
     var showWorkspace = false
@@ -121,8 +119,11 @@ final class MobileStore {
     /// 命令面板（⌘K）是否展开。由根视图在所有标签之上呈现（设计稿 `CommandPalette`）。
     var showPalette = false
 
-    /// 命令面板里「新建主机」触发：切到主机标签并弹出新建表单。
+    /// 命令面板里「新建主机」触发：切到首页并弹出新建表单。
     var requestNewServer = false
+
+    /// 首页「+」里点了「配对 Mac」：由「我的 Mac」那一组弹出向导。
+    var requestMacPairing = false
 
     /// 并行执行：每次「运行」一个会话，关掉全屏页也继续跑（标签栏上方的「正在运行」条可回来看）。
     /// 跑完且看过 / 划掉之后才移除。
@@ -139,24 +140,27 @@ final class MobileStore {
     /// 远程桌面（Mac 面板「屏幕」发起）。根视图以全屏覆盖呈现。
     var remoteDesktop: MRemoteDesktopRequest?
 
-    /// Provider 的目标（Provider 页的卡片发起）。根视图以全屏覆盖呈现，与 `remoteDesktop` 互不相干。
+    /// 最近一次看的 Mac 屏幕（`openRemoteDesktop` 记下）。忘记那台 Mac 时清掉。
+    var recentDesktop: MRecentDesktop?
+
+    /// Provider 的目标（首页的卡片发起）。根视图以全屏覆盖呈现，与 `remoteDesktop` 互不相干。
     /// 只经 `openProviderViewer` 写入（它过订阅门禁）；根视图的绑定只用来在关掉时清空。
     var providerViewer: MProviderViewerRequest?
 
     /// Provider 目标的终端或文件，等工作区消费。只经 `openProviderEntry` 写入（它过订阅门禁）。
     var providerEntry: MProviderEntryRequest?
 
-    /// 待 Provider 页消费的添加链接（`ProviderLinkHandler` 写入，Provider 页推出管理页后清掉）。
+    /// 待首页消费的添加链接（`ProviderLinkHandler` 写入，首页弹出管理页后清掉）。
     var providerLink: MProviderLinkRequest?
 
-    /// 打开添加 Provider 的链接：切到 Provider 标签，由它在自己的栈里推出管理页。
+    /// 打开添加 Provider 的链接：切到首页，由它弹出管理页。
     func openProviderLink(_ endpoint: ProviderEndpoint) {
         showWorkspace = false
-        tab = .provider
+        tab = .home
         providerLink = MProviderLinkRequest(endpoint: endpoint)
     }
 
-    /// 打开体验主机（主机页的体验卡发起）。工作区消费：已有同类标签就带到前台。
+    /// 打开体验主机（首页的体验卡发起）。工作区消费：已有同类标签就带到前台。
     var demoRequest: MDemoRequest?
 
     /// 订阅门禁（根视图接上 App 的那一份）。nil = 不设防（测试里单独建的 store）。
@@ -264,6 +268,7 @@ final class MobileStore {
             request.session?.stop()
             return
         }
+        recentDesktop = MRecentDesktop(client: request.client, openedAt: Date())
         remoteDesktop = request
     }
 

@@ -122,7 +122,7 @@ struct SettingsScreen: View {
         case .about:       SettingsAboutSection()
         case .general, .cli, .remote:
             // 只有 macOS 有（启动 / 更新、本机命令行接口、被控端的远程控制设置）。iOS 上远程控制相关的入口
-            // 跟着对象走：我的设备与网络诊断在主机页「我的 Mac」，Provider 在它自己的标签页。
+            // 跟着对象走：我的设备与网络诊断在首页「我的 Mac」，Provider 的目标也在首页。
             EmptyView()
         }
     }

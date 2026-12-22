@@ -46,7 +46,7 @@ struct CommandPaletteView: View {
                             if r.showNewHost {
                                 cap(String(localized: "动作", comment: "命令面板分组：操作"))
                                 row(icon: "plus", title: String(localized: "新建主机…"), detail: String(localized: "添加一台 SSH 主机"), tinted: true) {
-                                    close(); store.tab = .hosts; store.requestNewServer = true
+                                    close(); store.tab = .home; store.requestNewServer = true
                                 }
                             }
                             if !r.hosts.isEmpty {
@@ -207,7 +207,7 @@ struct PaletteGroupHit: Identifiable {
 
 /// 面板派生结果的记忆盒。
 ///
-/// **为什么这里敢缓存、`HostsScreen` 不敢**：面板是个只读的全屏覆盖层，
+/// **为什么这里敢缓存、`HomeScreen` 不敢**：面板是个只读的全屏覆盖层，
 /// 打开期间没有任何编辑入口，四张表只可能在打开 / 关闭之间变。所以
 /// 「query + 四张表的条数」这个 O(1) 签名足够；而主机列表的编辑表单
 /// 恰恰能在不改条数的前提下改分组名，那里就不能这么缓存。

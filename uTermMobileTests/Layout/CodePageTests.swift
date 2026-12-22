@@ -253,7 +253,7 @@ final class CodePageTests: XCTestCase {
         XCTAssertEqual(MTab.allCases.firstIndex(of: .code), 1, "Code 排第二")
         let store = MobileStore()
         store.showWorkspace = true
-        store.tab = .hosts
+        store.tab = .home
         store.showCodePage()
         XCTAssertEqual(store.tab, .code)
         XCTAssertFalse(store.showWorkspace, "收起工作区（会话不断）")
@@ -327,7 +327,7 @@ final class CodePageTests: XCTestCase {
         try await Task.sleep(for: .milliseconds(300))
         XCTAssertNil(workspace.activeCode, "用户关的：不马上又开出来")
 
-        store.tab = .hosts
+        store.tab = .home
         try await Task.sleep(for: .milliseconds(100))
         store.tab = .code
         let again = await opens(workspace, device)
@@ -595,7 +595,7 @@ final class CodePageTests: XCTestCase {
     /// 切到别的标签时谁都不给。
     func testKeyboardGoesToTheCodePageTerminalOnlyWhileItIsInFront() async throws {
         let store = MobileStore()
-        store.tab = .hosts
+        store.tab = .home
         let workspace = MobileWorkspace()
         let shellTerm = await terminal()
         workspace.open(.terminal(shellTerm))
@@ -631,7 +631,7 @@ final class CodePageTests: XCTestCase {
         let terminalAgain = await MobileFakeTerminal.waitUntil(timeout: .seconds(2)) { runTerm.controller.ownsKeyboard }
         XCTAssertTrue(terminalAgain)
 
-        store.tab = .hosts
+        store.tab = .home
         let away = await MobileFakeTerminal.waitUntil(timeout: .seconds(2)) { !runTerm.controller.ownsKeyboard }
         XCTAssertTrue(away, "切到别的标签：收回")
     }
@@ -755,7 +755,7 @@ final class CodePageTests: XCTestCase {
     /// 灵动岛 / 通知的深链接：会话在 Code 里的收起工作区、切到 Code 页、选上那台主机、看那个会话；工作区里的照旧展开工作区。
     func testDeepLinkToACodeRunOpensTheCodePage() async throws {
         let store = MobileStore()
-        store.tab = .hosts
+        store.tab = .home
         store.showWorkspace = true
         let workspace = MobileWorkspace()
         let shellTerm = await terminal()
@@ -787,7 +787,7 @@ final class CodePageTests: XCTestCase {
     /// 控制台的通知：在 Code 页上打开那台 Mac、选中那个控制台、切到 Code 页（不再展开工作区）。
     func testConsoleNotificationOpensTheMacOnTheCodePage() async throws {
         let store = MobileStore()
-        store.tab = .hosts
+        store.tab = .home
         let workspace = MobileWorkspace()
         let client = RemoteMacClient(macName: "测试 Mac", endpoint: .hostPort(host: "127.0.0.1", port: 1),
                                      identity: RemoteIdentityStore(role: .hosts, storage: RemoteMemoryStorage()))
@@ -813,7 +813,7 @@ final class CodePageTests: XCTestCase {
     /// Mac 面板里点 Code 那一行（`revealingCode`）：接管、切到 Code 页看这台 Mac；点普通终端照旧展开工作区。
     func testTakeoverFromTheCodeRowLandsOnTheCodePage() async throws {
         let store = MobileStore()
-        store.tab = .hosts
+        store.tab = .home
         let workspace = MobileWorkspace()
         let client = RemoteMacClient(macName: "测试 Mac", endpoint: .hostPort(host: "127.0.0.1", port: 1),
                                      identity: RemoteIdentityStore(role: .hosts, storage: RemoteMemoryStorage()))

@@ -215,8 +215,8 @@ final class PromoGalleryTests: XCTestCase {
             for dark in [false, true] {
                 try await shootOnce("hosts", on: device, dark: dark, settle: .milliseconds(500),
                                     before: { directory.setDiscovered(macsOnline) }) {
-                    HostsScreen()
-                        .environment(store(tab: .hosts))
+                    HomeScreen()
+                        .environment(store(tab: .home))
                         .environment(directory)
                         .modelContainer(c)
                 }
@@ -233,7 +233,7 @@ final class PromoGalleryTests: XCTestCase {
                                               pointSize: CGSize(width: 951, height: 669))
                 }) {
                     RemoteDesktopScreen(client: client, started: session, initialWindow: 1, onClose: {})
-                        .environment(store(tab: .hosts))
+                        .environment(store(tab: .home))
                 }
                 session.stop()
             }
@@ -247,7 +247,7 @@ final class PromoGalleryTests: XCTestCase {
             await MobileFakeTerminal.waitUntilConnected(tab.controller)
             try await shoot("terminal", on: device, settle: .milliseconds(1_400)) {
                 WorkspaceScreen()
-                    .environment(store(tab: .hosts, workspace: true))
+                    .environment(store(tab: .home, workspace: true))
                     .environment(relay)
                     .environment(sessions)
                     .modelContainer(c)
@@ -287,7 +287,7 @@ final class PromoGalleryTests: XCTestCase {
             if let first = workspace.tabs.first { workspace.activate(first.id) }
             await MobileFakeTerminal.waitUntilConnected(tab.controller)
             let store = MobileStore()
-            store.tab = .hosts
+            store.tab = .home
             let shell = {
                 ZStack {
                     MobileTabShell()

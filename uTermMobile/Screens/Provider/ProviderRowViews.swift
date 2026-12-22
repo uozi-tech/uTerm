@@ -83,7 +83,7 @@ enum ProviderViewerStream {
 }
 
 /// 当前网络路径是不是按流量计费的。`NWPathMonitor` 要等第一次回调才有结果，所以常驻一个，
-/// Provider 页一出现就让它开始监听，点开目标时已经有答案。
+/// 首页一出现（添加过 Provider 时）就让它开始监听，点开目标时已经有答案。
 nonisolated final class ProviderNetworkPath: @unchecked Sendable {
     static let shared = ProviderNetworkPath()
 

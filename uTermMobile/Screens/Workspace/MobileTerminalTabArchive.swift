@@ -232,7 +232,7 @@ struct MobileTerminalTabRestorer: View {
     /// 恢复完要不要把工作区滑出来：上次退出时开着、确实开回了标签，而且用户还没动过。
     ///
     /// 恢复要先等订阅状态，刚装完 App 时要好几秒，这期间用户在主机页上点开的东西（Mac 面板、主机详情）会被滑进来的
-    /// 工作区垫在底下，像是界面自己跳了（2026-12-09 Duo）。碰过屏幕就只把标签开回来，主机页工具栏的「标签页 N」回得去。
+    /// 工作区垫在底下，像是界面自己跳了（2026-12-09 Duo）。碰过屏幕就只把标签开回来，从首页的「继续」回得去。
     static func revealsWorkspace(archive: MobileTerminalTabArchive, hasTabs: Bool, touchedBeforeRestore: Bool) -> Bool {
         archive.showsWorkspace && hasTabs && !touchedBeforeRestore
     }

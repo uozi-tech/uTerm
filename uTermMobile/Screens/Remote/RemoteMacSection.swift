@@ -1,10 +1,12 @@
 import SwiftUI
 
-/// 主机页的「我的 Mac」：配对过的 Mac，在线的点进 `RemoteMacSheet`；下面「附近的 Mac」列局域网里还没配对、
+/// 首页的「我的 Mac」：配对过的 Mac，在线的点进 `RemoteMacSheet`；下面「附近的 Mac」列局域网里还没配对、
 /// 登记在同一个 iCloud 账户里的，点了同样进 `RemoteMacSheet`，先在 Mac 上输入这里显示的 6 位码。
 /// 别的 Mac 从「配对 Mac」进向导（`RemotePairingWizard`）：附近的 Mac、扫描二维码、粘贴链接。
 struct RemoteMacSection: View {
-    /// 可选：样式画廊、探针等直接渲染主机页的地方不注入它，那时整块不显示。
+    /// 筛到别的设备时为 false：不列出来，但仍挂着——配对向导、刚配上的 Mac 自动打开、在线状态的刷新都在这里。
+    var isShown = true
+    /// 可选：样式画廊、探针等直接渲染首页的地方不注入它，那时整块不显示。
     @Environment(RemoteMacDirectory.self) private var injected: RemoteMacDirectory?
     @Environment(MobileStore.self) private var store: MobileStore?
     @State private var selected: RemoteMacDirectory.Mac?
@@ -33,30 +35,33 @@ struct RemoteMacSection: View {
     }
 
     private func group(_ directory: RemoteMacDirectory) -> some View {
-        VStack(spacing: 12) {
-            if directory.macs.isEmpty {
-                // 还没有 Mac：一张卡片，主按钮进配对向导。有了 Mac 之后入口收到组头右侧。
-                MInsetGroup(header: String(localized: "我的 Mac"), headerTrailing: moreMenu) { pairingCard }
-            } else {
-                MInsetGroup(header: String(localized: "我的 Mac"), headerTrailing: moreMenu) {
-                    ForEach(directory.macs) { mac in
-                        macRow(mac, last: mac.id == directory.macs.last?.id)
+        VStack(spacing: 0) {
+            if isShown {
+                MCardList(alignment: .leading, lazy: false) {
+                    header(String(localized: "我的 Mac"), menu: true)
+                    if directory.macs.isEmpty {
+                        // 还没有 Mac：一张卡片，主按钮进配对向导。有了 Mac 之后入口收到组头右侧。
+                        pairingCard
+                    } else {
+                        MCardGrid(minColumnWidth: HomeScreen.minColumnWidth, lazy: false, joinsSingleColumn: true) {
+                            ForEach(directory.macs) { mac in
+                                macCard(mac, last: mac.id == directory.macs.last?.id)
+                            }
+                        }
                     }
-                }
-            }
-            if directory.isActivated, !directory.nearbyMacs.isEmpty {
-                MInsetGroup(header: String(localized: "附近的 Mac")) {
-                    ForEach(directory.nearbyMacs) { mac in
-                        MInsetRow(icon: "mac", label: mac.name, value: String(localized: "配对"), chevron: true,
-                                  last: mac.id == directory.nearbyMacs.last?.id) {
-                            selected = mac
+                    if directory.isActivated, !directory.nearbyMacs.isEmpty {
+                        header(String(localized: "附近的 Mac"))
+                        MCardGrid(minColumnWidth: HomeScreen.minColumnWidth, lazy: false, joinsSingleColumn: true) {
+                            ForEach(directory.nearbyMacs) { mac in
+                                nearbyCard(mac, last: mac.id == directory.nearbyMacs.last?.id)
+                            }
                         }
                     }
                 }
             }
         }
         // 可见期间按间隔问中继谁在线；切到别的标签页、进终端就不再问（省电，见 `keepLiveStatusFresh`）。
-        // 工作区盖着主机页时主机页并没有消失（收不到 onDisappear），要按 `showWorkspace` 停；从工作区回来时等滑出
+        // 工作区盖着首页时首页并没有消失（收不到 onDisappear），要按 `showWorkspace` 停；从工作区回来时等滑出
         // 停稳、键盘也落下之后再问：开问那一下要在主线程读钥匙串（信任列表），别和滑出、收键盘撞在同一帧。
         .task(id: store?.showWorkspace ?? false) {
             if store?.showWorkspace == true {
@@ -89,7 +94,11 @@ struct RemoteMacSection: View {
         }) { mac in
             RemoteMacSheet(client: directory.client(for: mac),
                            afterDismiss: { afterMacSheet.schedule($0) },
-                           onForget: { directory.forget(mac) })
+                           onForget: {
+                               let client = directory.client(for: mac)
+                               if store?.recentDesktop?.client === client { store?.recentDesktop = nil }
+                               directory.forget(mac)
+                           })
         }
         .sheet(item: $editingAddress) { mac in
             RemoteAddressEditor(mac: mac, directory: directory)
@@ -140,6 +149,11 @@ struct RemoteMacSection: View {
             }
         }
         .onChange(of: directory.macs) { _, _ in openPendingIfOnline(directory) }
+        .onChange(of: store?.requestMacPairing ?? false, initial: true) { _, requested in
+            guard requested else { return }
+            store?.requestMacPairing = false
+            pairing = true
+        }
         .onChange(of: directory.pendingOpenMacID) { _, _ in openPendingIfOnline(directory) }
     }
 
@@ -161,6 +175,16 @@ struct RemoteMacSection: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(16)
+        .background(M.card)
+        .clipShape(RoundedRectangle(cornerRadius: MRadius.card))
+    }
+
+    private func header(_ title: String, menu: Bool = false) -> some View {
+        HStack(alignment: .lastTextBaseline) {
+            MSectionLabel(title)
+            // 菜单比标题高，收回上下多出来的，组头和别的组一样高。
+            if menu { moreMenu.padding(.vertical, -8) }
+        }
     }
 
     /// 组头右侧的菜单：配对 Mac（进向导）、我的设备（设备组）、网络诊断。后两样以前在「设置 › 远程控制」里，
@@ -180,24 +204,78 @@ struct RemoteMacSection: View {
         .accessibilityLabel(Text("更多"))
     }
 
-    /// 局域网里在就不写（最常见、不用提醒），否则写走哪条路（`RemoteMacDirectory.Mac.reachabilityLabel`）。
-    private func rowValue(_ mac: RemoteMacDirectory.Mac) -> String? {
-        mac.endpoint != nil ? nil : mac.reachabilityLabel(.path)
+    private func macCard(_ mac: RemoteMacDirectory.Mac, last: Bool) -> some View {
+        Button { if mac.canConnect { selected = mac } else { offline = mac } } label: {
+            MacCardContent(name: mac.name, caption: mac.reachabilityLabel(.status), dimmed: !mac.canConnect,
+                           online: mac.isOnline)
+                .mDeviceChrome(last: last)
+        }
+        .buttonStyle(MPressStyle())
+        .accessibilityElement(children: .combine)
+        .mContextMenu(preview: RoundedRectangle(cornerRadius: MRadius.card)) {
+            if mac.source == .paired {
+                Button { editingAddress = mac } label: { Label("自定义直连地址", systemImage: "network") }
+            }
+            if mac.isOnRelay {
+                Button { diagnosing = mac } label: { Label("网络诊断", systemImage: "stethoscope") }
+            }
+        }
     }
 
-    private func macRow(_ mac: RemoteMacDirectory.Mac, last: Bool) -> some View {
-        MInsetRow(icon: "mac", iconColor: mac.canConnect ? nil : M.text3, label: mac.name,
-                  value: rowValue(mac), chevron: true, last: last) {
-            if mac.canConnect { selected = mac } else { offline = mac }
+    private func nearbyCard(_ mac: RemoteMacDirectory.Mac, last: Bool) -> some View {
+        Button { selected = mac } label: {
+            MacCardContent(name: mac.name, caption: mac.reachabilityLabel(.status), action: String(localized: "配对"))
+                .mDeviceChrome(last: last)
         }
-            .mContextMenu(preview: RoundedRectangle(cornerRadius: MRadius.list)) {
-                if mac.source == .paired {
-                    Button { editingAddress = mac } label: { Label("自定义直连地址", systemImage: "network") }
+        .buttonStyle(MPressStyle())
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// 一台 Mac 的卡片内容：图标（角标 = 在不在线）、名字、走哪条路。
+private struct MacCardContent: View {
+    let name: String
+    let caption: String
+    var dimmed = false
+    /// nil = 不画角标（还没配对的）。
+    var online: Bool?
+    /// 尾部箭头前面的一个词（「配对」）。
+    var action: String?
+
+    @Environment(\.mAccent) private var accent
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+    var body: some View {
+        let tint = dimmed ? M.text3 : accent
+        let large = dynamicTypeSize.isAccessibilitySize
+        HStack(spacing: 10) {
+            MIcon(name: "mac", size: 18, color: tint)
+                .frame(width: 38, height: 38)
+                .background(tint.opacity(0.12))
+                .clipShape(RoundedRectangle(cornerRadius: MRadius.md))
+                .overlay(alignment: .bottomTrailing) {
+                    if let online {
+                        // 同 Provider 目标的角标：外面一圈卡面色和图标的底分开。
+                        MDot(color: online ? M.success : M.text4, size: 10)
+                            .padding(2)
+                            .background(M.card, in: Circle())
+                            .offset(x: 4, y: 4)
+                    }
                 }
-                if mac.isOnRelay {
-                    Button { diagnosing = mac } label: { Label("网络诊断", systemImage: "stethoscope") }
-                }
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(verbatim: name)
+                    .font(M.sans(16, weight: .semibold))
+                    .foregroundStyle(dimmed ? M.text3 : M.text)
+                    .lineLimit(large ? 3 : 1)
+                Text(verbatim: caption)
+                    .font(M.sans(12.5)).foregroundStyle(M.text3)
+                    .lineLimit(large ? 2 : 1)
             }
+            Spacer(minLength: 4)
+            if let action { Text(verbatim: action).font(M.sans(13.5)).foregroundStyle(M.text3) }
+            MIcon(name: "chev", size: 14, color: M.text4, weight: .semibold)
+        }
     }
 }
 

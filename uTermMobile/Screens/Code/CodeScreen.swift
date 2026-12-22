@@ -34,6 +34,8 @@ struct CodeScreen: View {
     /// 这一页有多宽：放得下列表与详情并排时不要导航栏。
     @State private var pageWidth: CGFloat = 0
     @Environment(\.mChrome) private var chrome
+    /// iPad 横屏：左边是自绘的侧栏，标签栏藏着（`MobileTabShell`）。
+    @Environment(\.mHasSidebar) private var hasSidebar
     /// 当前主机在窄屏上露着详情、列表让开了（`CodeDetailCoversList`）：导航栏、底部标签栏一起收起。
     @State private var detailCoversList = false
     /// 系统标签栏在哪（全局坐标，`MTabBarFrameProbe`）：Duo 横握时它竖在状态栏那一列的下半截，额度放在它上面。
@@ -61,8 +63,10 @@ struct CodeScreen: View {
                     CodeHostPicker(hosts: hosts, onOpenMac: open, onOpenHost: open)
                         .padding(.horizontal, 16)
                 }
+                .toolbarVisibility(hasSidebar ? .hidden : .automatic, for: .tabBar)
             } else {
                 emptyPage
+                    .toolbarVisibility(hasSidebar ? .hidden : .automatic, for: .tabBar)
             }
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { pageWidth = $0 }
@@ -134,7 +138,8 @@ struct CodeScreen: View {
             ToolbarItem(placement: .principal) { CodeHostMenu(active: active, switcher: switcher) }
         }
         .toolbarVisibility(detailCoversList || sideBySide ? .hidden : .automatic, for: .navigationBar)
-        .toolbarVisibility(detailCoversList ? .hidden : .automatic, for: .tabBar)
+        // 有侧栏（iPad 横屏）时标签栏一直藏着。
+        .toolbarVisibility(detailCoversList || hasSidebar ? .hidden : .automatic, for: .tabBar)
         .animation(.easeOut(duration: 0.2), value: detailCoversList)
     }
 

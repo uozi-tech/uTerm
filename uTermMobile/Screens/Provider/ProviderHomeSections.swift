@@ -1,80 +1,40 @@
 import SwiftUI
 
-/// Provider 标签栈里往下推的页。
-enum ProviderScreenRoute: Hashable {
-    /// 管理页（`ProviderSettingsScreen`）：已添加的、添加新的、本机验证。从添加链接进来时带着要添加的地址。
-    case manage(MProviderLinkRequest?)
-}
-
-/// Provider 标签：每个添加过的 Provider 一组，它给的每个目标一张卡片（卡片样式同主机页）。
+/// 首页上的 Provider：每个添加过的一组，组名是它自己的名字，它给的每个目标一张卡片（样式同主机卡片）。没添加过时什么都不出。
 /// 点卡片打开第一个入口（`ProviderTarget.entryPoints`）：有画面用远程桌面的全屏页打开（`MobileStore.openProviderViewer`），
 /// 没有画面开终端标签，再没有开文件标签（`MobileStore.openProviderEntry`）。终端、文件在卡片尾部各有一个图标按钮，
 /// 长按列出全部入口。都先过订阅门禁与本机验证。打不开的（不可用、账户还没授权、需要更新的 uTerm）变灰、点了没反应。
-struct ProviderScreen: View {
-    /// 可选：样式画廊、探针等直接挂外壳的地方不注入它，那时按还没添加任何 Provider 显示，也不给添加入口。
+/// 添加、移除在管理页（`ProviderSettingsScreen`），由首页弹出。
+///
+/// 目录只在这里读，首页的 `body` 不跟着目录刷新重算。
+struct ProviderHomeSections: View {
+    let filter: HomeFilter
+    /// 打开管理页（账户要重新授权时）。
+    let onManage: () -> Void
+
+    /// 可选：样式画廊、探针等直接挂外壳的地方不注入它，那时整块不出现。
     @Environment(ProviderDirectory.self) private var injected: ProviderDirectory?
     @Environment(MobileStore.self) private var store
     @Environment(\.scenePhase) private var scenePhase
-    @State private var path: NavigationPath
     /// 正在验证 / 打开的那一张：系统验证框出来之前连点两下不会开两个全屏页。
     @State private var opening: String?
 
-    /// `path` 只给测试用：开出来就停在某一页上。
-    init(path: NavigationPath = NavigationPath()) {
-        _path = State(initialValue: path)
-    }
-
     var body: some View {
-        NavigationStack(path: $path) {
-            MScreen(title: String(localized: "Provider", comment: "设置分组：提供远程目标的服务"),
-                    sub: subtitle, maxContentWidth: M.gridContentWidth, embedsNavigationStack: false,
-                    pinsHeader: true, actions: {
-                if injected != nil {
-                    MRoundBtn(icon: "gear", title: String(localized: "管理 Provider")) { manage() }
-                }
-            }) {
-                if let directory = injected, !directory.isEmpty {
-                    sections(directory)
-                } else {
-                    MEmptyState(icon: "display", title: String(localized: "还没有添加 Provider"),
-                                message: String(localized: "Provider 列出你可以远程使用的 Mac、iOS 虚拟机与主机：屏幕、终端和文件。"),
-                                actionTitle: injected == nil ? nil : String(localized: "添加 Provider"),
-                                action: injected == nil ? nil : { manage() })
-                }
+        if let injected {
+            // 藏着时（筛到别的设备）也挂着：目录照常按时刷新，侧栏、筛选条上的台数是新的。
+            VStack(spacing: 0) {
+                if filter.showsProviders, !injected.isEmpty { sections(injected) }
             }
-            .refreshable { await injected?.refresh(force: true) }
-            // 登记在栈根（MScreen）上，不放进卡片网格里。
-            .navigationDestination(for: ProviderScreenRoute.self) { route in
-                switch route {
-                case .manage(let link): ProviderSettingsScreen(initialEndpoint: link?.endpoint)
-                }
+            .task(id: injected.isEmpty) {
+                guard !injected.isEmpty else { return }
+                _ = ProviderNetworkPath.shared
+                await injected.refresh()
+            }
+            .onChange(of: scenePhase) { _, phase in
+                guard phase == .active, !injected.isEmpty else { return }
+                Task { await injected.refresh() }
             }
         }
-        .task {
-            guard let injected else { return }
-            _ = ProviderNetworkPath.shared
-            await injected.refresh()
-        }
-        .onChange(of: scenePhase) { _, phase in
-            guard phase == .active, let injected else { return }
-            Task { await injected.refresh() }
-        }
-        // 标签页第一次被选中时才建出来：链接先到、页面后建的情况靠 `initial` 接上。
-        .onChange(of: store.providerLink, initial: true) { _, link in
-            guard let link, injected != nil else { return }
-            store.providerLink = nil
-            path = NavigationPath([ProviderScreenRoute.manage(link)])
-        }
-    }
-
-    private var subtitle: String? {
-        guard let injected, !injected.isEmpty else { return nil }
-        let count = injected.sections.reduce(0) { $0 + $1.rows.count }
-        return String(localized: "\(count) 个目标")
-    }
-
-    private func manage() {
-        path.append(ProviderScreenRoute.manage(nil))
     }
 
     // MARK: - 分组
@@ -82,7 +42,7 @@ struct ProviderScreen: View {
     private func sections(_ directory: ProviderDirectory) -> some View {
         // Provider 只有几个、目标几十个，不用懒加载（为什么见 `MCardList.lazy`）。
         MCardList(alignment: .leading, lazy: false) {
-            ForEach(directory.sections) { section in
+            ForEach(directory.sections.filter { filter.showsProvider($0.id) }) { section in
                 MSectionLabel(section.account.name)
                 notice(section, directory: directory)
                 if section.rows.isEmpty {
@@ -92,9 +52,9 @@ struct ProviderScreen: View {
                             .frame(maxWidth: .infinity).padding(.vertical, 16)
                     }
                 } else {
-                    MCardGrid(lazy: false) {
+                    MCardGrid(minColumnWidth: HomeScreen.minColumnWidth, lazy: false, joinsSingleColumn: true) {
                         ForEach(section.rows) { row in
-                            ProviderTargetCard(row: row, opening: opening == row.id) { entry in
+                            ProviderTargetCard(row: row, opening: opening == row.id, last: row.id == section.rows.last?.id) { entry in
                                 open(row, entry, directory: directory)
                             }
                             .mContextMenu(preview: RoundedRectangle(cornerRadius: MRadius.card)) {
@@ -110,14 +70,13 @@ struct ProviderScreen: View {
                 }
             }
         }
-        .padding(.horizontal, 16)
     }
 
     /// 这一组的账户出了问题时，组名下面一条：要重新授权（点了去管理页）、取目录报的错、连不上。
     @ViewBuilder private func notice(_ section: ProviderDirectory.Section, directory: ProviderDirectory) -> some View {
         let problem = directory.problems[section.account.id]
         if !section.account.isAuthorized {
-            Button { manage() } label: {
+            Button(action: onManage) {
                 ProviderNoticeCard(title: String(localized: "需要重新授权"), detail: problem, chevron: true)
             }
             .buttonStyle(MPressStyle())
@@ -161,10 +120,12 @@ struct ProviderScreen: View {
     }
 }
 
-/// 一个目标的卡片（同主机页 `HostCard` 的版式）：种类图标、名字、分组与说明，尾部是终端、文件的图标按钮（有才放）。
+/// 一个目标的卡片（同主机卡片 `HostCard` 的版式）：种类图标、名字、分组与说明，尾部是终端、文件的图标按钮（有才放）。
 struct ProviderTargetCard: View {
     let row: ProviderDirectory.Row
     var opening = false
+    /// 连成一整块列表时是不是最后一行（`mDeviceChrome`）。
+    var last = true
     /// nil = 点了卡片本身（开第一个入口）。
     var onOpen: (ProviderEntryPoint?) -> Void
 
@@ -221,11 +182,7 @@ struct ProviderTargetCard: View {
                     }
                 }
             }
-            .padding(14)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(M.card)
-            .clipShape(RoundedRectangle(cornerRadius: MRadius.card))
-            .contentShape(RoundedRectangle(cornerRadius: MRadius.card))
+            .mDeviceChrome(last: last)
         }
         .buttonStyle(MPressStyle())
         .disabled(!row.canOpen || opening)

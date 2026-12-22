@@ -12,7 +12,7 @@ struct HostSheet: View {
     private var lastText: String { UTermFormat.relative(host.lastConnectedAt) }
 
     var body: some View {
-        // 呈现在 MBottomPanel 里（HostsScreen 的 mBottomPanel）：面板高度就是这块内容的高度，
+        // 呈现在 MBottomPanel 里（HomeScreen 的 mBottomPanel）：面板高度就是这块内容的高度，
         // 不再用 .sheet + 测量出来的 .height detent（「有时候很高」的根源，见 MBottomPanel）。
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 12) {

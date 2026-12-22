@@ -19,16 +19,15 @@ final class HostsHeaderProbeTests: XCTestCase {
         window.overrideUserInterfaceStyle = .dark
         try await Task.sleep(for: .seconds(1))
 
-        let scroll = try XCTUnwrap(window.descendants(of: UIScrollView.self).first {
-            !$0.descendants(of: UISegmentedControl.self).isEmpty
-        })
-        // 标题上方那一条：不含标题文字，分段控件滚上来时正好经过这里。
+        let (scroll, segment) = try XCTUnwrap(Self.homeList(in: window))
+        // 标题上方那一条：不含标题文字，筛选条滚上来时正好经过这里。
         let band = CGRect(x: 0, y: 2, width: 360, height: 24)
         let atRest = window.pixels(in: band)
-        scroll.setContentOffset(CGPoint(x: 0, y: 67.5 - scroll.adjustedContentInset.top), animated: false)
+        // 正好滚到筛选条压在这一条上（它上面有没有「继续」都一样）。
+        let barY = window.convert(segment.bounds, from: segment).minY
+        scroll.setContentOffset(CGPoint(x: 0, y: scroll.contentOffset.y + barY - band.minY), animated: false)
         try await Task.sleep(for: .seconds(1))
-        let segment = try XCTUnwrap(window.descendants(of: UISegmentedControl.self).first)
-        XCTAssertTrue(window.convert(segment.bounds, from: segment).intersects(band), "分段控件要滚到这一条里才测得到")
+        XCTAssertTrue(window.convert(segment.bounds, from: segment).intersects(band), "筛选条要滚到这一条里才测得到")
 
         XCTAssertEqual(window.pixels(in: band), atRest, "内容从标题底下透出来了")
     }
@@ -38,7 +37,7 @@ final class HostsHeaderProbeTests: XCTestCase {
         defer { MobileProbeWindow.closeAll() }
         try requireDuoCover()
         let container = try MobileFixtures.modelContainer(seed: .realistic)
-        try await assertTitleFixed("主机", window: mount(HostsScreen(), container: container))
+        try await assertTitleFixed("首页", window: mount(HomeScreen(), container: container))
         MobileProbeWindow.closeAll()
         try await assertTitleFixed("设置", window: mount(SettingsScreen(), container: container))
         MobileProbeWindow.closeAll()
@@ -58,7 +57,7 @@ final class HostsHeaderProbeTests: XCTestCase {
                 .filter { !$0.navigationItem.title.isNilOrEmpty }
                 .map(\.navigationItem.navigationBarMinimization.minimizationBehavior)
         }
-        for (name, found) in [("主机", try await behaviors(HostsScreen())),
+        for (name, found) in [("首页", try await behaviors(HomeScreen())),
                               ("设置", try await behaviors(SettingsScreen())),
                               ("命令", try await behaviors(CommandsScreen()))] {
             XCTAssertTrue(found.contains(.never), "\(name)：\(found.map(\.rawValue))")
@@ -73,14 +72,11 @@ final class HostsHeaderProbeTests: XCTestCase {
     /// 总高度在变。主机数量在 `eagerHostLimit` 以内时总高度必须从头到尾不变。
     func testHostsContentHeightStaysConstantWhileScrolling() async throws {
         defer { MobileProbeWindow.closeAll() }
-        for (servers, groups) in [(23, 5), (23, 12), (HostsScreen.eagerHostLimit, 10)] {
+        for (servers, groups) in [(23, 5), (23, 12), (HomeScreen.eagerHostLimit, 10)] {
             let seed = MobileFixtures.Seed(servers: servers, groups: groups, keys: 4, commands: 0, runs: 0, sessions: 0)
             let container = try MobileFixtures.modelContainer(seed: seed)
-            let window = try await mount(HostsScreen(), container: container)
-            let scroll = try XCTUnwrap(window.descendants(of: UIScrollView.self).first {
-                !$0.descendants(of: UISegmentedControl.self).isEmpty
-            })
-            let segment = try XCTUnwrap(scroll.descendants(of: UISegmentedControl.self).first)
+            let window = try await mount(HomeScreen(), container: container)
+            let (scroll, segment) = try XCTUnwrap(Self.homeList(in: window))
             func contentY() -> CGFloat { window.convert(segment.bounds, from: segment).minY + scroll.contentOffset.y }
             let rest = contentY()
             let top = -scroll.adjustedContentInset.top
@@ -113,7 +109,7 @@ final class HostsHeaderProbeTests: XCTestCase {
         let screen = try XCTUnwrap(MobileProbeWindow.activeScene()).screen.bounds.size
         guard screen.width < 450 else { throw XCTSkip("只看普通 iPhone") }
         let container = try MobileFixtures.modelContainer(seed: .realistic)
-        let window = try await mount(HostsScreen(), container: container)
+        let window = try await mount(HomeScreen(), container: container)
         let scroll = try XCTUnwrap(window.descendants(of: UIScrollView.self).first)
         let restInset = scroll.adjustedContentInset.top
         scroll.setContentOffset(CGPoint(x: 0, y: 300 - restInset), animated: false)
@@ -159,7 +155,7 @@ final class HostsHeaderProbeTests: XCTestCase {
         let start = Date()
         while Date().timeIntervalSince(start) < duration {
             let titles = window.descendants(of: UILabel.self)
-                .filter { ["主机", "命令", "设置"].contains($0.text ?? "") && $0.bounds.height > 10 && !$0.isHidden }
+                .filter { ["首页", "命令", "设置"].contains($0.text ?? "") && $0.bounds.height > 10 && !$0.isHidden }
                 .map { label -> String in
                     let shown = label.layer.presentation() ?? label.layer
                     let rect = shown.convert(shown.bounds, to: window.layer.presentation() ?? window.layer)
@@ -173,11 +169,7 @@ final class HostsHeaderProbeTests: XCTestCase {
             } ?? "idle"
             let line = "\(state) \(titles)"
             // 卡住发生在手指离开之后，上面的 tracking() 这时已经取不到滚动视图，要单独看主机列表。
-            if let hosts = window.descendants(of: UIScrollView.self).first(where: { scroll in
-                scroll.descendants(of: UISegmentedControl.self).contains { $0.titleForSegment(at: 0) == "全部" }
-            }), let segment = hosts.descendants(of: UISegmentedControl.self).first(where: {
-                $0.titleForSegment(at: 0) == "全部"
-            }) {
+            if let (hosts, segment) = Self.homeList(in: window) {
                 let off = hosts.contentOffset.y
                 let top = -hosts.adjustedContentInset.top
                 let end = hosts.contentSize.height - hosts.bounds.height + hosts.adjustedContentInset.bottom
@@ -186,7 +178,7 @@ final class HostsHeaderProbeTests: XCTestCase {
                 let outside = off < top - 1 || off > end + 1
                 let status = outside ? (moving ? "PAST" : "STUCK") : "ok"
                 let segmentY = Int(window.convert(segment.bounds, from: segment).minY)
-                // 到顶静止时分段控件该紧贴标题栏；比这低就是顶部有空白，哪怕偏移本身没出范围。
+                // 到顶静止时筛选条该紧贴标题栏；比这低就是顶部有空白，哪怕偏移本身没出范围。
                 let blankAtRest = !moving && off <= top + 1 && CGFloat(segmentY) > -top + 8
                 let hostsLine = "\(status)\(blankAtRest ? " BLANK" : "") contentY=\(Int(contentY)) adj=\(Int(-top)) "
                     + "\(outside || blankAtRest ? "off=\(Int(off)) end=\(Int(end)) segY=\(segmentY)" : "")"
@@ -221,6 +213,16 @@ final class HostsHeaderProbeTests: XCTestCase {
             }
             try await Task.sleep(for: .milliseconds(30))
         }
+    }
+
+    /// 首页的列表，和它里面横着滑的筛选条（列表里最靠上的一件固定内容，拿来量内容有没有被挪位）。
+    private static func homeList(in window: UIWindow) -> (list: UIScrollView, bar: UIView)? {
+        for list in window.descendants(of: UIScrollView.self) {
+            if let bar = list.descendants(of: UIScrollView.self).first(where: { $0 !== list && $0.bounds.height < 80 }) {
+                return (list, bar)
+            }
+        }
+        return nil
     }
 
     private func requireDuoCover() throws {

@@ -6,7 +6,7 @@ import UIKit
 ///
 /// 复用 macOS 端的 Core 模型 + SSH/SFTP/Agent 服务（见 `uTermMobile` target 的
 /// 共享文件成员），UI 为按设计稿 `uTerm iOS · iPadOS.html` 重写的原生 SwiftUI：
-/// 紧凑态（iPhone）底部标签 + 推进导航；常规态（iPad）NavigationSplitView。
+/// 紧凑态（iPhone）底部标签 + 推进导航；iPad 横屏换成左侧自绘的侧栏（`MobileSidebar`）。
 @main
 struct MobileApp: App {
     /// 仅用于向 APNs 注册远程通知（CloudKit 静默推送的送达前提，见 `MobileAppDelegate`）。
@@ -27,7 +27,7 @@ struct MobileApp: App {
     @State private var remoteMacs = RemoteMacDirectory.mobile(relayStore: TestHostEnvironment.isActive ? nil : RemoteRelayConfigStore())
     /// 「我的设备」（设备组）：前台时一直读名册，别的设备想加入时弹输码单子（`RemoteGroupJoinHandler`）。全 App 一个。
     @State private var deviceGroupService = RemoteDeviceGroupService()
-    /// 添加过的 Provider 与它们的目标。全 App 一份：Provider 页、设置页都读它。
+    /// 添加过的 Provider 与它们的目标。全 App 一份：首页、设置页都读它。
     @State private var providers = ProviderDirectory()
     /// 订阅（uTerm Pro）。门禁在 `MobileStore` 的各个「开始用」入口上；测试宿主里视为已订阅。
     @State private var subscriptions = SubscriptionStore.live()

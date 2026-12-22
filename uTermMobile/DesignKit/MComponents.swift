@@ -751,13 +751,17 @@ struct MCardGrid<Content: View>: View {
     var minColumnWidth: CGFloat = M.cardMinColumnWidth
     /// 关掉懒加载：内容高度一开始就是准的，代价是卡片全部常驻。见 `MCardList.lazy`。
     var lazy: Bool = true
+    /// 只排得下一列时，几张卡片连成一整块列表（行与行之间一条细线）；两列起仍是一张张卡片。首页的设备用它：窄屏一屏
+    /// 能多看几台。里面的卡片要用 `mDeviceChrome(last:)` 画底。
+    var joinsSingleColumn: Bool = false
     @ViewBuilder var content: Content
 
     @State private var width: CGFloat = 0
 
     var body: some View {
-        let spacing = mCardSpacing(for: width)
         let count = mCardColumns(for: width, minColumnWidth: minColumnWidth, maxColumns: maxColumns)
+        let joined = joinsSingleColumn && count == 1
+        let spacing = joined ? 0 : mCardSpacing(for: width)
         let columns = Array(repeating: GridItem(.flexible(), spacing: spacing, alignment: .top),
                             count: count)
         Group {
@@ -773,6 +777,9 @@ struct MCardGrid<Content: View>: View {
         }
         // LazyVGrid 不会把格子拉到整行同高：行数可变的卡片据此在多列时预留满行数。
         .environment(\.mCardGridColumns, count)
+        .environment(\.mCardGridJoined, joined)
+        .background(joined ? M.card : .clear)
+        .clipShape(RoundedRectangle(cornerRadius: joined ? MRadius.card : 0))
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
     }
 }
@@ -833,6 +840,33 @@ private struct MEagerCardColumns: Layout {
 extension EnvironmentValues {
     /// 卡片所在 `MCardGrid` 当前的列数（不在网格里为 1）。
     @Entry var mCardGridColumns: Int = 1
+    /// 卡片所在的 `MCardGrid` 把它们连成了一整块列表（`joinsSingleColumn`）：卡片自己不画底，改画行间的细线。
+    @Entry var mCardGridJoined: Bool = false
+}
+
+extension View {
+    /// 设备卡片的底：单独一张卡片，或者连成一整块的列表里的一行（`MCardGrid.joinsSingleColumn`）。
+    /// `last`：列表里的最后一行，下面不画线。
+    func mDeviceChrome(last: Bool) -> some View { modifier(MDeviceChrome(last: last)) }
+}
+
+private struct MDeviceChrome: ViewModifier {
+    let last: Bool
+    @Environment(\.mCardGridJoined) private var joined
+
+    func body(content: Content) -> some View {
+        content
+            .padding(.horizontal, 14)
+            .padding(.vertical, joined ? 11 : 14)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(joined ? .clear : M.card)
+            .overlay(alignment: .bottom) {
+                // 和名字对齐：内边距 14 + 图标 38 + 间距 10。
+                if joined, !last { MRowDivider(inset: 62) }
+            }
+            .clipShape(RoundedRectangle(cornerRadius: joined ? 0 : MRadius.card))
+            .contentShape(Rectangle())
+    }
 }
 
 /// 卡片列表里的分组标题（「阿里 · 4」）。主机页与新建标签页的主机选择框共用。

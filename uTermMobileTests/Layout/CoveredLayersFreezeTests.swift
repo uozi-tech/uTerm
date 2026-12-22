@@ -75,7 +75,7 @@ final class CoveredLayersFreezeTests: XCTestCase {
         await MobileFakeTerminal.waitUntilConnected(tab.controller)
         addTeardownBlock { @MainActor in tab.controller.close() }
         let store = MobileStore()
-        store.tab = .hosts
+        store.tab = .home
 
         let stage = Stage(size)
         let (window, host) = MobileProbeWindow.make(size: CGSize(width: 1100, height: 1100), rootView: Sized(stage: stage, content:
@@ -172,7 +172,7 @@ final class CoveredLayersFreezeTests: XCTestCase {
                 XCTAssertEqual(stale, [], "\(Int(size.width))pt，\(step)：这些控制器停在旧外观")
                 XCTAssertEqual(isDark(shell), scheme == .dark, "\(Int(size.width))pt，\(step)：画出来的底色")
             }
-            for (tab, scheme) in [(MTab.hosts, ColorScheme.dark), (.settings, .light), (.settings, .dark), (.settings, .light)] {
+            for (tab, scheme) in [(MTab.home, ColorScheme.dark), (.settings, .light), (.settings, .dark), (.settings, .light)] {
                 store.tab = tab
                 await settle(host)
                 stage.appearance = scheme

@@ -161,24 +161,26 @@ final class MobileNavigationRouteTests: XCTestCase {
         XCTAssertEqual(title(nav), cmd.name)
     }
 
-    /// Provider 标签的管理页登记在它自己的栈里（右上角入口、空状态的「添加 Provider」都推它）。
-    func testProviderManageRoutePushesSettings() async throws {
-        let nav = try await mountAndWait(
-            ProviderScreen(path: NavigationPath([ProviderScreenRoute.manage(nil)]))
-                .environment(MobileStore())
-                .environment(ProviderDirectory()),
-            depth: 2)
-        XCTAssertEqual(title(nav), "Provider")
-    }
-
-    /// 添加链接（确认之后）：Provider 页一建出来就把管理页推上去，并消费掉这次请求。
-    func testProviderLinkPushesManagePageOnceTheTabIsBuilt() async throws {
+    /// 添加链接（确认之后）：首页一建出来就弹出 Provider 的管理页，并消费掉这次请求。
+    func testProviderLinkPresentsManagePageOnHome() async throws {
+        defer { MobileProbeWindow.closeAll() }
         let store = MobileStore()
         store.openProviderLink(try XCTUnwrap(ProviderEndpoint("https://example.com")))
         // 管理页一出现就开始添加：换成不出网的传输，免得测试真去连那个地址。
         let directory = ProviderDirectory(transport: OfflineProviderTransport())
-        _ = try await mountAndWait(ProviderScreen().environment(store).environment(directory), depth: 2)
+        let (window, host) = MobileProbeWindow.make(
+            placement: .visibleOnScreen,
+            rootView: HomeScreen().environment(store).environment(directory)
+                .modelContainer(try MobileFixtures.modelContainer(seed: .smoke)))
+        _ = window
+        var sheet: UIViewController?
+        for _ in 0..<50 where sheet == nil {
+            try await Task.sleep(for: .milliseconds(100))
+            sheet = host.presentedViewController
+        }
+        XCTAssertNotNil(sheet, "管理页没有弹出来")
         XCTAssertNil(store.providerLink)
+        host.dismiss(animated: false)
     }
 
     /// 文件操作单整栈隐藏导航栏（自绘页头），导航项的标题仍在。没登记目的地时 SwiftUI 会推一个没标题的占位页，

@@ -1,10 +1,10 @@
 import XCTest
 @testable import uTermMobile
 
-/// iOS 的 Provider 页里自己定的几件事：按流量计费时怎么降画面、卡片上写什么、添加链接把人带到哪里。
+/// iOS 首页的 Provider 里自己定的几件事：按流量计费时怎么降画面、卡片上写什么、添加链接把人带到哪里。
 /// 输入的换算（键、触摸、滚动）两端共用，测在 `uTermTests/Features/Provider/ProviderDesktopInputTests`。
 @MainActor
-final class ProviderScreenTests: XCTestCase {
+final class ProviderHomeTests: XCTestCase {
     private func target(privilege: String = "control", group: String? = nil, detail: String? = nil) -> ProviderTarget {
         ProviderTarget(id: "t1", kind: "ios-vm", name: "VM", group: group, detail: detail, privilege: privilege,
                        features: ["screen", "touch"], availability: .ready)
@@ -45,12 +45,13 @@ final class ProviderScreenTests: XCTestCase {
                        "打不开时写原因")
     }
 
-    func testProviderLinkSwitchesToTheProviderTab() throws {
+    func testProviderLinkSwitchesToHome() throws {
         let store = MobileStore()
         store.showWorkspace = true
+        store.tab = .settings
         let endpoint = try XCTUnwrap(ProviderEndpoint("https://example.com"))
         store.openProviderLink(endpoint)
-        XCTAssertEqual(store.tab, .provider)
+        XCTAssertEqual(store.tab, .home)
         XCTAssertFalse(store.showWorkspace, "工作区盖着标签页时先收起，不然看不到管理页")
         XCTAssertEqual(store.providerLink?.endpoint, endpoint)
     }

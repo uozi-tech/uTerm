@@ -4,7 +4,7 @@ import SwiftData
 
 /// 会话工作区：终端与文件浏览同在一条标签条里（多态标签），可拆成两格并排分屏。
 /// 由根视图常驻挂载、全屏盖住标签栏（`store.showWorkspace` 控制展开 / 收起）；
-/// 「返回」只是收起回到主机列表，会话不断，主机页的「会话 N」再展开。
+/// 「返回」只是收起回到主机列表，会话不断，从首页的「继续」再展开。
 ///
 /// 主机列表 / 命令面板 / 「+」都走 `store.requestConnect`，这里消费 `store.openTarget` 建会话、开标签。
 /// 没有中间的「连接中」页：标签当场出来，连接中 / 失败由标签自己显示。
@@ -112,7 +112,7 @@ struct WorkspaceScreen: View {
         // 断开整台 Mac：关掉并移除这些标签。
         .onChange(of: store.teardownTabIDs) { _, ids in tearDown(ids) }
         // 主机被同步删掉（LAN 覆盖 / 别的设备经 CloudKit 删除）：收掉它的会话标签。
-        // 本机在主机页删除时 HostsScreen 会先收，这里兜的是同步路径。
+        // 本机在首页删除时 HomeScreen 会先收，这里兜的是同步路径。
         .onChange(of: Set(hosts.map(\.persistentModelID))) { _, live in
             let orphaned = orphanedHosts(live: live)
             guard !orphaned.isEmpty else { return }

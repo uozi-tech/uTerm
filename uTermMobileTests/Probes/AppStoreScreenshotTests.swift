@@ -259,7 +259,7 @@ final class AppStoreScreenshotTests: XCTestCase {
         // 主机：顶上是体验主机，下面是「我的 Mac」与分组。
         do {
             let store = MobileStore()
-            store.tab = .hosts
+            store.tab = .home
             try await present("8-hosts", before: { directory.setDiscovered(macsOnline) }) {
                 shell(store, MobileWorkspace())
             }

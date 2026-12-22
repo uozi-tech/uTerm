@@ -161,14 +161,14 @@ final class StyleGalleryTests: XCTestCase {
 
         for device in Self.devices {
             try await shoot("hosts", on: device) {
-                HostsScreen().environment(store(tab: .hosts)).modelContainer(c)
+                HomeScreen().environment(store(tab: .home)).modelContainer(c)
             }
-            // 工作区收起、仍有会话开着：主机页右上角露出「会话 N」回去的入口。
+            // 工作区收起、仍有会话开着：首页的「继续」里列出来。
             try await shoot("hosts-with-sessions", on: device) {
                 let workspace = MobileWorkspace()
                 if let host = MobileFixtures.firstServer(in: c) { workspace.open(.files(FileTab(host: host))) }
-                return HostsScreen()
-                    .environment(store(tab: .hosts))
+                return HomeScreen()
+                    .environment(store(tab: .home))
                     .environment(workspace)
                     .modelContainer(c)
             }
@@ -193,7 +193,7 @@ final class StyleGalleryTests: XCTestCase {
                 NavigationStack { FingerprintsView() }.modelContainer(c)
             }
             try await shoot("palette", on: device) {
-                CommandPaletteView().environment(store(tab: .hosts)).modelContainer(c)
+                CommandPaletteView().environment(store(tab: .home)).modelContainer(c)
             }
         }
     }

@@ -1,8 +1,8 @@
 import SwiftUI
 
 /// 打开 `uterm://provider?v=1&u=…` 链接：先让用户看是哪台主机、经它走的画面与输入谁看得到，
-/// 同意了才切到 Provider 标签，在它推出的管理页里开始添加（`MobileStore.openProviderLink`）。链接本身不触发任何请求。
-/// 加好之后返回一步就是这个 Provider 的目标卡片。
+/// 同意了才切到首页，在它弹出的管理页里开始添加（`MobileStore.openProviderLink`）。链接本身不触发任何请求。
+/// 加好之后关掉管理页，首页上就是这个 Provider 的目标卡片。
 struct ProviderLinkHandler: ViewModifier {
     let store: MobileStore
     @State private var pending: PendingLink?

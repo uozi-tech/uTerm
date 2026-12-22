@@ -3,13 +3,15 @@ import SwiftUI
 /// 把「正在运行」条挂到标签栏上方：iOS 26.1 起用系统的 `tabViewBottomAccessory`（玻璃底、
 /// 随标签栏收起变成行内样式，与「音乐」正在播放同款），挂在 `TabView` 上；更早的系统由
 /// `ParallelRunAccessoryTabInset` 挂在每个标签页的内容上。
+/// iPad 横屏的侧栏出来时标签栏是藏着的，两处都不挂，改放在侧栏底部（`MobileSidebar`）。
 /// 只在有并行执行会话（在跑，或跑完还没看 / 没划掉）时出现。
 struct ParallelRunAccessoryHost: ViewModifier {
     @Environment(MobileStore.self) private var store
+    @Environment(\.mHasSidebar) private var hasSidebar
 
     func body(content: Content) -> some View {
         if #available(iOS 26.1, *) {
-            content.tabViewBottomAccessory(isEnabled: !store.parallelSessions.isEmpty) { ParallelRunAccessory() }
+            content.tabViewBottomAccessory(isEnabled: !store.parallelSessions.isEmpty && !hasSidebar) { ParallelRunAccessory() }
         } else {
             content
         }
@@ -21,13 +23,14 @@ struct ParallelRunAccessoryHost: ViewModifier {
 /// 列表也跟着让出这一条，不会被它盖住最后一行。
 struct ParallelRunAccessoryTabInset: ViewModifier {
     @Environment(MobileStore.self) private var store
+    @Environment(\.mHasSidebar) private var hasSidebar
 
     func body(content: Content) -> some View {
         if #available(iOS 26.1, *) {
             content
         } else {
             content.safeAreaInset(edge: .bottom, spacing: 0) {
-                if !store.parallelSessions.isEmpty {
+                if !store.parallelSessions.isEmpty, !hasSidebar {
                     ParallelRunAccessory()
                         // 定高 48pt 的胶囊（同系统标签栏的附件）：字到辅助功能档不再变大。
                         .dynamicTypeSize(...M.barTextLimit)

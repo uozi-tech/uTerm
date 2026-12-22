@@ -3,7 +3,7 @@ import SwiftUI
 import UIKit
 
 /// 远程桌面：全屏看 / 控制一台 Mac 的屏幕。从 Mac 面板的「屏幕」进入。
-/// Provider 的目标也用这一页（Provider 页的卡片，会话由外部画面源供画面，见 `RemoteDesktopExternalSource`）。
+/// Provider 的目标也用这一页（首页上 Provider 的卡片，会话由外部画面源供画面，见 `RemoteDesktopExternalSource`）。
 ///
 /// 画面与手势在 `RemoteDesktopCanvas`（UIKit）里；这里只管外壳：顶栏（关闭、状态、键盘、适配屏幕）、
 /// 连接状态的遮罩（连接中 / 重连中 / 失败 / 已结束 / Mac 版本太旧）、键盘条、前后台切换。

@@ -224,10 +224,10 @@ final class MobileWorkspace {
     var isSplit: Bool { panes.count > 1 }
 
     /// 已经关了、等工作区滑走才真摘下的标签（见 `WorkspaceScreen.close(_:then:)`）：滑动期间它们照常显示，
-    /// 但已不算数——主机页「标签页 N」按 `remainingTabCount` 数。
+    /// 但已不算数——首页的「继续」不列它们。
     var closingTabIDs: Set<UUID> = []
     /// 不算正在关的标签，还剩几个。
-    var remainingTabCount: Int { tabs.count(where: { !closingTabIDs.contains($0.id) }) }
+    var remainingTabIDs: [UUID] { tabs.map(\.id).filter { !closingTabIDs.contains($0) } }
     var terminalTabs: [TermTab] { tabs.compactMap(\.terminal) }
 
     /// Code 页里的终端在键盘归属里算作这一「格」（`allTerminals`、`keyboardIntent(forPane:)`）：几台主机共用一份键盘意愿，

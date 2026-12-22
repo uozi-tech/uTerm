@@ -576,10 +576,15 @@ struct WorkspaceTabChip: View {
         tab.terminal?.programStatus
     }
 
+    private var stateDot: (color: Color, pulse: Bool) { tab.stateDot(accent: accent) }
+}
+
+extension MWorkTab {
     /// 状态点：程序有状态时说程序（含义与配色同 mac 的标签），否则说连接——终端看 SSH 会话，文件浏览看 SFTP 会话。
-    private var stateDot: (color: Color, pulse: Bool) {
-        if let programStatus { return (Self.color(for: programStatus.tone, accent: accent), false) }
-        switch tab {
+    /// 标签条与首页的「继续」共用。
+    func stateDot(accent: Color) -> (color: Color, pulse: Bool) {
+        if let status = terminal?.programStatus { return (WorkspaceTabChip.color(for: status.tone, accent: accent), false) }
+        switch self {
         case .terminal(let t):
             switch t.controller.state {
             case .connected: return t.controller.isReconnecting ? (M.warning, true) : (M.success, false)

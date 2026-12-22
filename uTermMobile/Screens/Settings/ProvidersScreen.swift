@@ -152,7 +152,7 @@ struct ProviderEditScreen: View {
     @State private var draft: ProviderDraftModel
     @State private var confirmingDelete = false
     /// 点了删除：先退出这一页，等页面真的不在了（`onDisappear`）再删。先删再 dismiss 的话，退场动画期间
-    /// body 还会读已删除的模型（标题、提示里的名字），SwiftData 会直接崩（同 `HostsScreen` 里记的那次）。
+    /// body 还会读已删除的模型（标题、提示里的名字），SwiftData 会直接崩（同 `HomeScreen` 里记的那次）。
     @State private var deleteOnDisappear = false
 
     init(provider: AIProvider) {

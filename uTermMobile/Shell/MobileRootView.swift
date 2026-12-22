@@ -1,14 +1,14 @@
 import SwiftUI
 import SwiftData
 
-/// 自适应外壳：**一棵**系统 `TabView`（`.sidebarAdaptable`）。紧凑宽度（iPhone、iPhone Duo
-/// 外屏 / 内屏分屏）是标签栏；常规宽度（iPad、iPhone Duo 展开）默认是侧栏，可收成顶部标签条。
+/// 自适应外壳：**一棵**系统 `TabView`。iPhone（含 Duo）是系统标签栏；iPad 窄窗口、竖屏也是，横屏等宽窗口藏起标签栏、
+/// 左边摆自绘的侧栏（`MobileSidebar`）。
 ///
 /// 改前是按 `horizontalSizeClass` 在 `TabView` 与 `NavigationSplitView` 两套外壳间二选一：
 /// size class 一翻（Plus/Max 横屏、iPhone Duo 开合），整棵标签内容树换了身份、全部重建，
 /// 各屏的 `@State`（筛选、滚动位置、正在填的表单抽屉、确认框……）随之丢失。终端 / SFTP 会话
 /// 为此上移到了本视图，但其它屏没有。iPhone Duo 一天要开合很多次，这类丢失会被放大，
-/// 所以改成同一棵 `TabView` 让系统自己在标签栏 ⇄ 侧栏之间变形，内容视图身份不变。
+/// 所以改成同一棵 `TabView`，标签栏 ⇄ 侧栏之间切换时内容视图身份不变。
 /// 会话状态仍留在根视图持有（不依赖外壳是否重建，属于兜底）。
 struct MobileRootView: View {
     @State private var store = MobileStore()
@@ -105,7 +105,7 @@ struct MobileRootView: View {
                 .environment(\.mAccent, M.accentInk)
                 .tint(M.accentInk)
         }
-        // 添加 Provider 的链接：确认后切到 Provider 标签、在那里的管理页开始添加（要用到 `store`，所以挂在这一层）。
+        // 添加 Provider 的链接：确认后切到首页、在它弹出的管理页开始添加（要用到 `store`，所以挂在这一层）。
         .modifier(ProviderLinkHandler(store: store))
         // 主机密钥信任弹层：连接遇到首次 / 变化的密钥时，覆盖所有标签居中呈现。
         .overlay {
@@ -178,16 +178,30 @@ private struct RemoteInstallConsentAlert: View {
     }
 }
 
-// MARK: - 外壳：标签栏 ⇄ 侧栏自适应（系统原生 TabView）
+// MARK: - 外壳：标签栏 ⇄ 侧栏自适应
 
 struct MobileTabShell: View {
     @Environment(MobileStore.self) private var store
-    @Environment(\.mChrome) private var chrome
+    @State private var hasSidebar = false
 
     var body: some View {
+        // 侧栏叠在让出来的左边，不和 `TabView` 一起放进 `if` 分支：窗口变宽变窄时 `TabView` 的身份不变。
+        tabs
+            .padding(.leading, hasSidebar ? MobileSidebar.width : 0)
+            .overlay(alignment: .leading) {
+                if hasSidebar { MobileSidebar() }
+            }
+            .environment(\.mHasSidebar, hasSidebar)
+            .onGeometryChange(for: CGFloat.self) { proxy in
+                proxy.size.width + proxy.safeAreaInsets.leading + proxy.safeAreaInsets.trailing
+            } action: { width in
+                hasSidebar = MobileSidebar.fits(windowWidth: width, idiom: UIDevice.current.userInterfaceIdiom)
+            }
+    }
+
+    private var tabs: some View {
         @Bindable var store = store
-        let compactIcons = chrome.hasSideStatusColumn
-        TabView(selection: $store.tab) {
+        return TabView(selection: $store.tab) {
             ForEach(MTab.allCases) { tab in
                 Tab(value: tab) {
                     tabContent(tab)
@@ -197,61 +211,27 @@ struct MobileTabShell: View {
                     Label {
                         Text(verbatim: tab.label)
                     } icon: {
-                        if compactIcons { Image(uiImage: MTabGlyph.compact(tab.icon)) } else { Image(systemName: MGlyph.symbol(tab.icon)) }
+                        Image(uiImage: MTabGlyph.image(for: tab))
                     }
                 }
             }
         }
-        .tabViewStyle(.sidebarAdaptable)
+        // 不要系统的侧栏（悬浮圆角的那种）：iPad 宽窗口摆 `MobileSidebar`。
+        .tabViewStyle(.tabBarOnly)
         // 后台运行中的并行执行：标签栏上方一条（iOS 26.1 起用系统的底部附件，与「音乐」正在播放同款）。
         .modifier(ParallelRunAccessoryHost())
-        // 侧栏头：品牌名 + 命令面板入口（改前挂在 NavigationSplitView 侧栏的工具栏上）。
-        .tabViewSidebarHeader {
-            HStack(spacing: 8) {
-                Text("uTerm").font(M.sans(22, weight: .bold)).foregroundStyle(M.text)
-                Spacer(minLength: 0)
-                Button { store.showPalette = true } label: {
-                    Image(systemName: "magnifyingglass")
-                        .font(.system(size: 17, weight: .medium))
-                        .frame(width: M.minTarget, height: M.minTarget)
-                        .contentShape(Rectangle())
-                }
-                .accessibilityLabel(Text("命令面板"))
-            }
-        }
     }
 
+    /// 有侧栏时标签栏藏起来。Code 页自己定（窄屏看终端、记录时也要藏）：外层再写一个「自动」会盖掉它写的「隐藏」。
     @ViewBuilder private func tabContent(_ tab: MTab) -> some View {
+        let tabBar: Visibility = hasSidebar ? .hidden : .automatic
         switch tab {
-        case .hosts:    HostsScreen()
+        case .home:     HomeScreen().toolbarVisibility(tabBar, for: .tabBar)
         case .code:     CodeScreen()
-        case .provider: ProviderScreen()
-        case .commands: CommandsScreen()
-        case .settings: SettingsScreen()
+        case .commands: CommandsScreen().toolbarVisibility(tabBar, for: .tabBar)
+        case .settings: SettingsScreen().toolbarVisibility(tabBar, for: .tabBar)
         }
     }
-}
-
-/// 标签栏竖在状态栏那一列里时（Duo 折叠、展开横屏）用的小一号图标。系统在那里照样按底部标签栏的大小画，
-/// 和上面状态栏的时间、信号挤在一列里显得太大（2026-12-20 用户报）：改成和时间差不多的字号。
-@MainActor
-enum MTabGlyph {
-    static let compactPointSize: CGFloat = 17
-
-    /// 画成定了大小的模板图：系统对符号图会套它自己的字号，写在符号上的字号不管用。照标签栏的惯例用实心的那一款。
-    static func compact(_ icon: String) -> UIImage {
-        if let cached = cache[icon] { return cached }
-        let name = MGlyph.symbol(icon)
-        let configuration = UIImage.SymbolConfiguration(pointSize: compactPointSize, weight: .medium)
-        guard let symbol = UIImage(systemName: name + ".fill", withConfiguration: configuration)
-            ?? UIImage(systemName: name, withConfiguration: configuration) else { return UIImage() }
-        let image = UIGraphicsImageRenderer(size: symbol.size).image { _ in symbol.draw(at: .zero) }
-            .withRenderingMode(.alwaysTemplate)
-        cache[icon] = image
-        return image
-    }
-
-    private static var cache: [String: UIImage] = [:]
 }
 
 extension EnvironmentValues {
@@ -274,7 +254,7 @@ extension EnvironmentValues {
 /// 一收起就放开（先于滑出），露出来的是此刻的布局。App 刚进后台的一小段时间也定住（见 `MFreezableHostController`）。
 ///
 /// 系统改一次 scene（转向、换深浅色；离开 App 拍切换器快照时连着做好几遍），窗口里每一层都跟着重排一遍，被盖住的也一样。
-/// 主机页的卡片是一次全排的，100 台主机一遍要几百毫秒，而这时一个像素也看不见。实机（iPhone Duo，2026-12-04 整机
+/// 首页的卡片是一次全排的，100 台主机一遍要几百毫秒，而这时一个像素也看不见。实机（iPhone Duo，2026-12-04 整机
 /// Time Profiler）：每一遍主线程约 1.5 秒，连着五到八遍，其间切回来界面完全不动（`ScenePassProbeTests`）。
 ///
 /// 为什么要自己的宿主、在 UIKit 这一层定：标签页是 UIKit 的标签控制器，每一页各有宿主，外观与尺寸类别经 trait 直接传进去，
@@ -356,7 +336,7 @@ struct WorkspaceLayer: View {
 
     /// 展开 / 收起滑动的时长。
     static let slideSeconds = 0.28
-    /// 多久算滑完、停稳（动画时长再留一点余量）。重活等到这之后：收起时主机页的工具栏按钮、真关标签、
+    /// 多久算滑完、停稳（动画时长再留一点余量）。重活等到这之后：收起时首页的「继续」、真关标签、
     /// 收键盘，展开时新开的终端拿键盘（见 `WorkspaceScreen`）。
     static let slideSettleSeconds = slideSeconds + 0.06
     static let slideSettle: Duration = .seconds(slideSettleSeconds)

@@ -9,7 +9,7 @@ import XCTest
 /// 在 Code 页上关掉最后一台主机（换成空的那一页）、从别的标签切回 Code 页、从主机页打开 Code 页这几下。
 ///
 /// 挂的是和 App 同一个外壳（`MobileTabShell` + `WorkspaceLayer`），终端是真的 Ghostty surface（输出走假 SSH 后端），
-/// Code 接假的文件树，主机用 `.realistic`（100 台，在 `HostsScreen.eagerHostLimit` 以内、卡片不懒加载）。
+/// Code 接假的文件树，主机用 `.realistic`（100 台，在 `HomeScreen.eagerHostLimit` 以内、卡片不懒加载）。
 /// 关标签走 `store.teardownTabIDs`——和标签条关闭钮同一套收尾（断连、清理、收回主机列表）。
 ///
 /// 实测报的问题（2026-11-26）：终端、Code 标签页整个关掉回到主机列表时掉帧。改前读数（iPhone 18 Pro 模拟器，60 Hz）：
@@ -17,7 +17,7 @@ import XCTest
 /// 它的 `body` 读着工作区（工具栏「标签页 N」），标签一没整页 100 张卡片重建；工具栏少了一个按钮，系统又把整页重排一遍。
 /// Duo 真机上（120 Hz）另有两笔：标签当场摘下、工作区各格重算（~27 ms），摘下的视图在收起动画末尾才拆（~63 ms）——
 /// 改成先收起、滑完再摘（`WorkspaceScreen.close(_:then:)`）。读数里每一拍记成「距动作 ms / 这一拍 ms」（after-action）。
-/// 点「标签页 N」滑回终端：终端在滑动的头几拍拿第一响应者、起键盘会话（模拟器 486 ms、Duo 123 + 111 ms）——改成滑完再聚焦。
+/// 从「继续」点滑回终端：终端在滑动的头几拍拿第一响应者、起键盘会话（模拟器 486 ms、Duo 123 + 111 ms）——改成滑完再聚焦。
 @MainActor
 final class WorkspaceCloseToHostsProbeTests: XCTestCase {
 
@@ -64,7 +64,7 @@ final class WorkspaceCloseToHostsProbeTests: XCTestCase {
         assertNoHeavierThan(baseline, reading, label: "关 Code")
     }
 
-    /// 收起之后点「标签页 N」回去：工作区带着原来的终端滑回来，键盘不自动弹（拿键盘加终端变矮重排压在滑进来之后
+    /// 收起之后从「继续」点回去：工作区带着原来的终端滑回来，键盘不自动弹（拿键盘加终端变矮重排压在滑进来之后
     /// 那一拍上，实机觉得卡；用户点终端再要）。
     func testExpandingBackToTerminalSlidesInWithoutDroppingFrames() async throws {
         defer { MobileProbeWindow.closeAll() }
@@ -100,7 +100,7 @@ final class WorkspaceCloseToHostsProbeTests: XCTestCase {
     func testSwitchingBackToCodePageWithoutDroppingFrames() async throws {
         defer { MobileProbeWindow.closeAll() }
         let rig = try await mount(.code)
-        let baseline = try await switchBaseline(rig, back: .hosts)
+        let baseline = try await switchBaseline(rig, back: .home)
         let reading = try await measure("back-to-code") { rig.store.tab = .code }
         assertNoHeavierThan(baseline, reading, label: "回 Code")
     }
@@ -116,26 +116,27 @@ final class WorkspaceCloseToHostsProbeTests: XCTestCase {
         assertNoHeavierThan(baseline, reading, label: "开 Code")
     }
 
-    /// 「标签页 N」按钮推迟到工作区滑完才改，但不能丢：工作区盖着时不出，收起后出现、数对，关完最后一个后消失。
-    func testReturnButtonAppearsAfterCollapseAndGoesAwayWithLastTab() async throws {
+    /// 首页的「继续」推迟到工作区滑完才改，但不能丢：工作区盖着时不出，收起后出现，关完最后一个后消失。
+    func testContinueAppearsAfterCollapseAndGoesAwayWithLastTab() async throws {
         defer { MobileProbeWindow.closeAll() }
         let rig = try await mount(.terminal)
-        let label = "标签页 1"
-        XCTAssertFalse(trailingTitles(in: rig.window).contains(label), "工作区盖着时不该动工具栏")
+        XCTAssertEqual(horizontalRows(in: rig.window), 1, "工作区盖着时不该动首页：只有筛选条")
 
         rig.store.showWorkspace = false
-        let shown = await MobileFakeTerminal.waitUntil(timeout: .seconds(3)) {
-            self.trailingTitles(in: rig.window).contains(label)
-        }
-        XCTAssertTrue(shown, "收起工作区后工具栏要有「\(label)」：\(trailingTitles(in: rig.window))")
+        let shown = await MobileFakeTerminal.waitUntil(timeout: .seconds(3)) { self.horizontalRows(in: rig.window) == 2 }
+        XCTAssertTrue(shown, "收起工作区后首页要有「继续」")
 
         rig.store.showWorkspace = true
         try await Task.sleep(for: .milliseconds(200))
         rig.store.teardownTabIDs = [rig.tabID]
-        let gone = await MobileFakeTerminal.waitUntil(timeout: .seconds(3)) {
-            !self.trailingTitles(in: rig.window).contains(label)
-        }
-        XCTAssertTrue(gone, "关完最后一个标签，「标签页」按钮要消失：\(trailingTitles(in: rig.window))")
+        let gone = await MobileFakeTerminal.waitUntil(timeout: .seconds(3)) { self.horizontalRows(in: rig.window) == 1 }
+        XCTAssertTrue(gone, "关完最后一个标签，「继续」要消失")
+    }
+
+    /// 首页列表里横着滑的有几排（「继续」、筛选条）。
+    private func horizontalRows(in window: UIWindow) -> Int {
+        func scrolls(_ view: UIView) -> [UIScrollView] { view.subviews.flatMap { ($0 as? UIScrollView).map { [$0] } ?? scrolls($0) } }
+        return scrolls(window).map { scrolls($0).filter { $0.bounds.height < 160 }.count }.max() ?? 0
     }
 
     // MARK: - 夹具
@@ -150,7 +151,7 @@ final class WorkspaceCloseToHostsProbeTests: XCTestCase {
         addTeardownBlock { UserDefaults().removePersistentDomain(forName: suite) }
         let relay = HostKeyChallengeRelay()
         let store = MobileStore()
-        store.tab = .hosts
+        store.tab = .home
         let workspace = MobileWorkspace()
 
         var tabID = UUID()
@@ -257,7 +258,7 @@ final class WorkspaceCloseToHostsProbeTests: XCTestCase {
     private func switchBaseline(_ rig: Rig, back: MTab) async throws -> Reading {
         rig.store.tab = .commands
         try await Task.sleep(for: .milliseconds(800))
-        rig.store.tab = .hosts
+        rig.store.tab = .home
         try await Task.sleep(for: .milliseconds(800))
         let baseline = try await measure("to-commands") { rig.store.tab = .commands }
         rig.store.tab = back
@@ -289,12 +290,4 @@ final class WorkspaceCloseToHostsProbeTests: XCTestCase {
                           + reading.stalls.prefix(4).joined(separator: "\n"))
     }
 
-    /// 主机页导航栏右侧按钮的标题（SwiftUI 的 `ToolbarItemGroup` 落到 `UINavigationItem` 上）。
-    private func trailingTitles(in window: UIWindow) -> [String] {
-        func all(_ vc: UIViewController) -> [UIViewController] { [vc] + vc.children.flatMap(all) }
-        guard let root = window.rootViewController else { return [] }
-        return all(root)
-            .flatMap { $0.navigationItem.trailingItemGroups.flatMap(\.barButtonItems) }
-            .compactMap { $0.title ?? $0.accessibilityLabel }
-    }
 }

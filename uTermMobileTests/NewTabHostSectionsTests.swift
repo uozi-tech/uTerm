@@ -33,7 +33,7 @@ final class NewTabHostSectionsTests: XCTestCase {
     }
 
     /// 和主机页同一份分组：段名、段序、段内顺序逐一相同（终端选择框只少了只开文件的主机）。
-    func testMatchesHostsScreenGrouping() {
+    func testMatchesHomeScreenGrouping() {
         let all = [host("a", group: "x"), host("b", group: nil), host("c", group: "y"), host("d", group: "x")]
         let picker = NewTabHostPicker.sections(all, kind: .sftp)
         let screen = ServerGrouping.grouped(all.uniquedByID())
