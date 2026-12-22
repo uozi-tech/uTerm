@@ -83,7 +83,7 @@ struct CodeRunHeader: View {
             trailing
         }
         .padding(.trailing, 6)
-        .frame(minHeight: 52)
+        .codeDetailHeader()
     }
 
     @ViewBuilder private var trailing: some View {

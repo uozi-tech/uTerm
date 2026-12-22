@@ -411,6 +411,7 @@ private struct ClaudeTranscriptView: View {
                 .padding(.bottom, 8)
             }
         }
+        .codeDetailHeader()
     }
 
     @Environment(\.codeExpandList) private var expandList

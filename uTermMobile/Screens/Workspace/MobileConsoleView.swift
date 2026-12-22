@@ -160,7 +160,7 @@ struct MobileConsoleView: View {
             if info?.terminal != nil { terminalToggle }
             if info != nil { controls }
         }
-        .frame(minHeight: 52)
+        .codeDetailHeader()
     }
 
     /// 在聊天与 Mac 上那个 shell 之间切换。

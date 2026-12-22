@@ -364,6 +364,9 @@ private struct MStatusBarAvoidance: ViewModifier {
     /// 状态行里状态栏底板（时间 / 电池 / 灵动岛）从右沿算起占的宽度 + 8pt 间隙。见 body 里的保底让位。
     static let statusPlatterReserve: CGFloat = 136
     var minHeight: CGFloat
+    /// Code 详情的标题行（见 `codeDetailHeader`），和标签条有三处不同：可以比 `minHeight` 高（窄格子里标题和按钮分两行）；
+    /// 只在状态行里才让位，别的姿势照旧由页面自己排；左边少让 14pt，返回按钮的图标两边本来就有这么多留白。
+    var isDetailHeader = false
     @Environment(\.mChrome) private var chrome
     @State private var frame: CGRect = .zero
 
@@ -375,7 +378,8 @@ private struct MStatusBarAvoidance: ViewModifier {
         var leading: CGFloat = atTop && atLeading ? chrome.containerMargins.leading : 0
         if let bar = chrome.topBar, atTop {
             // 系统划的横条区域避开了灵动岛与圆角：本条超出它的左右两截都让出来。
-            if atLeading { leading = max(0, bar.minX - frame.minX) }
+            // 按屏幕左沿算：停在屏外的那一层（窄屏被换下去的列表、详情）不跟着让出几万点，回来时不用重排。
+            if atLeading { leading = max(0, bar.minX - screen.minX) }
             trailing = max(0, frame.maxX - bar.maxX)
         }
         // 横条区域不一定避开状态栏（真机竖屏实测：标签条尾部的按钮钻到了状态栏底板下面）。
@@ -394,17 +398,23 @@ private struct MStatusBarAvoidance: ViewModifier {
         if let bar = chrome.statusBar, frame.minY < bar.maxY, frame.maxX > bar.minX, frame.minX < bar.maxX {
             trailing = max(trailing, frame.maxX - bar.minX + 8)
         }
+        if isDetailHeader {
+            leading = inRow ? max(0, leading - 14) : 0
+            if !inRow { trailing = 0 }
+        }
         let rowHeight = inRow ? (chrome.statusRowHeight ?? minHeight) : minHeight
         let height = max(minHeight, rowHeight)
         // 状态行里：内容（高 minHeight）的中线对齐状态栏图标的中线。图标在 82pt 行里偏下，
         // 中线约在行高 0.56 处（vphone 与真机实测都在 45pt 上下），而不是几何正中 41pt。
         let topPad = inRow ? max(0, min(height - minHeight, (rowHeight * 0.56 - minHeight / 2).rounded())) : 0
         return content
-            .frame(height: minHeight)
+            .frame(height: isDetailHeader ? nil : minHeight)
+            .frame(minHeight: minHeight)
             .padding(.leading, leading)
             .padding(.trailing, trailing)
             .padding(.top, topPad)
-            .frame(height: height, alignment: .top)
+            .frame(height: isDetailHeader ? nil : height, alignment: .top)
+            .frame(minHeight: height, alignment: .top)
             .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame = $0 }
     }
 }
@@ -431,6 +441,9 @@ extension View {
     func mAvoidsStatusBar(minHeight: CGFloat) -> some View {
         modifier(MStatusBarAvoidance(minHeight: minHeight))
     }
+
+    /// Code 详情（记录、终端、控制台）顶上那一行标题：平时 52pt 高；Duo 展开竖屏时和时间、信号同一行。
+    func codeDetailHeader() -> some View { modifier(MStatusBarAvoidance(minHeight: 52, isDetailHeader: true)) }
 
     /// 见 `MScreenCentering`。
     func mCentersOnScreen() -> some View { modifier(MScreenCentering()) }

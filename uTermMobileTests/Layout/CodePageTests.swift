@@ -247,6 +247,80 @@ final class CodePageTests: XCTestCase {
         }
     }
 
+    /// Duo 展开竖握：时间、信号只占顶行右端。看会话详情时标题和它们同一行，不再另占一行（2026-12-22 用户报，控制台）；
+    /// 记录、跑着的终端、控制台三种都一样，右端给时间留着。普通 iPhone 顶上正中是灵动岛，标题照旧在安全区下面。
+    func testDetailHeaderSharesTheStatusRowOnUnfoldedDuo() async throws {
+        var duo = MChromeGeometry(root: CGRect(x: 0, y: 82, width: 669, height: 835),
+                                  safeAreaInsets: EdgeInsets(top: 82, leading: 0, bottom: 34, trailing: 0))
+        duo.topBar = CGRect(x: 24, y: 10, width: 621, height: 72)
+        duo.isUnfoldedPhone = true
+        var phone = MChromeGeometry(root: CGRect(x: 0, y: 62, width: 402, height: 778),
+                                    safeAreaInsets: EdgeInsets(top: 62, leading: 0, bottom: 34, trailing: 0))
+        phone.topBar = CGRect(x: 16, y: 10, width: 370, height: 52)
+        let shots = ProcessInfo.processInfo.environment["UTERM_STYLE_SHOTS_DIR"].map { URL(fileURLWithPath: $0) }
+
+        for (device, size, chrome) in [("duo", CGSize(width: 669, height: 951), duo), ("phone", CGSize(width: 402, height: 874), phone)] {
+            let (record, run) = try await code(resume: true)
+            let (console, chat, _) = await consoleCode()
+            let runID = try XCTUnwrap(run).id
+            for (name, tab) in [("终端", record), ("记录", record), ("控制台", console)] {
+                if name == "记录" {
+                    record.setShowsTerminal(runID, false)
+                    _ = await MobileFakeTerminal.waitUntil { record.connection.history?.transcript?.reachedStart == true }
+                }
+                let store = MobileStore(), workspace = MobileWorkspace()
+                store.tab = .code
+                workspace.openHistory(tab)
+                let (window, root) = MobileProbeWindow.make(size: size, placement: .visibleOnScreen, rootView: shell(store, workspace)
+                    .environment(\.mChrome, chrome).environment(\.scenePhase, .active))
+                // 把这台模拟器自己的安全区换成要的那一份（窗口第一次排版之后才有数，Duo 的侧列也是）。
+                try await Task.sleep(for: .milliseconds(200))
+                let own = window.safeAreaInsets
+                root.additionalSafeAreaInsets = UIEdgeInsets(top: chrome.safeAreaInsets.top - own.top, left: -own.left,
+                                                             bottom: 34 - own.bottom, right: -own.right)
+                window.overrideUserInterfaceStyle = .light
+                try await Task.sleep(for: .milliseconds(1_000))
+                if name == "控制台" { for _ in 0 ..< 40 where chat.isLoading { try await Task.sleep(for: .milliseconds(50)) } }
+                // 机器忙的时候第一拍可能还是空白：等画出来，最多 5 秒。
+                var image = UIImage()
+                for _ in 0 ..< 10 {
+                    image = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in
+                        window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
+                    }
+                    if try inkRows(image, x: 60 ..< size.width - 130, y: 0 ..< size.height) > 12 { break }
+                    try await Task.sleep(for: .milliseconds(500))
+                }
+                let file = ["终端": "terminal", "记录": "record", "控制台": "console"][name] ?? name
+                if let shots { try image.pngData()?.write(to: shots.appendingPathComponent("code-row-\(device)-\(file).png")) }
+                let top = chrome.safeAreaInsets.top, clock = size.width - 130
+                let left = try inkRows(image, x: 60 ..< clock, y: 0 ..< top)
+                let right = try inkRows(image, x: clock ..< size.width, y: 0 ..< top)
+                print("[code-row] \(device) \(name) 左 \(left) 右 \(right)")
+                XCTAssertGreaterThan(try inkRows(image, x: 60 ..< clock, y: 0 ..< size.height), 12, "\(name)：没画出来")
+                if device == "duo" {
+                    XCTAssertGreaterThan(left, 12, "\(name)：标题要在时间那一行")
+                    XCTAssertEqual(right, 0, "\(name)：右端留给时间和信号")
+                } else {
+                    XCTAssertEqual(left + right, 0, "\(name)：普通 iPhone 的标题在安全区下面")
+                }
+                window.isHidden = true
+            }
+        }
+    }
+
+    /// 这一块里有几行（按点）画了东西：和左上角的底色比。
+    private func inkRows(_ image: UIImage, x: Range<CGFloat>, y: Range<CGFloat>) throws -> Int {
+        let area = CGRect(x: x.lowerBound, y: y.lowerBound, width: x.upperBound - x.lowerBound, height: y.upperBound - y.lowerBound)
+        let width = Int(area.width), height = Int(area.height)
+        var gray = [UInt8](repeating: 0, count: width * height)
+        let context = try XCTUnwrap(CGContext(data: &gray, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width,
+                                              space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue))
+        let crop = try XCTUnwrap(image.cgImage?.cropping(to: area.applying(.init(scaleX: image.scale, y: image.scale))))
+        context.draw(crop, in: CGRect(x: 0, y: 0, width: width, height: height))
+        let base = Int(gray[0])
+        return (0 ..< height).count { row in (0 ..< width).contains { abs(Int(gray[row * width + $0]) - base) > 40 } }
+    }
+
     // MARK: - 入口
 
     func testTabListAndStoreSwitchToTheCodePage() {

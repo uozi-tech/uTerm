@@ -112,6 +112,9 @@ struct CodeScreen: View {
                 .transformPreference(CodeDetailCoversList.self) { if !current { $0 = false } }
             }
         }
+        // Duo 展开竖屏：时间、信号只占顶行右端，整条顶行却都是安全区。详情盖住列表、导航栏收起来时伸进去，标题和时间
+        // 同一行（标题自己让开时间，见 `codeDetailHeader`）；列表露着时那一行是系统的导航栏。
+        .ignoresSafeArea(.container, edges: detailCoversList && chrome.statusRowHeight != nil ? .top : [])
         .environment(\.codeHostSwitcher, sideBySide ? switcher : nil)
         // 额度放进了状态栏那一列：会话列表底部不再列（也不再读，那一列自己读）。
         .environment(\.agentHistoryHidesAccountLimits, side != nil)
