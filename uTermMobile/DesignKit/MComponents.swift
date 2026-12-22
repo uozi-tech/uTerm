@@ -228,24 +228,19 @@ struct MTextArea: View {
     @Binding var text: String
     var placeholder: String = ""
     var minHeight: CGFloat = 90
-    @FocusState private var focused: Bool
+    @State private var focused = false
 
     var body: some View {
         ZStack(alignment: .topLeading) {
             if text.isEmpty {
                 Text(placeholder).font(M.mono(14)).foregroundStyle(M.text4)
                     .padding(.horizontal, 14).padding(.vertical, 12)
+                    .accessibilityHidden(true)
             }
-            TextEditor(text: $text)
-                .focused($focused)
-                .font(M.mono(14))
-                .foregroundStyle(M.text)
-                .scrollContentBackground(.hidden)
-                // 弹窗根上的 `mSheetContentMargins` 会一路传进来；文本框内边距自己管，不吃那份
-                .contentMargins(.horizontal, 0, for: .scrollContent)
+            PlainTextEditor(text: $text, font: M.uiMono(14), textColor: M.text, minHeight: minHeight - 10, verticalInset: 7,
+                            isFocused: $focused, accessibilityName: placeholder.isEmpty ? nil : placeholder)
                 .padding(.horizontal, 9).padding(.vertical, 5)
                 .autocorrectionDisabled()
-                .textInputAutocapitalization(.never)
         }
         .frame(minHeight: minHeight, alignment: .topLeading)
         .background(M.inputBg)

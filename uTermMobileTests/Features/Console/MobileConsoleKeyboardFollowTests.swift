@@ -19,7 +19,7 @@ final class MobileConsoleKeyboardFollowTests: XCTestCase {
 
     private struct ConsoleHarness: View {
         let chat: ConsoleRemoteChat
-        @FocusState private var focused: Bool
+        @State private var focused = false
         @State private var bottomSafeArea: CGFloat = 0
 
         var body: some View {

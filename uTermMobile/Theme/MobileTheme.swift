@@ -1,5 +1,6 @@
 import UDesignKit
 import SwiftUI
+import UIKit
 
 /// iOS/iPadOS 设计 token 门面。直接复用 DesignKit 的 `UD`（携带设计稿深/浅两套
 /// 精确色值，已跨平台），再补充移动端需要的字体与排版常量。
@@ -130,6 +131,11 @@ enum M {
     static func sans(_ size: CGFloat, weight: Font.Weight = .regular, scales: Bool = true,
                      upTo limit: DynamicTypeSize = .accessibility5) -> Font {
         scales ? .scaledSystem(size: size, weight: weight, upTo: limit) : .system(size: size, weight: weight)
+    }
+    /// 给 UIKit 文本视图用的同一套字号。在 `body` 里取：跟着「文字大小」变。
+    @MainActor static func uiSans(_ size: CGFloat) -> UIFont { .systemFont(ofSize: AppTextScale.shared.scaled(size)) }
+    @MainActor static func uiMono(_ size: CGFloat) -> UIFont {
+        .monospacedSystemFont(ofSize: AppTextScale.shared.scaled(size), weight: .regular)
     }
     /// 定高的栏里的字放大到哪一档为止：最大的非辅助功能档。
     nonisolated static let barTextLimit: DynamicTypeSize = .xxxLarge

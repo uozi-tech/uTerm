@@ -109,13 +109,9 @@ struct KeyImportView: View {
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
                 .opacity(keyText.isEmpty ? 1 : 0)
-            TextEditor(text: $keyText)
-                .font(.system(size: 12, design: .monospaced))
-                .foregroundStyle(UD.text)
-                .autocorrectionDisabled()
-                .scrollContentBackground(.hidden)
+            PlainTextEditor(text: $keyText, font: .monospacedSystemFont(ofSize: 12, weight: .regular), textColor: UD.text,
+                            accessibilityName: String(localized: "私钥内容"))
                 .padding(EdgeInsets(top: 8, leading: 9, bottom: 8, trailing: 8))
-                .accessibilityLabel("私钥内容")
         }
         .frame(minHeight: 200, maxHeight: 300)
         .background { RoundedRectangle(cornerRadius: 8, style: .continuous).fill(UD.inputBg) }

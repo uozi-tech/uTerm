@@ -23,7 +23,7 @@ final class MobileConsoleComposerClearTests: XCTestCase {
     private struct Harness: View {
         let chat: ConsoleRemoteChat
         let trigger: Trigger
-        @FocusState private var focused: Bool
+        @State private var focused = false
         var body: some View {
             VStack {
                 Spacer()

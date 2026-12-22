@@ -39,7 +39,7 @@ struct MobileConsoleComposerDock: ViewModifier {
 
 struct MobileConsoleComposer: View {
     let chat: ConsoleRemoteChat
-    var focused: FocusState<Bool>.Binding
+    @Binding var focused: Bool
     /// 测试用：每变一次就走一遍和按发送键一样的 `send()`（合成触摸点不动 SwiftUI 的按钮）。App 里不传。
     var sendSignal = 0
     @State private var text = ""
@@ -79,22 +79,11 @@ struct MobileConsoleComposer: View {
                     }
                     .scrollIndicators(.never)
                 }
-                TextField(String(localized: "给 Claude 发消息…", comment: "控制台聊天输入框的占位"), text: $text, axis: .vertical)
-                    .font(M.sans(16)).foregroundStyle(M.text)
-                    .lineLimit(1...6)
-                    .focused(focused)
+                MComposerField(placeholder: placeholder, text: $text, isFocused: $focused,
+                               accessibilityName: placeholder, onReturn: send, onEscape: dismissKeyboard)
                     // 粘贴图片、文件（长按菜单、键盘上的「粘贴自截屏」、⌘V）变成附件；文字照常进输入框。
                     .background { MobileConsolePasteHook { addPasted($0) } }
                     .padding(.horizontal, 16).padding(.top, 13).padding(.bottom, 4)
-                    .onKeyPress(.return, phases: .down) { press in
-                        guard press.modifiers.isDisjoint(with: [.shift, .option]) else { return .ignored }
-                        send()
-                        return .handled
-                    }
-                    .onKeyPress(.escape) {
-                        dismissKeyboard()
-                        return .handled
-                    }
                 HStack(spacing: 2) {
                     attachMenu
                     Spacer(minLength: 4)
@@ -117,7 +106,7 @@ struct MobileConsoleComposer: View {
             .mComposerSurface(shape)
             .contentShape(shape)
             .onTapGesture {
-                if !focused.wrappedValue { focused.wrappedValue = true }
+                if !focused { focused = true }
             }
         }
         .photosPicker(isPresented: $pickingPhotos, selection: $photos, maxSelectionCount: 6, matching: .images)
@@ -154,8 +143,10 @@ struct MobileConsoleComposer: View {
         .accessibilityLabel(Text("添加附件", comment: "控制台聊天：附件按钮"))
     }
 
+    private var placeholder: String { String(localized: "给 Claude 发消息…", comment: "控制台聊天输入框的占位") }
+
     private func dismissKeyboard() {
-        focused.wrappedValue = false
+        focused = false
     }
 
     private func send() {
@@ -193,7 +184,7 @@ struct MobileConsoleComposer: View {
             addPasted(attachments)
         } else if board.hasStrings, let pasted = board.string, !pasted.isEmpty {
             text += pasted
-            focused.wrappedValue = true
+            focused = true
         } else {
             problem = String(localized: "剪贴板里没有可以粘贴的内容")
         }

@@ -21,7 +21,7 @@ struct MAgentComposer: View {
     let onAttach: () -> Void
     let onManageProviders: () -> Void
 
-    @FocusState private var focused: Bool
+    @State private var focused = false
     @State private var pickingModel = false
 
     var body: some View {
@@ -46,19 +46,10 @@ struct MAgentComposer: View {
         // 与右下角 34pt 圆形发送钮同心：钮距卡片右 / 下边各 8pt。
         let shape = RoundedRectangle(cornerRadius: MRadius.concentric(34 / 2, inset: 8), style: .continuous)
         return VStack(alignment: .leading, spacing: 2) {
-            TextField(model.composerPlaceholder(placeholder), text: $model.input, axis: .vertical)
-                .font(M.sans(16)).foregroundStyle(M.text)
-                .lineLimit(1...6)
-                .focused($focused)
-                .textInputAutocapitalization(.sentences)
+            MComposerField(placeholder: model.composerPlaceholder(placeholder), text: $model.input,
+                           isFocused: $focused, accessibilityName: String(localized: "给 Agent 的消息"),
+                           onReturn: onSend, onEscape: model.canStop ? { model.stop() } : nil)
                 .padding(.horizontal, 16).padding(.top, 13).padding(.bottom, 4)
-                .onKeyPress(.return, phases: .down, action: hardwareReturn)
-                .onKeyPress(.escape) {
-                    guard model.canStop else { return .ignored }
-                    model.stop()
-                    return .handled
-                }
-                .accessibilityLabel("给 Agent 的消息")
 
             HStack(spacing: 2) {
                 attachButton
@@ -213,10 +204,37 @@ struct MAgentComposer: View {
     }
 
     /// 硬件键盘 ↩ 发送；带 ⇧ / ⌥ 时放行给输入框换行。
-    private func hardwareReturn(_ press: KeyPress) -> KeyPress.Result {
-        guard press.modifiers.isDisjoint(with: [.shift, .option]) else { return .ignored }
-        onSend()
-        return .handled
+}
+
+// MARK: - 输入框
+
+/// 聊天输入框：1…6 行随内容长高，再多在框里滚。终端 Agent 与控制台聊天共用。
+///
+/// 底下是 `PlainTextEditor`（`UITextView`），不是 `TextField(axis: .vertical)`：后者每按一键把全文对一遍、量一遍，
+/// 贴进 10 KB 的日志后一键 25 ms、100 KB 一键 220 ms（`docs/scroll-perf-findings.md`）。
+struct MComposerField: View {
+    let placeholder: String
+    @Binding var text: String
+    @Binding var isFocused: Bool
+    let accessibilityName: String
+    /// 外接键盘的回车（⇧ / ⌥ 回车换行）。
+    let onReturn: () -> Void
+    let onEscape: (() -> Void)?
+
+    var body: some View {
+        PlainTextEditor(text: $text, font: M.uiSans(16), textColor: M.text, lines: 1...6,
+                        isFocused: $isFocused, onHardwareReturn: onReturn, onEscape: onEscape,
+                        accessibilityName: accessibilityName)
+            // 文本视图的字从 5pt 起，挪回与占位对齐。
+            .padding(.horizontal, -5)
+            .overlay(alignment: .topLeading) {
+                if text.isEmpty {
+                    Text(verbatim: placeholder).font(M.sans(16)).foregroundStyle(Color(uiColor: .placeholderText))
+                        .lineLimit(1)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                }
+            }
     }
 }
 

@@ -23,7 +23,7 @@ final class MobileConsoleKeyboardDockTests: XCTestCase {
     struct Harness: View {
         let chat: ConsoleRemoteChat
         let probe: Probe
-        @FocusState private var focused: Bool
+        @State private var focused = false
 
         var body: some View {
             ZStack {

@@ -615,10 +615,8 @@ private struct ConsoleMessageEditor: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text(ConsoleCopy.editTitle).font(.headline)
-            TextEditor(text: $text)
-                .font(.system(size: ConsoleChatView.textSize))
+            PlainTextEditor(text: $text, font: .systemFont(ofSize: ConsoleChatView.textSize), textColor: UD.text)
                 .frame(minWidth: 520, minHeight: 200)
-                .scrollContentBackground(.hidden)
                 .padding(6)
                 .background(UD.inputBg, in: RoundedRectangle(cornerRadius: 8))
             Text(ConsoleCopy.editHint(receipt: receipt))

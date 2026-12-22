@@ -474,7 +474,7 @@ final class MobileConsoleScrollTests: XCTestCase {
     struct ComposerFocusHarness: View {
         let chat: ConsoleRemoteChat
         let probe: ComposerFocusProbe
-        @FocusState private var focused: Bool
+        @State private var focused = false
 
         var body: some View {
             MobileConsoleComposer(chat: chat, focused: $focused)

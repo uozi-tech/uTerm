@@ -20,6 +20,8 @@ final class AccentUsageLintTests: XCTestCase {
         ("QuickCommandDetail.swift", "var runFill: Color"),
         ("ParallelRunChrome.swift", "systemImage: \"terminal\", tint: UD.accent"),
         ("DesignKitGallery.swift", "swatchRow([("),
+        // 输入框的光标与选区把手，和别的 `TextField` 从根视图 `.tint(M.accent)` 得到的一样。
+        ("PlainTextEditor.swift", "editor.tintColor = UIColor(M.accent)"),
     ]
 
     private static let token = try! NSRegularExpression(pattern: #"\b(?:UD|M)\.accent\b"#)

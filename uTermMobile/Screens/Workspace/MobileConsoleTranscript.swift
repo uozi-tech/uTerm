@@ -251,9 +251,7 @@ private struct MobileConsoleMessageEditor: View {
     var body: some View {
         NavigationStack {
             VStack(alignment: .leading, spacing: 10) {
-                TextEditor(text: $text)
-                    .font(M.sans(16))
-                    .scrollContentBackground(.hidden)
+                PlainTextEditor(text: $text, font: M.uiSans(16), textColor: M.text, verticalInset: 8)
                     .padding(8)
                     .background(M.inputBg, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                 Text(ConsoleCopy.editHint(receipt: receipt))

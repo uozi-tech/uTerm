@@ -734,11 +734,9 @@ private struct AssistantEditSlot: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            TextField("", text: draft, axis: .vertical)
-                .textFieldStyle(.plain)
-                .font(.system(size: 12.5))
-                .lineLimit(1...8)
-                .foregroundStyle(UD.text)
+            PlainTextEditor(text: draft, font: .systemFont(ofSize: 12.5), textColor: UD.text, lines: 1...8, ignoresReturn: true)
+                // 编辑器左右各留 5pt：往外让回去，字仍和气泡里的对齐。
+                .padding(.horizontal, -5)
             HStack(spacing: 6) {
                 Spacer(minLength: 0)
                 Button { feed.cancelEditing() } label: {
