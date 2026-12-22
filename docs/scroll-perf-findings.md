@@ -30,6 +30,10 @@
 3. **`onHover` 不是每行一个 AppKit 追踪区**：瓶颈在 SwiftUI 内部 hover 区域表；高密列表用整表单一跟踪层（`RowHoverTracker`）可将滚轮下「光标在内/在外」的 1.38–2.60× 差异压平至 ~1.0×。
 4. **先查 body / 行体里的循环，再数控件**：如侧栏高频读 SwiftData 属性、命令面板单次 body 重复 filter+dedupe+group、`@Model` 计算属性里暗藏 `JSONDecoder`（45µs/行）。
 
+5. **`NSViewRepresentable` 包着很多子视图时自己答 `sizeThatFits`**：不答的话 SwiftUI 每次排版都问 AppKit 的 `fittingSize`，把整棵子树的约束加进布局引擎算一遍。代码编辑器（一行一个子视图）因此滚一步、按一个键都跟着全文长度走：1.5 MB 时 378 / 397 ms，答了之后 0.3 / 2.6 ms（`CodeEditorCostTests`）。
+6. **存着的大结构体要原地改**：`if var document = self.document { document.update(…) }` 时手里有两份，每个数组、字典都整个拷一遍；写成 `document?.update(…)`。会话记录流式每批因此从跟着整篇走变成只跟末尾走（`TranscriptUpdateCostTests`）。
+7. **读数看 `-O`**：测试包默认是 `-Onone`，Swift 侧的占比会失真。另开一个 DerivedData、`build-for-testing` 时加 `SWIFT_OPTIMIZATION_LEVEL=-O` 编一份量（Debug 配置不变，`@testable` 照用）。
+
 ### 已用数据证伪的路（别重走）
 - **分组外层无条件换 `LazyVStack`**：小规模真档（10 组 / 50 行）p95 反从 2.00ms 飙到 15.41ms（故保留 `lazyRowThreshold = 120`）。
 - **只换懒栈不做「悬停才建」**：把成本从挂载搬到滚动时现建行，200 条档超预算 0% → 20%。

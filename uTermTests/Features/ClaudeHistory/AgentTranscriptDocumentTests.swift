@@ -342,6 +342,39 @@ final class AgentTranscriptDocumentTests: XCTestCase {
         XCTAssertNil(shown.anchor(whenBecoming: document(turn("b", "第二条") + turn("c", "第三条") + turn("d", "第四条"))))
     }
 
+    /// 往前接一页：末尾一样的那些行照搬旧的一篇，和整篇重写的一样（原文、位置、键、读屏项、行内图）；接上来的工具调用并进了
+    /// 原来的第一组、展开状态变了的照写新的。
+    func testPrependReusesRowsAndMatchesARewrite() {
+        let shown = [call("t1"), call("t2"), user("u1"), answer("a1", "第一段\n\n- 项"), call("t3"), user("u2"), answer("a2", "末尾")]
+        let edges = AgentTranscriptDocument.Edges(top: AgentTranscriptArt(kind: .edge, symbol: "arrow.up", title: "更早",
+                                                                          key: AgentTranscriptDocument.earlierKey))
+        var labels = AgentTranscriptDocument.Labels.plain
+        labels.bubbleWidth = { $0.utf8.count * 7 }
+        func document(_ items: [AgentTranscriptItem], expanded: Set<String>, reusing old: AgentTranscriptDocument? = nil) -> AgentTranscriptDocument {
+            AgentTranscriptDocument(rows: AgentTranscriptLayout(items: items).rows, expanded: expanded, labels: labels,
+                                    edges: edges, reusing: old)
+        }
+        let earlier = [user("u0"), answer("a0", "更早的"), call("t0")]
+        for expanded: Set<String> in [[], ["t3.open", "t1.group", "t0.group"]] {
+            for items in [earlier + shown, Array(shown.dropFirst(3)), shown, [answer("x", "全换了")]] {
+                let old = document(shown, expanded: ["t3.open", "t1.group", "t0.group"])
+                var reused = document(items, expanded: expanded, reusing: old)
+                var rewritten = document(items, expanded: expanded)
+                XCTAssertEqual(reused.markdown, rewritten.markdown)
+                XCTAssertEqual(reused.byteCount, rewritten.byteCount)
+                XCTAssertEqual(reused.accessibilityEntries(), rewritten.accessibilityEntries())
+                for item in items {
+                    XCTAssertEqual(reused.range(ofItem: item.id), rewritten.range(ofItem: item.id), item.id)
+                    XCTAssertEqual(reused.bubbleBox(ofItem: item.id)?.frame(CGRect(x: 0, y: 0, width: 600, height: 40)),
+                                   rewritten.bubbleBox(ofItem: item.id)?.frame(CGRect(x: 0, y: 0, width: 600, height: 40)))
+                }
+                for (id, art) in rewritten.art { XCTAssertEqual(reused.art[id], art) }
+                XCTAssertEqual(reused.toggle("t3.open"), rewritten.toggle("t3.open"), "照搬的行也收得起、展得开")
+                XCTAssertEqual(reused.markdown, rewritten.markdown)
+            }
+        }
+    }
+
     /// 增量：接上一条、末尾那条长了字、末尾那条换了样子，都只换从第一处不同那一行到最后；换完和整篇重拼一样，
     /// 位置、键、读屏项都对得上。一样的条目不换。
     func testUpdateRewritesOnlyFromTheFirstChangedRow() throws {

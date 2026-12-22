@@ -138,8 +138,10 @@ nonisolated struct AgentTranscriptDocument: Sendable {
     let subagents: [String: String]
 
     /// `subagents`：派子代理的调用（条目 ID）→ 入口上的第二句（类型 · 大小，可以是空串）。
+    /// `reusing`：换之前的那一篇（同一份记录往前接了一页）。末尾那些一样的行照搬它写好的，不重写：写一行要给气泡量宽、拼转义，
+    /// 几百行就是几十毫秒，往上翻时每接一页卡一下。`labels` 要和它的一样（字号、语言变了的不能给）。
     init(rows: [AgentTranscriptLayout.Row], expanded: Set<String> = [], closed: Set<String> = [], labels: Labels = .plain,
-         subagents: [String: String] = [:], edges: Edges = Edges()) {
+         subagents: [String: String] = [:], edges: Edges = Edges(), reusing old: AgentTranscriptDocument? = nil) {
         self.rows = rows
         self.labels = labels
         self.subagents = subagents
@@ -159,7 +161,21 @@ nonisolated struct AgentTranscriptDocument: Sendable {
         topPart = ""
         bottomPart = ""
         starts = []
+        // 从末尾往前数，一样的那些行：新的第几行对着旧的第几行（`index - shift`）。
+        let shift = rows.count - (old?.rows.count ?? 0)
+        var firstReused = rows.count
+        if let old, old.expanded == expanded, old.closed == closed, old.subagents == subagents {
+            while firstReused > max(shift, 0), old.rows[firstReused - 1 - shift] == rows[firstReused - 1] { firstReused -= 1 }
+            if firstReused < rows.count {
+                art = old.art
+                startsOpen = old.startsOpen
+            }
+        }
         for (index, row) in rows.enumerated() {
+            if index >= firstReused, let old {
+                reuseRow(index, from: old, at: index - shift)
+                continue
+            }
             var writer = Writer(labels: labels, expanded: expanded, closed: closed, subagents: subagents)
             writer.write(row)
             parts.append(writer.text + "\n\n")
@@ -182,9 +198,12 @@ nonisolated struct AgentTranscriptDocument: Sendable {
     /// 核心当它没动过，位置就留在新的一页的顶上。
     func anchor(whenBecoming next: AgentTranscriptDocument) -> Int? {
         guard let row = firstRow, next.firstRow?.id != row.id, next.range(ofRow: row.id) != nil else { return nil }
-        let same = zip(markdown.utf8, next.markdown.utf8).prefix { $0 == $1 }.count
-        return min(max(row.start, same), max(markdown.utf8.count - 1, 0))
+        let same = zip(bytes, next.bytes).prefix { $0 == $1 }.count
+        return min(max(row.start, same), max(byteCount - 1, 0))
     }
+
+    /// 整篇的字节，用到哪一段才读到哪一段（两篇多半开头一两行就不一样了，不为比个开头把几 MB 拼出来）。
+    private var bytes: some Sequence<UInt8> { ([topPart] + parts + [bottomPart]).lazy.flatMap(\.utf8) }
 
     /// 这一行在整篇里占的字节。
     func range(ofRow id: String) -> Range<Int>? {
@@ -245,16 +264,22 @@ nonisolated struct AgentTranscriptDocument: Sendable {
         return "![\(Markup.escaped(edge.plainText))](\(Self.artScheme):\(edge.id))" + tail
     }
 
-    /// 换了几行（接上了新消息、流式多了字、一条换了样子）：从第一处不同的那一行起重写到最后一行，前面的不动。
-    /// 返回要换掉的那一段和从第几行起变的；没变返回 nil。顶上、底下那一行不动（另走 `setEdges`）。
-    /// 一篇几千行、只有末尾那一条在长时，花的时间跟着末尾那一条走，不跟着整篇（流式）。
-    /// `unchangedBefore`：调用方知道前面这么多行没变（`AgentTranscriptLayout.updated`），从这里起比。
-    mutating func update(rows newRows: [AgentTranscriptLayout.Row], unchangedBefore: Int = 0)
-        -> (edit: Edit, firstRow: Int)? {
+    /// 换成这些行的话从第几行起不一样；一样为 nil。`unchangedBefore`：调用方知道前面这么多行没变，从这里起比。
+    func firstChange(rows newRows: [AgentTranscriptLayout.Row], unchangedBefore: Int = 0) -> Int? {
         let common = min(rows.count, newRows.count)
         var first = min(unchangedBefore, common)
         while first < common, rows[first] == newRows[first] { first += 1 }
-        guard first < rows.count || first < newRows.count else { return nil }
+        return first < rows.count || first < newRows.count ? first : nil
+    }
+
+    /// 换了几行（接上了新消息、流式多了字、一条换了样子）：从第一处不同的那一行起重写到最后一行，前面的不动。
+    /// 返回要换掉的那一段和从第几行起变的；没变返回 nil。顶上、底下那一行不动（另走 `setEdges`）。
+    /// 一篇几千行、只有末尾那一条在长时，花的时间跟着末尾那一条走，不跟着整篇（流式）——要在存着它的地方原地改：
+    /// 拿一份出来改（`var document = self.document`）的话，手里还有一份，几个数组、字典每次都整个拷一遍。
+    /// `unchangedBefore`：调用方知道前面这么多行没变（`AgentTranscriptLayout.update`），从这里起比。
+    mutating func update(rows newRows: [AgentTranscriptLayout.Row], unchangedBefore: Int = 0)
+        -> (edit: Edit, firstRow: Int)? {
+        guard let first = firstChange(rows: newRows, unchangedBefore: unchangedBefore) else { return nil }
         let start = topBytes + starts[first]
         let changedPart = first < parts.count ? parts[first] : ""
         let end = topBytes + (starts.last ?? 0)
@@ -324,6 +349,21 @@ nonisolated struct AgentTranscriptDocument: Sendable {
             if writer.bubbleWidth > 0 { bubbleWidths[item.id] = writer.bubbleWidth }
         case .tools(let group):
             for item in group.items { itemSpans[item.id] = (index, writer.itemRanges[item.id]) }
+        }
+    }
+
+    /// 第几行照搬旧的一篇里的那一行（两行一样）。行内图、一开始就展开的键整份拿过来了，不在这里。
+    private mutating func reuseRow(_ index: Int, from old: AgentTranscriptDocument, at oldIndex: Int) {
+        parts.append(old.parts[oldIndex])
+        spoken.append(old.spoken[oldIndex])
+        rowKeys.append(old.rowKeys[oldIndex])
+        for key in old.rowKeys[oldIndex] { keyRows[key] = index }
+        switch rows[index].entry {
+        case .item(let item):
+            itemSpans[item.id] = (index, nil)
+            bubbleWidths[item.id] = old.bubbleWidths[item.id]
+        case .tools(let group):
+            for item in group.items { itemSpans[item.id] = (index, old.itemSpans[item.id]?.range) }
         }
     }
 

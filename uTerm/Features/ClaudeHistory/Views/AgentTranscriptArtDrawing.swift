@@ -436,20 +436,59 @@ enum AgentTranscriptArtDrawing {
         }
     }
 
+    /// 一个图标：量尺寸时只要它多大（按名字、字号记着），画的时候才真的取图。打开一份长记录要给几百上千行量尺寸，
+    /// 每行都取一两张图占了量的一半时间，画出来的只有看得见的那几行。
+    private struct Icon {
+        let name: String
+        let pointSize: CGFloat
+        let weight: TranscriptFont.Weight
+        let color: TranscriptColor
+        let size: CGSize
+
+        private struct Key: Hashable {
+            let name: String
+            let pointSize: CGFloat
+            let weight: CGFloat
+        }
+
+        private static var sizes: [Key: CGSize] = [:]
+
+        /// 没有这个符号为 nil。
+        init?(_ name: String, size: CGFloat, weight: TranscriptFont.Weight, color: TranscriptColor) {
+            // iOS 上跟着「文字大小」缩放：按缩放过的字号记。
+            let key = Key(name: name, pointSize: TranscriptPlatform.scaled(size), weight: weight.rawValue)
+            if let known = Self.sizes[key] {
+                self.size = known
+            } else {
+                guard let image = TranscriptPlatform.symbol(name, size: size, weight: weight, color: color) else { return nil }
+                self.size = image.size
+                Self.sizes[key] = image.size
+            }
+            self.name = name
+            pointSize = size
+            self.weight = weight
+            self.color = color
+        }
+
+        func draw(in rect: CGRect) {
+            TranscriptPlatform.symbol(name, size: pointSize, weight: weight, color: color)?.draw(in: rect)
+        }
+    }
+
     /// 一行的几样东西，量和画共用。
     private struct Pieces {
         let kind: AgentTranscriptArt.Kind
-        var icon: TranscriptImage?
+        var icon: Icon?
         var title: NSAttributedString
         var subtitle: NSAttributedString?
         var badge: NSAttributedString?
         /// 行尾的淡字（聊天：「AI 已批准」「已跳过」）。
         var note: NSAttributedString?
         /// 箭头：可展开的行一直留着它的位置（量宽度时算进去），展开着或悬停时才画。
-        var chevron: TranscriptImage?
+        var chevron: Icon?
         var showsChevron = true
         /// 记录最上、最下那一行的警示符号（出错）。
-        var warningMark: TranscriptImage?
+        var warningMark: Icon?
         private var isNote = false
 
         init(art: AgentTranscriptArt, hovered: Bool = false) {
@@ -616,9 +655,8 @@ enum AgentTranscriptArtDrawing {
             }
         }
 
-        static func symbol(_ name: String, size: CGFloat, weight: TranscriptFont.Weight, color: TranscriptColor)
-            -> TranscriptImage? {
-            TranscriptPlatform.symbol(name, size: size, weight: weight, color: color)
+        static func symbol(_ name: String, size: CGFloat, weight: TranscriptFont.Weight, color: TranscriptColor) -> Icon? {
+            Icon(name, size: size, weight: weight, color: color)
         }
     }
 }

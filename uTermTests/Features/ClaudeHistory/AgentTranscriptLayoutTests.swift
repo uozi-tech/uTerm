@@ -75,7 +75,7 @@ final class AgentTranscriptLayoutTests: XCTestCase {
         XCTAssertEqual(AgentToolSymbol.systemImage(for: "Whatever"), "wrench.and.screwdriver")
     }
 
-    /// 增量重排（`updated`）和整份重排一样：末尾长了字、接上一条、接上的工具调用并进前一组、中间改了一条。
+    /// 增量重排（`update`）和整份重排一样：末尾长了字、接上一条、接上的工具调用并进前一组、中间改了一条。
     func testIncrementalUpdateMatchesFullLayout() {
         let base = [user("u1"), answer("a1"), call("t1"), call("t2"), user("u2"), answer("a2")]
         let cases: [([AgentTranscriptItem], Int)] = [
@@ -88,11 +88,11 @@ final class AgentTranscriptLayoutTests: XCTestCase {
         let old = AgentTranscriptLayout(items: base)
         for (items, changedFrom) in cases {
             let full = AgentTranscriptLayout(items: items)
-            let updated = old.updated(items: items, changedFrom: changedFrom)
-            XCTAssertEqual(updated.layout.rows, full.rows, "\(items.map(\.id))")
-            XCTAssertLessThanOrEqual(updated.firstRow, full.rows.count)
-            XCTAssertEqual(Array(updated.layout.rows.prefix(updated.firstRow)), Array(old.rows.prefix(updated.firstRow)),
-                           "重排之前的那些行不该变")
+            var updated = old
+            let firstRow = updated.update(items: items, changedFrom: changedFrom)
+            XCTAssertEqual(updated.rows, full.rows, "\(items.map(\.id))")
+            XCTAssertLessThanOrEqual(firstRow, full.rows.count)
+            XCTAssertEqual(Array(updated.rows.prefix(firstRow)), Array(old.rows.prefix(firstRow)), "重排之前的那些行不该变")
         }
     }
 }

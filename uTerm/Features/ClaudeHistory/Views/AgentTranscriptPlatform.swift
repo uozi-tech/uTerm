@@ -52,6 +52,15 @@ nonisolated enum TranscriptPlatform {
         #endif
     }
 
+    /// 图标的字号跟着「文字大小」缩放之后多大（Mac 不缩放）。
+    static func scaled(_ size: CGFloat) -> CGFloat {
+        #if canImport(AppKit)
+        size
+        #else
+        UIFontMetrics.default.scaledValue(for: size)
+        #endif
+    }
+
     /// 一个 SF Symbol，单色。
     static func symbol(_ name: String, size: CGFloat, weight: TranscriptFont.Weight, color: TranscriptColor) -> TranscriptImage? {
         #if canImport(AppKit)
@@ -59,8 +68,7 @@ nonisolated enum TranscriptPlatform {
             .applying(NSImage.SymbolConfiguration(paletteColors: [color]))
         return NSImage(systemSymbolName: name, accessibilityDescription: nil)?.withSymbolConfiguration(configuration)
         #else
-        let configuration = UIImage.SymbolConfiguration(pointSize: UIFontMetrics.default.scaledValue(for: size),
-                                                        weight: symbolWeight(weight))
+        let configuration = UIImage.SymbolConfiguration(pointSize: scaled(size), weight: symbolWeight(weight))
             .applying(UIImage.SymbolConfiguration(paletteColors: [color]))
         return UIImage(systemName: name, withConfiguration: configuration)
         #endif

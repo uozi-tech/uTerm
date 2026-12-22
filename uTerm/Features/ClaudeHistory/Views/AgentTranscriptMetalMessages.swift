@@ -210,16 +210,14 @@ private struct AgentTranscriptMetalRepresentable: TranscriptViewRepresentable {
                 transcriptID = id
                 self.items = items
                 // 只有末尾变了（流式、接上新消息）：前面那些行照旧，从变了的那一行起重排。
-                let layout: AgentTranscriptLayout
                 var unchangedRows = 0
-                if !isNew, !subagentsChanged, let old = self.layout, let changedFrom {
-                    let updated = old.updated(items: items, changedFrom: changedFrom) { transcript.isGroupable($0) }
-                    layout = updated.layout
-                    unchangedRows = updated.firstRow
+                if !isNew, !subagentsChanged, let changedFrom,
+                   let firstRow = self.layout?.update(items: items, changedFrom: changedFrom, isGroupable: { transcript.isGroupable($0) }) {
+                    unchangedRows = firstRow
                 } else {
-                    layout = AgentTranscriptLayout(items: items) { transcript.isGroupable($0) }
+                    self.layout = AgentTranscriptLayout(items: items) { transcript.isGroupable($0) }
                 }
-                self.layout = layout
+                guard let layout = self.layout else { return }
                 // 从命中处打开的：命中那一条在折起来的组里就先展开。
                 let revealsHit = isNew && highlightedItemID != nil
                 if revealsHit, let hit = highlightedItemID { _ = layout.reveal(hit, expanding: &expanded) }
@@ -228,10 +226,10 @@ private struct AgentTranscriptMetalRepresentable: TranscriptViewRepresentable {
                 // 接上了新消息、流式多了字、末尾那条换了样子：只换掉变了的那几行（第一行就变了的——往前加了一页——整篇换，
                 // 核心把读者看着的字留在原处）。
                 var handled = false
-                if !isNew, !subagentsChanged, var document, document.edges == edges {
-                    if let change = document.update(rows: layout.rows, unchangedBefore: unchangedRows) {
-                        if change.firstRow > 0 {
-                            self.document = document
+                if !isNew, !subagentsChanged, document?.edges == edges {
+                    if let firstRow = document?.firstChange(rows: layout.rows, unchangedBefore: unchangedRows) {
+                        // （整篇换的那条路要拿旧的一份对照，先别动它。）
+                        if firstRow > 0, let change = document?.update(rows: layout.rows, unchangedBefore: firstRow) {
                             view.replace(change.edit, announces: false)
                             // 停在底上的不用这一下：页面变高时宿主自己留在底上（`keepsEndOnGrowth`），流式时不在主线程上
                             // 每批画一帧。不在底上又要跟（刚发出一条）的才滚。
@@ -247,7 +245,8 @@ private struct AgentTranscriptMetalRepresentable: TranscriptViewRepresentable {
                 if !handled {
                     let document = AgentTranscriptDocument(rows: layout.rows, expanded: expanded, closed: closed,
                                                            labels: labels(for: transcript, in: view),
-                                                           subagents: subagentEntries(items, transcript: transcript), edges: edges)
+                                                           subagents: subagentEntries(items, transcript: transcript), edges: edges,
+                                                           reusing: isNew ? nil : self.document)
                     let keeping = isNew ? nil : self.document.flatMap { $0.anchor(whenBecoming: document) }
                     self.document = document
                     view.artLookup = { [weak self] address in self?.document?.art(forAddress: address) }
@@ -258,12 +257,10 @@ private struct AgentTranscriptMetalRepresentable: TranscriptViewRepresentable {
                 }
                 view.markedRange = highlightedItemID.flatMap { self.document?.range(ofItem: $0) }
                 if revealsHit, let range = view.markedRange { view.reveal(range) }
-            } else if var document, edges != document.edges {
-                let edits = document.setEdges(edges)
-                // 先换上新的文档：换掉那一段时宿主要按它查行内图（`prepareArt`）。
-                self.document = document
+            } else if let edits = document?.setEdges(edges), !edits.isEmpty {
+                // 文档已经是新的了：换掉那一段时宿主要按它查行内图（`prepareArt`）。
                 for edit in edits { view.replace(edit) }
-                view.markedRange = highlightedItemID.flatMap(document.range(ofItem:))
+                view.markedRange = highlightedItemID.flatMap { document?.range(ofItem: $0) }
             }
             refreshSlots(items, transcript: transcript)
             // 放在换好文档之后：从不要到要时宿主马上报一次，那时要按新文档换成行。
@@ -302,7 +299,7 @@ private struct AgentTranscriptMetalRepresentable: TranscriptViewRepresentable {
 
         /// 高亮这一条（nil = 不高亮了）；`scrolls`：命中那一条在折起来的组里就展开，再滚到视口中间。
         private func focus(on itemID: String?, scrolls: Bool) {
-            guard let view, var document else { return }
+            guard let view, document != nil else { return }
             guard let itemID else {
                 view.markedRange = nil
                 return
@@ -310,13 +307,12 @@ private struct AgentTranscriptMetalRepresentable: TranscriptViewRepresentable {
             if scrolls, let layout {
                 var opened: Set<String> = []
                 _ = layout.reveal(itemID, expanding: &opened)
-                for key in opened where !document.expanded.contains(key) {
-                    guard let edit = document.toggle(key) else { continue }
-                    self.document = document
+                for key in opened where document?.expanded.contains(key) == false {
+                    guard let edit = document?.toggle(key) else { continue }
                     view.replace(edit)
                 }
             }
-            view.markedRange = document.range(ofItem: itemID)
+            view.markedRange = document?.range(ofItem: itemID)
             if scrolls, let range = view.markedRange { view.reveal(range) }
         }
 
@@ -462,10 +458,9 @@ private struct AgentTranscriptMetalRepresentable: TranscriptViewRepresentable {
                 return
             }
             if transcript?.keyPressed(key) == true { return }
-            guard var document, let edit = document.toggle(key) else { return }
-            self.document = document
+            guard let edit = document?.toggle(key) else { return }
             view?.replace(edit)
-            view?.markedRange = highlightedItemID.flatMap(document.range(ofItem:))
+            view?.markedRange = highlightedItemID.flatMap { document?.range(ofItem: $0) }
         }
 
         func linkClicked(_ link: String) {

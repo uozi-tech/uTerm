@@ -54,9 +54,9 @@ nonisolated struct AgentTranscriptLayout: Sendable {
         var id: String { entry.id }
     }
 
-    let rows: [Row]
+    private(set) var rows: [Row]
     /// 每一行的第一条在 `items` 里是第几条（增量重排用）。
-    private let rowStarts: [Int]
+    private var rowStarts: [Int]
 
     /// - Parameter isGroupable: 这次工具调用能不能并进组。派出了子代理、找得到它记录的调用单独一行（入口要露在外面）。
     init(items: [AgentTranscriptItem], isGroupable: (AgentToolCall) -> Bool = { _ in true }) {
@@ -68,10 +68,10 @@ nonisolated struct AgentTranscriptLayout: Sendable {
     }
 
     /// 条目从第 `changedFrom` 条起变了（前面的一条没动）：前面那些行照旧，从变了的那一行（往回多退一行：接上来的
-    /// 工具调用可能并进前一组）起重排。返回的和整份重排的一样；`firstRow` 是从第几行起重排的。
-    /// 流式时只有末尾那条在长，这里花的时间跟着末尾走，不跟着整段对话。
-    func updated(items: [AgentTranscriptItem], changedFrom: Int,
-                 isGroupable: (AgentToolCall) -> Bool = { _ in true }) -> (layout: AgentTranscriptLayout, firstRow: Int) {
+    /// 工具调用可能并进前一组）起重排，改完和整份重排的一样。返回从第几行起重排的。
+    /// 流式时只有末尾那条在长，这里花的时间跟着末尾走，不跟着整段对话（所以是原地改：另出一份要把前面几千行都拷一遍）。
+    mutating func update(items: [AgentTranscriptItem], changedFrom: Int,
+                         isGroupable: (AgentToolCall) -> Bool = { _ in true }) -> Int {
         // 最后一个从 `changedFrom` 之前（含）起的行，再往回退一行。
         var low = 0, high = rowStarts.count - 1, found = -1
         while low <= high {
@@ -79,18 +79,16 @@ nonisolated struct AgentTranscriptLayout: Sendable {
             if rowStarts[mid] <= changedFrom { found = mid; low = mid + 1 } else { high = mid - 1 }
         }
         let firstRow = max(0, found - 1)
-        guard firstRow < rows.count else { return (AgentTranscriptLayout(items: items, isGroupable: isGroupable), 0) }
-        var newRows = Array(rows[..<firstRow])
-        var starts = Array(rowStarts[..<firstRow])
+        guard firstRow < rows.count else {
+            self = AgentTranscriptLayout(items: items, isGroupable: isGroupable)
+            return 0
+        }
         // 第一行之前还有不画的条目（用量）：它们变了也许变成了要画的，从头排。
-        Self.build(items, from: firstRow == 0 ? 0 : rowStarts[firstRow], into: &newRows, starts: &starts,
-                   isGroupable: isGroupable)
-        return (AgentTranscriptLayout(rows: newRows, rowStarts: starts), firstRow)
-    }
-
-    private init(rows: [Row], rowStarts: [Int]) {
-        self.rows = rows
-        self.rowStarts = rowStarts
+        let start = firstRow == 0 ? 0 : rowStarts[firstRow]
+        rows.removeSubrange(firstRow...)
+        rowStarts.removeSubrange(firstRow...)
+        Self.build(items, from: start, into: &rows, starts: &rowStarts, isGroupable: isGroupable)
+        return firstRow
     }
 
     /// 从第 `start` 条起排成行，接在 `rows` 后面（`rows` 里已有的是前面那些条目排成的）。

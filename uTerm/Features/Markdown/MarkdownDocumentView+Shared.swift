@@ -10,6 +10,11 @@ nonisolated enum MarkdownPendingScroll: Equatable {
     /// 源码里这一段，滚到视口中间。
     case reveal(Range<Int>)
 
+    fileprivate var isReveal: Bool {
+        if case .reveal = self { return true }
+        return false
+    }
+
     fileprivate var rank: Int {
         switch self {
         case .top: 0
@@ -33,7 +38,7 @@ extension MarkdownDocumentView {
     /// `keeping`：前面接了内容，原来的这个字节（接之前的第一行）起都没变。正停在页面最顶上时核心的约定是「顶还是顶」，
     /// 会跳到接上来的那一页的开头；给了它就按这一行把画面留在原处。
     func setMarkdown(_ markdown: String, isNewDocument: Bool, scrollsToEnd: Bool, keeping: Int? = nil) {
-        if !isNewDocument {
+        if !isNewDocument, centeredRange != nil || pendingScroll?.isReveal == true {
             // 同一篇换了内容（前面接了一页）：放在中间的那一段、要滚到的那一段按字节记的，跟着挪过去。
             let old = sourceText
             centeredRange = centeredRange.flatMap { MarkdownCoreHandle.remap($0, from: old, to: markdown) }

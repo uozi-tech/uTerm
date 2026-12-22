@@ -16,7 +16,20 @@ nonisolated enum ReadingFont {
     /// 可变字重轴 'wght'。
     private static let weightAxis = 0x7767_6874
 
-    static func nsFont(size: CGFloat, languages: [String] = Locale.preferredLanguages) -> NSFont {
+    /// 按界面语言、按字号存着的那一份：工具行量一次、画一次都要，现配一个（查后备字体在不在）比量字还慢。
+    /// 界面语言改了要重启 App，不用跟着变。
+    static func nsFont(size: CGFloat) -> NSFont {
+        fonts.withLockUnchecked { fonts in
+            if let font = fonts[size] { return font }
+            let font = nsFont(size: size, languages: Locale.preferredLanguages)
+            fonts[size] = font
+            return font
+        }
+    }
+
+    private static let fonts = OSAllocatedUnfairLock(uncheckedState: [CGFloat: NSFont]())
+
+    static func nsFont(size: CGFloat, languages: [String]) -> NSFont {
         let base = NSFont.systemFont(ofSize: size)
         var attributes: [NSFontDescriptor.AttributeName: Any] = [
             NSFontDescriptor.AttributeName(rawValue: kCTFontVariationAttribute as String): [weightAxis: weight],
@@ -28,17 +41,7 @@ nonisolated enum ReadingFont {
         return NSFont(descriptor: base.fontDescriptor.addingAttributes(attributes), size: size) ?? base
     }
 
-    /// 工具行每次重画都要，按字号存一份（界面语言改了要重启 App，不用跟着变）。
-    static func font(size: CGFloat) -> Font {
-        cache.withLock { fonts in
-            if let font = fonts[size] { return font }
-            let font = Font(nsFont(size: size) as CTFont)
-            fonts[size] = font
-            return font
-        }
-    }
-
-    private static let cache = OSAllocatedUnfairLock(initialState: [CGFloat: Font]())
+    static func font(size: CGFloat) -> Font { Font(nsFont(size: size) as CTFont) }
 
     /// 后备字体的顺序：界面语言在前（繁体中文用繁体字形），其余的跟在后面，韩文排最后（苹方没有谚文）。
     private static func cjkFaces(for languages: [String]) -> [String] {
