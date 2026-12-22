@@ -211,16 +211,69 @@ final class FilePreviewTabTests: XCTestCase {
     }
 
     /// 很长的日志：按行交给懒加载的列表，不整篇塞进一个 `Text`（几 MB 排版能卡好几秒）。
-    func testLongTextIsSplitIntoLines() async throws {
-        let count = MobileFilePreviewController.longTextLines + 1
+    /// 长日志：一行不少，一打开只排看得见的那一屏；短文本也是同一个视图。
+    func testLongTextKeepsEveryLineAndLaysOutOnlyTheVisiblePart() async throws {
+        let count = 20_001
         let log = (0..<count).map { "line \($0)" }.joined(separator: "\n")
         let phase = await MobileFilePreviewController.phase(for: Data(log.utf8), path: "/var/log/app.log")
-        guard case .loaded(.lines(let lines)) = phase else { return XCTFail("\(phase)") }
-        XCTAssertEqual(lines.count, count)
-        XCTAssertEqual(lines.last, "line \(count - 1)")
+        guard case .loaded(.text(let text, highlighted: nil)) = phase else { return XCTFail("\(phase)") }
+        XCTAssertEqual(text, log)
+
+        let view = FilePreviewTextUIView()
+        view.frame = CGRect(x: 0, y: 0, width: 390, height: 600)
+        view.show(text, highlighted: nil, font: .monospacedSystemFont(ofSize: 12.5, weight: .regular))
+        view.layoutIfNeeded()
+        XCTAssertEqual(view.text, log)
+        XCTAssertGreaterThan(view.contentSize.height, CGFloat(count) * 10, "整篇都滚得到")
+        let layout = try XCTUnwrap(view.textLayoutManager, "掉回 TextKit 1 就会整篇排版")
+        var laidOut = 0
+        layout.enumerateTextLayoutFragments(from: nil, options: []) { fragment in
+            if fragment.state == .layoutAvailable { laidOut += 1 }
+            return true
+        }
+        XCTAssertLessThan(laidOut, 1_000, "只排看得见的那一屏")
 
         let short = await MobileFilePreviewController.phase(for: Data("a\nb".utf8), path: "/srv/a.txt")
-        guard case .loaded(.text("a\nb", highlighted: nil)) = short else { return XCTFail("短文本照旧是一整段：\(short)") }
+        guard case .loaded(.text("a\nb", highlighted: nil)) = short else { return XCTFail("\(short)") }
+    }
+
+    /// 长行不折：内容宽到放得下最长的一行，横着滚。
+    func testLongLinesScrollSidewaysInsteadOfWrapping() {
+        let view = FilePreviewTextUIView()
+        view.frame = CGRect(x: 0, y: 0, width: 390, height: 600)
+        let font = UIFont.monospacedSystemFont(ofSize: 12.5, weight: .regular)
+        view.show((0..<200).map { "\($0) " + String(repeating: "x", count: 120) }.joined(separator: "\n"),
+                  highlighted: nil, font: font)
+        view.layoutIfNeeded()
+        XCTAssertGreaterThan(view.contentSize.width, 120 * 7)
+        var lines = 0
+        view.textLayoutManager?.enumerateTextLayoutFragments(from: nil, options: [.ensuresLayout]) { fragment in
+            lines += 1
+            XCTAssertEqual(fragment.textLineFragments.count, 1, "一行折成了几行")
+            return lines < 100
+        }
+        XCTAssertEqual(lines, 100)
+    }
+
+    /// 压缩成一行的 JSON：切成几段画，拷出来还是原样。滚到底看得见结尾。
+    func testOneHugeLineIsFoldedForDrawingButCopiesIntact() throws {
+        let font = UIFont.monospacedSystemFont(ofSize: 12.5, weight: .regular)
+        let json = "[" + (0..<4_000).map { "{\"id\":\($0),\"名\":\"😀\"}" }.joined(separator: ",") + "]"
+        let folded = FilePreviewTextUIView.foldingLongLines(NSAttributedString(string: json + "\nshort"), columns: 600)
+        let longest = folded.string.split(separator: "\n").map(\.utf16.count).max()
+        XCTAssertLessThanOrEqual(try XCTUnwrap(longest), 602)
+        XCTAssertEqual(FilePreviewTextUIView.unfolded(folded), json + "\nshort")
+
+        let view = FilePreviewTextUIView()
+        view.frame = CGRect(x: 0, y: 0, width: 390, height: 600)
+        view.show(json, highlighted: nil, font: font)
+        for _ in 0..<20 {
+            view.contentOffset = CGPoint(x: 0, y: max(0, view.contentSize.height - view.bounds.height))
+            view.layoutIfNeeded()
+        }
+        let end = try XCTUnwrap(view.position(from: view.endOfDocument, offset: -1))
+        let caret = view.caretRect(for: end)
+        XCTAssertTrue((view.bounds.minY...view.bounds.maxY).contains(caret.midY), "\(caret) 不在 \(view.bounds) 里")
     }
 
     /// 图片适应格子：大图缩小到格子里（等比），格子还没量出来时按原尺寸。

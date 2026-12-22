@@ -33,13 +33,12 @@ final class FilePreviewTab: Identifiable {
 @MainActor
 @Observable
 final class MobileFilePreviewController {
-    nonisolated enum Content: Sendable {
+    /// `@unchecked`：`NSAttributedString` 没有标 `Sendable`，这里的一份建好之后不再改。
+    nonisolated enum Content: @unchecked Sendable {
         case image(UIImage)
         case markdown(String)
         /// `highlighted`：认得语言的源码 / 配置文件高亮后的样子（`MSyntaxHighlight`），认不得或太大时为 nil。
-        case text(String, highlighted: AttributedString?)
-        /// 长文本（超过 `longTextLines` 行）：按行懒加载着画。整篇塞进一个 `Text` 的话，几 MB 的日志排版就要卡好几秒。
-        case lines([String])
+        case text(String, highlighted: NSAttributedString?)
     }
 
     nonisolated enum Phase: Sendable {
@@ -48,9 +47,7 @@ final class MobileFilePreviewController {
         case failed(String)
     }
 
-    /// 超过这么多行就按行懒加载（`Content.lines`），短的仍是一整个 `Text`（能跨行选中拷贝）。
-    nonisolated static let longTextLines = 2_000
-    /// 高亮的上限（UTF-16 长度）：再长的整篇高亮成一个 `Text`，排版太慢。按行懒加载的长文本不高亮。
+    /// 高亮的上限（UTF-16 长度）：再长的切词太慢，也占内存。
     nonisolated static let maximumHighlightedLength = 512 * 1024
 
     /// 预览的上限：手机内存吃不消几十 MB 的图，文本这么大也没法看。
@@ -211,20 +208,17 @@ final class MobileFilePreviewController {
                 return .failed(String(localized: "检测到二进制内容，不支持预览。"))
             }
             if TerminalFilePreviewKind.of(path: path) == .markdown { return .loaded(.markdown(text)) }
-            let lines = text.split(separator: "\n", omittingEmptySubsequences: false)
-            guard lines.count > longTextLines else { return .loaded(.text(text, highlighted: highlighted(text, path: path))) }
-            return .loaded(.lines(lines.map(String.init)))
+            return .loaded(.text(text, highlighted: highlighted(text, path: path)))
         }
     }
 }
 
 extension MobileFilePreviewController {
     /// 按路径认出语言（同 Mac 预览区：`LanguageDetector`）就高亮；纯文本、太长的不高亮。
-    nonisolated static func highlighted(_ text: String, path: String) -> AttributedString? {
+    nonisolated static func highlighted(_ text: String, path: String) -> NSAttributedString? {
         guard case .code(let language) = LanguageDetector.kind(forPath: path),
               (text as NSString).length <= maximumHighlightedLength else { return nil }
-        let highlighted = MSyntaxHighlight.attributed(text, language: language)
-        return highlighted.runs.contains(where: { $0.foregroundColor != nil }) ? highlighted : nil
+        return MSyntaxHighlight.platformAttributed(text, language: language)
     }
 }
 
@@ -282,30 +276,9 @@ struct FilePreviewSessionBody: View {
                                  return MarkdownPicture(image: cgImage)
                              })
         case .loaded(.text(let text, let highlighted)):
-            ScrollView([.vertical, .horizontal]) {
-                Group {
-                    if let highlighted { Text(highlighted) } else { Text(verbatim: text) }
-                }
-                .font(M.mono(12.5)).foregroundStyle(M.text)
-                .textSelection(.enabled)
-                .fixedSize(horizontal: true, vertical: false)
-                .padding(16)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            }
-        case .loaded(.lines(let lines)):
-            // 行数不变（一次读取的结果），按下标做身份没问题；只排得到的那几行。
-            ScrollView([.vertical, .horizontal]) {
-                LazyVStack(alignment: .leading, spacing: 0) {
-                    ForEach(lines.indices, id: \.self) { index in
-                        Text(verbatim: lines[index].isEmpty ? " " : lines[index])
-                            .font(M.mono(12.5)).foregroundStyle(M.text)
-                            .textSelection(.enabled)
-                            .fixedSize(horizontal: true, vertical: false)
-                    }
-                }
-                .padding(16)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            }
+            // 滚到底时最后几行从安全区底下过，留白由文本视图按安全区补。
+            FilePreviewTextView(text: text, highlighted: highlighted, font: M.uiMono(12.5))
+                .ignoresSafeArea(.container, edges: .mSessionBody)
         }
     }
 }

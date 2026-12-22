@@ -12,6 +12,14 @@ final class MobileSyntaxHighlightTests: XCTestCase {
         }
     }
 
+    private func coloredPieces(_ text: NSAttributedString) -> [String] {
+        var pieces: [String] = []
+        text.enumerateAttribute(.foregroundColor, in: NSRange(location: 0, length: text.length)) { color, range, _ in
+            if color != nil { pieces.append((text.string as NSString).substring(with: range)) }
+        }
+        return pieces
+    }
+
     /// 查询文件在 grammar 包的资源 bundle 里：iOS 包里也得找得到，不然只剩内置的四色查询。
     func test_grammarsLoadInsideTheIOSBundle() {
         for language in ["swift", "go", "typescript", "json", "bash", "markdown",
@@ -57,6 +65,7 @@ final class MobileSyntaxHighlightTests: XCTestCase {
             return XCTFail(".env 应当高亮")
         }
         XCTAssertTrue(coloredPieces(highlighted).contains("DATABASE_URL"))
+        XCTAssertEqual(highlighted.string, String(decoding: env, as: UTF8.self))
 
         guard case .loaded(.text(_, nil)) =
                 await MobileFilePreviewController.phase(for: Data("hello\n".utf8), path: "/tmp/notes.txt") else {

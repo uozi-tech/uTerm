@@ -30,17 +30,29 @@ nonisolated enum MSyntaxHighlight {
         return result
     }
 
+    /// 给 UIKit 文本视图用的同一份结果。一处都没上色（认不得的语言、纯文本）时返回 nil。
+    static func platformAttributed(_ code: String, language: String) -> NSAttributedString? {
+        let result = NSMutableAttributedString(string: code)
+        var isColored = false
+        for run in SyntaxHighlightRuns.runs(SyntaxTokenizer.tokens(in: code, language: language), length: result.length) {
+            guard let color = platformColors[run.role] else { continue }
+            result.addAttribute(.foregroundColor, value: color, range: run.range)
+            isColored = true
+        }
+        return isColored ? NSAttributedString(attributedString: result) : nil
+    }
+
     static func color(for role: SyntaxColorRole) -> Color? {
         colors[role]
     }
 
-    private static let colors: [SyntaxColorRole: Color] = {
-        var table: [SyntaxColorRole: Color] = [:]
+    private static let colors = platformColors.mapValues { Color(uiColor: $0) }
+
+    private static let platformColors: [SyntaxColorRole: UIColor] = {
+        var table: [SyntaxColorRole: UIColor] = [:]
         for role in SyntaxColorRole.allCases where role != .other {
             let (dark, light) = role.hex
-            table[role] = Color(uiColor: UIColor { traits in
-                rgb(traits.userInterfaceStyle == .dark ? dark : light)
-            })
+            table[role] = UIColor { traits in rgb(traits.userInterfaceStyle == .dark ? dark : light) }
         }
         return table
     }()
