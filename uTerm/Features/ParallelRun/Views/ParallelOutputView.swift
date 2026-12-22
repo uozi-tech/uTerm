@@ -1,3 +1,4 @@
+#if canImport(AppKit)
 import AppKit
 import SwiftUI
 import UDesignKit
@@ -267,3 +268,4 @@ final class ParallelOutputTextView: NSTextView {
         return pasteboard.setString(text, forType: .string)
     }
 }
+#endif

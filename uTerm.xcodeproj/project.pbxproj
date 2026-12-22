@@ -331,7 +331,6 @@
 				Features/ParallelRun/ParallelRunWindowID.swift,
 				Features/ParallelRun/Views/ParallelAgentView.swift,
 				Features/ParallelRun/Views/ParallelHostKeyCard.swift,
-				Features/ParallelRun/Views/ParallelOutputView.swift,
 				Features/ParallelRun/Views/ParallelRunChrome.swift,
 				Features/ParallelRun/Views/ParallelRunWindowView.swift,
 				Features/ParallelRun/Views/ParallelShellGrid.swift,
@@ -586,7 +585,6 @@
 				Shared/Views/ConnectionStatusBadge.swift,
 				Shared/Views/HostKeyPromptView.swift,
 				Shared/Views/HostKeySheet.swift,
-				Shared/Views/HostPickerList.swift,
 			);
 			target = 10C0DE0000000000000000A1 /* uTermMobile */;
 		};

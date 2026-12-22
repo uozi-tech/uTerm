@@ -1,3 +1,4 @@
+#if canImport(AppKit)
 import AppKit
 import SwiftUI
 import UDesignKit
@@ -448,3 +449,4 @@ final class HostPickerCell: NSView {
         return true
     }
 }
+#endif
