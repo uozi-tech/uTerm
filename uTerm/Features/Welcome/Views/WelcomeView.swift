@@ -40,6 +40,7 @@ struct WelcomeView: View {
     private var startupBehaviorRaw: String = StartupBehavior.welcome.rawValue
 
     @State private var filter = ServerFilter()
+    @State private var hostIndex = HostSearchIndex()
     /// 初值只在 `init` 里给（声明处再写一个初值时以声明处为准，画廊摆的初始窗格会被丢掉）。
     @State private var pane: WelcomePane
     @State private var formRoute: FormRoute?
@@ -88,7 +89,7 @@ struct WelcomeView: View {
     /// 跳板机现在是「引用一台已有服务器」（`jumpHost` 指向真实 profile），被引用者
     /// 本身仍是正常服务器，应保持可见 —— 故不再隐藏被引用的 profile。
     private var visibleProfiles: [ServerProfile] {
-        filter.apply(to: displayProfiles)
+        filter.apply(to: hostIndex.entries(for: displayProfiles))
     }
 
     private var canReorderVisibleProfiles: Bool {
@@ -111,9 +112,9 @@ struct WelcomeView: View {
         return true
     }
 
-    private var existingGroups: [String] { ServerGrouping.existingNames(displayProfiles) }
-
     var body: some View {
+        // 去重要读每台的 id：一次 body 只取一次，往下传。
+        let hosts = displayProfiles
         VStack(spacing: 0) {
             WelcomeTitleBar()
             WelcomeToolbar(
@@ -126,7 +127,8 @@ struct WelcomeView: View {
                 // 欢迎窗口整窗一块卡面色（不用「灰画布 + 白卡」：标题栏、工具栏、侧栏全坐在
                 // 灰画布上时整窗一半是灰的，用户要求去灰）。区块只用同底色的 1pt 线分：
                 // 工具栏下一条横线，侧栏 | 主机列表 | 详情两条竖线。
-                WelcomeSidebar(profiles: displayProfiles,
+                WelcomeSidebar(profiles: hosts,
+                               index: hostIndex,
                                filter: $filter,
                                pane: $pane,
                                draggingProfileID: $draggingProfileID,
@@ -134,7 +136,7 @@ struct WelcomeView: View {
                                onDropProfileToGroup: moveProfileToGroup)
                     .frame(width: 224)
                     .overlay(alignment: .trailing) { Rectangle().fill(UD.border).frame(width: 1) }
-                bodyContent
+                bodyContent(hosts)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
@@ -225,25 +227,26 @@ struct WelcomeView: View {
     }
 
     @ViewBuilder
-    private var bodyContent: some View {
+    private func bodyContent(_ hosts: [ServerProfile]) -> some View {
         if pane == .quickCommands {
-            QuickCommandList(hosts: displayProfiles, runner: quickCommandRunner)
+            QuickCommandList(hosts: hosts, runner: quickCommandRunner)
         } else if pane == .remoteMacs {
             RemoteMacsPane()
         } else if pane == .providers {
             ProviderPane()
         } else if pane == .vpns {
             VPNPane()
-        } else if displayProfiles.isEmpty {
+        } else if hosts.isEmpty {
             EmptyServersState(onNewServer: { formRoute = .new })
         } else {
-            ServerList(profiles: visibleProfiles,
+            let entries = hostIndex.entries(for: hosts)
+            ServerList(profiles: filter.apply(to: entries),
                        query: filter.query,
                        selectedID: $selectedProfileID,
                        draggingProfileID: $draggingProfileID,
                        onOpen: { openServer($0) },
                        onContextAction: handleContextAction,
-                       existingGroups: existingGroups,
+                       existingGroups: ServerGrouping.existingNames(in: entries),
                        groupColors: ServerGroupTint.colors(for: groups),
                        rowDragEnabled: canDragVisibleProfiles,
                        reorderEnabled: canReorderVisibleProfiles,

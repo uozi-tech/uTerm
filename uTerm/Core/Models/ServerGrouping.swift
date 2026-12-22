@@ -77,10 +77,15 @@ enum ServerGrouping {
 
     /// 主机里出现过的非空分组名：去重 + 本地化升序（表单与右键菜单里的「已有分组」候选）。
     static func existingNames(_ profiles: [ServerProfile]) -> [String] {
-        Set(profiles.compactMap { p -> String? in
-            let group = p.group ?? ""
-            return group.isEmpty ? nil : group
-        }).sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+        sortedNames(profiles.lazy.map { $0.group ?? "" })
+    }
+
+    static func existingNames(in entries: [HostSearchIndex.Entry]) -> [String] {
+        sortedNames(entries.lazy.map(\.group))
+    }
+
+    private static func sortedNames(_ groups: some Sequence<String>) -> [String] {
+        Set(groups).subtracting([""]).sorted { $0.localizedStandardCompare($1) == .orderedAscending }
     }
 
     /// 最近连接：有 `lastConnectedAt` 的按时间倒序，最多 `limit` 条。

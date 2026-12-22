@@ -44,6 +44,9 @@ nonisolated struct CommandPaletteItem: Identifiable {
     let hint: String          // 右侧提示，如「连接」「⌘N」「打开」「↵」
     let group: String?        // 二级分组名（本版本不渲染，预留）
     let run: @MainActor () -> Void
+    /// 折叠过大小写与变音的名称、说明，每次击键拿它们比。随条目建一次。
+    let foldedTitle: String
+    let foldedDetail: String
 
     init(id: String, kind: CommandPaletteKind, title: String, detail: String,
          hint: String, group: String? = nil, run: @escaping @MainActor () -> Void) {
@@ -54,6 +57,13 @@ nonisolated struct CommandPaletteItem: Identifiable {
         self.hint = hint
         self.group = group
         self.run = run
+        foldedTitle = Self.folded(title)
+        foldedDetail = Self.folded(detail)
+    }
+
+    /// 与 `localizedStandardContains` 同一套规则：忽略大小写与变音，按当前语言。
+    static func folded(_ text: String) -> String {
+        text.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: .current)
     }
 }
 
@@ -66,17 +76,14 @@ nonisolated struct CommandPaletteSection: Identifiable {
 }
 
 /// 子串过滤：query 为空（或纯空白）→ 不显示建议；否则 title/detail/kind 任一含 query 即保留。
-/// 用 localizedStandardContains（忽略大小写与变音，同 HighlightedText 的高亮规则）。复刻设计稿 filterCommands。
+/// 忽略大小写与变音（同 HighlightedText 的高亮规则）。复刻设计稿 filterCommands。
 nonisolated func filterCommandPalette(_ items: [CommandPaletteItem],
                                       query: String) -> [CommandPaletteItem] {
-    let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
+    let q = CommandPaletteItem.folded(query.trimmingCharacters(in: .whitespacesAndNewlines))
     guard !q.isEmpty else { return [] }
     // kind.rawValue（英文：host/command/file/setting）也参与匹配：power-user 可直接键入类型名筛选。
-    return items.filter {
-        $0.title.localizedStandardContains(q) ||
-        $0.detail.localizedStandardContains(q) ||
-        $0.kind.rawValue.localizedStandardContains(q)
-    }
+    let kinds = Set(CommandPaletteKind.allCases.filter { $0.rawValue.contains(q) })
+    return items.filter { kinds.contains($0.kind) || $0.foldedTitle.contains(q) || $0.foldedDetail.contains(q) }
 }
 
 /// 按 kind.order 分组：只产出存在的组，组内保持输入顺序。复刻设计稿 groupResults。

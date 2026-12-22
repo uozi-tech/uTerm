@@ -219,6 +219,9 @@ struct PaletteGroupHit: Identifiable {
 final class PaletteMemo {
     private var key: Key?
     private var cached = PaletteResults()
+    /// 每台主机可搜的字段折叠好拼成一串（换行隔开），一次搜索里反复用。每次从空搜索词开始打字、或条数变了都重抄，
+    /// 所以别处改了名字最多旧到这次搜索清空。
+    private var hostHaystacks: [String] = []
 
     private struct Key: Equatable {
         let query: String
@@ -234,23 +237,33 @@ final class PaletteMemo {
         let k = Key(query: query, hosts: hosts.count, commands: commands.count,
                     keys: keys.count, groups: groups.count)
         if k == key { return cached }
-        let out = Self.compute(query: query, hosts: hosts, commands: commands,
-                               keys: keys, groups: groups)
+        if !query.isEmpty, (key?.query ?? "").isEmpty || key?.hosts != hosts.count {
+            hostHaystacks = hosts.map { host in
+                Self.folded([host.name, host.host, host.username, host.group ?? ""].joined(separator: "\n"))
+            }
+        }
+        let out = compute(query: query, hosts: hosts, commands: commands, keys: keys, groups: groups)
         key = k
         cached = out
         return out
     }
 
+    /// 与 `localizedStandardContains` 同一套规则：忽略大小写与变音，按当前语言。
+    private static func folded(_ text: String) -> String {
+        text.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: .current)
+    }
+
     /// 四张表各扫**一遍**；分组的「台数」复用共享的一趟过实现
     /// （改前是 `hosts.filter { $0.group == name }.count`，逐组扫全表）。
-    private static func compute(query: String,
-                                hosts: [ServerProfile], commands: [QuickCommand],
-                                keys: [SSHKey], groups: [ServerGroup]) -> PaletteResults {
+    private func compute(query: String,
+                         hosts: [ServerProfile], commands: [QuickCommand],
+                         keys: [SSHKey], groups: [ServerGroup]) -> PaletteResults {
         // 忽略大小写、变音，按区域规则（「cafe」能搜到「Café」）。
         func hit(_ s: String) -> Bool { query.isEmpty || s.localizedStandardContains(query) }
 
         var out = PaletteResults()
-        out.hosts = hosts.filter { hit($0.name) || hit($0.host) || hit($0.username) || hit($0.group ?? "") }
+        let needle = Self.folded(query)
+        out.hosts = needle.isEmpty ? hosts : zip(hosts, hostHaystacks).filter { $1.contains(needle) }.map(\.0)
         out.commands = commands.filter { hit($0.name) || hit($0.command) || hit($0.intent) }
         out.keys = keys.filter { hit($0.name) || hit($0.comment) }
         let hitGroups = groups.filter { hit($0.name) }

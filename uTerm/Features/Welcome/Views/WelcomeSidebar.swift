@@ -200,6 +200,8 @@ nonisolated struct WelcomeSidebarProfileDropTarget: Equatable {
 
 struct WelcomeSidebar: View {
     let profiles: [ServerProfile]
+    /// 计数要读的主机字段。欢迎页和主机列表共用同一份；单独挂侧栏时自己建一份。
+    var index = HostSearchIndex()
     @Binding var filter: ServerFilter
     @Binding var pane: WelcomePane
     @Binding var draggingProfileID: UUID?
@@ -237,7 +239,7 @@ struct WelcomeSidebar: View {
         let sortedGroups = self.sortedGroups
         // 这一行的成本模型见 `ServerFilter.counts` 的注释：改前它一行就要 50ms
         // （2000 台 / 60 组），而 body 每次击键与每按一次 ↑↓ 都重跑。
-        let counts = ServerFilter.counts(for: profiles, query: filter.query)
+        let counts = ServerFilter.counts(in: index.entries(for: profiles), query: filter.query)
         let pinnedCount = counts[.pinned] ?? 0
         let recentCount = counts[.recent] ?? 0
         let totalCount = counts[.allHosts] ?? 0

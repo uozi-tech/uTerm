@@ -21,8 +21,10 @@ final class RemoteEntryFilter {
     private var cachedSource: [RemoteEntry]?
     private var cachedQuery = ""
     private var cachedResult: [RemoteEntry] = []
-    /// `cachedResult` 的 id → 条目索引，懒建：只有真去查选中项时才付这一次 O(n)。
-    private var cachedIndex: [RemoteEntry.ID: RemoteEntry]?
+    /// 上次按 id 找到的条目（`cachedResult` 里的）。一次 body 会问好几遍同一个。
+    private var cachedEntry: (id: RemoteEntry.ID, entry: RemoteEntry?)?
+    /// `cachedSource` 各名字折叠过大小写与变音的样子，第一次筛选时建，之后每个字只剩子串查找。
+    private var foldedNames: [String]?
 
     /// 命中缓存的次数 / 真正重算的次数。闸门用（「一次 body 只重算一遍」）。
     private(set) var recomputeCount = 0
@@ -33,14 +35,24 @@ final class RemoteEntryFilter {
             return cachedResult
         }
         recomputeCount += 1
-        let result = query.isEmpty
-            ? source
-            : source.filter { $0.name.localizedStandardContains(query) }  // 忽略大小写与变音，同 HighlightedText
+        if cachedSource != source { foldedNames = nil }
         cachedSource = source
         cachedQuery = query
-        cachedResult = result
-        cachedIndex = nil
-        return result
+        cachedResult = query.isEmpty ? source : filtered(source, query: query)
+        cachedEntry = nil
+        return cachedResult
+    }
+
+    private func filtered(_ source: [RemoteEntry], query: String) -> [RemoteEntry] {
+        let names = foldedNames ?? source.map { Self.folded($0.name) }
+        foldedNames = names
+        let needle = Self.folded(query)
+        return zip(source, names).filter { $1.contains(needle) }.map(\.0)
+    }
+
+    /// 与 `localizedStandardContains` 同一套规则：忽略大小写与变音（同 HighlightedText），按当前语言。
+    private static func folded(_ text: String) -> String {
+        text.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: .current)
     }
 
     /// 在**过滤后的**列表里按 id 找条目。选中项被筛掉时返回 nil —— 与原先
@@ -48,10 +60,10 @@ final class RemoteEntryFilter {
     func entry(id: RemoteEntry.ID?, in source: [RemoteEntry], query: String) -> RemoteEntry? {
         guard let id else { return nil }
         _ = apply(source, query: query)
-        if cachedIndex == nil {
-            cachedIndex = Dictionary(cachedResult.map { ($0.id, $0) },
-                                     uniquingKeysWith: { first, _ in first })
-        }
-        return cachedIndex?[id]
+        if let cachedEntry, cachedEntry.id == id { return cachedEntry.entry }
+        // 直接比名字的字节：`RemoteEntry.id` 每取一次都要拷一份名字，上万条建一张索引就是几十毫秒。
+        let entry = cachedResult.first { $0.name.utf8.elementsEqual(id.utf8) }
+        cachedEntry = (id, entry)
+        return entry
     }
 }

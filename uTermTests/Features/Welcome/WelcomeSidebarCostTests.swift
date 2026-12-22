@@ -202,9 +202,12 @@ final class WelcomeSidebarCostTests: XCTestCase {
         @Bindable var box: FilterBox
         @State private var pane: WelcomePane = .hosts
         @State private var draggingProfileID: UUID?
+        /// 与 `WelcomeView` 一样跨 body 存着。
+        @State private var index = HostSearchIndex()
 
         var body: some View {
             WelcomeSidebar(profiles: profiles,
+                           index: index,
                            filter: $box.filter,
                            pane: $pane,
                            draggingProfileID: $draggingProfileID,
