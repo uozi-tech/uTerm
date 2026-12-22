@@ -34,11 +34,31 @@
 6. **存着的大结构体要原地改**：`if var document = self.document { document.update(…) }` 时手里有两份，每个数组、字典都整个拷一遍；写成 `document?.update(…)`。会话记录流式每批因此从跟着整篇走变成只跟末尾走（`TranscriptUpdateCostTests`）。
 7. **读数看 `-O`**：测试包默认是 `-Onone`，Swift 侧的占比会失真。另开一个 DerivedData、`build-for-testing` 时加 `SWIFT_OPTIMIZATION_LEVEL=-O` 编一份量（Debug 配置不变，`@testable` 照用）。
 
+8. **可增长的 `TextField(axis: .vertical)` 和 `TextEditor` 每按一键都跟全文长度走**：把整篇在绑定和文本存储之间来回对、整篇量高。换 `PlainTextEditor`（`NSTextView` / `UITextView`，量高只排开头几行）。一键的主线程 CPU（`NativeSurfaceCostTests` / `NativeSurfaceCostProbeTests`）：
+
+   | 已有文字 | macOS TextEditor | macOS TextField | macOS 原生 | iOS TextField | iOS TextEditor | iOS 原生（输入框 / 文本框） |
+   |---|---|---|---|---|---|---|
+   | 10 KB | 20 ms | 24 ms | 7–9 ms | 24 ms | 17 ms | 5 / 8 ms |
+   | 100 KB | 101 ms | 118 ms | 16 ms | 216 ms | 105 ms | 6 / 9 ms |
+
+9. **一直往末尾接、贴着底看的输出用 TextKit 1**：TextKit 2 每接一行要把视口重排几遍，还会去查拼写、认链接（`NSTextCheckingOperation`）。并行执行 24 台 × 1200 行，一拍 p50：懒栈 11.4 ms、TextKit 2 47 ms、TextKit 1 加共用写入节拍（`ParallelOutputPump`，每帧最多 5 ms）1.9 ms；10 秒里收到的心跳 361 → 736 拍。iOS 的四格网格也一样：每来一批就写的 `UITextView` 占主线程 54%，比懒栈的 42% 还差；攒成至多 50 ms 写一次后 24–29%。
+10. **不滚的 `UITextView` 会给每一行建一个视图**（1200 行的格子几千个），`NSTextView` 不会。iOS 的长输出让文本视图自己滚。
+11. **SwiftData 属性别在每次更新里按行读**：`profiles.map(\.id)` 2000 台就是几毫秒，`ForEach` 自己还要读几遍。行身份用对象身份（`ObjectIdentifier`），搜索与计数读 `HostSearchIndex` 存着的值。欢迎页主机列表只改了行身份、再在条数变时换掉整叠懒栈（`.id(profiles.count)`，不逐条对增删），2000 台按一下 ↓ 18.3 → 9.0 ms，换筛选最慢一次 364–380 → 24–29 ms。
+12. **搜索先折叠再 `contains`**：`localizedStandardContains` / `localizedCaseInsensitiveContains` 逐条调用，比对一份折叠好的字符串做子串查找贵几倍。
+13. **`TimelineView(.periodic)` 不看内容变没变**：并行执行的计时每 0.1 秒让整条进度栏重排，跑着占主线程一成、跑完也不停；换成自己走表的 `NSView` 后跑着 0.4%。
+
+14. **半透明的字别交给 `NSTextField` 画**：暗夜下 `UD.text4`（38% 的白）画出来像 60%，和旁边 SwiftUI 的字对不上；在 `draw(_:)` 里自己画，或用 `NSTextView`，深浅一致。
+
+15. **iOS 等高卡片只建看得见的（`MCardWindow`）**：首页以前 120 台以内全建、以上懒加载。现在首次打开与台数无关：100 台 304 → 95–105 ms，120 台 408 → 96–107 ms；滚一步 120 台 10.6 → 5.9–8.1 ms。卡片上的长按菜单由网格统一挂，每张卡各挂一个时滚一步多 3 ms。
+16. **自己另起的宿主要转交整份环境**：先把会变的键读一遍（`forHosting`），不然变了不会再更新；`colorScheme` 用宿主自己的（`MHostedContent`），照抄外层的话切换深浅色后字停在旧颜色上。
+
 ### 已用数据证伪的路（别重走）
+- **iOS 并行执行窄屏列表换文本视图**（2026-12-22）：格高随输出，给高度要先把整格排一遍，第一次翻到 2400 行的格子 165ms（懒栈中位数 ~30ms）；每 100 行切一块放进懒栈，外面那层懒栈的估高和它来回打架，`layoutIfNeeded` 停不下来。
+- **主机列表、文件表、工作区文件树换 `NSTableView` 托管 SwiftUI 行**（2026-12-22）：文件表按一下 ↓ 14–16 ms，换了不变，挂载从 15 变 27 ms。主机列表换了是快一倍，但把行身份改便宜之后懒栈一样快（见第 11 条），挂载 4 ms 对 17 ms；而且每行一个宿主，滚动时的悬停事件不稳定（`WelcomeServerListHoverGateTests`），环境也得自己转交。
 - **分组外层无条件换 `LazyVStack`**：小规模真档（10 组 / 50 行）p95 反从 2.00ms 飙到 15.41ms（故保留 `lazyRowThreshold = 120`）。
 - **只换懒栈不做「悬停才建」**：把成本从挂载搬到滚动时现建行，200 条档超预算 0% → 20%。
 - **传输浮层行去 `Button` / 进度写加第二层节流**：`LazyVStack` 与源头 4Hz emitter 已压住，二次节流属于死代码且破坏同步测试。
-- **Shell 网格贴底替代方案**：`scrollTo(edge: .bottom)`、`.defaultScrollAnchor`、行戳 `.equatable()`、50 行分块等均无法把极端档压进 8.33ms，终局只有自绘终端面（C 档）。
+- **Shell 网格留在 SwiftUI 里修**：`scrollTo(edge: .bottom)`、`.defaultScrollAnchor`、行戳 `.equatable()`、50 行分块等均无法把极端档压进 8.33ms（已换 `ParallelOutputView`，见上面第 9 条）。
 
 ## 3. 探针纪律（P1–P12：踩到就会得出假读数）
 
@@ -54,9 +74,7 @@
 
 ## 4. 仍开着的未决账（按当前代码有效项）
 
-- **并行执行 · Shell 网格**：极端档仍超 8.33ms，是唯一判定终局为自绘终端面（C 档）的视图。
-- **欢迎页**：左侧栏 2000 台 / 60 组击键 ~21ms（非 lazy 分组 `ForEach`、`WelcomeSidebarNav.shortcutHint` 线性查找、11 个零尺寸快捷键按钮）；`WelcomeView.existingGroups` 每次 body 扫全表（~1.17ms）。
-- **⌘K 命令面板**：2202 项击键 ~7.1ms（可预算小写化 title/detail 或移出主线程）。
-- **SFTP 文件表 / 传输浮层**：5 标签同时挂载、筛选击键 ~52ms；传输进度写入整表失效与浮层 `rows` 每 body 排序（高并发调大时需重估）。
-- **端口转发列表**：单主机异常规则行仍退回逐行 `.onHover`；全局 1000 行档剩 4.5% 帧越线（单行 `UDToggle` + 徽标本体开销）。
-- **其他低优项**：`UDesignKit` 19 处通用 `.onHover`、Agent 面板冷挂载 0.9–1.3s 未拆项计时、历史下拉仅列最近 50 条。
+- **欢迎页左侧栏**：2000 台 / 60 组击键 ~15ms（10 组 ~5ms）：剩下的是非 lazy 的分组 `ForEach` 和每组一行的快捷键按钮，跟组数走。
+- **⌘K 命令面板**：2202 项击键 ~7.2ms，剩下的是合并、分组（`groupCommandPaletteByMatchPriority`）。
+- **SFTP 文件表**：5 标签同时挂载 75ms；20000 条目筛选第一键 ~89ms（建折叠名字和换掉整屏的行），之后 16–31ms。传输进度写入整表失效与浮层 `rows` 每 body 排序（高并发调大时需重估）。
+- **iOS 并行执行窄屏列表**：仍是懒栈。跨格一跳 p50 ~30ms、跟每格行数无关，但 1200 / 2400 行时偶尔有一跳 0.4–2 秒。
