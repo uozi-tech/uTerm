@@ -149,14 +149,15 @@ struct ServerList: View {
     }
 
     var body: some View {
+        let selected = selectedProfile
         // 两栏的宽度和行的密度都由这一栏的总宽算出来（`ServerListLayout.detailWidth` / `ServerRowDensity`），
         // 不让 `HStack` 自己去压：它压的是行尾的时间和分组标签。
         GeometryReader { geometry in
             let detailWidth = ServerListLayout.detailWidth(available: geometry.size.width)
-            let listWidth = geometry.size.width - (selectedProfile == nil ? 0 : detailWidth)
+            let listWidth = geometry.size.width - (selected == nil ? 0 : detailWidth)
             HStack(spacing: 0) {
-                listColumn(density: .fitting(listWidth: listWidth))
-                if let selected = selectedProfile {
+                listColumn(density: .fitting(listWidth: listWidth), selected: selected)
+                if let selected {
                     HostDetailPanel(profile: selected,
                                     groupColor: ServerGroupTint.color(for: selected.group, colors: groupColors),
                                     width: detailWidth,
@@ -172,21 +173,21 @@ struct ServerList: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(UD.panel)
         .onAppear { selectFirstIfNeeded() }
-        .onChange(of: profiles.map(\.id)) { _, _ in selectFirstIfNeeded() }
+        .onChange(of: profiles.map(\.listIdentity)) { _, _ in selectFirstIfNeeded() }
     }
 
     @ViewBuilder
-    private func listColumn(density: ServerRowDensity) -> some View {
+    private func listColumn(density: ServerRowDensity, selected: ServerProfile?) -> some View {
         if profiles.isEmpty {
             noMatchState
         } else {
             ScrollViewReader { proxy in
                 ScrollView {
                     LazyVStack(spacing: ServerListLayout.rowSpacing) {
-                        ForEach(profiles) { profile in
+                        ForEach(profiles, id: \.listIdentity) { profile in
                             ServerRow(profile: profile,
                                       query: query,
-                                      isSelected: selectedID == profile.id,
+                                      isSelected: profile === selected,
                                       groupColor: ServerGroupTint.color(for: profile.group, colors: groupColors),
                                       density: density,
                                       onTap: { selectedID = profile.id },
@@ -196,7 +197,6 @@ struct ServerList: View {
                                       },
                                       rowHover: rowHover)
                                 .equatable()
-                                .id(profile.id)
                                 .modifier(ServerRowDragModifier(
                                     dragEnabled: rowDragEnabled,
                                     reorderEnabled: reorderEnabled,
@@ -207,6 +207,9 @@ struct ServerList: View {
                                 .contextMenu { contextMenu(for: profile) }
                         }
                     }
+                    // 换了筛选、增删了主机：整叠重建，只建看得见的几行。逐条对出两千条的增删要两百多毫秒。
+                    // 拖动排序不改条数，照旧逐行挪。
+                    .id(profiles.count)
                     // 整列表一个透明点击层：第一下按下就选中（零等待），第二下连接。
                     // 行里不能挂 `onTapGesture(count: 2) + onTapGesture` —— SwiftUI
                     // 要等满系统双击间隔才发单击（见 `ClickSelectActivate.swift`）。
@@ -278,7 +281,7 @@ struct ServerList: View {
                 // 结构判据（落点、NSView 数、文档高对行数）+ 同轮两臂比值，
                 // 绝对毫秒只打印。真要再往下，要动的是 2000 行档 `scrollTo` 那 2.2 倍，
                 // 不是这 0.12 秒补间。
-                .onChange(of: selectedID) { _, id in
+                .onChange(of: selected?.listIdentity) { _, id in
                     guard scrollsSelectionIntoView, let id else { return }
                     withAnimation(.easeInOut(duration: 0.12)) { proxy.scrollTo(id) }
                 }
@@ -410,4 +413,9 @@ private struct ServerRowReorderDropDelegate: AppKitDropDelegate {
         draggingProfileID = nil
         return true
     }
+}
+
+private extension ServerProfile {
+    /// 行的身份。`id` 是 SwiftData 属性，每次更新 `ForEach` 要把全部主机的身份读几遍，2000 台就是几百毫秒。
+    var listIdentity: ObjectIdentifier { ObjectIdentifier(self) }
 }
