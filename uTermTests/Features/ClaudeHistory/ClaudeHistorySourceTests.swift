@@ -172,6 +172,78 @@ final class ClaudeHistorySourceTests: XCTestCase {
         XCTAssertEqual(reads.count, 2)
         XCTAssertEqual(reads.last?.offset, 0)
     }
+
+    // MARK: Agent 自己起的会话
+
+    /// 2026-12-22 实测：Claude 在一次对话里用 Bash 加伪终端起真的 `claude` 复现问题，留下的记录和人开的一模一样
+    /// （`entrypoint: cli`、`promptSource: typed`），列表里多出几行没见过的会话。
+    private static let probePrompt = "Use the Read tool on these 3 files in parallel, then reply only ok: "
+        + "/private/tmp/claude-501/s/123456789012/scratchpad/1-live.png "
+        + "/private/tmp/claude-501/s/123456789012/scratchpad/2-after-replay.png "
+        + "/private/tmp/claude-501/s/123456789012/scratchpad/3-after-click.png"
+
+    /// `last-prompt` 行照 Claude Code 的写法截到 200 个字符加省略号。
+    private func lastPrompt(_ text: String) -> String {
+        ClaudeFixture.lastPrompt(text.count > 200 ? String(text.prefix(200)) + "…" : text)
+    }
+
+    private func metadata(of lines: [String]) async throws -> (AgentHistorySessionMetadata, reads: Int) {
+        let sftp = await makeSFTP(files: [(ClaudeFixture.sessionID, ClaudeFixture.file(lines), Date())])
+        let source = ClaudeHistorySource(provider: sftp)
+        let projects = try await source.projects()
+        let sessions = try await source.sessions(in: try XCTUnwrap(projects.first { $0.id == self.project }))
+        let metadata = try await source.metadata(for: try XCTUnwrap(sessions.first))
+        return (metadata, await sftp.rangeReads.count)
+    }
+
+    func testSessionLaunchedByAnAgentIsNotListed() async throws {
+        // 读过的图片夹在中间：开头那句提问不在末尾那一块里。
+        var lines = [ClaudeFixture.userText(Self.probePrompt)]
+        for index in 0..<3000 { lines.append(ClaudeFixture.noise(index)) }
+        lines += [ClaudeFixture.assistant(ClaudeFixture.textBlock("ok")), ClaudeFixture.aiTitle("Screenshot files read check"),
+                  lastPrompt(Self.probePrompt)]
+        let (metadata, reads) = try await metadata(of: lines)
+        XCTAssertFalse(metadata.isListed)
+        XCTAssertEqual(reads, 2)
+    }
+
+    func testAgentLaunchedSessionIsListedOnceSomeoneCarriesOn() async throws {
+        let (metadata, _) = try await metadata(of: [
+            ClaudeFixture.userText(Self.probePrompt), ClaudeFixture.assistant(ClaudeFixture.textBlock("ok")),
+            ClaudeFixture.userText("接着把结论写下来", uuid: "u-2"), lastPrompt("接着把结论写下来"),
+        ])
+        XCTAssertTrue(metadata.isListed)
+    }
+
+    func testMentioningAScratchpadLaterKeepsTheSessionListed() async throws {
+        let (metadata, _) = try await metadata(of: [
+            ClaudeFixture.userText("看看登录为什么失败"), ClaudeFixture.assistant(ClaudeFixture.textBlock("好")),
+            ClaudeFixture.userText(Self.probePrompt, uuid: "u-2"), lastPrompt(Self.probePrompt),
+        ])
+        XCTAssertTrue(metadata.isListed)
+    }
+
+    func testPastedImagePathIsNotAScratchpad() async throws {
+        // 粘贴图片时 Claude Code 自己写进提问里的路径，也在它的临时目录下。
+        let prompt = "[Image #1] 这里不对 [Image: source: /private/tmp/claude-501/-Users-me-demo/0b0e5f3a/images/1.png]"
+        let (metadata, reads) = try await metadata(of: [
+            ClaudeFixture.userText(prompt), ClaudeFixture.assistant(ClaudeFixture.textBlock("好")), lastPrompt(prompt),
+        ])
+        XCTAssertTrue(metadata.isListed)
+        XCTAssertEqual(reads, 1)
+    }
+
+    func testSubagentRecordsInTheProjectDirectoryAreNotSessions() async throws {
+        // 老版本 Claude Code 把子代理的记录直接放在项目目录里，不在 `<会话 ID>/subagents/` 下。
+        let agent = ClaudeFixture.file([ClaudeFixture.sidechainUser("去查一下", agentID: "a1b2c3d"),
+                                        ClaudeFixture.sidechainAssistant(ClaudeFixture.textBlock("查到了"), agentID: "a1b2c3d")])
+        let sftp = await makeSFTP(files: [("agent-a1b2c3d", agent, Date()),
+                                          (ClaudeFixture.sessionID, ClaudeFixture.file([ClaudeFixture.userText("hi")]), Date())])
+        let source = ClaudeHistorySource(provider: sftp)
+        let projects = try await source.projects()
+        let sessions = try await source.sessions(in: try XCTUnwrap(projects.first { $0.id == self.project }))
+        XCTAssertEqual(sessions.map(\.sessionID), [ClaudeFixture.sessionID])
+    }
 }
 
 @MainActor

@@ -14,8 +14,9 @@ import SQLite3
 ///
 /// 不进 SwiftData / CloudKit，不依赖 AppKit / UIKit，macOS 与 iOS 共用。
 nonisolated final class AgentHistoryIndexStore: @unchecked Sendable {
-    /// 数据库结构版本（`PRAGMA user_version`）。表结构有不兼容变更时加一，旧库自动重建。
-    static let schemaVersion: Int32 = 1
+    /// 数据库结构版本（`PRAGMA user_version`）。表结构有不兼容变更、或者哪些会话要列的规则变了时加一，旧库自动重建
+    ///（没变的记录不会重读，旧库里存着的 `is_listed` 会一直用下去）。2：不列 Agent 自己起的会话。
+    static let schemaVersion: Int32 = 2
     /// 磁盘上最多保留多少台主机的索引库；超出时按最近使用顺序删掉最旧的。
     static let capacity = 8
 

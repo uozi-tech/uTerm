@@ -37,6 +37,8 @@ nonisolated struct ClaudeSessionScan: Equatable, Sendable {
     var lastPrompt: String?
     /// 块里最后一句用户输入的文字（去掉系统注入之后）。标题行都没有时用它。
     var lastUserText: String?
+    /// 块里第一句用户输入的文字。这一块从文件开头读起时就是开场那句。
+    var firstUserText: String?
     /// `cwd` 与 `relocatedCwd`，按先后。
     var directories: [String] = []
     var gitBranch: String?
@@ -81,6 +83,7 @@ nonisolated struct ClaudeSessionScan: Equatable, Sendable {
                     switch item.kind {
                     case .userText(let text):
                         scan.lastUserText = text
+                        if scan.firstUserText == nil { scan.firstUserText = text }
                         scan.hasConversation = true
                     case .assistantText, .toolCall:
                         scan.hasConversation = true
@@ -147,6 +150,7 @@ nonisolated struct ClaudeSessionScan: Equatable, Sendable {
         result.aiTitle = aiTitle ?? other.aiTitle
         result.lastPrompt = lastPrompt ?? other.lastPrompt
         result.lastUserText = lastUserText ?? other.lastUserText
+        result.firstUserText = other.firstUserText ?? firstUserText
         result.directories = other.directories + directories
         result.gitBranch = gitBranch ?? other.gitBranch
         result.version = version ?? other.version
@@ -174,6 +178,27 @@ nonisolated struct ClaudeSessionScan: Equatable, Sendable {
         let collapsed = text.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }
             .filter { !$0.isEmpty }.joined(separator: " ")
         return collapsed.count > limit ? String(collapsed.prefix(limit)) + "…" : collapsed
+    }
+}
+
+/// Agent 自己起的会话：Claude 在一次对话里用命令行另开一个 `claude` 试东西，不是人开的。
+///
+/// 正常情况下这样起的 `claude` 不留记录（它从 `CLAUDE_CODE_CHILD_SESSION` 认出自己）。起的时候把这个环境变量去掉了，
+/// 留下的记录就和人开的一模一样：`entrypoint` 是 `cli`，`promptSource` 是 `typed`，`history.jsonl` 里也有，没有一个字段说是谁起的。
+/// 能认的是开场那句：里面有 Claude 给自己用的临时目录（`…/claude-<uid>/…/scratchpad/…`），而且之后没人接着聊。
+/// 2026-12-22 实测本机 182 份命令行会话：符合的 3 份全是 Agent 起的，人开的一份都没有。
+nonisolated enum ClaudeAgentLaunch {
+    /// 粘贴的图片也在 `claude-<uid>` 下（`…/images/1.png`），所以一定要有 `scratchpad` 这一级。
+    static func mentionsScratchpad(_ text: String) -> Bool {
+        text.range(of: #"/claude-\d+/([^\s/]+/)+scratchpad(/|\b)"#, options: .regularExpression) != nil
+    }
+
+    /// 开场那句就是最后那句（没人接着聊）。`lastPrompt` 是 `last-prompt` 行里的：换行换成了空格，超过 200 个字符的截断加「…」。
+    static func isOnlyPrompt(_ opening: String, lastPrompt: String) -> Bool {
+        func squeezed(_ text: String) -> String { text.filter { !$0.isWhitespace } }
+        var last = squeezed(lastPrompt)
+        if last.hasSuffix("…") { last.removeLast() }
+        return !last.isEmpty && squeezed(opening).hasPrefix(last)
     }
 }
 

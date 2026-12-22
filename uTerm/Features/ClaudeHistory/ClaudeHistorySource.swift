@@ -99,7 +99,9 @@ actor ClaudeHistorySource: AgentHistorySource {
             AppLogger.debug("历史会话：Claude Code 有一个项目目录列出来是空的", category: AgentHistoryLog.category)
         }
         var files: [AgentHistorySessionFile] = []
-        for entry in entries where !entry.isDirectory && entry.name.hasSuffix(".jsonl") {
+        // `agent-<ID>.jsonl` 是子代理的记录：老版本直接放在项目目录里，不是会话。
+        for entry in entries where !entry.isDirectory && entry.name.hasSuffix(".jsonl")
+            && Self.subagentID(fromFileName: entry.name) == nil {
             let path = project.path + "/" + entry.name
             var size = entry.size
             var modified = entry.modifiedAt
@@ -234,7 +236,7 @@ actor ClaudeHistorySource: AgentHistorySource {
         if scan.directories.isEmpty, let directory = known?.lastDirectory { scan.directories = [directory] }
         if let head = parts.head { scan = scan.merged(withEarlier: head) }
         if readsIndex { transcripts[file.path] = ClaudeTranscriptState(size: file.size, position: parts.position, scan: scan.bounded()) }
-        let metadata = makeMetadata(for: file, scan: scan)
+        let metadata = try await makeMetadata(for: file, scan: scan)
         cache[file.cacheKey] = metadata
         return metadata
     }
@@ -251,19 +253,21 @@ actor ClaudeHistorySource: AgentHistorySource {
             return nil
         }
         transcripts[file.path] = grown
-        return makeMetadata(for: file, scan: grown.scan)
+        return try await makeMetadata(for: file, scan: grown.scan)
     }
 
     /// 读到的会话信息 → 列表一行（顺带记下标题行与目录，见 `names`）。
-    private func makeMetadata(for file: AgentHistorySessionFile, scan: ClaudeSessionScan) -> AgentHistorySessionMetadata {
+    private func makeMetadata(for file: AgentHistorySessionFile, scan: ClaudeSessionScan) async throws -> AgentHistorySessionMetadata {
         names[file.path] = ClaudeSessionNames(size: file.size, customTitle: scan.customTitle, aiTitle: scan.aiTitle,
                                               lastPrompt: scan.lastPrompt, lastDirectory: scan.directories.last)
         let candidates = Array(scan.directories.reversed())
         // 整份都读过了却没有一句对话（只敲过 `/exit` 之类）的不列：点开也什么都没有。
         let isEmpty = file.size <= UInt64(Self.tailBytes) && !scan.hasConversation
+        var isListed = scan.origin.isListed && !isEmpty
+        if isListed { isListed = try await !isLaunchedByAgent(file, scan: scan) }
         return AgentHistorySessionMetadata(
             title: scan.title,
-            isListed: scan.origin.isListed && !isEmpty,
+            isListed: isListed,
             lastDirectory: candidates.first,
             resumeDirectory: ClaudeProjectPath.resumeDirectory(projectName: file.project.id, candidates: candidates)
                 ?? file.project.directory,
@@ -271,6 +275,16 @@ actor ClaudeHistorySource: AgentHistorySource {
             // 最后一条消息的时间；读到的那几块里一条消息都没有才退回最后一个带时间的行。
             lastActivity: scan.lastMessageTimestamp ?? scan.lastTimestamp,
             continuedIn: scan.continuedIn)
+    }
+
+    /// Agent 自己起的会话（见 `ClaudeAgentLaunch`）。最后那句提问里有 Claude 的临时目录才再读一次开头，别的不多读。
+    /// 开头那一块里没找到开场那句的当作人开的：错藏一份比多列一份更糟。
+    private func isLaunchedByAgent(_ file: AgentHistorySessionFile, scan: ClaudeSessionScan) async throws -> Bool {
+        guard let last = scan.lastPrompt ?? scan.lastUserText, ClaudeAgentLaunch.mentionsScratchpad(last) else { return false }
+        let length = Int(min(file.size, UInt64(Self.tailBytes)))
+        let head = try await provider.readRange(file.path, offset: 0, length: length)
+        let opening = ClaudeSessionScan.scan(head, dropsLeadingPartial: false, dropsTrailingPartial: UInt64(length) < file.size).firstUserText
+        return opening.map { ClaudeAgentLaunch.isOnlyPrompt($0, lastPrompt: last) } ?? false
     }
 
     /// 读末尾一块；来源没定下来再从开头往后读几块。
