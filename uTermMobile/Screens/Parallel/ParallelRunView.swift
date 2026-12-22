@@ -741,7 +741,10 @@ struct ParShellPane: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             header
-            if fillsCell {
+            if fillsCell, !state.hostKeyUntrusted {
+                // 右边比左边多 7：字和右边距之间还空着一个标记列的间距。底下多 9：贴底时最后一行下面的空。
+                ParOutputView(lines: state.lines, accent: accent, inset: UIEdgeInsets(top: 9, left: 12, bottom: 18, right: 19))
+            } else if fillsCell {
                 // 格内贴底跟随：进格、来新行都滚到最后一行。`defaultScrollAnchor(.bottom)`
                 // 在懒栈里实测不跟（内容高是估的），所以显式 scrollTo 底部哨兵。
                 ScrollViewReader { proxy in

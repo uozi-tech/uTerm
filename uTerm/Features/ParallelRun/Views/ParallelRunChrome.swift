@@ -208,11 +208,7 @@ struct ParallelBroadcastBar: View {
                 .foregroundStyle(UD.text2)
             statDot(color: UD.success, text: String(localized: "\(okCount) 成功"))
             if failedCount > 0 { statDot(color: UD.danger, text: String(localized: "\(failedCount) 失败")) }
-            TimelineView(.periodic(from: startedAt, by: 0.1)) { ctx in
-                let end = finishedAt ?? ctx.date
-                Text(UFormat.duration(seconds: max(0, end.timeIntervalSince(startedAt))))
-                    .foregroundStyle(UD.text4)
-            }
+            ElapsedTimeLabel(startedAt: startedAt, finishedAt: finishedAt)
         }
         .font(.system(size: 11.5, design: .monospaced))
         .fixedSize()
@@ -222,6 +218,98 @@ struct ParallelBroadcastBar: View {
         HStack(spacing: 5) {
             Circle().fill(color).frame(width: 6, height: 6)
             Text(text).foregroundStyle(color)
+        }
+    }
+}
+
+/// 已经跑了多久，运行中每 0.1 秒走一格，跑完就停。
+///
+/// 数字画在一个 `NSView` 里，自己走表：`TimelineView` 每走一格都让整条进度栏重新排版，光这一个数字就占主线程一成
+///（数字见 `docs/scroll-perf-findings.md`），跑完了也不停。
+private struct ElapsedTimeLabel: View {
+    let startedAt: Date
+    let finishedAt: Date?
+    /// 位数变了才让 SwiftUI 重新量宽。
+    @State private var length = 0
+
+    var body: some View {
+        Label(startedAt: startedAt, finishedAt: finishedAt, length: length) { length = $0 }
+    }
+
+    private struct Label: NSViewRepresentable {
+        let startedAt: Date
+        let finishedAt: Date?
+        let length: Int
+        let onLengthChange: (Int) -> Void
+
+        func makeNSView(context: Context) -> Field { Field() }
+
+        func updateNSView(_ field: Field, context: Context) {
+            field.onLengthChange = onLengthChange
+            field.show(from: startedAt, to: finishedAt)
+        }
+
+        func sizeThatFits(_ proposal: ProposedViewSize, nsView: Field, context: Context) -> CGSize? {
+            nsView.textSize
+        }
+    }
+
+    /// 不用 `NSTextField`：它画半透明的字比 SwiftUI 重（暗夜下 38% 的白看着像 60%）。
+    private final class Field: NSView {
+        private static let attributes: [NSAttributedString.Key: Any] = [
+            .font: NSFont.monospacedSystemFont(ofSize: 11.5, weight: .regular), .foregroundColor: NSColor(UD.text4)
+        ]
+        private var text = ""
+        var onLengthChange: (Int) -> Void = { _ in }
+        private var span: (start: Date, end: Date?) = (.now, nil)
+        private var timer: Timer?
+
+        /// 高度取整，和 SwiftUI `Text` 排在同一条基线上。
+        var textSize: CGSize {
+            let size = (text as NSString).size(withAttributes: Self.attributes)
+            return CGSize(width: size.width.rounded(.up), height: size.height.rounded(.up))
+        }
+
+        override var isFlipped: Bool { true }
+        override func draw(_ dirtyRect: NSRect) { (text as NSString).draw(at: .zero, withAttributes: Self.attributes) }
+        override func isAccessibilityElement() -> Bool { true }
+        override func accessibilityRole() -> NSAccessibility.Role? { .staticText }
+        override func accessibilityValue() -> Any? { text }
+
+        func show(from start: Date, to end: Date?) {
+            span = (start, end)
+            tick()
+            schedule()
+        }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            schedule()
+        }
+
+        private func schedule() {
+            guard window != nil, span.end == nil else {
+                timer?.invalidate()
+                timer = nil
+                return
+            }
+            guard timer == nil else { return }
+            let timer = Timer(timeInterval: 0.1, repeats: true) { [weak self] _ in
+                MainActor.assumeIsolated { self?.tick() }
+            }
+            RunLoop.main.add(timer, forMode: .common)
+            self.timer = timer
+        }
+
+        private func tick() {
+            let next = UFormat.duration(seconds: max(0, (span.end ?? .now).timeIntervalSince(span.start)))
+            guard next != text else { return }
+            let resized = next.count != text.count
+            text = next
+            needsDisplay = true
+            guard resized else { return }
+            // 可能正在一次视图更新里，放到下一轮再改状态。
+            Task { @MainActor [weak self] in self?.onLengthChange(next.count) }
         }
     }
 }

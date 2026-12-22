@@ -331,6 +331,7 @@
 				Features/ParallelRun/ParallelRunWindowID.swift,
 				Features/ParallelRun/Views/ParallelAgentView.swift,
 				Features/ParallelRun/Views/ParallelHostKeyCard.swift,
+				Features/ParallelRun/Views/ParallelOutputView.swift,
 				Features/ParallelRun/Views/ParallelRunChrome.swift,
 				Features/ParallelRun/Views/ParallelRunWindowView.swift,
 				Features/ParallelRun/Views/ParallelShellGrid.swift,

@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import UDesignKit
 import XCTest
 @testable import uTerm
 
@@ -415,7 +416,7 @@ final class ParallelRunScrollCostTests: XCTestCase {
         case off
     }
 
-    /// 生产窗格的「拆件版」：把跟随方式 / 可选中方式 / 行戳门控三层拆开各量一次。
+    /// 换成 `ParallelOutputView`（`NSTextView`）之前生产窗格的「拆件版」：把跟随方式 / 可选中方式 / 行戳门控三层拆开各量一次。
     /// **它不是修法本身**——定位到之后修法要落回 `ParallelShellGrid.swift`，
     /// 再用上面的生产探针做前→后。
     private struct VariantGrid: View {
@@ -497,9 +498,19 @@ final class ParallelRunScrollCostTests: XCTestCase {
         }
 
         @ViewBuilder
+        private static func prefix(_ kind: ParallelTermLine.Kind) -> some View {
+            switch kind {
+            case .cmd: Text("$").foregroundStyle(UD.accentInk)
+            case .ok:  Text("✓").foregroundStyle(UD.success)
+            case .err: Text("✕").foregroundStyle(UD.danger)
+            case .out: Text(" ").foregroundStyle(.clear)
+            }
+        }
+
+        @ViewBuilder
         private func row(_ line: ParallelTermLine) -> some View {
             HStack(alignment: .top, spacing: 7) {
-                ParTermLinesView.prefix(line.kind)
+                Self.prefix(line.kind)
                 Group {
                     if selection == .perLine {
                         Text(line.text).textSelection(.enabled)
@@ -520,7 +531,7 @@ final class ParallelRunScrollCostTests: XCTestCase {
                     LazyVStack(alignment: .leading, spacing: 1) {
                         ForEach(state.lines) { row($0) }
                         if bottomInsideLazy {
-                            RunningCaret().padding(.top, 1)
+                            RoundedRectangle(cornerRadius: 1).fill(UD.accentInk).frame(width: 7, height: 13).padding(.top, 1)
                             Color.clear.frame(height: 1).id("shell-bottom")
                         }
                     }

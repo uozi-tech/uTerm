@@ -264,7 +264,7 @@ struct ParallelAILane: View {
             .buttonStyle(.udPlain)
 
             if rawOpen {
-                ParTermLinesView(lines: state.lines)
+                ParallelOutputView(lines: state.lines, sizing: .fitsContent)
                     .padding(EdgeInsets(top: 9, leading: 11, bottom: 9, trailing: 11))
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .background { RoundedRectangle(cornerRadius: 8, style: .continuous).fill(ParTermSurface.bg) }
