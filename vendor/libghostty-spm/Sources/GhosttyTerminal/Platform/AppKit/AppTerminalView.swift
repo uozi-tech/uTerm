@@ -7,28 +7,31 @@
 
 #if !canImport(UIKit) && canImport(AppKit)
     import AppKit
+    import CoreGraphics
     import DisplayLink
+    import Foundation
     import GhosttyKit
+    import Metal
+    import QuartzCore
 
     @MainActor
     open class AppTerminalView: NSView {
         let core = TerminalSurfaceCoordinator()
-        var metalLayer: CAMetalLayer?
-        var inputHandler: TerminalKeyEventHandler?
+        lazy var inputHandler = TerminalKeyEventHandler(view: self)
 
-        // Grouped view state, one struct per concern — same convention as
-        // the UIKit twin: each state type is defined in the extension file
-        // that owns the behavior (+Input, +Lifecycle); the storage lives
-        // here because extensions cannot add stored properties.
-        var keyEcho: KeyEchoState = .init()
-        var pointer: PointerSelectionState = .init()
-        var focusBridge: FocusBridgeState = .init()
-        var drop: DropState = .init()
-        var directTouch: DirectTouchState = .init()
+        var markedTextState = TerminalMarkedTextState()
+        var accumulatedTexts: [String]?
+        var lastPerformKeyEvent: TimeInterval?
+        var pointer = PointerSelectionState()
+        var focusBridge = FocusBridgeState()
+        var directTouch = DirectTouchState()
         /// uTerm 本地补丁：宿主放掉了 surface（`uTermReleaseSurface()`），回窗口、布局都不自己重建。
         var uTermSurfaceReleased = false
         /// uTerm 本地补丁：把所在显示器报给引擎的记录（见 AppTerminalView+DisplayID.swift）。
-        var displayReport: DisplayReportState = .init()
+        var displayReport = DisplayReportState()
+
+        /// Whether files (paths, staged images) drop here; true by default.
+        public var acceptsFileDrops = true
 
         open weak var delegate: (any TerminalSurfaceViewDelegate)? {
             get { core.delegate }
@@ -50,9 +53,7 @@
         }
 
         /// Adjusts this surface's resize coalescing window without rebuilding
-        /// it. Overrides `TerminalSurfaceOptions.resizeThrottleMilliseconds`,
-        /// which is the declarative home for the same policy and the one every
-        /// platform can reach; pass `nil` to fall back to it.
+        /// it; pass `nil` to fall back to `TerminalSurfaceOptions.resizeThrottleMilliseconds`.
         open func setResizeThrottle(milliseconds: Double?) {
             core.resizeThrottleInterval = milliseconds.map { max(0, $0) / 1000 }
         }
@@ -82,12 +83,9 @@
             metal.isOpaque = false
             metal.backgroundColor = NSColor.clear.cgColor
             layer = metal
-            metalLayer = metal
-            layer?.backgroundColor = NSColor.clear.cgColor
 
-            inputHandler = TerminalKeyEventHandler(view: self)
             setupTrackingArea()
-            setupDropInput()
+            registerForDraggedTypes(Self.dropTypes)
             setupDirectTouchInput()
 
             // uTerm 本地补丁：放掉 surface 期间不算挂着（不自己重建）。
@@ -100,12 +98,8 @@
             // `wakeupDefersSyncDraw`：手指在触控屏上拖着或滑行时，引擎 wakeup 的 tick 不 refresh（欠着，停下后补）。
             // Mac 上 wakeup 本来就不同步重画（`wakeupDrawsSynchronously`），所以这里多出来的只有「不 refresh」；
             // 没有触控屏的 Mac 上 `directTouchIsScrolling` 恒为 false，行为不变。
-            core.wakeupDefersSyncDraw = { [weak self] in
-                self?.directTouchIsScrolling ?? false
-            }
-            core.scaleFactor = { [weak self] in
-                self?.currentScaleFactor() ?? 2.0
-            }
+            core.wakeupDefersSyncDraw = { [weak self] in self?.directTouchIsScrolling ?? false }
+            core.scaleFactor = { [weak self] in self?.currentScaleFactor() ?? 2.0 }
             core.viewSize = { [weak self] in
                 guard let self else { return (0, 0) }
                 return (bounds.width, bounds.height)
@@ -119,31 +113,18 @@
                     ),
                 )
             }
-            core.onMetricsUpdate = { [weak self] in
-                self?.updateMetalLayerMetrics()
-            }
-            core.onPostRender = { [weak self] in
-                self?.enforceMetalLayerScale()
-            }
+            core.onMetricsUpdate = { [weak self] in self?.updateMetalLayerMetrics() }
+            core.onPostRender = { [weak self] in self?.enforceMetalLayerScale() }
         }
 
-        /// Upstream's rule: Copy is offered whenever ghostty has a selection.
-        /// A cached drag rect went stale on scroll and select_all, and the
-        /// quicklook-word test misses whitespace inside a selection.
+        /// Offers Copy whenever Ghostty has a selection (matching upstream).
         open func selectionMenuPoint(at point: CGPoint) -> CGPoint? {
-            guard surface?.hasSelection() == true else {
-                TerminalDebugLog.log(
-                    .input,
-                    "selection menu miss point=\(selectionPointDescription(point))",
-                )
-                return nil
-            }
-
+            let hasSelection = surface?.hasSelection() == true
             TerminalDebugLog.log(
                 .input,
-                "selection menu hit point=\(selectionPointDescription(point))",
+                "selection menu \(hasSelection ? "hit" : "miss") point=\(String(format: "%.2fx%.2f", point.x, point.y))",
             )
-            return point
+            return hasSelection ? point : nil
         }
 
         open func selectionContextMenu() -> NSMenu {
@@ -160,21 +141,23 @@
 
         @discardableResult
         open func copySelectedTextToPasteboard() -> Bool {
-            guard surface?.hasSelection() == true else {
-                return false
-            }
-            guard surface?.performBindingAction("copy_to_clipboard") == true else {
-                return false
-            }
-            TerminalDebugLog.log(
-                .input,
-                "selection copied to clipboard",
-            )
+            guard surface?.hasSelection() == true,
+                  surface?.performBindingAction("copy_to_clipboard") == true
+            else { return false }
+            TerminalDebugLog.log(.input, "selection copied to clipboard")
             return true
         }
 
-        private func selectionPointDescription(_ point: CGPoint) -> String {
-            "\(String(format: "%.2f", point.x))x\(String(format: "%.2f", point.y))"
+        /// Renders the view into an image via `cacheDisplay`. Best-effort on
+        /// AppKit: a Metal layer's presented frame may not be included.
+        public func snapshotImage() -> NSImage? {
+            guard bounds.width > 0, bounds.height > 0,
+                  let representation = bitmapImageRepForCachingDisplay(in: bounds)
+            else { return nil }
+            cacheDisplay(in: bounds, to: representation)
+            let image = NSImage(size: bounds.size)
+            image.addRepresentation(representation)
+            return image
         }
 
         deinit {

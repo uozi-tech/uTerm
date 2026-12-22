@@ -9,7 +9,7 @@ import Foundation
 /// `engine_version` 一字不差——`TerminalEngineLockTests` 读那份清单来核，忘了改会失败。步骤见 `vendor/libghostty-spm/UTERM-PATCHES.md`。
 nonisolated enum TerminalEngineVersion {
     /// Ghostty 提交 + 引擎补丁的最大编号 + 快照格式的修订号。
-    static let current = "ghostty-4344d66f+p0027/snapshot-1"
+    static let current = "ghostty-e92100b9+p0027/snapshot-1"
 
     /// 快照和后一个版本互认的旧版本：旧版本 → 新版本。
     ///
@@ -18,9 +18,9 @@ nonisolated enum TerminalEngineVersion {
     /// 提交、快照修订号加了一，都不能记**（宁可走回放流也别拿另一种格式去解）。每一条都要能一路走到 `current`，
     /// 键和值的 Ghostty 提交、快照修订号必须相同（`TerminalEngineLockTests` 核这两条）。
     ///
-    /// 2026-12-04 换了 Ghostty 提交（`56de3f0f` → `4344d66f`，上游 libghostty-spm `2.2.2026113001`），之前的
-    /// `56de3f0f+p0024`–`+p0027` 都不再互认：这一段 Ghostty 动了 `src/terminal`（快照恢复留着任意列的待换行、IL/DL 搬行时
-    /// 留着软换行与提示符标记）和字宽（带肤色的 emoji 算两格）。旧版本存的检查点走回放流接回；远控镜像对着旧引擎改发回放流。
+    /// 2026-12-22 换了 Ghostty 提交（`4344d66f` → `e92100b9`，上游 libghostty-spm `2.2.2026121401`），`4344d66f+p0027` 不再互认：
+    /// 快照的编解码没动，但 `src/terminal` 动了（清屏推不推进回滚、并行时给新页的内存）。旧版本存的检查点走回放流接回；
+    /// 远控镜像对着旧引擎改发回放流。
     static let sameSnapshotFormat: [String: String] = [:]
 
     /// 两个版本存的快照能不能互相解。对称：远控进程拿手机报的版本和 App 报的版本比，两边谁新谁旧都有可能。

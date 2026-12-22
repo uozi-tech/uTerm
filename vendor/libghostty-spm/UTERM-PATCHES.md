@@ -1,10 +1,53 @@
 # uTerm 对 libghostty-spm 的 fork
 
-上游：`https://github.com/Lakr233/libghostty-spm`，基线 tag `2.2.2026113001`（revision `258187b3`）。
-它钉的 Ghostty 提交（`Ghostty.ref`）是 `4344d66ff2b8c9d865bc648d5ae4f96abed3757a`（2026-11-30，版本串 `+4344d66ff`），Zig 0.17.1
-（这一版 Ghostty 的最低要求降到了 0.17.0，我们照旧用 0.17.1）。
+上游：`https://github.com/Lakr233/libghostty-spm`，基线 tag `2.2.2026121401`（revision `acf74c66`）。
+它钉的 Ghostty 提交（`Ghostty.ref`）是 `e92100b9874c33aa8a1d6b27304a19758ca42e04`（2026-12-06，版本串 `+e92100b98`），Zig 0.17.1
+（最低要求 0.17.0）。
 
-上一个基线是 `2.2.2026112401`（`df874b7f`，Ghostty `56de3f0f`）。2026-12-04 换到现在这个。上游这两个 tag 之间只有两个提交：
+上一个基线是 `2.2.2026113001`（`258187b3`，Ghostty `4344d66f`）。2026-12-22 换到现在这个。上游这两个 tag 之间：
+- **Swift 层整体重构**（`f4f8f59`，`GhosttyTerminal` 净删约 6,900 行，公开接口没破坏）：几十个小文件并进相邻文件，注释大幅压缩，两个平台重复的
+  公开入口合到 `View/TerminalView.swift`。我们的补丁几乎全撞上，做法是冲突的文件以上游新版为底、把我们的改动逐处接回去，
+  接完核过「相对上游删掉的每一行都属于某条补丁」。和我们有关的搬动：
+  - `InMemoryTerminalSurfaceAccess` 并进 `InMemoryTerminalSession`（锁还是那一把，名字是 `condition`）；`TerminalInputDocument` 进了
+    `TerminalMarkedTextState.swift`；`+TouchLink` / `+TouchMenuActions` 进了 `+TouchMenu`；`+SystemScrollSync` / `+SystemScrollAlign` 进了
+    `+SystemScroll`；`TerminalMainTurnClock` 进了 `+SystemScrollDelegate`；`AppTerminalView+SmoothScroll` 进了 `+Input`。
+  - 触摸选区的状态收进 `touchSelection.active`（没有选区时整个是 nil）；`releaseDisplayLink` 改名 `stopDisplayLink`；
+    `stopMomentumForTouchDown()` 没了，等价于 `stopMomentumScrolling(settle: .later)`；生成配置改成 `throws`。
+  - 软键盘的退格、Catalyst 的回车改走 `sendKey`，不再自己拼按键事件（退格事件不再带 `\u{7F}` 文字，字节由引擎的按键编码器出）。
+- `TerminalSurface.readScreenText`（#129，从某一行读到末尾的纯文本），uTerm 没用。
+- 引擎补丁 `0001`–`0023` 没变，我们的 `0024`–`0027` 原样打上。
+- Ghostty `4344d66f..e92100b9` 74 个提交，和我们有关的：
+  - 按键不再白画一帧（`978649850`）：原来按键先排一次重画、写 pty 又排一次，两帧和屏幕上的一样，却把 display link 开起来，回显要等下一拍。
+    现在这两次都不排了，清选区、滚到底这些真有变化的才排。和我们的 0025 / 0026 解决的是同一件事，不冲突：0026 给一串更新的头四帧当场画，
+    现在这四帧留给回显的更多。iOS 没有 display link，只是少画两帧。
+  - 清屏不再把整屏推进回滚（`b3210e27a`）：macOS 的 `clear`（`CSI 3 J` + `CSI 2 J`）在有 OSC 133 的 shell 里，原来会把刚要清的那屏又存进
+    回滚；现在只有停在提示符上（Ctrl+L）才推。改在 `src/terminal`，影子和画面同一棵树编，彼此一致。
+  - 拉宽窗口、两行并成一行时字形簇内存不够会崩（`9f5ca9111`，修了）；点提示符挪光标时宽字符只算一格（`1cc29db48`）。
+  - 彩色字形（emoji）的混色改对（`7bcb8c479`，`shaders.metal` 的 `ATLAS_COLOR` 与图集的像素格式）：边缘不再按直通透明度误解码。我们的 0024 也改这个
+    文件，但在别处，没有重叠。
+  - kitty 图片分块传输时就按存储上限拦（`7e87c995d`）；IPv6 链接的正则去掉一层多余的嵌套（`e744eb509`）。
+  - `include/`（`ghostty.h` 与 vt 的头文件）没变，`ShadowTerminal.swift` 不用改。其余是 GTK、无障碍、OpenGL、CI、macOS 官方 App。
+- **Ghostty 提交换了，版本串跟着换**（`ghostty-e92100b9+p0027/snapshot-1`），`sameSnapshotFormat` 仍是空的：算协议变更。新旧引擎之间远控镜像改发
+  回放流，旧检查点走回放流（见「引擎版本串」）。快照的编解码（`src/terminal/snapshot`）这一段没动，修订号不加。
+- 出包：在 Mac Studio 上用 `scripts/build-ghostty-engine.sh` 编四组平台连 vt，16 分钟（命令见 `BUILD.md`）；vt 每个 slice 仍导出同样的 209 个 `ghostty_*`。
+- 验证（新二进制，zip 取自 `make engine`）：
+  - `make test-dock`（在 Mac Studio 上跑）6574 条：6339 过、230 条跳过、2 条失败，本机串行复核都过，两条都是远程桌面的
+    （`test_busy_screen_on_a_wide_idle_link_reaches_full_frame_rate`、`test_new_layout_waits_for_the_first_frame_of_the_new_shape`）。
+    `GhosttySpikeTests`、`TerminalSnapshotTests`、`TerminalMirrorSnapshotTests`、`ShadowTerminalReadingTests`、`TerminalContrastTests`、
+    `GhosttyFontRenderingTests`、`GhosttyMacScrollTests`、`GhosttyMacHostTests`、`TerminalEngineLockTests`、`HolderProtocolTests`、
+    `LocalShellHolderIntegrationTests`、`RemoteHostServerTests` 全过。
+  - `make test-mobile-fast`（模拟器）1238 条：并行 1131 过、104 条跳过、3 条失败，串行复核剩 2 条，换之前的 main 上同样复现：
+    `MobileConsoleDocumentTests.testDocumentIsFetchedFromTheMacAndRenderedAsMarkdown`（文字识别认错，稳定失败）、
+    `RemoteKeyInputRealKeyboardTests.testChineseStillComposesWhileTheMacReportsSecureInput`（锁屏后偶尔还在组字，同样跑法各 40 遍：
+    换之前失败 1 遍、之后（新 Swift 层、旧引擎）2 遍）。`ShadowTerminalTests`、`GhosttyFontTests`、`GhosttyDictationTests`、`GhosttyTapLinkTests`、`GhosttyTapLatencyTests`、
+    `GhosttyScrollEdgeTests`、`TerminalHiddenRenderingTests`、`TerminalEngineLockTests` 全过。
+  - Swift 层先单独配旧引擎（`4344d66f`）两端各跑过一遍全量，没有和合并有关的失败。
+  - iPhone Duo 真机：滚动、甩动、轻点、点链接、听写、挪光标、选区、键盘、字体等 24 个类，127 条过、6 条按设计跳过（测量门探针与已删功能的旧用例），
+    没有失败，包括模拟器跳过的 `GhosttyOnScreenScrollTests`、`GhosttyScrollFeelTests`、`GhosttyFrameBudgetTests`。核过读数不是空的
+    （打点还在，甩动每档都有位移）。没有人手试过手感。
+  - 没跑：上游 `zig build test-lib-vt`（出包脚本编完就删了源码树）。
+
+再上一个基线是 `2.2.2026112401`（`df874b7f`，Ghostty `56de3f0f`）。2026-12-04 换到 `2.2.2026113001`。上游这两个 tag 之间只有两个提交：
 `Ghostty.ref` 换成 `4344d66f`，`Package.swift` 换了二进制的地址与 checksum（我们的 manifest 用 `path:`，不用跟）。
 Swift 层、上游的 `0001`–`0023` 都没变，所以这次没有三方合并。我们的 `0024`–`0027` 只改 `src/renderer/generic.zig` 与
 `src/renderer/Thread.zig`，这一段 Ghostty 没动这两个文件，新树上原样打上。
@@ -141,7 +184,7 @@ uTerm 的终端引擎只有这一套：画面由 GhosttyKit（完整的 libghost
 
 | 路径 | 内容 |
 |---|---|
-| `Sources/GhosttyKit`、`Sources/GhosttyTerminal` | 上游的两个 Swift target。`GhosttyKit` 没改；`GhosttyTerminal` 改了 25 个文件、加了 8 个文件，见「Swift 层补丁」 |
+| `Sources/GhosttyKit`、`Sources/GhosttyTerminal` | 上游的两个 Swift target。`GhosttyKit` 没改；`GhosttyTerminal` 改了 27 个文件、加了 8 个文件，见「Swift 层补丁」 |
 | `Package.swift` | 见「manifest 改动」 |
 | `ENGINE.lock` | 两个二进制的清单：引擎版本串、zip 文件名、sha256 |
 | `BinaryTarget/` | `GhosttyKit.xcframework`、`ghostty-vt.xcframework` 解在这里，**不进版本库**（`.gitignore`），由 `make engine` 放进来 |
@@ -157,9 +200,9 @@ uTerm 的终端引擎只有这一套：画面由 GhosttyKit（完整的 libghost
 二进制不进版本库（GhosttyKit 解开 197 MB，vt 14 MB）。`ENGINE.lock` 记着要哪两份：
 
 ```
-engine_version=ghostty-4344d66f+p0027/snapshot-1
-ghosttykit_zip=GhosttyKit-4344d66f-0027.xcframework.zip     sha256 3ec88ad1…acab
-ghosttyvt_zip=ghostty-vt-4344d66f-0027.xcframework.zip      sha256 034f0e16…c70e
+engine_version=ghostty-e92100b9+p0027/snapshot-1
+ghosttykit_zip=GhosttyKit-e92100b9-0027.xcframework.zip     sha256 34cdf211…3d41
+ghosttyvt_zip=ghostty-vt-e92100b9-0027.xcframework.zip      sha256 e3946e7e…607c
 ```
 
 `make engine`（`scripts/fetch-ghostty-engine.sh`）按它从本地目录取 zip、校验 sha256、解到 `BinaryTarget/`，旁边各留一个
@@ -193,7 +236,7 @@ Ghostty 提交 + 引擎补丁的最大编号 + 快照格式的修订号。远控
   核每一条只差补丁编号、走得到 `current`。0024 就是这样记的（2026-11-23，p0023 → p0024）。
   同一天换到上游 `2.2.2026112301` 时补丁只是换了编号和出处（上游的 0023 + 我们的 0024，内容就是原来的 0024 + 0023），版本串没动，表也不用加。
   2026-11-24 换到 `2.2.2026112401` 时 Ghostty 提交换了，走的是下面那一条，这张表清空了；之后 0025–0027 又记了三条，
-  2026-12-04 换到 `2.2.2026113001`（Ghostty `4344d66f`）再清空一次。
+  2026-12-04 换到 `2.2.2026113001`（Ghostty `4344d66f`）再清空一次，2026-12-22 换到 `2.2.2026121401`（Ghostty `e92100b9`）时表本来就是空的。
 - 快照格式可能变了（换 Ghostty 提交、动了 `src/terminal`、快照修订号加一）：不记表，表清空。新旧版本之间远控镜像改发回放流
   （`RemoteTerminalReplay`：设备按本机引擎重画；两端都要是认得 `terminal-replay` 的版本，否则接不上终端、提示两端更新到同一版本）；Mac 本机终端重启后二进制快照解不开，改用检查点里退出时另存的回放流（`TerminalCheckpointBlob`
   第 3 版，VT 字节、最近 2000 行回滚）重画那一屏；iOS 经主机上的保持进程接回同理（那边每张检查点都带回放流）。
@@ -455,7 +498,7 @@ display link 跟屏幕刷新率走已经是上游的（#109）。留下的是：
 
 ### 6. iOS：宿主要的入口
 
-文件：`Platform/UIKit/UITerminalView+UTermHost.swift`（新）、`UITerminalView.swift`、`UITerminalView+TouchMenuActions.swift`。
+文件：`Platform/UIKit/UITerminalView+UTermHost.swift`（新）、`UITerminalView.swift`、`UITerminalView+TouchMenu.swift`。
 
 - `uTermReleaseSurface()` / `uTermRestoreSurface()` / `uTermIsSurfaceReleased`：放掉 surface（交换链、网格、回滚都还），视图留在原处，
   放掉期间布局、回窗口都不重建（`core.isAttached` 多看一个 `uTermSurfaceReleased`）。隐藏的标签 `setSurfaceVisible(false)` 不还帧缓冲
@@ -472,7 +515,7 @@ display link 跟屏幕刷新率走已经是上游的（#109）。留下的是：
 
 [#109](https://github.com/Lakr233/libghostty-spm/pull/109)（精确位移乘屏幕倍率）和 [#110](https://github.com/Lakr233/libghostty-spm/pull/110)
 （`TerminalSmoothScrollSettler`：抬手 0.08 s 等惯性、0.18 s 三次缓出吸附整行、惯性被下一次触碰掐断时顺着滚动方向补、绝不往回）
-合进去的就是这条，`AppTerminalView+SmoothScroll.swift` 现在是上游的（吸附的曲线和「抬手时还在不在走」的判法后来由第 19 条改过）。另外上游在点击（`mouseDown` / `rightMouseDown` /
+合进去的就是这条，Mac 那几个 `smoothScroll…` 函数（`AppTerminalView+Input.swift`）现在是上游的（吸附的曲线和「抬手时还在不在走」的判法后来由第 19 条改过）。另外上游在点击（`mouseDown` / `rightMouseDown` /
 `otherMouseDown`）前先当场对齐。uTerm 的 `GhosttySurfaceView.rightMouseDown` 在弹菜单时不调 super，所以弹菜单前不对齐
 （菜单里的动作不按格子命中，不影响）。
 
@@ -482,7 +525,7 @@ display link 跟屏幕刷新率走已经是上游的（#109）。留下的是：
 ### 8. 测试与排查用的打点
 
 文件：`Platform/UIKit/UTermScrollTrace.swift`（新；名字带 UIKit，Mac 也编）、`Platform/AppKit/AppTerminalView+UTermHost.swift`，
-`UITerminalView+Scroll.swift` / `+Interaction.swift` / `+SystemScrollDelegate.swift` / `+SystemScrollSync.swift` 里各有几行打点。
+`UITerminalView+Scroll.swift` / `+Interaction.swift` / `+SystemScroll.swift` / `+SystemScrollDelegate.swift` 里各有几行打点。
 
 - 滚动轨迹缓冲（`isEnabled` 默认关）：交给引擎的每步像素（`drag` / `momentum`）、越界平移（`overscroll`）、视口行号（`row`），
   以及 tick 的耗时（`tick-app` / `tick-refresh` / `tick-draw` / `wakeup-tick`）。`drag` / `momentum` 两处记：自写的拖动 / 惯性
@@ -524,7 +567,7 @@ display link 跟屏幕刷新率走已经是上游的（#109）。留下的是：
 
 ### 11. 补尾巴、解析完的标记、清选区、读滚动条（两端）
 
-文件：`InMemory/InMemoryTerminalPendingOperations.swift`、`InMemoryTerminalSurfaceAccess.swift`、`InMemoryTerminalSession.swift`、
+文件：`InMemory/InMemoryTerminalPendingOperations.swift`、`InMemoryTerminalSession.swift`、
 `Surface/TerminalSurface.swift`、`Platform/AppKit/AppTerminalView+UTermHost.swift`、`Platform/UIKit/UITerminalView+UTermHost.swift`。
 
 - `InMemoryTerminalSession.takePendingWrites()`：和 `discardPendingOutput()` 一样丢掉还没交给 surface 的输出，但把其中的实时字节按先后
@@ -605,7 +648,7 @@ Ghostty 的 surface 焦点（`ghostty_surface_set_focus`）同时管两件事：
   其余的都是 app 推的。surface 重建时也归 0。
 - resize 回调里的 `InMemoryTerminalViewport` 带上格子像素（上游恒为 0：引擎的回调只给行列数和终端区像素，没留白时推不出格子）：
   在 IO 线程上读 surface 此刻的尺寸（`ghostty_surface_size`，同 `readViewportText` 在任意线程读）。读用的 surface 指针单独一把锁、
-  只做赋值，**不能**用 `InMemoryTerminalSurfaceAccess` 那把（IO 线程报 resize 时拿着引擎的终端锁，主线程可能拿着那把锁等一次
+  只做赋值，**不能**用会话的 `condition` 那把（IO 线程报 resize 时拿着引擎的终端锁，主线程可能拿着那把锁等一次
   正等着终端锁的写入）；拆 surface 之前先清掉它。读到的不会比这次回调旧：主线程每次改尺寸 / 格子都会再排一条 resize。
 - `suppressesPixelOnlyResizes`：格子像素变了也报（只调行高时行列数不变）；拖分隔条那种只有视图像素变的照旧不报。
 
@@ -633,10 +676,10 @@ Ghostty 的 surface 焦点（`ghostty_surface_set_focus`）同时管两件事：
 
 ### 17. iOS：听写能连着说（文档留着已上屏的字，按范围改写）
 
-文件：`Platform/Shared/TerminalCommittedTail.swift`（新，公开）、`Platform/Shared/TerminalInputDocument.swift`（`committedLength`、
+文件：`Platform/Shared/TerminalCommittedTail.swift`（新，公开）、`Platform/Shared/TerminalMarkedTextState.swift` 里的 `TerminalInputDocument`（`committedLength`、
 `committedRange(of:)`）、`Platform/UIKit/TerminalTextInputHandler@UIKit.swift`（`sendCommittedText`、`replaceCommittedText`、
 `performBackspace`、`resetCommittedText`，`text(in:)` 与 `document`）、`Platform/UIKit/UITerminalView+UITextInput.swift`
-（`replace(_:withText:)` 按范围、`deleteBackward` 拆出 `sendBackspaceKey`）、`UITerminalView+Input.swift`（`sendInputKeyEvent` 里清）、
+（`replace(_:withText:)` 按范围、`deleteBackward` 走 `performBackspace`）、`UITerminalView+Input.swift`（`sendInputKeyEvent` 里清）、
 `UITerminalView+Lifecycle.swift`（失焦清）、`UITerminalView+PublicInput.swift`（粘贴清、`resetRewritableTextInput()`）、
 `UITerminalView+Clipboard.swift` 与 `UITerminalView+Drop.swift`（粘贴、拖放清）、`Platform/UIKit/TerminalDictationInput.swift`
 （新，公开：认出听写插进来的那一版）。
@@ -669,7 +712,7 @@ Ghostty 的 surface 焦点（`ghostty_surface_set_focus`）同时管两件事：
 ### 18. （已进上游）iOS：系统滚动松手那一刻速度连续（慢松手不往回弹、对齐从静止起步）
 
 [#123](https://github.com/Lakr233/libghostty-spm/pull/123) 合进去的就是这条：`TerminalScrollOffsetMapping`（`landingOffset(proposed:current:)`、
-`restingRow(enginePixels:travel:)`）、`TerminalScrollAlignmentCurve`、`UITerminalView+SystemScrollAlign.swift`、`systemScrollWillEndDragging` /
+`restingRow(enginePixels:travel:)`）、`TerminalScrollAlignmentCurve`、`UITerminalView+SystemScroll.swift` 的对齐、`systemScrollWillEndDragging` /
 `DidEndDragging` 里的松手速度。这几个文件现在和上游逐字节一致。和原来我们那份的区别：`.restsAnywhere` 时不对齐（#122 的滚动行为选项）；
 松手速度按视图自己的坐标取；`SystemScrollState.lastOffset` 在宿主同步位置（`isSyncing`）时也更新，同步写的偏移不算手指的位移。
 
@@ -683,7 +726,7 @@ UIKit 把慢于约 250 pt/s 的松手当成停住（速度 0、落点 = 现在�
 ### 19. （已进上游）Mac：吸附接着滚动的速度走（惯性收尾不加速、抬手不停顿、停住才取近的一行）
 
 [#123](https://github.com/Lakr233/libghostty-spm/pull/123) 合进去的就是这条：`TerminalSmoothScrollSettler`（吸附的曲线换成 `TerminalScrollAlignmentCurve`、
-起步速度取最近 50 ms 的、`snapLongestDuration`）和 `AppTerminalView+SmoothScroll.swift`（「还在走」按速度判，还在走就不等那 0.08 s）。
+起步速度取最近 50 ms 的、`snapLongestDuration`）和 `AppTerminalView+Input.swift`（「还在走」按速度判，还在走就不等那 0.08 s）。
 两个文件现在和上游逐字节一致。维护者合并前加了一处修正：按住一段从静止起步的吸附再抬手，接着它原来的方向走、不掉头
 （`touchDown(moving:)` / `touchFollowsTravel`）；另外 #122 给 settler 加了 `settlesAutomatically`（`.restsAnywhere` 时不吸附）。
 
@@ -773,13 +816,13 @@ A/B（同一个包里比）：`UTermScrollTrace.scrollWakeupSyncDraw` —— `ho
 
 ### 21. iOS：系统滚动每一步等引擎把这一帧交到图层，和 UIKit 同一拍提交（画面不再比手指多晚一帧）
 
-文件：`Surface/TerminalSurface+SmoothScroll.swift`（`smoothScrollTracked(byPixels:)`、`smoothScrollPresented()`）、
+文件：`Surface/TerminalSurface.swift`（`smoothScrollTracked(byPixels:)`、`smoothScrollPresented()`）、
 `Platform/UIKit/UITerminalView+SystemScrollDelegate.swift`（`systemScrollWaitForFrame`）、`UITerminalView+SystemScroll.swift`
-（`frameWaitSuspendedUntil`、`frameWaitMisses`）、`Platform/UIKit/TerminalMainTurnClock.swift`（新）、`UTermScrollTrace.swift`
+（`frameWaitSuspendedUntil`、`frameWaitMisses`）、`TerminalMainTurnClock`（在 `UITerminalView+SystemScrollDelegate.swift` 里）、`UTermScrollTrace.swift`
 （`scrollSameFrameWaitMilliseconds` 等）。要引擎补丁（现在是上游的 0023）。
 
-**和上游的关系（2026-11-23）**：整条随 [#123](https://github.com/Lakr233/libghostty-spm/pull/123) 进了上游，`TerminalSurface+SmoothScroll.swift`、
-`TerminalMainTurnClock.swift` 和上游逐字节一致。本地只剩 `systemScrollWaitForFrame` 里的两处：时限和退避读 `UTermScrollTrace` 的设置
+**和上游的关系（2026-11-23）**：整条随 [#123](https://github.com/Lakr233/libghostty-spm/pull/123) 进了上游，`smoothScrollTracked` 等接口和
+`TerminalMainTurnClock` 用的就是上游的。本地只剩 `systemScrollWaitForFrame` 里的两处：时限和退避读 `UTermScrollTrace` 的设置
 （上游是写死的 `frameWaitBudget` 等常量，数值相同），以及等到 / 超时的打点。
 
 - `systemScrollDidScroll` 改用带编号的 `smoothScrollTracked(byPixels:)`，随后原地等 `smoothScrollPresented()`（50 µs 一查），
@@ -835,7 +878,7 @@ Ghostty 认链接前会把这个 Shift 再去掉（只剩 ⌘，正好匹配链�
 
 ### 24. iOS：手指直接点链接就打开（路径也算，程序接管鼠标时也认）
 
-文件：`Platform/UIKit/UITerminalView.swift`（`uTermTapOpensLink`）、`Platform/UIKit/UITerminalView+TouchLink.swift`
+文件：`Platform/UIKit/UITerminalView.swift`（`uTermTapOpensLink`）、`Platform/UIKit/UITerminalView+TouchMenu.swift`
 （`linkMods`、`openTappedLink`，`touchLinkExists` / `sendCommandClick` 改用 `linkMods`）、
 `Platform/UIKit/UITerminalView+Interaction.swift`（`sendTapClick`）、`Platform/UIKit/UITerminalView+UTermHost.swift`（`uTermSendTap`）。
 

@@ -169,7 +169,7 @@ public enum UTermScrollTrace {
 
         /// uTerm 测试用：惯性 / 系统减速途中手指落下（`touchesBegan` / `gestureRecognizer(_:shouldReceive:)` 里停住它的那一句）。
         func uTermTouchDownDuringMomentum() {
-            stopMomentumForTouchDown()
+            stopMomentumScrolling(settle: .later)
         }
 
         /// uTerm 测试用：滚动状态快照。视口位置读引擎（`ghostty_surface_smooth_scroll`）。

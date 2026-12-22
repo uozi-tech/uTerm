@@ -42,7 +42,7 @@
             func uTermSendTap(at point: CGPoint) -> Bool { sendTapClick(at: point) }
 
             /// 触摸选区（双击 / 三击 / 长按选出来的、本包自己画高亮的那块）里的文字；没有选区时 nil。测试用。
-            var uTermTouchSelectionText: String? { touchSelection.range == nil ? nil : touchSelection.text }
+            var uTermTouchSelectionText: String? { touchSelection.active?.text }
 
             /// surface 被宿主放掉了没有。
             var uTermIsSurfaceReleased: Bool { uTermSurfaceReleased }
@@ -82,7 +82,7 @@
             func uTermClearSelection(onlyIfBlank: Bool) {
                 if touchSelection.range != nil {
                     if onlyIfBlank {
-                        touchSelection.lastValidation = 0
+                        touchSelection.active?.lastValidation = 0
                         refreshTouchSelection()
                     } else {
                         dismissTouchSelection(restoringViewport: false)

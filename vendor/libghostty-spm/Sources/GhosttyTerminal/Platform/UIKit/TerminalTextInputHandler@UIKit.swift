@@ -4,8 +4,42 @@
 //
 
 #if canImport(UIKit)
+    import Foundation
     import GhosttyKit
     import UIKit
+
+    final class TerminalTextPosition: UITextPosition {
+        let index: Int
+
+        init(_ index: Int) {
+            self.index = index
+            super.init()
+        }
+    }
+
+    final class TerminalTextRange: UITextRange {
+        private let startPosition: TerminalTextPosition
+        private let endPosition: TerminalTextPosition
+
+        override var start: UITextPosition { startPosition }
+        override var end: UITextPosition { endPosition }
+        override var isEmpty: Bool { startPosition.index >= endPosition.index }
+        var location: Int { startPosition.index }
+        var length: Int { endPosition.index - startPosition.index }
+
+        init(start: TerminalTextPosition, end: TerminalTextPosition) {
+            startPosition = start
+            endPosition = end
+            super.init()
+        }
+
+        convenience init(location: Int, length: Int) {
+            self.init(
+                start: TerminalTextPosition(location),
+                end: TerminalTextPosition(location + length),
+            )
+        }
+    }
 
     @MainActor
     final class TerminalTextInputHandler {
@@ -16,24 +50,10 @@
         /// 正在把这一段的改写发给终端：这期间经过 `sendInputKeyEvent` 的按键是我们自己发的，不清这一段。
         private var isApplyingCommittedEdit = false
 
-        var hasMarkedText: Bool {
-            markedTextState.hasMarkedText
-        }
+        var hasMarkedText: Bool { markedTextState.hasMarkedText }
 
-        // Positions the UITextInput document holds before the marked text.
-        //
-        // The software keyboard's held Delete stops the moment the caret is
-        // at the start of the document: before every repeat, UIKit's
-        // `handleAutoDeleteWithExecutionContext:` asks
-        // `-[UIResponder _selectionAtDocumentStart]` — `compare(
-        // selectedTextRange.start, beginningOfDocument) == .orderedSame` —
-        // and clears the repeat timer when it says yes. A terminal's
-        // document is only ever the composition, empty at a prompt, so the
-        // caret was always at its start and a held Delete sent exactly one
-        // backspace. One position of anchor ahead of the composition keeps
-        // the caret off the start; it carries no text, so what the keyboard
-        // reads as context is unchanged. Catalyst has no software keyboard
-        // and keeps the plain document.
+        // On iOS, a 1-position empty anchor before the composition keeps the caret off
+        // `beginningOfDocument` so UIKit does not stop a held software-keyboard Delete.
         //
         // uTerm 本地补丁：留着已上屏的一段（听写）时不要占位——那段字已经让光标离开了开头，
         // 而占位没有字，`text(in:)` 读出来比范围短一格，UIKit 往前扩大范围找上一版时位置会差一格。
@@ -43,8 +63,6 @@
             private static let documentAnchorLength = 1
         #endif
 
-        /// The UITextInput document. Every `TerminalTextPosition` the view
-        /// hands UIKit is a position in it.
         var document: TerminalInputDocument {
             TerminalInputDocument(
                 anchorLength: committedTail.isEmpty ? Self.documentAnchorLength : 0,
@@ -60,77 +78,27 @@
 
         // MARK: - Text Input
 
-        func insertText(
-            _ text: String,
-            applyingStickyModifiers: Bool = false,
-        ) {
-            guard let view else { return }
+        func insertText(_ text: String) {
+            guard view != nil else { return }
             let isHypothesis = TerminalDictationInput.claimHypothesis()
             let startsCommittedText = !hasMarkedText && committedTail.isEmpty && isHypothesis
-            let shouldNotifySelectionChange = shouldNotifySelectionChange || startsCommittedText
-
             TerminalDebugLog.log(
                 .input,
                 "insertText text=\(TerminalDebugLog.describe(text)) marked=\(hasMarkedText) dictation=\(startsCommittedText)",
             )
-
-            view.inputDelegate?.textWillChange(view)
-            if shouldNotifySelectionChange {
-                view.inputDelegate?.selectionWillChange(view)
+            performTextEdit(notifySelection: shouldNotifySelectionChange || startsCommittedText) { view in
+                markedTextState.clear()
+                view.surface?.preedit("")
+                sendCommittedText(text, to: view, startingTail: startsCommittedText)
             }
-
-            markedTextState.clear()
-            view.surface?.preedit("")
-            #if !targetEnvironment(macCatalyst)
-                if applyingStickyModifiers {
-                    _ = view.handleStickyCommittedText(text)
-                } else {
-                    sendCommittedText(text, startingTail: startsCommittedText)
-                }
-            #else
-                sendCommittedText(text, startingTail: startsCommittedText)
-            #endif
-            view.refreshInputAccessoryContent()
-
-            if shouldNotifySelectionChange {
-                view.inputDelegate?.selectionDidChange(view)
-            }
-            view.inputDelegate?.textDidChange(view)
         }
 
-        /// Deliver keyboard text the way a hardware keystroke does: on a key
-        /// event that carries the text, so ghostty's key encoder writes the
-        /// bytes.
-        ///
-        /// `ghostty_surface_text` is documented as "treated like a paste" —
-        /// it lands in `completeClipboardPaste`, so with bracketed paste
-        /// (mode 2004) active every software-keyboard character reaches the
-        /// shell wrapped in `ESC[200~ … ESC[201~`. zsh renders a pasted
-        /// region with `zle_highlight`'s `paste:standout`, which is why the
-        /// character just typed shows up reverse-video until the next edit
-        /// redraws the line. AppKit never hits this because typed text rides
-        /// its `keyDown` event, and the bundled sample app never hits it
-        /// because its simulated shell has no bracketed paste at all.
-        ///
-        /// The keycode is deliberately out of the AppKit virtual-keycode
-        /// table, so ghostty resolves the physical key to `.unidentified`
-        /// and encodes from the text alone. Both of ghostty's encoders
-        /// handle that: the legacy one writes unmodified printable text
-        /// directly, and the Kitty one treats an unmapped key carrying UTF-8
-        /// as a pure text event — the same shape IME commits already had.
-        ///
-        /// Real pastes (the accessory's Paste button, the edit menu's
-        /// `paste(_:)`) keep using `paste(text:)`, where the bracketed-paste
-        /// markers belong. Text with newlines is routed there too: whatever
-        /// produced it, a shell must not see those lines as Return presses.
-        private func sendTypedText(_ text: String) {
-            guard let view, !text.isEmpty else { return }
-
+        /// Send typed text via `ghostty_surface_key` (not `ghostty_surface_text`, which
+        /// frames input as bracketed paste under mode 2004). Multi-line strings still paste.
+        private func sendTypedText(_ text: String, to view: UITerminalView) {
+            guard !text.isEmpty else { return }
             guard !text.contains(where: \.isNewline) else {
-                TerminalDebugLog.log(
-                    .input,
-                    "typed text has newlines, sending as paste bytes=\(text.utf8.count)",
-                )
+                TerminalDebugLog.log(.input, "typed text has newlines, sending as paste bytes=\(text.utf8.count)")
                 view.paste(text: text)
                 return
             }
@@ -151,12 +119,12 @@
 
         /// 上屏一段字。留着听写那一段时接在它后面（UIKit 下一版结果要连同它一起找）；没留着就和以前一样直接发。
         /// `startingTail`：这是听写的第一版（UIKit 在光标处插入时走 `insertText`，见 `TerminalDictationInput`），从它开始记。
-        private func sendCommittedText(_ text: String, startingTail: Bool = false) {
+        private func sendCommittedText(_ text: String, to view: UITerminalView, startingTail: Bool = false) {
             guard !committedTail.isEmpty || startingTail else {
-                sendTypedText(text)
+                sendTypedText(text, to: view)
                 return
             }
-            applyCommittedEdit { sendTypedText(text) }
+            applyCommittedEdit { sendTypedText(text, to: view) }
             if text.contains(where: \.isNewline) {
                 // 带换行的走了粘贴，那一行已经交出去了。
                 committedTail.clear()
@@ -190,9 +158,9 @@
             let edit = committedTail.replace(tailRange, with: text)
             applyCommittedEdit {
                 for _ in 0 ..< edit.deletions {
-                    view.sendBackspaceKey()
+                    view.sendInputKey(TerminalKeyPress(.backspace))
                 }
-                sendTypedText(edit.typed)
+                sendTypedText(edit.typed, to: view)
             }
             if edit.typed.contains(where: \.isNewline) {
                 committedTail.clear()
@@ -231,88 +199,40 @@
 
         func setMarkedText(_ text: String?, selectedRange: NSRange) {
             guard let view else { return }
-            let shouldNotifySelectionChange = shouldNotifySelectionChange
-
             TerminalDebugLog.log(
                 .ime,
                 "setMarkedText text=\(TerminalDebugLog.describe(text)) selected=\(TerminalDebugLog.describe(selectedRange))",
             )
 
             #if !targetEnvironment(macCatalyst)
-                if let text, !text.isEmpty {
-                    if view.stickyModifiers.hasActiveModifiers {
-                        view.inputDelegate?.textWillChange(view)
-                        if shouldNotifySelectionChange {
-                            view.inputDelegate?.selectionWillChange(view)
-                        }
-
+                if let text, !text.isEmpty, view.stickyModifiers.hasActiveModifiers {
+                    performTextEdit(notifySelection: shouldNotifySelectionChange) { view in
                         markedTextState.clear()
                         view.surface?.preedit("")
                         _ = view.handleStickyMarkedText(text)
-                        view.refreshInputAccessoryContent()
-
-                        if shouldNotifySelectionChange {
-                            view.inputDelegate?.selectionDidChange(view)
-                        }
-                        view.inputDelegate?.textDidChange(view)
-                        return
                     }
+                    return
                 }
             #endif
 
             view.dismissTouchSelection()
-            view.inputDelegate?.textWillChange(view)
-            view.inputDelegate?.selectionWillChange(view)
-
-            markedTextState.setMarkedText(text, selectedRange: selectedRange)
-
-            if let text = markedTextState.text, !text.isEmpty {
-                view.surface?.preedit(text)
-            } else {
-                view.surface?.preedit("")
+            performTextEdit(notifySelection: true) { view in
+                markedTextState.setMarkedText(text, selectedRange: selectedRange)
+                view.surface?.preedit(markedTextState.text ?? "")
             }
-            view.refreshInputAccessoryContent()
-
-            view.inputDelegate?.selectionDidChange(view)
-            view.inputDelegate?.textDidChange(view)
         }
 
-        func unmarkText(
-            applyingStickyModifiers: Bool = false,
-        ) {
-            guard let view else { return }
-            let shouldNotifySelectionChange = shouldNotifySelectionChange
+        func unmarkText() {
+            guard view != nil else { return }
             let committedText = markedTextState.text
-
-            TerminalDebugLog.log(
-                .ime,
-                "unmarkText committed=\(TerminalDebugLog.describe(committedText))",
-            )
-
-            view.inputDelegate?.textWillChange(view)
-            if shouldNotifySelectionChange {
-                view.inputDelegate?.selectionWillChange(view)
+            TerminalDebugLog.log(.ime, "unmarkText committed=\(TerminalDebugLog.describe(committedText))")
+            performTextEdit(notifySelection: shouldNotifySelectionChange) { view in
+                markedTextState.clear()
+                view.surface?.preedit("")
+                if let committedText, !committedText.isEmpty {
+                    sendCommittedText(committedText, to: view)
+                }
             }
-
-            markedTextState.clear()
-            view.surface?.preedit("")
-            if let committedText, !committedText.isEmpty {
-                #if !targetEnvironment(macCatalyst)
-                    if applyingStickyModifiers {
-                        _ = view.handleStickyCommittedText(committedText)
-                    } else {
-                        sendCommittedText(committedText)
-                    }
-                #else
-                    sendCommittedText(committedText)
-                #endif
-            }
-            view.refreshInputAccessoryContent()
-
-            if shouldNotifySelectionChange {
-                view.inputDelegate?.selectionDidChange(view)
-            }
-            view.inputDelegate?.textDidChange(view)
         }
 
         func markedTextRange() -> TerminalTextRange? {
@@ -337,44 +257,32 @@
                 NSRange(location: 0, length: 0)
             }
             guard markedTextState.selectedRange != clampedRange else { return }
-            TerminalDebugLog.log(
-                .ime,
-                "setSelectedTextRange range=\(TerminalDebugLog.describe(clampedRange))",
-            )
-            notifySelectionWillChange()
+            TerminalDebugLog.log(.ime, "setSelectedTextRange range=\(TerminalDebugLog.describe(clampedRange))")
+            if let view { view.inputDelegate?.selectionWillChange(view) }
             markedTextState.setMarkedText(markedTextState.text, selectedRange: clampedRange)
-            notifySelectionDidChange()
+            if let view { view.inputDelegate?.selectionDidChange(view) }
         }
 
         func text(in range: TerminalTextRange) -> String? {
             let document = document
-            guard range.location >= 0, range.length >= 0, range.location + range.length <= document.length else { return nil }
+            guard range.location >= 0, range.length >= 0, range.location + range.length <= document.length else {
+                return nil
+            }
             let nsRange = NSRange(location: range.location, length: range.length)
             guard let marked = markedTextState.text(in: document.markedRange(of: nsRange)) else { return nil }
             return (committedTail.text(in: document.committedRange(of: nsRange)) ?? "") + marked
         }
 
         func deleteBackwardInMarkedText() -> Bool {
-            guard let view else { return false }
-            guard markedTextState.hasMarkedText else { return false }
-            let shouldNotifySelectionChange = shouldNotifySelectionChange
+            guard view != nil, markedTextState.hasMarkedText else { return false }
             TerminalDebugLog.log(
                 .ime,
                 "deleteBackwardInMarkedText selected=\(TerminalDebugLog.describe(markedTextState.selectedRange))",
             )
-            view.inputDelegate?.textWillChange(view)
-            if shouldNotifySelectionChange {
-                view.inputDelegate?.selectionWillChange(view)
+            performTextEdit(notifySelection: shouldNotifySelectionChange) { view in
+                _ = markedTextState.deleteBackward()
+                view.surface?.preedit(markedTextState.text ?? "")
             }
-
-            _ = markedTextState.deleteBackward()
-            view.surface?.preedit(markedTextState.text ?? "")
-            view.refreshInputAccessoryContent()
-
-            if shouldNotifySelectionChange {
-                view.inputDelegate?.selectionDidChange(view)
-            }
-            view.inputDelegate?.textDidChange(view)
             return true
         }
 
@@ -398,16 +306,17 @@
                 || markedTextState.selectedRange.length != 0
         }
 
-        private func notifySelectionWillChange() {
-            if let view {
-                view.inputDelegate?.selectionWillChange(view)
-            }
-        }
-
-        private func notifySelectionDidChange() {
-            if let view {
-                view.inputDelegate?.selectionDidChange(view)
-            }
+        private func performTextEdit(
+            notifySelection: Bool,
+            _ body: (UITerminalView) -> Void,
+        ) {
+            guard let view else { return }
+            view.inputDelegate?.textWillChange(view)
+            if notifySelection { view.inputDelegate?.selectionWillChange(view) }
+            body(view)
+            view.refreshInputAccessoryContent()
+            if notifySelection { view.inputDelegate?.selectionDidChange(view) }
+            view.inputDelegate?.textDidChange(view)
         }
     }
 #endif
