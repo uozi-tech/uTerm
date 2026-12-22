@@ -171,6 +171,12 @@ final class VPNPrehopLiveTests: XCTestCase {
         XCTAssertTrue(open, "内网 sshd 经隧道应握得上")
         let closed = await HostReachabilityMonitor.tcpProbe(HostEndpointKey(host: "172.30.0.10", port: 2222, vpn: vpn))
         XCTAssertFalse(closed, "没人听的口应判离线")
+        // 隧道没了连接就会被「回前台」那一步丢掉，下一次探测自己新建。
+        for _ in 0..<50 where await !IPSecTunnelRegistry.shared.closeIfIdle(key: vpn.tunnelKey) {
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        let reopened = await HostReachabilityMonitor.tcpProbe(HostEndpointKey(host: "172.30.0.10", port: 22, vpn: vpn))
+        XCTAssertTrue(reopened, "丢掉旧隧道后应能新建一条再探")
         // 不断言「本机直连握不上」：开着 Surge 等 TUN 代理时，任何地址的 TCP 握手都会先被代理接下。
     }
 }

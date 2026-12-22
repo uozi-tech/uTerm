@@ -115,6 +115,7 @@ actor HeldSSHBackend: HeldTerminalBackend, TerminalImageReceiving, TerminalVideo
         switch outcome {
         case .connected(let legacy):
             legacyGate.connectionSucceeded(profile: target.profile, target: legacy?.target, jumpHost: legacy?.jumpHost)
+            await HostReachabilityMonitor.noteConnected(target.profile)
             return
         case .failed(let failure):
             failedOnLocalNetwork = failure.localNetworkUnreachable == true

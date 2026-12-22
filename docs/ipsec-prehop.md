@@ -43,6 +43,11 @@ IKEv1 第一阶段 AES-CBC-128/256 + SHA2-256 / SHA1，或 3DES + SHA1；DH 14 /
 - **一个进程一条隧道**：同一个 VPN 身份在网关上只能有一个 SA（strongSwan `uniqueids`），所以 Mac 上经 VPN 的终端
   不交给 `uterm-ssh`（保持进程）而留在 App 进程里，代价是活不过 uTerm 重启（`PaneModel`）。
 - 主机列表的在线圆点（`HostReachability`）对经 VPN 的主机经隧道握手：隧道没建就先建，探完空闲 30 秒断开；同时还经跳板机的不探。
+  复用的隧道握不上时换一条新的再试一次才算离线（有连接在用的隧道不动），原因记进日志（`reachability` 类别）；
+  SSH 真连上了直接标在线。
+- **隧道跟着它的 UDP socket 走**：iOS 挂起 App 会收走 socket，切网络时发送出错 NIO 也会关掉它。socket 一没隧道立刻结束，
+  下次拨号新建（uAppKit `IPSecTunnel.socketClosed`）。App 回到前台 / Mac 睡醒时先丢掉没人用的隧道，3 秒后重探离线和陈旧的可见行
+  （`HostReachabilityMonitor.resumed`）。
 - 服务器域名解析到 198.18.0.0/15（Surge 等代理「增强模式」的假地址）时直接报错，IKE 发过去不会有回应。
 - EAP-MSCHAPv2：先核过网关 Success 里的 `S=` 才接受 EAP-Success；`E=648` 报「密码已过期」，其余按用户名或密码不对。
   不发 INITIAL_CONTACT（拨号网关上会踢掉同一账号的其他会话，比如用户本机的 FortiClient）。

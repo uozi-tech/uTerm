@@ -1,5 +1,12 @@
+#if canImport(AppKit)
+import AppKit
+#endif
 import Foundation
 import Observation
+#if canImport(UIKit)
+import UIKit
+#endif
+import UIPSecKit
 import USSHKit
 
 /// 主机列表头像角标用的「服务器在线吗」：对 `host:port` 做一次裸 TCP 握手，握上即在线。
@@ -17,6 +24,9 @@ import USSHKit
 /// - **走跳板机的主机不探**：内网地址从本机直连没有意义，角标保持「未知」。
 /// - **经前置 VPN 的主机经隧道探**：握手走那条 VPN 的隧道（没建就先建，探完空闲 30 秒自己断开，
 ///   同 `VPNConnector.idleTimeout`）。所以列表开着时，可见的 VPN 主机每 5 分钟会让 uTerm 登录一次网关。
+/// - **从后台回来 / 睡醒后尽快改对**：先丢掉没人用的 VPN 隧道（多半已经死了），等网络稳定再把可见行里离线的、
+///   陈旧的重探一遍，不等下一个 5 分钟。
+/// - **真连上了就是在线**：SSH 连接成功直接回写（`connectionSucceeded`），不必等下一次探测。
 /// - **每行只观察自己的那一格**：状态挂在每个端点自己的 `@Observable` 对象上，
 ///   一台主机状态变了只让那一行重求 body，不会让整屏可见行一起失效。
 @MainActor
@@ -33,6 +43,10 @@ final class HostReachabilityEntry {
     @ObservationIgnored fileprivate var lastProbe: Date?
     @ObservationIgnored fileprivate var watchers = 0
     @ObservationIgnored fileprivate var queued = false
+    /// 排队或探测途中 App 从后台回来了：这一次的失败可能只是网络还没恢复，探完要是离线就再探一次。
+    @ObservationIgnored fileprivate var recheckIfOffline = false
+    /// 最近一次真连上的时刻：比它早开始的探测失败了不算数。
+    @ObservationIgnored fileprivate var lastConnected: Date?
 }
 
 nonisolated struct HostEndpointKey: Hashable, Sendable {
@@ -55,10 +69,49 @@ nonisolated struct HostEndpointKey: Hashable, Sendable {
         self.init(host: host.lowercased(), port: profile.port, vpn: vpn)
     }
 
+    /// 建连时的快照 → 端点，和同一台主机的列表行是同一个键。经跳板机 → nil。
+    init?(_ snapshot: SSHConnection.ProfileSnapshot) {
+        guard snapshot.jumpHost == nil else { return nil }
+        self.init(host: snapshot.host.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+                  port: snapshot.port, vpn: snapshot.vpn)
+    }
+
     init(host: String, port: Int, vpn: VPNSnapshot? = nil) {
         self.host = host
         self.port = port
         self.vpn = vpn
+    }
+}
+
+/// 经 VPN 隧道握一次手。复用的旧隧道可能已经死了（App 挂起过、换过网络），而存活检测要一分多钟才发现，
+/// 所以复用隧道失败时换一条新的再试一次，仍失败才算离线。
+nonisolated struct VPNReachabilityProbe: Sendable {
+    /// 握一次手；失败抛原因。
+    let dial: @Sendable () async throws -> Void
+    /// 现在有没有建好的隧道（有 = 接下来是复用）。
+    let hasTunnel: @Sendable () async -> Bool
+    /// 没有连接在用就关掉隧道；`true` = 下次拨号会新建。
+    let dropIdleTunnel: @Sendable () async -> Bool
+    let log: @Sendable (String) -> Void
+
+    func run() async -> Bool {
+        let reused = await hasTunnel()
+        do {
+            try await dial()
+            return true
+        } catch {
+            log("经 VPN 探测失败（\(reused ? "复用隧道" : "新建隧道")）：\(FriendlyError.describe(error))")
+            // 对端回了 RST：路是通的，只是端口没人听，换隧道也一样。有连接在用的隧道不动，免得断掉用户的终端。
+            if (error as? LwIPError)?.isConnectionReset == true { return false }
+            guard reused, await dropIdleTunnel() else { return false }
+        }
+        do {
+            try await dial()
+            return true
+        } catch {
+            log("换新隧道后仍失败：\(FriendlyError.describe(error))")
+            return false
+        }
     }
 }
 
@@ -67,21 +120,24 @@ final class HostReachabilityMonitor {
     typealias Probe = @Sendable (HostEndpointKey) async -> Bool
 
     /// 正式进程用的实例。XCTest 宿主里不发真实握手（列表探针 / 快照用例会挂几十上百行假主机）。
-    static let shared = HostReachabilityMonitor(probe: TestHostEnvironment.isActive ? nil : tcpProbe)
+    static let shared: HostReachabilityMonitor = {
+        let monitor = HostReachabilityMonitor(probe: TestHostEnvironment.isActive ? nil : tcpProbe)
+        monitor.observeResume()
+        return monitor
+    }()
 
     /// 裸 TCP 握手，4 秒内握上即在线。不发 SSH 标识、不登录。经 VPN 的主机经隧道握手（建隧道另算时间）。
     nonisolated static func tcpProbe(_ key: HostEndpointKey) async -> Bool {
         guard let vpn = key.vpn else {
             return await ConnectProbe.tcpConnect(host: key.host, port: key.port, timeout: .seconds(4)) != nil
         }
-        do {
-            let fd = try await VPNConnector.firstHop(for: vpn).dialer.dial(host: key.host, port: key.port,
-                                                                           timeout: .seconds(4))
-            close(fd)
-            return true
-        } catch {
-            return false
-        }
+        let dialer = VPNConnector.firstHop(for: vpn).dialer
+        return await VPNReachabilityProbe(
+            dial: { close(try await dialer.dial(host: key.host, port: key.port, timeout: .seconds(4))) },
+            hasTunnel: { await IPSecTunnelRegistry.shared.hasEstablishedTunnel(key: vpn.tunnelKey) },
+            dropIdleTunnel: { await IPSecTunnelRegistry.shared.closeIfIdle(key: vpn.tunnelKey) },
+            log: { message in AppLogger.warn("\(vpn.name) → \(key.host):\(key.port) \(message)", category: "reachability") }
+        ).run()
     }
 
     let refreshInterval: Duration
@@ -94,6 +150,7 @@ final class HostReachabilityMonitor {
     private var entries: [HostEndpointKey: HostReachabilityEntry] = [:]
     private var pending: [HostEndpointKey] = []
     private var running = 0
+    private var pendingResume: Task<Void, Never>?
 
     init(probe: Probe?,
          refreshInterval: Duration = .seconds(300),
@@ -141,6 +198,58 @@ final class HostReachabilityMonitor {
         }
     }
 
+    /// 刚和这台主机真连上了：直接标在线，正在途中的探测再失败也不改回去。
+    func connectionSucceeded(_ key: HostEndpointKey) {
+        let entry = entry(for: key)
+        let moment = now()
+        entry.lastConnected = moment
+        entry.lastProbe = moment
+        if entry.status != .online { entry.status = .online }
+    }
+
+    /// 建连代码（任意隔离域）用：连上了就告诉 `shared`。经跳板机的不记（本来就不显示圆点）。
+    nonisolated static func noteConnected(_ profile: SSHConnection.ProfileSnapshot) async {
+        guard let key = HostEndpointKey(profile) else { return }
+        await MainActor.run { shared.connectionSucceeded(key) }
+    }
+
+    /// 重探可见行：离线的一律再探，其余只补陈旧的（在线的主机不因为来回切 App 多挨握手）。
+    func refreshVisible() {
+        for (key, entry) in entries where entry.watchers > 0 {
+            if entry.queued { entry.recheckIfOffline = true }
+            enqueueIfStale(key, entry: entry, maxAge: entry.status == .offline ? 0 : staleAfter)
+        }
+    }
+
+    /// App 从后台回来 / Mac 睡醒：立刻丢掉没人用的 VPN 隧道，等网络稳定 `settleDelay` 后重探可见行。
+    func resumed(settleDelay: Duration = .seconds(3),
+                 dropIdleTunnels: @escaping @Sendable () async -> Void = {
+                     await IPSecTunnelRegistry.shared.closeIdleTunnels()
+                 }) {
+        guard pendingResume == nil else { return }
+        pendingResume = Task { [weak self] in
+            await dropIdleTunnels()
+            try? await Task.sleep(for: settleDelay)
+            guard let self else { return }
+            pendingResume = nil
+            refreshVisible()
+        }
+    }
+
+    private func observeResume() {
+        #if canImport(AppKit)
+        let center = NSWorkspace.shared.notificationCenter
+        let name = NSWorkspace.didWakeNotification
+        #else
+        let center = NotificationCenter.default
+        let name = UIApplication.willEnterForegroundNotification
+        #endif
+        // 只有 `shared` 会挂，和进程同寿命，不用撤。
+        _ = center.addObserver(forName: name, object: nil, queue: nil) { @Sendable [weak self] _ in
+            Task { @MainActor in self?.resumed() }
+        }
+    }
+
     private func enqueueIfStale(_ key: HostEndpointKey, entry: HostReachabilityEntry, maxAge: TimeInterval) {
         guard probe != nil, !entry.queued else { return }
         // iOS：用户还没用过本地网络时不碰局域网地址，否则首启一出主机列表就弹「本地网络」授权。
@@ -160,15 +269,22 @@ final class HostReachabilityMonitor {
             // 排队期间滚出屏幕了：不探，下次出现时按陈旧度重新入队。
             guard entry.watchers > 0 else {
                 entry.queued = false
+                entry.recheckIfOffline = false
                 continue
             }
             running += 1
+            let started = now()
             Task {
                 let reachable = await probe(key)
-                entry.status = reachable ? .online : .offline
+                // 探测途中真连上了：以那次为准。
+                let connectedMeanwhile = entry.lastConnected.map { $0 >= started } ?? false
+                entry.status = reachable || connectedMeanwhile ? .online : .offline
                 entry.lastProbe = now()
                 entry.queued = false
                 running -= 1
+                let recheck = entry.recheckIfOffline && entry.status == .offline
+                entry.recheckIfOffline = false
+                if recheck { enqueueIfStale(key, entry: entry, maxAge: 0) }
                 drain()
             }
         }

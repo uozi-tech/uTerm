@@ -234,6 +234,7 @@ nonisolated enum SSHClientFactory {
             )
             legacyGate.connectionSucceeded(profile: profile, target: shared.targetNeededLegacyTransport,
                                            jumpHost: shared.bastionNeededLegacyTransport)
+            await HostReachabilityMonitor.noteConnected(profile)
             return ConnectedClient(shared: shared)
         } catch let error as USSHKit.SSHConnectionError {
             switch appError(error) {
