@@ -165,6 +165,8 @@ final class RemoteScreenBridgeHostController {
     }
     private var press: Press?
     private var activeDrag: ActiveDrag?
+    /// 窗口在对端时截着本机的拖动。
+    private var heldDrag: (any RemoteScreenBridgeRelayTapping)?
     private var releaseWatch: Task<Void, Never>?
 
     init(server: RemoteHostServer, system: RemoteScreenBridgeHostSystem = .live,
@@ -220,7 +222,7 @@ final class RemoteScreenBridgeHostController {
         activeDrag = nil
         releaseWatch?.cancel()
         system.cursorHider.forceReset()
-        system.setPointerFollowsMouse(true)
+        letPointerGo()
         peekingReturnWindows.removeAll()
         lastReturnSeq.removeAll()
         recentlyReturnedWindow = nil
@@ -1348,13 +1350,29 @@ final class RemoteScreenBridgeHostController {
         let screen = seam.screen.frame
         // 对端的鼠标在拖：注入的事件自己带着位置，光挪指针没用。
         injector.confine(to: RemoteScreenBridgeGeometry.awayFromEdge(screen, edge: seam.edge, clearance: Self.edgeClearance))
+        let held = RemoteScreenBridgeGeometry.ucReadyParkPoint(
+            near: pointer, localScreen: screen, edge: seam.edge, clearance: Self.edgeClearance)
+        // 远控进程在后台，`CGAssociateMouseAndMouseCursorPosition(0)` 停不住指针：2026-12-23 录屏里它又被推回了边上，
+        // 系统还弹出了贴边分屏。只有截住移动，指针和被它拖着的窗口才真的不动。对端注入的不截，仍由下面的监视送来。
+        if heldDrag == nil {
+            heldDrag = system.holdDrag { [weak self] delta in
+                DispatchQueue.main.async {
+                    MainActor.assumeIsolated {
+                        guard let self, self.activeDrag?.virtualCursor.isOnPeer == true else { return }
+                        self.pointerDragged(to: held, delta: delta)
+                    }
+                }
+            }
+            if heldDrag == nil { AppLogger.notice("跨屏拖窗口：没截住鼠标移动，指针可能停在屏幕边上", category: RemoteLog.category) }
+        }
         // 挪指针会顺带让它重新跟着鼠标，所以先挪再停。
-        system.warpPointer(RemoteScreenBridgeGeometry.ucReadyParkPoint(
-            near: pointer, localScreen: screen, edge: seam.edge, clearance: Self.edgeClearance))
+        system.warpPointer(held)
         system.setPointerFollowsMouse(false)
     }
 
     private func letPointerGo() {
+        heldDrag?.stop()
+        heldDrag = nil
         injector.confine(to: nil)
         system.setPointerFollowsMouse(true)
     }

@@ -100,6 +100,7 @@ nonisolated final class RemoteScreenBridgeEventTap: RemoteScreenBridgeRelayTappi
             }
         }
 
+        let scope: RemoteScreenBridgeEventTap.Scope
         let onEvent: @Sendable (RemoteScreenBridgePointerEvent) -> Void
         let onEscape: @Sendable () -> Void
         let lock = OSAllocatedUnfairLock(initialState: State())
@@ -107,8 +108,9 @@ nonisolated final class RemoteScreenBridgeEventTap: RemoteScreenBridgeRelayTappi
         let readySemaphore = DispatchSemaphore(value: 0)
         let exitSemaphore = DispatchSemaphore(value: 0)
 
-        init(onEvent: @escaping @Sendable (RemoteScreenBridgePointerEvent) -> Void,
+        init(scope: RemoteScreenBridgeEventTap.Scope, onEvent: @escaping @Sendable (RemoteScreenBridgePointerEvent) -> Void,
              onEscape: @escaping @Sendable () -> Void) {
+            self.scope = scope
             self.onEvent = onEvent
             self.onEscape = onEscape
         }
@@ -117,10 +119,29 @@ nonisolated final class RemoteScreenBridgeEventTap: RemoteScreenBridgeRelayTappi
     private let context: TapContext
     private var started = false
 
+    enum Scope: Sendable {
+        /// 全部键鼠都归对端。
+        case everything
+        /// 只截按住左键的移动：窗口已经过去了，真指针要停在本机，按键、松手仍归本机。
+        case leftDrag
+
+        var mask: CGEventMask {
+            let types: [UInt32] = switch self {
+            case .leftDrag:
+                [CGEventType.leftMouseDragged.rawValue]
+            case .everything:
+                [CGEventType.mouseMoved, .leftMouseDown, .leftMouseUp, .leftMouseDragged, .rightMouseDown, .rightMouseUp,
+                 .rightMouseDragged, .otherMouseDown, .otherMouseUp, .otherMouseDragged, .scrollWheel, .keyDown, .keyUp,
+                 .flagsChanged].map(\.rawValue) + RemoteScreenBridgeGesture.types
+            }
+            return types.reduce(0) { $0 | (1 << CGEventMask($1)) }
+        }
+    }
+
     /// 两个回调都在 tap 线程上调。
-    init(onEvent: @escaping @Sendable (RemoteScreenBridgePointerEvent) -> Void,
+    init(scope: Scope = .everything, onEvent: @escaping @Sendable (RemoteScreenBridgePointerEvent) -> Void,
          onEscape: @escaping @Sendable () -> Void) {
-        self.context = TapContext(onEvent: onEvent, onEscape: onEscape)
+        self.context = TapContext(scope: scope, onEvent: onEvent, onEscape: onEscape)
     }
 
     func start() -> Bool {
@@ -129,19 +150,7 @@ nonisolated final class RemoteScreenBridgeEventTap: RemoteScreenBridgeRelayTappi
         ctx.lock.withLock { $0.modifierTracker.seed() }
         let thread = Thread {
             defer { ctx.exitSemaphore.signal() }
-            let mask: CGEventMask =
-                (1 << CGEventType.mouseMoved.rawValue)
-                | (1 << CGEventType.leftMouseDown.rawValue) | (1 << CGEventType.leftMouseUp.rawValue)
-                | (1 << CGEventType.leftMouseDragged.rawValue)
-                | (1 << CGEventType.rightMouseDown.rawValue) | (1 << CGEventType.rightMouseUp.rawValue)
-                | (1 << CGEventType.rightMouseDragged.rawValue)
-                | (1 << CGEventType.otherMouseDown.rawValue) | (1 << CGEventType.otherMouseUp.rawValue)
-                | (1 << CGEventType.otherMouseDragged.rawValue)
-                | (1 << CGEventType.scrollWheel.rawValue)
-                | (1 << CGEventType.keyDown.rawValue) | (1 << CGEventType.keyUp.rawValue)
-                | (1 << CGEventType.flagsChanged.rawValue)
-                | RemoteScreenBridgeGesture.types.reduce(0) { $0 | (1 << CGEventMask($1)) }
-
+            let mask = ctx.scope.mask
             let userInfo = Unmanaged.passRetained(ctx).toOpaque()
             let createdTap = CGEvent.tapCreate(
                 tap: .cghidEventTap, place: .headInsertEventTap, options: .defaultTap,
@@ -267,6 +276,7 @@ private extension RemoteScreenBridgeEventTap.TapContext {
     nonisolated func captures(_ type: CGEventType, _ event: CGEvent) -> Bool {
         let ctx = self
         if ctx.lock.withLock({ $0.stopped }) { return false }
+        guard ctx.scope.mask & (1 << CGEventMask(type.rawValue)) != 0 else { return false }
 
         let dx = event.getDoubleValueField(.mouseEventDeltaX)
         let dy = event.getDoubleValueField(.mouseEventDeltaY)

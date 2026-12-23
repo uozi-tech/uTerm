@@ -44,6 +44,9 @@ final class FakeBridgeSystem {
     private(set) var followsMouse = true
     private(set) var notices: [String] = []
     private(set) var taps: [FakeRelayTap] = []
+    /// 窗口过去之后截着本机拖动的。
+    private(set) var holds: [FakeRelayTap] = []
+    var holdStarts = true
     private(set) var isCursorHidden = false
     private(set) var listQueries = 0
     private(set) var windowQueries = 0
@@ -127,6 +130,11 @@ final class FakeBridgeSystem {
             warpPointer: { self.warps.append($0); self.followsMouse = true },
             setPointerFollowsMouse: { self.followsMouse = $0 },
             cursorHider: RemoteScreenBridgeGlobalCursorHider { self.isCursorHidden = $0 },
+            holdDrag: { onMove in
+                let hold = FakeRelayTap(starts: self.holdStarts, onEvent: { onMove(CGPoint(x: $0.deltaX, y: $0.deltaY)) }, onEscape: {})
+                self.holds.append(hold)
+                return hold.start() ? hold : nil
+            },
             makeTap: { onEvent, onEscape in
                 let tap = FakeRelayTap(starts: self.tapStarts, onEvent: onEvent, onEscape: onEscape)
                 self.taps.append(tap)

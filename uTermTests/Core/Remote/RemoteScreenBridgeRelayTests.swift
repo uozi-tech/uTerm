@@ -264,6 +264,25 @@ final class RemoteScreenBridgeRelayTests: XCTestCase {
         XCTAssertFalse(injector.begin(at: .zero), "没有辅助功能授权就不接")
     }
 
+    /// 窗口过去之后只截拖动：松手、按键、滚轮都还是本机的。
+    func test_holding_a_drag_takes_only_the_drag() throws {
+        let deltas = OSAllocatedUnfairLock<[Double]>(initialState: [])
+        let tap = RemoteScreenBridgeEventTap(scope: .leftDrag, onEvent: { event in deltas.withLock { $0.append(event.deltaX) } }, onEscape: {})
+        func mouse(_ type: CGEventType, dx: Double = 0) throws -> Bool {
+            let event = try XCTUnwrap(CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: .zero, mouseButton: .left))
+            event.setDoubleValueField(.mouseEventDeltaX, value: dx)
+            return tap.captures(type, event)
+        }
+        XCTAssertTrue(try mouse(.leftMouseDragged, dx: 7))
+        XCTAssertFalse(try mouse(.leftMouseUp))
+        XCTAssertFalse(try mouse(.leftMouseDown))
+        XCTAssertFalse(try mouse(.mouseMoved, dx: 3))
+        XCTAssertFalse(tap.captures(.keyDown, try XCTUnwrap(CGEvent(keyboardEventSource: nil, virtualKey: 4, keyDown: true))))
+        XCTAssertEqual(deltas.withLock { $0 }, [7])
+        tap.letGo()
+        XCTAssertFalse(try mouse(.leftMouseDragged, dx: 7))
+    }
+
     /// 对端的鼠标拖着窗口顶在边上：注入的事件自己带着位置，光挪指针没用。
     func test_injected_positions_stay_inside_the_confined_area_until_it_is_lifted() {
         let log = InjectionLog()

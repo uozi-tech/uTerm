@@ -36,6 +36,8 @@ struct RemoteScreenBridgeHostSystem {
     /// false：鼠标照常报位移，但不带动指针。
     var setPointerFollowsMouse: @MainActor (Bool) -> Void
     var cursorHider: RemoteScreenBridgeGlobalCursorHider
+    /// 截住按着左键的移动（对端注入的除外），位移交给 `onMove`。没截上返回 nil。
+    var holdDrag: @MainActor (_ onMove: @escaping @Sendable (CGPoint) -> Void) -> (any RemoteScreenBridgeRelayTapping)?
     var makeTap: @MainActor (_ onEvent: @escaping @Sendable (RemoteScreenBridgePointerEvent) -> Void,
                              _ onEscape: @escaping @Sendable () -> Void) -> any RemoteScreenBridgeRelayTapping
     /// 在屏幕上给用户看一句话（几秒后自己消失）。
@@ -88,6 +90,10 @@ struct RemoteScreenBridgeHostSystem {
         warpPointer: { RemoteScreenBridgeCursor.warp(toGlobalCG: $0) },
         setPointerFollowsMouse: { CGAssociateMouseAndMouseCursorPosition($0 ? 1 : 0) },
         cursorHider: .shared,
+        holdDrag: { onMove in
+            let tap = RemoteScreenBridgeEventTap(scope: .leftDrag, onEvent: { onMove(CGPoint(x: $0.deltaX, y: $0.deltaY)) }, onEscape: {})
+            return tap.start() ? tap : nil
+        },
         makeTap: { RemoteScreenBridgeEventTap(onEvent: $0, onEscape: $1) },
         notify: { RemoteScreenBridgeNoticePanel.shared.show($0, on: $1) },
         ledger: RemoteScreenBridgeLedger(),

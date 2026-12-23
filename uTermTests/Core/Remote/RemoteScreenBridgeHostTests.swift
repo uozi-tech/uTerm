@@ -582,6 +582,43 @@ final class RemoteScreenBridgeHostTests: XCTestCase {
         XCTAssertTrue(recovered)
     }
 
+    /// 在后台进程里让指针「不跟鼠标」不起作用，它会被推回边上（2026-12-23 录屏）：要截住移动才停得住。
+    func test_moves_are_held_back_only_while_the_window_is_on_the_other_screen() async throws {
+        let rig = try await makeRig()
+        await rig.sync()
+        rig.system.drag(42, on: rig.controller, release: false)
+        let hold = try XCTUnwrap(rig.system.holds.last)
+        XCTAssertTrue(hold.isCapturing)
+        _ = await rig.until { !rig.events(.peek).isEmpty }
+        await rig.settle()
+        let before = try XCTUnwrap(rig.events(.peek).last?.projectedFrame.minX)
+        hold.emit(RemoteScreenBridgePointerEvent(kind: .move, deltaX: 60, deltaY: 0))
+        let moved = await rig.until { rig.events(.peek).last!.projectedFrame.minX > before }
+        XCTAssertTrue(moved, "截下来的移动要接着推对端的窗口")
+        // 拉回本机。
+        hold.emit(RemoteScreenBridgePointerEvent(kind: .move, deltaX: -3000, deltaY: 0))
+        let released = await rig.until { !hold.isCapturing && rig.system.followsMouse }
+        XCTAssertTrue(released)
+
+        // 再过去，松手。
+        rig.controller.pointerDragged(to: CGPoint(x: 1511.5, y: rig.system.pointer.y), delta: CGPoint(x: 300, y: 0))
+        XCTAssertEqual(rig.system.holds.count, 2)
+        XCTAssertTrue(rig.system.holds[1].isCapturing)
+        rig.system.leftButtonDown = false
+        rig.controller.pointerReleased()
+        XCTAssertFalse(rig.system.holds[1].isCapturing, "松了手还截着，鼠标就拖不动东西了")
+    }
+
+    func test_turning_the_bridge_off_mid_drag_lets_the_mouse_go() async throws {
+        let rig = try await makeRig()
+        await rig.sync()
+        rig.system.drag(42, on: rig.controller, release: false)
+        XCTAssertEqual(rig.system.holds.last?.isCapturing, true)
+        rig.controller.stop()
+        XCTAssertEqual(rig.system.holds.last?.isCapturing, false)
+        XCTAssertTrue(rig.system.followsMouse)
+    }
+
     /// 真指针按着窗口顶在边上不动，系统会当成「拖到下一个桌面」，把本机桌面切走（2026-12-23 用户录像）。
     func test_a_window_pushed_across_does_not_leave_the_pointer_pressed_against_the_edge() async throws {
         let rig = try await makeRig()
