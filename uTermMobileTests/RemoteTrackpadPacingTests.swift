@@ -85,6 +85,35 @@ final class RemoteTrackpadPacingTests: XCTestCase {
         canvas.teardown()
     }
 
+    /// 两指按住：画面静止、没有别的触摸时也要到点就按下右键，松手才抬起；很快抬起的是点一下右键。
+    /// 2026-12-22 user：远程桌面里两指长按没反应。
+    func testTwoFingerHoldPressesRightWhileTheFingersAreStillDown() async throws {
+        let source = RecordingSource()
+        let canvas = try mountedCanvas(source: source)
+        let window = try XCTUnwrap(window)
+        let first = try SyntheticFinger(window: window), second = try SyntheticFinger(window: window)
+        first.companion = second
+        second.companion = first
+        let x = window.bounds.midX, y = window.bounds.midY
+        try first.down(at: CGPoint(x: x - 40, y: y))
+        try second.down(at: CGPoint(x: x + 40, y: y))
+        try await Task.sleep(for: .milliseconds(900))
+        XCTAssertEqual(source.rightButtons, ["按下"], "手指还按着就该弹菜单")
+        try first.up()
+        try second.up()
+        XCTAssertEqual(source.rightButtons, ["按下", "抬起"])
+
+        try await Task.sleep(for: .milliseconds(400))
+        try first.down(at: CGPoint(x: x - 40, y: y))
+        try second.down(at: CGPoint(x: x + 40, y: y))
+        try await Task.sleep(for: .milliseconds(80))
+        try first.up()
+        try second.up()
+        XCTAssertEqual(source.rightButtons, ["按下", "抬起", "按下", "抬起"])
+        XCTAssertEqual(source.buttons.count, 4, "只有右键，没有顺带点左键")
+        canvas.teardown()
+    }
+
     /// 滚动的每一步都带本机时刻、只增不减，Mac 才能还原真实间隔（同 Mac 主控端）。
     func testScrollStepsCarryIncreasingTimestamps() async throws {
         let source = RecordingSource()
@@ -211,6 +240,7 @@ final class RemoteTrackpadPacingTests: XCTestCase {
     private final class RecordingSource: RemoteDesktopExternalSource {
         private(set) var moves: [CFTimeInterval] = []
         private(set) var buttons: [String] = []
+        private(set) var rightButtons: [String] = []
         private(set) var scrollNanos: [UInt64?] = []
 
         func open(_ session: RemoteDesktopSession) {}
@@ -218,7 +248,9 @@ final class RemoteTrackpadPacingTests: XCTestCase {
         func send(_ input: RemoteDesktopInput) {
             switch input {
             case .move: moves.append(CACurrentMediaTime())
-            case .button(_, let down, let count, _, _, _): buttons.append("\(down ? "按下" : "抬起") \(count)")
+            case .button(let button, let down, let count, _, _, _):
+                buttons.append("\(down ? "按下" : "抬起") \(count)")
+                if button == .right { rightButtons.append(down ? "按下" : "抬起") }
             case .scroll(_, _, _, _, let nanos): scrollNanos.append(nanos)
             default: break
             }

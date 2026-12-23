@@ -390,9 +390,71 @@ final class RemoteTrackpadGestureTests: XCTestCase {
         XCTAssertEqual(gesture.update([], at: 0.1), [.click(.right)])
     }
 
-    func test_long_two_finger_hold_does_not_click() {
+    // MARK: - 双指按住 = 按下右键
+    // 2026-12-22 user：「长按没反应」「思考一下触摸板是怎么工作的」。触控板上右键是两指按下，按多久都算，
+    // 菜单在按着的时候就弹出来，松手才抬起；以前只认 0.35 秒内的轻点，按久一点什么都不发生。
+
+    func test_two_finger_hold_presses_right_until_the_fingers_lift() {
         _ = gesture.update([touch(1, 100), touch(2, 160)], at: 0)
-        XCTAssertEqual(gesture.update([], at: 0.6), [])
+        XCTAssertTrue(gesture.needsTick, "要靠计时按下，画布不能停拍")
+        XCTAssertEqual(gesture.tick(at: 0.49), [])
+        XCTAssertEqual(gesture.tick(at: 0.5), [.rightPressBegan])
+        XCTAssertFalse(gesture.needsTick)
+        XCTAssertEqual(gesture.tick(at: 3), [], "只按下一次")
+        XCTAssertEqual(gesture.update([touch(2, 160)], at: 3.1), [.dragEnded])
+        XCTAssertEqual(gesture.update([], at: 3.2), [], "抬起第二根不再有动作")
+    }
+
+    /// 轻点和按住之间没有空档：抬得早是点一下，再久就已经按下了。
+    func test_two_finger_tap_works_right_up_to_the_hold() {
+        _ = gesture.update([touch(1, 100), touch(2, 160)], at: 0)
+        XCTAssertEqual(gesture.tick(at: 0.45), [])
+        XCTAssertEqual(gesture.update([touch(1, 100)], at: 0.48), [])
+        XCTAssertEqual(gesture.tick(at: 0.55), [], "已经抬起一根，不能再按下")
+        XCTAssertEqual(gesture.update([], at: 0.6), [.click(.right)])
+    }
+
+    func test_one_finger_left_resting_after_a_two_finger_tap_does_not_click() {
+        _ = gesture.update([touch(1, 100), touch(2, 160)], at: 0)
+        _ = gesture.update([touch(1, 100)], at: 0.1)
+        XCTAssertEqual(gesture.update([], at: 2), [])
+    }
+
+    /// 按着右键滑：指针跟着走，菜单项逐个高亮。松手时手指滚一下的那几个点不算，免得误选菜单项。
+    func test_sliding_while_holding_right_moves_the_pointer() {
+        _ = gesture.update([touch(1, 100), touch(2, 160)], at: 0)
+        _ = gesture.tick(at: 0.5)
+        XCTAssertEqual(gesture.update([touch(1, 104), touch(2, 164)], at: 0.6), [])
+        XCTAssertEqual(gesture.update([touch(1, 112), touch(2, 172)], at: 0.61), [])
+        guard case .dragMoved(let delta, _, _)? = gesture.update([touch(1, 120), touch(2, 180)], at: 0.62).first else {
+            return XCTFail("应是按着右键移动")
+        }
+        XCTAssertEqual(delta, CGSize(width: 8, height: 0))
+        XCTAssertEqual(gesture.update([], at: 0.7), [.dragEnded])
+    }
+
+    func test_two_finger_hold_does_not_press_once_the_fingers_moved_or_lifted() {
+        _ = gesture.update([touch(1, 100), touch(2, 200)], at: 0)
+        _ = gesture.update([touch(1, 100), touch(2, 210)], at: 0.05)
+        XCTAssertEqual(gesture.tick(at: 1), [], "已经在动：等着看是滚动还是捏合")
+
+        var lifted = RemoteTrackpadGesture()
+        _ = lifted.update([touch(1, 100), touch(2, 160)], at: 0)
+        XCTAssertEqual(lifted.tick(at: 0.5, fingerLifted: true), [], "手指已经抬起、事件还没送到")
+        XCTAssertEqual(lifted.update([], at: 0.52), [.click(.right)])
+    }
+
+    func test_stopping_momentum_with_two_fingers_does_not_press_right() {
+        gesture.suppressNextTap()
+        _ = gesture.update([touch(1, 100), touch(2, 160)], at: 0)
+        XCTAssertEqual(gesture.tick(at: 1), [])
+        XCTAssertEqual(gesture.update([], at: 1.1), [])
+    }
+
+    func test_cancel_releases_the_right_press() {
+        _ = gesture.update([touch(1, 100), touch(2, 160)], at: 0)
+        _ = gesture.tick(at: 0.5)
+        XCTAssertEqual(gesture.cancel(), [.dragEnded])
     }
 
     func test_parallel_fingers_scroll_and_ignore_later_spread_changes() {

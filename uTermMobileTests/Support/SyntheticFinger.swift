@@ -17,6 +17,8 @@ final class SyntheticFinger {
 
     private let window: UIWindow
     private var touch: UITouch?
+    /// 同时在屏幕上的另一根手指：每次发事件都带上它，画布才看得到两根。
+    weak var companion: SyntheticFinger?
 
     init(window: UIWindow) throws {
         self.window = window
@@ -77,6 +79,10 @@ final class SyntheticFinger {
         event.perform(NSSelectorFromString("_clearTouches"))
         Self.call(event, "_setHIDEvent:", as: SetPointer.self) { $0(event, $1, hid) }
         Self.call(event, "_addTouch:forDelayedDelivery:", as: AddTouch.self) { $0(event, $1, touch, false) }
+        if let other = companion?.touch {
+            Self.call(other, "setPhase:", as: SetInt.self) { $0(other, $1, UITouch.Phase.stationary.rawValue) }
+            Self.call(event, "_addTouch:forDelayedDelivery:", as: AddTouch.self) { $0(event, $1, other, false) }
+        }
         UIApplication.shared.sendEvent(event)
     }
 

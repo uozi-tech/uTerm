@@ -14,6 +14,8 @@ nonisolated enum RemoteTrackpadAction: Equatable {
     case movePointer(CGSize, speed: CGFloat)
     case click(RemoteMouseButton)
     case dragBegan
+    /// 两指按住到点：按下右键。之后和拖拽一样用 `dragMoved` / `pointerJumped` 移动，`dragEnded` 抬起。
+    case rightPressBegan
     case dragMoved(CGSize, speed: CGFloat, location: CGPoint)
     case dragEnded
     case scrollBegan
@@ -57,7 +59,8 @@ nonisolated enum RemoteSwipeDirection: Equatable {
 /// - 轻点之后在原处再按下、停住 `tapDragDwell`，接着移动就是拖拽（系统的「轻点两下拖移」）；停住了没动就抬起仍是第二下单击，双击照旧。**一落下就滑走的仍然是移动光标**：点完马上接着滑是常见的操作，
 ///   以前不看停没停，真机上屡屡变成意外的拖拽、把窗口拖走。
 /// - 左键按着时：手指晃动不超过 `moveThreshold` 不算拖；另一根手指滑动也能接着拖，同在 MacBook 上一指按住、另一指移动。
-/// - 双指：不动就抬起是右键；动了就看每根手指的方向选定滚动或捏合（规则见 `twoFingerIntent`）。
+/// - 双指：不动就抬起是右键；不动地按住 `twoFingerPressDelay` 就按下右键，菜单按着时就弹出来，滑动时指针跟着走，
+///   任一根抬起就松开——同触控板上两指按下（2026-12-22 user）。动了就看每根手指的方向选定滚动或捏合（规则见 `twoFingerIntent`）。
 /// - 三指：一起走过 `swipeThreshold` 判成扫动，按主方向发一次 `swiped`，之后到全部抬起都不再有动作。
 ///   手指不会同时落下，单指 / 双指还没判定时来了第三根照样算三指。
 /// - 四指及以上、三指中途抬起或加指：不产生动作，全部抬起后才接受新手势。
@@ -68,7 +71,7 @@ nonisolated enum RemoteSwipeDirection: Equatable {
 /// - 按住不动 `touchHoldDuration`：指针放到手指的位置、不按键，就是悬停（出提示、露出按钮、展开子菜单）。
 ///   不动就抬手：不点击，指针留在那儿，展开的东西也留着。接着移动手指：从按住的位置按下左键，之后指针跟着
 ///   手指走（选文字、拖滑块、拖窗口），抬手松开。目标本身是触摸屏时没有悬停这一步（`holdHovers`）。
-/// - 双指轻点：在两指中间右键。双指拖动、捏合、三指扫动与触控板模式相同。
+/// - 双指轻点或按住：在两指中间右键。双指拖动、捏合、三指扫动与触控板模式相同。
 /// 每个动作前先发 `pointerJumped`，后面跟的还是 `click` / `dragBegan` / `scrollBegan` 这些，画布照旧执行。
 nonisolated struct RemoteTrackpadGesture {
     enum Mode {
@@ -105,7 +108,13 @@ nonisolated struct RemoteTrackpadGesture {
     /// 第二下要先停住这么久，期间挪动不超过 `tapDragStillness`，接着移动才算拖拽。
     static let tapDragDwell: TimeInterval = 0.12
     static let tapDragStillness: CGFloat = 2
-    static let twoFingerTapDuration: TimeInterval = 0.35
+    /// 两指不动地放这么久就按下右键；在这之前抬起是轻点，中间没有「太久不算、又还没按下」的空档。
+    /// 单指不能按时长按下：手指常常搭着；两指放着不动又不滚动的很少。
+    static let twoFingerPressDelay: TimeInterval = 0.5
+    /// 轻点时两根手指先后抬起，最多隔这么久。
+    static let twoFingerLiftGap: TimeInterval = 0.25
+    /// 按着右键时手指要滑出这么远指针才开始走：松手时手指会滚几个点，菜单就在指针旁边，走了会误选。
+    static let rightPressSlop: CGFloat = 10
     static let intentThreshold: CGFloat = 6
     /// 走不到这个距离的手指算还没起步：落指时接触点本身会晃几个点。
     static let fingerStillThreshold: CGFloat = 3
@@ -138,7 +147,10 @@ nonisolated struct RemoteTrackpadGesture {
         case drag(id: Int)
         case hovering(id: Int, start: CGPoint)
         case pendingTwo(first: RemoteTrackpadTouch, second: RemoteTrackpadTouch, startTime: TimeInterval, moved: Bool)
-        case releasingTwo(id: Int, start: CGPoint, startTime: TimeInterval, anchor: CGPoint)
+        /// 双指轻点已经抬起一根，等另一根。
+        case releasingTwo(id: Int, start: CGPoint, liftTime: TimeInterval, anchor: CGPoint)
+        /// 两指按着右键。`anchor` 是按下时的中点，`moved`：已经滑开了。
+        case rightPress(ids: Set<Int>, anchor: CGPoint, moved: Bool)
         case scrolling(ids: Set<Int>)
         /// 触摸屏模式的单指滚动。
         case touchScrolling(id: Int)
@@ -185,8 +197,11 @@ nonisolated struct RemoteTrackpadGesture {
 
     /// 手指落下、还没判定：调用方要持续调 `tick`。
     var needsTick: Bool {
-        if case .pendingOne = phase { return true }
-        return false
+        switch phase {
+        case .pendingOne: return true
+        case .pendingTwo(_, _, _, let moved): return !moved && !suppressesTap
+        default: return false
+        }
     }
 
     /// 这次接触是用来停住惯性的，不算点击。
@@ -201,13 +216,19 @@ nonisolated struct RemoteTrackpadGesture {
         return actions
     }
 
-    /// 时间推进：判定触摸屏模式的按住，和轻点之后的第二下停没停住。
+    /// 时间推进：判定双指按住、触摸屏模式的单指按住，和轻点之后的第二下停没停住。
     ///
     /// `fingerLifted`：系统已经知道这根手指抬起了，只是抬起事件还没送到画布（父视图上的手势识别器
     /// 会扣住 touchesEnded 等自己判定失败，主线程忙时也会晚到）。这时计时到点也不能按下左键：
     /// 那会把一次轻点变成按住，Mac 上的点击全成了长按。等抬起事件到了照常算单击。
     mutating func tick(at time: TimeInterval, fingerLifted: Bool = false) -> [RemoteTrackpadAction] {
         if fingerLifted { liftSeen = liftSeen ?? time }
+        if case .pendingTwo(let first, let second, let startTime, false) = phase {
+            guard !fingerLifted, !suppressesTap, time - startTime >= Self.twoFingerPressDelay else { return [] }
+            let anchor = Self.centroid([first, second])
+            phase = .rightPress(ids: [first.id, second.id], anchor: anchor, moved: false)
+            return jump(to: anchor) + [.rightPressBegan]
+        }
         guard case .pendingOne(let id, let start, let startTime) = phase, !fingerLifted else { return [] }
         if followsTap, time - startTime >= Self.tapDragDwell {
             followsTap = false
@@ -262,8 +283,10 @@ nonisolated struct RemoteTrackpadGesture {
             return advanceHovering(touches, id: id, start: start, at: time)
         case .pendingTwo(let first, let second, let startTime, let moved):
             return advancePendingTwo(touches, first: first, second: second, startTime: startTime, moved: moved, at: time)
-        case .releasingTwo(let id, let start, let startTime, let anchor):
-            return advanceReleasingTwo(touches, id: id, start: start, startTime: startTime, anchor: anchor, at: time)
+        case .releasingTwo(let id, let start, let liftTime, let anchor):
+            return advanceReleasingTwo(touches, id: id, start: start, liftTime: liftTime, anchor: anchor, at: time)
+        case .rightPress(let ids, let anchor, let moved):
+            return advanceRightPress(touches, ids: ids, anchor: anchor, moved: moved, at: time)
         case .scrolling(let ids):
             return advanceScrolling(touches, ids: ids, at: time)
         case .touchScrolling(let id):
@@ -510,10 +533,11 @@ nonisolated struct RemoteTrackpadGesture {
         switch touches.count {
         case 0:
             phase = .idle
-            return moved ? [] : twoFingerTap(startTime: startTime, anchor: anchor, at: time)
+            // 计时到点前就抬起了；主线程忙、没赶上那一拍时按得再久也仍是右键。
+            return moved ? [] : twoFingerTap(anchor: anchor)
         case 1:
             phase = moved ? .ignored : .releasingTwo(id: touches[0].id, start: touches[0].location,
-                                                     startTime: startTime, anchor: anchor)
+                                                     liftTime: time, anchor: anchor)
             return []
         default:
             break
@@ -582,11 +606,11 @@ nonisolated struct RemoteTrackpadGesture {
     }
 
     private mutating func advanceReleasingTwo(_ touches: [RemoteTrackpadTouch], id: Int, start: CGPoint,
-                                              startTime: TimeInterval, anchor: CGPoint,
+                                              liftTime: TimeInterval, anchor: CGPoint,
                                               at time: TimeInterval) -> [RemoteTrackpadAction] {
         if touches.isEmpty {
             phase = .idle
-            return twoFingerTap(startTime: startTime, anchor: anchor, at: time)
+            return time - liftTime <= Self.twoFingerLiftGap ? twoFingerTap(anchor: anchor) : []
         }
         guard touches.count == 1, touches[0].id == id else {
             phase = .ignored
@@ -618,9 +642,30 @@ nonisolated struct RemoteTrackpadGesture {
     }
 
     /// `anchor`：两指落下时的中点，触摸屏模式下右键点在这里。
-    private func twoFingerTap(startTime: TimeInterval, anchor: CGPoint, at time: TimeInterval) -> [RemoteTrackpadAction] {
-        guard !suppressesTap, time - startTime <= Self.twoFingerTapDuration else { return [] }
-        return jump(to: anchor) + [.click(.right)]
+    private func twoFingerTap(anchor: CGPoint) -> [RemoteTrackpadAction] {
+        suppressesTap ? [] : jump(to: anchor) + [.click(.right)]
+    }
+
+    /// 按着右键：两指一起滑，指针跟着走（菜单项逐个高亮）；任一根抬起就松开。中途碰到第三根不算结束。
+    private mutating func advanceRightPress(_ touches: [RemoteTrackpadTouch], ids: Set<Int>, anchor: CGPoint, moved: Bool,
+                                            at time: TimeInterval) -> [RemoteTrackpadAction] {
+        let pressing = touches.filter { ids.contains($0.id) }
+        guard pressing.count == ids.count else {
+            phase = touches.isEmpty ? .idle : .ignored
+            return [.dragEnded]
+        }
+        let center = Self.centroid(pressing)
+        guard moved else {
+            guard hypot(center.x - anchor.x, center.y - anchor.y) > Self.rightPressSlop else { return [] }
+            phase = .rightPress(ids: ids, anchor: anchor, moved: true)
+            tracked = center
+            resetSamples(center, at: time)
+            return jump(to: center)
+        }
+        record(center, at: time)
+        let delta = stepTracked(to: center)
+        guard delta != .zero else { return [] }
+        return mode == .touch ? jump(to: center) : [.dragMoved(delta, speed: speed(at: time), location: center)]
     }
 
     private mutating func advanceScrolling(_ touches: [RemoteTrackpadTouch], ids: Set<Int>,
@@ -653,7 +698,7 @@ nonisolated struct RemoteTrackpadGesture {
 
     private var endingActions: [RemoteTrackpadAction] {
         switch phase {
-        case .drag:
+        case .drag, .rightPress:
             return [.dragEnded]
         case .scrolling, .touchScrolling:
             return [.scrollEnded(velocity: .zero)]

@@ -119,6 +119,15 @@ final class RemoteTouchGestureTests: XCTestCase {
         XCTAssertEqual(gesture.update([], at: 0.1), [.pointerJumped(to: CGPoint(x: 120, y: 100)), .click(.right)])
     }
 
+    /// 触摸屏模式：右键按在两指中间，按着滑时指针跟着两指的中点。
+    func test_two_finger_hold_presses_right_between_the_fingers() {
+        _ = gesture.update([touch(1, 100), touch(2, 140)], at: 0)
+        XCTAssertEqual(gesture.tick(at: 0.5), [.pointerJumped(to: CGPoint(x: 120, y: 100)), .rightPressBegan])
+        XCTAssertEqual(gesture.update([touch(1, 100, 130), touch(2, 140, 130)], at: 0.6),
+                       [.pointerJumped(to: CGPoint(x: 120, y: 130))])
+        XCTAssertEqual(gesture.update([], at: 0.7), [.dragEnded])
+    }
+
     func test_two_finger_drag_scrolls_under_the_fingers() {
         _ = gesture.update([touch(1, 100, 300), touch(2, 140, 300)], at: 0)
         let began = gesture.update([touch(1, 100, 280), touch(2, 140, 280)], at: 0.05)

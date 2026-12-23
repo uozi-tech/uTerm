@@ -151,10 +151,12 @@ final class RemoteDesktopCanvasView: UIView, UIPointerInteractionDelegate {
     private var gesture = RemoteTrackpadGesture(landingRadii: knownRadii)
     /// 认得这根手指平时的接触半径之后，关掉再开不用重新认（只在内存里）。
     private static var knownRadii: [CGFloat] = []
-    /// 正在等按住时长的那根手指：计时到点前先看它是不是其实已经抬起（抬起事件可能晚到，见 `tick`）。
-    private weak var holdTouch: UITouch?
-    private var dragging = false
-    /// 左键按下时指针在哪：抬手时还在原处就是一次单击，接着再点要能算双击。
+    /// 正在等按住时长的手指（一根或两根）：计时到点前先看是不是其实已经抬起（抬起事件可能晚到，见 `tick`）。
+    private let holdTouches = NSHashTable<UITouch>.weakObjects()
+    /// 正按着的键：拖拽是左键，两指按住是右键。
+    private var pressedButton: RemoteMouseButton?
+    private var dragging: Bool { pressedButton != nil }
+    /// 按下时指针在哪：抬手时还在原处就是一次单击，接着再点要能算双击。
     private var dragOrigin = CGPoint.zero
     private var dragLocation: CGPoint?
     /// 拖拽离开过边缘区才开始自动走：从边缘起手的拖拽不该一按下光标就自己跑。
@@ -525,7 +527,7 @@ final class RemoteDesktopCanvasView: UIView, UIPointerInteractionDelegate {
     }
 
     fileprivate func tick(_ link: CADisplayLink) {
-        let lifted = holdTouch.map { $0.phase == .ended || $0.phase == .cancelled } ?? false
+        let lifted = holdTouches.allObjects.contains { $0.phase == .ended || $0.phase == .cancelled }
         apply(gesture.tick(at: link.timestamp, fingerLifted: lifted))
         let duration = link.targetTimestamp - link.timestamp
         flushScrollDelta(at: link.targetTimestamp)
@@ -628,7 +630,8 @@ final class RemoteDesktopCanvasView: UIView, UIPointerInteractionDelegate {
                                 radius: $0.type == .direct ? $0.majorRadius : 0)
         }
         apply(gesture.update(touches, at: CACurrentMediaTime()))
-        holdTouch = gesture.needsTick && active.count == 1 ? active.first : nil
+        holdTouches.removeAllObjects()
+        if gesture.needsTick { active.forEach(holdTouches.add) }
     }
 
     private func apply(_ actions: [RemoteTrackpadAction]) {
@@ -644,7 +647,9 @@ final class RemoteDesktopCanvasView: UIView, UIPointerInteractionDelegate {
         case .click(let button):
             click(button)
         case .dragBegan:
-            beginDrag()
+            beginPress(.left)
+        case .rightPressBegan:
+            beginPress(.right)
         case .dragMoved(let delta, let speed, let location):
             dragLocation = location
             moveOrPan(by: delta, speed: speed)
@@ -766,27 +771,27 @@ final class RemoteDesktopCanvasView: UIView, UIPointerInteractionDelegate {
     /// 触摸屏模式下连点的落点差在这么多视图点以内算同一处（系统双击手势的容差也在这个量级）。
     static let touchRepeatRadius: CGFloat = 28
 
-    /// 按住左键，之后手指移动就是拖拽（选文字、拖窗口），抬手松开。
-    private func beginDrag() {
+    /// 按住一个键：左键之后手指移动就是拖拽（选文字、拖窗口），右键是按着菜单挑，抬手松开。
+    private func beginPress(_ button: RemoteMouseButton) {
         guard session.canControl else { return }
         flushPointer()
-        dragging = true
+        pressedButton = button
         dragOrigin = pointer
         dragLocation = nil
         dragEdgeArmed = false
-        session.send(.button(.left, down: true, clickCount: 1, x: Float(pointer.x), y: Float(pointer.y),
+        session.send(.button(button, down: true, clickCount: 1, x: Float(pointer.x), y: Float(pointer.y),
                              modifiers: keys.modifiers))
         MHaptics.emphasis()
     }
 
     private func endDrag() {
-        guard dragging else { return }
-        dragging = false
+        guard let button = pressedButton else { return }
+        pressedButton = nil
         dragLocation = nil
         flushPointer()
-        session.send(.button(.left, down: false, clickCount: 1, x: Float(pointer.x), y: Float(pointer.y),
+        session.send(.button(button, down: false, clickCount: 1, x: Float(pointer.x), y: Float(pointer.y),
                              modifiers: keys.consume()))
-        lastClick = pointer == dragOrigin ? (CACurrentMediaTime(), pointer, 1) : nil
+        lastClick = button == .left && pointer == dragOrigin ? (CACurrentMediaTime(), pointer, 1) : nil
     }
 
     /// 手指停在边缘时光标继续走，放大后才能拖到屏幕外的位置。返回这一帧有没有在走。
