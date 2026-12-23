@@ -123,6 +123,7 @@ nonisolated struct RemoteScrollClockMapper: Sendable {
 nonisolated final class RemoteEventInjector: RemoteDesktopInputSink, @unchecked Sendable {
     private struct PointerState: Sendable {
         var location: CGPoint
+        var normalized: CGPoint? = nil
         var usingWindowTarget: Bool
     }
 
@@ -150,6 +151,8 @@ nonisolated final class RemoteEventInjector: RemoteDesktopInputSink, @unchecked 
     /// 跨线程安全的光标位置与当前是否走按进程通道标记（供采集/发送线程读 `virtualPointer`）。
     private let pointerState: OSAllocatedUnfairLock<PointerState>
     private var reach: CGRect?
+    /// 最近一次鼠标移动/点击的窗口归一化坐标（仅在无伸出菜单 `reach == nil` 时记录，用于让 `RemoteWindowInputTarget` 直接锚定真实未裁切的 `CGWindowBounds`）。
+    private var lastNormalizedPointer: CGPoint?
     private var pressed: Set<UInt8> = []
     /// 按键编号取哪一段（`RemoteMouseEventNumber`）。
     private let numberBand: RemoteMouseEventNumber
@@ -233,6 +236,13 @@ nonisolated final class RemoteEventInjector: RemoteDesktopInputSink, @unchecked 
         pointerState.withLock { $0.location = point }
     }
 
+    private func setPointer(_ point: CGPoint, normalized: CGPoint?) {
+        pointerState.withLock { state in
+            state.location = point
+            state.normalized = normalized
+        }
+    }
+
     /// 单次 `inject()` 入口只求值一次投递目标：
     /// - `alwaysUsesWindowTarget` 为 true 时恒走 `windowTarget`。
     /// - 按键按住或滚轮手势进行期间沿用 `pinnedWindowTarget`，绝不在手势中途切通道造成事件撕裂。
@@ -286,11 +296,35 @@ nonisolated final class RemoteEventInjector: RemoteDesktopInputSink, @unchecked 
         }
     }
 
+    /// 按进程投递时最近一次指针在窗口内的归一化坐标（0…1），供后台 AX 子树几何命中测试直接锚定 `AXWindow` 自身坐标。
+    var virtualPointerNormalized: CGPoint? {
+        guard windowTarget != nil else { return nil }
+        return pointerState.withLock { state in
+            (alwaysUsesWindowTarget || state.usingWindowTarget) ? state.normalized : nil
+        }
+    }
+
     func updateBounds(_ bounds: CGRect) {
         self.bounds = bounds
     }
 
     func updateReach(_ reach: CGRect?) { self.reach = reach }
+
+    func setRemoteWindowFocused(_ focused: Bool) {
+        windowTarget?.setRemoteFocused(focused)
+    }
+
+    func deactivateFakeWindowFocus() {
+        windowTarget?.deactivateIfPrimed()
+    }
+
+    func reprimeFakeWindowFocus() {
+        windowTarget?.reprimeIfRemoteFocused()
+    }
+
+    func invalidateWindowTargetCache() {
+        windowTarget?.invalidateWindowCache()
+    }
 
     func inject(_ input: RemoteDesktopInput) {
         switch input {
@@ -379,7 +413,9 @@ nonisolated final class RemoteEventInjector: RemoteDesktopInputSink, @unchecked 
         let location = currentLocation
         if let target {
             event.location = location
-            target.deliverScroll(event, at: location, phase: phase, timestamp: mappedTimestamp)
+            let actual = target.deliverScroll(event, at: location, normalized: reach == nil ? lastNormalizedPointer : nil,
+                                              phase: phase, timestamp: mappedTimestamp)
+            if actual != location { setLocation(actual) }
             return
         }
 
@@ -516,16 +552,18 @@ nonisolated final class RemoteEventInjector: RemoteDesktopInputSink, @unchecked 
     func mouseEvent(for input: RemoteDesktopInput) -> CGEvent? {
         switch input {
         case .move(let x, let y):
+            lastNormalizedPointer = (reach == nil && x.isFinite && y.isFinite) ? CGPoint(x: CGFloat(x), y: CGFloat(y)) : nil
             let point = RemoteDesktopGeometry.globalPoint(x: x, y: y, displayBounds: bounds, reach: reach)
-            setLocation(point)
+            setPointer(point, normalized: lastNormalizedPointer)
             let (type, button) = dragType()
             let event = CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: point,
                                 mouseButton: button)
             if !pressed.isEmpty { stampPress(event, flags: pressedFlags) }
             return event
         case .button(let button, let down, let clicks, let x, let y, let modifiers):
+            lastNormalizedPointer = (reach == nil && x.isFinite && y.isFinite) ? CGPoint(x: CGFloat(x), y: CGFloat(y)) : nil
             let point = RemoteDesktopGeometry.globalPoint(x: x, y: y, displayBounds: bounds, reach: reach)
-            setLocation(point)
+            setPointer(point, normalized: lastNormalizedPointer)
             let flags = Self.flags(modifiers)
             if down {
                 // 另一个键已按着时（左键拖动中再按右键）不开新的一组：抬起要和最早那次按下配对。
@@ -573,7 +611,11 @@ nonisolated final class RemoteEventInjector: RemoteDesktopInputSink, @unchecked 
         pressPaste()
     }
 
-    private func pressPaste() {
+    func globalPoint(x: Float, y: Float) -> CGPoint? {
+        RemoteDesktopGeometry.globalPoint(x: x, y: y, displayBounds: bounds, reach: reach)
+    }
+
+    func pressPaste() {
         let target = resolveWindowTarget()
         if target == nil { keyGuard?() }
         for down in [true, false] {
@@ -614,7 +656,14 @@ nonisolated final class RemoteEventInjector: RemoteDesktopInputSink, @unchecked 
 
     private func postMouse(_ event: CGEvent?, phase: RemoteWindowInputTarget.MousePhase, target: RemoteWindowInputTarget?) {
         guard let event else { return }
-        if let target { target.deliverMouse(event, at: currentLocation, phase: phase) } else { post(event) }
+        if let target {
+            let actual = target.deliverMouse(event, at: currentLocation,
+                                             normalized: reach == nil ? lastNormalizedPointer : nil,
+                                             phase: phase)
+            if actual != currentLocation { setLocation(actual) }
+        } else {
+            post(event)
+        }
     }
 
     private func postKey(_ event: CGEvent?, target: RemoteWindowInputTarget?) {

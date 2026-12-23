@@ -31,6 +31,7 @@ final class RemoteHostConnection {
         let channel: UInt32
         let streamer: RemoteDesktopStreamer
         let windowID: UInt32?
+        let windowOwnerPID: pid_t?
         let virtualDisplayOwnerID: UUID?
         let canControl: Bool
         let watching: Bool
@@ -48,6 +49,7 @@ final class RemoteHostConnection {
         var pendingFit: CGSize?
 
         init(channel: UInt32, streamer: RemoteDesktopStreamer, windowID: UInt32?,
+             windowOwnerPID: pid_t? = nil,
              virtualDisplayOwnerID: UUID? = nil, canControl: Bool, watching: Bool,
              wantsCursorImages: Bool, ownsPointer: Bool, usesDatagrams: Bool,
              curtainHolderID: UUID? = nil,
@@ -55,6 +57,7 @@ final class RemoteHostConnection {
             self.channel = channel
             self.streamer = streamer
             self.windowID = windowID
+            self.windowOwnerPID = windowOwnerPID
             self.virtualDisplayOwnerID = virtualDisplayOwnerID
             self.canControl = canControl
             self.watching = watching
@@ -134,6 +137,9 @@ final class RemoteHostConnection {
     private var peerSendsHeartbeat = false
     /// 手机认得 `desktopClipboard`（老手机收到会当未知消息断开整条连接）。
     var peerTakesClipboard = false
+    /// 互传文件、截图（见 `RemoteHostConnection+Share`）：令牌账本在连接队列上用，其余状态在主线程。
+    let shareHost: RemoteShareHost
+    let share = RemoteHostShareState()
     /// 为桌面流调过大小的窗口和它们原来的位置（按窗口号索引）：流结束时放回去。
     var desktopWindowRestores: [UInt32: CGRect] = [:]
     /// 兼容旧单窗口测试断言。
@@ -170,6 +176,22 @@ final class RemoteHostConnection {
     var peerSupportsMultiStream = false
     /// 主控端声明支持雷电 RDMA 零编码数据面（`rdma-raw-v1`）。
     private var peerSupportsRDMARaw = false
+    /// 主控端声明支持单 3-QP 全双工共享 RDMA 会话（`rdma-duplex-v1`）。
+    private var peerSupportsRDMAFullDuplex = false
+    /// 主控端声明支持跨屏拖拽窗口（`desktop-screen-bridge`）。
+    private var peerSupportsScreenBridgeFeature = false
+    private var peerSupportsShare = false
+    private var peerSyncsClipboard = false
+    private(set) var peerTakesDraggedFiles = false
+    private(set) var peerTakesGestures = false
+    /// 该连接已收到主控端发来的 94 号 `screenBridgeSync`（说明它属于主控端 `RemoteScreenBridgeCoordinator` 而非设备组快通道探针）。
+    var hasScreenBridgeSync = false
+    /// 对端报来它允许本机的键鼠操作它（94 号）。没报按不允许算。
+    var screenBridgeAcceptsPointer = false
+    /// 上一次请它接键鼠没接成。同一台 Mac 还有别的连接时先用别的。
+    var screenBridgeFailedRelay = false
+    /// 已由 `.returnCommit` / 一键收回主动落位的窗口号，随后的 `.desktopStop` 不再触发旧坐标还原。
+    var suppressedRestoreWindowIDs: Set<UInt32> = []
     /// 本条局域网连接上的雷电 RDMA 零编码发送通道（支持本连接多路并发窗口流共享；不通或拆除后自动热回退 HEVC）。
     /// 谁来协商、什么时候重试由 server 统一定（`RemoteHostServer.requestRDMA` / `rebalanceRDMA`）：本机只有一路。
     var rdmaSender: RemoteRDMASenderChannel? {
@@ -197,6 +219,17 @@ final class RemoteHostConnection {
     /// 光标形状的轮询（开流请求要了 `cursorImages` 才挂）与上次发出的形状。
     var cursorShapeTimer: Timer?
     var lastCursorSignature: Int?
+    /// 独立键鼠（`ownsPointer == true`）窗口通道的虚拟光标形态轮询状态。
+    struct VirtualCursorProbeState {
+        var lastPoint: CGPoint?
+        var lastNormalized: CGPoint?
+        var lastKind: RemoteVirtualCursorKind?
+        var inFlight = false
+        var warmupRetry = false
+        var lastActiveAt: ContinuousClock.Instant = .now
+        var lastProbeAt: ContinuousClock.Instant? = nil
+    }
+    var virtualCursorStates: [UInt32: VirtualCursorProbeState] = [:]
     /// 从哪条路进来的。公网路径规则更严：不弹审批框，没配对过的只认邀请凭据。
     let origin: RemoteConnectionOrigin
     private var peerSupportsRelayConfig = false
@@ -228,6 +261,7 @@ final class RemoteHostConnection {
         self.origin = origin
         self.pump = RemoteOutputPump(link: link)
         self.desktopRoute = RemoteDesktopRoute(queue: link.queue)
+        self.shareHost = RemoteShareHost(link: link)
         self.pump.onOutputSent = { [weak server] in
             DispatchQueue.main.async { MainActor.assumeIsolated { server?.noteRemoteOutput() } }
         }
@@ -237,9 +271,10 @@ final class RemoteHostConnection {
         let pump = self.pump
         let desktopRoute = self.desktopRoute
         let fileWaiters = self.fileWaiters
+        let shareHost = self.shareHost
         link.setHandlers(
             onMessage: { [weak self] message in
-                if desktopRoute.handle(message) { return }
+                if desktopRoute.handle(message) || shareHost.handle(message) { return }
                 // 主控端对本机发出的文件请求的应答：在连接队列上直接交付，不经主线程（传文件时一秒几十条）。
                 // 没在等的请求号（包括对端乱发的）直接丢掉。
                 if message.kind == .fileReply {
@@ -270,6 +305,9 @@ final class RemoteHostConnection {
         }
         if server.desktopEnvironment.makeScreenController == nil {
             features.removeAll { $0 == RemoteFeature.desktopUnlock || $0 == RemoteFeature.desktopAuthPrompt }
+        }
+        if server.desktopEnvironment.shareBoard == nil {
+            features.removeAll { [RemoteFeature.desktopShare, RemoteFeature.clipboardSync, RemoteFeature.screenBridgeFiles].contains($0) }
         }
         return features
     }
@@ -304,6 +342,12 @@ final class RemoteHostConnection {
             peerSupportsWindowIcons = peer.supports(RemoteFeature.desktopWindowIcons)
             peerSupportsMultiStream = peer.supports(RemoteFeature.desktopMultiStream)
             peerSupportsRDMARaw = peer.supports(RemoteFeature.rdmaRaw)
+            peerSupportsRDMAFullDuplex = peer.supports(RemoteFeature.rdmaFullDuplex)
+            peerSupportsScreenBridgeFeature = peer.supports(RemoteFeature.screenBridge)
+            peerSupportsShare = peer.supports(RemoteFeature.desktopShare)
+            peerSyncsClipboard = peer.supports(RemoteFeature.clipboardSync)
+            peerTakesDraggedFiles = peer.supports(RemoteFeature.screenBridgeFiles) && server.localFeatures.contains(RemoteFeature.screenBridgeFiles)
+            peerTakesGestures = peer.supports(RemoteFeature.screenBridgeGestures)
             peerSupportsAudio = peer.supports(RemoteFeature.desktopAudio)
             peerSupportsAudioLossless = peer.supports(RemoteFeature.desktopAudioLossless)
             peerTakesProgramStatus = peer.supports(RemoteFeature.programStatus)
@@ -460,6 +504,7 @@ final class RemoteHostConnection {
     private func authorize(_ state: RemotePairingState) {
         isAuthorized = true
         authorizedAt = Date()
+        enableShare(peerSupports: peerSupportsShare, syncsClipboard: peerSyncsClipboard)
         link.enableAutoPong()
         // 横幅、桌面指示条、设置里的「已连接」都按这个名字显示：在 Mac 上改过名就用改过的。
         if let peerID, let known = server.identity.peer(id: peerID) { peerName = known.displayName }
@@ -498,6 +543,8 @@ final class RemoteHostConnection {
         let generation = rdmaGeneration
         let sender = RemoteRDMASenderChannel(
             bridge: bridge,
+            peerDeviceID: peerID,
+            peerSupportsFullDuplex: peerSupportsRDMAFullDuplex,
             onInput: { channel, sequence, payload in
                 desktopRoute.handleRDMAInput(channel: channel, sequence: sequence, payload: payload)
             },
@@ -694,7 +741,7 @@ final class RemoteHostConnection {
             // 撤的可能就是自己：服务端下一拍才撤，结果先发出去。
             link.send(RemoteMessage(.revokeSiblingResult, payload: RemoteJSON.encode(result)))
         case .desktopStart:
-            guard let request = try? RemoteJSON.decode(RemoteDesktopStartRequest.self, from: message.payload) else { return }
+            guard let request = try? RemoteJSON.decode(RemoteDesktopStartRequest.self, from: message.payload).sanitized() else { return }
             Task { await startDesktop(request) }
         case .desktopStop:
             stopDesktop(channel: message.channel, notify: false)
@@ -708,7 +755,7 @@ final class RemoteHostConnection {
             guard let request = try? RemoteJSON.decode(RemoteDesktopAppLaunchRequest.self, from: message.payload) else { return }
             Task { await launchDesktopApp(request) }
         case .desktopWindowRefit:
-            guard let fit = try? RemoteJSON.decode(RemoteDesktopFit.self, from: message.payload) else { return }
+            guard let fit = try? RemoteJSON.decode(RemoteDesktopFit.self, from: message.payload).sanitized() else { return }
             refitDesktopWindow(fit, channel: message.channel)
         case .desktopWindowAction:
             guard let action = try? RemoteJSON.decode(RemoteDesktopWindowAction.self, from: message.payload) else { return }
@@ -771,6 +818,10 @@ final class RemoteHostConnection {
             break
         case .rdmaBulkRequest:
             guard let request = try? RemoteJSON.decode(RemoteRDMABulkRequest.self, from: message.payload) else { return }
+            if RemoteSharePath.matches(request.path) {
+                handleShareBulk(request)
+                return
+            }
             let op: RemoteFileOp = request.direction == .download ? .read : .write
             if let refusal = server.fileAccess.refusal(op) {
                 link.send(RemoteMessage(.rdmaBulkReply, payload: RemoteJSON.encode(
@@ -784,6 +835,17 @@ final class RemoteHostConnection {
                 return
             }
             rdmaSender.handleBulkRequest(request, link: link)
+        case .desktopShare:
+            handleShare(message)
+        case .screenBridgeSync:
+            guard peerSupportsScreenBridge,
+                  let sync = try? RemoteJSON.decode(RemoteScreenBridgeSync.self, from: message.payload).sanitized() else { return }
+            hasScreenBridgeSync = true
+            server.screenBridge.handleIncomingSync(sync, from: self)
+        case .screenBridgeDrag:
+            guard peerSupportsScreenBridge,
+                  let event = try? RemoteJSON.decode(RemoteScreenBridgeDragEvent.self, from: message.payload).sanitized() else { return }
+            server.screenBridge.handleIncomingDrag(event, from: self)
         case .desktopAck, .desktopInput, .desktopKeyframe, .desktopPaste, .desktopPasteChunk, .desktopVideoLost,
              .desktopPause, .desktopRegion, .desktopPasteFile:
             // 已在连接队列上交给发送端（`RemoteDesktopRoute`），不会走到这里。
@@ -1049,11 +1111,13 @@ final class RemoteHostConnection {
             detach(channel: channel, notify: false)
         }
         stopAllDesktops(notify: false)
+        endShare()
         if let computerUse {
             stopComputerUse(channel: computerUse.channel, reason: .targetGone, notify: false)
         }
         for task in windowRestoreTasks.values { task.cancel() }
         windowRestoreTasks.removeAll()
+        suppressedRestoreWindowIDs.removeAll()
         if !desktopWindowRestores.isEmpty {
             // 调过大小的窗口：连接断了马上放回去，不等了。
             let pendingRestores = desktopWindowRestores
@@ -1074,6 +1138,53 @@ final class RemoteHostConnection {
 extension RemoteHostConnection {
     /// 对端是一台肯提供文件的主控端（Mac 上的 uTerm；手机和老版本不声明）。
     var peerSharesFiles: Bool { isAuthorized && !isClosed && peerSharesFilesFeature }
+
+    /// 对端支持跨屏拖拽窗口。
+    var peerSupportsScreenBridge: Bool {
+        isAuthorized && !isClosed && peerSupportsScreenBridgeFeature
+            && server.localFeatures.contains(RemoteFeature.screenBridge)
+    }
+
+    func sendScreenBridgeSync(_ sync: RemoteScreenBridgeSync) {
+        guard peerSupportsScreenBridge else { return }
+        link.send(RemoteMessage(.screenBridgeSync, payload: RemoteJSON.encode(sync)))
+    }
+
+    func sendScreenBridgeDrag(_ event: RemoteScreenBridgeDragEvent) {
+        guard peerSupportsScreenBridge else { return }
+        link.send(RemoteMessage(.screenBridgeDrag, payload: RemoteJSON.encode(event)))
+    }
+
+    func suppressDesktopWindowRestore(for windowID: UInt32) {
+        suppressedRestoreWindowIDs.insert(windowID)
+        windowRestoreTasks.removeValue(forKey: windowID)?.cancel()
+        desktopWindowRestores.removeValue(forKey: windowID)
+    }
+
+    func notifyBridgedWindowMoved(_ windowID: UInt32, bounds: CGRect? = nil) {
+        let resolved = bounds ?? RemoteDesktopWindows.entry(id: windowID)?.bounds
+        for slot in desktops.values where slot.windowID == windowID {
+            slot.streamer.notifyWindowMovedExternally(bounds: resolved)
+        }
+    }
+
+    func deactivateFakeWindowFocus(_ windowID: UInt32) {
+        for slot in desktops.values where slot.windowID == windowID {
+            slot.streamer.deactivateFakeWindowFocus()
+        }
+    }
+
+    func reprimeBridgedWindowFocus(_ windowID: UInt32) {
+        for slot in desktops.values where slot.windowID == windowID {
+            slot.streamer.reprimeFakeWindowFocus()
+        }
+    }
+
+    func deactivateAllBridgedWindowFocus() {
+        for wid in server.screenBridge.allStagedWindowIDs {
+            deactivateFakeWindowFocus(wid)
+        }
+    }
 
     /// 向主控端发一条文件请求，等应答。它只放行用户共享给本机的那几个文件夹里的请求。
     /// 打包、压缩、解包都不在主线程上做。

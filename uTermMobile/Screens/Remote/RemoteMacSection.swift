@@ -680,8 +680,7 @@ struct MacWindowListPage: View {
         List {
             Section {
                 NavigationLink {
-                    RemoteWindowOptionsPage(supportsFront: client.supportsDesktopWindowFront,
-                                            supportsInput: client.supportsDesktopWindowInput)
+                    RemoteWindowOptionsPage(supportsInput: client.supportsDesktopWindowInput)
                 } label: {
                     Text("窗口选项").foregroundStyle(M.text)
                 }

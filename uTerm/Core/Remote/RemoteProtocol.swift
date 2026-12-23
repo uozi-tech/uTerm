@@ -74,7 +74,9 @@ nonisolated enum RemoteConstants {
                                   RemoteFeature.lanMediaDatagrams, RemoteFeature.computerUse,
                                   RemoteFeature.systemStats]
         #if os(macOS)
-        features.append(RemoteFeature.rdmaRaw)
+        features.append(contentsOf: [RemoteFeature.rdmaRaw, RemoteFeature.rdmaFullDuplex, RemoteFeature.screenBridge,
+                                     RemoteFeature.desktopShare, RemoteFeature.clipboardSync,
+                                     RemoteFeature.screenBridgeFiles, RemoteFeature.screenBridgeGestures])
         #endif
         return features
     }()
@@ -262,6 +264,21 @@ nonisolated enum RemoteFeature {
     /// 雷电 RDMA 零编码原始像素数据面（`docs/remote-thunderbolt-rdma-plan.md`）：两端均为 macOS 且在局域网直连上
     /// 均声明时，握手后经 75–78 号消息协商 2-QP UC RDMA 会话，直接零拷贝传输原生 BGRA8 IOSurface；不通或中途断开则热回退 HEVC。
     static let rdmaRaw = "rdma-raw-v1"
+    /// 单会话 3-QP 全双工雷电 RDMA（`RemoteRDMAOffer.reuseSessionID`）：两台 Mac 互为被控端与主控端时，
+    /// 反方向连接直接复用正向连接已建立的 3 条硬件 QP，双向同时零编码直传。
+    static let rdmaFullDuplex = "rdma-duplex-v1"
+    /// 双机跨屏实时拖拽窗口（94 `screenBridgeSync` / 95 `screenBridgeDrag`）：仅在两端均为 macOS 且均声明时发送。
+    static let screenBridge = "desktop-screen-bridge"
+    /// 两台 Mac 互传剪贴板与拖放里的文件、文件夹、截图（96 `desktopShare`，内容走文件请求与 RDMA QP2，见
+    /// `RemoteShareProtocol`）。只在两端都是 macOS 且都声明时用；老版本与手机照旧只传文字和压过的图片。
+    static let desktopShare = "desktop-share-v1"
+    /// 跨屏开着时剪贴板自动同步：认得 `RemoteShareMessage.contents`、清单里的拷贝时刻和 `.contents` 条目。
+    /// 只对声明了的 Mac 发；老版本照旧只在开着远程桌面窗口时互传。
+    static let clipboardSync = "clipboard-sync-v1"
+    /// 拖着文件推过屏幕边缘：认得 `RemoteScreenBridgeDragEvent.carriesFiles`、`.fileReturn…` 和 `RemoteShareOffer.bridge`。
+    static let screenBridgeFiles = "screen-bridge-files-v1"
+    /// 跨屏键鼠认得手势（`RemoteScreenBridgePointerEvent.Kind.gesture`）。
+    static let screenBridgeGestures = "screen-bridge-gestures-v1"
 }
 
 /// 加密信道里的一条消息：`[u8 类型][u32 通道（大端）][负载]`。
@@ -520,6 +537,15 @@ nonisolated struct RemoteMessage: Equatable, Sendable {
         case systemStatsSubscribe = 92
         /// Mac → 主控端（通道 0）：一份系统指标。负载 = `RemoteSystemStats`（JSON）。只发给订阅了的。
         case systemStats = 93
+        /// 双向（通道 0）：跨屏拖拽窗口开关、四向相对方位、对齐偏移与接缝屏幕几何同步。负载 = `RemoteScreenBridgeSync`（JSON）。
+        /// 只发给声明了 `desktop-screen-bridge` 的 Mac。
+        case screenBridgeSync = 94
+        /// 双向（通道 0）：窗口跨缝实时拖拽状态（预热 / 露头拼接 / 越界接管 / 拖回露头 / 确认归还 / 取消 / 一键收回）。
+        /// 负载 = `RemoteScreenBridgeDragEvent`（JSON）。只发给声明了 `desktop-screen-bridge` 的 Mac。
+        case screenBridgeDrag = 95
+        /// 双向：两台 Mac 互传剪贴板 / 拖放内容的清单与控制（不含内容）。负载 = `RemoteShareMessage`（JSON）。
+        /// 只发给声明了 `desktop-share-v1` 的 Mac。
+        case desktopShare = 96
     }
 
     var kind: Kind

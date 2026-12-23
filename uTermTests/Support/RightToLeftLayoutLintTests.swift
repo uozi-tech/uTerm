@@ -15,8 +15,9 @@ import XCTest
 ///（`uTerm/` + `uTermMobile/`）。
 final class RightToLeftLayoutLintTests: XCTestCase {
 
-    /// 允许物理方向的文件名（不是路径）。目前没有。
-    private static let allowed: Set<String> = []
+    /// 允许物理方向的文件名（不是路径）。
+    /// - `RemoteScreenBridgeSection.swift`：箭头指的是另一台 Mac 的屏幕摆在桌上的哪一侧，和界面方向无关。
+    private static let allowed: Set<String> = ["RemoteScreenBridgeSection.swift"]
 
     /// 只认**整个名字**就是这四个的字面量：`arrow.left.arrow.right`、`arrow.right.to.line`、
     /// `chevron.left.forwardslash.chevron.right` 这类组合图标本身不表示前进后退，不拦。

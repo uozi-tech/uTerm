@@ -615,6 +615,13 @@ final class RecordingInputSink: RemoteDesktopInputSink, @unchecked Sendable {
         lock.lock(); pastes.append(content); lock.unlock()
     }
 
+    private var pasteKeys = 0
+
+    /// 只按 ⌘V（剪贴板已经放好）的次数。
+    var pasteKeyPresses: Int { lock.withLock { pasteKeys } }
+    func pressPaste() { lock.withLock { pasteKeys += 1 } }
+    func globalPoint(x: Float, y: Float) -> CGPoint? { CGPoint(x: CGFloat(x) * 1000, y: CGFloat(y) * 1000) }
+
     private var files: [URL] = []
 
     func pasteFile(at url: URL) {

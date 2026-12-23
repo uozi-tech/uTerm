@@ -789,6 +789,34 @@ enum RemoteWindowStage {
         Int(fit.width.rounded(.up)) <= size.width && Int(fit.height.rounded(.up)) <= size.height - menuBarReserve
     }
 
+    /// 当前已启用跨屏拖拽的物理屏幕边缘集合：建虚拟舞台时主动避开这些边，防止吞光标或干扰系统通用控制。
+    static var avoidedBridgedEdges: Set<RemoteScreenEdge> = []
+
+    /// 虚拟屏该摆在什么坐标（CG 全局坐标，左上角原点）：锚定在物理屏组的外侧对角角落，仅保留 2 pt 角落接触
+    ///（CoreGraphics 要求显示器排版连续），使 99.9% 的四条物理边保持完全悬空，且避开 `avoidedEdges`。
+    nonisolated static func stageOrigin(stageSize: RemoteHeadlessDisplay.VirtualSize,
+                                        others: [(CGDirectDisplayID, CGRect)],
+                                        avoidedEdges: Set<RemoteScreenEdge>) -> CGPoint {
+        guard !others.isEmpty else { return CGPoint(x: 1920, y: 0) }
+        let minX = others.map(\.1.minX).min() ?? 0
+        let minY = others.map(\.1.minY).min() ?? 0
+        let maxX = others.map(\.1.maxX).max() ?? 1920
+        let maxY = others.map(\.1.maxY).max() ?? 1080
+        let w = CGFloat(stageSize.width)
+        let h = CGFloat(stageSize.height)
+        let touch: CGFloat = 2
+        if !avoidedEdges.contains(.right) {
+            return CGPoint(x: maxX, y: maxY - touch)
+        }
+        if !avoidedEdges.contains(.left) {
+            return CGPoint(x: minX - w, y: maxY - touch)
+        }
+        if !avoidedEdges.contains(.bottom) {
+            return CGPoint(x: maxX - touch, y: maxY)
+        }
+        return CGPoint(x: maxX - touch, y: minY - h)
+    }
+
     private static var display: NSObject?
     private static var displayID: CGDirectDisplayID = 0
     private static var size: RemoteHeadlessDisplay.VirtualSize?
@@ -869,6 +897,46 @@ enum RemoteWindowStage {
     static func restoreAttempted(id: UInt32, done: Bool) {
         if !done, staged.contains(id), isOnStage(id: id) { return }
         restored(id: id)
+    }
+
+    /// 跨屏拖拽交接：绝不创建 `CGVirtualDisplay`（避免 `kCGSDisplayHardwareChanged` 抖动、光标瞬移以及吞掉系统通用控制光标），
+    /// 直接将源窗口停泊在物理屏远离接缝边的一侧外角（仅 1 pt 轻触屏边，人眼不可见且维持 `isOnScreen == true` 供 120Hz SCK 独立窗口采集）。
+    /// 返回停泊前的物理屏坐标，失败返回 nil。
+    static func stageForBridge(id: UInt32, avoiding edge: RemoteScreenEdge = .right) async -> CGRect? {
+        if display != nil, staged.isEmpty {
+            drop()
+        }
+        guard let entry = RemoteDesktopWindows.entry(id: id) else { return nil }
+        let original = entry.bounds
+        guard let parked = RemoteScreenBridgeGeometry.parkedFrame(
+            windowSize: original.size, screens: RemoteScreenBridgeGeometry.physicalScreens().map(\.frame), avoiding: edge)
+        else { return nil }
+        let placed = await Task.detached(priority: .userInteractive) {
+            RemoteDesktopWindows.quickMove(id: id, frame: parked)
+        }.value
+        guard placed else { return nil }
+        return original
+    }
+
+    /// 跨屏拖回 / 露头：将此前停泊在物理屏角落的原生窗口挪回本机物理屏上的 `frame`（零虚拟屏操作）。
+    @discardableResult
+    static func unstageFromBridge(id: UInt32, to frame: CGRect, releaseStage: Bool) async -> Bool {
+        let placed = await Task.detached(priority: .userInteractive) {
+            let moved = RemoteDesktopWindows.quickMove(id: id, frame: frame)
+            guard releaseStage else { return moved }
+            if let after = RemoteDesktopWindows.entry(id: id)?.bounds,
+               abs(after.minX - frame.minX.rounded()) <= 2,
+               abs(after.minY - frame.minY.rounded()) <= 2,
+               abs(after.width - frame.width.rounded()) <= 2,
+               abs(after.height - frame.height.rounded()) <= 2 {
+                return true
+            }
+            return RemoteDesktopWindows.place(id: id, frame: frame)
+        }.value
+        if releaseStage {
+            restored(id: id)
+        }
+        return placed
     }
 
     /// 窗口放回原处了（或不再管它了）：这块屏上没有别的窗口就过一会儿拆掉。
@@ -988,7 +1056,7 @@ enum RemoteWindowStage {
             return false
         }
         // 先摆位置（提交一次显示器配置），模式才读得到；读到了再切 2 倍，等它生效（探针：前后约 0.5 秒）。
-        arrange(stage: id, others: others)
+        arrange(stage: id, stageSize: wanted, others: others)
         var isHiDPI = false
         waited = 0
         while waited < 60 {
@@ -1023,16 +1091,19 @@ enum RemoteWindowStage {
         return true
     }
 
-    /// 别的屏放回原来的位置，虚拟屏摆到它们的右边。
-    private static func arrange(stage: CGDirectDisplayID, others: [(CGDirectDisplayID, CGPoint)]) {
+    /// 别的屏放回原来的位置，虚拟屏锚定在对角外侧角落并避开跨屏接缝边。
+    private static func arrange(stage: CGDirectDisplayID, stageSize: RemoteHeadlessDisplay.VirtualSize,
+                                others: [(CGDirectDisplayID, CGPoint)]) {
         var config: CGDisplayConfigRef?
         guard CGBeginDisplayConfiguration(&config) == .success, let config else { return }
-        var right: CGFloat = 0
+        var rects: [(CGDirectDisplayID, CGRect)] = []
         for (id, origin) in others where CGDisplayIsOnline(id) != 0 {
             CGConfigureDisplayOrigin(config, id, Int32(origin.x), Int32(origin.y))
-            right = max(right, origin.x + CGDisplayBounds(id).width)
+            let bounds = CGDisplayBounds(id)
+            rects.append((id, CGRect(origin: origin, size: bounds.size)))
         }
-        CGConfigureDisplayOrigin(config, stage, Int32(right), 0)
+        let target = stageOrigin(stageSize: stageSize, others: rects, avoidedEdges: avoidedBridgedEdges)
+        CGConfigureDisplayOrigin(config, stage, Int32(target.x.rounded()), Int32(target.y.rounded()))
         if CGCompleteDisplayConfiguration(config, .forSession) != .success { CGCancelDisplayConfiguration(config) }
     }
 

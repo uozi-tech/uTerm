@@ -342,6 +342,7 @@ private struct RemoteMacDetailPanel: View {
     @State private var pairedAt: Date?
     /// 默认中继的名字。要读钥匙串，在 `track()` 里取一次，不在 body 里读。
     @State private var relayServerName: String?
+    @AppStorage(DefaultsKey.remoteDesktopWindowIndependentInput) private var independentWindowInput = true
 
     private var isNearby: Bool { mac.source == .nearby }
     private var connectedClient: RemoteMacClient? { client?.state == .connected ? client : nil }
@@ -387,6 +388,9 @@ private struct RemoteMacDetailPanel: View {
                 }
                 if let sharing {
                     RemoteSharedFoldersSection(mac: mac, store: sharing).padding(.top, 22)
+                }
+                if mac.source == .paired {
+                    RemoteScreenBridgeSection(mac: mac, client: connectedClient).padding(.top, 22)
                 }
                 if mac.isOnline || connectedClient != nil {
                     RemoteSystemStatsSection(mac: mac).padding(.top, 22)
@@ -467,8 +471,17 @@ private struct RemoteMacDetailPanel: View {
     private func presentWindowWall() {
         // 墙开着时占住连接：系统监控放手（窗口被盖住、换了选中）不能把它断掉。
         let client = directory.acquireClient(for: mac)
+        var options: [RemoteWindowWallActions.Option] = []
+        if client.state != .connected || client.supportsDesktopWindowInput {
+            let binding = Binding(get: { independentWindowInput }, set: { value in
+                guard value != independentWindowInput else { return }
+                independentWindowInput = value
+                RemoteWindowProxyHub.shared.applyIndependentInputPreference(value)
+            })
+            options.append(.init(id: "input", title: "独立键鼠", detail: "不移动 Mac 的指针", isOn: binding))
+        }
         RemoteWindowWallPanel.present(RemoteWindowWallModel(client: client), over: NSApp.keyWindow,
-                                      actions: .init(onPick: onOpenWindow, onOpenScreen: onOpenScreen,
+                                      actions: .init(options: options, onPick: onOpenWindow, onOpenScreen: onOpenScreen,
                                                      onDismiss: { directory.releaseClient(macID: mac.id) }))
     }
 
@@ -596,9 +609,9 @@ struct RemotePairingOtherMacSheet: View {
     }
 
     /// 剪贴板里是邀请链接就预先填上。这一下不是用户操作：开着剪贴板隐私时直接读会弹权限框，
-    /// 所以先用 `detectedPatterns` 看里面有没有链接（只看类型、不弹框），有才去读。
+    /// 所以先用 `detectedPatterns` 看里面有没有链接（只看类型、不弹框），有才去读。macOS 15.4 之前没有剪贴板隐私，直接读。
     private static func pastedInvitation() async -> String? {
-        if NSPasteboard.general.accessBehavior != .alwaysAllow {
+        if #available(macOS 15.4, *), NSPasteboard.general.accessBehavior != .alwaysAllow {
             guard let found = try? await NSPasteboard.general.detectedPatterns(for: [\.links, \.probableWebURL]),
                   !found.isEmpty else { return nil }
         }

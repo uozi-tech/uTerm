@@ -1,0 +1,230 @@
+#if os(macOS)
+import AppKit
+import CoreGraphics
+import Foundation
+import os
+
+/// 跨屏桥接在被控端和系统打交道的那些事：挪窗口、动指针、吞键鼠、存盘。
+/// 生产用 `live`；测试换成记录器，不真的动窗口和指针。
+struct RemoteScreenBridgeHostSystem {
+    var screens: @MainActor () -> [RemoteScreenBounds]
+    /// 指针此刻的全局 CG 坐标。
+    var pointer: @MainActor () -> CGPoint?
+    /// 按着的鼠标键（位图，第 0 位是左键）。
+    var pressedButtons: @MainActor () -> Int
+    /// 锁着屏，或者会话不在前台（快速切换到了别的用户）：键鼠都在系统的登录界面手里。
+    var isSessionAway: @MainActor () -> Bool
+    /// 锁屏、睡眠、切走用户时调 `onAway`。放掉返回的对象就不再听。
+    var watchSession: @MainActor (_ onAway: @escaping @MainActor () -> Void) -> AnyObject
+    /// 屏幕上最前面的在前。
+    var onScreenWindows: @MainActor () -> [RemoteDesktopWindows.Entry]
+    var window: @MainActor (UInt32) -> RemoteDesktopWindows.Entry?
+    /// 停泊到屏幕外角。
+    var park: @MainActor (_ id: UInt32, _ avoiding: RemoteScreenEdge) async -> Bool
+    /// 停泊着的窗口在外角原地改尺寸，返回改完它在哪儿。
+    var resizeParked: @MainActor (_ id: UInt32, _ size: CGSize, _ avoiding: RemoteScreenEdge) async -> CGRect?
+    /// 挪回屏幕上。`settles`：最终落位（要等它停稳、没到位就再设一次）；露头时为 false，只写一次。
+    var place: @MainActor (_ id: UInt32, _ frame: CGRect, _ settles: Bool) async -> Bool
+    /// 进程要退了：当场把窗口都放回去，最多等 `limit` 秒。返回确认放回去了的。
+    var placeNow: @MainActor (_ windows: [UInt32: CGRect], _ limit: TimeInterval) -> Set<UInt32>
+    var raise: @Sendable (UInt32) -> Bool
+    var isTopmost: @Sendable (UInt32) -> Bool
+    var yieldFocus: @MainActor (_ id: UInt32, _ pid: pid_t, _ excluding: Set<UInt32>) -> Void
+    /// 窗口正在归还：几秒内别因为远端失焦去撤它的激活态。这是进程级的登记，测试里不能真写，否则会漏到同进程的别的用例。
+    var keepActive: @MainActor (UInt32) -> Void
+    var warpPointer: @MainActor (CGPoint) -> Void
+    /// false：鼠标照常报位移，但不带动指针。
+    var setPointerFollowsMouse: @MainActor (Bool) -> Void
+    var cursorHider: RemoteScreenBridgeGlobalCursorHider
+    var makeTap: @MainActor (_ onEvent: @escaping @Sendable (RemoteScreenBridgePointerEvent) -> Void,
+                             _ onEscape: @escaping @Sendable () -> Void) -> any RemoteScreenBridgeRelayTapping
+    /// 在屏幕上给用户看一句话（几秒后自己消失）。
+    var notify: @MainActor (_ message: String, _ screen: CGRect) -> Void
+    var ledger: RemoteScreenBridgeLedger
+    /// 装不装全局鼠标监视、接缝光带。
+    var watchesInput = true
+    /// 交接后这么久对端还没开始看这个窗口，就当它开窗失败，把窗口收回来。
+    var handoffDeadline: Duration = .seconds(8)
+    /// 问对端「能不能接管」最多等多久。
+    var relayReplyDeadline: Duration = .seconds(1)
+    var relayAckDeadline: Duration = RemoteScreenBridgeRelayOutbox.ackDeadline
+    /// 拖放剪贴板的版本号：系统的拖放一开始就换一个，拖窗口、框选都不动它。
+    var dragChange: @MainActor () -> Int = { 0 }
+    var dragTypes: @MainActor () -> [String] = { [] }
+    /// 手指还按着左键（看硬件，不看系统以为的：我们替用户松开过）。
+    var isLeftButtonHeld: @MainActor () -> Bool = { false }
+    var makeDropCatcher: @MainActor (_ point: CGPoint, _ onEvent: @escaping @MainActor (RemoteScreenBridgeDropEvent) -> Void)
+        -> (any RemoteScreenBridgeDropCatching)? = { _, _ in nil }
+    /// 面板放好之后，系统多久还没把它认作目标就算了；补了松手之后多久还没收到也算了。
+    var dropDeadline: Duration = .seconds(1)
+
+    static let live = RemoteScreenBridgeHostSystem(
+        screens: { RemoteScreenBridgeGeometry.physicalScreens() },
+        pointer: {
+            guard let primaryHeight = NSScreen.screens.first?.frame.height, primaryHeight > 0 else { return nil }
+            let location = NSEvent.mouseLocation
+            return CGPoint(x: location.x, y: primaryHeight - location.y)
+        },
+        pressedButtons: { NSEvent.pressedMouseButtons },
+        isSessionAway: { RemoteScreenLock.isLocked() || !RemoteScreenLock.isOnConsole() },
+        watchSession: { RemoteScreenBridgeSessionWatch(onAway: $0) },
+        onScreenWindows: { RemoteDesktopWindows.onScreenEntries() },
+        window: { RemoteDesktopWindows.entry(id: $0) },
+        park: { await RemoteWindowStage.stageForBridge(id: $0, avoiding: $1) != nil },
+        resizeParked: { id, size, edge in
+            guard let parked = RemoteScreenBridgeGeometry.parkedFrame(
+                windowSize: size, screens: RemoteScreenBridgeGeometry.physicalScreens().map(\.frame), avoiding: edge) else { return nil }
+            return await Task.detached(priority: .userInteractive) {
+                _ = RemoteDesktopWindows.quickMove(id: id, frame: parked)
+                return RemoteDesktopWindows.entry(id: id)?.bounds ?? parked
+            }.value
+        },
+        place: { await RemoteWindowStage.unstageFromBridge(id: $0, to: $1, releaseStage: $2) },
+        placeNow: Self.placeNow,
+        raise: { RemoteDesktopWindows.raise(id: $0, activates: true) },
+        isTopmost: { RemoteDesktopWindows.isTopmostStandardWindow(id: $0) },
+        yieldFocus: { RemoteDesktopWindows.yieldFocusFromParkedWindow(id: $0, pid: $1, excluding: $2) },
+        keepActive: { RemoteWindowInputTarget.suppressDeactivation(forWindowID: $0) },
+        warpPointer: { RemoteScreenBridgeCursor.warp(toGlobalCG: $0) },
+        setPointerFollowsMouse: { CGAssociateMouseAndMouseCursorPosition($0 ? 1 : 0) },
+        cursorHider: .shared,
+        makeTap: { RemoteScreenBridgeEventTap(onEvent: $0, onEscape: $1) },
+        notify: { RemoteScreenBridgeNoticePanel.shared.show($0, on: $1) },
+        ledger: RemoteScreenBridgeLedger(),
+        dragChange: { NSPasteboard(name: .drag).changeCount },
+        dragTypes: { NSPasteboard(name: .drag).types?.map(\.rawValue) ?? [] },
+        isLeftButtonHeld: { CGEventSource.buttonState(.hidSystemState, button: .left) },
+        makeDropCatcher: { RemoteScreenBridgeDropCatcher(at: $0, onEvent: $1) })
+
+    /// 辅助功能调用要等对方 App 回话（一个最多 1 秒）：各窗口并行，到点就走，没放回去的靠 `ledger` 下次启动找回。
+    private static func placeNow(_ windows: [UInt32: CGRect], limit: TimeInterval) -> Set<UInt32> {
+        let done = OSAllocatedUnfairLock<Set<UInt32>>(initialState: [])
+        let group = DispatchGroup()
+        for (id, frame) in windows {
+            // 本进程自己的窗口：`quickMove` 会同步跳主线程，而主线程正等在这里，所以直接在这儿改。
+            if let own = NSApp.window(withWindowNumber: Int(id)) {
+                let primaryHeight = NSScreen.screens.first?.frame.height ?? 0
+                own.setFrame(NSRect(x: frame.minX, y: primaryHeight - frame.maxY, width: frame.width, height: frame.height), display: true)
+                done.withLock { _ = $0.insert(id) }
+                continue
+            }
+            DispatchQueue.global(qos: .userInteractive).async(group: group) {
+                if RemoteDesktopWindows.quickMove(id: id, frame: frame) { done.withLock { _ = $0.insert(id) } }
+            }
+        }
+        _ = group.wait(timeout: .now() + limit)
+        return done.withLock { $0 }
+    }
+}
+
+/// 盯着「人暂时用不了这个会话」：锁屏、睡眠、快速切换到别的用户。
+@MainActor
+final class RemoteScreenBridgeSessionWatch {
+    private let observers: [(center: NotificationCenter, token: NSObjectProtocol)]
+
+    init(workspace: NotificationCenter = NSWorkspace.shared.notificationCenter,
+         distributed: NotificationCenter = DistributedNotificationCenter.default(),
+         onAway: @escaping @MainActor () -> Void) {
+        let watched: [(NotificationCenter, Notification.Name)] = [
+            (distributed, Notification.Name("com.apple.screenIsLocked")),
+            (workspace, NSWorkspace.willSleepNotification),
+            (workspace, NSWorkspace.sessionDidResignActiveNotification),
+        ]
+        observers = watched.map { center, name in
+            (center, center.addObserver(forName: name, object: nil, queue: .main) { _ in MainActor.assumeIsolated { onAway() } })
+        }
+    }
+
+    isolated deinit { for observer in observers { observer.center.removeObserver(observer.token) } }
+}
+
+/// 停泊在屏幕外的窗口与它们的原位，落盘。进程崩了、被结束、退出前没来得及放回去时，下次启动按它找回来。
+@MainActor
+struct RemoteScreenBridgeLedger {
+    struct Record: Codable, Equatable, Sendable {
+        var windowID: UInt32
+        /// 窗口号在注销 / 重启后会重用：进程号和 App 名都对得上才认。
+        var pid: Int32
+        var app: String
+        var home: CGRect
+    }
+
+    private let defaults: UserDefaults
+
+    init(defaults: UserDefaults = RemoteLocalState.defaults) { self.defaults = defaults }
+
+    var records: [Record] {
+        defaults.data(forKey: DefaultsKey.remoteScreenBridgeParkedWindows)
+            .flatMap { try? JSONDecoder().decode([Record].self, from: $0) } ?? []
+    }
+
+    func note(_ record: Record) {
+        save(records.filter { $0.windowID != record.windowID } + [record])
+    }
+
+    func forget(_ windowIDs: Set<UInt32>) {
+        let kept = records.filter { !windowIDs.contains($0.windowID) }
+        if kept.count != records.count { save(kept) }
+    }
+
+    private func save(_ records: [Record]) {
+        guard !records.isEmpty else { return defaults.removeObject(forKey: DefaultsKey.remoteScreenBridgeParkedWindows) }
+        defaults.set(try? JSONEncoder().encode(records), forKey: DefaultsKey.remoteScreenBridgeParkedWindows)
+    }
+}
+
+/// 「对方不接受键鼠」这类提示：不抢焦点、穿透点击，几秒后自己收起。
+@MainActor
+final class RemoteScreenBridgeNoticePanel: NSPanel {
+    static let shared = RemoteScreenBridgeNoticePanel()
+    private static let duration: Duration = .seconds(5)
+    private static let maxTextWidth: CGFloat = 360
+
+    private let label = NSTextField(wrappingLabelWithString: "")
+    private var hiding: Task<Void, Never>?
+
+    private init() {
+        super.init(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
+        level = .statusBar
+        backgroundColor = .clear
+        isOpaque = false
+        hasShadow = true
+        ignoresMouseEvents = true
+        collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle, .fullScreenAuxiliary]
+        isReleasedWhenClosed = false
+        let background = NSVisualEffectView()
+        background.material = .hudWindow
+        background.state = .active
+        background.wantsLayer = true
+        background.layer?.cornerRadius = 12
+        background.layer?.masksToBounds = true
+        label.font = .systemFont(ofSize: 13)
+        label.isSelectable = false
+        label.preferredMaxLayoutWidth = Self.maxTextWidth
+        label.translatesAutoresizingMaskIntoConstraints = false
+        background.addSubview(label)
+        NSLayoutConstraint.activate([
+            label.leadingAnchor.constraint(equalTo: background.leadingAnchor, constant: 16),
+            label.trailingAnchor.constraint(equalTo: background.trailingAnchor, constant: -16),
+            label.topAnchor.constraint(equalTo: background.topAnchor, constant: 12),
+            label.bottomAnchor.constraint(equalTo: background.bottomAnchor, constant: -12),
+        ])
+        contentView = background
+    }
+
+    /// `screen`：要显示在哪块屏上（全局 CG 坐标）。
+    func show(_ message: String, on screen: CGRect) {
+        label.stringValue = message
+        guard let contentView, let primaryHeight = NSScreen.screens.first?.frame.height else { return }
+        let size = contentView.fittingSize
+        setFrame(NSRect(x: screen.midX - size.width / 2, y: primaryHeight - screen.minY - 80 - size.height,
+                        width: size.width, height: size.height), display: true)
+        orderFrontRegardless()
+        hiding?.cancel()
+        hiding = Task { [weak self] in
+            guard (try? await Task.sleep(for: Self.duration)) != nil else { return }
+            self?.orderOut(nil)
+        }
+    }
+}
+#endif

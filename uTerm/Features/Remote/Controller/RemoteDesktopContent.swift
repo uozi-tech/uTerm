@@ -84,7 +84,6 @@ struct RemoteDesktopContent: View {
     @State private var isWindowKey = false
     @AppStorage(DefaultsKey.remoteDesktopSendSystemShortcuts) private var sendSystemShortcuts = true
     @AppStorage(DefaultsKey.remoteDesktopFitWindow) private var fitsWindow = false
-    @AppStorage(DefaultsKey.remoteDesktopWindowKeepFront) private var keepsWindowFront = false
     @AppStorage(DefaultsKey.remoteDesktopWindowIndependentInput) private var independentWindowInput = true
     @State private var canvasSize = CGSize.zero
     @State private var refitTask: Task<Void, Never>?
@@ -772,11 +771,11 @@ struct RemoteDesktopContent: View {
         pickingWindow = true
         var options = [RemoteWindowWallActions.Option(id: "fit", title: "适应屏幕大小", detail: "结束后恢复原尺寸",
                                                       isOn: windowOptionBinding($fitsWindow))]
-        if session.supportsWindowFront {
-            options.append(.init(id: "front", title: "保持在最前", detail: "会打断 Mac 前的使用者", isOn: windowOptionBinding($keepsWindowFront)))
-        }
         if session.supportsWindowInput {
-            options.append(.init(id: "input", title: "独立键鼠", detail: "不移动 Mac 的指针", isOn: windowOptionBinding($independentWindowInput)))
+            options.append(.init(id: "input", title: "独立键鼠", detail: "不移动 Mac 的指针",
+                                 isOn: windowOptionBinding($independentWindowInput) { value in
+                                     RemoteWindowProxyHub.shared.applyIndependentInputPreference(value)
+                                 }))
         }
         RemoteWindowWallPanel.present(
             RemoteWindowWallModel(client: client, offersApps: session.supportsApps), over: NSApp.keyWindow,
@@ -790,10 +789,11 @@ struct RemoteDesktopContent: View {
     }
 
     /// 选项一改就按新的重开这个窗口的流。
-    private func windowOptionBinding(_ source: Binding<Bool>) -> Binding<Bool> {
+    private func windowOptionBinding(_ source: Binding<Bool>, onChange: ((Bool) -> Void)? = nil) -> Binding<Bool> {
         Binding(get: { source.wrappedValue }, set: { value in
             guard value != source.wrappedValue else { return }
             source.wrappedValue = value
+            onChange?(value)
             applyWindowOptions()
         })
     }
@@ -827,7 +827,7 @@ struct RemoteDesktopContent: View {
 
     /// 换成只看这个窗口（nil = 整个屏幕），按此刻的窗口选项。
     private func switchWindow(to id: UInt32?) async {
-        await session.switchWindow(to: id, fit: id == nil ? nil : desiredWindowFit, keepFront: keepsWindowFront,
+        await session.switchWindow(to: id, fit: id == nil ? nil : desiredWindowFit,
                                    independentInput: independentWindowInput)
     }
 

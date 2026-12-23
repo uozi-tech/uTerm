@@ -1,3 +1,4 @@
+import os
 import XCTest
 @preconcurrency import Network
 @testable import uTerm
@@ -75,6 +76,12 @@ final class RemoteWiredLocalNetworkTests: XCTestCase {
             (deviceID: nil, isWired: true),
         ])
         XCTAssertEqual(ids, [wiredID])
+    }
+
+    func test_thunderbolt_bridge_is_picked_among_several_wired_ports() {
+        XCTAssertEqual(RemoteMacDirectory.preferredWired(["anri0", "en16", "bridge0"]), "bridge0")
+        XCTAssertEqual(RemoteMacDirectory.preferredWired(["en7", "en5"]), "en5")
+        XCTAssertNil(RemoteMacDirectory.preferredWired([]))
     }
 
     func test_prefers_wired_interface_first_and_stops_when_wired_connects() async throws {
@@ -205,6 +212,61 @@ final class RemoteWiredLocalNetworkTests: XCTestCase {
         await client.connect()
         XCTAssertEqual(recorder.items, [.wiredEthernet, nil, nil, .wiredEthernet, nil],
                        "网络路径变化后应重新先试有线")
+    }
+
+    // MARK: - 从 Wi-Fi 换到有线 / 雷电
+
+    /// 连着 Wi-Fi 的客户端：有线上看得到那台 Mac，但 `isWiredUp` 为 false 时连不通。
+    private func makeWiFiClient(_ mac: Mac, isWiredUp: OSAllocatedUnfairLock<Bool>, recorder: Recorder) async -> RemoteMacClient {
+        let lan = NWEndpoint.hostPort(host: "127.0.0.1", port: mac.port)
+        let client = RemoteMacClient(macName: "Mac", endpoint: lan, identity: mac.phone, expectedPeer: mac.peer)
+        addTeardownBlock { @MainActor in client.disconnect() }
+        client.localReturnSettle = .milliseconds(50)
+        client.localReturnRetry = .milliseconds(100)
+        client.localTransportFactory = { _, required in
+            recorder.append(required)
+            if required == .wiredEthernet, !isWiredUp.withLock({ $0 }) { return FailingTransport() }
+            return RemoteNWTransport(connection: NWConnection(to: lan, using: RemoteLink.parameters()))
+        }
+        client.updateRoutes(endpoint: lan, preferWiredLocalNetwork: true, internetDialer: nil)
+        await client.connect()
+        return client
+    }
+
+    /// 2026-12-22 真机：对面刚重启，雷电口上还没应答，退到 Wi-Fi 后一直没换回来，跨屏鼠标一顿一顿的。
+    func test_wifi_connection_moves_to_the_wire_once_it_answers_and_then_stays() async throws {
+        let mac = try await makeMac()
+        let isWiredUp = OSAllocatedUnfairLock(initialState: false), recorder = Recorder()
+        let client = await makeWiFiClient(mac, isWiredUp: isWiredUp, recorder: recorder)
+        XCTAssertEqual(recorder.items.prefix(2), [.wiredEthernet, nil])
+        try await waitUntil { recorder.items.count >= 4 }
+        XCTAssertEqual(client.state, .connected, "有线试不通就接着用 Wi-Fi")
+
+        isWiredUp.withLock { $0 = true }
+        try await waitUntil { client.state != .connected }
+        XCTAssertNotEqual(client.state, .connected, "有线通了该换过去")
+        await client.connect()
+        XCTAssertEqual(client.state, .connected)
+        XCTAssertEqual(recorder.items.last, .wiredEthernet)
+        let settled = recorder.items.count
+        try await Task.sleep(for: .milliseconds(500))
+        XCTAssertEqual(client.state, .connected)
+        XCTAssertEqual(recorder.items.count, settled, "已经在有线上，不再试")
+    }
+
+    /// 键鼠正借着用、开着借来的窗口时不换路：断一下它们就都没了。
+    func test_moving_to_the_wire_waits_until_nobody_is_using_the_link() async throws {
+        let mac = try await makeMac()
+        let isWiredUp = OSAllocatedUnfairLock(initialState: false), recorder = Recorder()
+        let client = await makeWiFiClient(mac, isWiredUp: isWiredUp, recorder: recorder)
+        var isHeld = true
+        client.holdsRoute = { isHeld }
+        isWiredUp.withLock { $0 = true }
+        try await Task.sleep(for: .milliseconds(500))
+        XCTAssertEqual(client.state, .connected)
+        isHeld = false
+        try await waitUntil { client.state != .connected }
+        XCTAssertNotEqual(client.state, .connected)
     }
 
     // MARK: - 从公网换回局域网

@@ -187,12 +187,12 @@ static int run_worker_e2e_host(int rx_fd, int tx_fd, const char *src_path, size_
     if (uterm_rdma_session_receive_input(host, 1500, &iev, err, sizeof(err)) != 1) return 17;
     if (iev.channel != 7 || iev.sequence != 42 || iev.length != 5 || memcmp(iev.payload, "HELLO", 5) != 0) return 18;
 
-    uint8_t ready_byte = 0;
-    if (read_all(rx_fd, &ready_byte, 1) != 1) return 19;
+    uint64_t token = 0; // 接收端预挂好之后把令牌送过来（真协议里在 TCP 的 rdmaBulkRequest 里）
+    if (read_all(rx_fd, &token, sizeof(token)) != (ssize_t)sizeof(token)) return 19;
     int bfd = open(src_path, O_RDONLY);
     if (bfd < 0) return 20;
     UTermRDMABulkResult bres;
-    if (uterm_rdma_bulk_send_fd(host, bfd, 0, bulk_bytes, 5000, &bres, err, sizeof(err)) != 0) return 21;
+    if (uterm_rdma_bulk_send_fd(host, bfd, 0, bulk_bytes, token, 5000, &bres, err, sizeof(err)) != 0) return 21;
     close(bfd);
     if (write_all(tx_fd, &bres, sizeof(bres)) != (ssize_t)sizeof(bres)) return 22;
 
@@ -290,8 +290,7 @@ static void test_cross_process_fork_e2e(void) {
     CHECK(dfd >= 0);
     uint64_t tok = 0;
     CHECK_EQ(uterm_rdma_bulk_prepare_receive(ctrl, dfd, 0, bulk_bytes, &tok, err, sizeof(err)), 0);
-    uint8_t go = 1;
-    CHECK_EQ(write_all(c2h[1], &go, 1), 1);
+    CHECK_EQ(write_all(c2h[1], &tok, sizeof(tok)), (ssize_t)sizeof(tok));
 
     UTermRDMABulkResult rx_bulk, tx_bulk;
     CHECK_EQ(uterm_rdma_bulk_finish_receive(ctrl, tok, 5000, &rx_bulk, err, sizeof(err)), 0);
@@ -506,7 +505,7 @@ typedef struct {
 static void *bulk_sender_thread(void *arg) {
     BulkPairCtx *c = (BulkPairCtx *)arg;
     char err[256] = {0};
-    c->send_rc = uterm_rdma_bulk_send_fd(c->sender, c->src_fd, 0, c->length, 8000, &c->send_res, err, sizeof(err));
+    c->send_rc = uterm_rdma_bulk_send_fd(c->sender, c->src_fd, 0, c->length, c->token, 8000, &c->send_res, err, sizeof(err));
     return NULL;
 }
 

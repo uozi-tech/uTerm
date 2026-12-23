@@ -72,15 +72,36 @@ nonisolated protocol RemoteDesktopInputSink: AnyObject, Sendable {
     func updateBounds(_ bounds: CGRect)
     /// 只看一个窗口时：伸出窗口外、主控端也画出来了的菜单（全局坐标），指针可以点到那儿。nil = 没有。
     func updateReach(_ reach: CGRect?)
+    /// 同步远端独立代理窗口在本机的焦点状态（获焦允许悬停预热，失焦立刻撤掉假激活态）。
+    func setRemoteWindowFocused(_ focused: Bool)
+    /// 源 Mac 出现本机物理键鼠操作时立即撤掉假激活态，防止停泊的远程桌面窗劫持源 Mac 快捷键。
+    func deactivateFakeWindowFocus()
+    /// 源 Mac 交接停泊让出前台后，若远端代理窗仍获焦则补预热一次假激活，防止远端窗口变灰失焦。
+    func reprimeFakeWindowFocus()
+    /// 窗口被跨屏停泊/归还移动后立即失效窗口表缓存。
+    func invalidateWindowTargetCache()
     /// 输入不动 Mac 上的真实指针时（按进程投递，见 `RemoteWindowInputTarget`），主控端的指针该画在哪儿（全局坐标）。
     /// nil = 跟着 Mac 的真实指针走。在连接队列上读。
     var virtualPointer: CGPoint? { get }
+    /// 按进程投递时最近一次鼠标指针相对目标窗口的归一化坐标（0…1；存在伸出菜单 `reach != nil` 时为 nil）。
+    var virtualPointerNormalized: CGPoint? { get }
+    /// 剪贴板已经放好了，只按一下 ⌘V（互传文件、截图时用）。
+    func pressPaste()
+    /// 画面上的归一化坐标对应的全局位置。
+    func globalPoint(x: Float, y: Float) -> CGPoint?
 }
 
 nonisolated extension RemoteDesktopInputSink {
+    func pressPaste() {}
+    func globalPoint(x: Float, y: Float) -> CGPoint? { nil }
     func updateBounds(_ bounds: CGRect) {}
     func updateReach(_ reach: CGRect?) {}
+    func setRemoteWindowFocused(_ focused: Bool) {}
+    func deactivateFakeWindowFocus() {}
+    func reprimeFakeWindowFocus() {}
+    func invalidateWindowTargetCache() {}
     var virtualPointer: CGPoint? { nil }
+    var virtualPointerNormalized: CGPoint? { nil }
 }
 
 /// Mac 的系统剪贴板（只读）：生产是 `NSPasteboard.general`，测试是内存里的假剪贴板。在连接队列上调用。
@@ -89,6 +110,25 @@ nonisolated protocol RemoteDesktopClipboardSource: AnyObject, Sendable {
     var changeCount: Int { get }
     /// 剪贴板里的纯文字；没有文字（图片、文件）时 nil。
     func text() -> String?
+    /// 剪贴板里的文件或图片（给认得互传的 Mac 主控端）；没有、或不该往外送时 nil。
+    func share() -> RemoteShareContent?
+    /// 给 Mac 主控端时，这会儿剪贴板里的东西能不能往外送：机密的、对面刚送来的都不行。
+    var isShareable: Bool { get }
+    /// 里面什么都没有（刚清空、还没写进去时也是）。
+    var isEmpty: Bool { get }
+    /// 拖放剪贴板的版本号，和里面的文件。
+    var dragChangeCount: Int { get }
+    var dragIsEmpty: Bool { get }
+    func dragged() -> RemoteShareContent?
+}
+
+nonisolated extension RemoteDesktopClipboardSource {
+    func share() -> RemoteShareContent? { nil }
+    var isShareable: Bool { true }
+    var isEmpty: Bool { false }
+    var dragChangeCount: Int { 0 }
+    var dragIsEmpty: Bool { false }
+    func dragged() -> RemoteShareContent? { nil }
 }
 
 /// 采集到的一帧，在来源队列、连接队列、编码器之间传递。

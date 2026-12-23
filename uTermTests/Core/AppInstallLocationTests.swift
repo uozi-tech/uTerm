@@ -28,6 +28,9 @@ final class AppInstallLocationTests: XCTestCase {
 
     func test_dev_build_relay_needs_an_explicit_launch_argument() {
         XCTAssertFalse(AppInstallLocation.allowsDevBuildRelay(arguments: ["uTerm"]))
+        XCTAssertTrue(AppInstallLocation.actsAsThisMac(isInstalled: true, arguments: ["uTerm"]))
+        XCTAssertFalse(AppInstallLocation.actsAsThisMac(isInstalled: false, arguments: ["uTerm"]))
+        XCTAssertTrue(AppInstallLocation.actsAsThisMac(isInstalled: false, arguments: ["uTerm", "-RemoteRelayAllowDevBuild", "YES"]))
         XCTAssertFalse(AppInstallLocation.allowsDevBuildRelay(arguments: ["uTerm", "-RemoteRelayAllowDevBuild"]))
         XCTAssertFalse(AppInstallLocation.allowsDevBuildRelay(arguments: ["uTerm", "-RemoteRelayAllowDevBuild", "NO"]))
         XCTAssertTrue(AppInstallLocation.allowsDevBuildRelay(arguments: ["uTerm", "-RemoteRelayAllowDevBuild", "YES"]))

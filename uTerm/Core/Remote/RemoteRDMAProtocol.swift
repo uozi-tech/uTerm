@@ -34,6 +34,13 @@ nonisolated struct RemoteRDMAOffer: Codable, Equatable, Sendable {
     var bulkQP: RemoteRDMAQPEndpoint? = nil
     /// QP2 单块传输固定长度（默认 1 MiB）。
     var bulkChunkBytes: Int? = nil
+    /// QP2 两个方向各一条道、credit 走 QP0（C 层 `RDMA_CAP_BULK_LANES`）。老版本没有这一位，两边的 QP2 说不到一起。
+    var bulkLanes: Bool? = nil
+    /// 全双工复用（`rdma-duplex-v1`）：反方向连接复用正向连接已连通的 3-QP 会话主 ID（零新建硬件 QP）。
+    var reuseSessionID: UUID? = nil
+
+    /// 能和本版本用 QP2 传文件。
+    var supportsBulk: Bool { bulkQP != nil && bulkLanes == true }
 }
 
 /// 通道 0（`rdmaReady` = 76）：RDMA 建链与 QP0 往返探活结果。
@@ -63,6 +70,8 @@ nonisolated struct RemoteRDMABulkRequest: Codable, Equatable, Sendable {
         /// 主控端读本地文件发往被控端（`mac put` / GUI 上传）。分两阶段：`prepare` 预挂被控端接收缓冲，随后发数据并 `finish` 校验 SHA-256。
         case uploadPrepare
         case uploadFinish
+        /// 主控端不传了（用户取消）：被控端叫停 `transferToken` 那个接收，主控端正在发的那头随之停下。
+        case uploadCancel
     }
 
     var requestID: UUID
@@ -73,7 +82,7 @@ nonisolated struct RemoteRDMABulkRequest: Codable, Equatable, Sendable {
     var length: UInt64
     /// `uploadFinish` 时携带客户端算出的 SHA-256 十六进制串，由被控端交叉校验。
     var sha256: String? = nil
-    /// `uploadFinish` 时指向 `uploadPrepare` 返回的令牌。
+    /// 接收端预挂时发的传输令牌：`uploadFinish` / `uploadCancel` 时是 `uploadPrepare` 返回的那个，`download` 时是主控端自己的。
     var transferToken: UInt64? = nil
 }
 
@@ -85,6 +94,9 @@ nonisolated struct RemoteRDMABulkReply: Codable, Equatable, Sendable {
     var sha256: String? = nil
     var transferToken: UInt64? = nil
     var error: String? = nil
+    /// true = 被控端的 QP2 坏了（或不支持），这条连接上别再试。没有这一位的失败只是这一次没走成（正忙、文件打不开），
+    /// 主控端把这个文件改走 TCP，下一个照样先试 QP2。
+    var laneBroken: Bool? = nil
 }
 
 /// XPC 与接收管线间传递的一帧 RDMA 零编码元数据。

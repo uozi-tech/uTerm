@@ -24,6 +24,25 @@
 - 实测脚本：`scripts/remote-host-live-test.sh`（登记临时 launchd 任务跑 `RemoteHostAgentLiveTests`，验沙盒、mach 通信、双端验签、内嵌文件服务与 App 重启续接）。
 - 公证包手工清单：SMAppService 注册、辅助功能/录屏 TCC 归属、Sparkle 换包断连恢复、真机端到端远控。
 
+### 跨屏时的触控板 / Magic Mouse 手势（`screen-bridge-gestures-v1`）
+
+- 切换桌面、调度中心、智能缩放、捏合、旋转不是滚轮事件，是 `CGEventType` 29 / 30 等未公开类型。拦截的掩码里漏了它们，指针在对端、动的却是本机（2026-12-23 用户实测）。
+- 必须**整条原样**转发（`CGEvent.data`）：事件里带着一段 IOHID 数据，系统只认带着它的。只用公开字段拼出来的，投递后程序坞没有反应。
+- `CGEvent(withDataAllocator:data:)` 遇到坏数据会直接崩，而它跑在远控进程里。对端来的数据先过 `RemoteScreenBridgeGesture.isWellFormed` 逐段核对长度；核对过的打乱数据跑了约 55 万份，没有一次崩溃。
+- 接管时本机正做到一半的手势留给本机做完；收场时对端做到一半的补一条「取消」，否则会停在两个桌面之间。
+- 旧版本不认得手势，收到也不回话，会被当成断线：对没声明这项能力的不发，本机照样不动。
+- 手势动作以拿着鼠标的那台 Mac 的系统设置为准（驱动在那边就认好了）。
+
+### 拖着文件推过屏幕边缘（`screen-bridge-files-v1`）
+
+系统的拖放会话出不了一台 Mac，所以是「在这边接下来、到那边另起一次」：
+
+1. **认出是文件**：按下左键时记下 `NSPasteboard(name: .drag).changeCount`，顶到接缝时变了、且类型里有文件或图才算；拖窗口和框选都不动拖放剪贴板。已确认在动的窗口（`activeDrag.confirmedMove`）不走这条路。
+2. **接下来**：对端答应后，被控端在指针底下放一块透明面板（`RemoteScreenBridgeDropCatcher`）。**系统报了 `draggingEntered` 才能装 tap、补松手**，否则东西会掉在屏幕边上随便什么地方。
+3. **接着拖**：对端由 uTerm 主程序起拖放（`RemoteBridgeFileDrop`）：到来源的连接、按令牌取内容都在主程序里，远控进程没有。赶在 300 ms 内取完的给真的文件，否则给「放下时才取」的。
+4. **收场**：推回、断线、锁屏、本机有人动键鼠时先让拖放来源不许放下、再按 Esc、最后才松左键（`injector.end(cancelsDrag:)`）；顺序反了就是在指针停着的地方放下。
+5. 反方向（对端的键鼠拖着本机的文件推回它自己的屏幕）走 `.fileReturnStart / Ready / Go / Stop`，收回键鼠前要核对键鼠确实借给了那台、左键还按着。
+
 ## 2. 被控 Mac 系统验证框（Touch ID / 密码）
 
 指纹无法跨设备转发，走系统框的「使用密码…」退路并复用主控端解锁密码（协议能力 `desktop-auth-prompt`，消息 60 `desktopAuthPrompt` / 61 `desktopAuthPromptResult`，门禁同 `canUnlockRemotely` 且与解锁互斥）。

@@ -1,6 +1,7 @@
 import AppKit
 import CoreGraphics
 import Foundation
+import os
 
 /// 只看一个窗口时，把鼠标键盘直接投给这个窗口所在的进程（`CGEvent.postToPid`），不走全局输入通道。
 ///
@@ -50,6 +51,18 @@ nonisolated final class RemoteWindowInputTarget: @unchecked Sendable {
         case up
     }
 
+    /// 一次查到的窗口表，连同投递要用的显示器范围、看的那扇窗口。指针移动、拖动、滚动每秒上百次，
+    /// 这几样都要跨进程问系统（系统忙时一次几毫秒），不能每个事件都问，要一起存、一起过期。
+    private struct WindowTable {
+        let at: UInt64
+        let windows: [Window]
+        let screens: [CGRect]
+        /// 看的窗口；不在屏幕上（别的桌面、最小化）时窗口表里没有它，按它最后的位置算。
+        let main: Window?
+        /// 目标 App 自己铺满了屏幕：画面是那一整屏，不按看的窗口换算坐标。
+        let isAppFillingScreen: Bool
+    }
+
     /// 外部依赖：生产是系统窗口表和 `postToPid`，测试换成记录器。
     struct Hooks: Sendable {
         /// 这个进程此刻在屏幕上的全部窗口（含菜单、浮层），最上面的在前。
@@ -63,6 +76,8 @@ nonisolated final class RemoteWindowInputTarget: @unchecked Sendable {
         var now: @Sendable () -> UInt64
         /// 原地等这么多纳秒。
         var sleep: @Sendable (_ nanos: UInt64) -> Void
+        /// 每块显示器的范围。
+        var screens: @Sendable () -> [CGRect] = { RemoteDesktopWindows.screens() }
 
         static func live(setWindowLocation: @escaping @Sendable (CGEvent, CGPoint) -> Void) -> Hooks {
             Hooks(windows: { RemoteDesktopWindows.windows(ofPID: $0) },
@@ -95,10 +110,12 @@ nonisolated final class RemoteWindowInputTarget: @unchecked Sendable {
     private var isFront: Bool
     /// 我们发过「激活」，而且之后目标没有真的当过前台 App 又被切走。
     private var primed = false
+    /// 远端独立代理窗口当前是否处于获焦状态（由对端 `.focusGained`/`.focusLost` 驱动）。
+    private var isRemoteFocused = false
     /// 前台 App 切换世代号（在 `lock` 内递增，连接队列据此感知前台切换并重置兄弟窗口 `keyWindow` 预热标记）。
     private var frontGeneration: UInt64 = 0
     // 以下只在连接队列上读写。
-    private var cached: (windows: [Window], at: UInt64)?
+    private var cached: WindowTable?
     /// 这次按键落在哪个窗口上：拖动和抬起沿用它。
     private var captured: Window?
     /// 这次双指滚动（含后续惯性）落在哪个窗口上：起手（`.began`）现查一次抓牢菜单/浮层，滚动与惯性 120Hz 期间不再反复调 `CGWindowList` 阻塞连接队列。
@@ -168,25 +185,109 @@ nonisolated final class RemoteWindowInputTarget: @unchecked Sendable {
         }
     }
 
+    var isPrimed: Bool {
+        lock.withLock { primed }
+    }
+
+    /// 窗口被跨屏停泊或归还移动后立即失效 250ms 窗口表缓存，确保下一帧悬停 0 ms 读到新位置。
+    func invalidateWindowCache() {
+        cached = nil
+    }
+
+    /// 正在跨屏归还/收回的窗口号及截止时间：避免代理进程关闭发出的 `focusLost`/`finish()` 向刚切回前台的原生 App 补发 `appKitDefined(active: false)` 造成 AppKit 假失焦。
+    private static let suppressedDeactivations = OSAllocatedUnfairLock<[UInt32: UInt64]>(initialState: [:])
+
+    static func suppressDeactivation(forWindowID windowID: UInt32, durationNanos: UInt64 = 3_000_000_000) {
+        let now = DispatchTime.now().uptimeNanoseconds
+        let deadline = now &+ durationNanos
+        suppressedDeactivations.withLock { map in
+            map = map.filter { $0.value > now }
+            map[windowID] = deadline
+        }
+    }
+
+    static func isDeactivationSuppressed(forWindowID windowID: UInt32) -> Bool {
+        let now = DispatchTime.now().uptimeNanoseconds
+        return suppressedDeactivations.withLock { map in
+            guard let deadline = map[windowID] else { return false }
+            if deadline <= now {
+                map.removeValue(forKey: windowID)
+                return false
+            }
+            return true
+        }
+    }
+
+    /// 同步对端独立代理窗口的获焦状态：获焦时立刻预热激活态（无需等到鼠标滑入内容区，切回或松手即亮），失焦时立刻撤掉假激活态避免劫持源 Mac 快捷键。
+    func setRemoteFocused(_ focused: Bool) {
+        let action = lock.withLock { () -> Int in
+            isRemoteFocused = focused
+            if focused { return 1 }
+            return primed ? -1 : 0
+        }
+        if action > 0 {
+            let justPrimed = primeIfNeeded()
+            if !justPrimed {
+                primeWindowKeyIfSiblingAbove()
+            }
+        } else if action < 0 {
+            finish()
+        }
+    }
+
+    /// 源 Mac 把借出窗口停泊并让出本机前台后（`isFront` 刚变为 false），若远端代理窗仍处于获焦态则立刻补发一次假激活，保证远端画面保持激活焦点态。
+    func reprimeIfRemoteFocused() {
+        guard lock.withLock({ isRemoteFocused }) else { return }
+        let justPrimed = primeIfNeeded()
+        if !justPrimed {
+            primeWindowKeyIfSiblingAbove()
+        }
+    }
+
+    /// 本机出现真实键鼠操作时立即撤掉目标进程的假激活态（保留 `isRemoteFocused` 标记，回到对端屏悬停时可自动恢复）。
+    func deactivateIfPrimed() {
+        if lock.withLock({ primed }) {
+            finish()
+        }
+    }
+
     // MARK: - 投递
 
-    func deliverMouse(_ event: CGEvent, at point: CGPoint, phase: MousePhase) {
+    @discardableResult
+    func deliverMouse(_ event: CGEvent, at point: CGPoint, normalized: CGPoint? = nil, phase: MousePhase) -> CGPoint {
         let window: Window?
+        let effectivePoint: CGPoint
         switch phase {
         case .down:
             _ = primeIfNeeded()
             scrollCaptured = nil
-            window = resolve(point, fresh: true)
+            let resolved = resolveWindowAndPoint(point: point, normalized: normalized, fresh: true)
+            window = resolved.window
+            effectivePoint = resolved.point
             captured = window
             if window?.id == windowID {
                 siblingKeyPrimedGeneration = lock.withLock { frontGeneration }
             }
-            if let window { approach(point, in: window) }
+            if let window { approach(effectivePoint, in: window) }
             pressedAt = hooks.now()
         case .drag:
-            window = captured ?? resolve(point, fresh: false)
+            if let cap = captured {
+                window = cap
+                effectivePoint = rebaseNormalizedPoint(normalized, fallback: point)
+            } else {
+                let resolved = resolveWindowAndPoint(point: point, normalized: normalized, fresh: false)
+                window = resolved.window
+                effectivePoint = resolved.point
+            }
         case .up:
-            window = captured ?? resolve(point, fresh: false)
+            if let cap = captured {
+                window = cap
+                effectivePoint = rebaseNormalizedPoint(normalized, fallback: point)
+            } else {
+                let resolved = resolveWindowAndPoint(point: point, normalized: normalized, fresh: false)
+                window = resolved.window
+                effectivePoint = resolved.point
+            }
             captured = nil
             if let pressedAt {
                 let held = hooks.now() &- pressedAt
@@ -194,41 +295,71 @@ nonisolated final class RemoteWindowInputTarget: @unchecked Sendable {
             }
             pressedAt = nil
         case .hover:
-            window = resolve(point, fresh: false)
+            if lock.withLock({ isRemoteFocused }) {
+                let justPrimed = primeIfNeeded()
+                if !justPrimed {
+                    primeWindowKeyIfSiblingAbove()
+                }
+            }
+            let resolved = resolveWindowAndPoint(point: point, normalized: normalized, fresh: false)
+            window = resolved.window
+            effectivePoint = resolved.point
         }
-        guard let window else { return }
+        guard let window else { return effectivePoint }
+        event.location = effectivePoint
         event.setDoubleValueField(.mouseEventPressure, value: phase == .down || phase == .drag ? 1 : 0)
-        address(event, to: window, at: point)
+        address(event, to: window, at: effectivePoint)
         post(event)
-        lastMousePoint = point
+        lastMousePoint = effectivePoint
+        return effectivePoint
     }
 
-    func deliverScroll(_ event: CGEvent, at point: CGPoint, phase: RemoteScrollPhase = .none,
-                       timestamp: UInt64? = nil) {
+    @discardableResult
+    func deliverScroll(_ event: CGEvent, at point: CGPoint, normalized: CGPoint? = nil,
+                       phase: RemoteScrollPhase = .none, timestamp: UInt64? = nil) -> CGPoint {
+        if lock.withLock({ isRemoteFocused }) {
+            _ = primeIfNeeded()
+        }
         let window: Window?
+        let effectivePoint: CGPoint
         switch phase {
         case .began:
-            window = resolve(point, fresh: true)
+            let resolved = resolveWindowAndPoint(point: point, normalized: normalized, fresh: true)
+            window = resolved.window
+            effectivePoint = resolved.point
             scrollCaptured = window
         case .changed, .ended, .momentumBegan, .momentum:
             if let locked = scrollCaptured {
                 window = locked
+                effectivePoint = rebaseNormalizedPoint(normalized, fallback: point)
             } else {
-                let resolved = resolve(point, fresh: false)
-                scrollCaptured = resolved
-                window = resolved
+                let resolved = resolveWindowAndPoint(point: point, normalized: normalized, fresh: false)
+                scrollCaptured = resolved.window
+                window = resolved.window
+                effectivePoint = resolved.point
             }
         case .momentumEnded:
-            window = scrollCaptured ?? resolve(point, fresh: false)
+            if let locked = scrollCaptured {
+                window = locked
+                effectivePoint = rebaseNormalizedPoint(normalized, fallback: point)
+            } else {
+                let resolved = resolveWindowAndPoint(point: point, normalized: normalized, fresh: false)
+                window = resolved.window
+                effectivePoint = resolved.point
+            }
             scrollCaptured = nil
         case .none:
             scrollCaptured = nil
-            window = resolve(point, fresh: false)
+            let resolved = resolveWindowAndPoint(point: point, normalized: normalized, fresh: false)
+            window = resolved.window
+            effectivePoint = resolved.point
         }
-        guard let window else { return }
-        address(event, to: window, at: point)
+        guard let window else { return effectivePoint }
+        event.location = effectivePoint
+        address(event, to: window, at: effectivePoint)
         event.timestamp = timestamp ?? hooks.now()
         hooks.post(event, pid)
+        return effectivePoint
     }
 
     func deliverKey(_ event: CGEvent) {
@@ -255,10 +386,14 @@ nonisolated final class RemoteWindowInputTarget: @unchecked Sendable {
     }
 
     /// 不看这个窗口了：我们让目标以为自己是当前 App 的，告诉它不是了（窗口画回没激活的样子）。
+    /// 注意：跨屏归还或用户刚把目标窗口切回前台时，`NSWorkspace` 异步通知可能尚未落地，先直查实时 `isActive`
+    /// 防止向刚刚切回前台的 App 误发 `appKitDefined(active: false)` 导致其假失活、不重绘。
     func finish() {
+        let liveActive = NSRunningApplication(processIdentifier: pid)?.isActive == true
+        let suppressed = Self.isDeactivationSuppressed(forWindowID: windowID)
         let undo = lock.withLock {
             defer { primed = false }
-            return primed && !isFront
+            return primed && !isFront && !liveActive && !suppressed
         }
         captured = nil
         scrollCaptured = nil
@@ -280,8 +415,9 @@ nonisolated final class RemoteWindowInputTarget: @unchecked Sendable {
         }
         guard needed else { return false }
         // App 自己铺满了屏幕时认铺满的那扇：动藏着的主窗口会把它叫出来。
-        let full = RemoteDesktopWindows.ownFullScreen(replacing: windowID, in: hooks.windows(pid), screens: RemoteDesktopWindows.screens())
-        guard let main = full?.backdrop ?? hooks.window(windowID) else { return false }
+        let table = windowTable(fresh: true)
+        let full = RemoteDesktopWindows.ownFullScreen(replacing: windowID, in: table.windows, screens: table.screens)
+        guard let main = full?.backdrop ?? table.main else { return false }
         if let activation = Self.activationEvent(active: true, windowID: main.id) {
             addressFields(activation, windowID: main.id)
             post(activation)
@@ -295,16 +431,9 @@ nonisolated final class RemoteWindowInputTarget: @unchecked Sendable {
     /// 目标进程此刻已是前台（或已激活过），但同进程的另一扇独立文档窗口叠在目标窗口前面（`NSApp.keyWindow` 可能在另一扇窗上）时，
     /// 在目标窗口外 `(-1, -1)` 垫一次无害点击，把该进程内部的 `keyWindow` 切回目标窗口，使未寻址的快捷键和打字准确落进本窗。
     private func primeWindowKeyIfSiblingAbove() {
-        let now = hooks.now()
-        let windows: [Window]
-        if let cached, now &- cached.at < Self.windowListLifetimeNanos {
-            windows = cached.windows
-        } else {
-            windows = hooks.windows(pid)
-            cached = (windows, now)
-        }
+        let table = windowTable(fresh: false)
         let hasSibling = RemoteDesktopWindows.hasNonAttachmentSiblingAbove(
-            id: windowID, in: windows, attachmentAreaLimit: Self.attachmentAreaLimit
+            id: windowID, in: table.windows, attachmentAreaLimit: Self.attachmentAreaLimit
         )
         if !hasSibling {
             siblingKeyPrimedGeneration = nil
@@ -312,7 +441,7 @@ nonisolated final class RemoteWindowInputTarget: @unchecked Sendable {
         }
         let generation = lock.withLock { frontGeneration }
         guard siblingKeyPrimedGeneration != generation,
-              let main = windows.first(where: { $0.id == windowID }) ?? hooks.window(windowID) else {
+              let main = table.main else {
             return
         }
         siblingKeyPrimedGeneration = generation
@@ -356,19 +485,41 @@ nonisolated final class RemoteWindowInputTarget: @unchecked Sendable {
         if let field = Self.windowNumberField { event.setIntegerValueField(field, value: number) }
     }
 
-    /// 这个点该投给目标进程的哪个窗口：菜单、弹出的面板在上面就给它们，否则给看的那个窗口。
-    private func resolve(_ point: CGPoint, fresh: Bool) -> Window? {
+    private func windowTable(fresh: Bool) -> WindowTable {
         let now = hooks.now()
-        let windows: [Window]
-        if !fresh, let cached, now &- cached.at < Self.windowListLifetimeNanos {
-            windows = cached.windows
-        } else {
-            windows = hooks.windows(pid)
-            cached = (windows, now)
-        }
-        // 看的窗口不在屏幕上（别的桌面、最小化）时窗口表里没有它：照它最后的位置投。
-        return Self.resolve(point: point, main: windowID, in: windows, screens: RemoteDesktopWindows.screens())
-            ?? hooks.window(windowID)
+        if !fresh, let cached, now &- cached.at < Self.windowListLifetimeNanos { return cached }
+        let windows = hooks.windows(pid)
+        let screens = hooks.screens()
+        let table = WindowTable(
+            at: now, windows: windows, screens: screens,
+            main: windows.first { $0.id == windowID } ?? hooks.window(windowID),
+            isAppFillingScreen: RemoteDesktopWindows.ownFullScreen(replacing: windowID, in: windows, screens: screens) != nil
+        )
+        cached = table
+        return table
+    }
+
+    /// 结合最新窗口表与归一化坐标算出真实未裁切的全局坐标（防止屏外停泊窗因 `SCStreamFrameInfo.screenRect` 裁切或静态帧未更新导致坐标偏移一整个窗宽）。
+    private func resolveWindowAndPoint(point: CGPoint, normalized: CGPoint?, fresh: Bool) -> (window: Window?, point: CGPoint) {
+        let table = windowTable(fresh: fresh)
+        let effective = livePoint(normalized, in: table) ?? point
+        return (Self.resolve(point: effective, main: windowID, in: table.windows, screens: table.screens) ?? table.main, effective)
+    }
+
+    /// 按住拖动、双指滚动途中：投给起手时认准的那扇窗口，只换算坐标。沿用起手时的窗口表，不因为过期重查。
+    private func rebaseNormalizedPoint(_ normalized: CGPoint?, fallback point: CGPoint) -> CGPoint {
+        guard normalized != nil else { return point }
+        return livePoint(normalized, in: cached ?? windowTable(fresh: true)) ?? point
+    }
+
+    /// 归一化坐标换成看的窗口此刻的全局坐标；没有归一化坐标、窗口没了、画面是 App 的整屏时返回 nil。
+    private func livePoint(_ normalized: CGPoint?, in table: WindowTable) -> CGPoint? {
+        guard let normalized, !table.isAppFillingScreen, let main = table.main?.bounds,
+              main.width > 0, main.height > 0 else { return nil }
+        let nx = min(1, max(0, normalized.x))
+        let ny = min(1, max(0, normalized.y))
+        return CGPoint(x: main.minX + min(max(0, main.width - 1), nx * main.width),
+                       y: main.minY + min(max(0, main.height - 1), ny * main.height))
     }
 
     /// 纯规则：`windows` 是目标进程在屏幕上的窗口（最上面的在前）。

@@ -60,8 +60,6 @@ struct RemoteDesktopScreen: View {
     @AppStorage(DefaultsKey.remoteDesktopWindowTextScale) private var windowTextScale = RemoteDesktopWindowFit.defaultTextScale
     /// 窗口模式下用触摸屏的方式操作（点哪里就是哪里），不用触控板式的指针。
     @AppStorage(DefaultsKey.remoteDesktopWindowTouchMode) private var windowTouchMode = false
-    /// 窗口模式下看着的时候请 Mac 把那个窗口保持在最前。
-    @AppStorage(DefaultsKey.remoteDesktopWindowKeepFront) private var keepsWindowFront = false
     @AppStorage(DefaultsKey.remoteDesktopWindowIndependentInput) private var independentWindowInput = true
     /// 手机键盘的触控板（长按空格键滑动）移动文字光标还是鼠标指针。
     @AppStorage(DefaultsKey.remoteDesktopKeyboardTrackpad) private var keyboardTrackpadValue = RemoteKeyboardTrackpadMode.defaultValue.rawValue
@@ -311,7 +309,7 @@ struct RemoteDesktopScreen: View {
         guard onScreen, session === created else { return }
         let fit = fitsWindow
             ? RemoteDesktopWindowFit.size(canvas: canvas, textScale: windowTextScale, displayScale: displayScale) : nil
-        await created.switchWindow(to: initialWindow, fit: fit, keepFront: keepsWindowFront,
+        await created.switchWindow(to: initialWindow, fit: fit,
                                    independentInput: independentWindowInput)
     }
 

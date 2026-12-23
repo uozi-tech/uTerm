@@ -17,6 +17,10 @@
 		     claude、gh 这类把凭据存钥匙串的命令因此显示未登录。加入主程序的会话，才和系统终端一样。 -->
 		<key>JoinExistingSession</key>
 		<true/>
+		<!-- 默认的 dispatch_main 没有主 RunLoop，而「粘贴时才取内容」的剪贴板回调只在主 RunLoop 上来
+		     （见 SharePasteboardPromise.swift）。 -->
+		<key>RunLoopType</key>
+		<string>NSRunLoop</string>
 	</dict>
 	<key>UTermBundleIDBase</key>
 	<string>$(UTERM_BUNDLE_ID)</string>

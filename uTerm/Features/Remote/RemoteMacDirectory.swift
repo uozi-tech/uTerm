@@ -95,6 +95,8 @@ final class RemoteMacDirectory {
     private var discovered: [UUID: (name: String, endpoint: NWEndpoint)] = [:]
     /// Bonjour 在有线 / 雷电接口（`.wiredEthernet`）上也发现到的 Mac 设备 ID，建连时优先走有线。
     @ObservationIgnored private var discoveredWired: Set<UUID> = []
+    /// Bonjour 服务名 → 指明走哪个有线网口的地址。
+    @ObservationIgnored private var wiredEndpoints: [String: NWEndpoint] = [:]
     /// Bonjour 此刻看到每台 Mac 所在的本机局域网接口名（有线 / 雷电在前，去重），供网络诊断页显示。
     private var discoveredInterfaces: [UUID: [String]] = [:]
     /// Bonjour TXT 记录声明了活跃雷电 RDMA 端口的 Mac：设备 ID → 对端速率（Gbps，`0` 表示未知）。
@@ -331,6 +333,12 @@ final class RemoteMacDirectory {
             }
         }
         discoveredWired = Self.wiredDeviceIDs(wiredCandidates)
+        wiredEndpoints = results.reduce(into: [:]) { found, result in
+            guard case .service(let name, let type, let domain, _) = result.endpoint,
+                  let best = Self.preferredWired(result.interfaces.filter { $0.type == .wiredEthernet }.map(\.name)),
+                  let interface = result.interfaces.first(where: { $0.name == best }) else { return }
+            found[name] = .service(name: name, type: type, domain: domain, interface: interface)
+        }
         discoveredRDMA = Self.rdmaAdvertisedGbps(rdmaCandidates)
         let interfaces = Self.interfaceNames(interfaceCandidates)
         if interfaces != discoveredInterfaces { discoveredInterfaces = interfaces }
@@ -406,6 +414,16 @@ final class RemoteMacDirectory {
             }
         }
         return ids
+    }
+
+    /// 几个有线网口都看得到它时走哪个：雷电桥优先。
+    nonisolated static func preferredWired(_ names: [String]) -> String? {
+        names.min { ($0.hasPrefix("bridge") ? 0 : 1, $0) < ($1.hasPrefix("bridge") ? 0 : 1, $1) }
+    }
+
+    private func wiredEndpoint(matching endpoint: NWEndpoint?) -> NWEndpoint? {
+        guard case .service(let name, _, _, _) = endpoint else { return nil }
+        return wiredEndpoints[name]
     }
 
     nonisolated static func rdmaAdvertisedGbps(_ results: [(deviceID: String?, rdmaRaw: String?)]) -> [UUID: Int] {
@@ -527,6 +545,7 @@ final class RemoteMacDirectory {
         if !discovered.isEmpty || browser != nil {
             discovered = [:]
             discoveredWired = []
+            wiredEndpoints = [:]
             if !discoveredInterfaces.isEmpty { discoveredInterfaces = [:] }
             online = [:]
             rebuild()
@@ -646,7 +665,8 @@ final class RemoteMacDirectory {
         var runner = RemotePathMatrixRunner(identity: identity, localID: RemoteLocalDevice.id())
         if let found = discovered[deviceID] {
             runner.lan = RemoteLANTarget(macName: found.name, endpoint: found.endpoint, expectedPeer: peer,
-                                         preferWired: discoveredWired.contains(deviceID))
+                                         preferWired: discoveredWired.contains(deviceID),
+                                         wiredEndpoint: wiredEndpoint(matching: found.endpoint))
         }
         if let relay = relayClient(for: mac) {
             if mac.isOnRelay {
@@ -662,7 +682,8 @@ final class RemoteMacDirectory {
         let custom = mac.customAddress.flatMap(Self.customEndpoint)
         let preferWired = !internetOnly && mac.deviceID.map { discoveredWired.contains($0) } == true
         client.updateRoutes(endpoint: mac.endpoint, customEndpoint: custom,
-                            preferWiredLocalNetwork: preferWired, internetDialer: internetDialer(for: mac))
+                            preferWiredLocalNetwork: preferWired, wiredEndpoint: wiredEndpoint(matching: mac.endpoint),
+                            internetDialer: internetDialer(for: mac))
         if let relay = relayClient(for: mac) {
             client.prewarmInternet = { Task { _ = try? await relay.warmUp() } }
         } else {

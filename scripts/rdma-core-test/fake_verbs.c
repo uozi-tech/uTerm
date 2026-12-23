@@ -6,7 +6,8 @@
 // - 每个设备最多 3 条 QP，第 4 条返回 ENOMEM（文档实测）。
 // - 单个 MR 不超过 0xfa0000 字节（文档实测）。
 // - QP 进 ERR 时把挂着的接收逐个以 IBV_WC_WR_FLUSH_ERR 冲出来（标准 verbs 语义；Apple 驱动未实测）。
-// - 发送是同步拷贝：调 post_send 的那一刻就把字节写进对端挂好的缓冲（真硬件是异步 DMA）。
+// - 发送默认是同步拷贝：调 post_send 的那一刻就把字节写进对端挂好的缓冲（真硬件是异步 DMA）。
+//   `fake_wire_gbps` 非 0 时改成异步：每个设备一条「线」，按给定线速把各 QP 的发送先来先走地排着送，性能探针用。
 //
 // 额外记账（测试断言用）：注销 MR 时还有接收挂在它上面 = 违规（真硬件上是 DMA 写进已经解除映射 / 释放的内存）。
 #include "fake_verbs.h"
@@ -16,6 +17,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 enum {
     FAKE_MAX_DEVS = 4,
@@ -24,6 +26,7 @@ enum {
     FAKE_MAX_QP_PER_DEV = 3,
     FAKE_MAX_MR_BYTES = 0xfa0000,
     FAKE_MR_SLOTS = 256,
+    FAKE_WIRE_CAP = 1024,
 };
 
 _Atomic(void *) fake_doorbell_page;
@@ -33,9 +36,24 @@ static void ring_doorbell(void) {
     if (page) atomic_store_explicit((_Atomic uint32_t *)(void *)(page + 8), 1, memory_order_relaxed);
 }
 
+struct FakeQP;
+
+typedef struct {
+    struct FakeQP *qp;
+    uint64_t wr_id;
+    uint8_t *src;
+    uint32_t len;
+    bool signaled;
+} FakeTx;
+
 typedef struct FakeDevice {
     struct ibv_device dev;
     int index;
+    // 异步模式的线：排着的发送、正在送的那条（它的两头 QP 都不能拆）。
+    FakeTx wire[FAKE_WIRE_CAP];
+    int wire_head, wire_count;
+    struct FakeQP *wire_from, *wire_to;
+    bool wire_started;
     int qp_count;
     union ibv_gid gid;
     // MR 登记号：空闲的（栈）、在 QP 活着时注销过的。
@@ -57,7 +75,7 @@ typedef struct FakeCQ {
     struct ibv_wc *ring;
     int cap;
     int head;
-    int count;
+    _Atomic int count; // 空转轮询先不拿锁看一眼
 } FakeCQ;
 
 typedef struct {
@@ -85,6 +103,7 @@ static FakeMR *g_mrs;
 static uint32_t g_next_qpn = 0x100;
 static uint32_t g_next_key = 1;
 static pthread_mutex_t g_fab = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t g_wire_cond = PTHREAD_COND_INITIALIZER;
 static pthread_once_t g_once = PTHREAD_ONCE_INIT;
 
 _Atomic int fake_cut_link;
@@ -93,6 +112,8 @@ _Atomic int fake_shorten_next_send_min_len;
 _Atomic int fake_error_next_recv_min_len;
 _Atomic int fake_violations;
 _Atomic int fake_active_devices = 2;
+_Atomic int fake_wire_gbps;
+_Atomic unsigned long long fake_wire_cpu_ns;
 
 static void init_fabric(void) {
     g_num_devs = FAKE_MAX_DEVS;
@@ -168,6 +189,7 @@ static void flush_rq(FakeQP *q) {
 
 static int fake_poll_cq(struct ibv_cq *ibcq, int n, struct ibv_wc *wc) {
     FakeCQ *cq = (FakeCQ *)ibcq;
+    if (atomic_load_explicit(&cq->count, memory_order_acquire) == 0) return 0;
     pthread_mutex_lock(&g_fab);
     int got = 0;
     while (got < n && cq->count > 0) {
@@ -211,6 +233,75 @@ static int fake_post_recv(struct ibv_qp *ibqp, struct ibv_recv_wr *wr, struct ib
     return 0;
 }
 
+static uint64_t wire_now(void) { return clock_gettime_nsec_np(CLOCK_UPTIME_RAW); }
+
+/// 一个设备的发送方向：先来先走，一条送完（拷贝 + 等到线速该到的时刻）才送下一条。
+static void *wire_main(void *arg) {
+    FakeDevice *dev = arg;
+    uint64_t free_at = 0;
+    pthread_mutex_lock(&g_fab);
+    for (;;) {
+        while (dev->wire_count == 0) pthread_cond_wait(&g_wire_cond, &g_fab);
+        uint64_t cpu0 = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID);
+        FakeTx tx = dev->wire[dev->wire_head];
+        dev->wire_head = (dev->wire_head + 1) % FAKE_WIRE_CAP;
+        dev->wire_count--;
+        FakeQP *peer = find_qp(tx.qp->dest_qpn);
+        bool deliver = !atomic_load(&fake_cut_link) && peer && devices_linked(dev, peer->dev) &&
+                       (peer->qp.state == IBV_QPS_RTR || peer->qp.state == IBV_QPS_RTS) && peer->rq_count > 0;
+        FakeWQE w = {0};
+        if (deliver) {
+            w = peer->rq[peer->rq_head];
+            peer->rq_head = (peer->rq_head + 1) % FAKE_RQ_CAP;
+            peer->rq_count--;
+        } else {
+            peer = NULL;
+        }
+        dev->wire_from = tx.qp;
+        dev->wire_to = peer;
+        pthread_mutex_unlock(&g_fab);
+
+        uint64_t now = wire_now();
+        if (free_at < now) free_at = now;
+        free_at += (uint64_t)tx.len * 8ULL / (uint64_t)(atomic_load(&fake_wire_gbps) > 0 ? atomic_load(&fake_wire_gbps) : 80);
+        if (peer && w.len == tx.len) memcpy(w.addr, tx.src, tx.len);
+        while (wire_now() < free_at) {}
+
+        pthread_mutex_lock(&g_fab);
+        if (peer) {
+            if (w.mr) w.mr->outstanding--;
+            if (w.len != tx.len) {
+                cq_push((FakeCQ *)peer->qp.recv_cq, w.wr_id, IBV_WC_LOC_LEN_ERR, tx.len, IBV_WC_RECV, peer->qp.qp_num);
+                peer->qp.state = IBV_QPS_ERR;
+                flush_rq(peer);
+            } else {
+                cq_push((FakeCQ *)peer->qp.recv_cq, w.wr_id, IBV_WC_SUCCESS, tx.len, IBV_WC_RECV, peer->qp.qp_num);
+            }
+        }
+        if (tx.signaled) {
+            cq_push((FakeCQ *)tx.qp->qp.send_cq, tx.wr_id, IBV_WC_SUCCESS, tx.len, IBV_WC_SEND, tx.qp->qp.qp_num);
+        }
+        dev->wire_from = dev->wire_to = NULL;
+        atomic_fetch_add(&fake_wire_cpu_ns, clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) - cpu0);
+        pthread_cond_broadcast(&g_wire_cond);
+    }
+    return NULL;
+}
+
+/// 拆 QP 之前：把它排着的发送扔掉，等正在送的那条送完。拿着 g_fab 调。
+static void wire_quiesce(FakeQP *q) {
+    FakeDevice *d = q->dev;
+    int kept = 0;
+    for (int i = 0; i < d->wire_count; i++) {
+        FakeTx t = d->wire[(d->wire_head + i) % FAKE_WIRE_CAP];
+        if (t.qp != q) d->wire[(d->wire_head + kept++) % FAKE_WIRE_CAP] = t;
+    }
+    d->wire_count = kept;
+    for (int i = 0; i < FAKE_MAX_DEVS; i++) {
+        while (g_devs[i].wire_from == q || g_devs[i].wire_to == q) pthread_cond_wait(&g_wire_cond, &g_fab);
+    }
+}
+
 static int fake_post_send(struct ibv_qp *ibqp, struct ibv_send_wr *wr, struct ibv_send_wr **bad) {
     FakeQP *q = (FakeQP *)ibqp;
     pthread_mutex_lock(&g_fab);
@@ -224,6 +315,28 @@ static int fake_post_send(struct ibv_qp *ibqp, struct ibv_send_wr *wr, struct ib
         }
         if (q->qp.state != IBV_QPS_RTS) {
             cq_push((FakeCQ *)q->qp.send_cq, wr->wr_id, IBV_WC_WR_FLUSH_ERR, 0, IBV_WC_SEND, q->qp.qp_num);
+            continue;
+        }
+        if (atomic_load(&fake_wire_gbps) > 0) {
+            FakeDevice *d = q->dev;
+            if (d->wire_count == FAKE_WIRE_CAP) {
+                if (bad) *bad = wr;
+                pthread_mutex_unlock(&g_fab);
+                return ENOMEM;
+            }
+            if (!d->wire_started) {
+                d->wire_started = true;
+                pthread_t t;
+                pthread_attr_t a;
+                pthread_attr_init(&a);
+                pthread_attr_setdetachstate(&a, PTHREAD_CREATE_DETACHED);
+                pthread_attr_set_qos_class_np(&a, QOS_CLASS_USER_INTERACTIVE, 0);
+                pthread_create(&t, &a, wire_main, d);
+                pthread_attr_destroy(&a);
+            }
+            d->wire[(d->wire_head + d->wire_count++) % FAKE_WIRE_CAP] =
+                (FakeTx){q, wr->wr_id, src, len, (wr->send_flags & IBV_SEND_SIGNALED) != 0};
+            pthread_cond_broadcast(&g_wire_cond);
             continue;
         }
         int shorten = atomic_load(&fake_shorten_next_send_min_len);
@@ -444,7 +557,10 @@ int ibv_modify_qp(struct ibv_qp *ibqp, struct ibv_qp_attr *attr, int mask) {
     if (mask & IBV_QP_AV) q->dgid = attr->ah_attr.grh.dgid;
     if (mask & IBV_QP_STATE) {
         q->qp.state = attr->qp_state;
-        if (attr->qp_state == IBV_QPS_ERR) flush_rq(q);
+        if (attr->qp_state == IBV_QPS_ERR) {
+            wire_quiesce(q);
+            flush_rq(q);
+        }
     }
     pthread_mutex_unlock(&g_fab);
     return 0;
@@ -453,6 +569,7 @@ int ibv_modify_qp(struct ibv_qp *ibqp, struct ibv_qp_attr *attr, int mask) {
 int ibv_destroy_qp(struct ibv_qp *ibqp) {
     FakeQP *q = (FakeQP *)ibqp;
     pthread_mutex_lock(&g_fab);
+    wire_quiesce(q);
     // 销毁 QP 时驱动收回挂着的接收，不再往 MR 里写。
     while (q->rq_count > 0) {
         FakeWQE *w = &q->rq[q->rq_head];

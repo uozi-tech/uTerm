@@ -9,6 +9,15 @@ protocol RemoteHostAgentLink: AnyObject {
     func post(_ command: RemoteHostAgentCommand)
     /// 发一个操作，等它的结果。远控进程不在时回 nil。
     func send(_ command: RemoteHostAgentCommand) async -> RemoteHostAgentCommandReply?
+    /// 跨屏键鼠逐事件注入的入口：直接走 XPC，不包成 `RemoteHostAgentCommand`。没连着返回 nil。
+    func screenBridgeRelaySink() -> (any RemoteScreenBridgeRelaySink)?
+    /// 拖着窗口进来时逐帧挪指针的入口，任何线程上都能调。没连着返回 nil。
+    func screenBridgeCursorSink() -> (@Sendable (RemoteScreenBridgeCursorStateUpdate) -> Void)?
+}
+
+extension RemoteHostAgentLink {
+    func screenBridgeRelaySink() -> (any RemoteScreenBridgeRelaySink)? { nil }
+    func screenBridgeCursorSink() -> (@Sendable (RemoteScreenBridgeCursorStateUpdate) -> Void)? { nil }
 }
 
 extension RemoteHostServer {

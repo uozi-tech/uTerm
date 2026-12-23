@@ -10,25 +10,45 @@ import os
 /// 生命周期：每条会话由一个 `RDMASessionHandle` 拥有。每个调用都先拿到句柄的强引用、在整个 C 调用期间保持它
 /// （`withExtendedLifetime`）；关闭 = 从表里拿掉 + `shutdown`（唤醒所有阻塞中的调用，让它们以 ECANCELED 返回），
 /// 最后一个引用放掉时句柄的 deinit 才调 `uterm_rdma_session_close` 释放 QP / MR。所以不会有调用拿着已经释放的指针。
+///
+/// 一条硬件会话可以被几个逻辑会话 ID 共用（两台 Mac 互相投屏时两个方向各一个）。哪个先走、走几个都不影响剩下的：
+/// 会话在两台 Mac 之间的名字是 `sharedID`，从建成到拆掉不变，与现在谁挂在上面无关；全部走光才关。
+/// 这里从不替新来的淘汰一条活着的会话：名额被占时把占着的是谁回给调用方（`LocalRDMABridgeError.portBusy`）。
 nonisolated final class RDMASessionManager: @unchecked Sendable {
     static let shared = RDMASessionManager()
 
     /// 关闭时等资源真正释放（QP 名额回来）的上限。正常是毫秒级：阻塞中的调用被 shutdown 叫醒后马上返回。
     private static let releaseWaitSeconds: Double = 5
+    /// 协商超过这么久还没连通的会话算死的：两端都早就放弃了（被控端 10 秒收尾，见 `rdmaNegotiationLimit`）。
+    private static let staleNegotiationSeconds: Double = 15
 
     nonisolated private final class RDMASessionHandle: @unchecked Sendable {
+        /// 这条硬件会话的名字：建它时的会话 ID，两台 Mac 都用它认这条会话。
+        let sharedID: String
+        let isSender: Bool
+        let createdAt = ContinuousClock.now
         let ref: UTermRDMASessionRef
         let deviceName: String
+        let localEndpoint: LocalRDMASessionEndpoint
         let order: UInt64
-        let ownerID: UUID?
+        /// 挂在这条会话上的逻辑会话 ID → 所属 XPC 连接 ID。空了 = 已经在关，不能再挂。以下都由 manager 的锁保护。
+        var attachedOwners: [String: UUID?]
+        var peerDeviceID: String?
+        /// 收帧、收输入的是哪几个 ID：它们走的时候要把还等着的调用叫回来。
+        var frameReaders: Set<String> = []
+        var inputReaders: Set<String> = []
         /// deinit（资源已释放）时 leave，关闭方据此等 QP 名额真的回来，不靠定时睡眠。
         let released = DispatchGroup()
 
-        init(ref: UTermRDMASessionRef, deviceName: String, order: UInt64, ownerID: UUID?) {
+        init(sharedID: String, isSender: Bool, ref: UTermRDMASessionRef, deviceName: String,
+             localEndpoint: LocalRDMASessionEndpoint, order: UInt64, ownerID: UUID?) {
+            self.sharedID = sharedID
+            self.isSender = isSender
             self.ref = ref
             self.deviceName = deviceName
+            self.localEndpoint = localEndpoint
             self.order = order
-            self.ownerID = ownerID
+            self.attachedOwners = [sharedID: ownerID]
             released.enter()
         }
 
@@ -55,7 +75,8 @@ nonisolated final class RDMASessionManager: @unchecked Sendable {
                                           attributes: .concurrent)
     private let log = Logger(subsystem: "com.uozi.uTerm", category: "shell-agent-rdma")
 
-    private init() {}
+    /// 正式环境只用 `shared`；测试在一个进程里建两个，各当一台 Mac。
+    init() {}
 
     func prepare(id: String, preferredDevice: String?, isSender: Bool, stripBytes: Int,
                  ownerID: UUID? = nil,
@@ -83,18 +104,23 @@ nonisolated final class RDMASessionManager: @unchecked Sendable {
                 return uterm_rdma_session_prepare(nil, isSender, strip, &local, &code, &errBuf, errBuf.count)
             }
             var created = attemptPrepare()
-            // 只在「这个口的 QP 名额用完了（ENOMEM）」且本进程在同一个口上有旧会话时淘汰最旧的那条。
-            // 被淘汰的会话 shutdown 后，它的持有者阻塞着的接收 / 输入监听立刻以 ECANCELED 返回，持有者据此拆除自己的通道。
-            if created == nil, code == ENOMEM, let preferredDevice, !preferredDevice.isEmpty,
-               let evicted = self.retireOldest(onDevice: preferredDevice) {
-                self.log.notice("RDMA 端口 \(preferredDevice, privacy: .public) QP 满额，淘汰同口旧会话 \(evicted.prefix(8), privacy: .public) 后重试")
-                created = attemptPrepare()
-            }
-            if created == nil, code == ENOMEM, !uterm_rdma_is_simulated() {
-                // 名额被本机另一个进程（另一份辅助程序）占着：它的会话关掉时 QP 才回来，这里只再试一次。
-                self.log.info("RDMA 端口 QP 暂被其他进程占满（ENOMEM），1.2 秒后重试一次")
-                Thread.sleep(forTimeInterval: 1.2)
-                created = attemptPrepare()
+            if created == nil, code == ENOMEM, let preferredDevice, !preferredDevice.isEmpty {
+                switch self.portOccupancy(onDevice: preferredDevice) {
+                case .live(let holder):
+                    self.log.info("RDMA 端口 \(preferredDevice, privacy: .public) 被会话 \(holder.sharedID.uuidString.prefix(8), privacy: .public) 占着，不淘汰")
+                    reply(nil, LocalRDMABridgeError.portBusy(holder).wire)
+                    return
+                case .dead(let ids):
+                    self.log.notice("RDMA 端口 \(preferredDevice, privacy: .public) 上的旧会话已经断了，收拾掉再试")
+                    for id in ids { self.retireAndWait(id: id) }
+                    created = attemptPrepare()
+                case .free:
+                    guard !uterm_rdma_is_simulated() else { break }
+                    // 名额被本机另一个进程（另一份辅助程序）占着：它的会话关掉时 QP 才回来，这里只再试一次。
+                    self.log.info("RDMA 端口 QP 暂被其他进程占满（ENOMEM），1.2 秒后重试一次")
+                    Thread.sleep(forTimeInterval: 1.2)
+                    created = attemptPrepare()
+                }
             }
             guard let session = created else {
                 let message = Self.cString(errBuf)
@@ -103,7 +129,6 @@ nonisolated final class RDMASessionManager: @unchecked Sendable {
                 return
             }
             let deviceName = Self.fixedCString(local.device_name)
-            self.storeSession(id: id, session: session, deviceName: deviceName, ownerID: ownerID)
             let endpoint = LocalRDMASessionEndpoint(
                 deviceName: deviceName,
                 portNum: local.port_num,
@@ -121,6 +146,8 @@ nonisolated final class RDMASessionManager: @unchecked Sendable {
                 bulkPSN: local.bulk_qpn > 0 ? local.bulk_psn : nil,
                 bulkChunkBytes: local.bulk_chunk_bytes > 0 ? Int(local.bulk_chunk_bytes) : nil
             )
+            self.storeSession(id: id, isSender: isSender, session: session, deviceName: deviceName, localEndpoint: endpoint,
+                              ownerID: ownerID)
             do {
                 let data = try JSONEncoder().encode(endpoint)
                 reply(data, nil)
@@ -215,7 +242,7 @@ nonisolated final class RDMASessionManager: @unchecked Sendable {
     func receiveNextFrame(id: String, timeoutMillis: Int,
                           reply: @escaping @Sendable (IOSurface?, Data?, String?) -> Void) {
         receiveQueue.async {
-            guard let handle = self.handle(id: id) else {
+            guard let handle = self.handle(id: id, reading: \.frameReaders) else {
                 reply(nil, nil, "RDMA session not found")
                 return
             }
@@ -277,7 +304,7 @@ nonisolated final class RDMASessionManager: @unchecked Sendable {
     func receiveNextInput(id: String, timeoutMillis: Int,
                           reply: @escaping @Sendable (UInt32, UInt32, Data?, String?) -> Void) {
         inputReceiveQueue.async {
-            guard let handle = self.handle(id: id) else {
+            guard let handle = self.handle(id: id, reading: \.inputReaders) else {
                 reply(0, 0, nil, "RDMA session not found")
                 return
             }
@@ -357,7 +384,8 @@ nonisolated final class RDMASessionManager: @unchecked Sendable {
                 let resolved = Self.resolvePath(path)
                 openedFD = Darwin.open(resolved, O_RDWR | O_CREAT | O_CLOEXEC, 0o644)
                 guard openedFD >= 0 else {
-                    reply(0, "open(\(resolved)) failed: \(String(cString: strerror(errno)))")
+                    let reason = String(cString: strerror(errno))
+                    reply(0, Self.bulkFailure("open(\(resolved)) failed: \(reason)", on: handle))
                     return
                 }
                 shouldClose = true
@@ -375,7 +403,7 @@ nonisolated final class RDMASessionManager: @unchecked Sendable {
                 reply(token, nil)
             } else {
                 let message = Self.cString(errBuf)
-                reply(0, message.isEmpty ? "RDMA bulk prepare failed (\(rc))" : message)
+                reply(0, Self.bulkFailure(message.isEmpty ? "RDMA bulk prepare failed (\(rc))" : message, on: handle))
             }
         }
     }
@@ -403,7 +431,7 @@ nonisolated final class RDMASessionManager: @unchecked Sendable {
                 reply(try? JSONEncoder().encode(dto), nil)
             } else {
                 let message = Self.cString(errBuf)
-                reply(nil, message.isEmpty ? "RDMA bulk receive failed (\(rc))" : message)
+                reply(nil, Self.bulkFailure(message.isEmpty ? "RDMA bulk receive failed (\(rc))" : message, on: handle))
             }
         }
     }
@@ -416,7 +444,8 @@ nonisolated final class RDMASessionManager: @unchecked Sendable {
         }
     }
 
-    func bulkSend(id: String, handle fileHandle: FileHandle?, path: String?, offset: UInt64, length: UInt64, timeoutMillis: Int,
+    func bulkSend(id: String, handle fileHandle: FileHandle?, path: String?, offset: UInt64, length: UInt64,
+                  transferToken: UInt64, timeoutMillis: Int,
                   reply: @escaping @Sendable (Data?, String?) -> Void) {
         bulkQueue.async {
             guard let handle = self.handle(id: id) else {
@@ -432,7 +461,8 @@ nonisolated final class RDMASessionManager: @unchecked Sendable {
                 let resolved = Self.resolvePath(path)
                 openedFD = Darwin.open(resolved, O_RDONLY | O_CLOEXEC)
                 guard openedFD >= 0 else {
-                    reply(nil, "open(\(resolved)) failed: \(String(cString: strerror(errno)))")
+                    let reason = String(cString: strerror(errno))
+                    reply(nil, Self.bulkFailure("open(\(resolved)) failed: \(reason)", on: handle))
                     return
                 }
                 shouldClose = true
@@ -446,7 +476,7 @@ nonisolated final class RDMASessionManager: @unchecked Sendable {
             let activity = Self.beginBulkActivity()
             defer { ProcessInfo.processInfo.endActivity(activity) }
             let rc = withExtendedLifetime((handle, fileHandle)) {
-                uterm_rdma_bulk_send_fd(handle.ref, openedFD, offset, length, Self.millis(timeoutMillis, min: 500),
+                uterm_rdma_bulk_send_fd(handle.ref, openedFD, offset, length, transferToken, Self.millis(timeoutMillis, min: 500),
                                         &result, &errBuf, errBuf.count)
             }
             if rc == 0 {
@@ -457,17 +487,76 @@ nonisolated final class RDMASessionManager: @unchecked Sendable {
                 reply(try? JSONEncoder().encode(dto), nil)
             } else {
                 let message = Self.cString(errBuf)
-                reply(nil, message.isEmpty ? "RDMA bulk send failed (\(rc))" : message)
+                reply(nil, Self.bulkFailure(message.isEmpty ? "RDMA bulk send failed (\(rc))" : message, on: handle))
             }
         }
     }
 
-    /// 当某个 XPC 客户端连接中断（例如主 App 崩溃或强杀）时，立刻关闭该客户端持有的全部 RDMA 会话，
+    func bindPeerDevice(id: String, peerDeviceID: String, reply: @escaping @Sendable (Bool) -> Void) {
+        controlQueue.async {
+            let handle: RDMASessionHandle? = self.lock.withLock {
+                guard let h = self.sessions[id] else { return nil }
+                h.peerDeviceID = peerDeviceID
+                return h
+            }
+            guard let handle else {
+                reply(false)
+                return
+            }
+            let duplex = withExtendedLifetime(handle) {
+                uterm_rdma_session_supports_full_duplex(handle.ref)
+            }
+            reply(duplex)
+        }
+    }
+
+    func attachDuplexSession(aliasID: String, peerDeviceID: String, reuseSessionID: String?,
+                             ownerID: UUID?,
+                             reply: @escaping @Sendable (String?, Data?, String?) -> Void) {
+        controlQueue.async {
+            // 对端指名了哪一条就只认那一条：两台 Mac 之间可能不止一根线，挑错了两头就接到不同的硬件会话上。
+            let candidates: [RDMASessionHandle] = self.lock.withLock {
+                let live = Dictionary(self.sessions.values.map { ($0.sharedID, $0) }, uniquingKeysWith: { first, _ in first }).values
+                if let reuseSessionID, !reuseSessionID.isEmpty { return live.filter { $0.sharedID == reuseSessionID } }
+                return live.filter { $0.peerDeviceID == peerDeviceID }.sorted { $0.order > $1.order }
+            }
+            let usable = candidates.first { handle in
+                withExtendedLifetime(handle) {
+                    uterm_rdma_session_state(handle.ref) == UTERM_RDMA_SESSION_CONNECTED
+                        && uterm_rdma_session_supports_full_duplex(handle.ref)
+                }
+            }
+            guard let handle = usable else {
+                reply(nil, nil, "no active duplex RDMA session for peer")
+                return
+            }
+            guard let encoded = try? JSONEncoder().encode(handle.localEndpoint) else {
+                reply(nil, nil, "failed to encode local RDMA endpoint")
+                return
+            }
+            let attached: Bool = self.lock.withLock {
+                guard !handle.attachedOwners.isEmpty else { return false }
+                handle.attachedOwners[aliasID] = ownerID
+                self.sessions[aliasID] = handle
+                return true
+            }
+            guard attached else {
+                reply(nil, nil, "RDMA session closed during duplex attach")
+                return
+            }
+            self.log.notice("RDMA 全双工复用：别名 \(aliasID.prefix(8), privacy: .public) 挂载至既有 3-QP 会话 \(handle.sharedID.prefix(8), privacy: .public)（\(handle.deviceName, privacy: .public)）")
+            reply(handle.sharedID, encoded, nil)
+        }
+    }
+
+    /// 当某个 XPC 客户端连接中断（例如主 App 崩溃或强杀）时，立刻摘除该客户端持有的全部 RDMA 会话/别名，
     /// 防止残留 QP 占满 Apple Silicon `max_qp = 3` 硬上限导致重启重连 ENOMEM。
     func closeSessions(ownedBy ownerID: UUID) {
         controlQueue.async {
             let ids: [String] = self.lock.withLock {
-                self.sessions.filter { $0.value.ownerID == ownerID }.map(\.key)
+                self.sessions.compactMap { key, handle in
+                    handle.attachedOwners[key] == ownerID ? key : nil
+                }
             }
             for id in ids {
                 self.log.notice("XPC 客户端断开，立即回收 RDMA 会话 \(id.prefix(8), privacy: .public)")
@@ -488,21 +577,57 @@ nonisolated final class RDMASessionManager: @unchecked Sendable {
         lock.withLock { sessions[id] }
     }
 
-    private func storeSession(id: String, session: UTermRDMASessionRef, deviceName: String, ownerID: UUID?) {
-        let replaced: RDMASessionHandle? = lock.withLock {
-            nextOrder &+= 1
-            let handle = RDMASessionHandle(ref: session, deviceName: deviceName, order: nextOrder, ownerID: ownerID)
-            return sessions.updateValue(handle, forKey: id)
+    /// 同上，并记下这个 ID 在收帧（或收输入）。
+    private func handle(id: String, reading readers: ReferenceWritableKeyPath<RDMASessionHandle, Set<String>>) -> RDMASessionHandle? {
+        lock.withLock {
+            guard let handle = sessions[id] else { return nil }
+            handle[keyPath: readers].insert(id)
+            return handle
         }
-        if let replaced { uterm_rdma_session_shutdown(replaced.ref) }
     }
 
-    /// 从表里拿掉并 shutdown（唤醒它所有阻塞中的调用）。只返回「资源释放」的信号：句柄引用随本函数返回而放掉，
-    /// 等别的线程上在途的调用也返回后，句柄 deinit 才真正释放 QP / MR。
+    /// QP2 传输失败回给调用方的错误：通道还好的话标成 `bulkSkipped`。
+    private static func bulkFailure(_ message: String, on handle: RDMASessionHandle) -> String {
+        let usable = withExtendedLifetime(handle) { uterm_rdma_bulk_is_usable(handle.ref) }
+        return usable ? LocalRDMABridgeError.bulkSkipped(message).wire : message
+    }
+
+    private func storeSession(id: String, isSender: Bool, session: UTermRDMASessionRef, deviceName: String,
+                              localEndpoint: LocalRDMASessionEndpoint, ownerID: UUID?) {
+        lock.withLock {
+            nextOrder &+= 1
+            sessions[id] = RDMASessionHandle(sharedID: id, isSender: isSender, ref: session, deviceName: deviceName,
+                                             localEndpoint: localEndpoint, order: nextOrder, ownerID: ownerID)
+        }
+    }
+
+    /// 从表里摘除指定 ID；这条硬件会话上不再有任何人时才 shutdown，返回等它释放用的组。
     private func retire(id: String) -> DispatchGroup? {
-        guard let handle = lock.withLock({ sessions.removeValue(forKey: id) }) else { return nil }
-        uterm_rdma_session_shutdown(handle.ref)
-        return handle.released
+        struct Departure {
+            let handle: RDMASessionHandle
+            let isLast: Bool
+            let readFrames: Bool
+            let readInputs: Bool
+        }
+        let departure: Departure? = lock.withLock {
+            guard let handle = sessions.removeValue(forKey: id) else { return nil }
+            handle.attachedOwners.removeValue(forKey: id)
+            return Departure(handle: handle, isLast: handle.attachedOwners.isEmpty,
+                             readFrames: handle.frameReaders.remove(id) != nil,
+                             readInputs: handle.inputReaders.remove(id) != nil)
+        }
+        guard let departure else { return nil }
+        let handle = departure.handle
+        return withExtendedLifetime(handle) {
+            if departure.isLast {
+                uterm_rdma_session_shutdown(handle.ref)
+                return handle.released
+            }
+            // 另一个方向还在用：只把走的这位还等着的调用叫回来，别让它拿走下一位的帧。
+            if departure.readFrames { uterm_rdma_session_reset_frame_reader(handle.ref) }
+            if departure.readInputs { uterm_rdma_session_reset_input_reader(handle.ref) }
+            return nil
+        }
     }
 
     /// 关掉并等到资源真正释放（有上限）。只在 controlQueue 上调用。
@@ -515,14 +640,28 @@ nonisolated final class RDMASessionManager: @unchecked Sendable {
         return true
     }
 
-    /// 同一口上最旧的会话：淘汰并等它释放，返回被淘汰的会话 ID。别的口上的会话一律不动。
-    private func retireOldest(onDevice deviceName: String) -> String? {
-        let oldest: String? = lock.withLock {
-            sessions.filter { $0.value.deviceName == deviceName }.min { $0.value.order < $1.value.order }?.key
+    private enum PortOccupancy {
+        /// 本进程没有会话占着它。
+        case free
+        /// 活着（或正在协商）的会话：谁也不能替它做主。
+        case live(LocalRDMAPortHolder)
+        /// 控制线程已经报过错（对端消失、拔线），或协商早就没人管了：挂在上面的这些 ID 可以收拾掉。
+        case dead([String])
+    }
+
+    /// 本进程里谁占着这个口。每口 3 条 QP 只够一条会话，所以最多一条。
+    /// 只返回值，不返回句柄：调用方接着要等句柄释放，自己手里还攥着一份就永远等不到。
+    private func portOccupancy(onDevice deviceName: String) -> PortOccupancy {
+        guard let handle = lock.withLock({ sessions.values.first { $0.deviceName == deviceName } }) else { return .free }
+        let state = withExtendedLifetime(handle) { uterm_rdma_session_state(handle.ref) }
+        let isAbandoned = state == UTERM_RDMA_SESSION_NEGOTIATING
+            && ContinuousClock.now - handle.createdAt > .seconds(Self.staleNegotiationSeconds)
+        if state == UTERM_RDMA_SESSION_DEAD || isAbandoned {
+            return .dead(lock.withLock { Array(handle.attachedOwners.keys) })
         }
-        guard let oldest else { return nil }
-        retireAndWait(id: oldest)
-        return oldest
+        return .live(LocalRDMAPortHolder(
+            sharedID: UUID(uuidString: handle.sharedID) ?? UUID(), gidHex: handle.localEndpoint.gidHex,
+            isNegotiating: state != UTERM_RDMA_SESSION_CONNECTED, startedByLocalHost: handle.isSender))
     }
 
     private static func millis(_ value: Int, min lower: Int) -> UInt32 {

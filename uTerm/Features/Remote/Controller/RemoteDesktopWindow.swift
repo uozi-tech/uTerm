@@ -42,7 +42,7 @@ final class RemoteDesktopWindowModel {
     init(client: RemoteMacClient, session: RemoteDesktopSession? = nil,
          virtualDisplay: Bool = false,
          windowID: UInt32? = nil, windowFit: CGSize? = nil,
-         windowKeepFront: Bool = false, windowIndependentInput: Bool = true) {
+         windowIndependentInput: Bool = true) {
         self.client = client
         self.isStandaloneWindow = windowID != nil
         self.isStandaloneVirtualDisplay = virtualDisplay && windowID == nil
@@ -53,7 +53,7 @@ final class RemoteDesktopWindowModel {
             pointScale: size.scale, maxFrameRate: maxFPS,
             virtualDisplay: virtualDisplay,
             windowID: windowID, windowFit: windowFit,
-            windowKeepFront: windowKeepFront, windowIndependentInput: windowIndependentInput,
+            windowIndependentInput: windowIndependentInput,
             autoRestoreAudio: windowID == nil && !virtualDisplay, cursorImages: true)
     }
 
@@ -194,10 +194,9 @@ struct RemoteDesktopWindowView: View {
         let acquired = directory.acquireClient(for: mac)
         if let targetWindowID = windowID.windowID {
             let defaults = UserDefaults.standard
-            let keepFront = defaults.bool(forKey: DefaultsKey.remoteDesktopWindowKeepFront)
-            let independent = defaults.object(forKey: DefaultsKey.remoteDesktopWindowIndependentInput) as? Bool ?? true
+            let independent = RemoteWindowProxyHub.prefersIndependentInput(defaults: defaults)
             let model = RemoteDesktopWindowModel(client: acquired, windowID: targetWindowID,
-                                                 windowKeepFront: keepFront, windowIndependentInput: independent)
+                                                 windowIndependentInput: independent)
             self.model = model
             await model.start()
         } else if windowID.virtualDisplay {

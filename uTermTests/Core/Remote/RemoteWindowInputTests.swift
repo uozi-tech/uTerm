@@ -14,8 +14,12 @@ final class RemoteWindowInputTests: XCTestCase {
         private var posted: [(event: CGEvent, pid: pid_t)] = []
         private var locations: [ObjectIdentifier: CGPoint] = [:]
         private var listed = 0
+        private var lookedUp = 0
+        private var measured = 0
         private var naps: [UInt64] = []
         var windows: [Window] = []
+        /// 看的窗口不在屏幕上（别的桌面、最小化）：窗口表里没有它，只能单独查。
+        var hiddenMain: Window?
         var clock: UInt64 = 1_000_000_000
 
         var hooks: RemoteWindowInputTarget.Hooks {
@@ -24,13 +28,20 @@ final class RemoteWindowInputTests: XCTestCase {
                     lock.withLock { listed += 1 }
                     return windows.filter { $0.pid == pid }
                 },
-                window: { [self] id in windows.first { $0.id == id } },
+                window: { [self] id in
+                    lock.withLock { lookedUp += 1 }
+                    return hiddenMain ?? windows.first { $0.id == id }
+                },
                 post: { [self] event, pid in lock.withLock { posted.append((event, pid)) } },
                 setWindowLocation: { [self] event, point in lock.withLock { locations[ObjectIdentifier(event)] = point } },
                 now: { [self] in clock },
                 sleep: { [self] nanos in
                     lock.withLock { naps.append(nanos) }
                     clock += nanos
+                },
+                screens: { [self] in
+                    lock.withLock { measured += 1 }
+                    return [CGRect(x: 0, y: 0, width: 1512, height: 982)]
                 })
         }
 
@@ -39,6 +50,8 @@ final class RemoteWindowInputTests: XCTestCase {
         var events: [CGEvent] { lock.withLock { posted.map(\.event) } }
         var pids: Set<pid_t> { lock.withLock { Set(posted.map(\.pid)) } }
         var listCount: Int { lock.withLock { listed } }
+        /// 一共跨进程问了系统几次（窗口表、单扇窗口、显示器）。
+        var systemQueries: Int { lock.withLock { listed + lookedUp + measured } }
         func local(_ event: CGEvent) -> CGPoint? { lock.withLock { locations[ObjectIdentifier(event)] } }
         func clear() { lock.withLock { posted = [] } }
     }
@@ -173,6 +186,27 @@ final class RemoteWindowInputTests: XCTestCase {
         recorder.clock += RemoteWindowInputTarget.windowListLifetimeNanos + 1
         target.deliverScroll(wheel(at: point), at: point)
         XCTAssertEqual(recorder.listCount, 3, "过期了重新查")
+    }
+
+    /// 看的窗口不在屏幕上时，从前每个移动、拖动、滚动事件都要单独查它一次（系统忙时一次几毫秒），还逐事件问显示器。
+    func test_events_on_an_off_screen_window_do_not_query_the_system_per_event() {
+        let recorder = Recorder()
+        recorder.hiddenMain = window(main, CGRect(x: 100, y: 200, width: 800, height: 600))
+        let target = RemoteWindowInputTarget(windowID: main, pid: pid, isFront: true, source: nil, hooks: recorder.hooks)
+        let point = CGPoint(x: 150, y: 260)
+        let normalized = CGPoint(x: 0.25, y: 0.5)
+        let before = recorder.systemQueries
+        for _ in 0..<100 {
+            target.deliverMouse(mouse(.mouseMoved, at: point), at: point, normalized: normalized, phase: .hover)
+        }
+        XCTAssertLessThanOrEqual(recorder.systemQueries - before, 3, "窗口表、那扇窗口、显示器各查一次")
+
+        target.deliverMouse(mouse(.leftMouseDown, at: point), at: point, normalized: normalized, phase: .down)
+        let pressed = recorder.systemQueries
+        for _ in 0..<100 {
+            target.deliverMouse(mouse(.leftMouseDragged, at: point), at: point, normalized: normalized, phase: .drag)
+        }
+        XCTAssertEqual(recorder.systemQueries, pressed, "按住拖动途中一次都不查")
     }
 
     // MARK: - 激活
@@ -530,5 +564,69 @@ final class RemoteWindowInputTests: XCTestCase {
         target.deliverKey(cmdAUp)
         target.deliverKey(cmdADown)
         XCTAssertEqual(recorder.events.map(\.type), [.keyUp, .keyDown])
+    }
+
+    func test_remote_focused_hover_primes_once_rebases_parked_bounds_and_deactivates_on_blur() {
+        let (target, recorder) = makeTarget(front: false)
+        // 窗口已停泊到物理屏左侧外角（x = -799, y = 1276），注入器若仍持旧坐标则靠归一化坐标实时重算到真实未裁切位置。
+        let parkedBounds = CGRect(x: -799, y: 1276, width: 800, height: 600)
+        recorder.windows = [window(main, parkedBounds)]
+        target.invalidateWindowCache()
+
+        // 1. 远端代理窗口获焦后：首次 hover 即触发一次激活与 (-1, -1) 垫击，使 AppKit/WebKit/Electron 立即派发 mouseMoved。
+        target.setRemoteFocused(true)
+        let stalePoint = CGPoint(x: 200, y: 300) // 对应停泊前旧坐标
+        let actual = target.deliverMouse(
+            mouse(.mouseMoved, at: stalePoint),
+            at: stalePoint,
+            normalized: CGPoint(x: 0.25, y: 0.5),
+            phase: .hover
+        )
+        XCTAssertEqual(actual.x, parkedBounds.minX + 200, accuracy: 0.5)
+        XCTAssertEqual(actual.y, parkedBounds.minY + 300, accuracy: 0.5)
+        XCTAssertEqual(recorder.events.count, 4, "激活 + (-1,-1) 按下/抬起 + mouseMoved")
+        XCTAssertEqual(activationSubtype(recorder.events[0]), 1)
+        XCTAssertEqual(recorder.events[3].type, .mouseMoved)
+        XCTAssertEqual(recorder.local(recorder.events[3]), CGPoint(x: 200, y: 300))
+
+        // 2. 代理窗口失焦：立即发送 appKitDefined(active: false) 反激活，防止停泊 App 劫持源 Mac 快捷键。
+        recorder.clear()
+        target.setRemoteFocused(false)
+        XCTAssertEqual(recorder.events.count, 1)
+        XCTAssertEqual(activationSubtype(recorder.events[0]), 2)
+    }
+
+    func test_remote_focused_primes_immediately_and_reprimes_after_front_loss() {
+        let (target, recorder) = makeTarget(front: false)
+        // 1. setRemoteFocused(true) 即使尚未收到任何 hover/click 也立即发激活 + (-1,-1) 垫击
+        target.setRemoteFocused(true)
+        XCTAssertEqual(recorder.events.count, 3)
+        XCTAssertEqual(activationSubtype(recorder.events[0]), 1)
+        XCTAssertEqual(recorder.events[1].type, .leftMouseDown)
+        XCTAssertEqual(recorder.events[2].type, .leftMouseUp)
+
+        // 2. 模拟交接停泊瞬间：App 先在前台（front == true）随后 yieldFocusFromParkedWindow 让出前台（front == false）
+        recorder.clear()
+        target.frontApplicationChanged(to: pid)
+        target.frontApplicationChanged(to: pid + 100)
+        target.reprimeIfRemoteFocused()
+        XCTAssertEqual(recorder.events.count, 3, "让出前台后若远端代理窗仍获焦，reprimeIfRemoteFocused 必须立即补发激活")
+        XCTAssertEqual(activationSubtype(recorder.events[0]), 1)
+    }
+
+    func test_suppress_deactivation_blocks_stale_finish_during_window_return() {
+        let isolatedWindowID: UInt32 = 9042
+        let recorder = Recorder()
+        recorder.windows = [window(isolatedWindowID, CGRect(x: 100, y: 200, width: 800, height: 600))]
+        let target = RemoteWindowInputTarget(windowID: isolatedWindowID, pid: pid, isFront: false, source: nil, hooks: recorder.hooks)
+        target.setRemoteFocused(true)
+        XCTAssertTrue(target.isPrimed)
+        recorder.clear()
+
+        // 归还开始时抑制反激活：即使代理进程关闭触发 setRemoteFocused(false)/finish()，也不能向刚归还的 App 注入假失焦事件。
+        RemoteWindowInputTarget.suppressDeactivation(forWindowID: isolatedWindowID, durationNanos: 2_000_000_000)
+        target.setRemoteFocused(false)
+        XCTAssertFalse(target.isPrimed)
+        XCTAssertTrue(recorder.events.isEmpty, "归还窗口期绝不向刚切回前台的原生 App 注入 appKitDefined(active: false)")
     }
 }

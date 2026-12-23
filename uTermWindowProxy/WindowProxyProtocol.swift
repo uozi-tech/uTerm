@@ -38,6 +38,12 @@ nonisolated enum WindowProxyWire {
         case uiStrings = 0x0C
         /// 伸出窗口外的菜单、面板（按 `windowID` 路由）。载荷见 `RemotePopupOverlay`，主程序原样转来。
         case popupOverlay = 0x0D
+        /// 跨屏实时拼接定位（按 `windowID` 路由，含越界许可与松手平滑落位）。
+        case seamPlacement = 0x0E
+        /// 跨屏接缝几何配置（按 `windowID == 0` 广播给整个代理进程，用于 Flow 2 回拖归还）。
+        case seamConfig = 0x0F
+        /// 文件拖出远程窗口用的（`ShareToProxy`，按 `windowID` 路由）：那台 Mac 上正拖着什么、内容取好了没有。
+        case shareToProxy = 0x50
 
         // Proxy -> uTerm
         /// 键鼠输入（按 `windowID` 路由到对应窗口流）。
@@ -71,6 +77,29 @@ nonisolated enum WindowProxyWire {
         case toggleFullScreen = 0x1E
         /// 用户在系统验证提示里点了「取消请求」。
         case cancelAuthPrompt = 0x1F
+        /// 用户将跨屏借来的代理窗拖回接缝归还源 Mac（按 `windowID` 路由）。
+        case seamReturnDrag = 0x20
+        /// 文件拖进、拖出远程窗口（`ShareFromProxy`，按 `windowID` 路由）。
+        case shareFromProxy = 0x51
+    }
+
+    /// 代理进程 → 主程序：文件拖进、拖出。代理进程只管拖放本身，内容由主程序去传。
+    enum ShareFromProxy: Codable, Equatable, Sendable {
+        /// 文件落在画面上的 `(x, y)`（归一化）。文件放在这块具名剪贴板里：主程序带沙盒，从剪贴板读才有权限打开它们，
+        /// 只给路径是打不开的。`failed`：一起拖来、但来源 App 没给成的个数。
+        case drop(board: String, x: Float, y: Float, failed: Int)
+        /// 那台 Mac 上正拖着的东西，已经在本机接成了一次拖放。
+        case tookDrag(token: UUID)
+        /// 放下了，要第几样东西的内容。
+        case fetch(requestID: UUID, token: UUID, index: Int)
+    }
+
+    /// 主程序 → 代理进程。
+    enum ShareToProxy: Codable, Equatable, Sendable {
+        /// 那台 Mac 上有文件正被拖着。名字已经清洗过。
+        case drag(token: UUID, names: [String], folders: [Bool])
+        /// `fetch` 的回复：取好的内容在哪儿；nil = 没取到（原因主程序自己提示了）。
+        case fetched(requestID: UUID, path: String?)
     }
 
     static let headerBytes = 12
@@ -156,6 +185,49 @@ nonisolated enum WindowProxyWire {
         var canControl: Bool = true
         var canToggleFullScreen: Bool = false
         var activate: Bool = true
+        /// 跨屏拖拽预热 / 露头时的初始全局 CG 坐标（左上角原点）。
+        var initialCGFrame: CGRect? = nil
+        /// 允许窗口突出屏幕边缘（跨缝拼接期间绕过 AppKit `constrainFrameRect`）。
+        var unconstrainedSeam: Bool? = nil
+        /// 预热阶段先保持透明、不抢焦点，等首次 `.seamPlacement(hidden: false)` 再露头。
+        var hiddenUntilPeek: Bool? = nil
+        /// 这扇窗是从那台 Mac 借来的：可以拖过接缝还回去。nil / false = 自己打开的，拖动交给系统、不往源端报归还。
+        var borrowed: Bool? = nil
+    }
+
+    /// 跨屏拖拽期间目标代理窗的实时落位指令（CG 全局坐标，左上角原点）。
+    struct SeamPlacementDTO: Codable, Equatable, Sendable {
+        var cgFrame: CGRect
+        var unconstrained: Bool
+        var hidden: Bool
+        var animateSettle: Bool
+        /// 已经开着的普通窗口在这一刻变成借来的（跨屏交接落位）；nil = 不变。
+        var borrowed: Bool? = nil
+    }
+
+    /// 目标代理进程侧用于 Flow 2（反向拖回原 Mac）的接缝几何信息。
+    struct SeamConfigDTO: Codable, Equatable, Sendable {
+        /// 本机通往源 Mac 的接缝方向（`"left"|"right"|"top"|"bottom"`；nil 表示未开启跨屏）。
+        var bridgedEdge: String?
+        /// 本机接缝物理屏完整 CG 坐标。
+        var seamScreenCGFrame: CGRect?
+        /// 本机接缝物理屏可见区 CG 坐标（避开菜单栏与程序坞）。
+        var seamVisibleCGFrame: CGRect?
+        /// 源 Mac 接缝屏尺寸（点）。
+        var peerScreenSize: CGSize?
+        /// 相对对齐偏移（正值表示源 Mac 相对本机向 +Y / +X 偏移）。
+        var alignmentOffset: Double?
+    }
+
+    /// 代理进程拖回接缝时上报给主进程的归还事件。
+    struct SeamReturnDragDTO: Codable, Equatable, Sendable {
+        /// `"peek"` / `"cancel"` / `"commit"`
+        var phase: String
+        /// 投影到源 Mac 接缝屏（原点 `(0, 0)`）上的 CG 坐标。
+        var projectedFrameOnHome: CGRect
+        var sequence: UInt64
+        /// 虚拟指针越过接缝进入源 Mac 屏幕时，光标在源 Mac 接缝屏 `(0, 0)` 原点相对 CG 坐标中的位置。
+        var cursorOnHome: CGPoint? = nil
     }
 
     struct WindowStateDTO: Codable, Equatable, Sendable {
@@ -276,12 +348,13 @@ nonisolated enum WindowProxyWire {
         case button(buttonRaw: UInt8, down: Bool, clickCount: UInt8, x: Float, y: Float, modifiersRaw: UInt16)
         case scroll(dx: Float, dy: Float, precise: Bool, phaseRaw: UInt8, momentumRaw: UInt8, timestampNanos: UInt64? = nil)
         case key(code: UInt16, down: Bool, modifiersRaw: UInt16)
+        case text(String)
 
         /// 松开键盘键、鼠标键。
         var isRelease: Bool {
             switch self {
             case .button(_, let down, _, _, _, _), .key(_, let down, _): return !down
-            case .move, .scroll: return false
+            case .move, .scroll, .text: return false
             }
         }
     }
@@ -447,8 +520,20 @@ nonisolated enum WindowProxyCanvasLayout {
         guard scale > 0, spots.count == 3, let first = spots.first else {
             return TrafficLightPlacement(groupFrame: fallbackTrafficLightsFrame, spots: nil)
         }
-        // 四周留一圈：鼠标靠近这一组时三个按钮一起露出符号，和原生的一样。
-        let group = spots.dropFirst().reduce(first) { $0.union($1) }.insetBy(dx: -7, dy: -6)
+        // 四周留足胶囊覆盖边距（完整盖住 macOS 26/27 ScreenCaptureKit `[📺👤]` 液态玻璃胶囊边框），
+        // 同时左/上夹在 >= 4 pt 以避开 16 pt 窗口外圆角弧线，并维持三个按钮在胶囊内居中。
+        let union = spots.dropFirst().reduce(first) { $0.union($1) }
+        var group = union.insetBy(dx: -8.5, dy: -6.5)
+        if group.minX < 4 {
+            let trim = 4 - group.minX
+            group.origin.x = 4
+            group.size.width = max(union.width, group.width - trim)
+        }
+        if group.minY < 4 {
+            let trim = 4 - group.minY
+            group.origin.y = 4
+            group.size.height = max(union.height, group.height - trim)
+        }
         return TrafficLightPlacement(
             groupFrame: group,
             spots: spots.map { $0.offsetBy(dx: -group.minX, dy: -group.minY) }

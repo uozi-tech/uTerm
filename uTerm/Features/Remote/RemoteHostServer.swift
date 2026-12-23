@@ -249,6 +249,26 @@ final class RemoteHostServer {
     @ObservationIgnored var observedCodeTabs: [RemoteCodeTabInfo]?
     @ObservationIgnored var codeTabPush: Task<Void, Never>?
     @ObservationIgnored let systemRecorder = RemoteSystemRecorder()
+    /// 跨屏拖拽窗口的被控端控制器（仅在真实提供服务的进程里运行：远控进程或 App 内回退）。
+    @ObservationIgnored lazy var screenBridge: RemoteScreenBridgeHostController = {
+        let controller = RemoteScreenBridgeHostController(server: self, system: screenBridgeSystem, injector: screenBridgeInjector)
+        controller.onConfigsPersisted = { data in
+            RemoteScreenBridgeStore.shared.mergeSnapshot(from: data)
+        }
+        controller.onLocalTakeover = { [weak self] in self?.onScreenBridgeTakeover?() }
+        return controller
+    }()
+    /// 别的 Mac 自动同步来的剪贴板内容从这里进。本机不做互传时没有。
+    @ObservationIgnored lazy var clipboardInbox: RemoteClipboardInbox? = desktopEnvironment.shareBoard.map {
+        RemoteClipboardInbox(localID: localID, board: $0)
+    }
+    @ObservationIgnored private(set) var clipboardSyncNote: RemoteClipboardSyncNote?
+
+    /// 跨屏桥接动窗口、动指针的那些系统调用。测试在第一次用到 `screenBridge` 之前换成记录器。
+    @ObservationIgnored var screenBridgeSystem = RemoteScreenBridgeHostSystem.live
+    @ObservationIgnored var screenBridgeInjector = RemoteScreenBridgeRelayInjector()
+    /// 本机被对端的键鼠操作着，而本机的人自己动了键鼠：App 据此告诉对端停下（`RemoteScreenBridgeCoordinator` 设）。
+    @ObservationIgnored var onScreenBridgeTakeover: (() -> Void)?
 
     init(sessions: any RemoteHostSessions,
          identity: RemoteIdentityStore = RemoteIdentityStore(role: .controllers),
@@ -295,6 +315,7 @@ final class RemoteHostServer {
         }
         guard listener == nil else { return }
         isRunning = true
+        screenBridge.recoverParkedWindows()
         do {
             // 先把本机长期密钥备好：钥匙串出错时在设置页里直接显示，而不是等到第一台设备连上来。
             _ = try identity.localIdentity()
@@ -356,6 +377,8 @@ final class RemoteHostServer {
         serverRemotelyUnlocked = false
         stopRDMAPortWatch()
         systemRecorder.stop()
+        screenBridge.stop()
+        clipboardInbox?.stop()
         listener?.cancel()
         listener = nil
         port = nil
@@ -436,6 +459,7 @@ final class RemoteHostServer {
     func connectionAuthorized(_ connection: RemoteHostConnection) {
         refreshConnectedDevices()
         prewarmDesktop(for: connection)
+        screenBridge.handleConnectionAuthorized(connection)
     }
 
     /// 每台设备上次开屏时要的尺寸（只在内存里，远控进程重启就没了）。连上来时据此预建虚拟屏。
@@ -471,6 +495,7 @@ final class RemoteHostServer {
         connections.removeValue(forKey: connection.id)
         resolvePairing(connection.id, approved: false)
         refreshConnectedDevices()
+        screenBridge.handleConnectionClosed(connection)
         // 占着 RDMA 的连接走了：交给还连着的（主控端重启后新连接先认证、旧连接后断，没人再协商就一直走 TCP）。
         if pendingRDMAHandoff?.connection == connection.id { pendingRDMAHandoff = nil }
         if rdmaBulkIdleWatch == connection.id {
@@ -575,5 +600,92 @@ final class RemoteHostServer {
 
     /// 当前这一轮观察链的代次。`start()` 每次挂新链时加一，旧链醒来对不上就自行结束。
     var observationGeneration = 0
+
+    // MARK: - 跨屏拖拽窗口
+
+    /// App 侧设置变动后同步最新跨屏布局给真正提供服务的被控端（远控进程或本进程）。
+    func updateScreenBridgeConfigs(_ data: Data) {
+        if let agent {
+            agent.post(.updateScreenBridge(data))
+        } else {
+            screenBridge.replaceConfigs(from: data, broadcast: true)
+        }
+    }
+
+    /// 一键收回已拖到指定对端（或全部对端）的本机窗口。
+    func recallBridgedWindows(for peerID: UUID?) {
+        if let agent {
+            agent.post(.recallBridgedWindows(peerID))
+        } else {
+            screenBridge.recallWindows(for: peerID, notifyPeer: true)
+        }
+    }
+
+    /// 反向拖回提交后启动本机指针/键鼠跨屏中继（经由拥有辅助功能权限的远控进程）。
+    func startScreenBridgeReturnRelay(_ start: RemoteScreenBridgeReturnRelayStart) {
+        guard let data = try? JSONEncoder().encode(start) else { return }
+        if let agent {
+            agent.post(.startScreenBridgeReturnRelay(data))
+        } else {
+            screenBridge.handleStartReturnRelay(from: data)
+        }
+    }
+
+    /// 不许用它的键鼠操作本机的 Mac 变了（用户在本机界面上改的）。
+    func updateScreenBridgePointerBlocked(_ peers: Set<UUID>) {
+        if let agent {
+            agent.post(.updateScreenBridgePointerBlocked(peers.sorted { $0.uuidString < $1.uuidString }))
+        } else {
+            screenBridge.replacePointerBlocked(peers)
+        }
+    }
+
+    /// 本机的拷贝正往哪几台 Mac 推、最近一次是什么时候（nil = 不推了）。被控端据此和对面推来的分先后。
+    func updateClipboardSync(_ note: RemoteClipboardSyncNote?) {
+        clipboardSyncNote = note
+        if let agent {
+            agent.post(.updateClipboardSync(note))
+        } else {
+            clipboardInbox?.note(note)
+        }
+    }
+
+    /// 对端的键鼠要操作本机了：注入得进去返回 nil，否则返回原因。
+    func beginScreenBridgeRemoteDrive(_ drive: RemoteScreenBridgeRemoteDrive) async -> RemoteScreenBridgeRelayRefusal? {
+        guard let agent else { return screenBridge.beginRemoteDrive(drive) }
+        // 远控进程没连着、或是不认得这个操作的旧版本：都当作接不了。
+        guard let reply = await agent.send(.screenBridgeRemoteDrive(RemoteHostAgentJSON.encode(drive))) else { return .unavailable }
+        return reply.ok ? nil : reply.error.flatMap(RemoteScreenBridgeRelayRefusal.init(rawValue:)) ?? .unavailable
+    }
+
+    /// 对端把文件送回来了：收回借给它的键鼠，左键接着按住。false = 收不回（没借给它，或手已经松开了）。
+    func takeBackWithFiles(_ request: RemoteScreenBridgeFileReturn) async -> Bool {
+        guard let agent else { return screenBridge.takeBackWithFiles(request) }
+        return await agent.send(.takeBackWithFiles(request))?.ok ?? false
+    }
+
+    /// 拖着窗口进来时逐帧挪指针的入口（取一次用到这次拖动结束）。远控进程没连着返回 nil。
+    func screenBridgeCursorSink() -> (@Sendable (RemoteScreenBridgeCursorStateUpdate) -> Void)? {
+        if let agent { return agent.screenBridgeCursorSink() }
+        return { [weak self] update in
+            DispatchQueue.main.async { MainActor.assumeIsolated { self?.updateScreenBridgeCursorState(update) } }
+        }
+    }
+
+    /// 逐事件注入的入口（取一次用到这次接管结束）。远控进程没连着返回 nil。
+    func screenBridgeRelaySink() -> (any RemoteScreenBridgeRelaySink)? {
+        guard let agent else { return screenBridgeInjector }
+        return agent.screenBridgeRelaySink()
+    }
+
+    /// 跨屏 KVM 光标所有权与远程驱动状态同步（单点在远控进程里协调 `CGDisplayHideCursor`/`ShowCursor`）。
+    func updateScreenBridgeCursorState(_ update: RemoteScreenBridgeCursorStateUpdate) {
+        guard let data = try? JSONEncoder().encode(update) else { return }
+        if let agent {
+            agent.post(.updateScreenBridgeCursorState(data))
+        } else {
+            screenBridge.handleUpdateCursorState(from: data)
+        }
+    }
 
 }

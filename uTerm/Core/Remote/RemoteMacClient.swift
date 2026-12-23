@@ -3,6 +3,7 @@ import CryptoKit
 import Foundation
 @preconcurrency import Network
 import Observation
+import os
 
 /// 手机这一侧与一台 Mac 的远控连接：握手、配对、会话列表、接入。同一台 Mac 的所有远控标签
 /// 共用这一条连接（多路复用），断了由各个 `RemoteTerminalBackend` 发起重连。
@@ -130,6 +131,40 @@ final class RemoteMacClient: Identifiable {
     var supportsDesktopPause: Bool { macFeatures.contains(RemoteFeature.desktopPause) }
     /// Mac 支持融合模式窗口拓扑实时推送（`desktop-window-topology`）。
     var supportsWindowTopology: Bool { macFeatures.contains(RemoteFeature.desktopWindowTopology) }
+    /// Mac 支持跨屏拖拽窗口（`desktop-screen-bridge`）。
+    var supportsScreenBridge: Bool { macFeatures.contains(RemoteFeature.screenBridge) }
+    /// 与这台 Mac 互传剪贴板 / 拖放内容的那个对象（`RemoteShareController`，只有 Mac 主控端有），和它收消息、
+    /// 知道连接断了的入口。
+    @ObservationIgnored var shareController: AnyObject?
+    @ObservationIgnored var onShare: (@MainActor (RemoteShareMessage) -> Void)?
+    @ObservationIgnored var onShareLinkClosed: (@MainActor () -> Void)?
+    #if os(macOS)
+    @ObservationIgnored var onScreenBridgeSync: (@MainActor (RemoteScreenBridgeSync) -> Void)?
+    @ObservationIgnored var onScreenBridgeDrag: (@MainActor (RemoteScreenBridgeDragEvent) -> Void)?
+    /// 跨屏协调器盯着断线用（`onLinkClosed` 归融合模式的窗口代理）。
+    @ObservationIgnored var onScreenBridgeLinkClosed: (@MainActor () -> Void)?
+    /// 对端键鼠中继的逐事件入口，在连接队列上直接调，不经主线程。只在接管期间有。
+    /// 锁里放的是包着闭包的结构，不能直接放闭包：`withLock` 每次把闭包借出再写回都会多包一层，鼠标动几万下就套几万层，
+    /// 一个事件比一个事件慢，最后释放时把栈撑爆（2026-12-22 真机闪退）。
+    @ObservationIgnored nonisolated let screenBridgeRelay = OSAllocatedUnfairLock<RelayHandler?>(initialState: nil)
+
+    /// 对端把窗口拖进本机屏幕时逐帧报来的指针，同样不经主线程：开窗那会儿主线程正忙，指针会一顿一顿。
+    @ObservationIgnored nonisolated let screenBridgePeek = OSAllocatedUnfairLock<RelayHandler?>(initialState: nil)
+
+    nonisolated struct RelayHandler: Sendable {
+        let receive: @Sendable (Data) -> Void
+    }
+
+    func sendScreenBridgeSync(_ sync: RemoteScreenBridgeSync) {
+        guard state == .connected, let link, supportsScreenBridge else { return }
+        link.send(RemoteMessage(.screenBridgeSync, payload: RemoteJSON.encode(sync)))
+    }
+
+    func sendScreenBridgeDrag(_ event: RemoteScreenBridgeDragEvent) {
+        guard state == .connected, let link, supportsScreenBridge else { return }
+        link.send(RemoteMessage(.screenBridgeDrag, payload: RemoteJSON.encode(event)))
+    }
+    #endif
     /// 融合模式主控中心挂接的窗口拓扑回调与断连回调。
     @ObservationIgnored var onWindowTopologyUpdate: (@MainActor (RemoteDesktopWindowTopologyUpdate) -> Void)?
     @ObservationIgnored var onLinkClosed: (@MainActor () -> Void)?
@@ -378,6 +413,9 @@ final class RemoteMacClient: Identifiable {
         self.heartbeat = heartbeat
     }
 
+    /// 握手里报给那台 Mac 的能力。测试换成旧版的。
+    var localFeatures = RemoteConstants.localFeatures
+
     /// 网络变了。没网：现在的连接肯定不行了，马上断开。有网：现在的连接可能已经走不通（换了 Wi-Fi），
     /// 问一声；正在退避等待重连的，马上再试一次。
     func networkChanged(isSatisfied: Bool) {
@@ -421,6 +459,9 @@ final class RemoteMacClient: Identifiable {
     /// 没人看的标签在 Mac 长时间离线后最长一分钟才试一次（`RemoteReconnectPolicy`），靠这里不让 Mac 回来时干等。
     /// 本机有线 / 雷电桥（`.wiredEthernet`）上也能看到这台 Mac 时优先试有线，避免 macOS 网络服务顺序把雷电直连导回 Wi-Fi。
     @ObservationIgnored private var preferWiredLocalNetwork = false
+    /// 指明了走哪个有线网口的地址。只说「走有线」（`requiredInterfaceType`）不够：有好几个有线网口时（雷电桥之外常常还有
+    /// 两三个）系统一个都不选，连接永远停在 preparing，2026-12-22 真机每次都这样白等到超时。
+    @ObservationIgnored private var wiredEndpoint: NWEndpoint?
     /// 有线优先试连的时限：雷电桥 / 以太网通常数毫秒完成握手，超时或不可达时立刻回退到系统默认局域网选路。
     @ObservationIgnored var wiredLocalNetworkLimit: Duration = .milliseconds(800)
     /// 有线试连失败后多久内不再先试有线：Bonjour 在有线接口上看得到、实际却连不通时（雷电桥只有链路本地地址、
@@ -432,7 +473,7 @@ final class RemoteMacClient: Identifiable {
     @ObservationIgnored var localTransportFactory: (@Sendable (NWEndpoint, NWInterface.InterfaceType?) -> any RemoteTransport)?
 
     func updateRoutes(endpoint: NWEndpoint?, customEndpoint: NWEndpoint? = nil,
-                      preferWiredLocalNetwork: Bool = false, internetDialer: InternetDialer?) {
+                      preferWiredLocalNetwork: Bool = false, wiredEndpoint: NWEndpoint? = nil, internetDialer: InternetDialer?) {
         let gainedCustom = customEndpoint != nil && self.customEndpoint != customEndpoint
         self.customEndpoint = customEndpoint
         let gainedRoute = (self.endpoint == nil && endpoint != nil) || (self.internetDialer == nil && internetDialer != nil)
@@ -440,12 +481,13 @@ final class RemoteMacClient: Identifiable {
         // 有线接口上重新看到这台 Mac（之前没看到）：算一次路径变化，冷却作废。
         if preferWiredLocalNetwork, !self.preferWiredLocalNetwork { wiredFailedAt = nil }
         self.preferWiredLocalNetwork = preferWiredLocalNetwork
+        self.wiredEndpoint = wiredEndpoint
         self.internetDialer = internetDialer
         if gainedRoute || gainedCustom { retryGate.kick() }
         returnToLocalNetworkIfPossible()
     }
 
-    // MARK: - 回到局域网
+    // MARK: - 换到更好的路（公网 → 局域网 → 有线 / 雷电）
 
     /// 局域网里又看到这台 Mac 之后，先等多久再动（Wi-Fi 刚连上时 Bonjour 先到、路还没通）。
     @ObservationIgnored var localReturnSettle: Duration = .seconds(1)
@@ -456,16 +498,29 @@ final class RemoteMacClient: Identifiable {
     /// 上次为了回局域网主动断开的时刻与当时的间隔：很快又落回公网（局域网握手不成），下次等更久，不来回跳。
     @ObservationIgnored private var localReturnBackoff: Duration?
 
-    private var canReturnToLocalNetwork: Bool {
-        state == .connected && path?.isInternet == true && endpoint != nil
+    /// 这条连接是指明走有线拨通的。
+    @ObservationIgnored private var dialedWired = false
+    /// 此刻断开重连会打断人的（键鼠正借过来用着、开着借来的窗口）：先不换路。
+    @ObservationIgnored var holdsRoute: (@MainActor () -> Bool)?
+
+    /// 连着公网，或者连着 Wi-Fi 而有线（雷电桥）上也看得到它。
+    private var hasBetterRoute: Bool {
+        guard state == .connected, endpoint != nil, let path else { return false }
+        return path.isInternet || prefersWiredNow
+    }
+
+    private var prefersWiredNow: Bool {
+        preferWiredLocalNetwork && path == .localNetwork && !dialedWired && link?.isWired != true
     }
 
     /// 连着公网（中继、打洞、自定义地址）而局域网里找得到这台 Mac：探通了就断开重连，重连先走局域网。
+    /// 连着 Wi-Fi 而雷电桥上看得到它时同理：2026-12-22 真机，对面刚重启、雷电口上还没应答，有线试连超时后退到 Wi-Fi，
+    /// 就一直用着——来回中位 24 ms、常到 60 ms 以上（雷电 0.4 ms），跨屏鼠标一顿一顿的。
     ///
     /// 不这么做的话，外出时建的中继连接回到家里还一直用着：2026-12-17 真机，手机从 4G 切回 Wi-Fi 后重新打开桌面，
     /// 仍绕公网，1 Mbps、往返 500 ms 以上。
     private func returnToLocalNetworkIfPossible() {
-        guard localReturnTask == nil, canReturnToLocalNetwork else { return }
+        guard localReturnTask == nil, hasBetterRoute else { return }
         localReturnTask = Task { [weak self] in
             await self?.returnToLocalNetwork()
             self?.localReturnTask = nil
@@ -476,13 +531,20 @@ final class RemoteMacClient: Identifiable {
         var delay = localReturnBackoff ?? localReturnSettle
         while true {
             try? await Task.sleep(for: delay)
-            guard !Task.isCancelled, canReturnToLocalNetwork, let endpoint, let current = link else { return }
+            guard !Task.isCancelled, hasBetterRoute, let endpoint, let current = link else { return }
+            if holdsRoute?() == true {
+                delay = localReturnRetry
+                continue
+            }
+            let wired = prefersWiredNow
             // 传文件、跑命令、AI 操作屏幕时不断：它们不会自己接回去。
             let isIdle = fileWaiters.isIdle && computerUseWaiters.isEmpty
-            if isIdle, await reaches(endpoint), link === current, canReturnToLocalNetwork,
-               fileWaiters.isIdle, computerUseWaiters.isEmpty {
+            if isIdle, await reaches(endpoint, wired: wired), link === current, hasBetterRoute,
+               fileWaiters.isIdle, computerUseWaiters.isEmpty, holdsRoute?() != true {
                 localReturnBackoff = min(max(delay, localReturnRetry) * 4, Self.localReturnMaxDelay)
-                AppLogger.notice("远控：局域网里又找到了 \(self.macName)，从\(self.path?.label ?? "公网")换回局域网", category: RemoteLog.category)
+                AppLogger.notice(wired ? "远控：\(self.macName) 在有线 / 雷电上连得通了，从 \(current.interfaceName ?? "Wi-Fi") 换过去"
+                                 : "远控：局域网里又找到了 \(self.macName)，从\(self.path?.label ?? "公网")换回局域网", category: RemoteLog.category)
+                wiredFailedAt = nil
                 current.close()
                 return
             }
@@ -490,10 +552,17 @@ final class RemoteMacClient: Identifiable {
         }
     }
 
+    private func localTransport(to endpoint: NWEndpoint, required: NWInterface.InterfaceType?) -> any RemoteTransport {
+        if let localTransportFactory { return localTransportFactory(endpoint, required) }
+        if required != nil, let wiredEndpoint {
+            return RemoteNWTransport(connection: NWConnection(to: wiredEndpoint, using: RemoteLink.parameters()))
+        }
+        return RemoteNWTransport(connection: NWConnection(to: endpoint, using: RemoteLink.parameters(requiredInterfaceType: required)))
+    }
+
     /// 局域网那个地址此刻真连得上（只建 TCP，不握手）。
-    private func reaches(_ endpoint: NWEndpoint) async -> Bool {
-        let transport = localTransportFactory?(endpoint, nil)
-            ?? RemoteNWTransport(connection: NWConnection(to: endpoint, using: RemoteLink.parameters()))
+    private func reaches(_ endpoint: NWEndpoint, wired: Bool) async -> Bool {
+        let transport = localTransport(to: endpoint, required: wired ? .wiredEthernet : nil)
         defer { transport.cancel() }
         let (events, continuation) = AsyncStream.makeStream(of: Bool.self)
         transport.start(queue: DispatchQueue(label: "com.uozi.uTerm.remote.local-probe")) { event in
@@ -609,14 +678,12 @@ final class RemoteMacClient: Identifiable {
             for requiredInterface in interfaceAttempts {
                 let hasMoreLocal = requiredInterface != nil
                 let hasFallback = hasMoreLocal || internetDialer != nil || (local && customEndpoint != nil)
-                let transport = localTransportFactory?(target, requiredInterface)
-                    ?? RemoteNWTransport(connection: NWConnection(
-                        to: target, using: RemoteLink.parameters(requiredInterfaceType: requiredInterface)))
+                let transport = localTransport(to: target, required: requiredInterface)
                 let dialed = RemoteDialedPath(transport: transport, handshakeKeys: nil, path: route)
                 let limit: Duration = requiredInterface != nil
                     ? wiredLocalNetworkLimit
                     : (local ? localNetworkLimit : Duration.seconds(6))
-                await attempt(dialed, trace: trace, establishLimit: hasFallback ? limit : nil)
+                await attempt(dialed, isWired: requiredInterface != nil, trace: trace, establishLimit: hasFallback ? limit : nil)
                 if requiredInterface != nil {
                     wiredFailedAt = isFailed && !failureIsPermanent ? .now : nil
                 }
@@ -688,7 +755,7 @@ final class RemoteMacClient: Identifiable {
         }
     }
 
-    private func attempt(_ dialed: RemoteDialedPath, trace: RemoteConnectTrace, establishLimit: Duration?) async {
+    private func attempt(_ dialed: RemoteDialedPath, isWired: Bool = false, trace: RemoteConnectTrace, establishLimit: Duration?) async {
         let link = RemoteLink(transport: dialed.transport)
         // 上一条连接没经 `linkClosed` 收尾（建连途中被换掉）时，排在它上面的接入别挂着。
         dropQueuedAttaches()
@@ -697,6 +764,7 @@ final class RemoteMacClient: Identifiable {
         path = dialed.path
         roundTripMillis = nil
         handshakeDone = false
+        dialedWired = isWired
         let stage: RemoteConnectStage = switch dialed.path {
         case .localNetwork: .localNetwork
         case .customAddress: .direct
@@ -738,7 +806,7 @@ final class RemoteMacClient: Identifiable {
             if dialed.path != .customAddress, let pairingToken, let expectedPeer {
                 proof = RemotePairingInvitation.proof(token: pairingToken, phoneKey: phoneKey, macKey: expectedPeer.publicKey)
             }
-            var features = RemoteConstants.localFeatures
+            var features = localFeatures
             if dialed.path == .customAddress {
                 features = RemoteFeature.customAddressFeatures(features)
             }
@@ -880,7 +948,7 @@ final class RemoteMacClient: Identifiable {
             pairingRefused = false
             state = .connected
             connectedAt = .now
-            if path?.isInternet == false { localReturnBackoff = nil }
+            if !hasBetterRoute { localReturnBackoff = nil }
             returnToLocalNetworkIfPossible()
             link?.startHeartbeat(heartbeat)
             if wantsWindowTopology, supportsWindowTopology {
@@ -964,6 +1032,10 @@ final class RemoteMacClient: Identifiable {
         rdmaRoundTripMicros = nil
         if wasRDMA { onRDMAStateChange?(false, nil) }
         onLinkClosed?()
+        #if os(macOS)
+        onScreenBridgeLinkClosed?()
+        #endif
+        onShareLinkClosed?()
         roundTripMillis = nil
         sessions = []
         listedSessionIDs = nil

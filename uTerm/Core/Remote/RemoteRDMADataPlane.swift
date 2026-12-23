@@ -114,9 +114,23 @@ nonisolated final class RemoteRDMAPortMemory: @unchecked Sendable {
     }
 }
 
+/// 两台 Mac 互相投屏时，两边的被控端可能同时各开一条会话，而一个口的 QP 名额只够一条：两边的主控端都会发现
+/// 自己的口被本机被控端占着。规则：被控端那一侧 GID 字典序较小的那条留下，另一条让掉，让掉的那边等它连通后复用。
+/// 两台 Mac 拿到的是同一对 GID，各自判断，结论一定一致。
+nonisolated enum RemoteRDMAPortTie {
+    /// 让掉的那条被拒绝时的 `rdmaReady.reason`：对方的会话马上就好，等着复用它，别急着另开。
+    static let yieldReason = "rdma_duplex_yield"
+    /// 主控端的口被别的会话占着、等不到它放出来。
+    static let portInUseReason = "rdma_port_in_use"
+
+    static func offerWins(offerGID: String, heldGID: String) -> Bool {
+        offerGID.lowercased() < heldGID.lowercased()
+    }
+}
+
 /// `LocalRDMASessionEndpoint` 与线上 `RemoteRDMAOffer` 的互转。
 nonisolated extension LocalRDMASessionEndpoint {
-    func toOffer(sessionID: UUID) -> RemoteRDMAOffer {
+    func toOffer(sessionID: UUID, reuseSessionID: UUID? = nil) -> RemoteRDMAOffer {
         RemoteRDMAOffer(
             sessionID: sessionID,
             deviceName: deviceName,
@@ -129,7 +143,9 @@ nonisolated extension LocalRDMASessionEndpoint {
             maxMRBytes: maxMRBytes,
             linkGbps: linkGbps,
             bulkQP: bulkQPN.flatMap { qpn in bulkPSN.map { RemoteRDMAQPEndpoint(qpn: qpn, psn: $0, mtu: mtu) } },
-            bulkChunkBytes: bulkChunkBytes
+            bulkChunkBytes: bulkChunkBytes,
+            bulkLanes: bulkQPN == nil ? nil : true,
+            reuseSessionID: reuseSessionID
         )
     }
 
@@ -162,11 +178,11 @@ nonisolated extension LocalRDMASessionEndpoint {
 /// - 激活后常驻一个活性监听（C 层心跳：对端消失 / 拔线时秒级报错），帧传输中途任何 RDMA 错误同样
 ///   原子切换至 `tornDown`、发 `rdmaTeardown`（78），各路 `RemoteDesktopStreamer` 下一帧热回退 HEVC。
 /// - `onTeardown`：通道第一次转入 `tornDown` 时回调恰好一次，不论原因（close、探活失败、对端拒绝 / 拆除、
-///   发送或心跳出错、会话在辅助进程里被同口淘汰）。
+///   发送或心跳出错、会话在辅助进程里被关掉）。
 nonisolated final class RemoteRDMASenderChannel: @unchecked Sendable {
     private enum State {
         case idle
-        case negotiating(sessionID: UUID, local: LocalRDMASessionEndpoint)
+        case negotiating(sessionID: UUID, local: LocalRDMASessionEndpoint, reusedPrimary: UUID?)
         case active(sessionID: UUID, maxMRBytes: UInt64, stripBytes: Int, linkGbps: Int?, hasBulk: Bool)
         case tornDown
     }
@@ -177,15 +193,24 @@ nonisolated final class RemoteRDMASenderChannel: @unchecked Sendable {
     static let defaultProbeTimeoutMillis = 1500
     /// 端口组合最多试几次（含换口时不探活的那一轮）。
     static let maxNegotiationAttempts = 8
+    /// 口被一条活着的会话占着时（多半是对端那个方向刚建的）等它连通再复用，或等它放掉；超过就换口。
+    static let portBusyWait: Duration = .seconds(3)
+    /// 刚给对方让了路：这么久之内只等着复用，不去重新占口。
+    static let yieldWait: Duration = .seconds(2)
+    private static let portBusyPoll: Duration = .milliseconds(100)
 
     private let bridge: any LocalRDMABridgeClient
     private let probeTimeoutMillis: Int
+    private let peerDeviceID: UUID?
+    private let peerSupportsFullDuplex: Bool
     private let lock = NSLock()
     /// 专用高优先级串行发送队列：把 GPU 差分（`RemoteRDMAMetalDiff`）移出 `link.queue`，避免阻塞 120Hz 滚轮输入注入与新帧入队。
     private let sendQueue = DispatchQueue(label: "com.uozi.uTerm.remote.rdma.send", qos: .userInteractive)
-    private struct PendingSend {
+    private struct PendingSend: @unchecked Sendable {
         let channel: UInt32
         let sequence: UInt32
+        /// 强持有 `CVPixelBuffer` 直至 GPU 差分与 RDMA DMA 发送完毕，防止 `SCStream` 缓冲池提前回收并覆写像素。
+        let pixelBuffer: CVPixelBuffer
         let surfaceBox: LocalRDMASurfaceBox
         let width: Int
         let height: Int
@@ -193,16 +218,25 @@ nonisolated final class RemoteRDMASenderChannel: @unchecked Sendable {
         let totalBytes: Int
         let pixelFormat: OSType
         let dirtyRects: [CGRect]?
+        let forceFullFrame: Bool
         let captureNanos: UInt64
         let link: RemoteLink
         let completion: @Sendable (Result<LocalRDMASendResult, Error>) -> Void
 
-        /// 被新的一帧顶替时，把被顶掉那帧的脏区并进新帧：nil 表示「整帧都可能变了」。
+        /// 被新的一帧顶替时，把被顶掉那帧的脏区与强制全帧标记并进新帧：nil 表示「整帧都可能变了」。
         func merging(dirtyRectsOf older: PendingSend) -> PendingSend {
-            let merged: [CGRect]? = if let mine = dirtyRects, let theirs = older.dirtyRects { theirs + mine } else { nil }
-            return PendingSend(channel: channel, sequence: sequence, surfaceBox: surfaceBox, width: width, height: height,
-                               bytesPerRow: bytesPerRow, totalBytes: totalBytes, pixelFormat: pixelFormat,
-                               dirtyRects: merged, captureNanos: captureNanos, link: link, completion: completion)
+            let mergedForceFull = forceFullFrame || older.forceFullFrame
+            let merged: [CGRect]? = if mergedForceFull {
+                nil
+            } else if let mine = dirtyRects, let theirs = older.dirtyRects {
+                theirs + mine
+            } else {
+                nil
+            }
+            return PendingSend(channel: channel, sequence: sequence, pixelBuffer: pixelBuffer, surfaceBox: surfaceBox,
+                               width: width, height: height, bytesPerRow: bytesPerRow, totalBytes: totalBytes,
+                               pixelFormat: pixelFormat, dirtyRects: merged, forceFullFrame: mergedForceFull,
+                               captureNanos: captureNanos, link: link, completion: completion)
         }
     }
 
@@ -238,11 +272,15 @@ nonisolated final class RemoteRDMASenderChannel: @unchecked Sendable {
     nonisolated(unsafe) static var preparedUploadExpiry: Duration = .seconds(5)
 
     init(bridge: any LocalRDMABridgeClient, probeTimeoutMillis: Int = RemoteRDMASenderChannel.defaultProbeTimeoutMillis,
+         peerDeviceID: UUID? = nil,
+         peerSupportsFullDuplex: Bool = false,
          onInput: (@Sendable (_ channel: UInt32, _ sequence: UInt32, _ payload: Data) -> Void)? = nil,
          onActive: (@Sendable () -> Void)? = nil,
          onTeardown: (@Sendable () -> Void)? = nil) {
         self.bridge = bridge
         self.probeTimeoutMillis = probeTimeoutMillis
+        self.peerDeviceID = peerDeviceID
+        self.peerSupportsFullDuplex = peerSupportsFullDuplex
         self.onInput = onInput
         self.onActive = onActive
         self.onTeardown = onTeardown
@@ -376,27 +414,57 @@ nonisolated final class RemoteRDMASenderChannel: @unchecked Sendable {
 
     // MARK: - Negotiation
 
-    /// 局域网认证完成后发起 RDMA 协商：探测本机活跃雷电 RDMA 端口 → 按尝试计划准备会话 → 发送 `rdmaOffer`（75）。
+    /// 局域网认证完成后发起 RDMA 协商：探测本机活跃雷电 RDMA 端口 → 若同机已与对端建立全双工 3-QP 会话则零 QP 直接复用 →
+    /// 否则按尝试计划准备会话、发送 `rdmaOffer`（75）。
     func startNegotiation(link: RemoteLink) {
         lock.withLock { self.link = link }
         Task { [weak self] in
             guard let self else { return }
-            guard let diagnostics = await self.bridge.rdmaDiagnostics(), diagnostics.enabled else {
-                self.teardownInternal(expectedSessionID: nil, notifyPeer: nil, reason: "rdma_unavailable")
+            if await self.tryAttachDuplexReuse(link: link) {
                 return
             }
-            let ports = diagnostics.activePorts.map(\.deviceName).sorted()
-            guard !ports.isEmpty else {
-                self.teardownInternal(expectedSessionID: nil, notifyPeer: nil, reason: "rdma_unavailable")
-                return
-            }
-            self.lock.withLock { self.hostPorts = ports }
-            await self.startAttempt(link: link)
+            await self.renegotiate(link: link)
         }
     }
 
+    /// 查一遍本机活跃的口，按尝试计划开始协商。
+    private func renegotiate(link: RemoteLink, yielded: Bool = false) async {
+        let diagnostics = await bridge.rdmaDiagnostics()
+        let ports = diagnostics?.enabled == true ? diagnostics?.activePorts.map(\.deviceName).sorted() ?? [] : []
+        guard !ports.isEmpty else {
+            teardownInternal(expectedSessionID: nil, notifyPeer: nil, reason: "rdma_unavailable")
+            return
+        }
+        lock.withLock { hostPorts = ports }
+        await startAttempt(link: link, yielded: yielded)
+    }
+
+    private func tryAttachDuplexReuse(link: RemoteLink) async -> Bool {
+        guard peerSupportsFullDuplex, let peerDeviceID else { return false }
+        guard isIdle else { return false }
+        let aliasID = UUID()
+        guard let attachment = await bridge.rdmaAttachDuplexSession(
+            aliasID: aliasID, peerDeviceID: peerDeviceID.uuidString, reuseSessionID: nil) else {
+            return false
+        }
+        let stored = lock.withLock { () -> Bool in
+            guard case .idle = state else { return false }
+            state = .negotiating(sessionID: aliasID, local: attachment.localEndpoint, reusedPrimary: attachment.primarySessionID)
+            return true
+        }
+        guard stored else {
+            await bridge.rdmaCloseSession(id: aliasID)
+            return false
+        }
+        let offer = attachment.localEndpoint.toOffer(sessionID: aliasID, reuseSessionID: attachment.primarySessionID)
+        link.send(RemoteMessage(.rdmaOffer, payload: RemoteJSON.encode(offer)))
+        return true
+    }
+
     /// 按尝试计划在下一个口上准备会话并发 offer；口用完或次数到顶就收尾（onTeardown）。
-    private func startAttempt(link: RemoteLink) async {
+    /// `yielded`：刚在同时协商里让给了对方那条，先等它连通来复用。
+    private func startAttempt(link: RemoteLink, yielded: Bool = false) async {
+        if yielded, await waitForDuplexReuse(link: link, limit: Self.yieldWait) { return }
         while true {
             let next: String? = lock.withLock {
                 guard case .idle = state, hostPortIndex < hostPorts.count, attempts < Self.maxNegotiationAttempts else { return nil }
@@ -409,12 +477,10 @@ nonisolated final class RemoteRDMASenderChannel: @unchecked Sendable {
             }
             let sessionID = UUID()
             do {
-                let local = try await bridge.rdmaPrepareSession(
-                    id: sessionID, preferredDevice: port, isSender: true,
-                    stripBytes: RemoteRDMAGeometry.defaultStripBytes)
+                guard let local = try await prepareOrReuse(sessionID: sessionID, port: port, link: link) else { return }
                 let stored = lock.withLock { () -> Bool in
                     guard case .idle = state else { return false }
-                    state = .negotiating(sessionID: sessionID, local: local)
+                    state = .negotiating(sessionID: sessionID, local: local, reusedPrimary: nil)
                     return true
                 }
                 guard stored else {
@@ -424,7 +490,7 @@ nonisolated final class RemoteRDMASenderChannel: @unchecked Sendable {
                 link.send(RemoteMessage(.rdmaOffer, payload: RemoteJSON.encode(local.toOffer(sessionID: sessionID))))
                 return
             } catch {
-                // 这个口准备不了（不活跃、QP 名额满）：换下一个口。
+                // 这个口准备不了（不活跃、一直被占着）：换下一个口。
                 AppLogger.info("雷电 RDMA：\(port) 准备会话失败（\(error.localizedDescription)），换下一个口",
                                category: RemoteLog.category)
                 lock.withLock { hostPortIndex += 1 }
@@ -432,10 +498,44 @@ nonisolated final class RemoteRDMASenderChannel: @unchecked Sendable {
         }
     }
 
+    /// 在这个口上准备会话。口被活着的会话占着时：对端那个方向的会话连通了就复用它（返回 nil，offer 已经发出），
+    /// 它放掉了就照常准备；都等不到就把错误抛出去。
+    private func prepareOrReuse(sessionID: UUID, port: String, link: RemoteLink) async throws -> LocalRDMASessionEndpoint? {
+        let deadline = ContinuousClock.now + Self.portBusyWait
+        while true {
+            do {
+                return try await bridge.rdmaPrepareSession(
+                    id: sessionID, preferredDevice: port, isSender: true, stripBytes: RemoteRDMAGeometry.defaultStripBytes)
+            } catch let error as LocalRDMABridgeError {
+                // 对端不会全双工：占着口的那条没法共用，等也没用。
+                guard case .portBusy = error, peerSupportsFullDuplex, peerDeviceID != nil, isIdle,
+                      ContinuousClock.now < deadline else { throw error }
+                if await tryAttachDuplexReuse(link: link) { return nil }
+                try? await Task.sleep(for: Self.portBusyPoll)
+            }
+        }
+    }
+
+    private func waitForDuplexReuse(link: RemoteLink, limit: Duration) async -> Bool {
+        let deadline = ContinuousClock.now + limit
+        while ContinuousClock.now < deadline, isIdle {
+            if await tryAttachDuplexReuse(link: link) { return true }
+            try? await Task.sleep(for: Self.portBusyPoll)
+        }
+        return false
+    }
+
+    private var isIdle: Bool {
+        lock.withLock {
+            if case .idle = state { return true }
+            return false
+        }
+    }
+
     /// 放弃当前这一次尝试（会话关掉、告诉主控端换口），回到 idle 准备下一次。
     private func abandonAttempt(sessionID: UUID, reason: String, advanceHostPort: Bool, link: RemoteLink) async {
         let reverted = lock.withLock { () -> Bool in
-            guard case .negotiating(let sid, _) = state, sid == sessionID else { return false }
+            guard case .negotiating(let sid, _, _) = state, sid == sessionID else { return false }
             state = .idle
             if advanceHostPort { hostPortIndex += 1 }
             return true
@@ -450,7 +550,8 @@ nonisolated final class RemoteRDMASenderChannel: @unchecked Sendable {
     /// 收到主控端回发的 `rdmaOffer`（75）：校验 → 将本地 QP 切到 RTR → RTS 并执行 QP0 PING/PONG 探活。
     func handlePeerOffer(_ offer: RemoteRDMAOffer, link: RemoteLink) {
         let current: (local: LocalRDMASessionEndpoint, pair: String, alreadyTried: Bool)? = lock.withLock {
-            guard case .negotiating(let sid, let local) = state, sid == offer.sessionID else { return nil }
+            guard case .negotiating(let sid, let local, let reusedPrimary) = state,
+                  reusedPrimary == nil, sid == offer.sessionID else { return nil }
             let pair = "\(local.deviceName)|\(offer.deviceName)"
             return (local, pair, !triedPairs.insert(pair).inserted)
         }
@@ -481,12 +582,15 @@ nonisolated final class RemoteRDMASenderChannel: @unchecked Sendable {
                 await self.abandonAttempt(sessionID: offer.sessionID, reason: "probe_failed", advanceHostPort: false, link: link)
                 return
             }
+            if let peerDeviceID = self.peerDeviceID {
+                _ = await self.bridge.rdmaBindPeerDevice(id: offer.sessionID, peerDeviceID: peerDeviceID.uuidString)
+            }
             let negotiatedMaxMR = min(localEndpoint.maxMRBytes, offer.maxMRBytes)
             let negotiatedStrip = min(localEndpoint.stripBytes, offer.stripBytes)
             let gbps = offer.linkGbps ?? localEndpoint.linkGbps
-            let hasBulk = localEndpoint.bulkQPN != nil && offer.bulkQP != nil
+            let hasBulk = localEndpoint.bulkQPN != nil && offer.supportsBulk
             let activated = self.lock.withLock { () -> Bool in
-                guard case .negotiating(let sid, _) = self.state, sid == offer.sessionID else { return false }
+                guard case .negotiating(let sid, _, _) = self.state, sid == offer.sessionID else { return false }
                 self.state = .active(sessionID: offer.sessionID, maxMRBytes: negotiatedMaxMR,
                                      stripBytes: negotiatedStrip, linkGbps: gbps, hasBulk: hasBulk)
                 self.lastSendNanos = DispatchTime.now().uptimeNanoseconds
@@ -508,9 +612,43 @@ nonisolated final class RemoteRDMASenderChannel: @unchecked Sendable {
         }
     }
 
-    /// 主控端拒绝 RDMA（无活跃雷电端口、准备失败、版本不对等）。
+    /// 主控端回复 `rdmaReady`（76）：全双工复用被接受时立刻激活；被拒时若属于全双工复用失败则回退到常规新建会话，否则拆除。
     func handlePeerReady(_ ready: RemoteRDMAReady) {
-        guard !ready.accepted else { return }
+        if ready.accepted {
+            let activated: (local: LocalRDMASessionEndpoint, link: RemoteLink)? = lock.withLock {
+                guard case .negotiating(let sid, let local, let reusedPrimary) = state,
+                      reusedPrimary != nil, sid == ready.sessionID, let link else { return nil }
+                let hasBulk = local.bulkQPN != nil
+                state = .active(sessionID: sid, maxMRBytes: local.maxMRBytes, stripBytes: local.stripBytes,
+                                linkGbps: local.linkGbps, hasBulk: hasBulk)
+                lastSendNanos = DispatchTime.now().uptimeNanoseconds
+                return (local, link)
+            }
+            guard let (local, link) = activated else { return }
+            markNegotiationSettled()
+            startLivenessLoop(sessionID: ready.sessionID, link: link)
+            onActive?()
+            AppLogger.notice("雷电 RDMA：全双工数据面已复用连通（\(local.deviceName)，"
+                             + "\(local.linkGbps.map { "\($0) Gbps" } ?? "活跃")，零额外硬件 QP）",
+                             category: RemoteLog.category)
+            return
+        }
+        // 复用没成（那条会话刚好没了）或在同时协商里让了路：通道不拆，回头再协商。
+        let yielded = ready.reason == RemoteRDMAPortTie.yieldReason
+        let retryLink: RemoteLink? = lock.withLock {
+            guard case .negotiating(let sid, _, let reusedPrimary) = state, sid == ready.sessionID,
+                  reusedPrimary != nil || (yielded && peerSupportsFullDuplex) else { return nil }
+            state = .idle
+            return link
+        }
+        if let retryLink {
+            Task { [weak self] in
+                guard let self else { return }
+                await self.bridge.rdmaCloseSession(id: ready.sessionID)
+                await self.renegotiate(link: retryLink, yielded: yielded)
+            }
+            return
+        }
         teardownInternal(expectedSessionID: ready.sessionID, notifyPeer: nil, reason: ready.reason ?? "rejected")
     }
 
@@ -523,7 +661,7 @@ nonisolated final class RemoteRDMASenderChannel: @unchecked Sendable {
 
     /// 零拷贝发送一帧 `CVPixelBuffer` 的脏条带；若 RDMA 出错立即拆除并回调 `.failure`，调用方立刻热回退 HEVC。
     func sendFrame(channel: UInt32, sequence: UInt32, image: CVPixelBuffer, dirtyRects: [CGRect]?,
-                   captureNanos: UInt64, link: RemoteLink,
+                   forceFullFrame: Bool = false, captureNanos: UInt64, link: RemoteLink,
                    completion: @escaping @Sendable (Result<LocalRDMASendResult, Error>) -> Void) {
         guard let surfaceRef = CVPixelBufferGetIOSurface(image)?.takeUnretainedValue() else {
             completion(.failure(LocalRDMABridgeError.failed("CVPixelBuffer has no IOSurface")))
@@ -538,10 +676,10 @@ nonisolated final class RemoteRDMASenderChannel: @unchecked Sendable {
         let surfaceBox = LocalRDMASurfaceBox(surface: surfaceObj)
 
         let item = PendingSend(
-            channel: channel, sequence: sequence, surfaceBox: surfaceBox,
+            channel: channel, sequence: sequence, pixelBuffer: image, surfaceBox: surfaceBox,
             width: width, height: height, bytesPerRow: bytesPerRow,
             totalBytes: totalBytes, pixelFormat: pixelFormat, dirtyRects: dirtyRects,
-            captureNanos: captureNanos, link: link, completion: completion
+            forceFullFrame: forceFullFrame, captureNanos: captureNanos, link: link, completion: completion
         )
 
         let (accepted, superseded, shouldStart): (Bool, PendingSend?, Bool) = lock.withLock {
@@ -583,8 +721,8 @@ nonisolated final class RemoteRDMASenderChannel: @unchecked Sendable {
         lock.withLock {
             guard case .active(let sid, _, let stripBytes, _, _) = state,
                   item.totalBytes > 0, UInt64(item.totalBytes) <= RemoteRDMAGeometry.maxFrameBytesMultiMR else { return nil }
-            // 几个槽位轮着用；每个槽位累积自己没收到的脏条带。
-            var tracker = slotTrackers[item.channel] ?? RemoteRDMASlotTracker()
+            // 4 个槽位轮转（0…RDMA_MAX_SLOT=3）：留足正显示 + 上一帧扫描输出 + 代理在途 + 本次 DMA 写入的完整隔离窗口。
+            var tracker = slotTrackers[item.channel] ?? RemoteRDMASlotTracker(slotCount: 4)
             if forceFull { tracker.reset() }
             let (slot, sendMask) = tracker.nextSend(
                 width: item.width, height: item.height, bytesPerRow: item.bytesPerRow,
@@ -621,43 +759,41 @@ nonisolated final class RemoteRDMASenderChannel: @unchecked Sendable {
             }
 
             let surfaceRef: IOSurfaceRef = unsafeBitCast(item.surfaceBox.surface, to: IOSurfaceRef.self)
-            let stripCount = RemoteRDMAGeometry.stripCount(totalBytes: item.totalBytes, stripBytes: activeStripBytes)
             let sckMask: UInt64? = item.dirtyRects.map {
                 RemoteRDMAGeometry.dirtyStripMask(
                     dirtyRects: $0, frameHeight: item.height, bytesPerRow: item.bytesPerRow,
                     totalBytes: item.totalBytes, stripBytes: activeStripBytes)
             }
-            // 快速全屏滚动时 SCK 脏矩形已覆盖 >= 75% 条带：直接跳过 GPU 差分与整帧快照拷贝（省 1.5–2.5 ms/帧），
-            // 并重置 diff 基准让滚动停下后下一帧干净重同步。被顶掉的帧的脏区已并进 `dirtyRects`，不会漏。
-            let skipGPUDiff = sckMask.map { stripCount >= 8 && $0.nonzeroBitCount * 4 >= stripCount * 3 } ?? false
 
             let diffEngine: RemoteRDMAMetalDiff? = self.lock.withLock {
                 if let existing = self.metalDiffs[item.channel] { return existing }
-                guard !skipGPUDiff, let created = RemoteRDMAMetalDiff() else { return nil }
+                guard let created = RemoteRDMAMetalDiff() else { return nil }
                 self.metalDiffs[item.channel] = created
                 return created
             }
 
+            // 始终以 GPU 逐像素差分（~0.1 ms）为唯一真值，不再按 `sckMask >= 75%` 跳过并重置 `prevTexture`：
+            // 彻底消除中间丢帧导致 `SCStream` 单帧 `dirtyRects` 漏发脏条带而出现水平黑块/残影与纹理反复重建抖动。
+            // 若上层显式要求 `forceFullFrame`（例如暂停恢复 / 改尺寸 retarget / 关键帧恢复 / HEVC→RDMA 切换），
+            // 仍先刷新 `prevTexture` 快照、绝不因像素未变而跳过，并重置 4 槽记账强发全帧，防止接收端残留黑块。
             let rawMask: UInt64
-            if skipGPUDiff, let sckMask {
-                diffEngine?.reset()
-                rawMask = sckMask
-            } else if let gpuDiff = diffEngine?.diff(surface: surfaceRef, width: item.width, height: item.height,
-                                                     bytesPerRow: item.bytesPerRow, pixelFormat: item.pixelFormat,
-                                                     totalBytes: item.totalBytes, stripBytes: activeStripBytes) {
-                if gpuDiff.dirtyStripMask == 0 {
+            let forceFull = item.forceFullFrame
+            if let gpuDiff = diffEngine?.diff(surface: surfaceRef, width: item.width, height: item.height,
+                                              bytesPerRow: item.bytesPerRow, pixelFormat: item.pixelFormat,
+                                              totalBytes: item.totalBytes, stripBytes: activeStripBytes) {
+                if !forceFull && gpuDiff.dirtyStripMask == 0 {
                     item.completion(.success(LocalRDMASendResult(rxMicros: 0, transferredBytes: 0)))
                     self.finishInFlightAndPumpNext()
                     return
                 }
-                rawMask = gpuDiff.dirtyStripMask
+                rawMask = forceFull ? 0 : gpuDiff.dirtyStripMask
             } else {
-                rawMask = sckMask ?? RemoteRDMAGeometry.dirtyStripMask(
+                rawMask = forceFull ? 0 : (sckMask ?? RemoteRDMAGeometry.dirtyStripMask(
                     dirtyRects: item.dirtyRects, frameHeight: item.height, bytesPerRow: item.bytesPerRow,
-                    totalBytes: item.totalBytes, stripBytes: activeStripBytes)
+                    totalBytes: item.totalBytes, stripBytes: activeStripBytes))
             }
 
-            guard let prepared = self.prepareFrame(item, rawMask: rawMask, forceFull: false) else {
+            guard let prepared = self.prepareFrame(item, rawMask: rawMask, forceFull: forceFull) else {
                 item.completion(.failure(LocalRDMABridgeError.unavailable("RDMA channel inactive")))
                 self.finishInFlightAndPumpNext()
                 return
@@ -718,8 +854,10 @@ nonisolated final class RemoteRDMASenderChannel: @unchecked Sendable {
     // MARK: - Bulk
 
     /// 处理主控端发来的 QP2 大文件直传协调请求（`rdmaBulkRequest` = 79）。
-    /// 失败或忙碌时仅通过 `rdmaBulkReply(ok: false)` 让客户端静默回退 TCP，不影响 QP0/QP1 桌面画面。
-    func handleBulkRequest(_ request: RemoteRDMABulkRequest, link: RemoteLink) {
+    /// 失败或忙碌时仅通过 `rdmaBulkReply(ok: false)` 让客户端静默回退 TCP，不影响 QP0/QP1 桌面画面；
+    /// QP2 真坏了才带 `laneBroken`。
+    /// - Parameter file: 已经替对端打开好的文件（互传剪贴板时按令牌打开，见 `RemoteShareHost`）；nil = 按请求里的路径开。
+    func handleBulkRequest(_ request: RemoteRDMABulkRequest, link: RemoteLink, file: FileHandle? = nil) {
         if let problem = RemoteRDMAPeerCheck.problem(in: request) {
             link.send(RemoteMessage(.rdmaBulkReply, payload: RemoteJSON.encode(
                 RemoteRDMABulkReply(requestID: request.requestID, ok: false, error: problem))))
@@ -729,13 +867,15 @@ nonisolated final class RemoteRDMASenderChannel: @unchecked Sendable {
             guard case .active(let sid, _, _, _, let hasBulk) = state, hasBulk, sid == request.sessionID else {
                 return (nil, "RDMA QP2 bulk unavailable")
             }
-            if request.direction == .uploadFinish {
+            if request.direction != .uploadPrepare {
                 guard let token = request.transferToken else {
                     return (nil, "missing transferToken")
                 }
                 // 进入 uploadFinish 立刻把令牌从预挂表摘除（同时 bulkTasksInFlight += 1 保持在途计数不断档），
                 // 防止超过 `preparedUploadExpiry`（5 s）的大文件上传被过期定时器误调 `rdmaBulkCancelReceive` 腰斩。
-                guard preparedUploadTokens.remove(token) != nil else {
+                // uploadCancel 时它可能已经在收了（令牌早就摘走），照样要叫停。
+                let wasPrepared = preparedUploadTokens.remove(token) != nil
+                guard wasPrepared || request.direction != .uploadFinish else {
                     return (nil, "upload token expired")
                 }
             }
@@ -748,46 +888,36 @@ nonisolated final class RemoteRDMASenderChannel: @unchecked Sendable {
             return
         }
         Task.detached(priority: .userInitiated) { [weak self, bridge] in
-            let reply: RemoteRDMABulkReply
+            var reply = RemoteRDMABulkReply(requestID: request.requestID, ok: true)
             var heldToken: UInt64?
-            switch request.direction {
-            case .download:
-                do {
+            let token = request.transferToken ?? 0
+            do {
+                switch request.direction {
+                case .download:
                     let sent = try await bridge.rdmaBulkSend(
-                        id: sessionID, handle: nil, path: request.path,
-                        offset: request.offset, length: request.length, timeoutMillis: 10_000)
-                    reply = RemoteRDMABulkReply(
-                        requestID: request.requestID, ok: true,
-                        bytesTransferred: sent.bytesTransferred, sha256: sent.sha256Hex)
-                } catch {
-                    reply = RemoteRDMABulkReply(requestID: request.requestID, ok: false, error: error.localizedDescription)
-                }
-            case .uploadPrepare:
-                do {
-                    let token = try await bridge.rdmaBulkPrepareReceive(
-                        id: sessionID, handle: nil, path: request.path,
-                        offset: request.offset, length: request.length)
-                    reply = RemoteRDMABulkReply(requestID: request.requestID, ok: true, transferToken: token)
-                    heldToken = token
-                } catch {
-                    reply = RemoteRDMABulkReply(requestID: request.requestID, ok: false, error: error.localizedDescription)
-                }
-            case .uploadFinish:
-                guard let token = request.transferToken else {
-                    reply = RemoteRDMABulkReply(requestID: request.requestID, ok: false, error: "missing transferToken")
-                    break
-                }
-                do {
-                    let received = try await bridge.rdmaBulkFinishReceive(
-                        id: sessionID, token: token, timeoutMillis: 10_000)
+                        id: sessionID, handle: file, path: file == nil ? request.path : nil, offset: request.offset, length: request.length,
+                        transferToken: token, timeoutMillis: 10_000)
+                    reply.bytesTransferred = sent.bytesTransferred
+                    reply.sha256 = sent.sha256Hex
+                case .uploadPrepare:
+                    let prepared = try await bridge.rdmaBulkPrepareReceive(
+                        id: sessionID, handle: file, path: file == nil ? request.path : nil, offset: request.offset, length: request.length)
+                    reply.transferToken = prepared
+                    heldToken = prepared
+                case .uploadFinish:
+                    let received = try await bridge.rdmaBulkFinishReceive(id: sessionID, token: token, timeoutMillis: 10_000)
                     let matches = request.sha256 == nil || request.sha256 == received.sha256Hex
-                    reply = RemoteRDMABulkReply(
-                        requestID: request.requestID, ok: matches,
-                        bytesTransferred: received.bytesTransferred, sha256: received.sha256Hex,
-                        error: matches ? nil : "SHA-256 mismatch")
-                } catch {
-                    reply = RemoteRDMABulkReply(requestID: request.requestID, ok: false, error: error.localizedDescription)
+                    reply.ok = matches
+                    reply.bytesTransferred = received.bytesTransferred
+                    reply.sha256 = received.sha256Hex
+                    reply.error = matches ? nil : "SHA-256 mismatch"
+                case .uploadCancel:
+                    bridge.rdmaBulkCancelReceive(id: sessionID, token: token)
                 }
+            } catch {
+                reply.ok = false
+                reply.error = error.localizedDescription
+                reply.laneBroken = (error as? LocalRDMABridgeError)?.isBulkSkipped == true ? nil : true
             }
             if let heldToken {
                 // 先登记预挂令牌再回发 prepReply，避免本地极快环回下对端先发到 uploadFinish 时令牌还没入表。
@@ -857,7 +987,7 @@ nonisolated final class RemoteRDMASenderChannel: @unchecked Sendable {
         let (closedID, callback, liveness, dropped, idleWaiters): (UUID?, (@Sendable () -> Void)?, Task<Void, Never>?, [PendingSend], [@Sendable () -> Void]) = lock.withLock {
             let sid: UUID?
             switch state {
-            case .negotiating(let id, _), .active(let id, _, _, _, _):
+            case .negotiating(let id, _, _), .active(let id, _, _, _, _):
                 if let expectedSessionID, id != expectedSessionID { return (nil, nil, nil, [], []) }
                 sid = id
             case .idle, .tornDown:
@@ -912,18 +1042,20 @@ nonisolated final class RemoteRDMAReceiverChannel: @unchecked Sendable {
 
     /// 有画面时 RTT 每秒测一次；超过这么久没有新帧就不测（测量会让两端控制线程各自旋 10 ms）。
     static let rttActiveWindowNanos: UInt64 = 2_000_000_000
+    /// 本机的口被别的会话占着时最多等这么久：够 C 层心跳（3 s）判出一条断了的会话，又在被控端的协商时限之内。
+    static let portBusyWait: Duration = .seconds(4)
 
     private let bridge: any LocalRDMABridgeClient
     private let portMemory: RemoteRDMAPortMemory
+    private let peerDeviceID: UUID?
     private let lock = NSLock()
     private var state: State = .idle
     private var receiveTask: Task<Void, Never>?
     private var rttTask: Task<Void, Never>?
     private var reportedActive = false
     private var lastFrameNanos: UInt64 = 0
-    /// 主控端一次只跑一个 QP2 传输（两端的 QP2 是一条通道，并发只会让一边 EBUSY、另一边干等）。
-    private var bulkBusy = false
-    /// QP2 出过错：C 层已经把它停用，之后直接走 TCP，不再白等对端超时。
+    /// QP2 坏了（某一端的 C 层说不能再用，或对端版本不支持）：之后直接走 TCP。
+    /// 只是这一次没走成（正忙、文件打不开、取消）不算，下一个文件照样先试 QP2。
     private var bulkDisabled = false
     private let onRawFrame: @Sendable (UInt32, CVPixelBuffer, RemoteRDMAFrameMetadata) -> Void
     private let onStateChange: @Sendable (Bool, Int?) -> Void
@@ -931,11 +1063,13 @@ nonisolated final class RemoteRDMAReceiverChannel: @unchecked Sendable {
 
     init(bridge: any LocalRDMABridgeClient,
          portMemory: RemoteRDMAPortMemory = .shared,
+         peerDeviceID: UUID? = nil,
          onRawFrame: @escaping @Sendable (UInt32, CVPixelBuffer, RemoteRDMAFrameMetadata) -> Void,
          onStateChange: @escaping @Sendable (Bool, Int?) -> Void,
          onRTTMicros: (@Sendable (Int?) -> Void)? = nil) {
         self.bridge = bridge
         self.portMemory = portMemory
+        self.peerDeviceID = peerDeviceID
         self.onRawFrame = onRawFrame
         self.onStateChange = onStateChange
         self.onRTTMicros = onRTTMicros
@@ -978,6 +1112,46 @@ nonisolated final class RemoteRDMAReceiverChannel: @unchecked Sendable {
                 reject("rdma_receiver_gone")
                 return
             }
+            if let reuseID = offer.reuseSessionID {
+                guard let attachment = await self.bridge.rdmaAttachDuplexSession(
+                    aliasID: offer.sessionID, peerDeviceID: self.peerDeviceID?.uuidString ?? "",
+                    reuseSessionID: reuseID) else {
+                    reject("rdma_duplex_reuse_unavailable")
+                    return
+                }
+                let gbps = attachment.localEndpoint.linkGbps ?? offer.linkGbps
+                let hasBulk = attachment.localEndpoint.bulkQPN != nil && offer.supportsBulk
+                let activated = self.lock.withLock { () -> Bool in
+                    guard case .idle = self.state else { return false }
+                    self.state = .active(sessionID: offer.sessionID, linkGbps: gbps, hasBulk: hasBulk)
+                    self.reportedActive = true
+                    self.lastFrameNanos = 0
+                    return true
+                }
+                guard activated else {
+                    await self.bridge.rdmaCloseSession(id: offer.sessionID)
+                    reject("rdma_receiver_closed")
+                    return
+                }
+                self.onStateChange(true, gbps)
+                link.send(RemoteMessage(.rdmaReady, payload: RemoteJSON.encode(
+                    RemoteRDMAReady(sessionID: offer.sessionID, accepted: true))))
+                AppLogger.notice("雷电 RDMA：主控端全双工数据面已复用激活（\(gbps.map { "\($0) Gbps" } ?? "活跃")，零额外硬件 QP）",
+                                 category: RemoteLog.category)
+                let task = Task.detached(priority: .high) { [weak self] in
+                    guard let self else { return }
+                    await self.runReceiveLoop(sessionID: offer.sessionID, link: link)
+                }
+                let probeTask: Task<Void, Never>? = self.onRTTMicros == nil ? nil : Task.detached(priority: .utility) { [weak self] in
+                    guard let self else { return }
+                    await self.runRTTLoop(sessionID: offer.sessionID)
+                }
+                self.lock.withLock {
+                    self.receiveTask = task
+                    self.rttTask = probeTask
+                }
+                return
+            }
             guard let diagnostics = await self.bridge.rdmaDiagnostics(), diagnostics.enabled else {
                 reject("rdma_unavailable")
                 return
@@ -997,12 +1171,14 @@ nonisolated final class RemoteRDMAReceiverChannel: @unchecked Sendable {
                 return
             }
             do {
-                let local = try await self.bridge.rdmaPrepareSession(
-                    id: offer.sessionID, preferredDevice: port, isSender: false, stripBytes: offer.stripBytes)
+                guard let local = try await self.prepareForHost(offer, port: port) else {
+                    reject(RemoteRDMAPortTie.yieldReason)
+                    return
+                }
                 try await self.bridge.rdmaConnectSession(
                     id: offer.sessionID, peerEndpoint: LocalRDMASessionEndpoint(offer: offer), probeTimeoutMillis: 0)
                 let gbps = local.linkGbps ?? offer.linkGbps
-                let hasBulk = local.bulkQPN != nil && offer.bulkQP != nil
+                let hasBulk = local.bulkQPN != nil && offer.supportsBulk
                 let stored = self.lock.withLock { () -> Bool in
                     guard case .idle = self.state else { return false }
                     self.state = .connecting(sessionID: offer.sessionID, hostGID: offer.gidHex, linkGbps: gbps, hasBulk: hasBulk)
@@ -1017,9 +1193,35 @@ nonisolated final class RemoteRDMAReceiverChannel: @unchecked Sendable {
             } catch {
                 self.portMemory.advance(forHost: offer.gidHex)
                 await self.bridge.rdmaCloseSession(id: offer.sessionID)
-                reject(error.localizedDescription)
+                if case .portBusy? = error as? LocalRDMABridgeError {
+                    reject(RemoteRDMAPortTie.portInUseReason)
+                } else {
+                    reject(error.localizedDescription)
+                }
                 AppLogger.info("雷电 RDMA：主控端准备失败，保持 HEVC（\(error.localizedDescription)）",
                                category: RemoteLog.category)
+            }
+        }
+    }
+
+    /// 应被控端的 offer 在本机 `port` 上准备会话。口被占着时：
+    /// - 占着的是本机被控端正在协商的那条（两边同时开始）：按 `RemoteRDMAPortTie` 只留一条，该让的是对方就返回 nil；
+    /// - 别的活会话：对端都来开新的了，它多半已经断了、心跳还没判出来，等一会儿它自己让出来。
+    private func prepareForHost(_ offer: RemoteRDMAOffer, port: String) async throws -> LocalRDMASessionEndpoint? {
+        let deadline = ContinuousClock.now + Self.portBusyWait
+        while true {
+            do {
+                return try await bridge.rdmaPrepareSession(
+                    id: offer.sessionID, preferredDevice: port, isSender: false, stripBytes: offer.stripBytes)
+            } catch let error as LocalRDMABridgeError {
+                guard case .portBusy(let holder) = error else { throw error }
+                if holder.isNegotiating, holder.startedByLocalHost {
+                    guard RemoteRDMAPortTie.offerWins(offerGID: offer.gidHex, heldGID: holder.gidHex) else { return nil }
+                    AppLogger.info("雷电 RDMA：两边同时协商，本机让出 \(port)，用对方那条", category: RemoteLog.category)
+                    await bridge.rdmaCloseSession(id: holder.sharedID)
+                }
+                guard ContinuousClock.now < deadline else { throw error }
+                try? await Task.sleep(for: .milliseconds(100))
             }
         }
     }
@@ -1044,6 +1246,11 @@ nonisolated final class RemoteRDMAReceiverChannel: @unchecked Sendable {
             return (sid, gbps)
         }
         guard let (sid, gbps) = started else { return }
+        if let peerDeviceID {
+            Task { [bridge] in
+                _ = await bridge.rdmaBindPeerDevice(id: sid, peerDeviceID: peerDeviceID.uuidString)
+            }
+        }
         onStateChange(true, gbps)
         AppLogger.notice("雷电 RDMA：主控端零编码数据面已激活（\(gbps.map { "\($0) Gbps" } ?? "活跃")）",
                          category: RemoteLog.category)
@@ -1101,92 +1308,109 @@ nonisolated final class RemoteRDMAReceiverChannel: @unchecked Sendable {
         self.teardown(expectedSessionID: teardown.sessionID, notifyPeer: nil, reason: teardown.reason)
     }
 
-    /// 占用 QP2（一次只跑一个），返回会话 ID；占不到返回 nil（调用方走 TCP）。
-    private func acquireBulk() -> UUID? {
+    /// 一次 QP2 传输失败后决定要不要停用它：见 `bulkDisabled`。
+    private func noteBulkFailure(_ error: (any Error)?, peer: RemoteRDMABulkReply?, sessionID: UUID) {
+        let isLocallyBroken = error.map { ($0 as? LocalRDMABridgeError)?.isBulkSkipped != true } ?? false
+        guard isLocallyBroken || peer?.laneBroken == true else { return }
         lock.withLock {
-            guard !bulkBusy, !bulkDisabled, case .active(let sid, _, let hasBulk) = state, hasBulk else { return nil }
-            bulkBusy = true
-            return sid
+            // 会话已经拆了的话，这次失败说明不了 QP2 的好坏。
+            guard case .active(let sid, _, _) = state, sid == sessionID else { return }
+            bulkDisabled = true
         }
-    }
-
-    private func releaseBulk(succeeded: Bool) {
-        lock.withLock {
-            bulkBusy = false
-            if !succeeded { bulkDisabled = true }
-        }
+        AppLogger.notice("雷电 RDMA QP2：不能再用，这条连接上的文件改走 TCP（\(error?.localizedDescription ?? peer?.error ?? "?")）",
+                         category: RemoteLog.category)
     }
 
     /// 主控端发起 QP2 大文件下载：预挂本地 RX → 通知被控端开始发送 → 并发收齐并校验 SHA-256。
-    /// 任意环节失败返回 `false` 供调用方无缝回退 TCP（QP2 失败后 C 层已停用，本通道之后不再尝试）。
+    /// 任意环节失败返回 `false` 供调用方无缝回退 TCP。同方向的几个文件在 C 层排队，两个方向同时跑。
+    /// 任务被取消时两端都停下来，QP2 留给下一个文件。
     func downloadFile(remotePath: String, localFD: Int32, offset: UInt64, length: UInt64,
                       exchange: @escaping @Sendable (RemoteRDMABulkRequest) async throws -> RemoteRDMABulkReply) async -> Bool {
-        guard length > 0, let sessionID = acquireBulk() else { return false }
-        var succeeded = false
-        defer { releaseBulk(succeeded: succeeded) }
+        guard length > 0, let sessionID = activeBulkSessionID else { return false }
+        let bridge = self.bridge
         let handle = FileHandle(fileDescriptor: localFD, closeOnDealloc: false)
         let token: UInt64
         do {
             token = try await bridge.rdmaBulkPrepareReceive(
                 id: sessionID, handle: handle, path: nil, offset: offset, length: length)
         } catch {
+            noteBulkFailure(error, peer: nil, sessionID: sessionID)
             return false
         }
-        let req = RemoteRDMABulkRequest(
+        let request = RemoteRDMABulkRequest(
             requestID: UUID(), sessionID: sessionID, direction: .download,
-            path: remotePath, offset: offset, length: length)
-        let bridge = self.bridge
-        let localRecvTask = Task(priority: .userInitiated) { () -> LocalRDMABulkTransferResult? in
-            try? await bridge.rdmaBulkFinishReceive(id: sessionID, token: token, timeoutMillis: 10_000)
+            path: remotePath, offset: offset, length: length, transferToken: token)
+        let receiving = Task(priority: .userInitiated) {
+            await Self.bulkResult { try await bridge.rdmaBulkFinishReceive(id: sessionID, token: token, timeoutMillis: 10_000) }
         }
-        let peerReply = try? await exchange(req)
-        guard let peerReply, peerReply.ok else {
+        let (reply, received) = await withTaskCancellationHandler {
+            let reply = try? await exchange(request)
+            if reply?.ok != true { bridge.rdmaBulkCancelReceive(id: sessionID, token: token) }
+            return (reply, await receiving.value)
+        } onCancel: {
             bridge.rdmaBulkCancelReceive(id: sessionID, token: token)
-            _ = await localRecvTask.value
-            return false
         }
-        guard let localRecv = await localRecvTask.value,
-              localRecv.bytesTransferred == length,
-              peerReply.bytesTransferred == length,
-              peerReply.sha256 == localRecv.sha256Hex else {
-            return false
-        }
-        succeeded = true
-        AppLogger.info("雷电 RDMA QP2：下载 \(remotePath) 完成（\(length) B，两端分块 SHA-256 一致）",
-                       category: RemoteLog.category)
-        return true
+        return finishBulk("下载", path: remotePath, length: length, local: received, reply: reply, sessionID: sessionID)
     }
 
     /// 主控端发起 QP2 大文件上传：先请被控端预挂 RX → 本地经 QP2 流水线发送 → 通知被控端完成并交叉校验 SHA-256。
-    /// 本地发送失败时被控端在 3 s 内等不到第一块就放弃（C 层 RDMA_BULK_FIRST_CHUNK_MS），不会干等 10 s。
+    /// 本地发不出去或任务被取消时告诉被控端撤掉接收，它不用干等。
     func uploadFile(localFD: Int32, remotePath: String, offset: UInt64, length: UInt64,
                     exchange: @escaping @Sendable (RemoteRDMABulkRequest) async throws -> RemoteRDMABulkReply) async -> Bool {
-        guard length > 0, let sessionID = acquireBulk() else { return false }
-        var succeeded = false
-        defer { releaseBulk(succeeded: succeeded) }
-        let prepReq = RemoteRDMABulkRequest(
-            requestID: UUID(), sessionID: sessionID, direction: .uploadPrepare,
-            path: remotePath, offset: offset, length: length)
-        guard let prepReply = try? await exchange(prepReq), prepReply.ok, let token = prepReply.transferToken else {
+        guard length > 0, let sessionID = activeBulkSessionID else { return false }
+        let request: @Sendable (RemoteRDMABulkRequest.Direction, UInt64?) -> RemoteRDMABulkRequest = { direction, token in
+            RemoteRDMABulkRequest(requestID: UUID(), sessionID: sessionID, direction: direction,
+                                  path: remotePath, offset: offset, length: length, transferToken: token)
+        }
+        let prepared = try? await exchange(request(.uploadPrepare, nil))
+        guard let prepared, prepared.ok, let token = prepared.transferToken else {
+            noteBulkFailure(nil, peer: prepared, sessionID: sessionID)
             return false
         }
+        let bridge = self.bridge
         let handle = FileHandle(fileDescriptor: localFD, closeOnDealloc: false)
-        let finishReq = RemoteRDMABulkRequest(
-            requestID: UUID(), sessionID: sessionID, direction: .uploadFinish,
-            path: remotePath, offset: offset, length: length, sha256: nil, transferToken: token)
-        async let hostFinishTask: RemoteRDMABulkReply? = try? await exchange(finishReq)
-        async let localSendTask: LocalRDMABulkTransferResult? = try? await bridge.rdmaBulkSend(
-            id: sessionID, handle: handle, path: nil, offset: offset, length: length, timeoutMillis: 10_000)
-        let (hostFinish, localSend) = await (hostFinishTask, localSendTask)
-        guard let hostFinish, hostFinish.ok, let localSend,
-              localSend.bytesTransferred == length,
-              hostFinish.bytesTransferred == length,
-              hostFinish.sha256 == localSend.sha256Hex else {
+        // 不挂在当前任务下：任务被取消时，这两条消息仍要送到被控端。
+        let finishing = Task(priority: .userInitiated) { try? await exchange(request(.uploadFinish, token)) }
+        let cancelPeer: @Sendable () -> Void = {
+            Task(priority: .userInitiated) { _ = try? await exchange(request(.uploadCancel, token)) }
+        }
+        let sent = await withTaskCancellationHandler {
+            await Self.bulkResult {
+                try await bridge.rdmaBulkSend(id: sessionID, handle: handle, path: nil, offset: offset, length: length,
+                                              transferToken: token, timeoutMillis: 10_000)
+            }
+        } onCancel: {
+            cancelPeer()
+        }
+        if case .failure = sent { cancelPeer() }
+        return finishBulk("上传", path: remotePath, length: length, local: sent, reply: await finishing.value, sessionID: sessionID)
+    }
+
+    private static func bulkResult(_ body: () async throws -> LocalRDMABulkTransferResult)
+        async -> Result<LocalRDMABulkTransferResult, any Error> {
+        do { return .success(try await body()) } catch { return .failure(error) }
+    }
+
+    /// 两端都说收发完整且 SHA-256 一致才算成。
+    private func finishBulk(_ verb: String, path: String, length: UInt64, local: Result<LocalRDMABulkTransferResult, any Error>,
+                            reply: RemoteRDMABulkReply?, sessionID: UUID) -> Bool {
+        let result: LocalRDMABulkTransferResult
+        switch local {
+        case .failure(let error):
+            noteBulkFailure(error, peer: reply, sessionID: sessionID)
+            return false
+        case .success(let value):
+            result = value
+        }
+        guard let reply, reply.ok else {
+            noteBulkFailure(nil, peer: reply, sessionID: sessionID)
             return false
         }
-        succeeded = true
-        AppLogger.info("雷电 RDMA QP2：上传 \(remotePath) 完成（\(length) B，两端分块 SHA-256 一致）",
-                       category: RemoteLog.category)
+        guard result.bytesTransferred == length, reply.bytesTransferred == length, reply.sha256 == result.sha256Hex else {
+            noteBulkFailure(LocalRDMABridgeError.failed("SHA-256 mismatch"), peer: nil, sessionID: sessionID)
+            return false
+        }
+        AppLogger.info("雷电 RDMA QP2：\(verb) \(path) 完成（\(length) B，两端分块 SHA-256 一致）", category: RemoteLog.category)
         return true
     }
 

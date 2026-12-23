@@ -172,6 +172,7 @@ final class RemoteDesktopCanvasNSView: NSView {
         layer?.addSublayer(cursorLayer)
         cornerProbe.onChange = { [weak self] in self?.cornersChanged() }
         addSubview(cornerProbe)
+        registerForDraggedTypes(RemoteShareDragIn.types)
         session.attachCanvas(displayLayer, regionSpace: regionSpace, metalPresenter: metalPresenter,
                              upscaler: upscaler, zoomViewport: zoomViewport) { [weak self] cursor in
             self?.macCursorArrived(cursor)
@@ -597,6 +598,8 @@ final class RemoteDesktopCanvasNSView: NSView {
         guard canControl != shownCanControl else { return }
         let first = shownCanControl == nil
         shownCanControl = canControl
+        // 从能控制起就要收得到那台 Mac 拷贝了什么，不等第一次切窗口或粘贴。
+        if canControl { _ = RemoteShareController.attached(to: session) }
         syncMouseInside()
         guard !first else { return }
         window?.invalidateCursorRects(for: self)
@@ -640,6 +643,19 @@ final class RemoteDesktopCanvasNSView: NSView {
                 refreshCapture()
             }
             return
+        }
+        // 跨屏停泊到屏幕外角时仅露出极窄边（< 32×32 pt）：绝不保持画布快捷键事件钩子，防止劫持本机快捷键。
+        if let screen = window.screen ?? NSScreen.main {
+            let visibleOverlap = window.frame.intersection(screen.frame)
+            if visibleOverlap.isNull || visibleOverlap.width < 32 || visibleOverlap.height < 32 {
+                if mouseInside {
+                    mouseInside = false
+                    layoutContent()
+                }
+                capture.set(active: false)
+                releaseAll()
+                return
+            }
         }
         focusCanvasIfAppropriate()
         let pt = convert(window.mouseLocationOutsideOfEventStream, from: nil)
@@ -685,7 +701,46 @@ final class RemoteDesktopCanvasNSView: NSView {
             }
             return
         }
+        if dragOutIfOutside(event) { return }
         pointerMoved(event)
+    }
+
+    // MARK: - 文件拖进、拖出（见 `RemoteShareController`）
+
+    override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation { draggingUpdated(sender) }
+
+    override func draggingUpdated(_ sender: any NSDraggingInfo) -> NSDragOperation {
+        guard RemoteShareDragIn.accepts(sender), RemoteShareController.attached(to: session) != nil else { return [] }
+        sendMove(to: convert(sender.draggingLocation, from: nil))
+        return .copy
+    }
+
+    override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
+        guard let share = RemoteShareController.attached(to: session) else { return false }
+        let point = RemoteDesktopEventMapper.normalized(convert(sender.draggingLocation, from: nil), in: viewport)
+        let session = self.session
+        return RemoteShareDragIn.read(sender, folder: RemoteShareController.defaultFolder) {
+            share.drop($0, failed: $1, at: CGPoint(x: CGFloat(point.x), y: CGFloat(point.y)), session: session)
+        }
+    }
+
+    /// 左键按着拖出了窗口：那台 Mac 上正拖着文件的话，接成本机的一次拖放。
+    private func dragOutIfOutside(_ event: NSEvent) -> Bool {
+        guard pressedButtons.contains(RemoteMouseButton.left.rawValue), let window,
+              !window.frame.contains(window.convertPoint(toScreen: event.locationInWindow)),
+              let share = session.client.shareController as? RemoteShareController,
+              let channel = session.attachment?.channel else { return false }
+        let begin: @MainActor (RemoteShareOffer) -> Void = { [weak self] offer in
+            guard let self, self.pressedButtons.remove(RemoteMouseButton.left.rawValue) != nil else { return }
+            RemoteShareDragSource.begin(share.takeDrag(offer, channel: channel), from: self, event: event) { share.dragEnded() }
+        }
+        guard let offer = share.dragOffer else {
+            // 清单还在路上：到了再接（那时左键还按着才算）。
+            share.onDragOffer = begin
+            return false
+        }
+        begin(offer)
+        return true
     }
 
     override func rightMouseDragged(with event: NSEvent) { pointerMoved(event) }
@@ -773,6 +828,7 @@ final class RemoteDesktopCanvasNSView: NSView {
         let p = RemoteDesktopEventMapper.normalized(location(of: event), in: viewport)
         lastSentPointer = p
         if down { pressedButtons.insert(button.rawValue) } else { pressedButtons.remove(button.rawValue) }
+        if button == .left { (session.client.shareController as? RemoteShareController)?.dragEnded() }
         session.send(.button(button, down: down, clickCount: UInt8(clamping: max(1, event.clickCount)),
                              x: p.x, y: p.y, modifiers: RemoteDesktopEventMapper.modifiers(event.modifierFlags)))
     }
@@ -884,10 +940,7 @@ final class RemoteDesktopCanvasNSView: NSView {
             defer { self?.pasting = false }
             guard let self else { return }
             do {
-                if let content = try await RemoteDesktopMacPasteSource.read() {
-                    session.paste(content)
-                    return
-                }
+                if try await RemoteDesktopMacPasteSource.paste(into: session) { return }
             } catch {
                 onPasteNote(error.localizedDescription)
                 return
@@ -969,6 +1022,7 @@ final class RemoteDesktopCanvasNSView: NSView {
     @objc private func focusChanged(_ note: Notification) {
         syncMouseInside()
         refreshCapture()
+        if window?.isKeyWindow == true, NSApp.isActive { RemoteShareController.attached(to: session)?.windowActivated() }
     }
 
     // MARK: - 系统快捷键

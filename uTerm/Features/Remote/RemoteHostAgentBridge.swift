@@ -252,7 +252,29 @@ final class RemoteHostAgentBridge: NSObject, RemoteHostAgentLink {
                          category: RemoteLog.category)
         pendingUpgrade = info.build != appBuild
         if pendingUpgrade { scheduleUpgradeCheck(immediate: info.authorizedConnections == 0) }
+        if !BackgroundLaunchMode.isRunningInTestHost {
+            post(.updateScreenBridge(RemoteScreenBridgeStore.shared.encodedSnapshot()))
+            post(.updateScreenBridgePointerBlocked(Array(RemoteScreenBridgeStore.shared.pointerBlockedIDs)))
+            shareRDMASessionPool()
+        }
+        if let note = server.clipboardSyncNote { post(.updateClipboardSync(note)) }
         onConnected?(info)
+    }
+
+    /// 把本 App 辅助进程的匿名端点交给远控进程，两边的 RDMA 共用一个会话池。辅助进程重启后端点作废，要重新交。
+    private func shareRDMASessionPool() {
+        guard let agent, isConnected else { return }
+        let client = LocalShellService.shared.client
+        client.agentConnection.setServiceLostHandler { [weak self] in
+            Task { @MainActor in
+                // 隔一会儿：辅助进程反复起不来时别跟着空转。
+                try? await Task.sleep(for: .seconds(1))
+                self?.shareRDMASessionPool()
+            }
+        }
+        Task {
+            if let endpoint = await client.sharedListenerEndpoint() { agent.shareShellAgentEndpoint(endpoint) }
+        }
     }
 
     private func connectionLost(_ lost: ObjectIdentifier) {
@@ -357,6 +379,31 @@ final class RemoteHostAgentBridge: NSObject, RemoteHostAgentLink {
                 try? await Task.sleep(for: .seconds(130))
                 once.resume(nil)
             }
+        }
+    }
+
+    func screenBridgeRelaySink() -> (any RemoteScreenBridgeRelaySink)? {
+        isConnected ? agent.map(AgentRelaySink.init) : nil
+    }
+
+    func screenBridgeCursorSink() -> (@Sendable (RemoteScreenBridgeCursorStateUpdate) -> Void)? {
+        guard isConnected, let agent else { return nil }
+        let xpc = UncheckedAgent(agent: agent)
+        return { update in
+            guard let data = try? JSONEncoder().encode(update) else { return }
+            xpc.agent.command(RemoteHostAgentJSON.encode(RemoteHostAgentCommand.updateScreenBridgeCursorState(data))) { _ in }
+        }
+    }
+
+    nonisolated private struct UncheckedAgent: @unchecked Sendable { let agent: any RemoteHostAgentXPC }
+
+    /// XPC 代理本来就能在任何线程上调；同一条连接上先发的先到。
+    nonisolated private struct AgentRelaySink: RemoteScreenBridgeRelaySink, @unchecked Sendable {
+        let agent: any RemoteHostAgentXPC
+
+        func deliver(_ injection: Data) { agent.screenBridgeInject(injection) }
+        func deliver(_ injection: Data, reply: @escaping @Sendable (Bool) -> Void) {
+            agent.screenBridgeInjectConfirmed(injection, reply: reply)
         }
     }
 
@@ -487,6 +534,12 @@ final class RemoteHostAgentBridge: NSObject, RemoteHostAgentLink {
             return RemoteHostAppReply(error: result.error ?? String(localized: "Mac 上的 Code 没能完成这个操作"))
         case .consoleRequest(let request):
             return RemoteHostAppReply(console: await server.consoleActions.perform(request))
+        case .persistScreenBridge(let data):
+            RemoteScreenBridgeStore.shared.mergeSnapshot(from: data)
+            return RemoteHostAppReply()
+        case .screenBridgeTakeover:
+            server.onScreenBridgeTakeover?()
+            return RemoteHostAppReply()
         }
     }
 }

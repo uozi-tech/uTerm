@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import os
 
 /// 远控进程里的总管：接 App 的 XPC 连接，第一次 `hello` 时建起 `RemoteHostServer`（和 App 里那份是同一套代码，
 /// 只是会话、秘密、设置都经 App 转来），之后把服务端的状态推回 App。
@@ -36,6 +37,11 @@ final class RemoteHostAgentService: NSObject, NSXPCListenerDelegate {
         var requestPostEvents: @MainActor () async -> Void = { await RemoteDesktopPermissions.requestPostEvents() }
         /// 雷电 RDMA 零编码 XPC 桥接（正式环境为 `RemoteHostFileClient.shared`，测试默认 nil）。
         var rdmaBridge: (any LocalRDMABridgeClient)? = nil
+        /// 接收主程序转交的共享 `uTermShellAgent` 匿名 XPC 端点，用于双向全双工共享 3-QP RDMA 会话池。
+        var adoptShellAgentEndpoint: (@MainActor (NSXPCListenerEndpoint?) -> Void)? = nil
+        /// 跨屏桥接动窗口、动指针、注入键鼠的系统调用（测试里换成假的）。
+        var screenBridgeSystem = RemoteScreenBridgeHostSystem.live
+        var screenBridgeInjector = RemoteScreenBridgeRelayInjector()
     }
 
     private let environment: Environment
@@ -117,6 +123,8 @@ final class RemoteHostAgentService: NSObject, NSXPCListenerDelegate {
         guard connection.map(ObjectIdentifier.init) == ended else { return }
         connection = nil
         app = nil
+        server?.screenBridge.appLeft()
+        server?.clipboardInbox?.note(nil)
         sessions.appDisconnected()
         guard !isShutDown else { return }
         if departure == .quit {
@@ -182,6 +190,11 @@ final class RemoteHostAgentService: NSObject, NSXPCListenerDelegate {
 
     func depart(_ reason: RemoteHostAgentDeparture) {
         departure = reason
+    }
+
+    func adoptShellAgentEndpoint(_ endpoint: NSXPCListenerEndpoint) {
+        environment.adoptShellAgentEndpoint?(endpoint)
+        server?.rdmaSessionPoolChanged()
     }
 
     func perform(_ command: RemoteHostAgentCommand) async -> RemoteHostAgentCommandReply {
@@ -263,6 +276,30 @@ final class RemoteHostAgentService: NSObject, NSXPCListenerDelegate {
             return RemoteHostAgentCommandReply(data: RemoteHostAgentJSON.encode(result))
         case .shutdown:
             Task { self.shutdown(reason: "远控组件正在更新") }
+        case .updateScreenBridge(let data):
+            server.screenBridge.replaceConfigs(from: data, broadcast: true)
+        case .recallBridgedWindows(let peerID):
+            server.screenBridge.recallWindows(for: peerID, notifyPeer: true)
+        case .startScreenBridgeReturnRelay(let data):
+            server.screenBridge.handleStartReturnRelay(from: data)
+            return RemoteHostAgentCommandReply()
+        case .screenBridgeRemoteDrive(let data):
+            guard let drive = RemoteHostAgentJSON.decode(RemoteScreenBridgeRemoteDrive.self, from: data) else {
+                return RemoteHostAgentCommandReply(ok: false)
+            }
+            let refusal = server.screenBridge.beginRemoteDrive(drive)
+            return RemoteHostAgentCommandReply(ok: refusal == nil, error: refusal?.rawValue)
+        case .updateScreenBridgePointerBlocked(let peers):
+            server.screenBridge.replacePointerBlocked(Set(peers))
+            return RemoteHostAgentCommandReply()
+        case .updateScreenBridgeCursorState(let data):
+            server.screenBridge.handleUpdateCursorState(from: data)
+            return RemoteHostAgentCommandReply()
+        case .takeBackWithFiles(let request):
+            return RemoteHostAgentCommandReply(ok: server.screenBridge.takeBackWithFiles(request))
+        case .updateClipboardSync(let note):
+            server.clipboardInbox?.note(note)
+            return RemoteHostAgentCommandReply()
         case .desktopPermissions, .requestPostEvents:
             break  // 上面已经处理
         }
@@ -326,6 +363,16 @@ final class RemoteHostAgentService: NSObject, NSXPCListenerDelegate {
             return reply.console ?? .failure(request, reply.error ?? String(localized: "Mac 上的控制台没能完成这个操作"))
         }
         server.fileAccess = environment.makeFileAccess(settings)
+        server.screenBridgeSystem = environment.screenBridgeSystem
+        server.screenBridgeInjector = environment.screenBridgeInjector
+        server.screenBridge.onConfigsPersisted = { [weak self] data in
+            self?.persist(.persistScreenBridge(data))
+        }
+        server.onScreenBridgeTakeover = { [weak self] in
+            self?.app?.request(RemoteHostAgentJSON.encode(RemoteHostAppRequest.screenBridgeTakeover)) { _ in }
+        }
+        let injector = environment.screenBridgeInjector
+        endpoint.injector.withLock { $0 = injector }
         server.onStateChange = { [weak self] in self?.scheduleStatePush() }
         self.server = server
         environment.attachPanels(server)
@@ -440,6 +487,8 @@ final class RemoteHostAgentService: NSObject, NSXPCListenerDelegate {
 nonisolated private final class RemoteHostAgentEndpoint: NSObject, RemoteHostAgentXPC, @unchecked Sendable {
     /// 建好后只设一次（服务的 init 里）。
     weak var service: RemoteHostAgentService?
+    /// 跨屏键鼠的注入器：建好服务端时给。
+    let injector = OSAllocatedUnfairLock<RemoteScreenBridgeRelayInjector?>(initialState: nil)
 
     private func onMain(_ body: @escaping @MainActor (RemoteHostAgentService) -> Void) {
         DispatchQueue.main.async { [weak service] in
@@ -492,6 +541,22 @@ nonisolated private final class RemoteHostAgentEndpoint: NSObject, RemoteHostAge
         onMain { service in
             if let departure { service.depart(departure) }
             reply()
+        }
+    }
+
+    func screenBridgeInject(_ injection: Data) {
+        injector.withLock { $0 }?.deliver(injection)
+    }
+
+    func screenBridgeInjectConfirmed(_ injection: Data, reply: @escaping @Sendable (Bool) -> Void) {
+        guard let injector = injector.withLock({ $0 }) else { return reply(false) }
+        injector.deliver(injection, reply: reply)
+    }
+
+    func shareShellAgentEndpoint(_ endpoint: NSXPCListenerEndpoint) {
+        nonisolated(unsafe) let transferred = endpoint
+        onMain { service in
+            service.adoptShellAgentEndpoint(transferred)
         }
     }
 }

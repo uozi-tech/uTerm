@@ -74,6 +74,42 @@ nonisolated extension RemoteDesktopStreamer {
         }
     }
 
+    /// 跨屏停泊或归还移动窗口后立刻同步坐标与刷新目标进程窗口缓存（不等下一次采集帧）。可在任意线程调。
+    func notifyWindowMovedExternally(bounds: CGRect?) {
+        link.queue.async { [self] in
+            guard !isStopped else { return }
+            if let bounds {
+                windowChromeState.targetBounds = bounds
+                injector?.updateBounds(bounds)
+            }
+            injector?.invalidateWindowTargetCache()
+        }
+    }
+
+    /// 同步对端独立代理窗口的获焦状态（可在任意线程调）。
+    func setRemoteWindowFocused(_ focused: Bool) {
+        link.queue.async { [self] in
+            guard !isStopped else { return }
+            injector?.setRemoteWindowFocused(focused)
+        }
+    }
+
+    /// 源 Mac 出现本机物理键鼠活动时立即撤掉停泊窗口的假激活态（可在任意线程调）。
+    func deactivateFakeWindowFocus() {
+        link.queue.async { [self] in
+            guard !isStopped else { return }
+            injector?.deactivateFakeWindowFocus()
+        }
+    }
+
+    /// 源 Mac 停泊让出前台后，若远端代理窗仍获焦则补预热假激活（可在任意线程调）。
+    func reprimeFakeWindowFocus() {
+        link.queue.async { [self] in
+            guard !isStopped else { return }
+            injector?.reprimeFakeWindowFocus()
+        }
+    }
+
     /// 发一份几何，带上视频帧此刻的像素尺寸（原地换过尺寸之后主控端要靠它知道）。
     private func sendGeometry(_ geometry: RemoteDesktopFrameGeometry, refreshesChrome: Bool = true) {
         windowChromeState.sentGeometry = geometry
@@ -309,7 +345,10 @@ nonisolated extension RemoteDesktopStreamer {
         guard let clipboard, clipboardTimer == nil else { return }
         let state = clipboardState
         // 起点排在定时器第一拍之前（同一条串行队列）。
-        clipboardQueue.async { state.setSeen(clipboard.changeCount) }
+        clipboardQueue.async { [weak self] in
+            state.setSeen(clipboard.changeCount)
+            self?.seenDragChange = clipboard.dragChangeCount
+        }
         let timer = DispatchSource.makeTimerSource(queue: clipboardQueue)
         let interval = Int(Self.clipboardIntervalNanos)
         timer.schedule(deadline: .now() + .nanoseconds(interval), repeating: .nanoseconds(interval),
@@ -321,12 +360,42 @@ nonisolated extension RemoteDesktopStreamer {
 
     /// 在 `clipboardQueue` 上。
     private func pollClipboard(_ clipboard: any RemoteDesktopClipboardSource) {
-        guard clipboardState.shouldRead(change: clipboard.changeCount),
-              let text = clipboard.text(), let content = RemoteDesktopClipboard.message(for: text) else { return }
+        if let onShareClipboard {
+            // 拖放用的是另一块剪贴板，拖起来的那一刻换版本号。
+            let drag = clipboard.dragChangeCount
+            if drag != seenDragChange, !isBeingWritten(clipboard.dragIsEmpty, change: drag, &emptyDrag) {
+                seenDragChange = drag
+                if let content = clipboard.dragged() { onShareClipboard(content, drag, .drag) }
+            }
+        }
+        // 跨屏那一路在推：这里连看都不看，被控端的主线程正用着同一块剪贴板。停了之后从那时的版本接着看，不补报旧的。
+        if isClipboardPushed() { return clipboardWasPushed = true }
+        let change = clipboard.changeCount
+        if clipboardWasPushed {
+            clipboardWasPushed = false
+            return clipboardState.setSeen(change)
+        }
+        guard clipboardState.isNew(change), !isBeingWritten(clipboard.isEmpty, change: change, &emptyClipboard),
+              clipboardState.shouldRead(change: change) else { return }
+        if let onShareClipboard {
+            if let content = clipboard.share() { return onShareClipboard(content, change, .clipboard) }
+            onShareClipboard(nil, change, .clipboard)
+            guard clipboard.isShareable else { return }
+        }
+        guard let text = clipboard.text(), let content = RemoteDesktopClipboard.message(for: text) else { return }
         link.queue.async { [weak self] in
             guard let self, self.isLive else { return }
             self.link.sendOnQueue(RemoteMessage(.desktopClipboard, channel: self.channel, payload: content.encoded()))
         }
+    }
+
+    /// 换了版本号却是空的：多半是那个 App 刚清空、还没写进去（一次拷几千个文件时这段不短），写完版本号不会再变，
+    /// 现在就记成看过的话这次拷贝就漏了。留两秒，还是空的才当作真的清空了。
+    private func isBeingWritten(_ isEmpty: Bool, change: Int, _ since: inout (change: Int, at: ContinuousClock.Instant)?) -> Bool {
+        guard isEmpty else { return false }
+        if let since, since.change == change { return ContinuousClock.now - since.at < .seconds(2) }
+        since = (change, .now)
+        return true
     }
 
     /// 粘贴手机送来的内容，并且不把它当成 Mac 上的新拷贝回传：写剪贴板期间监视先停一下，写完把新的版本号记成

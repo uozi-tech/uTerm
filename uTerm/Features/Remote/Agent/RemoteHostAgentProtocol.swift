@@ -57,6 +57,13 @@ nonisolated enum RemoteHostAgent {
     func command(_ payload: Data, reply: @escaping @Sendable (Data) -> Void)
     /// App 要走了（`RemoteHostAgentDeparture` 的原始值）。回复之后 App 才退出。
     func depart(_ reason: String, reply: @escaping @Sendable () -> Void)
+    /// App 把自己内嵌的 `uTermShellAgent` 匿名 XPC 端点交给远控进程共用，使主控端与被控端共享同一份 RDMA 3-QP 会话池。
+    func shareShellAgentEndpoint(_ endpoint: NSXPCListenerEndpoint)
+    /// 跨屏键鼠：把对端的一次输入注入本机（`RemoteScreenBridgeRelayWire.encodeInjection`）。逐事件调，所以不走 `command`：
+    /// 那条要套两层 JSON、再跳主线程。先用 `screenBridgeRemoteDrive` 问过才会有事件来。
+    func screenBridgeInject(_ injection: Data)
+    /// 同上，注入完回「还注入得进去吗」（约每秒两次）。
+    func screenBridgeInjectConfirmed(_ injection: Data, reply: @escaping @Sendable (Bool) -> Void)
 }
 
 /// App 导出、远控进程调用（同一条连接的反方向）。
@@ -267,6 +274,23 @@ nonisolated enum RemoteHostAgentCommand: Codable, Sendable {
     case endComputerUse
     /// 结束一个程序屏幕会话（指示条上的「停止」）。
     case endComputerUseSession(connection: UUID, channel: UInt32)
+    /// App 更新了跨屏拖拽配置表（`[String: RemoteScreenBridgeConfig]` JSON）：远控进程同步生效并向已连接对端广播。
+    case updateScreenBridge(Data)
+    /// 一键收回借出到对端（或全部对端，nil = 全部）的本机原生窗口。
+    case recallBridgedWindows(UUID?)
+    /// 代理窗口反向拖回提交后，通知本机远控进程开启跨屏指针/键鼠中继（`RemoteScreenBridgeReturnRelayStart` JSON）。
+    case startScreenBridgeReturnRelay(Data)
+    /// 对端的键鼠要操作本机了（`RemoteScreenBridgeRemoteDrive` JSON）：注入得进去回 `ok`，否则 `error` 是
+    /// `RemoteScreenBridgeRelayRefusal` 的原始值。答应之后的事件走 `screenBridgeInject`。
+    case screenBridgeRemoteDrive(Data)
+    /// 不许用它的键鼠操作本机的 Mac（整份）。只由 App 发：用户在本机界面上改的。
+    case updateScreenBridgePointerBlocked([UUID])
+    /// 跨屏 KVM 光标所有权与远程驱动状态同步（`RemoteScreenBridgeCursorStateUpdate` JSON），由远控进程单点管理全局光标显隐。
+    case updateScreenBridgeCursorState(Data)
+    /// 本机剪贴板正往哪几台 Mac 自动同步、最近一次本机拷贝是什么时候。nil = 都不同步了。
+    case updateClipboardSync(RemoteClipboardSyncNote?)
+    /// 键鼠正借给那台对端，它拖着文件推回来了：收回键鼠，左键接着按住。`ok` = 收得回。
+    case takeBackWithFiles(RemoteScreenBridgeFileReturn)
 }
 
 /// 远控进程此刻的系统授权（本进程内的结果，用户在系统设置里改了之后要重启远控进程才变）。
@@ -305,6 +329,10 @@ nonisolated enum RemoteHostAppRequest: Codable, Sendable {
     /// 设备对控制台的请求（67 号消息）：App 办（`RemoteHostServer.consoleActions`），回复放在 `console`。
     /// 不认这个请求的旧 App 解不开，远控进程当 App 不在。
     case consoleRequest(RemoteConsoleRequest)
+    /// 对端发来了新的跨屏拖拽布局（94 号消息）：远控进程写回 App 持久化并刷新「我的 Mac」界面与协调器。
+    case persistScreenBridge(Data)
+    /// 本机正被对端的键鼠操作，而坐在本机前的人动了键鼠：请 App 告诉对端停下。
+    case screenBridgeTakeover
 }
 
 nonisolated struct RemoteHostAppReply: Codable, Sendable {

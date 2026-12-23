@@ -712,6 +712,17 @@ final class RemoteDesktopWindowTests: XCTestCase {
         XCTAssertEqual(mac.surfacedWindows, [42])
     }
 
+    func test_proxy_window_defaults_to_independent_input() throws {
+        let suiteName = "uTerm.test.independentInput.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        XCTAssertTrue(RemoteWindowProxyHub.prefersIndependentInput(defaults: defaults), "未设置偏好时默认启用独立键鼠")
+        defaults.set(false, forKey: DefaultsKey.remoteDesktopWindowIndependentInput)
+        XCTAssertFalse(RemoteWindowProxyHub.prefersIndependentInput(defaults: defaults), "显式关闭后应跟随偏好")
+        defaults.set(true, forKey: DefaultsKey.remoteDesktopWindowIndependentInput)
+        XCTAssertTrue(RemoteWindowProxyHub.prefersIndependentInput(defaults: defaults), "显式开启后应跟随偏好")
+    }
+
     func test_independent_input_is_not_asked_of_an_old_mac() async throws {
         let old = RemoteConstants.localFeatures.filter { $0 != RemoteFeature.desktopWindowInput }
         let (server, mac, client) = try await makeRig(features: old)

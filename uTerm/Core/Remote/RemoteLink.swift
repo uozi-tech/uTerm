@@ -775,6 +775,7 @@ nonisolated final class RemoteLink: @unchecked Sendable {
 
     /// 脚下传输走的网卡名（不知道时 nil，见 `RemoteTransport.interfaceName`）。
     var interfaceName: String? { transport.interfaceName }
+    var isWired: Bool? { transport.isWired }
 
     /// 刚回到前台。本机安静（没发出过任何东西）超过 `droppedAfter`：对端早已按无声断开了这条连接，直接判死，
     /// 马上重连。走公网直连（UDP）时对端断开不会通知过来，不这么做就要白等一次探测超时，画面卡着。

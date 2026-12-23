@@ -1,7 +1,9 @@
 import AppKit
 import ApplicationServices
 import CoreGraphics
+import Darwin
 import Foundation
+import os
 
 /// 远程桌面「只看一个窗口」在被控端要的三件事：列出能看的窗口、取一个窗口此刻在哪儿多大、把它提到最前。
 ///
@@ -31,6 +33,26 @@ nonisolated enum RemoteDesktopWindows {
         let options: CGWindowListOption = [.optionOnScreenOnly, .excludeDesktopElements]
         guard let raw = CGWindowListCopyWindowInfo(options, kCGNullWindowID) as? [[String: Any]] else { return [] }
         return raw.compactMap(entry(from:))
+    }
+
+    /// 识别 `uTermWindowProxy` 及其按 App 生成的 `ProxyShims` 替身进程，避免把借来的代理窗口当成本机原生窗口再次列举或反向拖出。
+    static func isWindowProxyBundle(bundleID: String?, executableName: String? = nil, bundlePath: String? = nil) -> Bool {
+        if let bundleID {
+            let lower = bundleID.lowercased()
+            if lower.contains("window-proxy") || lower.contains("windowproxy") { return true }
+        }
+        if executableName == "uTermWindowProxy" { return true }
+        if let bundlePath, bundlePath.contains("/ProxyShims/") { return true }
+        return false
+    }
+
+    static func isWindowProxyProcess(pid: pid_t) -> Bool {
+        guard pid > 0, let app = NSRunningApplication(processIdentifier: pid) else { return false }
+        return isWindowProxyBundle(
+            bundleID: app.bundleIdentifier,
+            executableName: app.executableURL?.lastPathComponent,
+            bundlePath: app.bundleURL?.path
+        )
     }
 
     /// 普通层级、看得见、不太小。
@@ -66,7 +88,7 @@ nonisolated enum RemoteDesktopWindows {
                 listed.append(window)
             }
         }
-        return listed.map { entry in
+        return listed.compactMap { entry in
             let bid: String?
             if let cached = bundleCache[entry.pid] {
                 bid = cached
@@ -75,6 +97,7 @@ nonisolated enum RemoteDesktopWindows {
                 bundleCache[entry.pid] = resolved
                 bid = resolved
             }
+            if isWindowProxyBundle(bundleID: bid) { return nil }
             return RemoteDesktopWindowSummary(
                 id: entry.id, app: entry.app, title: entry.title,
                 width: entry.bounds.width, height: entry.bounds.height,
@@ -212,6 +235,9 @@ nonisolated enum RemoteDesktopWindows {
             var minVal: CFTypeRef?
             guard AXUIElementCopyAttributeValue(win, kAXMinimizedAttribute as CFString, &minVal) == .success,
                   let isMin = minVal as? Bool, isMin else { continue }
+            if let wid = axGetWindowID?(win), wid == CGWindowID(entry.id) {
+                return true
+            }
             if let axBounds = frame(of: win), matches(axBounds, entry.bounds) {
                 return true
             }
@@ -329,6 +355,20 @@ nonisolated enum RemoteDesktopWindows {
 
     // MARK: - 提到最前
 
+    /// macOS 14–27 协作激活下后台进程（`uTermRemoteHost`）需带 `activateIgnoringOtherApps`（`1 << 1`）才能把目标 App 真正前置到当前前台 App 之上。
+    static var forceActivateOptions: NSApplication.ActivationOptions {
+        [.activateAllWindows, NSApplication.ActivationOptions(rawValue: 1 << 1)]
+    }
+
+    /// 检查指定窗口当前是否位于屏幕上普通窗口（layer 0）Z 序最顶层。
+    static func isTopmostStandardWindow(id: UInt32) -> Bool {
+        onScreenEntries().first(where: {
+            $0.layer == 0 && $0.alpha > 0.01
+                && $0.bounds.width >= minimumSize.width
+                && $0.bounds.height >= minimumSize.height
+        })?.id == id
+    }
+
     /// 把窗口提到最前、它的 App 变成当前 App。点击只会落到最上面的窗口上；开流那一刻被同一个 App 的另一个窗口
     /// 整个盖住时按窗口的流还一帧都不出（2026-11-17 探针），所以开流前先提一次。同步等辅助功能接口，别在主线程上调。
     /// 沙盒里实测能提别的 App 的窗口（同一天，带 `com.apple.axserver` 例外的探针）。
@@ -357,7 +397,9 @@ nonisolated enum RemoteDesktopWindows {
         if full != nil {
             // 要看的已经铺在最上面，提主窗口反而会把藏起来的它叫出来：只让 App 当上当前 App。
             guard activates else { return true }
-            return AXUIElementSetAttributeValue(app, kAXFrontmostAttribute as CFString, kCFBooleanTrue) == .success
+            let activated = NSRunningApplication(processIdentifier: entry.pid)?.activate(options: forceActivateOptions) ?? false
+            let frontSet = AXUIElementSetAttributeValue(app, kAXFrontmostAttribute as CFString, kCFBooleanTrue) == .success
+            return activated || frontSet
         }
         var raw: CFTypeRef?
         let listed = AXUIElementCopyAttributeValue(app, kAXWindowsAttribute as CFString, &raw)
@@ -366,13 +408,57 @@ nonisolated enum RemoteDesktopWindows {
                              category: RemoteLog.category)
             return false
         }
-        // 辅助功能接口不给窗口号，按位置和大小对上系统窗口表里的那一个。
-        guard let window = windows.first(where: { frame(of: $0).map { matches($0, entry.bounds) } ?? false }) else {
+        guard let window = findAXWindow(id: entry.id, in: windows, fallbackBounds: entry.bounds) else {
             return false
         }
+        if activates {
+            _ = NSRunningApplication(processIdentifier: entry.pid)?.activate(options: forceActivateOptions)
+            _ = AXUIElementSetAttributeValue(app, kAXFrontmostAttribute as CFString, kCFBooleanTrue)
+            _ = AXUIElementSetAttributeValue(window, kAXMainAttribute as CFString, kCFBooleanTrue)
+            _ = AXUIElementSetAttributeValue(window, kAXFocusedAttribute as CFString, kCFBooleanTrue)
+        }
         let raised = AXUIElementPerformAction(window, kAXRaiseAction as CFString) == .success
-        if activates { AXUIElementSetAttributeValue(app, kAXFrontmostAttribute as CFString, kCFBooleanTrue) }
+        if activates {
+            _ = AXUIElementSetAttributeValue(window, kAXMainAttribute as CFString, kCFBooleanTrue)
+            _ = AXUIElementSetAttributeValue(window, kAXFocusedAttribute as CFString, kCFBooleanTrue)
+        }
         return raised
+    }
+
+    /// 跨屏拖拽把窗口停泊到屏外后，立即让出本机焦点给屏幕上剩余的最前可见窗口（无其它可见窗口时切到访达）：
+    /// 防止被借出的 App（尤其是「屏幕共享」/ 远程桌面类 App）继续保持本机前台并劫持本机快捷键。
+    @MainActor
+    static func yieldFocusFromParkedWindow(id: UInt32, pid: pid_t, excluding excludedIDs: Set<UInt32>) {
+        if pid == ProcessInfo.processInfo.processIdentifier {
+            if let win = NSApp.window(withWindowNumber: Int(id)) {
+                win.makeFirstResponder(nil)
+                win.orderBack(nil)
+            }
+        }
+        let screenRects = screens()
+        let entries = onScreenEntries()
+        if let next = entries.first(where: { entry in
+            guard entry.id != id,
+                  !excludedIDs.contains(entry.id),
+                  entry.layer == 0,
+                  entry.alpha > 0.01,
+                  entry.bounds.width >= minimumSize.width,
+                  entry.bounds.height >= minimumSize.height else { return false }
+            return screenRects.contains { screen in
+                let inter = screen.intersection(entry.bounds)
+                return !inter.isNull && inter.width >= 64 && inter.height >= 64
+            }
+        }) {
+            let nextID = next.id
+            let nextPID = next.pid
+            NSRunningApplication(processIdentifier: nextPID)?.activate(options: forceActivateOptions)
+            Task.detached(priority: .userInitiated) {
+                _ = RemoteDesktopWindows.raise(id: nextID, activates: true)
+            }
+            return
+        }
+        NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.finder").first?
+            .activate(options: forceActivateOptions)
     }
 
     /// 输入按进程投递（不占 Mac 的键鼠）时开流前用：同一个 App 有别的窗口叠在它上面才提，而且不激活 App。
@@ -486,6 +572,74 @@ nonisolated enum RemoteDesktopWindows {
         return AXUIElementPerformAction(zoomButton as! AXUIElement, kAXPressAction as CFString) == .success
     }
 
+    /// 通过 `_AXUIElementGetWindow` 精确按 `CGWindowID` 匹配 `AXUIElement`，消除 120Hz 拖动与屏外停泊期 `CGWindowBounds` 滞后 1 帧导致的失配。
+    private static let axGetWindowID: (@Sendable (AXUIElement) -> CGWindowID?)? = {
+        guard let sym = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "_AXUIElementGetWindow") else { return nil }
+        typealias Fn = @convention(c) (AXUIElement, UnsafeMutablePointer<CGWindowID>) -> AXError
+        let fn = unsafeBitCast(sym, to: Fn.self)
+        return { element in
+            var wid: CGWindowID = 0
+            return fn(element, &wid) == .success && wid != 0 ? wid : nil
+        }
+    }()
+
+    private static func findAXWindow(id: UInt32, in windows: [AXUIElement], fallbackBounds: CGRect) -> AXUIElement? {
+        if let getter = axGetWindowID,
+           let exactID = windows.first(where: { getter($0) == CGWindowID(id) }) {
+            return exactID
+        }
+        if let exact = windows.first(where: { frame(of: $0).map { matches($0, fallbackBounds) } ?? false }) {
+            return exact
+        }
+        if let notch = windows.first(where: {
+            readFullScreen(of: $0) == true && (frame(of: $0).map { matchesFullScreenNotch($0, fallbackBounds) } ?? false)
+        }) {
+            return notch
+        }
+        return windows.first(where: {
+            guard let f = frame(of: $0) else { return false }
+            return abs(f.width - fallbackBounds.width) <= 4 && abs(f.height - fallbackBounds.height) <= 4
+        })
+    }
+
+    /// 供后台虚拟光标解析器快速定位目标窗口的 `AXUIElement` 及其当前几何（50 ms 超时，切勿在主线程调用）。
+    static func axWindowForCursorProbe(id: UInt32, pid: pid_t) -> (window: AXUIElement, frame: CGRect)? {
+        guard pid > 0, pid != ProcessInfo.processInfo.processIdentifier else { return nil }
+        let app = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(app, 0.05)
+        var raw: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(app, kAXWindowsAttribute as CFString, &raw) == .success,
+              let windows = raw as? [AXUIElement], !windows.isEmpty else {
+            return nil
+        }
+        let targetWindow: AXUIElement?
+        if let getter = axGetWindowID,
+           let exactID = windows.first(where: { getter($0) == CGWindowID(id) }) {
+            targetWindow = exactID
+        } else if let fallback = entry(id: id) {
+            targetWindow = findAXWindow(id: id, in: windows, fallbackBounds: fallback.bounds)
+        } else {
+            targetWindow = nil
+        }
+        guard let window = targetWindow else { return nil }
+        AXUIElementSetMessagingTimeout(window, 0.05)
+        guard let bounds = frame(of: window) ?? entry(id: id)?.bounds,
+              bounds.width > 0, bounds.height > 0 else {
+            return nil
+        }
+        return (window, bounds)
+    }
+
+    /// 读取任意 `AXUIElement` 所属的 `CGWindowID`（经 `_AXUIElementGetWindow`）。
+    static func axWindowID(of element: AXUIElement) -> UInt32? {
+        axGetWindowID?(element)
+    }
+
+    /// 读取任意 `AXUIElement` 的全局坐标矩形（左上角原点，点）。
+    static func axElementFrame(_ element: AXUIElement) -> CGRect? {
+        frame(of: element)
+    }
+
     private static func axWindow(matching entry: Entry) -> AXUIElement? {
         guard entry.pid > 0, entry.pid != ProcessInfo.processInfo.processIdentifier else { return nil }
         let app = AXUIElementCreateApplication(entry.pid)
@@ -493,13 +647,7 @@ nonisolated enum RemoteDesktopWindows {
         var raw: CFTypeRef?
         guard AXUIElementCopyAttributeValue(app, kAXWindowsAttribute as CFString, &raw) == .success,
               let windows = raw as? [AXUIElement] else { return nil }
-        if let exact = windows.first(where: { frame(of: $0).map { matches($0, entry.bounds) } ?? false }) {
-            return exact
-        }
-        return windows.first { win in
-            readFullScreen(of: win) == true
-                && (frame(of: win).map { matchesFullScreenNotch($0, entry.bounds) } ?? false)
-        }
+        return findAXWindow(id: entry.id, in: windows, fallbackBounds: entry.bounds)
     }
 
     private static func readFullScreen(of window: AXUIElement) -> Bool? {
@@ -600,6 +748,16 @@ nonisolated enum RemoteDesktopWindows {
     /// 比这小的尺寸不接受（主控端报错了、或画布还没量出来）。
     static let minimumFit = CGSize(width: 200, height: 150)
 
+    /// 跨屏停泊与实时露头专用的单次直写位移：已在目标位置直接返回 true，不触发 1.5s 多轮 `settle()` 后台重试覆盖后续落位。
+    static func quickMove(id: UInt32, frame target: CGRect) -> Bool {
+        guard target.width >= minimumSize.width, target.height >= minimumSize.height,
+              let entry = entry(id: id) else { return false }
+        let rounded = CGRect(x: target.minX.rounded(), y: target.minY.rounded(),
+                             width: target.width.rounded(), height: target.height.rounded())
+        if matches(entry.bounds, rounded) { return true }
+        return setFrame(rounded, of: entry, moves: true)
+    }
+
     /// 拖拽改尺寸进行中的零休眠快调：单次写入 AX 尺寸（必要时连同位置），不等 `settle()` 动画停稳也不重试，
     /// 耗时 ~1–2 ms，由正在跑的 SCStream 下一帧 VSync 直接带出新画面与 `contentFraction`。
     static func quickResize(id: UInt32, frame target: CGRect, moves: Bool) -> CGRect? {
@@ -671,6 +829,11 @@ nonisolated enum RemoteDesktopWindows {
         return self.entry(id: id).map { matches($0.bounds, frame) } ?? true
     }
 
+    /// 改过位置、大小的窗口的辅助功能元素。跨屏露头、拖拽改尺寸时每秒要写上百次，每次都向那个 App 要整张窗口列表再逐扇
+    /// 对编号，一次就是「窗口数 + 1」趟跨进程来回（2026-12-22 探针，8 扇窗口：13 ms，直接写 1.1 ms）。
+    private struct CachedElement: @unchecked Sendable { let element: AXUIElement }
+    private static let movedElements = OSAllocatedUnfairLock<[UInt32: CachedElement]>(initialState: [:])
+
     private static func setFrame(_ frame: CGRect, of entry: Entry, moves: Bool) -> Bool {
         if entry.pid == ProcessInfo.processInfo.processIdentifier {
             // 本进程自己的窗口：同 `raise`，不走辅助功能，在主线程上直接改。全局坐标左上角原点 → AppKit 左下角原点。
@@ -682,21 +845,45 @@ nonisolated enum RemoteDesktopWindows {
             }
             return true
         }
+        if let cached = movedElements.withLock({ $0[entry.id] })?.element {
+            let result = write(frame, of: entry, to: cached, moves: moves)
+            // 只有元素作废了（窗口关了又开、App 重启）才重新找；对方不让改、没响应时再找一遍也一样。
+            if result != .invalidUIElement { return result == .success }
+            movedElements.withLock { _ = $0.removeValue(forKey: entry.id) }
+        }
         let app = AXUIElementCreateApplication(entry.pid)
         AXUIElementSetMessagingTimeout(app, 1)
         var raw: CFTypeRef?
         guard AXUIElementCopyAttributeValue(app, kAXWindowsAttribute as CFString, &raw) == .success,
               let windows = raw as? [AXUIElement],
-              let window = windows.first(where: { self.frame(of: $0).map { matches($0, entry.bounds) } ?? false }) else {
+              let window = findAXWindow(id: entry.id, in: windows, fallbackBounds: entry.bounds) else {
             return false
         }
+        // 按位置和大小猜出来的不记：下次位置变了可能就不是它。
+        if axGetWindowID?(window) == CGWindowID(entry.id) {
+            AXUIElementSetMessagingTimeout(window, 1)
+            let cached = CachedElement(element: window)
+            movedElements.withLock { elements in
+                if elements.count >= 64 { elements.removeAll(keepingCapacity: true) }
+                elements[entry.id] = cached
+            }
+        }
+        return write(frame, of: entry, to: window, moves: moves) == .success
+    }
+
+    /// 位置、大小有一样写成了就算成功；都没成返回最后一次的错误。
+    private static func write(_ frame: CGRect, of entry: Entry, to window: AXUIElement, moves: Bool) -> AXError {
         var size = frame.size, origin = frame.origin
-        guard let sizeValue = AXValueCreate(.cgSize, &size), let originValue = AXValueCreate(.cgPoint, &origin) else { return false }
-        if moves { AXUIElementSetAttributeValue(window, kAXPositionAttribute as CFString, originValue) }
-        let resized = AXUIElementSetAttributeValue(window, kAXSizeAttribute as CFString, sizeValue) == .success
+        guard let sizeValue = AXValueCreate(.cgSize, &size), let originValue = AXValueCreate(.cgPoint, &origin) else { return .failure }
+        let sizeMatches = abs(entry.bounds.width - frame.width) <= 1 && abs(entry.bounds.height - frame.height) <= 1
+        if moves && sizeMatches {
+            return AXUIElementSetAttributeValue(window, kAXPositionAttribute as CFString, originValue)
+        }
+        let moved = moves ? AXUIElementSetAttributeValue(window, kAXPositionAttribute as CFString, originValue) : .failure
+        let resized = AXUIElementSetAttributeValue(window, kAXSizeAttribute as CFString, sizeValue)
         // 跨显示器还原时，尺寸受窗口当时所在屏幕约束：挪过去之后再设一遍。
         if moves { AXUIElementSetAttributeValue(window, kAXSizeAttribute as CFString, sizeValue) }
-        return resized
+        return moved == .success ? .success : resized
     }
 
     /// 等窗口的大小停下来（有的 App 改大小带动画）：连着两次读到一样的就算停了，最多约 0.5 秒。
@@ -788,14 +975,18 @@ nonisolated struct RemoteDesktopFrameGeometry: Equatable, Sendable {
             return screenRect.origin
         }
         var union = screenRect
-        let searchZone = screenRect.insetBy(dx: -(capturedSize.width - screenRect.width + 32),
-                                            dy: -(capturedSize.height - screenRect.height + 32))
+        if let mainBounds = siblings.first(where: { $0.id == windowID })?.bounds,
+           mainBounds.width <= capturedSize.width + 4, mainBounds.height <= capturedSize.height + 4 {
+            union = mainBounds
+        }
+        let searchZone = union.insetBy(dx: -(capturedSize.width - union.width + 32),
+                                       dy: -(capturedSize.height - union.height + 32))
         for other in siblings where other.id != windowID && other.alpha > 0.01 {
             let isPopup = other.layer != 0
             let isSmallSheet = other.layer == 0
-                && other.bounds.width <= screenRect.width && other.bounds.height <= screenRect.height
-                && other.bounds.width * other.bounds.height <= screenRect.width * screenRect.height * 0.85
-                && screenRect.intersects(other.bounds)
+                && other.bounds.width <= union.width && other.bounds.height <= union.height
+                && other.bounds.width * other.bounds.height <= union.width * union.height * 0.85
+                && union.intersects(other.bounds)
             guard (isPopup || isSmallSheet), searchZone.intersects(other.bounds) else { continue }
             let candidate = union.union(other.bounds)
             // 只纳入不会让并集超出 SCK 实际采集范围（留 4 点取整余量）的附属窗口，排除同进程无关的悬浮窗。
@@ -804,6 +995,21 @@ nonisolated struct RemoteDesktopFrameGeometry: Equatable, Sendable {
             }
         }
         return union.origin
+    }
+
+    /// 取数版的 `resolveUnionOrigin`。采到的就是整扇窗口、只是系统报的可见范围缺了一截（停泊在屏外只露 1 点、
+    /// 露头途中一半在屏外）时，起点就是窗口自己的左上角，只查它那一行；真有菜单、浮层伸出去才要整张窗口表。
+    /// 露头途中可见范围每帧都变、缓存用不上，而整张表含所有藏起来的窗口（2026-12-22 探针：四百多扇，CPU 2.7 ms，
+    /// 单查一扇 0.13 ms；系统忙时整张表要等近 20 ms，一帧都赶不上）。
+    static func unionOrigin(screenRect: CGRect, capturedSize: CGSize, windowID: UInt32, ownerPID: pid_t?,
+                            window: RemoteDesktopWindows.Entry?,
+                            siblings: (pid_t) -> [RemoteDesktopWindows.Entry]) -> CGPoint {
+        if let bounds = window?.bounds,
+           abs(bounds.width - capturedSize.width) <= 1, abs(bounds.height - capturedSize.height) <= 1 {
+            return bounds.origin
+        }
+        guard let pid = ownerPID ?? window?.pid else { return screenRect.origin }
+        return resolveUnionOrigin(screenRect: screenRect, capturedSize: capturedSize, windowID: windowID, siblings: siblings(pid))
     }
 
     /// 和另一份差得够不够多、值得告诉主控端：位置只管注入，但尺寸差 1 点、占比差一行像素、起点差千分之二以上要通知主控端。

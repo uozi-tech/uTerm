@@ -7,6 +7,12 @@ nonisolated enum RemotePasteboard {
     static func write(text: String, to pasteboard: NSPasteboard = .general) {
         pasteboard.clearContents()
         pasteboard.setString(text, forType: .string)
+        mark(pasteboard)
+    }
+
+    /// 别的设备送来的：盖上互传的标记，剪贴板自动同步就不会把它当成本机刚拷的再推出去（推回来的只有纯文字，会把那边的富文本盖掉）。
+    static func mark(_ pasteboard: NSPasteboard) {
+        pasteboard.setString(UUID().uuidString, forType: SharePasteboard.marker)
     }
 
     static func write(_ image: TerminalImage, to pasteboard: NSPasteboard = .general) {
@@ -22,6 +28,7 @@ nonisolated enum RemotePasteboard {
                 pasteboard.setData(png, forType: .png)
             }
         }
+        mark(pasteboard)
     }
 }
 
@@ -144,6 +151,23 @@ nonisolated final class RemoteSystemClipboard: RemoteDesktopClipboardSource {
         let pasteboard = NSPasteboard.general
         guard let types = pasteboard.types, Self.shouldReadText(types: types.map(\.rawValue)) else { return nil }
         return pasteboard.string(forType: .string)
+    }
+
+    func share() -> RemoteShareContent? { RemoteShareClipboard.content(of: .general) }
+
+    var isShareable: Bool {
+        RemoteShareClipboard.isShareable(types: NSPasteboard.general.types?.map(\.rawValue) ?? [])
+    }
+
+    var isEmpty: Bool { NSPasteboard.general.types?.isEmpty ?? true }
+
+    var dragChangeCount: Int { NSPasteboard(name: .drag).changeCount }
+
+    var dragIsEmpty: Bool { NSPasteboard(name: .drag).types?.isEmpty ?? true }
+
+    func dragged() -> RemoteShareContent? {
+        guard case .files(let urls) = RemoteShareClipboard.content(of: NSPasteboard(name: .drag)) else { return nil }
+        return .files(urls)
     }
 
     /// 系统给接力来的内容加的标记类型。

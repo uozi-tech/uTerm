@@ -147,6 +147,12 @@ nonisolated enum DefaultsKey {
     static let remoteDesktopIndependentDockApp = "remote.desktop.independentDockApp"
     /// 独立窗口里关了声音的远端 App（Bundle ID，没有时是 App 名）；默认都开着。
     static let remoteWindowMutedApps = "remote.desktop.mutedWindowApps"
+    /// macOS：双机跨屏拖拽窗口配置表（JSON：`peerDeviceID` → `RemoteScreenBridgeConfig`）。只存本机，不同步。
+    static let remoteScreenBridgeConfigs = "remote.desktop.screenBridgeConfigs"
+    /// macOS：不许用它的键鼠操作本机的那些 Mac（设备 ID 数组）；没列进来的都允许。只存本机、只在本机界面上改，绝不从对端同步。
+    static let remoteScreenBridgePointerBlocked = "remote.desktop.screenBridgePointerBlocked"
+    /// macOS：此刻停泊在屏幕外、借给对端的窗口与它们的原位（`RemoteScreenBridgeLedger`）。进程没来得及放回去时，下次启动据此找回。
+    static let remoteScreenBridgeParkedWindows = "remote.desktop.screenBridgeParkedWindows"
     /// iOS：远程桌面只看一个窗口时，请 Mac 把那个窗口调成手机画布的大小（默认开）。
     static let remoteDesktopFitWindow = "remote.desktop.fitWindow"
     /// iOS：调窗口大小时字要多大（`RemoteDesktopWindowFit.textScales` 里的一个，1 = 和在 Mac 上一样大；
@@ -154,9 +160,6 @@ nonisolated enum DefaultsKey {
     static let remoteDesktopWindowTextScale = "remote.desktop.windowTextScale"
     /// 窗口模式下用触摸屏的方式操作（点哪里就是哪里、不显示指针），不用触控板式的指针。默认关。只存本机。
     static let remoteDesktopWindowTouchMode = "remote.desktop.windowTouchMode"
-    /// 窗口模式下看着的时候请 Mac 把那个窗口保持在最前（被盖住的窗口不重绘、动画会停）。默认关：会和坐在
-    /// Mac 前的人抢窗口。只存本机。
-    static let remoteDesktopWindowKeepFront = "remote.desktop.windowKeepFront"
     /// 窗口模式下鼠标键盘直接投给那个窗口所在的进程，不动 Mac 上的指针、不占 Mac 的键鼠。默认开；个别 App
     /// 不吃这样投来的事件时关掉。只存本机。
     static let remoteDesktopWindowIndependentInput = "remote.desktop.windowIndependentInput"

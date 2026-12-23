@@ -9,8 +9,16 @@ import os
 
 @MainActor
 final class ProxyWindow: NSWindow {
+    /// 跨屏实时拼接期间允许窗口突出屏幕边缘，绕过 AppKit 默认的屏幕边界回弹约束。
+    var allowsUnconstrainedSeamPlacement = false
+
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { true }
+
+    override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect {
+        if allowsUnconstrainedSeamPlacement { return frameRect }
+        return super.constrainFrameRect(frameRect, to: screen)
+    }
 
     /// 系统的 `performClose` 要找标题栏上的关闭按钮，无边框窗口没有，什么都不做（红灯、⌘W 都关不掉）。
     override func performClose(_ sender: Any?) {
@@ -74,6 +82,7 @@ final class ProxyWindowController: NSObject, NSWindowDelegate {
          onCycleWindows: @escaping (Bool) -> Bool,
          onToggleRemoteFullScreen: @escaping () -> Void,
          onFullScreenStateChanged: @escaping () -> Void,
+         onSeamReturnDrag: @escaping (WindowProxyWire.SeamReturnDragDTO) -> Void = { _ in },
          onUserClosed: @escaping () -> Void) {
         self.windowID = windowID
         self.presenter = presenter
@@ -86,15 +95,24 @@ final class ProxyWindowController: NSObject, NSWindowDelegate {
         self.onUserClosed = onUserClosed
 
         let targetSize = Self.clampedInitialSize(width: spec.displayWidth, height: spec.displayHeight)
-        let screenVis = (NSScreen.main ?? NSScreen.screens.first)?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
-        let startX = min(screenVis.maxX - targetSize.width, max(screenVis.minX + 40, screenVis.midX - targetSize.width / 2 + cascadeOffset))
-        let startY = max(screenVis.minY + 40, min(screenVis.maxY - targetSize.height - 20, screenVis.midY - targetSize.height / 2 - cascadeOffset))
-        let initialRect = NSRect(x: startX.rounded(), y: startY.rounded(), width: targetSize.width, height: targetSize.height)
+        let initialRect: NSRect
+        if let cgFrame = spec.initialCGFrame, let converted = Self.cgToAppKit(cgFrame) {
+            initialRect = converted
+        } else {
+            let screenVis = (NSScreen.main ?? NSScreen.screens.first)?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+            let startX = min(screenVis.maxX - targetSize.width, max(screenVis.minX + 40, screenVis.midX - targetSize.width / 2 + cascadeOffset))
+            let startY = max(screenVis.minY + 40, min(screenVis.maxY - targetSize.height - 20, screenVis.midY - targetSize.height / 2 - cascadeOffset))
+            initialRect = NSRect(x: startX.rounded(), y: startY.rounded(), width: targetSize.width, height: targetSize.height)
+        }
 
         // 使用 `.borderless` 彻底关闭系统标题栏边框（避免与远端窗口自身边缘叠加成黑边），
         // 同时保留 `.resizable` / `.miniaturizable` / `.closable`，原生支持四边八角拖拽调尺寸、缩放、最小化与关闭。
         let style: NSWindow.StyleMask = [.borderless, .closable, .miniaturizable, .resizable]
         let win = ProxyWindow(contentRect: initialRect, styleMask: style, backing: .buffered, defer: false)
+        win.allowsUnconstrainedSeamPlacement = spec.unconstrainedSeam == true
+        if spec.hiddenUntilPeek == true {
+            win.alphaValue = 0
+        }
         let titleText = spec.windowTitle.isEmpty ? appName : spec.windowTitle
         self.displayTitle = titleText
         // 代码建的窗口默认在 close() 时自己再 release 一次，ARC 还会再放一次：关窗即崩（2026-12-17 真机）。
@@ -103,6 +121,7 @@ final class ProxyWindowController: NSObject, NSWindowDelegate {
         win.isOpaque = false
         win.backgroundColor = .clear
         win.hasShadow = true
+        win.acceptsMouseMovedEvents = true
         win.minSize = NSSize(width: 240, height: 180)
         // 壳上没有图标（第一次开、远端没给）时，最小化后的角标是一块空白：不如不画。
         win.dockTile.showsApplicationBadge = FileManager.default.fileExists(
@@ -111,6 +130,7 @@ final class ProxyWindowController: NSObject, NSWindowDelegate {
 
         let view = ProxyCanvasView(presenter: presenter, initialTitle: titleText, strings: strings)
         view.canControl = spec.canControl
+        view.isBorrowed = spec.borrowed == true
         if spec.displayWidth > 0, spec.displayHeight > 0 {
             view.seedRemoteWindowSize(CGSize(width: spec.displayWidth, height: spec.displayHeight))
         }
@@ -121,6 +141,7 @@ final class ProxyWindowController: NSObject, NSWindowDelegate {
         view.onCancelAuthPrompt = onCancelAuthPrompt
         view.onBringBack = onBringBack
         view.onCycleWindows = onCycleWindows
+        view.onSeamReturnDrag = onSeamReturnDrag
         view.onClose = { [weak win] in win?.performClose(nil) }
         view.onMinimize = { [weak win] in win?.miniaturize(nil) }
         view.updateBadge(macName: macName, isRDMA: spec.isRDMA, linkGbps: spec.rdmaLinkGbps)
@@ -169,6 +190,7 @@ final class ProxyWindowController: NSObject, NSWindowDelegate {
         }
         canvasView.stopDisplayLink()
         presenter?.invalidate()
+        canvasView.cancelSeamDragIfNeeded()
         canvasView.releasePressedKeys()
     }
 
@@ -181,6 +203,93 @@ final class ProxyWindowController: NSObject, NSWindowDelegate {
 
     func updateBadge(macName: String, isRDMA: Bool, linkGbps: Int?) {
         canvasView.updateBadge(macName: macName, isRDMA: isRDMA, linkGbps: linkGbps)
+    }
+
+    func applySeamConfig(_ config: WindowProxyWire.SeamConfigDTO) {
+        canvasView.applySeamConfig(config)
+    }
+
+    func applySeamPlacement(_ dto: WindowProxyWire.SeamPlacementDTO) {
+        if let borrowed = dto.borrowed { canvasView.isBorrowed = borrowed }
+        guard let appKitRect = Self.cgToAppKit(dto.cgFrame) else { return }
+        if let proxyWin = window as? ProxyWindow,
+           proxyWin.allowsUnconstrainedSeamPlacement != dto.unconstrained {
+            proxyWin.allowsUnconstrainedSeamPlacement = dto.unconstrained
+        }
+        let previousSynced = syncedContentSize
+        syncedContentSize = appKitRect.size
+        if dto.hidden {
+            if window.alphaValue > 0.01 { window.alphaValue = 0 }
+            if window.frame != appKitRect {
+                window.setFrame(appKitRect, display: false, animate: false)
+            }
+            return
+        }
+        let wasHidden = window.alphaValue < 0.05
+        if wasHidden {
+            window.setFrame(appKitRect, display: true, animate: false)
+            window.alphaValue = 1
+            if dto.animateSettle {
+                window.makeKeyAndOrderFront(nil)
+                window.orderFrontRegardless()
+                _ = window.makeFirstResponder(canvasView)
+                canvasView.setWindowActive(true)
+                NSApp.activate(ignoringOtherApps: true)
+                refitAfterSeamSettleIfNeeded(previousSynced: previousSynced)
+            } else {
+                window.orderFrontRegardless()
+            }
+            window.invalidateShadow()
+        } else if dto.animateSettle {
+            window.makeKeyAndOrderFront(nil)
+            window.orderFrontRegardless()
+            _ = window.makeFirstResponder(canvasView)
+            canvasView.setWindowActive(true)
+            NSApp.activate(ignoringOtherApps: true)
+            NSAnimationContext.runAnimationGroup({ ctx in
+                ctx.duration = 0.16
+                ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
+                window.animator().setFrame(appKitRect, display: true)
+            }, completionHandler: {
+                Task { @MainActor [weak self] in
+                    self?.window.invalidateShadow()
+                    self?.refitAfterSeamSettleIfNeeded(previousSynced: previousSynced)
+                }
+            })
+        } else {
+            let sizeChanged = abs(window.frame.width - appKitRect.width) >= 0.5
+                || abs(window.frame.height - appKitRect.height) >= 0.5
+            if sizeChanged {
+                window.setFrame(appKitRect, display: true, animate: false)
+                window.invalidateShadow()
+            } else if window.frame.origin != appKitRect.origin {
+                window.setFrameOrigin(appKitRect.origin)
+            }
+        }
+    }
+
+    private func refitAfterSeamSettleIfNeeded(previousSynced: CGSize?) {
+        guard fullScreenRestore == nil, window.alphaValue > 0.05, !window.inLiveResize else { return }
+        let settled = canvasView.bounds.size
+        guard settled.width >= 200, settled.height >= 150 else { return }
+        let remote = canvasView.currentRemoteWindowSize
+        let differsFromRemote = remote.width > 0 && (abs(settled.width - remote.width) >= 1.0 || abs(settled.height - remote.height) >= 1.0)
+        let differsFromPrevious = previousSynced.map {
+            abs(settled.width - $0.width) >= 1.0 || abs(settled.height - $0.height) >= 1.0
+        } ?? false
+        if differsFromRemote || differsFromPrevious {
+            emitRefitCurrentSize(live: false)
+        }
+    }
+
+    static func cgToAppKit(_ cgRect: CGRect) -> NSRect? {
+        guard let primaryHeight = NSScreen.screens.first?.frame.height, primaryHeight > 0 else { return nil }
+        return NSRect(
+            x: cgRect.minX.rounded(),
+            y: (primaryHeight - cgRect.maxY).rounded(),
+            width: max(160, cgRect.width.rounded()),
+            height: max(120, cgRect.height.rounded())
+        )
     }
 
     /// 远端窗口进、出全屏：本机的窗口跟着铺满屏幕（菜单栏、程序坞自动收起）、退出时回到原来的位置大小。
@@ -240,7 +349,9 @@ final class ProxyWindowController: NSObject, NSWindowDelegate {
     }
 
     func syncWindowSize(to remote: CGSize) {
-        guard fullScreenRestore == nil, !window.inLiveResize, !window.styleMask.contains(.fullScreen),
+        if let proxyWin = window as? ProxyWindow, proxyWin.allowsUnconstrainedSeamPlacement { return }
+        guard window.alphaValue > 0.05,
+              fullScreenRestore == nil, !window.inLiveResize, !window.styleMask.contains(.fullScreen),
               remote.width >= 160, remote.height >= 120,
               let screen = window.screen ?? NSScreen.main else { return }
         let vis = screen.visibleFrame
@@ -291,8 +402,13 @@ final class ProxyWindowController: NSObject, NSWindowDelegate {
 
     func windowDidResignKey(_ notification: Notification) {
         canvasView.setWindowActive(false)
+        canvasView.handleWindowResignedKey()
         canvasView.releasePressedKeys()
         onFocusChanged(false)
+    }
+
+    func windowDidChangeScreen(_ notification: Notification) {
+        canvasView.updateScreenRefreshRate()
     }
 
     func windowDidMiniaturize(_ notification: Notification) {

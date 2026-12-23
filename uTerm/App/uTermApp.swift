@@ -216,7 +216,10 @@ struct uTermApp: App {
             }
             remoteServer.fileAccess = .live(settings: remoteSettings)
             remoteMacs.fileSharing = { [remoteFileSharing] macID in remoteFileSharing.access(for: macID) }
-            remoteMacs.onForget = { [remoteFileSharing] macID in remoteFileSharing.removeAll(for: macID) }
+            remoteMacs.onForget = { [remoteFileSharing] macID in
+                remoteFileSharing.removeAll(for: macID)
+                RemoteScreenBridgeCoordinator.shared.forget(macID: macID, peerID: UUID(uuidString: macID))
+            }
             let restoration: @MainActor () async -> Void = {
                 // 后台唤起、还没露过界面：是远端要接回终端（App 自己在前台时一启动就接回，不走这里），别在这台 Mac 上弹
                 // Touch ID，接回的窗口锁着也挂内容（`AppLockRemoteAccess`）。
@@ -262,6 +265,10 @@ struct uTermApp: App {
             RemoteHostAgentBridge.current = hostBridge
             hostBridge?.start()
             remoteSettings.observe(applyRemoteSettings)
+            // 开发构建和装好的那份是同一个身份：它也连过去，对端会把键鼠、窗口交给它，鼠标就「过不去」了。
+            if AppInstallLocation.actsAsThisMac(arguments: ProcessInfo.processInfo.arguments) {
+                RemoteScreenBridgeCoordinator.shared.start(directory: remoteMacs, server: remoteServer)
+            }
             let server = controlServer
             NotificationCenter.default.addObserver(
                 forName: NSApplication.willTerminateNotification,
@@ -273,6 +280,7 @@ struct uTermApp: App {
                     // 帘幕要在这里同步收：断连接后的拆除是异步的，等不到它进程就退了。gamma 系统会自己复位，
                     // 扬声器的静音不会（只能等下次启动 restoreLeftovers）。
                     RemoteCurtain.shared.disable()
+                    RemoteScreenBridgeCoordinator.shared.stop()
                     RemoteWindowProxyHub.shared.closeAll()
                     remoteServer.stop()
                     // 远控进程：更新时继续服务（宽限期内等新版本回来），用户退出时随之结束。

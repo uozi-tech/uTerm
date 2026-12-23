@@ -11,6 +11,12 @@ nonisolated final class RemoteClipboardWatchState: @unchecked Sendable {
         seen = change
     }
 
+    /// 这个版本号还没看过（不记账）。
+    func isNew(_ change: Int) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        return pastes == 0 && change != seen
+    }
+
     /// 这个版本号是新的、而且不是我们自己粘贴写进去的：记成看过，返回 true（该去读了）。
     func shouldRead(change: Int) -> Bool {
         lock.lock(); defer { lock.unlock() }

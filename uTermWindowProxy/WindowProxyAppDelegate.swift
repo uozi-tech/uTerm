@@ -28,6 +28,7 @@ final class WindowProxyAppDelegate: NSObject, NSApplicationDelegate, NSMenuDeleg
     private var windowOrder: [UInt32] = []
     private var activeWindowID: UInt32?
     private var appMetadata: WindowProxyWire.Metadata?
+    private var currentSeamConfig: WindowProxyWire.SeamConfigDTO?
     private var terminatingByHost = false
 
     // 独立 NSMenu 镜像状态
@@ -89,12 +90,33 @@ final class WindowProxyAppDelegate: NSObject, NSApplicationDelegate, NSMenuDeleg
     }
 
     func applicationDidResignActive(_ notification: Notification) {
-        // 切到其他 App 时临时清掉自动隐藏菜单栏与程序坞，避免前台别的 App 被压着菜单栏。
+        // 切到其他 App 或通用控制切回另一台 Mac 时：清掉全屏菜单隐藏并通知远端释放假激活态，避免源 Mac 快捷键被劫持。
         NSApp.presentationOptions = []
+        if let data = try? JSONEncoder().encode(WindowProxyWire.FocusDTO(isKey: false)) {
+            for (wid, ctrl) in windows where !ctrl.closedByHost {
+                send(kind: .focusChanged, windowID: wid, payload: data)
+            }
+        }
     }
 
     func applicationDidBecomeActive(_ notification: Notification) {
         syncPresentationOptions()
+        let target = windows.values.first(where: { $0.window.isKeyWindow && !$0.closedByHost && !$0.window.isMiniaturized })
+            ?? activeWindowID.flatMap { wid -> ProxyWindowController? in
+                guard let ctrl = windows[wid], !ctrl.closedByHost, !ctrl.window.isMiniaturized else { return nil }
+                return ctrl
+            }
+            ?? windows.values.first(where: { !$0.closedByHost && !$0.window.isMiniaturized })
+        guard let target else { return }
+        activeWindowID = target.windowID
+        if !target.window.isKeyWindow {
+            target.window.makeKeyAndOrderFront(nil)
+        }
+        _ = target.window.makeFirstResponder(target.canvasView)
+        target.canvasView.setWindowActive(true)
+        if let data = try? JSONEncoder().encode(WindowProxyWire.FocusDTO(isKey: true)) {
+            send(kind: .focusChanged, windowID: target.windowID, payload: data)
+        }
     }
 
     private func syncPresentationOptions() {
@@ -199,16 +221,30 @@ final class WindowProxyAppDelegate: NSObject, NSApplicationDelegate, NSMenuDeleg
             onFullScreenStateChanged: { [weak self] in
                 self?.syncPresentationOptions()
             },
+            onSeamReturnDrag: { [weak self] dto in
+                if let data = try? JSONEncoder().encode(dto) {
+                    self?.send(kind: .seamReturnDrag, windowID: windowID, payload: data)
+                }
+            },
             onUserClosed: { [weak self] in
                 self?.handleWindowClosedLocally(windowID: windowID)
             }
         )
+        controller.canvasView.share.send = { [weak self] message in
+            if let data = try? JSONEncoder().encode(message) { self?.send(kind: .shareFromProxy, windowID: windowID, payload: data) }
+        }
+        if let currentSeamConfig {
+            controller.applySeamConfig(currentSeamConfig)
+        }
         cascadeIndex += 1
         windows[windowID] = controller
         if !windowOrder.contains(windowID) { windowOrder.append(windowID) }
         if activeWindowID == nil { activeWindowID = windowID }
 
-        if spec.minimized {
+        if spec.hiddenUntilPeek == true {
+            controller.window.makeFirstResponder(controller.canvasView)
+            controller.window.orderFront(nil)
+        } else if spec.minimized {
             controller.window.makeFirstResponder(controller.canvasView)
             controller.window.orderBack(nil)
             controller.window.miniaturize(nil)
@@ -742,6 +778,28 @@ final class WindowProxyAppDelegate: NSObject, NSApplicationDelegate, NSMenuDeleg
                 case .cursorImage:
                     if let cur = try? JSONDecoder().decode(WindowProxyWire.Cursor.self, from: payload) {
                         DispatchQueue.main.async { MainActor.assumeIsolated { self?.windows[windowID]?.canvasView.applyCursor(cur) } }
+                    }
+                case .shareToProxy:
+                    if let message = try? JSONDecoder().decode(WindowProxyWire.ShareToProxy.self, from: payload) {
+                        DispatchQueue.main.async { MainActor.assumeIsolated { self?.windows[windowID]?.canvasView.share.receive(message) } }
+                    }
+                case .seamPlacement:
+                    if let dto = try? JSONDecoder().decode(WindowProxyWire.SeamPlacementDTO.self, from: payload) {
+                        DispatchQueue.main.async {
+                            MainActor.assumeIsolated { self?.windows[windowID]?.applySeamPlacement(dto) }
+                        }
+                    }
+                case .seamConfig:
+                    if let dto = try? JSONDecoder().decode(WindowProxyWire.SeamConfigDTO.self, from: payload) {
+                        DispatchQueue.main.async {
+                            MainActor.assumeIsolated {
+                                guard let self else { return }
+                                self.currentSeamConfig = dto
+                                for ctrl in self.windows.values {
+                                    ctrl.applySeamConfig(dto)
+                                }
+                            }
+                        }
                     }
                 case .close:
                     DispatchQueue.main.async {

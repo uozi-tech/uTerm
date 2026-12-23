@@ -34,6 +34,7 @@ private func runProxyApp() {
     if !WindowProxySurfaceInbox.shared.start() { ProxyMetalPresenter.log.error("没拿到交接画面表面的端口，改走逐帧拷贝") }
     let appName = argValue("--app") ?? "Remote App"
     let macName = argValue("--mac") ?? "Mac"
+    ProxyInteractionRules.disablePressAndHold()
     let app = NSApplication.shared
     let delegate = WindowProxyAppDelegate(appName: appName, macName: macName)
     app.delegate = delegate

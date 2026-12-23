@@ -39,6 +39,8 @@ nonisolated final class ScreenCaptureFrameSource: NSObject, RemoteDesktopFrameSo
     let stillChroma444: Bool
     /// 雷电 RDMA 零编码数据面活跃时，尺寸在单 MR 上限内直接让 SCStream 零拷贝输出 `32BGRA`/`l10r` `IOSurface`。
     var preferRawBGRA: Bool
+    /// 单窗采集全程固定走 `desktopIndependentWindow`（不切 `fixedCapture` 物理屏裁切），消除跨缝黑块与 filter 切换卡顿。
+    let preferFollowWindowCapture: Bool
     let queue = DispatchQueue(label: "com.uozi.uTerm.remote.capture", qos: .userInteractive)
     let refineWorkQueue = DispatchQueue(label: "com.uozi.uTerm.remote.refine", qos: .userInitiated)
     let lock = NSLock()
@@ -86,9 +88,12 @@ nonisolated final class ScreenCaptureFrameSource: NSObject, RemoteDesktopFrameSo
     /// 否则跟着窗口采（系统把伸出去的菜单一起缩进画面）。
     var capturePlanner = RemoteWindowCapturePlanner()
     /// 主控端会把伸出窗口的菜单另画一层时有：这时一直框住采，伸出去的那块由 `popupCapture` 单独截。
-    private var onPopupOverlay: (@Sendable (RemotePopupOverlay) -> Void)?
+    var onPopupOverlay: (@Sendable (RemotePopupOverlay) -> Void)?
     var popupCapture: RemotePopupOverlayCapture?
     var fixedCapture: FixedWindowCapture?
+    var fixedRebindInFlight = false
+    var lastFixedRebindNanos: UInt64 = 0
+    var fixedRebindFailures = 0
     var followFilter: SCContentFilter?
     var isFixed = false
     /// 看的窗口所属的 App 正拿几扇高层级的窗口拼成整屏（`RemoteDesktopWindows.OwnFullScreen`）：采它在这块屏上的全部窗口。
@@ -129,7 +134,8 @@ nonisolated final class ScreenCaptureFrameSource: NSObject, RemoteDesktopFrameSo
     static let curtainListingRetry: Duration = .milliseconds(25)
 
     init(display: RemoteDesktopDisplay, width: Int, height: Int, tenBit: Bool, chroma444: Bool = false,
-         stillChroma444: Bool = false, frameRate: Int = 60, preferRawBGRA: Bool = false) {
+         stillChroma444: Bool = false, frameRate: Int = 60, preferRawBGRA: Bool = false,
+         preferFollowWindowCapture: Bool = false) {
         self.display = display
         self.width = width
         self.height = height
@@ -138,6 +144,7 @@ nonisolated final class ScreenCaptureFrameSource: NSObject, RemoteDesktopFrameSo
         self.stillChroma444 = stillChroma444 && !chroma444
         self.frameRate = frameRate
         self.preferRawBGRA = preferRawBGRA
+        self.preferFollowWindowCapture = preferFollowWindowCapture
         governor = Self.makeGovernor(frameRate: frameRate)
     }
 
@@ -226,8 +233,8 @@ nonisolated final class ScreenCaptureFrameSource: NSObject, RemoteDesktopFrameSo
             let window = try await windowCapture(windowID)
             let full = window.ownFullScreen.flatMap { bounds in window.app?.capture(for: bounds).map { (capture: $0, bounds: bounds) } }
             let region = full?.bounds ?? window.frame
-            // 别的桌面上没有能框住这扇窗口的可见区域，第一帧就得跟着窗口采。
-            let initialCapture = full?.capture ?? (window.isOnScreen ? window.fixed : nil)
+            // 别的桌面上或跨屏拖拽/停泊窗全程走 `desktopIndependentWindow`，杜绝屏边裁切黑块与 filter 切换卡顿。
+            let initialCapture = full?.capture ?? ((!preferFollowWindowCapture && window.isOnScreen) ? window.fixed : nil)
             let fixed = initialCapture.flatMap { fixed in fixed.sourceRect(for: region).map { (fixed.filter, $0) } }
             filter = fixed?.0 ?? window.follow
             sourceRect = fixed?.1 ?? .zero

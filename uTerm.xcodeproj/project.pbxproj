@@ -196,7 +196,21 @@
 		10C0DE0000000000000000C0 /* Exceptions for "uTerm" folder in "uTermMobile" target */ = {
 			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
 			membershipExceptions = (
+				Features/Remote/RemoteClipboardInbox.swift,
+				Features/Remote/Controller/RemoteClipboardSync.swift,
+				Features/Remote/Controller/RemoteBridgeFileDrop.swift,
+				Features/Remote/Desktop/RemoteScreenBridgeDropCatcher.swift,
+				Core/Remote/RemoteShareTransfer.swift,
+				Features/Remote/RemoteShareBoard.swift,
+				"Features/Remote/RemoteHostConnection+Share.swift",
+				Features/Remote/Desktop/RemoteShareHost.swift,
+				Features/Remote/Controller/RemoteShareController.swift,
+				Features/Remote/Controller/RemoteShareStatus.swift,
+				Features/Remote/Controller/RemoteWindowProxyShare.swift,
 				Core/Remote/RemoteLinkStateWatcher.swift,
+				Core/Remote/RemoteScreenBridge.swift,
+				Core/Remote/RemoteScreenBridgeGesture.swift,
+				Core/Remote/RemoteScreenBridgeRelay.swift,
 				App/AppCommands.swift,
 				App/AppEnvironmentModifiers.swift,
 				App/AppModelContainer.swift,
@@ -395,6 +409,8 @@
 				Features/Remote/Controller/RemoteMacWindowModel.swift,
 				"Features/Remote/Controller/RemoteMacWindowModel+Code.swift",
 				Features/Remote/Controller/RemoteSharedFoldersSection.swift,
+				Features/Remote/Controller/RemoteScreenBridgeCoordinator.swift,
+				Features/Remote/Controller/RemoteScreenBridgeSection.swift,
 				Features/Remote/Controller/RemoteSystemStatsSection.swift,
 				Features/Remote/Desktop/RemoteAudioStreamer.swift,
 				Features/Remote/Desktop/RemoteAuthPrompt.swift,
@@ -417,6 +433,9 @@
 				Features/Remote/Desktop/RemoteFrameScaler.swift,
 				Features/Remote/Desktop/RemoteHeadlessDisplay.swift,
 				Features/Remote/Desktop/RemoteScreenControl.swift,
+				Features/Remote/Desktop/RemoteScreenBridgeHostController.swift,
+				Features/Remote/Desktop/RemoteScreenBridgeHostSystem.swift,
+				Features/Remote/Desktop/RemoteScreenBridgeInput.swift,
 				Features/Remote/Desktop/RemoteSystemCursor.swift,
 				Features/Remote/Desktop/RemoteVideoEncoder.swift,
 				Features/Remote/Desktop/RemoteWindowInput.swift,
@@ -591,6 +610,7 @@
 		46494C455300000000000002 /* Exceptions for "uTermFiles" folder in "uTermMobile" target */ = {
 			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
 			membershipExceptions = (
+				RemoteShareFiles.swift,
 				RemoteFileService.swift,
 				"RemoteFileService+Exec.swift",
 				"RemoteFileService+Scope.swift",
@@ -617,6 +637,7 @@
 		5750524F5859000000000002 /* Exceptions for "uTermWindowProxy" folder in "uTerm" target */ = {
 			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
 			membershipExceptions = (
+				ProxyShare.swift,
 				main.swift,
 				ProxyCanvasView.swift,
 				ProxyChromeViews.swift,
@@ -625,6 +646,13 @@
 				WindowProxyMetalPresenter.swift,
 			);
 			target = 85D6BEEE2FBC4E7E00FC90D8 /* uTerm */;
+		};
+		52484F5354000000000000D7 /* Exceptions for "uTermWindowProxy" folder in "uTermRemoteHost" target */ = {
+			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
+			membershipExceptions = (
+				RemoteShareDrag.swift,
+			);
+			target = 52484F53540000000000000E /* uTermRemoteHost */;
 		};
 		5750524F585900000000000E /* Exceptions for "uTermWindowProxy" folder in "uTermShellAgent" target */ = {
 			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
@@ -667,7 +695,16 @@
 		52484F535400000000000004 /* Exceptions for "uTerm" folder in "uTermRemoteHost" target */ = {
 			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
 			membershipExceptions = (
+				Features/Remote/Desktop/RemoteScreenBridgeDropCatcher.swift,
+				Features/Remote/RemoteClipboardInbox.swift,
+				Core/Remote/RemoteShareProtocol.swift,
+				Features/Remote/RemoteShareBoard.swift,
+				"Features/Remote/RemoteHostConnection+Share.swift",
+				Features/Remote/Desktop/RemoteShareHost.swift,
 				Core/Remote/RemoteLinkStateWatcher.swift,
+				Core/Remote/RemoteScreenBridge.swift,
+				Core/Remote/RemoteScreenBridgeGesture.swift,
+				Core/Remote/RemoteScreenBridgeRelay.swift,
 				Core/AppInstallLocation.swift,
 				Core/Logging/AppLogger.swift,
 				Core/Logging/LogLevel.swift,
@@ -732,6 +769,7 @@
 				Core/Remote/RemoteTransport.swift,
 				Core/Remote/RemoteVideoDatagram.swift,
 				Core/Remote/RemoteVouch.swift,
+				Core/Remote/WorkActivity.swift,
 				Core/TestHostEnvironment.swift,
 				Features/Console/ConsoleChatLog.swift,
 				Features/Console/ConsoleWire.swift,
@@ -759,6 +797,9 @@
 				Features/Remote/Desktop/RemoteFrameScaler.swift,
 				Features/Remote/Desktop/RemoteHeadlessDisplay.swift,
 				Features/Remote/Desktop/RemoteScreenControl.swift,
+				Features/Remote/Desktop/RemoteScreenBridgeHostController.swift,
+				Features/Remote/Desktop/RemoteScreenBridgeHostSystem.swift,
+				Features/Remote/Desktop/RemoteScreenBridgeInput.swift,
 				Features/Remote/Desktop/RemoteSystemCursor.swift,
 				Features/Remote/Desktop/RemoteVideoEncoder.swift,
 				Features/Remote/Desktop/RemoteWindowInput.swift,
@@ -911,6 +952,7 @@
 			exceptions = (
 				5750524F5859000000000002 /* Exceptions for "uTermWindowProxy" folder in "uTerm" target */,
 				5750524F585900000000000E /* Exceptions for "uTermWindowProxy" folder in "uTermShellAgent" target */,
+				52484F5354000000000000D7 /* Exceptions for "uTermWindowProxy" folder in "uTermRemoteHost" target */,
 			);
 			path = uTermWindowProxy;
 			sourceTree = "<group>";

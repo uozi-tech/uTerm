@@ -9,7 +9,7 @@ import Security
 ///
 /// 这里不留任何会话状态：会话归 holder，socket 目录就是真值。所以这个进程随 uTerm 退出也不影响任何 shell。
 nonisolated final class ShellAgentServer: NSObject, NSXPCListenerDelegate, LocalShellAgentProtocol, @unchecked Sendable {
-    static let version = "10"
+    static let version = "11"
     /// 等 holder 开始监听的上限。正常几毫秒。
     private static let spawnWaitSeconds = 5.0
     /// 控制通道在 holder 和 `uterm-ssh` 里的 fd 号。0/1/2 之后第一个，holder 自己开的 fd 都排在它后面。
@@ -34,6 +34,7 @@ nonisolated final class ShellAgentServer: NSObject, NSXPCListenerDelegate, Local
     private let proxySurfacePorts = WindowProxySurfacePorts()
     private let connectionLock = NSLock()
     private var connectionIDs: [ObjectIdentifier: UUID] = [:]
+    private var sharedAnonymousListener: NSXPCListener?
     private static let mainAppRequirement = CodeSigningTeam.requirement(identifiers: [AppIdentity.app])
 
     override init() {
@@ -84,6 +85,36 @@ nonisolated final class ShellAgentServer: NSObject, NSXPCListenerDelegate, Local
 
     func ping(reply: @escaping @Sendable (String) -> Void) {
         reply(Self.version)
+    }
+
+    // MARK: - 粘贴时才取内容的剪贴板条目
+
+    private let sharePromises = SharePasteboardPromises()
+
+    func sharePromise(_ offer: Data, reply: @escaping @Sendable (Int) -> Void) {
+        guard let offer = try? JSONDecoder().decode(SharePromiseOffer.self, from: offer) else { return reply(-1) }
+        sharePromises.publish(offer, reply: reply)
+    }
+
+    func shareNextRequest(token: String, reply: @escaping @Sendable (Data?) -> Void) {
+        guard let token = UUID(uuidString: token) else { return reply(nil) }
+        sharePromises.nextRequest(token: token) { request in reply(request.flatMap { try? JSONEncoder().encode($0) }) }
+    }
+
+    func shareFulfill(token: String, request: String, result: Data?, reply: @escaping @Sendable (Bool) -> Void) {
+        guard let token = UUID(uuidString: token), let request = UUID(uuidString: request) else { return reply(false) }
+        reply(sharePromises.fulfill(token: token, request: request,
+                                    result.flatMap { try? JSONDecoder().decode(SharePromiseResult.self, from: $0) }))
+    }
+
+    func shareRead(_ request: Data, reply: @escaping @Sendable (Data?) -> Void) {
+        guard let request = try? JSONDecoder().decode(SharePasteboardRead.self, from: request) else { return reply(nil) }
+        // 剪贴板对象不能几个线程一起用：放承诺、答系统都在主线程，读也在主线程。
+        DispatchQueue.main.async { reply(SharePasteboard.read(request).flatMap(SharePasteboard.pack)) }
+    }
+
+    func shareWithdraw(token: String) {
+        if let token = UUID(uuidString: token) { sharePromises.withdraw(token: token) }
     }
 
     func armLockUnlock(ttlSeconds: Double, reply: @escaping @Sendable (String?) -> Void) {
@@ -300,6 +331,36 @@ nonisolated final class ShellAgentServer: NSObject, NSXPCListenerDelegate, Local
         RDMASessionManager.shared.close(id: id, reply: reply)
     }
 
+    func sharedListenerEndpoint(reply: @escaping @Sendable (NSXPCListenerEndpoint?) -> Void) {
+        let endpoint: NSXPCListenerEndpoint = connectionLock.withLock {
+            if let existing = sharedAnonymousListener {
+                return existing.endpoint
+            }
+            // 匿名监听器只有拿到端点的进程连得上，但端点能转交，所以签名照样要核：delegate 是同一个，
+            // `shouldAcceptNewConnection` 给每条连接设 `clientRequirement`（同团队的主程序与远控进程）。
+            let made = NSXPCListener.anonymous()
+            made.delegate = self
+            made.resume()
+            sharedAnonymousListener = made
+            // 空闲时别被 launchd 回收：端点跟着这个进程走，进程没了远控进程就退回自己的会话池，
+            // 两个进程抢同一个口的 QP 名额（2026-12-22 真机，errno=12）。主程序退出时照样一起结束。
+            ProcessInfo.processInfo.disableSuddenTermination()
+            return made.endpoint
+        }
+        reply(endpoint)
+    }
+
+    func rdmaBindPeerDevice(id: String, peerDeviceID: String, reply: @escaping @Sendable (Bool) -> Void) {
+        RDMASessionManager.shared.bindPeerDevice(id: id, peerDeviceID: peerDeviceID, reply: reply)
+    }
+
+    func rdmaAttachDuplexSession(aliasID: String, peerDeviceID: String, reuseSessionID: String?,
+                                 reply: @escaping @Sendable (String?, Data?, String?) -> Void) {
+        let ownerID = currentConnectionOwnerID()
+        RDMASessionManager.shared.attachDuplexSession(aliasID: aliasID, peerDeviceID: peerDeviceID,
+                                                      reuseSessionID: reuseSessionID, ownerID: ownerID, reply: reply)
+    }
+
     func rdmaBulkPrepareReceive(id: String, handle: FileHandle?, path: String?, offset: UInt64, length: UInt64,
                                 reply: @escaping @Sendable (UInt64, String?) -> Void) {
         RDMASessionManager.shared.bulkPrepareReceive(id: id, handle: handle, path: path,
@@ -317,8 +378,13 @@ nonisolated final class ShellAgentServer: NSObject, NSXPCListenerDelegate, Local
 
     func rdmaBulkSend(id: String, handle: FileHandle?, path: String?, offset: UInt64, length: UInt64, timeoutMillis: Int,
                       reply: @escaping @Sendable (Data?, String?) -> Void) {
-        RDMASessionManager.shared.bulkSend(id: id, handle: handle, path: path,
-                                           offset: offset, length: length, timeoutMillis: timeoutMillis, reply: reply)
+        reply(nil, LocalRDMABridgeError.bulkSkipped("transfer token required").wire)
+    }
+
+    func rdmaBulkSend(id: String, handle: FileHandle?, path: String?, offset: UInt64, length: UInt64, transferToken: UInt64,
+                      timeoutMillis: Int, reply: @escaping @Sendable (Data?, String?) -> Void) {
+        RDMASessionManager.shared.bulkSend(id: id, handle: handle, path: path, offset: offset, length: length,
+                                           transferToken: transferToken, timeoutMillis: timeoutMillis, reply: reply)
     }
 
     static let windowProxyExecutable = "uTermWindowProxy.app/Contents/MacOS/uTermWindowProxy"

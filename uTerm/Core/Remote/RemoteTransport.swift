@@ -26,6 +26,8 @@ nonisolated protocol RemoteTransport: AnyObject, Sendable {
     /// 这条传输眼下走的网卡名（en0、pdp_ip0……）。不知道（打洞、测试替身）时为 nil。
     /// 网络变化时据此判断：它用的网卡没了，连接就不用再探，直接判死。
     var interfaceName: String? { get }
+    /// 走的是有线（含雷电桥）。不知道时为 nil。
+    var isWired: Bool? { get }
     /// 收到对端发来的、验过的东西（不经过 `receive` 的那些：直连的视频、纠错、链路报告数据报）时调用 `handler`。
     /// 开着屏幕时的存活判定靠它：拥塞时控制通道（KCP）按序交付会被一个要重传的分片堵上好几秒，数据报却一直在到，
     /// 不能因此把一条慢但活着的路判死。字节流传输没有这类数据，不用实现。
@@ -37,6 +39,7 @@ nonisolated protocol RemoteTransport: AnyObject, Sendable {
 
 extension RemoteTransport {
     nonisolated var interfaceName: String? { nil }
+    nonisolated var isWired: Bool? { nil }
     nonisolated func onAuthenticatedActivity(_ handler: @escaping @Sendable (TimeInterval?) -> Void) {}
 }
 
@@ -77,6 +80,7 @@ nonisolated final class RemoteNWTransport: RemoteTransport, @unchecked Sendable 
     }
 
     var interfaceName: String? { connection.currentPath?.availableInterfaces.first?.name }
+    var isWired: Bool? { connection.currentPath?.usesInterfaceType(.wiredEthernet) }
 
     /// 当前 TCP 连接的本机与对端 IP 地址（用于局域网伴随 UDP 绑定同一网卡与协议族）。
     var localAndRemoteEndpoints: (local: NWEndpoint, remote: NWEndpoint)? {

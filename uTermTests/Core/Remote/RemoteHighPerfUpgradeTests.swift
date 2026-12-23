@@ -1,5 +1,6 @@
 import CoreGraphics
 import CoreVideo
+import CryptoKit
 import Foundation
 import VideoToolbox
 import XCTest
@@ -420,7 +421,97 @@ final class RemoteHighPerfUpgradeTests: XCTestCase {
         XCTAssertEqual(gov.frame(dirtyFraction: 0.02, now: 9_016_000_000), 120, "一旦出现 2% 局部滚动立即回满 120fps")
     }
 
+    // MARK: - 局域网伴随 UDP 的心跳
+
+    /// 一端的探测器，验证通过就开始心跳。
+    private final class CompanionEnd: @unchecked Sendable {
+        let queue = DispatchQueue(label: "test.lan-companion")
+        let socket: RemoteLANDatagramSocket
+        private var probe: RemoteLANCompanionProbe!
+        private var media: RemoteP2PTransport?
+
+        init(send: SymmetricKey, receive: SymmetricKey) throws {
+            let loopback = RemoteLANDatagramSocket.Address.ipv4(UInt32(0x7F00_0001).bigEndian)
+            socket = try XCTUnwrap(RemoteLANDatagramSocket(localAddress: loopback, remoteAddress: loopback))
+            probe = RemoteLANCompanionProbe(
+                socket: socket, checkKeys: .lanCheck(sessionSend: send, sessionReceive: receive),
+                controlKeys: .lanControl(sessionSend: send, sessionReceive: receive),
+                mediaKeys: .media(sessionSend: send, sessionReceive: receive), queue: queue,
+                onVerified: { [weak self] media in
+                    self?.media = media
+                    self?.probe.startHeartbeat {}
+                },
+                onFailed: {})
+        }
+
+        var isVerified: Bool { queue.sync { media != nil } }
+        var secondsSinceHeard: Double {
+            queue.sync { Double(DispatchTime.now().uptimeNanoseconds &- probe.lastHeardNanos) / 1e9 }
+        }
+        func learn(peerPort: UInt16) { queue.sync { probe.receivePeerPort(peerPort) } }
+        func stop() {
+            queue.sync {
+                media?.cancel()
+                probe.cancel()
+            }
+        }
+    }
+
+    private func waitForVerification(of end: CompanionEnd) async throws {
+        let deadline = Date().addingTimeInterval(2)
+        while !end.isVerified && Date() < deadline { try await Task.sleep(for: .milliseconds(2)) }
+    }
+
+    /// 对端的 UDP 探测比它在 TCP 上报的端口号先到（机器忙时会）：先验证通过、心跳已经开始，端口号随后才到。
+    /// 从前端口号一到就把心跳定时器换掉了，这一端从此不发心跳；画面一静止，对端几秒后就当 UDP 断了、整条连接重连。
+    func test_companion_heartbeat_survives_a_late_peer_port() async throws {
+        let (forward, backward) = (SymmetricKey(size: .bits256), SymmetricKey(size: .bits256))
+        let early = try CompanionEnd(send: forward, receive: backward)
+        let late = try CompanionEnd(send: backward, receive: forward)
+        defer {
+            early.stop()
+            late.stop()
+        }
+        early.learn(peerPort: late.socket.localPort)
+        try await waitForVerification(of: late)
+        XCTAssertTrue(late.isVerified, "没收到端口号也能凭对端的探测验证通过")
+        late.learn(peerPort: early.socket.localPort)
+        try await waitForVerification(of: early)
+        XCTAssertTrue(early.isVerified)
+
+        try await Task.sleep(for: .seconds(3.5))
+        XCTAssertLessThan(early.secondsSinceHeard, 2.5, "端口号晚到的那一端没有继续发心跳")
+        XCTAssertLessThan(late.secondsSinceHeard, 2.5)
+    }
+
     // MARK: - 4. 远程窗口子菜单越界并集原点修正
+
+    /// 露头途中窗口一半在屏外：采到的是整扇窗口，可见范围每帧都变，不能每帧要一次整张窗口表。
+    func test_union_origin_of_a_partly_off_screen_window_skips_the_full_window_list() {
+        let window = RemoteDesktopWindows.Entry(id: 10, pid: 42, app: "Demo", title: "", bounds: CGRect(x: 1500, y: 80, width: 600, height: 400),
+                                                layer: 0, alpha: 1)
+        var listed = 0
+        let origin = RemoteDesktopFrameGeometry.unionOrigin(
+            screenRect: CGRect(x: 1500, y: 80, width: 12, height: 400), capturedSize: CGSize(width: 600, height: 400),
+            windowID: 10, ownerPID: 42, window: window, siblings: { _ in listed += 1; return [window] })
+        XCTAssertEqual(origin, CGPoint(x: 1500, y: 80))
+        XCTAssertEqual(listed, 0)
+
+        // 菜单往左伸出去 50 点：采到的比窗口大，这时才要整张表。
+        let menu = RemoteDesktopWindows.Entry(id: 11, pid: 42, app: "Demo", title: "", bounds: CGRect(x: 1450, y: 100, width: 200, height: 100),
+                                              layer: 101, alpha: 1)
+        let extended = RemoteDesktopFrameGeometry.unionOrigin(
+            screenRect: window.bounds, capturedSize: CGSize(width: 650, height: 400),
+            windowID: 10, ownerPID: nil, window: window,
+            siblings: { pid in XCTAssertEqual(pid, 42); listed += 1; return [window, menu] })
+        XCTAssertEqual(extended.x, 1450, accuracy: 0.5)
+        XCTAssertEqual(listed, 1)
+    }
+
+    func test_fixed_capture_rebind_backs_off_while_no_display_matches() {
+        let delays = (0...6).map { ScreenCaptureFrameSource.fixedRebindDelay(failures: $0) / 1_000_000 }
+        XCTAssertEqual(delays, [500, 1000, 2000, 4000, 8000, 8000, 8000])
+    }
 
     func test_window_union_origin_handles_popup_extending_left_or_above_and_region_crop() {
         let mainRect = CGRect(x: 200, y: 150, width: 600, height: 400)

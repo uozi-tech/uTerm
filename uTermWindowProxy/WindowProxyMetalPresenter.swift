@@ -50,13 +50,27 @@ nonisolated final class ProxyMetalPresenter: @unchecked Sendable {
     private var configuring = false
     private var hasPresentedFirstFrame = false
     private var onFirstFrameHandler: (@Sendable () -> Void)?
-    private var onTitlebarColorHandler: (@Sendable (CGFloat, CGFloat, CGFloat) -> Void)?
+    private var onTitlebarColorHandler: (@Sendable (CGFloat, CGFloat, CGFloat, CGFloat, CGFloat, CGFloat) -> Void)?
     private var onFrameSizeHandler: (@Sendable (CGSize) -> Void)?
     private var onFrameConsumedHandler: (@Sendable (UInt32) -> Void)?
     private var onSurfaceMissingHandler: (@Sendable (UInt32) -> Void)?
     private var lastReportedFrameSize = CGSize.zero
     private var lastColorSampleNanos: UInt64 = 0
-    private var lastSampledRGB: (Int, Int, Int)?
+    private var lastSampledColors: (top: (Int, Int, Int), bottom: (Int, Int, Int))?
+    /// 主线程批量提交到 `directLayer` 的最新表面句柄与隐藏请求（由 `lock` 保护，绝不在后台线程调 `CATransaction.flush()`）。
+    private var pendingDirectHold: WindowProxySurfaceHold?
+    private var directCommitScheduled = false
+    private var directHideRequested = false
+    /// 正显示的表面（只在主线程上用）。换下来的不马上放：提交之后还要等系统合成、扫描输出切过去，这段时间放掉「在用」计数，
+    /// 接收端会往还在屏上的那块写，出黑块或撕裂。系统自己的计数靠不住：换下后多半再占 5–12 ms，也有当即放掉的
+    ///（2026-12-22 探针，120 Hz 屏）。
+    ///
+    /// 按时间留、不按块数留：雷电接收端只有 4 个槽轮着写，一直留着最近 3 块、再加一块等着提交的就占满了，两帧挨着到或
+    /// 主线程忙一下，下一帧就没有空槽，只能换备用表面并整块拷旧内容（5K 一次约 4 ms）。
+    private var displayedHold: WindowProxySurfaceHold?
+    /// 窗口所在屏幕的刷新间隔，由 `lock` 保护。
+    private var refreshInterval: TimeInterval = 1.0 / 60
+    private static let retireQueue = DispatchQueue(label: "com.uozi.uTerm.WindowProxy.retire", qos: .userInteractive)
 
     // 仅在 renderQueue 访问
     private var isDirect = false
@@ -119,8 +133,8 @@ nonisolated final class ProxyMetalPresenter: @unchecked Sendable {
         lock.withLock { onFirstFrameHandler = handler }
     }
 
-    /// 定期采样远端窗口标题栏左上角背景色（供自定义红绿灯遮盖系统 `[📺👤]` 共享胶囊）。
-    func setTitlebarColorHandler(_ handler: (@Sendable (CGFloat, CGFloat, CGFloat) -> Void)?) {
+    /// 定期采样远端窗口标题栏左上角上下渐变背景色（供自定义红绿灯跑道胶囊精准遮盖系统 `[📺👤]` 共享徽章）。
+    func setTitlebarColorHandler(_ handler: (@Sendable (CGFloat, CGFloat, CGFloat, CGFloat, CGFloat, CGFloat) -> Void)?) {
         lock.withLock { onTitlebarColorHandler = handler }
     }
 
@@ -137,6 +151,10 @@ nonisolated final class ProxyMetalPresenter: @unchecked Sendable {
     /// 这一帧的表面手里没有（参数是帧号）：请主程序重发。
     func setSurfaceMissingHandler(_ handler: (@Sendable (UInt32) -> Void)?) {
         lock.withLock { onSurfaceMissingHandler = handler }
+    }
+
+    func setScreenRefreshRate(_ framesPerSecond: Int) {
+        lock.withLock { refreshInterval = 1.0 / Double(max(framesPerSecond, 24)) }
     }
 
     /// 要不要屏幕刷新回调（视图据此开关 `CADisplayLink`）。
@@ -276,10 +294,7 @@ nonisolated final class ProxyMetalPresenter: @unchecked Sendable {
             self.latestFrame = nil
             self.needsReplay = false
             self.isDirect = false
-            CATransaction.begin()
-            self.directLayer.contents = nil
-            CATransaction.commit()
-            CATransaction.flush()
+            self.scheduleDirectHide()
             self.intermediateTex = nil
             self.fallbackUploadTex = nil
         }
@@ -289,7 +304,7 @@ nonisolated final class ProxyMetalPresenter: @unchecked Sendable {
         guard let frame = latestFrame else { return }
         switch frame {
         case .surface(let hold, let width, let height, let pixelFormat):
-            renderSurfaceOnQueue(hold.surface, width: width, height: height, pixelFormat: pixelFormat)
+            renderSurfaceOnQueue(hold, width: width, height: height, pixelFormat: pixelFormat)
         case .bgra(let width, let height, let bytesPerRow, let data):
             renderBGRAOnQueue(width: width, height: height, bytesPerRow: bytesPerRow, data: data)
         }
@@ -299,7 +314,8 @@ nonisolated final class ProxyMetalPresenter: @unchecked Sendable {
         RemoteLanczosMetalPipelines.metalPixelFormat(for: pixelFormat)
     }
 
-    private func renderSurfaceOnQueue(_ surface: IOSurfaceRef, width: Int, height: Int, pixelFormat: OSType) {
+    private func renderSurfaceOnQueue(_ hold: WindowProxySurfaceHold, width: Int, height: Int, pixelFormat: OSType) {
+        let surface = hold.surface
         guard width > 0, height > 0, let format = Self.metalFormat(pixelFormat) else {
             releaseUnackedOnQueue()
             return
@@ -307,7 +323,7 @@ nonisolated final class ProxyMetalPresenter: @unchecked Sendable {
         sampleTitlebarColorIfNeeded(surface: surface, width: width, height: height, pixelFormat: pixelFormat)
         if let plan = outputPlan(width: width, height: height, format: format), !plan.usesLanczos {
             reportFrameSize(CGSize(width: width, height: height))
-            showDirectly(surface)
+            showDirectly(hold)
             return
         }
         let desc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: format, width: width, height: height, mipmapped: false)
@@ -320,20 +336,86 @@ nonisolated final class ProxyMetalPresenter: @unchecked Sendable {
         renderTextureOnQueue(srcTex, pixelFormat: format)
     }
 
-    /// 表面直接当图层内容：系统下一次合成就用它。提交后系统自己记着「在用」，直到换上别的。
-    private func showDirectly(_ surface: IOSurfaceRef) {
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        directLayer.contents = unsafeBitCast(surface, to: IOSurface.self)
-        if !isDirect { directLayer.isHidden = false }
-        CATransaction.commit()
-        CATransaction.flush()
+    /// 表面直接当图层内容：统一在主线程事务里提交（不从后台线程调用 `CATransaction.flush()`，避免与拖动期 `setFrameOrigin` 争抢 CA 锁导致卡顿闪烁）。
+    /// 换下的表面过两次刷新才放（见 `displayedHold`），防止内核复用计数过早归零。
+    private func showDirectly(_ hold: WindowProxySurfaceHold) {
+        let shouldSchedule: Bool = lock.withLock {
+            directHideRequested = false
+            pendingDirectHold = hold
+            if directCommitScheduled { return false }
+            directCommitScheduled = true
+            return true
+        }
+        if shouldSchedule {
+            DispatchQueue.main.async { [weak self] in
+                self?.drainDirectLayerOnMain()
+            }
+        }
         isDirect = true
         if needsReplay { noteDirectFrame() }
         needsReplay = false
         retryCount = 0
         releaseUnackedOnQueue()
         reportFirstFrame()
+    }
+
+    private func scheduleDirectHide() {
+        let shouldSchedule: Bool = lock.withLock {
+            pendingDirectHold = nil
+            directHideRequested = true
+            if directCommitScheduled { return false }
+            directCommitScheduled = true
+            return true
+        }
+        if shouldSchedule {
+            DispatchQueue.main.async { [weak self] in
+                self?.drainDirectLayerOnMain()
+            }
+        }
+    }
+
+    private func drainDirectLayerOnMain() {
+        while true {
+            let action: (hold: WindowProxySurfaceHold?, hide: Bool) = lock.withLock {
+                if let hold = pendingDirectHold {
+                    pendingDirectHold = nil
+                    return (hold, false)
+                }
+                if directHideRequested {
+                    directHideRequested = false
+                    return (nil, true)
+                }
+                directCommitScheduled = false
+                return (nil, false)
+            }
+            if let hold = action.hold {
+                let surface = hold.surface
+                CATransaction.begin()
+                CATransaction.setDisableActions(true)
+                directLayer.contents = unsafeBitCast(surface, to: IOSurface.self)
+                if directLayer.isHidden { directLayer.isHidden = false }
+                CATransaction.commit()
+                let replaced = displayedHold
+                displayedHold = hold
+                if let replaced, replaced.surface !== surface { retire(replaced) }
+            } else if action.hide {
+                CATransaction.begin()
+                CATransaction.setDisableActions(true)
+                directLayer.isHidden = true
+                directLayer.contents = nil
+                CATransaction.commit()
+                if let replaced = displayedHold { retire(replaced) }
+                displayedHold = nil
+            } else {
+                return
+            }
+        }
+    }
+
+    /// 换下来的表面再留两次刷新：一次等系统合成到新的，一次等扫描输出切过去。
+    private func retire(_ hold: WindowProxySurfaceHold) {
+        let interval = lock.withLock { refreshInterval }
+        Self.retireQueue.asyncAfter(deadline: .now() + interval * 2) { withExtendedLifetime(hold) {} }
     }
 
     /// 一段连续画面结束后记一行到达节奏。
@@ -393,7 +475,7 @@ nonisolated final class ProxyMetalPresenter: @unchecked Sendable {
 
     private func sampleTitlebarColorIfNeeded(surface: IOSurfaceRef, width: Int, height: Int, pixelFormat: OSType) {
         let now = DispatchTime.now().uptimeNanoseconds
-        guard now &- lastColorSampleNanos >= 350_000_000 else { return }
+        guard lastColorSampleNanos == 0 || now &- lastColorSampleNanos >= 350_000_000 else { return }
         guard let handler = lock.withLock({ onTitlebarColorHandler }) else { return }
         guard width >= 120, height >= 40 else { return }
         lastColorSampleNanos = now
@@ -422,24 +504,39 @@ nonisolated final class ProxyMetalPresenter: @unchecked Sendable {
             }
         }
 
-        // 在系统共享胶囊 `[📺👤]` 上方与右侧各采 1 点取分量中位数，避开文字/图标且自适应深浅色标题栏。
-        let s1 = readRGB(px: Int(24 * scale), py: Int(4 * scale))
-        let s2 = readRGB(px: Int(92 * scale), py: Int(10 * scale))
-        let s3 = readRGB(px: Int(92 * scale), py: Int(26 * scale))
-        func median(_ a: Int, _ b: Int, _ c: Int) -> Int {
-            let sorted = [a, b, c].sorted()
-            return sorted[1]
+        func median3(_ a: (Int, Int, Int), _ b: (Int, Int, Int), _ c: (Int, Int, Int)) -> (Int, Int, Int) {
+            (
+                [a.0, b.0, c.0].sorted()[1],
+                [a.1, b.1, c.1].sorted()[1],
+                [a.2, b.2, c.2].sorted()[1]
+            )
         }
-        let rgb = (median(s1.0, s2.0, s3.0), median(s1.1, s2.1, s3.1), median(s1.2, s2.2, s3.2))
-        if let prev = lastSampledRGB,
-           abs(prev.0 - rgb.0) <= 3 && abs(prev.1 - rgb.1) <= 3 && abs(prev.2 - rgb.2) <= 3 {
+
+        // 在系统共享胶囊 `[📺👤]` 外围（左缘 x≈5、上缘 y≈3、右侧与紧凑标题文字之间的空白缝 x≈80）采 6 点分别取上下中位数，
+        // 既避开胶囊本体，也避开紧凑标题栏 x>=88 处的标题文字（如「屏幕共享」的窗口标题）。
+        let topRGB = median3(
+            readRGB(px: Int(32 * scale), py: Int(3 * scale)),
+            readRGB(px: Int(56 * scale), py: Int(3 * scale)),
+            readRGB(px: Int(80 * scale), py: Int(9 * scale))
+        )
+        let bottomRGB = median3(
+            readRGB(px: Int(5 * scale), py: Int(20 * scale)),
+            readRGB(px: Int(80 * scale), py: Int(20 * scale)),
+            readRGB(px: Int(80 * scale), py: Int(30 * scale))
+        )
+        if let prev = lastSampledColors,
+           abs(prev.top.0 - topRGB.0) <= 3 && abs(prev.top.1 - topRGB.1) <= 3 && abs(prev.top.2 - topRGB.2) <= 3,
+           abs(prev.bottom.0 - bottomRGB.0) <= 3 && abs(prev.bottom.1 - bottomRGB.1) <= 3 && abs(prev.bottom.2 - bottomRGB.2) <= 3 {
             return
         }
-        lastSampledRGB = rgb
-        let r = CGFloat(rgb.0) / 255.0
-        let g = CGFloat(rgb.1) / 255.0
-        let b = CGFloat(rgb.2) / 255.0
-        DispatchQueue.main.async { handler(r, g, b) }
+        lastSampledColors = (topRGB, bottomRGB)
+        let tr = CGFloat(topRGB.0) / 255.0
+        let tg = CGFloat(topRGB.1) / 255.0
+        let tb = CGFloat(topRGB.2) / 255.0
+        let br = CGFloat(bottomRGB.0) / 255.0
+        let bg = CGFloat(bottomRGB.1) / 255.0
+        let bb = CGFloat(bottomRGB.2) / 255.0
+        DispatchQueue.main.async { handler(tr, tg, tb, br, bg, bb) }
     }
 
     private func renderBGRAOnQueue(width: Int, height: Int, bytesPerRow: Int, data: Data) {
@@ -572,11 +669,6 @@ nonisolated final class ProxyMetalPresenter: @unchecked Sendable {
 
     private func hideDirectLayer() {
         guard !isDirect else { return }
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        directLayer.isHidden = true
-        directLayer.contents = nil
-        CATransaction.commit()
-        CATransaction.flush()
+        scheduleDirectHide()
     }
 }

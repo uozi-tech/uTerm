@@ -301,6 +301,149 @@ final class RemoteRDMAProtocolTests: XCTestCase {
         XCTAssertFalse(denied)
     }
 
+    /// 互传剪贴板的大文件走 QP2：文件由被控端按令牌打开；没发过的令牌拒绝，绝不当成普通路径去开。
+    func test_qp2_bulk_upload_into_a_share_token() async throws {
+        let pipe = MockRDMAPipe(), bulkPipe = MockRDMABulkPipe()
+        let mac = FakeDesktopMac()
+        let board = PutOnlyShareBoard()
+        var environment = mac.environment()
+        environment.shareBoard = board
+        let server = RemoteHostServer(registry: TerminalSessionRegistry(),
+                                      identity: RemoteIdentityStore(role: .controllers, storage: RemoteMemoryStorage()),
+                                      localName: "测试 Mac Studio", localID: UUID(), advertises: false, desktopEnvironment: environment)
+        server.fileAccess = RemoteFileAccess(refusal: { _ in nil }, perform: { _ in Data() })
+        server.rdmaBridge = MockRDMABridge(deviceName: "rdma_en4", linkGbps: 80, pipe: pipe, bulkPipe: bulkPipe)
+        server.start()
+        defer { server.stop() }
+        let serverReady = await waitUntil { server.port != nil }
+        XCTAssertTrue(serverReady)
+        let identity = RemoteIdentityStore(role: .hosts, storage: RemoteMemoryStorage())
+        try server.trust(RemotePeer(id: RemoteLocalDevice.id(), name: "测试 MacBook",
+                                    publicKey: try identity.localIdentity().publicKey.rawRepresentation, pairedAt: Date()))
+        let client = RemoteMacClient(
+            macName: "测试 Mac Studio",
+            endpoint: .hostPort(host: "127.0.0.1", port: NWEndpoint.Port(rawValue: try XCTUnwrap(server.port))!), identity: identity)
+        client.rdmaBridge = MockRDMABridge(deviceName: "rdma_en2", linkGbps: 80, pipe: pipe, bulkPipe: bulkPipe)
+        defer { client.disconnect() }
+        await client.connect()
+        let active = await waitUntil { client.isRDMAActive }
+        XCTAssertTrue(active)
+        let session = RemoteDesktopSession(client: client, maxWidth: 640, maxHeight: 360)
+        defer { session.stop() }
+        await session.start()
+        XCTAssertEqual(session.state, .streaming)
+
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("rdma-share-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let file = folder.appendingPathComponent("big.bin")
+        let payload = Data((0..<(6 * 1024 * 1024 + 11)).map { UInt8(truncatingIfNeeded: $0 &* 31) })
+        try payload.write(to: file)
+        let share = RemoteShareController(client: client, board: board,
+                                          pasteboard: NSPasteboard(name: NSPasteboard.Name("rdma-share-\(UUID().uuidString)")),
+                                          folder: folder.appendingPathComponent("in"), status: RemoteShareStatus())
+        share.drop([file], at: CGPoint(x: 0.5, y: 0.5), session: session)
+        let landed = await waitUntil { board.files.count == 1 }
+        XCTAssertTrue(landed)
+        XCTAssertEqual(try Data(contentsOf: try XCTUnwrap(board.files.first)), payload)
+        XCTAssertEqual(bulkPipe.sentCount, 1, "大文件应当走 QP2")
+
+        let fd = Darwin.open(file.path, O_RDWR)
+        let stray = await client.rdmaDownloadFile(remotePath: RemoteSharePath(token: UUID(), entry: "0").encoded,
+                                                  localFD: fd, offset: 0, length: 16)
+        Darwin.close(fd)
+        XCTAssertFalse(stray)
+    }
+
+    /// QP2 没走成（坏了、正忙、被取消）之后同一个文件改走 TCP：预挂时占的额度不能再算一遍，内容逐字节一致。
+    func test_share_upload_falls_back_to_tcp_without_double_charging() async throws {
+        let pipe = MockRDMAPipe(), bulkPipe = MockRDMABulkPipe()
+        let mac = FakeDesktopMac()
+        let board = PutOnlyShareBoard()
+        var environment = mac.environment()
+        environment.shareBoard = board
+        let server = RemoteHostServer(registry: TerminalSessionRegistry(),
+                                      identity: RemoteIdentityStore(role: .controllers, storage: RemoteMemoryStorage()),
+                                      localName: "测试 Mac Studio", localID: UUID(), advertises: false, desktopEnvironment: environment)
+        server.fileAccess = RemoteFileAccess(refusal: { _ in nil }, perform: { _ in Data() })
+        server.rdmaBridge = MockRDMABridge(deviceName: "rdma_en4", linkGbps: 80, pipe: pipe, bulkPipe: bulkPipe)
+        server.start()
+        defer { server.stop() }
+        let serverReady = await waitUntil { server.port != nil }
+        XCTAssertTrue(serverReady)
+        let identity = RemoteIdentityStore(role: .hosts, storage: RemoteMemoryStorage())
+        try server.trust(RemotePeer(id: RemoteLocalDevice.id(), name: "测试 MacBook",
+                                    publicKey: try identity.localIdentity().publicKey.rawRepresentation, pairedAt: Date()))
+        let client = RemoteMacClient(
+            macName: "测试 Mac Studio",
+            endpoint: .hostPort(host: "127.0.0.1", port: NWEndpoint.Port(rawValue: try XCTUnwrap(server.port))!), identity: identity)
+        let bridge = MockRDMABridge(deviceName: "rdma_en2", linkGbps: 80, pipe: pipe, bulkPipe: bulkPipe)
+        client.rdmaBridge = bridge
+        defer { client.disconnect() }
+        await client.connect()
+        let active = await waitUntil { client.isRDMAActive }
+        XCTAssertTrue(active)
+        let session = RemoteDesktopSession(client: client, maxWidth: 640, maxHeight: 360)
+        defer { session.stop() }
+        await session.start()
+
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("rdma-share-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        // 要比额度的余量（一成 + 64 MB）大，重复记账才会露出来。
+        let file = folder.appendingPathComponent("big.bin")
+        let payload = Data((0..<4_194_304).map { UInt8(truncatingIfNeeded: $0 &* 31 &+ $0 >> 9) })
+        FileManager.default.createFile(atPath: file.path, contents: nil)
+        let writer = try FileHandle(forWritingTo: file)
+        for _ in 0..<25 { try writer.write(contentsOf: payload) }
+        try writer.write(contentsOf: Data([1, 2, 3]))
+        try writer.close()
+        let source = try XCTUnwrap(RemoteShareSource(urls: [file]))
+        let items = source.items
+
+        // 取消那次放前面：没有它的错误码会把 QP2 停用，后面就走不到了；真坏了放最后。
+        for mode in ["取消", "正忙", "坏了"] {
+            let attempts = RDMATestLockedBox(0)
+            bridge.onBulkSend = {
+                attempts.withLock { $0 += 1 }
+                try? await Task.sleep(for: .milliseconds(150))
+                if mode == "坏了" { throw LocalRDMABridgeError.failed("qp error") }
+                throw LocalRDMABridgeError.bulkSkipped("busy")
+            }
+            let request = UUID()
+            var token: UUID?
+            var refusal: String?
+            client.onShare = { if case .prepared(request, let value, let error) = $0 { (token, refusal) = (value, error) } }
+            var wire = try RemoteShareWire(client: client)
+            if mode == "取消" {
+                wire.bulkUpload = { [weak client] fd, path, offset, length in
+                    let work = Task { await client?.rdmaUploadFile(localFD: fd, remotePath: path, offset: offset, length: length) ?? false }
+                    try? await Task.sleep(for: .milliseconds(50))
+                    work.cancel()
+                    return await work.value
+                }
+            }
+            let done = try await RemoteShareTransfer.upload(source, wire: wire, progress: RemoteShareProgress()) { total in
+                await MainActor.run {
+                    client.link?.send(RemoteMessage(.desktopShare, payload: RemoteShareMessage.prepare(
+                        RemoteSharePrepare(requestID: request, items: items, totalBytes: total)).encoded()))
+                }
+                for _ in 0..<2_000 {
+                    if let value = await MainActor.run(body: { token }) { return value }
+                    try await Task.sleep(for: .milliseconds(10))
+                }
+                throw RemoteFileError(.timeout, "\(mode)：\(await MainActor.run { refusal ?? "没有回应" })")
+            }
+            XCTAssertGreaterThan(attempts.withLock { $0 }, 0, "\(mode)：该先试 QP2")
+            let count = board.files.count
+            client.link?.send(RemoteMessage(.desktopShare, channel: try XCTUnwrap(session.attachment?.channel),
+                                            payload: RemoteShareMessage.commit(RemoteShareCommit(token: done, action: .paste)).encoded()))
+            let landed = await waitUntil { board.files.count == count + 1 }
+            XCTAssertTrue(landed, mode)
+            XCTAssertTrue(FileManager.default.contentsEqual(atPath: file.path, andPath: board.files.last?.path ?? ""), mode)
+        }
+    }
+
     /// 对端发来的 offer / 批量请求一处校验：正常的放行，每一种越界值都拒绝（越界的 Int 曾让辅助进程在 UInt32 转换处 trap）。
     func test_peer_check_rejects_every_out_of_range_offer_field() {
         let good = RemoteRDMAOffer(
@@ -756,8 +899,11 @@ private final class MockRDMABulkPipe: @unchecked Sendable {
     private let lock = NSLock()
     private var pendingData: Data?
     private var waiter: CheckedContinuation<Data, Error>?
+    private var sent = 0
+    var sentCount: Int { lock.withLock { sent } }
 
     func send(_ data: Data) {
+        lock.withLock { sent += 1 }
         let w = lock.withLock { () -> CheckedContinuation<Data, Error>? in
             if let existing = waiter {
                 waiter = nil
@@ -796,7 +942,7 @@ private final class MockRDMABulkPipe: @unchecked Sendable {
             waiter = nil
             return existing
         }
-        w?.resume(throwing: LocalRDMABridgeError.unavailable("cancelled"))
+        w?.resume(throwing: LocalRDMABridgeError.bulkSkipped("cancelled"))
     }
 }
 
@@ -809,6 +955,12 @@ private final class MockRDMABridge: LocalRDMABridgeClient, @unchecked Sendable {
     private let lock = NSLock()
     private var _failConnect = false
     private var _failNextSend = false
+    private var _onBulkSend: (@Sendable () async throws -> Void)?
+    /// 每次 QP2 发送之前调：抛错 = 这一次没走成。
+    var onBulkSend: (@Sendable () async throws -> Void)? {
+        get { lock.withLock { _onBulkSend } }
+        set { lock.withLock { _onBulkSend = newValue } }
+    }
     private var _sentFramesCount = 0
     private var preparedBulk: [UInt64: (fd: Int32, offset: UInt64, length: UInt64)] = [:]
     private var nextToken: UInt64 = 1
@@ -936,7 +1088,7 @@ private final class MockRDMABridge: LocalRDMABridgeClient, @unchecked Sendable {
 
     func rdmaBulkFinishReceive(id: UUID, token: UInt64, timeoutMillis: Int) async throws -> LocalRDMABulkTransferResult {
         guard let bulkPipe, let entry = lock.withLock({ preparedBulk.removeValue(forKey: token) }) else {
-            throw LocalRDMABridgeError.failed("missing token")
+            throw LocalRDMABridgeError.bulkSkipped("missing token")
         }
         defer { Darwin.close(entry.fd) }
         let data = try await bulkPipe.receive()
@@ -954,8 +1106,9 @@ private final class MockRDMABridge: LocalRDMABridgeClient, @unchecked Sendable {
     }
 
     func rdmaBulkSend(id: UUID, handle: FileHandle?, path: String?, offset: UInt64, length: UInt64,
-                      timeoutMillis: Int) async throws -> LocalRDMABulkTransferResult {
+                      transferToken: UInt64, timeoutMillis: Int) async throws -> LocalRDMABulkTransferResult {
         guard let bulkPipe else { throw LocalRDMABridgeError.unavailable("no bulk pipe") }
+        try await onBulkSend?()
         let data: Data
         if let handle {
             var buf = Data(count: Int(length))
@@ -976,4 +1129,16 @@ private final class MockRDMABridge: LocalRDMABridgeClient, @unchecked Sendable {
     private static func sha256Hex(_ data: Data) -> String {
         "\(data.count)-\(data.first ?? 0)-\(data.last ?? 0)"
     }
+}
+
+@MainActor
+private final class PutOnlyShareBoard: RemoteShareBoard {
+    private(set) var files: [URL] = []
+    func promise(_ offer: RemoteShareOffer, provide: @escaping @MainActor () async -> [URL]?,
+                 finished: @escaping @MainActor (Bool) -> Void) {}
+    func withdraw(_ token: UUID) {}
+    func put(_ items: [RemoteShareItem], files: [URL], token: UUID) { self.files += files }
+    func put(_ contents: RemoteClipboardContents, token: UUID) {}
+    var changeCount: Int { 0 }
+    var types: [String] { [] }
 }

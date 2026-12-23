@@ -71,12 +71,20 @@ nonisolated final class RemoteDesktopStreamer: @unchecked Sendable {
     static let buttonRetryLimit = 120
     let injector: (any RemoteDesktopInputSink)?
     let cursorLocation: (@Sendable () -> CGPoint?)?
+    /// 供主控端独立键鼠（`ownsPointer == true`）轮询当前虚拟光标坐标，线程安全无锁争用。
+    var currentVirtualPointer: CGPoint? { cursorLocation?() }
+    /// 供主控端独立键鼠后台 AX 命中测试锚定屏外停泊窗口自身坐标的归一化指针（0…1）。
+    var currentVirtualPointerNormalized: CGPoint? { injector?.virtualPointerNormalized }
     /// 有它才把 Mac 上新拷贝的文字回传手机：手机认得 `desktopClipboard`、且这条流能控制时才给。
     let clipboard: (any RemoteDesktopClipboardSource)?
+    /// 对端是认得互传的 Mac 时：剪贴板换了内容就调（剪贴板队列上），文件或图片给内容，别的给 nil。
+    let onShareClipboard: (@Sendable (RemoteShareContent?, _ changeCount: Int, RemoteShareOffer.Origin) -> Void)?
+    /// 本机的拷贝已经由跨屏那一路推给对端了：这里就不再回传一遍。
+    let isClipboardPushed: @Sendable () -> Bool
     private let onFirstInput: @Sendable () -> Void
     private let onSourceStopped: @Sendable (Error?) -> Void
     /// 人每输入一下就记一笔：程序的屏幕会话（computer use）据此让着人。
-    private let humanInput: RemoteHumanInputClock?
+    let humanInput: RemoteHumanInputClock?
 
     // 以下只在 link.queue 上。
     var encoder: RemoteVideoEncoder?
@@ -260,6 +268,13 @@ nonisolated final class RemoteDesktopStreamer: @unchecked Sendable {
     var clipboardTimer: DispatchSourceTimer?
     let clipboardQueue = DispatchQueue(label: "com.uozi.uTerm.remote.clipboard", qos: .utility)
     let clipboardState = RemoteClipboardWatchState()
+    /// 拖放剪贴板看过的版本号。只在 `clipboardQueue` 上碰。
+    var seenDragChange = 0
+    /// 剪贴板 / 拖放剪贴板换了版本号却是空的，从什么时候起（见 `isBeingWritten`）。只在 `clipboardQueue` 上碰。
+    var emptyClipboard: (change: Int, at: ContinuousClock.Instant)?
+    /// 上一眼时剪贴板归跨屏那一路管。
+    var clipboardWasPushed = false
+    var emptyDrag: (change: Int, at: ContinuousClock.Instant)?
     /// 手机开流时要了画面往返读数：随码控日志每 2 s 发一条 `desktopLatency`。
     let sendsLatency: Bool
     /// 建出来的时刻与第一帧发没发（日志：开流到第一帧要多久）。
@@ -278,6 +293,8 @@ nonisolated final class RemoteDesktopStreamer: @unchecked Sendable {
          source: any RemoteDesktopFrameSource,
          injector: (any RemoteDesktopInputSink)?, cursorLocation: (@Sendable () -> CGPoint?)?,
          clipboard: (any RemoteDesktopClipboardSource)? = nil,
+         onShareClipboard: (@Sendable (RemoteShareContent?, _ changeCount: Int, RemoteShareOffer.Origin) -> Void)? = nil,
+         isClipboardPushed: @escaping @Sendable () -> Bool = { false },
          humanInput: RemoteHumanInputClock? = nil, sendsPopups: Bool = false,
          windowChrome: (@Sendable () -> RemoteDesktopWindows.ChromeState?)? = nil,
          onFirstInput: @escaping @Sendable () -> Void, onSourceStopped: @escaping @Sendable (Error?) -> Void) {
@@ -301,6 +318,8 @@ nonisolated final class RemoteDesktopStreamer: @unchecked Sendable {
         self.injector = injector
         self.cursorLocation = cursorLocation
         self.clipboard = clipboard
+        self.onShareClipboard = onShareClipboard
+        self.isClipboardPushed = isClipboardPushed
         self.onFirstInput = onFirstInput
         self.onSourceStopped = onSourceStopped
         self.humanInput = humanInput
@@ -756,10 +775,12 @@ nonisolated final class RemoteDesktopStreamer: @unchecked Sendable {
         let sequence = rdmaState.sequence
         let channel = self.channel
         let link = self.link
-        let dirtyRects = rdmaState.needsFullFrame ? nil : frame.dirtyRects
+        let forceFull = rdmaState.needsFullFrame
+        let dirtyRects = forceFull ? nil : frame.dirtyRects
         rdmaState.needsFullFrame = false
         sender.sendFrame(channel: channel, sequence: sequence, image: frame.image,
-                         dirtyRects: dirtyRects, captureNanos: frame.captureNanos, link: link) { [weak self] result in
+                         dirtyRects: dirtyRects, forceFullFrame: forceFull,
+                         captureNanos: frame.captureNanos, link: link) { [weak self] result in
             guard let self else { return }
             self.link.queue.async {
                 // 拆除、停流之后晚到的完成回调：在途状态已经清过，可能已经换了新通道在发，别去动它。

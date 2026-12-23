@@ -104,7 +104,9 @@ nonisolated extension ScreenCaptureFrameSource {
     /// 按此刻的窗口列表决定怎么采，不一样就换（在 `queue` 上）。查一次窗口列表约 0.3 ms。
     func updateWindowCapture(_ windowID: UInt32, info: [SCStreamFrameInfo: Any]?, isIdle: Bool, now: UInt64) {
         guard let pid = windowOwnerPID, let fixedCapture,
-              now &- layoutCheckedAt >= (isIdle ? Self.idleLayoutCheckNanos : Self.layoutCheckNanos) else { return }
+              // 全程跟着窗口采的不用逐帧看它挪没挪，只防着窗口关了、App 铺满了屏幕。
+              now &- layoutCheckedAt >= (isIdle || preferFollowWindowCapture ? Self.idleLayoutCheckNanos : Self.layoutCheckNanos)
+        else { return }
         layoutCheckedAt = now
         let windows = RemoteDesktopWindows.windows(ofPID: pid)
         guard let window = windows.first(where: { $0.id == windowID })?.bounds else {
@@ -136,8 +138,14 @@ nonisolated extension ScreenCaptureFrameSource {
         }
         missingSince = nil
         ownFullScreen = nil
+        if preferFollowWindowCapture {
+            popupCapture?.stop()
+            if isFixed { setFixed(nil) }
+            return
+        }
         if let layout = windowLayout, layout.bounds != window {
             windowLayout = (window, now)
+            fixedRebindFailures = 0
             recheckLayoutWhenSettled(windowID)
             return setFixed(nil)
         }
@@ -154,9 +162,61 @@ nonisolated extension ScreenCaptureFrameSource {
         }
         let popups = capturePlanner.popups(window: window, id: windowID, windows: windows)
         let canFix = fixedCapture.sourceRect(for: window) != nil
+        if !canFix, isSettled {
+            rebindFixedCaptureIfNeeded(window: window, windowID: windowID, now: now)
+        }
         popupCapture?.update(window: window, popups: canFix ? popups.map(\.bounds) : [])
         guard canFix, popups.isEmpty || popupCapture != nil else { return setFixed(nil) }
         if isFixed || isSettled { setFixed(window) }
+    }
+
+    /// 窗口被迁入 `RemoteWindowStage` 虚拟屏或挪回另一块物理屏后，原 `fixedCapture.displayFrame` 不再覆盖它：
+    /// 后台刷新一次 `SCShareableContent`，将 `fixedCapture` 与 `popupCapture` 重绑到窗口此刻所在的显示器。
+    private func rebindFixedCaptureIfNeeded(window: CGRect, windowID: UInt32, now: UInt64) {
+        guard !fixedRebindInFlight, now &- lastFixedRebindNanos >= Self.fixedRebindDelay(failures: fixedRebindFailures) else { return }
+        let screens = RemoteDesktopWindows.screens()
+        guard screens.contains(where: { $0.contains(window) }) else { return }
+        fixedRebindInFlight = true
+        lastFixedRebindNanos = now
+        let center = CGPoint(x: window.midX, y: window.midY)
+        Task { [weak self] in
+            let refreshed = try? await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
+            guard let self else { return }
+            let matchedDisplay = refreshed?.displays.first { $0.frame.contains(center) }
+            let matchedWindow = refreshed?.windows.first { $0.windowID == windowID }
+            let newFixed: FixedWindowCapture? = if let matchedDisplay, let matchedWindow {
+                FixedWindowCapture(filter: SCContentFilter(display: matchedDisplay, including: [matchedWindow]),
+                                   displayFrame: matchedDisplay.frame)
+            } else {
+                nil
+            }
+            let newDisplayID = matchedDisplay?.displayID
+            self.queue.async { [weak self] in
+                guard let self else { return }
+                self.fixedRebindInFlight = false
+                guard self.display.windowID == windowID else { return }
+                guard let newFixed, let newDisplayID, self.fixedCapture?.displayFrame != newFixed.displayFrame else {
+                    self.fixedRebindFailures += 1
+                    return
+                }
+                self.fixedRebindFailures = 0
+                self.fixedCapture = newFixed
+                self.popupCapture?.stop()
+                self.popupCapture = self.onPopupOverlay.map { handler in
+                    RemotePopupOverlayCapture(windowID: windowID, displayFrame: newFixed.displayFrame,
+                                              pixelScale: RemoteDesktopWindows.pixelScale(of: newDisplayID),
+                                              onChange: handler)
+                }
+                self.setFixed(nil)
+                self.recheckLayoutWhenSettled(windowID)
+            }
+        }
+    }
+
+    /// 离上次重绑至少隔这么久：先半秒，绑不上就逐次加倍、最多 8 秒（窗口再挪一次就从头算）。
+    /// 窗口所在的屏不在可采的清单里（镜像屏、别的 App 的虚拟屏）时怎么刷新都绑不上，而刷新一次要系统把所有 App、窗口整理一遍。
+    static func fixedRebindDelay(failures: Int) -> UInt64 {
+        500_000_000 << UInt64(min(max(failures, 0), 4))
     }
 
     /// 看的窗口不在屏幕上时，它的 App 正拿别的窗口拼成整屏就改采那一整屏（画面和输入都接着走），返回 true。
@@ -326,13 +386,11 @@ nonisolated extension ScreenCaptureFrameSource {
                abs(cached.capturedSize.height - capturedSize.height) <= 1 {
                 unionOrigin = cached.origin
             } else {
-                let pid = windowOwnerPID ?? RemoteDesktopWindows.entry(id: windowID)?.pid
-                if let pid {
-                    windowOwnerPID = pid
-                    let siblings = RemoteDesktopWindows.windows(ofPID: pid)
-                    unionOrigin = RemoteDesktopFrameGeometry.resolveUnionOrigin(
-                        screenRect: screenRect, capturedSize: capturedSize, windowID: windowID, siblings: siblings)
-                }
+                let window = RemoteDesktopWindows.entry(id: windowID)
+                if windowOwnerPID == nil { windowOwnerPID = window?.pid }
+                unionOrigin = RemoteDesktopFrameGeometry.unionOrigin(
+                    screenRect: screenRect, capturedSize: capturedSize, windowID: windowID, ownerPID: windowOwnerPID, window: window,
+                    siblings: { RemoteDesktopWindows.windows(ofPID: $0, onScreenOnly: false) })
                 cachedUnionLookup = (screenRect, capturedSize, unionOrigin)
             }
         } else {

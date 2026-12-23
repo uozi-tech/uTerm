@@ -336,29 +336,44 @@ static void test_surface_swaps_never_recycle_registrations(void) {
 
 /// 窗口一直拖着改尺寸：两端每个尺寸都是新 surface。登记名额用光之前照常收发，用光时这一帧明确失败
 /// （上层换一条新会话），绝不靠注销旧的腾位置。
-static void test_endless_resizing_exhausts_cleanly_without_recycling(void) {
+static void test_endless_resizing_keeps_streaming_after_registrations_run_out(void) {
     Pair pr;
     CHECK(connect_pair(&pr));
     UTermRDMAFrameSendResult res;
-    uint32_t seq = 1;
-    int delivered = 0, rc = 0;
-    for (uint32_t step = 0; step < 120 && rc == 0; step++) {
+    // 一直拖着改窗口尺寸：登记名额早就用光了，两个方向都还要能出画面（条带经已登记的缓冲转一道），会话不断、不回收登记号。
+    for (uint32_t step = 0; step < 120; step++) {
         IOSurfaceRef src = make_surface(1024, 512 + step * 8);
-        UTermRDMAFrameSendParams p = params_for(src, 1, 0, seq++, UINT64_MAX);
+        fill_surface(src, (uint8_t)step, 0, IOSurfaceGetAllocSize(src));
+        const bool reverse = step & 1;
+        UTermRDMAFrameSendParams p = params_for(src, reverse ? 2 : 1, 0, step + 1, UINT64_MAX);
         char err[128] = {0};
-        rc = uterm_rdma_session_send_surface(pr.host, src, &p, &res, err, sizeof(err));
-        if (rc == 0) {
-            UTermRDMAFrameReceiveResult f;
-            if (recv_frame(&pr, 1000, &f) == 1 && f.surface) {
-                CHECK(surface_matches(f.surface, src, p.total_bytes));
-                CFRelease(f.surface);
-                delivered++;
-            }
+        CHECK_EQ(uterm_rdma_session_send_surface(reverse ? pr.ctrl : pr.host, src, &p, &res, err, sizeof(err)), 0);
+        UTermRDMAFrameReceiveResult f;
+        CHECK_EQ(uterm_rdma_session_receive_frame(reverse ? pr.host : pr.ctrl, 1000, &f, err, sizeof(err)), 1);
+        if (f.surface) {
+            CHECK(surface_matches(f.surface, src, p.total_bytes));
+            CFRelease(f.surface);
         }
         CFRelease(src);
+        if (g_failures) break;
     }
-    CHECK(delivered >= 20);
-    CHECK(rc < 0);
+    CHECK(atomic_load(&pr.host->sender_mr_total) + atomic_load(&pr.host->rx_mr_total) <= RDMA_MR_CACHE_BUDGET);
+    // 名额用光之后，局部脏帧也对：只发一条带，其余沿用上一帧。
+    IOSurfaceRef src = make_surface(1024, 1900);
+    fill_surface(src, 3, 0, IOSurfaceGetAllocSize(src));
+    CHECK_EQ(send_frame(&pr, src, 5, 0, 500, UINT64_MAX, &res), 0);
+    UTermRDMAFrameReceiveResult f;
+    CHECK_EQ(recv_frame(&pr, 1000, &f), 1);
+    if (f.surface) CFRelease(f.surface);
+    fill_surface(src, 9, 2u << 20, 1u << 20);
+    CHECK_EQ(send_frame(&pr, src, 5, 0, 501, 1u << 2, &res), 0);
+    CHECK_EQ(res.transferred_bytes, 1u << 20);
+    CHECK_EQ(recv_frame(&pr, 1000, &f), 1);
+    if (f.surface) {
+        CHECK(surface_matches(f.surface, src, 1024u * 4u * 1900u));
+        CFRelease(f.surface);
+    }
+    CFRelease(src);
     close_pair(&pr);
     check_clean_fabric();
 }
@@ -614,7 +629,7 @@ static void *job_bulk_finish(void *arg) {
 static void *job_bulk_send(void *arg) {
     Job *j = arg;
     char err[128];
-    j->rc = uterm_rdma_bulk_send_fd(j->pr->host, j->fd, 0, j->length, 5000, &j->result, err, sizeof(err));
+    j->rc = uterm_rdma_bulk_send_fd(j->pr->host, j->fd, 0, j->length, j->token, 5000, &j->result, err, sizeof(err));
     return NULL;
 }
 
@@ -725,6 +740,7 @@ static void run_bulk(Pair *pr, int src, int dst, size_t len, Job *tx, Job *rx) {
     tx->length = len;
     rx->fd = dst;
     CHECK_EQ(uterm_rdma_bulk_prepare_receive(pr->ctrl, dst, 0, len, &rx->token, err, sizeof(err)), 0);
+    tx->token = rx->token;
     pthread_t a, b;
     pthread_create(&a, NULL, job_bulk_finish, rx);
     pthread_create(&b, NULL, job_bulk_send, tx);
@@ -810,6 +826,7 @@ static void test_close_during_inflight_bulk(void) {
     char err[128];
     Job tx = {.pr = &pr, .fd = src, .length = len}, rx = {.pr = &pr, .fd = dst};
     CHECK_EQ(uterm_rdma_bulk_prepare_receive(pr.ctrl, dst, 0, len, &rx.token, err, sizeof(err)), 0);
+    tx.token = rx.token;
     pthread_t a, b;
     pthread_create(&a, NULL, job_bulk_finish, &rx);
     pthread_create(&b, NULL, job_bulk_send, &tx);
@@ -828,6 +845,310 @@ static void test_close_during_inflight_bulk(void) {
     close_pair(&pr);
     close(src);
     close(dst);
+    check_clean_fabric();
+}
+
+// MARK: - QP2 两条道
+
+typedef struct {
+    UTermRDMASessionRef tx, rx;
+    int src, dst;
+    size_t len;
+    int prep_rc, tx_rc, rx_rc;
+    uint64_t token;
+    UTermRDMABulkResult tx_res, rx_res;
+} Transfer;
+
+static void *transfer_rx(void *arg) {
+    Transfer *t = arg;
+    char err[128];
+    t->rx_rc = uterm_rdma_bulk_finish_receive(t->rx, t->token, 5000, &t->rx_res, err, sizeof(err));
+    return NULL;
+}
+
+/// 和 App 里的顺序一样：接收端预挂 → 两端并行收发 → 发送端没成就取消接收。
+static void *transfer_main(void *arg) {
+    Transfer *t = arg;
+    char err[128];
+    t->tx_rc = t->rx_rc = 1;
+    t->prep_rc = uterm_rdma_bulk_prepare_receive(t->rx, t->dst, 0, t->len, &t->token, err, sizeof(err));
+    if (t->prep_rc != 0) return NULL;
+    pthread_t r;
+    pthread_create(&r, NULL, transfer_rx, t);
+    t->tx_rc = uterm_rdma_bulk_send_fd(t->tx, t->src, 0, t->len, t->token, 5000, &t->tx_res, err, sizeof(err));
+    if (t->tx_rc != 0) uterm_rdma_bulk_cancel_receive(t->rx, t->token);
+    pthread_join(r, NULL);
+    return NULL;
+}
+
+static void check_transfer(const Transfer *t) {
+    CHECK_EQ(t->prep_rc, 0);
+    CHECK_EQ(t->tx_rc, 0);
+    CHECK_EQ(t->rx_rc, 0);
+    CHECK(strcmp(t->tx_res.sha256_hex, t->rx_res.sha256_hex) == 0);
+    CHECK(files_equal(t->src, t->dst, t->len));
+}
+
+static Transfer make_transfer(UTermRDMASessionRef tx, UTermRDMASessionRef rx, size_t len) {
+    return (Transfer){.tx = tx, .rx = rx, .src = make_random_file(len), .dst = make_empty_file(), .len = len};
+}
+
+static void end_transfer(Transfer *t) {
+    close(t->src);
+    close(t->dst);
+}
+
+/// 两台 Mac 同时互传：都要走 QP2、都要对（旧实现两边都 EBUSY，然后把 QP2 永久停用）。
+static void test_bulk_both_directions_at_once(void) {
+    Pair pr;
+    CHECK(connect_pair(&pr));
+    for (int round = 0; round < 4; round++) {
+        Transfer a = make_transfer(pr.host, pr.ctrl, (24u << 20) + 123), b = make_transfer(pr.ctrl, pr.host, (17u << 20) + 9);
+        pthread_t ta, tb;
+        pthread_create(&ta, NULL, transfer_main, &a);
+        pthread_create(&tb, NULL, transfer_main, &b);
+        pthread_join(ta, NULL);
+        pthread_join(tb, NULL);
+        check_transfer(&a);
+        check_transfer(&b);
+        end_transfer(&a);
+        end_transfer(&b);
+    }
+    CHECK(uterm_rdma_bulk_is_usable(pr.host) && uterm_rdma_bulk_is_usable(pr.ctrl));
+    close_pair(&pr);
+    check_clean_fabric();
+}
+
+/// 同方向上几个文件一起来（含两端各自发起的）：排队，一个接一个都走 QP2。
+static void test_bulk_same_direction_queues(void) {
+    Pair pr;
+    CHECK(connect_pair(&pr));
+    Transfer t[4];
+    pthread_t th[4];
+    for (int i = 0; i < 4; i++) t[i] = make_transfer(pr.host, pr.ctrl, (size_t)(40 + i) << 20);
+    for (int i = 0; i < 4; i++) pthread_create(&th[i], NULL, transfer_main, &t[i]);
+    for (int i = 0; i < 4; i++) pthread_join(th[i], NULL);
+    for (int i = 0; i < 4; i++) {
+        check_transfer(&t[i]);
+        end_transfer(&t[i]);
+    }
+    // 道一直被占着（预挂了没人来发）：小文件只等一小会儿就让上层走 TCP，而且不算坏。
+    char err[128];
+    uint64_t held, tok;
+    int fd = make_empty_file();
+    CHECK_EQ(uterm_rdma_bulk_prepare_receive(pr.ctrl, fd, 0, 4u << 20, &held, err, sizeof(err)), 0);
+    uint64_t t0 = now_ns();
+    CHECK_EQ(uterm_rdma_bulk_prepare_receive(pr.ctrl, fd, 0, 1u << 20, &tok, err, sizeof(err)), -EBUSY);
+    CHECK((now_ns() - t0) / 1000000ULL < 400);
+    CHECK(uterm_rdma_bulk_is_usable(pr.ctrl));
+    uterm_rdma_bulk_cancel_receive(pr.ctrl, held);
+    CHECK(uterm_rdma_bulk_is_usable(pr.ctrl));
+    close(fd);
+    close_pair(&pr);
+    check_clean_fabric();
+}
+
+static void check_next_transfer_works(Pair *pr) {
+    CHECK(uterm_rdma_bulk_is_usable(pr->host) && uterm_rdma_bulk_is_usable(pr->ctrl));
+    Transfer t = make_transfer(pr->host, pr->ctrl, (9u << 20) + 5);
+    transfer_main(&t);
+    check_transfer(&t);
+    end_transfer(&t);
+}
+
+/// 一次没传成不能把 QP2 停用：对端没来、源文件半路变短、本地写不进去、收到一半取消，之后照样能传。
+static void test_bulk_failures_leave_lane_usable(void) {
+    Pair pr;
+    CHECK(connect_pair(&pr));
+    char err[128];
+    UTermRDMABulkResult res;
+
+    // 预挂了，对端说传不了（文件打不开 / 忙）：取消。
+    int dst = make_empty_file();
+    uint64_t tok;
+    CHECK_EQ(uterm_rdma_bulk_prepare_receive(pr.ctrl, dst, 0, 8u << 20, &tok, err, sizeof(err)), 0);
+    uterm_rdma_bulk_cancel_receive(pr.ctrl, tok);
+    check_next_transfer_works(&pr);
+
+    // 对端根本没来发：约 3 s 后超时。
+    CHECK_EQ(uterm_rdma_bulk_prepare_receive(pr.ctrl, dst, 0, 8u << 20, &tok, err, sizeof(err)), 0);
+    CHECK_EQ(uterm_rdma_bulk_finish_receive(pr.ctrl, tok, 5000, &res, err, sizeof(err)), -ETIMEDOUT);
+    check_next_transfer_works(&pr);
+
+    // 源文件比说好的短：发送端读到一半停下，接收端马上知道，不用等超时。
+    Transfer t = make_transfer(pr.host, pr.ctrl, 32u << 20);
+    CHECK_EQ(ftruncate(t.src, 20 << 20), 0);
+    uint64_t t0 = now_ns();
+    transfer_main(&t);
+    CHECK(t.tx_rc != 0 && t.rx_rc != 0);
+    CHECK((now_ns() - t0) / 1000000ULL < 1500);
+    struct stat st;
+    fstat(t.dst, &st);
+    CHECK_EQ(st.st_size, 0); // 预先撑大的目标文件要还原
+    end_transfer(&t);
+    check_next_transfer_works(&pr);
+
+    // 目标写不进去（只读 fd）：叫停发送端。
+    t = make_transfer(pr.host, pr.ctrl, 64u << 20);
+    char path[] = "/tmp/uterm-rdma-ro-XXXXXX";
+    int rw = mkstemp(path);
+    close(t.dst);
+    t.dst = open(path, O_RDONLY);
+    close(rw);
+    unlink(path);
+    t0 = now_ns();
+    transfer_main(&t);
+    CHECK(t.tx_rc != 0 && t.rx_rc != 0);
+    CHECK((now_ns() - t0) / 1000000ULL < 1500);
+    end_transfer(&t);
+    check_next_transfer_works(&pr);
+
+    // 收到一半取消（用户点了取消）：两端都马上停。
+    t = make_transfer(pr.host, pr.ctrl, 512u << 20);
+    pthread_t th;
+    t0 = now_ns();
+    pthread_create(&th, NULL, transfer_main, &t);
+    while (atomic_load(&pr.ctrl->bulk_tx_active) == false && atomic_load(&pr.host->bulk_tx_active) == false) usleep(100);
+    sleep_ms(5);
+    pthread_mutex_lock(&pr.ctrl->bulk_mutex);
+    tok = pr.ctrl->bulk_rx_token;
+    pthread_mutex_unlock(&pr.ctrl->bulk_mutex);
+    uterm_rdma_bulk_cancel_receive(pr.ctrl, tok);
+    pthread_join(th, NULL);
+    CHECK_EQ(t.rx_rc, -ECANCELED);
+    CHECK(t.tx_rc != 0);
+    end_transfer(&t);
+    check_next_transfer_works(&pr);
+
+    close(dst);
+    close_pair(&pr);
+    check_clean_fabric();
+}
+
+/// 取消之后对端才处理到那个旧请求：旧文件的数据不能混进下一个传输。
+static void test_bulk_stale_request_cannot_reach_next_transfer(void) {
+    Pair pr;
+    CHECK(connect_pair(&pr));
+    char err[128];
+    UTermRDMABulkResult res;
+    int stale_src = make_random_file(16u << 20), dst = make_empty_file();
+    uint64_t stale;
+    CHECK_EQ(uterm_rdma_bulk_prepare_receive(pr.ctrl, dst, 0, 16u << 20, &stale, err, sizeof(err)), 0);
+    uterm_rdma_bulk_cancel_receive(pr.ctrl, stale);
+    // 旧请求在下一个传输之前到、和下一个传输同时到，都要马上被拒。
+    uint64_t t0 = now_ns();
+    CHECK(uterm_rdma_bulk_send_fd(pr.host, stale_src, 0, 16u << 20, stale, 5000, &res, err, sizeof(err)) != 0);
+    CHECK((now_ns() - t0) / 1000000ULL < 500);
+    for (int i = 0; i < 8; i++) {
+        Transfer t = make_transfer(pr.host, pr.ctrl, 12u << 20);
+        pthread_t th;
+        pthread_create(&th, NULL, transfer_main, &t);
+        CHECK(uterm_rdma_bulk_send_fd(pr.host, stale_src, 0, 16u << 20, stale, 5000, &res, err, sizeof(err)) != 0);
+        pthread_join(th, NULL);
+        check_transfer(&t);
+        end_transfer(&t);
+    }
+    close(stale_src);
+    close(dst);
+    close_pair(&pr);
+    check_clean_fabric();
+}
+
+/// 传到一半拔线：靠推流节奏的心跳半秒多就报错，不等 5 s 的单块超时。
+static void test_bulk_unplug_is_noticed_fast(void) {
+    Pair pr;
+    CHECK(connect_pair(&pr));
+    sleep_ms(1800); // 过了刚连上那 2 s 宽限
+    Transfer t = make_transfer(pr.host, pr.ctrl, 512u << 20);
+    pthread_t th;
+    pthread_create(&th, NULL, transfer_main, &t);
+    while (!atomic_load(&pr.ctrl->bulk_rx_active) || !atomic_load(&pr.host->bulk_tx_active)) usleep(100);
+    sleep_ms(130); // 至少换过一次 100 ms 的心跳
+    atomic_store(&fake_cut_link, 1);
+    uint64_t t0 = now_ns();
+    pthread_join(th, NULL);
+    uint64_t took_ms = (now_ns() - t0) / 1000000ULL;
+    atomic_store(&fake_cut_link, 0);
+    if (t.rx_rc != 0) {
+        CHECK(took_ms < 2500);
+        CHECK(!uterm_rdma_bulk_is_usable(pr.ctrl));
+        CHECK_EQ(uterm_rdma_session_state(pr.ctrl), UTERM_RDMA_SESSION_DEAD);
+    } // 机器太快、拔线前就传完了也不算错
+    end_transfer(&t);
+    close_pair(&pr);
+    check_clean_fabric();
+}
+
+/// 对端是旧版本（QP2 上混发 64 字节 ACK）：不碰 QP2，上层走 TCP。
+static void test_bulk_with_old_peer_is_refused(void) {
+    Pair pr;
+    CHECK(connect_pair(&pr));
+    atomic_store(&pr.ctrl->peer_supports_bulk_lanes, false);
+    int fd = make_empty_file();
+    uint64_t tok;
+    char err[128];
+    CHECK_EQ(uterm_rdma_bulk_prepare_receive(pr.ctrl, fd, 0, 1u << 20, &tok, err, sizeof(err)), -ENOTSUP);
+    CHECK(!uterm_rdma_bulk_is_usable(pr.ctrl));
+    close(fd);
+    close_pair(&pr);
+    check_clean_fabric();
+}
+
+typedef struct {
+    Pair *pr;
+    bool reverse;
+    atomic_bool *stop;
+    int frames, bad;
+} VideoJob;
+
+static void *video_job(void *arg) {
+    VideoJob *j = arg;
+    UTermRDMASessionRef tx = j->reverse ? j->pr->ctrl : j->pr->host, rx = j->reverse ? j->pr->host : j->pr->ctrl;
+    IOSurfaceRef src = make_surface(1024, 768);
+    char err[128];
+    while (!atomic_load(j->stop) || j->frames < 5) {
+        fill_surface(src, (uint8_t)j->frames, 0, 3u << 20);
+        UTermRDMAFrameSendParams p = params_for(src, j->reverse ? 8 : 7, 0, (uint32_t)++j->frames, UINT64_MAX);
+        UTermRDMAFrameSendResult r;
+        UTermRDMAFrameReceiveResult f;
+        if (uterm_rdma_session_send_surface(tx, src, &p, &r, err, sizeof(err)) != 0 ||
+            uterm_rdma_session_receive_frame(rx, 2000, &f, err, sizeof(err)) != 1) {
+            fprintf(stderr, "  (video %d: %s)\n", j->reverse, err);
+            j->bad++;
+            break;
+        }
+        if (!surface_matches(f.surface, src, 3u << 20)) j->bad++;
+        CFRelease(f.surface);
+        usleep(2000);
+    }
+    CFRelease(src);
+    return NULL;
+}
+
+/// 全都一起来：两个方向的画面 + 两个方向的文件。
+static void test_bulk_and_video_both_ways(void) {
+    Pair pr;
+    CHECK(connect_pair(&pr));
+    atomic_bool stop = false;
+    VideoJob va = {.pr = &pr, .stop = &stop}, vb = {.pr = &pr, .reverse = true, .stop = &stop};
+    Transfer a = make_transfer(pr.host, pr.ctrl, 48u << 20), b = make_transfer(pr.ctrl, pr.host, 48u << 20);
+    pthread_t t1, t2, t3, t4;
+    pthread_create(&t1, NULL, video_job, &va);
+    pthread_create(&t2, NULL, video_job, &vb);
+    pthread_create(&t3, NULL, transfer_main, &a);
+    pthread_create(&t4, NULL, transfer_main, &b);
+    pthread_join(t3, NULL);
+    pthread_join(t4, NULL);
+    atomic_store(&stop, true);
+    pthread_join(t1, NULL);
+    pthread_join(t2, NULL);
+    CHECK_EQ(va.bad, 0);
+    CHECK_EQ(vb.bad, 0);
+    check_transfer(&a);
+    check_transfer(&b);
+    end_transfer(&a);
+    end_transfer(&b);
+    close_pair(&pr);
     check_clean_fabric();
 }
 
@@ -1073,6 +1394,139 @@ static void test_concurrent_rtt_input_and_frames(void) {
 }
 
 typedef struct {
+    UTermRDMASessionRef tx;
+    UTermRDMASessionRef rx;
+    uint32_t channel;
+    uint8_t seed_base;
+    int frames;
+    int rc;
+} DuplexLaneJob;
+
+static void *duplex_lane_send_thread(void *arg) {
+    DuplexLaneJob *j = (DuplexLaneJob *)arg;
+    IOSurfaceRef src = make_surface(1024, 1024);
+    char err[256];
+    for (int i = 0; i < j->frames; i++) {
+        uint8_t seed = (uint8_t)(j->seed_base + i);
+        fill_surface(src, seed, 0, 4u << 20);
+        UTermRDMAFrameSendParams p = {
+            .channel = j->channel,
+            .slot = (uint32_t)(i & 1),
+            .sequence = (uint32_t)(i + 1),
+            .width = 1024,
+            .height = 1024,
+            .bytes_per_row = 4096,
+            .pixel_format = 0x42475241U,
+            .total_bytes = 4u << 20,
+            .dirty_strip_mask = UINT64_MAX,
+            .capture_nanos = (uint64_t)(i + 1),
+        };
+        UTermRDMAFrameSendResult res;
+        int rc = uterm_rdma_session_send_surface(j->tx, src, &p, &res, err, sizeof(err));
+        if (rc != 0) {
+            j->rc = rc;
+            CFRelease(src);
+            return NULL;
+        }
+        uint8_t in[16];
+        memset(in, seed, sizeof(in));
+        rc = uterm_rdma_session_send_input(j->tx, j->channel, (uint32_t)(i + 1), in, sizeof(in), err, sizeof(err));
+        if (rc != 0) {
+            j->rc = rc;
+            CFRelease(src);
+            return NULL;
+        }
+    }
+    CFRelease(src);
+    j->rc = 0;
+    return NULL;
+}
+
+static void *duplex_lane_recv_thread(void *arg) {
+    DuplexLaneJob *j = (DuplexLaneJob *)arg;
+    char err[256];
+    for (int i = 0; i < j->frames; i++) {
+        uint8_t expected_seed = (uint8_t)(j->seed_base + i);
+        UTermRDMAFrameReceiveResult f;
+        int rc = uterm_rdma_session_receive_frame(j->rx, 3000, &f, err, sizeof(err));
+        if (rc != 1 || !f.surface || f.channel != j->channel || f.sequence != (uint32_t)(i + 1)) {
+            if (f.surface) CFRelease(f.surface);
+            j->rc = rc <= 0 ? (rc == 0 ? -ETIMEDOUT : rc) : -EPROTO;
+            return NULL;
+        }
+        IOSurfaceLock(f.surface, kIOSurfaceLockReadOnly, NULL);
+        const uint8_t *p = (const uint8_t *)IOSurfaceGetBaseAddress(f.surface);
+        size_t last = (4u << 20) - 1;
+        bool match = (p != NULL && p[0] == expected_seed && p[last] == (uint8_t)(expected_seed + (last * 7) % 251));
+        IOSurfaceUnlock(f.surface, kIOSurfaceLockReadOnly, NULL);
+        CFRelease(f.surface);
+        if (!match) {
+            j->rc = -EILSEQ;
+            return NULL;
+        }
+        UTermRDMAInputEvent ev;
+        rc = uterm_rdma_session_receive_input(j->rx, 3000, &ev, err, sizeof(err));
+        if (rc != 1 || ev.channel != j->channel || ev.sequence != (uint32_t)(i + 1) || ev.length != 16 || ev.payload[0] != expected_seed) {
+            j->rc = rc <= 0 ? (rc == 0 ? -ETIMEDOUT : rc) : -EPROTO;
+            return NULL;
+        }
+    }
+    j->rc = 0;
+    return NULL;
+}
+
+static void test_full_duplex_simultaneous_bidirectional_frames_and_inputs(void) {
+    Pair pr;
+    CHECK(connect_pair(&pr));
+    CHECK(uterm_rdma_session_supports_full_duplex(pr.host));
+    CHECK(uterm_rdma_session_supports_full_duplex(pr.ctrl));
+
+    // Both directions stream 4 MiB frames + QP0 inputs simultaneously on the SINGLE 3-QP session (0 extra QPs).
+    DuplexLaneJob ab_tx = { .tx = pr.host, .rx = pr.ctrl, .channel = 10, .seed_base = 0x11, .frames = 24, .rc = -1 };
+    DuplexLaneJob ab_rx = { .tx = pr.host, .rx = pr.ctrl, .channel = 10, .seed_base = 0x11, .frames = 24, .rc = -1 };
+    DuplexLaneJob ba_tx = { .tx = pr.ctrl, .rx = pr.host, .channel = 20, .seed_base = 0x61, .frames = 24, .rc = -1 };
+    DuplexLaneJob ba_rx = { .tx = pr.ctrl, .rx = pr.host, .channel = 20, .seed_base = 0x61, .frames = 24, .rc = -1 };
+
+    pthread_t t_ab_tx, t_ab_rx, t_ba_tx, t_ba_rx;
+    pthread_create(&t_ab_rx, NULL, duplex_lane_recv_thread, &ab_rx);
+    pthread_create(&t_ba_rx, NULL, duplex_lane_recv_thread, &ba_rx);
+    pthread_create(&t_ab_tx, NULL, duplex_lane_send_thread, &ab_tx);
+    pthread_create(&t_ba_tx, NULL, duplex_lane_send_thread, &ba_tx);
+
+    pthread_join(t_ab_tx, NULL);
+    pthread_join(t_ba_tx, NULL);
+    pthread_join(t_ab_rx, NULL);
+    pthread_join(t_ba_rx, NULL);
+
+    CHECK_EQ(ab_tx.rc, 0);
+    CHECK_EQ(ba_tx.rc, 0);
+    CHECK_EQ(ab_rx.rc, 0);
+    CHECK_EQ(ba_rx.rc, 0);
+
+    // Also confirm small-frame staging (< 1 MiB) works simultaneously in both directions using separate TX/RX staging MRs.
+    IOSurfaceRef small_a = make_surface(256, 256);
+    IOSurfaceRef small_b = make_surface(256, 256);
+    fill_surface(small_a, 0x3A, 0, 256u * 256u * 4u);
+    fill_surface(small_b, 0x7C, 0, 256u * 256u * 4u);
+    UTermRDMAFrameSendParams pa = { .channel = 31, .slot = 0, .sequence = 1, .width = 256, .height = 256, .bytes_per_row = 1024, .pixel_format = 0x42475241U, .total_bytes = 256u * 256u * 4u, .dirty_strip_mask = 1 };
+    UTermRDMAFrameSendParams pb = pa; pb.channel = 32;
+    UTermRDMAFrameSendResult ra, rb;
+    char err[256];
+    CHECK_EQ(uterm_rdma_session_send_surface(pr.host, small_a, &pa, &ra, err, sizeof(err)), 0);
+    CHECK_EQ(uterm_rdma_session_send_surface(pr.ctrl, small_b, &pb, &rb, err, sizeof(err)), 0);
+    UTermRDMAFrameReceiveResult fa, fb;
+    CHECK_EQ(uterm_rdma_session_receive_frame(pr.ctrl, 2000, &fa, err, sizeof(err)), 1);
+    CHECK_EQ(uterm_rdma_session_receive_frame(pr.host, 2000, &fb, err, sizeof(err)), 1);
+    if (fa.surface) CFRelease(fa.surface);
+    if (fb.surface) CFRelease(fb.surface);
+    CFRelease(small_a);
+    CFRelease(small_b);
+
+    close_pair(&pr);
+    check_clean_fabric();
+}
+
+typedef struct {
     const char *name;
     void (*fn)(void);
 } TestCase;
@@ -1100,9 +1554,17 @@ int main(int argc, char **argv) {
         {"input_fast_path", test_input_fast_path},
         {"qp_quota_and_strict_port", test_qp_quota_and_strict_port},
         {"concurrent_rtt_input_and_frames", test_concurrent_rtt_input_and_frames},
+        {"full_duplex_simultaneous_bidirectional_frames_and_inputs", test_full_duplex_simultaneous_bidirectional_frames_and_inputs},
         {"heartbeat_keeps_idle_link_alive", test_heartbeat_keeps_idle_link_alive},
         {"surface_swaps_never_recycle_registrations", test_surface_swaps_never_recycle_registrations},
-        {"endless_resizing_exhausts_cleanly", test_endless_resizing_exhausts_cleanly_without_recycling},
+        {"endless_resizing_keeps_streaming", test_endless_resizing_keeps_streaming_after_registrations_run_out},
+        {"bulk_both_directions_at_once", test_bulk_both_directions_at_once},
+        {"bulk_same_direction_queues", test_bulk_same_direction_queues},
+        {"bulk_failures_leave_lane_usable", test_bulk_failures_leave_lane_usable},
+        {"bulk_stale_request_cannot_reach_next_transfer", test_bulk_stale_request_cannot_reach_next_transfer},
+        {"bulk_unplug_is_noticed_fast", test_bulk_unplug_is_noticed_fast},
+        {"bulk_with_old_peer_is_refused", test_bulk_with_old_peer_is_refused},
+        {"bulk_and_video_both_ways", test_bulk_and_video_both_ways},
         {"heartbeat_detects_unplug", test_heartbeat_detects_unplug},
         {"unplug_while_sending_input", test_unplug_while_sending_input_fails_session_without_crashing},
         {"unplug_while_streaming", test_unplug_while_streaming_fails_frame_without_crashing},

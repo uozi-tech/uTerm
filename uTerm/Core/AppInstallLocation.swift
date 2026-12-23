@@ -20,6 +20,11 @@ nonisolated enum AppInstallLocation {
     /// 当前进程是不是装好的那一份。
     static let isCurrentInstalled = isInstalled(bundleURL: Bundle.main.bundleURL, home: realHomeDirectoryURL)
 
+    /// 能不能以这台 Mac 的身份主动连别的 Mac、接它们的键鼠与窗口。开发构建只有带了联调参数才行。
+    static func actsAsThisMac(isInstalled: Bool = isCurrentInstalled, arguments: [String]) -> Bool {
+        isInstalled || allowsDevBuildRelay(arguments: arguments)
+    }
+
     /// 启动参数里有没有显式允许开发构建注册中继。
     static func allowsDevBuildRelay(arguments: [String]) -> Bool {
         guard let index = arguments.firstIndex(of: relayDevBuildArgument), index + 1 < arguments.count else {

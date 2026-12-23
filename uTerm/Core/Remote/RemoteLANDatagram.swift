@@ -416,6 +416,9 @@ nonisolated final class RemoteLANCompanionProbe: @unchecked Sendable {
         peerPortKnown = true
         socket.setPeerPort(port)
         sendCheck()
+        // 对端的 UDP 探测比 TCP 上报的端口号先到时，这里已经验证通过、`timer` 是心跳：再换成重发定时器，心跳就停了，
+        // 画面一静止对端就当 UDP 断了、整条连接重连。
+        guard !verified else { return }
         let resend = DispatchSource.makeTimerSource(queue: queue)
         resend.schedule(deadline: .now() + Self.checkResendInterval, repeating: Self.checkResendInterval,
                         leeway: .milliseconds(3))

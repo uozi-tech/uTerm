@@ -102,34 +102,106 @@ extension RemoteHostConnection {
 // MARK: - 光标形状
 
 extension RemoteHostConnection {
-    /// 每 100 ms 看一眼系统光标，形状变了才推给所有要光标形状的桌面通道。
+    private static let virtualCursorQueue = DispatchQueue(label: "com.uozi.uTerm.remote.virtual-cursor", qos: .utility)
+
+    /// 每 40 ms 同步一次光标形状：
+    /// - 全局指针通道（`!ownsPointer`）：读 `CGSCurrentCursorSeed()` 并在变化时推系统光标位图；
+    /// - 独立键鼠单窗通道（`ownsPointer`）：在虚拟光标移动时后台轻量 AX 命中测试解析 `iBeam` / `pointingHand` / `resize` / `arrow`，
+    ///   不动宿主机物理光标、永不阻塞主线程，解决独立窗口内光标一直卡在默认箭头的问题。
     func syncCursorShapes(pushInitialTo initialChannel: UInt32?) {
-        let wantsChannels = desktops.values.filter { $0.wantsCursorImages && !$0.ownsPointer }.map(\.channel)
-        guard !wantsChannels.isEmpty else {
+        let wantsSystem = desktops.values.contains { $0.wantsCursorImages && !$0.ownsPointer }
+        let wantsVirtual = desktops.values.contains { $0.wantsCursorImages && $0.ownsPointer && $0.windowOwnerPID != nil }
+        guard wantsSystem || wantsVirtual else {
             stopCursorShapes()
             return
         }
         let environment = server.desktopEnvironment
-        guard let signature = environment.cursorSignature, let image = environment.cursorImage else { return }
         if cursorShapeTimer == nil {
             let tick: @MainActor () -> Void = { [weak self] in
                 guard let self else { return }
-                let channels = self.desktops.values.filter { $0.wantsCursorImages && !$0.ownsPointer }.map(\.channel)
-                guard !channels.isEmpty, let current = signature(), current != self.lastCursorSignature else { return }
-                self.lastCursorSignature = current
-                guard let shape = image() else { return }
-                let payload = RemoteJSON.encode(shape)
-                for ch in channels {
-                    self.link.send(RemoteMessage(.desktopCursorImage, channel: ch, payload: payload))
+                if let signature = environment.cursorSignature, let image = environment.cursorImage {
+                    let systemChannels = self.desktops.values.filter { $0.wantsCursorImages && !$0.ownsPointer }.map(\.channel)
+                    if !systemChannels.isEmpty, let current = signature(), current != self.lastCursorSignature {
+                        self.lastCursorSignature = current
+                        if let shape = image() {
+                            let payload = RemoteJSON.encode(shape)
+                            for ch in systemChannels {
+                                self.link.send(RemoteMessage(.desktopCursorImage, channel: ch, payload: payload))
+                            }
+                        }
+                    }
                 }
+                self.pollVirtualCursors(forceChannel: nil)
             }
             tick()
             // `CGSCurrentCursorSeed()` 读取耗时约 50 ns，40 ms 轮询零开销且可实现近乎即时的指针形态同步。
             let timer = Timer(timeInterval: 0.04, repeats: true) { _ in MainActor.assumeIsolated { tick() } }
             RunLoop.main.add(timer, forMode: .common)
             cursorShapeTimer = timer
-        } else if let initialChannel, desktops[initialChannel] != nil, let shape = image() {
-            link.send(RemoteMessage(.desktopCursorImage, channel: initialChannel, payload: RemoteJSON.encode(shape)))
+        } else if let initialChannel, let slot = desktops[initialChannel] {
+            if !slot.ownsPointer, let image = environment.cursorImage, let shape = image() {
+                link.send(RemoteMessage(.desktopCursorImage, channel: initialChannel, payload: RemoteJSON.encode(shape)))
+            } else if slot.ownsPointer {
+                pollVirtualCursors(forceChannel: initialChannel)
+            }
+        }
+    }
+
+    private func pollVirtualCursors(forceChannel: UInt32?) {
+        let now = ContinuousClock.now
+        for (channel, slot) in desktops where slot.wantsCursorImages && slot.ownsPointer {
+            guard let pid = slot.windowOwnerPID, pid > 0, let point = slot.streamer.currentVirtualPointer else { continue }
+            var state = virtualCursorStates[channel] ?? VirtualCursorProbeState()
+            if state.inFlight { continue }
+            let normalized = slot.streamer.currentVirtualPointerNormalized
+            let forced = forceChannel == channel
+            let pointMoved: Bool = if let prev = state.lastPoint {
+                abs(prev.x - point.x) >= 1.0 || abs(prev.y - point.y) >= 1.0
+            } else {
+                true
+            }
+            let normMoved: Bool = switch (state.lastNormalized, normalized) {
+            case (let prev?, let cur?):
+                abs(prev.x - cur.x) >= 0.0005 || abs(prev.y - cur.y) >= 0.0005
+            case (nil, .some), (.some, nil):
+                true
+            case (nil, nil):
+                false
+            }
+            let moved = pointMoved || normMoved
+            if forced || moved {
+                state.lastActiveAt = now
+            }
+            let warmupDue = state.warmupRetry && (state.lastProbeAt.map { now - $0 >= .milliseconds(100) } ?? true)
+            let scrollFollowupDue = (now - state.lastActiveAt < .milliseconds(700))
+                && (state.lastProbeAt.map { now - $0 >= .milliseconds(180) } ?? true)
+            guard forced || moved || warmupDue || scrollFollowupDue else { continue }
+
+            state.inFlight = true
+            state.lastPoint = point
+            state.lastNormalized = normalized
+            state.lastProbeAt = now
+            virtualCursorStates[channel] = state
+            let windowID = slot.windowID
+            Self.virtualCursorQueue.async { [weak self] in
+                let resolved = RemoteVirtualWindowCursor.resolve(
+                    pid: pid, windowID: windowID, at: point, normalized: normalized
+                )
+                DispatchQueue.main.async {
+                    MainActor.assumeIsolated {
+                        guard let self, !self.isClosed, self.desktops[channel] === slot else { return }
+                        var updated = self.virtualCursorStates[channel] ?? VirtualCursorProbeState()
+                        updated.inFlight = false
+                        updated.warmupRetry = resolved.needsWarmupRetry
+                        let changed = forced || updated.lastKind != resolved.kind
+                        updated.lastKind = resolved.kind
+                        self.virtualCursorStates[channel] = updated
+                        if changed, let img = RemoteVirtualWindowCursor.image(for: resolved.kind) {
+                            self.link.send(RemoteMessage(.desktopCursorImage, channel: channel, payload: RemoteJSON.encode(img)))
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -137,6 +209,7 @@ extension RemoteHostConnection {
         cursorShapeTimer?.invalidate()
         cursorShapeTimer = nil
         lastCursorSignature = nil
+        virtualCursorStates.removeAll()
     }
 }
 

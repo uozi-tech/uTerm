@@ -260,6 +260,9 @@ extension RemoteHostConnection {
                         restoresWindow: false, handsOff: true)
         }
 
+        // 这扇窗口上次归还时留下的「别再动它」只管那时的流：旧流不还原就关掉时标记没人清，会把这一路的改尺寸全挡掉。
+        if let windowID = request.windowID { suppressedRestoreWindowIDs.remove(windowID) }
+
         // 同一连接上的 UDP/P2P 视频数据报通道只给一路使用，其余并发流走可靠通道避免互踩。
         let video: (any RemoteVideoDatagramChannel)? = (request.videoDatagrams == true && activeVideoDatagramChannel == nil)
             ? link.videoChannel : nil
@@ -289,7 +292,8 @@ extension RemoteHostConnection {
         let captureOptions = RemoteCaptureOptions(tenBit: sidecar, chroma444: streamChroma444,
                                                   stillChroma444: chroma444 && sidecar,
                                                   frameRate: negotiatedFrameRate,
-                                                  preferRawBGRA: rdmaZeroCodec)
+                                                  preferRawBGRA: rdmaZeroCodec,
+                                                  preferFollowWindowCapture: request.preferFollowWindowCapture == true)
         let chromeLookup = environment.windowChromeState
         var windowChrome: (@Sendable () -> RemoteDesktopWindows.ChromeState?)?
         if let id = display.windowID {
@@ -304,6 +308,8 @@ extension RemoteHostConnection {
             injector: injector,
             cursorLocation: pointerLocation,
             clipboard: canControl && peerTakesClipboard ? environment.clipboard : nil,
+            onShareClipboard: canControl ? shareClipboardHandler : nil,
+            isClipboardPushed: clipboardPushProbe,
             humanInput: server.humanInput, sendsPopups: request.popupOverlay == true,
             windowChrome: windowChrome,
             onFirstInput: { [weak self] in
@@ -324,9 +330,11 @@ extension RemoteHostConnection {
                     }
                 }
             })
+        let owner = display.windowID.flatMap { environment.windowOwner($0) }
         // 锁屏单窗口不再冻结首帧：立即发当前尺寸画面供按进程直操，解锁后由 `awaitWindowFit` 原地 retarget。
         let slot = DesktopStreamSlot(
             channel: channel, streamer: streamer, windowID: display.windowID,
+            windowOwnerPID: owner?.pid,
             virtualDisplayOwnerID: acquiredVirtualOwnerID,
             canControl: canControl, watching: watching,
             wantsCursorImages: request.cursorImages == true, ownsPointer: ownsPointer, usesDatagrams: video != nil,
@@ -342,7 +350,6 @@ extension RemoteHostConnection {
         }
         server.claimDesktop(connection: self, channel: channel, canControl: canControl, watching: watching)
         setupScreenControl()
-        let owner = display.windowID.flatMap { environment.windowOwner($0) }
         let info = RemoteDesktopInfo(
             requestID: request.requestID, displayID: display.id,
             displayWidth: announced.bounds.width, displayHeight: announced.bounds.height,
@@ -379,7 +386,7 @@ extension RemoteHostConnection {
             streamer.activate(started: RemoteMessage(.desktopStarted, channel: channel, payload: RemoteJSON.encode(info)))
             // 初始锁屏状态、光标形状排在 `desktopStarted` 之后发：对端要先靠它绑定通道，才接得到后续消息。
             sendScreenState(to: channel)
-            if request.cursorImages == true, !ownsPointer { syncCursorShapes(pushInitialTo: channel) }
+            if request.cursorImages == true { syncCursorShapes(pushInitialTo: channel) }
         }
         if let awaitedFit, let windowID = display.windowID {
             awaitWindowFit(awaitedFit, windowID: windowID, channel: channel)
@@ -548,25 +555,57 @@ extension RemoteHostConnection {
         guard let slot = desktops[channel], let windowID = slot.windowID, slot.canControl else { return }
         let environment = server.desktopEnvironment
         let streamer = slot.streamer
+        switch request.action {
+        case .focusGained:
+            streamer.setRemoteWindowFocused(true)
+            return
+        case .focusLost:
+            streamer.setRemoteWindowFocused(false)
+            return
+        case .toggleFullScreen:
+            break
+        }
         Task { [weak streamer] in
-            switch request.action {
-            case .toggleFullScreen:
-                _ = await environment.toggleWindowFullScreen(windowID)
-                // 原生全屏过渡动画约 0.5–0.8 秒：动作触发后与动画落定后分别补查一次全屏态与红绿灯。
-                // 仅弱持有 streamer：sleep 期间连接断了就不用再查。
-                streamer?.refreshWindowChromeNow()
-                try? await Task.sleep(for: .milliseconds(300))
-                streamer?.refreshWindowChromeNow()
-                try? await Task.sleep(for: .milliseconds(600))
-                streamer?.refreshWindowChromeNow()
-            }
+            _ = await environment.toggleWindowFullScreen(windowID)
+            // 原生全屏过渡动画约 0.5–0.8 秒：动作触发后与动画落定后分别补查一次全屏态与红绿灯。
+            // 仅弱持有 streamer：sleep 期间连接断了就不用再查。
+            streamer?.refreshWindowChromeNow()
+            try? await Task.sleep(for: .milliseconds(300))
+            streamer?.refreshWindowChromeNow()
+            try? await Task.sleep(for: .milliseconds(600))
+            streamer?.refreshWindowChromeNow()
         }
     }
 
     private func performWindowRefit(_ fit: RemoteDesktopFit, channel: UInt32) async {
         guard !isClosed, let slot = desktops[channel], let target = slot.windowStream else { return }
+        // 借出的窗口已经还给坐在这台 Mac 前的人了，流马上就停：晚到的改尺寸不能再动它。
+        guard !suppressedRestoreWindowIDs.contains(target.windowID) else { return }
         let environment = server.desktopEnvironment
         let fitSize = CGSize(width: fit.width, height: fit.height)
+        // 跨屏停泊窗：在停泊的外角原地调尺寸（和停泊时同一条规则），绝不走 `fitInPlace` 把窗口拖回可见物理屏或污染 `desktopWindowRestores`。
+        if let peerID, server.screenBridge.homeFrame(for: target.windowID, peerID: peerID) != nil {
+            let clock = ContinuousClock()
+            let started = clock.now
+            if fit.live != true { slot.streamer.holdForRetarget() }
+            guard let bounds = await server.screenBridge.resizeParkedWindow(target.windowID, to: fitSize, peerID: peerID) else {
+                if fit.live != true { slot.streamer.cancelRetargetHold() }
+                return
+            }
+            slot.streamer.notifyWindowMovedExternally(bounds: bounds)
+            if fit.live == true { return }
+            guard !isClosed, desktops[channel] === slot, let window = environment.window(target.windowID) else {
+                slot.streamer.cancelRetargetHold()
+                return
+            }
+            let size = RemoteDesktopGeometry.streamSize(
+                displayPixels: CGSize(width: window.display.pixelWidth, height: window.display.pixelHeight),
+                maxWidth: target.maxWidth, maxHeight: target.maxHeight)
+            AppLogger.info("远程桌面：停泊窗改大小 \(RemoteConnectTrace.millis(clock.now - started)) ms，流原地换成 \(size.width)×\(size.height)",
+                           category: RemoteLog.category)
+            slot.streamer.retarget(display: window.display, width: size.width, height: size.height)
+            return
+        }
         // 拖拽进行中（live == true）走零冻结快路径：
         // - 不调用 holdForRetarget()（画面流全程保持 60–120 FPS 不冻结）；
         // - 不调用 settle() 休眠等待，也不触发 SCStream.updateConfiguration / 重建编码器；
@@ -715,7 +754,16 @@ extension RemoteHostConnection {
                      handsOff: Bool = false) {
         guard let slot = desktops.removeValue(forKey: channel) else { return }
         slot.cancelTasks()
-        if restoresWindow, let windowID = slot.windowID, desktopWindowRestores[windowID] != nil {
+        shareStreamStopped()
+        if restoresWindow, let windowID = slot.windowID, suppressedRestoreWindowIDs.remove(windowID) != nil {
+            // 已由跨屏归还（`.returnCommit`）或一键收回主动落位：保留落位坐标，不再用旧位置覆盖。
+            windowRestoreTasks.removeValue(forKey: windowID)?.cancel()
+            desktopWindowRestores.removeValue(forKey: windowID)
+        } else if restoresWindow, !handsOff, let windowID = slot.windowID,
+                  server.screenBridge.handleDesktopStreamStopped(windowID: windowID, peerID: peerID) {
+            windowRestoreTasks.removeValue(forKey: windowID)?.cancel()
+            desktopWindowRestores.removeValue(forKey: windowID)
+        } else if restoresWindow, let windowID = slot.windowID, desktopWindowRestores[windowID] != nil {
             // 为这条流调过大小的窗口放回去——等一小会儿，主控端马上按新尺寸再开同一个窗口时就不用折腾了。
             windowRestoreTasks[windowID]?.cancel()
             windowRestoreTasks[windowID] = Task { [weak self] in
@@ -742,6 +790,7 @@ extension RemoteHostConnection {
         if let virtualOwnerID = slot.virtualDisplayOwnerID {
             server.desktopEnvironment.releaseVirtualDisplay(virtualOwnerID)
         }
+        virtualCursorStates.removeValue(forKey: channel)
         syncCursorShapes(pushInitialTo: nil)
         if let holderID = slot.curtainHolderID {
             slot.curtainHolderID = nil

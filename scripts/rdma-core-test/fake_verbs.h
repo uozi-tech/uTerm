@@ -18,6 +18,10 @@ extern _Atomic int fake_error_next_recv_min_len;
 extern _Atomic int fake_violations;
 /// 前几个设备的端口是 ACTIVE（默认 2：rdma_fake0 ↔ rdma_fake1 一根线）。
 extern _Atomic int fake_active_devices;
+/// 非 0：发送改成异步，按这个线速（Gbps）排队送（性能探针用；故障注入开关只在同步模式有效）。
+extern _Atomic int fake_wire_gbps;
+/// 异步模式下「线」自己花掉的 CPU（纳秒），探针从进程总 CPU 里扣掉。
+extern _Atomic unsigned long long fake_wire_cpu_ns;
 
 /// 非 NULL：每次 post_send / post_recv 最后往这一页 +8 处写一下（真驱动的「门铃」，不拿锁）。
 /// 测试把这一页 munmap 掉就是拔线那一瞬间：2026-12-17 真机上 tbt_post_send 正是在这里段错误。

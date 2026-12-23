@@ -172,6 +172,8 @@ final class RemoteDesktopSession {
     /// 声音只要这个窗口所属 App 的。
     @ObservationIgnored var onPopupOverlay: (@Sendable (Data) -> Void)?
     @ObservationIgnored var audioFollowsWindowApp = false
+    /// 跨屏借出的窗口全程使用 `desktopIndependentWindow` 独立窗口采集（杜绝屏边裁切黑块与 filter 切换卡顿）。
+    @ObservationIgnored var preferFollowWindowCapture = false
 
     /// - Parameters:
     ///   - maxWidth/maxHeight: 想要的视频最大像素（与方向无关，Mac 按显示器的横竖套）。
@@ -492,6 +494,27 @@ final class RemoteDesktopSession {
         return true
     }
 
+    /// 同步远端独立代理窗口在本机的焦点状态：获焦允许悬停预热，失焦立即撤销源进程假激活态避免快捷键劫持。
+    func setRemoteWindowFocused(_ focused: Bool) {
+        wantedRemoteWindowFocus = focused
+        sendRemoteWindowFocusIfNeeded()
+    }
+
+    private func sendRemoteWindowFocusIfNeeded() {
+        guard supportsWindowAction, state == .streaming, let attachment,
+              sentRemoteWindowFocus != wantedRemoteWindowFocus else { return }
+        if sentRemoteWindowFocus == nil && !wantedRemoteWindowFocus {
+            sentRemoteWindowFocus = false
+            return
+        }
+        sentRemoteWindowFocus = wantedRemoteWindowFocus
+        attachment.link.send(RemoteMessage(
+            .desktopWindowAction,
+            channel: attachment.channel,
+            payload: RemoteJSON.encode(RemoteDesktopWindowAction(action: wantedRemoteWindowFocus ? .focusGained : .focusLost))
+        ))
+    }
+
     /// 向被控端请求当前投影 App 的顶部菜单栏（`path == nil`）或按需懒加载某一级子菜单（`path != nil`）。
     func requestWindowMenu(path: [Int]? = nil) {
         guard supportsWindowMenu, state == .streaming, let attachment else { return }
@@ -549,6 +572,7 @@ final class RemoteDesktopSession {
         deferredGeometryTask?.cancel()
         deferredGeometryTask = nil
         sentRegion = nil
+        sentRemoteWindowFocus = nil
         nextInputSequence = 0
         lastBarrierInputSequence = 0
         recentFastDiscreteInputs.removeAll(keepingCapacity: true)
@@ -662,7 +686,8 @@ final class RemoteDesktopSession {
                                                 displaceViewer: watching && displacesViewer ? true : nil,
                                                 virtualDisplay: usesVirtualDisplay && windowID == nil
                                                     && client.supportsDesktopVirtualDisplay ? true : nil,
-                                                popupOverlay: onPopupOverlay != nil && windowID != nil ? true : nil)
+                                                popupOverlay: onPopupOverlay != nil && windowID != nil ? true : nil,
+                                                preferFollowWindowCapture: preferFollowWindowCapture && windowID != nil ? true : nil)
         let wasConnected = client.state == .connected
         let closesBefore = channelCloses
         let startStep = trace.begin(.desktopStart, detail: wasConnected ? nil : String(localized: "含建连"))
@@ -732,6 +757,7 @@ final class RemoteDesktopSession {
         state = .streaming
         // 开流前画布就放大着（重连、换显示器）：新的流从整块起步，把想要的那一块补发过去。
         sendWantedRegion()
+        sendRemoteWindowFocusIfNeeded()
         // 后台里重连上的（一般是回前台前最后那几秒）：新流照样请 Mac 停下，别在没人看时推满码率。
         if backgrounded { sendPause(true) }
         // 重连后重新要声音：Mac 那边的声音流随旧的桌面流一起结束了。第一次开流时，上次看这台 Mac 开着声音就照样打开。
@@ -827,6 +853,8 @@ final class RemoteDesktopSession {
     /// 画布此刻想要的那一块，和已经告诉这条流的那一块（新开的流从整块起步）。
     @ObservationIgnored private var wantedRegion: RemoteDesktopRegion?
     @ObservationIgnored private var sentRegion: RemoteDesktopRegion?
+    @ObservationIgnored private var wantedRemoteWindowFocus = false
+    @ObservationIgnored private var sentRemoteWindowFocus: Bool?
     @ObservationIgnored private var firstFrameStep: Int?
     @ObservationIgnored private var firstImageGeneration: Int?
 

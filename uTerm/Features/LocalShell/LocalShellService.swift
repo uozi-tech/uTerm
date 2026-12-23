@@ -50,7 +50,7 @@ nonisolated enum LocalShellError: LocalizedError {
 }
 
 /// 到辅助程序的 XPC 连接。任意线程可调；连接断了下次调用时重建（系统会按需把辅助程序拉起来）。
-/// 15 个 `LocalRDMABridgeClient` XPC 桥接方法由 `LocalShellAgentXPCClient` 统一提供。
+/// `LocalRDMABridgeClient` 的 XPC 桥接方法由 `LocalShellAgentXPCClient` 统一提供。
 nonisolated final class LocalShellAgentClient: LocalShellAgentXPCClient, @unchecked Sendable {
     let agentConnection = LocalShellAgentXPCConnection()
 

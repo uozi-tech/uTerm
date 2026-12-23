@@ -9,6 +9,9 @@ import os
 
 @MainActor
 final class ProxyCanvasView: NSView {
+    private final class IMEPreeditView: NSVisualEffectView {
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    }
     private let presenter: ProxyMetalPresenter?
     private let pictureLayer = CALayer()
     private var trackingArea: NSTrackingArea?
@@ -16,6 +19,16 @@ final class ProxyCanvasView: NSView {
     private var pendingDragOrigin: CGPoint?
     private var pressedKeys: Set<UInt16> = []
     private var pressedButtons: Set<UInt8> = []
+    private var markedTextStorage = ""
+    private var markedSelectedRange = NSRange(location: 0, length: 0)
+    private var imeAnchorInView: CGPoint?
+    private var isHandlingKeyDown = false
+    private var hadMarkedTextBeforeKey = false
+    private var didMutateMarkedTextInKey = false
+    private var didInvokeDoCommandInKey = false
+    private var insertedTextsInKey: [String] = []
+    private let imePreeditPill = IMEPreeditView()
+    private let imePreeditLabel = NSTextField(labelWithString: "")
     private var remoteCursor: NSCursor?
     private var mouseInside = false
     private var lastPointerInView: CGPoint?
@@ -61,9 +74,41 @@ final class ProxyCanvasView: NSView {
     var canControl = true
     var onBringBack: () -> Void = {}
     var onCycleWindows: (Bool) -> Bool = { _ in false }
+    var onSeamReturnDrag: (WindowProxyWire.SeamReturnDragDTO) -> Void = { _ in }
+    /// 文件拖进、拖出。
+    let share = ProxyShare()
     var onClose: () -> Void = {}
     var onMinimize: () -> Void = {}
     var onZoom: () -> Void = {}
+
+    // 跨屏接缝反向拖回源 Mac（Flow 2）
+    private var seamConfig: WindowProxyWire.SeamConfigDTO?
+    private struct SeamDragState {
+        var startMouseScreen: NSPoint
+        var startWindowOrigin: NSPoint
+        let grabOffsetCG: CGPoint
+        var isCursorOnPeer = false
+        var localVirtualCG = CGPoint.zero
+        var edgePush: CGFloat = 0
+        var isPeeking = false
+        var lastPeekSentAt: ContinuousClock.Instant?
+    }
+    private var seamDrag: SeamDragState?
+    private var returnDragSequence = ProxyInteractionRules.ReturnDragSequence()
+    /// 这扇窗是从那台 Mac 借来的（跨屏拖过来的）：只有它能拖过接缝还回去，也只有它放弃系统的窗口拖动。
+    var isBorrowed = false
+    nonisolated(unsafe) private var seamDragGlobalMonitor: Any?
+    nonisolated(unsafe) private var seamDragWatchdog: Timer?
+
+    func applySeamConfig(_ config: WindowProxyWire.SeamConfigDTO) {
+        if config.bridgedEdge != nil, config.seamScreenCGFrame != nil, config.peerScreenSize != nil {
+            seamConfig = config
+        } else {
+            // 拖到一半接缝没了：先告诉源 Mac 取消，不然原窗停在露头的位置。
+            cancelSeamDragIfNeeded()
+            seamConfig = nil
+        }
+    }
 
     init(presenter: ProxyMetalPresenter?, initialTitle: String, strings: WindowProxyWire.UIStrings) {
         self.presenter = presenter
@@ -90,18 +135,23 @@ final class ProxyCanvasView: NSView {
             pictureLayer.addSublayer(presenter.directLayer)
         }
 
+        registerForDraggedTypes(RemoteShareDragIn.types)
         setupPlaceholder(title: initialTitle)
         setupTrafficLights()
         setupHoverPill()
+        setupIMEPreeditPill()
 
         presenter?.setFirstFrameHandler { [weak self] in
             Task { @MainActor [weak self] in
                 self?.markFirstFrameRendered()
             }
         }
-        presenter?.setTitlebarColorHandler { [weak self] r, g, b in
+        presenter?.setTitlebarColorHandler { [weak self] topR, topG, topB, bottomR, bottomG, bottomB in
             Task { @MainActor [weak self] in
-                self?.trafficLightsView.updateTitlebarColor(r: r, g: g, b: b)
+                self?.trafficLightsView.updateTitlebarColor(
+                    top: (topR, topG, topB),
+                    bottom: (bottomR, bottomG, bottomB)
+                )
                 self?.matchPillToTitlebar()
             }
         }
@@ -135,6 +185,7 @@ final class ProxyCanvasView: NSView {
     private var lightsFrame: [NSLayoutConstraint] = []
     private var remoteButtons: [CGRect] = []
     private var remoteWindowSize = CGSize.zero
+    var currentRemoteWindowSize: CGSize { remoteWindowSize }
 
     func seedRemoteWindowSize(_ size: CGSize) {
         if remoteWindowSize.width <= 0, size.width > 0 {
@@ -276,6 +327,69 @@ final class ProxyCanvasView: NSView {
         matchPillToTitlebar()
     }
 
+    private func setupIMEPreeditPill() {
+        imePreeditPill.material = .popover
+        imePreeditPill.blendingMode = .withinWindow
+        imePreeditPill.state = .active
+        imePreeditPill.wantsLayer = true
+        imePreeditPill.layer?.cornerRadius = 6
+        imePreeditPill.layer?.borderWidth = 0.5
+        imePreeditPill.layer?.borderColor = NSColor.separatorColor.cgColor
+        imePreeditPill.layer?.masksToBounds = true
+        imePreeditPill.isHidden = true
+
+        imePreeditLabel.font = .systemFont(ofSize: 13, weight: .regular)
+        imePreeditLabel.textColor = .labelColor
+        imePreeditLabel.lineBreakMode = .byTruncatingHead
+        imePreeditLabel.maximumNumberOfLines = 1
+        imePreeditPill.addSubview(imePreeditLabel)
+        addSubview(imePreeditPill)
+    }
+
+    private func effectiveIMEAnchor() -> CGPoint {
+        let raw = imeAnchorInView ?? lastPointerInView ?? CGPoint(x: bounds.midX, y: bounds.height * 0.72)
+        let maxX = max(16, bounds.width - 24)
+        let maxY = max(24, bounds.height - 28)
+        return CGPoint(x: min(max(raw.x, 16), maxX), y: min(max(raw.y, 24), maxY))
+    }
+
+    private func updateIMEPreeditOverlay() {
+        guard !markedTextStorage.isEmpty else {
+            imePreeditPill.isHidden = true
+            return
+        }
+        let attrs: [NSAttributedString.Key: Any] = [
+            .font: NSFont.systemFont(ofSize: 13, weight: .regular),
+            .foregroundColor: NSColor.labelColor,
+            .underlineStyle: NSUnderlineStyle.single.rawValue,
+        ]
+        let attr = NSMutableAttributedString(string: markedTextStorage, attributes: attrs)
+        let totalLen = attr.length
+        if markedSelectedRange.location != NSNotFound,
+           markedSelectedRange.length > 0,
+           markedSelectedRange.location + markedSelectedRange.length <= totalLen {
+            attr.addAttribute(.underlineStyle, value: NSUnderlineStyle.thick.rawValue, range: markedSelectedRange)
+        }
+        imePreeditLabel.attributedStringValue = attr
+        imePreeditLabel.sizeToFit()
+        let padX: CGFloat = 8
+        let padY: CGFloat = 4
+        let pillW = min(max(36, ceil(imePreeditLabel.frame.width) + padX * 2), max(80, bounds.width - 32))
+        let pillH = ceil(imePreeditLabel.frame.height) + padY * 2
+        let anchor = effectiveIMEAnchor()
+        let x = min(max(12, anchor.x), max(12, bounds.width - pillW - 12))
+        let y = min(max(12, anchor.y - pillH * 0.5), max(12, bounds.height - pillH - 12))
+        imePreeditPill.frame = NSRect(x: x.rounded(), y: y.rounded(), width: pillW, height: pillH)
+        imePreeditLabel.frame = NSRect(x: padX, y: padY, width: max(1, pillW - padX * 2), height: max(1, pillH - padY * 2))
+        imePreeditPill.isHidden = false
+    }
+
+    private func discardMarkedTextIfNeeded() {
+        guard !markedTextStorage.isEmpty else { return }
+        inputContext?.discardMarkedText()
+        unmarkText()
+    }
+
     /// 悬浮条压在远端标题栏上，深浅跟标题栏走，不跟本机的外观走。
     private func matchPillToTitlebar() {
         let appearance = trafficLightsView.appearance ?? NSAppearance(named: .darkAqua)
@@ -342,6 +456,12 @@ final class ProxyCanvasView: NSView {
         layer?.masksToBounds = true
         syncMetalLayout()
         window?.invalidateShadow()
+        updateScreenRefreshRate()
+    }
+
+    func updateScreenRefreshRate() {
+        guard let screen = window?.screen else { return }
+        presenter?.setScreenRefreshRate(screen.maximumFramesPerSecond)
     }
 
     override func viewDidChangeBackingProperties() {
@@ -454,12 +574,26 @@ final class ProxyCanvasView: NSView {
     }
 
     func applyCursor(_ cur: WindowProxyWire.Cursor) {
-        guard let img = NSImage(data: cur.png) else { return }
-        img.size = NSSize(width: cur.width, height: cur.height)
-        remoteCursor = NSCursor(image: img, hotSpot: NSPoint(x: cur.hotX, y: cur.hotY))
+        if cur.png.isEmpty {
+            remoteCursor = nil
+        } else if let img = NSImage(data: cur.png) {
+            img.size = NSSize(width: cur.width, height: cur.height)
+            remoteCursor = NSCursor(image: img, hotSpot: NSPoint(x: cur.hotX, y: cur.hotY))
+        } else {
+            return
+        }
+        if let window {
+            let livePoint = convert(window.convertPoint(fromScreen: NSEvent.mouseLocation), from: nil)
+            if bounds.contains(livePoint) {
+                mouseInside = true
+                lastPointerInView = livePoint
+            }
+        }
         window?.invalidateCursorRects(for: self)
         applyEffectiveCursor(at: lastPointerInView)
     }
+
+    private static let resizeBorderInset: CGFloat = 6
 
     private func isOverLocalChrome(_ point: CGPoint?) -> Bool {
         guard let point else { return false }
@@ -468,8 +602,24 @@ final class ProxyCanvasView: NSView {
         return false
     }
 
+    /// 无边框 `.resizable` 窗口的四边与四角预留 6pt 给系统缩放指针，严禁在 `mouseMoved`/`cursorUpdate` 里用 `.arrow` 覆写。
+    private func isNearResizableBorder(_ point: CGPoint?) -> Bool {
+        guard let point, let window, window.styleMask.contains(.resizable), !trafficLightsView.isHidden else {
+            return false
+        }
+        let inset = Self.resizeBorderInset
+        return point.x <= inset || point.x >= bounds.width - inset
+            || point.y <= inset || point.y >= bounds.height - inset
+    }
+
     private func applyEffectiveCursor(at point: CGPoint?) {
+        if seamDrag != nil {
+            if NSApp.isActive { NSCursor.arrow.set() }
+            return
+        }
         guard mouseInside else { return }
+        if isNearResizableBorder(point) { return }
+        guard NSApp.isActive else { return }
         if isOverLocalChrome(point) {
             NSCursor.arrow.set()
         } else {
@@ -498,17 +648,29 @@ final class ProxyCanvasView: NSView {
         lastPointerInView = p
         if window?.isKeyWindow == true { focusIfAppropriate() }
         applyEffectiveCursor(at: p)
+        updateHoverPillVisibility(at: p)
+        if !isOverLocalChrome(p) {
+            let n = normalized(p)
+            onInput(.move(x: n.0, y: n.1))
+        }
     }
 
     override func mouseExited(with event: NSEvent) {
         mouseInside = false
         lastPointerInView = nil
         NSCursor.arrow.set()
+        if !hoverPill.isHidden {
+            updateHoverPillVisibility(at: CGPoint(x: -100, y: -100))
+        }
     }
 
     override func resetCursorRects() {
         super.resetCursorRects()
-        let activeRect = pictureFrame.width >= 16 && pictureFrame.height >= 16 ? pictureFrame : bounds
+        var activeRect = pictureFrame.width >= 16 && pictureFrame.height >= 16 ? pictureFrame : bounds
+        if window?.styleMask.contains(.resizable) == true, !trafficLightsView.isHidden,
+           activeRect.width > Self.resizeBorderInset * 3, activeRect.height > Self.resizeBorderInset * 3 {
+            activeRect = activeRect.insetBy(dx: Self.resizeBorderInset, dy: Self.resizeBorderInset)
+        }
         if let remoteCursor { addCursorRect(activeRect, cursor: remoteCursor) }
     }
 
@@ -563,6 +725,7 @@ final class ProxyCanvasView: NSView {
         }()
         // 先松开按着的键再盖（盖上之后就不发了）。
         if notice.form != nil, !wasHolding {
+            discardMarkedTextIfNeeded()
             closePopups()
             releasePressedKeys()
         }
@@ -682,21 +845,25 @@ final class ProxyCanvasView: NSView {
     }
 
     override func mouseDown(with event: NSEvent) {
+        discardMarkedTextIfNeeded()
         window?.makeFirstResponder(self)
         let p = convert(event.locationInWindow, from: nil)
         if isOverLocalChrome(p) {
             if !hoverPill.isHidden && hoverPill.frame.contains(p) {
-                window?.performDrag(with: event)
+                beginWindowMoveDrag(with: event)
             }
             return
         }
+        imeAnchorInView = p
         let rel = event.modifierFlags.intersection([.option, .command, .control, .shift])
         if !trafficLightsView.isHidden {
             if rel == .option {
-                window?.performDrag(with: event)
+                beginWindowMoveDrag(with: event)
                 return
             }
-            if p.y >= 0 && p.y <= 34 && p.x >= 90 && p.x <= bounds.width - 8 {
+            let titlebarDragMaxY = min(max(46, trafficLightsView.frame.maxY + 10), max(34, bounds.height * 0.25))
+            let titlebarDragMinX = max(84, trafficLightsView.frame.maxX + 4)
+            if p.y >= 0 && p.y <= titlebarDragMaxY && p.x >= titlebarDragMinX && p.x <= bounds.width - 8 {
                 pendingDragDown = event
                 pendingDragOrigin = p
                 return
@@ -706,21 +873,51 @@ final class ProxyCanvasView: NSView {
     }
 
     override func mouseDragged(with event: NSEvent) {
+        if seamDrag != nil {
+            updateSeamDrag(with: event)
+            return
+        }
         let p = convert(event.locationInWindow, from: nil)
         if let down = pendingDragDown, let origin = pendingDragOrigin {
             // 适当放宽到 8 pt，避免点击 Chrome 标签页时轻微手抖误判成拖窗。
             if hypot(p.x - origin.x, p.y - origin.y) >= 8 {
                 pendingDragDown = nil
                 pendingDragOrigin = nil
-                window?.performDrag(with: down)
+                beginWindowMoveDrag(with: down)
+                if seamDrag != nil { updateSeamDrag(with: event) }
             }
+            return
+        }
+        if pressedButtons.contains(0), let window, !holdsInput, seamDrag == nil,
+           !window.frame.contains(window.convertPoint(toScreen: event.locationInWindow)),
+           share.dragOut(from: self, event: event, released: { [weak self] in self?.pressedButtons.remove(0) != nil }) {
             return
         }
         let n = normalized(p)
         onInput(.move(x: n.0, y: n.1))
     }
 
+    // MARK: 文件拖进来
+
+    override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation { draggingUpdated(sender) }
+
+    override func draggingUpdated(_ sender: any NSDraggingInfo) -> NSDragOperation {
+        guard canControl, !holdsInput, RemoteShareDragIn.accepts(sender) else { return [] }
+        let n = normalized(convert(sender.draggingLocation, from: nil))
+        onInput(.move(x: n.0, y: n.1))
+        return .copy
+    }
+
+    override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
+        guard canControl, !holdsInput else { return false }
+        return share.drop(sender, at: normalized(convert(sender.draggingLocation, from: nil)))
+    }
+
     override func mouseUp(with event: NSEvent) {
+        if seamDrag != nil {
+            finishSeamDrag()
+            return
+        }
         if let down = pendingDragDown {
             pendingDragDown = nil
             pendingDragOrigin = nil
@@ -734,7 +931,447 @@ final class ProxyCanvasView: NSView {
         sendMouseButton(event, buttonRaw: 0, down: false)
     }
 
+    func handleWindowResignedKey() {
+        discardMarkedTextIfNeeded()
+        // 拖回跨屏接缝时系统通用控制（Universal Control）可能短暂抢走焦点，此时左键仍按着，绝不能取消归还拖拽。
+        if seamDrag != nil, (NSEvent.pressedMouseButtons & 1) != 0 {
+            return
+        }
+        cancelSeamDragIfNeeded()
+    }
+
+    func cancelSeamDragIfNeeded() {
+        stopSeamDragMonitors()
+        ProxySeamCursorHider.shared.setHidden(false)
+        guard let drag = seamDrag else { return }
+        seamDrag = nil
+        if drag.isPeeking {
+            sendReturnDrag("cancel")
+        }
+        if let proxyWin = window as? ProxyWindow {
+            proxyWin.allowsUnconstrainedSeamPlacement = false
+        }
+    }
+
+    private func startSeamDragMonitors() {
+        stopSeamDragMonitors()
+        seamDragGlobalMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDragged, .leftMouseUp]) { [weak self] event in
+            MainActor.assumeIsolated {
+                guard let self, self.seamDrag != nil else { return }
+                if event.type == .leftMouseUp {
+                    self.finishSeamDrag()
+                } else {
+                    self.updateSeamDrag(with: event)
+                }
+            }
+        }
+        seamDragWatchdog = Timer.scheduledTimer(withTimeInterval: 0.04, repeats: true) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self, self.seamDrag != nil else { return }
+                if (NSEvent.pressedMouseButtons & 1) == 0 {
+                    self.finishSeamDrag()
+                }
+            }
+        }
+    }
+
+    private func stopSeamDragMonitors() {
+        if let monitor = seamDragGlobalMonitor {
+            NSEvent.removeMonitor(monitor)
+            seamDragGlobalMonitor = nil
+        }
+        seamDragWatchdog?.invalidate()
+        seamDragWatchdog = nil
+    }
+
+    deinit {
+        if let monitor = seamDragGlobalMonitor {
+            NSEvent.removeMonitor(monitor)
+        }
+        seamDragWatchdog?.invalidate()
+    }
+
+    private func beginWindowMoveDrag(with event: NSEvent) {
+        guard let window else { return }
+        pillHideTimer?.invalidate()
+        pillHideTimer = nil
+        if !hoverPill.isHidden {
+            hoverPill.alphaValue = 0
+            hoverPill.isHidden = true
+        }
+        guard ProxyInteractionRules.windowDrag(isBorrowed: isBorrowed, hasSeam: seamConfig != nil) == .seam else {
+            window.performDrag(with: event)
+            return
+        }
+        let mouseNS = NSEvent.mouseLocation
+        let primaryHeight = NSScreen.screens.first?.frame.height ?? 0
+        let mouseCG = CGPoint(x: mouseNS.x, y: primaryHeight - mouseNS.y)
+        let winCG = CGRect(
+            x: window.frame.minX,
+            y: primaryHeight - window.frame.maxY,
+            width: window.frame.width,
+            height: window.frame.height
+        )
+        let grabOffset = CGPoint(
+            x: min(max(mouseCG.x - winCG.minX, 0), winCG.width),
+            y: min(max(mouseCG.y - winCG.minY, 0), winCG.height)
+        )
+        NSCursor.arrow.set()
+        seamDrag = SeamDragState(
+            startMouseScreen: mouseNS,
+            startWindowOrigin: window.frame.origin,
+            grabOffsetCG: grabOffset
+        )
+        startSeamDragMonitors()
+    }
+
+    private func sendReturnDrag(_ phase: String, projected: CGRect = .zero, cursorOnHome: CGPoint? = nil) {
+        onSeamReturnDrag(.init(phase: phase, projectedFrameOnHome: projected,
+                               sequence: returnDragSequence.next(), cursorOnHome: cursorOnHome))
+    }
+
+    private func updateSeamDrag(with event: NSEvent) {
+        guard var drag = seamDrag,
+              let window,
+              let cfg = seamConfig,
+              let edge = cfg.bridgedEdge,
+              let seamCG = cfg.seamScreenCGFrame,
+              let peerSize = cfg.peerScreenSize,
+              let primaryHeight = NSScreen.screens.first?.frame.height,
+              primaryHeight > 0 else { return }
+
+        let mouseNS = NSEvent.mouseLocation
+        let mouseCG = CGPoint(x: mouseNS.x, y: primaryHeight - mouseNS.y)
+        let offset = CGFloat(cfg.alignmentOffset ?? 0)
+        let step = Self.stepVirtualCursor(
+            isOnPeer: &drag.isCursorOnPeer,
+            localVirtualCG: &drag.localVirtualCG,
+            mouseCG: mouseCG,
+            deltaCG: CGPoint(x: event.deltaX, y: event.deltaY),
+            localScreen: seamCG,
+            peerSize: peerSize,
+            edge: edge,
+            offset: offset
+        )
+        drag.edgePush = step.edgePush
+        ProxySeamCursorHider.shared.setHidden(drag.isCursorOnPeer)
+
+        let candidateCG: CGRect
+        let targetOrigin: NSPoint
+        if let reentry = step.reenteredLocalAt {
+            Self.warpCursor(toGlobalCG: reentry)
+            targetOrigin = NSPoint(
+                x: (reentry.x - drag.grabOffsetCG.x).rounded(),
+                y: (primaryHeight - (reentry.y - drag.grabOffsetCG.y + window.frame.height)).rounded()
+            )
+            candidateCG = CGRect(
+                x: targetOrigin.x,
+                y: primaryHeight - (targetOrigin.y + window.frame.height),
+                width: window.frame.width,
+                height: window.frame.height
+            )
+            drag.startMouseScreen = NSPoint(x: reentry.x, y: primaryHeight - reentry.y)
+            drag.startWindowOrigin = targetOrigin
+        } else if drag.isCursorOnPeer {
+            candidateCG = CGRect(
+                x: (drag.localVirtualCG.x - drag.grabOffsetCG.x).rounded(),
+                y: (drag.localVirtualCG.y - drag.grabOffsetCG.y).rounded(),
+                width: window.frame.width,
+                height: window.frame.height
+            )
+            targetOrigin = NSPoint(x: candidateCG.minX, y: (primaryHeight - candidateCG.maxY).rounded())
+        } else {
+            let dx = mouseNS.x - drag.startMouseScreen.x
+            let dy = mouseNS.y - drag.startMouseScreen.y
+            targetOrigin = NSPoint(
+                x: (drag.startWindowOrigin.x + dx).rounded(),
+                y: (drag.startWindowOrigin.y + dy).rounded()
+            )
+            candidateCG = CGRect(
+                x: targetOrigin.x,
+                y: primaryHeight - (targetOrigin.y + window.frame.height),
+                width: window.frame.width,
+                height: window.frame.height
+            )
+        }
+
+        let overhang = Self.seamOverhang(of: candidateCG, beyond: seamCG, edge: edge)
+        let overlaps = Self.overlapsSeamSpan(windowCG: candidateCG, localScreen: seamCG, peerSize: peerSize, edge: edge, offset: offset)
+        let wantUnconstrained = overhang > 0 && overlaps
+
+        if let proxyWin = window as? ProxyWindow,
+           proxyWin.allowsUnconstrainedSeamPlacement != wantUnconstrained {
+            proxyWin.allowsUnconstrainedSeamPlacement = wantUnconstrained
+        }
+        if window.frame.origin != targetOrigin {
+            window.setFrameOrigin(targetOrigin)
+        }
+
+        if overhang > 2 && overlaps {
+            let now = ContinuousClock.now
+            if !drag.isPeeking || drag.lastPeekSentAt == nil || (now - drag.lastPeekSentAt!) >= .milliseconds(4) {
+                drag.isPeeking = true
+                drag.lastPeekSentAt = now
+                let projected = Self.projectToPeer(windowCG: candidateCG, localScreen: seamCG, peerSize: peerSize, edge: edge, offset: offset)
+                let cursorOnHome: CGPoint? = drag.isCursorOnPeer
+                    ? CGPoint(x: projected.minX + drag.grabOffsetCG.x, y: projected.minY + drag.grabOffsetCG.y)
+                    : nil
+                sendReturnDrag("peek", projected: projected, cursorOnHome: cursorOnHome)
+            }
+        } else if drag.isPeeking {
+            drag.isPeeking = false
+            sendReturnDrag("cancel")
+        }
+        seamDrag = drag
+    }
+
+    private func finishSeamDrag() {
+        stopSeamDragMonitors()
+        ProxySeamCursorHider.shared.setHidden(false)
+        guard let drag = seamDrag else { return }
+        seamDrag = nil
+        guard let window,
+              let cfg = seamConfig,
+              let edge = cfg.bridgedEdge,
+              let seamCG = cfg.seamScreenCGFrame,
+              let peerSize = cfg.peerScreenSize,
+              let primaryHeight = NSScreen.screens.first?.frame.height,
+              primaryHeight > 0 else { return }
+
+        let currentNS = window.frame
+        let currentCG: CGRect = if drag.isCursorOnPeer {
+            CGRect(
+                x: drag.localVirtualCG.x - drag.grabOffsetCG.x,
+                y: drag.localVirtualCG.y - drag.grabOffsetCG.y,
+                width: currentNS.width,
+                height: currentNS.height
+            )
+        } else {
+            CGRect(
+                x: currentNS.minX,
+                y: primaryHeight - currentNS.maxY,
+                width: currentNS.width,
+                height: currentNS.height
+            )
+        }
+        let offset = CGFloat(cfg.alignmentOffset ?? 0)
+        let overhang = Self.seamOverhang(of: currentCG, beyond: seamCG, edge: edge)
+        let overlaps = Self.overlapsSeamSpan(windowCG: currentCG, localScreen: seamCG, peerSize: peerSize, edge: edge, offset: offset)
+        let span = (edge == "left" || edge == "right") ? currentCG.width : currentCG.height
+        let neededOverhang = max(40, min(180, span * 0.35))
+        let shouldCommit = overlaps && (overhang >= neededOverhang || drag.edgePush >= 48)
+
+        let mouseNS = NSEvent.mouseLocation
+        let mouseCG = CGPoint(x: mouseNS.x, y: primaryHeight - mouseNS.y)
+
+        if shouldCommit {
+            let projected = Self.projectToPeer(windowCG: currentCG, localScreen: seamCG, peerSize: peerSize, edge: edge, offset: offset)
+            let cursorOnHome: CGPoint? = drag.isCursorOnPeer
+                ? CGPoint(x: projected.minX + drag.grabOffsetCG.x, y: projected.minY + drag.grabOffsetCG.y)
+                : nil
+            sendReturnDrag("commit", projected: projected, cursorOnHome: cursorOnHome)
+            window.alphaValue = 0
+            return
+        }
+
+        if let escape = Self.hotZoneEscapePoint(mouseCG: mouseCG, localScreen: seamCG, edge: edge) {
+            Self.warpCursor(toGlobalCG: escape)
+        }
+
+        if drag.isPeeking {
+            sendReturnDrag("cancel")
+        }
+        if let proxyWin = window as? ProxyWindow {
+            proxyWin.allowsUnconstrainedSeamPlacement = false
+        }
+        if overhang > 0, let visCG = cfg.seamVisibleCGFrame {
+            var clampedCG = currentCG
+            if clampedCG.maxX > visCG.maxX { clampedCG.origin.x = visCG.maxX - clampedCG.width }
+            if clampedCG.minX < visCG.minX { clampedCG.origin.x = visCG.minX }
+            if clampedCG.maxY > visCG.maxY { clampedCG.origin.y = visCG.maxY - clampedCG.height }
+            if clampedCG.minY < visCG.minY { clampedCG.origin.y = visCG.minY }
+            if let snapNS = ProxyWindowController.cgToAppKit(clampedCG) {
+                NSAnimationContext.runAnimationGroup { ctx in
+                    ctx.duration = 0.16
+                    ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
+                    window.animator().setFrame(snapNS, display: true)
+                }
+            }
+        }
+        if window.alphaValue > 0.05 {
+            if !window.isKeyWindow {
+                window.makeKeyAndOrderFront(nil)
+            }
+            focusIfAppropriate()
+            setWindowActive(true)
+        }
+    }
+
+    private static func warpCursor(toGlobalCG point: CGPoint) {
+        CGEventSource(stateID: .combinedSessionState)?.localEventsSuppressionInterval = 0
+        CGWarpMouseCursorPosition(point)
+        CGAssociateMouseAndMouseCursorPosition(1)
+    }
+
+    private static func peerVirtualRect(localScreen: CGRect, peerSize: CGSize, edge: String, offset: CGFloat) -> CGRect {
+        switch edge {
+        case "right": CGRect(x: localScreen.maxX, y: localScreen.minY + offset, width: peerSize.width, height: peerSize.height)
+        case "left": CGRect(x: localScreen.minX - peerSize.width, y: localScreen.minY + offset, width: peerSize.width, height: peerSize.height)
+        case "bottom": CGRect(x: localScreen.minX + offset, y: localScreen.maxY, width: peerSize.width, height: peerSize.height)
+        case "top": CGRect(x: localScreen.minX + offset, y: localScreen.minY - peerSize.height, width: peerSize.width, height: peerSize.height)
+        default: localScreen
+        }
+    }
+
+    private static func outwardPush(of point: CGPoint, beyond screen: CGRect, edge: String) -> CGFloat {
+        switch edge {
+        case "right": point.x - screen.maxX
+        case "left": screen.minX - point.x
+        case "bottom": point.y - screen.maxY
+        case "top": screen.minY - point.y
+        default: 0
+        }
+    }
+
+    private static func isPinnedAtEdge(mouseCG: CGPoint, localScreen: CGRect, edge: String, tolerance: CGFloat = 2.5) -> Bool {
+        switch edge {
+        case "right": mouseCG.x >= localScreen.maxX - tolerance
+        case "left": mouseCG.x <= localScreen.minX + tolerance
+        case "bottom": mouseCG.y >= localScreen.maxY - tolerance
+        case "top": mouseCG.y <= localScreen.minY + tolerance
+        default: false
+        }
+    }
+
+    private static func hotZoneEscapePoint(mouseCG: CGPoint, localScreen: CGRect, edge: String, clearance: CGFloat = 8) -> CGPoint? {
+        guard isPinnedAtEdge(mouseCG: mouseCG, localScreen: localScreen, edge: edge, tolerance: 3) else { return nil }
+        let safe = localScreen.insetBy(dx: 4, dy: 4)
+        switch edge {
+        case "right": return CGPoint(x: localScreen.maxX - clearance, y: min(max(mouseCG.y, safe.minY), safe.maxY))
+        case "left": return CGPoint(x: localScreen.minX + clearance, y: min(max(mouseCG.y, safe.minY), safe.maxY))
+        case "bottom": return CGPoint(x: min(max(mouseCG.x, safe.minX), safe.maxX), y: localScreen.maxY - clearance)
+        case "top": return CGPoint(x: min(max(mouseCG.x, safe.minX), safe.maxX), y: localScreen.minY + clearance)
+        default: return nil
+        }
+    }
+
+    private static func stepVirtualCursor(isOnPeer: inout Bool,
+                                          localVirtualCG: inout CGPoint,
+                                          mouseCG: CGPoint,
+                                          deltaCG: CGPoint,
+                                          localScreen: CGRect,
+                                          peerSize: CGSize,
+                                          edge: String,
+                                          offset: CGFloat) -> (edgePush: CGFloat, reenteredLocalAt: CGPoint?) {
+        let peerRect = peerVirtualRect(localScreen: localScreen, peerSize: peerSize, edge: edge, offset: offset)
+        func clampOnPeer(_ raw: CGPoint) -> CGPoint {
+            var p = raw
+            switch edge {
+            case "right":
+                p.x = min(p.x, peerRect.maxX - 4)
+                p.y = min(max(p.y, peerRect.minY + 2), peerRect.maxY - 2)
+            case "left":
+                p.x = max(p.x, peerRect.minX + 4)
+                p.y = min(max(p.y, peerRect.minY + 2), peerRect.maxY - 2)
+            case "bottom":
+                p.y = min(p.y, peerRect.maxY - 4)
+                p.x = min(max(p.x, peerRect.minX + 2), peerRect.maxX - 2)
+            case "top":
+                p.y = max(p.y, peerRect.minY + 4)
+                p.x = min(max(p.x, peerRect.minX + 2), peerRect.maxX - 2)
+            default:
+                break
+            }
+            return p
+        }
+
+        let deltaOut: CGFloat = switch edge {
+        case "right": deltaCG.x
+        case "left": -deltaCG.x
+        case "bottom": deltaCG.y
+        case "top": -deltaCG.y
+        default: 0
+        }
+
+        if !isOnPeer {
+            guard isPinnedAtEdge(mouseCG: mouseCG, localScreen: localScreen, edge: edge), deltaOut > 0 else {
+                return (0, nil)
+            }
+            let entry: CGPoint = switch edge {
+            case "right": CGPoint(x: localScreen.maxX + deltaCG.x, y: mouseCG.y)
+            case "left": CGPoint(x: localScreen.minX + deltaCG.x, y: mouseCG.y)
+            case "bottom": CGPoint(x: mouseCG.x, y: localScreen.maxY + deltaCG.y)
+            case "top": CGPoint(x: mouseCG.x, y: localScreen.minY + deltaCG.y)
+            default: mouseCG
+            }
+            let clamped = clampOnPeer(entry)
+            isOnPeer = true
+            localVirtualCG = clamped
+            return (max(0, outwardPush(of: clamped, beyond: localScreen, edge: edge)), nil)
+        }
+
+        let nextRaw = CGPoint(x: localVirtualCG.x + deltaCG.x, y: localVirtualCG.y + deltaCG.y)
+        if outwardPush(of: nextRaw, beyond: localScreen, edge: edge) <= 0 {
+            let reentry: CGPoint = switch edge {
+            case "right": CGPoint(x: localScreen.maxX - 6, y: min(max(nextRaw.y, localScreen.minY + 6), localScreen.maxY - 6))
+            case "left": CGPoint(x: localScreen.minX + 6, y: min(max(nextRaw.y, localScreen.minY + 6), localScreen.maxY - 6))
+            case "bottom": CGPoint(x: min(max(nextRaw.x, localScreen.minX + 6), localScreen.maxX - 6), y: localScreen.maxY - 6)
+            case "top": CGPoint(x: min(max(nextRaw.x, localScreen.minX + 6), localScreen.maxX - 6), y: localScreen.minY + 6)
+            default: mouseCG
+            }
+            isOnPeer = false
+            localVirtualCG = .zero
+            return (0, reentry)
+        }
+
+        let clamped = clampOnPeer(nextRaw)
+        localVirtualCG = clamped
+        return (max(0, outwardPush(of: clamped, beyond: localScreen, edge: edge)), nil)
+    }
+
+    private static func seamOverhang(of frame: CGRect, beyond screen: CGRect, edge: String) -> CGFloat {
+        switch edge {
+        case "right": return max(0, frame.maxX - screen.maxX)
+        case "left": return max(0, screen.minX - frame.minX)
+        case "bottom": return max(0, frame.maxY - screen.maxY)
+        case "top": return max(0, screen.minY - frame.minY)
+        default: return 0
+        }
+    }
+
+    private static func overlapsSeamSpan(windowCG: CGRect, localScreen: CGRect, peerSize: CGSize, edge: String, offset: CGFloat) -> Bool {
+        if edge == "left" || edge == "right" {
+            let seamMinY = max(localScreen.minY, localScreen.minY + offset)
+            let seamMaxY = min(localScreen.maxY, localScreen.minY + offset + peerSize.height)
+            guard seamMaxY > seamMinY else { return false }
+            return min(windowCG.maxY, seamMaxY) > max(windowCG.minY, seamMinY)
+        } else {
+            let seamMinX = max(localScreen.minX, localScreen.minX + offset)
+            let seamMaxX = min(localScreen.maxX, localScreen.minX + offset + peerSize.width)
+            guard seamMaxX > seamMinX else { return false }
+            return min(windowCG.maxX, seamMaxX) > max(windowCG.minX, seamMinX)
+        }
+    }
+
+    private static func projectToPeer(windowCG: CGRect, localScreen: CGRect, peerSize: CGSize, edge: String, offset: CGFloat) -> CGRect {
+        let origin: CGPoint
+        switch edge {
+        case "right":
+            origin = CGPoint(x: windowCG.minX - localScreen.maxX, y: (windowCG.minY - localScreen.minY) - offset)
+        case "left":
+            origin = CGPoint(x: peerSize.width + (windowCG.minX - localScreen.minX), y: (windowCG.minY - localScreen.minY) - offset)
+        case "bottom":
+            origin = CGPoint(x: (windowCG.minX - localScreen.minX) - offset, y: windowCG.minY - localScreen.maxY)
+        case "top":
+            origin = CGPoint(x: (windowCG.minX - localScreen.minX) - offset, y: peerSize.height + (windowCG.minY - localScreen.minY))
+        default:
+            origin = .zero
+        }
+        return CGRect(origin: origin, size: windowCG.size)
+    }
+
     override func rightMouseDown(with event: NSEvent) {
+        discardMarkedTextIfNeeded()
         window?.makeFirstResponder(self)
         sendMouseButton(event, buttonRaw: 1, down: true)
     }
@@ -756,6 +1393,7 @@ final class ProxyCanvasView: NSView {
     private func sendMouseButton(_ event: NSEvent, at point: CGPoint, buttonRaw: UInt8, down: Bool) {
         let n = normalized(point)
         if down { pressedButtons.insert(buttonRaw) } else { pressedButtons.remove(buttonRaw) }
+        if buttonRaw == 0 { share.reset() }
         onInput(.button(buttonRaw: buttonRaw, down: down,
                         clickCount: UInt8(clamping: max(1, event.clickCount)),
                         x: n.0, y: n.1, modifiersRaw: Self.mapModifiers(event.modifierFlags)))
@@ -797,15 +1435,85 @@ final class ProxyCanvasView: NSView {
                         momentumRaw: momRaw, timestampNanos: tsNanos))
     }
 
+    private static let unmarkedIMEBypassKeyCodes: Set<UInt16> = [
+        36, 76,             // Return, Keypad Enter
+        48,                 // Tab
+        51, 117,            // Backspace, Forward Delete
+        53,                 // Escape
+        114,                // Help / Insert
+        115, 119, 116, 121, // Home, End, PageUp, PageDown
+        123, 124, 125, 126, // Left, Right, Down, Up
+        122, 120, 99, 118, 96, 97, 98, 100, 101, 109, 103, 111, // F1–F12
+        105, 107, 113, 106, 64, 79, 80, 90,                     // F13–F20
+    ]
+
+    private static func bypassesIMEWhenUnmarked(keyCode: UInt16) -> Bool {
+        unmarkedIMEBypassKeyCodes.contains(keyCode)
+    }
+
+    private static func shouldSendCommittedTextAsRawKey(_ text: String, event: NSEvent) -> Bool {
+        guard !event.modifierFlags.contains(.option),
+              text.utf8.count == 1,
+              let ascii = text.utf8.first,
+              ascii >= 0x20, ascii <= 0x7E,
+              text == event.characters else {
+            return false
+        }
+        return true
+    }
+
+    private func sendRawKeyDown(_ event: NSEvent) {
+        pressedKeys.insert(event.keyCode)
+        onInput(.key(code: event.keyCode, down: true, modifiersRaw: Self.mapModifiers(event.modifierFlags)))
+    }
+
     override func keyDown(with event: NSEvent) {
         guard canControl, !holdsInput else { return }
         let rel = event.modifierFlags.intersection([.command, .option, .control, .shift])
         if rel == .command && event.keyCode == 9 && !event.isARepeat { // ⌘V
+            discardMarkedTextIfNeeded()
             onPaste()
             return
         }
-        pressedKeys.insert(event.keyCode)
-        onInput(.key(code: event.keyCode, down: true, modifiersRaw: Self.mapModifiers(event.modifierFlags)))
+        if !hasMarkedText(),
+           event.modifierFlags.contains(.command)
+            || event.modifierFlags.contains(.control)
+            || Self.bypassesIMEWhenUnmarked(keyCode: event.keyCode) {
+            sendRawKeyDown(event)
+            return
+        }
+        if ProxyInteractionRules.forwardsRepeatDirectly(isARepeat: event.isARepeat, hasMarkedText: hasMarkedText(),
+                                                        sentRawOnPress: pressedKeys.contains(event.keyCode)) {
+            sendRawKeyDown(event)
+            return
+        }
+
+        isHandlingKeyDown = true
+        hadMarkedTextBeforeKey = hasMarkedText()
+        didMutateMarkedTextInKey = false
+        didInvokeDoCommandInKey = false
+        insertedTextsInKey.removeAll(keepingCapacity: true)
+        let handled = inputContext?.handleEvent(event) ?? false
+        isHandlingKeyDown = false
+
+        if didMutateMarkedTextInKey || hasMarkedText() || hadMarkedTextBeforeKey {
+            for text in insertedTextsInKey where !text.isEmpty {
+                onInput(.text(text))
+            }
+            return
+        }
+        if !insertedTextsInKey.isEmpty {
+            let committed = insertedTextsInKey.joined()
+            if Self.shouldSendCommittedTextAsRawKey(committed, event: event) {
+                sendRawKeyDown(event)
+            } else if !committed.isEmpty {
+                onInput(.text(committed))
+            }
+            return
+        }
+        if !handled || didInvokeDoCommandInKey {
+            sendRawKeyDown(event)
+        }
     }
 
     override func keyUp(with event: NSEvent) {
@@ -841,6 +1549,7 @@ final class ProxyCanvasView: NSView {
         // ⌘Q 退出此远端 App 代理进程；⌘M 最小化；⌘H 隐藏；多窗口打开时 ⌘`/⌘~ 同 App 内切窗。
         // ⌘W 在可控时直接透传给远端 App（用于关闭浏览器/编辑器标签页，远端单窗关闭后会经拓扑/流同步自动收掉本机代理窗）；只读旁观时才本地关窗。
         if rel == .command && event.keyCode == 12 { // ⌘Q
+            discardMarkedTextIfNeeded()
             releasePressedKeys()
             NSApp.terminate(nil)
             return true
@@ -855,22 +1564,119 @@ final class ProxyCanvasView: NSView {
             }
         }
         if rel == .command && event.keyCode == 46 { // ⌘M
+            discardMarkedTextIfNeeded()
             releasePressedKeys()
             window?.miniaturize(nil)
             return true
         }
         if rel == .command && event.keyCode == 4 { // ⌘H
+            discardMarkedTextIfNeeded()
             releasePressedKeys()
             NSApp.hide(nil)
             return true
         }
+        if hasMarkedText() {
+            if event.modifierFlags.contains(.command) {
+                discardMarkedTextIfNeeded()
+            } else {
+                // 输入法组字期间放行 ⌃N / ⌃P 等非 ⌘ 组合键给 `keyDown` → `NSTextInputContext` 处理。
+                return false
+            }
+        }
+        guard event.modifierFlags.contains(.command) || event.modifierFlags.contains(.control) else {
+            return false
+        }
         guard canControl else { return super.performKeyEquivalent(with: event) }
-        keyDown(with: event)
+        if rel == .command && event.keyCode == 9 && !event.isARepeat { // ⌘V
+            onPaste()
+            return true
+        }
+        sendRawKeyDown(event)
         if event.modifierFlags.contains(.command), pressedKeys.contains(event.keyCode) {
             pressedKeys.remove(event.keyCode)
             onInput(.key(code: event.keyCode, down: false, modifiersRaw: Self.mapModifiers(event.modifierFlags)))
         }
         return true
+    }
+
+    // MARK: - NSTextInputClient 内部实现（在代理窗口所在 Mac 上原生调用该设备输入法，上屏文字直注远端）
+
+    private static func plainString(from input: Any) -> String {
+        if let str = input as? String { return str }
+        if let attr = input as? NSAttributedString { return attr.string }
+        return ""
+    }
+
+    override func doCommand(by selector: Selector) {
+        if isHandlingKeyDown {
+            didInvokeDoCommandInKey = true
+        }
+    }
+
+    fileprivate func handleInsertText(_ string: Any, replacementRange: NSRange) {
+        let str = Self.plainString(from: string)
+        handleUnmarkText()
+        if isHandlingKeyDown {
+            if !str.isEmpty { insertedTextsInKey.append(str) }
+        } else if canControl, !holdsInput, !str.isEmpty {
+            // 异步上屏（例如 ⌃⌘Space 表情面板或语音听写）直接以 Unicode 注入远端窗口。
+            onInput(.text(str))
+        }
+    }
+
+    fileprivate func handleSetMarkedText(_ string: Any, selectedRange: NSRange, replacementRange: NSRange) {
+        let str = Self.plainString(from: string)
+        markedTextStorage = str
+        markedSelectedRange = str.isEmpty ? NSRange(location: 0, length: 0) : selectedRange
+        didMutateMarkedTextInKey = true
+        updateIMEPreeditOverlay()
+    }
+
+    fileprivate func handleUnmarkText() {
+        if !markedTextStorage.isEmpty {
+            didMutateMarkedTextInKey = true
+        }
+        markedTextStorage = ""
+        markedSelectedRange = NSRange(location: 0, length: 0)
+        imePreeditPill.isHidden = true
+    }
+
+    fileprivate func handleSelectedRange() -> NSRange {
+        markedTextStorage.isEmpty ? NSRange(location: 0, length: 0) : markedSelectedRange
+    }
+
+    fileprivate func handleMarkedRange() -> NSRange {
+        guard !markedTextStorage.isEmpty else { return NSRange(location: NSNotFound, length: 0) }
+        return NSRange(location: 0, length: (markedTextStorage as NSString).length)
+    }
+
+    fileprivate func handleHasMarkedText() -> Bool {
+        !markedTextStorage.isEmpty
+    }
+
+    fileprivate func handleAttributedSubstring(forProposedRange range: NSRange, actualRange: NSRangePointer?) -> NSAttributedString? {
+        guard !markedTextStorage.isEmpty, range.location != NSNotFound else { return nil }
+        let ns = markedTextStorage as NSString
+        let total = ns.length
+        let start = min(max(0, range.location), total)
+        let len = min(max(0, range.length), total - start)
+        let clamped = NSRange(location: start, length: len)
+        actualRange?.pointee = clamped
+        guard clamped.length > 0 else { return nil }
+        return NSAttributedString(string: ns.substring(with: clamped))
+    }
+
+    fileprivate func handleFirstRect(forCharacterRange range: NSRange, actualRange: NSRangePointer?) -> NSRect {
+        let viewRect: NSRect
+        if !imePreeditPill.isHidden {
+            viewRect = imePreeditPill.frame
+        } else {
+            let anchor = effectiveIMEAnchor()
+            viewRect = NSRect(x: anchor.x, y: anchor.y, width: 2, height: 20)
+        }
+        guard let window else { return viewRect }
+        let winRect = convert(viewRect, to: nil)
+        return window.convertToScreen(winRect)
     }
 
     func releasePressedKeys() {
@@ -880,5 +1686,98 @@ final class ProxyCanvasView: NSView {
             onInput(.button(buttonRaw: btn, down: false, clickCount: 1, x: 0.5, y: 0.5, modifiersRaw: 0))
         }
         pressedButtons.removeAll()
+    }
+}
+
+extension ProxyCanvasView: @MainActor NSTextInputClient {
+    func insertText(_ string: Any, replacementRange: NSRange) {
+        handleInsertText(string, replacementRange: replacementRange)
+    }
+
+    func setMarkedText(_ string: Any, selectedRange: NSRange, replacementRange: NSRange) {
+        handleSetMarkedText(string, selectedRange: selectedRange, replacementRange: replacementRange)
+    }
+
+    func unmarkText() {
+        handleUnmarkText()
+    }
+
+    func selectedRange() -> NSRange {
+        handleSelectedRange()
+    }
+
+    func markedRange() -> NSRange {
+        handleMarkedRange()
+    }
+
+    func hasMarkedText() -> Bool {
+        handleHasMarkedText()
+    }
+
+    func attributedSubstring(forProposedRange range: NSRange, actualRange: NSRangePointer?) -> NSAttributedString? {
+        handleAttributedSubstring(forProposedRange: range, actualRange: actualRange)
+    }
+
+    func validAttributesForMarkedText() -> [NSAttributedString.Key] {
+        [.underlineStyle, .underlineColor, .foregroundColor, .backgroundColor]
+    }
+
+    func firstRect(forCharacterRange range: NSRange, actualRange: NSRangePointer?) -> NSRect {
+        handleFirstRect(forCharacterRange: range, actualRange: actualRange)
+    }
+
+    func characterIndex(for point: NSPoint) -> Int {
+        0
+    }
+}
+
+private typealias ProxyCGSConnectionID = UInt32
+@_silgen_name("CGSMainConnectionID")
+private func ProxyCGSMainConnectionID() -> ProxyCGSConnectionID
+@_silgen_name("CGSSetConnectionProperty")
+private func ProxyCGSSetConnectionProperty(
+    _ cid: ProxyCGSConnectionID,
+    _ targetCID: ProxyCGSConnectionID,
+    _ key: CFString,
+    _ value: CFTypeRef
+) -> CGError
+
+/// 跨屏归还拖拽越过本机屏幕边缘进入源 Mac 时，平衡地全局隐藏本机卡在边框的指针（不依赖 `NSApp.isActive`），并带左键松开看门狗防止指针永久隐藏。
+@MainActor
+final class ProxySeamCursorHider {
+    static let shared = ProxySeamCursorHider()
+
+    private var enabledBackgroundCursor = false
+    private var isHidden = false
+    private var watchdog: Timer?
+
+    private init() {}
+
+    func setHidden(_ shouldHide: Bool) {
+        let effective = shouldHide && (NSEvent.pressedMouseButtons & 1) != 0
+        guard effective != isHidden else { return }
+        if effective {
+            if !enabledBackgroundCursor {
+                enabledBackgroundCursor = true
+                let cid = ProxyCGSMainConnectionID()
+                _ = ProxyCGSSetConnectionProperty(cid, cid, "SetsCursorInBackground" as CFString, kCFBooleanTrue)
+            }
+            isHidden = true
+            CGDisplayHideCursor(CGMainDisplayID())
+            watchdog?.invalidate()
+            watchdog = Timer.scheduledTimer(withTimeInterval: 0.06, repeats: true) { [weak self] _ in
+                Task { @MainActor [weak self] in
+                    guard let self, self.isHidden else { return }
+                    if (NSEvent.pressedMouseButtons & 1) == 0 {
+                        self.setHidden(false)
+                    }
+                }
+            }
+        } else {
+            isHidden = false
+            watchdog?.invalidate()
+            watchdog = nil
+            CGDisplayShowCursor(CGMainDisplayID())
+        }
     }
 }

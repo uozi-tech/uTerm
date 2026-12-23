@@ -38,6 +38,7 @@ nonisolated struct RemoteLANTarget: Sendable {
     let endpoint: NWEndpoint
     let expectedPeer: RemotePeer?
     var preferWired = false
+    var wiredEndpoint: NWEndpoint?
 }
 
 /// 一条路跑一次的结果。不含 IP 地址。
@@ -219,7 +220,8 @@ struct RemoteLANProbe {
                                      expectedPeer: target.expectedPeer)
         // 只量路，不用雷电 RDMA：声明了的话 Mac 会把 RDMA 从正在用的那条连接交给它，打断进行中的文件传输。
         client.participatesInRDMA = false
-        client.updateRoutes(endpoint: target.endpoint, preferWiredLocalNetwork: target.preferWired, internetDialer: nil)
+        client.updateRoutes(endpoint: target.endpoint, preferWiredLocalNetwork: target.preferWired,
+                            wiredEndpoint: target.wiredEndpoint, internetDialer: nil)
         defer { client.disconnect() }
         let started = DispatchTime.now()
         let connecting = Task { await client.connect() }

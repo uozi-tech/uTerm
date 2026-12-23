@@ -528,9 +528,8 @@ final class RemoteWindowWallPanel: NSPanel {
             if let window = model.windows.first(where: { $0.id == id }) { finish(window, inNewWindow: inNewWindow) }
         case .app(let id):
             guard let app = model.content.apps.first(where: { $0.id == id }) else { return }
-            // 换进正在看的这扇窗口、又用着「独立键鼠」时，不让 App 成为那台 Mac 的当前 App。
-            let staysInBackground = actions.current != nil && !inNewWindow
-                && UserDefaults.standard.object(forKey: DefaultsKey.remoteDesktopWindowIndependentInput) as? Bool ?? true
+            // 用着「独立键鼠」时，不让 App 成为那台 Mac 的当前 App。
+            let staysInBackground = RemoteWindowProxyHub.prefersIndependentInput()
             launchTask = Task { [weak self, launcher = model.launcher] in
                 guard let window = await launcher.launch(app, activate: !staysInBackground), !Task.isCancelled else { return }
                 self?.finish(window, inNewWindow: inNewWindow)

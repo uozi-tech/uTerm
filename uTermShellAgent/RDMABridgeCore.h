@@ -129,6 +129,19 @@ UTermRDMASessionRef _Nullable uterm_rdma_session_prepare(const char *_Nullable p
                                                          char *_Nullable err_buf,
                                                          size_t err_len);
 
+typedef enum {
+    /// 控制线程已经报错（对端消失、拔线、收发出错）或会话已关闭：再也用不了。
+    UTERM_RDMA_SESSION_DEAD = -1,
+    /// 还没和对端探活成功。
+    UTERM_RDMA_SESSION_NEGOTIATING = 0,
+    UTERM_RDMA_SESSION_CONNECTED = 1,
+} UTermRDMASessionState;
+
+UTermRDMASessionState uterm_rdma_session_state(UTermRDMASessionRef _Nonnull session);
+
+/// Returns true when the connected peer negotiated full-duplex bidirectional QP0/QP1 support.
+bool uterm_rdma_session_supports_full_duplex(UTermRDMASessionRef _Nonnull session);
+
 /// Transitions the QPs through RTR -> RTS using GID[0] and starts the QP0 control thread (heartbeat + idle-aware polling).
 /// Sender additionally runs a QP0 PING/PONG probe (up to probe_timeout_ms); a peer speaking an older wire version
 /// fails the probe with -EPROTONOSUPPORT so both sides fall back cleanly.
@@ -155,6 +168,11 @@ int uterm_rdma_session_receive_frame(UTermRDMASessionRef _Nonnull session,
                                      UTermRDMAFrameReceiveResult *_Nonnull out_frame,
                                      char *_Nullable err_buf,
                                      size_t err_len);
+
+/// 收帧 / 收输入的人走了、会话还活着（全双工会话上另一个方向还在用）：让它还等着的调用马上以「超时」返回，
+/// 扔掉留给它的。不这么做，下一位接上时它的头一帧会被旧的调用拿走。
+void uterm_rdma_session_reset_frame_reader(UTermRDMASessionRef _Nonnull session);
+void uterm_rdma_session_reset_input_reader(UTermRDMASessionRef _Nonnull session);
 
 /// Wakes a sleeping poll thread immediately (called on rdmaWake control message or local TX start).
 void uterm_rdma_session_wake(UTermRDMASessionRef _Nonnull session);
@@ -215,8 +233,15 @@ typedef struct {
     char sha256_hex[65];
 } UTermRDMABulkResult;
 
-/// Stage 1 of QP2 bulk receive: acquires QP2 bulk lane, dups `fd`, and pre-posts initial 1 MiB RX slots
-/// BEFORE the peer starts sending. Returns 0 on success (-EBUSY if QP2 is busy).
+/// QP2 是两条独立的道：本机收、本机发，各自一次跑一个传输，可以同时跑。同方向上再来的排队（按文件大小最多 50 ms…5 s），
+/// 等不到返回 -EBUSY，由上层改走别的路。
+///
+/// 一个传输失败不等于 QP2 坏了：打不开文件、写盘出错、被取消、对端没来，两端会对账，之后照常能用。
+/// 失败之后用这个函数区分：true = 只是这一次没成，false = QP2 停用了（或对端版本不支持），这条会话上别再试。
+bool uterm_rdma_bulk_is_usable(UTermRDMASessionRef _Nonnull session);
+
+/// 接收第一步：占住接收道、dup `fd`、预挂 1 MiB 接收并给对端授信。必须在让对端开始发之前调。
+/// `out_token` 是这个传输的令牌，要交给对端传给 `uterm_rdma_bulk_send_fd`。
 int uterm_rdma_bulk_prepare_receive(UTermRDMASessionRef _Nonnull session,
                                     int fd,
                                     uint64_t offset,
@@ -225,10 +250,8 @@ int uterm_rdma_bulk_prepare_receive(UTermRDMASessionRef _Nonnull session,
                                     char *_Nullable err_buf,
                                     size_t err_len);
 
-/// Stage 2 of QP2 bulk receive: receives all chunks, pwrites them to the dup'd fd, computes the chunked SHA-256
-/// (SHA-256 over the concatenated per-chunk SHA-256 digests), and releases the QP2 bulk lane.
-/// The first chunk must arrive within min(timeout_ms, 3 s); later chunks within timeout_ms of the previous one.
-/// Success means every received byte was pwritten without error; it does not fsync.
+/// 接收第二步：收齐、pwrite 到 dup 出来的 fd、算分块 SHA-256（各块摘要串起来再做一次 SHA-256）。
+/// 第一块要在 min(timeout_ms, 3 s) 内到，之后每块在前一块之后 timeout_ms 内到。成功表示每次 pwrite 都没报错，不 fsync。
 int uterm_rdma_bulk_finish_receive(UTermRDMASessionRef _Nonnull session,
                                    uint64_t token,
                                    uint32_t timeout_ms,
@@ -236,15 +259,15 @@ int uterm_rdma_bulk_finish_receive(UTermRDMASessionRef _Nonnull session,
                                    char *_Nullable err_buf,
                                    size_t err_len);
 
-/// Cancels a prepared bulk receive if peer coordination fails before `finish_receive`.
+/// 取消一个接收（预挂着的或正在收的）：叫停对端并对账。预挂着的在这个调用里对完（最多约 0.5 s）。
 void uterm_rdma_bulk_cancel_receive(UTermRDMASessionRef _Nonnull session, uint64_t token);
 
-/// Streams [offset, offset + length) from `fd` (pread, never mmap) over QP2 in 1 MiB pipelined blocks and computes
-/// the same chunked SHA-256 as the receiver.
+/// 把 `fd` 的 [offset, offset + length) 发给对端用 `token` 预挂好的那个接收（pread，不用 mmap），算同样的分块 SHA-256。
 int uterm_rdma_bulk_send_fd(UTermRDMASessionRef _Nonnull session,
                             int fd,
                             uint64_t offset,
                             uint64_t length,
+                            uint64_t token,
                             uint32_t timeout_ms,
                             UTermRDMABulkResult *_Nonnull out_result,
                             char *_Nullable err_buf,

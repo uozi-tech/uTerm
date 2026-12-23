@@ -204,8 +204,9 @@ final class ProxyTrafficLightsView: NSView {
         }
     }
 
-    private var titlebarRGB: (CGFloat, CGFloat, CGFloat) = (0.11, 0.11, 0.11)
-    /// 远端窗口的三个按钮在这个视图里的位置：本机的按钮叠在上面，不垫底色。nil = 不知道，自己排、垫底色。
+    private var titlebarTopRGB: (CGFloat, CGFloat, CGFloat) = (0.11, 0.11, 0.11)
+    private var titlebarBottomRGB: (CGFloat, CGFloat, CGFloat) = (0.11, 0.11, 0.11)
+    /// 远端窗口的三个按钮在这个视图里的位置；无论是否读到，底层一律用标题栏采样色画胶囊遮盖 `[📺👤]` 共享徽章。
     var spots: [CGRect]? {
         didSet {
             guard spots != oldValue else { return }
@@ -243,8 +244,12 @@ final class ProxyTrafficLightsView: NSView {
     @objc private func didTapMinimize() { onMinimize() }
     @objc private func didTapZoom() { onZoom() }
 
-    func updateTitlebarColor(r: CGFloat, g: CGFloat, b: CGFloat) {
-        titlebarRGB = (r, g, b)
+    func updateTitlebarColor(top: (CGFloat, CGFloat, CGFloat), bottom: (CGFloat, CGFloat, CGFloat)) {
+        titlebarTopRGB = top
+        titlebarBottomRGB = bottom
+        let r = (top.0 + bottom.0) * 0.5
+        let g = (top.1 + bottom.1) * 0.5
+        let b = (top.2 + bottom.2) * 0.5
         let luminance = 0.299 * r + 0.587 * g + 0.114 * b
         let desired = NSAppearance(named: luminance > 0.5 ? .aqua : .darkAqua)
         if appearance?.name != desired?.name {
@@ -252,6 +257,10 @@ final class ProxyTrafficLightsView: NSView {
         }
         needsDisplay = true
         refreshButtons()
+    }
+
+    func updateTitlebarColor(r: CGFloat, g: CGFloat, b: CGFloat) {
+        updateTitlebarColor(top: (r, g, b), bottom: (r, g, b))
     }
 
     private func refreshButtons() {
@@ -307,22 +316,27 @@ final class ProxyTrafficLightsView: NSView {
 
     override func draw(_ dirtyRect: NSRect) {
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
-        let (r, g, b) = titlebarRGB
-        if spots != nil {
-            // 按钮正好叠在远端的那三个上面：只在每个按钮底下垫一个同样大的圆点盖住远端的（两边的窗口谁在前台不一定一样，
-            // 本机的按钮不在前台时是半透明的，不垫会透出远端那个的颜色）。圆点被按钮自己盖着，看不出边。
-            ctx.setFillColor(NSColor(srgbRed: r, green: g, blue: b, alpha: 1.0).cgColor)
-            for button in nativeButtons {
-                // 大一点点：远端那个的抗锯齿边不透出来。
-                let side = min(button.frame.width, button.frame.height) + 2
-                ctx.fillEllipse(in: CGRect(x: button.frame.midX - side / 2, y: button.frame.midY - side / 2, width: side, height: side))
-            }
-            return
-        }
-        // 用与远端标题栏一致的实底圆角块完整盖住 ScreenCaptureKit 自动绘制的 `[📺👤]` 共享胶囊。
-        let coverPath = CGPath(roundedRect: bounds, cornerWidth: 8, cornerHeight: 8, transform: nil)
-        ctx.setFillColor(NSColor(srgbRed: r, green: g, blue: b, alpha: 1.0).cgColor)
+        // 无论是否已拿到远端红绿灯精确坐标，底层均绘制贴合标题栏垂直渐变的跑道型胶囊，
+        // 彻底遮盖 macOS 26/27 ScreenCaptureKit `desktopIndependentWindow` 注入的 `[📺👤]` 液态玻璃胶囊及其边框。
+        let radius = spots != nil ? min(bounds.height / 2, bounds.width / 2) : min(9, bounds.height / 2)
+        let coverPath = CGPath(roundedRect: bounds, cornerWidth: radius, cornerHeight: radius, transform: nil)
+        let topColor = NSColor(srgbRed: titlebarTopRGB.0, green: titlebarTopRGB.1, blue: titlebarTopRGB.2, alpha: 1.0).cgColor
+        let bottomColor = NSColor(srgbRed: titlebarBottomRGB.0, green: titlebarBottomRGB.1, blue: titlebarBottomRGB.2, alpha: 1.0).cgColor
+        ctx.saveGState()
         ctx.addPath(coverPath)
-        ctx.fillPath()
+        ctx.clip()
+        if let space = CGColorSpace(name: CGColorSpace.sRGB),
+           let gradient = CGGradient(colorsSpace: space, colors: [topColor, bottomColor] as CFArray, locations: [0, 1]) {
+            ctx.drawLinearGradient(
+                gradient,
+                start: CGPoint(x: bounds.midX, y: bounds.minY),
+                end: CGPoint(x: bounds.midX, y: bounds.maxY),
+                options: [.drawsBeforeStartLocation, .drawsAfterEndLocation]
+            )
+        } else {
+            ctx.setFillColor(topColor)
+            ctx.fill(bounds)
+        }
+        ctx.restoreGState()
     }
 }

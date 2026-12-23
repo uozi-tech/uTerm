@@ -46,7 +46,7 @@ final class RemoteHostAgentTests: XCTestCase {
         let permissions = AgentPermissionBox()
         private let suites: [String]
 
-        init(grace: Duration) async {
+        init(grace: Duration, configure: (inout RemoteHostAgentService.Environment) -> Void = { _ in }) async {
             let suite = "uterm.tests.agent.\(UUID().uuidString)"
             let appSuite = "uterm.tests.agent-app.\(UUID().uuidString)"
             suites = [suite, appSuite]
@@ -75,6 +75,7 @@ final class RemoteHostAgentTests: XCTestCase {
             let permissions = self.permissions
             environment.desktopPermissions = { permissions.current }
             environment.requestPostEvents = { permissions.requests += 1 }
+            configure(&environment)
             service = RemoteHostAgentService(environment: environment)
             listener.delegate = service
             listener.resume()
@@ -131,6 +132,72 @@ final class RemoteHostAgentTests: XCTestCase {
             session.dispose()
             for suite in suites { UserDefaults.standard.removePersistentDomain(forName: suite) }
         }
+    }
+
+    /// 跨屏键鼠：授权由 App 交给远控进程，之后逐事件走 XPC 直达注入器；远控进程那头有人动了本机的键鼠要告诉 App。
+    func test_screen_bridge_input_crosses_xpc_only_with_permission_and_takeover_reaches_the_app() async throws {
+        let peer = UUID()
+        defer { RemoteScreenBridgeStore.shared.remove(for: peer.uuidString) }
+        let log = InjectionLog(), desktop = FakeDesktopMac(), system = FakeBridgeSystem()
+        let rig = await Rig(grace: .seconds(30)) { environment in
+            environment.makeDesktopEnvironment = { _ in desktop.environment() }
+            environment.screenBridgeSystem = system.system()
+            environment.screenBridgeInjector = log.makeInjector()
+        }
+        defer { rig.tearDown() }
+        var takeovers = 0
+        rig.appServer.onScreenBridgeTakeover = { takeovers += 1 }
+        rig.startApp()
+        let running = await waitUntil { rig.appServer.port != nil }
+        XCTAssertTrue(running)
+
+        let drive = RemoteScreenBridgeRemoteDrive(peerID: peer, point: CGPoint(x: 10, y: 20))
+        rig.appServer.updateScreenBridgePointerBlocked([peer])
+        var refusal = await rig.appServer.beginScreenBridgeRemoteDrive(drive)
+        XCTAssertEqual(refusal, .notAllowed)
+        rig.appServer.updateScreenBridgePointerBlocked([])
+        refusal = await rig.appServer.beginScreenBridgeRemoteDrive(drive)
+        XCTAssertNil(refusal)
+        let sink = try XCTUnwrap(rig.appServer.screenBridgeRelaySink())
+        for code in 0..<50 {
+            sink.deliver(RemoteScreenBridgeRelayWire.encodeInjection(
+                point: CGPoint(x: 1, y: 1), event: .init(kind: .key, down: true, keyCode: UInt16(code))))
+        }
+        let ok = await withCheckedContinuation { reply in
+            sink.deliver(RemoteScreenBridgeRelayWire.encodeInjection(point: .zero, event: .init(kind: .move, deltaX: 1))) { reply.resume(returning: $0) }
+        }
+        XCTAssertTrue(ok)
+        XCTAssertEqual(log.events.filter { $0.type == .keyDown }.map { $0.getIntegerValueField(.keyboardEventKeycode) }, Array(0..<50))
+
+        rig.appServer.updateScreenBridgePointerBlocked([peer])
+        let told = await waitUntil { takeovers == 1 }
+        XCTAssertTrue(told)
+        XCTAssertEqual(log.types.filter { $0 == .keyUp }.count, 50, "替对端松开按着的键")
+    }
+
+    /// 剪贴板自动同步：App 报的「正推给谁、本机最近一次拷贝」要到真正收内容的远控进程那边；远控进程重启过也补报，App 走了就作废。
+    func test_clipboard_sync_note_reaches_the_process_that_receives_and_ends_with_the_app() async throws {
+        let desktop = FakeDesktopMac()
+        let rig = await Rig(grace: .seconds(30)) { environment in
+            environment.makeDesktopEnvironment = { _ in
+                var result = desktop.environment()
+                result.shareBoard = RemoteSystemShareBoard(boardName: "agent-sync-\(UUID().uuidString)")
+                return result
+            }
+        }
+        defer { rig.tearDown() }
+        let first = UUID(), second = UUID()
+        func pushed() -> Set<UUID>? { rig.agentServer?.clipboardInbox?.pushedPeers.withLock { $0 } }
+        rig.appServer.updateClipboardSync(.init(peers: [first], change: 3, copiedAt: 0))
+        rig.startApp()
+        let resent = await waitUntil { pushed() == [first] }
+        XCTAssertTrue(resent, "连上之前报的，连上时补报")
+        rig.appServer.updateClipboardSync(.init(peers: [first, second], change: 4, copiedAt: 1))
+        let updated = await waitUntil { pushed() == [first, second] }
+        XCTAssertTrue(updated)
+        rig.bridge?.simulateAppTermination()
+        let cleared = await waitUntil { pushed() == [] }
+        XCTAssertTrue(cleared)
     }
 
     func test_custom_port_persists_and_old_settings_use_default() throws {
@@ -1018,6 +1085,9 @@ private final class HangingAgent: NSObject, RemoteHostAgentXPC, @unchecked Senda
     func terminalEnded(_ attachment: String, reason: String) {}
     func command(_ payload: Data, reply: @escaping @Sendable (Data) -> Void) {}
     func depart(_ reason: String, reply: @escaping @Sendable () -> Void) { reply() }
+    func screenBridgeInject(_ injection: Data) {}
+    func screenBridgeInjectConfirmed(_ injection: Data, reply: @escaping @Sendable (Bool) -> Void) {}
+    func shareShellAgentEndpoint(_ endpoint: NSXPCListenerEndpoint) {}
 }
 
 @MainActor

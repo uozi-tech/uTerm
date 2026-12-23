@@ -92,6 +92,23 @@ nonisolated struct RemoteDesktopStartRequest: Codable, Equatable, Sendable {
     /// 只看一个窗口时，伸出窗口外的菜单、面板单独发（`desktopPopupOverlay`），主画面不为它们缩小。老 Mac 不认这个键：
     /// 照旧把整幅画面缩小来容纳它们。
     var popupOverlay: Bool? = nil
+    /// 只看一个窗口时全程固定使用 `desktopIndependentWindow` 独立窗口采集（跨屏拖拽 / 屏外角落停泊窗口专用）：
+    /// 避免 `sourceRect` 按物理屏裁切产生黑块，并消除跨缝拖拽时频繁 `updateContentFilter` 导致的 30–200 ms 卡顿。
+    var preferFollowWindowCapture: Bool? = nil
+
+    /// 画面最大一边（像素）、最高帧率。
+    static let maxSide = 16_384
+    static let frameRates = 1...240
+
+    /// 对端报来的尺寸和帧率夹在合理范围里：`Int.max` 换成浮点再转回来就超出整数范围，会让进程当场退出。
+    func sanitized() -> RemoteDesktopStartRequest {
+        var next = self
+        next.maxWidth = min(max(maxWidth, 0), Self.maxSide)
+        next.maxHeight = min(max(maxHeight, 0), Self.maxSide)
+        next.maxFrameRate = maxFrameRate.map { min(max($0, Self.frameRates.lowerBound), Self.frameRates.upperBound) }
+        next.windowFit = windowFit?.sanitized()
+        return next
+    }
 }
 
 /// 一个点尺寸。`live == true` 表示用户正在持续拖拽边框：被控端走零冻结快速调窗路径，仅在松手（`live != true`）时重建采集尺寸到原生 2× Retina。
@@ -99,6 +116,15 @@ nonisolated struct RemoteDesktopFit: Codable, Equatable, Sendable {
     var width: Double
     var height: Double
     var live: Bool? = nil
+
+    /// 窗口最大一边（点）。
+    static let maxSide = 20_000.0
+
+    /// 不是有限数返回 nil，否则夹在 1…`maxSide`。
+    func sanitized() -> RemoteDesktopFit? {
+        guard width.isFinite, height.isFinite else { return nil }
+        return RemoteDesktopFit(width: min(max(width, 1), Self.maxSide), height: min(max(height, 1), Self.maxSide), live: live)
+    }
 }
 
 /// 主控端 → Mac（桌面通道）：对正在看的窗口执行窗口级动作（`desktopWindowAction`）。
@@ -106,6 +132,10 @@ nonisolated struct RemoteDesktopWindowAction: Codable, Equatable, Sendable {
     enum Action: String, Codable, Sendable {
         /// 切换远端窗口的 macOS 原生全屏（不支持原生全屏的窗口在被控端回退缩放）。
         case toggleFullScreen
+        /// 代理窗口在本机获得键盘/前台焦点：允许悬停移动先预热目标进程，使 AppKit / Electron 悬停效果立即生效。
+        case focusGained
+        /// 代理窗口在本机失去焦点（如切窗或通用控制回到源 Mac）：立即向目标进程发反激活事件，防止远程桌面类 App 劫持源 Mac 快捷键。
+        case focusLost
     }
 
     var action: Action

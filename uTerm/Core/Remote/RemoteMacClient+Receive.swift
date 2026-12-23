@@ -1,5 +1,6 @@
 import CoreVideo
 import Foundation
+import os
 
 extension RemoteMacClient {
     // MARK: - 收消息
@@ -40,9 +41,18 @@ extension RemoteMacClient {
             }
         case .fileReply:
             client?.fileWaiters.deliver(message.payload)
+        case .desktopShare:
+            // 清单可能有上万个名字：在连接队列上解。
+            guard let share = try? RemoteShareMessage(decoding: message.payload) else { return }
+            DispatchQueue.main.async { MainActor.assumeIsolated { client?.onShare?(share) } }
         case .fileRequest:
             DispatchQueue.main.async { MainActor.assumeIsolated { client?.handleSharedFileRequest(message.payload, link: link) } }
         #if os(macOS)
+        case .screenBridgeDrag where RemoteScreenBridgeRelayWire.isRelay(message.payload):
+            client?.screenBridgeRelay.withLock { $0 }?.receive(message.payload)
+        case .screenBridgeDrag:
+            client?.screenBridgePeek.withLock { $0 }?.receive(message.payload)
+            DispatchQueue.main.async { MainActor.assumeIsolated { client?.handleControl(message) } }
         case .rdmaWake:
             if let wake = try? RemoteJSON.decode(RemoteRDMAWake.self, from: message.payload) {
                 client?.handleRDMAWakeOnQueue(wake)
@@ -190,6 +200,12 @@ extension RemoteMacClient {
         case .rdmaBulkReply:
             guard let reply = try? RemoteJSON.decode(RemoteRDMABulkReply.self, from: message.payload) else { return }
             rdmaBulkWaiters.removeValue(forKey: reply.requestID)?.resume(returning: reply)
+        case .screenBridgeSync:
+            guard let sync = try? RemoteJSON.decode(RemoteScreenBridgeSync.self, from: message.payload).sanitized() else { return }
+            onScreenBridgeSync?(sync)
+        case .screenBridgeDrag:
+            guard let event = try? RemoteJSON.decode(RemoteScreenBridgeDragEvent.self, from: message.payload).sanitized() else { return }
+            onScreenBridgeDrag?(event)
         #endif
         default:
             break
@@ -215,6 +231,7 @@ extension RemoteMacClient {
         let table = self.table
         let receiver = RemoteRDMAReceiverChannel(
             bridge: bridge,
+            peerDeviceID: knownDeviceID,
             onRawFrame: { channel, image, metadata in
                 table.sink(channel)?.onRawFrame?(image, metadata)
             },

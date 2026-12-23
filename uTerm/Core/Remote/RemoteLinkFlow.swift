@@ -127,9 +127,10 @@ nonisolated struct RemoteLinkFlow {
             + lanes.values.reduce(0) { total, lane in total + lane.reduce(0) { $0 + $1.remaining } }
     }
 
-    var minimumRoundTripNanos: UInt64? { roundTrips.map(\.value).min() }
-    /// 字节 / 秒。
-    var deliveryRate: Double? { rates.map(\.value).max() }
+    /// 窗口里的最小往返。只在 `receiveAck` 里变，算好存着：每交一片都要看一次闸门。
+    private(set) var minimumRoundTripNanos: UInt64?
+    /// 字节 / 秒，窗口里的最大值。同上。
+    private(set) var deliveryRate: Double?
 
     /// 闸门：在途超过它就不再交普通消息。
     var budget: Int {
@@ -214,16 +215,26 @@ nonisolated struct RemoteLinkFlow {
             checkpoints.removeFirst(index + 1)
         }
         roundTrips.removeAll { now &- $0.nanos > config.roundTripWindowNanos }
+        minimumRoundTripNanos = roundTrips.lazy.map(\.value).min()
         // 送达速率：和至少一个往返（且至少 40 ms）之前的那次确认比。
-        acks.append((now, total))
+        // 样本每 10 ms 合成一个：对端每 16 KB 确认一次，一条条存的话窗口里的条数随速率涨，每次确认又要把窗口扫几遍，
+        // 链路越快花在记账上的时间越多，反过来把速率压住。
+        if acks.last.map({ now &- $0.nanos >= Self.sampleNanos }) ?? true { acks.append((now, total)) }
         let span = max(minimumRoundTripNanos ?? 0, 40_000_000)
         if let base = acks.last(where: { now &- $0.nanos >= span }) {
             let rate = Double(total - base.bytes) / (Double(now &- base.nanos) / 1e9)
-            rates.append((now, rate))
+            if let last = rates.last, now &- last.nanos < Self.sampleNanos {
+                rates[rates.count - 1].value = max(last.value, rate)
+            } else {
+                rates.append((now, rate))
+            }
         }
         acks.removeAll { now &- $0.nanos > config.rateWindowNanos }
         rates.removeAll { now &- $0.nanos > config.rateWindowNanos }
+        deliveryRate = rates.lazy.map(\.value).max()
     }
+
+    private static let sampleNanos: UInt64 = 10_000_000
 
     // MARK: - 收方
 

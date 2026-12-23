@@ -11,7 +11,6 @@ struct RemoteDesktopWindowPicker: View {
     @AppStorage(DefaultsKey.remoteDesktopFitWindow) private var fitsWindow = true
     @AppStorage(DefaultsKey.remoteDesktopWindowTextScale) private var textScale = RemoteDesktopWindowFit.defaultTextScale
     @Environment(\.displayScale) private var displayScale
-    @AppStorage(DefaultsKey.remoteDesktopWindowKeepFront) private var keepsFront = false
     @AppStorage(DefaultsKey.remoteDesktopWindowIndependentInput) private var independentInput = true
     @State private var windows: [RemoteDesktopWindowSummary] = []
     /// Mac 列不出来时给的原因，或请求本身失败的原因。
@@ -36,8 +35,7 @@ struct RemoteDesktopWindowPicker: View {
                     .buttonStyle(.plain)
                     .accessibilityAddTraits(session.windowID == nil ? .isSelected : [])
                     NavigationLink {
-                        RemoteWindowOptionsPage(supportsFront: session.supportsWindowFront,
-                                                supportsInput: session.supportsWindowInput,
+                        RemoteWindowOptionsPage(supportsInput: session.supportsWindowInput,
                                                 // 正看着一个窗口时改这几项：马上按新的重调。
                                                 onFitChange: refit)
                     } label: {
@@ -81,14 +79,14 @@ struct RemoteDesktopWindowPicker: View {
 
     private func choose(_ id: UInt32?) {
         dismiss()
-        let fit = fit, front = keepsFront, independent = independentInput
-        Task { await session.switchWindow(to: id, fit: fit, keepFront: front, independentInput: independent) }
+        let fit = fit, independent = independentInput
+        Task { await session.switchWindow(to: id, fit: fit, independentInput: independent) }
     }
 
     private func refit() {
         guard let id = session.windowID else { return }
-        let fit = fit, front = keepsFront, independent = independentInput
-        Task { await session.switchWindow(to: id, fit: fit, keepFront: front, independentInput: independent) }
+        let fit = fit, independent = independentInput
+        Task { await session.switchWindow(to: id, fit: fit, independentInput: independent) }
     }
 
     private func load() async {
@@ -203,11 +201,10 @@ extension View {
     }
 }
 
-/// 窗口模式的选项页（适应屏幕大小、文字大小、保持在最前、独立键鼠、触摸屏模式），从两处窗口模式页点「窗口选项」进来。
+/// 窗口模式的选项页（适应屏幕大小、文字大小、独立键鼠、触摸屏模式），从两处窗口模式页点「窗口选项」进来。
 /// 设置都是 `@AppStorage`，两处读写同一份。
 struct RemoteWindowOptionsPage: View {
-    /// Mac 认不认「保持在最前」「独立键鼠」（老版本不认就不给这两项）。
-    let supportsFront: Bool
+    /// Mac 认不认「独立键鼠」（老版本不认就不给这一项）。
     let supportsInput: Bool
     /// 影响正看着的那个窗口的几项改了（触摸屏模式只管手势，不算）。
     var onFitChange: () -> Void = {}
@@ -215,7 +212,6 @@ struct RemoteWindowOptionsPage: View {
     @AppStorage(DefaultsKey.remoteDesktopFitWindow) private var fitsWindow = true
     @AppStorage(DefaultsKey.remoteDesktopWindowTextScale) private var textScale = RemoteDesktopWindowFit.defaultTextScale
     @AppStorage(DefaultsKey.remoteDesktopWindowTouchMode) private var touchMode = false
-    @AppStorage(DefaultsKey.remoteDesktopWindowKeepFront) private var keepsFront = false
     @AppStorage(DefaultsKey.remoteDesktopWindowIndependentInput) private var independentInput = true
 
     var body: some View {
@@ -229,9 +225,6 @@ struct RemoteWindowOptionsPage: View {
             }
             .listRowBackground(M.card)
             Section {
-                if supportsFront {
-                    option("保持在最前", "会打断 Mac 前的使用者", isOn: $keepsFront)
-                }
                 if supportsInput {
                     option("独立键鼠", "不移动 Mac 的指针", isOn: $independentInput)
                 }
@@ -245,7 +238,6 @@ struct RemoteWindowOptionsPage: View {
         .navigationBarTitleDisplayMode(.inline)
         .onChange(of: fitsWindow) { _, _ in onFitChange() }
         .onChange(of: textScale) { _, _ in onFitChange() }
-        .onChange(of: keepsFront) { _, _ in onFitChange() }
         .onChange(of: independentInput) { _, _ in onFitChange() }
     }
 

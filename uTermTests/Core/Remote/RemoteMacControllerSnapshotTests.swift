@@ -75,6 +75,25 @@ final class RemoteMacControllerSnapshotTests: XCTestCase {
         }
     }
 
+    /// 详情栏里的跨屏拖拽设置：两个开关、屏幕位置示意图、四向选择。从右到左的界面下示意图不镜像。
+    func testRenderScreenBridgeSection() async throws {
+        let dir = try directory()
+        let identity = RemoteIdentityStore(role: .hosts, storage: RemoteMemoryStorage())
+        let peer = RemotePeer(id: UUID(), name: "办公室 Mac Studio",
+                              publicKey: try identity.localIdentity().publicKey.rawRepresentation, pairedAt: .now)
+        try identity.trust(peer)
+        let mac = try XCTUnwrap(RemoteMacDirectory(identity: identity, accountDevices: nil).mac(id: peer.id.uuidString))
+        for (name, direction) in [("screen-bridge", LayoutDirection.leftToRight), ("screen-bridge-rtl", .rightToLeft)] {
+            for dark in [false, true] {
+                try await shoot(name, size: NSSize(width: 520, height: 420), dark: dark, into: dir) {
+                    RemoteScreenBridgeSection(mac: mac, client: nil)
+                        .padding(20).frame(maxHeight: .infinity, alignment: .top).background(UD.panel)
+                        .environment(\.layoutDirection, direction)
+                }
+            }
+        }
+    }
+
     /// 系统监控：经真服务端连上、收到真实数据的详情栏；窗口最矮时按钮还在，上面的内容滚动。
     func testRenderSystemMonitor() async throws {
         let dir = try directory()

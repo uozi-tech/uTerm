@@ -13,6 +13,8 @@ nonisolated struct RemoteCaptureOptions: Equatable, Sendable {
     /// 雷电 RDMA 零编码数据面就绪时，优先直接输出原生 `BGRA8` `IOSurface` 供 RDMA 零拷贝直传；
     /// 超出单 MR 大小上限或 RDMA 拆除时由编码器无缝接手 HEVC。
     var preferRawBGRA: Bool = false
+    /// 单窗采集全程保持 `desktopIndependentWindow`（不切 `fixedCapture` 显示器裁切），供跨屏拖拽与屏外停泊窗口零黑块采集。
+    var preferFollowWindowCapture: Bool = false
 }
 
 /// 远程桌面在 Mac 上依赖的外部能力：开关、授权、显示器、采集、注入。
@@ -97,6 +99,10 @@ struct RemoteDesktopEnvironment {
     var cursorImage: (@MainActor () -> RemoteDesktopCursorImage?)? = nil
     /// Mac 的系统剪贴板（拷贝的文字回传手机）。nil = 不回传。
     var clipboard: (any RemoteDesktopClipboardSource)? = nil
+    /// 另一台 Mac 送来的文件、截图放进哪块剪贴板。nil = 不做互传（也就不声明 `desktop-share-v1`）。
+    var shareBoard: (any RemoteShareBoard)? = nil
+    /// 拖进来的东西落在什么上面（全局坐标；给了进程号就只在那个 App 里找）。在后台线程上调。
+    var dropTarget: @Sendable (_ point: CGPoint, _ pid: pid_t?) -> RemoteShareDropTarget = { _, _ in .content }
     /// 锁屏状态、唤醒、远程解锁与帘幕。nil = 这台 Mac 不支持远程解锁（不声明 `desktop-unlock` 能力）。
     var makeScreenController: (@MainActor () -> any RemoteScreenController)? = nil
     /// 用户是否打开了「允许远程解锁」。关着时不声明 `desktop-unlock` 能力、也拒绝解锁请求。
@@ -214,13 +220,16 @@ struct RemoteDesktopEnvironment {
             makeStreamSource: { display, width, height, options in
                 ScreenCaptureFrameSource(display: display, width: width, height: height, tenBit: options.tenBit,
                                          chroma444: options.chroma444, stillChroma444: options.stillChroma444,
-                                         frameRate: options.frameRate, preferRawBGRA: options.preferRawBGRA)
+                                         frameRate: options.frameRate, preferRawBGRA: options.preferRawBGRA,
+                                         preferFollowWindowCapture: options.preferFollowWindowCapture)
             },
             makeInjector: { display, independent in RemoteEventInjector.live(display: display, independent: independent) },
             cursorLocation: { CGEvent(source: nil)?.location },
             cursorSignature: { RemoteSystemCursor.signature() },
             cursorImage: { RemoteSystemCursor.image() },
             clipboard: RemoteSystemClipboard(),
+            shareBoard: RemoteSystemShareBoard.shared,
+            dropTarget: { RemoteShareDropTarget.probe($0, pid: $1) },
             makeScreenController: { LiveRemoteScreenController() },
             isUnlockEnabled: { settings.isDesktopEnabled },
             wakeDisplay: { id in await RemoteDisplayWake.wake(display: id) },

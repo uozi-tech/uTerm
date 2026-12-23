@@ -271,6 +271,113 @@ final class RemoteHostRDMAArbitrationTests: XCTestCase {
         XCTAssertTrue(secondOK, "首次大文件上传完成后 QP2 仍应保持可用")
     }
 
+    /// 协商一直失败、退避已经拉长时换了会话池（主程序交来端点）：不等退避，马上重新协商。
+    func test_changing_the_session_pool_retries_at_once() async throws {
+        let controllerBridge = StubRDMABridge()
+        controllerBridge.isPlugged = false
+        let rig = try await Rig.make(controllerBridge: controllerBridge)
+        defer { rig.tearDown() }
+        // 0.5 s、2 s 两次重试用掉，下一次要等 6 s。
+        try? await Task.sleep(for: .seconds(4))
+        XCTAssertFalse(rig.client.isRDMAActive)
+        controllerBridge.isPlugged = true
+        rig.server.rdmaSessionPoolChanged()
+        let active = await waitUntil(1.5) { rig.client.isRDMAActive }
+        XCTAssertTrue(active)
+    }
+
+    // MARK: - QP2：忙和坏分开，几个文件一起传，取消
+
+    /// 这一次没走成（对端打不开文件、正忙）只影响这个文件；对端说 QP2 坏了，之后才不再试。
+    func test_a_skipped_bulk_transfer_keeps_qp2_and_a_broken_lane_disables_it() async throws {
+        let hostBridge = StubRDMABridge(bulk: true, bulkGateInitiallyOpen: true)
+        let rig = try await makeBulkRig(host: hostBridge)
+        defer { rig.tearDown() }
+        let sink = try openDevNull()
+        defer { Darwin.close(sink) }
+
+        hostBridge.nextBulkSendError = .bulkSkipped("open(/tmp/gone) failed")
+        let skipped = await rig.client.rdmaDownloadFile(remotePath: "/tmp/gone", localFD: sink, offset: 0, length: 4 << 20)
+        XCTAssertFalse(skipped)
+        let next = await rig.client.rdmaDownloadFile(remotePath: "/tmp/big.bin", localFD: sink, offset: 0, length: 4 << 20)
+        XCTAssertTrue(next, "上一个文件打不开，不该让后面的都走慢路")
+
+        hostBridge.nextBulkSendError = .failed("QP2 error")
+        let broken = await rig.client.rdmaDownloadFile(remotePath: "/tmp/big.bin", localFD: sink, offset: 0, length: 4 << 20)
+        XCTAssertFalse(broken)
+        let sends = hostBridge.bulkSendsStarted
+        let after = await rig.client.rdmaDownloadFile(remotePath: "/tmp/big.bin", localFD: sink, offset: 0, length: 4 << 20)
+        XCTAssertFalse(after)
+        XCTAssertEqual(hostBridge.bulkSendsStarted, sends, "QP2 坏了就直接走 TCP，不再白试")
+    }
+
+    /// 上传和下载、几个下载同时来：都交给 QP2（排队与并行归 C 层），不因为「已经有一个在传」退回 TCP。
+    func test_simultaneous_bulk_transfers_all_go_to_qp2() async throws {
+        let hostBridge = StubRDMABridge(bulk: true)
+        let controllerBridge = StubRDMABridge(bulk: true, bulkGateInitiallyOpen: true)
+        let rig = try await makeBulkRig(host: hostBridge, controller: controllerBridge)
+        defer { rig.tearDown() }
+        let sink = try openDevNull()
+        defer { Darwin.close(sink) }
+        let client = rig.client
+        let download = Task { await client.rdmaDownloadFile(remotePath: "/tmp/a", localFD: sink, offset: 0, length: 4 << 20) }
+        let sending = await waitUntil { hostBridge.bulkSendsStarted == 1 }
+        XCTAssertTrue(sending)
+
+        let uploaded = await client.rdmaUploadFile(localFD: sink, remotePath: "/tmp/b", offset: 0, length: 4 << 20)
+        XCTAssertTrue(uploaded, "下载进行中，上传照样走 QP2")
+        hostBridge.openBulkGate()
+        let downloaded = await download.value
+        XCTAssertTrue(downloaded)
+    }
+
+    /// 用户取消：两端都停下，下一个文件还能走 QP2。
+    func test_cancelling_bulk_transfers_stops_both_ends_and_keeps_qp2() async throws {
+        let hostBridge = StubRDMABridge(bulk: true, bulkGateInitiallyOpen: true, gateFinishReceive: true)
+        let controllerBridge = StubRDMABridge(bulk: true, gateFinishReceive: true)
+        let rig = try await makeBulkRig(host: hostBridge, controller: controllerBridge)
+        defer { rig.tearDown() }
+        let sink = try openDevNull()
+        defer { Darwin.close(sink) }
+        let client = rig.client
+
+        let download = Task { await client.rdmaDownloadFile(remotePath: "/tmp/a", localFD: sink, offset: 0, length: 4 << 20) }
+        let receiving = await waitUntil { controllerBridge.bulkFinishReceivesStarted == 1 }
+        XCTAssertTrue(receiving)
+        download.cancel()
+        let downloaded = await download.value
+        XCTAssertFalse(downloaded)
+        XCTAssertGreaterThanOrEqual(controllerBridge.bulkCancelCount, 1)
+
+        let upload = Task { await client.rdmaUploadFile(localFD: sink, remotePath: "/tmp/b", offset: 0, length: 4 << 20) }
+        let sending = await waitUntil { controllerBridge.bulkSendsStarted == 1 }
+        XCTAssertTrue(sending)
+        upload.cancel()
+        let hostStopped = await waitUntil { hostBridge.bulkCancelCount >= 1 }
+        XCTAssertTrue(hostStopped, "取消要送到被控端，它不用等到超时")
+        controllerBridge.openBulkGate()
+        let uploaded = await upload.value
+        XCTAssertFalse(uploaded)
+
+        controllerBridge.openFinishReceiveGate()
+        let next = await client.rdmaDownloadFile(remotePath: "/tmp/c", localFD: sink, offset: 0, length: 4 << 20)
+        XCTAssertTrue(next, "取消之后 QP2 照常可用")
+    }
+
+    private func makeBulkRig(host: StubRDMABridge, controller: StubRDMABridge = StubRDMABridge(bulk: true)) async throws -> Rig {
+        let rig = try await Rig.make(hostBridge: host, controllerBridge: controller)
+        rig.server.fileAccess = RemoteFileAccess(refusal: { _ in nil }, perform: { _ in Data() })
+        let active = await waitUntil { rig.client.isRDMAActive }
+        XCTAssertTrue(active)
+        return rig
+    }
+
+    private func openDevNull() throws -> Int32 {
+        let fd = Darwin.open("/dev/null", O_RDWR)
+        XCTAssertGreaterThanOrEqual(fd, 0)
+        return fd
+    }
+
     // MARK: - 通道重建后已经在推的流
 
     /// RDMA 中途拆了：流热回退 HEVC、采集切回编码格式；之后重新连通，已经在推的这条流下一帧就走新通道，
@@ -443,6 +550,7 @@ private final class StubRDMABridge: LocalRDMABridgeClient, @unchecked Sendable {
     private var _senderPrepares = 0
     private var _isPlugged = true
     private var _bulkSendsStarted = 0
+    private var _nextBulkSendError: LocalRDMABridgeError?
     private var _bulkFinishReceivesStarted = 0
     private var _bulkCancelCount = 0
     private var bulkGate: CheckedContinuation<Void, Never>?
@@ -499,6 +607,12 @@ private final class StubRDMABridge: LocalRDMABridgeClient, @unchecked Sendable {
         set { lock.withLock { _failNextSend = newValue } }
     }
 
+    /// 下一次批量发送以它失败。
+    var nextBulkSendError: LocalRDMABridgeError? {
+        get { lock.withLock { _nextBulkSendError } }
+        set { lock.withLock { _nextBulkSendError = newValue } }
+    }
+
     /// 每发出一帧记一次所在的会话。
     var sentSessions: [UUID] { lock.withLock { _sentSessions } }
 
@@ -538,7 +652,7 @@ private final class StubRDMABridge: LocalRDMABridgeClient, @unchecked Sendable {
             _bulkFinishReceivesStarted += 1
             return preparedLengths.removeValue(forKey: token)
         }) else {
-            throw LocalRDMABridgeError.failed("missing token")
+            throw LocalRDMABridgeError.bulkSkipped("missing token")
         }
         if gateFinishReceive {
             await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
@@ -552,7 +666,7 @@ private final class StubRDMABridge: LocalRDMABridgeClient, @unchecked Sendable {
         }
         let cancelled = lock.withLock { cancelledTokens.contains(token) }
         if cancelled {
-            throw LocalRDMABridgeError.failed("RDMA bulk receive cancelled")
+            throw LocalRDMABridgeError.bulkSkipped("RDMA bulk receive cancelled")
         }
         return LocalRDMABulkTransferResult(bytesTransferred: length, sha256Hex: "stub-\(length)")
     }
@@ -569,8 +683,13 @@ private final class StubRDMABridge: LocalRDMABridgeClient, @unchecked Sendable {
     }
 
     func rdmaBulkSend(id: UUID, handle: FileHandle?, path: String?, offset: UInt64, length: UInt64,
-                      timeoutMillis: Int) async throws -> LocalRDMABulkTransferResult {
-        lock.withLock { _bulkSendsStarted += 1 }
+                      transferToken: UInt64, timeoutMillis: Int) async throws -> LocalRDMABulkTransferResult {
+        let failure = lock.withLock { () -> LocalRDMABridgeError? in
+            _bulkSendsStarted += 1
+            defer { _nextBulkSendError = nil }
+            return _nextBulkSendError
+        }
+        if let failure { throw failure }
         await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
             let open = lock.withLock { () -> Bool in
                 if bulkGateOpen { return true }

@@ -112,6 +112,15 @@ extension RemoteHostServer {
         }
     }
 
+    /// 桥接换到了另一个会话池（主程序交来端点）：在旧池里因为抢不到名额而攒下的失败不算数，马上重新协商。
+    /// 正占着的那条在旧池里的会话随连接断开而没，它自己会报错、走 `rdmaDidEnd`。
+    func rdmaSessionPoolChanged() {
+        rdmaRetryTask?.cancel()
+        rdmaRetryTask = nil
+        rdmaRetryAttempts = 0
+        rebalanceRDMA()
+    }
+
     func startRDMAPortWatch() {
         stopRDMAPortWatch()
         guard rdmaBridge != nil else { return }

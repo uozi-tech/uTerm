@@ -298,6 +298,8 @@ extension RemoteHostServer {
     /// 远控设置变了（如打开 / 关闭「允许远程解锁」）：把最新的锁屏状态推给正在看屏幕的手机，解锁入口立刻随之变化。
     func desktopSettingsChanged() {
         if let agent { return agent.post(.desktopSettingsChanged) }
+        screenBridge.desktopAvailabilityChanged()
+        connections.values.forEach { $0.shareGateChanged() }
         guard let viewer = desktopViewer else { return }
         connections[viewer.connection]?.lockSituationChanged()
     }
