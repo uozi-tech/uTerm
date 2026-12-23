@@ -61,7 +61,7 @@ final class RemoteBridgeFileDrop {
     private func receive(_ offer: RemoteShareOffer) {
         guard offer.bridge == session, self.offer == nil, !isOver else { return }
         self.offer = offer
-        Task {
+        Task { [self] in
             let ready = await share.fetchedEarly(offer, within: headStart)
             guard !isOver else { return }
             guard isUnderway else { return finish(dropped: false) }

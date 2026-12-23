@@ -911,7 +911,7 @@ enum RemoteWindowStage {
         guard let parked = RemoteScreenBridgeGeometry.parkedFrame(
             windowSize: original.size, screens: RemoteScreenBridgeGeometry.physicalScreens().map(\.frame), avoiding: edge)
         else { return nil }
-        let placed = await Task.detached(priority: .userInteractive) {
+        let placed = await Task.detached(priority: .high) {
             RemoteDesktopWindows.quickMove(id: id, frame: parked)
         }.value
         guard placed else { return nil }
@@ -921,7 +921,7 @@ enum RemoteWindowStage {
     /// 跨屏拖回 / 露头：将此前停泊在物理屏角落的原生窗口挪回本机物理屏上的 `frame`（零虚拟屏操作）。
     @discardableResult
     static func unstageFromBridge(id: UInt32, to frame: CGRect, releaseStage: Bool) async -> Bool {
-        let placed = await Task.detached(priority: .userInteractive) {
+        let placed = await Task.detached(priority: .high) {
             let moved = RemoteDesktopWindows.quickMove(id: id, frame: frame)
             guard releaseStage else { return moved }
             if let after = RemoteDesktopWindows.entry(id: id)?.bounds,

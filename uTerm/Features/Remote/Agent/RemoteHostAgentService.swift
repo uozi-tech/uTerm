@@ -554,9 +554,8 @@ nonisolated private final class RemoteHostAgentEndpoint: NSObject, RemoteHostAge
     }
 
     func shareShellAgentEndpoint(_ endpoint: NSXPCListenerEndpoint) {
-        nonisolated(unsafe) let transferred = endpoint
         onMain { service in
-            service.adoptShellAgentEndpoint(transferred)
+            service.adoptShellAgentEndpoint(endpoint)
         }
     }
 }

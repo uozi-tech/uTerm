@@ -74,7 +74,7 @@ struct RemoteScreenBridgeHostSystem {
         resizeParked: { id, size, edge in
             guard let parked = RemoteScreenBridgeGeometry.parkedFrame(
                 windowSize: size, screens: RemoteScreenBridgeGeometry.physicalScreens().map(\.frame), avoiding: edge) else { return nil }
-            return await Task.detached(priority: .userInteractive) {
+            return await Task.detached(priority: .high) {
                 _ = RemoteDesktopWindows.quickMove(id: id, frame: parked)
                 return RemoteDesktopWindows.entry(id: id)?.bounds ?? parked
             }.value

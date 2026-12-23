@@ -250,7 +250,7 @@ final class ProxyWindowController: NSObject, NSWindowDelegate {
                 ctx.duration = 0.16
                 ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
                 window.animator().setFrame(appKitRect, display: true)
-            }, completionHandler: {
+            }, completionHandler: { [weak self] in
                 Task { @MainActor [weak self] in
                     self?.window.invalidateShadow()
                     self?.refitAfterSeamSettleIfNeeded(previousSynced: previousSynced)

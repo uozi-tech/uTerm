@@ -164,7 +164,8 @@ nonisolated final class RemoteScreenBridgeEventTap: RemoteScreenBridgeRelayTappi
                 return
             }
             let runLoop = CFRunLoopGetCurrent()
-            let alreadyStopped = ctx.lock.withLock { state -> Bool in
+            // tap 与 run loop 不是 Sendable：只在这个线程上用，锁里只是记下来给 `letGo` / `stop`。
+            let alreadyStopped = ctx.lock.withLockUnchecked { state -> Bool in
                 if state.stopped { return true }
                 state.tap = tap
                 state.runLoop = runLoop
