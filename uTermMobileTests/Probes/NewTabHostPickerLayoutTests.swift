@@ -5,7 +5,7 @@ import XCTest
 @testable import uTermMobile
 
 /// 新建终端 / 浏览文件选择框的排版：和主机页同一套卡片网格，Duo 展开时（抽屉 636pt 宽、内容 604pt，
-/// 2026-12-09 真机截图量的）一行两张，窄屏（Duo 外屏、普通 iPhone 竖屏）一行一张。卡片位置用 OCR 认主机名读出。
+/// 2026-12-09 真机截图量的）一行两张，窄屏（Duo 外屏、普通 iPhone 竖屏）一行一张。卡片位置按主机名那几个字的墨迹量。
 @MainActor
 final class NewTabHostPickerLayoutTests: XCTestCase {
     private let names = ["alpha-host", "bravo-host", "charlie-host", "delta-host"]
@@ -60,23 +60,45 @@ final class NewTabHostPickerLayoutTests: XCTestCase {
         }
     }
 
-    /// 每张卡片里主机名那一行的位置（OCR 认字；SwiftUI 的卡片没有自己的 UIView，无障碍树在测试宿主里是空的）。
+    /// 每张卡片里主机名那几个字的位置（SwiftUI 的卡片没有自己的 UIView，无障碍树在测试宿主里是空的）。
+    /// OCR 只用来找是哪一行，它给的框左右能偏十几点；位置按那一带的墨迹量。
     private func cardFrames(sheetWidth: CGFloat) async throws -> [CGRect] {
         let window = try await mount(sheetWidth: sheetWidth)
         let view = try XCTUnwrap(window.rootViewController?.view)
-        let png = UIGraphicsImageRenderer(bounds: view.bounds).pngData { _ in
+        let image = UIGraphicsImageRenderer(bounds: view.bounds).image { _ in
             view.drawHierarchy(in: view.bounds, afterScreenUpdates: true)
         }
+        let png = try XCTUnwrap(image.pngData())
         _ = attachProbePNG(png, name: "new-tab-picker-\(Int(sheetWidth))")
         let recognized = await VisionTextProbe.lines(png, languageCorrection: false)
         let lines = try XCTUnwrap(recognized, "OCR 超时")
         let size = view.bounds.size
-        return names.compactMap { name in
-            lines.first { $0.text.contains(name) }.map { line in
-                CGRect(x: line.box.minX * size.width, y: (1 - line.box.maxY) * size.height,
-                       width: line.box.width * size.width, height: line.box.height * size.height)
-            }
+        return try names.compactMap { name in
+            guard let line = lines.first(where: { $0.text.contains(name) }) else { return nil }
+            let box = CGRect(x: line.box.minX * size.width, y: (1 - line.box.maxY) * size.height,
+                             width: line.box.width * size.width, height: line.box.height * size.height)
+            return try XCTUnwrap(inkBounds(in: image, near: box.insetBy(dx: -12, dy: -2)), "\(name) 那一带没有字")
         }
+    }
+
+    /// `rect`（点）里主机名的墨迹范围。只数接近黑的像素：头像里的灰字、状态点、用户名那一行都比它浅。
+    private func inkBounds(in image: UIImage, near rect: CGRect) -> CGRect? {
+        let scale = image.scale
+        let area = CGRect(x: rect.minX * scale, y: rect.minY * scale, width: rect.width * scale, height: rect.height * scale)
+            .integral
+        guard let crop = image.cgImage?.cropping(to: area) else { return nil }
+        let width = crop.width, height = crop.height
+        var gray = [UInt8](repeating: 255, count: width * height)
+        guard let context = CGContext(data: &gray, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width,
+                                      space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue)
+        else { return nil }
+        context.draw(crop, in: CGRect(x: 0, y: 0, width: width, height: height))
+        let ink = gray.indices.filter { gray[$0] < 90 }
+        guard let left = ink.map({ $0 % width }).min(), let right = ink.map({ $0 % width }).max(),
+              let top = ink.first.map({ $0 / width }), let bottom = ink.last.map({ $0 / width }) else { return nil }
+        let origin = CGPoint(x: max(area.minX, 0), y: max(area.minY, 0))
+        return CGRect(x: (origin.x + CGFloat(left)) / scale, y: (origin.y + CGFloat(top)) / scale,
+                      width: CGFloat(right - left + 1) / scale, height: CGFloat(bottom - top + 1) / scale)
     }
 
     private func mount(sheetWidth: CGFloat) async throws -> UIWindow {
