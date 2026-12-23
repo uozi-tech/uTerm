@@ -179,11 +179,11 @@ struct TerminalGlyph: View {
 }
 
 extension TerminalActivityAttributes.Tone {
-    /// 与 App 里标签页圆点同义：等人处理 = 橙，运行中 = 蓝（深色底上是白），完成 = 绿，出错 = 红。
+    /// 与 App 里标签页圆点同义：等人处理 = 橙，运行中 = 蓝（深色底上用亮一档的，同 App 的 `UD.accentInk`），完成 = 绿，出错 = 红。
     func color(in scheme: ColorScheme) -> Color {
         switch self {
         case .attention: .orange
-        case .working: scheme == .dark ? .white : .blue
+        case .working: scheme == .dark ? Color(red: 0x85 / 255, green: 0xB8 / 255, blue: 1) : .blue
         case .done: .green
         case .failed: .red
         }

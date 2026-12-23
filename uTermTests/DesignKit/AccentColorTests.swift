@@ -30,11 +30,11 @@ final class AccentColorTests: XCTestCase {
         XCTAssertEqual(AccentColor.blue.hoverSpec(dark: false),   UD.ColorSpec.hex(0x4096FF))
         XCTAssertEqual(AccentColor.blue.pressedSpec(dark: true),  UD.ColorSpec.hex(0x1259C0))
         XCTAssertEqual(AccentColor.blue.pressedSpec(dark: false), UD.ColorSpec.hex(0x69B1FF))
-        // 日间文字即主色；暗夜下文字图标不用蓝，用白（2026-12-21 用户定）。
-        XCTAssertEqual(AccentColor.blue.inkSpec(dark: true),      UD.ColorSpec.hex(0xFFFFFF))
+        // 日间文字即主色；暗夜下主蓝太暗，文字图标用亮一档的蓝（2026-12-22；前一天改成过白，看不出强调色）。
+        XCTAssertEqual(AccentColor.blue.inkSpec(dark: true),      UD.ColorSpec.hex(0x85B8FF))
         XCTAssertEqual(AccentColor.blue.inkSpec(dark: false),     UD.ColorSpec.hex(0x1677FF))
-        // softSpec（深 = 白 10% / 浅 = 蓝 12%）。14% 那一档叫 `UD.accentTint`（选中 / 主操作底），是另一个 token。
-        XCTAssertEqual(AccentColor.blue.softSpec(dark: true),     UD.ColorSpec.white(0.10))
+        // softSpec（深 = 蓝 24% / 浅 = 蓝 12%）。14% 那一档叫 `UD.accentTint`（选中 / 主操作底），是另一个 token。
+        XCTAssertEqual(AccentColor.blue.softSpec(dark: true),     UD.ColorSpec.hex(0x1668DC, 0.24))
         XCTAssertEqual(AccentColor.blue.softSpec(dark: false),    UD.ColorSpec.hex(0x1677FF, 0.12))
     }
 

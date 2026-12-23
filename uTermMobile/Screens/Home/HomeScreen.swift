@@ -212,6 +212,8 @@ struct HomeScreen: View {
             } label: {
                 Label(String(localized: "添加", comment: "首页工具栏「+」：新建主机、配对 Mac、添加 Provider"), systemImage: "plus")
                     .labelStyle(.iconOnly)
+                    // 工具栏里的菜单不跟根视图的 `.tint`，会用系统蓝，和旁边的搜索按钮不是一个颜色。
+                    .foregroundStyle(M.accentInk)
             }
         }
     }
