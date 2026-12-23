@@ -3,8 +3,8 @@ import XCTest
 
 /// 全仓源码 lint：`UD.accent` / `M.accent` 只当实心底。
 ///
-/// 暗夜下深底上的蓝字、蓝图标、蓝色淡底和描边又暗又糊（蓝字对卡面只有 3.3:1），2026-12-21 用户定：暗夜不优先拿蓝色
-/// 表示强调，非用不可时是蓝底 + 白字白图标。颜色本身在 uAppKit 的 `UDColor` 里按这条配好了，但要取对 token：
+/// 主蓝放在暗夜的深底上又暗又糊（对卡面只有 3.3:1），只当实心底、上面压白字；文字图标、淡底、描边各有一档配好的颜色
+/// （暗夜的文字图标是亮一档的蓝）。颜色在 uAppKit 的 `UDColor` 里，要取对 token：
 /// - 文字、图标、状态点、进度：`accentInk`；
 /// - 选中 / 强调的淡底：`accentTint` / `accentSoft` / `rowSelected`；
 /// - 聚焦、选中、拖放的描边：`accentLine`；
@@ -51,7 +51,7 @@ final class AccentUsageLintTests: XCTestCase {
             }
         }
         XCTAssertTrue(offenders.isEmpty, """
-            `accent` 只当实心底，下面这些拿它当文字 / 图标 / 淡底 / 描边了（\(offenders.count) 处），暗夜下是蓝字压深底：
+            `accent` 只当实心底，下面这些拿它当文字 / 图标 / 淡底 / 描边了（\(offenders.count) 处），暗夜下看不清：
             \(offenders.joined(separator: "\n"))
             文字图标用 accentInk，淡底用 accentTint / accentSoft，描边用 accentLine，主操作用 actionFill + actionInk。
             """)

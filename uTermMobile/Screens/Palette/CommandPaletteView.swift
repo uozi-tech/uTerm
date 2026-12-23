@@ -171,7 +171,7 @@ struct CommandPaletteView: View {
         }
         var match = AttributedString(String(text[r]))
         match.foregroundColor = accent
-        // 暗夜下命中的字和正文都是白的，靠底色标出来。
+        // 光靠字色不够显眼（正文也是近白 / 近黑的字），再垫一层淡底。
         match.backgroundColor = M.accentTint
         match.inlinePresentationIntent = .stronglyEmphasized
         return Text(AttributedString(String(text[..<r.lowerBound])) + match

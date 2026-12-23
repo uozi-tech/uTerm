@@ -24,8 +24,8 @@ final class RemoteDesktopSheetCancelTintTests: XCTestCase {
         try await assertCancelNeutral(system: .light)
     }
 
-    /// 弹层右上角的确认按钮同理：深色下用根视图给的 `M.accentInk`，既不是蓝字，也不是白底上的白字。
-    func testSheetConfirmIsReadableAndNotBlueInDark() async throws {
+    /// 弹层右上角的确认按钮：深色下是根视图给的 `M.accentInk`，亮一档的蓝，看得清；不是暗的主蓝，也不是白底上的白字。
+    func testSheetConfirmIsReadableAccentInDark() async throws {
         let root = Color.black
             .sheet(isPresented: .constant(true)) {
                 NavigationStack {
@@ -42,11 +42,11 @@ final class RemoteDesktopSheetCancelTintTests: XCTestCase {
         let pixels = window.rgbPixels(in: frame)
         attach(window, frame, name: "confirm-dark")
         XCTAssertFalse(pixels.isEmpty)
-        let blue = pixels.filter { Int($0.b) - Int(max($0.r, $0.g)) > 40 }.count
+        // 亮蓝 #85B8FF：绿通道也高；主蓝 #1668DC 的绿只有 104。
+        let ink = pixels.filter { $0.b > 210 && $0.g > 150 && Int($0.b) - Int($0.r) > 60 }.count
         let bright = pixels.filter { min($0.r, $0.g, $0.b) > 200 }.count
-        XCTAssertLessThan(Double(blue) / Double(pixels.count), 0.005, "「保存」是蓝的")
-        XCTAssertGreaterThan(bright, 0, "「保存」的字看不见")
-        XCTAssertLessThan(Double(bright) / Double(pixels.count), 0.15, "「保存」成了一整块白")
+        XCTAssertGreaterThan(ink, 20, "「保存」不是看得清的亮蓝")
+        XCTAssertLessThan(Double(ink + bright) / Double(pixels.count), 0.15, "「保存」成了一整块亮色")
     }
 
     private func assertCancelNeutral(system: UIUserInterfaceStyle) async throws {
