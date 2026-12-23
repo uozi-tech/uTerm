@@ -46,13 +46,6 @@ final class AgentTranscriptMetalSurroundingsTests: XCTestCase {
         return (window, view, scroll)
     }
 
-    private func wheel(_ delta: Int) -> NSEvent {
-        let cg = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: Int32(delta), wheel2: 0, wheel3: 0)!
-        cg.setIntegerValueField(.scrollWheelEventIsContinuous, value: 1)
-        cg.setIntegerValueField(.scrollWheelEventPointDeltaAxis1, value: Int64(delta))
-        return NSEvent(cgEvent: cg)!
-    }
-
     /// 从搜索命中处打开：命中那一条在视口里、垫了底色；后面还没读完，底下是「加载更晚的消息」。
     func testOpensAtSearchHitWithItMarked() async throws {
         let hitText = "命中的就是这一句"
@@ -138,7 +131,7 @@ final class AgentTranscriptMetalSurroundingsTests: XCTestCase {
 
         // 往上翻一截。
         for _ in 0..<6 {
-            scroll.scrollWheel(with: wheel(300))
+            scroll.userScroll(300)
             try await Task.sleep(for: .milliseconds(16))
         }
         XCTAssertFalse(view.isAtEnd)
@@ -154,7 +147,7 @@ final class AgentTranscriptMetalSurroundingsTests: XCTestCase {
 
         // 自己滚回底。
         for _ in 0..<40 where !view.isAtEnd {
-            scroll.scrollWheel(with: wheel(-400))
+            scroll.userScroll(-400)
             try await Task.sleep(for: .milliseconds(16))
         }
         XCTAssertTrue(view.isAtEnd)

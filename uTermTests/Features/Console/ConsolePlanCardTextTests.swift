@@ -106,15 +106,9 @@ final class ConsolePlanCardTextTests: XCTestCase {
         // 指针在卡片的字上往上滚：滚的是外面的聊天（停在底上，往上才动得了），卡片里的字不动。
         let before = scroll.contentView.bounds.origin.y
         let inner = try XCTUnwrap(text.firstScrollView())
-        for (delta, phase) in [(0, Int64(1)), (30, 2), (30, 2), (0, 4)] {
-            let cg = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: Int32(delta), wheel2: 0,
-                             wheel3: 0)!
-            cg.setIntegerValueField(.scrollWheelEventIsContinuous, value: 1)
-            cg.setIntegerValueField(.scrollWheelEventPointDeltaAxis1, value: Int64(delta))
-            cg.setIntegerValueField(.scrollWheelEventScrollPhase, value: phase)
-            inner.scrollWheel(with: NSEvent(cgEvent: cg)!)
-            try await Task.sleep(for: .milliseconds(16))
-        }
+        let window = try XCTUnwrap(text.window)
+        try WheelTurn.send(to: window, at: text.convert(NSPoint(x: text.bounds.midX, y: text.bounds.midY), to: nil),
+                           delta: 20, steps: 4)
         await waitUntil { abs(scroll.contentView.bounds.origin.y - before) > 10 }
         XCTAssertGreaterThan(abs(scroll.contentView.bounds.origin.y - before), 10, "卡片的字上滚轮没滚动外面的聊天")
         XCTAssertEqual(inner.contentView.bounds.origin.y, 0, accuracy: 0.5, "卡片里的字自己滚了")

@@ -190,14 +190,6 @@ final class ClaudeTranscriptScrollProbeTests: XCTestCase {
         return [(0, 1)] + ramp.map { ($0 * direction, 2) } + [(0, 4)]
     }
 
-    private func wheel(_ delta: Int, phase: Int64) -> NSEvent {
-        let cg = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: Int32(delta), wheel2: 0, wheel3: 0)!
-        cg.setIntegerValueField(.scrollWheelEventIsContinuous, value: 1)
-        cg.setIntegerValueField(.scrollWheelEventPointDeltaAxis1, value: Int64(delta))
-        cg.setIntegerValueField(.scrollWheelEventScrollPhase, value: phase)
-        return NSEvent(cgEvent: cg)!
-    }
-
     // MARK: 读数
 
     private struct Reading: CustomStringConvertible {
@@ -254,9 +246,9 @@ final class ClaudeTranscriptScrollProbeTests: XCTestCase {
             if scroll.superview is AgentTranscriptMetalView {
                 // AppKit 的滚动视图收到带 phase 的 began 会进自己的跟踪循环、从窗口队列里取后面的事件，直接调不动它；
                 // 不带 phase 的连续滚轮事件它当场照位移滚。
-                if delta != 0 { scroll.scrollWheel(with: wheel(delta, phase: 0)) }
+                if delta != 0 { scroll.userScroll(delta) }
             } else {
-                scroll.scrollWheel(with: wheel(delta, phase: phase))
+                scroll.userScroll(delta, phase: phase)
             }
             window.contentView?.layoutSubtreeIfNeeded()
             window.displayIfNeeded()
