@@ -43,14 +43,6 @@ final class ConsoleChatScrollTests: XCTestCase {
         return hub
     }
 
-    private func wheel(_ delta: Int, phase: Int64) -> NSEvent {
-        let cg = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: Int32(delta), wheel2: 0, wheel3: 0)!
-        cg.setIntegerValueField(.scrollWheelEventIsContinuous, value: 1)
-        cg.setIntegerValueField(.scrollWheelEventPointDeltaAxis1, value: Int64(delta))
-        cg.setIntegerValueField(.scrollWheelEventScrollPhase, value: phase)
-        return NSEvent(cgEvent: cg)!
-    }
-
     /// 选中控制台（右边换成它的聊天）时一出来就在最底下，不是从顶上动画滚下去（2026-11-28 用户报：切过去才看到它平滑滚到底）。
     /// 每 16ms 取一次位置，前 300ms 里每一次都要贴着底（容差 2pt）。
     func testOpensAtTheBottomWithoutScrollingDown() async throws {
@@ -101,7 +93,7 @@ final class ConsoleChatScrollTests: XCTestCase {
         for _ in 0 ..< 3 {
             let stroke: [(Int, Int64)] = [(0, 1)] + Array(repeating: (60, 2), count: 6) + [(0, 4)]
             for (delta, phase) in stroke {
-                scroll.scrollWheel(with: wheel(delta, phase: phase))
+                scroll.userScroll(delta, phase: phase)
                 try? await Task.sleep(for: .milliseconds(16))
             }
         }
@@ -136,7 +128,7 @@ final class ConsoleChatScrollTests: XCTestCase {
         for _ in 0 ..< 12 {
             let stroke: [(Int, Int64)] = [(0, 1), (15, 2), (30, 2)] + Array(repeating: (60, 2), count: 6) + [(0, 4)]
             for (delta, phase) in stroke {
-                scroll.scrollWheel(with: wheel(delta, phase: phase))
+                scroll.userScroll(delta, phase: phase)
                 window.contentView?.layoutSubtreeIfNeeded()
                 window.displayIfNeeded()
                 try? await Task.sleep(for: .milliseconds(16))
@@ -184,7 +176,7 @@ final class ConsoleChatScrollTests: XCTestCase {
         func stroke(_ delta: Int) async {
             let events: [(Int, Int64)] = [(0, 1)] + Array(repeating: (delta, 2), count: 6) + [(0, 4)]
             for (value, phase) in events {
-                scroll.scrollWheel(with: wheel(value, phase: phase))
+                scroll.userScroll(value, phase: phase)
                 try? await Task.sleep(for: .milliseconds(16))
             }
         }

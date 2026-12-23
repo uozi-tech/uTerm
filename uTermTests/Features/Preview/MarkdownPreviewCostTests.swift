@@ -88,13 +88,6 @@ final class MarkdownPreviewCostTests: XCTestCase {
         let pageHeight: CGFloat
     }
 
-    private func wheel(_ delta: Int) -> NSEvent {
-        let cg = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: Int32(delta), wheel2: 0, wheel3: 0)!
-        cg.setIntegerValueField(.scrollWheelEventIsContinuous, value: 1)
-        cg.setIntegerValueField(.scrollWheelEventPointDeltaAxis1, value: Int64(delta))
-        return NSEvent(cgEvent: cg)!
-    }
-
     private func measure(arm: String, source: String) async throws -> Reading {
         let size = Self.size
         let control = MarkdownDocumentControl()
@@ -130,7 +123,7 @@ final class MarkdownPreviewCostTests: XCTestCase {
         var events: [Double] = []
         for step in 0..<300 {
             let eventStart = CACurrentMediaTime()
-            scroll.scrollWheel(with: wheel(step < 150 ? -40 : 40))
+            scroll.userScroll(step < 150 ? -40 : 40)
             events.append((CACurrentMediaTime() - eventStart) * 1000)
             try await Task.sleep(for: .milliseconds(8))
         }

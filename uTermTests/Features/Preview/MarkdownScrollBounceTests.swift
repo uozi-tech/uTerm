@@ -58,4 +58,32 @@ final class MarkdownScrollBounceTests: XCTestCase {
         XCTAssertEqual(scroll.verticalScrollElasticity, .none)
         XCTAssertEqual(scroll.horizontalScrollElasticity, .none)
     }
+
+    /// 触控板滚动要由 AppKit 自己接管（responsive scrolling），松手后的惯性才跟得上 120 Hz 的屏；滚动视图、裁剪视图、
+    /// 文档视图里有一个覆盖了 `scrollWheel` 就没了，惯性只有 60 步（2026-12-23 用户报 Markdown 滚动只有 60fps）。
+    func test_scrolling_stays_responsive() async throws {
+        let scroll = try await outerScroll(MarkdownDocument(source: longDocument, style: .preview))
+        let page = try XCTUnwrap(scroll.documentView)
+        for view in [scroll, scroll.contentView, page] {
+            XCTAssertTrue(type(of: view).isCompatibleWithResponsiveScrolling, "\(type(of: view)) 关掉了 responsive scrolling")
+        }
+    }
+
+    /// 鼠标滚轮（没有手势）经过本地监视器照样滚得动。
+    func test_mouse_wheel_scrolls_the_document() async throws {
+        let host = NSHostingView(rootView: MarkdownDocument(source: longDocument, style: .preview)
+            .frame(width: size.width, height: size.height))
+        host.frame = NSRect(origin: .zero, size: size)
+        let window = ProbeWindow.make(contentRect: host.frame, contentView: host, placement: .transparentOnScreen)
+        defer { window.orderOut(nil) }
+        await waitUntil {
+            host.layoutSubtreeIfNeeded()
+            return (self.scrollViews(in: host).first?.documentView?.frame.height ?? 0) > self.size.height
+        }
+        let scroll = try XCTUnwrap(scrollViews(in: host).first, "要有滚动视图")
+        let top = scroll.contentView.bounds.minY
+        try WheelTurn.send(to: window, at: NSPoint(x: size.width / 2, y: size.height / 2), delta: -30, steps: 4)
+        await waitUntil { scroll.contentView.bounds.minY - top > 50 }
+        XCTAssertGreaterThan(scroll.contentView.bounds.minY - top, 50, "鼠标滚轮没滚动文档")
+    }
 }

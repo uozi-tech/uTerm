@@ -225,15 +225,7 @@ class MarkdownDocumentView: NSView {
         codeCopy.onCopy = { [weak self] id in self?.copyCode(id) }
         addSubview(scrollView)
         placeCanvas()
-        scrollView.sidewaysScroll = { [weak self] event in
-            guard let self else { return false }
-            return scrollSideways(event, at: page.convert(event.locationInWindow, from: nil))
-        }
-        scrollView.onUserScroll = { [weak self] in
-            self?.userScrolled = true
-            self?.lastWheel = CACurrentMediaTime()
-            self?.centeredRange = nil
-        }
+        DocumentWheelRouter.install()
         scrollView.contentView.postsBoundsChangedNotifications = true
         NotificationCenter.default.addObserver(self, selector: #selector(pageDidScroll),
                                                name: NSView.boundsDidChangeNotification, object: scrollView.contentView)
@@ -512,6 +504,16 @@ class MarkdownDocumentView: NSView {
         }
         // 滚动条要盖在画布上面才看得见、拖得到。
         for bar in sidewaysBars.values where bar.superview === page { page.addSubview(bar, positioned: .above, relativeTo: canvas) }
+    }
+
+    /// 指针在这份文档上的一次滚轮事件：横着滚了指针下的块返回 true；竖着滚的记下是用户自己滚的，交给滚动视图。
+    fileprivate func takesWheel(_ event: NSEvent) -> Bool {
+        if scrollSideways(event, at: page.convert(event.locationInWindow, from: nil)) { return true }
+        guard !fitsContent else { return false }
+        userScrolled = true
+        lastWheel = CACurrentMediaTime()
+        centeredRange = nil
+        return false
     }
 
     /// 滚轮、触控板横着滚：指针在能横着滚的块上、方向以横为主就横着滚那一块（Shift + 鼠标滚轮系统已经给成横的）。
@@ -811,23 +813,59 @@ extension MarkdownDocumentView: NSMenuItemValidation {
     }
 }
 
-/// 记下用户自己滚过：滚轮事件（鼠标滚轮没有 phase，系统不发 `willStartLiveScroll`，只靠那个通知的话鼠标翻到顶不往前读）。
+/// 文档的滚动视图。**不能覆盖 `scrollWheel`**（连带它的文档视图、裁剪视图）：类里一有这个覆盖，AppKit 就给它关掉
+/// responsive scrolling（`isCompatibleWithResponsiveScrolling` 变 false），松手后的惯性在 120 Hz 的屏上只有 60 步。
+/// 滚轮事件要先看一眼的事都在 `DocumentWheelRouter` 里做。
 private final class DocumentScrollView: NSScrollView {
-    var onUserScroll: (() -> Void)?
-    /// 先问宿主要不要横着滚指针下的块（宽表格、长代码行）；横着滚了就不交给竖着的滚动。
-    var sidewaysScroll: ((NSEvent) -> Bool)?
-
     /// 按内容定高（宿主的 `fitsContent`）：竖着的滚动交给外面（嵌着它的那个滚动视图）。
     var passesScrollToParent = false
 
-    override func scrollWheel(with event: NSEvent) {
-        if sidewaysScroll?(event) == true { return }
-        if passesScrollToParent {
-            superview?.enclosingScrollView?.scrollWheel(with: event)
-            return
+    /// 交给外面的，滚轮事件找视图时让开：AppKit 直接派给外面那个滚动视图，它照样一帧一步。
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        if passesScrollToParent, NSApp.currentEvent?.type == .scrollWheel { return nil }
+        return super.hitTest(point)
+    }
+}
+
+/// 滚轮事件派给视图之前先看一眼（整个 App 一个本地事件监视器）：横着滚表格、代码块，记下用户自己滚过
+/// （鼠标滚轮没有 phase，系统不发 `willStartLiveScroll`，只靠那个通知的话鼠标翻到顶不往前读）。
+///
+/// 触控板竖着滚时这里只看得到手势开头那一两个事件，之后 AppKit 自己接着读到惯性结束（那一段由
+/// `willStartLiveScroll` / `didEndLiveScroll` 管）；开头就截下的（横着滚）后面每个事件都还会经过这里。
+@MainActor
+enum DocumentWheelRouter {
+    private static var monitor: Any?
+    /// 这一次手势开头指针下的视图：之后的事件照它走，不再一个个找（别处的滚动，比如终端，每个事件都经过这里）。
+    private static weak var gestureHit: NSView?
+
+    /// 第一个文档视图建好时装上，之后一直在。
+    static func install() {
+        guard monitor == nil else { return }
+        monitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { event in
+            MainActor.assumeIsolated { takes(event) } ? nil : event
         }
-        onUserScroll?()
-        super.scrollWheel(with: event)
+    }
+
+    private static func takes(_ event: NSEvent) -> Bool {
+        let continues = !event.momentumPhase.isEmpty || !event.phase.isDisjoint(with: [.changed, .stationary, .ended, .cancelled])
+        if continues, let hit = gestureHit { return takes(event, over: hit) }
+        guard let content = event.window?.contentView, let frame = content.superview,
+              let hit = content.hitTest(frame.convert(event.locationInWindow, from: nil)) else { return false }
+        gestureHit = hit
+        return takes(event, over: hit)
+    }
+
+    /// 指针下的视图是 `hit`。截下来（横着滚了一块）返回 true；返回 false 的照常派给视图。测试直接叫这个。
+    static func takes(_ event: NSEvent, over hit: NSView) -> Bool {
+        var view: NSView? = hit
+        while let current = view {
+            if let document = current as? MarkdownDocumentView {
+                if document.takesWheel(event) { return true }
+                if !document.fitsContent { return false }
+            }
+            view = current.superview
+        }
+        return false
     }
 }
 

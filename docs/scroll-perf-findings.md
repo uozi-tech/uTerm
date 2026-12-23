@@ -51,6 +51,7 @@
 
 15. **iOS 等高卡片只建看得见的（`MCardWindow`）**：首页以前 120 台以内全建、以上懒加载。现在首次打开与台数无关：100 台 304 → 95–105 ms，120 台 408 → 96–107 ms；滚一步 120 台 10.6 → 5.9–8.1 ms。卡片上的长按菜单由网格统一挂，每张卡各挂一个时滚一步多 3 ms。
 16. **自己另起的宿主要转交整份环境**：先把会变的键读一遍（`forHosting`），不然变了不会再更新；`colorScheme` 用宿主自己的（`MHostedContent`），照抄外层的话切换深浅色后字停在旧颜色上。
+17. **macOS 要滚得顺的 `NSScrollView` 别覆盖 `scrollWheel`**（它的裁剪视图、文档视图也一样）：类里一有这个覆盖，`isCompatibleWithResponsiveScrolling` 就是 false，AppKit 不再自己接管手势。独立小程序在 120 Hz 内屏上量（合成手势，各两轮），松手后的惯性每步 16.7 ms，不覆盖时 8.3 ms；手指还在动的那段两种一样，跟着事件走。要先看一眼滚轮事件的，用本地事件监视器（`DocumentWheelRouter`）；要让给外层的，在 `hitTest` 里对滚轮事件让开。回归 `MarkdownScrollBounceTests.test_scrolling_stays_responsive`。
 
 ### 已用数据证伪的路（别重走）
 - **iOS 并行执行窄屏列表换文本视图**（2026-12-22）：格高随输出，给高度要先把整格排一遍，第一次翻到 2400 行的格子 165ms（懒栈中位数 ~30ms）；每 100 行切一块放进懒栈，外面那层懒栈的估高和它来回打架，`layoutIfNeeded` 停不下来。

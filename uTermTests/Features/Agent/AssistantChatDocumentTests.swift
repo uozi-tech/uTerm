@@ -105,13 +105,6 @@ final class AssistantChatDocumentTests: XCTestCase {
         return try XCTUnwrap(fixture.host.metalDocuments().first, "对话不是 Metal 文档")
     }
 
-    private func wheel(_ delta: Int) -> NSEvent {
-        let cg = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: Int32(delta), wheel2: 0, wheel3: 0)!
-        cg.setIntegerValueField(.scrollWheelEventIsContinuous, value: 1)
-        cg.setIntegerValueField(.scrollWheelEventPointDeltaAxis1, value: Int64(delta))
-        return NSEvent(cgEvent: cg)!
-    }
-
     private static func longAnswer(_ index: Int) -> String {
         (0..<5).map { "第 \(index) 条回答的第 \($0) 段：先看负载，再看日志与磁盘，写长一些占高度。" }.joined(separator: "\n\n")
     }
@@ -223,7 +216,7 @@ final class AssistantChatDocumentTests: XCTestCase {
 
         let scroll = try XCTUnwrap(view.firstScrollView())
         for _ in 0..<6 {
-            scroll.scrollWheel(with: wheel(300))
+            scroll.userScroll(300)
             try await Task.sleep(for: .milliseconds(16))
         }
         XCTAssertFalse(view.isAtEnd)
@@ -248,7 +241,7 @@ final class AssistantChatDocumentTests: XCTestCase {
 
         // 往上翻着发出一条：滚到底。
         for _ in 0..<6 {
-            scroll.scrollWheel(with: wheel(300))
+            scroll.userScroll(300)
             try await Task.sleep(for: .milliseconds(16))
         }
         XCTAssertFalse(view.isAtEnd)
