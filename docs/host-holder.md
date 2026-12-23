@@ -12,7 +12,7 @@
 - **会话生命周期**：shell 退出、关标签发 `terminate`、或无客户端连接超过 24 小时（`HostHolder.detachedTimeoutSeconds`）时结束。
 - **两种接回机制（`PersistentSSHConnection`）**：
   1. 断线重连（后端对象仍在）：按已收偏移 `HostHolderAttach.fromOffset` 补齐断开期间字节。
-  2. App 被系统杀死重启（新建后端）：从主机检查点 `fromStoredCheckpoint` 恢复（`TerminalCheckpointBlob`：影子快照 + 程序状态 + 最近 `HostHolder.checkpointScrollbackLines` 行 + 跨引擎回放流，由 `CheckpointingTerminalBackend.saveCheckpoint` 在进后台及每 8 MiB 输出时保存；无检查点则回放主机 16 MiB 缓冲）。
+  2. App 被系统杀死重启（新建后端）：从主机检查点 `fromStoredCheckpoint` 恢复（`TerminalCheckpointBlob`：影子快照 + 程序状态与程序设的标题（和引擎版本无关，快照解不开时照用）+ 最近 `HostHolder.checkpointScrollbackLines` 行 + 跨引擎回放流，由 `CheckpointingTerminalBackend.saveCheckpoint` 在进后台及每 8 MiB 输出时保存；无检查点则回放主机 16 MiB 缓冲）。
   3. 补发字节以 `TerminalOutputItem.history` 进输出泵（不答查询、不发通知、照收程序状态；新建会话除外）。检查点偏移通过 `TerminalOutputItem.afterFed` + `HostHolderStreamPosition.mark` 在泵锁内对齐，禁止按 tap 字节数推算。
 - **不可用主机处理**：非 Linux / 非 amd64|arm64 只读判定不写盘；`KillUserProcesses=yes` 且未开 linger（见 `holder/cmd/uterm-holder/systemd.go`）在 `probe` 失败后留 `.unsupported` 并删二进制，后续直走普通 PTY。
 - **iOS 标签归档与重连**：

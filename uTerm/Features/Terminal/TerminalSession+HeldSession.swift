@@ -31,12 +31,16 @@ extension TerminalSession {
         }
         // 程序状态跟检查点存在一起：一直在 working 的程序接回后不会再报一次，标签上的圆点只能从这里来。
         // 快照用不了（别的引擎版本存的）也照用：状态对应的是检查点那个字节位置，和快照格式无关。
-        if let status = TerminalCheckpointBlob.decodeProgramStatus(checkpoint.blob).flatMap(ProgramStatusJournal.decode) {
-            events.restore(status)
-        }
+        let status = TerminalCheckpointBlob.decodeProgramStatus(checkpoint.blob).flatMap(ProgramStatusJournal.decode)
+        if let status { events.restore(status) }
         // 检查点没法用（空的、别的引擎版本存的）：之后的字节仍然是按当时的尺寸产生的，先回到那个尺寸。
         if !restored, checkpoint.cols > 0, checkpoint.rows > 0 {
             shadow.resize(cols: checkpoint.cols, rows: checkpoint.rows)
+        }
+        // 快照里的标题也跟着没了（换了引擎，而上次没走退出流程、检查点不带回放流）：用和状态一起存的那份补进影子，
+        // 排在之后的字节前面，它们再改标题照样算数。程序只在标题变了才重发，不补的话标签和通知一直是「zsh 2」。
+        if !restored, let title = status?.title.map(TerminalAttention.cleaned), !title.isEmpty {
+            shadow.feed(Data("\u{1b}]2;\(title)\u{07}".utf8), asHistory: true)
         }
         if checkpoint.hasGap {
             let notice = String(localized: "重启期间输出过多，较早内容已丢弃")

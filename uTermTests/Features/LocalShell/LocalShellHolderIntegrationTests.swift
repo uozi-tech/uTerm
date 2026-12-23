@@ -695,6 +695,35 @@ final class TerminalHeldReplayTests: XCTestCase {
         original.dispose()
     }
 
+    /// 换了引擎后接回，标题也要沿用重启前的（通知的副标题、标签都取它）：Claude Code 只在标题变了才重发，接回时丢了
+    /// 就一直显示「zsh 27」。正常退出的检查点带回放流；没走退出流程（崩溃、被强制结束）的不带，两种都要认。
+    func test_title_survives_reattach_when_the_engine_changed() async throws {
+        let original = TerminalSession()
+        original.attentionSink = { _ in }
+        original.userLookingOverride = { false }
+        original.feedOutput(text: "\u{1b}]0;修登录页\u{07}$ claude\r\n" + status("state=working:app=claude-code"))
+        let snapshot = try original.shadow.snapshot()
+        let size = original.shadow.size
+
+        for stream in [try ShadowTerminal.replayStream(fromSnapshot: snapshot), nil] {
+            let blob = TerminalCheckpointBlob.encode(snapshot: snapshot, programStatus: original.statusJournal.encoded,
+                                                     replay: stream, engine: "ghostty-ffffffff+p0000/snapshot-9")
+            XCTAssertNil(TerminalCheckpointBlob.decode(blob), "前提：这张的二进制快照现在的引擎不认")
+            let restored = TerminalSession()
+            restored.attentionSink = { _ in }
+            restored.userLookingOverride = { false }
+            let backend = MockHeldBackend(replay: replay(blob: blob, cols: UInt16(size.cols), rows: UInt16(size.rows), output: []))
+            await restored.connect(using: backend)
+            XCTAssertEqual(restored.shellTitle, "修登录页", stream == nil ? "检查点不带回放流" : "检查点带回放流")
+            // 再重启一次（这回引擎没换）：标题已经补进影子，照样在。
+            let (again, _) = try await reattach(from: restored)
+            XCTAssertEqual(again.shellTitle, "修登录页")
+            again.dispose()
+            restored.dispose()
+        }
+        original.dispose()
+    }
+
     /// 主机上的保持进程那条路（iOS）：存的检查点经 `addingReplay` 带上回放流；换了引擎时 `restorableSnapshot`
     /// 用现在的引擎把回放流重画成一张快照，还原出来和原来的终端一致（含备用屏和底下的主屏）。
     func test_host_checkpoint_replay_is_redrawn_into_a_snapshot_when_the_engine_changed() throws {

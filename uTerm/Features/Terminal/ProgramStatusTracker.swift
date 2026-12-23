@@ -9,6 +9,9 @@ nonisolated struct ProgramStatusTracker: Equatable, Sendable, Codable {
     /// 一直在跑的 Agent。按「有程序在用这套协议」算（`hasRecords`），但不上标签（不知道它此刻是什么状态）。
     /// 程序报来任何状态、或者回到 shell 提示符就作废。可选：旧检查点里没有这一项。
     private(set) var presumedProgram: String?
+    /// 程序设的标题（OSC 0 / 2），只有记账副本（`ProgramStatusJournal`）记它，和状态一起存进检查点：引擎的快照里也有标题，
+    /// 但换了引擎就解不开，程序又只在标题变了才重发。可选：旧检查点里没有这一项。
+    fileprivate(set) var title: String?
 
     /// 收到一条消息后调用方要做的事。
     enum Effect: Equatable, Sendable {
@@ -142,13 +145,14 @@ nonisolated final class ProgramStatusJournal: @unchecked Sendable {
     private let lock = NSLock()
     private var tracker = ProgramStatusTracker()
 
-    /// 影子终端的事件：只认状态上报与新提示符。
+    /// 影子终端的事件：只认状态上报、新提示符与标题。
     func receive(_ event: ShadowTerminal.Event) {
         lock.lock()
         defer { lock.unlock() }
         switch event {
         case .programStatus(let message): _ = tracker.receive(message, isLooking: false)
         case .promptStarted: tracker.promptStarted()
+        case .titleChanged(let title): tracker.title = title
         default: break
         }
     }
