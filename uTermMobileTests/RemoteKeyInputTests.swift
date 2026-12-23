@@ -291,6 +291,24 @@ final class RemoteKeyInputTests: XCTestCase {
         XCTAssertEqual(sent(), [], "没选的拼音不发给 Mac")
     }
 
+    /// 换成密码键盘要等系统，这之前中文键盘还会送来拼音：当密码原样发过去，不组字（组字会明文显示在画布上）。
+    func testPasswordIsNeverComposedWhileTheKeyboardIsStillSwitching() throws {
+        let (view, sent) = input(language: "zh-Hans")
+        try mounted(view)
+        XCTAssertTrue(view.becomeFirstResponder())
+        view.secureInput = true
+
+        view.setMarkedText("a", selectedRange: NSRange(location: 1, length: 0))
+
+        XCTAssertNil(view.markedTextRange, "密码不组字")
+        XCTAssertEqual(sent(), press(a), "这个字要到 Mac，不能丢")
+
+        view.secureInput = false
+        view.setMarkedText("n", selectedRange: NSRange(location: 1, length: 0))
+        XCTAssertNotNil(view.markedTextRange, "解锁后照常组字")
+        view.dismissKeyboard()
+    }
+
     func testTouchesPassThroughToTheCanvas() {
         let view = RemoteKeyInputView(frame: CGRect(x: 0, y: 0, width: 400, height: 48))
         XCTAssertNil(view.hitTest(CGPoint(x: 200, y: 24), with: nil), "视图铺在画布底边，不能挡手势")
@@ -472,6 +490,7 @@ final class RemoteKeyInputRealKeyboardTests: XCTestCase {
         XCTAssertTrue(composesUnlocked, "Mac 报安全输入、但没在要密码时，中文键盘也要能组字")
         let composesLocked = try await composes(under: state(locked: true), "locked")
         XCTAssertFalse(composesLocked, "锁屏上打的是密码，不组字")
+        XCTAssertEqual(sent.filter { if case .key(_, true, _) = $0 { true } else { false } }.count, 1, "这个字恰好发一次：\(sent)")
         XCTAssertEqual(KeyboardLanguageMemory.remoteDesktop.savedLanguage, chinese.primaryLanguage, "密码键盘不冲掉记住的语言")
         let composesAgain = try await composes(under: state(locked: false), "unlocked-again")
         XCTAssertTrue(composesAgain, "解锁后还能接着打中文")

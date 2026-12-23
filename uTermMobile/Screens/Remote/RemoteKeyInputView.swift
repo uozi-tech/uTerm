@@ -286,6 +286,13 @@ final class RemoteKeyInputView: UIView, UITextInput {
     var markedTextStyle: [NSAttributedString.Key: Any]?
 
     func setMarkedText(_ markedText: String?, selectedRange: NSRange) {
+        // 正在输密码：换成安全键盘要等系统（下一轮、有时更久），这之前打的字还从中文键盘进来。密码不组字：
+        // 组字内容会明文显示在画布上，也到不了 Mac。原样发过去，让输入法放下这一段。
+        if secureInput, let markedText, !markedText.isEmpty {
+            deliver(markedText, armed: keys?.consume() ?? [], asKeys: true)
+            clearComposition()
+            return
+        }
         // 中文键盘上按键条上膛的 ⌘ + C：这一键是快捷键，不是开始拼字。
         if composition == nil, let keys, !keys.modifiers.isEmpty,
            let first = markedText?.first, RemoteKeyMap.keyCode(for: first) != nil {
