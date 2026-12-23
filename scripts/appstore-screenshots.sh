@@ -42,8 +42,12 @@ xcrun simctl boot "$udid" 2>/dev/null || true
 xcrun simctl bootstatus "$udid" -b >/dev/null
 # iPad 横握拍：App 在 iPad 上改不了自己的方向，由 devicectl 转模拟器（重开机会回到竖屏，所以每次都转）。
 if [ "$device" = ipad ]; then
-    xcrun devicectl device orientation set --device "$udid" landscapeLeft >/dev/null
-    sleep 2
+    # 刚开机时转向会被丢掉（用例随后因不是横屏而跳过）：先等桌面起来，隔几秒再转一次。
+    sleep "${IPAD_SETTLE:-12}"
+    for _ in 1 2; do
+        xcrun devicectl device orientation set --device "$udid" portrait >/dev/null; sleep 1
+        xcrun devicectl device orientation set --device "$udid" landscapeLeft >/dev/null; sleep 3
+    done
 fi
 xcrun simctl status_bar "$udid" override --time 9:41 --dataNetwork wifi --wifiMode active --wifiBars 3 \
     --cellularMode active --cellularBars 4 --batteryState charged --batteryLevel 100
@@ -84,12 +88,33 @@ xcrun simctl status_bar "$udid" override --time 9:41 --dataNetwork wifi --wifiMo
 watcher=$!
 trap 'kill $watcher 2>/dev/null || true' EXIT
 
+# 界面语言：测试计划里写死了 zh-Hans，会盖过 `-testLanguage`，所以另存一份 .xctestrun，把语言与地区换掉再跑。
+derived=build/DerivedData
+prev=
+for arg in "$@"; do [ "$prev" = -derivedDataPath ] && derived="$arg"; prev="$arg"; done
+source_run="$(ls -t "$derived"/Build/Products/uTermMobile_uTermMobileAll_iphonesimulator*.xctestrun | head -1)"
+testrun="$(dirname "$source_run")/appstore-$device-$lang.xctestrun"
+python3 -I - "$source_run" "$testrun" "$lang" <<'PY'
+import plistlib, sys
+source, target, lang = sys.argv[1:]
+region = {"zh-Hans": "CN", "zh-Hant": "TW", "ja": "JP", "ko": "KR"}.get(lang, "US")
+swap = {"(zh-Hans)": f"({lang})", "zh_CN": f"{lang.replace('-', '_')}_{region}", "zh-Hans_CN": f"{lang}_{region}"}
+def walk(node):
+    if isinstance(node, dict):
+        return {k: lang if k == "TestLanguage" else region if k == "TestRegion" else walk(v) for k, v in node.items()}
+    if isinstance(node, list):
+        return [walk(v) for v in node]
+    return swap.get(node, node) if isinstance(node, str) else node
+with open(source, "rb") as f: data = walk(plistlib.load(f))
+with open(target, "wb") as f: plistlib.dump(data, f)
+PY
+
 TEST_RUNNER_UTERM_APPSTORE_SHOTS_DIR="$out" TEST_RUNNER_UTERM_APPSTORE_DEVICE="$device" \
 TEST_RUNNER_UTERM_APPSTORE_DARK="${UTERM_APPSTORE_DARK:-0}" \
 TEST_RUNNER_UTERM_PROMO_MAC_SHOTS="$mac_shots" \
-xcodebuild test-without-building -project uTerm.xcodeproj -scheme uTermMobile -configuration Debug \
-    -destination "id=$udid" -testLanguage "$lang" -enableCodeCoverage NO \
+xcodebuild test-without-building -xctestrun "$testrun" -destination "id=$udid" \
     -only-testing:uTermMobileTests/AppStoreScreenshotTests "$@" | grep -E "error:|Test Case|TEST (SUCC|FAIL)" || true
+rm -f "$testrun"
 rm -f "$out"/ready-* "$out"/done-* "$out"/signal-* "$out"/signaled-*
 xcrun simctl status_bar "$udid" clear
 ls -1 "$out"/*.png
