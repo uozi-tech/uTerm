@@ -33,7 +33,18 @@ enum RemoteDesktopFixture {
             guard let area else { return seed }
             return x >= area.x0 && x < area.x1 && y >= area.y0 && y < area.y1 ? seed : background
         }
+        // 一整张只有十来种行：同一种只逐像素算一次，其余整行复制。Debug 下逐行都算，一张 2852×1070 要几百毫秒，
+        // 采集源换尺寸后的第一帧迟迟出不来，按固定时间等它的用例就红了。
+        struct RowKind: Hashable { let block: Int; let inWindow: Bool; let ruled: Bool }
+        func kind(of y: Int) -> RowKind {
+            RowKind(block: y * 4 / height, inWindow: area.map { y >= $0.y0 && y < $0.y1 } ?? true, ruled: detail && y % 14 == 3)
+        }
+        var lumaRows: [RowKind: Int] = [:]
         for y in 0..<height {
+            if let same = lumaRows.updateValue(y, forKey: kind(of: y)) {
+                memcpy(luma + y * lumaStride, luma + same * lumaStride, width)
+                continue
+            }
             for x in 0..<width {
                 let seed = seedAt(x: x, y: y)
                 let block = (y * 4 / height) * 4 + (x * 4 / width)
@@ -44,7 +55,12 @@ enum RemoteDesktopFixture {
                 luma[y * lumaStride + x] = UInt8(value)
             }
         }
+        var chromaRows: [RowKind: Int] = [:]
         for y in 0..<(height / 2) {
+            if let same = chromaRows.updateValue(y, forKey: kind(of: y * 2)) {
+                memcpy(chroma + y * chromaStride, chroma + same * chromaStride, width / 2 * 2)
+                continue
+            }
             for x in 0..<(width / 2) {
                 let block = (y * 2 * 4 / height) * 4 + (x * 2 * 4 / width)
                 let (cb, cr) = chromaValue(block: block, seed: seedAt(x: x * 2, y: y * 2))
