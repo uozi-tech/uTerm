@@ -162,13 +162,15 @@ struct MobileConsoleDocumentViewer: View {
         case .loaded(let text, _):
             // 铺满上下两头：标题栏下面也画字、栏是磨玻璃（栏占的高交给文档，页面顶停在栏下面）；底下不留 Home 条那一截，
             // 滚到底时最后一行由文档自己停在 Home 条上面。
+            // 读标题栏高的 `GeometryReader` 要留在安全区里：它自己也伸到栏下面时读到的是 0，标题栏就压在正文上。
             GeometryReader { proxy in
-                MarkdownDocument(source: text, documentID: info.id, style: .preview, topInset: proxy.safeAreaInsets.top)
+                let barHeight = proxy.safeAreaInsets.top
+                MarkdownDocument(source: text, documentID: info.id, style: .preview, topInset: barHeight)
                     .overlay(alignment: .top) {
-                        Rectangle().fill(.bar).frame(height: proxy.safeAreaInsets.top)
+                        Rectangle().fill(.bar).frame(height: barHeight)
                     }
+                    .ignoresSafeArea(edges: .vertical)
             }
-            .ignoresSafeArea(edges: .vertical)
         }
     }
 
