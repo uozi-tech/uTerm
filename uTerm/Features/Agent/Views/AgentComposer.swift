@@ -7,15 +7,16 @@ import UDesignKit
 enum AgentComposerLayout {
     /// 模型名在完整档 / 收缩档的最大宽度；超出走中间省略（型号的区分度在头尾）。
     nonisolated static let modelLabelMaxWidth: CGFloat = 190
-    nonisolated static let modelLabelCompactWidth: CGFloat = 84
+    nonisolated static let modelLabelCompactWidth: CGFloat = 80
 }
 
 /// 工作区 Agent 面板与终端 Agent 共用的输入区：把 `AssistantModel` 接到 DesignKit 的
 /// `UDAgentComposer`（卡片、发送 ⇄ 停止、聚焦环都在共享包里，uTable 用的是同一个），
 /// 这里只管 uTerm 自己的工具栏内容 —— 附加上下文、模型、思考深度、审批档位。
 ///
-/// 工具栏恒为一行：窄面板里按「审批档位只留图标 → 模型名收窄」逐级收缩，而不是折成
-/// 两行把输入区撑高。
+/// 工具栏恒为一行：窄面板里按「审批档位只留图标 → 模型名收窄 → 模型也只留图标」逐级收缩，而不是折成
+/// 两行把输入区撑高。最后一档要在 Agent 栏的宽度下限里装得下停止 + 发送并排：`ViewThatFits` 一档都放不下时
+/// 照画最后一档，整栏就被撑宽、溢出（`AgentSidebarNarrowWidthTests`）。
 struct AgentComposer: View {
     @Bindable var model: AssistantModel
     let placeholder: String
@@ -27,8 +28,8 @@ struct AgentComposer: View {
     let onOpenSettings: () -> Void
 
     var body: some View {
-        // 模型目录在这里映射一次：`ViewThatFits` 的三档各建一遍选择器，放在里面的话每按一个键都要把所有服务商的
-        // 模型目录映射三遍。
+        // 模型目录在这里映射一次：`ViewThatFits` 的四档各建一遍选择器，放在里面的话每按一个键都要把所有服务商的
+        // 模型目录映射四遍。
         let groups = AgentComposerModelMenu.groups(providers: model.providers, catalog: catalog)
         return UDAgentComposer(
             text: $model.input,
@@ -50,18 +51,22 @@ struct AgentComposer: View {
                     .help("附加当前上下文")
                     .accessibilityLabel("附加当前上下文")
 
-                // 逐级收缩：完整 → 审批档位只留图标 → 模型名也收窄。
+                // 逐级收缩：完整 → 审批档位只留图标 → 模型名也收窄 → 模型也只留图标。
                 ViewThatFits(in: .horizontal) {
-                    selectors(groups, compactModel: false, compactSafety: false)
-                    selectors(groups, compactModel: false, compactSafety: true)
-                    selectors(groups, compactModel: true, compactSafety: true)
+                    selectors(groups, model: .full, compactSafety: false)
+                    selectors(groups, model: .full, compactSafety: true)
+                    selectors(groups, model: .short, compactSafety: true)
+                    selectors(groups, model: .iconOnly, compactSafety: true)
                 }
             })
     }
 
-    private func selectors(_ groups: [UDModelPickerGroup], compactModel: Bool, compactSafety: Bool) -> some View {
+    private enum ModelLabelTier { case full, short, iconOnly }
+
+    private func selectors(_ groups: [UDModelPickerGroup], model tier: ModelLabelTier,
+                           compactSafety: Bool) -> some View {
         HStack(spacing: 2) {
-            modelSelector(groups, compact: compactModel)
+            modelSelector(groups, tier: tier)
             effortSelector(compact: compactSafety)
             safetySelector(compact: compactSafety)
         }
@@ -71,21 +76,56 @@ struct AgentComposer: View {
 
     /// 全部 provider 的全部模型按 provider 分组列在一个可搜索的下拉里，在这里直接切换；
     /// 列表来自各 provider 的 `/v1/models`（`AgentModelDirectory`），打开下拉时刷新过期的。
-    private func modelSelector(_ groups: [UDModelPickerGroup], compact: Bool) -> some View {
+    @ViewBuilder
+    private func modelSelector(_ groups: [UDModelPickerGroup], tier: ModelLabelTier) -> some View {
+        switch tier {
+        case .full: namedModelSelector(groups, maxLabelWidth: AgentComposerLayout.modelLabelMaxWidth)
+        case .short: namedModelSelector(groups, maxLabelWidth: AgentComposerLayout.modelLabelCompactWidth)
+        case .iconOnly: iconModelSelector(groups)
+        }
+    }
+
+    private func namedModelSelector(_ groups: [UDModelPickerGroup], maxLabelWidth: CGFloat) -> some View {
         UDComposerModelMenu(
             label: modelLabel,
             help: modelHelp,
-            maxLabelWidth: compact ? AgentComposerLayout.modelLabelCompactWidth
-                                   : AgentComposerLayout.modelLabelMaxWidth,
+            maxLabelWidth: maxLabelWidth,
             groups: groups,
             selection: AgentComposerModelMenu.itemID(model.activeProvider),
             isRefreshing: catalog.isRefreshing,
-            onOpen: { AgentModelDirectory.refresh(model.providers) },
-            onRefresh: { AgentModelDirectory.refresh(model.providers, force: true) },
-            actions: [UDModelPickerAction(title: String(localized: "管理模型服务…"), systemImage: "slider.horizontal.3",
-                                          action: onOpenSettings)],
+            onOpen: refreshModels,
+            onRefresh: forceRefreshModels,
+            actions: modelActions,
             onSelect: select)
     }
+
+    /// 最窄一档：只剩图标，模型名在悬停提示和读屏里。共享包的 `UDComposerModelMenu` 只有带名字的外观，这里直接用
+    /// 它底下的 `UDDropdown` + `UDModelPicker`。
+    private func iconModelSelector(_ groups: [UDModelPickerGroup]) -> some View {
+        UDDropdown(anchor: .leading, becomesKey: true) { open in
+            UDComposerGhostLabel(open: open, showsChevron: false) {
+                Image(systemName: "cube").font(.system(size: 11.5))
+            }
+        } content: {
+            UDModelPicker(groups: groups, selection: AgentComposerModelMenu.itemID(model.activeProvider),
+                          isRefreshing: catalog.isRefreshing, onRefresh: forceRefreshModels,
+                          actions: modelActions, onSelect: select)
+                .onAppear(perform: refreshModels)
+        }
+        .fixedSize()
+        .help(modelHelp)
+        .accessibilityLabel("模型")
+        .accessibilityValue(modelLabel)
+    }
+
+    private var modelActions: [UDModelPickerAction] {
+        [UDModelPickerAction(title: String(localized: "管理模型服务…"), systemImage: "slider.horizontal.3",
+                             action: onOpenSettings)]
+    }
+
+    private func refreshModels() { AgentModelDirectory.refresh(model.providers) }
+
+    private func forceRefreshModels() { AgentModelDirectory.refresh(model.providers, force: true) }
 
     private var catalog: AgentModelCatalog { AgentModelDirectory.catalog }
 

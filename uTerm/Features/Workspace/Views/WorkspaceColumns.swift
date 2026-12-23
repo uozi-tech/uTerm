@@ -2,6 +2,13 @@ import UDesignKit
 import SwiftUI
 import AppKit
 
+/// 三栏的列宽范围。两端都有约束：上限见 `WorkspaceColumns` 的不等式；下限要装得下栏里最窄的一档内容，
+/// 装不下时内容会居中溢出，压到中栏、又被卡缘裁掉（Agent 栏由 `AgentSidebarNarrowWidthTests` 守）。
+nonisolated enum WorkspaceColumnLayout {
+    static let sidebarRange = 160.0...320.0
+    static let inspectorRange = 220.0...420.0
+}
+
 /// 自绘三栏布局（替代 NavigationSplitView + .inspector）：
 /// `[文件 sidebar | 可拖分隔 | 中央 | 可拖分隔 | Agent inspector]`。
 /// sidebar / inspector 可折叠（带动画）；列宽存在 `uiState` 里，拖动中的现值在 `drag`（只有这里读），松手 `onDragEnded` 写回。
@@ -23,9 +30,6 @@ struct WorkspaceColumns<Sidebar: View, Center: View, Inspector: View>: View {
     private let sidebar: Sidebar
     private let center: Center
     private let inspector: Inspector
-
-    private let sidebarRange = 160.0...320.0
-    private let inspectorRange = 220.0...420.0
 
     init(sidebarVisible: Bool,
          inspectorVisible: Bool,
@@ -56,7 +60,7 @@ struct WorkspaceColumns<Sidebar: View, Center: View, Inspector: View>: View {
                     .frame(width: liveSidebar)
                     .transition(.move(edge: .leading).combined(with: .opacity))
                 ColumnResizer(width: Binding(get: { liveSidebar }, set: { drag.sidebarWidth = $0 }),
-                              range: sidebarRange, sign: 1, onEnded: onDragEnded)
+                              range: WorkspaceColumnLayout.sidebarRange, sign: 1, onEnded: onDragEnded)
             }
 
             center
@@ -64,7 +68,7 @@ struct WorkspaceColumns<Sidebar: View, Center: View, Inspector: View>: View {
 
             if inspectorVisible {
                 ColumnResizer(width: Binding(get: { liveInspector }, set: { drag.inspectorWidth = $0 }),
-                              range: inspectorRange, sign: -1, onEnded: onDragEnded)
+                              range: WorkspaceColumnLayout.inspectorRange, sign: -1, onEnded: onDragEnded)
                 inspector
                     .frame(width: liveInspector)
                     .transition(.move(edge: .trailing).combined(with: .opacity))
