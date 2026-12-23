@@ -15,7 +15,7 @@ import PackageDescription
 let package = Package(
     name: "MarkdownCore",
     platforms: [
-        .macOS("26.0"),
+        .macOS("15.0"),
         .iOS("18.0"),
     ],
     products: [

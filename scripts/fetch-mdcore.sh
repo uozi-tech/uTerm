@@ -11,7 +11,8 @@
 #
 # zip 从哪来：环境变量 UTERM_MDCORE_ARTIFACTS 或 --from。都没有、找不到 zip、或者源码和出 zip 时的不一样（清单的
 # source_sha256）时退出 3，make mdcore 据此退到从源码现编（scripts/build-mdcore.sh）。其余错误退出 1。
-# 本机现编的（stamp 是 `local-build <mdcore_version> <源码摘要>`）也算就位：版本和源码都没变就不动、不去找 zip。
+# 本机现编的（stamp 是 `local-build <mdcore_version> <源码摘要> <最低 macOS>`）也算就位：版本、源码和最低系统都没变就不动、
+# 不去找 zip。
 # 测试用：--lock PATH 换清单，--dest DIR 换输出目录，--source DIR 换源码目录。
 set -euo pipefail
 
@@ -80,6 +81,7 @@ sha="$(lock_value mdcore_sha256)"
 dir="$(lock_value mdcore_dir)"
 version="$(lock_value mdcore_version)"
 expected_source="$(lock_value source_sha256)"
+min_os="$(lock_value macos_deployment_target)"
 [ -n "$zip" ] && [ -n "$sha" ] && [ -n "$dir" ] && [ -n "$version" ] || die "清单 $LOCK 里 mdcore_zip / mdcore_sha256 / mdcore_dir / mdcore_version 不全"
 case "$dir" in */*|.*) die "清单里 mdcore_dir 不能带路径：$dir" ;; esac
 case "$dir" in *.xcframework) ;; *) die "清单里 mdcore_dir 要以 .xcframework 结尾：$dir" ;; esac
@@ -91,12 +93,13 @@ zip_applies() {
 	[ "${#sha}" -eq 64 ] && [ "$expected_source" = "$current_source" ]
 }
 
-# 已经就位：目录是真目录、里面有 Info.plist，stamp 是清单的 zip（且 zip 还适用），或是本机按同一版本、同一份源码现编的。
+# 已经就位：目录是真目录、里面有 Info.plist，stamp 是清单的 zip（且 zip 还适用），或是本机按同一版本、同一份源码、
+# 同一个最低系统现编的（只改清单的 macos_deployment_target 也要重编）。
 is_current() {
 	[ -d "$DEST/$dir" ] && [ ! -L "$DEST/$dir" ] && [ -f "$DEST/$dir/Info.plist" ] && [ -f "$DEST/$dir.stamp" ] || return 1
 	local stamp
 	stamp="$(cat "$DEST/$dir.stamp")"
-	{ [ "$stamp" = "$sha" ] && zip_applies; } || [ "$stamp" = "local-build $version $current_source" ]
+	{ [ "$stamp" = "$sha" ] && zip_applies; } || [ "$stamp" = "local-build $version $current_source $min_os" ]
 }
 
 if is_current; then

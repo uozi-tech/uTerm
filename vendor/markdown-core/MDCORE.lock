@@ -16,7 +16,7 @@ upstream_commit=137c73c715e79ecda4da0d6e7bd0280d443094c7
 odin_version=dev-2026-12:709b1cf51
 # 只编 arm64（没有 Intel 用户，同 App 的 ARCHS）；最低系统同工程的 MACOSX_DEPLOYMENT_TARGET。
 archs=arm64
-macos_deployment_target=26.0
+macos_deployment_target=15.0
 # iOS 的真机、模拟器（都只有 arm64），最低系统同工程的 IPHONEOS_DEPLOYMENT_TARGET。公式库没有 iOS 版（scripts/mdcore/math_stub.c）。
 ios_deployment_target=18.0
 
@@ -29,8 +29,8 @@ ratex_lib_sha256=9a96a54058f2b43d6663c1fd7fee5366b29fd1067985d1d86cb2a136808518f
 source_sha256=62ee3f9739b8fc243ae3b182cde7b305e63fe07d71a7d2f7d92da519e5d9ba36
 
 # MDCore.xcframework（libmdcore.a + mdcore.h + module.modulemap，模块名 MDCore）：macos-arm64、ios-arm64、ios-arm64-simulator 三个 slice。
-mdcore_zip=MDCore-137c73c7-p0007.xcframework.zip
-mdcore_sha256=195c3c49021db60acfb121bc484ab9f403a7ba88c0ed00abc855c70fb83083c5
+mdcore_zip=MDCore-137c73c7-p0007-macos15.xcframework.zip
+mdcore_sha256=23e64612c268905a6651b228e11ba9238a6da874c8f392e77e0ff5791557d6d6
 mdcore_dir=MDCore.xcframework
 
 # 不发布二进制：zip 只给维护者本机用（环境变量 UTERM_MDCORE_ARTIFACTS 指向的目录），脚本不联网下载。

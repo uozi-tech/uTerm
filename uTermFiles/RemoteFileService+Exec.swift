@@ -59,7 +59,14 @@ nonisolated extension RemoteFileService {
         } else {
             posix_spawn_file_actions_addopen(&actions, 2, "/dev/null", O_WRONLY, 0)
         }
-        if let directory { posix_spawn_file_actions_addchdir(&actions, directory) }
+        if let directory {
+            // 去掉 _np 的正式名字 macOS 26 才有；macOS 15 上用带 _np 的同一个函数。
+            if #available(macOS 26.0, *) {
+                posix_spawn_file_actions_addchdir(&actions, directory)
+            } else {
+                posix_spawn_file_actions_addchdir_np(&actions, directory)
+            }
+        }
 
         let cArguments = arguments.map { strdup($0) } + [nil]
         let cEnvironment = (environment ?? defaultEnvironment()).map { strdup($0) } + [nil]

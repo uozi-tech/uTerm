@@ -33,6 +33,7 @@ source_sha() { "$FETCH" --source "$source" --source-hash; }
 write_lock() { # <zip> <sha> <source sha>
 	cat > "$lock" <<EOF
 mdcore_version=test-core+p0
+macos_deployment_target=15.0
 source_sha256=$3
 mdcore_zip=$1
 mdcore_sha256=$2
@@ -68,8 +69,10 @@ assert_eq "$(status --check)" 1 "源码变了 --check 失败"
 assert_eq "$(status)" 3 "源码变了退出 3"
 [ -f "$dest/MDCore.xcframework/untouched" ] && ok "退出 3 时原来那份留着" || bad "退出 3 时动了原来那份"
 
-# 5. 本机按同一版本、同一份源码现编的：算就位；源码再变就不算。
-printf 'local-build test-core+p0 %s\n' "$(source_sha)" > "$dest/MDCore.xcframework.stamp"
+# 5. 本机按同一版本、同一份源码、同一个最低系统现编的：算就位；最低系统不同、源码再变都不算。
+printf 'local-build test-core+p0 %s 26.0\n' "$(source_sha)" > "$dest/MDCore.xcframework.stamp"
+assert_eq "$(status --check)" 1 "最低系统和清单不同的现编不算就位"
+printf 'local-build test-core+p0 %s 15.0\n' "$(source_sha)" > "$dest/MDCore.xcframework.stamp"
 assert_eq "$(status --check)" 0 "本机现编的算就位"
 printf 'package core // patched again\n' > "$source/src/core.odin"
 assert_eq "$(status --check)" 1 "现编之后源码又变了就不算"

@@ -8,7 +8,7 @@ AI 助理；手機或另一台 Mac 還能透過區域網路或自架中繼，遠
 
 ## 平台
 
-- macOS 26 或以上版本（Apple 晶片）
+- macOS 15 或以上版本（Apple 晶片）
 - iOS／iPadOS 18 或以上版本
 - 介面語言：简体中文、English、繁體中文、日本語、한국어、العربية、Deutsch、Français、Español、Português (Brasil)、Italiano、Русский、Українська、Polski、Nederlands、Svenska、Türkçe、Tiếng Việt（跟隨系統；在 Mac 上可於「設定 › 外觀 › 語言」另外指定）
 

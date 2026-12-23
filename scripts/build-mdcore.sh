@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # 从 vendor/markdown-core 的源码现编 Markdown 核心，装成 Packages/MarkdownCore/BinaryTarget/MDCore.xcframework。
 #
-#   build-mdcore.sh                   编、装进 BinaryTarget/，stamp 记 `local-build <mdcore_version> <源码摘要>`
+#   build-mdcore.sh                   编、装进 BinaryTarget/，stamp 记 `local-build <mdcore_version> <源码摘要> <最低 macOS>`
 #   build-mdcore.sh --pack DIR        另外把 xcframework 打成清单里的 zip 名放进 DIR，打印 sha256 与源码摘要（换清单用）
 #   build-mdcore.sh --no-install      只编（配 --pack 出 zip 用），不动 BinaryTarget/
 #
@@ -129,6 +129,6 @@ if [ "$INSTALL" = 1 ]; then
 	rm -f "$DEST/$dir.stamp"
 	rm -rf "${DEST:?}/$dir"
 	mv "$WORK/$dir" "$DEST/$dir"
-	printf 'local-build %s %s\n' "$version" "$source_sha" > "$DEST/$dir.stamp"
+	printf 'local-build %s %s %s\n' "$version" "$source_sha" "$min_os" > "$DEST/$dir.stamp"
 	echo "$dir ← 本机现编（${version}）"
 fi

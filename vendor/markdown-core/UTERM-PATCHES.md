@@ -26,7 +26,7 @@ Markdown 核心：Odin 写的，md4c 解析 + CoreText 排版 + Metal 画字，C
 - 维护者本机：`UTERM_MDCORE_ARTIFACTS`（`internal/config.mk`）指向放 zip 的目录，按 `MDCORE.lock` 的文件名和 sha256 取、解开。
 - 取不到 zip、或这里的源码和出 zip 时的不一样（清单的 `source_sha256`）：用 Odin 从本目录现编（`scripts/build-mdcore.sh`，约 1 分钟，
   要 `brew install odin`），stamp 记 `local-build <mdcore_version> <源码摘要>`。
-- 只编 arm64、最低 macOS 26.0（清单的 `archs`、`macos_deployment_target`，同工程）。头文件放在 `Headers/MDCore/` 下一层：
+- 只编 arm64、最低 macOS 15.0（清单的 `archs`、`macos_deployment_target`，同工程）。头文件放在 `Headers/MDCore/` 下一层：
   `ghostty-vt.xcframework` 的 `module.modulemap` 在 `Headers/` 顶层，两份拷进同一个 include 目录会撞。
 - 编法见 `BUILD.md`。
 

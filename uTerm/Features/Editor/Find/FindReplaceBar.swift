@@ -36,7 +36,7 @@ struct FindReplaceBar: View {
         }
         .padding(.horizontal, 8).padding(.vertical, 6)
         .frame(width: 360)
-        .glassEffect(in: .rect(cornerRadius: 4))
+        .modifier(FindBarSurface())
     }
 
     private var queryField: some View {
@@ -124,3 +124,13 @@ struct FindReplaceBar: View {
     }
 }
 
+/// 工具栏的底：macOS 26 起是液态玻璃，macOS 15 上退回系统材质。
+private struct FindBarSurface: ViewModifier {
+    func body(content: Content) -> some View {
+        if #available(macOS 26.0, *) {
+            content.glassEffect(in: .rect(cornerRadius: 4))
+        } else {
+            content.background(.regularMaterial, in: .rect(cornerRadius: 4))
+        }
+    }
+}
