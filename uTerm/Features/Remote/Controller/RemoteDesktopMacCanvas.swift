@@ -123,7 +123,12 @@ final class RemoteDesktopCanvasNSView: NSView {
     var onShortcutCaptureFailed: () -> Void = {}
     var onEscapeAction: (RemoteDesktopKeyboardCapture.EscapeAction) -> Void = { _ in }
     var sendSystemShortcuts = true {
-        didSet { if sendSystemShortcuts != oldValue { refreshCapture() } }
+        didSet {
+            guard sendSystemShortcuts != oldValue else { return }
+            // 重新打开开关时，没有授权要再说一次，不然点了没反应也不知道为什么。
+            if sendSystemShortcuts { reportedCaptureFailure = false }
+            refreshCapture()
+        }
     }
     private let capture = RemoteDesktopKeyboardCapture()
     private var reportedCaptureFailure = false

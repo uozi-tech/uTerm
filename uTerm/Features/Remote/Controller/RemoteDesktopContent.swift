@@ -227,6 +227,10 @@ struct RemoteDesktopContent: View {
                 }
             )
         }
+        // 场景窗口的标题栏显隐与 `.resizable` 归 SwiftUI 管：只在上面的控制器里改 AppKit，它下一次更新就写回去，
+        // 藏好的标题栏又露出来、三颗红绿灯重新长出来（灰、灰、绿），压在那台 Mac 的菜单栏上。所以同样的意思要告诉它。
+        .toolbarVisibility(isExclusiveFullScreen ? .hidden : .automatic, for: .windowToolbar)
+        .windowResizeBehavior(isExclusiveFullScreen ? .disabled : .automatic)
         .background {
             RemoteWindowKeyObserver { key in
                 isWindowKey = key
@@ -274,11 +278,25 @@ struct RemoteDesktopContent: View {
             let entering = !isExclusiveFullScreen
             isExclusiveFullScreen = entering
             if entering {
-                show(String(localized: "独占全屏 · 按 ⌃⌥⌘F 退出，鼠标移至顶边居中呼出控制栏"), seconds: 3.2)
+                let staysLocal = session.canControl && !sendSystemShortcuts
+                show(Self.fullScreenNote(shortcutsStayLocal: staysLocal), seconds: staysLocal ? 6 : 3.2)
             } else {
                 resetFullScreenBarTasks()
             }
         }
+    }
+
+    /// 进独占全屏时的提示。「发送系统快捷键」关着时一并说出来：看着像整块屏都是那台 Mac，⌘Tab 却切了本机的 App，
+    /// 很容易当成坏了（2026-12-20 user 反馈）。
+    static func fullScreenNote(shortcutsStayLocal: Bool) -> String {
+        shortcutsStayLocal
+            ? String(localized: "独占全屏 · 按 ⌃⌥⌘F 退出。⌘Tab 等系统快捷键留在本机，点按控制栏里的 ⌘ 可改为发给那台 Mac")
+            : String(localized: "独占全屏 · 按 ⌃⌥⌘F 退出，鼠标移至顶边居中呼出控制栏")
+    }
+
+    static func systemShortcutsNote(sent: Bool) -> String {
+        sent ? String(localized: "⌘Tab 等系统快捷键现在发给那台 Mac")
+             : String(localized: "⌘Tab 等系统快捷键现在留在本机")
     }
 
     private func handleEscapeAction(_ action: RemoteDesktopKeyboardCapture.EscapeAction) {
@@ -670,6 +688,8 @@ struct RemoteDesktopContent: View {
                                 ? String(localized: "⌘Tab 等系统快捷键发给那台 Mac。点按改为留在本机。")
                                 : String(localized: "⌘Tab 等系统快捷键留在本机。点按改为发给那台 Mac。")) {
                         sendSystemShortcuts.toggle()
+                        // 按钮开和关只差一点底色，误点了看不出来：说清楚现在发给谁。
+                        show(Self.systemShortcutsNote(sent: sendSystemShortcuts))
                     }
                 }
                 if session.supportsAudio {

@@ -51721,6 +51721,218 @@
         }
       }
     },
+    "⌘Tab 等系统快捷键现在发给那台 Mac" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تُرسَل الآن اختصارات النظام مثل ⌘Tab إلى جهاز Mac الآخر"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Systemkurzbefehle wie ⌘Tab gehen jetzt an den anderen Mac"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "System shortcuts like ⌘Tab now go to the other Mac"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Los atajos del sistema como ⌘Tab ahora se envían al otro Mac"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Les raccourcis système comme ⌘Tab sont maintenant envoyés à l’autre Mac"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Le scorciatoie di sistema come ⌘Tab ora vengono inviate all’altro Mac"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "⌘Tab などのシステムショートカットを相手の Mac に送信します"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이제 ⌘Tab 등의 시스템 단축키를 해당 Mac으로 보냅니다"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Systeemsneltoetsen zoals ⌘Tab gaan nu naar de andere Mac"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Skróty systemowe, takie jak ⌘Tab, są teraz wysyłane do tamtego Maca"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Atalhos do sistema como ⌘Tab agora são enviados ao outro Mac"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Системные сочетания вроде ⌘Tab теперь отправляются на тот Mac"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Systemkortkommandon som ⌘Tab skickas nu till den andra Mac-datorn"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "⌘Tab gibi sistem kısayolları artık o Mac'e gönderiliyor"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Системні скорочення на кшталт ⌘Tab тепер надсилаються на той Mac"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Các phím tắt hệ thống như ⌘Tab giờ được gửi tới máy Mac kia"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "⌘Tab 等系統快速鍵現在傳給那台 Mac"
+          }
+        }
+      }
+    },
+    "⌘Tab 等系统快捷键现在留在本机" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تبقى الآن اختصارات النظام مثل ⌘Tab على هذا الـ Mac"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Systemkurzbefehle wie ⌘Tab bleiben jetzt auf diesem Mac"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "System shortcuts like ⌘Tab now stay on this Mac"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Los atajos del sistema como ⌘Tab ahora se quedan en este Mac"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Les raccourcis système comme ⌘Tab restent maintenant sur ce Mac"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Le scorciatoie di sistema come ⌘Tab ora restano su questo Mac"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "⌘Tab などのシステムショートカットをこの Mac で処理します"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이제 ⌘Tab 등의 시스템 단축키를 이 Mac에서 처리합니다"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Systeemsneltoetsen zoals ⌘Tab blijven nu op deze Mac"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Skróty systemowe, takie jak ⌘Tab, zostają teraz na tym Macu"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Atalhos do sistema como ⌘Tab agora permanecem neste Mac"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Системные сочетания вроде ⌘Tab теперь остаются на этом Mac"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Systemkortkommandon som ⌘Tab stannar nu på den här Mac-datorn"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "⌘Tab gibi sistem kısayolları artık bu Mac'te kalıyor"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Системні скорочення на кшталт ⌘Tab тепер залишаються на цьому Mac"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Các phím tắt hệ thống như ⌘Tab giờ được giữ lại trên máy này"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "⌘Tab 等系統快速鍵現在留在本機"
+          }
+        }
+      }
+    },
     "⌘Tab 等系统快捷键留在本机。点按改为发给那台 Mac。" : {
       "localizations" : {
         "ar" : {
@@ -346976,6 +347188,112 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "獨佔全螢幕 · 按 ⌃⌥⌘F 退出，滑鼠移至頂邊置中呼出控制列"
+          }
+        }
+      }
+    },
+    "独占全屏 · 按 ⌃⌥⌘F 退出。⌘Tab 等系统快捷键留在本机，点按控制栏里的 ⌘ 可改为发给那台 Mac" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ملء الشاشة الحصري · اضغط ⌃⌥⌘F للخروج. تبقى اختصارات النظام مثل ⌘Tab على هذا الـ Mac؛ انقر ⌘ في شريط التحكم لإرسالها إلى جهاز Mac الآخر"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Exklusiver Vollbildmodus · ⌃⌥⌘F zum Beenden drücken. Systemkurzbefehle wie ⌘Tab bleiben auf diesem Mac; klicke in der Steuerleiste auf ⌘, um sie an den anderen Mac zu senden"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Exclusive Full Screen · Press ⌃⌥⌘F to exit. System shortcuts like ⌘Tab stay on this Mac; click ⌘ in the control bar to send them to the other Mac"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pantalla completa exclusiva · Pulsa ⌃⌥⌘F para salir. Los atajos del sistema como ⌘Tab se quedan en este Mac; haz clic en ⌘ en la barra de control para enviarlos al otro Mac"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Plein écran exclusif · Appuyez sur ⌃⌥⌘F pour quitter. Les raccourcis système comme ⌘Tab restent sur ce Mac ; cliquez sur ⌘ dans la barre de contrôle pour les envoyer à l’autre Mac"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Schermo intero esclusivo · Premi ⌃⌥⌘F per uscire. Le scorciatoie di sistema come ⌘Tab restano su questo Mac; fai clic su ⌘ nella barra di controllo per inviarle all’altro Mac"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "排他フルスクリーン · ⌃⌥⌘F で終了。⌘Tab などのシステムショートカットはこの Mac で処理されます。コントロールバーの ⌘ をクリックすると相手の Mac に送信します"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "단독 전체 화면 · ⌃⌥⌘F로 종료. ⌘Tab 등의 시스템 단축키는 이 Mac에서 처리됩니다. 제어 막대의 ⌘를 클릭하면 해당 Mac으로 보냅니다"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Exclusief volledig scherm · Druk op ⌃⌥⌘F om te sluiten. Systeemsneltoetsen zoals ⌘Tab blijven op deze Mac; klik op ⌘ in de bedieningsbalk om ze naar de andere Mac te sturen"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wyłączny pełny ekran · Naciśnij ⌃⌥⌘F, aby wyjść. Skróty systemowe, takie jak ⌘Tab, zostają na tym Macu; kliknij ⌘ na pasku sterowania, aby wysyłać je do tamtego Maca"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tela cheia exclusiva · Pressione ⌃⌥⌘F para sair. Atalhos do sistema como ⌘Tab permanecem neste Mac; clique em ⌘ na barra de controle para enviá-los ao outro Mac"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Эксклюзивный полный экран · ⌃⌥⌘F для выхода. Системные сочетания вроде ⌘Tab остаются на этом Mac; нажмите ⌘ на панели управления, чтобы отправлять их на тот Mac"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Exklusivt helskärmsläge · Tryck ⌃⌥⌘F för att avsluta. Systemkortkommandon som ⌘Tab stannar på den här Mac-datorn; klicka på ⌘ i kontrollfältet för att skicka dem till den andra Mac-datorn"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Özel Tam Ekran · Çıkmak için ⌃⌥⌘F tuşuna basın. ⌘Tab gibi sistem kısayolları bu Mac'te kalır; o Mac'e göndermek için denetim çubuğundaki ⌘ simgesine tıklayın"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ексклюзивний повний екран · ⌃⌥⌘F для виходу. Системні скорочення на кшталт ⌘Tab залишаються на цьому Mac; натисніть ⌘ на панелі керування, щоб надсилати їх на той Mac"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Toàn màn hình độc quyền · Nhấn ⌃⌥⌘F để thoát. Các phím tắt hệ thống như ⌘Tab được giữ lại trên máy này; nhấp ⌘ trên thanh điều khiển để gửi tới máy Mac kia"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "獨佔全螢幕 · 按 ⌃⌥⌘F 退出。⌘Tab 等系統快速鍵留在本機，點按控制列裡的 ⌘ 可改為傳給那台 Mac"
           }
         }
       }

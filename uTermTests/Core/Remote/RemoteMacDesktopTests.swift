@@ -166,6 +166,18 @@ final class RemoteMacDesktopTests: XCTestCase {
         XCTAssertFalse(should(mouseInside: false), "鼠标移出远程画面：立刻把快捷键交回本机")
     }
 
+    /// 「发送系统快捷键」关着时 ⌘Tab 切的是本机 App：进全屏、点 ⌘ 按钮都要说出来，别让人以为是没传过去
+    /// （2026-12-20 user 反馈「本机已有的快捷键全被拦截」，实际是这个开关关着、界面上看不出来）。
+    func test_notes_say_where_system_shortcuts_go() {
+        let local = RemoteDesktopContent.fullScreenNote(shortcutsStayLocal: true)
+        let sent = RemoteDesktopContent.fullScreenNote(shortcutsStayLocal: false)
+        XCTAssertTrue(local.contains("⌘Tab"), local)
+        XCTAssertFalse(sent.contains("⌘Tab"), "照常发过去时不用多说：\(sent)")
+        for note in [local, sent] { XCTAssertTrue(note.contains("⌃⌥⌘F"), "两种提示都要说怎么退出：\(note)") }
+        XCTAssertNotEqual(RemoteDesktopContent.systemShortcutsNote(sent: true),
+                          RemoteDesktopContent.systemShortcutsNote(sent: false))
+    }
+
     /// 逃生热键（⌃⌥⌘F 切换全屏、⌃⌥⌘Esc 紧急释放）永远由本机拦截，绝不发给远端。
     func test_escape_hotkeys_are_always_intercepted_locally() {
         let chord: CGEventFlags = [.maskControl, .maskAlternate, .maskCommand]
