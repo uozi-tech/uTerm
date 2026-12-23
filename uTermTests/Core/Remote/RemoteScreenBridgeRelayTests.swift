@@ -264,6 +264,23 @@ final class RemoteScreenBridgeRelayTests: XCTestCase {
         XCTAssertFalse(injector.begin(at: .zero), "没有辅助功能授权就不接")
     }
 
+    /// 对端的鼠标拖着窗口顶在边上：注入的事件自己带着位置，光挪指针没用。
+    func test_injected_positions_stay_inside_the_confined_area_until_it_is_lifted() {
+        let log = InjectionLog()
+        let injector = log.makeInjector()
+        func move(_ x: CGFloat) { injector.deliver(Wire.encodeInjection(point: CGPoint(x: x, y: 50), event: Event(kind: .move, deltaX: 1))) }
+        XCTAssertTrue(injector.begin(at: .zero))
+        injector.confine(to: CGRect(x: 0, y: 0, width: 1488, height: 982))
+        move(1511.5)
+        injector.confine(to: nil)
+        move(1511.5)
+        injector.confine(to: CGRect(x: 0, y: 0, width: 100, height: 100))
+        injector.end()
+        XCTAssertTrue(injector.begin(at: .zero))
+        move(1511.5)
+        XCTAssertEqual(log.events.map(\.location.x), [1488, 1511.5, 1511.5], "这次接管的限制不能带到下一次")
+    }
+
     // MARK: - 配置
 
     /// 两台都没摆过、几乎同时互发第一次同步：以前两边都变成「对方在左边」。

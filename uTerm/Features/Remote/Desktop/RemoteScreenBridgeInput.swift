@@ -395,6 +395,8 @@ nonisolated final class RemoteScreenBridgeRelayInjector: RemoteScreenBridgeRelay
     private var pressedKeys: Set<UInt16> = []
     private var lastFlags: CGEventFlags = []
     private var lastPoint: CGPoint = .zero
+    /// 注入的位置不许出这一块。
+    private var bounds: CGRect?
     private var pressOrdinal: Int64 = 0
     /// 还没做完的手势，和它最近的那一条。
     private var openGestures: [RemoteScreenBridgeGesture.Track: Data] = [:]
@@ -448,6 +450,9 @@ nonisolated final class RemoteScreenBridgeRelayInjector: RemoteScreenBridgeRelay
         }
     }
 
+    /// 之后的位置都夹在 `bounds` 里，nil = 不限。接管结束自动解除。
+    func confine(to bounds: CGRect?) { lock.withLock { self.bounds = bounds } }
+
     func deliver(_ injection: Data) {
         guard let (point, event) = RemoteScreenBridgeRelayWire.decodeInjection(injection) else { return }
         lock.withLock {
@@ -472,6 +477,7 @@ nonisolated final class RemoteScreenBridgeRelayInjector: RemoteScreenBridgeRelay
     }
 
     private func releaseLocked() {
+        defer { bounds = nil }
         guard isActive else { return }
         for button in pressedButtons { postButton(button, down: false, clicks: 1, flags: []) }
         pressedButtons.removeAll()
@@ -494,7 +500,7 @@ nonisolated final class RemoteScreenBridgeRelayInjector: RemoteScreenBridgeRelay
     }
 
     private func injectLocked(_ event: RemoteScreenBridgePointerEvent, at point: CGPoint) {
-        lastPoint = point
+        lastPoint = bounds.map { CGPoint(x: min(max(point.x, $0.minX), $0.maxX), y: min(max(point.y, $0.minY), $0.maxY)) } ?? point
         let flags = CGEventFlags(rawValue: event.modifiersRaw)
         switch event.kind {
         // 投递的鼠标事件自己带着位置，指针跟着走。不再逐事件 `CGWarpMouseCursorPosition`：它要等 WindowServer，
@@ -521,7 +527,7 @@ nonisolated final class RemoteScreenBridgeRelayInjector: RemoteScreenBridgeRelay
             lastFlags = flags
             postFlags(flags, keyCode: event.keyCode)
         case .gesture:
-            guard let gesture = RemoteScreenBridgeGesture.event(from: event.gesture, at: point, flags: flags) else { return }
+            guard let gesture = RemoteScreenBridgeGesture.event(from: event.gesture, at: lastPoint, flags: flags) else { return }
             let phase = RemoteScreenBridgeGesture.phase(of: gesture)
             if phase & RemoteScreenBridgeGesture.Phase.ongoing != 0 {
                 openGestures[RemoteScreenBridgeGesture.track(of: gesture)] = event.gesture

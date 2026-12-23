@@ -854,9 +854,8 @@ final class RemoteScreenBridgeHostController {
     private func hidePointer(of relay: Relay) {
         system.cursorHider.setInboundPeekCursorVisible(false)
         system.cursorHider.setPointerRelaying(true)
-        // 指针藏在距接缝 24 pt 的屏内，避开一切系统边缘热区。
         system.warpPointer(RemoteScreenBridgeGeometry.ucReadyParkPoint(
-            near: relay.anchor, localScreen: relay.seamFrame, edge: relay.edge, clearance: 24))
+            near: relay.anchor, localScreen: relay.seamFrame, edge: relay.edge, clearance: Self.edgeClearance))
         system.setPointerFollowsMouse(false)
     }
 
@@ -1297,13 +1296,13 @@ final class RemoteScreenBridgeHostController {
             state: &drag.virtualCursor, mouseCG: pointer, deltaCG: delta, localScreen: seam.screen.frame,
             peerSize: seam.peerBounds.frame.size, edge: seam.edge, alignmentOffset: seam.alignmentOffset)
         if !wasOnPeer, drag.virtualCursor.isOnPeer {
-            system.setPointerFollowsMouse(false)
+            holdPointerOffEdge(seam, from: pointer)
             watchSession()
             watchForRelease()
         }
         system.cursorHider.setDraggingOnPeer(drag.virtualCursor.isOnPeer)
         if let reentry = step.reenteredLocalAt {
-            system.setPointerFollowsMouse(true)
+            letPointerGo()
             system.warpPointer(reentry)
         }
         drag.target = seam
@@ -1343,13 +1342,33 @@ final class RemoteScreenBridgeHostController {
         activeDrag = drag
     }
 
+    /// 虚拟指针到了对端，真指针还按着窗口留在本机：退到离边一截的地方停住。顶在边上不动的话，系统会当成
+    /// 「把窗口拖到下一个桌面」，不到一秒就把本机的桌面切走（2026-12-23 用户录像，两次都是）。
+    private func holdPointerOffEdge(_ seam: Seam, from pointer: CGPoint) {
+        let screen = seam.screen.frame
+        // 对端的鼠标在拖：注入的事件自己带着位置，光挪指针没用。
+        injector.confine(to: RemoteScreenBridgeGeometry.awayFromEdge(screen, edge: seam.edge, clearance: Self.edgeClearance))
+        // 挪指针会顺带让它重新跟着鼠标，所以先挪再停。
+        system.warpPointer(RemoteScreenBridgeGeometry.ucReadyParkPoint(
+            near: pointer, localScreen: screen, edge: seam.edge, clearance: Self.edgeClearance))
+        system.setPointerFollowsMouse(false)
+    }
+
+    private func letPointerGo() {
+        injector.confine(to: nil)
+        system.setPointerFollowsMouse(true)
+    }
+
+    /// 离屏幕边这么远，避开一切系统边缘热区。
+    private static let edgeClearance: CGFloat = 24
+
     /// 窗口又离开了接缝：对端撤下预热 / 露头的窗口，这次拖动还没完，可以再靠过来。
     private func leaveSeam() {
         guard var drag = activeDrag else { return }
         if drag.sentApproach, let target = drag.target, let connection = activeConnection(for: target.peerID) {
             sendCancel(&drag, on: connection)
         }
-        if drag.virtualCursor.isOnPeer { system.setPointerFollowsMouse(true) }
+        if drag.virtualCursor.isOnPeer { letPointerGo() }
         drag.sentApproach = false
         drag.isPeeking = false
         drag.target = nil
@@ -1420,7 +1439,7 @@ final class RemoteScreenBridgeHostController {
             if activeDrag?.virtualCursor.isOnPeer == true { leaveSeam() }
             return
         }
-        system.setPointerFollowsMouse(true)
+        letPointerGo()
         system.cursorHider.setDraggingOnPeer(false)
         if !drag.virtualCursor.isOnPeer { drag.lastBounds = system.window(drag.window.id)?.bounds ?? drag.lastBounds }
         let effective = effectiveBounds(drag, size: drag.lastBounds.size)

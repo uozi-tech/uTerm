@@ -1220,6 +1220,19 @@ final class RemoteDesktopWindowTests: XCTestCase {
         XCTAssertEqual(try RemoteJSON.decode(RemoteDesktopGeometryUpdate.self, from: RemoteJSON.encode(update)).fullScreen, true)
     }
 
+    /// 借出去的窗口停在别的桌面上时，App 报的列表里没有它，只有另一扇一样大的（2026-12-23 用户报窗口拖不回来）。
+    func test_a_same_sized_sibling_is_never_mistaken_for_a_window_that_is_not_listed() {
+        let bounds = CGRect(x: 10, y: 20, width: 1200, height: 800)
+        func pick(_ numbers: [UInt32?], _ frames: [CGRect?], fullScreen: Bool = false) -> Int? {
+            RemoteDesktopWindows.pickWindow(id: 42, numbers: numbers, bounds: bounds, frame: { frames[$0] }, isFullScreen: { _ in fullScreen })
+        }
+        XCTAssertNil(pick([7], [bounds]))
+        XCTAssertNil(pick([7], [bounds.offsetBy(dx: 300, dy: 0)]))
+        XCTAssertEqual(pick([7, 42], [bounds, nil]), 1)
+        XCTAssertEqual(pick([7, nil], [bounds, bounds]), 1, "读不出编号的才按位置大小猜")
+        XCTAssertEqual(pick([7, nil], [bounds, bounds.offsetBy(dx: 300, dy: 0)]), 1)
+    }
+
     func test_valid_title_buttons_rejects_fullscreen_and_negative_overlay_coords() {
         let normal = [
             CGRect(x: 20, y: 19, width: 14, height: 16),

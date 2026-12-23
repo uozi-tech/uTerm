@@ -582,6 +582,23 @@ final class RemoteScreenBridgeHostTests: XCTestCase {
         XCTAssertTrue(recovered)
     }
 
+    /// 真指针按着窗口顶在边上不动，系统会当成「拖到下一个桌面」，把本机桌面切走（2026-12-23 用户录像）。
+    func test_a_window_pushed_across_does_not_leave_the_pointer_pressed_against_the_edge() async throws {
+        let rig = try await makeRig()
+        await rig.sync()
+        rig.system.drag(42, on: rig.controller, release: false)
+        XCTAssertLessThanOrEqual(try XCTUnwrap(rig.system.warps.last).x, 1512 - 20)
+        XCTAssertFalse(rig.system.followsMouse, "退开之后要停住，不然又被推回边上")
+        let warps = rig.system.warps.count
+        _ = await rig.until { !rig.events(.peek).isEmpty }
+        await rig.settle()
+        let before = try XCTUnwrap(rig.events(.peek).last?.projectedFrame.minX)
+        rig.controller.pointerDragged(to: rig.system.warps.last!, delta: CGPoint(x: 30, y: 4))
+        XCTAssertEqual(rig.system.warps.count, warps, "只在过去那一下挪，不逐事件挪")
+        let peeked = await rig.until { rig.events(.peek).last!.projectedFrame.minX > before }
+        XCTAssertTrue(peeked, "指针停住了，窗口在对端照样跟着鼠标走")
+    }
+
     // MARK: - 空闲开销
 
     func test_clicks_and_drags_far_from_the_seam_do_not_query_windows() async throws {

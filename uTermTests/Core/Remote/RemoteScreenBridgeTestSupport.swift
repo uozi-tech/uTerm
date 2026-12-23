@@ -123,7 +123,8 @@ final class FakeBridgeSystem {
             isTopmost: { [isTopmost] _ in isTopmost.withLock { $0 } },
             yieldFocus: { _, _, _ in },
             keepActive: { _ in },
-            warpPointer: { self.warps.append($0) },
+            // 和系统一样：挪指针会让它重新跟着鼠标。
+            warpPointer: { self.warps.append($0); self.followsMouse = true },
             setPointerFollowsMouse: { self.followsMouse = $0 },
             cursorHider: RemoteScreenBridgeGlobalCursorHider { self.isCursorHidden = $0 },
             makeTap: { onEvent, onEscape in

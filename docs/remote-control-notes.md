@@ -24,6 +24,13 @@
 - 实测脚本：`scripts/remote-host-live-test.sh`（登记临时 launchd 任务跑 `RemoteHostAgentLiveTests`，验沙盒、mach 通信、双端验签、内嵌文件服务与 App 重启续接）。
 - 公证包手工清单：SMAppService 注册、辅助功能/录屏 TCC 归属、Sparkle 换包断连恢复、真机端到端远控。
 
+### 拖窗口过边缘与桌面空间
+
+- 真指针按着窗口顶在屏幕边上不动，系统会当成「把窗口拖到下一个桌面」，不到一秒就切走。所以虚拟指针一到对端，真指针就退到离边 24 点的地方停住（`holdPointerOffEdge`）；对端的鼠标在拖时，注入的位置也夹在这条线以内（`injector.confine`）。
+- `CGWarpMouseCursorPosition` 那条路会顺带恢复「指针跟着鼠标」，要先挪、再停。
+- 停在别的桌面上的窗口不在 `kAXWindows` 里。按编号找不到就是没有，不能退回按位置大小猜：同一个 App 常有几扇一样大的，会动错窗口。挪动它时缓存的元素仍然有效。
+- 系统不许别的程序把窗口挪到另一个桌面（27.3 上 `CGSMoveWindowsToManagedSpace`、`CGSAddWindowsToSpaces`、`SLSSetWindowListWorkspace` 都不生效），归还时只能切到它所在的桌面（`switchDesktop`）。
+
 ### 跨屏时的触控板 / Magic Mouse 手势（`screen-bridge-gestures-v1`）
 
 - 切换桌面、调度中心、智能缩放、捏合、旋转不是滚轮事件，是 `CGEventType` 29 / 30 等未公开类型。拦截的掩码里漏了它们，指针在对端、动的却是本机（2026-12-23 用户实测）。

@@ -778,6 +778,16 @@ nonisolated enum RemoteScreenBridgeGeometry {
         }
     }
 
+    /// `screen` 去掉靠 `edge` 那边 `clearance` 点。
+    static func awayFromEdge(_ screen: CGRect, edge: RemoteScreenEdge, clearance: CGFloat) -> CGRect {
+        switch edge {
+        case .right: CGRect(x: screen.minX, y: screen.minY, width: screen.width - clearance, height: screen.height)
+        case .left: CGRect(x: screen.minX + clearance, y: screen.minY, width: screen.width - clearance, height: screen.height)
+        case .bottom: CGRect(x: screen.minX, y: screen.minY, width: screen.width, height: screen.height - clearance)
+        case .top: CGRect(x: screen.minX, y: screen.minY + clearance, width: screen.width, height: screen.height - clearance)
+        }
+    }
+
     /// 将目标屏上的指针坐标夹在屏内且远离 `seamEdge` 接缝热区至少 `minSeamInset` 点，
     /// 避免系统通用控制刚接管后被误判触边反弹（`Hot Zone: Bouncing out`）。
     static func clampedAwayFromSeamHotZone(_ point: CGPoint, in localScreen: CGRect,

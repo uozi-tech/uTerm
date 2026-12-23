@@ -408,9 +408,13 @@ nonisolated enum RemoteDesktopWindows {
                              category: RemoteLog.category)
             return false
         }
-        guard let window = findAXWindow(id: entry.id, in: windows, fallbackBounds: entry.bounds) else {
+        // 停在别的桌面上的窗口不在 App 报的列表里：挪动它时记下的元素照样能用。
+        guard let window = findAXWindow(id: entry.id, in: windows, fallbackBounds: entry.bounds)
+            ?? movedElements.withLock({ $0[entry.id] })?.element else {
+            AppLogger.notice("远程桌面：\(entry.app) 的窗口列表里没有要提的那扇（多半在别的桌面上）", category: RemoteLog.category)
             return false
         }
+        if activates, !onScreenEntries().contains(where: { $0.id == entry.id }) { switchDesktop(to: entry) }
         if activates {
             _ = NSRunningApplication(processIdentifier: entry.pid)?.activate(options: forceActivateOptions)
             _ = AXUIElementSetAttributeValue(app, kAXFrontmostAttribute as CFString, kCFBooleanTrue)
@@ -583,23 +587,39 @@ nonisolated enum RemoteDesktopWindows {
         }
     }()
 
+    /// 切到 `entry` 所在的桌面。光激活 App 不够：它在当前桌面上还有别的窗口时，系统不会切过去。
+    /// 系统不许别的程序把窗口挪到另一个桌面（2026-12-23 在 27.3 上试过三种接口，都不动），只能人过去。
+    private static func switchDesktop(to entry: Entry) {
+        typealias ProcessForPID = @convention(c) (pid_t, UnsafeMutablePointer<ProcessSerialNumber>) -> OSStatus
+        typealias SetFront = @convention(c) (UnsafeMutablePointer<ProcessSerialNumber>, UInt32, UInt32) -> CGError
+        guard let process = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "GetProcessForPID"),
+              let skyLight = dlopen("/System/Library/PrivateFrameworks/SkyLight.framework/SkyLight", RTLD_LAZY),
+              let front = dlsym(skyLight, "_SLPSSetFrontProcessWithOptions") else { return }
+        var serial = ProcessSerialNumber()
+        guard unsafeBitCast(process, to: ProcessForPID.self)(entry.pid, &serial) == noErr else { return }
+        let userGenerated: UInt32 = 0x200
+        _ = unsafeBitCast(front, to: SetFront.self)(&serial, entry.id, userGenerated)
+        AppLogger.notice("远程桌面：\(entry.app) 的窗口在别的桌面上，切过去", category: RemoteLog.category)
+    }
+
+    /// 纯规则：App 报出来的窗口里哪一扇是 `id`。`numbers` 是各自的编号，读不出来的为 nil。
+    /// 编号读得出来、又不是要找的那个，就一定是别的窗口：同一个 App 常有几扇一样大的，按位置大小猜会动错
+    /// （停在别的桌面上的窗口不在 App 报的列表里，2026-12-23 实测）。只有读不出编号的才按 `bounds` 猜。
+    static func pickWindow(id: UInt32, numbers: [UInt32?], bounds: CGRect,
+                           frame: (Int) -> CGRect?, isFullScreen: (Int) -> Bool) -> Int? {
+        if let exact = numbers.firstIndex(of: id) { return exact }
+        let unnumbered = numbers.indices.filter { numbers[$0] == nil }
+        return unnumbered.first { frame($0).map { matches($0, bounds) } ?? false }
+            ?? numbers.indices.first { isFullScreen($0) && (frame($0).map { matchesFullScreenNotch($0, bounds) } ?? false) }
+            ?? unnumbered.first {
+                frame($0).map { abs($0.width - bounds.width) <= 4 && abs($0.height - bounds.height) <= 4 } ?? false
+            }
+    }
+
     private static func findAXWindow(id: UInt32, in windows: [AXUIElement], fallbackBounds: CGRect) -> AXUIElement? {
-        if let getter = axGetWindowID,
-           let exactID = windows.first(where: { getter($0) == CGWindowID(id) }) {
-            return exactID
-        }
-        if let exact = windows.first(where: { frame(of: $0).map { matches($0, fallbackBounds) } ?? false }) {
-            return exact
-        }
-        if let notch = windows.first(where: {
-            readFullScreen(of: $0) == true && (frame(of: $0).map { matchesFullScreenNotch($0, fallbackBounds) } ?? false)
-        }) {
-            return notch
-        }
-        return windows.first(where: {
-            guard let f = frame(of: $0) else { return false }
-            return abs(f.width - fallbackBounds.width) <= 4 && abs(f.height - fallbackBounds.height) <= 4
-        })
+        pickWindow(id: id, numbers: windows.map { axGetWindowID?($0) }, bounds: fallbackBounds,
+                   frame: { Self.frame(of: windows[$0]) }, isFullScreen: { readFullScreen(of: windows[$0]) == true })
+            .map { windows[$0] }
     }
 
     /// 供后台虚拟光标解析器快速定位目标窗口的 `AXUIElement` 及其当前几何（50 ms 超时，切勿在主线程调用）。
