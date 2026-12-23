@@ -244,7 +244,11 @@ nonisolated final class TerminalHeldCheckpoints: @unchecked Sendable {
             lock.unlock()
             // 泵的锁在手上：这个数和下面拍的快照对应字节流上的同一个位置。
             let offset = baseOffset + (pump.streamBytesFed - streamBase)
-            guard let snapshot = try? pump.shadow.snapshot() else { return }
+            guard var snapshot = try? pump.shadow.snapshot() else { return }
+            // 回滚设得很长、图片又多时别顶到帧上限（超了 holder 会断开）：不带图片重拍。
+            if snapshot.count > HolderProtocol.maxFrameBytes / 2, let smaller = try? pump.shadow.snapshotWithoutImages() {
+                snapshot = smaller
+            }
             let size = pump.shadow.size
             // 回放流拍不出来不影响二进制快照照存。
             let replay = withReplay

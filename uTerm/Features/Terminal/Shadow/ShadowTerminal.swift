@@ -6,7 +6,8 @@ import GhosttyVt
 // 影子终端：libghostty-vt 的一个终端实例，和画面（GhosttyKit surface）吃同一份字节，同步解析、不经 ghostty 的 app mailbox。
 // 两端共享（迁移计划 docs/ghostty-migration-plan.md §2）：凡是要「读终端内部状态」的功能都找它——快照（远控镜像、holder
 // 检查点、surface 补齐 / 回前台回放）、读屏、光标与备用屏、OSC / 未知序列回调、kitty 键盘标志、整段回滚读文本
-// 都在这个类型上（事件见 `Event`，读屏见「读文字」，标记见 `Marker`）。只依赖 Foundation 与 GhosttyVt，不碰 UIKit / AppKit / GhosttyKit。
+// 都在这个类型上（事件见 `Event`，读屏见「读文字」，标记见 `Marker`）。只依赖 Foundation 与 GhosttyVt（PNG 解码另在
+// `ShadowPNGDecoder`），不碰 UIKit / AppKit / GhosttyKit。
 //
 // vt 的 C API 是 Ghostty `cf5519b2` 时的版本（1.0 之前）：formatter 的选项逐项 `ghostty_formatter_set`、结构体不再带 `size`，
 // 不能照官方 vt-1.0.0 的文档写，也不能照 `042b16b6` 那一版（选项整体传结构体）写。头文件在 `vendor/libghostty-spm/BinaryTarget/ghostty-vt.xcframework/*/Headers/ghostty/vt/`。vt 必须和 GhosttyKit 是同一棵打过补丁的
@@ -47,6 +48,10 @@ nonisolated final class ShadowTerminal: @unchecked Sendable {
             self.scrollbackBytes = scrollbackBytes
         }
     }
+
+    /// 每个屏最多存这么多字节的 Kitty 图片（解码后的像素），超了先丢没在用的、再丢最早的；引擎的默认值也是这个数。
+    /// Claude Code 的缩略图一张约 0.4 MB。画面那一份自己另有上限（320 MB），这里只决定回放、快照里带得回多少。
+    static let imageStorageLimit = 10_000_000
 
     /// 光标：位置是活动区里的格子坐标（左上角 0,0）。
     nonisolated struct Cursor: Sendable, Equatable {
@@ -94,6 +99,7 @@ nonisolated final class ShadowTerminal: @unchecked Sendable {
 
     /// 建一个 `cols` × `rows` 的终端。mode 2027（字素簇）默认开，见 `Options.graphemeClusters`。
     init(cols: UInt16, rows: UInt16, options: Options) {
+        _ = ShadowPNGDecoder.install
         var term: OpaquePointer?
         let result = ghostty_terminal_new(nil, &term, max(1, cols), max(1, rows))
         precondition(result == GHOSTTY_SUCCESS && term != nil, "ghostty_terminal_new 失败 \(result.rawValue)")
@@ -128,6 +134,8 @@ nonisolated final class ShadowTerminal: @unchecked Sendable {
         }
         var continuation = options.continuationBytes
         ghostty_terminal_set(handle, GHOSTTY_TERMINAL_OPT_CONTINUATION_MAX_BYTES, &continuation)
+        var images = UInt64(imageStorageLimit)
+        ghostty_terminal_set(handle, GHOSTTY_TERMINAL_OPT_KITTY_IMAGE_STORAGE_LIMIT, &images)
     }
 
     // MARK: 喂字节、尺寸
@@ -386,7 +394,8 @@ nonisolated final class ShadowTerminal: @unchecked Sendable {
 
     // MARK: 快照
 
-    /// 二进制快照（`ghostty_snapshot_encode`）：两端同版本才能解；带回滚、两个屏、模式、没走完的半个序列。
+    /// 二进制快照（`ghostty_snapshot_encode`）：两端同版本才能解；带回滚、两个屏、模式、没走完的半个序列、Kitty 图片
+    ///（解码后的像素，每个屏最多 `imageStorageLimit`）。
     /// 17,430 行历史约 5 MB、编码约 1.5 ms（M5）。
     func snapshot() throws -> Data {
         lock.lock()
@@ -394,8 +403,14 @@ nonisolated final class ShadowTerminal: @unchecked Sendable {
         return try Self.encode(handle)
     }
 
-    /// 只带最近约 `scrollbackLines` 行回滚的快照（远控镜像用：整段回滚 10 万行时一张能到几十 MB，窄链路上追不上）。
-    /// 回滚本来就不超过上限时就是 `snapshot()`；超过时把整张快照还原进一台回滚上限设成这么多行的临时终端再重拍。
+    /// 不带图片的整份快照：图片把快照撑得太大时用。
+    func snapshotWithoutImages() throws -> Data {
+        try UntrimmedSnapshot(full: snapshot(), trimTo: nil, continuationBytes: options.continuationBytes).trimmed()
+    }
+
+    /// 只带最近约 `scrollbackLines` 行回滚、不带图片的快照（经网络发的都用它：远控镜像、存到主机上的检查点。整段回滚
+    /// 10 万行时一张能到几十 MB，图片是解开的像素、一张就有几百 KB，窄链路上追不上）。
+    /// 做法：把整张快照还原进一台临时终端（不收图片；回滚超过上限时把上限设成这么多行）再重拍。
     /// 引擎按页裁，留下的行数比上限少几十到上百行（3000 行逐字换色的历史、上限 1000：剩 873 行、808 KB、约 2 ms）。
     /// 屏幕、光标、模式、半个序列都不受影响，只少了上面那段历史。holder 检查点不要用它（要带全量）。
     func snapshot(scrollbackLines limit: Int) throws -> Data {
@@ -413,21 +428,22 @@ nonisolated final class ShadowTerminal: @unchecked Sendable {
         let short = !Self.isAlternate(handle) && total - Int(Self.rows(handle)) <= limit
         var trimmedOptions = options
         trimmedOptions.scrollbackLines = min(limit, options.scrollbackLines ?? limit)
-        return UntrimmedSnapshot(full: try Self.encode(handle), trimTo: short ? nil : trimmedOptions)
+        return UntrimmedSnapshot(full: try Self.encode(handle), trimTo: short ? nil : trimmedOptions,
+                                 continuationBytes: options.continuationBytes)
     }
 
-    /// 一张还没裁回滚的快照（`untrimmedSnapshot(scrollbackLines:)`）。
+    /// 一张还没裁回滚、去图片的快照（`untrimmedSnapshot(scrollbackLines:)`）。
     nonisolated struct UntrimmedSnapshot: Sendable {
         let full: Data
-        /// 要裁成这个上限；nil = 回滚本来就不超过上限，`full` 就是结果。
+        /// 要裁成这个上限；nil = 回滚本来就不超过上限，只去图片。
         fileprivate let trimTo: Options?
+        fileprivate let continuationBytes: Int
 
         /// 裁好的快照（与一步到位的 `snapshot(scrollbackLines:)` 字节相同）。任何线程可调。
         func trimmed() throws -> Data {
-            guard let trimTo else { return full }
-            let trimmed = try ShadowTerminal.decode(full, continuationBytes: trimTo.continuationBytes)
+            let trimmed = try ShadowTerminal.decode(full, continuationBytes: continuationBytes, imageLimit: 0)
             defer { ghostty_terminal_free(trimmed) }
-            ShadowTerminal.applyLimits(to: trimmed, options: trimTo)
+            if let trimTo { ShadowTerminal.applyLimits(to: trimmed, options: trimTo) }
             return try ShadowTerminal.encode(trimmed)
         }
     }
@@ -481,9 +497,13 @@ nonisolated final class ShadowTerminal: @unchecked Sendable {
     }
 
     /// 解码要显式开「保留续接字节」：这个版本默认不留，停在半个序列里的终端解出来之后再拍快照会失败（M5）。
-    private static func decode(_ snapshot: Data, continuationBytes: Int) throws -> OpaquePointer {
+    /// `imageLimit`：每个屏最多还原这么多字节的图片，0 = 都不要。
+    private static func decode(_ snapshot: Data, continuationBytes: Int,
+                               imageLimit: Int = imageStorageLimit) throws -> OpaquePointer {
         try snapshot.withUnsafeBytes { raw -> OpaquePointer in
             let decoder = try makeDecoder(raw, continuationBytes: continuationBytes)
+            var images = UInt64(imageLimit)
+            ghostty_snapshot_decoder_set(decoder, GHOSTTY_SNAPSHOT_DECODER_OPT_KITTY_IMAGE_STORAGE_LIMIT, &images)
             defer { ghostty_snapshot_decoder_free(decoder) }
             var terminal: OpaquePointer?
             let result = ghostty_snapshot_decoder_decode(decoder, &terminal)
@@ -494,6 +514,7 @@ nonisolated final class ShadowTerminal: @unchecked Sendable {
 
     /// 快照解码器（带着半个序列的上限、留着半个序列）。`raw` 要活到解码器放掉为止。
     private static func makeDecoder(_ raw: UnsafeRawBufferPointer, continuationBytes: Int) throws -> OpaquePointer {
+        _ = ShadowPNGDecoder.install
         guard let base = raw.bindMemory(to: UInt8.self).baseAddress else { throw SnapshotError.decode(-2) }
         var decoder: OpaquePointer?
         let result = ghostty_snapshot_decoder_new_buf(nil, &decoder, base, raw.count)
@@ -511,7 +532,8 @@ nonisolated final class ShadowTerminal: @unchecked Sendable {
     /// 拍快照时的状态，之后接着喂实时字节即可。开头自带复位（CAN + RIS + 清动态颜色），所以直接灌进用过的 surface 也行。
     ///
     /// 组成：formatter 出 VT（软折行并回一行、全部附加状态）+ formatter 给不出的几样（标题、动态颜色、DECSC 存的光标、
-    /// 备用屏底下的主屏）+ 没走完的半个序列（M5 在 33,243 个切点上核过：3 个不一致；真实语料灌进 surface 320/320 一致）。
+    /// 备用屏底下的主屏、用占位符显示的 Kitty 图片）+ 没走完的半个序列（M5 在 33,243 个切点上核过：3 个不一致；真实语料灌进 surface 320/320 一致）。
+    /// 图片见 `appendImages`：直接放在格子上的（不经占位符）和分块传到一半的带不回来。
     /// 因为接收端是带配色的 surface，有两样不照搬：
     /// - 调色板不整份发（formatter 的 `palette` 会把 256 色全用 OSC 4 写死，surface 的配色就被影子的默认调色板盖掉了），
     ///   只发程序改过的那几项；
@@ -630,6 +652,9 @@ nonisolated final class ShadowTerminal: @unchecked Sendable {
         var unlimited = UInt.max   // size_t 的 SIZE_MAX
         ghostty_terminal_set(scratch, GHOSTTY_TERMINAL_OPT_SCROLLBACK_MAX_BYTES, &unlimited)
         if graphemeClusters { setGraphemeClustersByDefault(scratch) }
+        // 只比文字和光标，图片不用存。
+        var noImages: UInt64 = 0
+        ghostty_terminal_set(scratch, GHOSTTY_TERMINAL_OPT_KITTY_IMAGE_STORAGE_LIMIT, &noImages)
         stream.withUnsafeBytes { raw in
             guard let base = raw.bindMemory(to: UInt8.self).baseAddress else { return }
             ghostty_terminal_vt_write(scratch, base, raw.count)
@@ -699,12 +724,14 @@ nonisolated final class ShadowTerminal: @unchecked Sendable {
             write(primary, "\u{18}")
             write(primary, leave)
             let at = cursor(primary)
+            appendImages(&out, primary)
             try appendFormatted(&out, primary, unwrap: unwrap)
             // 滚动区域不分屏：主屏那段刚设过，备用屏那段要先写行再设，这里先清掉（DECSTBM 会把光标送回左上角，
             // 所以在 1049 存光标之前把主屏的光标放回去）。
             out.append(contentsOf: Array("\u{1B}[r\u{1B}[\(at.y + 1);\(at.x + 1)H".utf8))
             out.append(contentsOf: Array(enter.utf8))
         }
+        appendImages(&out, source)
         try appendFormatted(&out, source, unwrap: unwrap)
 
         // 源终端解析到一半的那个序列 / 半个 UTF-8 字符。
@@ -715,6 +742,105 @@ nonisolated final class ShadowTerminal: @unchecked Sendable {
             ghostty_free(nil, pointer, length)
         }
         return out
+    }
+
+    /// 活动屏上用 Unicode 占位符显示的 Kitty 图片：重传一遍，再放一次虚拟放置。程序只传一次图，之后格子里只有占位符
+    ///（formatter 照原样带出来），接收端没有图就画成空框，要等程序下次重传才出来。都带 `q=2`（不应答），不动光标。
+    private static func appendImages(_ out: inout Data, _ terminal: OpaquePointer) {
+        for image in placeholderImages(terminal) {
+            var rest = image.pixels[...]
+            var head = "a=t,q=2,f=\(image.bytesPerPixel * 8),s=\(image.width),v=\(image.height),i=\(image.id),"
+            repeat {
+                // 协议规定一块最多 4096 个 base64 字符，除最后一块外是 4 的倍数。
+                let chunk = rest.prefix(3072)
+                rest = rest.dropFirst(3072)
+                out.append(contentsOf: "\u{1B}_G\(head)m=\(rest.isEmpty ? 0 : 1);".utf8)
+                out.append(Data(chunk).base64EncodedData())
+                out.append(contentsOf: "\u{1B}\\".utf8)
+                head = "q=2,"
+            } while !rest.isEmpty
+            for placement in image.placements {
+                out.append(contentsOf: "\u{1B}_Ga=p,U=1,q=2,i=\(image.id),\(placement.controls)\u{1B}\\".utf8)
+            }
+        }
+    }
+
+    /// 一张用占位符显示的图片：解码后的像素和它的虚拟放置。
+    nonisolated struct PlaceholderImage: Sendable, Equatable {
+        nonisolated struct Placement: Sendable, Equatable {
+            var id: UInt32 = 0
+            var columns: UInt32 = 0
+            var rows: UInt32 = 0
+            /// 只显示图片的这一块（全 0 = 整张）。
+            var source: (x: UInt32, y: UInt32, width: UInt32, height: UInt32) = (0, 0, 0, 0)
+
+            static func == (lhs: Self, rhs: Self) -> Bool {
+                lhs.id == rhs.id && lhs.columns == rhs.columns && lhs.rows == rhs.rows && lhs.source == rhs.source
+            }
+
+            fileprivate var controls: String {
+                [("p", id), ("c", columns), ("r", rows), ("x", source.x), ("y", source.y), ("w", source.width), ("h", source.height)]
+                    .filter { $0.1 > 0 }.map { "\($0.0)=\($0.1)" }.joined(separator: ",")
+            }
+        }
+
+        var id: UInt32
+        var width: UInt32
+        var height: UInt32
+        /// 3 = RGB，4 = RGBA。
+        var bytesPerPixel: Int
+        var pixels: Data
+        var placements: [Placement]
+    }
+
+    /// 活动屏上用占位符显示、像素已经到齐的图片。
+    var placeholderImages: [PlaceholderImage] {
+        lock.lock()
+        defer { lock.unlock() }
+        return Self.placeholderImages(handle)
+    }
+
+    private static func placeholderImages(_ terminal: OpaquePointer) -> [PlaceholderImage] {
+        var graphics: GhosttyKittyGraphics?
+        guard ghostty_terminal_get(terminal, GHOSTTY_TERMINAL_DATA_KITTY_GRAPHICS, &graphics) == GHOSTTY_SUCCESS, let graphics else { return [] }
+        var iterator: GhosttyKittyGraphicsPlacementIterator?
+        guard ghostty_kitty_graphics_placement_iterator_new(nil, &iterator) == GHOSTTY_SUCCESS else { return [] }
+        defer { ghostty_kitty_graphics_placement_iterator_free(iterator) }
+        guard ghostty_kitty_graphics_get(graphics, GHOSTTY_KITTY_GRAPHICS_DATA_PLACEMENT_ITERATOR, &iterator) == GHOSTTY_SUCCESS else { return [] }
+
+        var placements: [UInt32: [PlaceholderImage.Placement]] = [:]
+        while ghostty_kitty_graphics_placement_next(iterator) {
+            var isVirtual = false
+            ghostty_kitty_graphics_placement_get(iterator, GHOSTTY_KITTY_GRAPHICS_PLACEMENT_DATA_IS_VIRTUAL, &isVirtual)
+            guard isVirtual else { continue }
+            func value(_ key: GhosttyKittyGraphicsPlacementData) -> UInt32 {
+                var value: UInt32 = 0
+                ghostty_kitty_graphics_placement_get(iterator, key, &value)
+                return value
+            }
+            placements[value(GHOSTTY_KITTY_GRAPHICS_PLACEMENT_DATA_IMAGE_ID), default: []].append(.init(
+                id: value(GHOSTTY_KITTY_GRAPHICS_PLACEMENT_DATA_PLACEMENT_ID),
+                columns: value(GHOSTTY_KITTY_GRAPHICS_PLACEMENT_DATA_COLUMNS),
+                rows: value(GHOSTTY_KITTY_GRAPHICS_PLACEMENT_DATA_ROWS),
+                source: (value(GHOSTTY_KITTY_GRAPHICS_PLACEMENT_DATA_SOURCE_X), value(GHOSTTY_KITTY_GRAPHICS_PLACEMENT_DATA_SOURCE_Y),
+                         value(GHOSTTY_KITTY_GRAPHICS_PLACEMENT_DATA_SOURCE_WIDTH), value(GHOSTTY_KITTY_GRAPHICS_PLACEMENT_DATA_SOURCE_HEIGHT))))
+        }
+        // 存储里没有固定的先后，按编号排，同一个状态出同样的流。
+        return placements.sorted { $0.key < $1.key }.compactMap { id, placements in
+            guard let image = ghostty_kitty_graphics_image(graphics, id) else { return nil }
+            var width: UInt32 = 0, height: UInt32 = 0
+            var format = GHOSTTY_KITTY_IMAGE_FORMAT_RGBA
+            var pixels = GhosttyString()
+            ghostty_kitty_graphics_image_get(image, GHOSTTY_KITTY_GRAPHICS_IMAGE_DATA_WIDTH, &width)
+            ghostty_kitty_graphics_image_get(image, GHOSTTY_KITTY_GRAPHICS_IMAGE_DATA_HEIGHT, &height)
+            ghostty_kitty_graphics_image_get(image, GHOSTTY_KITTY_GRAPHICS_IMAGE_DATA_FORMAT, &format)
+            // 灰度的协议传不了；影子的 PNG 都解成 RGBA，不会有。
+            guard format == GHOSTTY_KITTY_IMAGE_FORMAT_RGB || format == GHOSTTY_KITTY_IMAGE_FORMAT_RGBA,
+                  ghostty_kitty_graphics_image_get(image, GHOSTTY_KITTY_GRAPHICS_IMAGE_DATA_PIXELS, &pixels) == GHOSTTY_SUCCESS,
+                  let base = pixels.ptr, pixels.len > 0 else { return nil }
+            return PlaceholderImage(id: id, width: width, height: height, bytesPerPixel: format == GHOSTTY_KITTY_IMAGE_FORMAT_RGB ? 3 : 4,
+                                    pixels: Data(bytes: base, count: pixels.len), placements: placements.sorted { $0.id < $1.id })
+        }
     }
 
     /// formatter 的 VT 输出：活动屏（含回滚）、不去行尾空白、除调色板外的全部附加状态。`unwrap`：软折行并回一行。

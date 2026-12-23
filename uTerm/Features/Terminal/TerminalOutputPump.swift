@@ -84,7 +84,7 @@ extension InMemoryTerminalSession: TerminalSurfaceSink {
 /// 补给 surface（`receiveReplay`，不产生应答——影子已经答过）：surface 只是晚一点解析同一串字节，往上翻着的视口、选区、
 /// Kitty 图片都还在（标签切走再切回、iOS 回前台）。补不了才整屏回放：surface 换了一个（放掉后重建）、攒过了 `tailLimit`、
 /// 期间网格变了（同一串字节按不同网格解析结果不同）、交回来的不全（夹着回放）、影子被整个换过（快照）。整屏回放的开头是复位，
-/// 视口回到底部、选区清掉、Kitty 图片丢掉；视口由宿主按 `onSurfaceCaughtUp` 找回去（`TerminalViewportMark`）。
+/// 视口回到底部、选区清掉，直接放在格子上的 Kitty 图片丢掉（用占位符显示的重传一遍，见 `ShadowTerminal.appendImages`）；视口由宿主按 `onSurfaceCaughtUp` 找回去（`TerminalViewportMark`）。
 ///
 /// **擦屏与选区**：每片字节过一遍 `TerminalEraseScanner`，认出清屏 / 擦除的，等 surface 解析到那里之后（`afterPendingOutput`）
 /// 交给 `onSurfaceErase`，宿主据此清掉 surface 上的选区（Ghostty 引擎清屏时不清选区）。
