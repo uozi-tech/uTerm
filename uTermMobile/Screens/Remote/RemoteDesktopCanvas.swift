@@ -148,9 +148,7 @@ final class RemoteDesktopCanvasView: UIView, UIPointerInteractionDelegate {
     /// 画面静止 250 ms 后自动停掉定时器省电。
     private var videoActiveUntil: CFTimeInterval = 0
     private let proMotionGate = ProMotionVoteGate()
-    private var gesture = RemoteTrackpadGesture(landingRadii: knownRadii)
-    /// 认得这根手指平时的接触半径之后，关掉再开不用重新认（只在内存里）。
-    private static var knownRadii: [CGFloat] = []
+    private var gesture = RemoteTrackpadGesture()
     /// 正在等按住时长的手指（一根或两根）：计时到点前先看是不是其实已经抬起（抬起事件可能晚到，见 `tick`）。
     private let holdTouches = NSHashTable<UITouch>.weakObjects()
     /// 正按着的键：拖拽是左键，两指按住是右键。
@@ -233,7 +231,6 @@ final class RemoteDesktopCanvasView: UIView, UIPointerInteractionDelegate {
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
     func teardown() {
-        Self.knownRadii = gesture.landingRadii
         apply(gesture.cancel())
         stopMomentum()
         transitionSnapshot?.removeFromSuperview()
@@ -626,8 +623,7 @@ final class RemoteDesktopCanvasView: UIView, UIPointerInteractionDelegate {
         noteLocalInput()
         let active = (event?.touches(for: self) ?? []).filter { $0.phase != .ended && $0.phase != .cancelled }
         let touches = active.map {
-            RemoteTrackpadTouch(id: Int(bitPattern: ObjectIdentifier($0)), location: $0.location(in: self),
-                                radius: $0.type == .direct ? $0.majorRadius : 0)
+            RemoteTrackpadTouch(id: Int(bitPattern: ObjectIdentifier($0)), location: $0.location(in: self))
         }
         apply(gesture.update(touches, at: CACurrentMediaTime()))
         holdTouches.removeAllObjects()

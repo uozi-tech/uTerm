@@ -102,10 +102,11 @@ final class RemoteTouchGestureTests: XCTestCase {
         XCTAssertEqual(gesture.update([], at: 0.6), [.dragEnded])
     }
 
-    func test_trackpad_mode_never_hovers_or_presses_by_holding() {
+    func test_trackpad_mode_presses_without_hovering_or_jumping() {
         gesture.mode = .trackpad
         _ = gesture.update([touch(1, 100)], at: 0)
-        XCTAssertEqual(gesture.tick(at: 1), [], "触控板模式移动指针就是悬停，搭着多久都不算按下")
+        XCTAssertEqual(gesture.tick(at: RemoteTrackpadGesture.holdDuration), [.dragBegan],
+                       "触控板模式长按直接按下左键，不悬停也不跳指针")
     }
 
     func test_two_finger_tap_right_clicks_between_the_fingers() {

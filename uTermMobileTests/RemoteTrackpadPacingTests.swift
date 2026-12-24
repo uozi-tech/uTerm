@@ -63,8 +63,8 @@ final class RemoteTrackpadPacingTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(run.sentShare, 0.95, "手指动了，指针却没在下一次触摸之前发出去：\(run.summary)")
     }
 
-    /// 双击：两下都是点击，Mac 收到的要是双击。手指搭久了拿开不算点击。
-    func testTwoTapsAreADoubleClickAndARestIsNothing() async throws {
+    /// 双击：两下都是点击，Mac 收到的要是双击。单指长按：画面静止时也要到点就按下左键，松手才抬起。
+    func testTwoTapsAreADoubleClickAndAHoldPressesWhileFingerIsStillDown() async throws {
         let source = RecordingSource()
         let canvas = try mountedCanvas(source: source)
         let window = try XCTUnwrap(window)
@@ -79,9 +79,11 @@ final class RemoteTrackpadPacingTests: XCTestCase {
         try await Task.sleep(for: .milliseconds(600))
         try finger.down(at: point)
         try await Task.sleep(for: .milliseconds(900))
+        XCTAssertEqual(source.buttons, ["按下 1", "抬起 1", "按下 2", "抬起 2", "按下 1"],
+                       "手指还按着就该按下左键")
         try finger.up()
         try await Task.sleep(for: .milliseconds(100))
-        XCTAssertEqual(source.buttons.count, 4, "搭着 0.9 秒再拿开：既不按下也不点击")
+        XCTAssertEqual(source.buttons, ["按下 1", "抬起 1", "按下 2", "抬起 2", "按下 1", "抬起 1"])
         canvas.teardown()
     }
 

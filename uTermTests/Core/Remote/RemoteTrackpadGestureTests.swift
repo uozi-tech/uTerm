@@ -97,24 +97,45 @@ final class RemoteTrackpadGestureTests: XCTestCase {
         XCTAssertEqual(slow.last ?? 0, 60, accuracy: 1, "50 ms 之前的快速不再算数")
     }
 
-    func test_resting_never_presses_however_long() {
-        _ = gesture.update([touch(1, 100)], at: 0)
-        for time in [0.3, 0.5, 1, 10] { XCTAssertEqual(gesture.tick(at: time), [], "搭着 \(time) 秒") }
-        guard case .movePointer? = gesture.update([touch(1, 110)], at: 10.1).first else { return XCTFail("之后滑开是移动光标") }
-        XCTAssertEqual(gesture.update([], at: 10.2), [])
+    func test_hold_presses_left_and_subsequent_moves_drag() {
+        XCTAssertEqual(gesture.update([touch(1, 100)], at: 0), [])
+        XCTAssertTrue(gesture.needsTick, "要靠计时按下，画布不能停拍")
+        XCTAssertEqual(gesture.tick(at: 0.44), [])
+        XCTAssertEqual(gesture.tick(at: RemoteTrackpadGesture.holdDuration), [.dragBegan])
+        XCTAssertFalse(gesture.needsTick)
+        XCTAssertEqual(gesture.tick(at: 3), [], "只按下一次")
+        XCTAssertEqual(gesture.update([touch(1, 102)], at: 0.5), [], "晃动在阈值内不算拖")
+        guard case .dragMoved(let delta, _, _)? = gesture.update([touch(1, 106)], at: 0.55).first else {
+            return XCTFail("越过阈值后开始拖拽")
+        }
+        XCTAssertEqual(delta.width, 6, "越过阈值时把攒下的位移一起发")
+        XCTAssertEqual(gesture.update([], at: 0.6), [.dragEnded])
     }
 
-    func test_lifting_after_a_rest_does_not_click_but_a_slow_tap_does() {
+    func test_tap_works_right_up_to_the_hold() {
         _ = gesture.update([touch(1, 100)], at: 0)
-        XCTAssertEqual(gesture.update([], at: RemoteTrackpadGesture.tapDuration + 0.01), [], "搭够了拿开，什么也没点")
+        XCTAssertEqual(gesture.tick(at: 0.44), [])
+        XCTAssertEqual(gesture.update([], at: 0.445), [.click(.left)], "按满之前抬起都是单击，没有空档")
+    }
+
+    func test_stopping_momentum_with_one_finger_does_not_press_left() {
+        gesture.suppressNextTap()
+        _ = gesture.update([touch(1, 100)], at: 0)
+        XCTAssertFalse(gesture.needsTick)
+        XCTAssertEqual(gesture.tick(at: 1), [])
+        XCTAssertEqual(gesture.update([], at: 1.1), [])
+
+        gesture.suppressNextTap()
         _ = gesture.update([touch(2, 100)], at: 2)
-        XCTAssertEqual(gesture.update([], at: 2.45), [.click(.left)], "点得慢一点仍是单击")
+        guard case .movePointer? = gesture.update([touch(2, 110)], at: 2.05).first else {
+            return XCTFail("停住惯性后接着滑仍应移动光标")
+        }
     }
 
     func test_tap_whose_lift_arrives_late_still_clicks() {
         // 抬手事件被父视图的手势识别器扣住、晚于按住时长才送到：计时到点时手指其实已经抬起。
         _ = gesture.update([touch(1, 100)], at: 0)
-        XCTAssertEqual(gesture.tick(at: 0.1, fingerLifted: true), [])
+        XCTAssertEqual(gesture.tick(at: 0.5, fingerLifted: true), [])
         XCTAssertTrue(gesture.needsTick)
         XCTAssertEqual(gesture.update([], at: 1), [.click(.left)], "按知道它抬起的那一刻算，不按事件送到的时刻")
         XCTAssertFalse(gesture.needsTick)
@@ -173,7 +194,17 @@ final class RemoteTrackpadGestureTests: XCTestCase {
     func test_slow_second_tap_is_still_a_click() {
         tapThenPress()
         XCTAssertEqual(gesture.tick(at: 0.23), [])
-        XCTAssertEqual(gesture.update([], at: 0.55), [.click(.left)])
+        XCTAssertEqual(gesture.tick(at: 0.54), [])
+        XCTAssertEqual(gesture.update([], at: 0.545), [.click(.left)])
+    }
+
+    func test_tap_then_holding_still_presses_left_at_hold_duration() {
+        tapThenPress()
+        XCTAssertEqual(gesture.tick(at: 0.23), [])
+        XCTAssertTrue(gesture.needsTick, "进入 dragArmed 后继续按住仍要等长按到点")
+        XCTAssertEqual(gesture.tick(at: 0.1 + RemoteTrackpadGesture.holdDuration), [.dragBegan])
+        XCTAssertFalse(gesture.needsTick)
+        XCTAssertEqual(gesture.update([], at: 0.7), [.dragEnded])
     }
 
     func test_press_far_from_or_long_after_the_tap_moves_the_pointer() {
@@ -208,11 +239,13 @@ final class RemoteTrackpadGestureTests: XCTestCase {
 
     // MARK: - 左键按着的时候
 
-    /// 按实了拖起来：第 1 根手指按着，此刻在 105。
+    /// 长按拖起来：第 1 根手指按着，此刻在 105（结束在 t = 0，后续用例从正时刻接着测）。
     private func startDrag() {
-        useNormally()
-        _ = gesture.update([touch(1, 100, radius: 22.7)], at: 0)
-        XCTAssertEqual(gesture.update([touch(1, 105, radius: 34)], at: 0.2).first, .dragBegan)
+        _ = gesture.update([touch(1, 100)], at: -0.5)
+        XCTAssertEqual(gesture.tick(at: -0.5 + RemoteTrackpadGesture.holdDuration), [.dragBegan])
+        guard case .dragMoved? = gesture.update([touch(1, 105)], at: 0).first else {
+            return XCTFail("长按后移动应开始拖拽")
+        }
     }
 
     func test_every_step_is_followed_once_dragging() {
@@ -264,100 +297,14 @@ final class RemoteTrackpadGestureTests: XCTestCase {
         XCTAssertEqual(delta.width, 20)
     }
 
-    // MARK: - 按实了拖（数值取自 Duo 实测：平时 22.7，按实了 34 起）
-
-    private func touch(_ id: Int, _ x: CGFloat, radius: CGFloat) -> RemoteTrackpadTouch {
-        RemoteTrackpadTouch(id: id, location: CGPoint(x: x, y: 100), radius: radius)
-    }
-
-    /// 平时先这样点几下、滑几下，知道这根手指平时多大。
-    private func useNormally(times: Int = 6, radius: CGFloat = 22.7) {
-        for index in 0..<times {
-            let start = -20 + Double(index)
-            _ = gesture.update([touch(90, 300, radius: radius)], at: start)
-            _ = gesture.update([], at: start + 0.05)
-        }
-    }
-
-    func test_firm_press_then_moving_drags_without_waiting() {
-        useNormally()
-        _ = gesture.update([touch(1, 100, radius: 22.7)], at: 0)
-        XCTAssertEqual(gesture.tick(at: 0.19), [])
-        let actions = gesture.update([touch(1, 105, radius: 34)], at: 0.19)
-        XCTAssertEqual(actions.first, .dragBegan)
-        guard case .dragMoved(let delta, _, _)? = actions.last else { return XCTFail("\(actions)") }
-        XCTAssertEqual(delta.width, 5)
-        XCTAssertEqual(gesture.update([], at: 0.4), [.dragEnded])
-    }
-
-    func test_finger_that_slips_while_pressing_down_still_drags() {
-        // 实测 2 次：用力按下去时先滑了几个点（49、74 ms），停住后按实了再拖。
-        useNormally()
-        _ = gesture.update([touch(1, 100, radius: 22.7)], at: 0)
-        guard case .movePointer? = gesture.update([touch(1, 105, radius: 22.7)], at: 0.05).first else {
-            return XCTFail("先滑的几个点移动光标")
-        }
-        XCTAssertEqual(gesture.update([touch(1, 106, radius: 34)], at: 0.6).first, .dragBegan)
-        XCTAssertEqual(gesture.update([], at: 0.9), [.dragEnded])
-    }
-
-    func test_contact_widening_far_into_a_slide_keeps_moving_the_pointer() {
-        useNormally()
-        _ = gesture.update([touch(1, 100, radius: 22.7)], at: 0)
-        _ = gesture.update([touch(1, 110, radius: 22.7)], at: 0.05)
-        guard case .movePointer? = gesture.update([touch(1, 140, radius: 45.4)], at: 0.2).first else {
-            return XCTFail("滑远了再变大不是按下")
-        }
-    }
-
-    func test_resting_then_moving_is_always_the_pointer() {
-        useNormally()
-        _ = gesture.update([touch(1, 100, radius: 22.7)], at: 0)
-        XCTAssertEqual(gesture.tick(at: 0.46), [], "搭着想一想")
-        guard case .movePointer? = gesture.update([touch(1, 105, radius: 22.7)], at: 0.46).first else {
-            return XCTFail("没按实就是移动光标")
-        }
-    }
-
-    func test_sliding_off_at_once_is_the_pointer_even_with_a_wide_contact() {
-        useNormally()
-        _ = gesture.update([touch(1, 100, radius: 34)], at: 0)
-        guard case .movePointer? = gesture.update([touch(1, 108, radius: 45.4)], at: 0.05).first else {
-            return XCTFail("一落下就滑走的是移动光标")
-        }
-    }
-
-    func test_firmness_is_relative_to_how_this_finger_usually_lands() {
-        useNormally(radius: 34)
-        _ = gesture.update([touch(1, 100, radius: 34)], at: 0)
-        guard case .movePointer? = gesture.update([touch(1, 105, radius: 34)], at: 0.2).first else {
-            return XCTFail("手指粗的人平时就是 34，不算按实")
-        }
-        _ = gesture.update([], at: 0.3)
-        _ = gesture.update([touch(2, 100, radius: 34)], at: 1)
-        XCTAssertEqual(gesture.update([touch(2, 105, radius: 56.7)], at: 1.2).first, .dragBegan)
-    }
-
-    func test_firmness_needs_a_few_touches_first_and_a_known_radius() {
-        useNormally(times: 2)
-        _ = gesture.update([touch(1, 100, radius: 22.7)], at: 0)
-        guard case .movePointer? = gesture.update([touch(1, 105, radius: 45.4)], at: 0.2).first else {
-            return XCTFail("还不知道平时多大，不判")
-        }
-    }
-
-    func test_firm_press_lifted_without_moving_is_a_click_however_slow() {
-        useNormally()
-        _ = gesture.update([touch(1, 100, radius: 22.7)], at: 0)
-        _ = gesture.update([touch(1, 101, radius: 34)], at: 0.3)
-        XCTAssertEqual(gesture.update([], at: 1.2), [.click(.left)])
-    }
-
-    func test_known_radii_carry_over_to_a_new_canvas() {
-        useNormally()
-        gesture = RemoteTrackpadGesture(landingRadii: gesture.landingRadii)
-        _ = gesture.update([touch(1, 100, radius: 22.7)], at: 0)
-        XCTAssertEqual(gesture.update([touch(1, 105, radius: 34)], at: 0.2).first, .dragBegan)
+    func test_long_press_released_without_moving_still_chains_tap_drag() {
+        _ = gesture.update([touch(1, 100)], at: 0)
+        XCTAssertEqual(gesture.tick(at: RemoteTrackpadGesture.holdDuration), [.dragBegan])
+        XCTAssertEqual(gesture.update([], at: 0.5), [.dragEnded])
+        _ = gesture.update([touch(2, 100)], at: 0.6)
+        XCTAssertEqual(gesture.tick(at: 0.73), [])
+        XCTAssertEqual(gesture.update([touch(2, 108)], at: 0.75).first, .dragBegan)
+        XCTAssertEqual(gesture.update([], at: 0.8), [.dragEnded])
     }
 
     func test_quick_tap_right_after_a_swipe_clicks() {
