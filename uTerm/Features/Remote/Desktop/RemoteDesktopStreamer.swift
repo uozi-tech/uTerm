@@ -389,7 +389,7 @@ nonisolated final class RemoteDesktopStreamer: @unchecked Sendable {
         link.queue.async { [self] in
             guard !self.isStopped else { return }
             self.link.sendOnQueue(started)
-            self.link.setFlowDrainHandler { [weak self] in self?.pump() }
+            self.link.setFlowDrainHandler(channel: self.channel) { [weak self] in self?.pump() }
             self.video?.setVideoDrainHandler { [weak self] in self?.pump() }
             self.video?.startVideoSending(channel: self.channel, callbackQueue: self.link.queue,
                                           onLinkState: { [weak self] in self?.linkChanged($0) },
@@ -423,7 +423,7 @@ nonisolated final class RemoteDesktopStreamer: @unchecked Sendable {
             self.rdmaState.sendToken &+= 1
             self.rdmaState.pendingFrame = nil
             self.rdmaSender?.resetChannel(self.channel)
-            self.link.setFlowDrainHandler(nil)
+            self.link.setFlowDrainHandler(channel: self.channel, nil)
             self.video?.stopVideoSending()
             self.injector?.releaseButtons()
             self.cursorTimer?.cancel()

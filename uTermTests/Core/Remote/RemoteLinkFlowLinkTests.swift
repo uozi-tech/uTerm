@@ -165,4 +165,53 @@ final class RemoteLinkFlowLinkTests: XCTestCase {
         XCTAssertLessThan(on.p95, off.p95 / 2, "比不排队至少快一倍")
         XCTAssertGreaterThan(on.mbps, off.mbps * 0.9, "视频吞吐不能掉 10% 以上")
     }
+
+    /// 多路并发流各自注册 `setFlowDrainHandler(channel:)`，关闭其中一路时不能把另一路的唤醒回调一起清掉。
+    func test_per_channel_flow_drain_handlers_do_not_clobber_each_other() async throws {
+        let (macTransport, phoneTransport) = RemoteMemoryTransport.pair()
+        let mac = RemoteLink(transport: macTransport, label: "mac.drain")
+        let phone = RemoteLink(transport: phoneTransport, label: "phone.drain")
+        defer { mac.close(); phone.close() }
+        mac.setHandlers(onMessage: { _ in }, onClose: { _ in })
+        phone.setHandlers(onMessage: { _ in }, onClose: { _ in })
+        let aStatic = Curve25519.KeyAgreement.PrivateKey(), aEphemeral = Curve25519.KeyAgreement.PrivateKey()
+        let bStatic = Curve25519.KeyAgreement.PrivateKey(), bEphemeral = Curve25519.KeyAgreement.PrivateKey()
+        let phoneHello = hello(aStatic, aEphemeral, flow: true)
+        let macHello = hello(bStatic, bEphemeral, flow: true)
+        async let phoneReady = phone.establish(role: .initiator, hello: phoneHello,
+                                               staticKey: aStatic, ephemeralKey: aEphemeral)
+        _ = try await mac.establish(role: .responder, hello: macHello,
+                                    staticKey: bStatic, ephemeralKey: bEphemeral)
+        _ = try await phoneReady
+
+        final class Counter: @unchecked Sendable {
+            private let lock = NSLock()
+            private var values: [UInt32: Int] = [:]
+            func bump(_ channel: UInt32) { lock.withLock { values[channel, default: 0] += 1 } }
+            func count(_ channel: UInt32) -> Int { lock.withLock { values[channel, default: 0] } }
+        }
+        let counter = Counter()
+        mac.queue.sync {
+            mac.setFlowDrainHandler(channel: 1) { counter.bump(1) }
+            mac.setFlowDrainHandler(channel: 2) { counter.bump(2) }
+        }
+        mac.send(RemoteMessage(.desktopFrame, channel: 1, payload: Data(repeating: 1, count: 4096)))
+        let deadline1 = Date().addingTimeInterval(2)
+        while (counter.count(1) == 0 || counter.count(2) == 0) && Date() < deadline1 {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertGreaterThan(counter.count(1), 0)
+        XCTAssertGreaterThan(counter.count(2), 0)
+
+        mac.queue.sync { mac.setFlowDrainHandler(channel: 2, nil) }
+        let before1 = counter.count(1)
+        let before2 = counter.count(2)
+        mac.send(RemoteMessage(.desktopFrame, channel: 1, payload: Data(repeating: 2, count: 4096)))
+        let deadline2 = Date().addingTimeInterval(2)
+        while counter.count(1) == before1 && Date() < deadline2 {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertGreaterThan(counter.count(1), before1, "关闭通道 2 的 drain 回调不能影响仍在推流的通道 1")
+        XCTAssertEqual(counter.count(2), before2)
+    }
 }

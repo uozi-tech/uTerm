@@ -265,11 +265,15 @@ nonisolated final class RemoteP2PTransport: RemoteTransport, RemoteVideoDatagram
                            onLinkState: @escaping @Sendable (RemoteLinkState) -> Void,
                            onExpired: @escaping @Sendable ([UInt32]) -> Void) {
         queue.async { [self] in
+            pacer.clearVideo()
+            frameEnds.removeAll(keepingCapacity: true)
+            retransmitDepartures.removeAll(keepingCapacity: true)
             videoChannel = channel
             videoBuffer = RemoteVideoSendBuffer()
             videoCallbackQueue = callbackQueue
             self.onLinkState = onLinkState
             self.onExpired = onExpired
+            nextProbe = nil
             syncVideoBacklog(active: true)
             let state = estimator.state
             callbackQueue.async { onLinkState(state) }
@@ -303,9 +307,15 @@ nonisolated final class RemoteP2PTransport: RemoteTransport, RemoteVideoDatagram
             } else {
                 effectiveFEC = fecGroupSize
             }
+            var evicted: [UInt32] = []
             let packets = videoBuffer.add(payload: payload, sequence: sequence, channel: videoChannel,
                                           fecGroupSize: effectiveFEC, deadlineMillis: deadline,
-                                          roundTripMillis: Int((state.roundTripNanos ?? 0) / 1_000_000), now: now)
+                                          roundTripMillis: Int((state.roundTripNanos ?? 0) / 1_000_000), now: now,
+                                          evicted: &evicted)
+            if !evicted.isEmpty, let onExpired, let videoCallbackQueue {
+                let lost = evicted
+                videoCallbackQueue.async { onExpired(lost) }
+            }
             for packet in packets { pacer.enqueue(.media, packet, priority: .media) }
             frameEnds.append((pacer.mediaEnqueued, videoBuffer.newestVideoSequence))
             nextProbe = nextProbe ?? now &+ probeWait(state)
@@ -336,6 +346,9 @@ nonisolated final class RemoteP2PTransport: RemoteTransport, RemoteVideoDatagram
             onVideoDrain = nil
         }
         queue.async { [self] in
+            pacer.clearVideo()
+            frameEnds.removeAll(keepingCapacity: true)
+            retransmitDepartures.removeAll(keepingCapacity: true)
             videoChannel = nil
             videoBuffer = RemoteVideoSendBuffer()
             onLinkState = nil

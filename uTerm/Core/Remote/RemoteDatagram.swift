@@ -268,6 +268,17 @@ nonisolated struct RemoteDatagramPacer {
         }
     }
 
+    /// 停流或换流时清空残留的视频与重传分片，避免旧流积压字节拖累新流或误触发背压；
+    /// 保留单调计数与控制 / 声音队列。
+    mutating func clearVideo() {
+        retransmits.removeAll(keepingCapacity: true)
+        retransmitHead = 0
+        media.removeAll(keepingCapacity: true)
+        mediaHead = 0
+        queuedMediaBytes = 0
+        mediaSinceBulkControl = 0
+    }
+
     private mutating func popControl() -> (RemoteDatagramKind, Data) {
         let item = control[controlHead]
         controlHead += 1

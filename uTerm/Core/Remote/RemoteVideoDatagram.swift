@@ -214,9 +214,9 @@ nonisolated struct RemoteVideoSendBuffer {
         return deadline > RemoteLossPolicy.maxFrameWaitNanos ? RemoteLossPolicy.frameWaitCap(deadlineMillis: deadlineMillis) : deadline
     }
 
-    /// 切好一帧，返回要发的分片。
+    /// 切好一帧，返回要发的分片；若有未确认旧帧被容量或留存上限淘汰，把它们的编码序号写进 `evicted` 以便发送端释放在途槽位。
     mutating func add(payload: Data, sequence: UInt32, channel: UInt32, fecGroupSize: Int, deadlineMillis: Int,
-                      roundTripMillis: Int, now: UInt64) -> [Data] {
+                      roundTripMillis: Int, now: UInt64, evicted: inout [UInt32]) -> [Data] {
         let videoSequence = nextVideoSequence
         nextVideoSequence &+= 1
         let packets = RemoteVideoPacketizer.packets(payload: payload, channel: channel, videoSequence: videoSequence,
@@ -229,8 +229,16 @@ nonisolated struct RemoteVideoSendBuffer {
                                                   RemoteLossPolicy.frameWaitCap(deadlineMillis: deadlineMillis) + 1_000_000_000),
                             lastProbeNanos: now))
         totalBytes += payload.count
-        trim(now: now)
+        evicted.append(contentsOf: trim(now: now))
         return packets
+    }
+
+    /// 切好一帧，返回要发的分片。
+    mutating func add(payload: Data, sequence: UInt32, channel: UInt32, fecGroupSize: Int, deadlineMillis: Int,
+                      roundTripMillis: Int, now: UInt64) -> [Data] {
+        var ignored: [UInt32] = []
+        return add(payload: payload, sequence: sequence, channel: channel, fecGroupSize: fecGroupSize,
+                   deadlineMillis: deadlineMillis, roundTripMillis: roundTripMillis, now: now, evicted: &ignored)
     }
 
     /// 重传请求要的分片。这一帧已经不在了就什么也不发，接收端到时限自己放弃。
@@ -314,16 +322,20 @@ nonisolated struct RemoteVideoSendBuffer {
         return result
     }
 
-    private mutating func trim(now: UInt64) {
+    private mutating func trim(now: UInt64) -> [UInt32] {
+        var evicted: [UInt32] = []
         frames.removeAll { frame in
             guard now > frame.keepUntil else { return false }
+            evicted.append(frame.sequence)
             totalBytes -= frame.byteCount
             return true
         }
         while let oldest = frames.first, frames.count > limits.maxFrames || totalBytes > limits.maxBytes {
+            evicted.append(oldest.sequence)
             totalBytes -= oldest.byteCount
             frames.removeFirst()
         }
+        return evicted
     }
 }
 

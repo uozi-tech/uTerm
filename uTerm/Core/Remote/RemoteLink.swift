@@ -42,7 +42,7 @@ nonisolated final class RemoteLink: @unchecked Sendable {
     private var onMessage: (@Sendable (RemoteMessage) -> Void)?
     private var onClose: (@Sendable (Error?) -> Void)?
     private var onWritable: (@Sendable () -> Void)?
-    private var onFlowDrain: (@Sendable () -> Void)?
+    private var flowDrainHandlers: [UInt32: @Sendable () -> Void] = [:]
 
     /// 已交给网络栈、还没发完的字节数（只在 `queue` 上读）。启用了链路排队时也算上排着的。
     private(set) var inflightBytes = 0
@@ -71,9 +71,9 @@ nonisolated final class RemoteLink: @unchecked Sendable {
         return false
     }
 
-    func setFlowDrainHandler(_ handler: (@Sendable () -> Void)?) {
+    func setFlowDrainHandler(channel: UInt32 = 0, _ handler: (@Sendable () -> Void)?) {
         dispatchPrecondition(condition: .onQueue(queue))
-        onFlowDrain = handler
+        flowDrainHandlers[channel] = handler
     }
 
     /// 启用了链路排队（诊断和测试用，只在 `queue` 上读）。
@@ -625,7 +625,7 @@ nonisolated final class RemoteLink: @unchecked Sendable {
                         lastReplyReceived = .now()
                         flow?.receiveAck(try RemoteLinkAck.decode(message.payload), now: DispatchTime.now().uptimeNanoseconds)
                         drainFlow()
-                        onFlowDrain?()
+                        for handler in flowDrainHandlers.values { handler() }
                         continue
                     }
                     noteReceived(frameBytes: frame.count)
@@ -894,6 +894,7 @@ nonisolated final class RemoteLink: @unchecked Sendable {
         onMessage = nil
         onClose = nil
         onWritable = nil
+        flowDrainHandlers.removeAll()
         handler?(error)
     }
 }

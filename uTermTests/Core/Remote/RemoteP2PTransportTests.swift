@@ -218,4 +218,42 @@ final class RemoteP2PTransportTests: XCTestCase {
         XCTAssertLessThan(millis[15], 80, "单程约 50 ms")
         XCTAssertLessThan(millis[28], 250, "1%% 丢包时偶尔要等一次重传")
     }
+
+    /// 同连接停流再开新流：`stopVideoSending` 必须清掉旧流积压在节奏器里的视频分片与背压标志，
+    /// 避免旧流大帧继续阻塞新流或误触发新流的尾包探测。
+    func test_stop_video_sending_clears_queued_media_and_backlog() async throws {
+        let slow = RemoteLinkImpairment(delay: 0.02, bytesPerSecond: 100_000)
+        let rig = makeRig(impairment: slow)
+        defer { rig.a.cancel(); rig.b.cancel() }
+        let mediaKeys = makeDatagramKeys()
+        rig.a.installMediaKeys(mediaKeys.first)
+        rig.b.installMediaKeys(mediaKeys.second)
+        let videoQueue = DispatchQueue(label: "test.p2p.video")
+        final class Received: @unchecked Sendable {
+            private let lock = NSLock()
+            private var items: [(UInt32, Data)] = []
+            func add(_ channel: UInt32, _ data: Data) { lock.withLock { items.append((channel, data)) } }
+            var all: [(UInt32, Data)] { lock.withLock { items } }
+        }
+        let received = Received()
+        rig.b.startVideoReceiving(onFrame: { data, channel in
+            received.add(channel, data)
+        }, onLost: { _, _ in })
+
+        rig.a.startVideoSending(channel: 1, callbackQueue: videoQueue, onLinkState: { _ in }, onExpired: { _ in })
+        // 往通道 1 灌入超大帧，打满发送节奏队列与背压。
+        rig.a.sendVideo(pattern(200_000), sequence: 1, kind: .keyframe)
+        let backlogged = await waitUntil(1) { rig.a.isVideoSendBacklogged }
+        XCTAssertTrue(backlogged)
+
+        rig.a.stopVideoSending()
+        rig.a.startVideoSending(channel: 2, callbackQueue: videoQueue, onLinkState: { _ in }, onExpired: { _ in })
+        let cleared = await waitUntil(1) { !rig.a.isVideoSendBacklogged }
+        XCTAssertTrue(cleared, "停流再开后，旧流积压不应继续把新流顶成背压状态")
+
+        let fresh = pattern(2000)
+        rig.a.sendVideo(fresh, sequence: 1, kind: .keyframe)
+        let gotNew = await waitUntil(2) { received.all.contains(where: { $0.0 == 2 && $0.1 == fresh }) }
+        XCTAssertTrue(gotNew, "新通道首帧应迅速送达，不被旧流残留 200 KB 分片堵住")
+    }
 }

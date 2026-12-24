@@ -149,4 +149,80 @@ final class RemoteDesktopRecoveryTests: XCTestCase {
         XCTAssertEqual(rig.client.state, .connected)
         XCTAssertGreaterThan(fps, 45, "链路空着，满屏在变也要接近 57 fps")
     }
+
+    /// 丢帧进入 `recovering` 后，即使屏幕静止 / 发送端在途已满再也没来普通 P 帧，接收端定时器也要主动补发催恢复请求，
+    /// 并在 `detach()` 后停止重试。
+    func test_receiver_proactively_nudges_recovery_when_screen_is_still() async throws {
+        final class FakeVideoChannel: RemoteVideoDatagramChannel, @unchecked Sendable {
+            private let lock = NSLock()
+            private var onLost: (@Sendable ([UInt32], UInt32) -> Void)?
+            func startVideoSending(channel: UInt32, callbackQueue: DispatchQueue,
+                                   onLinkState: @escaping @Sendable (RemoteLinkState) -> Void,
+                                   onExpired: @escaping @Sendable ([UInt32]) -> Void) {}
+            func sendVideo(_ payload: Data, sequence: UInt32, kind: RemoteLossPolicy.FrameKind) {}
+            func acknowledgeVideo(sequence: UInt32) {}
+            func videoLost(_ videoSequences: [UInt32], completion: @escaping @Sendable ([UInt32]) -> Void) { completion([]) }
+            func setVideoFEC(groupSize: Int) {}
+            func stopVideoSending() {}
+            func startVideoReceiving(onFrame: @escaping @Sendable (Data, UInt32) -> Void,
+                                     onLost: @escaping @Sendable ([UInt32], UInt32) -> Void) {
+                lock.withLock { self.onLost = onLost }
+            }
+            func stopVideoReceiving() { lock.withLock { onLost = nil } }
+            func sendAudio(_ payload: Data, channel: UInt32) {}
+            func startAudioReceiving(onFrame: @escaping @Sendable (Data, UInt32) -> Void) {}
+            func stopAudioReceiving() {}
+            func fireLost(_ sequences: [UInt32], channel: UInt32) {
+                let handler = lock.withLock { onLost }
+                handler?(sequences, channel)
+            }
+        }
+        final class LostRecorder: @unchecked Sendable {
+            private let lock = NSLock()
+            private var items: [[UInt32]] = []
+            func add(_ sequences: [UInt32]) { lock.withLock { items.append(sequences) } }
+            var all: [[UInt32]] { lock.withLock { items } }
+        }
+
+        let (macTransport, phoneTransport) = RemoteMemoryTransport.pair()
+        let macLink = RemoteLink(transport: macTransport, label: "mac.nudge")
+        let phoneLink = RemoteLink(transport: phoneTransport, label: "phone.nudge")
+        defer { macLink.close(); phoneLink.close() }
+        let recorder = LostRecorder()
+        macLink.setHandlers(onMessage: { message in
+            guard message.kind == .desktopVideoLost,
+                  let lost = try? RemoteDesktopVideoLost(decoding: message.payload) else { return }
+            recorder.add(lost.videoSequences)
+        }, onClose: { _ in })
+        phoneLink.setHandlers(onMessage: { _ in }, onClose: { _ in })
+
+        let aStatic = Curve25519.KeyAgreement.PrivateKey(), aEph = Curve25519.KeyAgreement.PrivateKey()
+        let bStatic = Curve25519.KeyAgreement.PrivateKey(), bEph = Curve25519.KeyAgreement.PrivateKey()
+        let phoneHello = RemoteHello(version: RemoteConstants.protocolVersion, deviceID: UUID(), deviceName: "phone",
+                                     ephemeralKey: aEph.publicKey.rawRepresentation, staticKey: aStatic.publicKey.rawRepresentation)
+        let macHello = RemoteHello(version: RemoteConstants.protocolVersion, deviceID: UUID(), deviceName: "mac",
+                                   ephemeralKey: bEph.publicKey.rawRepresentation, staticKey: bStatic.publicKey.rawRepresentation)
+        async let phoneReady = phoneLink.establish(role: .initiator, hello: phoneHello, staticKey: aStatic, ephemeralKey: aEph)
+        _ = try await macLink.establish(role: .responder, hello: macHello, staticKey: bStatic, ephemeralKey: bEph)
+        _ = try await phoneReady
+
+        let receiver = RemoteDesktopReceiver(outputPixelFormat: nil)
+        let video = FakeVideoChannel()
+        receiver.reset(generation: 1)
+        receiver.attach(link: phoneLink, channel: 7, generation: 1)
+        receiver.attachVideo(video, link: phoneLink, generation: 1)
+
+        // 只触发一次丢帧，之后不送任何普通帧。
+        video.fireLost([1], channel: 7)
+        let nudged = await waitUntil(2.0) { recorder.all.count >= 2 }
+        XCTAssertTrue(nudged, "没有新普通帧到达时，定时器也必须主动补发催恢复请求（收到 \(recorder.all)）")
+        XCTAssertEqual(recorder.all.first, [1])
+        XCTAssertEqual(recorder.all.dropFirst().first, [])
+
+        receiver.detach()
+        try await Task.sleep(for: .milliseconds(100))
+        let countAfterDetach = recorder.all.count
+        try await Task.sleep(for: .milliseconds(700))
+        XCTAssertEqual(recorder.all.count, countAfterDetach, "detach 后必须停掉恢复重试定时器")
+    }
 }

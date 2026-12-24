@@ -206,7 +206,7 @@ nonisolated final class RemoteDesktopReceiver: @unchecked Sendable {
         var failed = 0
         var lost = 0
         var nudges = 0
-        var isEmpty: Bool { keyframes + refreshes + normal + sidecar + lost == 0 }
+        var isEmpty: Bool { keyframes + refreshes + normal + sidecar + lost + nudges == 0 }
     }
 
     private func logReceiveIfDue(now: UInt64) {
@@ -262,6 +262,8 @@ nonisolated final class RemoteDesktopReceiver: @unchecked Sendable {
     private var recoveringSince: UInt64 = 0
     /// 这一轮从什么时候开始等恢复帧（`recoveringSince` 每催一次会重置，日志看的是这个）。
     private var recoveringStarted: UInt64 = 0
+    /// 等恢复帧期间的兜底重试定时器（只在 `decodeQueue` 上）：屏幕静止或发送端在途满不再来普通帧时照样按时催发。
+    private var recoveryTimer: DispatchSourceTimer?
     /// 暂停期间跳过过帧：解码器的参考链已经断了，恢复后要等关键帧。
     private var skippedWhilePaused = false
     /// 主流最近成功解出画面的序号（只在解码队列上）：直连上旁路精修走可靠 KCP、主流走不可靠数据报，
@@ -274,6 +276,10 @@ nonisolated final class RemoteDesktopReceiver: @unchecked Sendable {
     init(outputPixelFormat: OSType?) {
         decoder = RemoteVideoDecoder(outputPixelFormat: outputPixelFormat)
         stillDecoder = RemoteVideoDecoder(outputPixelFormat: outputPixelFormat)
+    }
+
+    deinit {
+        recoveryTimer?.cancel()
     }
 
     /// 渲染回调在解码队列上调用（`AVSampleBufferDisplayLayer` 可以在任意线程 enqueue）。
@@ -331,6 +337,7 @@ nonisolated final class RemoteDesktopReceiver: @unchecked Sendable {
             self.decoder.invalidate()
             self.stillDecoder.invalidate()
             self.recovering = false
+            self.stopRecoveryTimer()
             self.latestDecodedMainSequence = nil
             self.recentAcks.removeAll(keepingCapacity: true)
         }
@@ -372,6 +379,7 @@ nonisolated final class RemoteDesktopReceiver: @unchecked Sendable {
             recovering = true
             recoveringSince = DispatchTime.now().uptimeNanoseconds
             recoveringStarted = recoveringSince
+            startRecoveryTimer(channel: channel, link: link, generation: generation)
         }
         receiveCounts.lost += videoSequences.count
         logReceiveIfDue(now: DispatchTime.now().uptimeNanoseconds)
@@ -387,12 +395,54 @@ nonisolated final class RemoteDesktopReceiver: @unchecked Sendable {
         self.channel = channel
     }
 
+    private func startRecoveryTimer(channel: UInt32, link: RemoteLink, generation: Int) {
+        stopRecoveryTimer()
+        let timer = DispatchSource.makeTimerSource(queue: decodeQueue)
+        let interval = Int(Self.recoveryRetryNanos)
+        timer.schedule(deadline: .now() + .nanoseconds(interval), repeating: .nanoseconds(interval),
+                       leeway: .milliseconds(50))
+        timer.setEventHandler { [weak self] in
+            guard let self, self.recovering else {
+                self?.stopRecoveryTimer()
+                return
+            }
+            self.lock.lock()
+            let current = generation == self.generation
+            let paused = self.paused
+            self.lock.unlock()
+            guard current else {
+                self.stopRecoveryTimer()
+                return
+            }
+            guard !paused else { return }
+            let now = DispatchTime.now().uptimeNanoseconds
+            guard now &- self.recoveringSince >= Self.recoveryRetryNanos else { return }
+            self.receiveCounts.nudges += 1
+            self.recoveringSince = now
+            self.logReceiveIfDue(now: now)
+            link.send(RemoteMessage(.desktopVideoLost, channel: channel,
+                                    payload: RemoteDesktopVideoLost(videoSequences: []).encoded()))
+        }
+        recoveryTimer = timer
+        timer.resume()
+    }
+
+    private func stopRecoveryTimer() {
+        recoveryTimer?.cancel()
+        recoveryTimer = nil
+    }
+
     func detach() {
-        lock.lock(); defer { lock.unlock() }
+        lock.lock()
         link = nil
         video?.stopVideoReceiving()
         video?.stopAudioReceiving()
         video = nil
+        lock.unlock()
+        decodeQueue.async {
+            self.recovering = false
+            self.stopRecoveryTimer()
+        }
     }
 
     /// 连接队列上调用。`link` 是消息来的那条连接：开流的第一帧（关键帧）可能先于 `attach` 到达，
@@ -511,6 +561,7 @@ nonisolated final class RemoteDesktopReceiver: @unchecked Sendable {
                                    failed: image == nil && !sidecar, ltrToken: image != nil ? frame.ltrToken : nil)
         if image != nil, !sidecar {
             recovering = false
+            stopRecoveryTimer()
             latestDecodedMainSequence = frame.sequence
         }
         // 确认发回帧来的那条连接（伴随/直连 UDP 就绪时双路并发、先到生效）。

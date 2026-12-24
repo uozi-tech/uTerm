@@ -390,12 +390,25 @@ final class RemoteVideoDatagramTests: XCTestCase {
 
     func test_buffer_memory_is_bounded() {
         var buffer = RemoteVideoSendBuffer(limits: .init(maxFrames: 4, maxBytes: 1_000_000, maxAgeNanos: 1_000_000_000))
+        var evicted: [UInt32] = []
         for index in 0..<10 {
             _ = buffer.add(payload: payload(100), sequence: UInt32(index), channel: 1, fecGroupSize: 0, deadlineMillis: 100,
-                           roundTripMillis: 50, now: 0)
+                           roundTripMillis: 50, now: 0, evicted: &evicted)
         }
+        XCTAssertEqual(evicted, [0, 1, 2, 3, 4, 5], "被容量淘汰的未确认帧必须汇报序号，避免发送端在途计数永久泄漏")
         XCTAssertTrue(buffer.packets(for: RemoteVideoNack(channel: 1, videoSequence: 1, indices: [0]), now: 0).isEmpty)
         XCTAssertFalse(buffer.packets(for: RemoteVideoNack(channel: 1, videoSequence: 10, indices: [0]), now: 0).isEmpty)
+    }
+
+    func test_buffer_trim_reports_aged_out_sequences() {
+        var buffer = RemoteVideoSendBuffer(limits: .init(maxFrames: 16, maxBytes: 1_000_000, maxAgeNanos: 1_000_000_000))
+        var evicted: [UInt32] = []
+        _ = buffer.add(payload: payload(100), sequence: 42, channel: 1, fecGroupSize: 0, deadlineMillis: 100,
+                       roundTripMillis: 50, now: 0, evicted: &evicted)
+        XCTAssertTrue(evicted.isEmpty)
+        _ = buffer.add(payload: payload(100), sequence: 43, channel: 1, fecGroupSize: 0, deadlineMillis: 100,
+                       roundTripMillis: 50, now: 3_000 * ms, evicted: &evicted)
+        XCTAssertEqual(evicted, [42], "超留存期被 trim 清掉的帧同样要汇报序号")
     }
 
     // MARK: - 闭环
