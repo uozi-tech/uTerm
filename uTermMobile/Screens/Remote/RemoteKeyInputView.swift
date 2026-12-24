@@ -232,8 +232,12 @@ final class RemoteKeyInputView: UIView, UITextInput {
             deliver(text, armed: armed, asKeys: asKeys)
             return
         }
+        inputDelegate?.textWillChange(self)
+        inputDelegate?.selectionWillChange(self)
         applyTailEdit { deliver(text, armed: [], asKeys: asKeys) }
         if text.contains(where: \.isNewline) { tail.clear() } else { tail.append(text) }
+        inputDelegate?.selectionDidChange(self)
+        inputDelegate?.textDidChange(self)
     }
 
     func deleteBackward() {
@@ -244,11 +248,16 @@ final class RemoteKeyInputView: UIView, UITextInput {
             return
         }
         let modifiers = keys?.consume() ?? []
-        guard modifiers.isEmpty, tail.removeLast() else {
+        guard modifiers.isEmpty, !tail.isEmpty else {
             tap(RemoteKeyMap.Key.delete, modifiers: modifiers)
             return
         }
+        inputDelegate?.textWillChange(self)
+        inputDelegate?.selectionWillChange(self)
+        _ = tail.removeLast()
         applyTailEdit { tap(RemoteKeyMap.Key.delete, modifiers: []) }
+        inputDelegate?.selectionDidChange(self)
+        inputDelegate?.textDidChange(self)
     }
 
     func tap(_ code: UInt16, modifiers: RemoteKeyModifiers) {
@@ -384,8 +393,11 @@ final class RemoteKeyInputView: UIView, UITextInput {
             insertText(text)
             return
         }
+        _ = TerminalDictationInput.claimHypothesis()
         let lower = min(max(range.lower, 0), tail.length)
         let upper = min(max(range.upper, lower), tail.length)
+        inputDelegate?.textWillChange(self)
+        inputDelegate?.selectionWillChange(self)
         let edit = tail.replace(NSRange(location: lower, length: upper - lower), with: text)
         let asKeys = sendsKeyPresses
         applyTailEdit {
@@ -393,6 +405,8 @@ final class RemoteKeyInputView: UIView, UITextInput {
             deliver(edit.typed, armed: [], asKeys: asKeys)
         }
         if edit.typed.contains(where: \.isNewline) { tail.clear() }
+        inputDelegate?.selectionDidChange(self)
+        inputDelegate?.textDidChange(self)
     }
 
     func textRange(from fromPosition: UITextPosition, to toPosition: UITextPosition) -> UITextRange? {

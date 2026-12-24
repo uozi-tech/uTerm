@@ -112,4 +112,38 @@ final class RemoteKeyDictationTests: XCTestCase {
         XCTAssertEqual(documentText(view), "", "别的按键改了那一行")
         XCTAssertFalse(dictation.hypothesis("hi there"))
     }
+
+    /// 听写写进 `tail`、改写 `tail`、退格删 `tail` 都要成对通知 `inputDelegate`，且 `replace` 要消费掉待认领听写标记。
+    func testDictationEditsNotifyInputDelegateAndClaimHypothesis() {
+        final class SpyDelegate: NSObject, UITextInputDelegate {
+            var events: [String] = []
+            func selectionWillChange(_ textInput: (any UITextInput)?) { events.append("selectionWill") }
+            func selectionDidChange(_ textInput: (any UITextInput)?) { events.append("selectionDid") }
+            func textWillChange(_ textInput: (any UITextInput)?) { events.append("textWill") }
+            func textDidChange(_ textInput: (any UITextInput)?) { events.append("textDid") }
+            @available(iOS 18.4, *)
+            func conversationContext(_ context: UIConversationContext?, didChange textInput: (any UITextInput)?) {}
+        }
+        let (view, _, _) = input(language: "zh-Hans")
+        let delegate = SpyDelegate()
+        view.inputDelegate = delegate
+
+        DictationSimulator.announceHypothesis()
+        view.insertText("你好")
+        XCTAssertEqual(delegate.events, ["textWill", "selectionWill", "selectionDid", "textDid"])
+        delegate.events = []
+
+        DictationSimulator.announceHypothesis()
+        guard let all = view.textRange(from: view.beginningOfDocument, to: view.endOfDocument) else {
+            return XCTFail("应该有已上屏范围")
+        }
+        view.replace(all, withText: "你好世界")
+        XCTAssertEqual(delegate.events, ["textWill", "selectionWill", "selectionDid", "textDid"])
+        XCTAssertFalse(TerminalDictationInput.claimHypothesis(), "replace 已经消费掉听写标记")
+        delegate.events = []
+
+        view.deleteBackward()
+        XCTAssertEqual(delegate.events, ["textWill", "selectionWill", "selectionDid", "textDid"])
+        XCTAssertEqual(documentText(view), "你好世")
+    }
 }

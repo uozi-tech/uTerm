@@ -335,6 +335,7 @@ final class RemoteAudioEnginePlayer: RemoteAudioOutput {
     /// 每次 start / stop 加一：排在队列上的旧结果回到主线程时认得出来、不作数。
     private var generation = 0
     private var isStarted = false
+    private var isInterrupted = false
     var onInterrupted: ((String) -> Void)?
     private var observers: [NSObjectProtocol] = []
 
@@ -344,6 +345,7 @@ final class RemoteAudioEnginePlayer: RemoteAudioOutput {
         stop()
         generation += 1
         isStarted = true
+        isInterrupted = false
         #if os(iOS)
         observeSession()
         #endif
@@ -369,8 +371,8 @@ final class RemoteAudioEnginePlayer: RemoteAudioOutput {
             do {
                 #if os(iOS)
                 let session = AVAudioSession.sharedInstance()
-                // 声音按钮默认关，打开是用户的选择：静音键下也出声，与看视频一致。
-                try session.setCategory(.playback, mode: .default, options: [])
+                // 声音按钮默认关，打开是用户的选择：静音键下也出声，同时允许与系统听写等其他音频会话共存而不独占冲突。
+                try session.setCategory(.playback, mode: .default, options: [.mixWithOthers])
                 try? session.setPreferredIOBufferDuration(0.01)
                 try session.setActive(true)
                 #endif
@@ -427,6 +429,7 @@ final class RemoteAudioEnginePlayer: RemoteAudioOutput {
         generation += 1
         let wasStarted = isStarted
         isStarted = false
+        isInterrupted = false
         for observer in observers { NotificationCenter.default.removeObserver(observer) }
         observers.removeAll()
         guard wasStarted else { return }
@@ -484,7 +487,9 @@ final class RemoteAudioEnginePlayer: RemoteAudioOutput {
         observers.append(NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange,
                                                                 object: host.engine, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
-                self?.restart(failure: String(localized: "声音输出设备已更改，无法继续播放"), reactivateSession: false)
+                // 系统打断期间（如 iOS 听写、来电、Siri）硬件路由变更属于正常让出，等打断结束后再恢复，不抢占麦克风。
+                guard let self, !self.isInterrupted else { return }
+                self.restart(failure: String(localized: "声音输出设备已更改，无法继续播放"), reactivateSession: false)
             }
         })
     }
@@ -495,15 +500,23 @@ final class RemoteAudioEnginePlayer: RemoteAudioOutput {
         observers.append(center.addObserver(forName: AVAudioSession.interruptionNotification, object: nil,
                                             queue: .main) { [weak self] note in
             guard let raw = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
-                  AVAudioSession.InterruptionType(rawValue: raw) == .ended else { return }
+                  let type = AVAudioSession.InterruptionType(rawValue: raw) else { return }
             let options = (note.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt)
                 .map(AVAudioSession.InterruptionOptions.init(rawValue:)) ?? []
             MainActor.assumeIsolated {
                 guard let self else { return }
-                if options.contains(.shouldResume) {
-                    self.restart(failure: String(localized: "声音被其他应用打断后无法恢复"), reactivateSession: true)
-                } else {
-                    self.onInterrupted?(String(localized: "声音被其他应用打断"))
+                switch type {
+                case .began:
+                    self.isInterrupted = true
+                case .ended:
+                    self.isInterrupted = false
+                    if options.contains(.shouldResume) {
+                        self.restart(failure: String(localized: "声音被其他应用打断后无法恢复"), reactivateSession: true)
+                    } else {
+                        self.onInterrupted?(String(localized: "声音被其他应用打断"))
+                    }
+                @unknown default:
+                    break
                 }
             }
         })

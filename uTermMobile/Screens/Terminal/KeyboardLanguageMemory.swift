@@ -61,6 +61,8 @@ final class KeyboardLanguageMemory {
     }
 
     nonisolated static func pick(saved: String?, current: String?, hasRemembered: Bool, available: [String]) -> Pick {
+        // 系统此刻正在听写：绝不切走，否则一按麦克风就被 UIKit 立即打回普通键盘。
+        if current == "dictation" { return .current }
         guard let saved, !isEnglish(saved) else {
             return available.contains(where: isEnglish) ? .english : .current
         }

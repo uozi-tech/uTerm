@@ -39,6 +39,14 @@ final class KeyboardLanguageMemoryTests: XCTestCase {
         XCTAssertFalse(Memory.isRememberable(language: "dictation"))
     }
 
+    /// 正在听写时绝不切回英文或记住的键盘，否则一按麦克风就被 UIKit 立即打断。
+    func testDictationIsNeverOverriddenBySavedOrDefaultLanguage() {
+        XCTAssertEqual(Memory.pick(saved: nil, current: "dictation", hasRemembered: false, available: installed), .current)
+        XCTAssertEqual(Memory.pick(saved: "en-US", current: "dictation", hasRemembered: false, available: installed), .current)
+        XCTAssertEqual(Memory.pick(saved: "zh-Hans", current: "dictation", hasRemembered: true, available: installed), .current)
+        XCTAssertEqual(Memory.pick(saved: "zh-Hans", current: "dictation", hasRemembered: false, available: installed), .current)
+    }
+
     /// 记在偏好里：新开的标签、重开的 App 都读同一份；终端和远程桌面各一份。
     func testChoiceIsPersistedPerSurface() throws {
         let defaults = try XCTUnwrap(UserDefaults(suiteName: "KeyboardLanguageMemoryTests"))
