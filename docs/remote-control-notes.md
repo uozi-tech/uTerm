@@ -62,6 +62,18 @@
 ## 3. 中继（`relay/`）与跨网音频
 
 - `relay/` 为独立 Go 模块（TCP 中继 + UDP STUN，只转发不解密，见 `relay/PROTOCOL.md` 与 `relay/README.md`）。测试需加 `GOWORK=off`（`cd relay && GOWORK=off go test -race ./...`），端到端跑 `make test-relay-e2e`。成员私钥严禁写入日志。
+- **发送节奏（`RemoteLinkEstimator`）按瓶颈的类型各看各的信号**，不押单一算法：
+  - 深缓冲（蜂窝、多数家宽）：往返变长；抖动大、往返看不清时看「一秒里到得比发得慢」（`stretchLimit`）。
+  - 限速器、浅缓冲（运营商对 UDP 限速、小路由器）：从不排队，超了直接丢。看丢包比链路自带的多出多少（`excessLoss`），
+    认出来后每次连发从 12 ms 收到 2 ms。随机丢包的链路丢得再多也不退。
+  - 到达慢到 1.8 倍以上算带宽塌了，按最近一小段退，不按一秒平均退。
+  - 节奏超过 3 秒没被实际发送印证，就收回到实测过的速率附近；送达速率按发送、到达里慢的那头算。
+  - 改算法先跑 `RemoteLinkSimulationTests`（生产代码 + 离散事件仿真，几秒跑完，可加网络类型；含 2026-12-23 实测的公网打洞模型 `measuredNight` / `measuredPeak`：约 111 Mbps 令牌桶、桶深 1.83 MB 超额直丢不排队 + 接收端 Wi-Fi 每 524 ms 离信道停 50–75 ms），再跑弱网矩阵
+    （`test_matrix_10_shallow_buffer` 是浅缓冲档）和真机。试过没采用的：整套 BBR 式模型（3G 上几乎没画面）、
+    记住上次撞顶的速率（带宽恢复后爬得慢）。
+  - 日志「桌面码控」里节奏后面带「（浅缓冲）」就是最近因丢包退避过。
+- **公网也会先卡在编码器上**：5120×2880 在 M3 Ultra 上一帧 40–78 ms。`RemoteEncoderThroughput` 对内网、直连、中继都生效，
+  公网要求 30 fps（内网 60），只有小块在变时 20 fps，跟不上就按 2/3 编。看日志「桌面延迟分段」里的「编码」。
 - 远程桌面音频经真实 `uterm-relay` 端到端用例在 `make test-relay-e2e` 中校验（需启用 `link-flow`）；弱网仿真脚本 `make test-weak-network` / `make test-network-lab` 报告输出至 `build/`。
 
 ## 4. 系统监控（「我的 Mac」详情）

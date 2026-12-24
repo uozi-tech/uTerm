@@ -214,9 +214,12 @@ nonisolated struct RemoteDatagramPacer {
     /// 短促控制包（ACK、输入、报告、重传请求）连续直通的免插队额度；超过后（如几百 KB 的旁路精修帧经 KCP 连发数百包）
     /// 先放行实时声音与重传，并按 2:1 与实时主流视频交替发送，杜绝大块控制数据卡死滚动画面与音频。
     static let urgentControlBurstLimit = 4
+    static let defaultBurstSeconds = 0.012
 
     /// 字节 / 秒。
     var rate: Double
+    /// 一次最多连发多久的量（见 `RemoteLinkEstimator.burstSeconds`）。
+    var burstSeconds = Self.defaultBurstSeconds
     private var tokens: Double
     private var lastRefill: UInt64
     private var control: [(RemoteDatagramKind, Data)] = []
@@ -241,11 +244,11 @@ nonisolated struct RemoteDatagramPacer {
         lastRefill = now
     }
 
-    /// 最多一次突发多少：够发 12 ms（覆盖 60/120Hz 帧间空闲期攒下的单帧预算，省掉每帧被拆成多拍定时器多等 7–10 ms），
+    /// 最多一次突发多少：默认够发 12 ms（覆盖 60/120Hz 帧间空闲期攒下的单帧预算，省掉每帧被拆成多拍定时器多等 7–10 ms），
     /// 同时按公网 64 KB / 局域网高速链路 192 KB 封顶，避免把路由器缓冲一次灌爆。
-    static func burst(_ rate: Double) -> Double {
+    static func burst(_ rate: Double, seconds: Double = defaultBurstSeconds) -> Double {
         let cap: Double = rate >= 20_000_000 ? 196_608 : 65_536
-        return min(cap, max(2400, rate * 0.012))
+        return min(cap, max(2400, rate * seconds))
     }
 
     var isEmpty: Bool {
@@ -355,7 +358,7 @@ nonisolated struct RemoteDatagramPacer {
     func waitNanos(now: UInt64) -> UInt64? {
         guard !isEmpty else { return nil }
         let elapsed = Double(now &- lastRefill) / 1e9
-        let available = min(Self.burst(rate), tokens + elapsed * rate)
+        let available = min(Self.burst(rate, seconds: burstSeconds), tokens + elapsed * rate)
         if available > 0 { return 0 }
         return UInt64((1 - available) / max(1, rate) * 1e9)
     }
@@ -363,6 +366,6 @@ nonisolated struct RemoteDatagramPacer {
     private mutating func refill(now: UInt64) {
         let elapsed = Double(now &- lastRefill) / 1e9
         lastRefill = now
-        tokens = min(Self.burst(rate), tokens + elapsed * rate)
+        tokens = min(Self.burst(rate, seconds: burstSeconds), tokens + elapsed * rate)
     }
 }

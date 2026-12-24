@@ -37,6 +37,8 @@ final class RemoteWeakNetworkMatrixTests: XCTestCase {
         let link: RemoteLinkImpairment
         var phases: [Phase] = []
         var seconds: TimeInterval = 15
+        /// 瓶颈缓冲最多排多久，再多就丢。家用路由器和运营商限速器常常只有几毫秒。
+        var bufferSeconds: TimeInterval = 0.25
 
         /// 单程平均时延（毫秒）：估声音端到端延迟用。
         var meanOneWayMillis: Double { (link.delay + link.jitter / 2) * 1000 }
@@ -68,7 +70,11 @@ final class RemoteWeakNetworkMatrixTests: XCTestCase {
                                                 Phase(at: restoreAt, link: link(rttMillis: 60, jitterMillis: 2, mbps: 20))],
                                        seconds: 30)
 
-    static let steadyProfiles = [baseline, threeG, loss5, loss10, jitter]
+    /// 发多了几乎不排队、直接丢：节奏只看往返的话认不出来（2026-12-23 公网直连）。
+    static let shallow = Profile(id: "shallow", name: "浅缓冲", summary: "30 Mbps · RTT 56 ms · 丢 1.5% · 缓冲 8 ms",
+                                 link: link(rttMillis: 56, jitterMillis: 2, loss: 0.015, mbps: 30), bufferSeconds: 0.008)
+
+    static let steadyProfiles = [baseline, threeG, loss5, loss10, jitter, shallow]
 
     // MARK: - 用例
 
@@ -78,6 +84,8 @@ final class RemoteWeakNetworkMatrixTests: XCTestCase {
     func test_matrix_4_loss10() async throws { try await runBoth(Self.loss10) }
     func test_matrix_5_jitter() async throws { try await runBoth(Self.jitter) }
     func test_matrix_6_bandwidth_drop() async throws { try await runBoth(Self.bandwidthDrop) }
+
+    func test_matrix_10_shallow_buffer() async throws { try await runBoth(Self.shallow) }
 
     /// 直连中途断掉（包全丢，手机不知道网络变了：NAT 映射过期、中间设备掐流）→ 靠心跳发现 → 回落中继。
     func test_matrix_7_direct_breaks_silently() async throws {
@@ -219,10 +227,14 @@ final class RemoteWeakNetworkMatrixTests: XCTestCase {
         private let lock = NSLock()
         private var link: RemoteLinkImpairment
         private var current: (mac: RemoteMemoryDatagramPath, phone: RemoteMemoryDatagramPath)?
-        init(link: RemoteLinkImpairment) { self.link = link }
+        private let bufferSeconds: TimeInterval
+        init(link: RemoteLinkImpairment, bufferSeconds: TimeInterval) {
+            self.link = link
+            self.bufferSeconds = bufferSeconds
+        }
         func make() -> (mac: RemoteMemoryDatagramPath, phone: RemoteMemoryDatagramPath) {
             lock.lock(); defer { lock.unlock() }
-            let pair = RemoteMemoryDatagramPath.pair(impairment: link)
+            let pair = RemoteMemoryDatagramPath.pair(impairment: link, maxQueueDelay: bufferSeconds)
             current = pair
             return pair
         }
@@ -234,11 +246,11 @@ final class RemoteWeakNetworkMatrixTests: XCTestCase {
         }
     }
 
-    private func makeDirectRig(link: RemoteLinkImpairment) throws -> Rig {
+    private func makeDirectRig(link: RemoteLinkImpairment, bufferSeconds: TimeInterval = 0.25) throws -> Rig {
         let mac = FakeDesktopMac()
         mac.detail = true
         let trusted = try makeServer(desktop: mac.environment())
-        let paths = DirectPaths(link: link)
+        let paths = DirectPaths(link: link, bufferSeconds: bufferSeconds)
         let server = trusted.server
         let phoneID = trusted.phoneID
         let client = RemoteMacClient(macName: "测试 Mac", endpoint: .hostPort(host: "127.0.0.1", port: 1),
@@ -397,7 +409,7 @@ final class RemoteWeakNetworkMatrixTests: XCTestCase {
     private func measure(_ profile: Profile, transport: Transport, content: SyntheticContent) async throws -> Row {
         let rig: Rig
         if transport == .direct {
-            rig = try makeDirectRig(link: profile.link)
+            rig = try makeDirectRig(link: profile.link, bufferSeconds: profile.bufferSeconds)
         } else {
             rig = try await makeRelayRig(link: profile.link)
         }

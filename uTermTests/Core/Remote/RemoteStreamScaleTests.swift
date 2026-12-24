@@ -390,7 +390,8 @@ final class RemoteStreamScaleTests: XCTestCase {
 
     /// 喂一段 60 fps 的画面：每帧编 `encodeMs`（串行，后一帧排在前一帧后面），返回最后该用的档。
     private func scale(afterEncoding encodeMs: Double, change: Double?, frames: Int = 60, captureGapMs: Double = 1000.0 / 60,
-                       at current: RemoteStreamScale = .full, limit: Int = 60) -> RemoteStreamScale {
+                       at current: RemoteStreamScale = .full, limit: Int = 60,
+                       target: Int = RemoteEncoderThroughput.targetFrameRate) -> RemoteStreamScale {
         var throughput = RemoteEncoderThroughput()
         var now: UInt64 = 1_000_000_000, finish: UInt64 = 0
         for _ in 0..<frames {
@@ -401,7 +402,7 @@ final class RemoteStreamScaleTests: XCTestCase {
             finish = max(now, finish) + UInt64(encodeMs * 1e6)
             throughput.record(submitted: now, finished: finish, change: change, scale: current)
         }
-        return throughput.wanted(frameRateLimit: limit)
+        return throughput.wanted(frameRateLimit: limit, target: target)
     }
 
     /// 2026-12-17 真机：内网 HEVC 4608×2592 一帧 28 ms，只有 30 fps；2/3 尺寸 13 ms，跑得满 60。
@@ -421,6 +422,20 @@ final class RemoteStreamScaleTests: XCTestCase {
     func test_still_or_tiny_changes_never_lower_the_size() {
         XCTAssertEqual(scale(afterEncoding: 28, change: 0.001), .full, "光标、打字不算在动")
         XCTAssertEqual(scale(afterEncoding: 28, change: 0.1, frames: 12, captureGapMs: 120), .full, "8 fps 的画面用不着 60 fps")
+    }
+
+    /// 2026-12-23 公网直连 5120×2880：M3 Ultra 一帧 40 ms，后来 74 ms。公网按 30 fps 要求。
+    func test_internet_streams_ask_for_less_than_local_ones() {
+        let internet = RemoteEncoderThroughput.internetTargetFrameRate
+        XCTAssertEqual(scale(afterEncoding: 28, change: 0.1, target: internet), .full, "35 fps 够了，留着清晰度")
+        XCTAssertEqual(scale(afterEncoding: 40, change: 0.1, target: internet), .twoThirds)
+    }
+
+    /// 只有小块在变（那次是 0.2–0.9%）：25 fps 还能忍，13 fps 就得降；光标级别的变化永远不降。
+    func test_small_motion_lowers_the_size_only_when_the_encoder_is_very_slow() {
+        XCTAssertEqual(scale(afterEncoding: 40, change: 0.006), .full)
+        XCTAssertEqual(scale(afterEncoding: 74, change: 0.006), .twoThirds)
+        XCTAssertEqual(scale(afterEncoding: 74, change: 0.001), .full)
     }
 
     func test_scale_is_recognised_from_encoded_width() {

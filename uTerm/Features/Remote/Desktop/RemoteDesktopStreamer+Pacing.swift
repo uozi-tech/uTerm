@@ -99,9 +99,15 @@ nonisolated extension RemoteDesktopStreamer {
         applyRate()
     }
 
-    /// 给编码器的码率：不超过链路实测能发的，再扣掉纠错分片占的那部分。
+    /// 给编码器的码率：不超过链路实测能发的与当前编码分辨率自身的上限（降到 2/3 或 1/2 后若仍喂全尺寸的 140+ Mbps，
+    /// VideoToolbox 会压到 QP 16 让硬件 CABAC 退化到 65–100 ms/帧），再扣掉纠错分片占的那部分。
     var mediaBitrate: Int {
-        var budget = Double(rate.bitrate)
+        mediaBitrate(for: encoder.map { ($0.width, $0.height) } ?? (width, height))
+    }
+
+    func mediaBitrate(for encodedSize: (width: Int, height: Int)) -> Int {
+        let sizeCap = Double(RemoteRateController.config(width: encodedSize.width, height: encodedSize.height).maxBitrate)
+        var budget = min(Double(rate.bitrate), sizeCap)
         if let linkState = pacingState.linkState { budget = min(budget, RemoteLossPolicy.videoShare(pacingRate: linkState.pacingRate)) }
         return Int(budget * RemoteLossPolicy.mediaBudgetFactor(fecGroupSize: pacingState.fecGroupSize))
     }
@@ -279,9 +285,9 @@ nonisolated extension RemoteDesktopStreamer {
                              encoderDropsDelta, avgQPText, quality.maxQP)
         let link = pacingState.linkState.map { state in
             let ecn = state.ecnCERate > 0 ? String(format: " ECN %.1f%%", state.ecnCERate * 100) : ""
-            return String(format: "｜链路 丢包 %.1f%%%@ 往返 %.0f ms 抖动 %.0f ms 排队 %.0f ms 节奏 %.1f Mbps 纠错 %d 丢帧 %d",
+            return String(format: "｜链路 丢包 %.1f%%%@ 往返 %.0f ms 抖动 %.0f ms 排队 %.0f ms 节奏 %.1f Mbps%@ 纠错 %d 丢帧 %d",
                           state.lossRate * 100, ecn, Double(state.roundTripNanos ?? 0) / 1e6, Double(state.jitterNanos) / 1e6,
-                          Double(state.queueDelayNanos) / 1e6, state.pacingRate * 8 / 1e6, pacingState.fecGroupSize, current.lostFrames)
+                          Double(state.queueDelayNanos) / 1e6, state.pacingRate * 8 / 1e6, state.shallow ? "（浅缓冲）" : "", pacingState.fecGroupSize, current.lostFrames)
         } ?? ""
         AppLogger.info(message + link, category: RemoteLog.category)
         if let breakdown = self.latency.drain() {

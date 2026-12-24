@@ -13,9 +13,16 @@ nonisolated extension RemoteDesktopStreamer {
         let byLink = RemoteStreamScalePolicy.wanted(
             videoShare: RemoteLossPolicy.videoShare(pacingRate: state.pacingRate), limited: state.limited,
             width: width, height: height, current: scaleState.selector.current)
-        let wanted = RemoteStreamScalePolicy.gated(byLink, current: scaleState.selector.current, starved: mainStreamStarved(now: now))
+        let wanted = min(RemoteStreamScalePolicy.gated(byLink, current: scaleState.selector.current, starved: mainStreamStarved(now: now)),
+                         scaleByEncoder(now: now))
         let previous = scaleState.pending?.from ?? scaleState.selector.current
-        if scaleState.selector.update(wanted, now: now) { scaleState.pending = (scaleState.selector.current, previous) }
+        if scaleState.selector.update(wanted, now: now) {
+            scaleState.pending = (scaleState.selector.current, previous)
+        } else if let pending = scaleState.pending, pending.scale < pending.from, wanted >= pending.from {
+            // 排在途期间链路已涨上来、不再需要降档：撤掉还没来得及执行的旧降档请求，不白白重建编码器。
+            scaleState.selector = RemoteStreamScaleSelector(current: pending.from)
+            scaleState.pending = nil
+        }
         applyPendingScale()
     }
 
@@ -38,17 +45,26 @@ nonisolated extension RemoteDesktopStreamer {
         let hasSubstantialMotion = lastSubstantialMotionNanos > 0
             && now &- lastSubstantialMotionNanos <= 1_500_000_000
         let starved = hasSubstantialMotion && mainStreamStarved(now: now, minimumNanos: minWindow)
-        let wanted = RemoteStreamScalePolicy.gated(byRate, current: scaleState.selector.current, starved: starved)
+        let wanted = min(RemoteStreamScalePolicy.gated(byRate, current: scaleState.selector.current, starved: starved),
+                         scaleByEncoder(now: now))
         let previous = scaleState.pending?.from ?? scaleState.selector.current
         if scaleState.selector.update(wanted, now: now) { scaleState.pending = (scaleState.selector.current, previous) }
+    }
+
+    /// 编码器跟得上的最大一档。公网上链路和编码器谁更窄听谁的。
+    private func scaleByEncoder(now: UInt64) -> RemoteStreamScale {
+        scaleState.encoderThroughput.wanted(
+            frameRateLimit: effectiveEncoderFrameRateLimit(now: now),
+            target: path.isInternet ? RemoteEncoderThroughput.internetTargetFrameRate : RemoteEncoderThroughput.targetFrameRate)
     }
 
     /// 内网（含没有雷电时的 Wi-Fi）：带宽够、编码器跟不上时降一档保 60 fps。画面停下来旁路精修补全尺寸，
     /// 停够 `RemoteStreamScaleSelector.upgradeHoldNanos` 主流也升回去。
     func updateLocalStreamScale(_ frame: RemoteCapturedFrame, now: UInt64) {
-        guard !path.isInternet else { return }
         scaleState.encoderThroughput.noteCapture(now: now, change: frame.change)
-        let wanted = scaleState.encoderThroughput.wanted(frameRateLimit: effectiveEncoderFrameRateLimit(now: now))
+        // 公网上由链路状态（直连）或确认（中继）那边一起定档。
+        guard !path.isInternet else { return }
+        let wanted = scaleByEncoder(now: now)
         let previous = scaleState.pending?.from ?? scaleState.selector.current
         if scaleState.selector.update(wanted, now: now) {
             scaleState.pending = (scaleState.selector.current, previous)
@@ -92,7 +108,8 @@ nonisolated extension RemoteDesktopStreamer {
         guard encoder?.width != size.width || encoder?.height != size.height else { return }
         let rebuilt: RemoteVideoEncoder
         do {
-            rebuilt = try RemoteVideoEncoder(codec: codec, width: size.width, height: size.height, bitrate: mediaBitrate,
+            rebuilt = try RemoteVideoEncoder(codec: codec, width: size.width, height: size.height,
+                                             bitrate: mediaBitrate(for: size),
                                              frameRate: max(1, encoderState.frameRate), tenBit: sidecarRefine, chroma444: streamChroma444,
                                              ltr: video != nil)
         } catch {
@@ -101,6 +118,7 @@ nonisolated extension RemoteDesktopStreamer {
         }
         if rebuilt.isLowLatency, !rebuilt.chroma444 { rebuilt.setMaxQP(quality.maxQP) }
         encoder = rebuilt
+        scaleState.encoderThroughput.resetForRebuild()
         encoderState.lastWallNanos = 0
         encoderState.lastPTSNanos = 0
         encoderState.consecutiveDrops = 0

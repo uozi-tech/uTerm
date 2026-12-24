@@ -96,7 +96,8 @@ nonisolated extension RemoteDesktopStreamer {
                         let emittedNow = DispatchTime.now().uptimeNanoseconds
                         self.encoderState.consecutiveDrops = 0
                         self.scaleState.encoderThroughput.record(submitted: submitted, finished: submitted &+ encodeNanos, change: frame.change,
-                                                      scale: RemoteStreamScale(encodedWidth: encodedSize.width, of: self.width))
+                                                      scale: RemoteStreamScale(encodedWidth: encodedSize.width, of: self.width),
+                                                      keyframe: encoded.isKeyframe)
                         self.encoderState.frameRateEstimate.record(now: emittedNow)
                         if self.path.isInternet, self.video == nil,
                            self.encoderState.dropBackoffUntilNanos > 0, emittedNow >= self.encoderState.dropBackoffUntilNanos {

@@ -546,6 +546,7 @@ nonisolated final class RemoteP2PTransport: RemoteTransport, RemoteVideoDatagram
         let rateChanged = estimator.record(report, now: now)
         if rateChanged {
             pacer.rate = estimator.pacingRate
+            pacer.burstSeconds = estimator.burstSeconds
         }
         let state = estimator.state
         if let trip = state.roundTripNanos, let kcp {

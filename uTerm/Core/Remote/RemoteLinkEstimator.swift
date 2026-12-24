@@ -67,17 +67,21 @@ nonisolated struct RemoteLinkState: Equatable, Sendable {
     var limited = false
     /// 最近约 1 秒内收到 `ECN-CE` 标记包占已达包的比例（0–1，L4S / ECN 路由器提前预警）。
     var ecnCERate: Double = 0
+    /// 最近因为丢包退避过：瓶颈是限速器或浅缓冲（写日志用，好认出是哪类网络）。
+    var shallow = false
 }
 
 /// 从接收报告估计链路：往返、丢包率、实际速率，并决定发送节奏。
 ///
 /// **丢包不等于拥塞。** 手机网络和跨省链路上随机丢 1–5% 很常见，这时降速不会少丢一个包，只会白白损失带宽，
-/// TCP 就栽在这里（往返 100 ms、丢 1% 时只剩约 1.4 Mbps）。所以这里只把两件事当拥塞：
+/// TCP 就栽在这里（往返 100 ms、丢 1% 时只剩约 1.4 Mbps）。所以这里只把这几件事当拥塞：
 /// - 排队：最近 `queueWindow` 里最快的往返也比基线慢了 `queueThreshold`。瓶颈的缓冲在变满，再发只会更慢。
 ///   **抖动不算排队**：每个包各自晚到一点（Wi-Fi 争用、蜂窝调度）时，`queueWindow` 里只有两三份报告，最快的那份
 ///   也常比基线慢上百毫秒。以前照样当排队，±150 ms 抖动的 10 Mbps 链路上节奏一路退到下限（0.2 Mbps），首个
 ///   关键帧永远发不完（弱网矩阵「高延迟抖动」直连 0 fps，2026-11-09）。所以门槛加上 `jitterAllowance` 倍抖动。
 ///   抖动只从往返**变短**的那一步量：排队涨起来时往返一路变长，不会把门槛跟着抬高。
+/// - 发多了直接丢：丢包明显超出链路自带的那部分（`Config.excessLoss`）。限速器和浅缓冲不排队，只有这个信号。
+/// - 到得比发得慢：一秒里到达花的时间比发出长（`Config.stretchLimit`）。抖动大的链路上排队被抖动余量盖住时靠它。
 /// - 大量丢包：`heavyLoss` 以上持续超过 `heavyLossHold`。多半撞上了限速器，排队信号看不出来。
 ///
 /// - **自己几乎没在发时不算排队**：最近 1 秒发出的不到 `minRate`，队列不可能是自己排出来的（链路真窄到这个份上，
@@ -117,6 +121,27 @@ nonisolated struct RemoteLinkEstimator {
         /// 不是发送节奏过快排出来的队；要求实际发送至少达到节奏的一定比例（或 `wasBacklogged`）才退避，避免把宽链路误杀到底。
         var activeSendFraction: Double = 0.20
 
+        // MARK: 不同瓶颈各看各的信号
+        //
+        // 只看「往返变长」认不出两类瓶颈：限速器和浅缓冲超了直接丢、从不排队；抖动大的链路上排队被抖动余量盖住。
+        // 2026-12-23 公网直连实测可达 50 多 Mbps，节奏停在 284 Mbps 下不来，画面一动就成批丢帧。
+        // 取舍是在 `RemoteLinkSimulation` 的十几种网络上逐项对照出来的，整套换成 BBR 式模型在 3G 上几乎没画面。
+
+        /// 丢包比链路自带的（最近 20 秒里最少的那一秒）多出这么多，才算自己发多了。`.infinity` = 不看。
+        var excessLoss = 0.05
+        /// 同一批包到得比发得慢这么多倍，就是队列在变长，跟单个包的抖动无关。`.infinity` = 不看。
+        var stretchLimit = 1.15
+        /// 慢到这么多倍是带宽塌了：一秒的平均里还算着塌之前的，要按最近这一小段退，不然退得太慢（20 → 1 Mbps 时
+        /// 最长卡顿多 0.7 s）。再低会把抖动也当成塌了。
+        var collapseStretch = 1.8
+        /// 实际发送不到节奏的一半超过这么久，节奏就没有依据了：慢慢收回到最近实测过的速率附近。
+        var unprovenHold: UInt64 = 3_000_000_000
+        /// 送达速率按发送、到达两头里慢的那头算。报告在回程上攒成一堆到时，只看到达间隔会虚高好几倍。
+        var boundsDeliveryBySending = true
+        /// 平时一次最多连发多久的量；认出瓶颈缓冲浅之后收到 `shallowBurst`，免得一帧开头就把缓冲冲满。
+        var burst = 0.012
+        var shallowBurst = 0.002
+
         /// 局域网伴随 UDP 配置：Wi-Fi / 千兆有线起步给 200 Mbps（25 MB/s），地板 20 Mbps（2.5 MB/s），
         /// 忽略空闲微流量下的 Wi-Fi 省电抖动；真发满带宽遇到排队或 ECN-CE 时照常退避。
         static let lan = Config(minRate: 2_500_000, maxRate: 250_000_000, initialRate: 25_000_000,
@@ -130,10 +155,19 @@ nonisolated struct RemoteLinkEstimator {
 
     private struct ReportPoint {
         var nanos: UInt64
+        /// `highest` 到对端、再按当时回程传过来的时刻（扣掉了在对端等报告定时器的那段 `echoHeldMicros`）。
+        var highestArrivedNanos: UInt64
         var highest: UInt64
         var packets: UInt64
         var bytes: UInt64
         var ecnCE: UInt64 = 0
+        /// 这份报告里最大那个序号的包是什么时候发的；早被环形表覆盖了为 nil。
+        var sentAt: UInt64?
+    }
+
+    private struct TimedLoss {
+        var nanos: UInt64
+        var loss: Double
     }
 
     private struct TimedValue {
@@ -174,7 +208,24 @@ nonisolated struct RemoteLinkEstimator {
     /// 只有出现新的标记才再退一次，不然每份报告都按同一批标记再收一截。
     private var ecnCEHandled: UInt64 = 0
     private(set) var pacingRate: Double
+    /// 最近约 1 秒的送达速率，发送、到达两头取慢的那头。
+    private var steadyDelivery = 0.0
+    /// 同一段里到达比发出多花了多少倍时间。
+    private var stretch = 1.0
+    /// 同一段的丢包率；包太少时为 nil。
+    private var steadyLoss: Double?
+    /// 最近 20 秒的丢包低点（单调，第一个最小）。
+    private var lossFloor: [TimedLoss] = []
+    /// 最近 10 秒的送达高点（单调，第一个最大）。
+    private var provenRates: [RateSample] = []
+    private var lastProven: UInt64
+    private var strainedSince: UInt64?
+    /// 上次因为丢包（而不是排队）退避的时刻：瓶颈缓冲浅。过了 `shallowMemory` 清掉，换了网络不一直背着。
+    private var shallowSince: UInt64?
 
+    private static let shallowMemory: UInt64 = 60_000_000_000
+    /// 报告留多久：发得少时要往回看这么久才凑得够包量丢包。
+    private static let reportMemory: UInt64 = 8_000_000_000
     private static let sentCapacity = 8192
     private static let sentBucketCount = 10
     private static let sentBucketNanos: UInt64 = 100_000_000
@@ -185,14 +236,18 @@ nonisolated struct RemoteLinkEstimator {
         self.config = config
         pacingRate = config.initialRate
         lastAdjustment = now
+        lastProven = now
         sent = Array(repeating: Sent(sequence: 0, nanos: 0), count: Self.sentCapacity)
     }
 
     var state: RemoteLinkState {
         RemoteLinkState(roundTripNanos: smoothedTrip.map { UInt64($0) }, lossRate: lossRate, deliveryRate: deliveryRate,
                         pacingRate: pacingRate, queueDelayNanos: queueDelay, jitterNanos: UInt64(jitter),
-                        limited: foundCeiling, ecnCERate: ecnCERate)
+                        limited: foundCeiling, ecnCERate: ecnCERate, shallow: shallowSince != nil)
     }
+
+    /// 一次最多连发多久的量（秒）。
+    var burstSeconds: Double { shallowSince == nil ? config.burst : config.shallowBurst }
 
     private var deliveryRate: Double {
         rates.lazy.map(\.rate).max() ?? 0
@@ -276,11 +331,18 @@ nonisolated struct RemoteLinkEstimator {
     }
 
     private mutating func recordDelivery(_ report: RemoteLinkReport, now: UInt64) {
-        let point = ReportPoint(nanos: now, highest: report.highestSequence, packets: report.packets,
-                                bytes: report.bytes, ecnCE: report.ecnCEPackets)
+        let slot = sent[Int(report.highestSequence % UInt64(Self.sentCapacity))]
+        let held = report.echoSequence == report.highestSequence ? min(now, UInt64(report.echoHeldMicros) * 1000) : 0
+        let point = ReportPoint(nanos: now, highestArrivedNanos: now &- held,
+                                highest: report.highestSequence, packets: report.packets,
+                                bytes: report.bytes, ecnCE: report.ecnCEPackets,
+                                sentAt: slot.sequence == report.highestSequence && slot.sequence != 0 ? slot.nanos : nil)
+        if point.highest > (reports.last?.highest ?? 0) {
+            recordSteady(point, now: now)
+        }
         defer {
             reports.append(point)
-            reports.removeAll { now &- $0.nanos > config.lossWindow * 2 }
+            reports.removeAll { now &- $0.nanos > Self.reportMemory }
         }
         guard let oldest = reports.first(where: { now &- $0.nanos <= config.lossWindow }) ?? reports.last else { return }
         let expected = point.highest > oldest.highest ? point.highest - oldest.highest : 0
@@ -289,6 +351,14 @@ nonisolated struct RemoteLinkEstimator {
         if expected >= 20 {
             lossRate = expected > received ? Double(expected - received) / Double(expected) : 0
         } else if expected == 0, now &- oldest.nanos >= config.lossWindow / 2 {
+            lossRate = 0
+        } else if let base = reports.last(where: { point.highest >= $0.highest + 20 }) {
+            // 发得少：往回多看几秒凑够包。以前就此不更新，超发那一刻的「丢 25%」在屏幕静止时一直挂着，
+            // 每秒当成大量丢包再退一档、目标码率压到底（2026-12-23）。
+            let sent = point.highest - base.highest
+            let arrived = point.packets > base.packets ? point.packets - base.packets : 0
+            lossRate = sent > arrived ? Double(sent - arrived) / Double(sent) : 0
+        } else if let first = reports.first, now &- first.nanos >= Self.reportMemory * 3 / 4 {
             lossRate = 0
         }
         if received >= 4, point.ecnCE >= oldest.ecnCE {
@@ -300,9 +370,50 @@ nonisolated struct RemoteLinkEstimator {
         // 速率按相隔至少 100 ms 的两份报告算，太近的话一次突发就是个大得离谱的数。
         guard let base = reports.last(where: { now &- $0.nanos >= 100_000_000 }), now > base.nanos,
               point.bytes >= base.bytes else { return }
-        let rate = Double(point.bytes - base.bytes) / (Double(now - base.nanos) / 1e9)
+        var elapsed = now - base.nanos
+        if config.boundsDeliveryBySending, let to = point.sentAt, let from = base.sentAt, to > from {
+            elapsed = max(elapsed, to - from)
+        }
+        let rate = Double(point.bytes - base.bytes) / (Double(elapsed) / 1e9)
         rates.removeAll { now &- $0.nanos > config.deliveryWindow }
         rates.append(RateSample(nanos: now, rate: rate))
+    }
+
+    private mutating func recordSteady(_ point: ReportPoint, now: UInt64) {
+        guard let base = reports.first(where: { now &- $0.nanos <= 1_000_000_000 }),
+              let to = point.sentAt, let from = base.sentAt, to > from,
+              point.highestArrivedNanos > base.highestArrivedNanos,
+              point.highestArrivedNanos &- base.highestArrivedNanos >= 400_000_000,
+              point.bytes >= base.bytes else { return }
+        let arriving = Double(point.highestArrivedNanos - base.highestArrivedNanos), sending = Double(to - from)
+        steadyDelivery = Double(point.bytes - base.bytes) / (max(arriving, sending) / 1e9)
+        stretch = arriving / sending
+        if steadyDelivery >= pacingRate * 0.5 { lastProven = now }
+        provenRates.removeAll { now &- $0.nanos > 10_000_000_000 || $0.rate <= steadyDelivery }
+        provenRates.append(RateSample(nanos: now, rate: steadyDelivery))
+
+        let expected = point.highest > base.highest ? point.highest - base.highest : 0
+        let received = point.packets > base.packets ? point.packets - base.packets : 0
+        guard expected >= 50 else {
+            steadyLoss = nil
+            return
+        }
+        let loss = expected > received ? Double(expected - received) / Double(expected) : 0
+        steadyLoss = loss
+        lossFloor.removeAll { now &- $0.nanos > 20_000_000_000 || $0.loss >= loss }
+        lossFloor.append(TimedLoss(nanos: now, loss: loss))
+    }
+
+    /// 发多了的证据，以及该退到多少。随机丢包的链路上丢得再多也不算：那是链路自带的，退了不会少丢。
+    private func strain() -> (rate: Double, shallow: Bool)? {
+        guard steadyDelivery > 0, let steadyLoss else { return nil }
+        let ambient = min(0.5, lossFloor.first?.loss ?? 0)
+        // 正在往上涨时一秒的平均偏低，拿最近这一小段比一比，别退过头。
+        let latest = rates.last?.rate ?? steadyDelivery
+        let carried = (stretch > config.collapseStretch ? min(steadyDelivery, latest) : max(steadyDelivery, latest)) / (1 - ambient)
+        if steadyLoss > ambient * 1.5 + config.excessLoss { return (carried * 0.95, true) }
+        if stretch > config.stretchLimit { return (carried * 0.9, false) }
+        return nil
     }
 
     private mutating func adjust(now: UInt64) -> Bool {
@@ -322,7 +433,22 @@ nonisolated struct RemoteLinkEstimator {
         let sentRate = recentSentRate(now: now)
         let activelySending = sentRate >= config.minRate
             && (wasBacklogged || config.activeSendFraction <= 0 || sentRate >= pacingRate * config.activeSendFraction)
-        if queueDelay > config.queueThreshold, activelySending {
+        if let since = shallowSince, now &- since >= Self.shallowMemory { shallowSince = nil }
+        let filling = sentRate >= config.minRate && (wasBacklogged || sentRate >= pacingRate * 0.5)
+        let strained = filling ? strain() : nil
+        strainedSince = strained == nil ? nil : (strainedSince ?? now)
+        if let strained, let since = strainedSince, now &- since >= min(300_000_000, spacing * 2),
+           strained.rate < pacingRate {
+            pacingRate = strained.rate
+            foundCeiling = true
+            cleanProbeSteps = 0
+            if strained.shallow { shallowSince = now }
+            // 这一轮的样本都是超发时量的，留着会接着误判。
+            strainedSince = nil
+            reports.removeAll()
+            rates.removeAll()
+            trips.removeAll()
+        } else if queueDelay > config.queueThreshold, activelySending {
             // 瓶颈在排队：退到略低于实际送达的速率，把队列放空。
             let delivered = deliveryRate
             pacingRate = delivered > 0 ? min(pacingRate, delivered * config.backoff) : pacingRate * config.backoff
@@ -359,6 +485,10 @@ nonisolated struct RemoteLinkEstimator {
             let delivered = deliveryRate
             let limit = delivered > 0 ? delivered * config.deliveryHeadroom : grown
             pacingRate = max(pacingRate, min(grown, limit))
+        }
+        if !wasBacklogged, now &- lastProven > config.unprovenHold {
+            let floor = max(config.initialRate, (provenRates.first?.rate ?? 0) * config.deliveryHeadroom)
+            if pacingRate > floor { pacingRate = max(floor, pacingRate * 0.9) }
         }
         pacingRate = min(config.maxRate, max(config.minRate, pacingRate))
         lastAdjustment = now
