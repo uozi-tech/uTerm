@@ -234,6 +234,7 @@ extension RemoteHostServer {
     private func handleLocalCurtainRelease() {
         noteLocalCurtainRelease()
         lastSelfLockInitiatedAt = ContinuousClock().now
+        screenBridge.handleLocalCurtainRelease()
         for connection in Array(connections.values) {
             connection.stopAllDesktops(notify: true, reason: String(localized: "已在 Mac 上解除帘幕"))
         }

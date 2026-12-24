@@ -410,4 +410,42 @@ final class RemoteScreenBridgeRelayTests: XCTestCase {
         XCTAssertFalse(route.covers(8, windowID: 7))
         XCTAssertFalse(route.covers(7, windowID: 8))
     }
+
+    func test_injector_tags_screen_bridge_events_and_triggers_curtain_unlock_without_leaking() {
+        let log = InjectionLog()
+        let injector = log.makeInjector()
+
+        // 正常未开幕帘时：注入的事件带跨屏独立标记（非远控穿透标记）。
+        XCTAssertTrue(injector.begin(at: CGPoint(x: 10, y: 20)))
+        injector.deliver(Wire.encodeInjection(point: CGPoint(x: 12, y: 20), event: Event(kind: .key, down: true, keyCode: 0x35)))
+        XCTAssertEqual(log.events.first?.getIntegerValueField(.eventSourceUserData), RemoteInjectedEvent.screenBridgeUserDataTag)
+        XCTAssertNotEqual(log.events.first?.getIntegerValueField(.eventSourceUserData), RemoteInjectedEvent.userDataTag)
+        injector.end()
+
+        // 幕帘开启时：不挪真实光标、不向底层 App 投递任何事件，点击或按键（含 Esc）直接触发本机解锁解除幕帘。
+        let curtainedLog = InjectionLog()
+        curtainedLog.isCurtained = true
+        let curtainedInjector = curtainedLog.makeInjector()
+        XCTAssertTrue(curtainedInjector.begin(at: CGPoint(x: 100, y: 120)))
+        XCTAssertTrue(curtainedLog.warps.isEmpty, "幕帘开启时不挪底层光标")
+
+        curtainedInjector.deliver(Wire.encodeInjection(point: CGPoint(x: 120, y: 120), event: Event(kind: .move, deltaX: 20)))
+        curtainedInjector.deliver(Wire.encodeInjection(point: CGPoint(x: 120, y: 120), event: Event(kind: .scroll, scrollDY: -8)))
+        curtainedInjector.deliver(Wire.encodeInjection(point: CGPoint(x: 120, y: 120), event: Event(kind: .flags, modifiersRaw: CGEventFlags.maskCommand.rawValue, keyCode: 0x37)))
+        curtainedInjector.deliver(Wire.encodeInjection(point: CGPoint(x: 120, y: 120), event: Event(kind: .button, button: 0, down: false)))
+        curtainedInjector.deliver(Wire.encodeInjection(point: CGPoint(x: 120, y: 120), event: Event(kind: .key, down: false, keyCode: 0x35)))
+        XCTAssertTrue(curtainedLog.events.isEmpty)
+        XCTAssertEqual(curtainedLog.curtainUnlocks, 0)
+
+        curtainedInjector.deliver(Wire.encodeInjection(point: CGPoint(x: 120, y: 120), event: Event(kind: .button, button: 0, down: true)))
+        XCTAssertTrue(curtainedLog.events.isEmpty, "点击不能穿透幕帘落进底层 App")
+        XCTAssertEqual(curtainedLog.curtainUnlocks, 1)
+
+        curtainedInjector.deliver(Wire.encodeInjection(point: CGPoint(x: 120, y: 120), event: Event(kind: .key, down: true, keyCode: 0x35)))
+        XCTAssertTrue(curtainedLog.events.isEmpty, "按键不能穿透幕帘落进底层 App")
+        XCTAssertEqual(curtainedLog.curtainUnlocks, 2)
+
+        curtainedInjector.end()
+        XCTAssertTrue(curtainedLog.events.isEmpty, "幕帘拦截掉的按下未入栈，收尾时不补发孤立抬起")
+    }
 }

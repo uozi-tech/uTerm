@@ -6,10 +6,17 @@ import IOKit
 import IOKit.pwr_mgt
 import ScreenCaptureKit
 
-/// 手机注入的 CGEvent 在事件源上带的标记。帘幕模式用它把「手机的输入」从「Mac 本机的输入」里分出来，
-/// 本机的拦掉、手机的放行。取一个不像默认值（0）的常数即可。
+/// 远端注入的 CGEvent 在事件源上带的标记。
+/// - `userDataTag`：远程桌面、单窗口、Computer Use 与锁屏/验证框代输，穿透隐私幕帘放行。
+/// - `screenBridgeUserDataTag`：跨屏键鼠（`RemoteScreenBridge`）在目标 Mac 上注入的事件；
+///   跨屏自身监视器据此排除回环，但隐私幕帘将其视作桌面跟前的人操作物理屏（移动吞掉，点击或按键立即锁屏解除幕帘）。
 nonisolated enum RemoteInjectedEvent {
     static let userDataTag: Int64 = 0x7554_4552  // "uTER"
+    static let screenBridgeUserDataTag: Int64 = 0x7554_5342  // "uTSB"
+
+    static func isAnyInjected(_ userData: Int64) -> Bool {
+        userData == userDataTag || userData == screenBridgeUserDataTag
+    }
 }
 
 /// Mac 的锁屏状态。远程桌面靠它告诉手机「现在停在锁屏界面上」，并在手机解锁后回报结果。

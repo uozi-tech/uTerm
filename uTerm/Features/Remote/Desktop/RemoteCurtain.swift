@@ -27,10 +27,25 @@ final class RemoteCurtain {
     nonisolated static let windowsDidChangeNotification = Notification.Name("com.uozi.uTerm.RemoteCurtain.windowsDidChange")
 
     private nonisolated static let excludedIDsLock = OSAllocatedUnfairLock<Set<UInt32>>(initialState: [])
+    private nonisolated static let blockingLocalInputLock = OSAllocatedUnfairLock<Bool>(initialState: false)
 
     /// 当前挂在物理屏上的所有幕帘窗口编号（供 ScreenCaptureKit 排除）。
     nonisolated static var excludedWindowIDs: Set<UInt32> {
         excludedIDsLock.withLock { $0 }
+    }
+
+    /// 当前是否处于隐私幕帘本机输入拦截期（供同进程跨屏键鼠注入器直接短路拦截并响应点击/按键解除幕帘）。
+    nonisolated static var isBlockingLocalInput: Bool {
+        blockingLocalInputLock.withLock { $0 }
+    }
+
+    /// 供同进程跨屏键鼠注入器在幕帘期间收到点击或按键时请求锁屏并解除幕帘。
+    nonisolated static func requestLocalUnlock() {
+        DispatchQueue.main.async {
+            MainActor.assumeIsolated {
+                RemoteCurtain.shared.handleLocalUnlockTrigger()
+            }
+        }
     }
 
     /// 收到一个 HID 事件时幕帘该怎么处理（纯规则，便于单测）。
@@ -422,7 +437,10 @@ final class RemoteCurtain {
     // MARK: - 本机输入拦截（专用高优先级线程 RunLoop + 点击/按键走系统正常解锁）
 
     private func startInputBlock() -> Bool {
-        if tapContext != nil { return true }
+        if tapContext != nil {
+            Self.blockingLocalInputLock.withLock { $0 = true }
+            return true
+        }
         let context = TapContext()
         Self.spawnTapThread(context: context)
         context.readySemaphore.wait()
@@ -432,6 +450,7 @@ final class RemoteCurtain {
             return false
         }
         tapContext = context
+        Self.blockingLocalInputLock.withLock { $0 = true }
         return true
     }
 
@@ -503,6 +522,7 @@ final class RemoteCurtain {
     }
 
     private func stopInputBlock() {
+        Self.blockingLocalInputLock.withLock { $0 = false }
         guard let context = tapContext else { return }
         tapContext = nil
         Self.stopTapThread(context: context)
@@ -530,9 +550,9 @@ final class RemoteCurtain {
             let snapshot = context?.lock.withLock { $0 }
             if let snapshot, !snapshot.stopped, let tap = snapshot.tap {
                 CGEvent.tapEnable(tap: tap, enable: true)
+                let reason = type == .tapDisabledByTimeout ? "处理超时" : "安全输入等用户输入"
+                AppLogger.notice("远程桌面：帘幕的本机输入拦截被系统停了（\(reason)），已在回调内同步重开", category: RemoteLog.category)
             }
-            let reason = type == .tapDisabledByTimeout ? "处理超时" : "安全输入等用户输入"
-            AppLogger.notice("远程桌面：帘幕的本机输入拦截被系统停了（\(reason)），已在回调内同步重开", category: RemoteLog.category)
             return Unmanaged.passUnretained(event)
         }
         let userData = event.getIntegerValueField(.eventSourceUserData)

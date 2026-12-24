@@ -972,6 +972,14 @@ final class RemoteScreenBridgeHostController {
         stopRelay(notifyPeer: true)
     }
 
+    /// 本机在隐私幕帘上点击或按键解除幕帘（含对端经跨屏键鼠点过来的）：立即结束跨屏接管并把键鼠还给源端。
+    func handleLocalCurtainRelease() {
+        dropFileReturn(tellsPeer: true)
+        endRemoteDrive(tellsPeer: true)
+        abandonDrag()
+        stopRelay(notifyPeer: true)
+    }
+
     /// App 走了：转发对端键鼠的就是它，不会再有事件来，替对端松开按着的键。
     func appLeft() { endRemoteDrive(tellsPeer: false) }
 
@@ -1015,7 +1023,8 @@ final class RemoteScreenBridgeHostController {
     private static let takeoverDistance: CGFloat = 12
 
     private static func isInjected(_ event: NSEvent) -> Bool {
-        event.cgEvent?.getIntegerValueField(.eventSourceUserData) == RemoteInjectedEvent.userDataTag
+        guard let tag = event.cgEvent?.getIntegerValueField(.eventSourceUserData) else { return false }
+        return RemoteInjectedEvent.isAnyInjected(tag)
     }
 
     // MARK: - 监视起停

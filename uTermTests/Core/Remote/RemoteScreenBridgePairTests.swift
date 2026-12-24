@@ -51,6 +51,7 @@ final class RemoteScreenBridgePairTests: XCTestCase {
     @MainActor
     private final class Pair {
         let desktop = FakeDesktopMac()
+        let targetDesktop = FakeDesktopMac()
         let source = FakeBridgeSystem(), target = FakeBridgeSystem()
         let injections = InjectionLog()
         let sourceServer: RemoteHostServer, targetServer: RemoteHostServer
@@ -77,7 +78,7 @@ final class RemoteScreenBridgePairTests: XCTestCase {
             targetServer = RemoteHostServer(registry: TerminalSessionRegistry(),
                                             identity: RemoteIdentityStore(role: .controllers, storage: RemoteMemoryStorage()),
                                             localName: "目标 Mac", localID: targetID, advertises: false,
-                                            desktopEnvironment: FakeDesktopMac().keptEnvironment())
+                                            desktopEnvironment: targetDesktop.keptEnvironment())
             let keys = RemoteIdentityStore(role: .hosts, storage: RemoteMemoryStorage())
             directory = RemoteMacDirectory(identity: keys, defaults: defaults, adoptsRelayAsDefault: false)
             let box = OSAllocatedUnfairLock<Weak>(uncheckedState: Weak())
@@ -308,6 +309,45 @@ final class RemoteScreenBridgePairTests: XCTestCase {
         pair.coordinator.setEnabled(true, for: mac)
         let resumed = await pair.until { pair.sourceServer.screenBridge.configs[pair.targetID.uuidString]?.isActive == true }
         XCTAssertTrue(resumed, "重新打开后恢复")
+    }
+
+    func test_clicking_or_pressing_key_over_screen_bridge_dismisses_target_curtain_and_returns_control() async throws {
+        let pair = try await makePair(allowsPointer: true)
+        _ = await pair.until { pair.sourceServer.connections.values.contains { $0.screenBridgeAcceptsPointer } }
+
+        // 目标 Mac 已被远端免密解锁并盖上隐私幕帘。
+        pair.targetDesktop.screen.locked = false
+        pair.targetDesktop.screen.setCurtain(true)
+        pair.targetServer.registerCurtainHolder(UUID(), unlocked: true)
+        pair.injections.isCurtained = true
+        let targetScreen = pair.targetDesktop.screen
+        let injections = pair.injections
+        pair.injections.onCurtainUnlock = {
+            injections.isCurtained = false
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated { targetScreen.fireLocalRelease() }
+            }
+        }
+
+        let started = await pair.startRelay()
+        XCTAssertTrue(started)
+        let tap = try XCTUnwrap(pair.source.tap)
+
+        // 只移动鼠标不穿透幕帘，也不解除幕帘。
+        for _ in 0..<10 { tap.emit(Event(kind: .move, deltaX: 4)) }
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertTrue(pair.injections.events.isEmpty, "移动不穿透幕帘")
+        XCTAssertTrue(pair.targetDesktop.screen.isCurtained, "仅移动鼠标不解除幕帘")
+
+        // 在幕帘上按下 Esc（或点击鼠标）：零穿透、立即锁屏撤幕帘，并把键鼠还给源 Mac。
+        tap.emit(Event(kind: .key, down: true, keyCode: 0x35))
+        let dismissed = await pair.until {
+            !pair.targetDesktop.screen.isCurtained
+                && pair.targetDesktop.screen.locked
+                && pair.source.tap?.isCapturing == false
+        }
+        XCTAssertTrue(dismissed, "跨屏按键应立即解除目标 Mac 幕帘、锁屏并释放源 Mac 键鼠")
+        XCTAssertTrue(pair.injections.events.isEmpty, "触发解除的按键不能穿透进底层 App")
     }
 }
 

@@ -167,6 +167,7 @@ final class RemoteDesktopCurtainSequenceTests: XCTestCase {
     func test_curtain_input_classification_blocks_local_and_unlocks_on_click_or_key() {
         let hid = Int64(CGEventSourceStateID.hidSystemState.rawValue)
         let remoteTag = RemoteInjectedEvent.userDataTag
+        let bridgeTag = RemoteInjectedEvent.screenBridgeUserDataTag
 
         // 远端注入的事件全部放行穿透幕帘。
         XCTAssertEqual(RemoteCurtain.classifyInput(type: .leftMouseDown, userData: remoteTag, sourceStateID: hid), .passThrough)
@@ -183,6 +184,15 @@ final class RemoteDesktopCurtainSequenceTests: XCTestCase {
         XCTAssertEqual(RemoteCurtain.classifyInput(type: .leftMouseDown, userData: 0, sourceStateID: hid), .triggerLocalUnlock)
         XCTAssertEqual(RemoteCurtain.classifyInput(type: .rightMouseDown, userData: 0, sourceStateID: hid), .triggerLocalUnlock)
         XCTAssertEqual(RemoteCurtain.classifyInput(type: .keyDown, userData: 0, sourceStateID: hid), .triggerLocalUnlock)
+
+        // 跨屏键鼠带独立标记，不穿透隐私幕帘：移动/滚轮/抬起/修饰键静默吞掉，点击或按键立即触发本机解除幕帘。
+        XCTAssertEqual(RemoteCurtain.classifyInput(type: .mouseMoved, userData: bridgeTag, sourceStateID: hid), .swallow)
+        XCTAssertEqual(RemoteCurtain.classifyInput(type: .scrollWheel, userData: bridgeTag, sourceStateID: hid), .swallow)
+        XCTAssertEqual(RemoteCurtain.classifyInput(type: .leftMouseUp, userData: bridgeTag, sourceStateID: hid), .swallow)
+        XCTAssertEqual(RemoteCurtain.classifyInput(type: .flagsChanged, userData: bridgeTag, sourceStateID: hid), .swallow)
+        XCTAssertEqual(RemoteCurtain.classifyInput(type: .leftMouseDown, userData: bridgeTag, sourceStateID: hid), .triggerLocalUnlock)
+        XCTAssertEqual(RemoteCurtain.classifyInput(type: .rightMouseDown, userData: bridgeTag, sourceStateID: hid), .triggerLocalUnlock)
+        XCTAssertEqual(RemoteCurtain.classifyInput(type: .keyDown, userData: bridgeTag, sourceStateID: hid), .triggerLocalUnlock)
 
         // 虚拟屏识别：不铺物理屏遮罩。
         XCTAssertTrue(RemoteCurtain.isVirtualDisplay(vendor: RemoteHeadlessDisplay.virtualVendor, model: RemoteHeadlessDisplay.virtualModel))

@@ -229,22 +229,44 @@ nonisolated final class InjectionLog: @unchecked Sendable {
         var events: [CGEvent] = []
         var warps: [CGPoint] = []
         var allowed = true
+        var isCurtained = false
+        var curtainUnlocks = 0
+        var onCurtainUnlock: (@Sendable () -> Void)?
     }
     private let state = OSAllocatedUnfairLock(uncheckedState: State())
 
     var types: [CGEventType] { state.withLockUnchecked { $0.events.map(\.type) } }
     var events: [CGEvent] { state.withLockUnchecked { $0.events } }
-    var warps: [CGPoint] { state.withLock { $0.warps } }
+    var warps: [CGPoint] { state.withLockUnchecked { $0.warps } }
     var allowed: Bool {
-        get { state.withLock { $0.allowed } }
-        set { state.withLock { $0.allowed = newValue } }
+        get { state.withLockUnchecked { $0.allowed } }
+        set { state.withLockUnchecked { $0.allowed = newValue } }
+    }
+    var isCurtained: Bool {
+        get { state.withLockUnchecked { $0.isCurtained } }
+        set { state.withLockUnchecked { $0.isCurtained = newValue } }
+    }
+    var curtainUnlocks: Int { state.withLockUnchecked { $0.curtainUnlocks } }
+    var onCurtainUnlock: (@Sendable () -> Void)? {
+        get { state.withLockUnchecked { $0.onCurtainUnlock } }
+        set { state.withLockUnchecked { $0.onCurtainUnlock = newValue } }
+    }
+
+    private func recordCurtainUnlock() {
+        let handler = state.withLockUnchecked { state -> (@Sendable () -> Void)? in
+            state.curtainUnlocks += 1
+            return state.onCurtainUnlock
+        }
+        handler?()
     }
 
     func makeInjector() -> RemoteScreenBridgeRelayInjector {
         RemoteScreenBridgeRelayInjector(
             post: { event in self.state.withLockUnchecked { $0.events.append(event) } },
-            warp: { point in self.state.withLock { $0.warps.append(point) } },
-            canPost: { self.allowed })
+            warp: { point in self.state.withLockUnchecked { $0.warps.append(point) } },
+            canPost: { self.allowed },
+            isCurtained: { self.isCurtained },
+            onCurtainUnlock: { self.recordCurtainUnlock() })
     }
 }
 

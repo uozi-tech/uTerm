@@ -485,14 +485,15 @@ final class RemoteScreenBridgeHostTests: XCTestCase {
         rig.injections.allowed = true
         XCTAssertNil(rig.controller.beginRemoteDrive(drive))
 
-        func moved(_ dx: Double, injected: Bool = false) throws -> NSEvent {
+        func moved(_ dx: Double, tag: Int64? = nil) throws -> NSEvent {
             let event = try XCTUnwrap(CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: .zero, mouseButton: .left))
             event.setDoubleValueField(.mouseEventDeltaX, value: dx)
             event.setIntegerValueField(.mouseEventDeltaX, value: Int64(dx))
-            if injected { event.setIntegerValueField(.eventSourceUserData, value: RemoteInjectedEvent.userDataTag) }
+            if let tag { event.setIntegerValueField(.eventSourceUserData, value: tag) }
             return try XCTUnwrap(NSEvent(cgEvent: event))
         }
-        for _ in 0..<20 { rig.controller.localInput(try moved(5, injected: true)) }
+        for _ in 0..<20 { rig.controller.localInput(try moved(5, tag: RemoteInjectedEvent.userDataTag)) }
+        for _ in 0..<20 { rig.controller.localInput(try moved(5, tag: RemoteInjectedEvent.screenBridgeUserDataTag)) }
         XCTAssertEqual(takeovers, 0, "自己注入的不算本机有人动")
         // 触控板慢慢挪：每次不到 3 点，攒够一段就把指针拿回来。
         for _ in 0..<3 { rig.controller.localInput(try moved(2)) }

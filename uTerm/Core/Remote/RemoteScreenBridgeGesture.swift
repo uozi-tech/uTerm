@@ -47,7 +47,7 @@ nonisolated enum RemoteScreenBridgeGesture {
         // 原来的时间是那台 Mac 开机后的时间，在本机可能是很久以前或还没到。
         event.timestamp = clock_gettime_nsec_np(CLOCK_UPTIME_RAW)
         event.setIntegerValueField(machTimeField, value: Int64(bitPattern: mach_absolute_time()))
-        event.setIntegerValueField(.eventSourceUserData, value: RemoteInjectedEvent.userDataTag)
+        event.setIntegerValueField(.eventSourceUserData, value: RemoteInjectedEvent.screenBridgeUserDataTag)
         return event
     }
 

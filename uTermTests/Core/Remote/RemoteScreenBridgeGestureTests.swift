@@ -107,7 +107,7 @@ final class RemoteScreenBridgeGestureTests: XCTestCase {
         let posted = try XCTUnwrap(log.events.first)
         XCTAssertEqual(posted.type.rawValue, 30)
         XCTAssertEqual(posted.location, CGPoint(x: 300, y: 200))
-        XCTAssertEqual(posted.getIntegerValueField(.eventSourceUserData), RemoteInjectedEvent.userDataTag)
+        XCTAssertEqual(posted.getIntegerValueField(.eventSourceUserData), RemoteInjectedEvent.screenBridgeUserDataTag)
         XCTAssertEqual(Double(posted.timestamp), Double(clock_gettime_nsec_np(CLOCK_UPTIME_RAW)), accuracy: 5e9)
         injector.end()
         XCTAssertEqual(log.events.count, 1, "轻点两下没有「做到一半」，收场时不用补")

@@ -262,7 +262,7 @@ nonisolated final class RemoteScreenBridgeEventTap: RemoteScreenBridgeRelayTappi
             }
             return Unmanaged.passUnretained(event)
         }
-        if event.getIntegerValueField(.eventSourceUserData) == RemoteInjectedEvent.userDataTag {
+        if RemoteInjectedEvent.isAnyInjected(event.getIntegerValueField(.eventSourceUserData)) {
             return Unmanaged.passUnretained(event)
         }
         return ctx.captures(type, event) ? nil : Unmanaged.passUnretained(event)
@@ -398,7 +398,9 @@ nonisolated final class RemoteScreenBridgeRelayInjector: RemoteScreenBridgeRelay
     private let post: @Sendable (CGEvent) -> Void
     private let warp: @Sendable (CGPoint) -> Void
     private let canPost: @Sendable () -> Bool
-    private let source: CGEventSource? = RemoteEventInjector.makeSource()
+    private let isCurtained: @Sendable () -> Bool
+    private let onCurtainUnlock: @Sendable () -> Void
+    private let source: CGEventSource? = RemoteScreenBridgeRelayInjector.makeSource()
     private let lock = NSLock()
     // 以下都在 `lock` 里读写；投递也在锁里，先后才不会乱。
     private var isActive = false
@@ -412,6 +414,12 @@ nonisolated final class RemoteScreenBridgeRelayInjector: RemoteScreenBridgeRelay
     /// 还没做完的手势，和它最近的那一条。
     private var openGestures: [RemoteScreenBridgeGesture.Track: Data] = [:]
 
+    static func makeSource() -> CGEventSource? {
+        let source = CGEventSource(stateID: .hidSystemState)
+        source?.userData = RemoteInjectedEvent.screenBridgeUserDataTag
+        return source
+    }
+
     /// 手势投到会话这一层：真机验过调度中心在这一层有反应（2026-12-23）。
     static let postToSystem: @Sendable (CGEvent) -> Void = {
         $0.post(tap: RemoteScreenBridgeGesture.types.contains($0.type.rawValue) ? .cgSessionEventTap : .cghidEventTap)
@@ -419,10 +427,14 @@ nonisolated final class RemoteScreenBridgeRelayInjector: RemoteScreenBridgeRelay
 
     init(post: @escaping @Sendable (CGEvent) -> Void = postToSystem,
          warp: @escaping @Sendable (CGPoint) -> Void = { RemoteScreenBridgeCursor.warp(toGlobalCG: $0) },
-         canPost: @escaping @Sendable () -> Bool = { CGPreflightPostEventAccess() }) {
+         canPost: @escaping @Sendable () -> Bool = { CGPreflightPostEventAccess() },
+         isCurtained: @escaping @Sendable () -> Bool = { RemoteCurtain.isBlockingLocalInput },
+         onCurtainUnlock: @escaping @Sendable () -> Void = { RemoteCurtain.requestLocalUnlock() }) {
         self.post = post
         self.warp = warp
         self.canPost = canPost
+        self.isCurtained = isCurtained
+        self.onCurtainUnlock = onCurtainUnlock
     }
 
     /// 对端的键鼠要接管了：注入得进去就把指针放到落点，返回 true。
@@ -433,7 +445,9 @@ nonisolated final class RemoteScreenBridgeRelayInjector: RemoteScreenBridgeRelay
             isActive = true
             lastPoint = point
         }
-        warp(point)
+        if !isCurtained() {
+            warp(point)
+        }
         return true
     }
 
@@ -482,6 +496,10 @@ nonisolated final class RemoteScreenBridgeRelayInjector: RemoteScreenBridgeRelay
     func postLeftButton(down: Bool, at point: CGPoint) {
         lock.withLock {
             lastPoint = point
+            if isCurtained() {
+                if down { onCurtainUnlock() }
+                return
+            }
             if down { pressOrdinal &+= 1 }
             postButton(0, down: down, clicks: 1, flags: [])
         }
@@ -512,6 +530,12 @@ nonisolated final class RemoteScreenBridgeRelayInjector: RemoteScreenBridgeRelay
 
     private func injectLocked(_ event: RemoteScreenBridgePointerEvent, at point: CGPoint) {
         lastPoint = bounds.map { CGPoint(x: min(max(point.x, $0.minX), $0.maxX), y: min(max(point.y, $0.minY), $0.maxY)) } ?? point
+        if isCurtained() {
+            if (event.kind == .button && event.down) || (event.kind == .key && event.down) {
+                onCurtainUnlock()
+            }
+            return
+        }
         let flags = CGEventFlags(rawValue: event.modifiersRaw)
         switch event.kind {
         // 投递的鼠标事件自己带着位置，指针跟着走。不再逐事件 `CGWarpMouseCursorPosition`：它要等 WindowServer，
