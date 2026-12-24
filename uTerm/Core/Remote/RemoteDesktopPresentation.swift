@@ -57,9 +57,9 @@ nonisolated extension RemoteDesktopAutoUnlockIssue {
     func hint(macName: String) -> String? {
         switch self {
         case .pluginMissing:
-            String(localized: "没有自动解锁：\(macName) 未安装「锁屏直操」插件。解锁后在它的「设置 › 远程控制」中点「授权」安装。")
+            String(localized: "未自动解锁：\(macName) 未安装「锁屏接入」插件，解锁后在「设置 › 远程控制」中授权。")
         case .pluginOutdated:
-            String(localized: "没有自动解锁：\(macName) 上的「锁屏直操」插件需要更新。解锁后在它的「设置 › 远程控制」中点「更新插件」。")
+            String(localized: "未自动解锁：\(macName) 的「锁屏接入」插件需更新，解锁后在「设置 › 远程控制」中更新。")
         case .other:
             nil
         }

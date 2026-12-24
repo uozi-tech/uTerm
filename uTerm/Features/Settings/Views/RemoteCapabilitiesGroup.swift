@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 import UDesignKit
 
-/// 设置 › 远程控制 › 需要授权：远程桌面要的系统授权（屏幕录制、辅助功能、锁屏直操）。都给了就整组不出现，
+/// 设置 › 远程控制 › 需要授权：远程桌面要的系统授权（屏幕录制、辅助功能、锁屏接入）。都给了就整组不出现，
 /// 缺哪项列哪项，各带一个「授权」按钮。
 ///
 /// 刷新生命周期挂在宿主页面始终挂载的 `SettingsScroll` 上，避免 `Group { if false { ... } }.task` 在子视图为空时不触发。
@@ -26,7 +26,7 @@ struct RemotePermissionsGroup: View {
                 }
             }
             if permissions.lockUnlockNeedsAttention {
-                SettingsRow(label: String(localized: "锁屏直操"),
+                SettingsRow(label: String(localized: "锁屏接入"),
                             hint: lockUnlockHint) {
                     UDButton(title: lockUnlockButtonTitle,
                              style: .primary) {
@@ -51,9 +51,9 @@ struct RemotePermissionsGroup: View {
         }
         switch permissions.lockUnlockState {
         case .outdated:
-            return String(localized: "已安装的锁屏直操插件版本过旧或校验不完整，需更新")
+            return String(localized: "插件版本过旧或未通过校验，请更新")
         case .notInstalled, .installed:
-            return String(localized: "锁屏时免密码直接操作，物理屏显示隐私幕帘")
+            return String(localized: "锁屏时免密解锁并开启帘幕")
         }
     }
 
@@ -128,7 +128,7 @@ struct RemoteAdvancedGroup: View {
                     }
                     .settingsNested()
                     if lockUnlockState != .notInstalled {
-                        SettingsRow(label: String(localized: "锁屏直操插件"),
+                        SettingsRow(label: String(localized: "锁屏接入插件"),
                                     hint: lockUnlockStatusHint) {
                             UDButton(title: uninstallingLockUnlock
                                      ? String(localized: "卸载中…")
@@ -180,9 +180,9 @@ struct RemoteAdvancedGroup: View {
         }
         switch lockUnlockState {
         case .installed:
-            return String(localized: "已安装到系统授权插件目录")
+            return String(localized: "已安装")
         case .outdated:
-            return String(localized: "已安装（版本过旧或校验不完整）")
+            return String(localized: "版本过旧或未通过校验")
         case .notInstalled:
             return ""
         }

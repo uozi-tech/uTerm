@@ -22,7 +22,7 @@ nonisolated struct RemoteDesktopScreenState: Codable, Equatable, Sendable {
     var expectsPassword: Bool { secureInput == true && (locked || authPrompt != nil) }
 }
 
-/// 这台 Mac 锁着时为什么没有免密码自动解锁（「锁屏直操」插件的状态）。
+/// 这台 Mac 锁着时为什么没有免密码自动解锁（「锁屏接入」插件的状态）。
 nonisolated enum RemoteDesktopAutoUnlockIssue: String, Codable, Equatable, Sendable {
     case pluginMissing
     case pluginOutdated

@@ -286,7 +286,7 @@ protocol RemoteScreenController: AnyObject {
     func wake()
     /// 用密码解锁。打完密码、按回车之前调用 `beforeSubmit`（挂帘幕）：帘幕开着时按键进不了密码框。
     func unlock(password: String, beforeSubmit: @escaping @MainActor () -> Void) async -> RemoteUnlockAttempt
-    /// 锁屏免密码直操插件（`uTermLockUnlock.bundle` + `system.login.screensaver`）装没装好；没查到为 nil。
+    /// 锁屏接入插件（`uTermLockUnlock.bundle` + `system.login.screensaver`）装没装好；没查到为 nil。
     var passwordlessUnlockState: RemoteLockUnlockInstallState? { get async }
     /// 通过已安装的授权插件免密码解锁：先铺幕帘，再签发一次性令牌并唤醒锁屏触发放行。
     func autoUnlock(beforeTrigger: @escaping @MainActor () -> Void) async -> RemoteUnlockAttempt

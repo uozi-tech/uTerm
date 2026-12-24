@@ -464,7 +464,7 @@ enum RemoteHostPermissionSource {
 final class RemoteDesktopPermissionState {
     private(set) var screenCapture = false
     private(set) var postEvents = false
-    /// 锁屏免密码直操授权插件（`uTermLockUnlock.bundle`）的安装与版本完整性状态。
+    /// 锁屏接入授权插件（`uTermLockUnlock.bundle`）的安装与版本完整性状态。
     private(set) var lockUnlockState: RemoteLockUnlockInstallState = .notInstalled
     var lockUnlock: Bool { lockUnlockState == .installed }
     var lockUnlockNeedsAttention: Bool { lockUnlockState != .installed }
@@ -473,7 +473,7 @@ final class RemoteDesktopPermissionState {
     private(set) var lockUnlockError: String?
     /// 第一次查询回来之前不显示授权按钮，免得已授权的用户先看到一闪而过的「授权」。
     private(set) var isLoaded = false
-    /// 存在尚未完成的远程桌面授权项（屏幕录制、辅助功能或锁屏直操插件）。
+    /// 存在尚未完成的远程桌面授权项（屏幕录制、辅助功能或锁屏接入插件）。
     func needsAttention(desktopEnabled: Bool) -> Bool {
         desktopEnabled && isLoaded && (!screenCapture || !postEvents || lockUnlockNeedsAttention)
     }

@@ -3,14 +3,14 @@ import Foundation
 import os
 import Security
 
-/// 锁屏免密码直操授权插件（`uTermLockUnlock.bundle`）的安装与版本完整性状态。
+/// 锁屏接入授权插件（`uTermLockUnlock.bundle`）的安装与版本完整性状态。
 nonisolated enum RemoteLockUnlockInstallState: String, Sendable {
     case notInstalled
     case outdated
     case installed
 }
 
-/// 锁屏免密码直操授权插件（`uTermLockUnlock.bundle`）的 `authorizationdb` 规则拼装、安装状态检查与一次性令牌服务。
+/// 锁屏接入授权插件（`uTermLockUnlock.bundle`）的 `authorizationdb` 规则拼装、安装状态检查与一次性令牌服务。
 ///
 /// 本文件同时编入 `uTerm`、`uTermRemoteHost`、`uTermShellAgent`（与 `LocalShellAgentProtocol.swift` 相同），
 /// 方便单测直接校验 plist 合并与本地 Unix socket 令牌握手；真正写磁盘与调用 `security` / `osascript`

@@ -131,7 +131,7 @@ extension RemoteHostServer {
         serverRemotelyUnlocked = false
     }
 
-    /// 重新查一次「锁屏直操」插件。返回给主控端看的原因（`autoUnlockIssue`）变没变。
+    /// 重新查一次「锁屏接入」插件。返回给主控端看的原因（`autoUnlockIssue`）变没变。
     @discardableResult
     func refreshAutoUnlockIssue() async -> Bool {
         let state = await screenController?.passwordlessUnlockState

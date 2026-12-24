@@ -254,7 +254,7 @@ final class RemoteDesktopWindowTests: XCTestCase {
         XCTAssertEqual(session.state, .streaming)
         XCTAssertEqual(mac.refusedFits.map(\.id), [42], "锁着屏，调大小没生效")
         let info = try XCTUnwrap(session.info)
-        XCTAssertEqual(info.displayWidth, 800, "锁屏直操：先报窗口实际大小")
+        XCTAssertEqual(info.displayWidth, 800, "锁屏接入：先报窗口实际大小")
         XCTAssertEqual(info.displayHeight, 500)
 
         let source = try XCTUnwrap(mac.latestSource)
@@ -266,7 +266,7 @@ final class RemoteDesktopWindowTests: XCTestCase {
         XCTAssertTrue(locked, "手机应收到锁屏状态")
         let shownWhileLocked = await waitUntil(4) { session.stats.totalFrames > 0 }
         XCTAssertTrue(shownWhileLocked, "锁屏时单窗口应立即出画面，不再黑屏等解锁")
-        XCTAssertEqual(session.lockPrompt(macName: "测试 Mac"), .none, "单窗口锁屏直操不盖解锁遮罩")
+        XCTAssertEqual(session.lockPrompt(macName: "测试 Mac"), .none, "单窗口锁屏接入不盖解锁遮罩")
         XCTAssertEqual(mac.windows[0].bounds, original)
 
         // 解锁：Mac 自己把窗口调好，流原地换成新尺寸。

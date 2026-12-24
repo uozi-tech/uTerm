@@ -111,7 +111,7 @@ final class RemoteDesktopUnlockTests: XCTestCase {
     }
 
     /// 锁着却没有自动解锁时要说明原因（2026-12-19 user：「为什么连接本机的时候，没有自动解锁」，其实是那台 Mac 没装
-    /// 「锁屏直操」插件，手机上什么都没说）。没装、要更新各说各的；插件正常或没查到就不说。
+    /// 「锁屏接入」插件，手机上什么都没说）。没装、要更新各说各的；插件正常或没查到就不说。
     func test_unlock_screen_explains_why_it_did_not_unlock_by_itself() async throws {
         let cases: [(RemoteLockUnlockInstallState?, RemoteDesktopAutoUnlockIssue?)] = [
             (.notInstalled, .pluginMissing), (.outdated, .pluginOutdated), (.installed, nil), (nil, nil),
