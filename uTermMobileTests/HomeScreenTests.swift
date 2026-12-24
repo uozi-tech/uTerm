@@ -145,6 +145,35 @@ final class HomeScreenTests: XCTestCase {
         XCTAssertLessThan(try XCTUnwrap(widths.max()) / XCTUnwrap(widths.min()), 1.3)
     }
 
+    /// 侧栏图标全用实心款（2026-12-24 用户定），底部标签栏仍是线条款：同一个标签，侧栏的墨迹明显更多。
+    func testSidebarGlyphsAreFilled() throws {
+        for tab in MTab.allCases {
+            let filled = MSidebarGlyph.image(for: tab)
+            XCTAssertEqual(filled.renderingMode, .alwaysTemplate, "颜色由侧栏定")
+            XCTAssertGreaterThan(try Self.coverage(filled), try Self.coverage(MTabGlyph.image(for: tab)) * 1.2, "\(tab)")
+        }
+        for filter in [HomeFilter.pinned, .recent, .macs, .hosts, .provider(UUID())] {
+            let image = try XCTUnwrap(MSidebarGlyph.image(for: filter), "\(filter)")
+            XCTAssertEqual(image.renderingMode, .alwaysTemplate)
+            let ink = try XCTUnwrap(Self.inkBounds(image), "\(filter) 是空的")
+            XCTAssertTrue(CGRect(origin: .zero, size: image.size).insetBy(dx: 0.3, dy: 0.3).contains(ink), "\(filter) 被裁了 \(ink)")
+            // 五角星最空，也占外框的四成；线条款的笔记本、服务器、显示器都不到。
+            XCTAssertGreaterThan(try Self.coverage(image) / (ink.width * ink.height), 0.4, "\(filter)")
+        }
+        XCTAssertNil(MSidebarGlyph.image(for: .all))
+        XCTAssertNil(MSidebarGlyph.image(for: .group("vps")), "分组是色点")
+    }
+
+    /// 不透明部分的面积（平方点，半透明按比例算）。
+    private static func coverage(_ image: UIImage) throws -> CGFloat {
+        let cg = try XCTUnwrap(image.cgImage)
+        var alpha = [UInt8](repeating: 0, count: cg.width * cg.height)
+        let context = try XCTUnwrap(CGContext(data: &alpha, width: cg.width, height: cg.height, bitsPerComponent: 8, bytesPerRow: cg.width,
+                                              space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.alphaOnly.rawValue))
+        context.draw(cg, in: CGRect(x: 0, y: 0, width: cg.width, height: cg.height))
+        return alpha.reduce(0) { $0 + CGFloat($1) } / 255 / (image.scale * image.scale)
+    }
+
     private static func inkBounds(_ image: UIImage) -> CGRect? {
         guard let cg = image.cgImage else { return nil }
         let width = cg.width, height = cg.height

@@ -97,7 +97,7 @@ struct MobileSidebar: View {
     private func page(_ tab: MTab) -> some View {
         MobileSidebarRow(title: tab.label, count: nil,
                          selected: store.tab == tab && (tab != .home || store.homeFilter == .all)) {
-            Image(uiImage: MTabGlyph.image(for: tab))
+            Image(uiImage: MSidebarGlyph.image(for: tab))
         } action: {
             if tab == .home { store.homeFilter = .all }
             store.tab = tab
@@ -109,8 +109,8 @@ struct MobileSidebar: View {
                          selected: store.tab == .home && store.homeFilter == option.filter) {
             if case .group(let name) = option.filter {
                 Circle().fill(ServerGroupTint.color(for: name, colors: colors) ?? M.text4).frame(width: 8, height: 8)
-            } else {
-                Image(systemName: option.symbol).font(.system(size: 15, weight: .medium))
+            } else if let glyph = MSidebarGlyph.image(for: option.filter) {
+                Image(uiImage: glyph)
             }
         } action: {
             store.homeFilter = option.filter
@@ -122,18 +122,6 @@ struct MobileSidebar: View {
 extension HomeFilterOption {
     var isGroup: Bool {
         if case .group = filter { true } else { false }
-    }
-
-    /// 侧栏里的图标（分组是一个色点，不用它）。
-    var symbol: String {
-        switch filter {
-        case .all, .group: "square.grid.2x2"
-        case .pinned: "star"
-        case .recent: "clock"
-        case .macs: "laptopcomputer"
-        case .hosts: "server.rack"
-        case .provider: "display"
-        }
     }
 }
 
