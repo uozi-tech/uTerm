@@ -150,7 +150,7 @@ extension ControlHandler {
             pinned: false,
             cliConnected: held.contains(target.id),
             activeForwards: 0,
-            cliSudo: (try? deps.providers?.directory.sudoSettings(for: target.account.id))?.allows(target.id) ?? false
+            cliSudo: target.has(.sudo) || ((try? deps.providers?.directory.sudoSettings(for: target.account.id))?.allows(target.id) ?? false)
         )
         snapshot.kind = "provider"
         snapshot.provider = target.account.name

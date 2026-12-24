@@ -18,6 +18,7 @@ final class ControlProviderHostsTests: XCTestCase {
             let provider: Bool
             let command: String
             let stdin: Data?
+            var sudo: Bool = false
         }
 
         private let lock = NSLock()
@@ -84,6 +85,10 @@ final class ControlProviderHostsTests: XCTestCase {
                 },
                 execStreamWithInput: { command, stdin, onOutput in
                     await wire.run(Wire.Exec(hostID: id, provider: isProvider, command: command, stdin: stdin),
+                                   fallback: fallback, onOutput: onOutput)
+                },
+                execStreamWithSudo: { command, onOutput in
+                    await wire.run(Wire.Exec(hostID: id, provider: isProvider, command: command, stdin: nil, sudo: true),
                                    fallback: fallback, onOutput: onOutput)
                 }
             )
@@ -588,6 +593,29 @@ final class ControlProviderHostsTests: XCTestCase {
         storage.setLocked("elevation.")
         let locked = await run(.hosts)
         XCTAssertEqual(locked.hosts?.first { $0.name == "build-2" }?.cliSudo, false, "读不出来时按没有")
+    }
+
+    /// Provider 声明了 `sudo` feature 的目标：不需要在 uTerm 里打开 `cliSudo` 开关，也不需要填本地 sudo 密码，
+    /// `hosts` 直接报 `cliSudo == true`，`run --sudo` 直接走 `exec-v1` 的 `sudo: true`（不包 `sudo -S`）。
+    func testProviderManagedSudoRunsWithoutLocalToggleOrPassword() async throws {
+        responses.targets = ProviderFakeTransport.json(200, [
+            "revision": "r-sudo",
+            "targets": Self.catalog + [Self.target("mac-sudo", kind: "mac", features: ["screen", "pointer", "terminal", "files", "exec", "sudo"])],
+        ])
+        await directory.refresh(force: true)
+
+        let hostsResp = await run(.hosts)
+        XCTAssertEqual(hostsResp.hosts?.first { $0.name == "mac-sudo" }?.cliSudo, true)
+
+        let resp = await sudoRun("mac-sudo", "shutdown -h now")
+        XCTAssertTrue(resp.ok, resp.message)
+        XCTAssertEqual(resp.result?.sudo, true)
+        let sent = try XCTUnwrap(pool.wire.recorded.last)
+        XCTAssertTrue(sent.provider)
+        XCTAssertTrue(sent.sudo)
+        XCTAssertNil(sent.stdin, "Provider 托管 sudo 时客户端不经手密码")
+        XCTAssertFalse(sent.command.contains("sudo -S"), "不再由客户端包 sudo -S：\(sent.command)")
+        XCTAssertTrue(sent.command.contains("shutdown -h now"))
     }
 
     func testUnavailableTargetAndLostAuthorizationAreConnectErrors() async throws {

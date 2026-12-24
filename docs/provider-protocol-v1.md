@@ -526,7 +526,7 @@ HTTP 的错误体：
 
 | 方向 | 消息 | 含义 |
 |---|---|---|
-| 客户端 | `{"t": "start", "protocol": 1, "command": "…", "cwd": "…", "stdin": false}` | 第一条，握手后 5 秒内到。由账户的登录 shell 以 `-c` 执行（不以登录方式，与 sshd 相同），`cwd` 可选、进不去按没能起来处理，`command` 至多 1 MiB |
+| 客户端 | `{"t": "start", "protocol": 1, "command": "…", "cwd": "…", "stdin": false, "sudo": false}` | 第一条，握手后 5 秒内到。由账户的登录 shell 以 `-c` 执行（不以登录方式，与 sshd 相同），`cwd` 可选、进不去按没能起来处理，`command` 至多 1 MiB；`sudo` 可选、缺省 `false`，仅对 `features` 里声明了 `sudo` 的目标可用，设为 `true` 时由服务端侧以 sudo 提权执行（服务端用自己托管的凭据或免密规则，客户端不经手密码；`sudo` 与 `stdin: true` 不能同用） |
 | 客户端 | 二进制 | 标准输入的字节。只在 `stdin` 为 `true` 时 |
 | 客户端 | `{"t": "eof"}` | 标准输入到头了 |
 | 客户端 | `{"t": "signal", "name": "TERM"}` | 发给命令的整个进程组。`name` 取 `INT`、`TERM`、`KILL`、`HUP` |

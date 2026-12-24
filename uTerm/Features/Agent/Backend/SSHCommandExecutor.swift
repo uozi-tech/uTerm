@@ -18,6 +18,8 @@ nonisolated struct SSHCommandExecutor: CommandExecutor {
     private let execStream: (@Sendable (String, @escaping @Sendable (Data) -> Void) async throws -> Void)?
     /// 带标准输入的流式 exec（CLI 的 `run --sudo` 送密码）。nil = 底层送不了标准输入。
     private let execStreamWithInput: (@Sendable (String, Data, @escaping @Sendable (Data) -> Void) async throws -> Void)?
+    /// 由通道服务端自己以 sudo 提权的流式 exec（Provider 声明了 `sudo` feature 时使用）。
+    private let execStreamWithSudo: (@Sendable (String, @escaping @Sendable (Data) -> Void) async throws -> Void)?
     /// 底层通道自己能终止一条命令的进程组时给（Provider 的命令通道：协议第 12 节的 `signal` 与断开），参数是
     /// `wrapAnnouncingPID` 报出来的 pid。nil = 看门狗另开一条 exec 跑 `kill`（`SupervisedExec.killScript`）。
     let terminateGroup: (@Sendable (Int32) async -> Void)?
@@ -26,9 +28,11 @@ nonisolated struct SSHCommandExecutor: CommandExecutor {
          exec: @escaping @Sendable (String) async throws -> String,
          execStream: (@Sendable (String, @escaping @Sendable (Data) -> Void) async throws -> Void)? = nil,
          execStreamWithInput: (@Sendable (String, Data, @escaping @Sendable (Data) -> Void) async throws -> Void)? = nil,
+         execStreamWithSudo: (@Sendable (String, @escaping @Sendable (Data) -> Void) async throws -> Void)? = nil,
          terminateGroup: (@Sendable (Int32) async -> Void)? = nil) {
         self.maxLines = maxLines; self.maxBytes = maxBytes; self.terminateGroup = terminateGroup
         self.exec = exec; self.execStream = execStream; self.execStreamWithInput = execStreamWithInput
+        self.execStreamWithSudo = execStreamWithSudo
     }
 
     /// 能不能把标准输入送给远端命令。送不了时 `runStreaming(_:stdin:onOutput:)` 抛错而不是悄悄丢掉输入。
@@ -73,8 +77,13 @@ nonisolated struct SSHCommandExecutor: CommandExecutor {
     func runStreaming(
         _ wrapped: String,
         stdin: Data?,
+        sudo: Bool = false,
         onOutput: @escaping @Sendable (Data) -> Void
     ) async throws {
+        if sudo, let execStreamWithSudo {
+            try await execStreamWithSudo(wrapped, onOutput)
+            return
+        }
         guard let stdin else {
             try await runStreaming(wrapped, onOutput: onOutput)
             return

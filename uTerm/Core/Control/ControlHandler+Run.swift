@@ -443,6 +443,8 @@ extension ControlHandler {
                 message: String(localized: "主机「\(profile.name)」没有允许命令行自动 sudo。请让用户在 uTerm 里编辑这台主机，打开「命令行自动 sudo」；或者改用 `utermctl terminal open -H \(profile.name) -- sudo …`，让用户在终端里自己输密码。")
             )
         case .provider(let target):
+            // Provider 声明了 `sudo` feature：控制面本身已按权限放行并托管提权，无需在 uTerm 里再开开关。
+            if target.has(.sudo) { return }
             guard let settings = try? providerSudoSettings(target, deps), !settings.allows(target.id) else { return }
             throw Self.providerSudoNotEnabled(target)
         }
@@ -468,6 +470,9 @@ extension ControlHandler {
         case .ssh(let profile):
             return sudoMode(for: profile)
         case .provider(let target):
+            if target.has(.sudo) {
+                return .success(.providerManaged)
+            }
             let settings: ProviderSudoSettings
             do {
                 settings = try providerSudoSettings(target, deps)
@@ -597,7 +602,11 @@ extension ControlHandler {
             )
         }
 
-        let plan = target.sudo.map { ControlSudo.plan(command, mode: $0) }
+        let providerSudo = target.sudo == .providerManaged
+        let plan: ControlSudo.Plan? = switch target.sudo {
+        case .none, .providerManaged: nil
+        case .some(let mode): ControlSudo.plan(command, mode: mode)
+        }
         let watch = plan.map(ControlSudo.PromptWatch.init(plan:))
         var abortWhen: (@Sendable (Data) -> Bool)?
         if let watch { abortWhen = { data in watch.observe(data) } }
@@ -608,11 +617,12 @@ extension ControlHandler {
             on: executor,
             limits: limits.supervised,
             stdin: plan?.stdin,
+            sudo: providerSudo,
             abortWhen: abortWhen,
             redact: redact
         )
         let elapsed = Int(Date().timeIntervalSince(start) * 1000)
-        let sudoFlag: Bool? = plan == nil ? nil : true
+        let sudoFlag: Bool? = target.sudo == nil ? nil : true
 
         switch outcome {
         case .completed(let result):
@@ -718,7 +728,7 @@ extension ControlHandler {
             else { return }
             run.errorCode = ControlErrorCode.sudo_password_rejected.rawValue
             run.errorMessage = sudoRejectedMessage(run.host, provider: provider)
-        case .passwordless:
+        case .passwordless, .providerManaged:
             guard ControlSudo.requiresPassword(commandStarted: started, output: run.output, exitCode: run.exitCode)
             else { return }
             run.errorCode = ControlErrorCode.sudo_password_unavailable.rawValue

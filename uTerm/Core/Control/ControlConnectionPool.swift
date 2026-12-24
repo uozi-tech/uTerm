@@ -198,6 +198,16 @@ actor ControlConnectionPool: ControlConnectionPooling {
                     throw error
                 }
             },
+            execStreamWithSudo: { [weak self] command, onOutput in
+                await self?.beginExec(hostID)
+                do {
+                    try await channel.execStreaming(command, stdin: nil, sudo: true, onOutput: onOutput)
+                    await self?.endExec(hostID)
+                } catch {
+                    await self?.endExec(hostID)
+                    throw error
+                }
+            },
             terminateGroup: channel.groupTerminator
         )
     }

@@ -253,4 +253,22 @@ final class ProviderExecTests: XCTestCase {
         }
         XCTAssertEqual(opener.openCount, 0)
     }
+
+    func testStartWithSudoSendsSudoFlagAndOmitsItByDefault() async throws {
+        let socket1 = ProviderChannelFakeSocket()
+        let exec1 = ProviderExec(opener: ProviderChannelFakeOpener([.socket(socket1)]))
+        async let call1 = exec1.start("id", sudo: true)
+        let start1 = await socket1.expect("start")
+        XCTAssertEqual(start1["sudo"] as? Bool, true)
+        socket1.feed(json: ["t": "hello"])
+        _ = try await call1
+
+        let socket2 = ProviderChannelFakeSocket()
+        let exec2 = ProviderExec(opener: ProviderChannelFakeOpener([.socket(socket2)]))
+        async let call2 = exec2.start("id")
+        let start2 = await socket2.expect("start")
+        XCTAssertNil(start2["sudo"], "默认不带 sudo 字段以保持线上兼容")
+        socket2.feed(json: ["t": "hello"])
+        _ = try await call2
+    }
 }

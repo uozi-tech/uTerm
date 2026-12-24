@@ -82,13 +82,17 @@ nonisolated final class ProviderExecChannel: ControlExecChannel {
     }
 
     func execStreaming(_ command: String, onOutput: @escaping @Sendable (Data) -> Void) async throws {
-        try await execStreaming(command, stdin: nil, onOutput: onOutput)
+        try await execStreaming(command, stdin: nil, sudo: false, onOutput: onOutput)
     }
 
     func execStreaming(_ command: String, stdin: Data?, onOutput: @escaping @Sendable (Data) -> Void) async throws {
+        try await execStreaming(command, stdin: stdin, sudo: false, onOutput: onOutput)
+    }
+
+    func execStreaming(_ command: String, stdin: Data?, sudo: Bool, onOutput: @escaping @Sendable (Data) -> Void) async throws {
         let call: ProviderExecCall
         do {
-            call = try await commands().start(command, stdin: stdin != nil)
+            call = try await commands().start(command, stdin: stdin != nil, sudo: sudo)
         } catch {
             throw ControlConnectError.fromProvider(error)
         }

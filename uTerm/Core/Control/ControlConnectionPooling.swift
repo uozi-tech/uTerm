@@ -262,6 +262,13 @@ nonisolated protocol ControlExecChannel: Sendable {
         stdin: Data?,
         onOutput: @escaping @Sendable (Data) -> Void
     ) async throws
+    /// 同上，`sudo == true` 时请通道服务端自己以 sudo 提权执行（Provider 声明了 `sudo` feature 时使用）。
+    func execStreaming(
+        _ command: String,
+        stdin: Data?,
+        sudo: Bool,
+        onOutput: @escaping @Sendable (Data) -> Void
+    ) async throws
     func close() async
     /// 用通道自己的原语终止一条正在跑的命令的进程组（参数是包装首行报出来的 pid）。nil = 没有这样的原语，
     /// 看门狗另开一条 exec 跑 `kill`（SSH：sshd 给每个 exec 会话 `setsid()`，pid 就是组号）。
@@ -283,6 +290,15 @@ extension ControlExecChannel {
         onOutput: @escaping @Sendable (Data) -> Void
     ) async throws {
         try await execStreaming(command, onOutput: onOutput)
+    }
+
+    func execStreaming(
+        _ command: String,
+        stdin: Data?,
+        sudo: Bool,
+        onOutput: @escaping @Sendable (Data) -> Void
+    ) async throws {
+        try await execStreaming(command, stdin: stdin, onOutput: onOutput)
     }
 }
 

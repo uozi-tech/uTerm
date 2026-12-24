@@ -127,6 +127,7 @@ nonisolated enum SupervisedExec {
         limits: Limits,
         tick: Duration? = nil,
         stdin: Data? = nil,
+        sudo: Bool = false,
         abortWhen: (@Sendable (Data) -> Bool)? = nil,
         redact: (@Sendable (String) -> String)? = nil
     ) async -> Outcome {
@@ -142,7 +143,7 @@ nonisolated enum SupervisedExec {
         // 后台，等远端进程组被杀、channel 收到 EOF 后自己结束。
         _ = Task<Void, Never> {
             do {
-                try await executor.runStreaming(wrapped, stdin: stdin) { data in
+                try await executor.runStreaming(wrapped, stdin: stdin, sudo: sudo) { data in
                     collector.append(data)
                     if let abortWhen, abortWhen(data) { collector.requestAbort() }
                 }

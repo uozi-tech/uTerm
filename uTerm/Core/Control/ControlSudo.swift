@@ -23,6 +23,8 @@ nonisolated enum ControlSudo {
         case password(String)
         /// 不送密码（`sudo -n`）：只有免密 sudo 或 root 能过。
         case passwordless
+        /// Provider 自己提权（`exec-v1` 的 `start.sudo = true`）：由控制面配置的凭据在服务端跑 sudo，客户端不经手密码。
+        case providerManaged
     }
 
     /// 一次执行要发出去的东西。
@@ -65,7 +67,7 @@ nonisolated enum ControlSudo {
                 started: started,
                 mode: mode
             )
-        case .passwordless:
+        case .passwordless, .providerManaged:
             return Plan(command: "sudo -n -- \(inner)", stdin: nil, marker: nil, started: started, mode: mode)
         }
     }

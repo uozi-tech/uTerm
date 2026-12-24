@@ -42,18 +42,19 @@ nonisolated struct ProviderExec: Sendable {
     /// 起一条命令，等到 `hello`（命令起来了）才返回。还没起来就断了、凭据被拒的，在这里续一次 / 重试一次，
     /// 起来之后断了的不重试：再发一遍等于跑两次。
     /// - Parameter stdin: true = 之后要经 `write` / `closeInput` 送标准输入；false = 标准输入是 `/dev/null`。
-    func start(_ command: String, cwd: String? = nil, stdin: Bool = false) async throws -> ProviderExecCall {
+    /// - Parameter sudo: true = 由 Provider 侧以 sudo 提权执行（仅对声明了 `sudo` feature 的目标）。
+    func start(_ command: String, cwd: String? = nil, stdin: Bool = false, sudo: Bool = false) async throws -> ProviderExecCall {
         guard command.utf8.count <= Self.maxCommandBytes else { throw ProviderChannelError.commandTooLong }
         return try await opener.openChannel(.exec) { socket in
-            try await ProviderExecCall.start(on: socket, command: command, cwd: cwd, stdin: stdin)
+            try await ProviderExecCall.start(on: socket, command: command, cwd: cwd, stdin: stdin, sudo: sudo)
         }
     }
 
     /// 跑完一条命令：每块输出回调一次，返回退出状态（非零退出不是错误）。任务被取消时给命令的进程组发 TERM、断开，
     /// 抛 `CancellationError`（服务端随后补 HUP / KILL）。
-    func run(_ command: String, cwd: String? = nil, stdin: Data? = nil,
+    func run(_ command: String, cwd: String? = nil, stdin: Data? = nil, sudo: Bool = false,
              onOutput: @escaping @Sendable (ProviderExecOutput) -> Void) async throws -> SSHExitStatus {
-        let call = try await start(command, cwd: cwd, stdin: stdin != nil)
+        let call = try await start(command, cwd: cwd, stdin: stdin != nil, sudo: sudo)
         do {
             return try await withTaskCancellationHandler {
                 if let stdin {
@@ -142,6 +143,7 @@ nonisolated final class ProviderExecCall: Sendable {
         var command: String
         var cwd: String?
         var stdin: Bool
+        var sudo: Bool?
     }
 
     private nonisolated struct Signal: Encodable {
@@ -149,9 +151,9 @@ nonisolated final class ProviderExecCall: Sendable {
         var name: String
     }
 
-    static func start(on socket: any ProviderSocket, command: String, cwd: String?, stdin: Bool) async throws -> ProviderExecCall {
+    static func start(on socket: any ProviderSocket, command: String, cwd: String?, stdin: Bool, sudo: Bool = false) async throws -> ProviderExecCall {
         do {
-            try await socket.send(ProviderChannelJSON.text(Start(command: command, cwd: cwd, stdin: stdin)))
+            try await socket.send(ProviderChannelJSON.text(Start(command: command, cwd: cwd, stdin: stdin, sudo: sudo ? true : nil)))
         } catch {
             socket.close()
             throw ProviderChannelNotReady(code: Self.closeCode(of: error), notice: nil)

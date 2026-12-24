@@ -39,7 +39,7 @@ nonisolated enum ProviderTargetKind: String, Sendable {
 }
 
 nonisolated enum ProviderFeature: String, Sendable {
-    case screen, pointer, touch, keyboard, hardware, text, clipboard, unlock, rotate, terminal, files, exec
+    case screen, pointer, touch, keyboard, hardware, text, clipboard, unlock, rotate, terminal, files, exec, sudo
 }
 
 nonisolated struct ProviderTarget: Codable, Equatable, Sendable, Identifiable {
