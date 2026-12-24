@@ -297,6 +297,8 @@ nonisolated enum RemoteHostAgentCommand: Codable, Sendable {
 nonisolated struct RemoteHostAgentPermissions: Codable, Equatable, Sendable {
     var screenCapture: Bool
     var postEvents: Bool
+    /// 27.3 起：「控制这台 Mac」只授权了部分 App。旧远控进程不带这个字段。
+    var postEventsPartial: Bool?
 }
 
 nonisolated struct RemoteHostAgentCommandReply: Codable, Sendable {

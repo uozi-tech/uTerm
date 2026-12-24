@@ -354,7 +354,7 @@ extension RemoteHostConnection {
             requestID: request.requestID, displayID: display.id,
             displayWidth: announced.bounds.width, displayHeight: announced.bounds.height,
             streamWidth: announcedSize.width, streamHeight: announcedSize.height, codec: request.codec, canControl: canControl,
-            controlNote: canControl || watching ? nil : String(localized: "Mac 未授予「辅助功能」权限，仅可查看。在 Mac 的「设置 › 远程控制」中授权并重启 uTerm。"),
+            controlNote: canControl || watching ? nil : RemoteDesktopPermissions.viewOnlyNote,
             videoDatagrams: video != nil ? true : nil,
             displays: { let all = environment.listDisplays(); return all.isEmpty ? nil : all }(),
             windowID: display.windowID, windowTitle: windowTitle,
@@ -450,7 +450,7 @@ extension RemoteHostConnection {
             return reply(nil, String(localized: "Mac 未开启远程桌面。在 Mac 的「设置 › 远程控制 › 高级」中开启。"))
         }
         guard await environment.canPostEvents() else {
-            return reply(nil, String(localized: "Mac 未授予「辅助功能」权限，仅可查看。在 Mac 的「设置 › 远程控制」中授权并重启 uTerm。"))
+            return reply(nil, RemoteDesktopPermissions.viewOnlyNote)
         }
         guard !environment.isScreenLocked() else {
             return reply(nil, String(localized: "Mac 已锁定。请先解锁，再打开 App。"))

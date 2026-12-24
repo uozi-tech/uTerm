@@ -18,7 +18,7 @@ extension UICatalog {
         }
     }
 
-    private static func settingsEnvironment(_ content: some View, _ s: UICatalogStage.Session) -> some View {
+    static func settingsEnvironment(_ content: some View, _ s: UICatalogStage.Session) -> some View {
         let ctx = s.context
         for (i, sample) in [("Anthropic", ProviderKind.anthropic, "https://api.anthropic.com", "claude-sonnet-5-5"),
                             ("OpenAI", .openai, ProviderPreset.openAIBaseURL, "gpt-5"),

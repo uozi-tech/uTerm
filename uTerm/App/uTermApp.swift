@@ -878,6 +878,11 @@ struct uTermApp: App {
         // 授权引导 —— 系统权限集中在一处说明与授权。第一次启动自动弹一次，之后从「uTerm › 授权引导…」打开。
         Window("授权引导", id: PermissionGuideWindow.id) {
             PermissionGuideView()
+                .environment(appUpdater)
+                .environment(controlSettings)
+                .environment(backgroundSettings)
+                .environment(remoteSettings)
+                .environment(remoteServer)
                 .modifier(AppAppearanceSync(preference: currentAppearance))
                 .modifier(LocaleOverride(locale: currentLocale))
                 .modifier(TitlebarDragRegion())

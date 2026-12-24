@@ -53,6 +53,40 @@ final class RemoteHostPermissionSourceTests: XCTestCase {
         XCTAssertEqual(localRequests, 1)
         XCTAssertEqual(agent.sent.count, 1)
     }
+
+    // MARK: - 各版本系统
+
+    func test_control_permission_follows_the_system_version() {
+        func permission(_ major: Int, _ minor: Int) -> SystemControlPermission {
+            SystemControlPermission(version: OperatingSystemVersion(majorVersion: major, minorVersion: minor, patchVersion: 0))
+        }
+        XCTAssertEqual(permission(15, 7), .accessibility)
+        XCTAssertEqual(permission(26, 6), .accessibility)
+        XCTAssertEqual(permission(27, 0), .deviceControl)
+        XCTAssertEqual(permission(27, 2), .deviceControl)
+        XCTAssertEqual(permission(27, 3), .protectionOverride)
+        XCTAssertEqual(permission(28, 0), .protectionOverride)
+    }
+
+    /// 四种组合都是 2026-12-24 在 27.3.1 上实测到的读数。
+    func test_control_grant_does_not_trust_a_stale_preflight_or_a_partial_grant() {
+        XCTAssertEqual(RemoteControlGrant(canPost: false, allApps: true, anyApp: true), .full, "跑着的进程里 preflight 仍是旧值")
+        XCTAssertEqual(RemoteControlGrant(canPost: true, allApps: true, anyApp: true), .full)
+        XCTAssertEqual(RemoteControlGrant(canPost: false, allApps: false, anyApp: true), .partial)
+        XCTAssertEqual(RemoteControlGrant(canPost: false, allApps: false, anyApp: false), .none)
+    }
+
+    func test_control_grant_on_older_systems_only_trusts_preflight() {
+        XCTAssertEqual(RemoteControlGrant(canPost: false, allApps: nil, anyApp: true), .none)
+        XCTAssertEqual(RemoteControlGrant(canPost: true, allApps: nil, anyApp: false), .full)
+    }
+
+    /// 旧远控进程不带 `postEventsPartial`，照样解得开。
+    func test_permissions_from_an_older_agent_still_decode() throws {
+        let data = Data(#"{"screenCapture":true,"postEvents":false}"#.utf8)
+        XCTAssertEqual(RemoteHostAgentJSON.decode(RemoteHostAgentPermissions.self, from: data),
+                       RemoteHostAgentPermissions(screenCapture: true, postEvents: false))
+    }
 }
 
 @MainActor

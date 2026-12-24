@@ -912,7 +912,7 @@ final class RemoteScreenBridgeHostController {
         case .locked:
             String(localized: "「\(name)」锁着屏，键鼠留在这台 Mac。")
         case .noAccessibility:
-            String(localized: "「\(name)」上的 uTerm 没有「辅助功能」授权，键鼠留在这台 Mac。")
+            String(localized: "「\(name)」上的 uTerm 没有「\(SystemControlPermission.current.name)」授权，键鼠留在这台 Mac。")
         case .unavailable:
             String(localized: "「\(name)」没有回应，键鼠留在这台 Mac。")
         }
@@ -923,7 +923,7 @@ final class RemoteScreenBridgeHostController {
     private func captureUnavailable(peer: RemoteHostConnection, seam: CGRect) {
         guard let peerID = peer.peerID else { return }
         relayRetryAfter[peerID] = .now + .milliseconds(500)
-        notify(String(localized: "uTerm 没有「辅助功能」授权，不能用这台 Mac 的键鼠操作「\(peer.peerName)」。"),
+        notify(String(localized: "uTerm 没有「\(SystemControlPermission.current.name)」授权，不能用这台 Mac 的键鼠操作「\(peer.peerName)」。"),
                key: "capture", every: .seconds(60), on: seam)
     }
 

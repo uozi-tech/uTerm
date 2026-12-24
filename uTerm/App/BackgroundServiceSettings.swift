@@ -57,6 +57,10 @@ final class BackgroundServiceSettings {
         refreshLoginItemStatus()
     }
 
+    static func openLoginItemSettings() {
+        SMAppService.openSystemSettingsLoginItems()
+    }
+
     /// 给开关绑定用：读系统登录项的状态，写 = `setLaunchAtLogin(_:)`——注册失败时读回来的仍是旧值。
     var launchAtLoginSwitch: Bool {
         get { launchAtLogin }

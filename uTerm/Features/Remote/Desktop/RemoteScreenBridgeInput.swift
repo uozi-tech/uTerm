@@ -427,7 +427,7 @@ nonisolated final class RemoteScreenBridgeRelayInjector: RemoteScreenBridgeRelay
 
     init(post: @escaping @Sendable (CGEvent) -> Void = postToSystem,
          warp: @escaping @Sendable (CGPoint) -> Void = { RemoteScreenBridgeCursor.warp(toGlobalCG: $0) },
-         canPost: @escaping @Sendable () -> Bool = { CGPreflightPostEventAccess() },
+         canPost: @escaping @Sendable () -> Bool = { RemoteDesktopPermissions.canPostEventsNow() },
          isCurtained: @escaping @Sendable () -> Bool = { RemoteCurtain.isBlockingLocalInput },
          onCurtainUnlock: @escaping @Sendable () -> Void = { RemoteCurtain.requestLocalUnlock() }) {
         self.post = post

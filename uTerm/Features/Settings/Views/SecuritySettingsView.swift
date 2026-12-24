@@ -46,6 +46,8 @@ struct SecuritySettingsView: View {
             Text(AppLockToggleModel.unavailableMessage)
         }
         .onAppear(perform: refreshCounts)
+        // 授权引导里也有这个开关。
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { _ in appLock.reload() }
         // 后台上下文（局域网覆盖）也会发 didSave，回主线程再刷新。
         .onReceive(NotificationCenter.default.publisher(for: ModelContext.didSave)
             .receive(on: DispatchQueue.main)) { _ in

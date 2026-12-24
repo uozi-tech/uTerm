@@ -38,4 +38,11 @@ final class AppUpdaterTests: XCTestCase {
         XCTAssertFalse(AppUpdater.isConfigured(["SUFeedURL": "http://dl.example.com/appcast.xml", "SUPublicEDKey": "abc="]),
                        "Sparkle 只接受 https 的更新源")
     }
+
+    /// 这次启动要弹授权引导（里面就有这个开关）时，不再叠一个 Sparkle 的询问框；下次启动照问。
+    func test_automatic_check_prompt_waits_until_the_permission_guide_has_been_shown() {
+        XCTAssertFalse(AppUpdater.shouldAskAboutAutomaticChecks(presentedGuideRevision: 0))
+        XCTAssertFalse(AppUpdater.shouldAskAboutAutomaticChecks(presentedGuideRevision: PermissionGuideWindow.revision - 1))
+        XCTAssertTrue(AppUpdater.shouldAskAboutAutomaticChecks(presentedGuideRevision: PermissionGuideWindow.revision))
+    }
 }

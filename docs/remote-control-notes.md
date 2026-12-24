@@ -12,7 +12,10 @@
 - **钥匙串与配置归 App**：远控进程无钥匙串访问组，App 在 `hello` 下发身份/信任表/中继配置/设置（内存持有），变更回传 App 落盘（App 不在时排队）。被控端账号清单见 `RemoteHostAgentBridge.secretAccounts`。
 - **TCC 权限归属（2026-11-14 实测）**：
   - 屏幕录制（含音频）、本地网络归属父 App `uTerm`；
-  - **辅助功能（PostEvent：键鼠、解锁、帘幕）按远控进程自身身份判定**，需在系统设置单独开启「uTerm 远程控制」。权限查询与申请一律走 `RemoteHostPermissionSource`，禁止在 App 进程拿 `CGPreflightPostEventAccess` 当被控端状态。
+  - **「控制」授权（PostEvent：键鼠、解锁、帘幕）按远控进程自身身份判定**，需在系统设置单独授权「uTerm 远程控制」。权限查询与申请一律走 `RemoteHostPermissionSource`，禁止在 App 进程拿 `CGPreflightPostEventAccess` 当被控端状态；远控没开、远控进程没起来时**不申请**（以 uTerm 的身份申请等于让用户授权两遍）。
+  - **「控制」授权随系统版本变**（`SystemControlPermission`）：26 及更早叫「辅助功能」，27.0–27.2 叫「设备控制和数据访问」，申请时系统弹框；27.3 起叫「系统与 App 保护覆盖」，申请**不弹框**（只登记进「添加」菜单的「最近请求」），要用户点「添加」并选「覆盖系统保护」，且能只授权部分 App（这时 `AXIsProcessTrusted` 也是 true，注入无效）。界面上的名称一律取 `SystemControlPermission.name`。
+  - **授权后不用重启 uTerm**（27.3.1 真机、15.7.7、26.6.2、27.3 虚拟机里真 uTerm 走完整引导，2026-12-25）：两个 `CGPreflight…` 在跑着的进程里一直是旧值，换一个新的远控进程就读得到（外层 App 不用动，屏幕录制照样归在 uTerm 名下）；SCK 在跑着的进程里马上能用，注入在 27.3.1 上也是。虚拟机里的授权是关了 SIP 直接改 TCC.db 给的（设置页的开关要输登录密码），所以「跑着的进程里注入是否立即生效」在 15 / 26 上没有结论；27.2 只核对了弹框、名称和「重新启动」退路，没有真的授权（那个镜像 SIP 开着）；27.0、27.1 没测。控制授权 27.3 起查 `AXIsProcessTrustedWithOptions` + `kAXTrustedCheckTargetAllApplications`（靠系统的变更通知换新值，切回 uTerm 时仍是旧值就也换一次远控进程）；屏幕录制与更早系统的控制授权靠 `RemoteHostAgentBridge.restartForPermissions` 换一个新的远控进程重读，有设备连着时不重启。新进程仍读不到才在授权引导里给「重新启动」。
+  - 授权引导窗口（`Features/PermissionGuide`）是申请授权的唯一入口，设置页的「去授权」只负责打开它；设置页里的同名开关保留，两边读写同一份设置。
   - 沙盒内无法直读用户文件，远程文件与命令委托给内嵌的 `uTermShellAgent.xpc`。
 - **系统设置显示名与图标**：`uTermRemoteHost/Info.plist` 中未本地化 `CFBundleDisplayName` 必须等于 `uTermRemoteHost`，否则系统忽略 `*.lproj/InfoPlist.strings`。图标由 `scripts/render-helper-icon.swift` 生成。本机终端 `Helpers/uterm-holder.app` 同理（资源在 `Config/uterm-holder/`，不可放 `uTermHolder/` 共享源码目录）。开发机如出现旧名/白图标，用 `lsregister -dump` 查 DerivedData 副本并 `lsregister -u`。
 - **不启用远控进程的场景**（退回 App 进程内服务）：测试宿主、未装在 `/Applications` 或 `~/Applications` 的构建、用户在登录项关掉它、`DefaultsKey.remoteHostAgentDisabled`。

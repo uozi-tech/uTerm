@@ -46,4 +46,13 @@ final class ContentSizedTitleBarWindowTests: XCTestCase {
         XCTAssertEqual(box.frame.minY, 0, accuracy: 0.5, "内容顶到窗口最上沿（标题栏自绘）")
         XCTAssertEqual(box.frame.height, 238, accuracy: 0.5)
     }
+
+    /// 小屏上内容变高后底栏不能伸到程序坞下面（1280×800 虚拟机里看到的）。
+    func testWindowMovesUpJustEnoughToShowItsBottom() {
+        let visible = NSRect(x: 0, y: 70, width: 1280, height: 700)
+        XCTAssertEqual(contentSizedWindowOriginY(frame: NSRect(x: 0, y: 20, width: 780, height: 600), visible: visible), 70)
+        XCTAssertNil(contentSizedWindowOriginY(frame: NSRect(x: 0, y: 120, width: 780, height: 600), visible: visible))
+        XCTAssertNil(contentSizedWindowOriginY(frame: NSRect(x: 0, y: -30, width: 780, height: 800), visible: visible),
+                     "比屏幕还高时保住标题栏")
+    }
 }

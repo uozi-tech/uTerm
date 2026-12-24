@@ -36,6 +36,12 @@ final class AppLockToggleModel {
         set { set(newValue) }
     }
 
+    /// 别处（设置页、授权引导）改过之后对齐。
+    func reload() {
+        let stored = AppLockPreference.isEnabled(in: defaults)
+        if isOn != stored { isOn = stored }
+    }
+
     /// 开关的 setter：关直接写，开先验证。
     func set(_ wantOn: Bool) {
         guard wantOn else { write(false); return }

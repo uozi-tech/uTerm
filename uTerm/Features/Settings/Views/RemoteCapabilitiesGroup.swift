@@ -2,28 +2,23 @@ import AppKit
 import SwiftUI
 import UDesignKit
 
-/// 设置 › 远程控制 › 需要授权：远程桌面要的系统授权（屏幕录制、辅助功能、锁屏接入）。都给了就整组不出现，
-/// 缺哪项列哪项，各带一个「授权」按钮。
+/// 设置 › 远程控制 › 需要授权：远程桌面还缺的系统授权（屏幕录制、键盘与鼠标、锁屏接入）。都给了就整组不出现。
 ///
+/// 前两项的「去授权」都打开授权引导：各版本 macOS 的步骤不同，说明、状态更新与重启退路只在引导里有一份。
 /// 刷新生命周期挂在宿主页面始终挂载的 `SettingsScroll` 上，避免 `Group { if false { ... } }.task` 在子视图为空时不触发。
 struct RemotePermissionsGroup: View {
-    @Environment(RemoteHostServer.self) private var server
     @Environment(\.openWindow) private var openWindow
     let permissions: RemoteDesktopPermissionState
 
     var body: some View {
         SettingsGroup(title: String(localized: "需要授权", comment: "远程控制设置分组：还缺的系统授权")) {
             if !permissions.screenCapture {
-                SettingsRow(label: String(localized: "屏幕录制"), hint: String(localized: "查看屏幕")) {
-                    permissionControl(request: permissions.requestScreenCapture,
-                                      openSettings: RemoteDesktopPermissions.openScreenCaptureSettings)
-                }
+                SettingsRow(label: String(localized: "屏幕录制", comment: "系统权限名称"),
+                            hint: String(localized: "让配对过的设备看到屏幕")) { guideButton }
             }
             if !permissions.postEvents {
-                SettingsRow(label: String(localized: "辅助功能"), hint: accessibilityHint) {
-                    permissionControl(request: permissions.requestPostEvents,
-                                      openSettings: RemoteDesktopPermissions.openAccessibilitySettings)
-                }
+                SettingsRow(label: String(localized: "键盘与鼠标", comment: "授权引导：允许远程操作这台 Mac 的键盘和鼠标"),
+                            hint: String(localized: "不授权时只能查看，不能操作")) { guideButton }
             }
             if permissions.lockUnlockNeedsAttention {
                 SettingsRow(label: String(localized: "锁屏接入"),
@@ -35,13 +30,12 @@ struct RemotePermissionsGroup: View {
                     .disabled(permissions.installingLockUnlock)
                 }
             }
-            if !permissions.screenCapture || !permissions.postEvents {
-                SettingsRow(label: String(localized: "授权后需重启 uTerm")) {
-                    UDButton(title: String(localized: "重新启动"), style: permissions.requestedThisRun ? .primary : .secondary) {
-                        RemoteDesktopPermissions.relaunch()
-                    }
-                }
-            }
+        }
+    }
+
+    private var guideButton: some View {
+        UDButton(title: String(localized: "去授权", comment: "授权引导：开始给一项系统授权的按钮"), style: .primary) {
+            openWindow(id: PermissionGuideWindow.id)
         }
     }
 
@@ -66,26 +60,6 @@ struct RemotePermissionsGroup: View {
         return permissions.lockUnlockState == .outdated
             ? String(localized: "更新插件")
             : String(localized: "授权", comment: "请求系统授权的按钮")
-    }
-
-    /// 远控进程在服务时，「辅助功能」要在系统设置里打开它那一项（不是 uTerm），这里点名。
-    private var accessibilityHint: String {
-        server.agent == nil
-            ? String(localized: "控制鼠标和键盘")
-            : String(localized: "控制鼠标和键盘。在系统设置中打开「uTerm 远程控制」")
-    }
-
-    /// 唯一的「授权」主按钮，「打开系统设置」「授权引导」收进更多菜单。
-    private func permissionControl(request: @escaping () -> Void, openSettings: @escaping () -> Void) -> some View {
-        HStack(spacing: 8) {
-            UDButton(title: String(localized: "授权", comment: "请求系统授权的按钮"), style: .primary, action: request)
-            SettingsMoreMenu(items: [
-                UDMenuItem(label: String(localized: "打开系统设置"), systemImage: "gearshape", action: openSettings),
-                UDMenuItem(label: String(localized: "打开授权引导"), systemImage: "questionmark.circle") {
-                    openWindow(id: PermissionGuideWindow.id)
-                },
-            ])
-        }
     }
 }
 
@@ -244,7 +218,7 @@ struct RemoteDesktopViewerRow: View {
         if viewer.isWatching { return String(localized: "正在观看", comment: "远程桌面：主控 Mac 前的人在旁观程序操作这台 Mac") }
         var parts = [viewer.isControlling ? String(localized: "正在控制") : String(localized: "正在查看")]
         if viewer.hasAudio { parts.append(String(localized: "含声音", comment: "远程桌面观看者：同时在传声音")) }
-        if !viewer.canControl { parts.append(String(localized: "只能查看（没有「辅助功能」授权）")) }
+        if !viewer.canControl { parts.append(String(localized: "只能查看（没有「\(SystemControlPermission.current.name)」授权）")) }
         return parts.joined(separator: " · ")
     }
 }

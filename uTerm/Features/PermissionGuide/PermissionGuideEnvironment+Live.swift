@@ -1,10 +1,10 @@
 import AppKit
 import Network
-import ServiceManagement
 import UserNotifications
 
 extension PermissionGuideEnvironment {
     static let live = PermissionGuideEnvironment(
+        controlPermission: .current,
         notificationStatus: {
             let settings = await UNUserNotificationCenter.current().notificationSettings()
             switch settings.authorizationStatus {
@@ -16,19 +16,24 @@ extension PermissionGuideEnvironment {
         requestNotifications: {
             _ = try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound])
         },
-        screenCaptureGranted: { await RemoteDesktopPermissions.screenCaptureGranted() },
+        // 被控端的授权要按远控进程的身份算（见 `RemoteHostPermissionSource`）。用得上远控进程却还没连上时回 nil，
+        // 不拿 uTerm 自己的结果顶替。
+        hostPermissions: {
+            guard RemoteHostAgentBridge.current != nil else { return await RemoteHostPermissionSource.localPermissions() }
+            guard let link = await RemoteHostAgentBridge.waitForLink() else { return nil }
+            return await RemoteHostPermissionSource.current(agent: link)
+        },
         requestScreenCapture: { await RemoteDesktopPermissions.requestScreenCapture() },
-        // 「辅助功能」是给手机操作这台 Mac 用的：远控进程在服务时按它的身份算（见 `RemoteHostPermissionSource`）。
-        postEventsGranted: {
-            await RemoteHostPermissionSource.current(agent: RemoteHostAgentBridge.connectedLink).postEvents
+        requestControl: {
+            if RemoteHostAgentBridge.current != nil {
+                guard let link = await RemoteHostAgentBridge.waitForLink() else { return false }
+                await RemoteHostPermissionSource.requestPostEvents(agent: link)
+            } else {
+                await RemoteDesktopPermissions.requestPostEvents()
+            }
+            return true
         },
-        requestPostEvents: { await RemoteHostPermissionSource.requestPostEvents(agent: RemoteHostAgentBridge.connectedLink) },
-        loginItemNeedsApproval: {
-            let identifier = BackgroundServiceSettings.loginItemIdentifier
-            return await Task.detached {
-                SMAppService.loginItem(identifier: identifier).status == .requiresApproval
-            }.value
-        },
+        restartHost: { await RemoteHostAgentBridge.current?.restartForPermissions() ?? .unavailable },
         observeLocalNetwork: { update in
             let probe = LocalNetworkPermissionProbe(update: update)
             return { probe.cancel() }
@@ -42,10 +47,8 @@ extension PermissionGuideEnvironment {
                 openSystemSettings("x-apple.systempreferences:com.apple.preference.security?Privacy_LocalNetwork")
             case .screenCapture:
                 RemoteDesktopPermissions.openScreenCaptureSettings()
-            case .accessibility:
+            case .control:
                 RemoteDesktopPermissions.openAccessibilitySettings()
-            case .loginItem:
-                SMAppService.openSystemSettingsLoginItems()
             }
         },
         relaunch: { RemoteDesktopPermissions.relaunch() })

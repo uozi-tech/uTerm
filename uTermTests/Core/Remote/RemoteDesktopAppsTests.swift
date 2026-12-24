@@ -76,7 +76,7 @@ final class RemoteDesktopAppsTests: XCTestCase {
         mac.screenLocked = false
         mac.canControl = false
         result = try await client.launchDesktopApp(wechat.id, activate: true)
-        XCTAssertTrue(result.message?.contains("辅助功能") == true, result.message ?? "nil")
+        XCTAssertEqual(result.message, RemoteDesktopPermissions.viewOnlyNote)
         mac.canControl = true
         mac.enabled = false
         result = try await client.launchDesktopApp(wechat.id, activate: true)

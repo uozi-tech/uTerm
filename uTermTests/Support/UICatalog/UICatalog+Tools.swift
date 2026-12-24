@@ -165,9 +165,9 @@ extension UICatalog {
                 try await claudeHistoryRender(stage, opening: .searchHit)
             },
             UICatalogEntry("授权引导", source: "uTerm/Features/PermissionGuide/PermissionGuideView.swift",
-                           symbol: "PermissionGuideView", size: CGSize(width: 760, height: 640)) { stage in
+                           symbol: "PermissionGuideView", size: CGSize(width: 780, height: 640)) { stage in
                 let s = try stage.session()
-                return UICatalogRender(s.wrap(PermissionGuideView()))
+                return UICatalogRender(settingsEnvironment(PermissionGuideView(), s))
             },
         ]
     }

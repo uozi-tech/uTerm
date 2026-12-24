@@ -57,6 +57,22 @@ final class RemoteHostAgentBridge: NSObject, RemoteHostAgentLink {
         guard let current, current.isConnected else { return nil }
         return current
     }
+    /// 握手成功的次数：重启远控进程后据此认出「新的那个连上了」。
+    private var helloCount = 0
+    private var lastPermissionRestart: ContinuousClock.Instant?
+    /// 两次为重读授权而重启至少隔这么久：launchd 对刚起来就退出的任务要压 10 秒才再拉起。
+    static let permissionRestartInterval: Duration = .seconds(15)
+
+    enum PermissionRestart: Equatable {
+        case restarted
+        /// 有设备连着，不打断它。
+        case busy
+        /// 刚重启过，这次不动。
+        case tooSoon
+        /// 没有远控进程（远控在 App 里跑），或重启后没连上。
+        case unavailable
+    }
+
     /// 远控进程用不了了（后台运行被关掉）：远控服务改回在 App 里跑。App 接线时设。
     var onFallback: (@MainActor () -> Void)?
     /// 退回 App 内服务之后 App 显示的配对审批框与被控指示条。
@@ -246,6 +262,7 @@ final class RemoteHostAgentBridge: NSObject, RemoteHostAgentLink {
         guard connection.map(ObjectIdentifier.init) == replied, let info else { return }
         helloDeadline?.cancel()
         isConnected = true
+        helloCount += 1
         unansweredHellos = 0
         reconnectDelay = .milliseconds(250)
         AppLogger.notice("远控进程已连上（build \(info.build)，pid \(info.pid)，\(info.authorizedConnections) 台设备连着）",
@@ -360,6 +377,36 @@ final class RemoteHostAgentBridge: NSObject, RemoteHostAgentLink {
             self.pendingUpgrade = false
             self.post(.shutdown)
         }
+    }
+
+    // MARK: - 授权
+
+    /// 等远控进程连上（刚打开远控时要等它起来）。没有远控进程、或等不到时返回 nil。
+    static func waitForLink(timeout: Duration = .seconds(10)) async -> (any RemoteHostAgentLink)? {
+        let deadline = ContinuousClock.now + timeout
+        while let current, !current.isStopped {
+            if current.isConnected { return current }
+            guard ContinuousClock.now < deadline, !Task.isCancelled else { return nil }
+            try? await Task.sleep(for: .milliseconds(100))
+        }
+        return nil
+    }
+
+    /// 重启远控进程，让它重新读系统授权（授权查询缓存在进程里）。uTerm 本身和终端不受影响。
+    func restartForPermissions(timeout: Duration = .seconds(12)) async -> PermissionRestart {
+        guard isConnected, !isStopped else { return .unavailable }
+        guard server.connectedPeerIDs.isEmpty else { return .busy }
+        if let last = lastPermissionRestart, ContinuousClock.now - last < Self.permissionRestartInterval { return .tooSoon }
+        lastPermissionRestart = .now
+        let previous = helloCount
+        AppLogger.notice("重启远控进程，重新读取系统授权", category: RemoteLog.category)
+        post(.shutdown)
+        let deadline = ContinuousClock.now + timeout
+        while ContinuousClock.now < deadline, !isStopped {
+            if helloCount > previous { return .restarted }
+            try? await Task.sleep(for: .milliseconds(100))
+        }
+        return .unavailable
     }
 
     // MARK: - RemoteHostAgentLink

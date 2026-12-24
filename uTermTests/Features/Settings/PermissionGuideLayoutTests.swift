@@ -9,21 +9,38 @@ import XCTest
 /// 时把浅色 / 深色各一张 PNG 写进该目录（测试宿主有沙盒，目录要在它的容器 tmp 下），供人眼核对版式。
 @MainActor
 final class PermissionGuideLayoutTests: XCTestCase {
-    /// 五项 + 重启提示（最高的一态）：旧版 774pt，13 寸屏扣掉菜单栏和程序坞后已所剩无几；现约 581pt。
-    private let worstCaseLimit: CGFloat = 600
-    /// 常见情况（四项、无重启提示）：旧版 587pt，现约 448pt。
-    private let commonCaseLimit: CGFloat = 470
+    /// 13 寸屏扣掉菜单栏和程序坞后大约剩这么高；最高的一态也要放得下。
+    private let worstCaseLimit: CGFloat = 640
+    /// 第一次打开：总开关都关着（中文 379pt，译文最长的德语 407pt）。
+    private let firstOpenLimit: CGFloat = 430
 
-    /// 本地网络已允许、通知未询问、其余未允许；`everything` 时再加上登录项与重启提示（五项 + 横幅，最高的一态）。
-    private func model(everything: Bool) async -> PermissionGuideModel {
+    private enum Scene: String, CaseIterable {
+        /// 第一次打开，远控和命令行都关着。
+        case first
+        /// 都打开，正在按 27.3 的步骤授权键盘与鼠标，屏幕录制也在等。
+        case steps
+        /// 只授权了部分 App。
+        case partial
+        /// 更早的系统：重启远控进程后仍没读到，给出重新启动的退路。
+        case legacy
+        /// 都给了。
+        case done
+    }
+
+    private func model(_ scene: Scene) async -> PermissionGuideModel {
+        let host = switch scene {
+        case .partial: RemoteHostAgentPermissions(screenCapture: true, postEvents: false, postEventsPartial: true)
+        case .done: RemoteHostAgentPermissions(screenCapture: true, postEvents: true)
+        default: RemoteHostAgentPermissions(screenCapture: false, postEvents: false)
+        }
         let environment = PermissionGuideEnvironment(
-            notificationStatus: { .notAsked },
+            controlPermission: scene == .legacy ? .accessibility : .protectionOverride,
+            notificationStatus: { scene == .done ? .granted : .notAsked },
             requestNotifications: {},
-            screenCaptureGranted: { false },
+            hostPermissions: { host },
             requestScreenCapture: {},
-            postEventsGranted: { false },
-            requestPostEvents: {},
-            loginItemNeedsApproval: { everything },
+            requestControl: { true },
+            restartHost: { .restarted },
             observeLocalNetwork: { update in
                 update(.granted)
                 return {}
@@ -31,22 +48,49 @@ final class PermissionGuideLayoutTests: XCTestCase {
             openSettings: { _ in },
             relaunch: {})
         let model = PermissionGuideModel(environment: environment)
-        if everything {
-            await model.request(.screenCapture)
-        } else {
+        guard scene != .first else {
             await model.refresh()
+            return model
         }
+        await model.setNeedsRemotePermissions(true)
+        if scene == .steps || scene == .legacy {
+            await model.request(.screenCapture)
+            await model.request(.control)
+        }
+        if scene == .legacy { await model.appBecameActive() }
         return model
+    }
+
+    /// 界面读写的设置全放进一次性的 suite，不碰测试宿主共用的正式版偏好。
+    private func view(_ scene: Scene, defaults: UserDefaults) async -> some View {
+        let remote = RemoteControlSettings(defaults: defaults)
+        remote.isEnabled = scene != .first
+        remote.isDesktopEnabled = true
+        let cli = ControlSettings(defaults: defaults)
+        cli.isEnabled = scene != .first
+        let server = RemoteHostServer(registry: TerminalSessionRegistry(),
+                                      identity: RemoteIdentityStore(role: .controllers, storage: RemoteMemoryStorage()),
+                                      localName: "测试 Mac", localID: UUID(), advertises: false)
+        return PermissionGuideView(model: await model(scene), appLock: AppLockToggleModel(defaults: defaults),
+                                   skills: SkillManagerModel(installers: []))
+            .environment(remote)
+            .environment(cli)
+            .environment(server)
+            .environment(BackgroundServiceSettings(defaults: defaults))
+            .environment(AppUpdater())
     }
 
     /// 用 `Task.sleep` 让出主线程，不用 `RunLoop.main.run`：用例是 async 的，本身就跑在主队列的一个任务里，
     /// 嵌套跑 runloop 排不到主队列——标题栏高度读数（`DispatchQueue.main.async` 回写）要等用例结束才生效，
     /// 窗口会一直多出 32pt。
-    private func layout(_ model: PermissionGuideModel, scheme: ColorScheme) async throws -> (NSHostingView<AnyView>, NSWindow) {
-        let root = PermissionGuideView(model: model).environment(\.colorScheme, scheme)
+    private func layout(_ scene: Scene, scheme: ColorScheme) async throws -> (NSHostingView<AnyView>, NSWindow) {
+        let suite = "permission-guide-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let root = await view(scene, defaults: defaults).environment(\.colorScheme, scheme)
         let host = NSHostingView(rootView: AnyView(root))
         host.sizingOptions = [.minSize, .maxSize, .preferredContentSize]
-        let window = ProbeWindow.make(contentRect: NSRect(x: 0, y: 0, width: 580, height: 400),
+        let window = ProbeWindow.make(contentRect: NSRect(x: 0, y: 0, width: 780, height: 400),
                                       styleMask: [.titled, .closable, .fullSizeContentView],
                                       contentView: host)
         window.titlebarAppearsTransparent = true
@@ -72,22 +116,15 @@ final class PermissionGuideLayoutTests: XCTestCase {
         print("PermissionGuide snapshot: \(url.path) \(Int(host.bounds.width))×\(Int(host.bounds.height))")
     }
 
-    func testCommonCaseFitsCompactly() async throws {
-        for scheme in [ColorScheme.light, .dark] {
-            let (host, window) = try await layout(await model(everything: false), scheme: scheme)
-            defer { window.orderOut(nil) }
-            try snapshot(host, name: "permission-guide-common-\(scheme)")
-            XCTAssertLessThanOrEqual(window.frame.height, commonCaseLimit, "\(scheme)")
-            XCTAssertEqual(window.frame.width, 580, accuracy: 0.5)
-        }
-    }
-
-    func testWorstCaseStaysWellInsideSmallScreens() async throws {
-        for scheme in [ColorScheme.light, .dark] {
-            let (host, window) = try await layout(await model(everything: true), scheme: scheme)
-            defer { window.orderOut(nil) }
-            try snapshot(host, name: "permission-guide-worst-\(scheme)")
-            XCTAssertLessThanOrEqual(window.frame.height, worstCaseLimit, "\(scheme)")
+    func testEverySceneFitsSmallScreens() async throws {
+        for scene in Scene.allCases {
+            for scheme in [ColorScheme.light, .dark] {
+                let (host, window) = try await layout(scene, scheme: scheme)
+                defer { window.orderOut(nil) }
+                try snapshot(host, name: "permission-guide-\(scene.rawValue)-\(scheme)")
+                XCTAssertLessThanOrEqual(window.frame.height, scene == .first ? firstOpenLimit : worstCaseLimit, "\(scene) \(scheme)")
+                XCTAssertEqual(window.frame.width, 780, accuracy: 0.5)
+            }
         }
     }
 }

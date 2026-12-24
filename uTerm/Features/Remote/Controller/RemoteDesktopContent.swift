@@ -132,7 +132,7 @@ struct RemoteDesktopContent: View {
                     onPasteNote: { show($0) },
                     sendSystemShortcuts: sendSystemShortcuts,
                     onShortcutCaptureFailed: {
-                        show(String(localized: "发送 ⌘Tab 等系统快捷键，需在「系统设置 › 隐私与安全性 › 辅助功能」中允许 uTerm。"),
+                        show(String(localized: "发送 ⌘Tab 等系统快捷键，需在「系统设置 › 隐私与安全性 › \(SystemControlPermission.current.name)」中允许 uTerm。"),
                              seconds: 6)
                     },
                     onEscapeAction: { handleEscapeAction($0) },

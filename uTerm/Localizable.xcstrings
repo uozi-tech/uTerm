@@ -5835,7 +5835,114 @@
         }
       }
     },
+    "「%@」上的 uTerm 没有「%@」授权，键鼠留在这台 Mac。" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "لا يملك uTerm على «%1$@» إذن «%2$@»، لذا تبقى لوحة المفاتيح والماوس على جهاز Mac هذا."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "uTerm auf „%1$@“ hat keine %2$@-Berechtigung. Tastatur und Maus bleiben auf diesem Mac."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "uTerm on “%1$@” doesn’t have %2$@ permission. Your keyboard and mouse stay on this Mac."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "uTerm en «%1$@» no tiene permiso de %2$@. El teclado y el mouse se quedan en este Mac."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "uTerm sur « %1$@ » n’a pas l’autorisation %2$@. Le clavier et la souris restent sur ce Mac."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "uTerm su “%1$@” non ha il permesso %2$@. Tastiera e mouse restano su questo Mac."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "「%1$@」の uTerm に「%2$@」の許可がないため、キーボードとマウスはこの Mac に残ります。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "‘%1$@’의 uTerm에 ‘%2$@’ 권한이 없어 키보드와 마우스는 이 Mac에 그대로 있습니다."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "uTerm op ‘%1$@’ heeft geen toestemming voor %2$@. Toetsenbord en muis blijven op deze Mac."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "uTerm na „%1$@” nie ma uprawnienia %2$@. Klawiatura i mysz pozostają na tym Macu."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O uTerm em “%1$@” não tem permissão de %2$@. O teclado e o mouse permanecem neste Mac."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "У uTerm на «%1$@» нет разрешения «%2$@». Клавиатура и мышь остаются на этом Mac."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "uTerm på ”%1$@” saknar behörighet för %2$@. Tangentbord och mus stannar på den här Macen."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%1$@” üzerindeki uTerm'ün %2$@ izni yok. Klavye ve fare bu Mac'te kalıyor."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "uTerm на «%1$@» не має дозволу «%2$@». Клавіатура й миша залишаються на цьому Mac."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "uTerm trên “%1$@” chưa có quyền %2$@. Bàn phím và chuột vẫn ở máy Mac này."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "「%1$@」上的 uTerm 沒有「%2$@」授權，鍵盤滑鼠留在這台 Mac。"
+          }
+        }
+      }
+    },
     "「%@」上的 uTerm 没有「辅助功能」授权，键鼠留在这台 Mac。" : {
+      "extractionState" : "stale",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
@@ -17474,6 +17581,7 @@
       }
     },
     "%@ 在等验证身份。在它的「设置 › 远程控制 › 高级」中开启「允许远程解锁」并授予「辅助功能」权限后，可在此输入登录密码。" : {
+      "extractionState" : "stale",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
@@ -17575,6 +17683,112 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "%@ 正在等待驗證身分。在它的「設定 › 遠端控制 › 進階」中開啟「允許遠端解鎖」並授予「輔助使用」權限後，可在此輸入登入密碼。"
+          }
+        }
+      }
+    },
+    "%@ 在等验证身份。在它的「设置 › 远程控制 › 高级」中开启「允许远程解锁」并授予「键盘与鼠标」权限后，可在此输入登录密码。" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ بانتظار التحقق من الهوية. فعّل «السماح بفتح القفل عن بُعد» في الإعدادات › التحكم عن بُعد › متقدم على ذلك الـ Mac وامنح إذن «لوحة المفاتيح والماوس» لإدخال كلمة مرور تسجيل الدخول من هنا."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ wartet auf Authentifizierung. Aktiviere dort unter „Einstellungen › Fernsteuerung › Erweitert“ die Option „Remote-Entsperrung erlauben“ und erteile die Berechtigung „Tastatur und Maus“, um das Anmeldepasswort hier einzugeben."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ is waiting for authentication. Turn on “Allow Remote Unlock” in its Settings › Remote Control › Advanced and grant Keyboard and Mouse permission to enter the login password here."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ está esperando una autenticación. En ese Mac, activa “Permitir desbloqueo remoto” en Ajustes › Control remoto › Avanzado y concede el permiso de “Teclado y mouse” para introducir aquí su contraseña de inicio de sesión."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ attend une authentification. Sur ce Mac, activez « Autoriser le déverrouillage à distance » dans Réglages › Contrôle à distance › Avancé et accordez l’autorisation « Clavier et souris » pour saisir ici son mot de passe de session."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ è in attesa di autenticazione. Su quel Mac, attiva “Consenti sblocco remoto” in Impostazioni › Controllo remoto › Avanzate e concedi il permesso “Tastiera e mouse” per inserire qui la password di accesso."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ が認証を待っています。その Mac の「設定 › リモート操作 › 詳細」で「リモートでのロック解除を許可」をオンにし、「キーボードとマウス」のアクセス権を付与すると、ここでログインパスワードを入力できます。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@이(가) 인증을 기다리고 있습니다. 해당 Mac의 ‘설정 › 원격 제어 › 고급’에서 ‘원격 잠금 해제 허용’을 켜고 ‘키보드 및 마우스’ 권한을 부여하면 여기에서 로그인 암호를 입력할 수 있습니다."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ wacht op verificatie. Schakel op die Mac “Ontgrendelen op afstand toestaan” in via Instellingen › Bediening op afstand › Geavanceerd en verleen toestemming voor “Toetsenbord en muis” om hier het inlogwachtwoord in te voeren."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ oczekuje na uwierzytelnienie. Aby wpisywać stąd hasło logowania, włącz na nim „Zezwalaj na zdalne odblokowanie” w Ustawienia › Zdalne sterowanie › Zaawansowane i przyznaj uprawnienie „Klawiatura i mysz”."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ está aguardando autenticação. Nesse Mac, ative “Permitir desbloqueio remoto” em Ajustes › Controle remoto › Avançado e conceda a permissão de “Teclado e mouse” para digitar aqui a senha de início de sessão."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ ожидает аутентификации. Чтобы вводить пароль входа отсюда, включите на нём «Разрешить удалённую разблокировку» в разделе «Настройки › Удалённое управление › Дополнительно» и выдайте разрешение «Клавиатура и мышь»."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ väntar på autentisering. Slå på ”Tillåt fjärrupplåsning” i Inställningar › Fjärrstyrning › Avancerat på den Mac-datorn och ge behörighet för ”Tangentbord och mus” för att ange inloggningslösenordet här."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ kimlik doğrulama bekliyor. Oturum açma parolasını buradan girmek için o Mac'te Ayarlar › Uzaktan Kontrol › Gelişmiş bölümünde “Uzaktan Kilit Açmaya İzin Ver”i açın ve Klavye ve Fare izni verin."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ очікує автентифікації. Щоб вводити пароль входу звідси, увімкніть на ньому «Дозволити віддалене розблокування» в «Параметри › Віддалене керування › Додатково» та надайте дозвіл «Клавіатура і миша»."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ đang chờ xác thực. Để nhập mật khẩu đăng nhập từ đây, hãy bật “Cho phép mở khóa từ xa” trong Cài đặt › Điều khiển từ xa › Nâng cao trên máy đó và cấp quyền Bàn phím và chuột."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 正在等待驗證身分。在它的「設定 › 遠端控制 › 進階」中開啟「允許遠端解鎖」並授予「鍵盤與滑鼠」權限後，可在此輸入登入密碼。"
           }
         }
       }
@@ -18751,6 +18965,7 @@
       }
     },
     "%@ 已锁定。在它的「设置 › 远程控制 › 高级」中开启「允许远程解锁」并授予「辅助功能」权限后，可在此解锁。" : {
+      "extractionState" : "stale",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
@@ -18852,6 +19067,112 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "%@ 已鎖定。在它的「設定 › 遠端控制 › 進階」中開啟「允許遠端解鎖」並授予「輔助使用」權限後，可在此解鎖。"
+          }
+        }
+      }
+    },
+    "%@ 已锁定。在它的「设置 › 远程控制 › 高级」中开启「允许远程解锁」并授予「键盘与鼠标」权限后，可在此解锁。" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ مقفل. فعّل «السماح بفتح القفل عن بُعد» في الإعدادات › التحكم عن بُعد › متقدم على ذلك الـ Mac وامنح إذن «لوحة المفاتيح والماوس» لفتح قفله من هنا."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ ist gesperrt. Aktiviere dort unter „Einstellungen › Fernsteuerung › Erweitert“ die Option „Remote-Entsperrung erlauben“ und erteile die Berechtigung „Tastatur und Maus“, um ihn hier zu entsperren."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ is locked. Turn on “Allow Remote Unlock” in its Settings › Remote Control › Advanced and grant Keyboard and Mouse permission to unlock it here."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ está bloqueado. En ese Mac, activa “Permitir desbloqueo remoto” en Ajustes › Control remoto › Avanzado y concede el permiso de “Teclado y mouse” para desbloquearlo desde aquí."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ est verrouillé. Sur ce Mac, activez « Autoriser le déverrouillage à distance » dans Réglages › Contrôle à distance › Avancé et accordez l’autorisation « Clavier et souris » pour le déverrouiller ici."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ è bloccato. Su quel Mac, attiva “Consenti sblocco remoto” in Impostazioni › Controllo remoto › Avanzate e concedi il permesso “Tastiera e mouse” per sbloccarlo da qui."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ はロックされています。その Mac の「設定 › リモート操作 › 詳細」で「リモートでのロック解除を許可」をオンにし、「キーボードとマウス」のアクセス権を付与すると、ここでロックを解除できます。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@이(가) 잠겨 있습니다. 해당 Mac의 ‘설정 › 원격 제어 › 고급’에서 ‘원격 잠금 해제 허용’을 켜고 ‘키보드 및 마우스’ 권한을 부여하면 여기에서 잠금을 해제할 수 있습니다."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ is vergrendeld. Schakel op die Mac “Ontgrendelen op afstand toestaan” in via Instellingen › Bediening op afstand › Geavanceerd en verleen toestemming voor “Toetsenbord en muis” om hem hier te ontgrendelen."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ jest zablokowany. Aby odblokować go stąd, włącz na nim „Zezwalaj na zdalne odblokowanie” w Ustawienia › Zdalne sterowanie › Zaawansowane i przyznaj uprawnienie „Klawiatura i mysz”."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ está bloqueado. Nesse Mac, ative “Permitir desbloqueio remoto” em Ajustes › Controle remoto › Avançado e conceda a permissão de “Teclado e mouse” para desbloqueá-lo por aqui."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ заблокирован. Чтобы разблокировать его отсюда, включите на нём «Разрешить удалённую разблокировку» в разделе «Настройки › Удалённое управление › Дополнительно» и выдайте разрешение «Клавиатура и мышь»."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ är låst. Slå på ”Tillåt fjärrupplåsning” i Inställningar › Fjärrstyrning › Avancerat på den Mac-datorn och ge behörighet för ”Tangentbord och mus” för att låsa upp den här."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ kilitli. Kilidini buradan açmak için o Mac'te Ayarlar › Uzaktan Kontrol › Gelişmiş bölümünde “Uzaktan Kilit Açmaya İzin Ver”i açın ve Klavye ve Fare izni verin."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ заблоковано. Щоб розблокувати його звідси, увімкніть на ньому «Дозволити віддалене розблокування» в «Параметри › Віддалене керування › Додатково» та надайте дозвіл «Клавіатура і миша»."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ đã bị khóa. Để mở khóa từ đây, hãy bật “Cho phép mở khóa từ xa” trong Cài đặt › Điều khiển từ xa › Nâng cao trên máy đó và cấp quyền Bàn phím và chuột."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 已鎖定。在它的「設定 › 遠端控制 › 進階」中開啟「允許遠端解鎖」並授予「鍵盤與滑鼠」權限後，可在此解鎖。"
           }
         }
       }
@@ -19172,6 +19493,113 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "%@ 開始"
+          }
+        }
+      }
+    },
+    "%@ 技能" : {
+      "comment" : "AI 工具的 uTerm 技能，占位符是工具名",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "مهارات %@"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@-Skills"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ Skills"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Habilidades de %@"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Compétences %@"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Skill di %@"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ スキル"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 스킬"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@-skills"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Umiejętności %@"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Habilidades do %@"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Навыки %@"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Färdigheter för %@"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ Yetenekleri"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Навички %@"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kỹ năng %@"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 技能"
           }
         }
       }
@@ -71989,6 +72417,7 @@
       }
     },
     "Mac 与 iPhone / iPad 之间同步要用。连接局域网里的主机时，系统会以「uTerm 终端」的名义再问一次。" : {
+      "extractionState" : "stale",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
@@ -74640,6 +75069,7 @@
       }
     },
     "Mac 未授予「辅助功能」权限，仅可查看。在 Mac 的「设置 › 远程控制」中授权并重启 uTerm。" : {
+      "extractionState" : "stale",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
@@ -74741,6 +75171,112 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Mac 未授予「輔助使用」權限，僅可檢視。請在 Mac 的「設定 › 遠端控制」中授權並重新啟動 uTerm。"
+          }
+        }
+      }
+    },
+    "Mac 未授予「键盘与鼠标」权限，仅可查看。在 Mac 的「设置 › 远程控制」中授权。" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "لم يُمنح إذن «لوحة المفاتيح والماوس» على جهاز Mac، لذا يمكنك العرض فقط. امنحه الإذن من الإعدادات › التحكم عن بُعد على جهاز Mac."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Auf dem Mac fehlt die Berechtigung „Tastatur und Maus“, daher ist nur die Ansicht möglich. Erteile sie auf dem Mac unter „Einstellungen › Fernsteuerung“."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The Mac hasn’t granted Keyboard and Mouse permission, so you can only view. Grant it in Settings › Remote Control on the Mac."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "El Mac no ha concedido el permiso de “Teclado y mouse”, así que solo puedes ver. Concédelo en el Mac en Ajustes › Control remoto."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Le Mac n’a pas accordé l’autorisation « Clavier et souris » ; vous pouvez uniquement afficher l’écran. Accordez-la sur le Mac dans Réglages › Contrôle à distance."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Il Mac non ha concesso l’autorizzazione “Tastiera e mouse”, quindi puoi solo visualizzare. Concedila sul Mac in Impostazioni › Controllo remoto."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mac で「キーボードとマウス」のアクセス権が付与されていないため、表示のみ可能です。Mac の「設定 › リモート操作」で許可してください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mac에서 ‘키보드 및 마우스’ 권한이 부여되지 않아 보기만 할 수 있습니다. Mac의 ‘설정 › 원격 제어’에서 권한을 부여하십시오."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "De Mac heeft geen toestemming voor “Toetsenbord en muis” gegeven, dus je kunt alleen kijken. Verleen deze op de Mac via Instellingen › Bediening op afstand."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Na Macu nie przyznano uprawnienia „Klawiatura i mysz”, dostępny jest tylko podgląd. Przyznaj je na Macu w Ustawienia › Zdalne sterowanie."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O Mac não concedeu a permissão de “Teclado e mouse”, então você só pode visualizar. Conceda-a no Mac em Ajustes › Controle remoto."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "На Mac не выдано разрешение «Клавиатура и мышь», доступен только просмотр. Предоставьте его на Mac в разделе «Настройки › Удалённое управление»."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mac-datorn har inte gett behörighet för ”Tangentbord och mus”, så du kan bara visa. Bevilja den på Mac-datorn i Inställningar › Fjärrstyrning."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mac'te Klavye ve Fare izni verilmediğinden yalnızca görüntüleme yapılabilir. Mac'te Ayarlar › Uzaktan Kontrol bölümünden izin verin."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "На Mac не надано дозвіл «Клавіатура і миша», доступний лише перегляд. Надайте його на Mac у «Параметри › Віддалене керування»."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mac chưa cấp quyền “Bàn phím và chuột”, chỉ có thể xem. Hãy cấp quyền trong Cài đặt › Điều khiển từ xa trên Mac."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mac 未授予「鍵盤與滑鼠」權限，僅可檢視。請在 Mac 的「設定 › 遠端控制」中授權。"
           }
         }
       }
@@ -76444,6 +76980,7 @@
       }
     },
     "macOS 会定期要求重新确认。" : {
+      "extractionState" : "stale",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
@@ -87237,7 +87774,114 @@
         }
       }
     },
+    "uTerm 没有「%@」授权，不能用这台 Mac 的键鼠操作「%@」。" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "لا يملك uTerm إذن «%1$@»، لذا لا يمكن للوحة مفاتيح جهاز Mac هذا وماوسه التحكم في «%2$@»."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "uTerm hat keine %1$@-Berechtigung, daher können Tastatur und Maus dieses Mac „%2$@“ nicht steuern."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "uTerm doesn’t have %1$@ permission, so this Mac’s keyboard and mouse can’t control “%2$@”."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "uTerm no tiene permiso de %1$@, así que el teclado y el mouse de este Mac no pueden controlar «%2$@»."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "uTerm n’a pas l’autorisation %1$@ ; le clavier et la souris de ce Mac ne peuvent pas contrôler « %2$@ »."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "uTerm non ha il permesso %1$@, quindi tastiera e mouse di questo Mac non possono controllare “%2$@”."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "uTerm に「%1$@」の許可がないため、この Mac のキーボードとマウスで「%2$@」を操作できません。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "uTerm에 ‘%1$@’ 권한이 없어 이 Mac의 키보드와 마우스로 ‘%2$@’을(를) 조작할 수 없습니다."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "uTerm heeft geen toestemming voor %1$@, dus het toetsenbord en de muis van deze Mac kunnen ‘%2$@’ niet bedienen."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "uTerm nie ma uprawnienia %1$@, więc klawiatura i mysz tego Maca nie mogą sterować „%2$@”."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O uTerm não tem permissão de %1$@, então o teclado e o mouse deste Mac não podem controlar “%2$@”."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "У uTerm нет разрешения «%1$@», поэтому клавиатура и мышь этого Mac не могут управлять «%2$@»."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "uTerm saknar behörighet för %1$@, så den här Macens tangentbord och mus kan inte styra ”%2$@”."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "uTerm'ün %1$@ izni olmadığından bu Mac'in klavyesi ve faresi “%2$@” aygıtını kontrol edemiyor."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "uTerm не має дозволу «%1$@», тому клавіатура й миша цього Mac не можуть керувати «%2$@»."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "uTerm chưa có quyền %1$@ nên bàn phím và chuột của máy Mac này không thể điều khiển “%2$@”."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "uTerm 沒有「%1$@」授權，不能用這台 Mac 的鍵盤滑鼠操作「%2$@」。"
+          }
+        }
+      }
+    },
     "uTerm 没有「辅助功能」授权，不能用这台 Mac 的键鼠操作「%@」。" : {
+      "extractionState" : "stale",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
@@ -97131,6 +97775,112 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "不指定"
+          }
+        }
+      }
+    },
+    "不授权时只能查看，不能操作" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "بدون هذا الإذن يمكن العرض فقط دون التحكم"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ohne diese Berechtigung ist nur Ansehen möglich, kein Steuern"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Without this, devices can view but not control"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sin este permiso solo se puede ver, no controlar"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sans cette autorisation, affichage seul, sans contrôle"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Senza questo permesso si può solo vedere, non controllare"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "許可しない場合は表示のみで、操作はできません"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "허용하지 않으면 보기만 가능하고 제어할 수 없습니다"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zonder deze machtiging is alleen bekijken mogelijk, niet bedienen"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bez tego uprawnienia można tylko oglądać, bez sterowania"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sem essa permissão, só é possível ver, não controlar"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Без этого разрешения можно только смотреть, но не управлять"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Utan behörigheten går det bara att titta, inte styra"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "İzin verilmezse yalnızca görüntülenebilir, kontrol edilemez"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Без цього дозволу можна лише переглядати, але не керувати"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nếu không cấp quyền, thiết bị chỉ xem được chứ không điều khiển được"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "不授權時只能查看，不能操作"
           }
         }
       }
@@ -114271,6 +115021,112 @@
         }
       }
     },
+    "以后从菜单「uTerm › 授权引导…」随时回来。" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يمكنك العودة في أي وقت من القائمة «uTerm › دليل الأذونات…»."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Du kannst jederzeit über das Menü „uTerm › Berechtigungsanleitung…“ zurückkehren."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Come back anytime from the uTerm › Permissions Guide… menu."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vuelve cuando quieras desde el menú uTerm › Guía de permisos…."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Revenez à tout moment depuis le menu « uTerm › Guide d’autorisations… »."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Torna in qualsiasi momento dal menu «uTerm › Guida ai permessi…»."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "あとでメニューの「uTerm › アクセス権ガイド…」からいつでも戻れます。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "나중에 메뉴의 ‘uTerm › 접근 권한 안내…’에서 언제든지 돌아올 수 있습니다."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Je kunt altijd terugkeren via het menu uTerm › Machtigingsgids…."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Możesz wrócić w dowolnym momencie z menu uTerm › Przewodnik uprawnień…"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Volte a qualquer momento pelo menu uTerm › Guia de permissões…."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Вернуться можно в любой момент через меню uTerm › Настройка разрешений…"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kom tillbaka när som helst via menyn uTerm › Behörighetsguide…."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "İstediğiniz zaman “uTerm › İzin Rehberi…” menüsünden geri dönebilirsiniz."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Повернутися можна будь-коли через меню uTerm › Посібник із дозволів…."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Quay lại bất cứ lúc nào từ menu “uTerm › Hướng dẫn cấp quyền…”."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "以後從選單「uTerm › 授權引導…」隨時回來。"
+          }
+        }
+      }
+    },
     "以独立 App 投射（Dock / ⌘Tab）" : {
       "localizations" : {
         "ar" : {
@@ -117460,6 +118316,7 @@
       }
     },
     "你已打开「登录后在后台启动」，还需要系统批准。" : {
+      "extractionState" : "stale",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
@@ -140490,112 +141347,6 @@
         }
       }
     },
-    "插件版本过旧或未通过校验，请更新" : {
-      "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "الملحق قديم أو فشل التحقق منه؛ يُرجى التحديث"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Plug-in ist veraltet oder nicht verifiziert – bitte aktualisieren"
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Plug-in is outdated or failed verification; please update"
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "El plugin está desactualizado o no superó la verificación; actualízalo"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Le module est obsolète ou non vérifié ; veuillez le mettre à jour"
-          }
-        },
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Il plugin è obsoleto o non verificato; aggiornalo"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "プラグインが古いか検証に失敗しました。更新してください"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "플러그인 버전이 오래되었거나 검증에 실패했습니다. 업데이트하세요"
-          }
-        },
-        "nl" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Plug-in is verouderd of verificatie is mislukt; werk bij"
-          }
-        },
-        "pl" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Wtyczka jest nieaktualna lub nie przeszła weryfikacji; zaktualizuj ją"
-          }
-        },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "O plug-in está desatualizado ou falhou na verificação; atualize"
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Плагин устарел или не прошёл проверку — обновите его"
-          }
-        },
-        "sv" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Insticksprogrammet är föråldrat eller kunde inte verifieras – uppdatera"
-          }
-        },
-        "tr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Eklenti güncel değil veya doğrulanamadı; lütfen güncelleyin"
-          }
-        },
-        "uk" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Плагін застарів або не пройшов перевірку — оновіть його"
-          }
-        },
-        "vi" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Plug-in đã cũ hoặc chưa được xác minh; hãy cập nhật"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "外掛程式版本過舊或未通過驗證，請更新"
-          }
-        }
-      }
-    },
     "最后一次输出" : {
       "comment" : "用量明细：最后一次回答输出了多少 token",
       "localizations" : {
@@ -155790,6 +156541,113 @@
         }
       }
     },
+    "去授权" : {
+      "comment" : "授权引导：开始给一项系统授权的按钮",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "السماح…"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Erlauben …"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Allow…"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Permitir…"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Autoriser…"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Consenti…"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "許可する…"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "허용하기…"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sta toe…"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zezwól…"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Permitir…"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Разрешить…"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tillåt…"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "İzin Ver…"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Дозволити…"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cấp quyền…"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "去授權"
+          }
+        }
+      }
+    },
     "发消息" : {
       "comment" : "对话记录：工具调用——给子代理发消息",
       "localizations" : {
@@ -156110,7 +156968,114 @@
         }
       }
     },
+    "发送 ⌘Tab 等系统快捷键，需在「系统设置 › 隐私与安全性 › %@」中允许 uTerm。" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "لإرسال اختصارات النظام مثل ⌘Tab، اسمح لـ uTerm في إعدادات النظام › الخصوصية والأمان › %@."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Um Systemkurzbefehle wie ⌘Tab zu senden, erlaube uTerm unter „Systemeinstellungen › Datenschutz & Sicherheit › %@“."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "To send system shortcuts like ⌘Tab, allow uTerm in System Settings › Privacy & Security › %@."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Para enviar atajos del sistema como ⌘Tab, permite uTerm en Ajustes del Sistema › Privacidad y seguridad › %@."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pour envoyer des raccourcis système comme ⌘Tab, autorisez uTerm dans Réglages Système › Confidentialité et sécurité › %@."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Per inviare scorciatoie di sistema come ⌘Tab, consenti uTerm in Impostazioni di Sistema › Privacy e sicurezza › %@."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "⌘Tab などのシステムショートカットを送信するには、「システム設定 › プライバシーとセキュリティ › %@」で uTerm を許可してください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "⌘Tab 등의 시스템 단축키를 보내려면 ‘시스템 설정 › 개인정보 보호 및 보안 › %@’에서 uTerm을 허용하십시오."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sta uTerm toe in Systeeminstellingen › Privacy en beveiliging › %@ om systeemsneltoetsen zoals ⌘Tab te sturen."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aby wysyłać skróty systemowe, takie jak ⌘Tab, zezwól aplikacji uTerm w Ustawienia systemowe › Prywatność i ochrona › %@."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Para enviar atalhos do sistema como ⌘Tab, permita o uTerm em Ajustes do Sistema › Privacidade e Segurança › %@."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Чтобы отправлять системные сочетания вроде ⌘Tab, разрешите uTerm в разделе «Системные настройки › Конфиденциальность и безопасность › %@»."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tillåt uTerm i Systeminställningar › Integritet och säkerhet › %@ för att skicka systemkortkommandon som ⌘Tab."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "⌘Tab gibi sistem kısayollarını göndermek için Sistem Ayarları › Gizlilik ve Güvenlik › %@ bölümünden uTerm'e izin verin."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Щоб надсилати системні скорочення на кшталт ⌘Tab, дозвольте uTerm у «Системні параметри › Приватність і безпека › %@»."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Để gửi các phím tắt hệ thống như ⌘Tab, hãy cho phép uTerm trong Cài đặt hệ thống › Quyền riêng tư & Bảo mật › %@."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "傳送 ⌘Tab 等系統快速鍵，需在「系統設定 › 隱私權與安全性 › %@」中允許 uTerm。"
+          }
+        }
+      }
+    },
     "发送 ⌘Tab 等系统快捷键，需在「系统设置 › 隐私与安全性 › 辅助功能」中允许 uTerm。" : {
+      "extractionState" : "stale",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
@@ -159408,6 +160373,112 @@
         }
       }
     },
+    "只授权了部分 App，还不能操作整台 Mac" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تم السماح ببعض التطبيقات فقط، لذا لا يمكن التحكم في جهاز Mac بالكامل بعد"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nur einige Apps sind erlaubt. Der gesamte Mac lässt sich noch nicht steuern"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Only some apps are allowed, so the whole Mac can’t be controlled yet"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Solo se permitieron algunas apps; aún no se puede controlar toda la Mac"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Seules certaines apps sont autorisées : le Mac entier ne peut pas encore être contrôlé"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sono consentite solo alcune app: non è ancora possibile controllare tutto il Mac"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "一部のアプリしか許可されていないため、Mac 全体は操作できません"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "일부 앱만 허용되어 아직 Mac 전체를 제어할 수 없습니다"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Slechts enkele apps zijn toegestaan; de hele Mac kan nog niet worden bediend"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zezwolono tylko na niektóre aplikacje, więc nie można jeszcze sterować całym Makiem"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Só alguns apps foram permitidos; ainda não é possível controlar o Mac inteiro"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Разрешены только некоторые приложения, управлять всем Mac пока нельзя"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bara vissa appar är tillåtna, så hela datorn kan inte styras än"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Yalnızca bazı uygulamalara izin verildi; Mac’in tamamı henüz kontrol edilemiyor"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Дозволено лише деякі програми, тому керувати всім Mac ще не можна"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mới chỉ cho phép một số ứng dụng nên chưa thể điều khiển toàn bộ máy Mac"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "只授權了部分 App，還不能操作整台 Mac"
+          }
+        }
+      }
+    },
     "只搜命令行会话里你说的话、Claude 的回答和工具调用的摘要，不搜思考和工具结果。" : {
       "localizations" : {
         "ar" : {
@@ -160050,6 +161121,7 @@
       }
     },
     "只有让手机查看或操作这台 Mac 时才需要" : {
+      "extractionState" : "stale",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
@@ -160503,7 +161575,114 @@
         }
       }
     },
+    "只能查看（没有「%@」授权）" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "عرض فقط (لا يوجد إذن «%@»)"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nur Anzeige (keine %@-Berechtigung)"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "View only (no %@ permission)"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Solo ver (sin permiso de %@)"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Affichage seul (autorisation %@ manquante)"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Solo visualizzazione (permesso %@ mancante)"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "表示のみ（「%@」の許可なし）"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "보기만 가능(‘%@’ 권한 없음)"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Alleen bekijken (geen toestemming voor %@)"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tylko podgląd (brak uprawnienia %@)"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Somente visualização (sem permissão de %@)"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Только просмотр (нет доступа к «%@»)"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Endast visning (saknar behörighet för %@)"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Yalnızca görüntüleme (%@ izni yok)"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Лише перегляд (немає дозволу «%@»)"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chỉ xem (chưa cấp quyền %@)"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "只能查看（沒有「%@」授權）"
+          }
+        }
+      }
+    },
     "只能查看（没有「辅助功能」授权）" : {
+      "extractionState" : "stale",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
@@ -167947,6 +169126,7 @@
     },
     "后台登录项" : {
       "comment" : "系统权限名称",
+      "extractionState" : "stale",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
@@ -169671,6 +170851,113 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "啟動、更新"
+          }
+        }
+      }
+    },
+    "启动与安全" : {
+      "comment" : "授权引导分组",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "بدء التشغيل والأمان"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Start & Sicherheit"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Startup & Security"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Inicio y seguridad"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Démarrage et sécurité"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Avvio e sicurezza"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "起動とセキュリティ"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "시작 및 보안"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Opstarten en beveiliging"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Uruchamianie i bezpieczeństwo"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Inicialização e segurança"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Запуск и безопасность"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Start och säkerhet"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Başlangıç ve Güvenlik"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Запуск і безпека"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Khởi động & bảo mật"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "啟動與安全性"
           }
         }
       }
@@ -172359,6 +173646,7 @@
       }
     },
     "命令执行完毕或程序等待输入时，即使标签页不在前台也能通知你。" : {
+      "extractionState" : "stale",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
@@ -172460,6 +173748,112 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "指令執行完畢或程式等待輸入時，即使分頁不在前景也能通知你。"
+          }
+        }
+      }
+    },
+    "命令执行完毕或等待输入时提醒你" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ينبهك عند انتهاء أمر أو انتظاره إدخالًا"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Benachrichtigt dich, wenn ein Befehl fertig ist oder auf Eingaben wartet"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Alerts you when a command finishes or is waiting for input"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Te avisa cuando un comando finaliza o espera entrada"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vous avertit lorsqu’une commande est terminée ou attend une saisie"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ti avvisa quando un comando termina o attende un input"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "コマンドの完了時や入力待ちのときに通知します"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "명령이 끝나거나 입력을 기다릴 때 알려 줍니다"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Meldt wanneer een opdracht klaar is of op invoer wacht"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Powiadamia, gdy polecenie się zakończy lub czeka na dane"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Avisa quando um comando termina ou aguarda entrada"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Сообщает, когда команда завершилась или ждёт ввода"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Meddelar dig när ett kommando är klart eller väntar på indata"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bir komut bittiğinde veya giriş beklediğinde sizi uyarır"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Сповіщає, коли команда завершилася або очікує вводу"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nhắc bạn khi lệnh chạy xong hoặc đang chờ nhập liệu"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "指令執行完畢或等待輸入時提醒你"
           }
         }
       }
@@ -172672,6 +174066,113 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "指令沒跑完工作階段就中斷了（遠端結束或網路中斷），沒有結束代碼"
+          }
+        }
+      }
+    },
+    "命令行与 AI" : {
+      "comment" : "授权引导分组",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "سطر الأوامر وAI"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Befehlszeile & KI"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Command Line & AI"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Línea de comandos e IA"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ligne de commande et IA"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Riga di comando e AI"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "コマンドラインと AI"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "명령줄 및 AI"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Opdrachtregel en AI"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wiersz poleceń i AI"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Linha de comando e IA"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Командная строка и ИИ"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kommandorad och AI"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Komut Satırı ve AI"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Командний рядок і ШІ"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dòng lệnh & AI"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "命令列與 AI"
           }
         }
       }
@@ -180679,6 +182180,7 @@
       }
     },
     "在「系统设置」里打开「屏幕录制」或「辅助功能」后，要重新启动 uTerm 才生效。" : {
+      "extractionState" : "stale",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
@@ -184266,6 +185768,218 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "在登入同一個 iCloud 帳號的 Mac 上打開「遠端控制」，或掃描 Mac 上的 QR 碼"
+          }
+        }
+      }
+    },
+    "在系统设置里打开「uTerm 远程控制」，再回到这里。" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "فعّل «التحكم عن بُعد uTerm» في إعدادات النظام ثم عُد إلى هنا."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aktiviere „uTerm Fernsteuerung“ in den Systemeinstellungen und kehre dann hierher zurück."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Turn on “uTerm Remote Control” in System Settings, then come back here."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Activa “Control remoto uTerm” en Configuración del Sistema y vuelve aquí."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Activez « Contrôle à distance uTerm » dans Réglages Système, puis revenez ici."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Attiva «Controllo remoto uTerm» in Impostazioni di Sistema, poi torna qui."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "「システム設定」で「uTerm リモート操作」をオンにしてから、ここに戻ってください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "시스템 설정에서 ‘uTerm 원격 제어’ 항목을 켠 다음 여기로 돌아오세요."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Schakel “uTerm Bediening op afstand” in bij Systeeminstellingen en kom dan hier terug."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Włącz „Zdalne sterowanie uTerm” w Ustawieniach systemowych, a potem wróć tutaj."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ative “Controle remoto uTerm” nos Ajustes do Sistema e volte aqui."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Включите «Удалённое управление uTerm» в Системных настройках и вернитесь сюда."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Slå på ”uTerm Fjärrstyrning” i Systeminställningar och kom sedan tillbaka hit."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sistem Ayarları’nda “uTerm Uzaktan Kontrol” seçeneğini açın, ardından buraya dönün."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Увімкніть «Віддалене керування uTerm» у «Системних параметрах» і поверніться сюди."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bật “Điều khiển từ xa uTerm” trong Cài đặt hệ thống rồi quay lại đây."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在系統設定裡開啟「uTerm 遠端控制」，再回到這裡。"
+          }
+        }
+      }
+    },
+    "在系统设置里打开「uTerm」，再回到这里。" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "فعّل «uTerm» في إعدادات النظام ثم عُد إلى هنا."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aktiviere „uTerm“ in den Systemeinstellungen und kehre dann hierher zurück."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Turn on “uTerm” in System Settings, then come back here."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Activa “uTerm” en Configuración del Sistema y vuelve aquí."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Activez « uTerm » dans Réglages Système, puis revenez ici."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Attiva «uTerm» in Impostazioni di Sistema, poi torna qui."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "「システム設定」で「uTerm」をオンにしてから、ここに戻ってください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "시스템 설정에서 ‘uTerm’ 항목을 켠 다음 여기로 돌아오세요."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Schakel “uTerm” in bij Systeeminstellingen en kom dan hier terug."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Włącz „uTerm” w Ustawieniach systemowych, a potem wróć tutaj."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ative “uTerm” nos Ajustes do Sistema e volte aqui."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Включите «uTerm» в Системных настройках и вернитесь сюда."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Slå på ”uTerm” i Systeminställningar och kom sedan tillbaka hit."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sistem Ayarları’nda “uTerm” seçeneğini açın, ardından buraya dönün."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Увімкніть «uTerm» у «Системних параметрах» і поверніться сюди."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bật “uTerm” trong Cài đặt hệ thống rồi quay lại đây."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在系統設定裡開啟「uTerm」，再回到這裡。"
           }
         }
       }
@@ -206068,6 +207782,7 @@
       }
     },
     "局域网同步、用手机远程控制这台 Mac 都要用到。" : {
+      "extractionState" : "stale",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
@@ -206169,6 +207884,112 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "區域網路同步、用手機遠端控制這台 Mac 都需要用到。"
+          }
+        }
+      }
+    },
+    "局域网同步与远程控制要用到" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "مطلوب للمزامنة عبر الشبكة المحلية والتحكم عن بُعد"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Erforderlich für Synchronisierung im lokalen Netzwerk und Fernsteuerung"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Needed for local network sync and remote control"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Necesario para la sincronización en red local y el control remoto"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nécessaire pour la synchronisation locale et le contrôle à distance"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Necessario per la sincronizzazione locale e il controllo remoto"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ローカルネットワークでの同期とリモート操作に必要です"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "로컬 네트워크 동기화와 원격 제어에 필요합니다"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nodig voor synchronisatie via het lokale netwerk en bediening op afstand"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wymagane do synchronizacji w sieci lokalnej i zdalnego sterowania"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Necessário para sincronização na rede local e controle remoto"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Нужно для синхронизации по локальной сети и удалённого управления"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Krävs för synkronisering via lokalt nätverk och fjärrstyrning"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Yerel ağ eşzamanlaması ve uzaktan kontrol için gereklidir"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Потрібно для синхронізації в локальній мережі та віддаленого керування"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cần cho đồng bộ qua mạng cục bộ và điều khiển từ xa"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "區域網路同步與遠端控制需要用到"
           }
         }
       }
@@ -217347,6 +219168,7 @@
       }
     },
     "已就绪 %lld / %lld" : {
+      "extractionState" : "stale",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
@@ -223520,6 +225342,112 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "已貼上到主控台的終端機，還沒送出"
+          }
+        }
+      }
+    },
+    "已经打开了，状态还没变？重新启动 uTerm 后生效。" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "فعّلته بالفعل ولم تتغير الحالة؟ أعد تشغيل uTerm حتى يسري التغيير."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Schon aktiviert, aber der Status ändert sich nicht? Starte uTerm neu, damit es wirksam wird."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Already turned it on but the status hasn’t changed? Restart uTerm for it to take effect."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "¿Ya lo activaste y el estado no cambia? Reinicia uTerm para que surta efecto."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Déjà activé, mais l’état n’a pas changé ? Redémarrez uTerm pour que cela prenne effet."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "L’hai già attivato ma lo stato non cambia? Riavvia uTerm per renderlo effettivo."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "オンにしたのに状態が変わらない場合は、uTerm を再起動すると有効になります。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이미 켰는데 상태가 바뀌지 않나요? uTerm을 다시 시작하면 적용됩니다."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Al ingeschakeld, maar de status verandert niet? Start uTerm opnieuw op om het te activeren."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Już włączone, a stan się nie zmienił? Uruchom ponownie uTerm, aby zmiana zaczęła działać."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Já ativou e o status não mudou? Reinicie o uTerm para que entre em vigor."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Уже включили, но состояние не изменилось? Перезапустите uTerm, чтобы изменение вступило в силу."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Redan påslaget men statusen har inte ändrats? Starta om uTerm så börjar det gälla."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zaten açtınız ama durum değişmedi mi? Geçerli olması için uTerm’i yeniden başlatın."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Уже ввімкнули, але стан не змінився? Перезапустіть uTerm, щоб зміна набула чинності."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Đã bật nhưng trạng thái chưa đổi? Hãy khởi động lại uTerm để áp dụng."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已經開啟了，狀態還沒變？重新啟動 uTerm 後生效。"
           }
         }
       }
@@ -245267,6 +247195,112 @@
         }
       }
     },
+    "打开后再列出它需要的授权" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "فعّل هذا الخيار لعرض الأذونات المطلوبة"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Einschalten, um die benötigten Berechtigungen anzuzeigen"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Turn this on to see the permissions it needs"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Actívalo para ver los permisos que necesita"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Activez cette option pour voir les autorisations nécessaires"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Attiva per vedere i permessi necessari"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "オンにすると、必要な許可が表示されます"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "켜면 필요한 권한이 표시됩니다"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Schakel in om de benodigde machtigingen te zien"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Włącz, aby zobaczyć wymagane uprawnienia"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ative para ver as permissões necessárias"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Включите, чтобы увидеть нужные разрешения"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Slå på för att se vilka behörigheter som behövs"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gerekli izinleri görmek için açın"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Увімкніть, щоб побачити потрібні дозволи"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bật để xem các quyền cần thiết"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "打開後再列出它需要的授權"
+          }
+        }
+      }
+    },
     "打开声音" : {
       "localizations" : {
         "ar" : {
@@ -245799,6 +247833,7 @@
       }
     },
     "打开授权引导" : {
+      "extractionState" : "stale",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
@@ -258378,6 +260413,7 @@
       }
     },
     "授权后需重启 uTerm" : {
+      "extractionState" : "stale",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
@@ -262241,6 +264277,7 @@
       }
     },
     "控制鼠标和键盘" : {
+      "extractionState" : "stale",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
@@ -262561,6 +264598,7 @@
       }
     },
     "控制鼠标和键盘。在系统设置中打开「uTerm 远程控制」" : {
+      "extractionState" : "stale",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
@@ -263541,6 +265579,112 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "提問"
+          }
+        }
+      }
+    },
+    "插件版本过旧或未通过校验，请更新" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "الملحق قديم أو فشل التحقق منه؛ يُرجى التحديث"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Plug-in ist veraltet oder nicht verifiziert – bitte aktualisieren"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Plug-in is outdated or failed verification; please update"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "El plugin está desactualizado o no superó la verificación; actualízalo"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Le module est obsolète ou non vérifié ; veuillez le mettre à jour"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Il plugin è obsoleto o non verificato; aggiornalo"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "プラグインが古いか検証に失敗しました。更新してください"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "플러그인 버전이 오래되었거나 검증에 실패했습니다. 업데이트하세요"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Plug-in is verouderd of verificatie is mislukt; werk bij"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wtyczka jest nieaktualna lub nie przeszła weryfikacji; zaktualizuj ją"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O plug-in está desatualizado ou falhou na verificação; atualize"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Плагин устарел или не прошёл проверку — обновите его"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Insticksprogrammet är föråldrat eller kunde inte verifieras – uppdatera"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Eklenti güncel değil veya doğrulanamadı; lütfen güncelleyin"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Плагін застарів або не пройшов перевірку — оновіть його"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Plug-in đã cũ hoặc chưa được xác minh; hãy cập nhật"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "外掛程式版本過舊或未通過驗證，請更新"
           }
         }
       }
@@ -297882,6 +300026,112 @@
         }
       }
     },
+    "有设备正在连接，断开后再回到这里，状态会更新。" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "هناك جهاز متصل. عُد إلى هنا بعد انقطاع اتصاله وستُحدَّث الحالة."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ein Gerät ist verbunden. Kehre nach dem Trennen hierher zurück, dann wird der Status aktualisiert."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A device is connected. Come back here after it disconnects and the status will update."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hay un dispositivo conectado. Vuelve aquí cuando se desconecte y el estado se actualizará."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Un appareil est connecté. Revenez ici après sa déconnexion et l’état sera mis à jour."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Un dispositivo è connesso. Torna qui dopo la disconnessione e lo stato si aggiornerà."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "デバイスが接続中です。切断後にここへ戻ると、状態が更新されます。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "기기가 연결되어 있습니다. 연결이 끊긴 후 여기로 돌아오면 상태가 업데이트됩니다."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Er is een apparaat verbonden. Kom hier terug nadat de verbinding is verbroken, dan wordt de status bijgewerkt."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Urządzenie jest połączone. Wróć tutaj po jego rozłączeniu, a stan się zaktualizuje."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Há um dispositivo conectado. Volte aqui depois que ele se desconectar e o status será atualizado."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Подключено устройство. Вернитесь сюда после его отключения, и состояние обновится."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "En enhet är ansluten. Kom tillbaka hit när den har kopplats från så uppdateras statusen."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bağlı bir aygıt var. Bağlantısı kesildikten sonra buraya dönün, durum güncellenir."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Підключено пристрій. Поверніться сюди після його від’єднання, і стан оновиться."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Có thiết bị đang kết nối. Hãy quay lại đây sau khi thiết bị ngắt kết nối, trạng thái sẽ được cập nhật."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "有裝置正在連線，中斷後再回到這裡，狀態會更新。"
+          }
+        }
+      }
+    },
     "服务器" : {
       "localizations" : {
         "ar" : {
@@ -300005,6 +302255,7 @@
     },
     "未允许" : {
       "comment" : "权限状态",
+      "extractionState" : "stale",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
@@ -305107,6 +307358,7 @@
     },
     "未询问" : {
       "comment" : "权限状态：还没问过用户",
+      "extractionState" : "stale",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
@@ -344160,6 +346412,112 @@
         }
       }
     },
+    "点「允许系统与 App 保护覆盖」，输入密码" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "انقر على «السماح بتجاوز حمايات النظام والتطبيقات» وأدخل كلمة السر"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Auf „Umgehen der Schutzfunktionen für System und Apps erlauben“ klicken und dein Passwort eingeben"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Click “Allow System & App Protection Override” and enter your password"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Haz clic en “Permitir anular las protecciones del sistema y las apps” e ingresa tu contraseña"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cliquez sur « Permettre d’ignorer les protections du système et des apps » et saisissez votre mot de passe"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fai clic su «Consenti di ignorare le protezioni di sistema e app» e inserisci la password"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "「システムとアプリの保護の上書きを許可」をクリックし、パスワードを入力"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "‘시스템 및 앱 보호 기능 오버라이드’ 허용’ 항목을 클릭하고 암호 입력"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Klik op “Sta 'Opheffing systeem- en appbeveiliging' toe” en voer je wachtwoord in"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kliknij „Pozwól na obchodzenie ochrony systemowej i aplikacji” i wpisz hasło"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Clique em “Permitir Anulação da Proteção do Sistema e dos Apps” e digite sua senha"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Нажмите «Разрешить обход защиты системы и приложений» и введите пароль"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Klicka på ”Tillåt förbigång av skydd för system och appar” och ange ditt lösenord"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“Sistem ve Uygulama Korumasını Geçersiz Kılma’ya İzin Ver” seçeneğini tıklayıp parolanızı girin"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Клацніть «Дозволити обхід захисту системи та програм» і введіть пароль"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bấm “Cho phép Ghi đè biện pháp bảo vệ hệ thống & ứng dụng” và nhập mật khẩu"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "按「允許覆蓋系統與App防護」，輸入密碼"
+          }
+        }
+      }
+    },
     "点「新建」选一台主机，添加第一条转发规则。" : {
       "localizations" : {
         "ar" : {
@@ -344262,6 +346620,324 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "點選「新增」並選一台主機，加入第一條轉送規則。"
+          }
+        }
+      }
+    },
+    "点「添加」（+），选「uTerm 远程控制」" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "انقر على إضافة (+) واختر «التحكم عن بُعد uTerm»"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Auf „Hinzufügen“ (+) klicken und „uTerm Fernsteuerung“ auswählen"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Click Add (+) and choose “uTerm Remote Control”"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Haz clic en Agregar (+) y elige “Control remoto uTerm”"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cliquez sur Ajouter (+) et choisissez « Contrôle à distance uTerm »"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fai clic su Aggiungi (+) e scegli «Controllo remoto uTerm»"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "「追加」（+）をクリックし、「uTerm リモート操作」を選択"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "추가(+)를 클릭하고 ‘uTerm 원격 제어’ 선택"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Klik op Voeg toe (+) en kies “uTerm Bediening op afstand”"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kliknij Dodaj (+) i wybierz „Zdalne sterowanie uTerm”"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Clique em Adicionar (+) e escolha “Controle remoto uTerm”"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Нажмите «Добавить» (+) и выберите «Удалённое управление uTerm»"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Klicka på Lägg till (+) och välj ”uTerm Fjärrstyrning”"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ekle (+) düğmesini tıklayıp “uTerm Uzaktan Kontrol” öğesini seçin"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Клацніть «Додати» (+) і виберіть «Віддалене керування uTerm»"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bấm Thêm (+) và chọn “Điều khiển từ xa uTerm”"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "按「加入」（+），選擇「uTerm 遠端控制」"
+          }
+        }
+      }
+    },
+    "点「添加」（+），重新选「uTerm 远程控制」" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "انقر على إضافة (+) واختر «التحكم عن بُعد uTerm» مرة أخرى"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Auf „Hinzufügen“ (+) klicken und „uTerm Fernsteuerung“ erneut auswählen"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Click Add (+) and choose “uTerm Remote Control” again"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Haz clic en Agregar (+) y vuelve a elegir “Control remoto uTerm”"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cliquez sur Ajouter (+) et choisissez à nouveau « Contrôle à distance uTerm »"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fai clic su Aggiungi (+) e scegli di nuovo «Controllo remoto uTerm»"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "「追加」（+）をクリックし、もう一度「uTerm リモート操作」を選択"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "추가(+)를 클릭하고 ‘uTerm 원격 제어’ 항목을 다시 선택"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Klik op Voeg toe (+) en kies opnieuw “uTerm Bediening op afstand”"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kliknij Dodaj (+) i ponownie wybierz „Zdalne sterowanie uTerm”"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Clique em Adicionar (+) e escolha “Controle remoto uTerm” novamente"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Нажмите «Добавить» (+) и снова выберите «Удалённое управление uTerm»"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Klicka på Lägg till (+) och välj ”uTerm Fjärrstyrning” igen"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ekle (+) düğmesini tıklayıp “uTerm Uzaktan Kontrol” öğesini yeniden seçin"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Клацніть «Додати» (+) і знову виберіть «Віддалене керування uTerm»"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bấm Thêm (+) và chọn lại “Điều khiển từ xa uTerm”"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "按「加入」（+），重新選擇「uTerm 遠端控制」"
+          }
+        }
+      }
+    },
+    "点「覆盖系统保护」，逐条确认。不要点「选取 App」" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "انقر على «تجاوز حمايات النظام» وأكّد كل بند. لا تنقر على «اختيار التطبيقات»"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Auf „Schutzfunktionen des Systems umgehen“ klicken und jeden Punkt bestätigen. Nicht auf „Apps“ klicken"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Click “Override System Protections” and confirm each item. Don’t click “Choose Apps”"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Haz clic en “Anular protecciones del sistema” y confirma cada punto. No hagas clic en “Seleccionar apps”"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cliquez sur « Ignorer les protections système » et confirmez chaque élément. Ne cliquez pas sur « Choisir des apps »"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fai clic su «Ignora protezioni di sistema» e conferma ogni voce. Non fare clic su «Scegli app»"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "「システム保護を上書き」をクリックし、項目を 1 つずつ確認します。「アプリを選択」はクリックしないでください"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "‘시스템 보호 기능 오버라이드’ 항목을 클릭하고 각 항목을 확인합니다. ‘앱 선택’ 항목은 클릭하지 마세요"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Klik op “Opheffing systeembeveiligingen” en bevestig elk onderdeel. Klik niet op “Kies apps”"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kliknij „Obejście ochrony systemowej” i potwierdź każdy punkt. Nie klikaj „Wybierz aplikacje”"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Clique em “Ignorar Proteções do Sistema” e confirme cada item. Não clique em “Escolher Apps”"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Нажмите «Обойти защиту системы» и подтвердите каждый пункт. Не нажимайте «Выбор приложений»"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Klicka på ”Förbigå systemskydd” och bekräfta varje punkt. Klicka inte på ”Välj appar”"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“Sistem Korumalarını Geçersiz Kıl” seçeneğini tıklayıp her maddeyi onaylayın. “Uygulama Seç” seçeneğini tıklamayın"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Клацніть «Обхід системних захистів» і підтвердьте кожен пункт. Не клацайте «Оберіть програми»"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bấm “Ghi đè biện pháp bảo vệ hệ thống” và xác nhận từng mục. Không bấm “Chọn ứng dụng”"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "按「覆蓋系統防護」，逐條確認。不要按「選擇App」"
           }
         }
       }
@@ -369010,6 +371686,113 @@
         }
       }
     },
+    "等待授权" : {
+      "comment" : "权限状态：等用户在系统设置里打开",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "في انتظار الإذن"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Warten auf Erlaubnis"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Waiting for permission"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Esperando permiso"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "En attente d’autorisation"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "In attesa del permesso"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "許可待ち"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "권한 대기 중"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wacht op toestemming"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Oczekiwanie na zgodę"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aguardando permissão"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ожидание разрешения"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Väntar på behörighet"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "İzin bekleniyor"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Очікування дозволу"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Đang chờ cấp quyền"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "等待授權"
+          }
+        }
+      }
+    },
     "等待确认" : {
       "localizations" : {
         "ar" : {
@@ -372938,6 +375721,113 @@
         }
       }
     },
+    "系统与 App 保护覆盖" : {
+      "comment" : "系统权限名称：macOS 27.3 起，照抄系统译名",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تجاوز حماية النظام والتطبيقات"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Umgehen von Schutzfunktionen für System und Apps"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "System & App Protection Override"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Anulación de las protecciones del sistema y las apps"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ignorer les protections du système et des apps"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ignora protezioni di sistema e app"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "システムとアプリの保護の上書き"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "시스템 및 앱 보호 기능 오버라이드"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Opheffing systeem- en appbeveiliging"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Obejście ochrony systemowej i aplikacji"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ignorar Proteção do Sistema e dos Apps"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Обход защиты системы и приложений"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Förbigå skydd för system och appar"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sistem ve Uygulama Korumasını Geçersiz Kılma"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Обхід захисту системи та програм"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ghi đè biện pháp bảo vệ hệ thống & ứng dụng"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "覆蓋系統與App防護"
+          }
+        }
+      }
+    },
     "系统授权框会改变那台 Mac 的隐私设置，确认是你想要的再允许。只放行这一次操作。" : {
       "extractionState" : "stale",
       "localizations" : {
@@ -373359,6 +376249,112 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "系統等寬"
+          }
+        }
+      }
+    },
+    "系统设置里叫「%@」" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "اسمه في إعدادات النظام: «%@»"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Heißt in den Systemeinstellungen „%@“"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Called “%@” in System Settings"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "En Configuración del Sistema se llama “%@”"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nommé « %@ » dans Réglages Système"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "In Impostazioni di Sistema si chiama «%@»"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "「システム設定」での名称は「%@」です"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "시스템 설정에서의 이름은 ‘%@’입니다"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Heet “%@” in Systeeminstellingen"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "W Ustawieniach systemowych nosi nazwę „%@”"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nos Ajustes do Sistema, chama-se “%@”"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "В Системных настройках называется «%@»"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Heter ”%@” i Systeminställningar"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sistem Ayarları’ndaki adı: “%@”"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "У «Системних параметрах» має назву «%@»"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Trong Cài đặt hệ thống có tên là “%@”"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "系統設定裡叫「%@」"
           }
         }
       }
@@ -394093,6 +397089,7 @@
       }
     },
     "让 uTerm 用上全部功能" : {
+      "extractionState" : "stale",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
@@ -394199,6 +397196,7 @@
       }
     },
     "让手机操作这台 Mac 的鼠标和键盘；没有这项授权时手机只能查看。" : {
+      "extractionState" : "stale",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
@@ -394411,6 +397409,7 @@
       }
     },
     "让配对过的手机看到这台 Mac 的屏幕。" : {
+      "extractionState" : "stale",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
@@ -394512,6 +397511,112 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "讓配對過的手機看到這台 Mac 的螢幕。"
+          }
+        }
+      }
+    },
+    "让配对过的设备看到屏幕" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يسمح للأجهزة المقترنة برؤية الشاشة"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Erlaubt gekoppelten Geräten, den Bildschirm zu sehen"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lets paired devices see the screen"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Permite que los dispositivos enlazados vean la pantalla"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Permet aux appareils jumelés de voir l’écran"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Consente ai dispositivi abbinati di vedere lo schermo"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ペアリングしたデバイスに画面を表示します"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "페어링된 기기에서 화면을 볼 수 있습니다"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Laat gekoppelde apparaten het scherm zien"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pozwala sparowanym urządzeniom widzieć ekran"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Permite que dispositivos pareados vejam a tela"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Позволяет сопряжённым устройствам видеть экран"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Låter parkopplade enheter se skärmen"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Eşleştirilmiş aygıtların ekranı görmesini sağlar"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Дозволяє спареним пристроям бачити екран"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cho phép thiết bị đã ghép đôi xem màn hình"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "讓配對過的裝置看到螢幕"
           }
         }
       }
@@ -395363,6 +398468,113 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "裝置：%1$@\n設定與歷史記錄：%2$lld 條\n偏好設定：%3$lld 項\n敏感憑證：%4$lld 項\n\n確認後本機資料將與這台 Mac 完全一致：本機有、Mac 上沒有的主機、金鑰、指令與對話記錄會被刪除，並經 iCloud 同步到你的其他裝置。"
+          }
+        }
+      }
+    },
+    "设备控制和数据访问" : {
+      "comment" : "系统权限名称：macOS 27.0–27.2，照抄系统译名",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "التحكم في الأجهزة والوصول إلى البيانات"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gerätesteuerung und Datenzugriff"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Device Control and Data Access"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Control de dispositivos y acceso a datos"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Contrôle de l’appareil et accès aux données"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Controllo del dispositivo e accesso ai dati"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "デバイスの制御とデータへのアクセス"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "기기 제어 및 데이터 접근"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Apparaatbeheer en gegevenstoegang"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sterowanie urządzeniami i dostęp do danych"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Controle do Dispositivo e Acesso a Dados"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Управление устройством и доступ к данным"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Enhetskontroll och dataåtkomst"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aygıt Denetimi ve Veri Erişimi"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Керування пристроєм і доступ до даних"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Điều khiển thiết bị và truy cập dữ liệu"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "裝置控制和資料取用"
           }
         }
       }
@@ -413476,6 +416688,113 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "尚未就緒"
+          }
+        }
+      }
+    },
+    "还没授权：%@" : {
+      "comment" : "授权引导底部，占位符是几项权限名",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "لم يُسمح بعد: %@"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Noch nicht erlaubt: %@"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Not allowed yet: %@"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sin permitir aún: %@"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pas encore autorisé : %@"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Non ancora consentito: %@"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "未許可：%@"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "아직 허용 안 됨: %@"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nog niet toegestaan: %@"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Jeszcze nie zezwolono: %@"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ainda não permitido: %@"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ещё не разрешено: %@"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Inte tillåtet än: %@"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Henüz izin verilmedi: %@"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ще не дозволено: %@"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chưa cấp quyền: %@"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "還沒授權：%@"
           }
         }
       }
@@ -431778,6 +435097,112 @@
         }
       }
     },
+    "这次点「覆盖系统保护」，不要点「选取 App」" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "هذه المرة انقر على «تجاوز حمايات النظام» وليس على «اختيار التطبيقات»"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Diesmal auf „Schutzfunktionen des Systems umgehen“ klicken, nicht auf „Apps“"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This time click “Override System Protections”, not “Choose Apps”"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Esta vez haz clic en “Anular protecciones del sistema”, no en “Seleccionar apps”"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cette fois, cliquez sur « Ignorer les protections système », pas sur « Choisir des apps »"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Questa volta fai clic su «Ignora protezioni di sistema», non su «Scegli app»"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "今度は「アプリを選択」ではなく「システム保護を上書き」をクリック"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이번에는 ‘앱 선택’ 대신 ‘시스템 보호 기능 오버라이드’ 클릭"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Klik deze keer op “Opheffing systeembeveiligingen”, niet op “Kies apps”"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tym razem kliknij „Obejście ochrony systemowej”, a nie „Wybierz aplikacje”"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Desta vez, clique em “Ignorar Proteções do Sistema”, não em “Escolher Apps”"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "На этот раз нажмите «Обойти защиту системы», а не «Выбор приложений»"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Klicka den här gången på ”Förbigå systemskydd”, inte på ”Välj appar”"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bu kez “Uygulama Seç” yerine “Sistem Korumalarını Geçersiz Kıl” seçeneğini tıklayın"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Цього разу клацніть «Обхід системних захистів», а не «Оберіть програми»"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lần này hãy bấm “Ghi đè biện pháp bảo vệ hệ thống”, không bấm “Chọn ứng dụng”"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "這次按「覆蓋系統防護」，不要按「選擇App」"
+          }
+        }
+      }
+    },
     "这段对话后来接着在另一份记录里往下聊" : {
       "comment" : "历史会话：记录顶上的提示，这一份上下文满了，后面的对话在另一份新记录里",
       "localizations" : {
@@ -436170,6 +439595,112 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "遠端控制訊息格式無效"
+          }
+        }
+      }
+    },
+    "远程控制组件还没启动，请稍后再试。" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "لم يبدأ مكوّن التحكم عن بُعد بعد. حاول مرة أخرى بعد قليل."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Die Fernsteuerungskomponente ist noch nicht gestartet. Versuche es gleich noch einmal."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The remote control component hasn’t started yet. Try again in a moment."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "El componente de control remoto aún no se ha iniciado. Inténtalo de nuevo en un momento."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Le composant de contrôle à distance n’a pas encore démarré. Réessayez dans un instant."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Il componente di controllo remoto non è ancora stato avviato. Riprova tra poco."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "リモート操作コンポーネントがまだ起動していません。しばらくしてからもう一度お試しください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "원격 제어 구성요소가 아직 시작되지 않았습니다. 잠시 후 다시 시도하세요."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Het onderdeel voor bediening op afstand is nog niet gestart. Probeer het zo opnieuw."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Składnik zdalnego sterowania jeszcze się nie uruchomił. Spróbuj ponownie za chwilę."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O componente de controle remoto ainda não foi iniciado. Tente novamente em instantes."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Компонент удалённого управления ещё не запущен. Повторите попытку чуть позже."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Komponenten för fjärrstyrning har inte startat än. Försök igen om en stund."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Uzaktan kontrol bileşeni henüz başlamadı. Biraz sonra yeniden deneyin."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Компонент віддаленого керування ще не запущено. Спробуйте трохи пізніше."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Thành phần điều khiển từ xa chưa khởi động. Hãy thử lại sau giây lát."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "遠端控制元件還沒啟動，請稍後再試。"
           }
         }
       }
@@ -441488,6 +445019,113 @@
         }
       }
     },
+    "连接手机…" : {
+      "comment" : "授权引导：打开配对二维码",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "توصيل الهاتف…"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "iPhone verbinden …"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Connect Phone…"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Conectar teléfono…"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Connecter un téléphone…"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Collega telefono…"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "スマートフォンを接続…"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "휴대폰 연결…"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Verbind telefoon…"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Połącz telefon…"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Conectar celular…"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Подключить телефон…"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Anslut telefon…"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Telefonu Bağla…"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Підключити телефон…"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kết nối điện thoại…"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "連接手機…"
+          }
+        }
+      }
+    },
     "连接按局域网 → 直连 → 中继的顺序选第一条可用的路径，%@。%@%@" : {
       "localizations" : {
         "ar" : {
@@ -445328,6 +448966,112 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "選「不清除」後對話會一直累積，並占用 iCloud 容量。"
+          }
+        }
+      }
+    },
+    "选中「uTerm 远程控制」，点「移除」（−）" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "حدّد «التحكم عن بُعد uTerm» ثم انقر على إزالة (−)"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "„uTerm Fernsteuerung“ auswählen und auf „Entfernen“ (−) klicken"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Select “uTerm Remote Control”, then click Remove (−)"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Selecciona “Control remoto uTerm” y haz clic en Eliminar (−)"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sélectionnez « Contrôle à distance uTerm », puis cliquez sur Supprimer (−)"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Seleziona «Controllo remoto uTerm», poi fai clic su Rimuovi (−)"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "「uTerm リモート操作」を選択して「削除」（−）をクリック"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "‘uTerm 원격 제어’ 항목을 선택하고 제거(−) 클릭"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Selecteer “uTerm Bediening op afstand” en klik op Verwijder (−)"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zaznacz „Zdalne sterowanie uTerm” i kliknij Usuń (−)"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Selecione “Controle remoto uTerm” e clique em Remover (−)"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Выберите «Удалённое управление uTerm» и нажмите «Удалить» (−)"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Markera ”uTerm Fjärrstyrning” och klicka på Ta bort (−)"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“uTerm Uzaktan Kontrol” öğesini seçip Sil (−) düğmesini tıklayın"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Виберіть «Віддалене керування uTerm» і клацніть «Вилучити» (−)"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chọn “Điều khiển từ xa uTerm”, rồi bấm Xóa (−)"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "選取「uTerm 遠端控制」，按「移除」（−）"
           }
         }
       }
@@ -453703,7 +457447,114 @@
         }
       }
     },
+    "那台 Mac 未授予「%@」权限，仅可截图。请用户在那台 Mac 的「设置 › 远程控制」中授权。" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "لم يُمنح إذن «%@» على ذلك الـ Mac، لذا يمكن التقاط الشاشة فقط. اطلب من المستخدم منح الإذن من الإعدادات › التحكم عن بُعد على ذلك الـ Mac."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Auf dem anderen Mac fehlt die Berechtigung „%@“, daher sind nur Bildschirmfotos möglich. Bitte den Benutzer, sie auf dem anderen Mac unter „Einstellungen › Fernsteuerung“ zu erteilen."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "That Mac hasn’t granted %@ permission, so only screenshots are possible. Ask the user to grant it in Settings › Remote Control on that Mac."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ese Mac no ha concedido el permiso de “%@”, así que solo se pueden hacer capturas. Pide al usuario que lo conceda en Ajustes › Control remoto en ese Mac."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "L’autre Mac n’a pas accordé l’autorisation « %@ » ; seules les captures d’écran sont possibles. Demandez à l’utilisateur de l’accorder dans Réglages › Contrôle à distance sur ce Mac."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Quel Mac non ha concesso l’autorizzazione “%@”, quindi è possibile solo acquisire screenshot. Chiedi all’utente di concederla in Impostazioni › Controllo remoto su quel Mac."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "その Mac で「%@」のアクセス権が付与されていないため、スクリーンショットのみ可能です。その Mac の「設定 › リモート操作」で許可するようユーザーに依頼してください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "해당 Mac에서 ‘%@’ 권한이 부여되지 않아 스크린샷만 찍을 수 있습니다. 사용자에게 해당 Mac의 ‘설정 › 원격 제어’에서 권한을 부여하도록 요청하십시오."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Die Mac heeft geen toestemming voor “%@” gegeven, dus alleen schermafbeeldingen zijn mogelijk. Vraag de gebruiker toestemming te verlenen via Instellingen › Bediening op afstand op die Mac."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Na tamtym Macu nie przyznano uprawnienia „%@”, możliwe są tylko zrzuty ekranu. Poproś użytkownika o przyznanie go na tamtym Macu w Ustawienia › Zdalne sterowanie."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aquele Mac não concedeu a permissão de “%@”, então só é possível capturar a tela. Peça ao usuário que a conceda em Ajustes › Controle remoto naquele Mac."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "На том Mac не выдано разрешение «%@», доступны только снимки экрана. Попросите пользователя выдать его на том Mac в разделе «Настройки › Удалённое управление»."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Den Mac-datorn har inte gett behörighet för ”%@”, så det går bara att ta skärmbilder. Be användaren bevilja den i Inställningar › Fjärrstyrning på den Mac-datorn."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O Mac'te %@ izni verilmediğinden yalnızca ekran görüntüsü alınabilir. Kullanıcıdan o Mac'te Ayarlar › Uzaktan Kontrol bölümünden izin vermesini isteyin."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "На тому Mac не надано дозвіл «%@», можна лише робити знімки екрана. Попросіть користувача надати його на тому Mac у «Параметри › Віддалене керування»."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Máy Mac kia chưa cấp quyền “%@”, chỉ có thể chụp màn hình. Hãy nhờ người dùng cấp quyền trong Cài đặt › Điều khiển từ xa trên máy Mac đó."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "那台 Mac 未授予「%@」權限，僅可截圖。請使用者在那台 Mac 的「設定 › 遠端控制」中授權。"
+          }
+        }
+      }
+    },
     "那台 Mac 未授予「辅助功能」权限，仅可截图。请用户在那台 Mac 的「设置 › 远程控制」中授权。" : {
+      "extractionState" : "stale",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
@@ -455086,6 +458937,7 @@
       }
     },
     "都可以先跳过，以后从菜单「uTerm › 授权引导…」随时回来。" : {
+      "extractionState" : "stale",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
@@ -455096,7 +458948,7 @@
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Du kannst das alles vorerst überspringen und jederzeit über das Menü „uTerm › Berechtigungsassistent …“ zurückkehren."
+            "value" : "Du kannst das alles vorerst überspringen und jederzeit über das Menü „uTerm › Berechtigungsanleitung…“ zurückkehren."
           }
         },
         "en" : {
@@ -455114,37 +458966,37 @@
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Vous pouvez tout ignorer pour l’instant et y revenir à tout moment depuis le menu « uTerm › Guide des autorisations… »."
+            "value" : "Vous pouvez tout ignorer pour l’instant et y revenir à tout moment depuis le menu « uTerm › Guide d’autorisations… »."
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Puoi saltare tutto per ora e tornare in qualsiasi momento dal menu «uTerm › Guida alle autorizzazioni…»."
+            "value" : "Puoi saltare tutto per ora e tornare in qualsiasi momento dal menu «uTerm › Guida ai permessi…»."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "どれも今はスキップできます。あとでメニューの「uTerm › アクセス許可ガイド…」からいつでも戻れます。"
+            "value" : "どれも今はスキップできます。あとでメニューの「uTerm › アクセス権ガイド…」からいつでも戻れます。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "모두 지금은 건너뛸 수 있으며, 나중에 메뉴의 ‘uTerm › 권한 안내…’에서 언제든지 돌아올 수 있습니다."
+            "value" : "모두 지금은 건너뛸 수 있으며, 나중에 메뉴의 ‘uTerm › 접근 권한 안내…’에서 언제든지 돌아올 수 있습니다."
           }
         },
         "nl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Je kunt dit allemaal voorlopig overslaan en altijd terugkeren via het menu uTerm › Machtigingenhulp…."
+            "value" : "Je kunt dit allemaal voorlopig overslaan en altijd terugkeren via het menu uTerm › Machtigingsgids…."
           }
         },
         "pl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Możesz na razie pominąć wszystkie te kroki i wrócić w dowolnym momencie z menu uTerm › Przewodnik po uprawnieniach…"
+            "value" : "Możesz na razie pominąć wszystkie te kroki i wrócić w dowolnym momencie z menu uTerm › Przewodnik uprawnień…"
           }
         },
         "pt-BR" : {
@@ -455156,7 +459008,7 @@
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Всё это можно пока пропустить и вернуться в любой момент через меню uTerm › Мастер разрешений…"
+            "value" : "Всё это можно пока пропустить и вернуться в любой момент через меню uTerm › Настройка разрешений…"
           }
         },
         "sv" : {
@@ -458808,6 +462660,7 @@
     },
     "重启后生效" : {
       "comment" : "权限状态",
+      "extractionState" : "stale",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
@@ -461361,6 +465214,112 @@
         }
       }
     },
+    "锁屏接入（可选）" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "الوصول إلى شاشة القفل (اختياري)"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zugriff auf Sperrbildschirm (optional)"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lock Screen Access (Optional)"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Acceso a la pantalla bloqueada (opcional)"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Accès à l’écran verrouillé (facultatif)"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Accesso alla schermata di blocco (facoltativo)"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ロック画面アクセス（任意）"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "잠금 화면 접근(선택 사항)"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Toegang tot toegangsscherm (optioneel)"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dostęp do ekranu blokady (opcjonalnie)"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Acesso à tela bloqueada (opcional)"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Доступ к экрану блокировки (необязательно)"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Åtkomst till låsskärmen (valfritt)"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kilit Ekranı Erişimi (İsteğe Bağlı)"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Доступ до екрана блокування (необов’язково)"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Truy cập màn hình khóa (tùy chọn)"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "鎖定畫面接入（選用）"
+          }
+        }
+      }
+    },
     "锁屏接入插件" : {
       "localizations" : {
         "ar" : {
@@ -461996,6 +465955,113 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "鍵盤"
+          }
+        }
+      }
+    },
+    "键盘与鼠标" : {
+      "comment" : "授权引导：允许远程操作这台 Mac 的键盘和鼠标",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "لوحة المفاتيح والماوس"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tastatur und Maus"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Keyboard and Mouse"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Teclado y mouse"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Clavier et souris"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tastiera e mouse"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "キーボードとマウス"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "키보드 및 마우스"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Toetsenbord en muis"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Klawiatura i mysz"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Teclado e mouse"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Клавиатура и мышь"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tangentbord och mus"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Klavye ve Fare"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Клавіатура і миша"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bàn phím và chuột"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "鍵盤與滑鼠"
           }
         }
       }

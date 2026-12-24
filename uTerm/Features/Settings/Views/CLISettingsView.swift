@@ -32,6 +32,10 @@ struct CLISettingsView: View {
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             backgroundSettings.refreshLoginItemStatus()
         }
+        // 授权引导里也能装技能。
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { _ in
+            Task { await skills.load() }
+        }
     }
 
     private var backgroundGroup: some View {

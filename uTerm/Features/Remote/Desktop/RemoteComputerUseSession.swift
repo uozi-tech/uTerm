@@ -478,7 +478,7 @@ final class RemoteComputerUseSession {
     }
 
     static var noControlMessage: String {
-        String(localized: "那台 Mac 未授予「辅助功能」权限，仅可截图。请用户在那台 Mac 的「设置 › 远程控制」中授权。")
+        String(localized: "那台 Mac 未授予「\(SystemControlPermission.current.name)」权限，仅可截图。请用户在那台 Mac 的「设置 › 远程控制」中授权。")
     }
 
     nonisolated static var consentPromptError: RemoteComputerUseError {

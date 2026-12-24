@@ -121,7 +121,7 @@ extension RemoteDesktopSession {
         if windowID != nil, client.supportsLockedWindowDirect { return .none }
         if watchOnly { return .caption(String(localized: "\(macName) 已锁定。旁观时不能解锁，要解锁先点「接管」。")) }
         if screen.unlockAvailable { return .unlock }
-        return .caption(String(localized: "\(macName) 已锁定。在它的「设置 › 远程控制 › 高级」中开启「允许远程解锁」并授予「辅助功能」权限后，可在此解锁。"))
+        return .caption(String(localized: "\(macName) 已锁定。在它的「设置 › 远程控制 › 高级」中开启「允许远程解锁」并授予「键盘与鼠标」权限后，可在此解锁。"))
     }
 
     /// 盖着解锁入口时，下面说明为什么没有自动解锁；Mac 没说（老版本、插件正常）时为 nil。
@@ -139,7 +139,7 @@ extension RemoteDesktopSession {
             return .caption(String(localized: "\(macName) 在等验证身份。旁观时不能替它处理，要处理先点「接管」。"))
         }
         guard screen.unlockAvailable else {
-            return .caption(String(localized: "\(macName) 在等验证身份。在它的「设置 › 远程控制 › 高级」中开启「允许远程解锁」并授予「辅助功能」权限后，可在此输入登录密码。"))
+            return .caption(String(localized: "\(macName) 在等验证身份。在它的「设置 › 远程控制 › 高级」中开启「允许远程解锁」并授予「键盘与鼠标」权限后，可在此输入登录密码。"))
         }
         return .actionable(prompt: prompt, title: prompt.kind.bannerTitle(macName: macName),
                            message: String(localized: "无法远程使用触控 ID。请在此填入登录密码（可一并解封安全隔区），或取消此请求。"))

@@ -71,6 +71,13 @@ final class AppUpdater {
         controller?.checkForUpdates(nil)
     }
 
+    /// 要不要弹 Sparkle 自己的「自动检查更新」询问框（用户还没做过选择时它才来问）。
+    ///
+    /// 授权引导里就有这个开关，这次启动会弹引导就不问，免得询问框压在引导上面；用户没动那个开关，下次启动照问。
+    nonisolated static func shouldAskAboutAutomaticChecks(presentedGuideRevision: Int) -> Bool {
+        presentedGuideRevision >= PermissionGuideWindow.revision
+    }
+
     /// 当前 app 版本字符串，与 AboutSettingsView 同模式（spec 01）。
     /// 读 Info.plist 的 CFBundleShortVersionString + CFBundleVersion。
     /// 静态 helper 复用模式，便于测试 mock。
@@ -86,6 +93,13 @@ final class AppUpdater {
 }
 
 nonisolated private final class AppUpdaterDelegate: NSObject, SPUUpdaterDelegate {
+    /// 起更新器时就记下：引导窗口稍后一弹就会改写这个版本号。
+    private let presentedGuideRevision = UserDefaults.standard.integer(forKey: DefaultsKey.permissionGuidePresentedRevision)
+
+    func updaterShouldPromptForPermissionToCheck(forUpdates updater: SPUUpdater) -> Bool {
+        AppUpdater.shouldAskAboutAutomaticChecks(presentedGuideRevision: presentedGuideRevision)
+    }
+
     func updaterWillRelaunchApplication(_ updater: SPUUpdater) {
         MainActor.assumeIsolated { TerminalQuitPolicy.shared.isRelaunchingForUpdate = true }
     }

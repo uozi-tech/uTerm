@@ -350,6 +350,7 @@
 				Features/ParallelRun/Views/ParallelShellGrid.swift,
 				"Features/PermissionGuide/PermissionGuideEnvironment+Live.swift",
 				Features/PermissionGuide/PermissionGuideModel.swift,
+				Features/PermissionGuide/PermissionGuideRows.swift,
 				Features/PermissionGuide/PermissionGuideView.swift,
 				Features/PortForward/Global/GlobalForwardingModel.swift,
 				Features/PortForward/Global/GlobalForwardingSupport.swift,

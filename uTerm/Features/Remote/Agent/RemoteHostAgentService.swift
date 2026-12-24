@@ -28,11 +28,7 @@ final class RemoteHostAgentService: NSObject, NSXPCListenerDelegate {
         var requestTimeout: Duration = RemoteHostAgent.appRequestWait
         var build: String = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "0"
         /// 本进程的屏幕录制 / 辅助功能授权（`desktopPermissions`）。
-        var desktopPermissions: @MainActor () async -> RemoteHostAgentPermissions = {
-            async let screen = RemoteDesktopPermissions.screenCaptureGranted()
-            async let post = RemoteDesktopPermissions.postEventsGranted()
-            return await RemoteHostAgentPermissions(screenCapture: screen, postEvents: post)
-        }
+        var desktopPermissions: @MainActor () async -> RemoteHostAgentPermissions = { await RemoteDesktopPermissions.snapshot() }
         /// 以本进程的身份申请「辅助功能」（`requestPostEvents`）。
         var requestPostEvents: @MainActor () async -> Void = { await RemoteDesktopPermissions.requestPostEvents() }
         /// 雷电 RDMA 零编码 XPC 桥接（正式环境为 `RemoteHostFileClient.shared`，测试默认 nil）。

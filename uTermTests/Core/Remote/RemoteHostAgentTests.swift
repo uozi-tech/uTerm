@@ -786,6 +786,33 @@ final class RemoteHostAgentTests: XCTestCase {
         XCTAssertTrue(after.postEvents)
     }
 
+    /// 重读授权只重启远控进程，uTerm 不动；新的没起来要如实报告。
+    func test_restart_for_permissions_stops_the_old_agent_and_reports_when_no_new_one_comes_up() async throws {
+        let rig = await Rig(grace: .seconds(30))
+        defer { rig.tearDown() }
+        rig.startApp()
+        let connected = await waitUntil { rig.bridge?.isConnected == true }
+        XCTAssertTrue(connected)
+        let bridge = try XCTUnwrap(rig.bridge)
+
+        let result = await bridge.restartForPermissions(timeout: .seconds(3))
+        XCTAssertTrue(rig.service.isShutDown, "老的远控进程停服务")
+        // 这里没有 launchd 拉起新进程，连不上就要如实报告，不能当成重启好了。
+        XCTAssertEqual(result, .unavailable)
+    }
+
+    func test_restart_for_permissions_leaves_connected_devices_alone() async throws {
+        let rig = await Rig(grace: .seconds(30))
+        defer { rig.tearDown() }
+        rig.startApp()
+        let connected = await waitUntil { rig.bridge?.isConnected == true }
+        XCTAssertTrue(connected)
+        rig.appServer.connectedPeerIDs = [UUID()]
+        let result = await rig.bridge?.restartForPermissions(timeout: .seconds(1))
+        XCTAssertEqual(result, .busy)
+        XCTAssertFalse(rig.service.isShutDown)
+    }
+
     /// 远控进程刚起、App 还没握手（服务端没建）时，授权查询也照答。
     func test_agent_answers_permissions_before_hello() async {
         let rig = await Rig(grace: .seconds(30))

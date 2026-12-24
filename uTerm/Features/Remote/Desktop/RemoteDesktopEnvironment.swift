@@ -1,4 +1,5 @@
 import AppKit
+import ApplicationServices
 import CoreGraphics
 import Foundation
 import Observation
@@ -308,22 +309,105 @@ struct RemoteDesktopEnvironment {
     }
 }
 
-/// 远程桌面要的两项系统授权：屏幕录制（看）与辅助功能 / PostEvent（控制）。
+/// 系统里「控制这台 Mac」（键盘与鼠标）那一项授权，在不同版本的 macOS 上叫法和给法都不一样。
 ///
-/// 调研 §3.7 的 S1 实测结论决定了这里的写法：
-/// - 授权结果**缓存在进程里**：用户在系统设置里打开开关后，本进程的 `CGPreflight…` 仍然返回 false，
-///   注入也无效，必须重启 uTerm。所以界面上不靠轮询判断，而是明说「授权后需重启」并给按钮。
+/// - macOS 26 及更早叫「辅助功能」，27.0–27.2 叫「设备控制和数据访问」：申请时系统弹框，列表里打开开关即可。
+/// - 27.3 起叫「系统与 App 保护覆盖」：申请**不弹框**，只登记进「添加」菜单的「最近请求」（2026-12-24 实测，
+///   27.3.1），要用户自己点「添加」、选「覆盖系统保护」。还能只授权部分 App，那样控制不了整台 Mac。
+nonisolated enum SystemControlPermission: Equatable, Sendable {
+    case accessibility, deviceControl, protectionOverride
+
+    static let current = SystemControlPermission(version: ProcessInfo.processInfo.operatingSystemVersion)
+
+    init(version: OperatingSystemVersion) {
+        switch (version.majorVersion, version.minorVersion) {
+        case (28..., _), (27, 3...): self = .protectionOverride
+        case (27, _): self = .deviceControl
+        default: self = .accessibility
+        }
+    }
+
+    /// 申请之后系统会不会自己弹框带用户去设置。不会的话由 uTerm 打开设置页并给出步骤。
+    var promptsOnRequest: Bool { self != .protectionOverride }
+
+    /// 授权后正在跑的进程马上能用、也查得到。更早的系统查到的是进程里的旧值，要换一个新的远控进程来查。
+    var takesEffectImmediately: Bool { self == .protectionOverride }
+
+    /// 系统设置里那一页的名称（各语言照抄系统自己的译名）。
+    var name: String {
+        switch self {
+        case .accessibility: String(localized: "辅助功能", comment: "系统权限名称")
+        case .deviceControl: String(localized: "设备控制和数据访问", comment: "系统权限名称：macOS 27.0–27.2，照抄系统译名")
+        case .protectionOverride: String(localized: "系统与 App 保护覆盖", comment: "系统权限名称：macOS 27.3 起，照抄系统译名")
+        }
+    }
+}
+
+/// 「控制这台 Mac」授权给到了哪一步。
+nonisolated enum RemoteControlGrant: Equatable, Sendable {
+    case none
+    /// 27.3 起：只授权了部分 App，键鼠事件送不进去。
+    case partial
+    case full
+
+    /// - Parameter allApps: 「能不能控制所有 App」（27.3 起才问得到，更早的系统为 nil）。
+    ///
+    /// 27.3 上 `canPost` 在已经跑着的进程里授权后仍是 false，`allApps` 即时准确；`anyApp`（`AXIsProcessTrusted`）
+    /// 只授权了一个 App 也是 true，不能当完整授权。更早的系统只认 `canPost`。
+    init(canPost: Bool, allApps: Bool?, anyApp: Bool) {
+        if canPost || allApps == true {
+            self = .full
+        } else {
+            self = allApps != nil && anyApp ? .partial : .none
+        }
+    }
+}
+
+/// 远程桌面要的两项系统授权：屏幕录制（看）与 PostEvent（控制，见 `SystemControlPermission`）。
+///
+/// - `CGPreflight…` 的结果**缓存在进程里**：用户在系统设置里打开开关后，本进程查到的仍是旧值。
+///   27.3 起注入马上能用，只是这两个查询不变（2026-12-24 实测）；更早的系统我们自己测到过注入也要换新进程。
+///   所以控制这一项 27.3 起改问 `AXIsProcessTrustedWithOptions`，屏幕录制靠重启远控进程来重读
+///   （`RemoteHostAgentBridge.restartForPermissions`），都不行才提示重启 uTerm。
 /// - `CGRequestPostEventAccess()` 一调用，系统自己就会往 TCC 写一条 `PostEvent = Denied`（相当于在
 ///   列表里登记一个关着的开关），这是正常行为。所以只在用户点「授权」时才调，不在启动时调。
-/// - 两个 `CGPreflight…` 每次都同步等 tccd，实测 15–38 ms、不缓存。所以只给 async 版本，在后台线程上跑，
-///   免得有人在主线程上（尤其是视图的初值表达式里）直接读。
+/// - 这些查询每次都同步等 tccd，实测 15–38 ms、不缓存。所以只给 async 版本，在后台线程上跑，
+///   免得有人在主线程上（尤其是视图的初值表达式里）直接读。`canPostEventsNow` 留给本来就不在主线程的调用方。
 enum RemoteDesktopPermissions {
     static func screenCaptureGranted() async -> Bool {
         await Task.detached { CGPreflightScreenCaptureAccess() }.value
     }
 
     static func postEventsGranted() async -> Bool {
-        await Task.detached { CGPreflightPostEventAccess() }.value
+        await controlGrant() == .full
+    }
+
+    static func controlGrant() async -> RemoteControlGrant {
+        await Task.detached { currentControlGrant() }.value
+    }
+
+    /// 同步查一次「现在能不能注入键鼠」。会等 tccd，别在主线程上调。
+    nonisolated static func canPostEventsNow() -> Bool {
+        currentControlGrant() == .full
+    }
+
+    nonisolated private static func currentControlGrant() -> RemoteControlGrant {
+        if CGPreflightPostEventAccess() { return .full }
+        var allApps: Bool?
+        if #available(macOS 27.3, *) {
+            allApps = AXIsProcessTrustedWithOptions(
+                [kAXTrustedCheckOptionTargetBundleIdentifier: kAXTrustedCheckTargetAllApplications] as CFDictionary)
+        }
+        return RemoteControlGrant(canPost: false, allApps: allApps, anyApp: allApps == false && AXIsProcessTrusted())
+    }
+
+    /// 本进程此刻的两项授权。
+    static func snapshot() async -> RemoteHostAgentPermissions {
+        async let screen = screenCaptureGranted()
+        async let control = controlGrant()
+        let (screenCapture, grant) = await (screen, control)
+        return RemoteHostAgentPermissions(screenCapture: screenCapture, postEvents: grant == .full,
+                                          postEventsPartial: grant == .partial ? true : nil)
     }
 
     /// 弹系统授权框（第一次）或什么都不做（已经拒绝过，只能去设置里开）。返回当前进程内的结果。
@@ -337,7 +421,7 @@ enum RemoteDesktopPermissions {
 
     @discardableResult
     static func requestPostEvents() async -> Bool {
-        await timedRequest("辅助功能") { CGRequestPostEventAccess() }
+        await timedRequest("控制这台 Mac") { CGRequestPostEventAccess() }
     }
 
     private static func timedRequest(_ name: String, _ body: @escaping @Sendable () -> Bool) async -> Bool {
@@ -346,6 +430,11 @@ enum RemoteDesktopPermissions {
         let elapsed = ContinuousClock.now - start
         AppLogger.info("授权请求「\(name)」耗时 \(elapsed)，结果 \(granted)", category: "permissions")
         return granted
+    }
+
+    /// 没有控制授权时回给主控端的说明。用设置页与授权引导里的叫法，不写系统设置里的名称（主控端那台的叫法可能不同）。
+    static var viewOnlyNote: String {
+        String(localized: "Mac 未授予「键盘与鼠标」权限，仅可查看。在 Mac 的「设置 › 远程控制」中授权。")
     }
 
     static func openScreenCaptureSettings() {
@@ -419,9 +508,7 @@ enum RemoteHostPermissionSource {
 
     /// 本进程的授权（没有远控进程，或问不到它时）。
     static func localPermissions() async -> RemoteHostAgentPermissions {
-        async let screen = RemoteDesktopPermissions.screenCaptureGranted()
-        async let post = RemoteDesktopPermissions.postEventsGranted()
-        return await RemoteHostAgentPermissions(screenCapture: screen, postEvents: post)
+        await RemoteDesktopPermissions.snapshot()
     }
 
     private enum Answer: Sendable {
@@ -452,8 +539,8 @@ enum RemoteHostPermissionSource {
     }
 }
 
-/// 设置页上展示的授权状态。进程内的值不会因为用户在系统设置里改了开关而变（见上），
-/// 所以「已请求过但还没生效」单独记一笔，用来提示重启。
+/// 设置页与授权引导共用：设置页拿它判断还缺哪些授权，引导拿它装锁屏接入。申请授权一律在授权引导里做
+/// （`PermissionGuideModel`），不留第二套申请与重启逻辑。
 ///
 /// 不在 `init` 里查：它是设置页的 `@State` 初值，SwiftUI 每次重建视图都会再跑一遍初值表达式，
 /// 在那里等 tccd 会让设置窗口每次刷新都卡几十毫秒。由视图在 `.task` 里调 `refresh()`。
@@ -477,8 +564,6 @@ final class RemoteDesktopPermissionState {
     func needsAttention(desktopEnabled: Bool) -> Bool {
         desktopEnabled && isLoaded && (!screenCapture || !postEvents || lockUnlockNeedsAttention)
     }
-    /// 用户在这次运行里点过「授权」：系统设置里打开之后要重启才生效。
-    private(set) var requestedThisRun = false
     /// 远控进程（没有时为 nil）。由视图在查询前交进来：`RemoteHostServer.agent` 在 App 启动后才接上。
     @ObservationIgnored var agent: (any RemoteHostAgentLink)?
     /// 切回前台和点按钮都会触发查询，可能叠在一起；只认最后一次发起的结果。
@@ -498,21 +583,11 @@ final class RemoteDesktopPermissionState {
         if !isLoaded { isLoaded = true }
     }
 
-    /// 系统授权框自带「打开系统设置」，这里不再另开设置页，免得两个窗口叠在一起。
-    func requestScreenCapture() {
-        requestedThisRun = true
-        Task {
-            await RemoteDesktopPermissions.requestScreenCapture()
-            await refresh()
-        }
-    }
-
-    func requestPostEvents() {
-        requestedThisRun = true
-        Task {
-            await RemoteHostPermissionSource.requestPostEvents(agent: agent)
-            await refresh()
-        }
+    /// 只查锁屏接入（授权引导用：另两项由引导自己查）。
+    func refreshLockUnlock() async {
+        let state = await RemoteLockUnlockClient.shared.installState()
+        if lockUnlockState != state { lockUnlockState = state }
+        if state == .installed { lockUnlockError = nil }
     }
 
     func requestLockUnlock() {
