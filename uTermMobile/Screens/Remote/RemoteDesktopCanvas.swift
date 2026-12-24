@@ -200,8 +200,8 @@ final class RemoteDesktopCanvasView: UIView, UIPointerInteractionDelegate {
         cursorLayer.strokeColor = UIColor.white.cgColor
         cursorLayer.lineWidth = 1.5
         cursorLayer.shadowColor = UIColor.black.cgColor
-        cursorLayer.shadowOpacity = 0.35
-        cursorLayer.shadowRadius = 1.5
+        cursorLayer.shadowOpacity = 0.25
+        cursorLayer.shadowRadius = 1.0
         cursorLayer.shadowOffset = CGSize(width: 0, height: 1)
         layer.addSublayer(cursorLayer)
         remoteCursorLayer.isHidden = true

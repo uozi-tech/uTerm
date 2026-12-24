@@ -141,6 +141,7 @@ final class RemoteDesktopWatchTests: XCTestCase {
         canvas.update(displaySize: CGSize(width: info.displayWidth, height: info.displayHeight))
         canvas.update(canControl: session.canControl)
         window.layoutIfNeeded()
+        XCTAssertFalse(canvas.cursorLayer.isHidden, "配对 Mac 旁观时显示远端箭头光标")
         XCTAssertTrue(window.makeFirstResponder(canvas))
 
         let point = CGPoint(x: size.width / 4, y: size.height * 3 / 4)

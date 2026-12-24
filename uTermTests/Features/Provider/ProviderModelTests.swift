@@ -1,3 +1,4 @@
+import AppKit
 import CoreMedia
 import LocalAuthentication
 import XCTest
@@ -647,6 +648,55 @@ final class ProviderViewerModelTests: XCTestCase {
         for _ in 0..<3 { sent.append(ProviderTestMessage(try await within { await input.sent.take() }).type) }
         XCTAssertEqual(sent, ["touch", "text", "release"], "转向时先放开按着的触摸：它在新画面上已经对不上位置")
         model.close()
+    }
+
+    func testMacCanvasHidesFallbackCursorForProviderTargetsAndCastsShadowDownward() {
+        let viewOnlyTarget = target(features: ["screen"], privilege: "view")
+        let pointerSession = ProviderDesktopSource.session(target: viewOnlyTarget, maxWidth: 1920, maxHeight: 1080,
+                                                           maxFrameRate: 60) { _ in nil }
+        defer { pointerSession.stop() }
+        XCTAssertTrue(pointerSession.pictureCarriesPointer)
+
+        let canvas = RemoteDesktopCanvasNSView(session: pointerSession)
+        defer { canvas.teardown() }
+        XCTAssertEqual(canvas.layer?.isGeometryFlipped, true)
+        XCTAssertEqual(canvas.cursorLayer.shadowOffset, CGSize(width: 0, height: 1),
+                       "翻转坐标系下阴影必须向下偏移，不能沿用默认 (0, -3) 导致向上浮起")
+        XCTAssertEqual(canvas.cursorLayer.shadowRadius, 1.0)
+        XCTAssertEqual(canvas.cursorLayer.shadowOpacity, 0.25)
+
+        let size = CGSize(width: 800, height: 500)
+        canvas.frame = CGRect(origin: .zero, size: size)
+        // 仅查看（canControl == false）：Provider 桌面画面自带指针，画布不得再画默认居中箭头。
+        pointerSession.externalConfigured(displaySize: size, streamWidth: 800, streamHeight: 500,
+                                          canControl: false, controlNote: nil)
+        canvas.update(displaySize: size)
+        canvas.update(canControl: false)
+        canvas.layoutSubtreeIfNeeded()
+        XCTAssertTrue(canvas.cursorLayer.isHidden, "Provider 仅查看时不应叠画默认居中光标")
+
+        // 可控制但鼠标不在窗口内（mouseInside == false）：同样不得叠画默认居中箭头。
+        pointerSession.externalConfigured(displaySize: size, streamWidth: 800, streamHeight: 500,
+                                          canControl: true, controlNote: nil)
+        canvas.update(canControl: true)
+        canvas.layoutSubtreeIfNeeded()
+        XCTAssertTrue(canvas.cursorLayer.isHidden, "Provider 鼠标移出窗口时不应叠画默认居中光标")
+
+        // iOS 虚拟机触摸屏目标（prefersDirectTouch == true）：同样不画鼠标箭头。
+        let touchTarget = target(kind: "ios-vm", features: ["screen", "touch"], privilege: "view")
+        let touchSession = ProviderDesktopSource.session(target: touchTarget, maxWidth: 1179, maxHeight: 2556,
+                                                         maxFrameRate: 60) { _ in nil }
+        defer { touchSession.stop() }
+        XCTAssertTrue(touchSession.prefersDirectTouch)
+        let touchCanvas = RemoteDesktopCanvasNSView(session: touchSession)
+        defer { touchCanvas.teardown() }
+        touchCanvas.frame = CGRect(origin: .zero, size: CGSize(width: 400, height: 800))
+        touchSession.externalConfigured(displaySize: CGSize(width: 400, height: 800), streamWidth: 400, streamHeight: 800,
+                                        canControl: false, controlNote: nil)
+        touchCanvas.update(displaySize: CGSize(width: 400, height: 800))
+        touchCanvas.update(canControl: false)
+        touchCanvas.layoutSubtreeIfNeeded()
+        XCTAssertTrue(touchCanvas.cursorLayer.isHidden, "触摸屏目标不应画鼠标光标")
     }
 }
 

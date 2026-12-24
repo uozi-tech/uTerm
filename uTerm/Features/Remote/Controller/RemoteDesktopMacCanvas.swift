@@ -118,7 +118,7 @@ final class RemoteDesktopCanvasNSView: NSView {
     private var pendingWindowDragOrigin: CGPoint?
     private var liveResizeRefitWorkItem: DispatchWorkItem?
     static let maxZoom: CGFloat = 8
-    private let cursorLayer = CAShapeLayer()
+    let cursorLayer = CAShapeLayer()
     var onPasteNote: (String) -> Void = { _ in }
     var onShortcutCaptureFailed: () -> Void = {}
     var onEscapeAction: (RemoteDesktopKeyboardCapture.EscapeAction) -> Void = { _ in }
@@ -171,8 +171,9 @@ final class RemoteDesktopCanvasNSView: NSView {
         cursorLayer.strokeColor = NSColor.white.cgColor
         cursorLayer.lineWidth = 1.5
         cursorLayer.shadowColor = NSColor.black.cgColor
-        cursorLayer.shadowOpacity = 0.35
-        cursorLayer.shadowRadius = 1.5
+        cursorLayer.shadowOpacity = 0.25
+        cursorLayer.shadowRadius = 1.0
+        cursorLayer.shadowOffset = CGSize(width: 0, height: 1)
         cursorLayer.isHidden = true
         layer?.addSublayer(cursorLayer)
         cornerProbe.onChange = { [weak self] in self?.cornersChanged() }
@@ -538,9 +539,11 @@ final class RemoteDesktopCanvasNSView: NSView {
                                       upscaler: upscaler)
         cursorLayer.position = CGPoint(x: frame.minX + CGFloat(macCursor.x) * frame.width,
                                        y: frame.minY + CGFloat(macCursor.y) * frame.height)
-        // 本机指针在画面上并且能控制时，本机光标就是那台 Mac 的光标，不再画一个。
+        // 本机指针在画面上并且能控制时，本机光标就是那台 Mac 的光标，不再画一个；
+        // 画面自带指针或目标是触摸屏时也从不画。
         let localIsCursor = session.canControl && mouseInside
         cursorLayer.isHidden = session.info == nil || !macCursor.visible || localIsCursor
+            || session.pictureCarriesPointer || session.prefersDirectTouch
         CATransaction.commit()
         regionScheduler.schedule(session: session, pictureFrame: frame, viewBounds: bounds, zoom: zoom)
     }
