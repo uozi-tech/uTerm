@@ -28,6 +28,10 @@ struct RemoteScreenBridgeHostSystem {
     /// 进程要退了：当场把窗口都放回去，最多等 `limit` 秒。返回确认放回去了的。
     var placeNow: @MainActor (_ windows: [UInt32: CGRect], _ limit: TimeInterval) -> Set<UInt32>
     var raise: @Sendable (UInt32) -> Bool
+    /// 仅抬高窗口 Z 序但不激活所属 App（归还露头时用，避免未松手就抢占源 Mac 焦点或弹出气泡）。
+    var raiseWithoutActivating: @Sendable (UInt32) -> Bool = { _ in true }
+    /// 拖拽靠近接缝时后台预热窗口的 AX 移动缓存，缩短松手停泊耗时。
+    var prewarmWindow: @Sendable (UInt32) -> Void = { _ in }
     var isTopmost: @Sendable (UInt32) -> Bool
     var yieldFocus: @MainActor (_ id: UInt32, _ pid: pid_t, _ excluding: Set<UInt32>) -> Void
     /// 窗口正在归还：几秒内别因为远端失焦去撤它的激活态。这是进程级的登记，测试里不能真写，否则会漏到同进程的别的用例。
@@ -36,8 +40,10 @@ struct RemoteScreenBridgeHostSystem {
     /// false：鼠标照常报位移，但不带动指针。
     var setPointerFollowsMouse: @MainActor (Bool) -> Void
     var cursorHider: RemoteScreenBridgeGlobalCursorHider
-    /// 截住按着左键的移动（对端注入的除外），位移交给 `onMove`。没截上返回 nil。
-    var holdDrag: @MainActor (_ onMove: @escaping @Sendable (CGPoint) -> Void) -> (any RemoteScreenBridgeRelayTapping)?
+    /// 截住按着左键的移动（对端注入的除外），位移交给 `onMove`；同时把松手与漂移的隐藏光标钉在 `heldAt`。没截上返回 nil。
+    var holdDrag: @MainActor (_ heldAt: CGPoint, _ onMove: @escaping @Sendable (CGPoint) -> Void) -> (any RemoteScreenBridgeRelayTapping)?
+    /// 跨屏拖窗过缝后，向本机 WindowServer / WindowManager 补发内缩回撤拖拽帧，立即退出边缘贴边分屏与换桌面热区。
+    var retreatWindowDrag: @MainActor (_ from: CGPoint, _ to: CGPoint, _ mouseEventNumber: Int64?) -> Void = { _, _, _ in }
     var makeTap: @MainActor (_ onEvent: @escaping @Sendable (RemoteScreenBridgePointerEvent) -> Void,
                              _ onEscape: @escaping @Sendable () -> Void) -> any RemoteScreenBridgeRelayTapping
     /// 在屏幕上给用户看一句话（几秒后自己消失）。
@@ -59,6 +65,8 @@ struct RemoteScreenBridgeHostSystem {
         -> (any RemoteScreenBridgeDropCatching)? = { _, _ in nil }
     /// 面板放好之后，系统多久还没把它认作目标就算了；补了松手之后多久还没收到也算了。
     var dropDeadline: Duration = .seconds(1)
+    /// 空闲心跳间隔（nil = 不发主动心跳；生产默认 2 秒，对端静默时无需用户移动也能自动归还键鼠）。
+    var relayKeepaliveInterval: Duration? = nil
 
     static let live = RemoteScreenBridgeHostSystem(
         screens: { RemoteScreenBridgeGeometry.physicalScreens() },
@@ -84,15 +92,28 @@ struct RemoteScreenBridgeHostSystem {
         place: { await RemoteWindowStage.unstageFromBridge(id: $0, to: $1, releaseStage: $2) },
         placeNow: Self.placeNow,
         raise: { RemoteDesktopWindows.raise(id: $0, activates: true) },
+        raiseWithoutActivating: { RemoteDesktopWindows.raise(id: $0, activates: false) },
+        prewarmWindow: { id in
+            DispatchQueue.global(qos: .userInteractive).async {
+                RemoteDesktopWindows.prewarmMoveCache(id: id)
+            }
+        },
         isTopmost: { RemoteDesktopWindows.isTopmostStandardWindow(id: $0) },
         yieldFocus: { RemoteDesktopWindows.yieldFocusFromParkedWindow(id: $0, pid: $1, excluding: $2) },
         keepActive: { RemoteWindowInputTarget.suppressDeactivation(forWindowID: $0) },
         warpPointer: { RemoteScreenBridgeCursor.warp(toGlobalCG: $0) },
         setPointerFollowsMouse: { CGAssociateMouseAndMouseCursorPosition($0 ? 1 : 0) },
         cursorHider: .shared,
-        holdDrag: { onMove in
-            let tap = RemoteScreenBridgeEventTap(scope: .leftDrag, onEvent: { onMove(CGPoint(x: $0.deltaX, y: $0.deltaY)) }, onEscape: {})
+        holdDrag: { heldAt, onMove in
+            let tap = RemoteScreenBridgeEventTap(
+                scope: .leftDrag(heldAt: heldAt),
+                onEvent: { onMove(CGPoint(x: $0.deltaX, y: $0.deltaY)) },
+                onEscape: {}
+            )
             return tap.start() ? tap : nil
+        },
+        retreatWindowDrag: { from, to, mouseEventNumber in
+            RemoteScreenBridgeEventTap.postDragRetreat(from: from, to: to, mouseEventNumber: mouseEventNumber)
         },
         makeTap: { RemoteScreenBridgeEventTap(onEvent: $0, onEscape: $1) },
         notify: { RemoteScreenBridgeNoticePanel.shared.show($0, on: $1) },
@@ -100,7 +121,8 @@ struct RemoteScreenBridgeHostSystem {
         dragChange: { NSPasteboard(name: .drag).changeCount },
         dragTypes: { NSPasteboard(name: .drag).types?.map(\.rawValue) ?? [] },
         isLeftButtonHeld: { CGEventSource.buttonState(.hidSystemState, button: .left) },
-        makeDropCatcher: { RemoteScreenBridgeDropCatcher(at: $0, onEvent: $1) })
+        makeDropCatcher: { RemoteScreenBridgeDropCatcher(at: $0, onEvent: $1) },
+        relayKeepaliveInterval: RemoteScreenBridgeRelayOutbox.defaultKeepaliveInterval)
 
     /// 辅助功能调用要等对方 App 回话（一个最多 1 秒）：各窗口并行，到点就走，没放回去的靠 `ledger` 下次启动找回。
     private static func placeNow(_ windows: [UInt32: CGRect], limit: TimeInterval) -> Set<UInt32> {

@@ -59,14 +59,38 @@ nonisolated struct ProviderStreamNotice: Decodable, Equatable, Sendable {
     var helperCode: String?
 }
 
+/// `framed-ws-v1` 的 5 号统计帧载荷：可选携带宿主/虚拟机系统指标，解析容错以兼容旧版 Provider。
+nonisolated struct ProviderStreamStats: Decodable, Equatable, Sendable {
+    var encodeMsP50: Double?
+    var guestMsP50: Double?
+    var system: RemoteSystemStats?
+
+    private enum CodingKeys: String, CodingKey {
+        case encodeMsP50, guestMsP50, system
+    }
+
+    init(encodeMsP50: Double? = nil, guestMsP50: Double? = nil, system: RemoteSystemStats? = nil) {
+        self.encodeMsP50 = encodeMsP50
+        self.guestMsP50 = guestMsP50
+        self.system = system
+    }
+
+    init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        encodeMsP50 = try? container.decodeIfPresent(Double.self, forKey: .encodeMsP50)
+        guestMsP50 = try? container.decodeIfPresent(Double.self, forKey: .guestMsP50)
+        system = (try? container.decodeIfPresent(RemoteSystemStats.self, forKey: .system)) ?? nil
+    }
+}
+
 nonisolated enum ProviderFrame: Equatable, Sendable {
     /// 服务端认识的编码，`start.codecs` 的子集。
     case hello(codecs: [String])
     case config(epoch: UInt16, ProviderStreamConfig)
     case video(ProviderFrameHeader, Data)
     case jpeg(ProviderFrameHeader, Data)
-    /// 每秒一次，诊断用；客户端只拿它当「连接还活着」。
-    case stats
+    /// 每秒一次，诊断与系统指标用；旧版只带保活计数。
+    case stats(ProviderStreamStats)
     case error(ProviderStreamNotice)
     case pong(id: Int, serverMicros: UInt64)
     /// 这个版本不认识的帧类型：忽略。
@@ -103,7 +127,7 @@ nonisolated enum ProviderFrame: Equatable, Sendable {
         case 2: return .config(epoch: epoch, try json(ProviderStreamConfig.self))
         case 3: return .video(header, payload)
         case 4: return .jpeg(header, payload)
-        case 5: return .stats
+        case 5: return .stats((try? JSONDecoder().decode(ProviderStreamStats.self, from: payload)) ?? ProviderStreamStats())
         case 6: return .error(try json(ProviderStreamNotice.self))
         case 7:
             let pong = try json(Pong.self)

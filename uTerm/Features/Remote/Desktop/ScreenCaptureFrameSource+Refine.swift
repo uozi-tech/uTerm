@@ -71,6 +71,9 @@ nonisolated extension ScreenCaptureFrameSource {
             shotConfig.ignoreShadowsDisplay = true
             shotConfig.shouldBeOpaque = true
             shotConfig.sourceRect = state.sourceRect
+            if #available(macOS 14.2, *), preferFollowWindowCapture {
+                shotConfig.includeChildWindows = false
+            }
         }
         shotConfig.scalesToFit = true
         shotConfig.capturesAudio = false

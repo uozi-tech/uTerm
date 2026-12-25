@@ -227,14 +227,16 @@ final class GhosttySpikeTests: XCTestCase {
         }
 
         // 应答：DA1 只由 surface 回答（surface 吃字节时影子终端不答），并到达后端。
+        // mixed / vim 语料里有 `CSI ? 4 m`（XTQMODKEYS），Ghostty 5123a918 起会应答，这里只取发 DA1 之后写回后端的字节。
         var ghosttyWrites = Data()
         bridge.onWriteForTesting = { ghosttyWrites.append($0) }
+        let writtenBeforeDA1 = await backend.writtenData.count
         await backend.emitOutput(Data("\u{1B}[c".utf8))
         try await waitUntil(10, "DA1 应答到达后端") {
             ghosttyWrites.range(of: Data("\u{1B}[?".utf8)) != nil
         }
         try await Task.sleep(for: .milliseconds(300))
-        let written = await backend.writtenData.reduce(Data(), +)
+        let written = await backend.writtenData.dropFirst(writtenBeforeDA1).reduce(Data(), +)
         let replies = written.split(separator: UInt8(ascii: "c")).filter { $0.starts(with: Data("\u{1B}[?".utf8)) }
         print("[GhosttySpike] DA1 replies at backend=\(replies.map { String(decoding: $0, as: UTF8.self).debugDescription })")
         XCTAssertEqual(replies.count, 1, "DA1 只能有一个应答（surface），影子终端不能再答一遍")

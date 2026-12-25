@@ -109,12 +109,11 @@ struct ProviderHomeSections: View {
             guard await directory.confirmOpening(row.target) else { return nil }
             let rowID = row.id
             let limits = ProviderViewerStream.screenLimits()
-            let session = ProviderDesktopSource.session(target: row.target, maxWidth: limits.long,
-                                                        maxHeight: limits.short, maxFrameRate: limits.fps) { options in
-                // 每次打开（含失败后重试）都按当时的目录与网络找：重试前账户可能重新授权过、可能换到了蜂窝网络。
-                let options = ProviderViewerStream.adjusted(options, expensive: ProviderNetworkPath.shared.isExpensive)
-                return directory.row(id: rowID).flatMap { directory.makeViewer(for: $0, options: options) }
-            }
+            guard let session = await directory.openDesktopSession(
+                rowID: rowID, maxWidth: limits.long, maxHeight: limits.short,
+                maxFrameRate: limits.fps, cursorImages: false,
+                adjustOptions: { ProviderViewerStream.adjusted($0, expensive: ProviderNetworkPath.shared.isExpensive) }
+            ) else { return nil }
             return MProviderViewerRequest(target: row.target, session: session)
         }
     }

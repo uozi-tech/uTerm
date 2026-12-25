@@ -13,9 +13,11 @@ import ScreenCaptureKit
 nonisolated enum RemoteInjectedEvent {
     static let userDataTag: Int64 = 0x7554_4552  // "uTER"
     static let screenBridgeUserDataTag: Int64 = 0x7554_5342  // "uTSB"
+    /// 跨屏拖窗进入对端后，把源端 WindowServer / WindowManager 拖拽会话退离边缘分屏与换桌面热区的合成回撤帧。
+    static let screenBridgeDragRetreatTag: Int64 = 0x7554_4452  // "uTDR"
 
     static func isAnyInjected(_ userData: Int64) -> Bool {
-        userData == userDataTag || userData == screenBridgeUserDataTag
+        userData == userDataTag || userData == screenBridgeUserDataTag || userData == screenBridgeDragRetreatTag
     }
 }
 

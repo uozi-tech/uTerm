@@ -175,10 +175,14 @@ actor ProviderAccountClient {
         var links: Links
     }
 
-    /// 打开会话（协议 5.1）。`channels` 是要开的通道；总是带上 `links`，Provider 有端点时就给。
+    /// 打开会话（协议 5.1）。`channels` 是要开的通道；默认请求 `framed-ws-v1`，原生 Mac 桌面入口显式传入 `ProviderProtocol.transports`。
     func openSession(targetID: String, channels: [ProviderChannelKind]) async throws -> ProviderSessionGrant {
+        try await openSession(targetID: targetID, channels: channels, transports: [ProviderProtocol.framedWebSocket])
+    }
+
+    func openSession(targetID: String, channels: [ProviderChannelKind], transports: [String]) async throws -> ProviderSessionGrant {
         let body = try ProviderJSON.encoder().encode(OpenBody(
-            want: channels.map(\.rawValue), transports: ProviderProtocol.transports,
+            want: channels.map(\.rawValue), transports: transports,
             client: .init(platform: client.platform, appVersion: client.appVersion),
             links: .init(kinds: ProviderLinks.kinds)))
         let response = try await authorized(method: "POST", path: ["v1", "targets", targetID, "sessions"], body: body)

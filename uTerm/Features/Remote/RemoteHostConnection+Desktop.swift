@@ -69,8 +69,8 @@ extension RemoteHostConnection {
         async let screenAuthorized = environment.screenCaptureAuthorized()
         async let postEventsAuthorized = environment.canPostEvents()
         let (canCapture, canPostEvents) = await (screenAuthorized, postEventsAuthorized)
-        // 旁观的这一路当作不能控制：不建注入器、不调窗口大小、不提窗口、不回传剪贴板，帘幕与解锁也不给它。
-        let canControl = canPostEvents && !watching
+        // 旁观或只读 Provider 会话当作不能控制：不建注入器、不调窗口大小、不提窗口、不回传剪贴板，帘幕与解锁也不给它。
+        let canControl = canPostEvents && !watching && providerCanControl
         let authorizedAt = millis()
         guard isCurrentRequest() else { return }
         guard canCapture else {
@@ -350,11 +350,18 @@ extension RemoteHostConnection {
         }
         server.claimDesktop(connection: self, channel: channel, canControl: canControl, watching: watching)
         setupScreenControl()
+        let controlNote: String? = if canControl || watching {
+            nil
+        } else if !providerCanControl {
+            String(localized: "当前会话仅允许观看，无法控制这台 Mac。")
+        } else {
+            RemoteDesktopPermissions.viewOnlyNote
+        }
         let info = RemoteDesktopInfo(
             requestID: request.requestID, displayID: display.id,
             displayWidth: announced.bounds.width, displayHeight: announced.bounds.height,
             streamWidth: announcedSize.width, streamHeight: announcedSize.height, codec: request.codec, canControl: canControl,
-            controlNote: canControl || watching ? nil : RemoteDesktopPermissions.viewOnlyNote,
+            controlNote: controlNote,
             videoDatagrams: video != nil ? true : nil,
             displays: { let all = environment.listDisplays(); return all.isEmpty ? nil : all }(),
             windowID: display.windowID, windowTitle: windowTitle,
@@ -449,6 +456,9 @@ extension RemoteHostConnection {
         guard environment.isEnabled() else {
             return reply(nil, String(localized: "Mac 未开启远程桌面。在 Mac 的「设置 › 远程控制 › 高级」中开启。"))
         }
+        guard providerCanControl else {
+            return reply(nil, String(localized: "当前会话仅允许观看，无法打开 App。"))
+        }
         guard await environment.canPostEvents() else {
             return reply(nil, RemoteDesktopPermissions.viewOnlyNote)
         }
@@ -476,7 +486,7 @@ extension RemoteHostConnection {
     /// 主控端的画布变了（转屏、键盘弹出收起、代理窗拖拽）：不停流，把正在看的窗口改成新的大小，流原地换尺寸
     /// （`RemoteDesktopStreamer.retarget`）。高频拖拽时采用 latest-wins 合并，仅保留最新尺寸，避免旧尺寸串行排队拖慢响应。
     func refitDesktopWindow(_ fit: RemoteDesktopFit, channel: UInt32) {
-        guard let slot = desktops[channel] else { return }
+        guard let slot = desktops[channel], slot.canControl else { return }
         if slot.fitWaitTask != nil {
             // 还在等锁屏解开后调大小：换成新要的大小，到时候按它调。
             slot.pendingFit = CGSize(width: fit.width, height: fit.height)

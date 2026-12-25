@@ -70,9 +70,9 @@ extension RemoteHostConnection {
         waiting.values.forEach { $0.resume(returning: nil) }
     }
 
-    /// 和它的跨屏开着，走的是局域网、雷电或自己填的地址：剪贴板自动同步，不用开着画面。
+    /// 和它的跨屏开着，且走的是雷电 / RDMA 或局域网直连：剪贴板自动同步，不用开着画面。
     var isBridged: Bool {
-        guard share.syncsClipboard, !isClosed, isAuthorized, origin.path == .localNetwork || origin.path == .customAddress,
+        guard share.syncsClipboard, !isClosed, isAuthorized, origin.path == .localNetwork,
               let peerID else { return false }
         return server.screenBridge.isActive(with: peerID)
     }

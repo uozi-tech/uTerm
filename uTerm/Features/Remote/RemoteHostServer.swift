@@ -231,6 +231,11 @@ final class RemoteHostServer {
     /// 正在出示的邀请里带的成员证书：邀请用掉就记到那台设备名下，作废了就吊销。
     @ObservationIgnored var invitationGrant: RemoteRelayConfig?
     @ObservationIgnored var connections: [UUID: RemoteHostConnection] = [:]
+    /// 外部 Provider 经本机 ProviderBridge 预登记的临时会话凭据，只存内存，永不写入 `trustedPeers`。
+    @ObservationIgnored var providerSessionGrants: [String: RemoteProviderSessionGrant] = [:]
+    @ObservationIgnored var providerBridge: RemoteProviderHostBridge?
+    /// 测试注入的 ProviderBridge 目录；nil 时仅在 `advertises == true` 时使用默认 Application Support 路径。
+    @ObservationIgnored let providerBridgeDirectory: URL?
 
     @ObservationIgnored var pairingWaiters: [UUID: CheckedContinuation<Bool, Never>] = [:]
     /// 会话 → 正在接管它的连接与通道。
@@ -282,9 +287,11 @@ final class RemoteHostServer {
          relayUpdates: RemoteRelayUpdateMonitor = .inert(),
          relayRevocations: RemoteRelayRevocations = RemoteRelayRevocations(defaults: RemoteLocalState.defaults),
          desktopEnvironment: RemoteDesktopEnvironment = .disabled,
-         relayRegistrationBlock: RemoteRelayRegistrationBlock? = nil) {
+         relayRegistrationBlock: RemoteRelayRegistrationBlock? = nil,
+         providerBridgeDirectory: URL? = nil) {
         self.relayStore = relayStore
         self.relayRegistrationBlock = relayRegistrationBlock
+        self.providerBridgeDirectory = providerBridgeDirectory
         self.relayRevocations = relayRevocations
         self.relayUpdates = relayUpdates
         self.localFeatures = localFeatures
@@ -337,6 +344,9 @@ final class RemoteHostServer {
             listener.start(queue: DispatchQueue(label: "com.uozi.uTerm.remote.listener"))
             self.listener = listener
             startRDMAPortWatch()
+            if advertises || providerBridgeDirectory != nil {
+                startProviderBridge()
+            }
             if localFeatures.contains(RemoteFeature.systemStats) { systemRecorder.start() }
             // 监听失败后 listener 置空但 isRunning 仍为真，设置一变又会进来：旧的观察链靠代次作废，
             // 不然每进来一次多挂一条，每次变化推送 N 遍。
@@ -376,6 +386,8 @@ final class RemoteHostServer {
         }
         serverRemotelyUnlocked = false
         stopRDMAPortWatch()
+        stopProviderBridge()
+        providerSessionGrants.removeAll()
         systemRecorder.stop()
         screenBridge.stop()
         clipboardInbox?.stop()
@@ -459,7 +471,9 @@ final class RemoteHostServer {
     func connectionAuthorized(_ connection: RemoteHostConnection) {
         refreshConnectedDevices()
         prewarmDesktop(for: connection)
-        screenBridge.handleConnectionAuthorized(connection)
+        if !connection.isProviderSession {
+            screenBridge.handleConnectionAuthorized(connection)
+        }
     }
 
     /// 每台设备上次开屏时要的尺寸（只在内存里，远控进程重启就没了）。连上来时据此预建虚拟屏。

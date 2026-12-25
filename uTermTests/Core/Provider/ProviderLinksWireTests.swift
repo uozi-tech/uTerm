@@ -191,4 +191,62 @@ final class ProviderLinksWireTests: XCTestCase {
         XCTAssertLessThanOrEqual(capped.utf8.count, ProviderICE.maxDescriptionBytes)
         XCTAssertTrue(capped.contains("a=ice-pwd:"), "超长时丢的是候选行，凭据留着")
     }
+
+    func testNativeTransportGrantValidationAndOpenSessionTransports() async throws {
+        let pub = Data(repeating: 2, count: 32).base64EncodedString()
+        let tok = Data(repeating: 3, count: 16).base64EncodedString()
+        let valid = try decode(#"""
+            {
+              "session": "rs_nat_1",
+              "transport": "uterm-native-v1",
+              "privilege": "control",
+              "subprotocols": ["vphone-console.v1", "ticket.abc", "link.def"],
+              "expiresAt": "2030-01-01T00:00:00Z",
+              "native": {
+                "macId": "11111111-2222-3333-4444-555555555555",
+                "publicKey": "\#(pub)",
+                "token": "\#(tok)",
+                "ticket": "lt-1",
+                "secret": "\#(secret)",
+                "tcp": [{"host": "192.168.1.20", "port": 51234}],
+                "relayUrl": "wss://console.example.com/m/h1/v1/native-link"
+              }
+            }
+            """#)
+        XCTAssertTrue(valid.isSupported)
+        XCTAssertTrue(valid.isWellFormed)
+        XCTAssertEqual(valid.native?.tcp?.first?.port, 51234)
+
+        var badNoRoute = valid
+        badNoRoute.native?.tcp = nil
+        badNoRoute.native?.stun = nil
+        badNoRoute.native?.relayUrl = nil
+        XCTAssertFalse(badNoRoute.isWellFormed)
+
+        var badRelayNoSub = valid
+        badRelayNoSub.subprotocols = []
+        XCTAssertFalse(badRelayNoSub.isWellFormed)
+
+        var badTokenLen = valid
+        badTokenLen.native?.token = Data(repeating: 3, count: 8).base64EncodedString()
+        XCTAssertFalse(badTokenLen.isWellFormed)
+
+        let (store, account) = try ProviderTestFixture.authorizedStore()
+        let transport = ProviderFakeTransport { _, _ in
+            ProviderFakeTransport.json(201, [
+                "session": "s1", "transport": "framed-ws-v1", "privilege": "control",
+                "screen": ["url": "wss://a/s"], "subprotocols": ["x"],
+                "expiresAt": "2030-01-01T00:00:00Z",
+            ])
+        }
+        let client = try XCTUnwrap(ProviderAccountClient(account: account, store: store, transport: transport,
+                                                         client: ProviderTestFixture.client))
+        _ = try await client.openSession(targetID: "mac_1", channels: [.screen], transports: ProviderProtocol.transports)
+        let nativeBody = try XCTUnwrap(JSONSerialization.jsonObject(with: try XCTUnwrap(transport.calls.last).body) as? [String: Any])
+        XCTAssertEqual(nativeBody["transports"] as? [String], ["uterm-native-v1", "framed-ws-v1"])
+
+        _ = try await client.openSession(targetID: "mac_1", channels: [.screen])
+        let defaultBody = try XCTUnwrap(JSONSerialization.jsonObject(with: try XCTUnwrap(transport.calls.last).body) as? [String: Any])
+        XCTAssertEqual(defaultBody["transports"] as? [String], ["framed-ws-v1"])
+    }
 }

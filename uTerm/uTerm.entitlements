@@ -75,6 +75,8 @@
 		<string>/.gemini/</string>
 		<string>/.local</string>
 		<string>/.local/bin/</string>
+		<string>/Library/Application Support/uTerm</string>
+		<string>/Library/Application Support/uTerm/ProviderBridge/</string>
 	</array>
 	<!-- 与 iOS 版共用同一钥匙串访问组：凭据以 kSecAttrSynchronizable 存入 iCloud 钥匙串，
 	     两端须落在同一组才能互相读到。 -->

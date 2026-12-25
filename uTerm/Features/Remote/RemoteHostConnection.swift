@@ -240,6 +240,17 @@ final class RemoteHostConnection {
     private var keyConfirmed = false
     private var keyConfirmationWaiter: CheckedContinuation<Bool, Never>?
     private(set) var isAuthorized = false
+    /// 外部 Provider 临时会话的 ID 与权限边界；nil 表示普通 uTerm 配对连接。
+    private(set) var providerSessionID: String?
+    private(set) var providerCanControl = true
+    private(set) var providerAllowShell = true
+    var isProviderSession: Bool { providerSessionID != nil }
+
+    func applyProviderGrant(_ grant: RemoteProviderSessionGrant) {
+        providerSessionID = grant.sessionID
+        providerCanControl = grant.canControl
+        providerAllowShell = grant.allowShell
+    }
     private var subscribedToSessions = false
     var isClosed = false
     var nextChannel: UInt32 = 1
@@ -300,6 +311,9 @@ final class RemoteHostConnection {
     /// 开关是否打开随锁屏状态（`unlockAvailable`）实时推送。
     private func advertisedFeatures() -> [String] {
         var features = server.localFeatures
+        if origin.path != .localNetwork || isProviderSession {
+            features = RemoteFeature.strippingNonLocalScreenBridgeFeatures(features)
+        }
         if case .customAddress = origin {
             features = RemoteFeature.customAddressFeatures(features)
         }
@@ -384,6 +398,23 @@ final class RemoteHostConnection {
                 try await authorizeFromInternet(peer: peer, expected: expected)
                 return
             }
+            let macKey = staticKey.publicKey.rawRepresentation
+            if case .providerBridge = origin {
+                guard peer.supports(RemoteFeature.keyConfirmation) else {
+                    throw RemoteProtocolError.handshakeFailed(String(localized: "对方没有证明自己持有私钥"))
+                }
+                try await waitForKeyConfirmation()
+                guard !isClosed else { throw RemoteProtocolError.closed }
+                guard let proof = peer.pairingProof,
+                      let grant = server.redeemProviderSessionProof(proof, phoneKey: peer.staticKey, macKey: macKey) else {
+                    link.send(RemoteMessage(.pairing, payload: Data([RemotePairingState.rejected.rawValue])),
+                              thenClose: RemoteProtocolError.pairingRejected)
+                    return
+                }
+                applyProviderGrant(grant)
+                authorize(.approved)
+                return
+            }
             if server.localFeatures.contains(RemoteFeature.keyConfirmation) {
                 // 不能按对方声明的能力决定要不要验：冒充者在握手里不报 key-confirm 就能跳过验证、被记进信任列表。
                 // 远控随 2.0 首发，能连上来的手机都带这一能力。
@@ -391,6 +422,12 @@ final class RemoteHostConnection {
                     throw RemoteProtocolError.handshakeFailed(String(localized: "对方没有证明自己持有私钥"))
                 }
                 try await waitForKeyConfirmation()
+            }
+            if let proof = peer.pairingProof,
+               let grant = server.redeemProviderSessionProof(proof, phoneKey: peer.staticKey, macKey: macKey) {
+                applyProviderGrant(grant)
+                authorize(.approved)
+                return
             }
             if server.identity.recognizes(id: peer.deviceID, publicKey: peer.staticKey) {
                 try rememberRecognized(peer)
@@ -637,7 +674,7 @@ final class RemoteHostConnection {
 
     /// 把中继配置交给勾选过公网接入的设备。之后它在外面也连得上。
     func sendRelayConfigIfAllowed() {
-        guard isAuthorized, peerSupportsRelayConfig, let peerID, server.allowsInternetAccess(peerID),
+        guard isAuthorized, !isProviderSession, peerSupportsRelayConfig, let peerID, server.allowsInternetAccess(peerID),
               let config = server.relayConfig(forPeer: peerID) else { return }
         link.send(RemoteMessage(.relayConfig, payload: RemoteJSON.encode(config)))
     }
@@ -663,6 +700,10 @@ final class RemoteHostConnection {
         guard isAuthorized, !isClosed else { return }
         switch message.kind {
         case .subscribeSessions:
+            guard providerAllowShell else {
+                link.send(RemoteMessage(.sessions, payload: RemoteJSON.encode([RemoteSessionInfo]())))
+                return
+            }
             afterSessionRestoration { [weak self] in
                 guard let self else { return }
                 self.subscribedToSessions = true
@@ -673,9 +714,13 @@ final class RemoteHostConnection {
             }
         case .attach:
             guard let request = try? RemoteJSON.decode(RemoteAttachRequest.self, from: message.payload) else { return }
-            // 通道号按请求到达的先后分配（对端靠回复里的通道号认出是哪一次接入），不等接回与 App 回话。
             let channel = nextChannel
             nextChannel &+= 1
+            guard providerAllowShell else {
+                sendAttachResult(channel, request.sessionID, error: String(localized: "当前会话不允许打开终端"))
+                return
+            }
+            // 通道号按请求到达的先后分配（对端靠回复里的通道号认出是哪一次接入），不等接回与 App 回话。
             let key = UUID()
             let arrived = ContinuousClock.now
             attachKeys[channel] = key
@@ -689,10 +734,11 @@ final class RemoteHostConnection {
                 Task { await self?.attach(request, channel: channel) }
             }
         case .input:
+            guard providerAllowShell else { return }
             attachments[message.channel]?.handle.write(message.payload)
             server.noteRemoteInput()
         case .resize:
-            guard let attachment = attachments[message.channel],
+            guard providerAllowShell, let attachment = attachments[message.channel],
                   let size = try? RemoteGridSize(decoding: message.payload) else { return }
             attachment.handle.resize(cols: Int(size.cols), rows: Int(size.rows), controller: peerName)
         case .detach:
@@ -701,20 +747,30 @@ final class RemoteHostConnection {
             link.send(RemoteMessage(.pong))
         case .openLocalShell:
             guard let request = try? RemoteJSON.decode(RemoteOpenLocalShellRequest.self, from: message.payload) else { return }
+            guard providerAllowShell else {
+                let reply = RemoteOpenLocalShellResult(requestID: request.requestID, sessionID: nil,
+                                                       error: String(localized: "当前会话不允许新建终端"))
+                link.send(RemoteMessage(.localShellOpened, payload: RemoteJSON.encode(reply)))
+                return
+            }
             openLocalShell(request)
         case .codeTabAction:
-            guard let action = try? RemoteJSON.decode(RemoteCodeTabAction.self, from: message.payload) else { return }
+            guard providerAllowShell,
+                  let action = try? RemoteJSON.decode(RemoteCodeTabAction.self, from: message.payload) else { return }
             performCodeTabAction(action)
         case .consoleRequest:
-            guard let request = try? RemoteJSON.decode(RemoteConsoleRequest.self, from: message.payload) else { return }
+            guard providerAllowShell,
+                  let request = try? RemoteJSON.decode(RemoteConsoleRequest.self, from: message.payload) else { return }
             performConsoleRequest(request)
         case .listLocalWorkspaces:
-            guard let request = try? RemoteJSON.decode(RemoteLocalWorkspacesRequest.self, from: message.payload) else { return }
+            guard providerAllowShell,
+                  let request = try? RemoteJSON.decode(RemoteLocalWorkspacesRequest.self, from: message.payload) else { return }
             let reply = RemoteLocalWorkspaces(requestID: request.requestID, home: RemoteLocalShellOpener.realHome,
                                               directories: server.localShellOpener.workspaces())
             link.send(RemoteMessage(.localWorkspaces, payload: RemoteJSON.encode(reply)))
         case .closeSession:
-            guard let request = try? RemoteJSON.decode(RemoteCloseSessionRequest.self, from: message.payload) else { return }
+            guard providerAllowShell,
+                  let request = try? RemoteJSON.decode(RemoteCloseSessionRequest.self, from: message.payload) else { return }
             let device = peerName
             Task { [server] in
                 let closed = await server.sessions.requestClose(sessionID: request.sessionID)
@@ -722,20 +778,24 @@ final class RemoteHostConnection {
                                category: RemoteLog.category)
             }
         case .arrangeSessions:
-            guard let request = try? RemoteJSON.decode(RemoteArrangeSessionsRequest.self, from: message.payload) else { return }
+            guard providerAllowShell,
+                  let request = try? RemoteJSON.decode(RemoteArrangeSessionsRequest.self, from: message.payload) else { return }
             Task { [server] in await server.sessions.requestArrange(order: request.order) }
         case .terminalImage:
-            guard let request = try? RemoteTerminalImageRequest(decoding: message.payload) else { return }
+            guard providerAllowShell,
+                  let request = try? RemoteTerminalImageRequest(decoding: message.payload) else { return }
             deliverImage(request, channel: message.channel)
         case .fileRequest:
             handleFileRequest(message.payload)
         case .vouchDevice:
-            guard let request = try? RemoteJSON.decode(RemoteVouchRequest.self, from: message.payload),
+            guard !isProviderSession,
+                  let request = try? RemoteJSON.decode(RemoteVouchRequest.self, from: message.payload),
                   let peerID else { return }
             let result = server.handleVouch(request, voucherID: peerID, voucherName: peerName)
             link.send(RemoteMessage(.vouchResult, payload: RemoteJSON.encode(result)))
         case .revokeSibling:
-            guard let request = try? RemoteJSON.decode(RemoteSiblingRevokeRequest.self, from: message.payload),
+            guard !isProviderSession,
+                  let request = try? RemoteJSON.decode(RemoteSiblingRevokeRequest.self, from: message.payload),
                   let peerID else { return }
             let result = server.handleSiblingRevoke(request, requesterID: peerID, requesterName: peerName)
             // 撤的可能就是自己：服务端下一拍才撤，结果先发出去。
@@ -796,11 +856,11 @@ final class RemoteHostConnection {
                 stopAudio(channel: message.channel, notify: nil)
             }
         case .computerUseOpen:
-            guard server.localFeatures.contains(RemoteFeature.computerUse),
+            guard providerAllowShell, server.localFeatures.contains(RemoteFeature.computerUse),
                   let request = try? RemoteJSON.decode(RemoteComputerUseOpenRequest.self, from: message.payload) else { return }
             Task { await openComputerUse(request) }
         case .computerUseRequest:
-            guard let session = computerUse, session.channel == message.channel,
+            guard providerAllowShell, let session = computerUse, session.channel == message.channel,
                   let request = try? RemoteJSON.decode(RemoteComputerUseRequest.self, from: message.payload) else { return }
             session.handle(request)
         case .computerUseClose:
@@ -818,6 +878,11 @@ final class RemoteHostConnection {
             break
         case .rdmaBulkRequest:
             guard let request = try? RemoteJSON.decode(RemoteRDMABulkRequest.self, from: message.payload) else { return }
+            if !providerAllowShell {
+                link.send(RemoteMessage(.rdmaBulkReply, payload: RemoteJSON.encode(
+                    RemoteRDMABulkReply(requestID: request.requestID, ok: false, error: String(localized: "当前会话不允许文件访问")))))
+                return
+            }
             if RemoteSharePath.matches(request.path) {
                 handleShareBulk(request)
                 return
@@ -836,14 +901,15 @@ final class RemoteHostConnection {
             }
             rdmaSender.handleBulkRequest(request, link: link)
         case .desktopShare:
+            guard !isProviderSession else { return }
             handleShare(message)
         case .screenBridgeSync:
-            guard peerSupportsScreenBridge,
+            guard !isProviderSession, peerSupportsScreenBridge,
                   let sync = try? RemoteJSON.decode(RemoteScreenBridgeSync.self, from: message.payload).sanitized() else { return }
             hasScreenBridgeSync = true
             server.screenBridge.handleIncomingSync(sync, from: self)
         case .screenBridgeDrag:
-            guard peerSupportsScreenBridge,
+            guard !isProviderSession, peerSupportsScreenBridge,
                   let event = try? RemoteJSON.decode(RemoteScreenBridgeDragEvent.self, from: message.payload).sanitized() else { return }
             server.screenBridge.handleIncomingDrag(event, from: self)
         case .desktopAck, .desktopInput, .desktopKeyframe, .desktopPaste, .desktopPasteChunk, .desktopVideoLost,
@@ -874,6 +940,11 @@ final class RemoteHostConnection {
         guard let (request, _) = try? RemoteFileCodec.decode(RemoteFileRequest.self, from: payload) else {
             send(RemoteFileCodec.packReply(.failure(RemoteFileCodec.requestID(of: payload) ?? UUID(),
                                                     RemoteFileError(.invalid, String(localized: "请求解不开"))), compress: false))
+            return
+        }
+        guard providerAllowShell else {
+            send(RemoteFileCodec.packReply(.failure(request.id, RemoteFileError(.disabled, String(localized: "当前会话不允许文件访问"))),
+                                           compress: false))
             return
         }
         if let refusal = access.refusal(request.op) {
@@ -1139,9 +1210,10 @@ extension RemoteHostConnection {
     /// 对端是一台肯提供文件的主控端（Mac 上的 uTerm；手机和老版本不声明）。
     var peerSharesFiles: Bool { isAuthorized && !isClosed && peerSharesFilesFeature }
 
-    /// 对端支持跨屏拖拽窗口。
+    /// 对端支持跨屏拖拽窗口（仅限雷电 / RDMA 或局域网直连，公网与自定义地址一律不启用）。
     var peerSupportsScreenBridge: Bool {
-        isAuthorized && !isClosed && peerSupportsScreenBridgeFeature
+        origin.path == .localNetwork && !isProviderSession
+            && isAuthorized && !isClosed && peerSupportsScreenBridgeFeature
             && server.localFeatures.contains(RemoteFeature.screenBridge)
     }
 

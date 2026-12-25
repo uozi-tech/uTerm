@@ -75,6 +75,8 @@ enum RemoteConnectionOrigin {
     case customAddress
     /// 经信令打过招呼才进来的公网连接：`peerID` 是打招呼的那台设备。
     case internet(peerID: UUID, keys: RemoteHandshakeKeys, path: RemoteLinkPath)
+    /// 经本机 ProviderBridge 接进来的外部 Provider 会话（ICE 直连或 WebSocket 中继）。
+    case providerBridge(path: RemoteLinkPath)
 
     var isInternet: Bool {
         if case .localNetwork = self { return false }
@@ -87,8 +89,11 @@ enum RemoteConnectionOrigin {
     }
 
     var path: RemoteLinkPath {
-        if case .customAddress = self { return .customAddress }
-        if case .internet(_, _, let path) = self { return path }
-        return .localNetwork
+        switch self {
+        case .localNetwork: return .localNetwork
+        case .customAddress: return .customAddress
+        case .internet(_, _, let path): return path
+        case .providerBridge(let path): return path
+        }
     }
 }

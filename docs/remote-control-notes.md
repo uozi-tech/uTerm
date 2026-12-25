@@ -29,9 +29,12 @@
 
 ### 拖窗口过边缘与桌面空间
 
-- 真指针按着窗口顶在屏幕边上不动，系统会当成「把窗口拖到下一个桌面」，不到一秒就切走。所以虚拟指针一到对端，真指针就退到离边 24 点的地方停住（`holdPointerOffEdge`）；对端的鼠标在拖时，注入的位置也夹在这条线以内（`injector.confine`）。
-- 远控进程在后台，`CGAssociateMouseAndMouseCursorPosition(0)` 停不住指针（2026-12-23 录屏：挪开后又被推回边上，还弹出贴边分屏）。过边后用只截 `leftMouseDragged` 的 tap（`RemoteScreenBridgeEventTap(scope: .leftDrag)`）吞掉移动，位移直接交给拖动状态机；松手、拉回、停用都要拆掉它。对端注入的事件不截。
+- 真指针按着窗口顶在屏幕边上不动会触发系统边缘热区：实测苹果阈值为 Dock 换桌面 `0.75 s` / 距边 `1 pt` / `20 pt` 顶角 / `10×10 pt` 防抖盒、Stage Manager `16 pt` @ `150 ms`、WindowManager `20 pt` 软热区 @ `200 ms` 与 `60 pt` 快速甩窗分屏区 @ `50 ms` 速度窗。所以虚拟指针一到对端，真指针就退到离边 64 点（`dragHoldClearance`）的地方停住（`holdPointerOffEdge`）；对端的鼠标在拖时，注入的位置也夹在这条线以内（`injector.confine`）。
+- 远控进程在后台，`CGAssociateMouseAndMouseCursorPosition(0)` 停不住指针（2026-12-23 录屏：挪开后又被推回边上，还弹出贴边分屏）；且 `CGWarpMouseCursorPosition` 不会补发 `leftMouseDragged`，导致 2026-12-24 实测中 `WindowManager` 的活动拖拽会话仍冻结在跨缝前边缘帧上，200 ms 后弹出贴边分屏预览、松手即触发 `Add Tiled Window (hotzoneDrag)`。现已双管齐下：① 过边后先用 `RemoteScreenBridgeEventTap(scope: .leftDrag(heldAt:))` 截住后续 `leftMouseDragged`（当隐藏硬件光标漂移 ≥ 12 pt 时自动重钉回 `heldAt` 以防再踩入 Dock 1 pt 热边，松手 `leftMouseUp` 放行前把位置钉死在 `heldAt` 且位移清零）；② `warpPointer(held)` 后立即补发两步带 `screenBridgeDragRetreatTag` 与同组 `mouseEventNumber` 的内缩 `leftMouseDragged` 回撤帧（穿透 `.leftDrag` tap 且被自身 `dragMonitors` 忽略），让 `WindowServer` / `WindowManager` 当场退出 20 pt / 60 pt 分屏热区并取消 0.75 s 换桌面驻留计时器。
 - `CGWarpMouseCursorPosition` 那条路会顺带恢复「指针跟着鼠标」，要先挪、再停。
+- 空手跨屏在接缝两端保留 `20 pt` 顶角死区（`seamCornerGuard`，拖文件跨屏不设死区），并经 `MagicEdgeGate` 控制切屏节奏（`100 ms` 防抖 / `1000 ms` 驻留超时 / 贴边回弹助推）。
+- 跨屏隐藏光标期间配合 `SLSSetDockCursorOverride` 防止前台切换时系统把指针放出来；指针定位走零抑制 warp，不压制紧随其后的本地硬件输入。
+- 键鼠中继出口启用 `2 s` 空闲心跳看门狗（`defaultKeepaliveInterval`），用户不动鼠标时也能在断连或对端卡死后自动归还本机输入；同时支持 `⌃⌥⌘Esc` / `⌃⌥⌘Delete` 双紧急中断立即放开接管。
 - 停在别的桌面上的窗口不在 `kAXWindows` 里。按编号找不到就是没有，不能退回按位置大小猜：同一个 App 常有几扇一样大的，会动错窗口。挪动它时缓存的元素仍然有效。
 - 系统不许别的程序把窗口挪到另一个桌面（27.3 上 `CGSMoveWindowsToManagedSpace`、`CGSAddWindowsToSpaces`、`SLSSetWindowListWorkspace` 都不生效），归还时只能切到它所在的桌面（`switchDesktop`）。
 

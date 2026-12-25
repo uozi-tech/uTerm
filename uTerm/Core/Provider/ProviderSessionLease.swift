@@ -3,11 +3,18 @@ import Foundation
 /// 会话的四个请求（协议第 5 节）。`ProviderAccountClient` 是它的实现；测试里换成假的。
 nonisolated protocol ProviderSessionBroker: Sendable {
     func openSession(targetID: String, channels: [ProviderChannelKind]) async throws -> ProviderSessionGrant
+    func openSession(targetID: String, channels: [ProviderChannelKind], transports: [String]) async throws -> ProviderSessionGrant
     func renewSession(_ session: String) async throws -> ProviderSessionGrant
     func endSession(_ session: String) async
     func unlock(session: String) async throws -> ProviderUnlockResult
     /// 打洞前交换地址（协议 13.5），返回端点的 SDP 属性行。
     func exchangeICE(session: String, ticket: String, attempt: String, offer: String) async throws -> String
+}
+
+nonisolated extension ProviderSessionBroker {
+    func openSession(targetID: String, channels: [ProviderChannelKind], transports: [String]) async throws -> ProviderSessionGrant {
+        try await openSession(targetID: targetID, channels: channels)
+    }
 }
 
 extension ProviderAccountClient: ProviderSessionBroker {}
@@ -35,6 +42,7 @@ actor ProviderSessionLease {
 
     /// - Parameter channels: 要开的通道（协议 5.1 的 `want`）。
     init(broker: any ProviderSessionBroker, targetID: String, channels: [ProviderChannelKind],
+         initialGrant: ProviderSessionGrant? = nil,
          now: @escaping @Sendable () -> Date = { Date() },
          sleep: @escaping @Sendable (TimeInterval) async throws -> Void = { try await Task.sleep(for: .seconds($0)) }) {
         self.broker = broker
@@ -42,6 +50,10 @@ actor ProviderSessionLease {
         self.channels = channels
         self.now = now
         self.sleep = sleep
+        if let initialGrant {
+            self.current = initialGrant
+            self.issuedAt = now()
+        }
     }
 
     /// 一份现在就能拿去连的凭据：没有会话就打开，所剩不足 `reconnectMargin` 就续。

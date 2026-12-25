@@ -494,10 +494,16 @@ nonisolated enum RemoteDesktopWindows {
         var buttons: [CGRect]?
     }
 
-    /// 纯规则：校验窗口内常规红绿灯位置。原生全屏，或任一按钮落在窗口顶边以上（`minY < 0`，全屏自动隐藏菜单栏浮层）时返回 nil。
-    static func validTitleButtons(_ frames: [CGRect], isFullScreen: Bool?) -> [CGRect]? {
+    /// 纯规则：校验窗口内常规红绿灯位置。原生全屏，或任一按钮落在窗口顶边以上 / 跨窗异常坐标（如 `-3213,527`）时返回 nil。
+    static func validTitleButtons(_ frames: [CGRect], isFullScreen: Bool?, windowSize: CGSize? = nil) -> [CGRect]? {
         guard isFullScreen != true, frames.count == 3 else { return nil }
-        guard frames.allSatisfy({ $0.width > 4 && $0.height > 4 && $0.minY >= 0 }) else { return nil }
+        guard frames.allSatisfy({ rect in
+            rect.width > 4 && rect.width <= 64
+                && rect.height > 4 && rect.height <= 64
+                && rect.minX >= 0 && rect.minX <= 320
+                && rect.minY >= 0 && rect.minY <= 120
+                && (windowSize.map { rect.maxX <= $0.width + 2 && rect.maxY <= $0.height + 2 } ?? true)
+        }) else { return nil }
         return frames
     }
 
@@ -536,7 +542,8 @@ nonisolated enum RemoteDesktopWindows {
             }
             rawFrames.append(rect.offsetBy(dx: -origin.x, dy: -origin.y))
         }
-        return ChromeState(isFullScreen: fullScreen, buttons: validTitleButtons(rawFrames, isFullScreen: fullScreen))
+        return ChromeState(isFullScreen: fullScreen,
+                           buttons: validTitleButtons(rawFrames, isFullScreen: fullScreen, windowSize: entry.bounds.size))
     }
 
     /// 窗口的关闭 / 最小化 / 缩放按钮（点，相对窗口左上角）。原生全屏、浮层负坐标、读不到、缺哪个都返回 nil。
@@ -853,6 +860,25 @@ nonisolated enum RemoteDesktopWindows {
     /// 对编号，一次就是「窗口数 + 1」趟跨进程来回（2026-12-22 探针，8 扇窗口：13 ms，直接写 1.1 ms）。
     private struct CachedElement: @unchecked Sendable { let element: AXUIElement }
     private static let movedElements = OSAllocatedUnfairLock<[UInt32: CachedElement]>(initialState: [:])
+
+    /// 预热目标窗口的 AX 元素缓存（在跨屏拖拽刚靠近接缝时后台触发，避免松手停泊瞬间做全表 `kAXWindowsAttribute` 扫描）。
+    static func prewarmMoveCache(id: UInt32) {
+        if movedElements.withLock({ $0[id] != nil }) { return }
+        guard let entry = entry(id: id), entry.pid != ProcessInfo.processInfo.processIdentifier else { return }
+        let app = AXUIElementCreateApplication(entry.pid)
+        AXUIElementSetMessagingTimeout(app, 1)
+        var raw: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(app, kAXWindowsAttribute as CFString, &raw) == .success,
+              let windows = raw as? [AXUIElement],
+              let window = findAXWindow(id: entry.id, in: windows, fallbackBounds: entry.bounds),
+              axGetWindowID?(window) == CGWindowID(entry.id) else { return }
+        AXUIElementSetMessagingTimeout(window, 1)
+        let cached = CachedElement(element: window)
+        movedElements.withLock { elements in
+            if elements.count >= 64 { elements.removeAll(keepingCapacity: true) }
+            elements[entry.id] = cached
+        }
+    }
 
     private static func setFrame(_ frame: CGRect, of entry: Entry, moves: Bool) -> Bool {
         if entry.pid == ProcessInfo.processInfo.processIdentifier {

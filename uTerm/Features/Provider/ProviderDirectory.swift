@@ -266,9 +266,48 @@ final class ProviderDirectory {
     }
 
     /// 给一个目标建查看器。账户没了、或还没授权时返回 nil。
-    func makeViewer(for row: Row, options: ProviderStreamOptions = .init()) -> ProviderViewerModel? {
+    func makeViewer(for row: Row, options: ProviderStreamOptions = .init(),
+                    initialGrant: ProviderSessionGrant? = nil) -> ProviderViewerModel? {
         guard row.account.isAuthorized, let client = client(for: row.account.id) else { return nil }
-        return ProviderViewerModel(target: row.target, broker: client, options: options)
+        return ProviderViewerModel(target: row.target, broker: client, options: options, initialGrant: initialGrant)
+    }
+
+    /// 打开一个 Provider 目标的远程桌面会话：
+    /// - Mac 目标优先向 Provider 协商 `uterm-native-v1`，命中后直接复用原生 `RemoteMacClient` + `RemoteDesktopSession`
+    ///   （窗口模式、声音、系统指标 HUD、原生打洞/UDP 快道、锁屏验证框）；
+    /// - 若目标未运行 `uTermRemoteHost` 或 Provider 回落到 `framed-ws-v1`，复用该份凭据无感退回 `ProviderDesktopSource`；
+    /// - iOS 虚拟机（`ios-vm`）直接走 `ProviderDesktopSource`。
+    func openDesktopSession(rowID: String, maxWidth: Int, maxHeight: Int, pointScale: Double? = nil,
+                            maxFrameRate: Int?, cursorImages: Bool = false,
+                            adjustOptions: (@MainActor (ProviderStreamOptions) -> ProviderStreamOptions)? = nil) async -> RemoteDesktopSession? {
+        guard let row = row(id: rowID), row.offers(.screen) else { return nil }
+        var fallbackGrant: ProviderSessionGrant?
+        if row.target.knownKind == .mac, row.account.isAuthorized, let client = client(for: row.account.id) {
+            let channels: [ProviderChannelKind] = row.target.acceptsInput ? [.screen, .input] : [.screen]
+            if let grant = try? await client.openSession(targetID: row.target.id, channels: channels,
+                                                         transports: ProviderProtocol.transports) {
+                if grant.transport == ProviderProtocol.utermNative,
+                   let coordinator = ProviderNativeDesktopCoordinator(target: row.target, grant: grant, broker: client) {
+                    let session = RemoteDesktopSession(client: coordinator.client, maxWidth: maxWidth,
+                                                       maxHeight: maxHeight, pointScale: pointScale,
+                                                       maxFrameRate: maxFrameRate, cursorImages: cursorImages)
+                    session.nativeLifecycle = coordinator
+                    return session
+                }
+                if grant.transport == ProviderProtocol.framedWebSocket {
+                    fallbackGrant = grant
+                }
+            }
+        }
+        var consumedInitial = fallbackGrant
+        return ProviderDesktopSource.session(target: row.target, maxWidth: maxWidth, maxHeight: maxHeight,
+                                             maxFrameRate: maxFrameRate) { [weak self] rawOptions in
+            guard let self else { return nil }
+            let options = adjustOptions?(rawOptions) ?? rawOptions
+            let initial = consumedInitial
+            consumedInitial = nil
+            return self.row(id: rowID).flatMap { self.makeViewer(for: $0, options: options, initialGrant: initial) }
+        }
     }
 }
 

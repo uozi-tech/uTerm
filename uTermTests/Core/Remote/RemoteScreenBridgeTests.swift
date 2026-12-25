@@ -1,7 +1,9 @@
 import CoreGraphics
+import CoreVideo
 import Darwin
 import Foundation
 @preconcurrency import Network
+import os
 import XCTest
 @testable import uTerm
 
@@ -90,6 +92,169 @@ final class RemoteScreenBridgeTests: XCTestCase {
         let clampedLo = RemoteScreenBridgeGeometry.clampedAlignmentOffset(
             -5000, localSize: CGSize(width: 1512, height: 982), peerSize: CGSize(width: 1440, height: 900), edge: .right)
         XCTAssertEqual(clampedLo, -(900 - 80), accuracy: 1)
+    }
+
+    func test_seam_span_corner_guard_and_narrow_overlap() {
+        let local = CGRect(x: 0, y: 0, width: 1512, height: 982)
+        let peerSize = CGSize(width: 1512, height: 982)
+
+        // 四向接缝默认 20 pt 触发角死区
+        for edge in [RemoteScreenEdge.left, .right] {
+            let x: CGFloat = edge == .left ? 0.5 : 1511.5
+            XCTAssertFalse(RemoteScreenBridgeGeometry.isWithinSeamSpan(
+                point: CGPoint(x: x, y: 19.5), localScreen: local, peerSize: peerSize, edge: edge, alignmentOffset: 0))
+            XCTAssertTrue(RemoteScreenBridgeGeometry.isWithinSeamSpan(
+                point: CGPoint(x: x, y: 20.0), localScreen: local, peerSize: peerSize, edge: edge, alignmentOffset: 0))
+            XCTAssertTrue(RemoteScreenBridgeGeometry.isWithinSeamSpan(
+                point: CGPoint(x: x, y: 500.0), localScreen: local, peerSize: peerSize, edge: edge, alignmentOffset: 0))
+            XCTAssertTrue(RemoteScreenBridgeGeometry.isWithinSeamSpan(
+                point: CGPoint(x: x, y: 962.0), localScreen: local, peerSize: peerSize, edge: edge, alignmentOffset: 0))
+            XCTAssertFalse(RemoteScreenBridgeGeometry.isWithinSeamSpan(
+                point: CGPoint(x: x, y: 962.5), localScreen: local, peerSize: peerSize, edge: edge, alignmentOffset: 0))
+
+            // cornerGuard == 0 时按 tolerance = 2 放行全段含边角
+            XCTAssertTrue(RemoteScreenBridgeGeometry.isWithinSeamSpan(
+                point: CGPoint(x: x, y: 0.0), localScreen: local, peerSize: peerSize,
+                edge: edge, alignmentOffset: 0, cornerGuard: 0))
+            XCTAssertTrue(RemoteScreenBridgeGeometry.isWithinSeamSpan(
+                point: CGPoint(x: x, y: 982.0), localScreen: local, peerSize: peerSize,
+                edge: edge, alignmentOffset: 0, cornerGuard: 0))
+            XCTAssertFalse(RemoteScreenBridgeGeometry.isWithinSeamSpan(
+                point: CGPoint(x: x, y: -3.0), localScreen: local, peerSize: peerSize,
+                edge: edge, alignmentOffset: 0, cornerGuard: 0))
+        }
+
+        for edge in [RemoteScreenEdge.top, .bottom] {
+            let y: CGFloat = edge == .top ? 0.5 : 981.5
+            XCTAssertFalse(RemoteScreenBridgeGeometry.isWithinSeamSpan(
+                point: CGPoint(x: 19.5, y: y), localScreen: local, peerSize: peerSize, edge: edge, alignmentOffset: 0))
+            XCTAssertTrue(RemoteScreenBridgeGeometry.isWithinSeamSpan(
+                point: CGPoint(x: 20.0, y: y), localScreen: local, peerSize: peerSize, edge: edge, alignmentOffset: 0))
+            XCTAssertTrue(RemoteScreenBridgeGeometry.isWithinSeamSpan(
+                point: CGPoint(x: 1492.0, y: y), localScreen: local, peerSize: peerSize, edge: edge, alignmentOffset: 0))
+            XCTAssertFalse(RemoteScreenBridgeGeometry.isWithinSeamSpan(
+                point: CGPoint(x: 1492.5, y: y), localScreen: local, peerSize: peerSize, edge: edge, alignmentOffset: 0))
+
+            XCTAssertTrue(RemoteScreenBridgeGeometry.isWithinSeamSpan(
+                point: CGPoint(x: 0.0, y: y), localScreen: local, peerSize: peerSize,
+                edge: edge, alignmentOffset: 0, cornerGuard: 0))
+            XCTAssertTrue(RemoteScreenBridgeGeometry.isWithinSeamSpan(
+                point: CGPoint(x: 1512.0, y: y), localScreen: local, peerSize: peerSize,
+                edge: edge, alignmentOffset: 0, cornerGuard: 0))
+        }
+
+        // 80 pt 窄重叠段（[902, 982]）：保留 20 pt 死区，有效段 [922, 962]
+        let offset80 = 902.0
+        XCTAssertFalse(RemoteScreenBridgeGeometry.isWithinSeamSpan(
+            point: CGPoint(x: 1511.5, y: 921.0), localScreen: local, peerSize: peerSize,
+            edge: .right, alignmentOffset: offset80))
+        XCTAssertTrue(RemoteScreenBridgeGeometry.isWithinSeamSpan(
+            point: CGPoint(x: 1511.5, y: 922.0), localScreen: local, peerSize: peerSize,
+            edge: .right, alignmentOffset: offset80))
+        XCTAssertTrue(RemoteScreenBridgeGeometry.isWithinSeamSpan(
+            point: CGPoint(x: 1511.5, y: 962.0), localScreen: local, peerSize: peerSize,
+            edge: .right, alignmentOffset: offset80))
+        XCTAssertFalse(RemoteScreenBridgeGeometry.isWithinSeamSpan(
+            point: CGPoint(x: 1511.5, y: 963.0), localScreen: local, peerSize: peerSize,
+            edge: .right, alignmentOffset: offset80))
+
+        // 40 pt 极窄重叠段（[942, 982]）：死区缩至 0，整段 [942, 982] 可通行
+        let offset40 = 942.0
+        XCTAssertFalse(RemoteScreenBridgeGeometry.isWithinSeamSpan(
+            point: CGPoint(x: 1511.5, y: 941.5), localScreen: local, peerSize: peerSize,
+            edge: .right, alignmentOffset: offset40))
+        XCTAssertTrue(RemoteScreenBridgeGeometry.isWithinSeamSpan(
+            point: CGPoint(x: 1511.5, y: 942.0), localScreen: local, peerSize: peerSize,
+            edge: .right, alignmentOffset: offset40))
+        XCTAssertTrue(RemoteScreenBridgeGeometry.isWithinSeamSpan(
+            point: CGPoint(x: 1511.5, y: 982.0), localScreen: local, peerSize: peerSize,
+            edge: .right, alignmentOffset: offset40))
+        XCTAssertFalse(RemoteScreenBridgeGeometry.isWithinSeamSpan(
+            point: CGPoint(x: 1511.5, y: 982.5), localScreen: local, peerSize: peerSize,
+            edge: .right, alignmentOffset: offset40))
+    }
+
+    func test_magic_edge_gate_decisive_debounce_bounce_and_timeout() {
+        let local = CGRect(x: 0, y: 0, width: 1512, height: 982)
+        let peerSize = CGSize(width: 1512, height: 982)
+        let pinned = CGPoint(x: 1511.5, y: 500)
+        var gate = RemoteScreenBridgeGeometry.MagicEdgeGate()
+        let t0 = ContinuousClock.now
+
+        // 1. 明确 6 pt 外推立即放行并回到 idle
+        XCTAssertTrue(gate.step(mouseCG: pinned, deltaCG: CGPoint(x: 6, y: 0),
+                                localScreen: local, peerSize: peerSize, edge: .right, alignmentOffset: 0, now: t0))
+        XCTAssertEqual(gate.phase, .idle)
+
+        // 2. 1.5 pt 轻蹭进入 entering，驻留 110 ms 后再轻推 1.0 pt 放行
+        XCTAssertFalse(gate.step(mouseCG: pinned, deltaCG: CGPoint(x: 1.5, y: 0),
+                                 localScreen: local, peerSize: peerSize, edge: .right, alignmentOffset: 0, now: t0))
+        XCTAssertEqual(gate.phase, .entering(edge: .right, since: t0, pushed: 1.5))
+
+        XCTAssertTrue(gate.step(mouseCG: pinned, deltaCG: CGPoint(x: 1.0, y: 0),
+                                localScreen: local, peerSize: peerSize, edge: .right, alignmentOffset: 0,
+                                now: t0 + .milliseconds(110)))
+        XCTAssertEqual(gate.phase, .idle)
+
+        // 3. 短距反弹（退回 12 pt）后在 1000 ms 内以 1.5 pt 再撞接缝 → 放行
+        let t1 = t0 + .seconds(2)
+        XCTAssertFalse(gate.step(mouseCG: pinned, deltaCG: CGPoint(x: 1.5, y: 0),
+                                 localScreen: local, peerSize: peerSize, edge: .right, alignmentOffset: 0, now: t1))
+        XCTAssertFalse(gate.step(mouseCG: CGPoint(x: 1500, y: 500), deltaCG: CGPoint(x: -12, y: 0),
+                                 localScreen: local, peerSize: peerSize, edge: .right, alignmentOffset: 0,
+                                 now: t1 + .milliseconds(40)))
+        XCTAssertEqual(gate.phase, .bouncingOut(edge: .right, enteredAt: t1))
+        XCTAssertTrue(gate.step(mouseCG: pinned, deltaCG: CGPoint(x: 1.5, y: 0),
+                                localScreen: local, peerSize: peerSize, edge: .right, alignmentOffset: 0,
+                                now: t1 + .milliseconds(200)))
+        XCTAssertEqual(gate.phase, .idle)
+
+        // 4. 贴边超过 1000 ms 进入 timedOut，拒绝 1.5 pt 抖动直到离开 > 8 pt 或给出 >= 4 pt 明确外推
+        let t2 = t0 + .seconds(5)
+        XCTAssertFalse(gate.step(mouseCG: pinned, deltaCG: CGPoint(x: 1.5, y: 0),
+                                 localScreen: local, peerSize: peerSize, edge: .right, alignmentOffset: 0, now: t2))
+        XCTAssertFalse(gate.step(mouseCG: pinned, deltaCG: CGPoint(x: 1.5, y: 0),
+                                 localScreen: local, peerSize: peerSize, edge: .right, alignmentOffset: 0,
+                                 now: t2 + .milliseconds(1100)))
+        XCTAssertEqual(gate.phase, .timedOut(edge: .right))
+
+        XCTAssertFalse(gate.step(mouseCG: pinned, deltaCG: CGPoint(x: 1.5, y: 0),
+                                 localScreen: local, peerSize: peerSize, edge: .right, alignmentOffset: 0,
+                                 now: t2 + .milliseconds(1150)))
+        XCTAssertEqual(gate.phase, .timedOut(edge: .right))
+
+        // 退回 5 pt（<= 8 pt）不会解除 timedOut
+        XCTAssertFalse(gate.step(mouseCG: CGPoint(x: 1507, y: 500), deltaCG: CGPoint(x: -5, y: 0),
+                                 localScreen: local, peerSize: peerSize, edge: .right, alignmentOffset: 0,
+                                 now: t2 + .milliseconds(1200)))
+        XCTAssertEqual(gate.phase, .timedOut(edge: .right))
+
+        // 离开 > 8 pt 后恢复 idle
+        XCTAssertFalse(gate.step(mouseCG: CGPoint(x: 1502, y: 500), deltaCG: CGPoint(x: -5, y: 0),
+                                 localScreen: local, peerSize: peerSize, edge: .right, alignmentOffset: 0,
+                                 now: t2 + .milliseconds(1250)))
+        XCTAssertEqual(gate.phase, .idle)
+
+        // timedOut 状态下给出 >= 4 pt 明确外推可直接突破激活
+        let t3 = t0 + .seconds(8)
+        XCTAssertFalse(gate.step(mouseCG: pinned, deltaCG: CGPoint(x: 1.5, y: 0),
+                                 localScreen: local, peerSize: peerSize, edge: .right, alignmentOffset: 0, now: t3))
+        XCTAssertFalse(gate.step(mouseCG: pinned, deltaCG: .zero,
+                                 localScreen: local, peerSize: peerSize, edge: .right, alignmentOffset: 0,
+                                 now: t3 + .milliseconds(1100)))
+        XCTAssertEqual(gate.phase, .timedOut(edge: .right))
+        XCTAssertTrue(gate.step(mouseCG: pinned, deltaCG: CGPoint(x: 4.0, y: 0),
+                                localScreen: local, peerSize: peerSize, edge: .right, alignmentOffset: 0,
+                                now: t3 + .milliseconds(1150)))
+        XCTAssertEqual(gate.phase, .idle)
+
+        // 5. 顶角与底角死区（y = 5 / y = 978）即使大力外推也绝不激活
+        let t4 = t0 + .seconds(11)
+        XCTAssertFalse(gate.step(mouseCG: CGPoint(x: 1511.5, y: 5), deltaCG: CGPoint(x: 20, y: 0),
+                                 localScreen: local, peerSize: peerSize, edge: .right, alignmentOffset: 0, now: t4))
+        XCTAssertFalse(gate.step(mouseCG: CGPoint(x: 1511.5, y: 978), deltaCG: CGPoint(x: 20, y: 0),
+                                 localScreen: local, peerSize: peerSize, edge: .right, alignmentOffset: 0, now: t4))
+        XCTAssertEqual(gate.phase, .idle)
     }
 
     // MARK: - 2. 镜像布局同步、时间戳防乒乓与同边互斥
@@ -872,6 +1037,164 @@ final class RemoteScreenBridgeTests: XCTestCase {
             let decoded = try JSONDecoder().decode(RemoteScreenBridgeCursorStateUpdate.self, from: try JSONEncoder().encode(st))
             XCTAssertEqual(decoded, st)
         }
+    }
+
+    func test_non_local_network_strips_screen_bridge_features_and_keeps_desktop_share() {
+        let stripped = RemoteFeature.strippingNonLocalScreenBridgeFeatures(RemoteConstants.localFeatures)
+        XCTAssertFalse(stripped.contains(RemoteFeature.screenBridge))
+        XCTAssertFalse(stripped.contains(RemoteFeature.clipboardSync))
+        XCTAssertFalse(stripped.contains(RemoteFeature.screenBridgeFiles))
+        XCTAssertFalse(stripped.contains(RemoteFeature.screenBridgeGestures))
+        // 公网/异地正常打开远程桌面窗口时的剪贴板与文件传输仍保留 `desktopShare`
+        XCTAssertTrue(stripped.contains(RemoteFeature.desktopShare))
+        XCTAssertTrue(stripped.contains(RemoteFeature.desktop))
+
+        let custom = RemoteFeature.customAddressFeatures(RemoteConstants.localFeatures)
+        XCTAssertTrue(custom.contains(RemoteFeature.customAddress))
+        XCTAssertFalse(custom.contains(RemoteFeature.lanMediaDatagrams))
+        XCTAssertFalse(custom.contains(RemoteFeature.screenBridge))
+        XCTAssertFalse(custom.contains(RemoteFeature.clipboardSync))
+        XCTAssertFalse(custom.contains(RemoteFeature.screenBridgeFiles))
+        XCTAssertFalse(custom.contains(RemoteFeature.screenBridgeGestures))
+        XCTAssertTrue(custom.contains(RemoteFeature.desktopShare))
+    }
+
+    func test_custom_address_handshake_disables_screen_bridge_while_lan_enables_it() async throws {
+        let desktop = FakeDesktopMac()
+        let hostID = UUID()
+        let server = RemoteHostServer(
+            registry: TerminalSessionRegistry(),
+            identity: RemoteIdentityStore(role: .controllers, storage: RemoteMemoryStorage()),
+            localName: "测试 Mac Studio", localID: hostID, advertises: false,
+            desktopEnvironment: desktop.environment()
+        )
+        server.screenBridgeSystem = FakeBridgeSystem().system()
+        server.start()
+        defer { server.stop() }
+        let lanReady = await waitUntil { server.port != nil }
+        XCTAssertTrue(lanReady)
+        let lanPort = try XCTUnwrap(server.port)
+
+        let clientIdentity = RemoteIdentityStore(role: .hosts, storage: RemoteMemoryStorage())
+        let peerID = UUID()
+        let peerPub = try clientIdentity.localIdentity().publicKey.rawRepresentation
+        try server.trust(RemotePeer(id: peerID, name: "测试 MacBook", publicKey: peerPub, pairedAt: Date()))
+        let hostPeer = RemotePeer(
+            id: hostID, name: "测试 Mac Studio",
+            publicKey: try server.identity.localIdentity().publicKey.rawRepresentation,
+            pairedAt: Date()
+        )
+        try clientIdentity.trust(hostPeer)
+
+        server.stopCustomListener()
+        server.refreshCustomListener(choosePort: true)
+        let customReady = await waitUntil { server.customStatus == .listening && server.customPort != 0 }
+        XCTAssertTrue(customReady)
+        let customEndpoint = try XCTUnwrap(RemoteMacDirectory.customEndpoint("127.0.0.1:\(server.customPort)"))
+
+        // 1. 自定义直连（非局域网直连）：两端均不协商跨屏，supportsScreenBridge / peerSupportsScreenBridge 均为 false
+        let customClient = RemoteMacClient(
+            macName: "测试 Mac Studio", endpoint: customEndpoint,
+            identity: clientIdentity, expectedPeer: hostPeer
+        )
+        customClient.localDeviceOverride = (peerID, "测试 MacBook")
+        customClient.participatesInRDMA = false
+        customClient.updateRoutes(endpoint: nil, customEndpoint: customEndpoint, internetDialer: nil)
+        defer { customClient.disconnect() }
+        await customClient.connect(quietly: true)
+        XCTAssertEqual(customClient.state, .connected)
+        XCTAssertEqual(customClient.path, .customAddress)
+        XCTAssertFalse(customClient.supportsScreenBridge)
+        XCTAssertFalse(customClient.macFeatures.contains(RemoteFeature.screenBridge))
+        XCTAssertFalse(customClient.macFeatures.contains(RemoteFeature.clipboardSync))
+        XCTAssertTrue(customClient.macFeatures.contains(RemoteFeature.desktop))
+        let customHostConn = server.connections.values.first { $0.origin.path == .customAddress && $0.peerID == peerID }
+        XCTAssertEqual(customHostConn?.peerSupportsScreenBridge, false)
+
+        // 2. 局域网 / 雷电直连：跨屏正常协商并启用
+        let lanClient = RemoteMacClient(
+            macName: "测试 Mac Studio",
+            endpoint: .hostPort(host: "127.0.0.1", port: NWEndpoint.Port(rawValue: lanPort)!),
+            identity: clientIdentity, expectedPeer: hostPeer
+        )
+        lanClient.localDeviceOverride = (peerID, "测试 MacBook")
+        lanClient.participatesInRDMA = false
+        defer { lanClient.disconnect() }
+        await lanClient.connect(quietly: true)
+        XCTAssertEqual(lanClient.state, .connected)
+        XCTAssertEqual(lanClient.path, .localNetwork)
+        XCTAssertTrue(lanClient.supportsScreenBridge)
+        XCTAssertTrue(lanClient.macFeatures.contains(RemoteFeature.screenBridge))
+        let lanHostConn = server.connections.values.first { $0.origin.path == .localNetwork && $0.peerID == peerID }
+        XCTAssertEqual(lanHostConn?.peerSupportsScreenBridge, true)
+    }
+
+    func test_channel_table_buffers_early_rdma_raw_frame_until_bind() throws {
+        var pixelBuffer: CVPixelBuffer?
+        let status = CVPixelBufferCreate(kCFAllocatorDefault, 64, 64, kCVPixelFormatType_32BGRA, nil, &pixelBuffer)
+        XCTAssertEqual(status, kCVReturnSuccess)
+        let frame = try XCTUnwrap(pixelBuffer)
+
+        let table = RemoteChannelTable()
+        let sessionID = UUID()
+        let received = OSAllocatedUnfairLock<[UInt32]>(initialState: [])
+        table.expect(sessionID: sessionID, sink: RemoteChannelSink(
+            onOutput: { _ in },
+            onClosed: { _, _ in },
+            onRawFrame: { _, meta in
+                received.withLock { $0.append(meta.sequence) }
+            }
+        ))
+
+        let meta = RemoteRDMAFrameMetadata(
+            channel: 7, slot: 0, sequence: 1, width: 64, height: 64,
+            bytesPerRow: 256, pixelFormat: kCVPixelFormatType_32BGRA,
+            totalBytes: 16384, transferredBytes: 4096, captureNanos: 1, rxMicros: 120
+        )
+        // RDMA QP1 帧先于 TCP `.desktopStarted` 到达
+        table.deliverOrBufferRawFrame(channel: 7, image: frame, metadata: meta)
+        XCTAssertEqual(received.withLock { $0 }, [], "未绑定前先缓存，不丢弃")
+
+        // TCP `.desktopStarted` 到达后立即回放缓存首帧
+        table.bind(sessionID: sessionID, channel: 7)
+        XCTAssertEqual(received.withLock { $0 }, [1], "绑定通道后应立即投递早到的 RDMA 首帧")
+
+        // 后续帧直接走已绑定 sink
+        var meta2 = meta
+        meta2.sequence = 2
+        table.deliverOrBufferRawFrame(channel: 7, image: frame, metadata: meta2)
+        XCTAssertEqual(received.withLock { $0 }, [1, 2])
+    }
+
+    func test_rdma_receiver_delivers_first_frame_even_when_paused() throws {
+        var pixelBuffer: CVPixelBuffer?
+        let status = CVPixelBufferCreate(kCFAllocatorDefault, 64, 64, kCVPixelFormatType_32BGRA, nil, &pixelBuffer)
+        XCTAssertEqual(status, kCVReturnSuccess)
+        let frame = try XCTUnwrap(pixelBuffer)
+
+        let receiver = RemoteDesktopReceiver(outputPixelFormat: kCVPixelFormatType_32BGRA)
+        receiver.reset(generation: 1)
+        let delivered = OSAllocatedUnfairLock<Int>(initialState: 0)
+        let firstFired = OSAllocatedUnfairLock<Int>(initialState: 0)
+        receiver.setHandlers(onImage: { _, _ in delivered.withLock { $0 += 1 } }, onCursor: nil)
+        receiver.expectFirstImage { firstFired.withLock { $0 += 1 } }
+        // 模拟预热隐藏窗在首帧前收到 AppKit occlusion -> paused = true
+        receiver.setPaused(true)
+
+        let meta = RemoteRDMAFrameMetadata(
+            channel: 3, slot: 0, sequence: 1, width: 64, height: 64,
+            bytesPerRow: 256, pixelFormat: kCVPixelFormatType_32BGRA,
+            totalBytes: 16384, transferredBytes: 4096, captureNanos: 1, rxMicros: 100
+        )
+        receiver.receiveRawRDMA(frame, metadata: meta, generation: 1)
+        XCTAssertEqual(delivered.withLock { $0 }, 1, "首帧即使在 paused=true 时也必须送达画布，避免黑屏等待")
+        XCTAssertEqual(firstFired.withLock { $0 }, 1, "必须触发 onFirstImage 清除加载占位")
+
+        // 首帧已经送达后，暂停状态下的后续帧按常规跳过
+        var meta2 = meta
+        meta2.sequence = 2
+        receiver.receiveRawRDMA(frame, metadata: meta2, generation: 1)
+        XCTAssertEqual(delivered.withLock { $0 }, 1, "首帧送达后 paused=true 应继续跳过后续帧以省电")
     }
 
     private func waitUntil(_ timeout: TimeInterval = 4, condition: @MainActor () -> Bool) async -> Bool {

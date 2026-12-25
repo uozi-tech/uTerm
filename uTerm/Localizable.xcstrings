@@ -236452,6 +236452,536 @@
         }
       }
     },
+    "当前会话不允许打开终端" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "غير مسموح بفتح الطرفية في هذه الجلسة"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Das Öffnen eines Terminals ist in dieser Sitzung nicht zulässig"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Opening a terminal is not allowed in this session"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se permite abrir una terminal en esta sesión"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "L’ouverture d’un terminal n’est pas autorisée dans cette session"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "L’apertura del terminale non è consentita in questa sessione"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このセッションではターミナルを開けません"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 세션에서는 터미널을 열 수 없습니다"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Een terminal openen is niet toegestaan in deze sessie"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Otwieranie terminala jest niedozwolone w tej sesji"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Não é permitido abrir um terminal nesta sessão"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Открытие терминала запрещено в этом сеансе"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Det är inte tillåtet att öppna en terminal i den här sessionen"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bu oturumda terminal açılmasına izin verilmiyor"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Відкриття термінала заборонено в цьому сеансі"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Không được phép mở terminal trong phiên này"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "目前工作階段不允許打開終端機"
+          }
+        }
+      }
+    },
+    "当前会话不允许文件访问" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "غير مسموح بالوصول إلى الملفات في هذه الجلسة"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Der Dateizugriff ist in dieser Sitzung nicht zulässig"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "File access is not allowed in this session"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se permite el acceso a archivos en esta sesión"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "L’accès aux fichiers n’est pas autorisé dans cette session"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "L’accesso ai file non è consentito in questa sessione"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このセッションではファイルアクセスが許可されていません"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 세션에서는 파일 접근이 허용되지 않습니다"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bestandstoegang is niet toegestaan in deze sessie"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dostęp do plików jest niedozwolony w tej sesji"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O acesso a arquivos não é permitido nesta sessão"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Доступ к файлам запрещён в этом сеансе"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Filåtkomst är inte tillåten i den här sessionen"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bu oturumda dosya erişimine izin verilmiyor"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Доступ до файлів заборонено в цьому сеансі"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Không được phép truy cập tệp trong phiên này"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "目前工作階段不允許檔案存取"
+          }
+        }
+      }
+    },
+    "当前会话不允许新建终端" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "غير مسموح بإنشاء طرفية جديدة في هذه الجلسة"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Das Erstellen eines neuen Terminals ist in dieser Sitzung nicht zulässig"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Creating a new terminal is not allowed in this session"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se permite crear una nueva terminal en esta sesión"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La création d’un nouveau terminal n’est pas autorisée dans cette session"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La creazione di un nuovo terminale non è consentita in questa sessione"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このセッションでは新規ターミナルを作成できません"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 세션에서는 새 터미널을 만들 수 없습니다"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Een nieuwe terminal aanmaken is niet toegestaan in deze sessie"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tworzenie nowego terminala jest niedozwolone w tej sesji"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Não é permitido criar um novo terminal nesta sessão"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Создание нового терминала запрещено в этом сеансе"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Det är inte tillåtet att skapa en ny terminal i den här sessionen"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bu oturumda yeni terminal oluşturulmasına izin verilmiyor"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Створення нового термінала заборонено в цьому сеансі"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Không được phép tạo terminal mới trong phiên này"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "目前工作階段不允許新增終端機"
+          }
+        }
+      }
+    },
+    "当前会话仅允许观看，无法打开 App。" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "هذه الجلسة للعرض فقط ولا يمكنها فتح التطبيقات."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Diese Sitzung ist nur zur Ansicht und kann keine Apps öffnen."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This session is view-only and cannot open apps."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Esta sesión es solo de visualización y no puede abrir apps."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cette session est en lecture seule et ne peut pas ouvrir d’apps."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Questa sessione è solo in visualizzazione e non può aprire app."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このセッションは閲覧専用のため、アプリを開けません。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 세션은 보기 전용이므로 앱을 열 수 없습니다."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Deze sessie is alleen om mee te kijken en kan geen apps openen."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ta sesja służy tylko do podglądu i nie może otwierać aplikacji."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Esta sessão é somente visualização e não pode abrir apps."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Этот сеанс доступен только для просмотра и не может открывать приложения."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Den här sessionen är endast för visning och kan inte öppna appar."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bu oturum yalnızca görüntüleme içindir ve uygulama açamaz."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Цей сеанс лише для перегляду й не може відкривати програми."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Phiên này chỉ cho phép xem và không thể mở ứng dụng."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "目前工作階段僅允許觀看，無法打開 App。"
+          }
+        }
+      }
+    },
+    "当前会话仅允许观看，无法控制这台 Mac。" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "هذه الجلسة للعرض فقط ولا يمكنها التحكم بهذا الـ Mac."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Diese Sitzung ist nur zur Ansicht und kann diesen Mac nicht steuern."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This session is view-only and cannot control this Mac."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Esta sesión es solo de visualización y no puede controlar esta Mac."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cette session est en lecture seule et ne peut pas contrôler ce Mac."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Questa sessione è solo in visualizzazione e non può controllare questo Mac."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このセッションは閲覧専用のため、この Mac を操作できません。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 세션은 보기 전용이므로 이 Mac을 제어할 수 없습니다."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Deze sessie is alleen om mee te kijken en kan deze Mac niet bedienen."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ta sesja służy tylko do podglądu i nie może sterować tym Makiem."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Esta sessão é somente visualização e não pode controlar este Mac."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Этот сеанс доступен только для просмотра и не может управлять этим Mac."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Den här sessionen är endast för visning och kan inte fjärrstyra den här Mac-datorn."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bu oturum yalnızca görüntüleme içindir ve bu Mac'i kontrol edemez."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Цей сеанс лише для перегляду й не може керувати цим Mac."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Phiên này chỉ cho phép xem và không thể điều khiển máy Mac này."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "目前工作階段僅允許觀看，無法控制這台 Mac。"
+          }
+        }
+      }
+    },
     "当前文件：%@" : {
       "comment" : "附给 Agent 的上下文：当前打开的远端文件",
       "localizations" : {
@@ -236979,6 +237509,324 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "目前連線"
+          }
+        }
+      }
+    },
+    "当前通道：局域网直连（以太网 / Wi-Fi 降级）" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "القناة الحالية: اتصال LAN مباشر (بديل عبر الإيثرنت / Wi-Fi)"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aktuelle Verbindung: Direkte LAN-Verbindung (Ethernet / Wi-Fi-Fallback)"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Current link: Direct LAN (Ethernet / Wi-Fi fallback)"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Enlace actual: LAN directa (respaldo por Ethernet / Wi-Fi)"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Liaison actuelle : LAN direct (repli Ethernet / Wi-Fi)"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Canale attuale: LAN diretta (ripiego Ethernet / Wi-Fi)"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "現在の経路：LAN 直結（Ethernet / Wi-Fi フォールバック）"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "현재 경로: LAN 직접 연결(이더넷 / Wi-Fi 대체)"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Huidige verbinding: directe LAN-verbinding (Ethernet / Wi-Fi-terugval)"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bieżące łącze: bezpośrednie LAN (zapasowe Ethernet / Wi-Fi)"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Canal atual: LAN direta (alternativa por Ethernet / Wi-Fi)"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Текущий канал: прямое подключение по LAN (резерв Ethernet / Wi-Fi)"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aktuell länk: direkt LAN-anslutning (Ethernet / Wi-Fi-reserv)"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Geçerli bağlantı: Doğrudan LAN (Ethernet / Wi-Fi yedek)"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Поточний канал: пряме підключення по LAN (резерв Ethernet / Wi-Fi)"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kênh hiện tại: LAN trực tiếp (dự phòng Ethernet / Wi-Fi)"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "目前通道：區域網路直連（乙太網路 / Wi-Fi 降級）"
+          }
+        }
+      }
+    },
+    "当前通道：雷电 RDMA 直连" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "القناة الحالية: اتصال Thunderbolt RDMA مباشر"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aktuelle Verbindung: Direkte Thunderbolt-RDMA-Verbindung"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Current link: Direct Thunderbolt RDMA"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Enlace actual: Thunderbolt RDMA directo"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Liaison actuelle : Thunderbolt RDMA direct"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Canale attuale: Thunderbolt RDMA diretto"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "現在の経路：Thunderbolt RDMA 直結"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "현재 경로: Thunderbolt RDMA 직접 연결"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Huidige verbinding: directe Thunderbolt RDMA-verbinding"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bieżące łącze: bezpośrednie Thunderbolt RDMA"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Canal atual: Thunderbolt RDMA direto"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Текущий канал: прямое подключение Thunderbolt RDMA"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aktuell länk: direkt Thunderbolt RDMA"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Geçerli bağlantı: Doğrudan Thunderbolt RDMA"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Поточний канал: пряме підключення Thunderbolt RDMA"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kênh hiện tại: Thunderbolt RDMA trực tiếp"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "目前通道：Thunderbolt RDMA 直連"
+          }
+        }
+      }
+    },
+    "当前通道：雷电 RDMA 直连（%lld Gbps）" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "القناة الحالية: اتصال Thunderbolt RDMA مباشر (%lld Gbps)"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aktuelle Verbindung: Direkte Thunderbolt-RDMA-Verbindung (%lld Gbps)"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Current link: Direct Thunderbolt RDMA (%lld Gbps)"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Enlace actual: Thunderbolt RDMA directo (%lld Gbps)"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Liaison actuelle : Thunderbolt RDMA direct (%lld Gbps)"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Canale attuale: Thunderbolt RDMA diretto (%lld Gbps)"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "現在の経路：Thunderbolt RDMA 直結（%lld Gbps）"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "현재 경로: Thunderbolt RDMA 직접 연결(%lld Gbps)"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Huidige verbinding: directe Thunderbolt RDMA-verbinding (%lld Gbps)"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bieżące łącze: bezpośrednie Thunderbolt RDMA (%lld Gbps)"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Canal atual: Thunderbolt RDMA direto (%lld Gbps)"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Текущий канал: прямое подключение Thunderbolt RDMA (%lld Gbps)"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aktuell länk: direkt Thunderbolt RDMA (%lld Gbps)"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Geçerli bağlantı: Doğrudan Thunderbolt RDMA (%lld Gbps)"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Поточний канал: пряме підключення Thunderbolt RDMA (%lld Gbps)"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kênh hiện tại: Thunderbolt RDMA trực tiếp (%lld Gbps)"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "目前通道：Thunderbolt RDMA 直連（%lld Gbps）"
           }
         }
       }
@@ -255169,6 +256017,7 @@
       }
     },
     "拖到屏幕边缘即可无缝跨屏拼接；修改布局会自动同步到「%@」。" : {
+      "extractionState" : "stale",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
@@ -470412,6 +471261,112 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "需要重新授權"
+          }
+        }
+      }
+    },
+    "需通过雷电线 / RDMA 直连（支持降级至局域网有线或 Wi-Fi）；拖到屏幕边缘即可无缝跨屏拼接，修改布局会自动同步到「%@」。" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يتطلب اتصالًا مباشرًا عبر كابل Thunderbolt / RDMA (مع دعم الرجوع إلى شبكة LAN السلكية أو Wi-Fi)؛ اسحب إلى حافة الشاشة للدمج السلس بين الشاشتين، وتتم مزامنة تغييرات التخطيط تلقائيًا مع «%@»."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Erfordert eine direkte Thunderbolt-/RDMA-Verbindung (Fallback auf kabelgebundenes LAN oder Wi-Fi wird unterstützt); für nahtloses Übergreifen an den Bildschirmrand ziehen, Layoutänderungen werden automatisch mit „%@“ synchronisiert."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Requires direct Thunderbolt / RDMA connection (falls back to wired LAN or Wi-Fi). Drag to the screen edge for seamless cross-screen stitching; layout changes sync automatically to “%@”."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Requiere conexión directa Thunderbolt / RDMA (admite respaldo por LAN cableada o Wi-Fi); arrastra al borde de la pantalla para unir ambas pantallas sin cortes y los cambios de disposición se sincronizarán automáticamente con «%@»."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nécessite une connexion directe Thunderbolt / RDMA (repli pris en charge vers le réseau local filaire ou Wi-Fi) ; faites glisser vers le bord de l’écran pour un passage fluide, la disposition est synchronisée automatiquement avec « %@ »."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Richiede una connessione diretta Thunderbolt / RDMA (supporta il ripiego su LAN cablata o Wi-Fi); trascina verso il bordo dello schermo per una transizione continua e le modifiche al layout si sincronizzeranno automaticamente con “%@”."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Thunderbolt ケーブル / RDMA 直結が必要です（有線 LAN または Wi-Fi へのフォールバックに対応）。画面端へドラッグするとシームレスに画面間をまたいで表示され、配置の変更は「%@」に自動同期されます。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Thunderbolt 케이블 / RDMA 직접 연결이 필요합니다(유선 LAN 또는 Wi-Fi 대체 지원). 화면 가장자리로 끌면 두 화면에 걸쳐 자연스럽게 이어지며, 배치 변경 사항은 ‘%@’에 자동으로 동기화됩니다."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vereist een directe Thunderbolt-/RDMA-verbinding (ondersteunt terugval op bekabeld LAN of Wi-Fi); sleep naar de schermrand voor een naadloze overgang en wijzigingen in de opstelling worden automatisch gesynchroniseerd met ‘%@’."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wymaga bezpośredniego połączenia Thunderbolt / RDMA (obsługuje tryb zapasowy przez przewodową sieć LAN lub Wi-Fi); przeciągnij do krawędzi ekranu, aby płynnie przenieść okno, a zmiany układu zsynchronizują się automatycznie z „%@”."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Requer conexão direta Thunderbolt / RDMA (com suporte a alternativa por LAN cabeada ou Wi-Fi); arraste até a borda da tela para transição contínua entre telas e as alterações de layout serão sincronizadas automaticamente com “%@”."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Требуется прямое подключение по Thunderbolt / RDMA (поддерживается резервный переход на проводную LAN или Wi-Fi); перетащите окно к краю экрана для бесшовного перехода, а изменения расположения автоматически синхронизируются с «%@»."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kräver direkt anslutning via Thunderbolt / RDMA (stöder reserv över trådbundet LAN eller Wi-Fi); dra till skärmkanten för sömlös övergång, så synkroniseras layoutändringar automatiskt till ”%@”."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Doğrudan Thunderbolt / RDMA bağlantısı gerekir (kablolu LAN veya Wi-Fi yedeklemesi desteklenir); kesintisiz geçiş için pencereyi ekran kenarına sürükleyin, yerleşim değişiklikleri “%@” ile otomatik eşitlenir."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Потрібне пряме підключення через Thunderbolt / RDMA (підтримується резервний перехід на дротову LAN або Wi-Fi); перетягніть вікно до краю екрана для безшовного переходу, а зміни розташування автоматично синхронізуються з «%@»."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cần kết nối trực tiếp qua cáp Thunderbolt / RDMA (hỗ trợ dự phòng qua LAN có dây hoặc Wi-Fi); kéo tới cạnh màn hình để nối mượt giữa hai màn hình, thay đổi bố cục tự động đồng bộ với “%@”."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "需透過 Thunderbolt 線 / RDMA 直連（支援降級至區域網路有線或 Wi-Fi）；拖到螢幕邊緣即可無縫跨螢幕拼接，修改佈局會自動同步到「%@」。"
           }
         }
       }

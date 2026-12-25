@@ -392,4 +392,65 @@ extension RemoteHostServer {
         guard notify else { return }
         for vouch in added.sorted(by: { $0.vouchedAt < $1.vouchedAt }) { onDeviceVouched(vouch) }
     }
+
+    // MARK: - 外部 Provider 临时会话凭据
+
+    /// 宽限期：允许会话续期前后的短暂重连，超过后作废。
+    static let providerSessionGrace: TimeInterval = 60
+
+    func sweepExpiredProviderSessions(now: Date = Date()) {
+        providerSessionGrants = providerSessionGrants.filter {
+            $0.value.expiresAt.addingTimeInterval(Self.providerSessionGrace) >= now
+        }
+    }
+
+    /// 登记或更新一条临时 Provider 会话凭据。若该会话已有活跃连接，权限收窄时实时同步到连接上。
+    func upsertProviderSessionGrant(_ grant: RemoteProviderSessionGrant, now: Date = Date()) {
+        sweepExpiredProviderSessions(now: now)
+        providerSessionGrants[grant.sessionID] = grant
+        for connection in connections.values where connection.providerSessionID == grant.sessionID {
+            connection.applyProviderGrant(grant)
+        }
+    }
+
+    func hasActiveProviderSession(_ sessionID: String, now: Date = Date()) -> Bool {
+        sweepExpiredProviderSessions(now: now)
+        return providerSessionGrants[sessionID] != nil
+    }
+
+    /// 核对外部 Provider 连接带来的临时 `pairingProof`。有效期内可多次核对（支持续期与切换路径重连），
+    /// 绝不写入 `identity` / `trustedPeers`。
+    func redeemProviderSessionProof(_ proof: Data, phoneKey: Data, macKey: Data,
+                                    now: Date = Date()) -> RemoteProviderSessionGrant? {
+        sweepExpiredProviderSessions(now: now)
+        for grant in providerSessionGrants.values {
+            if RemotePairingInvitation.verify(proof, token: grant.token, phoneKey: phoneKey, macKey: macKey) {
+                return grant
+            }
+        }
+        return nil
+    }
+
+    func startProviderBridge() {
+        guard providerBridge == nil else { return }
+        let bridge = RemoteProviderHostBridge(server: self, directory: providerBridgeDirectory)
+        if bridge.start() {
+            providerBridge = bridge
+        }
+    }
+
+    func stopProviderBridge() {
+        providerBridge?.stop()
+        providerBridge = nil
+    }
+}
+
+/// 外部 Provider 经本机 ProviderBridge 预登记的临时会话授权，只存内存。
+nonisolated struct RemoteProviderSessionGrant: Equatable, Sendable {
+    var sessionID: String
+    /// 16 字节随机令牌，与 `RemotePairingInvitation.proof` 同算法核验。
+    var token: Data
+    var canControl: Bool
+    var allowShell: Bool
+    var expiresAt: Date
 }

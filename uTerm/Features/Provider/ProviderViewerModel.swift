@@ -61,6 +61,10 @@ final class ProviderViewerModel {
     private(set) var notice: String?
     /// 最近量到的延迟与网络往返。约每秒换一次，界面不直接读它（经 `onChange` 交给远程桌面会话的读数）。
     @ObservationIgnored private(set) var measure: ProviderStreamMeasure?
+    /// 最近一次编码配置（编码格式、目标帧率等），供 HUD 展示规格。
+    @ObservationIgnored private(set) var streamConfig: ProviderStreamConfig?
+    /// 统计帧里带回的宿主/虚拟机系统指标，经 `onChange` 交给远程桌面会话的 HUD。
+    @ObservationIgnored private(set) var systemStats: RemoteSystemStats?
     /// 画面此刻走哪条路（链路的哪种走法，或 Provider 的网关）。和读数一样经 `onChange` 交出去。
     @ObservationIgnored private(set) var route: ProviderRoute?
     /// 上面这些状态变了。把它接到远程桌面会话上的那一层（`ProviderDesktopSource`）靠它跟着变。
@@ -88,10 +92,12 @@ final class ProviderViewerModel {
     ///   - connector: 网关与 `relay-ws` 用的 WebSocket；`dialer` 是链路的另外几种走法，测试里换掉。
     init(target: ProviderTarget, broker: any ProviderSessionBroker,
          connector: any ProviderSocketConnector = ProviderURLSessionConnector(), dialer: (any ProviderLinkDialer)? = nil,
-         options: ProviderStreamOptions = .init()) {
+         options: ProviderStreamOptions = .init(), initialGrant: ProviderSessionGrant? = nil) {
         self.target = target
         let wantsInput = target.acceptsInput
-        lease = ProviderSessionLease(broker: broker, targetID: target.id, channels: wantsInput ? [.screen, .input] : [.screen])
+        lease = ProviderSessionLease(broker: broker, targetID: target.id,
+                                     channels: wantsInput ? [.screen, .input] : [.screen],
+                                     initialGrant: initialGrant)
         let router = ProviderRouter(lease: lease, connector: connector, dialer: dialer)
         self.router = router
         // 两个通道的回调都要回到这个对象上，而它们在 init 里才建出来：先放一个转发口，建好之后再接上。
@@ -244,6 +250,7 @@ final class ProviderViewerModel {
                 channel?.send(.release)
                 rotatedAt = nil
             }
+            streamConfig = config
             contentSize = size
             displaySize = config.displaySize
         case .streaming:
@@ -259,6 +266,9 @@ final class ProviderViewerModel {
             Task { [channel] in await channel?.shutdown() }
         case .measured(let measure):
             self.measure = measure
+        case .systemStats(let stats):
+            guard self.systemStats != stats else { return }
+            self.systemStats = stats
         }
         onChange?()
     }

@@ -22,5 +22,12 @@
 	<array>
 		<string>/Applications/</string>
 	</array>
+	<!-- ProviderBridge 凭据文件（bridge.json）需由同一登录用户的非沙盒受控网关读取；
+	     macOS 27 的 App Data Protection 会拦截其它进程读 ~/Library/Containers/... 下的文件，故写到真实家目录。 -->
+	<key>com.apple.security.temporary-exception.files.home-relative-path.read-write</key>
+	<array>
+		<string>/Library/Application Support/uTerm</string>
+		<string>/Library/Application Support/uTerm/ProviderBridge/</string>
+	</array>
 </dict>
 </plist>

@@ -1,10 +1,54 @@
 # uTerm 对 libghostty-spm 的 fork
 
-上游：`https://github.com/Lakr233/libghostty-spm`，基线 tag `2.2.2026121401`（revision `acf74c66`）。
-它钉的 Ghostty 提交（`Ghostty.ref`）是 `e92100b9874c33aa8a1d6b27304a19758ca42e04`（2026-12-06，版本串 `+e92100b98`），Zig 0.17.1
+上游：`https://github.com/Lakr233/libghostty-spm`，基线 tag `2.2.2026122402`（revision `02251de7`）。
+它钉的 Ghostty 提交（`Ghostty.ref`）是 `5123a918e0fcac363bbeeb8fbb906a72eaa7a6d8`（2026-12-21，版本串 `+5123a918e`），Zig 0.17.1
 （最低要求 0.17.0）。
 
-上一个基线是 `2.2.2026113001`（`258187b3`，Ghostty `4344d66f`）。2026-12-22 换到现在这个。上游这两个 tag 之间：
+上一个基线是 `2.2.2026121401`（`acf74c66`，Ghostty `e92100b9`）。2026-12-24 换到现在这个。上游这两个 tag 之间：
+- **引擎补丁**：上游删了已进 Ghostty（`681c1baa4`）的 `0010-fix-scroll-remainder-zeroing.patch`，新增了 `0024-live-environ.sh`
+  （[#132](https://github.com/Lakr233/libghostty-spm/pull/132)，在 Darwin 上实时读 `std.c.environ`、给 `std.Io` 拷独立环境块并 `dupe`
+  `tmp_dir_path`，防止宿主在 `ghostty_init` 之后调 `setenv` / `unsetenv` 导致 `ghostty_config_finalize` 崩溃）。我们的 4 个引擎补丁
+  `0024`–`0027` 顺延改号成 `0025`–`0028`，内容逐字节没变、原样打上。
+- **Swift 层**（`Sources/GhosttyTerminal` 改 10 个文件、加 2 个文件，`Sources/GhosttyKit` 没动）：
+  - [#133](https://github.com/Lakr233/libghostty-spm/pull/133)：`TerminalCallbackBridge.probeLink` 在视图外 `(-2, -2)` 先切换修饰键吃掉
+    Ghostty `f4686582e` 重报的程序鼠标形状（`OSC 22 ; pointer`），再移进目标点，避免长按菜单把普通文字误判成链接；`+TouchMenu` 的 `hoveringLink`
+    改走它（保留我们的补丁 24 `linkMods` / `openTappedLink`）。
+  - [#134](https://github.com/Lakr233/libghostty-spm/pull/134) / [#135](https://github.com/Lakr233/libghostty-spm/pull/135)：
+    - 新增 `TerminalScrollDrag`、`TerminalTouchPanTravel`、`TerminalTouchPanGestureRecognizer`（`+Scroll`、`+SystemScroll*`、`+Interaction`、
+      `+TouchSelection`），补回被 SpringBoard 扣住或主线程卡顿导致迟到 / 合并的触摸拖动位移。合并时把 `+Scroll` 里
+      `@objc func handleTouchScrollGesture(_ gesture: UIPanGestureRecognizer)` 的参数类型保留为基类（上游收窄成了内部子类），在
+      `scrollTouchTravel` 里再条件强转，避免探针单测用假 `UIPanGestureRecognizer` 经 `perform` 调用时触发 ObjC 桥接强转崩溃。
+    - `TerminalPointerPolicy.heldModifiers`（`+Keyboard`、`+Pointer`）：硬件键盘修饰键抬起时按 HID usage 清除残留标志，`pressesCancelled` 时清零。
+- **Ghostty `e92100b9..5123a918` 112 个提交**，和我们有关的：
+  - 快照与内存 / 重排修复：满页恢复快照时保留长字形簇（`da95e03be`）；大容量 bitmap 越界读（`966318548`）、扩容克隆内存耗尽时增长
+    （`83a98fa82`）、resize 行放不进新页 / `cloneRow` 缺托管空间崩溃（`cc975a401`、`983d59618`）、不 reflow 时行拷贝失败死循环（`6127d17b6`）、
+    reflow 重试前清半写入格子（`80d7a77c4`）。
+  - 终端转义序列与交互：支持 `XTQMODKEYS`（`5b21dd02e`）与更多 `DECDSR` 查询（`9702d0f8b`）——`GhosttySpikeTests.testSessionPathRendersCorpus`
+    里 `mixed` / `vim` 语料自带 `CSI ? 4 m`，现在会先写回应答，用例改为记录发 DA1 之前的 `backend.writtenData.count` 再切片检查；
+    OSC 133 仅在 `133;A` 时解开提示符上方软换行（`f042126a6`）、`redraw=last` 清折行提示符的全部行（`ee9525019`）；
+    进入 mode `1049` 擦除前先保存主屏光标（`d198135a3`）、切备用屏一并擦除受保护单元格（`176823e54`）；三击选整行包含空白（`55ddc3b6c`）；
+    鼠标事件修饰键变化时重置指针形状（`f4686582e`）；`DECCOLM` 改走窗口 resize 请求（`567eb0601`）；新增 mode `9001`（`win32-input-mode`）
+    及对应按键编码（`57f843b35`、`b295cbfc5`）。
+  - Kitty 图形：解码前检查存储上限（`859e12586`）；匿名图片滚出历史 / 父节点被裁 / 最后 placement 移除 / `ED3` 清屏时释放（`67d06e00b`、
+    `b9b80141c`、`f7944512f`、`2112fd558`）；无回滚时图片滚出顶部正常清理（`985fc37c2`）；图片重新可见时取消排队中的纹理卸载（`575d74882`）。
+  - 进程与 `libghostty-vt` 1.1.1：子进程不继承 stderr 以上的 fd（`2f1c682bc`）也不透传 `OSC7577_TOKEN`（`86836ac85`）；`apprt/embedded`
+    支持仅可搜索（`+x`）的 cwd 并按有效凭据校验（`332e20719`、`334b0c6f0`）。`include/ghostty.h` 没变；vt 头文件 `version.h` 1.0.3 → 1.1.1，
+    `modes.h` / `terminal.h` / `key/{encoder,event}.h` 新增 `win32-input`、`XTSHIFTESCAPE`、`modifyOtherKeys` 状态，导出符号增至 **211** 个
+    （新增 `ghostty_key_event_{get,set}_win32`），`ShadowTerminal.swift` 不用改。
+- **Ghostty 提交换了，版本串跟着换**（`ghostty-5123a918+p0028/snapshot-1`），`sameSnapshotFormat` 仍是空的：算协议变更。快照的 `ModePacked`
+  启用了原预留的 bit 43（`win32_input`，8 字节槽位宽度不变，格式版本仍为 1）。新旧引擎之间远控镜像改发回放流，旧检查点走回放流。
+- 出包：在 Mac Studio 上用 `scripts/build-ghostty-engine.sh` 编四组平台连 vt，15 分钟（命令见 `BUILD.md`）；vt 每个 slice 导出 **211** 个 `ghostty_*`（`prelink-vt.sh` 导出表行数 218）。
+- 验证（新二进制，zip 取自 `make engine`）：
+  - 定向：macOS 14 个终端 / 引擎套件全过（142 条 + `GhosttyReplyOwnershipTests`）；iOS 模拟器 13 个终端 / 手势 / 滚动套件 78 条（2 条按设计跳过、0 失败）。
+  - `make test-dock`（Mac Studio 12 worker）6879 条：并行 6581 过、241 跳过、54 失败；本机串行复核 52 过、剩 2 条均与终端引擎无关
+    （`GlobalForwardingRowHoverTests.testRealisticScale`、`SkillDefinitionTests.testProviderSkillCarriesTheProtocolDocumentVerbatim`）。
+    全部终端 / Ghostty / 影子终端 / Holder / 远控会话用例全过。
+  - `make test-mobile-fast`（iOS 27.2 模拟器）1266 条：并行 1165 过、99 跳过、2 失败，串行复核仍为这 2 条、均与终端引擎无关
+    （`MobileLANSyncEndToEndTests.testFullSyncReachesReceiverAndCleansDuplicates`、`SubscriptionStoreKitTests.testLifetimeUnlocksWithoutExpiry`）。
+    全部 iOS 终端 / Ghostty / 影子终端 / 滚动 / 听写 / 链接 / 锁清单用例全过。
+  - 没跑：iPhone Duo 真机、上游 `zig build test-lib-vt`。
+
+再上一个基线是 `2.2.2026113001`（`258187b3`，Ghostty `4344d66f`）。2026-12-22 换到 `2.2.2026121401`。上游这两个 tag 之间：
 - **Swift 层整体重构**（`f4f8f59`，`GhosttyTerminal` 净删约 6,900 行，公开接口没破坏）：几十个小文件并进相邻文件，注释大幅压缩，两个平台重复的
   公开入口合到 `View/TerminalView.swift`。我们的补丁几乎全撞上，做法是冲突的文件以上游新版为底、把我们的改动逐处接回去，
   接完核过「相对上游删掉的每一行都属于某条补丁」。和我们有关的搬动：
@@ -188,21 +232,21 @@ uTerm 的终端引擎只有这一套：画面由 GhosttyKit（完整的 libghost
 | `Package.swift` | 见「manifest 改动」 |
 | `ENGINE.lock` | 两个二进制的清单：引擎版本串、zip 文件名、sha256 |
 | `BinaryTarget/` | `GhosttyKit.xcframework`、`ghostty-vt.xcframework` 解在这里，**不进版本库**（`.gitignore`），由 `make engine` 放进来 |
-| `Patches/ghostty/` | 我们加的引擎补丁 `0024`–`0027`（接在上游的 `0001`–`0023` 后面） |
+| `Patches/ghostty/` | 我们加的引擎补丁 `0025`–`0028`（接在上游的 `0001`–`0024` 后面，上游已删 `0010`） |
 | `Scripts/prelink-vt.sh` | vt 的预链接：每个 slice 并成一个 `.o`、只导出 `ghostty_*` |
 | `BUILD.md` | 怎么从上游 tag 编出这两个二进制 |
 
 没带进来的上游内容：`Sources/GhosttyTheme`、`Sources/ShellCraftKit`、`Tests/`、`Example/`、`build.sh` 与 `Script/`、
-上游自己的 `Patches/ghostty/0001`–`0023` 和 `Patches/zig/`。出包时从上游 tag 取（`BUILD.md`）。
+上游自己的 `Patches/ghostty/0001`–`0024` 和 `Patches/zig/`。出包时从上游 tag 取（`BUILD.md`）。
 
 ## 二进制：`ENGINE.lock` 与 `make engine`
 
 二进制不进版本库（GhosttyKit 解开 197 MB，vt 14 MB）。`ENGINE.lock` 记着要哪两份：
 
 ```
-engine_version=ghostty-e92100b9+p0027/snapshot-1
-ghosttykit_zip=GhosttyKit-e92100b9-0027.xcframework.zip     sha256 34cdf211…3d41
-ghosttyvt_zip=ghostty-vt-e92100b9-0027.xcframework.zip      sha256 e3946e7e…607c
+engine_version=ghostty-5123a918+p0028/snapshot-1
+ghosttykit_zip=GhosttyKit-5123a918-0028.xcframework.zip     sha256 5c4db80a…ec9b
+ghosttyvt_zip=ghostty-vt-5123a918-0028.xcframework.zip      sha256 2a2a73f0…2e12
 ```
 
 `make engine`（`scripts/fetch-ghostty-engine.sh`）按它从本地目录取 zip、校验 sha256、解到 `BinaryTarget/`，旁边各留一个
@@ -236,7 +280,8 @@ Ghostty 提交 + 引擎补丁的最大编号 + 快照格式的修订号。远控
   核每一条只差补丁编号、走得到 `current`。0024 就是这样记的（2026-11-23，p0023 → p0024）。
   同一天换到上游 `2.2.2026112301` 时补丁只是换了编号和出处（上游的 0023 + 我们的 0024，内容就是原来的 0024 + 0023），版本串没动，表也不用加。
   2026-11-24 换到 `2.2.2026112401` 时 Ghostty 提交换了，走的是下面那一条，这张表清空了；之后 0025–0027 又记了三条，
-  2026-12-04 换到 `2.2.2026113001`（Ghostty `4344d66f`）再清空一次，2026-12-22 换到 `2.2.2026121401`（Ghostty `e92100b9`）时表本来就是空的。
+  2026-12-04 换到 `2.2.2026113001`（Ghostty `4344d66f`）再清空一次，2026-12-22 换到 `2.2.2026121401`（Ghostty `e92100b9`）与
+  2026-12-24 换到 `2.2.2026122402`（Ghostty `5123a918`）时表本来就是空的。
 - 快照格式可能变了（换 Ghostty 提交、动了 `src/terminal`、快照修订号加一）：不记表，表清空。新旧版本之间远控镜像改发回放流
   （`RemoteTerminalReplay`：设备按本机引擎重画；两端都要是认得 `terminal-replay` 的版本，否则接不上终端、提示两端更新到同一版本）；Mac 本机终端重启后二进制快照解不开，改用检查点里退出时另存的回放流（`TerminalCheckpointBlob`
   第 3 版，VT 字节、最近 2000 行回滚）重画那一屏；iOS 经主机上的保持进程接回同理（那边每张检查点都带回放流）。
@@ -244,7 +289,7 @@ Ghostty 提交 + 引擎补丁的最大编号 + 快照格式的修订号。远控
 
 ## 引擎补丁（`Patches/ghostty/`）
 
-上游 `Patches/ghostty/` 里的 `0001`–`0023` 原样用。我们加的四个（`0024`–`0027`）接在后面，放进上游检出的同一个目录后 `build.sh` 会自动打上。
+上游 `Patches/ghostty/` 里的 `0001`–`0024`（已删 `0010`）原样用。我们加的四个（`0025`–`0028`）接在后面，放进上游检出的同一个目录后 `build.sh` 会自动打上。
 这四个文件和编出现在这份二进制时用的逐字节相同，不要改（改了就对不上 `ENGINE.lock` 记的那份产物）。
 
 写我们自己的补丁要注意：上游的 `.sh` 补丁靠「自己加的那段文字原样还在」判断打没打过（`Script/support/anchored_edit.py`），
@@ -291,10 +336,10 @@ Swift 侧不再记镜像；小数记着它属于哪个视口（屏、滚动条�
 不同步重画 97 → 90%，晚一拍以上的帧从 4 涨到 10–19（`docs/ghostty-eval/measure-ios.md` 的 M16），没有带进来，编号后来给过上面这个（现在是最低对比度的）。
 补丁文件留在评估分支 `worktree-agent-a6bb31349ee21df46` 的 `Spikes/GhosttyPatches/`。）
 
-### 0024 保色相的最低对比度（2026-11-23 之前是 0023）
+### 0025 保色相的最低对比度（2026-12-24 之前是 0024，2026-11-23 之前是 0023）
 
-`0024-uterm-minimum-contrast.patch`。2026-11-23 上游占了 0023，文件改名成 0024，内容逐字节没变（文件头里还写着 0023 和原来的切点）；
-叠在上游的 0023 之后 `git apply` 只是行号偏移 29 行。
+`0025-uterm-minimum-contrast.patch`。2026-11-23 上游占了 0023 改名成 0024，2026-12-24 上游新增 `0024-live-environ.sh` 再顺延改名成 0025，内容逐字节没变（文件头里还写着 0023 和原来的切点）；
+叠在上游的 0024 之后 `git apply` 照常偏移打上。
 
 文件：`src/renderer/shaders/shaders.metal`（`contrasted_color`、`cell_text_vertex`）、`src/renderer/generic.zig`。
 切在 libghostty-spm `2.2.2026111501` 打完 `0001`–`0022` 的树上（Ghostty `cf5519b2`）；在那之前它是 0022，切在 `042b16b6` 上，
@@ -311,9 +356,9 @@ Swift 侧不再记镜像；小数记着它属于哪个视口（屏、滚动条�
 回归用例：`uTermTests/Features/Terminal/TerminalContrastTests.swift`（读真的 surface 画出来的像素）、
 `uTermMobileTests/Probes/GhosttyColorParityTests.swift`（测量门控，`UTERM_MEASURE=1` 才跑）。
 
-### 0025 空闲后的第一帧当场画（打字回显不等 vsync）
+### 0026 空闲后的第一帧当场画（打字回显不等 vsync；原 0025）
 
-`0025-uterm-draw-first-frame-after-idle.patch`，2026-11-24 加。文件：`src/renderer/Thread.zig`（`renderCallback`）。
+`0026-uterm-draw-first-frame-after-idle.patch`，2026-11-24 加，2026-12-24 顺延改号。文件：`src/renderer/Thread.zig`（`renderCallback`）。
 切在 libghostty-spm `2.2.2026112401` 打完 `0001`–`0024` 的树上（Ghostty `56de3f0f`）。
 
 Mac 上开着 vsync（默认，也是我们的配置）时，渲染线程收到 wakeup 先 `updateFrame` 重建这一帧，重建了东西就在 `updateFrame` 末尾把
@@ -344,9 +389,9 @@ SSH（本机容器）进程内 2.9、经 `uterm-ssh` 4.8、经主机上的保持
 回归用例：`GhosttyMacScrollTests`、`GhosttyMagicMouseScrollTests`、`GhosttyPinnedScrollJitterTests`、`GhosttyMacHostTests`、
 `GhosttyDisplayLinkTests`、`GhosttyFontRenderingTests`、`TerminalRowFillSurfaceTests`（34 个，换上补丁后全过）。
 
-### 0026 按键和它的回显都当场画
+### 0027 按键和它的回显都当场画（原 0026）
 
-`0026-uterm-draw-echo-frame-after-idle.patch`，2026-11-25 加。文件：`src/renderer/Thread.zig`（`renderCallback` 和 `Thread` 的两个字段）。
+`0027-uterm-draw-echo-frame-after-idle.patch`，2026-11-25 加，2026-12-24 顺延改号。文件：`src/renderer/Thread.zig`（`renderCallback` 和 `Thread` 的两个字段）。
 切在 libghostty-spm `2.2.2026112401` 打完 `0001`–`0025` 的树上（Ghostty `56de3f0f`）。
 
 只有 0025 时打字回显仍然等节拍。一次按键渲染线程醒三次（给引擎加打点量的，本机 shell，按键算 0）：
@@ -398,9 +443,9 @@ SSH（本机容器）进程内 2.9、经 `uterm-ssh` 4.8、经主机上的保持
 
 回归用例同 0025 那七组（34 个，1 个本来就跳过，其余全过）。
 
-### 0027 已有下划线的链接悬停时不改画成双线
+### 0028 已有下划线的链接悬停时不改画成双线（原 0027）
 
-`0027-uterm-single-underline-on-link-hover.patch`，2026-12-03 加。文件：`src/renderer/generic.zig`（`rebuildCells` 里给链接定下划线那一段）。
+`0028-uterm-single-underline-on-link-hover.patch`，2026-12-03 加，2026-12-24 顺延改号。文件：`src/renderer/generic.zig`（`rebuildCells` 里给链接定下划线那一段）。
 切在 Ghostty `56de3f0f` 上，`0001`–`0026` 都不碰这几行。
 
 上游的规则：指着的链接（按住 ⌘ 认出来的路径、网址，OSC 8 链接）没有下划线就画一条，**已经有一条的改画成两条**，好和不悬停时区分。
@@ -412,17 +457,17 @@ Claude Code 输出的链接自己带下划线（SGR 4），按住 ⌘ 指上去�
 
 ## GhosttyVt（libghostty-vt）
 
-- 和 GhosttyKit 同一棵打过 `0001`–`0027` 的源码树编出来（上游的 0022 给 `src/terminal/PageList.zig` 加了视口移动计数，
-  所以 vt 也必须带上它；0023 只改 shader 和渲染器，0024 只改 surface 和渲染器）。
+- 和 GhosttyKit 同一棵打过 `0001`–`0028`（不含已删 `0010`）的源码树编出来（上游的 0022 给 `src/terminal/PageList.zig` 加了视口移动计数，
+  所以 vt 也必须带上它；0023 只改 surface 和渲染器，0024 只改 `global.zig`，0025–0028 只改 shader 和渲染器）。
 - 三个 slice：`ios-arm64`、`ios-arm64-simulator`（只有 arm64，Intel Mac 上的模拟器链不了）、`macos-arm64_x86_64`。
-- 每个 slice 预链接成一个 `.o`（`Scripts/prelink-vt.sh`），只导出 209 个 `ghostty_*`，Zig 打包进来的 ubsan、memset、simdutf、
+- 每个 slice 预链接成一个 `.o`（`Scripts/prelink-vt.sh`），只导出 211 个 `ghostty_*`，Zig 打包进来的 ubsan、memset、simdutf、
   highway、compiler_rt 都变成私有符号，否则和 GhosttyKit 一起链会重复。
 - 和 GhosttyKit 仍有 6 个同名导出符号：`ghostty_hwy_detect_targets`、`ghostty_simd_base64_decode`、`ghostty_simd_base64_max_length`、
   `ghostty_simd_codepoint_width`、`ghostty_simd_decode_utf8_until_control_seq`、`ghostty_simd_index_of`。常规链接不撞（两端的 App 都链过，
   各只留一份定义，两份实现来自同一棵树）；**加 `-all_load` 或 `-force_load` 就报 duplicate symbol**。工程里现在没有这两个参数。
 - 模块名 `GhosttyVt`，要链 libc++（`GhosttyKit` target 已经带了 `.linkedLibrary("c++")`，两者总是一起用）。
-- 这是 Ghostty `4344d66f` 时的 vt C API（`cf5519b2` → `5ebe501a` 只有 `version.h` 变了，`5ebe501a` → `56de3f0f` 只有 `mouse/encoder.h` 变了，我们没用鼠标编码器；`56de3f0f` → `4344d66f` 只有 `version.h` 和 `unicode.h` 的注释变了），和官方 vt-1.0.0 的文档对不上：`ghostty_terminal_new` 只有 cols / rows，
-  formatter 的选项一次传一个结构体，没有读当前画笔的接口。对着 `BinaryTarget/ghostty-vt.xcframework/*/Headers/ghostty/vt/` 写。
+- 这是 Ghostty `5123a918` 时的 vt C API（`version.h` 1.1.1；相对 `e92100b9` 新增 `win32-input` 键事件与编码选项、`XTSHIFTESCAPE` 与 `modifyOtherKeys` 查询项），和官方 vt-1.0.0 的文档对不上：`ghostty_terminal_new` 只有 cols / rows，
+  formatter 的选项逐项 `ghostty_formatter_set`，没有读当前画笔的接口。对着 `BinaryTarget/ghostty-vt.xcframework/*/Headers/ghostty/vt/` 写。
 - 测试 target 不依赖这个 product（给测试 target 加包依赖会让 Xcode 换成动态的 PackageFrameworks），经 `@testable import` 用 App 里的类型。
 
 ## Swift 层补丁（`Sources/GhosttyTerminal`）
@@ -490,6 +535,8 @@ display link 跟屏幕刷新率走已经是上游的（#109）。留下的是：
 - 程序抓着鼠标（Claude 的全屏界面、tmux / vim 开 mouse）时松手也起惯性：上游把这种情况拦在外面，手指一离屏就停。只留主方向；
   慢到两行相隔 0.15 s 以上就停；途中程序放开或抓起鼠标就停。距离是 `.normal` 的 0.25（`UTermScrollTrace.programMomentumTravel`，
   user 在 Duo 上比过三档定的）。
+- `@objc func handleTouchScrollGesture(_ gesture: UIPanGestureRecognizer)` 保留 `UIPanGestureRecognizer` 参数类型（上游 #135 收窄成内部子类
+  `TerminalTouchPanGestureRecognizer`），在 `scrollTouchTravel` 里再条件强转，避免探针单测传入假 `UIPanGestureRecognizer` 经 `perform` 调用时崩在 ObjC 桥接层。
 
 原来的视口镜像（`modelRow` / `modelFrac`、`syncScrollModel`、`systemScrollAlign` 的那份实现）随上游的平滑滚动删掉了。
 

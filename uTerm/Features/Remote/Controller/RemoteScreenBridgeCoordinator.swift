@@ -200,10 +200,10 @@ final class RemoteScreenBridgeCoordinator {
         if pushes { pushToHost() }
         guard let directory else { return }
 
-        // 对所有在局域网 / 雷电直连或自定义直连地址上可达的已配对 Mac 自动保持后台长连（默认启用跨屏拖拽）；
-        // 仅在公网中继上可见的异地 Mac 不在后台主动拨号。
+        // 仅对在雷电 / 局域网（以太网或 Wi-Fi）上直接发现的已配对 Mac 自动保持后台长连（默认启用跨屏拖拽）；
+        // 仅在公网中继、STUN 或自定义地址上可见的异地 Mac 不参与跨屏、不在后台主动拨号。
         var desiredMacIDs: Set<String> = []
-        for mac in directory.macs where mac.source == .paired && (mac.endpoint != nil || mac.customAddress != nil) {
+        for mac in directory.macs where mac.source == .paired && mac.endpoint != nil {
             guard let peerID = mac.deviceID ?? UUID(uuidString: mac.id) else { continue }
             desiredMacIDs.insert(mac.id)
             if activeLinks[mac.id] == nil {
@@ -223,13 +223,13 @@ final class RemoteScreenBridgeCoordinator {
         refreshClipboardPeers()
     }
 
-    /// 剪贴板自动同步给谁：跨屏两边都开着、连着、走局域网 / 雷电 / 自己填的地址（不经公网中继）、认得它的。
+    /// 剪贴板自动同步给谁：跨屏两边都开着、连着、走雷电 / RDMA 或局域网直连（不经公网或自定义地址）、认得它的。
     private func refreshClipboardPeers() {
         var peers: [UUID: RemoteMacClient] = [:]
         for link in activeLinks.values where store.config(for: link.peerID.uuidString).isActive {
             let client = link.client
             guard client.state == .connected, client.supportsScreenBridge, client.macFeatures.contains(RemoteFeature.clipboardSync),
-                  client.path == .localNetwork || client.path == .customAddress else { continue }
+                  client.path == .localNetwork else { continue }
             peers[link.peerID] = client
         }
         clipboard.setPeers(peers)
@@ -244,7 +244,8 @@ final class RemoteScreenBridgeCoordinator {
             self?.handleIncomingSync(sync, from: peerLink)
         }
         client.onScreenBridgeDrag = { [weak self, weak directory] event in
-            guard let self, let directory, self.activeLinks[peerLink.macID] === peerLink else { return }
+            guard let self, let directory, self.activeLinks[peerLink.macID] === peerLink,
+                  peerLink.client.supportsScreenBridge else { return }
             hub.handleIncomingBridgeDrag(
                 macID: peerLink.macID, peerID: peerLink.peerID, client: peerLink.client, directory: directory, event: event
             )
@@ -301,6 +302,7 @@ final class RemoteScreenBridgeCoordinator {
     }
 
     private func handleIncomingSync(_ sync: RemoteScreenBridgeSync, from peerLink: PeerLink) {
+        guard peerLink.client.supportsScreenBridge else { return }
         store.applyIncomingSync(sync, from: peerLink.peerID.uuidString)
         hub.updateSeamConfig(for: peerLink.macID, peerID: peerLink.peerID)
         refreshClipboardPeers()

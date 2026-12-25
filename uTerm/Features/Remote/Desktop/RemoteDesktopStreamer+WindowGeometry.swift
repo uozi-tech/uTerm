@@ -22,6 +22,7 @@ nonisolated extension RemoteDesktopStreamer {
         isPaused = false
         encoderState.forceKeyframe = true
         encoderState.forceLTRRefresh = false
+        rdmaState.needsFullFrame = true
         // 光标在暂停期间没发：清掉记录，下一拍按当前位置补发。
         lastCursor = nil
         guard isLive, let lastFrame else { return }

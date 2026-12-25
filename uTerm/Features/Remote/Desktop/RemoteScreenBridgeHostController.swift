@@ -120,6 +120,8 @@ final class RemoteScreenBridgeHostController {
     private var fileReturn: FileReturn?
     /// 刚被拒绝、没回话的对端：这之前推到边上不再问。只为不连珠炮似地问，用户还在推就得很快再试。
     private var relayRetryAfter: [UUID: ContinuousClock.Instant] = [:]
+    /// 空手靠边切屏的防抖 / 超时门控（按对端独立追踪）。
+    private var magicEdgeGates: [UUID: RemoteScreenBridgeGeometry.MagicEdgeGate] = [:]
     /// 问过系统、有辅助功能授权（授权在进程活着时不会没）。
     private var canCaptureInput = false
     private var shownNotices: [String: ContinuousClock.Instant] = [:]
@@ -138,6 +140,8 @@ final class RemoteScreenBridgeHostController {
         let at: CGPoint
         /// 按下时拖放剪贴板的版本号。
         let dragChange: Int
+        /// 本次按下的 `mouseEventNumber`，用于给 macOS 27 窗口拖拽回撤帧成组。
+        var mouseEventNumber: Int64? = nil
         var isResolved = false
         /// 拖着的是不是带得过去的文件或图。nil = 还没看，或系统的拖放还没开始。
         var carriesFiles: Bool?
@@ -218,6 +222,7 @@ final class RemoteScreenBridgeHostController {
         remoteDrivenByPeerID = nil
         sessionWatch = nil
         seams.removeAll()
+        magicEdgeGates.removeAll()
         press = nil
         activeDrag = nil
         releaseWatch?.cancel()
@@ -645,10 +650,13 @@ final class RemoteScreenBridgeHostController {
             guard await self.system.park(windowID, edge) else { return }
             for connection in self.connections(for: peerID) { connection.notifyBridgedWindowMoved(windowID) }
             if pid > 0 { self.system.yieldFocus(windowID, pid, self.allStagedWindowIDs) }
-            // 等 `yieldFocus` 把前台 App 切走后，若对端代理窗仍获焦则立即补发一次假激活，保证远端窗口保持亮起焦点与光标。
-            try? await Task.sleep(for: .milliseconds(60))
-            guard self.placementGeneration[windowID] == generation, self.homeFrame(for: windowID, peerID: peerID) != nil else { return }
-            for connection in self.connections(for: peerID) { connection.reprimeBridgedWindowFocus(windowID) }
+            // 不占着 `placementChain` 等 60 ms：立即放行后续露头/归还，延迟补发焦点在独立 Task 中进行。
+            Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .milliseconds(60))
+                guard let self, self.placementGeneration[windowID] == generation,
+                      self.homeFrame(for: windowID, peerID: peerID) != nil else { return }
+                for connection in self.connections(for: peerID) { connection.reprimeBridgedWindowFocus(windowID) }
+            }
         }
     }
 
@@ -727,7 +735,7 @@ final class RemoteScreenBridgeHostController {
                     // 落位期间可能已经松手归还或取消：那时不归露头管了。
                     guard self.placementGeneration[next.windowID] == generation,
                           self.peekingReturnWindows.insert(next.windowID).inserted else { return }
-                    let raise = self.system.raise
+                    let raise = self.system.raiseWithoutActivating
                     Task.detached(priority: .userInitiated) { _ = raise(next.windowID) }
                 }.value
             }
@@ -767,6 +775,7 @@ final class RemoteScreenBridgeHostController {
             if !byPushing { relayRefused(.notAllowed, by: connection, seam: seamFrame) }
             return
         }
+        magicEdgeGates.removeAll()
         let relay = Relay(session: .random(in: 1...UInt32.max), peerID: peerID, connectionID: connection.id, edge: edge,
                           seamFrame: seamFrame, anchor: anchor, byPushing: byPushing, carriesFiles: carriesFiles)
         self.relay = relay
@@ -814,9 +823,11 @@ final class RemoteScreenBridgeHostController {
         let link = connection.link
         let session = relay.session, seamFrame = relay.seamFrame
         let releaseNow = RemoteScreenBridgeWeakTap()
-        let outbox = RemoteScreenBridgeRelayOutbox(session: session, ackDeadline: system.relayAckDeadline, transmit: { payload, done in
-            link.send(RemoteMessage(.screenBridgeDrag, payload: payload)) { _ in done() }
-        }, onSilent: { [weak self, weak connection] in
+        let outbox = RemoteScreenBridgeRelayOutbox(
+            session: session, ackDeadline: system.relayAckDeadline, keepaliveInterval: system.relayKeepaliveInterval,
+            transmit: { payload, done in
+                link.send(RemoteMessage(.screenBridgeDrag, payload: payload)) { _ in done() }
+            }, onSilent: { [weak self, weak connection] in
             // 先把键鼠还给用户，再到主线程收尾：主线程忙着也不耽误。
             releaseNow.letGo()
             DispatchQueue.main.async {
@@ -857,7 +868,8 @@ final class RemoteScreenBridgeHostController {
         system.cursorHider.setInboundPeekCursorVisible(false)
         system.cursorHider.setPointerRelaying(true)
         system.warpPointer(RemoteScreenBridgeGeometry.ucReadyParkPoint(
-            near: relay.anchor, localScreen: relay.seamFrame, edge: relay.edge, clearance: Self.edgeClearance))
+            near: relay.anchor, localScreen: relay.seamFrame, edge: relay.edge,
+            clearance: RemoteScreenBridgeGeometry.relayParkClearance))
         system.setPointerFollowsMouse(false)
     }
 
@@ -1027,6 +1039,10 @@ final class RemoteScreenBridgeHostController {
         return RemoteInjectedEvent.isAnyInjected(tag)
     }
 
+    nonisolated static func isDragRetreatEvent(_ event: NSEvent) -> Bool {
+        event.cgEvent?.getIntegerValueField(.eventSourceUserData) == RemoteInjectedEvent.screenBridgeDragRetreatTag
+    }
+
     // MARK: - 监视起停
 
     private func reconcileMonitoring() {
@@ -1039,6 +1055,7 @@ final class RemoteScreenBridgeHostController {
                         alignmentOffset: peer.config.alignmentOffset, acceptsPointer: peer.connection.screenBridgeAcceptsPointer)
         }
         if seams.isEmpty {
+            magicEdgeGates.removeAll()
             abandonDrag()
             uninstallMonitors()
         } else {
@@ -1049,9 +1066,9 @@ final class RemoteScreenBridgeHostController {
 
     private func installMonitorsIfNeeded() {
         guard system.watchesInput, pressMonitors.isEmpty else { return }
-        pressMonitors = monitor([.leftMouseDown]) { controller, _ in
+        pressMonitors = monitor([.leftMouseDown]) { controller, event in
             guard let pointer = controller.system.pointer() else { return }
-            controller.pointerPressed(at: pointer)
+            controller.pointerPressed(at: pointer, mouseEventNumber: event.cgEvent?.getIntegerValueField(.mouseEventNumber))
         }
         screenObserver = NotificationCenter.default.addObserver(
             forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main
@@ -1077,9 +1094,7 @@ final class RemoteScreenBridgeHostController {
         let watchesEdge = remoteDrivenByPeerID == nil && seams.contains(where: \.acceptsPointer)
         if watchesEdge, moveMonitors.isEmpty {
             moveMonitors = monitor([.mouseMoved]) { controller, event in
-                guard let pointer = controller.system.pointer(),
-                      controller.pushedSeam(at: pointer, delta: CGPoint(x: event.deltaX, y: event.deltaY)) != nil,
-                      !Self.isInjected(event) else { return }
+                guard !Self.isInjected(event), let pointer = controller.system.pointer() else { return }
                 controller.pointerMoved(to: pointer, delta: CGPoint(x: event.deltaX, y: event.deltaY))
             }
         } else if !watchesEdge {
@@ -1144,38 +1159,47 @@ final class RemoteScreenBridgeHostController {
     // MARK: - 空手推到边上切到对端
 
     /// `driver`：本机正被这台对端的键鼠操作着。推回它那边不用它允许。
-    private func pushedSeam(at pointer: CGPoint, delta: CGPoint, driver: UUID? = nil) -> Seam? {
+    private func pushedSeam(at pointer: CGPoint, delta: CGPoint, driver: UUID? = nil,
+                            cornerGuard: CGFloat = RemoteScreenBridgeGeometry.seamCornerGuard) -> Seam? {
         seams.first { seam in
             guard seam.acceptsPointer || seam.peerID == driver,
                   RemoteScreenBridgeGeometry.isPinnedAtEdge(mouseCG: pointer, localScreen: seam.screen.frame, edge: seam.edge, tolerance: 1.5),
                   RemoteScreenBridgeGeometry.outwardDelta(deltaCG: delta, edge: seam.edge) > 0 else { return false }
-            let peer = RemoteScreenBridgeGeometry.peerVirtualRect(
-                localScreen: seam.screen.frame, peerSize: seam.peerBounds.frame.size, edge: seam.edge, alignmentOffset: seam.alignmentOffset)
             // 两块屏真正挨着的那一段：本机上下（左右）还有别的屏时，不能从别的屏的边上过去。
-            let local = seam.screen.frame
-            return seam.edge.isHorizontal
-                ? pointer.y >= max(local.minY, peer.minY) - 2 && pointer.y <= min(local.maxY, peer.maxY) + 2
-                : pointer.x >= max(local.minX, peer.minX) - 2 && pointer.x <= min(local.maxX, peer.maxX) + 2
+            return RemoteScreenBridgeGeometry.isWithinSeamSpan(
+                point: pointer, localScreen: seam.screen.frame, peerSize: seam.peerBounds.frame.size,
+                edge: seam.edge, alignmentOffset: seam.alignmentOffset, cornerGuard: cornerGuard)
         }
     }
 
-    func pointerMoved(to pointer: CGPoint, delta: CGPoint) {
-        guard relay == nil, remoteDrivenByPeerID == nil, press == nil, let seam = pushedSeam(at: pointer, delta: delta),
-              relayRetryAfter[seam.peerID].map({ ContinuousClock.now >= $0 }) ?? true else { return }
-        let peer = CGRect(origin: .zero, size: seam.peerBounds.frame.size)
-        let projected = RemoteScreenBridgeGeometry.projectToPeer(
-            windowFrame: CGRect(x: pointer.x + delta.x, y: pointer.y + delta.y, width: 1, height: 1),
-            localScreen: seam.screen.frame, peerScreen: peer, edge: seam.edge, alignmentOffset: seam.alignmentOffset).origin
-        requestRelay(peerID: seam.peerID, edge: seam.edge, seamFrame: seam.screen.frame, anchor: pointer,
-                     landing: RemoteScreenBridgeGeometry.clampedAwayFromSeamHotZone(
-                        projected, in: peer, seamEdge: seam.edge.opposite, minSeamInset: 3),
-                     byPushing: true)
+    func pointerMoved(to pointer: CGPoint, delta: CGPoint, now: ContinuousClock.Instant = .now) {
+        guard relay == nil, remoteDrivenByPeerID == nil, press == nil else { return }
+        for seam in seams where seam.acceptsPointer {
+            var gate = magicEdgeGates[seam.peerID] ?? .init()
+            let activated = gate.step(
+                mouseCG: pointer, deltaCG: delta, localScreen: seam.screen.frame,
+                peerSize: seam.peerBounds.frame.size, edge: seam.edge,
+                alignmentOffset: seam.alignmentOffset, now: now)
+            magicEdgeGates[seam.peerID] = gate.phase == .idle ? nil : gate
+            guard activated, relayRetryAfter[seam.peerID].map({ now >= $0 }) ?? true else { continue }
+            magicEdgeGates.removeAll()
+            let peer = CGRect(origin: .zero, size: seam.peerBounds.frame.size)
+            let projected = RemoteScreenBridgeGeometry.projectToPeer(
+                windowFrame: CGRect(x: pointer.x + delta.x, y: pointer.y + delta.y, width: 1, height: 1),
+                localScreen: seam.screen.frame, peerScreen: peer, edge: seam.edge, alignmentOffset: seam.alignmentOffset).origin
+            requestRelay(peerID: seam.peerID, edge: seam.edge, seamFrame: seam.screen.frame, anchor: pointer,
+                         landing: RemoteScreenBridgeGeometry.clampedAwayFromSeamHotZone(
+                             projected, in: peer, seamEdge: seam.edge.opposite, minSeamInset: 3),
+                         byPushing: true)
+            return
+        }
     }
 
     // MARK: - 原生窗口拖向接缝状态机（Flow 1）
 
     /// 按下时只记位置：多数点击不是在拖窗口，查一遍窗口表要 2 毫秒多。
-    func pointerPressed(at pointer: CGPoint) {
+    func pointerPressed(at pointer: CGPoint, mouseEventNumber: Int64? = nil) {
+        magicEdgeGates.removeAll()
         abandonDrag()
         if let record = recentlyReturnedWindow {
             // 用户自己点击了其它窗口时立即解除归还置顶守护，绝不和用户抢焦点。
@@ -1184,12 +1208,17 @@ final class RemoteScreenBridgeHostController {
             }
         }
         guard !seams.isEmpty else { return }
-        press = Press(at: pointer, dragChange: system.dragChange())
+        press = Press(at: pointer, dragChange: system.dragChange(), mouseEventNumber: mouseEventNumber)
         guard system.watchesInput, dragMonitors.isEmpty else { return }
         dragMonitors = monitor([.leftMouseDragged, .leftMouseUp]) { controller, event in
+            guard !Self.isDragRetreatEvent(event) else { return }
             if event.type == .leftMouseUp {
                 controller.pointerReleased()
             } else if let pointer = controller.system.pointer() {
+                if controller.press?.mouseEventNumber == nil,
+                   let number = event.cgEvent?.getIntegerValueField(.mouseEventNumber) {
+                    controller.press?.mouseEventNumber = number
+                }
                 controller.pointerDragged(to: pointer, delta: CGPoint(x: event.deltaX, y: event.deltaY))
             }
         }
@@ -1329,6 +1358,7 @@ final class RemoteScreenBridgeHostController {
         if !drag.sentApproach {
             drag.sentApproach = true
             drag.sequence &+= 1
+            system.prewarmWindow(drag.window.id)
             connection.sendScreenBridgeDrag(RemoteScreenBridgeDragEvent(
                 windowID: drag.window.id, phase: .approach, projectedFrame: projected,
                 windowSummary: summary(of: drag, size: bounds.size), sequence: drag.sequence))
@@ -1353,18 +1383,21 @@ final class RemoteScreenBridgeHostController {
         activeDrag = drag
     }
 
-    /// 虚拟指针到了对端，真指针还按着窗口留在本机：退到离边一截的地方停住。顶在边上不动的话，系统会当成
-    /// 「把窗口拖到下一个桌面」，不到一秒就把本机的桌面切走（2026-12-23 用户录像，两次都是）。
+    /// 虚拟指针到了对端，真指针还按着窗口留在本机：退到离边 `64 pt`（`dragHoldClearance`）停住。
+    /// 顶在边上或退得不够远会踩进系统边缘热区（Dock 换桌面 `0.75 s` / `1 pt`、Stage Manager `16 pt`、
+    /// WindowManager `20 pt` 软热区 @ `200 ms` 与 `60 pt` 快速甩窗分屏区），导致切走桌面或误弹贴边分屏
+    /// （2026-12-23 用户录像，两次都是）。
     private func holdPointerOffEdge(_ seam: Seam, from pointer: CGPoint) {
         let screen = seam.screen.frame
         // 对端的鼠标在拖：注入的事件自己带着位置，光挪指针没用。
-        injector.confine(to: RemoteScreenBridgeGeometry.awayFromEdge(screen, edge: seam.edge, clearance: Self.edgeClearance))
+        injector.confine(to: RemoteScreenBridgeGeometry.awayFromEdge(
+            screen, edge: seam.edge, clearance: RemoteScreenBridgeGeometry.dragHoldClearance))
         let held = RemoteScreenBridgeGeometry.ucReadyParkPoint(
-            near: pointer, localScreen: screen, edge: seam.edge, clearance: Self.edgeClearance)
+            near: pointer, localScreen: screen, edge: seam.edge, clearance: RemoteScreenBridgeGeometry.dragHoldClearance)
         // 远控进程在后台，`CGAssociateMouseAndMouseCursorPosition(0)` 停不住指针：2026-12-23 录屏里它又被推回了边上，
         // 系统还弹出了贴边分屏。只有截住移动，指针和被它拖着的窗口才真的不动。对端注入的不截，仍由下面的监视送来。
         if heldDrag == nil {
-            heldDrag = system.holdDrag { [weak self] delta in
+            heldDrag = system.holdDrag(held) { [weak self] delta in
                 DispatchQueue.main.async {
                     MainActor.assumeIsolated {
                         guard let self, self.activeDrag?.virtualCursor.isOnPeer == true else { return }
@@ -1374,8 +1407,10 @@ final class RemoteScreenBridgeHostController {
             }
             if heldDrag == nil { AppLogger.notice("跨屏拖窗口：没截住鼠标移动，指针可能停在屏幕边上", category: RemoteLog.category) }
         }
-        // 挪指针会顺带让它重新跟着鼠标，所以先挪再停。
+        // 先挪指针，再向 WindowServer / WindowManager 补发两步带同组 mouseEventNumber 的内缩回撤拖拽帧，
+        // 立即退出 20 pt / 60 pt 分屏热区与 0.75 s 换桌面驻留框，最后停住指针联动。
         system.warpPointer(held)
+        system.retreatWindowDrag(pointer, held, press?.mouseEventNumber)
         system.setPointerFollowsMouse(false)
     }
 
@@ -1385,9 +1420,6 @@ final class RemoteScreenBridgeHostController {
         injector.confine(to: nil)
         system.setPointerFollowsMouse(true)
     }
-
-    /// 离屏幕边这么远，避开一切系统边缘热区。
-    private static let edgeClearance: CGFloat = 24
 
     /// 窗口又离开了接缝：对端撤下预热 / 露头的窗口，这次拖动还没完，可以再靠过来。
     private func leaveSeam() {
@@ -1534,7 +1566,7 @@ final class RemoteScreenBridgeHostController {
     private func carryFiles(at pointer: CGPoint, delta: CGPoint) -> Bool {
         if relay?.carriesFiles == true || fileReturn != nil { return true }
         guard relay == nil, var press, press.carriesFiles != false, activeDrag?.confirmedMove != true,
-              let seam = pushedSeam(at: pointer, delta: delta, driver: remoteDrivenByPeerID) else {
+              let seam = pushedSeam(at: pointer, delta: delta, driver: remoteDrivenByPeerID, cornerGuard: 0) else {
             press?.push = 0
             return press?.carriesFiles == true
         }

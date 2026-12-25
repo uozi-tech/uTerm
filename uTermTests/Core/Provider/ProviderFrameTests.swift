@@ -21,7 +21,31 @@ final class ProviderFrameTests: XCTestCase {
             type: 1, ["protocol": 1, "version": "1.0.0", "codecs": ["hevc"]])), .hello(codecs: ["hevc"]))
         XCTAssertEqual(try ProviderFrame.parse(ProviderTestFixture.jsonFrame(type: 7, ["id": 4, "us": 1_791_813_337_000_000])),
                        .pong(id: 4, serverMicros: 1_791_813_337_000_000))
-        XCTAssertEqual(try ProviderFrame.parse(ProviderTestFixture.jsonFrame(type: 5, ["sent": 3])), .stats)
+        XCTAssertEqual(try ProviderFrame.parse(ProviderTestFixture.jsonFrame(type: 5, ["sent": 3])),
+                       .stats(ProviderStreamStats()))
+        let statsWithSystem = try ProviderFrame.parse(ProviderTestFixture.jsonFrame(type: 5, [
+            "encodeMsP50": 1.8, "guestMsP50": 3.4,
+            "system": [
+                "cpu": 0.42, "cores": 8, "load": 2.5,
+                "memoryUsed": 8_589_934_592, "memoryTotal": 17_179_869_184,
+                "diskAvailable": 107_374_182_400, "diskTotal": 536_870_912_000,
+                "uptime": 3600,
+            ],
+        ]))
+        guard case .stats(let parsedStats) = statsWithSystem else { return XCTFail("应当是统计帧") }
+        XCTAssertEqual(parsedStats.encodeMsP50, 1.8)
+        XCTAssertEqual(parsedStats.guestMsP50, 3.4)
+        XCTAssertEqual(parsedStats.system?.cores, 8)
+        XCTAssertEqual(parsedStats.system?.cpu ?? -1, 0.42, accuracy: 0.001)
+        XCTAssertEqual(parsedStats.system?.memoryTotal, 17_179_869_184)
+        XCTAssertEqual(parsedStats.system?.uptime, 3600)
+        // 格式异常的 system 子字段不连累整帧解析。
+        let malformedSystem = try ProviderFrame.parse(ProviderTestFixture.jsonFrame(type: 5, [
+            "encodeMsP50": 2.0, "system": ["cpu": "bad"],
+        ]))
+        guard case .stats(let partialStats) = malformedSystem else { return XCTFail("应当容错解出统计帧") }
+        XCTAssertEqual(partialStats.encodeMsP50, 2.0)
+        XCTAssertNil(partialStats.system)
         XCTAssertEqual(try ProviderFrame.parse(ProviderTestFixture.frame(type: 42)), .unknown(42), "不认识的帧类型忽略")
         XCTAssertEqual(try ProviderFrame.parse(ProviderTestFixture.jsonFrame(type: 6, ["code": "helper_failed", "message": "x"])),
                        .error(ProviderStreamNotice(code: "helper_failed", message: "x", cause: nil, helperCode: nil)))

@@ -131,8 +131,10 @@ final class RemoteMacClient: Identifiable {
     var supportsDesktopPause: Bool { macFeatures.contains(RemoteFeature.desktopPause) }
     /// Mac 支持融合模式窗口拓扑实时推送（`desktop-window-topology`）。
     var supportsWindowTopology: Bool { macFeatures.contains(RemoteFeature.desktopWindowTopology) }
-    /// Mac 支持跨屏拖拽窗口（`desktop-screen-bridge`）。
-    var supportsScreenBridge: Bool { macFeatures.contains(RemoteFeature.screenBridge) }
+    /// Mac 支持跨屏拖拽窗口（仅限雷电 / RDMA 或局域网以太网、Wi-Fi 直连；公网与自定义地址一律不启用）。
+    var supportsScreenBridge: Bool {
+        path == .localNetwork && macFeatures.contains(RemoteFeature.screenBridge)
+    }
     /// 与这台 Mac 互传剪贴板 / 拖放内容的那个对象（`RemoteShareController`，只有 Mac 主控端有），和它收消息、
     /// 知道连接断了的入口。
     @ObservationIgnored var shareController: AnyObject?
@@ -348,6 +350,10 @@ final class RemoteMacClient: Identifiable {
     @ObservationIgnored private var expectedPeer: RemotePeer?
     /// 扫码拿到的一次性令牌：下一次握手带上凭据，Mac 核对通过就直接信任这台手机。配上后清掉。
     @ObservationIgnored var pairingToken: Data?
+    /// 外部 Provider 临时会话的持久令牌：在租约有效期内每次重连或切换路径都重复带上，不因首次通过而清掉。
+    @ObservationIgnored var persistentPairingToken: Data?
+    /// 握手通过后是否把这台 Mac 记入本机长期信任表。外部 Provider 临时客户端置为 false，绝不污染用户已配对列表。
+    @ObservationIgnored var persistsPairedPeer = true
     @ObservationIgnored let table = RemoteChannelTable()
     @ObservationIgnored var link: RemoteLink?
     /// 当前连接启用了链路排队（`link-flow`）。诊断和测试用。
@@ -803,10 +809,13 @@ final class RemoteMacClient: Identifiable {
             let ephemeral = Curve25519.KeyAgreement.PrivateKey()
             let phoneKey = staticKey.publicKey.rawRepresentation
             var proof: Data?
-            if dialed.path != .customAddress, let pairingToken, let expectedPeer {
-                proof = RemotePairingInvitation.proof(token: pairingToken, phoneKey: phoneKey, macKey: expectedPeer.publicKey)
+            if dialed.path != .customAddress, let activeToken = pairingToken ?? persistentPairingToken, let expectedPeer {
+                proof = RemotePairingInvitation.proof(token: activeToken, phoneKey: phoneKey, macKey: expectedPeer.publicKey)
             }
             var features = localFeatures
+            if dialed.path != .localNetwork {
+                features = RemoteFeature.strippingNonLocalScreenBridgeFeatures(features)
+            }
             if dialed.path == .customAddress {
                 features = RemoteFeature.customAddressFeatures(features)
             }
@@ -930,7 +939,7 @@ final class RemoteMacClient: Identifiable {
         guard !isFailed else { return }
         switch pairing {
         case .trusted, .approved:
-            if let peer {
+            if persistsPairedPeer, let peer {
                 // 第一次见到这台 Mac（或手机这边忘过）：记住它的长期公钥，之后每次握手都核对。
                 // 早就记着的：只跟着更新名字与机型，本机起的别名与配对时间不动。
                 let known = identity.peer(id: peer.deviceID).flatMap { $0.publicKey == peer.staticKey ? $0 : nil }

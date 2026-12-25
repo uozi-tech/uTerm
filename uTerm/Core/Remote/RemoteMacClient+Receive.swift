@@ -201,10 +201,12 @@ extension RemoteMacClient {
             guard let reply = try? RemoteJSON.decode(RemoteRDMABulkReply.self, from: message.payload) else { return }
             rdmaBulkWaiters.removeValue(forKey: reply.requestID)?.resume(returning: reply)
         case .screenBridgeSync:
-            guard let sync = try? RemoteJSON.decode(RemoteScreenBridgeSync.self, from: message.payload).sanitized() else { return }
+            guard supportsScreenBridge,
+                  let sync = try? RemoteJSON.decode(RemoteScreenBridgeSync.self, from: message.payload).sanitized() else { return }
             onScreenBridgeSync?(sync)
         case .screenBridgeDrag:
-            guard let event = try? RemoteJSON.decode(RemoteScreenBridgeDragEvent.self, from: message.payload).sanitized() else { return }
+            guard supportsScreenBridge,
+                  let event = try? RemoteJSON.decode(RemoteScreenBridgeDragEvent.self, from: message.payload).sanitized() else { return }
             onScreenBridgeDrag?(event)
         #endif
         default:
@@ -233,7 +235,7 @@ extension RemoteMacClient {
             bridge: bridge,
             peerDeviceID: knownDeviceID,
             onRawFrame: { channel, image, metadata in
-                table.sink(channel)?.onRawFrame?(image, metadata)
+                table.deliverOrBufferRawFrame(channel: channel, image: image, metadata: metadata)
             },
             onStateChange: { [weak self] active, gbps in
                 DispatchQueue.main.async {

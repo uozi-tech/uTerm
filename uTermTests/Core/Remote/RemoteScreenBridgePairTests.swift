@@ -238,10 +238,11 @@ final class RemoteScreenBridgePairTests: XCTestCase {
 
     func test_a_window_that_cannot_be_opened_on_the_target_goes_home() async throws {
         let pair = try await makePair { $0.refusesSpawn = true }
-        let lent = await pair.lend()
-        XCTAssertTrue(lent)
-        let home = await pair.until { !pair.isParked }
-        XCTAssertTrue(home, "开窗失败要告诉源 Mac，不等它自己的 30 秒兜底")
+        pair.source.drag(42, on: pair.sourceServer.screenBridge)
+        let returned = await pair.until {
+            pair.source.parked.contains(42) && !pair.source.placed.isEmpty && !pair.isParked
+        }
+        XCTAssertTrue(returned, "开窗失败要立刻把已停泊的窗口送回原位，不等它自己的 30 秒兜底")
     }
 
     func test_a_lent_window_goes_home_when_its_proxy_dies() async throws {

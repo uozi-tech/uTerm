@@ -1,6 +1,6 @@
 # 出包：从上游 tag 编出 GhosttyKit 和 ghostty-vt
 
-`ENGINE.lock` 记的两个 zip 是照这里的步骤编出来的（最近一次 2026-12-22，换到上游 `2.2.2026121401`、Ghostty `e92100b9`，在 Mac Studio 上编的；2026-12-04 换到 `2.2.2026113001`、Ghostty `4344d66f`；2026-12-03 加了我们的 `0027`；2026-11-25 加了 `0026`，四个平台组用 `scripts/build-ghostty-engine.sh --pack` 出的；2026-11-24 换到上游 `2.2.2026112401`、Ghostty `56de3f0f`；第一次是 2026-11-09 的 M17 出包演练）。平时不用重编：`make engine` 从现成的 zip 取。
+`ENGINE.lock` 记的两个 zip 是照这里的步骤编出来的（最近一次 2026-12-24，换到上游 `2.2.2026122402`、Ghostty `5123a918`，在 Mac Studio 上编的；2026-12-22 换到上游 `2.2.2026121401`、Ghostty `e92100b9`；2026-12-04 换到 `2.2.2026113001`、Ghostty `4344d66f`；2026-12-03 加了我们的 `0027`；2026-11-25 加了 `0026`，四个平台组用 `scripts/build-ghostty-engine.sh --pack` 出的；2026-11-24 换到上游 `2.2.2026112401`、Ghostty `56de3f0f`；第一次是 2026-11-09 的 M17 出包演练）。平时不用重编：`make engine` 从现成的 zip 取。
 换 Ghostty 提交、换上游 tag、加减引擎补丁时才走一遍，完了按 `UTERM-PATCHES.md` 的「升级步骤」改清单和版本串。
 
 **下面第 1、2 步和第 3 步的核对已经写成脚本**：`scripts/build-ghostty-engine.sh`（`make engine-build`，自测
@@ -28,9 +28,9 @@ utermctl offload --require-remote --no-cas --timeout 1800 --max-duration 7200 --
 
 | 东西 | 版本 | 说明 |
 |---|---|---|
-| Zig | **0.17.1**，`zig-aarch64-macos-0.17.1.tar.xz`（54,001,240 字节，sha256 `75f1bc7a…dd8d`，与 `ziglang.org/download/index.json` 对一下） | Ghostty `e92100b9` 要求至少 0.17.0（`build.zig.zon` 的 `minimum_zig_version`，`5ebe501a` 到 `56de3f0f` 是 0.17.1，`4344d66f` 起降了），我们照旧用 0.17.1；0.17.1 编 iOS / visionOS 不再需要上游的 Zig std 补丁 |
-| libghostty-spm | tag `2.2.2026121401`（`acf74c66`） | 带 `build.sh`、`Script/`、上游的 `Patches/ghostty/0001`–`0023`、`Patches/zig/`、`Ghostty.ref` |
-| Ghostty | `e92100b9874c33aa8a1d6b27304a19758ca42e04` | `build.sh` 自己按 `Ghostty.ref` 完整克隆（`.git` 约 100 MB）；完整克隆才能得到 9 位短哈希的版本串（`+e92100b98`） |
+| Zig | **0.17.1**，`zig-aarch64-macos-0.17.1.tar.xz`（54,001,240 字节，sha256 `75f1bc7a…dd8d`，与 `ziglang.org/download/index.json` 对一下） | Ghostty `5123a918` 要求至少 0.17.0（`build.zig.zon` 的 `minimum_zig_version`，`5ebe501a` 到 `56de3f0f` 是 0.17.1，`4344d66f` 起降了），我们照旧用 0.17.1；0.17.1 编 iOS / visionOS 不再需要上游的 Zig std 补丁 |
+| libghostty-spm | tag `2.2.2026122402`（`02251de7`） | 带 `build.sh`、`Script/`、上游的 `Patches/ghostty/0001`–`0024`（不含已删 `0010`）、`Patches/zig/`、`Ghostty.ref` |
+| Ghostty | `5123a918e0fcac363bbeeb8fbb906a72eaa7a6d8` | `build.sh` 自己按 `Ghostty.ref` 完整克隆（`.git` 约 100 MB）；完整克隆才能得到 9 位短哈希的版本串（`+5123a918e`） |
 | Xcode | 当前发版用的那一版 | `xcodebuild -create-xcframework`、`ld -r`、`lipo` |
 | 磁盘 | 预留 5 GB | `build/cache` 编完 4.0 GB，Zig 全局缓存 249 MB，源码树 774 MB |
 
@@ -42,12 +42,12 @@ utermctl offload --require-remote --no-cas --timeout 1800 --max-duration 7200 --
 ## 1. GhosttyKit.xcframework
 
 ```sh
-git clone --depth 1 --branch 2.2.2026121401 https://github.com/Lakr233/libghostty-spm
+git clone --depth 1 --branch 2.2.2026122402 https://github.com/Lakr233/libghostty-spm
 cd libghostty-spm
 
-# 我们的引擎补丁接在上游 0001–0023 后面，build.sh 每个 target 都会自动打上。
+# 我们的引擎补丁（0025–0028）接在上游 0001–0024 后面，build.sh 每个 target 都会自动打上。
 # 补丁脚本按仓库里的相对路径找辅助脚本（Script/support），必须放进这个检出的 Patches/ghostty/，不能另指目录。
-cp <uTerm>/vendor/libghostty-spm/Patches/ghostty/0024-uterm-minimum-contrast.patch Patches/ghostty/
+cp <uTerm>/vendor/libghostty-spm/Patches/ghostty/0025-uterm-minimum-contrast.patch Patches/ghostty/
 
 # PATH 里要有 Zig 0.17.1；Homebrew 的 rsync 排在前面时组装 xcframework 那步可能出错，干脆用系统的
 PATH=<zig 目录>:/usr/bin:/bin:/usr/sbin:/sbin ./build.sh --platforms macos,ios,maccatalyst,visionos --skip-tests
@@ -58,7 +58,7 @@ PATH=<zig 目录>:/usr/bin:/bin:/usr/sbin:/sbin ./build.sh --platforms macos,ios
 - 耗时：不带我们的补丁 **973 s（16.2 分钟）**，其中 10 个 Zig target 的编译约 15 分钟（每个 68–121 s），克隆 10 s，打补丁 6 s，
   补丁 0017 拉 37 个 Zig 包 44 s，组装和 zip 8 s。带 0022 时 924–1,097 s，带到 0023、0024 的那一版 809 s。机器上同时有别的编译在跑，
   单独跑会快一些。2026-11-15 换到 `2.2.2026111501`（上游 0001–0022 + 我们的 0023）那一次约 17 分钟；2026-11-17 换到 `2.2.2026111701`（Ghostty `5ebe501a`）用 `make engine-build` 编四组平台约 22 分钟；
-  2026-11-23 换到 `2.2.2026112301`（上游 0001–0023 + 我们的 0024）同样四组，连 vt 一共 15 分钟；2026-11-24 换到 `2.2.2026112401`（Ghostty `56de3f0f`，补丁没变）同样四组，连 vt 一共 14 分钟；2026-12-04 换到 `2.2.2026113001`（Ghostty `4344d66f`，补丁 0001–0027 没变）同样四组，连 vt 一共 18 分钟；2026-12-22 换到 `2.2.2026121401`（Ghostty `e92100b9`，补丁没变）同样四组，在 Mac Studio 上连 vt 一共 16 分钟（同时在跑测试，含下载 Zig 与依赖）。
+  2026-11-23 换到 `2.2.2026112301`（上游 0001–0023 + 我们的 0024）同样四组，连 vt 一共 15 分钟；2026-11-24 换到 `2.2.2026112401`（Ghostty `56de3f0f`，补丁没变）同样四组，连 vt 一共 14 分钟；2026-12-04 换到 `2.2.2026113001`（Ghostty `4344d66f`，补丁 0001–0027 没变）同样四组，连 vt 一共 18 分钟；2026-12-22 换到 `2.2.2026121401`（Ghostty `e92100b9`，补丁没变）同样四组，在 Mac Studio 上连 vt 一共 16 分钟（同时在跑测试，含下载 Zig 与依赖）；2026-12-24 换到 `2.2.2026122402`（Ghostty `5123a918`，上游增 `0024-live-environ.sh` 删 `0010`，我们顺延到 `0025`–`0028`）同样四组，在 Mac Studio 上连 vt 一共 15 分钟。
 - 补丁集一变，脚本按戳记清缓存、全量重编，只改一行 shader 也一样，没有增量的捷径。
 - 改过的补丁要在**没打过旧版**的树上重跑，否则 `git apply` 的三种尝试都对不上、构建停住；先 `git apply -R` 退掉旧版再放新版。
 - `--skip-tests`：上游自己的 `Script/test.sh` 和 `swift test` 没跑过。
@@ -71,8 +71,8 @@ PATH=<zig 目录>:/usr/bin:/bin:/usr/sbin:/sbin ./build.sh --platforms macos,ios
 编号要留在最后：`TerminalEngineLockTests` 核文件名里有 `-<补丁编号>.`）：
 
 ```sh
-ditto -c -k --keepParent BinaryTarget/GhosttyKit.xcframework GhosttyKit-e92100b9-0027.xcframework.zip
-shasum -a 256 GhosttyKit-e92100b9-0027.xcframework.zip
+ditto -c -k --keepParent BinaryTarget/GhosttyKit.xcframework GhosttyKit-5123a918-0028.xcframework.zip
+shasum -a 256 GhosttyKit-5123a918-0028.xcframework.zip
 ```
 
 ## 2. ghostty-vt.xcframework
@@ -88,8 +88,8 @@ zig build --prefix /tmp/vt -Demit-lib-vt -Demit-xcframework=true -Doptimize=Rele
 <uTerm>/vendor/libghostty-spm/Scripts/prelink-vt.sh /tmp/vt/lib/ghostty-vt.xcframework <输出目录>/ghostty-vt.xcframework
 
 cd <输出目录>
-ditto -c -k --keepParent ghostty-vt.xcframework ghostty-vt-e92100b9-0027.xcframework.zip
-shasum -a 256 ghostty-vt-e92100b9-0027.xcframework.zip
+ditto -c -k --keepParent ghostty-vt.xcframework ghostty-vt-5123a918-0028.xcframework.zip
+shasum -a 256 ghostty-vt-5123a918-0028.xcframework.zip
 ```
 
 - git 检出的树没有 `LIB_VERSION`，必须带 `-Demit-lib-vt`。
@@ -107,10 +107,10 @@ libghostty-vt 和 GhosttyKit 的 `.a` 都带 Zig 打包进来的 ubsan 运行时
 3. `ld -r -exported_symbols_list <导出表>` 并成一个 `.o`，表外的全局符号全部变成私有；
 4. `ar rcs` 包回 `.a`，多架构的用 `lipo -create` 合回去，最后 `xcodebuild -create-xcframework` 重新组装。
 
-结果是每个 slice 只导出 **209 个 `ghostty_*`**（Ghostty `e92100b9` 时仍是这个数；`prelink-vt.sh` 打印的是导出表的行数，有重复，会多几个）。核对：
+结果是每个 slice 只导出 **211 个 `ghostty_*`**（Ghostty `5123a918` / libghostty-vt 1.1.1 起新增 `ghostty_key_event_{get,set}_win32`；`prelink-vt.sh` 打印的是导出表的行数 218，有重复，会多几个）。核对：
 
 ```sh
-nm -gU ghostty-vt.xcframework/ios-arm64/libghostty-vt.a | grep -c ' _ghostty_'     # 209
+nm -gU ghostty-vt.xcframework/ios-arm64/libghostty-vt.a | grep -c ' _ghostty_'     # 211
 nm -gU ghostty-vt.xcframework/ios-arm64/libghostty-vt.a | grep -v ' _ghostty_'     # 只剩一个空行和成员名「ghostty-vt.o:」
 ```
 
@@ -120,7 +120,7 @@ nm -gU ghostty-vt.xcframework/ios-arm64/libghostty-vt.a | grep -v ' _ghostty_'  
 
 ## 3. 核对产物
 
-- 版本串：`strings -a GhosttyKit.xcframework/macos-arm64_x86_64/libghostty.a | grep '1.4.1-HEAD'` 应当以 `+e92100b98` 结尾（9 位短哈希；`build-ghostty-engine.sh` 出包时自己核）。
+- 版本串：`strings -a GhosttyKit.xcframework/macos-arm64_x86_64/libghostty.a | grep '1.4.1-HEAD'` 应当以 `+5123a918e` 结尾（9 位短哈希；`build-ghostty-engine.sh` 出包时自己核）。
 - 和官方发布比不会逐字节相同（构建路径进了调试信息）。上一轮不带补丁自编时，各 slice 的导出符号与官方完全相同，
   136 个成员里 135 个 `__text` 逐字节相同，差的那个是嵌了路径和版本串的 `ghostty_zcu.o`。binaryTarget 认的是我们自己算的 sha256。
 - 链进 App 的体积（iOS arm64，strip 后的上限）：GhosttyKit +9.9 MB，vt +1.5–1.9 MB，一起 +11.7 MB（zip 后约 5.0 MB）。
