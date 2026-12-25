@@ -3,7 +3,8 @@
 这台 Mac 上的 Claude Code、Codex 会话不经终端：由常驻的执行程序 `agentd` 跑着，uTerm 收结构化的消息，用和历史记录同一套画法显示，
 审批用和 bot 同一张卡片。会话还能把活派给别的会话（另一种工具、另一个模型）。
 
-包里要带着 `agentd`。没带的构建、SSH 主机照旧在终端里跑。
+包里要带着 `agentd`。没带的构建照旧在终端里跑。
+SSH 主机的会话由主机上的 `agentd` 跑，见 [`agent-ssh.md`](agent-ssh.md)。
 Antigravity 只有普通会话：不能派任务、不能当 bot，`agentd` 要有 `antigravity` 这项能力（`AgentdHost.runs`），没有就照旧在终端里。
 iPhone 和控制着这台 Mac 的另一台 Mac 用的也是这台 Mac 上的
 `agentd`，见「远程」。
@@ -115,7 +116,7 @@ iPhone（配对的 Mac 的 Code 页）和另一台 Mac 的 Code 窗口：看项�
   设备 60 秒没来就收掉那条线，会话照旧跑。
 - **新旧混用**：设备先看能力再发。旧的 Mac、没带执行程序的 Mac：照旧请它开终端，新会话页上写明原因。旧的设备请 Mac 继续，照旧开
   终端；会话正在 `agentd` 里跑着的给不了终端，回一句「更新这台设备」。
-- 直连主机（SSH）的 Code 页不变。App 不在时没有推送；手机不在 Code 页时不连。
+- 手机直连主机（SSH）的 Code 页不变。App 不在时没有推送；手机不在 Code 页时不连。
 
 ## 历史列表
 

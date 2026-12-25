@@ -1,0 +1,217 @@
+import Synchronization
+import XCTest
+@testable import uTerm
+
+/// SSH 主机上的 `agentd`：什么时候问、什么时候装、什么时候说用不了。连接是假的，不起进程。
+@MainActor
+final class AgentdSSHHostTests: XCTestCase {
+    /// 假主机：按命令答。
+    private final class FakeConnection: AgentdSSHConnection, @unchecked Sendable {
+        var inspection = "Linux x86_64\nagentd-build 0\n"
+        var probe = #"{"agentd":3,"sha256":"SHA","survivesLogout":"yes"}"#
+        var commands: [String] = []
+        var uploads = 0
+        let agentd: FakeAgentd
+
+        init(agentd: FakeAgentd) { self.agentd = agentd }
+
+        func exec(_ command: String) async throws -> String {
+            commands.append(command)
+            return command == AgentdHostPackage.inspectCommand ? inspection : ""
+        }
+
+        func upload(_ data: Data, command: String) async throws -> String {
+            uploads += 1
+            return "Welcome!\n" + probe + "\n"
+        }
+
+        func attach(_ command: String) async throws -> AgentdSocket { try await agentd.connect() }
+        func close() async {}
+    }
+
+    private let agentd = FakeAgentd()
+    private lazy var connection = FakeConnection(agentd: agentd)
+    private var suite = ""
+    private var consent: RemoteInstallConsentCenter!
+    private var asked: [RemoteInstallRequest] = []
+    private let target = RemoteInstallHost(key: "h", name: "web-1")
+    private var canConnect = true
+
+    override func setUp() async throws {
+        suite = "AgentdSSHHostTests-\(UUID().uuidString)"
+        consent = RemoteInstallConsentCenter(store: RemoteInstallConsentStore(defaults: UserDefaults(suiteName: suite)!))
+    }
+
+    override func tearDown() async throws { UserDefaults().removePersistentDomain(forName: suite) }
+
+    private func answer(_ allowed: Bool) {
+        consent.presentHandler = { [unowned self] request in
+            asked.append(request)
+            Task { @MainActor in self.consent.resolve(allowed, for: request) }
+        }
+    }
+
+    private func makeHost(build: Int = 3) -> AgentdSSHHost {
+        let manifest = AgentdHostPackage.Manifest(build: build, files: ["linux-amd64": .init(sha256: "SHA", size: 3)])
+        return AgentdSSHHost(environment: .init(connect: { [unowned self] in
+            guard canConnect else { throw AgentdWire.Failure.disconnected }
+            return connection
+        }, consent: consent, host: { [target] in target }, manifest: manifest, binary: { _ in Data([1, 2, 3]) }), retryDelays: [])
+    }
+
+    /// 打开 Code 只看一眼；用户要开会话时才问，同意了才传，之后不再问。
+    func testAsksOnlyWhenNeededAndInstallsAfterAYes() async throws {
+        answer(true)
+        let host = makeHost()
+        await host.start(for: self)
+        XCTAssertEqual(host.availability, .notInstalled)
+        XCTAssertTrue(asked.isEmpty)
+        XCTAssertEqual(connection.uploads, 0)
+        XCTAssertNil(host.note)
+
+        await host.offerInstall()
+        XCTAssertEqual(asked.map(\.item), [.agentRunner])
+        XCTAssertTrue(asked[0].message.contains("~/.local/share/uterm/agentd/"), "说清楚放什么、放到哪")
+        XCTAssertEqual(connection.uploads, 1)
+        XCTAssertEqual(host.availability, .available)
+        XCTAssertTrue(host.host.isConnected)
+
+        // 下次打开：装着就接上；包里有了更新的，同意过就直接换。
+        host.stop(for: self)
+        XCTAssertFalse(host.host.isConnected)
+        connection.inspection = "Linux x86_64\nagentd-build 3\n" + connection.probe
+        await host.start(for: self)
+        XCTAssertEqual(connection.uploads, 1)
+        connection.probe = connection.probe.replacingOccurrences(of: ":3", with: ":4")
+        let newer = makeHost(build: 4)
+        await newer.start(for: self)
+        XCTAssertEqual(connection.uploads, 2)
+        XCTAssertEqual(asked.count, 1)
+    }
+
+    func testANoIsRememberedAndRemovesTheProgram() async throws {
+        answer(false)
+        let host = makeHost()
+        await host.offerInstall()
+        XCTAssertEqual(host.availability, .declined)
+        XCTAssertEqual(connection.uploads, 0)
+        XCTAssertNotNil(host.note)
+
+        connection.inspection = "Linux x86_64\nagentd-build 3\n" + connection.probe
+        await host.start(for: self)
+        XCTAssertEqual(host.availability, .declined)
+        XCTAssertTrue(connection.commands.contains(AgentdHostPackage.uninstallCommand))
+        XCTAssertEqual(asked.count, 1)
+    }
+
+    /// 没地方问（没有窗口）：不装，也不当成拒绝。
+    func testNoAnswerInstallsNothing() async throws {
+        let host = makeHost()
+        await host.offerInstall()
+        XCTAssertEqual(host.availability, .notInstalled)
+        XCTAssertEqual(connection.uploads, 0)
+        XCTAssertNil(consent.store.decision(.agentRunner, on: target))
+    }
+
+    func testSaysWhyAHostCannotBeUsed() async throws {
+        answer(true)
+        connection.inspection = "Darwin arm64\nagentd-build 0\n"
+        let mac = makeHost()
+        await mac.offerInstall()
+        guard case .unsupported(let reason) = mac.availability else { return XCTFail("\(mac.availability)") }
+        XCTAssertTrue(reason.contains("Darwin arm64"), reason)
+        XCTAssertTrue(asked.isEmpty, "用不了就不问")
+        XCTAssertEqual(connection.uploads, 0)
+
+        connection.inspection = "Linux x86_64\nagentd-build 0\n"
+        connection.probe = connection.probe.replacingOccurrences(of: "yes", with: "no")
+        let killed = makeHost()
+        await killed.offerInstall()
+        guard case .unsupported(let logout) = killed.availability else { return XCTFail("\(killed.availability)") }
+        XCTAssertTrue(logout.contains("enable-linger"), logout)
+
+        connection.probe = connection.probe.replacingOccurrences(of: "SHA", with: "OTHER")
+        let broken = makeHost()
+        await broken.offerInstall()
+        guard case .unsupported = broken.availability else { return XCTFail("校验对不上不能用：\(broken.availability)") }
+
+        canConnect = false
+        let offline = makeHost()
+        await offline.start(for: self)
+        XCTAssertEqual(offline.availability, .unknown, "没连上不下结论")
+    }
+
+    /// 还没装时点了「开始」：问完、装好，开出来的就是聊天。拒绝了在终端里开。
+    func testStartingASessionOffersTheInstall() async throws {
+        final class Terminal: CodeTabTerminal {
+            let id = UUID()
+            var codeCommandHasEnded = false
+            func runCodeCommand(_ command: String) {}
+            func dispose() {}
+        }
+        for allowed in [true, false] {
+            consent.store.forget(target)
+            connection.inspection = "Linux x86_64\nagentd-build 0\n"
+            answer(allowed)
+            let host = makeHost()
+            let history = AgentHistoryModel(source: AgentHistoryFakeSource(tool: .claude, sessions: [
+                .init(id: "a", projectID: ClaudeProjectPath.encode("/srv/shop"), resumeDirectory: "/srv/shop", title: "会话 a", modifiedAt: Date(), isListed: true)]),
+                preferredDirectory: "/srv/shop", followsCurrentProject: false)
+            await history.start()
+            var terminals = 0
+            let code = CodeTabModel(hostName: "web-1", directory: "/srv/shop") { _ in
+                terminals += 1
+                return Terminal()
+            }
+            code.chatHost = .server(host)
+            code.install(AgentHistoryConnection(history: history))
+            await code.connectChats()
+            XCTAssertNil(code.startNewSession(tool: .claude, in: "/srv/shop"))
+            await waitFor("开出来") { !code.chats.isEmpty || terminals > 0 }
+            XCTAssertEqual(code.chats.count, allowed ? 1 : 0)
+            XCTAssertEqual(terminals, allowed ? 0 : 1)
+            XCTAssertEqual(code.chatFallbackReason == nil, allowed)
+            code.close()
+            XCTAssertFalse(host.host.isConnected, "没有标签页看着了就断开")
+        }
+    }
+
+    /// App 更新过、旧的一份还驻留着：空闲就请它让位，有活在跑就先用着。
+    func testAnOlderResidentProcessMakesWay() async throws {
+        agentd.capabilities = [AgentdWire.retireCapability]
+        agentd.build = 2
+        agentd.onRetire = { $0.build = 3 }
+        let host = AgentdHost(writers: AgentSessionWriters(), retryDelays: [], bundledBuild: 3, connect: { [agentd] in try agentd.connect() })
+        await host.start()
+        XCTAssertTrue(host.isConnected)
+        XCTAssertEqual(agentd.methods.filter { $0 == "daemon.retire" }.count, 1)
+        XCTAssertGreaterThanOrEqual(agentd.connections, 2)
+
+        agentd.build = 2
+        agentd.onRetire = nil
+        let busy = AgentdHost(writers: AgentSessionWriters(), retryDelays: [], bundledBuild: 3, connect: { [agentd] in try agentd.connect() })
+        await busy.start()
+        XCTAssertTrue(busy.isConnected, "它说还有活在跑：先用着")
+    }
+
+    func testCommandsAreSafeForAnyLoginShell() throws {
+        let commands = [AgentdHostPackage.inspectCommand, AgentdHostPackage.attachCommand, AgentdHostPackage.uninstallCommand,
+                        AgentdHostPackage.installCommand(build: 3, size: 10, sha256: "abc")]
+        for command in commands {
+            XCTAssertTrue(command.hasPrefix("sh -c '") && command.hasSuffix("'"), command)
+            XCTAssertFalse(command.dropFirst(7).dropLast().contains("'"), command)
+            XCTAssertFalse(command.contains("!"), "csh 里会被展开：\(command)")
+        }
+        let output = "Last login: today\nLinux aarch64\nagentd-build 12\n" + #"{"agentd":12,"sha256":"x","survivesLogout":"unknown"}"#
+        XCTAssertEqual(AgentdHostPackage.parseInspection(output), .init(system: "Linux aarch64", build: 12, survivesLogout: "unknown"))
+        XCTAssertNil(AgentdHostPackage.parseInspection("command not found"))
+        XCTAssertEqual(AgentdHostPackage.platform(forUname: "Linux aarch64"), "linux-arm64")
+        XCTAssertNil(AgentdHostPackage.platform(forUname: "Linux riscv64"))
+
+        var preamble = AgentdPreamble()
+        XCTAssertNil(preamble.append(Data("Welcome {\"to\"".utf8)))
+        XCTAssertNil(preamble.append(Data(": 1}\n{\"proto".utf8)))
+        XCTAssertEqual(preamble.append(Data("colVersion\":1}\n".utf8)), Data("{\"protocolVersion\":1}\n".utf8))
+        XCTAssertEqual(preamble.append(Data("接着".utf8)), Data("接着".utf8))
+    }
+}

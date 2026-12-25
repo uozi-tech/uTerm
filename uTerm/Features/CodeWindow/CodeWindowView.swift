@@ -183,6 +183,7 @@ struct CodeWindowView: View {
         let container = modelContext.container
         model.ssh.makeFileProvider = WorkspaceModel.liveFileProvider(container: container)
         model.ssh.connectCodeRun = WorkspaceModel.liveCodeRunConnector(container: container)
+        model.ssh.makeChatHost = { AgentdSSHHost.shared(serverID: $0, container: container).map(CodeTabChatHost.server) }
         model.attach(registry: registry, windowID: windowID.id)
         await adoptPending(windowID.id)
         switch windowID.host {

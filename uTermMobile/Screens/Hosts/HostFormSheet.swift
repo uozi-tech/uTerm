@@ -142,7 +142,8 @@ struct HostFormSheet: View {
     /// 「前置 VPN」：连这台主机之前先建的 IPSec 隧道（在「设置 › 连接 › VPN」里管理）。
     /// 「主机组件」：uTerm 往这台主机上装东西前怎么处理（`RemoteInstallConsentStore`，只存本机），随「保存」写入。
     private var componentsGroup: some View {
-        let items = RemoteInstallItem.allCases
+        // Code 的执行程序目前只有 Mac 用。
+        let items = RemoteInstallItem.allCases.filter { $0 != .agentRunner }
         return MInsetGroup(header: String(localized: "主机组件"), footer: RemoteInstallItem.settingsFootnote) {
             ForEach(items, id: \.self) { item in
                 MInsetRow(label: item.displayName, sub: item.settingsHint, subMono: false,

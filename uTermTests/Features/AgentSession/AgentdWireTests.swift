@@ -8,7 +8,7 @@ final class AgentdWireTests: XCTestCase {
 
     func testRejectsOtherVersionsAndGaps() throws {
         var decoder = AgentdWire.Decoder()
-        XCTAssertEqual(try decoder.decode(line(#"{"protocolVersion":1,"seq":1,"type":"ready"}"#)).event, .ready(capabilities: []))
+        XCTAssertEqual(try decoder.decode(line(#"{"protocolVersion":1,"seq":1,"type":"ready"}"#)).event, .ready(build: 0, capabilities: []))
         XCTAssertEqual(try decoder.decode(line(#"{"protocolVersion":1,"seq":2,"type":"something.new","data":{"a":1}}"#)).event,
                        .unknown("something.new"), "新版本加的消息跳过，不断开")
         XCTAssertThrowsError(try decoder.decode(line(#"{"protocolVersion":1,"seq":4,"type":"ready"}"#))) {

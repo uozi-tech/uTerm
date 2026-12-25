@@ -10,6 +10,9 @@ final class FakeAgentd {
     private var sequence = 0
     /// 收到会话、发话、取消、审批的请求就答应；要拒绝的用例关掉它自己答。
     var answersRequests = true
+    var build = 0
+    /// 被请去让位时怎么变；nil = 说还有活在跑。
+    var onRetire: ((FakeAgentd) -> Void)?
     var capabilities = [AgentdWire.hostToolsCapability, "antigravity"]
     private(set) var isDisconnected = false
     private(set) var connections = 0
@@ -36,7 +39,7 @@ final class FakeAgentd {
             }
             self?.isDisconnected = true
         }
-        if ready { send("ready", data: ["capabilities": capabilities]) }
+        if ready { send("ready", data: ["build": build, "capabilities": capabilities]) }
         return AgentdSocket(FileHandle(fileDescriptor: pair[0], closeOnDealloc: true))
     }
 
@@ -56,6 +59,12 @@ final class FakeAgentd {
             send("response", requestID: id, data: ["sessions": states])
         case "session.get":
             send("response", session: session ?? "", requestID: id, data: states.first { $0["sessionId"] as? String == session })
+        case "daemon.retire":
+            guard let onRetire else {
+                return send("error", requestID: id, data: ["code": "invalid_request", "message": "A turn is still running"])
+            }
+            send("response", requestID: id)
+            onRetire(self)
         case "models.list":
             send("response", requestID: id, data: ["models": models])
         case "session.new", "session.resume":

@@ -63249,6 +63249,113 @@
         }
       }
     },
+    "Code 执行程序" : {
+      "comment" : "主机组件：agentd 的名字",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "برنامج تشغيل Code"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Code-Ausführungsprogramm"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Code agent runner"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Programa de ejecución de Code"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Programme d’exécution de Code"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Programma di esecuzione di Code"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Code 実行プログラム"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Code 실행 프로그램"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Code-uitvoerprogramma"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Program wykonawczy Code"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Programa de execução do Code"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Программа выполнения Code"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Körprogram för Code"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Code çalıştırma programı"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Програма виконання Code"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chương trình thực thi Code"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Code 執行程式"
+          }
+        }
+      }
+    },
     "code.resume.short" : {
       "comment" : "Code 标签页对话顶上的按钮：继续这个会话（短，和标题放在同一行）",
       "localizations" : {
@@ -185092,6 +185199,112 @@
         }
       }
     },
+    "在 Code 里直接聊天、审批，断线后任务继续运行" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "الدردشة والموافقة مباشرة في Code، وتستمر المهام عند انقطاع الاتصال"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Direkt in Code chatten und genehmigen; Aufgaben laufen bei Verbindungsabbruch weiter"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chat and approve right in Code; tasks keep running if the connection drops"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chatea y aprueba en Code; las tareas siguen si se corta la conexión"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Discuter et approuver directement dans Code ; les tâches continuent si la connexion est coupée"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chatta e approva direttamente in Code; le attività continuano se la connessione cade"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Code で直接会話・承認。切断後もタスクは続行します"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Code에서 바로 대화하고 승인하며, 연결이 끊겨도 작업이 계속됩니다"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Direct chatten en goedkeuren in Code; taken lopen door als de verbinding wegvalt"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Rozmawiaj i zatwierdzaj w Code; zadania działają dalej po zerwaniu połączenia"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Converse e aprove direto no Code; as tarefas continuam se a conexão cair"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Общение и подтверждения прямо в Code; задачи продолжаются при обрыве связи"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chatta och godkänn direkt i Code; uppgifter fortsätter om anslutningen bryts"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Doğrudan Code’da sohbet edin ve onaylayın; bağlantı kopsa da görevler sürer"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Спілкування й підтвердження просто в Code; завдання тривають після обриву зв’язку"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Trò chuyện và phê duyệt ngay trong Code; tác vụ vẫn chạy khi mất kết nối"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在 Code 裡直接聊天、審批，斷線後任務繼續執行"
+          }
+        }
+      }
+    },
     "在 Finder 中显示" : {
       "localizations" : {
         "ar" : {
@@ -186712,6 +186925,112 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "在「%@」上安裝工作階段保持程式？"
+          }
+        }
+      }
+    },
+    "在「%@」上安装执行程序？" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "هل تريد تثبيت برنامج التشغيل على «%@»؟"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ausführungsprogramm auf „%@“ installieren?"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Install the agent runner on “%@”?"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "¿Instalar el programa de ejecución en “%@”?"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Installer le programme d’exécution sur « %@ » ?"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Installare il programma di esecuzione su “%@”?"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "「%@」に実行プログラムをインストールしますか？"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "‘%@’에 실행 프로그램을 설치하겠습니까?"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Uitvoerprogramma installeren op “%@”?"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zainstalować program wykonawczy na „%@”?"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Instalar o programa de execução em “%@”?"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Установить программу выполнения на «%@»?"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Installera körprogrammet på ”%@”?"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Çalıştırma programı “%@” üzerine yüklensin mi?"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Установити програму виконання на «%@»?"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cài đặt chương trình thực thi trên “%@”?"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在「%@」上安裝執行程式？"
           }
         }
       }
@@ -202168,6 +202487,112 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "安裝前詢問"
+          }
+        }
+      }
+    },
+    "安装后可以在 Code 里直接和这台主机上的 Claude Code、Codex 聊天、审批，断线后任务继续运行，重新连接后接回。程序（约 10 MB）将安装至该主机的 ~/.local/share/uterm/agentd/，仅当前用户可访问，无需 root 权限，空闲 10 分钟后自动退出，之后随 uTerm 更新。若不安装，会话在终端里打开。此选择将被保存。" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "بعد التثبيت يمكنك الدردشة مع Claude Code وCodex على هذا المضيف والموافقة على الإجراءات مباشرة في Code. تستمر المهام عند انقطاع الاتصال وتُستأنف متابعتها عند إعادة الاتصال. يُثبَّت البرنامج (نحو 10 MB) في ~/.local/share/uterm/agentd/ على المضيف، ولا يصل إليه إلا المستخدم الحالي ولا يتطلب صلاحيات root. يتوقف بعد 10 دقائق من الخمول ويُحدَّث مع uTerm. من دونه تُفتح الجلسات في الطرفية. سيُحفظ اختيارك."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Damit kannst du direkt in Code mit Claude Code und Codex auf diesem Host chatten und Aktionen genehmigen. Aufgaben laufen bei einem Verbindungsabbruch weiter und werden nach dem erneuten Verbinden fortgeführt. Das Programm (ca. 10 MB) wird auf dem Host in ~/.local/share/uterm/agentd/ installiert, ist nur für den aktuellen Benutzer zugänglich und braucht keine Root-Rechte. Es beendet sich nach 10 Minuten Leerlauf und wird mit uTerm aktualisiert. Ohne Installation öffnen sich Sitzungen im Terminal. Deine Auswahl wird gespeichert."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "With it you can chat with Claude Code and Codex on this host and approve actions right in Code. Tasks keep running if the connection drops and are picked up again when you reconnect. The program (about 10 MB) is installed in ~/.local/share/uterm/agentd/ on the host, accessible only to the current user and without root access. It quits after 10 idle minutes and is updated together with uTerm. Without it, sessions open in a terminal. Your choice is saved."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Con él puedes chatear con Claude Code y Codex en este host y aprobar acciones directamente en Code. Las tareas siguen si se corta la conexión y se retoman al reconectar. El programa (unos 10 MB) se instala en ~/.local/share/uterm/agentd/ del host, solo accesible para el usuario actual y sin permisos de root. Se cierra tras 10 minutos inactivo y se actualiza con uTerm. Si no lo instalas, las sesiones se abren en un terminal. Tu elección se guarda."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vous pourrez discuter avec Claude Code et Codex sur cet hôte et approuver des actions directement dans Code. Les tâches continuent si la connexion est coupée et sont reprises à la reconnexion. Le programme (environ 10 Mo) est installé dans ~/.local/share/uterm/agentd/ sur l’hôte, accessible au seul utilisateur actuel et sans droits root. Il s’arrête après 10 minutes d’inactivité et est mis à jour avec uTerm. Sans lui, les sessions s’ouvrent dans un terminal. Votre choix est enregistré."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Potrai chattare con Claude Code e Codex su questo host e approvare le azioni direttamente in Code. Le attività continuano se la connessione cade e vengono riprese alla riconnessione. Il programma (circa 10 MB) viene installato in ~/.local/share/uterm/agentd/ sull’host, accessibile solo all’utente attuale e senza permessi di root. Si chiude dopo 10 minuti di inattività e si aggiorna con uTerm. Senza, le sessioni si aprono in un terminale. La scelta viene salvata."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "インストールすると、Code でこのホストの Claude Code や Codex と直接会話・承認できます。切断してもタスクは続行し、再接続時に引き継がれます。プログラム（約 10 MB）はホストの ~/.local/share/uterm/agentd/ にインストールされ、現在のユーザーだけがアクセスでき、root 権限は不要です。10 分間アイドルになると自動で終了し、以後は uTerm とともに更新されます。インストールしない場合、セッションはターミナルで開きます。この選択は保存されます。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "설치하면 Code에서 이 호스트의 Claude Code, Codex와 바로 대화하고 승인할 수 있습니다. 연결이 끊겨도 작업은 계속되며 다시 연결하면 이어집니다. 프로그램(약 10 MB)은 호스트의 ~/.local/share/uterm/agentd/에 설치되고 현재 사용자만 접근할 수 있으며 root 권한이 필요 없습니다. 10분간 유휴 상태이면 자동으로 종료되고 이후 uTerm과 함께 업데이트됩니다. 설치하지 않으면 세션이 터미널에서 열립니다. 이 선택은 저장됩니다."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hiermee kun je direct in Code chatten met Claude Code en Codex op deze host en acties goedkeuren. Taken lopen door als de verbinding wegvalt en worden na opnieuw verbinden weer opgepakt. Het programma (ongeveer 10 MB) wordt op de host geïnstalleerd in ~/.local/share/uterm/agentd/, is alleen toegankelijk voor de huidige gebruiker en heeft geen rootrechten nodig. Het stopt na 10 minuten inactiviteit en wordt samen met uTerm bijgewerkt. Zonder dit programma openen sessies in een terminal. Je keuze wordt bewaard."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Umożliwia rozmowę z Claude Code i Codex na tym hoście oraz zatwierdzanie działań bezpośrednio w Code. Zadania działają dalej po zerwaniu połączenia i można do nich wrócić po ponownym połączeniu. Program (około 10 MB) zostanie zainstalowany na hoście w ~/.local/share/uterm/agentd/, dostępny tylko dla bieżącego użytkownika, bez uprawnień root. Kończy działanie po 10 minutach bezczynności i aktualizuje się razem z uTerm. Bez niego sesje otwierają się w terminalu. Wybór zostanie zapisany."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Com ele você pode conversar com o Claude Code e o Codex neste host e aprovar ações direto no Code. As tarefas continuam se a conexão cair e são retomadas ao reconectar. O programa (cerca de 10 MB) é instalado em ~/.local/share/uterm/agentd/ no host, acessível só ao usuário atual e sem permissão de root. Ele se encerra após 10 minutos ocioso e é atualizado com o uTerm. Sem ele, as sessões abrem em um terminal. Sua escolha fica salva."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Вы сможете общаться с Claude Code и Codex на этом хосте и подтверждать действия прямо в Code. При обрыве связи задачи продолжаются, а после переподключения вы вернётесь к ним. Программа (около 10 МБ) устанавливается на хосте в ~/.local/share/uterm/agentd/, доступна только текущему пользователю и не требует прав root. Она завершается через 10 минут простоя и обновляется вместе с uTerm. Без неё сеансы открываются в терминале. Выбор будет сохранён."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Med det kan du chatta med Claude Code och Codex på den här värden och godkänna åtgärder direkt i Code. Uppgifter fortsätter om anslutningen bryts och tas upp igen när du återansluter. Programmet (cirka 10 MB) installeras i ~/.local/share/uterm/agentd/ på värden, är bara åtkomligt för den aktuella användaren och kräver inte root. Det avslutas efter 10 minuters inaktivitet och uppdateras tillsammans med uTerm. Utan det öppnas sessioner i en terminal. Ditt val sparas."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Yüklediğinizde bu ana bilgisayardaki Claude Code ve Codex ile doğrudan Code’da sohbet edebilir ve işlemleri onaylayabilirsiniz. Bağlantı kopsa da görevler sürer ve yeniden bağlanınca kaldığı yerden izlenir. Program (yaklaşık 10 MB) ana bilgisayarda ~/.local/share/uterm/agentd/ dizinine yüklenir, yalnızca geçerli kullanıcı erişebilir ve root yetkisi gerekmez. 10 dakika boşta kalınca kapanır ve uTerm ile birlikte güncellenir. Yüklemezseniz oturumlar terminalde açılır. Seçiminiz kaydedilir."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ви зможете спілкуватися з Claude Code і Codex на цьому хості та підтверджувати дії просто в Code. Після обриву зв’язку завдання тривають, а після повторного підключення ви повернетеся до них. Програма (близько 10 МБ) встановлюється на хості в ~/.local/share/uterm/agentd/, доступна лише поточному користувачу й не потребує прав root. Вона завершується після 10 хвилин простою та оновлюється разом з uTerm. Без неї сеанси відкриваються в терміналі. Вибір буде збережено."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sau khi cài, bạn có thể trò chuyện với Claude Code và Codex trên máy chủ này và phê duyệt thao tác ngay trong Code. Tác vụ vẫn chạy khi mất kết nối và được nối lại khi kết nối lại. Chương trình (khoảng 10 MB) được cài vào ~/.local/share/uterm/agentd/ trên máy chủ, chỉ người dùng hiện tại truy cập được và không cần quyền root. Chương trình tự thoát sau 10 phút không hoạt động và được cập nhật cùng uTerm. Nếu không cài, phiên sẽ mở trong terminal. Lựa chọn của bạn được lưu lại."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "安裝後可以在 Code 裡直接和這台主機上的 Claude Code、Codex 聊天、審批，斷線後任務繼續執行，重新連線後接回。程式（約 10 MB）將安裝至該主機的 ~/.local/share/uterm/agentd/，僅目前使用者可存取，無需 root 權限，閒置 10 分鐘後自動結束，之後隨 uTerm 更新。若不安裝，工作階段會在終端機裡打開。此選擇將被儲存。"
           }
         }
       }
@@ -259081,6 +259506,112 @@
         }
       }
     },
+    "执行程序在这台主机上运行不了（主目录可能不允许运行程序，或空间不足），会话在终端里打开。" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "لا يمكن تشغيل برنامج التشغيل على هذا المضيف (قد لا يسمح المجلد الرئيسي بتشغيل البرامج أو المساحة غير كافية)، لذا تُفتح الجلسات في الطرفية."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Das Ausführungsprogramm läuft auf diesem Host nicht (im Home-Verzeichnis sind evtl. keine Programme erlaubt oder der Speicherplatz reicht nicht), daher öffnen sich Sitzungen im Terminal."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The agent runner can’t run on this host (the home directory may not allow programs, or there is not enough space), so sessions open in a terminal."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "El programa de ejecución no puede ejecutarse en este host (quizá el directorio personal no lo permite o falta espacio), así que las sesiones se abren en un terminal."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Le programme d’exécution ne peut pas fonctionner sur cet hôte (le dossier personnel interdit peut-être l’exécution, ou l’espace est insuffisant) : les sessions s’ouvrent dans un terminal."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Il programma di esecuzione non può funzionare su questo host (la home potrebbe non consentire l’esecuzione o lo spazio è insufficiente), quindi le sessioni si aprono in un terminale."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このホストでは実行プログラムを実行できません（ホームディレクトリでの実行が許可されていないか、空き容量が不足しています）。セッションはターミナルで開きます。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 호스트에서 실행 프로그램을 실행할 수 없어(홈 디렉터리에서 실행이 허용되지 않거나 공간 부족) 세션이 터미널에서 열립니다."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Het uitvoerprogramma werkt niet op deze host (de thuismap staat mogelijk geen programma’s toe of er is te weinig ruimte), dus sessies openen in een terminal."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Program wykonawczy nie działa na tym hoście (katalog domowy może nie zezwalać na uruchamianie programów lub brakuje miejsca), więc sesje otwierają się w terminalu."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O programa de execução não pode ser executado neste host (o diretório pessoal pode não permitir programas ou falta espaço), então as sessões abrem em um terminal."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Программа выполнения не запускается на этом хосте (возможно, в домашнем каталоге запрещён запуск программ или не хватает места), поэтому сеансы открываются в терминале."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Körprogrammet kan inte köras på den här värden (hemkatalogen kanske inte tillåter program eller så saknas utrymme), så sessioner öppnas i en terminal."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Çalıştırma programı bu ana bilgisayarda çalışamıyor (ana dizin programlara izin vermiyor olabilir veya yer yetersiz), bu yüzden oturumlar terminalde açılır."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Програма виконання не запускається на цьому хості (можливо, у домашньому каталозі заборонено запуск програм або бракує місця), тому сеанси відкриваються в терміналі."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chương trình thực thi không chạy được trên máy chủ này (thư mục chính có thể không cho phép chạy chương trình hoặc thiếu dung lượng) nên phiên sẽ mở trong terminal."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "執行程式無法在這台主機上執行（主目錄可能不允許執行程式，或空間不足），工作階段會在終端機裡打開。"
+          }
+        }
+      }
+    },
     "执行程序意外退出或没有响应。" : {
       "comment" : "Code 聊天断开的原因",
       "localizations" : {
@@ -259184,6 +259715,113 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "執行程式意外結束或沒有回應。"
+          }
+        }
+      }
+    },
+    "执行程序没有启动" : {
+      "comment" : "SSH 主机的 Code：后面另起一行是主机上报的原因",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "لم يبدأ برنامج التشغيل"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Das Ausführungsprogramm ist nicht gestartet"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The agent runner didn’t start"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "El programa de ejecución no se inició"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Le programme d’exécution n’a pas démarré"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Il programma di esecuzione non si è avviato"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "実行プログラムが起動しませんでした"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "실행 프로그램이 시작되지 않았습니다"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Het uitvoerprogramma is niet gestart"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Program wykonawczy nie uruchomił się"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O programa de execução não iniciou"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Программа выполнения не запустилась"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Körprogrammet startade inte"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Çalıştırma programı başlamadı"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Програма виконання не запустилася"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chương trình thực thi không khởi động"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "執行程式沒有啟動"
           }
         }
       }
@@ -339334,6 +339972,113 @@
         }
       }
     },
+    "正在这台主机上准备执行程序…" : {
+      "comment" : "SSH 主机的 Code：第一次用，正在传文件",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "جارٍ إعداد برنامج التشغيل على هذا المضيف…"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ausführungsprogramm wird auf diesem Host eingerichtet…"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Setting up the agent runner on this host…"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Preparando el programa de ejecución en este host…"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Préparation du programme d’exécution sur cet hôte…"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Preparazione del programma di esecuzione su questo host…"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このホストで実行プログラムを準備しています…"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 호스트에서 실행 프로그램을 준비하는 중…"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Uitvoerprogramma wordt op deze host voorbereid…"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Przygotowywanie programu wykonawczego na tym hoście…"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Preparando o programa de execução neste host…"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Подготовка программы выполнения на этом хосте…"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Förbereder körprogrammet på den här värden…"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Çalıştırma programı bu ana bilgisayarda hazırlanıyor…"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Підготовка програми виконання на цьому хості…"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Đang chuẩn bị chương trình thực thi trên máy chủ này…"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在這台主機上準備執行程式…"
+          }
+        }
+      }
+    },
     "正在连接" : {
       "localizations" : {
         "ar" : {
@@ -347586,6 +348331,112 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "沒有命令列工作階段"
+          }
+        }
+      }
+    },
+    "没有在这台主机上安装执行程序，会话在终端里打开。可以在这台主机的设置里改。" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "برنامج التشغيل غير مثبّت على هذا المضيف، لذا تُفتح الجلسات في الطرفية. يمكنك تغيير ذلك في إعدادات المضيف."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Das Ausführungsprogramm ist auf diesem Host nicht installiert, daher öffnen sich Sitzungen im Terminal. Du kannst das in den Einstellungen des Hosts ändern."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The agent runner isn’t installed on this host, so sessions open in a terminal. You can change this in the host’s settings."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "El programa de ejecución no está instalado en este host, así que las sesiones se abren en un terminal. Puedes cambiarlo en los ajustes del host."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Le programme d’exécution n’est pas installé sur cet hôte : les sessions s’ouvrent dans un terminal. Vous pouvez changer cela dans les réglages de l’hôte."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Il programma di esecuzione non è installato su questo host, quindi le sessioni si aprono in un terminale. Puoi cambiarlo nelle impostazioni dell’host."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このホストには実行プログラムがインストールされていないため、セッションはターミナルで開きます。ホストの設定で変更できます。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 호스트에 실행 프로그램이 설치되지 않아 세션이 터미널에서 열립니다. 호스트 설정에서 변경할 수 있습니다."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Het uitvoerprogramma is niet op deze host geïnstalleerd, dus sessies openen in een terminal. Je kunt dit wijzigen in de instellingen van de host."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Program wykonawczy nie jest zainstalowany na tym hoście, więc sesje otwierają się w terminalu. Możesz to zmienić w ustawieniach hosta."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O programa de execução não está instalado neste host, então as sessões abrem em um terminal. Você pode mudar isso nos ajustes do host."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Программа выполнения не установлена на этом хосте, поэтому сеансы открываются в терминале. Это можно изменить в настройках хоста."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Körprogrammet är inte installerat på den här värden, så sessioner öppnas i en terminal. Du kan ändra detta i värdens inställningar."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Çalıştırma programı bu ana bilgisayarda yüklü değil, bu yüzden oturumlar terminalde açılır. Bunu ana bilgisayarın ayarlarından değiştirebilirsiniz."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Програму виконання не встановлено на цьому хості, тому сеанси відкриваються в терміналі. Це можна змінити в налаштуваннях хоста."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chương trình thực thi chưa được cài trên máy chủ này nên phiên sẽ mở trong terminal. Bạn có thể thay đổi trong cài đặt của máy chủ."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "沒有在這台主機上安裝執行程式，工作階段會在終端機裡打開。可以在這台主機的設定裡更改。"
           }
         }
       }
@@ -367413,6 +368264,113 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "監聽連接埠需在 1–65535 之間"
+          }
+        }
+      }
+    },
+    "目前只支持 x86-64 和 ARM64 的 Linux 主机（这台是 %@），会话在终端里打开。" : {
+      "comment" : "SSH 主机的 Code；参数是 uname 的输出，比如 Darwin arm64",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "لا يُدعم حاليًا سوى مضيفي Linux بمعمارية x86-64 وARM64 (هذا المضيف: %@)، لذا تُفتح الجلسات في الطرفية."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Derzeit werden nur Linux-Hosts mit x86-64 und ARM64 unterstützt (dieser ist %@), daher öffnen sich Sitzungen im Terminal."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Only x86-64 and ARM64 Linux hosts are supported for now (this one is %@), so sessions open in a terminal."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Por ahora solo se admiten hosts Linux x86-64 y ARM64 (este es %@), así que las sesiones se abren en un terminal."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Seuls les hôtes Linux x86-64 et ARM64 sont pris en charge pour l’instant (celui-ci : %@) : les sessions s’ouvrent dans un terminal."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Per ora sono supportati solo host Linux x86-64 e ARM64 (questo è %@), quindi le sessioni si aprono in un terminale."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "現在対応しているのは x86-64 と ARM64 の Linux ホストのみです（このホストは %@）。セッションはターミナルで開きます。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "현재 x86-64 및 ARM64 Linux 호스트만 지원하므로(이 호스트는 %@) 세션이 터미널에서 열립니다."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Voorlopig worden alleen x86-64- en ARM64-Linux-hosts ondersteund (deze is %@), dus sessies openen in een terminal."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Na razie obsługiwane są tylko hosty Linux x86-64 i ARM64 (ten to %@), więc sesje otwierają się w terminalu."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Por enquanto, só hosts Linux x86-64 e ARM64 são compatíveis (este é %@), então as sessões abrem em um terminal."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Пока поддерживаются только хосты Linux x86-64 и ARM64 (этот — %@), поэтому сеансы открываются в терминале."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Än så länge stöds bara Linux-värdar med x86-64 och ARM64 (den här är %@), så sessioner öppnas i en terminal."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Şimdilik yalnızca x86-64 ve ARM64 Linux ana bilgisayarları destekleniyor (bu: %@), bu yüzden oturumlar terminalde açılır."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Наразі підтримуються лише хости Linux x86-64 і ARM64 (цей — %@), тому сеанси відкриваються в терміналі."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hiện chỉ hỗ trợ máy chủ Linux x86-64 và ARM64 (máy này là %@) nên phiên sẽ mở trong terminal."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "目前只支援 x86-64 和 ARM64 的 Linux 主機（這台是 %@），工作階段會在終端機裡打開。"
           }
         }
       }
@@ -436285,6 +437243,112 @@
         }
       }
     },
+    "这个版本没有带上主机用的执行程序，会话在终端里打开。" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "لا تتضمن هذه النسخة برنامج التشغيل الخاص بالمضيفين، لذا تُفتح الجلسات في الطرفية."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Diese Version enthält das Ausführungsprogramm für Hosts nicht, daher öffnen sich Sitzungen im Terminal."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This build doesn’t include the agent runner for hosts, so sessions open in a terminal."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Esta versión no incluye el programa de ejecución para hosts, así que las sesiones se abren en un terminal."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cette version n’inclut pas le programme d’exécution pour les hôtes : les sessions s’ouvrent dans un terminal."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Questa versione non include il programma di esecuzione per gli host, quindi le sessioni si aprono in un terminale."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このビルドにはホスト用の実行プログラムが含まれていないため、セッションはターミナルで開きます。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 빌드에는 호스트용 실행 프로그램이 없어 세션이 터미널에서 열립니다."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Deze versie bevat het uitvoerprogramma voor hosts niet, dus sessies openen in een terminal."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ta wersja nie zawiera programu wykonawczego dla hostów, więc sesje otwierają się w terminalu."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Esta versão não inclui o programa de execução para hosts, então as sessões abrem em um terminal."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "В этой сборке нет программы выполнения для хостов, поэтому сеансы открываются в терминале."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Den här versionen saknar körprogrammet för värdar, så sessioner öppnas i en terminal."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bu sürüm ana bilgisayarlar için çalıştırma programını içermiyor, bu yüzden oturumlar terminalde açılır."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "У цій збірці немає програми виконання для хостів, тому сеанси відкриваються в терміналі."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bản này không kèm chương trình thực thi cho máy chủ nên phiên sẽ mở trong terminal."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "這個版本沒有帶上主機用的執行程式，工作階段會在終端機裡打開。"
+          }
+        }
+      }
+    },
     "这个版本没有带上执行程序，bot 不能运行" : {
       "comment" : "Bot 的状态：构建时没有放进 agentd",
       "localizations" : {
@@ -443299,6 +444363,113 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "這台主機不能執行指令，無法搜尋"
+          }
+        }
+      }
+    },
+    "这台主机在退出登录后会结束所有程序，断线时任务留不住，所以会话在终端里打开。管理员可以运行 loginctl enable-linger 允许保留。" : {
+      "comment" : "SSH 主机的 Code：systemd 的 KillUserProcesses 打开着",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يُنهي هذا المضيف كل البرامج عند تسجيل الخروج، فلا تبقى المهام عند انقطاع الاتصال، لذا تُفتح الجلسات في الطرفية. يمكن للمسؤول السماح بذلك عبر loginctl enable-linger."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dieser Host beendet beim Abmelden alle Programme, sodass Aufgaben einen Verbindungsabbruch nicht überstehen; Sitzungen öffnen sich daher im Terminal. Ein Administrator kann das mit loginctl enable-linger erlauben."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This host ends all programs at logout, so tasks can’t survive a dropped connection and sessions open in a terminal. An administrator can allow it with loginctl enable-linger."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Este host cierra todos los programas al cerrar sesión, así que las tareas no sobrevivirían a un corte y las sesiones se abren en un terminal. Un administrador puede permitirlo con loginctl enable-linger."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cet hôte arrête tous les programmes à la déconnexion : les tâches ne survivraient pas à une coupure, les sessions s’ouvrent donc dans un terminal. Un administrateur peut l’autoriser avec loginctl enable-linger."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Questo host termina tutti i programmi alla disconnessione, quindi le attività non sopravviverebbero a un’interruzione e le sessioni si aprono in un terminale. Un amministratore può consentirlo con loginctl enable-linger."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このホストはログアウト時にすべてのプログラムを終了するため、切断するとタスクを維持できません。セッションはターミナルで開きます。管理者は loginctl enable-linger で維持を許可できます。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 호스트는 로그아웃하면 모든 프로그램을 종료하므로 연결이 끊기면 작업을 유지할 수 없어 세션이 터미널에서 열립니다. 관리자가 loginctl enable-linger로 유지를 허용할 수 있습니다."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Deze host beëindigt alle programma’s bij het afmelden, dus taken overleven een verbroken verbinding niet en sessies openen in een terminal. Een beheerder kan dit toestaan met loginctl enable-linger."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ten host kończy wszystkie programy przy wylogowaniu, więc zadania nie przetrwałyby zerwania połączenia i sesje otwierają się w terminalu. Administrator może na to zezwolić poleceniem loginctl enable-linger."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Este host encerra todos os programas ao sair, então as tarefas não sobreviveriam a uma queda e as sessões abrem em um terminal. Um administrador pode permitir isso com loginctl enable-linger."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Этот хост завершает все программы при выходе, поэтому задачи не переживут обрыв связи и сеансы открываются в терминале. Администратор может разрешить это командой loginctl enable-linger."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Den här värden avslutar alla program vid utloggning, så uppgifter överlever inte ett avbrott och sessioner öppnas i en terminal. En administratör kan tillåta det med loginctl enable-linger."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bu ana bilgisayar oturum kapatılınca tüm programları sonlandırıyor; görevler bağlantı kopmasında yaşayamayacağından oturumlar terminalde açılır. Yönetici loginctl enable-linger ile izin verebilir."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Цей хост завершує всі програми під час виходу, тому завдання не переживуть обрив зв’язку й сеанси відкриваються в терміналі. Адміністратор може дозволити це командою loginctl enable-linger."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Máy chủ này kết thúc mọi chương trình khi đăng xuất nên tác vụ không giữ được khi mất kết nối, vì vậy phiên sẽ mở trong terminal. Quản trị viên có thể cho phép bằng loginctl enable-linger."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "這台主機在登出後會結束所有程式，斷線時任務留不住，所以工作階段會在終端機裡打開。管理員可以執行 loginctl enable-linger 允許保留。"
           }
         }
       }

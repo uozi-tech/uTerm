@@ -7,6 +7,8 @@ nonisolated enum AgentdWire {
     static let protocolVersion = 1
     /// bot 要的那几样（`tag`、`instructions`、`hostTools`、`onlyHostMcpServers`、`turn.steer`）。旧的一份不认识它们，也不报错。
     static let hostToolsCapability = "hostTools"
+    /// 没有轮次在跑时能请它退出，给更新的一份让位（`daemon.retire`）。
+    static let retireCapability = "retire"
     /// 一行最多多大。快照带着整轮的工具输出。
     static let maxLineBytes = 64 * 1024 * 1024
 
@@ -37,7 +39,7 @@ nonisolated enum AgentdWire {
 
     nonisolated enum Event: Equatable, Sendable {
         /// `capabilities`：协议第一版之后加的能力里它有哪些（`hostToolsCapability`）。
-        case ready(capabilities: Set<String>)
+        case ready(build: Int, capabilities: Set<String>)
         case response(requestID: String, Reply)
         case rejected(requestID: String, code: String, message: String)
         /// 编码工具自己的会话 ID（用来续接）。
@@ -100,7 +102,7 @@ nonisolated enum AgentdWire {
         private static func event(_ type: String, requestID: String, sessionID: String, data: [String: Any]) -> Event? {
             switch type {
             case "ready":
-                return .ready(capabilities: Set(data["capabilities"] as? [String] ?? []))
+                return .ready(build: data["build"] as? Int ?? 0, capabilities: Set(data["capabilities"] as? [String] ?? []))
             case "response":
                 var reply = Reply(sessionID: sessionID)
                 let states = data["sessions"] as? [[String: Any]] ?? (data["sessionId"] == nil ? [] : [data])

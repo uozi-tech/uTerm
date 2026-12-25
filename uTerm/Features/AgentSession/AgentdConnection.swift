@@ -30,9 +30,12 @@ nonisolated final class AgentdSocket: @unchecked Sendable {
     }
 
     /// 排队写一行。写不出去说明那头没了，读的一边会知道。
-    func send(_ line: Data) {
+    func send(_ line: Data) { sendRaw(line + Data([0x0A])) }
+
+    /// 原样写：搬别处来的字节流用。
+    func sendRaw(_ bytes: Data) {
         writing.async { [handle] in
-            (line + Data([0x0A])).withUnsafeBytes { bytes in
+            bytes.withUnsafeBytes { bytes in
                 var offset = 0
                 while offset < bytes.count {
                     let count = Darwin.write(handle.fileDescriptor, bytes.baseAddress! + offset, bytes.count - offset)
@@ -87,6 +90,8 @@ final class AgentdClient {
     private var readyWaiter: CheckedContinuation<Void, any Error>?
     private var isReady = false
     private(set) var capabilities: Set<String> = []
+    /// 正在跑的那一份的版本；早先的不报，为 0。
+    private(set) var build = 0
     private var end: AgentdWire.Failure?
     private var nextID = 0
 
@@ -153,7 +158,8 @@ final class AgentdClient {
     private func receive(_ message: AgentdWire.Message) {
         guard end == nil else { return }
         switch message.event {
-        case .ready(let capabilities):
+        case .ready(let build, let capabilities):
+            self.build = build
             self.capabilities = capabilities
             isReady = true
             readyWaiter?.resume()

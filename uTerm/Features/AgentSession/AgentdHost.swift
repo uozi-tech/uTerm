@@ -30,10 +30,14 @@ final class AgentdHost {
     @ObservationIgnored private var retry: Task<Void, Never>?
     @ObservationIgnored private var loadingModels: Set<AgentHistoryTool> = []
 
-    init(writers: AgentSessionWriters, retryDelays: [Duration] = [.seconds(1), .seconds(3), .seconds(10)],
+    /// 包里带着的那一份的版本：连上的更旧、又空闲时请它让位。nil = 不管。
+    @ObservationIgnored private let bundledBuild: Int?
+
+    init(writers: AgentSessionWriters, retryDelays: [Duration] = [.seconds(1), .seconds(3), .seconds(10)], bundledBuild: Int? = nil,
          connect: @escaping Connect) {
         self.writers = writers
         self.retryDelays = retryDelays
+        self.bundledBuild = bundledBuild
         self.connect = connect
     }
 
@@ -119,8 +123,38 @@ final class AgentdHost {
         return try await task.value
     }
 
+    var isConnected: Bool { client != nil }
+
+    /// 没人看着了：断开。会话留在那边跑，下次连上再接回来。
+    func disconnect() {
+        retry?.cancel()
+        let client = client
+        self.client = nil
+        client?.close()
+        for session in sessions { writers.release(chat: session.id) }
+        sessions = []
+    }
+
     private func open() async throws -> AgentdClient {
-        let client = AgentdClient(socket: try await connect())
+        var client = AgentdClient(socket: try await connect())
+        try await client.waitUntilReady()
+        // App 更新过、旧的一份还驻留着。有轮次在跑它会拒绝，那就先用着，下次连上再说。
+        if let bundledBuild, client.build < bundledBuild, client.capabilities.contains(AgentdWire.retireCapability),
+           (try? await client.request("daemon.retire")) != nil {
+            client.close()
+            for _ in 0..<20 {
+                try? await Task.sleep(for: .milliseconds(100))
+                // 旧的还没退干净时连不上，再等等。
+                guard let socket = try? await connect() else { continue }
+                client = AgentdClient(socket: socket)
+                if (try? await client.waitUntilReady()) != nil, client.build >= bundledBuild { break }
+                client.close()
+            }
+        }
+        return try await adopt(client)
+    }
+
+    private func adopt(_ client: AgentdClient) async throws -> AgentdClient {
         // 列表的答复之后，事件一条不漏地接着来；接回来之前到的先攒着。
         var early: [AgentdWire.Message]? = []
         client.onMessage = { [weak self] message in

@@ -65,6 +65,8 @@ enum AgentSessionText {
         return String(localized: "\(owner.tool.displayName) 有问题要问", comment: "Code 会话：等用户回答；参数是 Claude Code / Codex")
     }
 
+    static var startFailed: String { String(localized: "执行程序没有启动", comment: "SSH 主机的 Code：后面另起一行是主机上报的原因") }
+
     static func status(_ status: AgentdTask.Status) -> String {
         switch status {
         case .queued: String(localized: "排队中")

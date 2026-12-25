@@ -18,21 +18,34 @@ extension SFTPSession {
         approvesInteractively: Bool = true,
         keychain: some KeychainReading & Sendable = KeychainStore()
     ) async throws -> SFTPSession {
+        let connected = try await connect(profile: profile, container: container, approver: approver,
+                                          approvesInteractively: approvesInteractively, keychain: keychain)
+        let session = try await SFTPSession(connected: connected)
+        ConnectTimeline.current?.mark("sftpInit")
+        return session
+    }
+
+    /// 只要那条共享的 SSH 连接（跑命令、开通道用）。
+    @MainActor
+    static func connect(
+        profile: ServerProfile,
+        container: ModelContainer,
+        approver: @escaping @Sendable (HostKeyChallenge) async -> Bool,
+        approvesInteractively: Bool = true,
+        keychain: some KeychainReading & Sendable = KeychainStore()
+    ) async throws -> ConnectedClient {
         let snapshot = SSHConnection.ProfileSnapshot(profile)
         let resolved = try await resolveAuthOffMain(
             SSHAuthResolver.Lookup(profile),
             jump: profile.jumpHost.map(SSHAuthResolver.Lookup.init),
             keychain: keychain)
         ConnectTimeline.current?.mark("keychain")
-        let connected = try await SSHClientFactory.connectShared(
+        return try await SSHClientFactory.connectShared(
             profile: snapshot,
             auth: resolved.auth, jumpHostAuth: resolved.jump,
             hostKeyVerifier: HostKeyVerifier(modelContainer: container),
             hostKeyApprover: approver,
             approvesInteractively: approvesInteractively)
-        let session = try await SFTPSession(connected: connected)
-        ConnectTimeline.current?.mark("sftpInit")
-        return session
     }
 
     /// 钥匙串读取放到并发线程池里做；规则本身是 `SSHAuthResolver.resolveForConnect` 的同步版。

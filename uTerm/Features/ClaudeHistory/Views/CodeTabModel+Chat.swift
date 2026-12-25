@@ -1,7 +1,7 @@
 import Foundation
 
 /// Code 标签页里不进终端的会话怎么跑：由常驻的 `agentd` 跑着（`AgentdHost`），几个标签页看的是同一批。
-/// 本机的 Code，和控制着的另一台 Mac 的 Code（`remote`，那台 Mac 上的 `agentd`）有；SSH 主机的没有。
+/// 本机的、控制着的另一台 Mac 的（`remote`）、SSH 主机的（`ssh`）：各用那台机器上的 `agentd`。
 struct CodeTabChatHost {
     /// 包里带着执行程序。
     var isAvailable: @MainActor () -> Bool
@@ -17,6 +17,13 @@ struct CodeTabChatHost {
     /// 那台 Mac 上 bot 的会话：不在历史里列出来，也不能从这里续接。本机的由 `CodeTabBots` 给。
     var botSessionIDs: @MainActor () -> Set<String> = { [] }
 
+    /// SSH 主机的。
+    var ssh: AgentdSSHHost?
+
+    static func server(_ ssh: AgentdSSHHost) -> CodeTabChatHost {
+        CodeTabChatHost(isAvailable: { ssh.isAvailable }, host: ssh.host, isOpenInProcess: { await ssh.isOpenInProcess($0) }, ssh: ssh)
+    }
+
     /// 控制着的另一台 Mac 的。
     static func pairedMac(_ client: RemoteMacClient) -> CodeTabChatHost {
         let link = client.agentLink
@@ -28,7 +35,7 @@ struct CodeTabChatHost {
     }
 
     @MainActor private static let sharedHost: AgentdHost = {
-        let host = AgentdHost(writers: .shared, connect: { AgentdSocket(try await LocalShellService.shared.client.openAgentd()) })
+        let host = AgentdHost(writers: .shared, bundledBuild: AgentdHostPackage.manifest()?.build, connect: { AgentdSocket(try await LocalShellService.shared.client.openAgentd()) })
         host.onNativeSession = { AgentChatLedger.record($0) }
         return host
     }()
@@ -133,6 +140,7 @@ extension CodeTabModel {
 
     /// 打开标签页时连上 `agentd`：上次留着的会话、任务随之出现在侧栏里。
     func connectChats() async {
+        if let ssh = chatHost?.ssh { return await ssh.start(for: self) }
         guard let remote = chatHost?.remote else { await agentd?.start(); return }
         await remote.start()
         // 那台 Mac 说了哪些会话要列出来。
@@ -142,7 +150,19 @@ extension CodeTabModel {
     var canReachChats: Bool { chatHost?.isReachable() ?? true }
 
     /// 控制着的那台 Mac 不能这样跑会话的原因（版本旧、没带执行程序）：会话在终端里开。能跑、还不知道为 nil。
-    var chatFallbackReason: String? { chatHost?.remote.flatMap { AgentSessionText.fallback($0.availability) } }
+    var chatFallbackReason: String? { chatHost?.ssh?.note ?? chatHost?.remote.flatMap { AgentSessionText.fallback($0.availability) } }
+
+    /// SSH 主机上还没装执行程序：先问用户、装好，再做 `action`（没装成的照旧在终端里做）。不用问的为 false。
+    func offersInstall(for tool: AgentHistoryTool, then action: @escaping @MainActor () -> Void) -> Bool {
+        guard let ssh = chatHost?.ssh, ssh.needsInstall, !isOfferingInstall else { return false }
+        isOfferingInstall = true
+        Task {
+            await ssh.offerInstall()
+            action()
+            isOfferingInstall = false
+        }
+        return true
+    }
 
     func reconnectChats() async { await agentd?.reconnect() }
 

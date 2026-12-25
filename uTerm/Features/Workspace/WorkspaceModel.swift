@@ -827,6 +827,8 @@ final class WorkspaceModel {
 
     /// Code 标签页里的会话连主机（窗口视图注入：要 ModelContainer）。没注入（测试、画廊）时由右边的面板显示出来时去连。
     @ObservationIgnored var connectCodeRun: ((PaneModel) -> Void)?
+    /// 这台主机的 Code 会话不进终端时由谁跑（Code 窗口接上；测试里没有，照旧在终端里跑）。
+    @ObservationIgnored var makeChatHost: ((UUID) -> CodeTabChatHost?)?
 
     /// 本窗口（`TerminalRegistryBinding` 交进来）：别的窗口切到这里的 Code 标签页时带到前台。
     @ObservationIgnored weak var hostWindow: NSWindow?
@@ -906,6 +908,7 @@ final class WorkspaceModel {
     private func makeCodeTab(id: UUID = UUID(), serverID: UUID, hostName: String, directory: String?) -> TerminalTab {
         let code = CodeTabModel(hostName: hostName, directory: directory,
                                 makeTerminal: codeRunFactory(serverID: serverID, hostName: hostName))
+        code.chatHost = makeChatHost?(serverID)
         return TerminalTab(payload: makePane(id: id, serverProfileID: serverID, codeTab: code, tabTitle: hostName))
     }
 

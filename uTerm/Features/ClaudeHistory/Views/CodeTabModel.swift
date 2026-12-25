@@ -133,6 +133,7 @@ final class CodeTabModel {
     @ObservationIgnored var preparingChats: Set<AgentSessionWriters.Key> = []
     /// 怎么经 `agentd` 跑会话；nil = 这个标签页不支持（SSH 主机、镜像别的 Mac），在终端里跑。
     @ObservationIgnored var chatHost: CodeTabChatHost?
+    @ObservationIgnored var isOfferingInstall = false
     /// 要弹给用户看的一句话（会话正被另一边占着）。
     var notice: String?
     /// 这个标签页带 bot（本机的 Code 标签页）：起始页与「≡」菜单里有「新建 bot…」。
@@ -237,6 +238,7 @@ final class CodeTabModel {
     /// 关标签页：里面的终端一起结束，文件通道放掉。
     func close() {
         isClosed = true
+        chatHost?.ssh?.stop(for: self)
         remote?.dropPendingFocus()
         watcher?.cancel()
         watcher = nil
@@ -394,6 +396,7 @@ final class CodeTabModel {
     @discardableResult
     func resume(_ file: AgentHistorySessionFile) -> Run? {
         guard let history, !isHeldByChat(AgentHistoryPinKey(file)) else { return nil }
+        if offersInstall(for: file.tool, then: { [weak self] in self?.resume(file) }) { return nil }
         restoredSelection = nil
         // 不用起终端的：打开它的记录，在下面的输入框里直接说。
         if canChat(with: file.tool), run(for: file.path) == nil {
@@ -493,6 +496,7 @@ final class CodeTabModel {
     /// 起始页「开始」：在选的目录里起选的工具。这台主机上这种工具在这个目录里新开不了时为 nil。
     @discardableResult
     func startNewSession(tool: AgentHistoryTool, in directory: String) -> Run? {
+        if offersInstall(for: tool, then: { [weak self] in self?.startNewSession(tool: tool, in: directory) }) { return nil }
         if canChat(with: tool) {
             startChat(tool: tool, in: directory)
             return nil

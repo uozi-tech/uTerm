@@ -9,6 +9,8 @@ nonisolated enum RemoteInstallItem: String, Sendable, CaseIterable {
     case sessionHolder = "holder"
     /// 状态栏转接与读额度的探针（`~/.local/share/uterm/statusline/`，`AgentStatusLineBridge`）。
     case agentStatusLine = "statusline"
+    /// Code 会话的执行程序 `agentd`（`~/.local/share/uterm/agentd/`，Mac 的 Code 用，`AgentdSSHHost`）。
+    case agentRunner = "agentd"
 }
 
 /// 问的是哪台主机：`key` 用来记住回答，`name` 给人看。
@@ -107,6 +109,8 @@ nonisolated struct RemoteInstallRequest: Identifiable, Equatable, Sendable {
             return String(localized: "在「\(host.name)」上安装会话保持程序？")
         case .agentStatusLine:
             return String(localized: "在「\(host.name)」上部署状态栏转接脚本？")
+        case .agentRunner:
+            return String(localized: "在「\(host.name)」上安装执行程序？")
         }
     }
 
@@ -116,19 +120,21 @@ nonisolated struct RemoteInstallRequest: Identifiable, Equatable, Sendable {
             return String(localized: "会话保持程序可在连接中断或 App 进入后台时保持 shell 运行，重新连接后即可恢复会话。程序（uterm-holder）将安装至该主机的 ~/.local/share/uterm/bin/，无需 root 权限。若不安装，将使用普通连接，连接中断时 shell 随之结束。此选择将被保存。")
         case .agentStatusLine:
             return String(localized: "用于在侧栏显示 Claude Code 与 Antigravity 的账号额度及上下文窗口。脚本与配置文件将部署至该主机的 ~/.local/share/uterm/statusline/，不会修改 settings.json。若不部署，将不显示账号额度。此选择将被保存。")
+        case .agentRunner:
+            return String(localized: "安装后可以在 Code 里直接和这台主机上的 Claude Code、Codex 聊天、审批，断线后任务继续运行，重新连接后接回。程序（约 10 MB）将安装至该主机的 ~/.local/share/uterm/agentd/，仅当前用户可访问，无需 root 权限，空闲 10 分钟后自动退出，之后随 uTerm 更新。若不安装，会话在终端里打开。此选择将被保存。")
         }
     }
 
     var allowTitle: String {
         switch item {
-        case .sessionHolder: return String(localized: "安装")
+        case .sessionHolder, .agentRunner: return String(localized: "安装")
         case .agentStatusLine: return String(localized: "部署", comment: "确认在主机上部署状态栏转接脚本的按钮")
         }
     }
 
     var declineTitle: String {
         switch item {
-        case .sessionHolder: return String(localized: "不安装")
+        case .sessionHolder, .agentRunner: return String(localized: "不安装")
         case .agentStatusLine: return String(localized: "不部署", comment: "拒绝在主机上部署状态栏转接脚本的按钮")
         }
     }
@@ -140,6 +146,7 @@ extension RemoteInstallItem {
         switch self {
         case .sessionHolder: return String(localized: "连接中断或进入后台时保持 shell 运行")
         case .agentStatusLine: return String(localized: "用于在侧栏显示账号额度与上下文窗口")
+        case .agentRunner: return String(localized: "在 Code 里直接聊天、审批，断线后任务继续运行")
         }
     }
 
@@ -153,6 +160,7 @@ extension RemoteInstallItem {
         switch self {
         case .sessionHolder: return String(localized: "会话保持程序")
         case .agentStatusLine: return String(localized: "状态栏转接脚本")
+        case .agentRunner: return String(localized: "Code 执行程序", comment: "主机组件：agentd 的名字")
         }
     }
 }
