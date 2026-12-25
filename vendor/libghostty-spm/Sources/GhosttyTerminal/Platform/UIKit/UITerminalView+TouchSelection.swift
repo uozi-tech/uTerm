@@ -84,7 +84,7 @@
         var lastTap: TouchTapRecord?
         var tapBeganWithMenu = false
         var tapStopsMomentum = false
-        var scrollGesture: UIPanGestureRecognizer?
+        var scrollGesture: TerminalTouchPanGestureRecognizer?
         var pendingAction: (() -> Void)?
         var loupeEnabled = true
         var viewportBeforeSelection: (offset: Int, atBottom: Bool)?
