@@ -99,6 +99,8 @@ final class CodeTabClickCostTests: XCTestCase {
             print(String(format: "[code-click] %@ | 响应 CPU p50 %.1f p95 %.1f ms，钟表 p50 %.1f p95 %.1f ms | 一共忙 p50 %.1f ms",
                          name, p(response, 0.5), p(response, 0.95), p(wall, 0.5), p(wall, 0.95), p(busy, 0.5)))
         }
+        // 有会话开始 / 停下干活、读到一份新的记录信息、列表重列，都要在主线程上重建一次列表。
+        try await measure("重建列表") { history.hiddenSessionIDs = ["nobody-\($0)"] }
         let files = Array(history.visibleFiles.prefix(40))
         try await measure("点记录") { history.select(files[$0 + 1]) }
         try await measure("起始页↔记录") { round in
