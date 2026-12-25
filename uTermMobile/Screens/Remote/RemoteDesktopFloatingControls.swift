@@ -1,0 +1,337 @@
+import SwiftUI
+
+/// 浮在画面上的控件：一个可以拖到两侧的小胶囊，做法照系统的「辅助触控」。远程桌面没有常驻的顶栏和底栏，
+/// 画面占满整块屏幕（2026-12-25 user 定）；键盘点一下就弹出，点「…」胶囊就地往上长成一竖列功能图标，没有另外的工具卡
+/// （同日 user：「直接改为纵向功能图标，不需要这个横向浮窗了」）。
+///
+/// 目标本身是手机时多一个「快捷操作」，点开是一块面板：回主屏幕、App 切换器、控制中心这些在真机上靠从屏幕边缘起手的
+/// 手势，到了这里会和本机的系统手势撞上（在画面底边连着上滑两次，退出去的是 uTerm），所以各给一个按钮。
+struct RemoteDesktopFloatingControls: View {
+    /// 展开后那一列里的一个图标。
+    struct Tool: Identifiable {
+        let id: String
+        let symbol: String
+        let title: LocalizedStringKey
+        /// 开着的（声音、触摸屏模式）用强调色实底。
+        var active = false
+        let action: () -> Void
+    }
+
+
+    /// 目标是手机时的实体键与边缘手势；别的目标没有。
+    let actions: [RemoteDesktopExternalAction]
+    let keyboardShown: Bool
+    /// 能控制时才有键盘可弹。
+    var showsKeyboard = true
+    let perform: (RemoteDesktopExternalAction) -> Void
+    let toggleKeyboard: () -> Void
+    /// 展开时排在「快捷操作」、键盘上面的功能，从上到下。
+    var tools: [Tool] = []
+    /// 不常用的收在「更多」菜单里；nil = 没有可放的。
+    var menu: (() -> AnyView)?
+    /// 屏幕两侧的安全区（按屏幕上的左右，不随从右到左的界面翻转）：展开后那一列高到会碰上侧边正中的灵动岛，往里让。
+    var sideInsets: (left: CGFloat, right: CGFloat) = (0, 0)
+    @Binding var toolsShown: Bool
+    /// 胶囊此刻的框（全局坐标），给性能读数让位用。
+    var onFrame: (CGRect) -> Void = { _ in }
+
+    @AppStorage(DefaultsKey.remoteDesktopAssistPosition) private var savedPosition: RemoteDesktopHUDPosition?
+    @State private var dragged: CGPoint?
+    @State private var open: Bool
+    /// 刚动过：圆钮亮一会儿再暗下去，不一直挡着画面。
+    @State private var awake = true
+    @State private var dimTask: Task<Void, Never>?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
+
+    static let buttonSize: CGFloat = 44
+    private static let dimDelay: Duration = .seconds(3)
+    /// 没拖过时在右侧、靠下：拇指够得着，不挡 Mac 右上角的时钟，横握时也躲开侧边正中的灵动岛。
+    static let defaultPosition = RemoteDesktopHUDPosition(x: 1, y: 0.9)
+    /// 目标是手机时高一点，不压住它底部的标签栏。
+    static let phoneTargetPosition = RemoteDesktopHUDPosition(x: 1, y: 0.68)
+
+    init(actions: [RemoteDesktopExternalAction] = [], keyboardShown: Bool, showsKeyboard: Bool = true, open: Bool = false,
+         tools: [Tool] = [], menu: (() -> AnyView)? = nil, sideInsets: (left: CGFloat, right: CGFloat) = (0, 0),
+         toolsShown: Binding<Bool> = .constant(false), onFrame: @escaping (CGRect) -> Void = { _ in },
+         perform: @escaping (RemoteDesktopExternalAction) -> Void = { _ in }, toggleKeyboard: @escaping () -> Void) {
+        self.actions = actions
+        self.keyboardShown = keyboardShown
+        self.showsKeyboard = showsKeyboard
+        self.perform = perform
+        self.toggleKeyboard = toggleKeyboard
+        self.tools = tools
+        self.menu = menu
+        self.sideInsets = sideInsets
+        _toolsShown = toolsShown
+        self.onFrame = onFrame
+        _open = State(initialValue: open)
+    }
+
+    var body: some View {
+        GeometryReader { geometry in
+            let size = geometry.size
+            ZStack {
+                if open {
+                    // 点面板外面收起；这一下不落到目标上。
+                    Color.black.opacity(0.001)
+                        .contentShape(Rectangle())
+                        .onTapGesture { setOpen(false) }
+                        .accessibilityHidden(true)
+                    panel(in: size)
+                        .position(x: size.width / 2, y: size.height / 2)
+                        .transition(reduceMotion ? .opacity : .scale(scale: 0.85).combined(with: .opacity))
+                } else {
+                    let placement = placement(in: size)
+                    capsule(placement)
+                        .position(x: placement.frame.midX, y: placement.frame.midY)
+                        // 展开着不拖：那一列高，从哪一格起手都像要点它。
+                        .gesture(toolsShown ? nil : drag(in: size))
+                        .transition(.opacity)
+                }
+            }
+            .coordinateSpace(.named(Self.space))
+        }
+        // 位置按屏幕上的左右算，不随从右到左的界面翻转。
+        .environment(\.layoutDirection, .leftToRight)
+        .onAppear { wake() }
+        // 点开的功能把它收起来时（换到窗口模式、弹出一页）同样过几秒变淡。
+        .onChange(of: toolsShown) { _, _ in wake() }
+        .onDisappear { dimTask?.cancel() }
+    }
+
+    private static let space = "RemoteDesktopAssist"
+
+    // MARK: - 胶囊
+
+    /// 图标的编号；这几个以外的是 `tools` 里的。
+    private enum Slot {
+        static let menu = "menu", quick = "quick", keyboard = "keyboard", toggle = "toggle"
+    }
+
+    /// 从上到下排哪些图标。「…」固定在最下面，展开后它的位置换成收起键，手不用挪。
+    private func slots(expanded: Bool) -> [String] {
+        (expanded ? tools.map(\.id) + (menu == nil ? [] : [Slot.menu]) : [])
+            + (actions.isEmpty ? [] : [Slot.quick]) + (showsKeyboard ? [Slot.keyboard] : []) + [Slot.toggle]
+    }
+
+    private var capsuleSize: CGSize {
+        CGSize(width: Self.buttonSize, height: Self.buttonSize * CGFloat(slots(expanded: false).count))
+    }
+
+    /// 展开成一列时的框与每列放几个。底边和收着时对齐，上面放不下往下挪；整块高度都不够（横握又弹着键盘）就往里折成几列。
+    struct Placement: Equatable {
+        var frame: CGRect
+        var rows: Int
+    }
+
+    static func placement(collapsed: CGRect, count: Int, in size: CGSize,
+                          sideInsets: (left: CGFloat, right: CGFloat)) -> Placement {
+        let margin = RemoteDesktopHUDPosition.margin
+        let rows = min(count, max(1, Int((size.height - 2 * margin) / buttonSize)))
+        let columns = (count + rows - 1) / rows
+        let width = buttonSize * CGFloat(columns), height = buttonSize * CGFloat(rows)
+        let y = max(margin, min(collapsed.maxY, size.height - margin) - height)
+        let onRight = collapsed.midX >= size.width / 2
+        let x = onRight ? min(collapsed.maxX, size.width - max(margin, sideInsets.right)) - width
+            : max(collapsed.minX, max(margin, sideInsets.left))
+        return Placement(frame: CGRect(x: x, y: y, width: width, height: height), rows: rows)
+    }
+
+    private func placement(in size: CGSize) -> Placement {
+        let center = center(in: size)
+        let collapsed = CGRect(x: center.x - capsuleSize.width / 2, y: center.y - capsuleSize.height / 2,
+                               width: capsuleSize.width, height: capsuleSize.height)
+        guard toolsShown else { return Placement(frame: collapsed, rows: slots(expanded: false).count) }
+        return Self.placement(collapsed: collapsed, count: slots(expanded: true).count, in: size, sideInsets: sideInsets)
+    }
+
+    /// 按列分：靠屏幕边的那一列排满，装着最常用的最后几个；多出来的往里排。返回从靠边那列起的各列。
+    static func columns(_ slots: [String], rows: Int) -> [[String]] {
+        stride(from: slots.count, to: 0, by: -rows).map { Array(slots[max(0, $0 - rows)..<$0]) }
+    }
+
+    private func capsule(_ placement: Placement) -> some View {
+        let columns = Self.columns(slots(expanded: toolsShown), rows: placement.rows)
+        let onRight = (savedPosition?.x ?? 1) >= 0.5
+        // 只有一列时就是胶囊。
+        let shape = RoundedRectangle(cornerRadius: Self.buttonSize / 2, style: .continuous)
+        return HStack(alignment: .bottom, spacing: 0) {
+            ForEach(Array((onRight ? columns.reversed() : columns).enumerated()), id: \.offset) { _, column in
+                VStack(spacing: 0) {
+                    ForEach(column, id: \.self) { slotButton($0) }
+                }
+            }
+        }
+        .mFloatingGlass(in: shape)
+        .contentShape(shape)
+        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { onFrame($0) }
+        .opacity(awake || voiceOver || keyboardShown || toolsShown ? 1 : 0.42)
+        .accessibilityElement(children: .contain)
+        .accessibilityAction(.escape) { setToolsShown(false) }
+    }
+
+    @ViewBuilder private func slotButton(_ slot: String) -> some View {
+        switch slot {
+        case Slot.menu:
+            MMenu { menu?() } label: { icon("slider.horizontal.3") }
+                .accessibilityLabel(Text("更多"))
+        case Slot.quick:
+            button("circle.circle", Text("快捷操作")) { setOpen(true) }
+        case Slot.keyboard:
+            button(keyboardShown ? "keyboard.chevron.compact.down" : "keyboard",
+                   Text(keyboardShown ? "收起键盘" : "弹出键盘"), active: toolsShown && keyboardShown) {
+                MHaptics.press()
+                wake()
+                toggleKeyboard()
+            }
+        case Slot.toggle:
+            button(toolsShown ? "chevron.down" : "ellipsis", Text(toolsShown ? "收起工具栏" : "显示工具栏")) {
+                setToolsShown(!toolsShown)
+            }
+        default:
+            if let tool = tools.first(where: { $0.id == slot }) {
+                button(tool.symbol, Text(tool.title), active: tool.active) {
+                    MHaptics.press()
+                    tool.action()
+                }
+            }
+        }
+    }
+
+    private func setToolsShown(_ value: Bool) {
+        MHaptics.press()
+        withAnimation(reduceMotion ? .easeOut(duration: 0.15) : .spring(duration: 0.28)) { toolsShown = value }
+        wake()
+    }
+
+    private func button(_ symbol: String, _ label: Text, active: Bool = false, action: @escaping () -> Void) -> some View {
+        Button(action: action) { icon(symbol, active: active) }
+            .buttonStyle(MPressStyle())
+            .accessibilityLabel(label)
+            .accessibilityAddTraits(active ? .isSelected : [])
+    }
+
+    private func icon(_ symbol: String, active: Bool = false) -> some View {
+        Image(systemName: symbol)
+            .font(.system(size: 17, weight: .semibold))
+            .foregroundStyle(.white)
+            .frame(width: Self.buttonSize, height: Self.buttonSize)
+            .background { if active { Circle().fill(M.accent).padding(4) } }
+            .contentShape(Rectangle())
+    }
+
+    private func center(in size: CGSize) -> CGPoint {
+        if let dragged { return dragged }
+        let frame = capsuleSize
+        let position = savedPosition ?? (actions.isEmpty ? Self.defaultPosition : Self.phoneTargetPosition)
+        let origin = position.origin(hud: frame, container: size)
+        return CGPoint(x: origin.x + frame.width / 2, y: origin.y + frame.height / 2)
+    }
+
+    private func drag(in size: CGSize) -> some Gesture {
+        DragGesture(minimumDistance: 6, coordinateSpace: .named(Self.space))
+            .onChanged { value in
+                dragged = value.location
+                wake()
+            }
+            .onEnded { value in
+                withAnimation(reduceMotion ? nil : .spring(duration: 0.3)) {
+                    savedPosition = Self.settled(value.predictedEndLocation, control: capsuleSize, in: size)
+                    dragged = nil
+                }
+                wake()
+            }
+    }
+
+    /// 松手后靠到近的那一侧，高度留在松手的地方。
+    static func settled(_ point: CGPoint, control: CGSize = CGSize(width: buttonSize, height: buttonSize),
+                        in size: CGSize) -> RemoteDesktopHUDPosition {
+        let free = RemoteDesktopHUDPosition(origin: CGPoint(x: point.x - control.width / 2, y: point.y - control.height / 2),
+                                            hud: control, container: size)
+        return RemoteDesktopHUDPosition(x: free.x < 0.5 ? 0 : 1, y: free.y)
+    }
+
+    private func wake() {
+        if !awake { withAnimation(.easeOut(duration: 0.15)) { awake = true } }
+        dimTask?.cancel()
+        dimTask = Task {
+            try? await Task.sleep(for: Self.dimDelay)
+            guard !Task.isCancelled, !open, !toolsShown else { return }
+            withAnimation(.easeOut(duration: 0.4)) { awake = false }
+        }
+    }
+
+    private func setOpen(_ value: Bool) {
+        MHaptics.press()
+        withAnimation(reduceMotion ? .easeOut(duration: 0.15) : .spring(duration: 0.28)) { open = value }
+        wake()
+    }
+
+    // MARK: - 面板
+
+    /// 横着的画面矮，排宽一点。
+    static func columns(in size: CGSize, count: Int) -> Int {
+        min(max(1, count), size.width > size.height ? 5 : 3)
+    }
+
+    private func panel(in size: CGSize) -> some View {
+        let columns = Self.columns(in: size, count: actions.count + 1)
+        return LazyVGrid(columns: Array(repeating: GridItem(.fixed(92), spacing: 4), count: columns), spacing: 6) {
+            ForEach(actions) { action in
+                cell(action.symbol, Text(verbatim: action.title)) {
+                    // 音量、旋转常要连着点，留着面板；其余点一下就是要去看结果。
+                    if !action.repeats { setOpen(false) } else { MHaptics.press() }
+                    perform(action)
+                }
+            }
+            cell(keyboardShown ? "keyboard.chevron.compact.down" : "keyboard",
+                 Text(keyboardShown ? "收起键盘" : "弹出键盘")) {
+                setOpen(false)
+                toggleKeyboard()
+            }
+        }
+        .padding(12)
+        .frame(width: CGFloat(columns) * 96 + 20)
+        .mFloatingGlass(in: RoundedRectangle(cornerRadius: 26, style: .continuous), shade: 0.4)
+        .accessibilityElement(children: .contain)
+        .accessibilityAddTraits(.isModal)
+        .accessibilityAction(.escape) { setOpen(false) }
+    }
+
+    private func cell(_ symbol: String, _ title: Text, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            VStack(spacing: 6) {
+                Image(systemName: symbol)
+                    .font(.system(size: 22, weight: .regular))
+                    .frame(height: 28)
+                title
+                    .font(M.sans(11.5, upTo: M.barTextLimit))
+                    .lineLimit(2)
+                    .minimumScaleFactor(0.8)
+                    .multilineTextAlignment(.center)
+            }
+            .foregroundStyle(.white)
+            .frame(width: 92, height: 72)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(MPressStyle())
+    }
+}
+
+/// 本机转了向没有，转成了横的还是竖的。
+nonisolated enum RemoteDesktopDeviceTurn {
+    /// 比这更方的屏幕（展开的折叠屏、平板）横竖差得不多，一打开时不替用户转目标。
+    static let squarish: CGFloat = 1.4
+
+    /// - Returns: 该让目标跟着变成横的（true）还是竖的（false）；不是转向（第一次量到且屏幕偏方、展开折叠屏、分屏改了大小）时为 nil。
+    static func landscape(from old: CGSize?, to new: CGSize) -> Bool? {
+        guard new.width > 0, new.height > 0, abs(new.width - new.height) > 1 else { return nil }
+        guard let old else {
+            let ratio = max(new.width, new.height) / min(new.width, new.height)
+            return ratio >= squarish ? new.width > new.height : nil
+        }
+        guard abs(old.width - new.height) < 2, abs(old.height - new.width) < 2 else { return nil }
+        return new.width > new.height
+    }
+}

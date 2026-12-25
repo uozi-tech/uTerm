@@ -77,6 +77,8 @@ final class RemoteMacClient: Identifiable {
     var supportsDesktopWindowFront: Bool { macFeatures.contains(RemoteFeature.desktopWindowFront) }
     /// 只看一个窗口时那台 Mac 能不能不停流原地换尺寸。
     var supportsDesktopWindowRefit: Bool { macFeatures.contains(RemoteFeature.desktopWindowRefit) }
+    /// 看整块屏时那台 Mac 能不能把落在屏幕圆角里的窗口挪开（认得 `desktopCorners`）。
+    var supportsDesktopWindowCorners: Bool { macFeatures.contains(RemoteFeature.desktopWindowCorners) }
     /// 只看一个窗口时那台 Mac 认不认 `desktopWindowAction`（如切换远端窗口原生全屏）。
     var supportsDesktopWindowAction: Bool { macFeatures.contains(RemoteFeature.desktopWindowAction) }
     /// 那台 Mac 在只看一个窗口时能把输入直接投给窗口所在的进程（不动 Mac 上的指针）。

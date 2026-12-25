@@ -104,11 +104,15 @@ final class RemoteDesktopHUDTests: XCTestCase {
             UserDefaults.standard.set(saved, forKey: DefaultsKey.remoteDesktopStatsExpanded)
             scene.requestGeometryUpdate(.iOS(interfaceOrientations: .portrait))
         }
-        for (name, orientation, expanded, keyBar) in [
-            ("portrait-simple", UIInterfaceOrientationMask.portrait, false, false),
-            ("portrait-full", .portrait, true, false),
-            ("landscape-full", .landscapeRight, true, false),
-            ("landscape-keyboard", .landscapeRight, true, true),
+        for (name, orientation, expanded, keyBar, toolbar) in [
+            ("portrait-simple", UIInterfaceOrientationMask.portrait, false, false, true),
+            ("portrait-full", .portrait, true, false, false),
+            ("landscape-full", .landscapeRight, true, false, false),
+            ("landscape-toolbar", .landscapeRight, false, false, true),
+            ("landscape-keyboard", .landscapeRight, true, true, false),
+            ("portrait-keyboard-toolbar", .portrait, false, true, true),
+            ("landscape-keyboard-toolbar", .landscapeRight, false, true, true),
+            ("landscape-full-toolbar", .landscapeRight, true, false, true),
         ] {
             UserDefaults.standard.set(expanded, forKey: DefaultsKey.remoteDesktopStatsExpanded)
             let client = RemoteMacClient(macName: "MacBook Pro", endpoint: .hostPort(host: "127.0.0.1", port: 9),
@@ -117,7 +121,7 @@ final class RemoteDesktopHUDTests: XCTestCase {
             session.showGalleryWindow(try picture(), windowID: nil, title: nil, pointSize: CGSize(width: 1512, height: 982))
             scene.requestGeometryUpdate(.iOS(interfaceOrientations: orientation))
             window.rootViewController = UIHostingController(rootView: RemoteDesktopScreen(
-                client: client, started: session, keyBar: keyBar, hud: true, onClose: {}))
+                client: client, started: session, keyBar: keyBar, hud: true, toolbar: toolbar, gestureIntro: false, onClose: {}))
             window.makeKeyAndVisible()
             try await Task.sleep(for: .milliseconds(1_800))
             let image = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in
@@ -127,6 +131,9 @@ final class RemoteDesktopHUDTests: XCTestCase {
             try XCTUnwrap(image.pngData()).write(to: URL(fileURLWithPath: dir).appendingPathComponent("remote-hud-\(name).png"))
             session.stop()
         }
+        // 等屏幕真的转回竖着再结束：后面的用例一上来就量窗口大小。
+        scene.requestGeometryUpdate(.iOS(interfaceOrientations: .portrait))
+        try await Task.sleep(for: .seconds(1))
     }
 
     private func picture() throws -> CVPixelBuffer {

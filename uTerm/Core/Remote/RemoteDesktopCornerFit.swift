@@ -272,3 +272,90 @@ nonisolated struct RemoteDesktopMenuBarFit: Equatable {
         ]
     }
 }
+
+// MARK: - Mac 上的窗口让开圆角
+
+/// 主控端 → Mac（`desktopCorners`，桌面通道）：看整块屏时，画面的四个角各被屏幕圆角切掉多大（那块显示器的点，按圆角半径
+/// 报，0 = 没切到）。Mac 把落在里面的窗口挪开，没人看了再放回去（`RemoteWindowCornerKeeper`）。
+nonisolated struct RemoteDesktopCornerCuts: Codable, Equatable, Sendable {
+    var topLeft: Double = 0
+    var topRight: Double = 0
+    var bottomLeft: Double = 0
+    var bottomRight: Double = 0
+
+    var isEmpty: Bool { max(topLeft, topRight, bottomLeft, bottomRight) <= 0 }
+
+    /// 对端报来的值不可信：不是数、负数当没有，大得离谱的收住（圆角再大也不会超过这么多）。
+    static let limit: Double = 200
+
+    func sanitized() -> RemoteDesktopCornerCuts {
+        func clean(_ value: Double) -> Double { value.isFinite ? min(Self.limit, max(0, value)) : 0 }
+        return RemoteDesktopCornerCuts(topLeft: clean(topLeft), topRight: clean(topRight),
+                                       bottomLeft: clean(bottomLeft), bottomRight: clean(bottomRight))
+    }
+
+    /// 几路画面同时看着一块屏：每个角取切得最多的。
+    func union(_ other: RemoteDesktopCornerCuts) -> RemoteDesktopCornerCuts {
+        RemoteDesktopCornerCuts(topLeft: max(topLeft, other.topLeft), topRight: max(topRight, other.topRight),
+                                bottomLeft: max(bottomLeft, other.bottomLeft), bottomRight: max(bottomRight, other.bottomRight))
+    }
+}
+
+/// 窗口怎么让开屏幕圆角（纯规则，全局坐标，点）：能挪就只挪、大小不变；挪不开（铺满屏幕、占满半边）才缩到刚好让开。
+nonisolated enum RemoteDesktopWindowCornerRoom {
+    /// 窗口自己的角也是圆的，至少有这么大的半径：不当直角算，少让几点。
+    static let windowRadius: CGFloat = 10
+    /// 让开后离圆弧再留这么多。
+    static let clearance: CGFloat = 2
+    /// 系统圆角是连续曲率，沿对角线比同半径的正圆弧多切一点。
+    static let curveAllowance: CGFloat = 1.05
+    /// 缩到比这还小就不动它。
+    static let minimumSize = CGSize(width: 320, height: 240)
+
+    /// 窗口的一个角离屏幕两边 `dx`、`dy`，还要往里挪多少才整个在圆弧以内（朝圆心挪，路最短）。角本来就在屏幕外的不管：
+    /// 那是人自己拖出去的。
+    static func push(dx: CGFloat, dy: CGFloat, radius: CGFloat) -> CGSize {
+        guard radius > 0, dx > -2, dy > -2 else { return .zero }
+        let outer = radius * curveAllowance
+        let inner = min(windowRadius, outer)
+        let vx = outer - max(0, dx) - inner, vy = outer - max(0, dy) - inner
+        guard vx > 0, vy > 0 else { return .zero }
+        let distance = hypot(vx, vy), reach = max(0, outer - inner - clearance)
+        guard distance > reach + 0.01 else { return .zero }
+        let share = 1 - reach / distance
+        return CGSize(width: (vx * share).rounded(.up), height: (vy * share).rounded(.up))
+    }
+
+    /// 四条边各要往里让多少。
+    static func insets(of frame: CGRect, on screen: CGRect, cuts: RemoteDesktopCornerCuts) -> RemoteDesktopEdgeInsets {
+        let left = frame.minX - screen.minX, right = screen.maxX - frame.maxX
+        let top = frame.minY - screen.minY, bottom = screen.maxY - frame.maxY
+        let topLeft = push(dx: left, dy: top, radius: cuts.topLeft), topRight = push(dx: right, dy: top, radius: cuts.topRight)
+        let bottomLeft = push(dx: left, dy: bottom, radius: cuts.bottomLeft)
+        let bottomRight = push(dx: right, dy: bottom, radius: cuts.bottomRight)
+        return RemoteDesktopEdgeInsets(left: max(topLeft.width, bottomLeft.width), top: max(topLeft.height, topRight.height),
+                                       right: max(topRight.width, bottomRight.width),
+                                       bottom: max(bottomLeft.height, bottomRight.height))
+    }
+
+    /// 窗口该换到哪儿；本来就没被切到、让不开时返回 nil。`usable` 是去掉菜单栏和程序坞后能放窗口的范围。
+    static func adjusted(_ frame: CGRect, on screen: CGRect, usable: CGRect, cuts: RemoteDesktopCornerCuts) -> CGRect? {
+        // 连菜单栏那一条都盖住的是全屏的窗口，挪不动。
+        guard !cuts.isEmpty, !frame.insetBy(dx: -1, dy: -1).contains(screen) else { return nil }
+        let need = insets(of: frame, on: screen, cuts: cuts)
+        guard need != .zero else { return nil }
+        // 只挪：两头不能同时要让；挪过去不能更伸出能放窗口的范围，也不能碰到别的角。
+        if min(need.left, need.right) <= 0, min(need.top, need.bottom) <= 0 {
+            let moved = frame.offsetBy(dx: need.left - need.right, dy: need.top - need.bottom)
+            if moved.minX >= min(usable.minX, frame.minX), moved.maxX <= max(usable.maxX, frame.maxX),
+               moved.minY >= min(usable.minY, frame.minY), moved.maxY <= max(usable.maxY, frame.maxY),
+               insets(of: moved, on: screen, cuts: cuts) == .zero {
+                return moved
+            }
+        }
+        let shrunk = CGRect(x: frame.minX + need.left, y: frame.minY + need.top,
+                            width: frame.width - need.left - need.right, height: frame.height - need.top - need.bottom)
+        guard shrunk.width >= minimumSize.width, shrunk.height >= minimumSize.height else { return nil }
+        return shrunk
+    }
+}

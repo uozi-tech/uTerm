@@ -1088,6 +1088,25 @@ nonisolated struct RemoteDesktopViewport: Equatable {
                                        menuBarHeight: menuBarHeight, display: contentSize)
     }
 
+    /// 适配屏幕时画面的四个角各被屏幕圆角切掉多大（显示器的点），报给 Mac 让那边的窗口让开。按不放大时的位置算；
+    /// 有黑边、角躲开了的是 0。
+    var cornerCuts: RemoteDesktopCornerCuts {
+        guard bleedsIntoCorners, contentSize.width > 0, contentSize.height > 0, fitView.width > 0, fitView.height > 0 else {
+            return RemoteDesktopCornerCuts()
+        }
+        let size = CGSize(width: pictureSize.width * fitScale, height: pictureSize.height * fitScale)
+        let origin = RemoteDesktopCornerFit.origin(size: size, view: fitView, corners: corners, shifts: true)
+        let left = origin.x, right = fitView.width - origin.x - size.width
+        let top = origin.y, bottom = fitView.height - origin.y - size.height
+        func cut(_ dx: CGFloat, _ dy: CGFloat, _ radius: CGFloat) -> Double {
+            RemoteDesktopCornerFit.clears(dx: dx, dy: dy, radius: radius) ? 0
+                : Double((radius * contentSize.width / size.width).rounded())
+        }
+        return RemoteDesktopCornerCuts(topLeft: cut(left, top, corners.topLeft), topRight: cut(right, top, corners.topRight),
+                                       bottomLeft: cut(left, bottom, corners.bottomLeft),
+                                       bottomRight: cut(right, bottom, corners.bottomRight))
+    }
+
     /// 菜单栏此刻怎么收（含动画中间的样子）；没在收时为 nil，画面照原样画。
     var menuBarFit: RemoteDesktopMenuBarFit? {
         guard menuBarAmount > 0 else { return nil }

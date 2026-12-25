@@ -822,6 +822,10 @@ final class RemoteHostConnection {
         case .desktopWindowRefit:
             guard let fit = try? RemoteJSON.decode(RemoteDesktopFit.self, from: message.payload).sanitized() else { return }
             refitDesktopWindow(fit, channel: message.channel)
+        case .desktopCorners:
+            guard let cuts = try? RemoteJSON.decode(RemoteDesktopCornerCuts.self, from: message.payload).sanitized(),
+                  let slot = desktops[message.channel], slot.windowID == nil, slot.canControl else { return }
+            server.windowCorners.update(.init(connection: id, channel: message.channel), display: slot.displayID, cuts: cuts)
         case .desktopWindowAction:
             guard let action = try? RemoteJSON.decode(RemoteDesktopWindowAction.self, from: message.payload) else { return }
             handleDesktopWindowAction(action, channel: message.channel)

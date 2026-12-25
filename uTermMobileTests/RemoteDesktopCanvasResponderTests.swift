@@ -133,6 +133,25 @@ final class RemoteDesktopCanvasResponderTests: XCTestCase {
         }
     }
 
+    /// 按住到点就震，接着移动不再震第二下（2026-12-25 user：「现在是移动后才会轻震」）；触控板模式照旧在按下左键时震。
+    func testHoldSignalsBeforeTheFingerMoves() throws {
+        let canvas = try mountedCanvas(source: RecordingSource(prefersDirectTouch: false))
+        var signals = 0
+        canvas.signalHold = { signals += 1 }
+        canvas.apply([.pointerJumped(to: CGPoint(x: 100, y: 100)), .hoverBegan])
+        XCTAssertEqual(signals, 1, "还没移动就要震")
+        canvas.apply([.dragBegan, .pointerJumped(to: CGPoint(x: 140, y: 100))])
+        XCTAssertEqual(signals, 1)
+        canvas.apply([.dragEnded])
+        canvas.teardown()
+
+        let trackpad = try mountedCanvas(source: RecordingSource(prefersDirectTouch: false))
+        trackpad.signalHold = { signals += 1 }
+        trackpad.apply([.dragBegan])
+        XCTAssertEqual(signals, 2)
+        trackpad.teardown()
+    }
+
     /// 目标本身是触摸屏：它没有悬停，什么都不发。
     func testHoverSendsNothingToATouchScreenTarget() async throws {
         let source = RecordingSource(prefersDirectTouch: true)
@@ -177,6 +196,19 @@ final class RemoteDesktopCanvasResponderTests: XCTestCase {
 
         canvas.updateMenuBarHeight(0)
         XCTAssertNil(canvas.menuBarFit, "菜单栏没了（App 全屏）就照原样画")
+        canvas.teardown()
+    }
+
+    /// 和屏幕一个比例的画面贴满整屏：四个角都报给 Mac；有黑边的真显示器不报。
+    func testCornerCutsFollowThePicture() throws {
+        let canvas = try mountedCanvas(source: RecordingSource(prefersDirectTouch: false))
+        canvas.updateContentSize(CGSize(width: canvas.bounds.width * 2, height: canvas.bounds.height * 2))
+        canvas.layoutIfNeeded()
+        guard !canvas.cornerCuts.isEmpty else { throw XCTSkip("这台设备的屏幕没有圆角") }
+        XCTAssertGreaterThan(canvas.cornerCuts.topLeft, 40)
+        XCTAssertEqual(canvas.cornerCuts.topLeft, canvas.cornerCuts.bottomRight, accuracy: 1)
+        canvas.updateContentSize(CGSize(width: 1000, height: 1000))
+        XCTAssertTrue(canvas.cornerCuts.isEmpty)
         canvas.teardown()
     }
 

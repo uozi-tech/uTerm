@@ -232,7 +232,7 @@ final class PromoGalleryTests: XCTestCase {
                     session.showGalleryWindow(frame, windowID: 1, title: "prod-web-01",
                                               pointSize: CGSize(width: 951, height: 669))
                 }) {
-                    RemoteDesktopScreen(client: client, started: session, initialWindow: 1, onClose: {})
+                    RemoteDesktopScreen(client: client, started: session, initialWindow: 1, gestureIntro: false, onClose: {})
                         .environment(store(tab: .home))
                 }
                 session.stop()
@@ -319,7 +319,7 @@ final class PromoGalleryTests: XCTestCase {
                 session.showGalleryWindow(frame, windowID: 1, title: "prod-web-01",
                                           pointSize: CGSize(width: 951, height: 669))
             }) {
-                RemoteDesktopScreen(client: client, started: session, initialWindow: 1, onClose: {})
+                RemoteDesktopScreen(client: client, started: session, initialWindow: 1, gestureIntro: false, onClose: {})
             }
             session.stop()
 
@@ -333,7 +333,7 @@ final class PromoGalleryTests: XCTestCase {
                 desktopSession.showGalleryWindow(desktop, windowID: nil, title: nil,
                                                  pointSize: CGSize(width: 1512, height: 982))
             }) {
-                RemoteDesktopScreen(client: desktopClient, started: desktopSession, onClose: {})
+                RemoteDesktopScreen(client: desktopClient, started: desktopSession, gestureIntro: false, onClose: {})
             }
             desktopSession.stop()
         }

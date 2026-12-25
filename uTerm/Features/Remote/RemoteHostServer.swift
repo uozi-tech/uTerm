@@ -395,6 +395,7 @@ final class RemoteHostServer {
         listener = nil
         port = nil
         for connection in connections.values { connection.close() }
+        windowCorners.stop()
         windowRestoreRetry?.cancel()
         windowRestoreRetry = nil
         // 不再有人替这些窗口等解锁了：为它们留着的虚拟屏交还。
@@ -611,6 +612,8 @@ final class RemoteHostServer {
     /// 记在服务端：连接断了也要等到解锁后放回去。
     var pendingWindowRestores: [UInt32: CGRect] = [:]
     var windowRestoreRetry: Task<Void, Never>?
+    /// 手机看着整块屏时把落在屏幕圆角里的窗口挪开，结束后放回去。
+    @ObservationIgnored private(set) lazy var windowCorners = RemoteWindowCornerKeeper(server: self)
 
     /// 当前这一轮观察链的代次。`start()` 每次挂新链时加一，旧链醒来对不上就自行结束。
     var observationGeneration = 0

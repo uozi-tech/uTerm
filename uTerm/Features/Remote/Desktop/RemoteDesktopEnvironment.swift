@@ -115,6 +115,10 @@ struct RemoteDesktopEnvironment {
     var isScreenLocked: @MainActor () -> Bool = { false }
     /// 这块显示器顶上此刻显示着的菜单栏多高（点）；没显示返回 nil。
     var menuBarHeight: @MainActor (_ displayID: UInt32) -> Double? = { _ in nil }
+    /// 这块屏上此刻能单独挪的窗口；正拖着东西、屏不在了返回 nil（见 `RemoteWindowCornerKeeper`）。
+    var cornerScene: @MainActor (_ displayID: UInt32) async -> RemoteCornerScene? = { _ in nil }
+    /// 把窗口挪到（必要时缩到）这里，返回它实际到的位置；改不动返回 nil。
+    var placeWindow: @MainActor (_ id: UInt32, _ frame: CGRect) async -> CGRect? = { _, _ in nil }
     /// 用户是否打开了「允许传输声音」。
     var isAudioEnabled: @MainActor () -> Bool = { false }
     /// 系统声音的来源。nil = 这台 Mac 不送声音。
@@ -238,6 +242,8 @@ struct RemoteDesktopEnvironment {
             wakeDisplay: { id in await RemoteDisplayWake.wake(display: id) },
             isScreenLocked: { RemoteScreenLock.isLocked() },
             menuBarHeight: { id in RemoteDesktopWindows.menuBarHeight(displayID: id) },
+            cornerScene: { id in await RemoteDesktopWindows.cornerScene(displayID: id) },
+            placeWindow: { id, frame in await RemoteDesktopWindows.placed(id: id, at: frame) },
             isAudioEnabled: { settings.isDesktopAudioEnabled },
             makeAudioSource: { display, windowAppOnly in
                 ScreenCaptureAudioSource(displayID: display.id, windowID: windowAppOnly ? display.windowID : nil)

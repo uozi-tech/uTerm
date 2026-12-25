@@ -764,6 +764,7 @@ extension RemoteHostConnection {
                      handsOff: Bool = false) {
         guard let slot = desktops.removeValue(forKey: channel) else { return }
         slot.cancelTasks()
+        server.windowCorners.release(.init(connection: id, channel: channel))
         shareStreamStopped()
         if restoresWindow, let windowID = slot.windowID, suppressedRestoreWindowIDs.remove(windowID) != nil {
             // 已由跨屏归还（`.returnCommit`）或一键收回主动落位：保留落位坐标，不再用旧位置覆盖。

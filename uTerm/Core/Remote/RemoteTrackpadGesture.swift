@@ -23,13 +23,24 @@ nonisolated enum RemoteTrackpadAction: Equatable {
     case panned(CGSize)
     /// 三指扫了一下（手指走的方向），一次接触只发一次。
     case swiped(RemoteSwipeDirection)
+    /// 四指扫了一下，一次接触只发一次。
+    case fourFingerSwiped(RemoteSwipeDirection)
+    /// 三指轻点了一下。
+    case threeFingerTapped
     /// 触摸屏模式：把指针放到手指所在的位置（视图坐标）。紧跟在后面的点击 / 拖拽 / 滚动 / 悬停就落在这里。
     case pointerJumped(to: CGPoint)
     /// 触摸屏模式：按住不动到点了，指针停在手指下面，没按键。
     case hoverBegan
 }
 
-/// 三指扫动的方向（手指走的方向）。
+/// 一次按键的按下或抬起。
+nonisolated struct RemoteKeyStroke: Equatable {
+    var code: UInt16
+    var down: Bool
+    var modifiers: RemoteKeyModifiers
+}
+
+/// 三指、四指扫动的方向（手指走的方向）。
 nonisolated enum RemoteSwipeDirection: Equatable {
     case left, right, up, down
 
@@ -42,6 +53,25 @@ nonisolated enum RemoteSwipeDirection: Equatable {
         case .right: return (RemoteKeyMap.Key.left, .control)
         case .up: return (RemoteKeyMap.Key.up, .control)
         case .down: return (RemoteKeyMap.Key.down, .control)
+        }
+    }
+
+    /// 四指扫动按哪几下键：左右回到上一个 App（⌘Tab）、上是聚焦搜索（⌘空格）、下是显示桌面（F11）。同样是系统的默认键。
+    var fourFingerStrokes: [RemoteKeyStroke] {
+        func press(_ code: UInt16, _ modifiers: RemoteKeyModifiers) -> [RemoteKeyStroke] {
+            [RemoteKeyStroke(code: code, down: true, modifiers: modifiers),
+             RemoteKeyStroke(code: code, down: false, modifiers: modifiers)]
+        }
+        switch self {
+        case .left, .right:
+            // App 切换器等 ⌘ 松开才切过去：⌘ 自己也要按下、抬起，只在 Tab 上带标志的话切换器会停在屏幕上。
+            return [RemoteKeyStroke(code: RemoteKeyMap.Key.command, down: true, modifiers: .command)]
+                + press(RemoteKeyMap.Key.tab, .command)
+                + [RemoteKeyStroke(code: RemoteKeyMap.Key.command, down: false, modifiers: [])]
+        case .up:
+            return press(RemoteKeyMap.Key.space, .command)
+        case .down:
+            return press(RemoteKeyMap.Key.function[10], [])
         }
     }
 }
@@ -58,17 +88,20 @@ nonisolated enum RemoteSwipeDirection: Equatable {
 /// - 左键按着时：手指晃动不超过 `moveThreshold` 不算拖；另一根手指滑动也能接着拖，同在 MacBook 上一指按住、另一指移动。
 /// - 双指：不动就抬起是右键；不动地按住 `twoFingerPressDelay` 就按下右键，菜单按着时就弹出来，滑动时指针跟着走，
 ///   任一根抬起就松开——同触控板上两指按下（2026-12-22 user）。动了就看每根手指的方向选定滚动或捏合（规则见 `twoFingerIntent`）。
-/// - 三指：一起走过 `swipeThreshold` 判成扫动，按主方向发一次 `swiped`，之后到全部抬起都不再有动作。
-///   手指不会同时落下，单指 / 双指还没判定时来了第三根照样算三指。
-/// - 四指及以上、三指中途抬起或加指：不产生动作，全部抬起后才接受新手势。
+/// - 三指、四指：一起走过 `swipeThreshold` 判成扫动，按主方向发一次 `swiped` / `fourFingerSwiped`，之后到全部抬起都不再有动作。
+///   手指不会同时落下，单指 / 双指还没判定时来了第三根照样算三指，三指还没判定时来了第四根算四指。
+/// - 三指不动、很快就抬起是轻点（`threeFingerTapped`）。
+/// - 五指及以上、扫到一半抬起或加指：不产生动作，全部抬起后才接受新手势。
 ///
-/// 触摸屏模式（`mode = .touch`，只看一个窗口时可选）：没有指针，点哪里就是哪里，像用手机上的 App。
+/// 触摸屏模式（`mode = .touch`，可选）：没有指针，点哪里就是哪里，像用手机上的 App。
 /// - 单指轻点：在手指的位置单击。
 /// - 单指拖动：滚动手指下面的内容（先把指针放到落指处，Mac 把滚动交给指针下面的视图）。
 /// - 按住不动 `holdDuration`：指针放到手指的位置、不按键，就是悬停（出提示、露出按钮、展开子菜单）。
 ///   不动就抬手：不点击，指针留在那儿，展开的东西也留着。接着移动手指：从按住的位置按下左键，之后指针跟着
 ///   手指走（选文字、拖滑块、拖窗口），抬手松开。目标本身是触摸屏时没有悬停这一步（`holdHovers`）。
-/// - 双指轻点或按住：在两指中间右键。双指拖动、捏合、三指扫动与触控板模式相同。
+/// - 双指轻点或按住：在两指中间右键。捏合、三指与四指手势与触控板模式相同。
+/// - 双指拖动：画面放大着时平移画面（`twoFingerDragPans`），没放大时滚动。触控板模式放大后双指照旧滚动（2026-11-04 user 定）：
+///   那边单指在挪指针；这里单指已经管滚动，不给双指平移的话，放大后只能靠捏合挪画面。
 /// 每个动作前先发 `pointerJumped`，后面跟的还是 `click` / `dragBegan` / `scrollBegan` 这些，画布照旧执行。
 nonisolated struct RemoteTrackpadGesture {
     enum Mode {
@@ -80,6 +113,8 @@ nonisolated struct RemoteTrackpadGesture {
     var mode = Mode.trackpad
     /// 触摸屏模式下按住不动先悬停。目标本身是触摸屏（Provider 的 iOS 虚拟机）时关掉：它没有悬停，按住就是它的长按。
     var holdHovers = true
+    /// 触摸屏模式下双指拖动此刻平移画面，不滚动：画面放大着时由画布打开。
+    var twoFingerDragPans = false
 
     static let moveThreshold: CGFloat = 3
     /// 触摸屏模式下手指走出这么远才算拖动：直接点目标时手指落下、抬起之间会滑几个点，按触控板那 3 点算就全成了滚动。
@@ -109,7 +144,10 @@ nonisolated struct RemoteTrackpadGesture {
     static let alongLineIntentThreshold: CGFloat = 32
     /// 另一根手指没「起步」（不到 `fingerStillThreshold`）但已被带着朝同一方向挪了这么多：是跟着滚，不是捏合的支点。
     static let followThreshold: CGFloat = 1.5
-    /// 三指的中心走到这么远才算扫动。
+    /// 三指轻点：从凑齐三根到全部抬起最多这么久，每根最多挪这么远。
+    static let threeFingerTapDuration: TimeInterval = 0.35
+    static let threeFingerTapSlop: CGFloat = 12
+    /// 三指、四指的中心走到这么远才算扫动。
     static let swipeThreshold: CGFloat = 40
     /// 主方向要比另一个方向大这么多倍，斜着扫不算。
     static let swipeDominance: CGFloat = 1.5
@@ -139,7 +177,10 @@ nonisolated struct RemoteTrackpadGesture {
         /// 触摸屏模式的单指滚动。
         case touchScrolling(id: Int)
         case pinching(ids: Set<Int>, distance: CGFloat)
-        case pendingThree(ids: Set<Int>, start: CGPoint)
+        /// 三指或四指落下，等扫动或轻点。`touches` 是凑齐那一刻各手指的位置，`steady`：到现在都没怎么动、没有抬起后又落下的。
+        case pendingSwipe(touches: [RemoteTrackpadTouch], startTime: TimeInterval, steady: Bool)
+        /// 三指轻点已经抬起一部分，等剩下的。
+        case releasingThree(touches: [RemoteTrackpadTouch], startTime: TimeInterval)
         case ignored
     }
 
@@ -276,8 +317,10 @@ nonisolated struct RemoteTrackpadGesture {
             return advanceTouchScrolling(touches, id: id, at: time)
         case .pinching(let ids, let distance):
             return advancePinching(touches, ids: ids, distance: distance, at: time)
-        case .pendingThree(let ids, let start):
-            return advancePendingThree(touches, ids: ids, start: start)
+        case .pendingSwipe(let start, let startTime, let steady):
+            return advancePendingSwipe(touches, start: start, startTime: startTime, steady: steady, at: time)
+        case .releasingThree(let start, let startTime):
+            return advanceReleasingThree(touches, start: start, startTime: startTime, at: time)
         case .ignored:
             if touches.isEmpty { phase = .idle }
             return []
@@ -297,7 +340,7 @@ nonisolated struct RemoteTrackpadGesture {
         case 2:
             beginTwo(touches, at: time)
         default:
-            beginThreeOrIgnore(touches)
+            beginSwipeOrIgnore(touches, at: time)
         }
         return []
     }
@@ -307,12 +350,12 @@ nonisolated struct RemoteTrackpadGesture {
         return hypot(point.x - lastTap.point.x, point.y - lastTap.point.y) <= Self.tapDragRadius
     }
 
-    private mutating func beginThreeOrIgnore(_ touches: [RemoteTrackpadTouch]) {
-        guard touches.count == 3 else {
+    private mutating func beginSwipeOrIgnore(_ touches: [RemoteTrackpadTouch], at time: TimeInterval) {
+        guard (3...4).contains(touches.count) else {
             phase = .ignored
             return
         }
-        phase = .pendingThree(ids: Set(touches.map(\.id)), start: Self.centroid(touches))
+        phase = .pendingSwipe(touches: touches, startTime: time, steady: true)
     }
 
     private mutating func beginTwo(_ touches: [RemoteTrackpadTouch], at time: TimeInterval) {
@@ -328,7 +371,7 @@ nonisolated struct RemoteTrackpadGesture {
             return jump(to: start) + [.click(.left)]
         }
         guard touches.count == 1, touches[0].id == id else {
-            if touches.count == 2 { beginTwo(touches, at: time) } else { beginThreeOrIgnore(touches) }
+            if touches.count == 2 { beginTwo(touches, at: time) } else { beginSwipeOrIgnore(touches, at: time) }
             return []
         }
         let location = touches[0].location
@@ -370,8 +413,8 @@ nonisolated struct RemoteTrackpadGesture {
             phase = .idle
         case 2:
             beginTwo(touches, at: time)
-        case 3:
-            beginThreeOrIgnore(touches)
+        case 3, 4:
+            beginSwipeOrIgnore(touches, at: time)
         default:
             guard touches.count == 1, touches[0].id == id else {
                 phase = .ignored
@@ -394,8 +437,8 @@ nonisolated struct RemoteTrackpadGesture {
             phase = .idle
         case 2:
             beginTwo(touches, at: time)
-        case 3:
-            beginThreeOrIgnore(touches)
+        case 3, 4:
+            beginSwipeOrIgnore(touches, at: time)
         default:
             guard touches.count == 1, touches[0].id == id else {
                 phase = .ignored
@@ -418,8 +461,8 @@ nonisolated struct RemoteTrackpadGesture {
             return [.click(.left)]
         case 2:
             beginTwo(touches, at: time)
-        case 3:
-            beginThreeOrIgnore(touches)
+        case 3, 4:
+            beginSwipeOrIgnore(touches, at: time)
         default:
             guard touches.count == 1, touches[0].id == id else {
                 phase = .ignored
@@ -492,8 +535,8 @@ nonisolated struct RemoteTrackpadGesture {
         default:
             break
         }
-        if touches.count == 3, Set(touches.map(\.id)).isSuperset(of: [first.id, second.id]) {
-            beginThreeOrIgnore(touches)
+        if touches.count >= 3, Set(touches.map(\.id)).isSuperset(of: [first.id, second.id]) {
+            beginSwipeOrIgnore(touches, at: time)
             return []
         }
         guard touches.count == 2,
@@ -515,6 +558,12 @@ nonisolated struct RemoteTrackpadGesture {
             tracked = center
             return []
         case .scroll:
+            if mode == .touch, twoFingerDragPans {
+                // 和捏合同一段：两指拖着画面走，途中张开合拢照样缩放。
+                phase = .pinching(ids: [first.id, second.id], distance: Self.distance(current))
+                tracked = center
+                return [.panned(CGSize(width: center.x - anchor.x, height: center.y - anchor.y))]
+            }
             phase = .scrolling(ids: [first.id, second.id])
             tracked = center
             resetSamples(center, at: time)
@@ -571,16 +620,48 @@ nonisolated struct RemoteTrackpadGesture {
         return []
     }
 
-    /// 起点取第三根落下那一刻三指的中心：之前单指 / 双指没判定时走的那几点不算。
-    private mutating func advancePendingThree(_ touches: [RemoteTrackpadTouch], ids: Set<Int>,
-                                              start: CGPoint) -> [RemoteTrackpadAction] {
-        guard touches.count == 3, Set(touches.map(\.id)) == ids else {
-            phase = touches.isEmpty ? .idle : .ignored
+    /// 起点取凑齐那一刻各手指的中心：之前单指 / 双指没判定时走的那几点不算。
+    private mutating func advancePendingSwipe(_ touches: [RemoteTrackpadTouch], start: [RemoteTrackpadTouch],
+                                              startTime: TimeInterval, steady: Bool,
+                                              at time: TimeInterval) -> [RemoteTrackpadAction] {
+        let ids = Set(start.map(\.id)), now = Set(touches.map(\.id))
+        let still = steady && Self.isStill(touches, since: start)
+        guard now == ids else {
+            if start.count == 3, touches.count == 4, now.isSuperset(of: ids) {
+                beginSwipeOrIgnore(touches, at: time)
+            } else if start.count == 3, still, now.isSubset(of: ids) {
+                phase = .releasingThree(touches: start, startTime: startTime)
+                return advanceReleasingThree(touches, start: start, startTime: startTime, at: time)
+            } else {
+                phase = touches.isEmpty ? .idle : .ignored
+            }
             return []
         }
-        guard let direction = Self.swipeDirection(from: start, to: Self.centroid(touches)) else { return [] }
+        guard let direction = Self.swipeDirection(from: Self.centroid(start), to: Self.centroid(touches)) else {
+            phase = .pendingSwipe(touches: start, startTime: startTime, steady: still)
+            return []
+        }
         phase = .ignored
-        return [.swiped(direction)]
+        return [start.count == 3 ? .swiped(direction) : .fourFingerSwiped(direction)]
+    }
+
+    private mutating func advanceReleasingThree(_ touches: [RemoteTrackpadTouch], start: [RemoteTrackpadTouch],
+                                                startTime: TimeInterval, at time: TimeInterval) -> [RemoteTrackpadAction] {
+        if touches.isEmpty {
+            phase = .idle
+            return !suppressesTap && time - startTime <= Self.threeFingerTapDuration ? [.threeFingerTapped] : []
+        }
+        if touches.count >= start.count || !Self.isStill(touches, since: start) { phase = .ignored }
+        return []
+    }
+
+    /// 还在屏幕上的手指都没离开落下的地方；新来的手指算动了。
+    private static func isStill(_ touches: [RemoteTrackpadTouch], since start: [RemoteTrackpadTouch]) -> Bool {
+        touches.allSatisfy { touch in
+            start.first { $0.id == touch.id }.map {
+                hypot(touch.location.x - $0.location.x, touch.location.y - $0.location.y) <= threeFingerTapSlop
+            } ?? false
+        }
     }
 
     static func swipeDirection(from start: CGPoint, to end: CGPoint) -> RemoteSwipeDirection? {

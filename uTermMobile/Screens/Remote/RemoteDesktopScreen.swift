@@ -5,7 +5,7 @@ import UIKit
 /// 远程桌面：全屏看 / 控制一台 Mac 的屏幕。从 Mac 面板的「屏幕」进入。
 /// Provider 的目标也用这一页（首页上 Provider 的卡片，会话由外部画面源供画面，见 `RemoteDesktopExternalSource`）。
 ///
-/// 画面与手势在 `RemoteDesktopCanvas`（UIKit）里；这里只管外壳：顶栏（关闭、状态、键盘、适配屏幕）、
+/// 画面与手势在 `RemoteDesktopCanvas`（UIKit）里；这里只管外壳：工具（浮动胶囊，见 `RemoteDesktopFloatingControls`）、
 /// 连接状态的遮罩（连接中 / 重连中 / 失败 / 已结束 / Mac 版本太旧）、键盘条、前后台切换。
 struct RemoteDesktopScreen: View {
     let client: RemoteMacClient
@@ -19,6 +19,7 @@ struct RemoteDesktopScreen: View {
 
     /// 这一屏用的是点按钮时就开了流的会话（按记下的尺寸开的）。
     private let startedEarly: Bool
+    private let gestureIntro: Bool
     /// 一进来就只看这个窗口（nil = 整个屏幕）。
     private let initialWindow: UInt32?
     @AppStorage(DefaultsKey.remoteDesktopFitWindow) private var fitsWindow = true
@@ -27,21 +28,26 @@ struct RemoteDesktopScreen: View {
     ///
     /// `initialWindow`：一进来就只看这个窗口（在 Mac 的面板里直接点了它），不先开整个屏幕。
     ///
-    /// `keyBar`：一进来键盘条和软键盘就开着；`hud`：一进来就显示性能 HUD（测试用，App 里都是 false）。
+    /// `keyBar`：一进来键盘条和软键盘就开着；`hud`：一进来就显示性能 HUD；`toolbar`：一进来工具就展开着（测试用，App 里都是 false）；
+    /// `gestureIntro`：没看过手势引导时放一遍（摆拍、量排版的测试关掉）。
     init(client: RemoteMacClient, tappedAt: ContinuousClock.Instant? = nil, started: RemoteDesktopSession? = nil,
-         initialWindow: UInt32? = nil, keyBar: Bool = false, hud: Bool = false, onClose: @escaping () -> Void) {
+         initialWindow: UInt32? = nil, keyBar: Bool = false, hud: Bool = false, toolbar: Bool = false,
+         gestureIntro: Bool = true,
+         onClose: @escaping () -> Void) {
         self.client = client
         self.tappedAt = tappedAt
         self.onClose = onClose
         self.initialWindow = initialWindow
         startedEarly = started != nil
+        self.gestureIntro = gestureIntro
         _session = State(initialValue: started)
         _keyBarShown = State(initialValue: keyBar)
         _keyboardVisible = State(initialValue: keyBar)
         _showStats = State(initialValue: hud)
+        _toolsShown = State(initialValue: toolbar)
     }
     @State private var keys = RemoteDesktopKeyState()
-    /// 键盘条开着（顶栏的键盘按钮）。软键盘另算：键盘条上可以收起 / 弹出，面板开着时也收起。
+    /// 键盘条开着（胶囊上的键盘按钮）。软键盘另算：键盘条上可以收起 / 弹出，面板开着时也收起。
     @State private var keyBarShown = false
     @State private var keyboardVisible = false
     @State private var fitToken = 0
@@ -50,16 +56,27 @@ struct RemoteDesktopScreen: View {
     @State private var pickingPhoto = false
     /// 正在选「只看哪一个窗口」。
     @State private var pickingWindow = false
-    /// 横屏或只看一个窗口时工具栏默认收着，点角上的按钮才浮出来。
-    @State private var floatingBarShown = false
-    /// 画布（顶栏下面那块）此刻的点尺寸：只看一个窗口时请 Mac 把窗口调成这么大。
+    @State private var showingGestures = false
+    @AppStorage(DefaultsKey.remoteDesktopTrackpadIntroSeen) private var trackpadIntroSeen = false
+    @AppStorage(DefaultsKey.remoteDesktopTouchIntroSeen) private var touchIntroSeen = false
+    /// 从「手势…」那一页点了再看一遍。
+    @State private var replayingIntro = false
+    /// 浮动胶囊的框（全局坐标）。
+    @State private var controlsFrame = CGRect.zero
+    /// 胶囊展开成一竖列功能图标没有；默认收着，点「…」展开。
+    @State private var toolsShown = false
+    /// 画布此刻的点尺寸：只看一个窗口时请 Mac 把窗口调成这么大。
     /// 画面那一格（全局坐标）与窗口底边：键盘条、软键盘弹起时画面按它们算出的高度适配（`RemoteDesktopKeyboardLift`）。
     @State private var canvasSlot = CGRect.zero
+    /// 浮着的键盘条上沿（全局坐标），没开着时为 nil。
+    @State private var keyBarTop: CGFloat?
     @State private var windowBottom: CGFloat = 0
     @State private var refitTask: Task<Void, Never>?
     @AppStorage(DefaultsKey.remoteDesktopWindowTextScale) private var windowTextScale = RemoteDesktopWindowFit.defaultTextScale
     /// 窗口模式下用触摸屏的方式操作（点哪里就是哪里），不用触控板式的指针。
     @AppStorage(DefaultsKey.remoteDesktopWindowTouchMode) private var windowTouchMode = false
+    /// 看整个屏幕时用触摸屏的方式操作。和窗口模式分开记：整个屏幕上的东西小，有人只想在窗口里直接点。
+    @AppStorage(DefaultsKey.remoteDesktopTouchMode) private var screenTouchMode = false
     @AppStorage(DefaultsKey.remoteDesktopWindowIndependentInput) private var independentWindowInput = true
     /// 手机键盘的触控板（长按空格键滑动）移动文字光标还是鼠标指针。
     @AppStorage(DefaultsKey.remoteDesktopKeyboardTrackpad) private var keyboardTrackpadValue = RemoteKeyboardTrackpadMode.defaultValue.rawValue
@@ -77,13 +94,13 @@ struct RemoteDesktopScreen: View {
     @State private var vault: RemoteUnlockPasswordStore = KeychainRemoteUnlockStore()
     /// 这次锁屏里用户点了「自己输入」：先不再盖遮罩，Mac 解锁后（再锁时）重置。
     @State private var lockOverlayDismissed = false
-    /// 密码框只保存（顶栏「设置解锁密码」）还是保存后立即解锁（锁屏遮罩）。
+    /// 密码框只保存（菜单里「设置解锁密码」）还是保存后立即解锁（锁屏遮罩）。
     @State private var passwordSheetSavesOnly = false
     /// 密码框是替 Mac 屏上的验证框填的（填完不解锁，只回应那个框）。关掉密码框时清掉。
     @State private var passwordSheetAuthPrompt: RemoteDesktopAuthPrompt?
     /// 回应 Mac 验证框的进行态（与锁屏解锁分开：两件事不会同时发生，但提示各管各的）。
     @State private var authPromptPhase: UnlockPhase = .idle
-    /// 这台 Mac 存没存过解锁密码。查钥匙串有开销，不能每次重绘都查（顶栏每秒刷新统计）：
+    /// 这台 Mac 存没存过解锁密码。查钥匙串有开销，不能每次重绘都查：
     /// 只在进页面、存、删之后刷新一次。
     @State private var hasSavedPassword = false
     /// 这一屏在显示中（控制屏幕常亮用，见 `keepsScreenAwake`）。
@@ -108,19 +125,13 @@ struct RemoteDesktopScreen: View {
     @State private var screenSize: CGSize?
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.displayScale) private var displayScale
+    @Environment(\.layoutDirection) private var layoutDirection
 
     var body: some View {
         GeometryReader { geometry in
-            // 顶栏、画面、键盘条自上而下排：顶栏让开屏幕圆角（以及普通手机竖握时的常驻物理开孔），
-            // 不跟随灵动岛活动动态抬高顶部安全区；软键盘弹起时键盘条贴着键盘，画面不缩、整块往上挪到键盘条上面
-            // （见画面那一格）。
-            let barWidth = geometry.size.width + geometry.safeAreaInsets.leading + geometry.safeAreaInsets.trailing
-                - barInsets.leading - barInsets.trailing
+            // 画面占满整块屏幕，浮动胶囊、键盘条都浮在上面（2026-12-25 user 定）。软键盘弹起时键盘条贴着键盘，画面不缩、
+            // 整块往上挪到键盘条上面（见画面那一格）。
             VStack(spacing: 0) {
-                // 窗口模式和横屏都让画面贴到屏幕顶边，只有浮动工具栏需要避开圆角和开孔。
-                if !usesFloatingBar {
-                    topBar(width: barWidth)
-                }
                 // 画面那一格。键盘条、软键盘弹起时这一格变矮，画面却照旧按它们都收着时的大小排（这一格的上沿到窗口底边，
                 // `fitHeight`）：不缩小，底边贴着键盘条、上面那截藏着，光标往上顶到边上时画面往下挪出来，同放大后
                 // （2026-11-30 user 定；原先画面等比缩到键盘上面，只看一个窗口时还请 Mac 把窗口也缩小）。
@@ -130,47 +141,44 @@ struct RemoteDesktopScreen: View {
                 ZStack {
                     if let session {
                         RemoteDesktopCanvas(session: session, keys: keys, keyboardVisible: $keyboardVisible,
-                                            onSystemPaste: { Task { await pasteClipboard() } }, fitToken: fitToken,
+                                            onSystemPaste: { Task { await pasteClipboard() } },
+                                            onToggleKeyboard: toggleKeyBar, fitToken: fitToken,
                                             displaySize: session.info.map { CGSize(width: $0.displayWidth, height: $0.displayHeight) },
                                             contentFraction: session.contentFraction,
                                             contentOrigin: session.contentOrigin, touchMode: touchMode,
                                             keyboardTrackpad: RemoteKeyboardTrackpadMode(stored: keyboardTrackpadValue),
                                             streamPixels: session.info.map { CGSize(width: $0.streamWidth, height: $0.streamHeight) },
-                                            fitHeight: fitHeight,
+                                            fitHeight: fitHeight, coveredBottom: keyBarCover,
                                             cursorImage: session.cursorImage,
                                             expectsPassword: session.screen.expectsPassword,
-                                            menuBarHeight: session.menuBarHeight)
+                                            menuBarHeight: session.menuBarHeight,
+                                            streaming: session.state == .streaming)
                         .overlay {
                             ZStack {
                                 statsHUD(session)
-                                assistPanel(session)
                                 overlay(session)
                                 lockOverlay(session)
                                 authPromptOverlay(session)
                             }
+                            .padding(.bottom, keyBarCover)
                         }
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { canvasSlot = $0 }
-                .overlay(alignment: .top) { pasteToast }
-                if keyBarShown, let session, session.canControl {
-                    RemoteDesktopKeyBar(keys: keys, keyboardShown: $keyboardVisible, paste: pasteActions(session)) {
-                        session.send($0)
-                    }
-                }
+                // 画面顶到屏幕上沿：提示让开灵动岛。
+                .overlay(alignment: .top) { pasteToast.padding(.top, hudInsets.top) }
             }
             .overlay(alignment: .top) {
-                if usesFloatingBar { floatingBar(width: barWidth) }
+                // 引导开着时先收起来，不垫在它的玻璃底下。
+                if introTouchMode == nil { floatingControls(safeArea: geometry.safeAreaInsets) }
             }
-            .onChange(of: usesFloatingBar) { _, _ in floatingBarShown = false }
-            .onChange(of: windowMode) { _, _ in floatingBarShown = false }
-            // 整列铺满屏幕，顶栏的边距按离屏幕边缘的绝对距离给（`barInsets`），不与安全区混算。
+            .onChange(of: windowMode) { _, _ in toolsShown = false }
+            // 整列铺满屏幕，浮动控件的边距按离屏幕边缘的绝对距离给（`barInsets`），不与安全区混算。
             // 画面左右也就铺满：有的机型（Duo 外屏竖握）把一侧摄像头算成整条安全区，让出去就白白少两成宽度，
             // 开孔压住画面一角可以接受。只忽略容器安全区，软键盘弹起时整列照样排到键盘上方（键盘条贴着键盘），
             // 画面那一格跟着变矮，画面本身不缩、往上挪（见画面那一格）。
-            // 键盘条开着时底边不忽略：键盘收起后键盘条要让开 Home 条（它自己的底色照样铺到屏幕底边）。
-            .ignoresSafeArea(.container, edges: keyBarShown ? [.top, .horizontal] : .all)
+            .ignoresSafeArea(.container, edges: .all)
             .background {
                 // 窗口底边（含键盘底下那一截）：画布按「这一格上沿到这里」排，见画面那一格。
                 // 量的要在 `ignoresSafeArea` 里面：量在外面读到的是没伸出去之前的框（底边停在键盘上沿）。
@@ -179,6 +187,30 @@ struct RemoteDesktopScreen: View {
                     .ignoresSafeArea()
             }
             .background { ScreenCornerInsetsReader(insets: $topInsets, screen: $screenSize).ignoresSafeArea() }
+            .overlay {
+                if let touch = introTouchMode {
+                    RemoteDesktopGestureIntro(touchMode: touch, wholeScreen: !windowMode,
+                                              brief: !replayingIntro && (touch ? trackpadIntroSeen : touchIntroSeen)) {
+                        finishIntro(touchMode: touch)
+                    }
+                    .id(touch)
+                    .transition(.opacity)
+                }
+            }
+            // 挂在 `ignoresSafeArea` 外面：这里的底边是键盘上沿，没有键盘时在 Home 条上面。
+            .overlay(alignment: .bottom) {
+                if keyBarShown, let session, session.canControl {
+                    RemoteDesktopKeyBar(keys: keys, keyboardShown: $keyboardVisible, paste: pasteActions(session),
+                                        onIdle: { keyBarShown = false }) {
+                        session.send($0)
+                    }
+                    .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: { keyBarTop = $0 }
+                    .onDisappear { keyBarTop = nil }
+                    .frame(maxWidth: Self.keyBarMaxWidth)
+                    .padding(.horizontal, 8)
+                    .padding(.bottom, 6)
+                }
+            }
             // Mac 收得了文件时相册里也能选视频。
             .photosPicker(isPresented: $pickingPhoto, selection: $pickedPhoto,
                           matching: session?.canPasteFiles == true ? .any(of: [.images, .videos]) : .images)
@@ -186,11 +218,14 @@ struct RemoteDesktopScreen: View {
                 if let session { passwordSheet(session) }
             }
             .sheet(isPresented: $pickingWindow) {
-                // 画布按窗口模式的排版算（顶栏不占行）：从整个屏幕换过去时，窗口一次就调成排版换完之后的大小，
+                // 画布占满整块屏幕：从整个屏幕换过去时，窗口一次就调成排版换完之后的大小，
                 // 不用等排版变了再调第二次。
                 if let session {
                     RemoteDesktopWindowPicker(session: session, canvasSize: screenSize ?? canvasSize)
                 }
+            }
+            .sheet(isPresented: $showingGestures) {
+                RemoteDesktopGestureGuide(touchMode: touchMode, wholeScreen: !windowMode) { replayingIntro = true }
             }
             .onChange(of: pickedPhoto) { _, item in
                 guard let item else { return }
@@ -373,7 +408,7 @@ struct RemoteDesktopScreen: View {
                         pixelExact: client.supportsDesktopRegion)
     }
 
-    // MARK: - 顶栏
+    // MARK: - 浮动控件
 
     /// 正在（或正要）只看一个窗口：排版换成画面顶到上沿、工具栏收起来的那一种。
     private var windowMode: Bool {
@@ -382,139 +417,90 @@ struct RemoteDesktopScreen: View {
         return initialWindow != nil && session?.state != .streaming && session?.info == nil
     }
 
-    /// 此刻是不是触摸屏模式：只在窗口模式下有（整个屏幕太大，手指点不准，放大后单指还要用来挪指针）。
+    /// 此刻是不是触摸屏模式：看整个屏幕和只看一个窗口各有一个开关。
     /// 外部画面源的目标本身是触摸屏（Provider 的 iOS 虚拟机）时一直是，没有触控板模式可切，也不算窗口模式。
-    private var touchMode: Bool { session?.prefersDirectTouch == true || (windowMode && windowTouchMode) }
+    private var touchMode: Bool { session?.prefersDirectTouch == true || touchModeSwitch.wrappedValue }
 
-    /// 用包含键盘区域的窗口大小判断横竖，避免竖握时弹出键盘让顶栏跟着收起。
-    private var usesFloatingBar: Bool {
-        windowMode || (screenSize.map { $0.width > $0.height } ?? false)
-    }
+    private var touchModeSwitch: Binding<Bool> { windowMode ? $windowTouchMode : $screenTouchMode }
+
+    private var canPickTouchMode: Bool { session?.canControl == true && session?.prefersDirectTouch != true }
 
     /// 画面按多高适配：键盘条、软键盘收着时就是这一格（nil）。
     private var fitHeight: CGFloat? {
         RemoteDesktopKeyboardLift.canvasHeight(slot: canvasSlot, windowBottom: windowBottom)
+            ?? (keyBarCover > 0 ? canvasSlot.height : nil)
     }
+
+    /// 键盘条盖住画面底边多高（含它和画面之间留的缝）。
+    private var keyBarCover: CGFloat {
+        guard keyBarShown, let keyBarTop, canvasSlot.height > 0 else { return 0 }
+        return min(canvasSlot.height, max(0, canvasSlot.maxY - keyBarTop + 6))
+    }
+
+    /// 宽屏上键盘条不拉满：键排完就到头，太宽了两端的键离拇指远。
+    static let keyBarMaxWidth: CGFloat = 760
 
     /// 画布按多大算（窗口重调、窗口模式的初始大小）：键盘条、软键盘都收着时的那么大。
     private var canvasSize: CGSize {
         CGSize(width: canvasSlot.width, height: fitHeight ?? canvasSlot.height)
     }
 
-    @ViewBuilder private func floatingBar(width barWidth: CGFloat) -> some View {
-        if floatingBarShown {
-            // 底色不透明：半透明时下面亮的 Mac 画面透上来，整条发灰，按钮的浅色底和它混在一起分不出来
-            // （2026-11-18 user：「按钮的配色很灾难」）。和看整个屏幕时的顶栏同一个黑底。
-            topBar(width: barWidth)
-                .background { Color.black.ignoresSafeArea(edges: .top) }
-                .overlay(alignment: .bottom) { Color.white.opacity(0.12).frame(height: 0.5) }
-                .transition(.opacity)
-        } else {
-            HStack {
-                Spacer()
-                Button { floatingBarShown = true } label: {
-                    Image(systemName: "ellipsis")
-                        .font(.system(size: 13, weight: .bold))
-                        .foregroundStyle(.white)
-                        .frame(width: 34, height: 24)
-                        .background(Color.black.opacity(0.5), in: Capsule())
-                        .overlay { Capsule().strokeBorder(.white.opacity(0.25), lineWidth: 0.5) }
-                        // 看着小，点得到：四周多给一圈可点的范围。
-                        .padding(8)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(MPressStyle())
-                .accessibilityLabel("显示工具栏")
-            }
-            .padding(.top, max(0, barInsets.top - 8))
-            .padding(.trailing, max(0, barInsets.trailing - 8))
+    private func floatingControls(safeArea: EdgeInsets) -> some View {
+        let phoneTarget = session?.state == .streaming && session?.prefersDirectTouch == true && !keyBarShown
+        let mirrored = layoutDirection == .rightToLeft
+        return RemoteDesktopFloatingControls(
+            actions: phoneTarget ? session.map(Self.assistActions) ?? [] : [], keyboardShown: keyBarShown,
+            showsKeyboard: session?.canControl == true,
+            // 这里不读每秒变的读数：读了它整列每秒重算，「更多」菜单的内容跟着重建，打开着的系统菜单每秒淡出淡入一次，
+            // 像呼吸灯（2026-11-27 Duo）。
+            tools: tools, menu: hasMoreActions ? { AnyView(moreActions) } : nil,
+            sideInsets: (left: mirrored ? safeArea.trailing : safeArea.leading,
+                         right: mirrored ? safeArea.leading : safeArea.trailing),
+            toolsShown: $toolsShown, onFrame: { controlsFrame = $0 },
+            perform: { session?.perform($0) }, toggleKeyboard: toggleKeyBar)
+            .padding(.vertical, barInsets.top)
+            .padding(.bottom, keyBarCover)
+    }
+
+    /// 该放哪种操作方式的手势引导：能操作、没看过，也没有别的东西正等着人处理。nil = 不放。
+    private var introTouchMode: Bool? {
+        guard gestureIntro, let session, session.state == .streaming, session.canControl, !session.prefersDirectTouch,
+              !session.screen.locked, session.screen.authPrompt == nil, !keyBarShown else { return nil }
+        return replayingIntro || !(touchMode ? touchIntroSeen : trackpadIntroSeen) ? touchMode : nil
+    }
+
+    private func finishIntro(touchMode: Bool) {
+        withAnimation(.easeOut(duration: 0.2)) {
+            replayingIntro = false
+            if touchMode { touchIntroSeen = true } else { trackpadIntroSeen = true }
         }
     }
 
-    private func topBar(width barWidth: CGFloat) -> some View {
-        // 简单模式的读数在顶栏上（完整模式是浮在画面上的面板，见 `statsHUD`）。
-        // 宽屏放进这一行的空当，窄屏另起一行（按宽度定，不按内容定：
-        // 读数每秒都在变宽变窄，按内容定会在两种排法之间来回跳，画面高度跟着抖）。
-        // 这里只看开没开、不读读数本身：读数每秒一变，顶栏读了它就整条每秒重算，「更多」菜单的内容跟着重建，
-        // 打开着的系统菜单每秒淡出淡入一次，像呼吸灯（2026-11-27 Duo）。读数在 `RemoteDesktopLiveStats` 里自己读。
-        let statsSession = hudMode.wrappedValue == .simple && session?.state == .streaming ? session : nil
-        let inline = barWidth >= Self.inlineStatsMinWidth
-        return VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 8) {
-                barButton("xmark") {
-                    session?.stop()
-                    onClose()
-                }
-                // 全屏远程桌面唯一的出口：读屏要念得出来。
-                .accessibilityLabel(Text("关闭"))
-                VStack(alignment: .leading, spacing: 1) {
-                    // 顶栏多高画面就少多高：字到辅助功能档不再变大（同系统工具栏），长按看放大的字。
-                    Text(client.macName)
-                        .font(M.sans(13, weight: .semibold, upTo: M.barTextLimit))
-                        .foregroundStyle(.white)
-                        .lineLimit(1)
-                    Text(statusLine)
-                        .font(M.sans(10.5, upTo: M.barTextLimit))
-                        .foregroundStyle(.white.opacity(0.65))
-                        .lineLimit(1)
-                }
-                .contentShape(Rectangle())
-                .accessibilityShowsLargeContentViewer {
-                    Text(verbatim: "\(client.macName)\n\(statusLine)")
-                }
-                .onTapGesture { showStats.toggle() }
-                .accessibilityAddTraits(.isButton)
-                .accessibilityHint(showStats ? "隐藏延迟与帧率" : "显示延迟与帧率")
-                // 点按手势读屏按不到：补上默认动作。
-                .accessibilityAction { showStats.toggle() }
-                if inline, let statsSession {
-                    statsStrip(statsSession).padding(.leading, 16)
-                }
-                Spacer(minLength: 8)
-                if let session, session.supportsAudio, session.state == .streaming {
-                    barButton(audioOn ? "speaker.wave.2.fill" : "speaker.slash", active: audioOn) { session.toggleAudio() }
-                        .accessibilityLabel(audioOn ? "关闭声音" : "打开声音")
-                }
-                barButton("arrow.down.right.and.arrow.up.left") { fitToken += 1 }
-                    .accessibilityLabel("适配屏幕")
-                if session?.canControl == true {
-                    barButton(keyBarShown ? "keyboard.chevron.compact.down" : "keyboard", active: keyBarShown) {
-                        toggleKeyBar()
-                    }
-                    .accessibilityLabel(keyBarShown ? "收起键盘" : "弹出键盘")
-                }
-                // 不常用的（帘幕、解锁密码）收进一个菜单，顶栏只留声音、适配屏幕和键盘；粘贴在键盘条上。
-                if hasMoreActions {
-                    MMenu { moreActions } label: { barIcon("ellipsis") }
-                        .accessibilityLabel("更多")
-                }
-                if usesFloatingBar {
-                    barButton("chevron.up") { floatingBarShown = false }
-                        .accessibilityLabel("收起工具栏")
-                }
-            }
-            if !inline, let statsSession {
-                statsStrip(statsSession)
-            }
+    /// 展开后的功能图标，从上到下：关闭离「…」最远，免得误点；常用的靠下。
+    private var tools: [RemoteDesktopFloatingControls.Tool] {
+        // 全屏远程桌面唯一的出口。
+        var tools = [RemoteDesktopFloatingControls.Tool(id: "close", symbol: "xmark", title: "关闭") {
+            session?.stop()
+            onClose()
+        }]
+        if canPickWindow {
+            tools.append(.init(id: "window", symbol: "macwindow", title: "窗口模式…", active: windowMode) {
+                toolsShown = false
+                pickingWindow = true
+            })
         }
-        // 上、左、右都是离屏幕边缘的绝对距离（整列已铺满屏幕），按屏幕顶角圆角与常驻物理开孔算，
-        // 见 `RemoteDesktopTopInsets`：顶边不跟随灵动岛活动动态抬高，两端按钮也不进圆角弧线。
-        .padding(.top, barInsets.top)
-        .padding(.bottom, 6)
-        .padding(.leading, barInsets.leading)
-        .padding(.trailing, barInsets.trailing)
-    }
-
-    /// 顶栏够这么宽（已扣掉两侧让出的距离）时读数放进名字和按钮之间，不另起一行。
-    static let inlineStatsMinWidth: CGFloat = 760
-    /// 目标本身是手机时的悬浮快捷操作：实体键、边缘手势、旋转与键盘。只在画面正在放、能控制时给；
-    /// 键盘条开着时收起，画面这时只剩半截，面板也排不下。
-    @ViewBuilder private func assistPanel(_ session: RemoteDesktopSession) -> some View {
-        let actions = Self.assistActions(session)
-        if session.state == .streaming, session.prefersDirectTouch, !actions.isEmpty, !keyBarShown {
-            RemoteDesktopAssistPanel(actions: actions, keyboardShown: keyBarShown,
-                                     perform: { session.perform($0) }, toggleKeyboard: toggleKeyBar)
+        if canPickTouchMode {
+            // 开着是触摸屏模式（点哪里就是哪里），关着是触控板模式。
+            tools.append(.init(id: "touch", symbol: "hand.tap", title: "触摸屏模式", active: touchMode) {
+                touchModeSwitch.wrappedValue.toggle()
+            })
         }
+        if let session, session.supportsAudio, session.state == .streaming {
+            tools.append(.init(id: "audio", symbol: audioOn ? "speaker.wave.2.fill" : "speaker.slash",
+                               title: audioOn ? "关闭声音" : "打开声音", active: audioOn) { session.toggleAudio() })
+        }
+        tools.append(.init(id: "fit", symbol: "arrow.down.right.and.arrow.up.left", title: "适配屏幕") { fitToken += 1 })
+        return tools
     }
 
     /// 回主屏幕排第一，接着是边缘手势，再是其余的实体键与旋转。
@@ -528,39 +514,29 @@ struct RemoteDesktopScreen: View {
         keyboardVisible = keyBarShown
     }
 
-    private func statsStrip(_ session: RemoteDesktopSession) -> some View {
-        RemoteDesktopLiveStats(session: session)
-            .contentShape(Rectangle())
-            .onTapGesture { showStats.toggle() }
-            // 点一下收起读数：读屏、全键盘操作也要按得到。
-            .accessibilityElement(children: .combine)
-            .accessibilityAddTraits(.isButton)
-            .accessibilityHint(Text("隐藏延迟与帧率"))
-            .accessibilityAction { showStats.toggle() }
-    }
-
-    /// 完整模式的性能 HUD（见 `RemoteDesktopHUD`），浮在画面上，工具栏收着时也看得到。
-    /// 简单模式是顶栏上的那条（`statsStrip`）。外壳同样不读读数本身，理由见 `topBar`。
+    /// 性能 HUD（见 `RemoteDesktopHUD`），简单、完整两种都浮在画面上。外壳不读读数本身，理由见 `floatingControls`。
     @ViewBuilder private func statsHUD(_ session: RemoteDesktopSession) -> some View {
-        if hudMode.wrappedValue == .full, session.state == .streaming {
+        if hudMode.wrappedValue != .off, session.state == .streaming {
             RemoteDesktopHUD(session: session, mode: hudMode, insets: hudInsets)
         }
     }
 
-    private var hudMode: Binding<RemoteDesktopHUDMode> {
-        let stored = Binding.hud(shown: $showStats, expanded: $statsExpanded)
-        return Binding(get: { stored.wrappedValue }, set: { mode in
-            stored.wrappedValue = mode
-            // 简单模式的读数在工具栏上：工具栏收着就放出来，不然点一下面板读数就不见了。
-            if mode == .simple, usesFloatingBar { floatingBarShown = true }
-        })
+    private var hudMode: Binding<RemoteDesktopHUDMode> { .hud(shown: $showStats, expanded: $statsExpanded) }
+
+    /// 顶上让开屏幕圆角和灵动岛；工具展开的那一列顶到读数旁边时（横握、弹着键盘），再往里让开它。
+    private var hudInsets: EdgeInsets {
+        var insets = EdgeInsets(top: barInsets.top, leading: barInsets.leading, bottom: 12, trailing: barInsets.trailing)
+        guard toolsShown, controlsFrame.minY - canvasSlot.minY < Self.hudReach else { return insets }
+        if controlsFrame.midX > canvasSlot.midX {
+            insets.trailing = max(insets.trailing, canvasSlot.maxX - controlsFrame.minX + 8)
+        } else {
+            insets.leading = max(insets.leading, controlsFrame.maxX - canvasSlot.minX + 8)
+        }
+        return insets
     }
 
-    /// 两侧和工具栏的按钮对齐。工具栏浮着的时候画面顶到屏幕上沿：让开它（收起时是角上的按钮）。
-    private var hudInsets: EdgeInsets {
-        EdgeInsets(top: usesFloatingBar ? barInsets.top + 46 : 8, leading: barInsets.leading, bottom: 12,
-                   trailing: barInsets.trailing)
-    }
+    /// 完整版的读数从画面上沿往下最多占这么高。
+    private static let hudReach: CGFloat = 320
 
     /// 键盘条上的粘贴键（粘贴要能控制，键盘条也只在能控制时出现）。
     private func pasteActions(_ session: RemoteDesktopSession) -> RemoteDesktopKeyBar.PasteActions? {
@@ -590,7 +566,7 @@ struct RemoteDesktopScreen: View {
     private var canPickKeyboardTrackpad: Bool { session?.canControl == true && !touchMode }
 
     private var hasMoreActions: Bool {
-        session?.state == .streaming || !displays.isEmpty || canPickWindow || canPickKeyboardTrackpad || canCurtain || canManagePassword
+        session?.state == .streaming || !displays.isEmpty || canPickKeyboardTrackpad || canCurtain || canManagePassword
     }
 
     /// 选中的是 Mac 报上来的当前显示器；选别的 = 请 Mac 切过去，切好了它再报回来。
@@ -601,7 +577,7 @@ struct RemoteDesktopScreen: View {
 
     /// 「更多」菜单。**要矮**：横握时屏幕只有六百多点高，以前十行（两块显示器各占两行、操作方式两行、密码两行）
     /// 比屏幕还高，系统把菜单顶出屏幕外，上下都点不全（2026-11-18 Duo 录屏）。所以成组的选项收进子菜单，
-    /// 两选一的做成一个带勾的开关，最多七行。
+    /// 窗口模式、触摸屏模式在胶囊展开的那一列里，不重复放。
     @ViewBuilder private var moreActions: some View {
         Section {
             if let session, !displays.isEmpty {
@@ -619,17 +595,6 @@ struct RemoteDesktopScreen: View {
                 }
                 .pickerStyle(.menu)
             }
-            if canPickWindow {
-                Button { pickingWindow = true } label: {
-                    Label("窗口模式…", systemImage: "macwindow")
-                }
-            }
-            if windowMode, session?.canControl == true {
-                // 开着是触摸屏模式（点哪里就是哪里），关着是触控板模式。
-                Toggle(isOn: $windowTouchMode) {
-                    Label("触摸屏模式", systemImage: "hand.tap")
-                }
-            }
             if canPickKeyboardTrackpad {
                 // 两选一收进子菜单，菜单只多一行（见上面「要矮」）。
                 Picker(selection: $keyboardTrackpadValue) {
@@ -643,9 +608,16 @@ struct RemoteDesktopScreen: View {
                 }
                 .pickerStyle(.menu)
             }
+            if canPickTouchMode {
+                Button { showingGestures = true } label: {
+                    Label("手势…", systemImage: "hand.draw")
+                }
+            }
             if session?.state == .streaming {
                 RemoteDesktopHUDModePicker(mode: hudMode).pickerStyle(.menu)
             }
+        } header: {
+            Text(verbatim: statusLine.isEmpty ? client.macName : "\(client.macName) · \(statusLine)")
         }
         Section {
             if canCurtain, let session {
@@ -691,24 +663,6 @@ struct RemoteDesktopScreen: View {
     private var statusLine: String {
         guard let session else { return String(localized: "正在连接…") }
         return session.statusText(controlling: touchMode ? String(localized: "触摸屏模式") : String(localized: "触控板模式")) ?? ""
-    }
-
-    private func barButton(_ symbol: String, active: Bool = false, action: @escaping () -> Void) -> some View {
-        Button(action: action) { barIcon(symbol, active: active) }
-            .buttonStyle(MPressStyle())
-    }
-
-    private func barIcon(_ symbol: String, active: Bool = false) -> some View {
-        // 开着的（键盘、声音）：强调色实底配白图标，一眼看得出是开着。原先是灰底上放强调色图标，
-        // 蓝字压在灰上对比度不够，和没开的也分不大出来。
-        Image(systemName: symbol)
-            .font(.system(size: 15, weight: .semibold))
-            .foregroundStyle(.white)
-            .frame(width: 36, height: 32)
-            .background(active ? AnyShapeStyle(M.accent) : AnyShapeStyle(Color.white.opacity(0.14)))
-            .clipShape(RoundedRectangle(cornerRadius: 8))
-            // 看着 36×32，点的范围撑到 44×44，顶栏不变高、按钮间距不变（按钮之间隔 8pt，左右各撑 4pt 正好接上）。
-            .mHitOutset(horizontal: (M.minTarget - 36) / 2, vertical: (M.minTarget - 32) / 2)
     }
 
     // MARK: - 粘贴到 Mac

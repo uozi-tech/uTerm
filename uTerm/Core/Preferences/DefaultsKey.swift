@@ -160,6 +160,11 @@ nonisolated enum DefaultsKey {
     static let remoteDesktopWindowTextScale = "remote.desktop.windowTextScale"
     /// 窗口模式下用触摸屏的方式操作（点哪里就是哪里、不显示指针），不用触控板式的指针。默认关。只存本机。
     static let remoteDesktopWindowTouchMode = "remote.desktop.windowTouchMode"
+    /// iOS：看整个屏幕时用触摸屏的方式操作，和窗口模式的那个开关分开记。默认关。只存本机。
+    static let remoteDesktopTouchMode = "remote.desktop.touchMode"
+    /// iOS：触控板模式、触摸屏模式的手势引导各看过没有（`RemoteDesktopGestureIntro`）。只存本机。
+    static let remoteDesktopTrackpadIntroSeen = "remote.desktop.gestureIntro.trackpad"
+    static let remoteDesktopTouchIntroSeen = "remote.desktop.gestureIntro.touch"
     /// 窗口模式下鼠标键盘直接投给那个窗口所在的进程，不动 Mac 上的指针、不占 Mac 的键鼠。默认开；个别 App
     /// 不吃这样投来的事件时关掉。只存本机。
     static let remoteDesktopWindowIndependentInput = "remote.desktop.windowIndependentInput"

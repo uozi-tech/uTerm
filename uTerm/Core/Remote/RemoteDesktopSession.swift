@@ -564,6 +564,15 @@ final class RemoteDesktopSession {
                                            payload: RemoteJSON.encode(RemoteDesktopRegionRequest(visible: wantedRegion))))
     }
 
+    /// 画面的四个角各被这台设备的屏幕圆角切掉多大：Mac 把落在里面的窗口挪开，结束后放回去。只在看整块屏时报；没切到
+    ///（竖过来、角躲进黑边）不撤回，窗口先留着，免得来回转手机时跟着跳。和上次发的一样就不重发，流重开后自动补发。
+    func reportCorners(_ cuts: RemoteDesktopCornerCuts) {
+        guard client.supportsDesktopWindowCorners, state == .streaming, let attachment, let info, info.windowID == nil,
+              canControl, !cuts.isEmpty, cuts != sentCorners else { return }
+        sentCorners = cuts
+        attachment.link.send(RemoteMessage(.desktopCorners, channel: attachment.channel, payload: RemoteJSON.encode(cuts)))
+    }
+
     /// 开一条流。失败（Mac 拒绝）抛 `RemoteAttachError.rejected`。
     private func open() async throws {
         generation += 1
@@ -587,6 +596,7 @@ final class RemoteDesktopSession {
         deferredGeometryTask?.cancel()
         deferredGeometryTask = nil
         sentRegion = nil
+        sentCorners = nil
         sentRemoteWindowFocus = nil
         nextInputSequence = 0
         lastBarrierInputSequence = 0
@@ -868,6 +878,7 @@ final class RemoteDesktopSession {
     /// 画布此刻想要的那一块，和已经告诉这条流的那一块（新开的流从整块起步）。
     @ObservationIgnored private var wantedRegion: RemoteDesktopRegion?
     @ObservationIgnored private var sentRegion: RemoteDesktopRegion?
+    @ObservationIgnored private var sentCorners: RemoteDesktopCornerCuts?
     @ObservationIgnored private var wantedRemoteWindowFocus = false
     @ObservationIgnored private var sentRemoteWindowFocus: Bool?
     @ObservationIgnored private var firstFrameStep: Int?

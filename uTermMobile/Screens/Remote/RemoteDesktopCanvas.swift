@@ -27,6 +27,8 @@ struct RemoteDesktopCanvas: UIViewRepresentable {
     @Binding var keyboardVisible: Bool
     /// 用户点了系统键盘自带的「粘贴」：按「粘贴到 Mac」处理。
     var onSystemPaste: () -> Void = {}
+    /// 三指轻点：弹出 / 收起键盘。
+    var onToggleKeyboard: () -> Void = {}
     /// 递增一次 = 回到「适配屏幕」。
     let fitToken: Int
     /// Mac 显示器的点尺寸（开流后才有）。作为参数传进来，SwiftUI 才会在它变化时调 `updateUIView`。
@@ -43,12 +45,16 @@ struct RemoteDesktopCanvas: UIViewRepresentable {
     var streamPixels: CGSize?
     /// 画面按多高适配（nil = 就按画布）：键盘弹起时画布变矮、画面仍按收着时的高度排，见 `RemoteDesktopViewport.fitViewSize`。
     var fitHeight: CGFloat?
+    /// 画布底边被浮着的键盘条盖住多高：画面照样画到底，但排版、跟指针按没盖住的那块算。
+    var coveredBottom: CGFloat = 0
     /// Mac 报来的系统光标形态（I 形、调整大小等）；nil 时画本地矢量箭头。
     var cursorImage: RemoteDesktopCursorImage?
     /// 现在打的字确定是 Mac 的密码（`RemoteDesktopScreenState.expectsPassword`）。
     var expectsPassword = false
     /// Mac 顶上此刻显示着的菜单栏多高（点），0 = 没有。见 `RemoteDesktopMenuBarFit`。
     var menuBarHeight: CGFloat = 0
+    /// 正在出画面：开流、重连之后要重新告诉 Mac 哪几个角被屏幕圆角切掉。
+    var streaming = false
 
     func makeUIView(context: Context) -> RemoteDesktopCanvasView {
         let view = RemoteDesktopCanvasView(session: session, keys: keys)
@@ -56,6 +62,7 @@ struct RemoteDesktopCanvas: UIViewRepresentable {
         // 键盘可能在 SwiftUI 更新期间被收走（拆视图时 UIKit 卸第一响应者），不能当场写状态。
         view.onKeyboardDismissed = { DispatchQueue.main.async { keyboardVisible = false } }
         view.onSystemPaste = onSystemPaste
+        view.onToggleKeyboard = onToggleKeyboard
         return view
     }
 
@@ -74,10 +81,12 @@ struct RemoteDesktopCanvas: UIViewRepresentable {
         view.setExpectsPassword(expectsPassword)
         view.setTouchMode(touchMode)
         view.setKeyboardTrackpad(touchMode ? .caret : keyboardTrackpad)
-        if view.fitHeight != fitHeight {
+        if view.fitHeight != fitHeight || view.coveredBottom != coveredBottom {
             view.fitHeight = fitHeight
+            view.coveredBottom = coveredBottom
             view.setNeedsLayout()
         }
+        view.setStreaming(streaming)
     }
 
     static func dismantleUIView(_ view: RemoteDesktopCanvasView, coordinator: ()) {
@@ -121,6 +130,10 @@ final class RemoteDesktopCanvasView: UIView, UIPointerInteractionDelegate {
     private var extensionView: UIView?
     /// 见 `RemoteDesktopCanvas.fitHeight`。
     var fitHeight: CGFloat?
+    /// 见 `RemoteDesktopCanvas.coveredBottom`。
+    var coveredBottom: CGFloat = 0
+    /// 没被键盘条盖住的那块。
+    private var openSize: CGSize { CGSize(width: bounds.width, height: max(0, bounds.height - coveredBottom)) }
     /// 画面此刻画在哪（视图坐标，测试读）。
     var pictureFrame: CGRect { viewport.displayedFrame }
     /// 菜单栏此刻怎么收、收到位该是什么样（测试读）。
@@ -136,6 +149,9 @@ final class RemoteDesktopCanvasView: UIView, UIPointerInteractionDelegate {
     var fitToken = 0
     var onKeyboardDismissed: (() -> Void)?
     var onSystemPaste: (() -> Void)?
+    var onToggleKeyboard: (() -> Void)?
+    private var streaming = false
+    private var cornerReport: Task<Void, Never>?
 
     /// 放大后光标离画面边缘至少留这么多（视图点）。
     private static let pointerMargin: CGFloat = 48
@@ -157,6 +173,10 @@ final class RemoteDesktopCanvasView: UIView, UIPointerInteractionDelegate {
     private var videoActiveUntil: CFTimeInterval = 0
     private let proMotionGate = ProMotionVoteGate()
     private var gesture = RemoteTrackpadGesture()
+    /// 这次按住到点时已经震过（触摸屏模式的悬停）。
+    private var holdSignalled = false
+    /// 长按到点的震动；测试里换成计数。
+    var signalHold: () -> Void = { MHaptics.emphasis() }
     /// 正在等按住时长的手指（一根或两根）：计时到点前先看是不是其实已经抬起（抬起事件可能晚到，见 `tick`）。
     private let holdTouches = NSHashTable<UITouch>.weakObjects()
     /// 正按着的键：拖拽是左键，两指按住是右键。
@@ -249,6 +269,7 @@ final class RemoteDesktopCanvasView: UIView, UIPointerInteractionDelegate {
         displayLink?.invalidate()
         displayLink = nil
         regionScheduler.cancel()
+        cornerReport?.cancel()
         zoomViewport.cancel()
         session.detachCanvas()
     }
@@ -274,13 +295,42 @@ final class RemoteDesktopCanvasView: UIView, UIPointerInteractionDelegate {
     override func layoutSubviews() {
         super.layoutSubviews()
         updateNativeSize()
-        viewport.resize(to: bounds.size, fitting: fitHeight.map { CGSize(width: bounds.width, height: $0) })
+        viewport.resize(to: openSize, fitting: fitHeight.map { CGSize(width: bounds.width, height: $0) })
         cornerProbe.frame = bounds
         viewport.corners = screenCorners()
+        if coveredBottom > 0 {
+            // 没盖住的那块底边不在屏幕底边，碰不到下面两个圆角。
+            viewport.corners.bottomLeft = 0
+            viewport.corners.bottomRight = 0
+        }
         viewport.clamp()
         layoutContent()
-        keyInput.frame = CGRect(x: 0, y: max(0, bounds.height - 48), width: bounds.width, height: min(48, bounds.height))
+        keyInput.frame = CGRect(x: 0, y: max(0, openSize.height - 48), width: bounds.width, height: min(48, bounds.height))
+        reportCornersWhenSettled()
     }
+
+    func setStreaming(_ streaming: Bool) {
+        guard streaming != self.streaming else { return }
+        self.streaming = streaming
+        reportCornersWhenSettled()
+    }
+
+    /// 适配屏幕时哪几个角被屏幕圆角切掉（测试读）。
+    var cornerCuts: RemoteDesktopCornerCuts { viewport.cornerCuts }
+
+    /// 告诉 Mac 哪几个角被屏幕圆角切掉，那边把窗口挪开。转屏、折叠开合途中尺寸会变几次，稳住了再报。
+    /// 键盘弹着时画布的底边不在屏幕底边，量不出下面两个角，不报。
+    private func reportCornersWhenSettled() {
+        cornerReport?.cancel()
+        guard streaming else { return }
+        cornerReport = Task { [weak self] in
+            try? await Task.sleep(for: Self.cornerReportSettle)
+            guard !Task.isCancelled, let self, self.window != nil, self.fitHeight == nil else { return }
+            self.session.reportCorners(self.viewport.cornerCuts)
+        }
+    }
+
+    private static let cornerReportSettle: Duration = .milliseconds(400)
 
     /// 画布四个角各自落在多大的屏幕圆角里：画布铺到屏幕边，角（键盘条收起时是下面两个）正是屏幕的
     /// 物理圆角。「适配屏幕」留着黑边时把画面往黑边里挪、让角躲开弧线（`RemoteDesktopCornerFit`）；
@@ -314,6 +364,7 @@ final class RemoteDesktopCanvasView: UIView, UIPointerInteractionDelegate {
         viewport.contentSize = size
         viewport.clamp()
         layoutContent()
+        reportCornersWhenSettled()
     }
 
     /// 视频帧里只有这一块是内容：把视频层按比例放大并对齐起点、让内容正好铺满画面区域，多出来的由画面区域裁掉。
@@ -647,12 +698,17 @@ final class RemoteDesktopCanvasView: UIView, UIPointerInteractionDelegate {
         let touches = active.map {
             RemoteTrackpadTouch(id: Int(bitPattern: ObjectIdentifier($0)), location: $0.location(in: self))
         }
+        gesture.twoFingerDragPans = viewport.zoom > 1.001 && !session.prefersDirectTouch
         apply(gesture.update(touches, at: CACurrentMediaTime()))
+        if touches.isEmpty { holdSignalled = false }
         holdTouches.removeAllObjects()
-        if gesture.needsTick { active.forEach(holdTouches.add) }
+        if gesture.needsTick {
+            active.forEach(holdTouches.add)
+            MHaptics.prepareEmphasis()
+        }
     }
 
-    private func apply(_ actions: [RemoteTrackpadAction]) {
+    func apply(_ actions: [RemoteTrackpadAction]) {
         for action in actions {
             apply(action)
         }
@@ -689,10 +745,20 @@ final class RemoteDesktopCanvasView: UIView, UIPointerInteractionDelegate {
             layoutContent()
         case .swiped(let direction):
             swipe(direction)
+        case .fourFingerSwiped(let direction):
+            fourFingerSwipe(direction)
+        case .threeFingerTapped:
+            guard session.canControl else { return }
+            onToggleKeyboard?()
+            MHaptics.press(intensity: 0.5)
         case .pointerJumped(let point):
             jumpPointer(to: point)
         case .hoverBegan:
-            if session.canControl { MHaptics.press(intensity: 0.5) }
+            // 触摸屏模式没有指针，按没按到时候全靠这一震：和长按同一档。原先是最轻的一档、力度减半，拿在手里感觉不到，
+            // 像是移动了才震（2026-12-25 user）。
+            guard session.canControl else { return }
+            holdSignalled = true
+            signalHold()
         }
     }
 
@@ -792,7 +858,8 @@ final class RemoteDesktopCanvasView: UIView, UIPointerInteractionDelegate {
         dragEdgeArmed = false
         session.send(.button(button, down: true, clickCount: 1, x: Float(pointer.x), y: Float(pointer.y),
                              modifiers: keys.modifiers))
-        MHaptics.emphasis()
+        // 按住到点时已经震过了，接着移动不再震第二下。
+        if !(holdSignalled && button == .left) { signalHold() }
     }
 
     private func endDrag() {
@@ -808,7 +875,7 @@ final class RemoteDesktopCanvasView: UIView, UIPointerInteractionDelegate {
     /// 手指停在边缘时光标继续走，放大后才能拖到屏幕外的位置。返回这一帧有没有在走。
     private func stepDragEdge(duration: CFTimeInterval) -> Bool {
         guard dragging, let dragLocation else { return false }
-        let velocity = RemoteTrackpad.edgeVelocity(at: dragLocation, in: bounds.size)
+        let velocity = RemoteTrackpad.edgeVelocity(at: dragLocation, in: openSize)
         if velocity == .zero {
             dragEdgeArmed = true
             return false
@@ -916,6 +983,15 @@ final class RemoteDesktopCanvasView: UIView, UIPointerInteractionDelegate {
         let (code, modifiers) = direction.shortcut
         send(.key(code: code, down: true, modifiers: modifiers))
         send(.key(code: code, down: false, modifiers: modifiers))
+        MHaptics.press(intensity: 0.5)
+    }
+
+    /// 四指扫动：切 App、聚焦搜索、显示桌面都是整台 Mac 的事，只看一个窗口时不做；目标本身是手机时也没有这些。
+    private func fourFingerSwipe(_ direction: RemoteSwipeDirection) {
+        guard session.canControl, session.info?.windowID == nil, !session.prefersDirectTouch else { return }
+        for stroke in direction.fourFingerStrokes {
+            send(.key(code: stroke.code, down: stroke.down, modifiers: stroke.modifiers))
+        }
         MHaptics.press(intensity: 0.5)
     }
 

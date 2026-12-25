@@ -1,0 +1,95 @@
+import CoreVideo
+import SwiftUI
+import UIKit
+import XCTest
+@testable import uTermMobile
+
+/// 液态玻璃的浮动控件和手势引导压在真的 Mac 画面上是什么样，给人看：玻璃和视频层进程内都截不到，停住供外面截屏
+/// （模拟器 `xcrun simctl io <udid> screenshot`）。每换一幕打印一行 `玻璃探针：<名字>`。
+///
+/// 跑法：`TEST_RUNNER_UTERM_GLASS_HOLD=3 xcodebuild test … -only-testing:uTermMobileTests/RemoteDesktopGlassProbe`。
+@MainActor
+final class RemoteDesktopGlassProbe: XCTestCase {
+    func testHoldGlassControlsOnScreen() async throws {
+        guard let hold = ProcessInfo.processInfo.environment["UTERM_GLASS_HOLD"].flatMap(Double.init) else {
+            throw XCTSkip("只在手动截图时跑")
+        }
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = try XCTUnwrap(scene.windows.first { $0.isKeyWindow } ?? scene.windows.first)
+        let original = window.rootViewController
+        defer {
+            window.endEditing(true)
+            window.rootViewController = original
+            scene.requestGeometryUpdate(.iOS(interfaceOrientations: .portrait))
+        }
+        for (name, orientation) in [("portrait", UIInterfaceOrientationMask.portrait), ("landscape", .landscapeRight)] {
+            scene.requestGeometryUpdate(.iOS(interfaceOrientations: orientation))
+            try await Task.sleep(for: .seconds(1.2))
+            let size = CGSize(width: 1512, height: 982)
+            for shot in ["controls", "tools", "keyboard", "intro-0", "intro-1", "intro-3", "intro-4"] {
+                let client = RemoteMacClient(macName: "MacBook Pro", endpoint: .hostPort(host: "127.0.0.1", port: 9),
+                                             identity: RemoteIdentityStore(role: .hosts, storage: RemoteMemoryStorage()))
+                let session = RemoteDesktopSession(client: client, maxWidth: 3024, maxHeight: 1964)
+                session.showGalleryWindow(try desktop(size), windowID: nil, title: nil, pointSize: size)
+                let screen = RemoteDesktopScreen(client: client, started: session, keyBar: shot == "keyboard", hud: shot == "tools",
+                                                 toolbar: shot == "tools", gestureIntro: false, onClose: {})
+                let step = shot.hasPrefix("intro") ? Int(shot.suffix(1)) : nil
+                window.rootViewController = UIHostingController(rootView: ZStack {
+                    screen
+                    if let step {
+                        RemoteDesktopGestureIntro(touchMode: false, wholeScreen: true, brief: false, startAt: step) {}
+                            .environment(\.colorScheme, .dark)
+                    }
+                })
+                window.makeKeyAndVisible()
+                // 画布挂上之后再送一次画面：挂上之前送的那张它收不到。
+                try await Task.sleep(for: .milliseconds(300))
+                session.showGalleryWindow(try desktop(size), windowID: nil, title: nil, pointSize: size)
+                try await Task.sleep(for: .milliseconds(shot == "keyboard" ? 1_500 : 900))
+                print("玻璃探针：\(name)-\(shot)")
+                try await Task.sleep(for: .seconds(hold))
+                window.endEditing(true)
+                session.stop()
+            }
+        }
+    }
+
+    /// 彩色壁纸上一大扇白窗口：玻璃底下最难看清图标的一种。
+    private func desktop(_ size: CGSize) throws -> CVPixelBuffer {
+        var buffer: CVPixelBuffer?
+        let width = Int(size.width) * 2, height = Int(size.height) * 2
+        CVPixelBufferCreate(nil, width, height, kCVPixelFormatType_32BGRA,
+                            [kCVPixelBufferIOSurfacePropertiesKey: [:], kCVPixelBufferCGBitmapContextCompatibilityKey: true] as CFDictionary,
+                            &buffer)
+        let image = try XCTUnwrap(buffer)
+        CVPixelBufferLockBaseAddress(image, [])
+        defer { CVPixelBufferUnlockBaseAddress(image, []) }
+        let context = try XCTUnwrap(CGContext(
+            data: CVPixelBufferGetBaseAddress(image), width: width, height: height, bitsPerComponent: 8,
+            bytesPerRow: CVPixelBufferGetBytesPerRow(image), space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue))
+        context.translateBy(x: 0, y: CGFloat(height))
+        context.scaleBy(x: 2, y: -2)
+        UIGraphicsPushContext(context)
+        defer { UIGraphicsPopContext() }
+        let colors: [UIColor] = [.systemBlue, .systemTeal, .systemIndigo, .systemOrange]
+        for (index, x) in stride(from: -size.height, to: size.width, by: 160).enumerated() {
+            let stripe = UIBezierPath()
+            stripe.move(to: CGPoint(x: x, y: size.height))
+            stripe.addLine(to: CGPoint(x: x + size.height, y: 0))
+            stripe.addLine(to: CGPoint(x: x + size.height + 160, y: 0))
+            stripe.addLine(to: CGPoint(x: x + 160, y: size.height))
+            colors[index % colors.count].setFill()
+            stripe.fill()
+        }
+        let page = CGRect(x: size.width * 0.4, y: 70, width: size.width * 0.6, height: size.height * 0.86)
+        UIColor.white.setFill()
+        UIBezierPath(roundedRect: page, cornerRadius: 14).fill()
+        let font: [NSAttributedString.Key: Any] = [.font: UIFont.systemFont(ofSize: 20), .foregroundColor: UIColor.black]
+        for line in 0..<24 {
+            ("第 \(line + 1) 行　The quick brown fox jumps over the lazy dog. 0123456789" as NSString)
+                .draw(at: CGPoint(x: page.minX + 30, y: page.minY + 40 + CGFloat(line) * 32), withAttributes: font)
+        }
+        return image
+    }
+}

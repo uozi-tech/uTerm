@@ -46,7 +46,7 @@ enum RemoteKeyCatalog {
     }
 }
 
-/// 远程桌面的键盘条：外壳、键帽、面板与终端的 `TerminalKeyBar` 共用（`MKeyBar`），发的是 Mac 键码。
+/// 远程桌面的键盘条，浮在键盘上沿、跟着键盘出现和消失：外壳、键帽、面板与终端的 `TerminalKeyBar` 共用（`MKeyBar`），发的是 Mac 键码。
 ///
 /// 修饰键（⌃⌥⇧⌘）是粘滞的，作用于下一次按键**或点击**（⌘ 点击多选），所以上膛时不弹键盘。
 /// 提示词按 Unicode 文字注入，不经 Mac 的输入法；回车隔一下单独发（见 `MobileTerminalController.submitPrompt`）。
@@ -66,6 +66,8 @@ struct RemoteDesktopKeyBar: View {
     @Binding var keyboardShown: Bool
     /// nil = 那台 Mac 不收粘贴（老版本、只能看），不放粘贴键。
     let paste: PasteActions?
+    /// 键盘收了、面板也没开着：这条没有用处了，外面把它撤掉。
+    var onIdle: () -> Void = {}
     let send: (RemoteDesktopInput) -> Void
     @State private var panel: Panel?
     @State private var panels = MKeyBarPanelSwitch<Panel>(initial: .prompts)
@@ -74,11 +76,12 @@ struct RemoteDesktopKeyBar: View {
     @AppStorage(DefaultsKey.terminalKeyBarPhrases) private var phrasesRaw = ""
 
     init(keys: RemoteDesktopKeyState, keyboardShown: Binding<Bool>, panel: Panel? = nil,
-         paste: PasteActions? = nil, send: @escaping (RemoteDesktopInput) -> Void) {
+         paste: PasteActions? = nil, onIdle: @escaping () -> Void = {}, send: @escaping (RemoteDesktopInput) -> Void) {
         self.keys = keys
         _keyboardShown = keyboardShown
         _panel = State(initialValue: panel)
         self.paste = paste
+        self.onIdle = onIdle
         self.send = send
     }
 
@@ -88,7 +91,7 @@ struct RemoteDesktopKeyBar: View {
     ]
 
     var body: some View {
-        MKeyBar(panel: $panel, softKeyboardUp: $softKeyboardUp, tabs: Self.tabs) {
+        MKeyBar(panel: $panel, softKeyboardUp: $softKeyboardUp, tabs: Self.tabs, floating: true) {
             MKeyBarPanelButton(symbol: "square.grid.2x2", label: "按键与 AI 短语", active: panel != nil) {
                 panels.toggleAny(panel: &panel, softKeyboardUp: softKeyboardUp,
                                  showKeyboard: { keyboardShown = true }, collapseKeyboard: { keyboardShown = false })
@@ -124,6 +127,7 @@ struct RemoteDesktopKeyBar: View {
             }
         }
         .onChange(of: panel) { _, panel in panels.remember(panel) }
+        .onChange(of: panel == nil && !keyboardShown) { _, idle in if idle { onIdle() } }
         .sheet(isPresented: $editingPhrases) {
             TerminalPhrasesScreen(showsDone: true)
         }

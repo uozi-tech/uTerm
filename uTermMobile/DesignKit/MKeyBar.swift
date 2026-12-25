@@ -16,6 +16,8 @@ struct MKeyBar<Panel: Hashable, Leading: View, Row: View, Trailing: View, PanelC
     @Binding var softKeyboardUp: Bool
     /// 面板顶上的分段切换（按键 / AI）。只有一个面板时传空数组，不显示。
     var tabs: [(value: Panel, label: String)] = []
+    /// 浮在内容上的圆角条（远程桌面）：四周都离开屏幕边，不用往下伸进 Home 条、也不用让开屏幕圆角。
+    var floating = false
     /// 固定在最左、不跟着滚的键（面板入口）：键盘条的第一位，拇指最顺手、滚到哪都点得到。
     @ViewBuilder let leading: () -> Leading
     @ViewBuilder let row: () -> Row
@@ -37,6 +39,7 @@ struct MKeyBar<Panel: Hashable, Leading: View, Row: View, Trailing: View, PanelC
     /// 两端固定键离这一行左右边沿的距离：平时 10pt，贴着屏幕下面两个圆角时再往里让。
     private var rowPadding: (leading: CGFloat, trailing: CGFloat) {
         let base = MKeyBarCornerClearance.baseMargin
+        guard !floating else { return (8, 8) }
         let left = MKeyBarCornerClearance.padding(base: base, row: rowFrame, corners: windowCorners, edge: .left)
         let right = MKeyBarCornerClearance.padding(base: base, row: rowFrame, corners: windowCorners, edge: .right)
         return layoutDirection == .leftToRight ? (left, right) : (right, left)
@@ -98,7 +101,7 @@ struct MKeyBar<Panel: Hashable, Leading: View, Row: View, Trailing: View, PanelC
         }
         // 与正文同一个工作面，不画线：键帽自己有底色，已经是「底色差」（「线或底色差，二选一」）。
         // 原来顶边有一条 hairline，Duo 上画到侧列前硬生生断掉（实机反馈），见 `WorkspaceTabStrip` 同一处。
-        .background(M.surface, ignoresSafeAreaEdges: .mSessionBody)
+        .modifier(MKeyBarBackground(floating: floating))
         // 整条键盘条当一个整体跟着键盘走，里面的键只相对键盘条定位。不加这一层时，键盘那段动画是分给每枚键各自
         // 去走的：键盘开始收的那一拍才出现的键（固定回车）没有起点，一出现就在终点等着；手指刚松开的键盘钮又按
         // 自己的节奏落——看起来键盘条散成了三拨（Duo 录屏，2026-12-07）。
@@ -109,7 +112,7 @@ struct MKeyBar<Panel: Hashable, Leading: View, Row: View, Trailing: View, PanelC
         // （`MKeyBarBottomInset.liftBelowBarWidth` 以内）只伸到「两端的键不用额外让屏幕圆角」为止，宽度留给键。
         // 只看安全区、窗口圆角与这一行的宽度，不看它的上下位置，不会来回牵动。圆角或宽度还没读到（晚一拍、
         // iOS 26 以下）时照旧伸到底。
-        .padding(.bottom, softKeyboardUp ? 0 : -MKeyBarBottomInset.reclaimed(
+        .padding(.bottom, softKeyboardUp || floating ? 0 : -MKeyBarBottomInset.reclaimed(
             safeAreaBottom: bottomSafeArea, containerBottom: windowBottomSafeArea,
             cornerRadius: max(windowCorners.bottomLeft, windowCorners.bottomRight),
             barWidth: rowFrame.width,
@@ -126,6 +129,21 @@ struct MKeyBar<Panel: Hashable, Leading: View, Row: View, Trailing: View, PanelC
         }
         .onChange(of: softKeyboardUp) { _, up in
             if up { panel = nil }
+        }
+    }
+}
+
+/// 键盘条的底：平时和正文同一个工作面、铺到屏幕边；浮动时是一块圆角的玻璃。
+private struct MKeyBarBackground: ViewModifier {
+    let floating: Bool
+    static let cornerRadius: CGFloat = 20
+
+    func body(content: Content) -> some View {
+        if floating {
+            let shape = RoundedRectangle(cornerRadius: Self.cornerRadius, style: .continuous)
+            content.clipShape(shape).mFloatingGlass(in: shape)
+        } else {
+            content.background(M.surface, ignoresSafeAreaEdges: .mSessionBody)
         }
     }
 }

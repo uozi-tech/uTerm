@@ -3,8 +3,6 @@ import UDesignKit
 
 /// 远程桌面的性能 HUD：浮在画面一角，Mac 与 iOS 同一份。
 ///
-/// iOS 只在完整模式用它，简单模式是工具栏上的读数条（`RemoteDesktopStatsStrip`）。
-///
 /// 点一下在简单（一行）与完整（曲线加明细）之间换；可以拖到画面上任何地方，位置记在本机。
 /// 每秒变的读数只在这个视图里读：外壳读了它就会整个每秒重算，打开着的菜单跟着闪。
 struct RemoteDesktopHUD: View {

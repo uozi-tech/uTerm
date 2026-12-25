@@ -25,19 +25,54 @@ final class RemoteDesktopTouchTargetTests: XCTestCase {
     /// 圆钮松手后靠到近的一侧，高度留在松手的地方；甩出画面也收回来。
     func testAssistButtonSettlesOnTheNearerSide() {
         let size = CGSize(width: 400, height: 800)
-        let left = RemoteDesktopAssistPanel.settled(CGPoint(x: 120, y: 400), in: size)
+        let left = RemoteDesktopFloatingControls.settled(CGPoint(x: 120, y: 400), in: size)
         XCTAssertEqual(left.x, 0)
         XCTAssertEqual(left.y, 0.5, accuracy: 0.01)
-        XCTAssertEqual(RemoteDesktopAssistPanel.settled(CGPoint(x: 260, y: 400), in: size).x, 1)
-        let thrown = RemoteDesktopAssistPanel.settled(CGPoint(x: 900, y: -300), in: size)
+        XCTAssertEqual(RemoteDesktopFloatingControls.settled(CGPoint(x: 260, y: 400), in: size).x, 1)
+        let thrown = RemoteDesktopFloatingControls.settled(CGPoint(x: 900, y: -300), in: size)
         XCTAssertEqual(thrown.x, 1)
         XCTAssertEqual(thrown.y, 0)
     }
 
+    /// 展开成一列：底边不动（「…」的位置换成收起键），放不下时整体往下、再不够才往里折列。
+    func testToolColumnGrowsUpFromTheCapsule() {
+        let portrait = CGSize(width: 402, height: 780), landscape = CGSize(width: 874, height: 370)
+        let capsule = CGRect(x: 352, y: 600, width: 44, height: 88)
+        let column = RemoteDesktopFloatingControls.placement(collapsed: capsule, count: 8, in: portrait, sideInsets: (0, 0))
+        XCTAssertEqual(column.frame, CGRect(x: 352, y: 688 - 352, width: 44, height: 352))
+        XCTAssertEqual(column.rows, 8)
+
+        let high = RemoteDesktopFloatingControls.placement(collapsed: capsule.offsetBy(dx: 0, dy: -590), count: 8,
+                                                           in: portrait, sideInsets: (0, 0))
+        XCTAssertEqual(high.frame.minY, 6, "胶囊拖到顶上时往下长")
+
+        let beside = RemoteDesktopFloatingControls.placement(
+            collapsed: CGRect(x: 824, y: 270, width: 44, height: 88), count: 8, in: landscape, sideInsets: (62, 62))
+        XCTAssertEqual(beside.frame.maxX, 874 - 62, "横握时让开侧边的灵动岛")
+        XCTAssertEqual(beside.rows, 8)
+        XCTAssertTrue(CGRect(origin: .zero, size: landscape).contains(beside.frame))
+
+        let short = CGSize(width: 874, height: 150)
+        let folded = RemoteDesktopFloatingControls.placement(
+            collapsed: CGRect(x: 6, y: 50, width: 44, height: 88), count: 8, in: short, sideInsets: (62, 62))
+        XCTAssertEqual(folded.rows, 3)
+        XCTAssertEqual(folded.frame.width, 3 * 44)
+        XCTAssertEqual(folded.frame.minX, 62)
+        XCTAssertTrue(CGRect(origin: .zero, size: short).contains(folded.frame))
+    }
+
+    /// 折成几列时一个不少，最常用的几个在靠边那一列。
+    func testFoldedColumnsKeepEveryToolWithTheCommonOnesAtTheEdge() {
+        let slots = ["close", "window", "touch", "audio", "fit", "menu", "keyboard", "toggle"]
+        XCTAssertEqual(RemoteDesktopFloatingControls.columns(slots, rows: 3),
+                       [["menu", "keyboard", "toggle"], ["touch", "audio", "fit"], ["close", "window"]])
+        XCTAssertEqual(RemoteDesktopFloatingControls.columns(slots, rows: 8), [slots])
+    }
+
     func testPanelIsWiderWhenThePictureIsLandscape() {
-        XCTAssertEqual(RemoteDesktopAssistPanel.columns(in: CGSize(width: 400, height: 800), count: 10), 3)
-        XCTAssertEqual(RemoteDesktopAssistPanel.columns(in: CGSize(width: 800, height: 400), count: 10), 5)
-        XCTAssertEqual(RemoteDesktopAssistPanel.columns(in: CGSize(width: 800, height: 400), count: 2), 2)
+        XCTAssertEqual(RemoteDesktopFloatingControls.columns(in: CGSize(width: 400, height: 800), count: 10), 3)
+        XCTAssertEqual(RemoteDesktopFloatingControls.columns(in: CGSize(width: 800, height: 400), count: 10), 5)
+        XCTAssertEqual(RemoteDesktopFloatingControls.columns(in: CGSize(width: 800, height: 400), count: 2), 2)
     }
 
     /// 长宽对调才是转向；展开折叠屏、分屏改大小都不是。
@@ -58,6 +93,56 @@ final class RemoteDesktopTouchTargetTests: XCTestCase {
         XCTAssertNil(RemoteDesktopDeviceTurn.landscape(from: nil, to: .zero))
     }
 
+    /// 第一次引导讲全；另一种操作方式看过了，只讲不一样的两步。两种都要讲按住怎么拖窗口。
+    func testGestureIntroStepsDependOnWhatWasSeen() {
+        typealias Intro = RemoteDesktopGestureIntro
+        XCTAssertEqual(Intro.steps(touchMode: false, brief: false), [.pointer, .hold, .twoFingers, .shortcuts, .tools])
+        XCTAssertEqual(Intro.steps(touchMode: true, brief: false).first, .touch)
+        XCTAssertEqual(Intro.steps(touchMode: true, brief: true), [.touch, .hold])
+        XCTAssertEqual(Intro.steps(touchMode: false, brief: true), [.pointer, .hold])
+    }
+
+    /// 给人看的图：每一步竖握、横握各一张，横握的矮屏上也要放得下。
+    func testRenderGestureIntro() async throws {
+        let dir = ProcessInfo.processInfo.environment["UTERM_STYLE_SHOTS_DIR"].map(URL.init(fileURLWithPath:))
+            ?? FileManager.default.temporaryDirectory
+        for (name, size) in [("portrait", CGSize(width: 402, height: 780)), ("landscape", CGSize(width: 750, height: 380))] {
+            for index in 0..<5 {
+                let view = RemoteDesktopGestureIntro(touchMode: false, wholeScreen: true, brief: false, startAt: index) {}
+                    .environment(\.colorScheme, .dark)
+                let (window, host) = MobileProbeWindow.make(size: size, placement: .visibleOnScreen, rootView: view)
+                host.view.backgroundColor = .darkGray
+                try await Task.sleep(for: .milliseconds(350))
+                let image = UIGraphicsImageRenderer(bounds: host.view.bounds).image { _ in
+                    _ = host.view.drawHierarchy(in: host.view.bounds, afterScreenUpdates: true)
+                }
+                MobileProbeWindow.close(window)
+                let data = try XCTUnwrap(image.pngData())
+                XCTAssertGreaterThan(data.count, 20_000, "\(name) 第 \(index) 步画出来几乎是空的")
+                try data.write(to: dir.appendingPathComponent("intro-\(name)-\(index).png"))
+            }
+        }
+    }
+
+    /// 给人看的图：手势说明页，两种操作方式各一张。
+    func testRenderGestureGuide() async throws {
+        for touchMode in [false, true] {
+            let view = RemoteDesktopGestureGuide(touchMode: touchMode, wholeScreen: true, fourFingers: true)
+                .environment(\.colorScheme, .dark)
+            let (window, host) = MobileProbeWindow.make(size: CGSize(width: 402, height: 860), placement: .visibleOnScreen, rootView: view)
+            try await Task.sleep(for: .milliseconds(500))
+            let image = UIGraphicsImageRenderer(bounds: host.view.bounds).image { _ in
+                _ = host.view.drawHierarchy(in: host.view.bounds, afterScreenUpdates: true)
+            }
+            MobileProbeWindow.close(window)
+            let data = try XCTUnwrap(image.pngData())
+            XCTAssertGreaterThan(data.count, 20_000)
+            let url = FileManager.default.temporaryDirectory.appendingPathComponent("gestures-\(touchMode ? "touch" : "trackpad").png")
+            try data.write(to: url)
+            print("ASSIST_SHOT=\(url.path)")
+        }
+    }
+
     /// 给人看的图：竖握、横握各画一次收着与展开。
     func testRenderAssistPanel() async throws {
         let actions = [("house", "主屏幕"), ("square.on.square", "App 切换器"), ("switch.2", "控制中心"), ("bell", "通知中心"),
@@ -66,7 +151,7 @@ final class RemoteDesktopTouchTargetTests: XCTestCase {
             .map { RemoteDesktopExternalAction(id: $0.1, symbol: $0.0, title: $0.1) }
         for (name, size) in [("portrait", CGSize(width: 402, height: 780)), ("landscape", CGSize(width: 874, height: 402))] {
             for open in [false, true] {
-                let view = RemoteDesktopAssistPanel(actions: actions, keyboardShown: false, open: open,
+                let view = RemoteDesktopFloatingControls(actions: actions, keyboardShown: false, open: open,
                                                     perform: { _ in }, toggleKeyboard: {})
                     .background(LinearGradient(colors: [.blue, .purple], startPoint: .top, endPoint: .bottom))
                     .environment(\.colorScheme, .dark)
