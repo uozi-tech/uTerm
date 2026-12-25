@@ -9,7 +9,7 @@ import Security
 ///
 /// 这里不留任何会话状态：会话归 holder，socket 目录就是真值。所以这个进程随 uTerm 退出也不影响任何 shell。
 nonisolated final class ShellAgentServer: NSObject, NSXPCListenerDelegate, LocalShellAgentProtocol, @unchecked Sendable {
-    static let version = "11"
+    static let version = "12"
     /// 等 holder 开始监听的上限。正常几毫秒。
     private static let spawnWaitSeconds = 5.0
     /// 控制通道在 holder 和 `uterm-ssh` 里的 fd 号。0/1/2 之后第一个，holder 自己开的 fd 都排在它后面。
@@ -731,6 +731,64 @@ nonisolated final class ShellAgentServer: NSObject, NSXPCListenerDelegate, Local
         }
     }
 
+    /// 登录 shell 的启动文件可能往标准输出写东西，会混进协议里：shell 自己的三个标准流都接 `/dev/null`，socket 放在
+    /// 3 号，换成 `agentd` 的那一刻才接到它的标准输入输出上。路径走环境变量，不拼进命令。
+    private static let agentdCommand = #"exec /bin/sh -c 'exec "$UTERM_AGENTD" <&3 >&3 3>&-'"#
+
+    func openAgentd(reply: @escaping @Sendable (FileHandle?, String?) -> Void) {
+        guard isCurrentConnectionMainApp() else {
+            log.error("拒绝非主程序对 openAgentd 的调用")
+            reply(nil, String(localized: "仅允许 uTerm 主程序启动执行程序"))
+            return
+        }
+        queue.async {
+            do {
+                let agentd = try self.helper("uterm-agentd")
+                var pair: [Int32] = [-1, -1]
+                guard socketpair(AF_UNIX, SOCK_STREAM, 0, &pair) == 0 else { throw AgentError(String(localized: "建控制通道失败")) }
+                _ = fcntl(pair[0], F_SETFD, FD_CLOEXEC)
+                _ = fcntl(pair[1], F_SETFD, FD_CLOEXEC)
+                let appEnd = FileHandle(fileDescriptor: pair[0], closeOnDealloc: true)
+                defer { close(pair[1]) }
+                let shell = Self.loginShell()
+                let pid = try Self.spawnDetached(
+                    executable: shell, arguments: ["-" + (shell as NSString).lastPathComponent, "-c", Self.agentdCommand],
+                    environment: Self.environment(shell: shell) + ["UTERM_AGENTD=\(agentd)"], controlFD: pair[1])
+                self.log.info("起 agentd pid=\(pid)")
+                reply(appEnd, nil)
+            } catch {
+                self.log.error("起 agentd 失败：\(error.localizedDescription, privacy: .public)")
+                reply(nil, error.localizedDescription)
+            }
+        }
+    }
+
+    /// 脱离这个服务的进程组起一个程序，三个标准流接 `/dev/null`，只把 `controlFD` 带过去（在 `childControlFD` 号）。
+    private static func spawnDetached(executable: String, arguments: [String], environment: [String],
+                                      controlFD: Int32) throws -> pid_t {
+        var attributes: posix_spawnattr_t?
+        posix_spawnattr_init(&attributes)
+        defer { posix_spawnattr_destroy(&attributes) }
+        setDetachedFlags(&attributes)
+        var actions: posix_spawn_file_actions_t?
+        posix_spawn_file_actions_init(&actions)
+        defer { posix_spawn_file_actions_destroy(&actions) }
+        posix_spawn_file_actions_addopen(&actions, 0, "/dev/null", O_RDONLY, 0)
+        posix_spawn_file_actions_addopen(&actions, 1, "/dev/null", O_WRONLY, 0)
+        posix_spawn_file_actions_addopen(&actions, 2, "/dev/null", O_WRONLY, 0)
+        posix_spawn_file_actions_adddup2(&actions, controlFD, childControlFD)
+        let cArguments = arguments.map { strdup($0) } + [nil]
+        let cEnvironment = environment.map { strdup($0) } + [nil]
+        defer {
+            cArguments.forEach { free($0) }
+            cEnvironment.forEach { free($0) }
+        }
+        var pid: pid_t = 0
+        let result = posix_spawn(&pid, executable, &actions, &attributes, cArguments, cEnvironment)
+        guard result == 0 else { throw AgentError(String(cString: strerror(result))) }
+        return pid
+    }
+
     /// 等 holder 开始监听（它先监听再起子进程，连得上就说明子进程已经起来了）。
     private func waitForHolder(pid: pid_t, directory: String, name: String) throws -> FileHandle {
         let deadline = Date().addingTimeInterval(Self.spawnWaitSeconds)
@@ -848,17 +906,7 @@ nonisolated final class ShellAgentServer: NSObject, NSXPCListenerDelegate, Local
         var attributes: posix_spawnattr_t?
         posix_spawnattr_init(&attributes)
         defer { posix_spawnattr_destroy(&attributes) }
-        // 新会话：脱离 XPC 服务的进程组，服务退出时 launchd 清进程组不会清到它。
-        // 只把下面明确打开的 fd 带过去，别把 XPC 服务的东西漏给会活很久的进程。
-        // 信号掩码和处置也要清：这个线程可能屏蔽着信号，带过去 holder 连 SIGTERM 都收不到。
-        var noSignals = sigset_t()
-        sigemptyset(&noSignals)
-        var allSignals = sigset_t()
-        sigfillset(&allSignals)
-        posix_spawnattr_setsigmask(&attributes, &noSignals)
-        posix_spawnattr_setsigdefault(&attributes, &allSignals)
-        posix_spawnattr_setflags(&attributes, Int16(POSIX_SPAWN_SETSID | POSIX_SPAWN_CLOEXEC_DEFAULT
-            | POSIX_SPAWN_SETSIGMASK | POSIX_SPAWN_SETSIGDEF))
+        Self.setDetachedFlags(&attributes)
         if ownsResponsibility { Self.disclaimResponsibility(&attributes) }
         var actions: posix_spawn_file_actions_t?
         posix_spawn_file_actions_init(&actions)
@@ -880,6 +928,20 @@ nonisolated final class ShellAgentServer: NSObject, NSXPCListenerDelegate, Local
         guard result == 0 else { throw AgentError(String(localized: "起 holder 失败：\(String(cString: strerror(result)))")) }
         log.info("起 holder \(name, privacy: .public) pid=\(pid) \(executable, privacy: .public) \(columns)×\(rows)")
         return pid
+    }
+
+    /// 新会话：脱离 XPC 服务的进程组，服务退出时 launchd 清进程组不会清到它。
+    /// 只把明确打开的 fd 带过去，别把 XPC 服务的东西漏给会活很久的进程。
+    /// 信号掩码和处置也要清：这个线程可能屏蔽着信号，带过去新进程连 SIGTERM 都收不到。
+    private static func setDetachedFlags(_ attributes: inout posix_spawnattr_t?) {
+        var noSignals = sigset_t()
+        sigemptyset(&noSignals)
+        var allSignals = sigset_t()
+        sigfillset(&allSignals)
+        posix_spawnattr_setsigmask(&attributes, &noSignals)
+        posix_spawnattr_setsigdefault(&attributes, &allSignals)
+        posix_spawnattr_setflags(&attributes, Int16(POSIX_SPAWN_SETSID | POSIX_SPAWN_CLOEXEC_DEFAULT
+            | POSIX_SPAWN_SETSIGMASK | POSIX_SPAWN_SETSIGDEF))
     }
 
     /// 让新进程自己当责任进程（Terminal、iTerm、lldb 都这么起子进程）。

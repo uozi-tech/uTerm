@@ -100,6 +100,13 @@ nonisolated final class LocalShellAgentClient: LocalShellAgentXPCClient, @unchec
         return (box.holder, box.control)
     }
 
+    /// 起一个 `agentd`（Code 的聊天用它跑编码工具），返回接着它标准输入输出的 socket；关掉它就退出。
+    func openAgentd() async throws -> FileHandle {
+        try await callAgent { agent, once in
+            agent.openAgentd { handle, error in once.finish(handle, error: error) }
+        }
+    }
+
     /// 只连已有的会话。
     func connectSession(namespace: String, id: UUID) async throws -> FileHandle {
         try await callAgent { agent, once in
