@@ -80,8 +80,11 @@ private struct DisableInitialAutoFocus: NSViewRepresentable {
 }
 
 extension View {
-    /// 阻止窗口开屏时自动聚焦第一个文本框（见 `DisableInitialAutoFocus`）。
+    /// 阻止窗口开屏时自动聚焦第一个控件（见 `DisableInitialAutoFocus`）。
     func disablesInitialAutoFocus() -> some View {
-        background(DisableInitialAutoFocus().frame(width: 0, height: 0).allowsHitTesting(false))
+        // 放在左上角：按 Tab 从占位视图往后找，才会落到第一个控件上；居中的话会从窗口中间开始。
+        background(alignment: .topLeading) {
+            DisableInitialAutoFocus().frame(width: 0, height: 0).allowsHitTesting(false)
+        }
     }
 }

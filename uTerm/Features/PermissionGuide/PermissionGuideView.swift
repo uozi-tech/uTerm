@@ -58,6 +58,8 @@ struct PermissionGuideView: View {
         .fixedSize(horizontal: false, vertical: true)
         .background(UD.pageBg)
         .contentSizedUnderTitleBar()
+        // 开着系统的「键盘导航」时，窗口一打开就会选中第一个开关并画上焦点框；按 Tab 仍可逐项选。
+        .disablesInitialAutoFocus()
         .background { WorkspaceWindowChrome(serverName: String(localized: "授权引导"), background: WS.canvasNSColor) }
         .onAppear {
             model.start()

@@ -116,6 +116,15 @@ final class PermissionGuideLayoutTests: XCTestCase {
         print("PermissionGuide snapshot: \(url.path) \(Int(host.bounds.width))×\(Int(host.bounds.height))")
     }
 
+    /// 开着系统的「键盘导航」时，窗口一打开不能自动选中第一个开关（外面会多一圈焦点框）：
+    /// 初始焦点要落在不画东西的零尺寸占位视图上。
+    func testOpeningDoesNotFocusTheFirstSwitch() async throws {
+        let (_, window) = try await layout(.first, scheme: .light)
+        defer { window.orderOut(nil) }
+        let initial = try XCTUnwrap(window.initialFirstResponder, "没有占位视图时，AppKit 会自动挑第一个控件")
+        XCTAssertEqual(initial.frame.size, .zero)
+    }
+
     func testEverySceneFitsSmallScreens() async throws {
         for scene in Scene.allCases {
             for scheme in [ColorScheme.light, .dark] {
