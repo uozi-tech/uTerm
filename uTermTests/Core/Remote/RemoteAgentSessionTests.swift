@@ -259,7 +259,7 @@ final class RemoteAgentSessionTests: XCTestCase {
         XCTAssertFalse(code.canChat(with: .claude), "还没接上")
         await code.connectChats()
         XCTAssertTrue(code.canChat(with: .claude))
-        XCTAssertFalse(code.canChat(with: .antigravity))
+        XCTAssertTrue(code.canChat(with: .antigravity), "那台 Mac 的 `agentd` 有什么能力，这边知道")
         let listed = await reached { !history.files.isEmpty && !history.isListing }
         XCTAssertTrue(listed)
         let file = try XCTUnwrap(history.files.first)

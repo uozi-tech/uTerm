@@ -76,7 +76,27 @@ final class CodeTabChatTests: XCTestCase {
         let (ssh, _) = await makeCode([session("a")], chat: false)
         XCTAssertFalse(ssh.canChat(with: .claude))
         isBundled = true
-        XCTAssertFalse(code.canChat(with: .antigravity), "它还在终端里跑")
+        XCTAssertFalse(code.canChat(with: .antigravity), "还没连上，不知道 `agentd` 认不认它")
+    }
+
+    /// Antigravity：`agentd` 认得才不进终端；不能派任务。旧的一份照旧在终端里。
+    func testAntigravityNeedsAnAgentdThatKnowsIt() async throws {
+        let (code, _) = await makeCode([])
+        await code.connectChats()
+        XCTAssertNil(code.startNewSession(tool: .antigravity, in: Self.shop))
+        XCTAssertTrue(terminals.isEmpty)
+        let chat = try XCTUnwrap(code.chats.first)
+        XCTAssertTrue(chat.send("你好"))
+        await waitFor("发话") { self.agentd.methods.contains("turn.send") }
+        XCTAssertEqual(agentd.params("session.new")?["provider"] as? String, "antigravity")
+        XCTAssertEqual(agentd.params("session.new")?["dispatch"] as? Bool, false)
+
+        agentd.capabilities = [AgentdWire.hostToolsCapability]
+        agentd.disconnect()
+        await waitFor("断开") { chat.isEnded }
+        await code.reconnectChats()
+        XCTAssertFalse(code.canChat(with: .antigravity))
+        XCTAssertTrue(code.canChat(with: .claude))
     }
 
     func testNewSessionNeedsNoTerminal() async throws {

@@ -233,6 +233,11 @@ nonisolated struct AgentdBotSession: Equatable, Sendable {
     }
 }
 
+extension AgentHistoryTool {
+    /// 会话能不能派任务：要能给它加上派活的工具。
+    nonisolated var canDispatch: Bool { self != .antigravity }
+}
+
 /// 主会话派给别的会话做的一件事。
 nonisolated struct AgentdTask: Equatable, Sendable, Identifiable {
     nonisolated enum Status: String, Sendable {

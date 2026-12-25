@@ -3,7 +3,9 @@
 这台 Mac 上的 Claude Code、Codex 会话不经终端：由常驻的执行程序 `agentd` 跑着，uTerm 收结构化的消息，用和历史记录同一套画法显示，
 审批用和 bot 同一张卡片。会话还能把活派给别的会话（另一种工具、另一个模型）。
 
-包里要带着 `agentd`。没带的构建、Antigravity、SSH 主机照旧在终端里跑。iPhone 和控制着这台 Mac 的另一台 Mac 用的也是这台 Mac 上的
+包里要带着 `agentd`。没带的构建、SSH 主机照旧在终端里跑。
+Antigravity 只有普通会话：不能派任务、不能当 bot，`agentd` 要有 `antigravity` 这项能力（`AgentdHost.runs`），没有就照旧在终端里。
+iPhone 和控制着这台 Mac 的另一台 Mac 用的也是这台 Mac 上的
 `agentd`，见「远程」。
 
 ## 界面
@@ -69,7 +71,7 @@ make build
 
 | 请求 | 参数 |
 |---|---|
-| `session.new` / `session.resume` | `provider`、`directory`、`model?`、`approvalMode`、`dispatch`（一律 `true`）；续接另带 `nativeSessionId`；bot 另带 `tag`、`instructions`、`hostTools`、`onlyHostMcpServers`（见 [`bots.md`](bots.md)） |
+| `session.new` / `session.resume` | `provider`、`directory`、`model?`、`approvalMode`、`dispatch`（Antigravity 为 `false`）；续接另带 `nativeSessionId`；bot 另带 `tag`、`instructions`、`hostTools`、`onlyHostMcpServers`（见 [`bots.md`](bots.md)） |
 | `session.list` / `session.get` / `session.close` | 后两个带 `sessionId` |
 | `models.list` | `provider` |
 | `turn.send` | `sessionId`、`prompt`、`model`、`approvalMode`（任务不带） |
@@ -94,7 +96,7 @@ make build
 
 - **从记录续接之前**：先占住（`AgentSessionWriters.claim`），再查：这个 Code 里跑着的终端、从 Code 挪去终端窗口的、
   Claude Code 自己登记着在跑的（`~/.claude/sessions`，旧版控制台和别的终端 App 里的都在）、命令行里带着这个会话 ID 的
-  `claude` / `codex` 进程。有一处就不发，给一句说明，字留在输入框里。
+  `claude` / `codex` / `agy` 进程。有一处就不发，给一句说明，字留在输入框里。
 - **在终端里继续之前**（旧版手机请 Mac 继续、重新开始）：在 `agentd` 里的就切到它那里，说一句。
 - **认不出的**：在别的终端 App 里直接敲 `codex` 新开、还没退出的会话（Codex 不登记在跑的会话，命令行里也没有 ID）；
   反过来，用户在别的终端 App 里自己敲命令续接正在跑的会话，uTerm 也拦不住。

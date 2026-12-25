@@ -86,7 +86,7 @@ final class AgentdClient {
     private var waiting: [String: CheckedContinuation<AgentdWire.Reply, any Error>] = [:]
     private var readyWaiter: CheckedContinuation<Void, any Error>?
     private var isReady = false
-    private var capabilities: Set<String> = []
+    private(set) var capabilities: Set<String> = []
     private var end: AgentdWire.Failure?
     private var nextID = 0
 

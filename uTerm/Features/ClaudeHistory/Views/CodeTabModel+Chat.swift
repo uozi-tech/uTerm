@@ -3,9 +3,6 @@ import Foundation
 /// Code 标签页里不进终端的会话怎么跑：由常驻的 `agentd` 跑着（`AgentdHost`），几个标签页看的是同一批。
 /// 本机的 Code，和控制着的另一台 Mac 的 Code（`remote`，那台 Mac 上的 `agentd`）有；SSH 主机的没有。
 struct CodeTabChatHost {
-    /// 能这样跑的编码工具。
-    static let tools: Set<AgentHistoryTool> = [.claude, .codex]
-
     /// 包里带着执行程序。
     var isAvailable: @MainActor () -> Bool
     var host: AgentdHost
@@ -65,7 +62,7 @@ extension CodeTabModel {
         return chatHost.host
     }
 
-    func canChat(with tool: AgentHistoryTool) -> Bool { agentd != nil && CodeTabChatHost.tools.contains(tool) }
+    func canChat(with tool: AgentHistoryTool) -> Bool { agentd?.runs(tool) ?? false }
 
     /// 经 `agentd` 跑的全部会话，含派出的任务。
     var chats: [AgentdSession] { agentd?.sessions ?? [] }

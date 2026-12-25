@@ -188,7 +188,7 @@ final class AgentdSession: Identifiable {
             session = remoteID
         } else {
             var params: [String: Any] = ["provider": tool.rawValue, "directory": directory,
-                                         "approvalMode": approvalMode.rawValue, "dispatch": true]
+                                         "approvalMode": approvalMode.rawValue, "dispatch": tool.canDispatch]
             if let model { params["model"] = model }
             if let nativeSessionID { params["nativeSessionId"] = nativeSessionID }
             if let bot { params.merge(bot.parameters(for: tool)) { $1 } }

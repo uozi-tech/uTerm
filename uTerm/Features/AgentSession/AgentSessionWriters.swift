@@ -37,11 +37,11 @@ final class AgentSessionWriters {
         return !terminal.codeCommandHasEnded
     }
 
-    /// 找这台 Mac 上命令行里带着这个会话 ID 的编码工具进程（`claude --resume <ID>`、`codex resume <ID>`，不管在哪个终端里开的）。
+    /// 找这台 Mac 上命令行里带着这个会话 ID 的编码工具进程（`claude --resume <ID>`、`codex resume <ID>`、`agy --conversation <ID>`，不管在哪个终端里开的）。
     /// 只认 UUID，拼进命令是安全的；`ps` 自己和这条命令的 shell 不算。
     nonisolated static func processCheckCommand(sessionID: String) -> String? {
         guard UUID(uuidString: sessionID) != nil else { return nil }
-        return "/bin/ps -axo command= | /usr/bin/grep -i -F -- '\(sessionID)' | /usr/bin/grep -E '(^|/)(claude|codex)( |$)' | /usr/bin/grep -v -E '(^|/)(grep|sh|zsh|bash) ' | /usr/bin/head -n 1"
+        return "/bin/ps -axo command= | /usr/bin/grep -i -F -- '\(sessionID)' | /usr/bin/grep -E '(^|/)(claude|codex|agy)( |$)' | /usr/bin/grep -v -E '(^|/)(grep|sh|zsh|bash) ' | /usr/bin/head -n 1"
     }
 }
 

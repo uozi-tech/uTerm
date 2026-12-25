@@ -5,7 +5,7 @@ import SwiftUI
 extension ClaudeHistoryTab {
     var agentLink: AgentdRemoteLink? { remoteMac?.agentLink }
 
-    func canChat(with tool: AgentHistoryTool) -> Bool { agentLink?.isAvailable == true && [.claude, .codex].contains(tool) }
+    func canChat(with tool: AgentHistoryTool) -> Bool { agentLink?.isAvailable == true && agentLink?.host.runs(tool) == true }
 
     /// 那台 Mac 连着。
     var canReachChats: Bool { remoteMac?.state == .connected }

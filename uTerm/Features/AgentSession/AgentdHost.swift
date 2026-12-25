@@ -12,6 +12,8 @@ final class AgentdHost {
 
     /// 按出现的先后。派出的任务也在里面（`AgentdSession.task` 不为 nil）。
     private(set) var sessions: [AgentdSession] = []
+    /// 连着的（断开了是最近连过的）那一份 `agentd` 有哪些后加的能力。
+    private(set) var capabilities: Set<String> = []
     private(set) var models: [AgentHistoryTool: [AgentdModel]] = [:]
     /// 有会话写了新记录（知道了会话 ID、一轮结束）就加一：历史列表据此重列。
     private(set) var recordRevision = 0
@@ -36,6 +38,14 @@ final class AgentdHost {
     }
 
     // MARK: 会话
+
+    /// 这种工具的会话能不能由 `agentd` 跑。Antigravity 是后加的：旧的一份不认，照旧在终端里。
+    func runs(_ tool: AgentHistoryTool) -> Bool {
+        switch tool {
+        case .claude, .codex: true
+        case .antigravity: capabilities.contains(tool.rawValue)
+        }
+    }
 
     func makeSession(tool: AgentHistoryTool, directory: String, title: String? = nil, resuming: String? = nil,
                      paging: (any AgentTranscriptPaging)? = nil, bot: AgentdBotSession? = nil) -> AgentdSession {
@@ -133,6 +143,7 @@ final class AgentdHost {
             } catch AgentdWire.Failure.rejected {}
         }
         self.client = client
+        capabilities = client.capabilities
         reconcile(states)
         let missed = early ?? []
         early = nil
