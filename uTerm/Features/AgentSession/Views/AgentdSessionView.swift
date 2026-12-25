@@ -112,6 +112,7 @@ struct AgentdSessionView: View {
 }
 
 /// 一份历史记录下面的输入框：说一句就接着这个会话往下聊，不用先点「继续」。
+/// 换一份记录只把内容清掉，输入框接着用：整个重建要多占主线程约 10 毫秒，正好在点列表的那一下上。
 struct AgentRecordComposer: View {
     let code: CodeTabModel
     let file: AgentHistorySessionFile
@@ -119,19 +120,29 @@ struct AgentRecordComposer: View {
     @State private var draft = ""
     @State private var model: String?
     @State private var approvalMode = AgentdApprovalMode.ask
-    @State private var isSending = false
+    /// 正在发的那一句是哪份记录的；换了记录就不等它了。
+    @State private var sendingPath: String?
 
     var body: some View {
         AgentdComposer(tool: file.tool, code: code, text: $draft, model: $model, approvalMode: $approvalMode,
-                       canSend: !isSending, canStop: false, onSend: send, onStop: {})
+                       canSend: sendingPath == nil, canStop: false, onSend: send, onStop: {})
+            .onChange(of: file.path) {
+                draft = ""
+                model = nil
+                approvalMode = .ask
+                sendingPath = nil
+            }
     }
 
     private func send() {
         let prompt = draft
-        isSending = true
+        sendingPath = file.path
         Task {
-            if await code.continueRecord(file, prompt: prompt, model: model, approvalMode: approvalMode) { draft = "" }
-            isSending = false
+            let isAccepted = await code.continueRecord(file, prompt: prompt, model: model, approvalMode: approvalMode)
+            // 等的这一会儿换到了别的记录：输入框里已经是那边的字。
+            guard sendingPath == file.path else { return }
+            if isAccepted { draft = "" }
+            sendingPath = nil
         }
     }
 }

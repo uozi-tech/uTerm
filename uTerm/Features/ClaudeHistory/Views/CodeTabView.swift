@@ -255,7 +255,7 @@ private struct CodeTabBrowser<Terminal: View>: View {
                     .environment(\.agentHistoryContinuesInline, code.continuesInline)
                 // 直接输入就能续接。看着子代理的记录时没有（那是只读的）。
                 if let file = history.selectedFile, history.subagentStack.isEmpty, code.continuesInline(file) {
-                    AgentRecordComposer(code: code, file: file).id(file.path)
+                    AgentRecordComposer(code: code, file: file)
                 }
             }
         case .console(let id):

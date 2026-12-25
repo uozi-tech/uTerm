@@ -104,4 +104,6 @@ make build
 - `AgentdWireTests`、`AgentdSessionTests`、`CodeTabChatTests`：真 socket 接假的 `agentd`（`FakeAgentd`），不花额度。
 - `AgentdLiveTests`：经辅助程序拉起包里的 `agentd`，跑真的 Claude Code / Codex。默认跳过，
   `TEST_RUNNER_UTERM_AGENTD_LIVE=claude`（或 `codex`）打开，会花少量额度。
+- `CodeTabClickCostTests`：换记录不重建输入框；`TEST_RUNNER_CODE_CLICK_COST=1` 时在一千七百份假历史上量各种点击占主线程多久（按 CPU 时间算，
+  机器忙的时候也比得了）。
 - 画廊「Code 窗口/本机_…」：记录直接续接、主会话与任务、提问、断开。
