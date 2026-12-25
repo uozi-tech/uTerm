@@ -58,10 +58,10 @@ struct RemoteGroupInviteSheet: View {
     var body: some View {
         VStack(spacing: 14) {
             Text(RemoteDeviceGroupCopy.inviteTitle)
-                .font(.system(size: 15, weight: .semibold)).foregroundStyle(UD.text)
+                .udTextStyle(.section).foregroundStyle(UD.text)
             PairingQRCode(text: invitation.url.absoluteString)
             Text(RemoteDeviceGroupCopy.inviteCaption(minutes: Int(RemoteGroupInvitation.lifetime / 60)))
-                .font(.system(size: 12)).foregroundStyle(UD.text2)
+                .udTextStyle(.note).foregroundStyle(UD.text2)
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
             if invitation.relay == nil {
@@ -94,13 +94,13 @@ struct RemoteGroupInvitePasteSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text(RemoteDeviceGroupCopy.pasteInviteTitle)
-                .font(.system(size: 15, weight: .semibold)).foregroundStyle(UD.text)
+                .udTextStyle(.section).foregroundStyle(UD.text)
             UDTextField(placeholder: "uterm://join?…", text: $text)
             if !text.isEmpty, invitation == nil {
                 SettingsInlineNote(tone: .warning, text: RemoteDeviceGroupCopy.invalidInvite)
             } else {
                 Text(RemoteDeviceGroupCopy.pasteInviteHint)
-                    .font(.system(size: 12)).foregroundStyle(UD.text3)
+                    .udTextStyle(.note).foregroundStyle(UD.text3)
                     .fixedSize(horizontal: false, vertical: true)
             }
             HStack {

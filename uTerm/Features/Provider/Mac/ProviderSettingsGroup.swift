@@ -41,7 +41,6 @@ private struct ProviderSettingsContent: View {
                 accountRow(account)
                 if let problem = directory.problems[account.id] {
                     SettingsInlineNote(tone: .warning, text: problem)
-                        .settingsDivider(inset: nil)
                 }
             }
             SettingsRow(label: String(localized: "控制前验证本机"),
@@ -135,7 +134,6 @@ private struct ProviderSettingsContent: View {
         case .failed(let message):
             addRow
             SettingsInlineNote(tone: .danger, text: message)
-                .settingsDivider(inset: nil)
         }
     }
 
@@ -165,7 +163,7 @@ private struct ProviderSettingsContent: View {
         SettingsCenteredBlock(caption: ProviderCopy.trustNotice) {
             VStack(spacing: 12) {
                 Text("添加 Provider「\(host)」？")
-                    .font(.system(size: 13, weight: .semibold))
+                    .udTextStyle(.emphasis)
                     .foregroundStyle(UD.text)
                     .multilineTextAlignment(.center)
                     .textSelection(.enabled)

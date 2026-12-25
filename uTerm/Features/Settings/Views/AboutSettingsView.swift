@@ -17,7 +17,7 @@ struct AboutSettingsView: View {
                 VStack(spacing: 8) {
                     wordmark
                     Text(Self.versionString)
-                        .font(.system(size: 12, design: .monospaced))
+                        .udTextStyle(.code)
                         .foregroundStyle(UD.text3)
                 }
             }
@@ -25,7 +25,7 @@ struct AboutSettingsView: View {
             VStack {
                 Spacer()
                 Text(Self.copyrightString)
-                    .font(.system(size: 11))
+                    .udTextStyle(.label)
                     .foregroundStyle(UD.text3.opacity(0.7))
                     .padding(.bottom, 24)
             }

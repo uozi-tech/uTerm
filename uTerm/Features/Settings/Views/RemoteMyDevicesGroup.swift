@@ -139,7 +139,7 @@ struct RemoteMyDevicesGroup: View {
                                   ?? RemoteDeviceGroupCopy.codeCaption(attemptsLeft: attemptsLeft)) {
                 VStack(spacing: 10) {
                     Text(RemoteDeviceGroupCopy.codeTitle)
-                        .font(.system(size: 13, weight: .semibold)).foregroundStyle(UD.text)
+                        .udTextStyle(.emphasis).foregroundStyle(UD.text)
                     Text(RemotePairingCode.grouped(code))
                         .font(.system(size: 34, weight: .semibold, design: .monospaced))
                         .foregroundStyle(UD.text)
@@ -147,16 +147,14 @@ struct RemoteMyDevicesGroup: View {
                     UDButton(title: String(localized: "取消", comment: "取消操作的按钮"), style: .secondary) { model.cancelJoin() }
                 }
             }
-            .settingsDivider(inset: nil)
         case .failed(let reason):
             SettingsCenteredBlock(caption: reason) {
                 VStack(spacing: 10) {
                     Text(RemoteDeviceGroupCopy.failedTitle)
-                        .font(.system(size: 13, weight: .semibold)).foregroundStyle(UD.text)
+                        .udTextStyle(.emphasis).foregroundStyle(UD.text)
                     UDButton(title: String(localized: "好", comment: "确认提示的按钮（OK）"), style: .secondary) { model.cancelJoin() }
                 }
             }
-            .settingsDivider(inset: nil)
         case .joined, nil:
             EmptyView()
         }
@@ -209,14 +207,14 @@ struct RemoteGroupRemoveSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             Text(RemoteDeviceGroupCopy.removeTitle(plan.target))
-                .font(.system(size: 15, weight: .semibold)).foregroundStyle(UD.text)
+                .udTextStyle(.section).foregroundStyle(UD.text)
             Text(RemoteDeviceGroupCopy.removeMessage + RemoteDeviceGroupCopy.removeRevokesMacs)
-                .font(.system(size: 12)).foregroundStyle(UD.text2)
+                .udTextStyle(.note).foregroundStyle(UD.text2)
                 .fixedSize(horizontal: false, vertical: true)
             if !plan.cascade.isEmpty {
                 VStack(alignment: .leading, spacing: 8) {
                     Text(RemoteDeviceGroupCopy.cascadeHeader)
-                        .font(.system(size: 12)).foregroundStyle(UD.text2)
+                        .udTextStyle(.note).foregroundStyle(UD.text2)
                     ForEach(plan.cascade) { device in
                         UDCheckbox(device.name, isOn: $plan[included: device.id])
                     }

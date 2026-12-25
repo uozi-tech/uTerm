@@ -37,13 +37,11 @@ struct RemoteInternetGroup: View {
                 relayRow
                 if server.relayConfig == nil, showsAgentPrompt {
                     RemoteRelayAgentPromptBlock(purpose: .deploy)
-                        .settingsDivider(inset: nil)
                 }
                 if showsRelayCode, let url = server.relayConfig?.url {
                     SettingsCenteredBlock(caption: String(localized: "配置含成员密钥，仅供自己的设备扫描。")) {
                         PairingQRCode(text: url.absoluteString)
                     }
-                    .settingsDivider(inset: nil)
                 }
                 if let config = server.relayConfig {
                     relayManagementRows(config)
@@ -184,7 +182,6 @@ struct RemoteInternetGroup: View {
             }
             if managedHost == nil, showsAgentPrompt {
                 RemoteRelayAgentPromptBlock(purpose: .update)
-                    .settingsDivider(inset: nil)
             }
         }
         if let note = RemoteControlPresentation.relayUpdateNote(manager.updatePhase) {
