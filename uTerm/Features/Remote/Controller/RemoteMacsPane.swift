@@ -389,7 +389,7 @@ private struct RemoteMacDetailPanel: View {
                 if let sharing {
                     RemoteSharedFoldersSection(mac: mac, store: sharing).padding(.top, 22)
                 }
-                if mac.source == .paired {
+                if mac.source == .paired, mac.endpoint != nil || connectedClient?.path == .localNetwork {
                     RemoteScreenBridgeSection(mac: mac, client: connectedClient).padding(.top, 22)
                 }
                 if mac.isOnline || connectedClient != nil {

@@ -18,8 +18,61 @@ nonisolated protocol RemoteScreenBridgeRelayTapping: AnyObject, Sendable {
     func letGo()
 }
 
-/// 全时跨屏 KVM 源端低延迟指针 / 键鼠中继（零通用控制依赖，含修饰键跟踪与 ⌃⌥⌘Esc 紧急召回）。
+/// 全时跨屏 KVM 源端低延迟指针 / 键鼠中继（零通用控制依赖，含修饰键跟踪与 ⌃⌥⌘Esc / Delete 紧急召回）。
 nonisolated final class RemoteScreenBridgeEventTap: RemoteScreenBridgeRelayTapping, @unchecked Sendable {
+    static let emergencyInterruptKeyCodes: Set<UInt16> = [0x35, 0x33, 0x75]
+    /// 跨屏拖窗期间，隐藏硬件光标相对停泊点漂移达到此距离（点）时重新钉回停泊点，防止重新踩入 Dock 1 pt 热边。
+    static let dragHoldRepinDrift: CGFloat = 12
+
+    private nonisolated(unsafe) static let dragRetreatSource: CGEventSource? = {
+        let source = CGEventSource(stateID: .hidSystemState)
+        source?.userData = RemoteInjectedEvent.screenBridgeDragRetreatTag
+        source?.localEventsSuppressionInterval = 0
+        return source
+    }()
+
+    /// 向本机 WindowServer / WindowManager 补发两步带同组 `mouseEventNumber` 的内缩 `leftMouseDragged` 帧，
+    /// 立即退出边缘 20 pt / 60 pt 分屏热区与 0.75 s 换桌面驻留计时器，并把速度窗口重置为向内。
+    static func postDragRetreat(
+        from start: CGPoint,
+        to target: CGPoint,
+        mouseEventNumber: Int64?,
+        post: (CGEvent) -> Void = { $0.post(tap: .cghidEventTap) }
+    ) {
+        let dxTotal = target.x - start.x
+        let dyTotal = target.y - start.y
+        guard hypot(dxTotal, dyTotal) >= 0.5 else { return }
+        let mid = CGPoint(x: start.x + dxTotal * 0.5, y: start.y + dyTotal * 0.5)
+        var previous = start
+        for point in [mid, target] {
+            guard let drag = CGEvent(
+                mouseEventSource: dragRetreatSource,
+                mouseType: .leftMouseDragged,
+                mouseCursorPosition: point,
+                mouseButton: .left
+            ) else { continue }
+            let dx = Double(point.x - previous.x)
+            let dy = Double(point.y - previous.y)
+            previous = point
+            drag.flags = []
+            drag.setIntegerValueField(.eventSourceUserData, value: RemoteInjectedEvent.screenBridgeDragRetreatTag)
+            drag.setIntegerValueField(.mouseEventClickState, value: 1)
+            drag.setDoubleValueField(.mouseEventDeltaX, value: dx)
+            drag.setDoubleValueField(.mouseEventDeltaY, value: dy)
+            drag.setIntegerValueField(.mouseEventDeltaX, value: Int64(dx.rounded()))
+            drag.setIntegerValueField(.mouseEventDeltaY, value: Int64(dy.rounded()))
+            if let mouseEventNumber {
+                drag.setIntegerValueField(.mouseEventNumber, value: mouseEventNumber)
+            }
+            post(drag)
+        }
+    }
+
+    static func isEmergencyInterrupt(keyCode: UInt16, flags: CGEventFlags) -> Bool {
+        emergencyInterruptKeyCodes.contains(keyCode)
+            && flags.isSuperset(of: [.maskControl, .maskAlternate, .maskCommand])
+            && !flags.contains(.maskShift)
+    }
     /// 跟踪在 `.cghidEventTap`（`.headInsertEventTap`）被吞掉的修饰键，确保 `⌘C`/`⌘V`/`⌃Space` 等组合键完整保留修饰位。
     fileprivate nonisolated struct RelayModifierTracker: Sendable {
         static let allModifierKeyCodes: [UInt16] = [
@@ -103,16 +156,18 @@ nonisolated final class RemoteScreenBridgeEventTap: RemoteScreenBridgeRelayTappi
         let scope: RemoteScreenBridgeEventTap.Scope
         let onEvent: @Sendable (RemoteScreenBridgePointerEvent) -> Void
         let onEscape: @Sendable () -> Void
+        let repinCursor: @Sendable (CGPoint) -> Void
         let lock = OSAllocatedUnfairLock(initialState: State())
         let createdFlag = OSAllocatedUnfairLock(initialState: false)
         let readySemaphore = DispatchSemaphore(value: 0)
         let exitSemaphore = DispatchSemaphore(value: 0)
 
         init(scope: RemoteScreenBridgeEventTap.Scope, onEvent: @escaping @Sendable (RemoteScreenBridgePointerEvent) -> Void,
-             onEscape: @escaping @Sendable () -> Void) {
+             onEscape: @escaping @Sendable () -> Void, repinCursor: @escaping @Sendable (CGPoint) -> Void) {
             self.scope = scope
             self.onEvent = onEvent
             self.onEscape = onEscape
+            self.repinCursor = repinCursor
         }
     }
 
@@ -122,13 +177,15 @@ nonisolated final class RemoteScreenBridgeEventTap: RemoteScreenBridgeRelayTappi
     enum Scope: Sendable {
         /// 全部键鼠都归对端。
         case everything
-        /// 只截按住左键的移动：窗口已经过去了，真指针要停在本机，按键、松手仍归本机。
-        case leftDrag
+        /// 只截按住左键的移动：窗口已经过去了，真指针要停在本机 `heldAt`；`heldAt` 非空时顺带把松手位置钉在 `heldAt`。
+        case leftDrag(heldAt: CGPoint? = nil)
 
         var mask: CGEventMask {
             let types: [UInt32] = switch self {
-            case .leftDrag:
-                [CGEventType.leftMouseDragged.rawValue]
+            case .leftDrag(let heldAt):
+                heldAt == nil
+                    ? [CGEventType.leftMouseDragged.rawValue]
+                    : [CGEventType.leftMouseDragged.rawValue, CGEventType.leftMouseUp.rawValue]
             case .everything:
                 [CGEventType.mouseMoved, .leftMouseDown, .leftMouseUp, .leftMouseDragged, .rightMouseDown, .rightMouseUp,
                  .rightMouseDragged, .otherMouseDown, .otherMouseUp, .otherMouseDragged, .scrollWheel, .keyDown, .keyUp,
@@ -140,8 +197,9 @@ nonisolated final class RemoteScreenBridgeEventTap: RemoteScreenBridgeRelayTappi
 
     /// 两个回调都在 tap 线程上调。
     init(scope: Scope = .everything, onEvent: @escaping @Sendable (RemoteScreenBridgePointerEvent) -> Void,
-         onEscape: @escaping @Sendable () -> Void) {
-        self.context = TapContext(scope: scope, onEvent: onEvent, onEscape: onEscape)
+         onEscape: @escaping @Sendable () -> Void,
+         repinCursor: @escaping @Sendable (CGPoint) -> Void = { RemoteScreenBridgeCursor.warp(toGlobalCG: $0) }) {
+        self.context = TapContext(scope: scope, onEvent: onEvent, onEscape: onEscape, repinCursor: repinCursor)
     }
 
     func start() -> Bool {
@@ -288,9 +346,22 @@ private extension RemoteScreenBridgeEventTap.TapContext {
             if dx != 0 || dy != 0 {
                 ctx.onEvent(RemoteScreenBridgePointerEvent(kind: .move, deltaX: dx, deltaY: dy, modifiersRaw: mods))
             }
+            if case .leftDrag(let heldAt?) = ctx.scope, type == .leftMouseDragged,
+               hypot(event.location.x - heldAt.x, event.location.y - heldAt.y) >= RemoteScreenBridgeEventTap.dragHoldRepinDrift {
+                ctx.repinCursor(heldAt)
+            }
             return true
 
         case .leftMouseDown, .leftMouseUp, .rightMouseDown, .rightMouseUp, .otherMouseDown, .otherMouseUp:
+            if case .leftDrag(let heldAt?) = ctx.scope, type == .leftMouseUp {
+                event.location = heldAt
+                event.setDoubleValueField(.mouseEventDeltaX, value: 0)
+                event.setDoubleValueField(.mouseEventDeltaY, value: 0)
+                event.setIntegerValueField(.mouseEventDeltaX, value: 0)
+                event.setIntegerValueField(.mouseEventDeltaY, value: 0)
+                ctx.repinCursor(heldAt)
+                return false
+            }
             let mods = ctx.lock.withLock { $0.modifierTracker.effectiveFlags(rawFlags: rawFlags).rawValue }
             let button: UInt8
             let down: Bool
@@ -333,13 +404,16 @@ private extension RemoteScreenBridgeEventTap.TapContext {
         case .keyDown, .keyUp:
             let code = UInt16(clamping: event.getIntegerValueField(.keyboardEventKeycode))
             let flags = ctx.lock.withLock { $0.modifierTracker.effectiveFlags(rawFlags: rawFlags) }
-            // 紧急召回热键 `⌃⌥⌘Esc`：立刻释放跨屏 KVM 回到本机。
-            let requiredEscape: CGEventFlags = [.maskControl, .maskAlternate, .maskCommand]
-            if code == 0x35, flags.isSuperset(of: requiredEscape), !flags.contains(.maskShift) {
-                if type == .keyDown, event.getIntegerValueField(.keyboardEventAutorepeat) == 0 {
-                    // 这一下起就不再吞：主线程正忙时用户也能马上拿回键鼠。
-                    ctx.lock.withLock { $0.stopped = true }
-                    ctx.onEscape()
+            // 紧急召回热键 `⌃⌥⌘Esc` / `⌃⌥⌘Delete` / `⌃⌥⌘ForwardDelete`：立刻释放跨屏 KVM 回到本机。
+            if RemoteScreenBridgeEventTap.isEmergencyInterrupt(keyCode: code, flags: flags) {
+                if type == .keyDown {
+                    // 这一下起就不再吞：主线程正忙时用户也能马上拿回键鼠，且至多触发一次。
+                    let shouldFire = ctx.lock.withLock { state -> Bool in
+                        guard !state.stopped else { return false }
+                        state.stopped = true
+                        return true
+                    }
+                    if shouldFire { ctx.onEscape() }
                 }
                 return true
             }
@@ -541,6 +615,7 @@ nonisolated final class RemoteScreenBridgeRelayInjector: RemoteScreenBridgeRelay
         // 投递的鼠标事件自己带着位置，指针跟着走。不再逐事件 `CGWarpMouseCursorPosition`：它要等 WindowServer，
         // 2026-12-22 实测偶尔一次 4–11 ms，120 Hz 屏上就是掉帧。
         case .move:
+            guard event.deltaX != 0 || event.deltaY != 0 else { return }
             postMove(event, flags: flags)
         case .button:
             if event.down {

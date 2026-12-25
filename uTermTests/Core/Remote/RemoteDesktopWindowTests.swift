@@ -1591,6 +1591,31 @@ final class RemoteDesktopWindowTests: XCTestCase {
         XCTAssertEqual(try RemoteJSON.decode(RemoteDesktopGeometryUpdate.self, from: RemoteJSON.encode(update)), update)
     }
 
+    func test_valid_title_buttons_rejects_negative_and_out_of_bounds_coordinates() {
+        let normal = [
+            CGRect(x: 14, y: 10, width: 12, height: 12),
+            CGRect(x: 34, y: 10, width: 12, height: 12),
+            CGRect(x: 54, y: 10, width: 12, height: 12),
+        ]
+        XCTAssertEqual(RemoteDesktopWindows.validTitleButtons(normal, isFullScreen: false, windowSize: CGSize(width: 860, height: 644)), normal)
+        XCTAssertNil(RemoteDesktopWindows.validTitleButtons(normal, isFullScreen: true, windowSize: CGSize(width: 860, height: 644)))
+
+        // 2026-12-24 录屏实测：屏外停泊窗与屏内子浮层失配产生 `(-3213, 527)` 异常红绿灯坐标
+        let bogusParked = [
+            CGRect(x: -3213, y: 527, width: 12, height: 12),
+            CGRect(x: -3193, y: 527, width: 12, height: 12),
+            CGRect(x: -3173, y: 527, width: 12, height: 12),
+        ]
+        XCTAssertNil(RemoteDesktopWindows.validTitleButtons(bogusParked, isFullScreen: false, windowSize: CGSize(width: 860, height: 644)))
+
+        let tooFarDown = [
+            CGRect(x: 14, y: 200, width: 12, height: 12),
+            CGRect(x: 34, y: 200, width: 12, height: 12),
+            CGRect(x: 54, y: 200, width: 12, height: 12),
+        ]
+        XCTAssertNil(RemoteDesktopWindows.validTitleButtons(tooFarDown, isFullScreen: false, windowSize: CGSize(width: 860, height: 644)))
+    }
+
     // MARK: - 夹具
 
     private func waitUntil(_ timeout: TimeInterval = 5, _ condition: () async -> Bool) async -> Bool {

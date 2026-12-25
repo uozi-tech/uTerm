@@ -122,9 +122,23 @@ nonisolated enum RemoteFeature {
     /// 只在自定义地址的握手中声明，防止误连普通配对入口。
     static let customAddress = "custom-address"
 
-    /// Ponte / VPN 只需转发一个固定 TCP 端口，不能假设对端也能访问本机的临时 UDP 端口。
+    /// 仅在雷电 / RDMA 或局域网（以太网 / Wi-Fi）直连上启用的跨屏能力；
+    /// 公网中继、STUN 直连与自定义地址均不声明、不协商。
+    static let localNetworkOnlyScreenBridgeFeatures: Set<String> = [
+        screenBridge,
+        clipboardSync,
+        screenBridgeFiles,
+        screenBridgeGestures,
+    ]
+
+    static func strippingNonLocalScreenBridgeFeatures(_ features: [String]) -> [String] {
+        features.filter { !localNetworkOnlyScreenBridgeFeatures.contains($0) }
+    }
+
+    /// Ponte / VPN 只需转发一个固定 TCP 端口，不能假设对端也能访问本机的临时 UDP 端口；
+    /// 自定义地址同样不启用跨屏能力。
     static func customAddressFeatures(_ features: [String]) -> [String] {
-        features.filter { $0 != lanMediaDatagrams } + [customAddress]
+        strippingNonLocalScreenBridgeFeatures(features).filter { $0 != lanMediaDatagrams } + [customAddress]
     }
 
     /// 手机会定时 ping：Mac 可以放心断开长时间无声的手机。不声明这一项的老手机在空闲时不发任何东西，不能断。

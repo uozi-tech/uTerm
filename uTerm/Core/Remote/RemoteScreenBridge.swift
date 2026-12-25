@@ -1,6 +1,7 @@
 #if os(macOS)
 import AppKit
 import CoreGraphics
+import Darwin
 import Foundation
 import Observation
 
@@ -423,6 +424,16 @@ nonisolated enum RemoteScreenBridgeGeometry {
     static let commitEdgePushPoints: CGFloat = 48
     /// 松手提交后在目标屏接缝内侧留出的舒适边距（点）。
     static let landingInset: CGFloat = 12
+    /// 接缝两端避让死区（点）：避开 macOS 四角触发角（Hot Corners）、程序坞与 WindowManager 贴边分屏角区。
+    static let seamCornerGuard: CGFloat = 20
+    /// macOS WindowManager 窗口拖拽贴边分屏的边缘软热区宽度（点）。
+    static let windowTilingSoftHotzoneSize: CGFloat = 20
+    /// macOS WindowManager 快速甩窗分屏（fling-to-tile）的内缩安全距离（点）。
+    static let windowTilingFlingInset: CGFloat = 60
+    /// 跨屏拖拽中继按住左键时源屏内缩停泊距离（点），严格避开 WindowManager 60 pt 甩窗分屏与程序坞热区。
+    static let dragHoldClearance: CGFloat = 64
+    /// 键鼠中继停泊在接缝内侧的安全距离（点），避开通用控制 1 pt 热区与 20 pt 边缘软热区。
+    static let relayParkClearance: CGFloat = 24
 
     /// 本机在线物理显示器列表（过滤掉 uTerm 自己建的无头屏 / 窗口舞台 / 扩展虚拟屏）。
     @MainActor
@@ -502,6 +513,24 @@ nonisolated enum RemoteScreenBridgeGeometry {
         -overhang(of: windowFrame, beyond: localScreen, edge: edge)
     }
 
+    /// 指针在垂直于接缝的方向上是否落入两块屏幕的重叠接缝有效段（默认扣除两端 `seamCornerGuard` 触发角死区）。
+    static func isWithinSeamSpan(point: CGPoint,
+                                 localScreen: CGRect,
+                                 peerSize: CGSize,
+                                 edge: RemoteScreenEdge,
+                                 alignmentOffset: Double,
+                                 cornerGuard: CGFloat = seamCornerGuard,
+                                 tolerance: CGFloat = 2) -> Bool {
+        let peer = peerVirtualRect(localScreen: localScreen, peerSize: peerSize,
+                                   edge: edge, alignmentOffset: alignmentOffset)
+        let (coord, lo, hi): (CGFloat, CGFloat, CGFloat) = edge.isHorizontal
+            ? (point.y, max(localScreen.minY, peer.minY), min(localScreen.maxY, peer.maxY))
+            : (point.x, max(localScreen.minX, peer.minX), min(localScreen.maxX, peer.maxX))
+        guard hi > lo else { return false }
+        let inset = cornerGuard > 0 ? min(cornerGuard, max(0, (hi - lo - 40) * 0.5)) : -tolerance
+        return coord >= lo + inset && coord <= hi - inset
+    }
+
     /// 窗口在垂直于接缝的方向上是否与对端屏幕有效接缝段重叠（避免从高度完全错开的盲区误触发）。
     static func overlapsSeamSpan(windowFrame: CGRect, localScreen: CGRect, peerSize: CGSize,
                                  edge: RemoteScreenEdge, alignmentOffset: Double) -> Bool {
@@ -511,12 +540,14 @@ nonisolated enum RemoteScreenBridgeGeometry {
             let lo = max(localScreen.minY, peerInLocal.minY)
             let hi = min(localScreen.maxY, peerInLocal.maxY)
             guard hi > lo else { return false }
-            return windowFrame.maxY > lo + 16 && windowFrame.minY < hi - 16
+            let inset = min(seamCornerGuard, max(0, (hi - lo) * 0.25))
+            return windowFrame.maxY > lo + inset && windowFrame.minY < hi - inset
         } else {
             let lo = max(localScreen.minX, peerInLocal.minX)
             let hi = min(localScreen.maxX, peerInLocal.maxX)
             guard hi > lo else { return false }
-            return windowFrame.maxX > lo + 16 && windowFrame.minX < hi - 16
+            let inset = min(seamCornerGuard, max(0, (hi - lo) * 0.25))
+            return windowFrame.maxX > lo + inset && windowFrame.minX < hi - inset
         }
     }
 
@@ -808,6 +839,136 @@ nonisolated enum RemoteScreenBridgeGeometry {
         }
         return CGPoint(x: x, y: y)
     }
+
+    // MARK: - 接缝防误触闸门（Magic Edge 状态机）
+
+    /// 对齐 macOS 通用控制 Magic Edge 的边缘防误触状态机：
+    /// 区分轻蹭边缘、驻留后轻推、短距反弹再撞与贴边超时抖动，避开四角死区。
+    nonisolated struct MagicEdgeGate: Equatable, Sendable {
+        static let debounceDuration: Duration = .milliseconds(100)
+        static let rejectDuration: Duration = .milliseconds(1000)
+        static let decisivePushThreshold: CGFloat = 4.0
+        static let readyNudgeThreshold: CGFloat = 1.0
+        static let bounceMaxDistance: CGFloat = 24.0
+        static let resetDistance: CGFloat = 24.0
+
+        nonisolated enum Phase: Equatable, Sendable {
+            case idle
+            case entering(edge: RemoteScreenEdge, since: ContinuousClock.Instant, pushed: CGFloat)
+            case bouncingOut(edge: RemoteScreenEdge, enteredAt: ContinuousClock.Instant)
+            case timedOut(edge: RemoteScreenEdge)
+        }
+
+        private(set) var phase: Phase = .idle
+
+        mutating func reset() {
+            phase = .idle
+        }
+
+        mutating func step(mouseCG: CGPoint,
+                           deltaCG: CGPoint,
+                           localScreen: CGRect,
+                           peerSize: CGSize,
+                           edge: RemoteScreenEdge,
+                           alignmentOffset: Double,
+                           now: ContinuousClock.Instant = .now) -> Bool {
+            let inSpan = RemoteScreenBridgeGeometry.isWithinSeamSpan(
+                point: mouseCG, localScreen: localScreen, peerSize: peerSize,
+                edge: edge, alignmentOffset: alignmentOffset,
+                cornerGuard: RemoteScreenBridgeGeometry.seamCornerGuard
+            )
+            let pinned = RemoteScreenBridgeGeometry.isPinnedAtEdge(
+                mouseCG: mouseCG, localScreen: localScreen, edge: edge, tolerance: 1.5
+            )
+            let outward = RemoteScreenBridgeGeometry.outwardDelta(deltaCG: deltaCG, edge: edge)
+            let distFromEdge = -RemoteScreenBridgeGeometry.outwardPush(of: mouseCG, beyond: localScreen, edge: edge)
+
+            switch phase {
+            case .entering(let e, _, _), .bouncingOut(let e, _), .timedOut(let e):
+                if e != edge { phase = .idle }
+            case .idle:
+                break
+            }
+
+            if !inSpan {
+                if distFromEdge > Self.resetDistance { phase = .idle }
+                return false
+            }
+
+            if !pinned {
+                switch phase {
+                case .entering(let e, let since, _):
+                    if now - since <= Self.rejectDuration && distFromEdge <= Self.bounceMaxDistance {
+                        phase = .bouncingOut(edge: e, enteredAt: since)
+                    } else {
+                        phase = .idle
+                    }
+                case .bouncingOut(_, let enteredAt):
+                    if now - enteredAt > Self.rejectDuration || distFromEdge > Self.bounceMaxDistance {
+                        phase = .idle
+                    }
+                case .timedOut:
+                    if distFromEdge > 8 { phase = .idle }
+                case .idle:
+                    break
+                }
+                return false
+            }
+
+            if outward <= 0 {
+                if case .entering(let e, let since, _) = phase, now - since > Self.rejectDuration {
+                    phase = .timedOut(edge: e)
+                }
+                return false
+            }
+
+            switch phase {
+            case .idle:
+                if outward >= Self.decisivePushThreshold {
+                    phase = .idle
+                    return true
+                } else {
+                    phase = .entering(edge: edge, since: now, pushed: outward)
+                    return false
+                }
+            case .entering(_, let since, let pushed):
+                let elapsed = now - since
+                if elapsed > Self.rejectDuration {
+                    if outward >= Self.decisivePushThreshold {
+                        phase = .idle
+                        return true
+                    } else {
+                        phase = .timedOut(edge: edge)
+                        return false
+                    }
+                }
+                let total = pushed + outward
+                if total >= Self.decisivePushThreshold
+                    || (elapsed >= Self.debounceDuration && outward >= Self.readyNudgeThreshold) {
+                    phase = .idle
+                    return true
+                } else {
+                    phase = .entering(edge: edge, since: since, pushed: total)
+                    return false
+                }
+            case .bouncingOut(_, let enteredAt):
+                if (now - enteredAt <= Self.rejectDuration && outward >= Self.readyNudgeThreshold)
+                    || outward >= Self.decisivePushThreshold {
+                    phase = .idle
+                    return true
+                } else {
+                    phase = .entering(edge: edge, since: now, pushed: outward)
+                    return false
+                }
+            case .timedOut:
+                if outward >= Self.decisivePushThreshold {
+                    phase = .idle
+                    return true
+                }
+                return false
+            }
+        }
+    }
 }
 
 // MARK: - 跨屏指针安全跳转、后台全局隐藏与目标屏实时虚拟光标浮层
@@ -825,11 +986,35 @@ private nonisolated func BridgeCGSSetConnectionProperty(
 @_silgen_name("CGCursorIsVisible")
 private nonisolated func BridgeCGCursorIsVisible() -> Bool
 
+private nonisolated enum BridgeSkyLight {
+    typealias SetDockCursorOverrideFn = @convention(c) (BridgeCGSConnectionID, Int32) -> CGError
+    typealias SetLocalEventsSuppressionIntervalFn = @convention(c) (BridgeCGSConnectionID, Double) -> CGError
+    typealias ForceShowCursorFn = @convention(c) (BridgeCGSConnectionID) -> CGError
+
+    private static func resolve<T>(_ primary: String, fallback: String, as _: T.Type) -> T? {
+        let handle = UnsafeMutableRawPointer(bitPattern: -2)
+        guard let sym = dlsym(handle, primary) ?? dlsym(handle, fallback) else { return nil }
+        return unsafeBitCast(sym, to: T.self)
+    }
+
+    static let setDockCursorOverride: SetDockCursorOverrideFn? = resolve(
+        "SLSSetDockCursorOverride", fallback: "CGSSetDockCursorOverride", as: SetDockCursorOverrideFn.self
+    )
+    static let setLocalEventsSuppressionInterval: SetLocalEventsSuppressionIntervalFn? = resolve(
+        "SLSSetLocalEventsSuppressionInterval", fallback: "CGSSetLocalEventsSuppressionInterval",
+        as: SetLocalEventsSuppressionIntervalFn.self
+    )
+    static let forceShowCursor: ForceShowCursorFn? = resolve(
+        "SLSForceShowCursor", fallback: "CGSForceShowCursor", as: ForceShowCursorFn.self
+    )
+}
+
 enum RemoteScreenBridgeCursor {
     /// 挪指针时系统默认抑制本机事件 250 ms；这个来源一直留着，不用每次重建。
     private nonisolated(unsafe) static let unsuppressedSource: CGEventSource? = {
         let source = CGEventSource(stateID: .combinedSessionState)
         source?.localEventsSuppressionInterval = 0
+        _ = BridgeSkyLight.setLocalEventsSuppressionInterval?(BridgeCGSMainConnectionID(), 0.0)
         return source
     }()
 
@@ -911,17 +1096,22 @@ final class RemoteScreenBridgeGlobalCursorHider {
     private static var enabledBackgroundCursor = false
 
     private static func setSystemCursorHidden(_ hidden: Bool) {
-        if hidden, !enabledBackgroundCursor {
-            enabledBackgroundCursor = true
-            let cid = BridgeCGSMainConnectionID()
-            _ = BridgeCGSSetConnectionProperty(cid, cid, "SetsCursorInBackground" as CFString, kCFBooleanTrue)
-        }
+        let cid = BridgeCGSMainConnectionID()
         if hidden {
+            if !enabledBackgroundCursor {
+                enabledBackgroundCursor = true
+                _ = BridgeCGSSetConnectionProperty(cid, cid, "SetsCursorInBackground" as CFString, kCFBooleanTrue)
+            }
+            _ = BridgeSkyLight.setDockCursorOverride?(cid, 1)
             CGDisplayHideCursor(CGMainDisplayID())
         } else {
             CGDisplayShowCursor(CGMainDisplayID())
             // 万一多藏过：放到看得见为止。多放几次没有坏处。
             for _ in 0..<3 where !RemoteScreenBridgeCursor.isSystemCursorVisible() { CGDisplayShowCursor(CGMainDisplayID()) }
+            if !RemoteScreenBridgeCursor.isSystemCursorVisible() {
+                _ = BridgeSkyLight.forceShowCursor?(cid)
+            }
+            _ = BridgeSkyLight.setDockCursorOverride?(cid, 0)
         }
     }
 }

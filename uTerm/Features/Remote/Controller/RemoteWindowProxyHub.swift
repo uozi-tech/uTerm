@@ -147,7 +147,10 @@ final class RemoteWindowProxyHub {
         }
 
         func applyEffectivePause() {
-            session.setBackgrounded(isHiddenLocally || isMinimizedRemotely)
+            // 跨屏靠边预热期间窗口暂以 alpha=0 隐藏，或尚未拿到首帧前不能暂停拉流，否则会丢掉唯一一张静态首帧导致黑屏等待。
+            let isWarmPreheating = loan == .preheated && uncommittedCleanupTask == nil
+            let shouldPause = isMinimizedRemotely || (isHiddenLocally && !isWarmPreheating && !session.awaitingFirstFrame)
+            session.setBackgrounded(shouldPause)
         }
     }
 
@@ -462,7 +465,7 @@ final class RemoteWindowProxyHub {
     /// 只有装着借来的窗口的代理进程才需要接缝：普通代理窗拖过屏幕边上，对端的真窗口不该跟着动。
     private func syncSeamConfig(of proxy: ActiveAppProxy) {
         guard !proxy.closed else { return }
-        let holdsLent = proxy.windows.values.contains { $0.loan == .lent }
+        let holdsLent = proxy.client.supportsScreenBridge && proxy.windows.values.contains { $0.loan == .lent }
         let dto = (holdsLent ? peerID(of: proxy).flatMap(seam(for:)) : nil).map { seam in
             WindowProxyWire.SeamConfigDTO(
                 bridgedEdge: seam.config.peerEdge.rawValue, seamScreenCGFrame: seam.screen.frame,
@@ -503,6 +506,7 @@ final class RemoteWindowProxyHub {
                   let binding, !binding.closed, binding.loan == .preheated else { return }
             self.removeWindow(windowID: windowID, from: proxy, notifyProxy: true)
         }
+        binding.applyEffectivePause()
     }
 
     /// 关闭并回收指定 Mac 借到本机的代理窗口（`windowID` 为 nil = 全部）。源 Mac 那头自己放回去，这里不回发归还消息。
@@ -736,6 +740,8 @@ final class RemoteWindowProxyHub {
         binding.uncommittedCleanupTask = nil
         binding.isBridgedFromPeer = true
         binding.loan = .lent
+        binding.isHiddenLocally = false
+        binding.applyEffectivePause()
         syncSeamConfig(of: proxy)
         sendSeamPlacement(to: proxy, windowID: binding.windowID,
                           dto: .init(cgFrame: frame, unconstrained: false, hidden: false, animateSettle: true, borrowed: true))
@@ -1185,7 +1191,7 @@ final class RemoteWindowProxyHub {
             if activate && !hiddenUntilPeek {
                 session.setRemoteWindowFocused(true)
             }
-            if minimized { binding.applyEffectivePause() }
+            if minimized || binding.isHiddenLocally { binding.applyEffectivePause() }
             if proxy.activeWindowID == windowID {
                 session.requestWindowMenu(path: nil)
                 // 部分 Electron / 重型 App 刚建流时 AXMenuBar 尚未就绪，450 ms 后若仍未拿到菜单则自动补拉一次。
@@ -1232,11 +1238,16 @@ final class RemoteWindowProxyHub {
             var lastMenu: RemoteDesktopMenuSnapshot?
             var lastCursor: RemoteDesktopCursorImage?
             var lastGeom: WindowProxyWire.Geometry?
+            var wasAwaitingFirstFrame = binding?.session.awaitingFirstFrame ?? true
 
             while !Task.isCancelled {
                 try? await Task.sleep(for: .milliseconds(120))
                 guard let self, let proxy, let binding, !proxy.closed, !binding.closed else { return }
                 let s = binding.session
+                if wasAwaitingFirstFrame, !s.awaitingFirstFrame {
+                    wasAwaitingFirstFrame = false
+                    if binding.isHiddenLocally { binding.applyEffectivePause() }
+                }
                 if s.state.isTerminal {
                     self.removeWindow(windowID: windowID, from: proxy, notifyProxy: true)
                     return

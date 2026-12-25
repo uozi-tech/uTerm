@@ -131,8 +131,10 @@ final class RemoteMacClient: Identifiable {
     var supportsDesktopPause: Bool { macFeatures.contains(RemoteFeature.desktopPause) }
     /// Mac 支持融合模式窗口拓扑实时推送（`desktop-window-topology`）。
     var supportsWindowTopology: Bool { macFeatures.contains(RemoteFeature.desktopWindowTopology) }
-    /// Mac 支持跨屏拖拽窗口（`desktop-screen-bridge`）。
-    var supportsScreenBridge: Bool { macFeatures.contains(RemoteFeature.screenBridge) }
+    /// Mac 支持跨屏拖拽窗口（仅限雷电 / RDMA 或局域网以太网、Wi-Fi 直连；公网与自定义地址一律不启用）。
+    var supportsScreenBridge: Bool {
+        path == .localNetwork && macFeatures.contains(RemoteFeature.screenBridge)
+    }
     /// 与这台 Mac 互传剪贴板 / 拖放内容的那个对象（`RemoteShareController`，只有 Mac 主控端有），和它收消息、
     /// 知道连接断了的入口。
     @ObservationIgnored var shareController: AnyObject?
@@ -807,6 +809,9 @@ final class RemoteMacClient: Identifiable {
                 proof = RemotePairingInvitation.proof(token: pairingToken, phoneKey: phoneKey, macKey: expectedPeer.publicKey)
             }
             var features = localFeatures
+            if dialed.path != .localNetwork {
+                features = RemoteFeature.strippingNonLocalScreenBridgeFeatures(features)
+            }
             if dialed.path == .customAddress {
                 features = RemoteFeature.customAddressFeatures(features)
             }

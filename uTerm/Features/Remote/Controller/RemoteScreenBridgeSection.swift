@@ -13,6 +13,8 @@ struct RemoteScreenBridgeSection: View {
     /// 拖拽双屏画布期间的临时预览态（松手才落盘并同步对端，避免高频写入）。
     @State private var dragEdge: RemoteScreenEdge?
     @State private var dragOffset: Double?
+    /// 拖拽起点相对对端屏卡片中心的偏移，避免点偏卡片中心 2–3 px 就跳出 38+ pt 错位。
+    @State private var dragGrabDelta: CGPoint?
 
     private var peerIDString: String {
         (mac.deviceID ?? UUID(uuidString: mac.id))?.uuidString ?? mac.id
@@ -41,7 +43,18 @@ struct RemoteScreenBridgeSection: View {
     }
 
     private var macNeedsUpdate: Bool {
-        client?.state == .connected && client?.supportsScreenBridge == false
+        client?.state == .connected && client?.path == .localNetwork && client?.supportsScreenBridge == false
+    }
+
+    private var transportCaption: String? {
+        guard let client, client.state == .connected, client.path == .localNetwork else { return nil }
+        if client.isRDMAActive {
+            if let gbps = client.rdmaLinkGbps, gbps > 0 {
+                return String(localized: "当前通道：雷电 RDMA 直连（\(gbps) Gbps）")
+            }
+            return String(localized: "当前通道：雷电 RDMA 直连")
+        }
+        return String(localized: "当前通道：局域网直连（以太网 / Wi-Fi 降级）")
     }
 
     var body: some View {
@@ -101,12 +114,22 @@ struct RemoteScreenBridgeSection: View {
                     centerAlignment()
                 }
                 .disabled(abs(displayedOffset - centeredOffset(for: displayedEdge)) < 1.5)
+                if abs(displayedOffset - centeredOffset(for: displayedEdge)) >= 1.5 {
+                    Text(String(format: "%+.0f pt", displayedOffset))
+                        .font(.system(size: 10.5, design: .monospaced))
+                        .foregroundStyle(UD.text4)
+                }
                 Spacer(minLength: 0)
                 UDButton(title: String(localized: "收回全部窗口"), style: .secondary) {
                     RemoteScreenBridgeCoordinator.shared.recallAll(for: mac)
                 }
             }
-            Text("拖到屏幕边缘即可无缝跨屏拼接；修改布局会自动同步到「\(mac.name)」。")
+            if let transportCaption {
+                Text(transportCaption)
+                    .font(.system(size: 11))
+                    .foregroundStyle(UD.text3)
+            }
+            Text("需通过雷电线 / RDMA 直连（支持降级至局域网有线或 Wi-Fi）；拖到屏幕边缘即可无缝跨屏拼接，修改布局会自动同步到「\(mac.name)」。")
                 .font(.system(size: 11))
                 .foregroundStyle(UD.text4)
                 .lineSpacing(2)
@@ -143,7 +166,14 @@ struct RemoteScreenBridgeSection: View {
                 .gesture(
                     DragGesture(minimumDistance: 2)
                         .onChanged { value in
-                            updateArrangement(pointer: value.location, layout: layout)
+                            if dragGrabDelta == nil {
+                                let dx = min(max(value.startLocation.x - layout.peerRect.midX, -layout.peerRect.width / 2), layout.peerRect.width / 2)
+                                let dy = min(max(value.startLocation.y - layout.peerRect.midY, -layout.peerRect.height / 2), layout.peerRect.height / 2)
+                                dragGrabDelta = CGPoint(x: dx, y: dy)
+                            }
+                            let grab = dragGrabDelta ?? .zero
+                            let cardCenter = CGPoint(x: value.location.x - grab.x, y: value.location.y - grab.y)
+                            updateArrangement(pointer: cardCenter, layout: layout)
                         }
                         .onEnded { _ in
                             commitDragIfNeeded()
@@ -313,7 +343,7 @@ struct RemoteScreenBridgeSection: View {
             rawOffset = Double((desiredPeerLeft - layout.localRect.minX) / max(0.001, layout.scale))
         }
 
-        let snapped = snapAlignment(rawOffset, for: nextEdge)
+        let snapped = snapAlignment(rawOffset, for: nextEdge, scale: layout.scale)
         let clamped = RemoteScreenBridgeGeometry.clampedAlignmentOffset(
             snapped, localSize: localScreenSize, peerSize: peerScreenSize, edge: nextEdge
         )
@@ -321,11 +351,13 @@ struct RemoteScreenBridgeSection: View {
         dragOffset = clamped
     }
 
-    private func snapAlignment(_ offset: Double, for edge: RemoteScreenEdge) -> Double {
+    private func snapAlignment(_ offset: Double, for edge: RemoteScreenEdge, scale: CGFloat) -> Double {
         let localSpan = Double(edge.isHorizontal ? localScreenSize.height : localScreenSize.width)
         let peerSpan = Double(edge.isHorizontal ? peerScreenSize.height : peerScreenSize.width)
         let anchors: [Double] = [0, (localSpan - peerSpan) / 2, localSpan - peerSpan]
-        for anchor in anchors where abs(offset - anchor) <= 36 {
+        // 画布缩放约 0.055 时 1 px ≈ 18 pt，保证至少约 7 px 的画布磁吸区，拖到左右边不会因微小手抖残留几十 pt 错位。
+        let tolerance = max(36.0, Double(7.0 / max(0.01, scale)))
+        for anchor in anchors where abs(offset - anchor) <= tolerance {
             return anchor.rounded()
         }
         return offset.rounded()
@@ -341,6 +373,7 @@ struct RemoteScreenBridgeSection: View {
         defer {
             dragEdge = nil
             dragOffset = nil
+            dragGrabDelta = nil
         }
         guard dragEdge != nil || dragOffset != nil else { return }
         var next = config

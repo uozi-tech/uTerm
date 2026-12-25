@@ -517,8 +517,10 @@ nonisolated final class RemoteDesktopReceiver: @unchecked Sendable {
             let route = viaDatagram ? String(localized: "直连数据报") : String(localized: "可靠通道")
             noteBeforeFirstImage(String(localized: "收到首个视频帧（\(kind) \(payload.count / 1024) KB，序号 \(String(frame.sequence))，\(route)）"))
         }
-        // 后台暂停：只回确认（不报失败、不带 LTR 令牌——没解过），不解码不渲染。
-        if paused {
+        // 后台暂停：只回确认（不报失败、不带 LTR 令牌——没解过），不解码不渲染；
+        // 但首帧尚未落画布前照常放行首帧，避免预热隐藏窗错过唯一静态首帧而黑屏卡住。
+        let needsFirst = lock.withLock { onFirstImage != nil }
+        if paused && !needsFirst {
             skippedWhilePaused = true
             emitAck(RemoteDesktopAck(sequence: frame.sequence, captureNanos: frame.captureNanos, decodeMicros: 0),
                     channel: channel, link: link, videoChannel: videoChannel)
@@ -606,10 +608,11 @@ nonisolated final class RemoteDesktopReceiver: @unchecked Sendable {
         let current = generation == self.generation
         let handler = onImage
         let paused = self.paused
-        if current && !paused { receivingRDMA = true }
+        let needsFirst = onFirstImage != nil
+        if current && (!paused || needsFirst) { receivingRDMA = true }
         lock.unlock()
         guard current else { return }
-        if paused {
+        if paused && !needsFirst {
             stats.recordSkipped()
             return
         }

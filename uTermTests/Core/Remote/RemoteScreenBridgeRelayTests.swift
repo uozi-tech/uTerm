@@ -267,7 +267,7 @@ final class RemoteScreenBridgeRelayTests: XCTestCase {
     /// 窗口过去之后只截拖动：松手、按键、滚轮都还是本机的。
     func test_holding_a_drag_takes_only_the_drag() throws {
         let deltas = OSAllocatedUnfairLock<[Double]>(initialState: [])
-        let tap = RemoteScreenBridgeEventTap(scope: .leftDrag, onEvent: { event in deltas.withLock { $0.append(event.deltaX) } }, onEscape: {})
+        let tap = RemoteScreenBridgeEventTap(scope: .leftDrag(), onEvent: { event in deltas.withLock { $0.append(event.deltaX) } }, onEscape: {})
         func mouse(_ type: CGEventType, dx: Double = 0) throws -> Bool {
             let event = try XCTUnwrap(CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: .zero, mouseButton: .left))
             event.setDoubleValueField(.mouseEventDeltaX, value: dx)
@@ -447,5 +447,274 @@ final class RemoteScreenBridgeRelayTests: XCTestCase {
 
         curtainedInjector.end()
         XCTAssertTrue(curtainedLog.events.isEmpty, "幕帘拦截掉的按下未入栈，收尾时不补发孤立抬起")
+    }
+
+    func test_idle_keepalive_detects_dead_peer_and_keeps_live_peer_without_posting_events() async {
+        let link = LinkStub()
+        let silent = expectation(description: "空闲保活超时放开")
+        let dead = RemoteScreenBridgeRelayOutbox(
+            session: 1,
+            ackDeadline: .milliseconds(80),
+            keepaliveInterval: .milliseconds(50),
+            transmit: { link.take($0, $1) },
+            onSilent: { silent.fulfill() }
+        )
+        await fulfillment(of: [silent], timeout: 2)
+        dead.close()
+        XCTAssertTrue(link.packets.contains { $0.wantsAck && $0.event.kind == .move && $0.event.deltaX == 0 && $0.event.deltaY == 0 })
+
+        let log = InjectionLog()
+        let injector = log.makeInjector()
+        XCTAssertTrue(injector.begin(at: CGPoint(x: 200, y: 200)))
+
+        let moveCallbacks = OSAllocatedUnfairLock(initialState: 0)
+        let ackedCount = OSAllocatedUnfairLock(initialState: 0)
+        let wrongSilent = OSAllocatedUnfairLock(initialState: false)
+        let outboxBox = OSAllocatedUnfairLock<RemoteScreenBridgeRelayOutbox?>(initialState: nil)
+        let acked = expectation(description: "空闲保活收到对端确认")
+        let screen = CGRect(x: 0, y: 0, width: 1512, height: 982)
+
+        let receiver = RemoteScreenBridgePointerReceiver(
+            session: 2,
+            geometry: .init(seamEdge: .left, seamFrame: screen, peerSize: screen.size, alignmentOffset: 0, screens: [screen]),
+            cursor: CGPoint(x: 200, y: 200),
+            inject: { payload, ack in
+                if let ack {
+                    injector.deliver(payload) { ok in
+                        if ok {
+                            outboxBox.withLock { $0 }?.acknowledge(ack)
+                            let count = ackedCount.withLock { state -> Int in
+                                state += 1
+                                return state
+                            }
+                            if count == 2 { acked.fulfill() }
+                        }
+                    }
+                } else {
+                    injector.deliver(payload)
+                }
+            },
+            onExit: { _ in },
+            onMove: { _ in moveCallbacks.withLock { $0 += 1 } }
+        )
+
+        let alive = RemoteScreenBridgeRelayOutbox(
+            session: 2,
+            ackDeadline: .milliseconds(80),
+            keepaliveInterval: .milliseconds(50),
+            transmit: { payload, done in
+                DispatchQueue.global(qos: .userInitiated).async {
+                    receiver.receive(payload)
+                    done()
+                }
+            },
+            onSilent: { wrongSilent.withLock { $0 = true } }
+        )
+        outboxBox.withLock { $0 = alive }
+        defer {
+            alive.close()
+            outboxBox.withLock { $0 = nil }
+            injector.end()
+        }
+
+        await fulfillment(of: [acked], timeout: 2)
+        try? await Task.sleep(for: .milliseconds(120))
+        XCTAssertFalse(wrongSilent.withLock { $0 })
+        XCTAssertGreaterThanOrEqual(ackedCount.withLock { $0 }, 2)
+        XCTAssertEqual(log.events.count, 0, "零位移空闲保活探针不投递合成 CGEvent")
+        XCTAssertEqual(moveCallbacks.withLock { $0 }, 0, "零位移空闲保活探针不触发 onMove")
+    }
+
+    func test_receiver_blocks_return_exit_in_corner_guard_and_outside_peer_span() {
+        let screen = CGRect(x: 0, y: 0, width: 1512, height: 982)
+        let peerSize = CGSize(width: 1000, height: 800)
+
+        let injected = OSAllocatedUnfairLock<[CGPoint]>(initialState: [])
+        let exits = OSAllocatedUnfairLock<[CGPoint]>(initialState: [])
+        let receiver = RemoteScreenBridgePointerReceiver(
+            session: 10,
+            geometry: .init(seamEdge: .left, seamFrame: screen, peerSize: peerSize, alignmentOffset: 0, screens: [screen]),
+            cursor: CGPoint(x: 2, y: 5),
+            inject: { payload, _ in injected.withLock { $0.append(Wire.decodeInjection(payload)!.point) } },
+            onExit: { point in exits.withLock { $0.append(point) } }
+        )
+        func send(_ sequence: UInt32, dx: Double = 0, dy: Double = 0, to target: RemoteScreenBridgePointerReceiver = receiver, session: UInt32 = 10) {
+            target.receive(Wire.encode(.init(session: session, sequence: sequence, event: Event(kind: .move, deltaX: dx, deltaY: dy))))
+        }
+
+        // Apple 菜单左上角 (0, 5)：在角落保护区内，贴边不退出。
+        send(1, dx: -10)
+        XCTAssertTrue(exits.withLock { $0.isEmpty })
+        XCTAssertEqual(injected.withLock { $0.last }, CGPoint(x: 1, y: 5))
+
+        // 超出对端重叠高度 (peerSize.height = 800) 的 y = 900：贴边不退出。
+        send(2, dy: 895)
+        send(3, dx: -10)
+        XCTAssertTrue(exits.withLock { $0.isEmpty })
+        XCTAssertEqual(injected.withLock { $0.last }, CGPoint(x: 1, y: 900))
+
+        // 左下角触发角 (0, 975)：贴边不退出。
+        send(4, dy: 75)
+        send(5, dx: -10)
+        XCTAssertTrue(exits.withLock { $0.isEmpty })
+        XCTAssertEqual(injected.withLock { $0.last }, CGPoint(x: 1, y: 975))
+
+        // 同高度对端下单独验证左下角触发角 (0, 975) 仍受角落保护区阻挡。
+        let cornerExits = OSAllocatedUnfairLock<[CGPoint]>(initialState: [])
+        let cornerInjected = OSAllocatedUnfairLock<[CGPoint]>(initialState: [])
+        let sameHeightReceiver = RemoteScreenBridgePointerReceiver(
+            session: 11,
+            geometry: .init(seamEdge: .left, seamFrame: screen, peerSize: screen.size, alignmentOffset: 0, screens: [screen]),
+            cursor: CGPoint(x: 2, y: 975),
+            inject: { payload, _ in cornerInjected.withLock { $0.append(Wire.decodeInjection(payload)!.point) } },
+            onExit: { point in cornerExits.withLock { $0.append(point) } }
+        )
+        send(1, dx: -10, to: sameHeightReceiver, session: 11)
+        XCTAssertTrue(cornerExits.withLock { $0.isEmpty })
+        XCTAssertEqual(cornerInjected.withLock { $0.last }, CGPoint(x: 1, y: 975))
+
+        // 有效接缝跨度内的 (0, 400)：正常交还。
+        send(6, dy: -575)
+        send(7, dx: -10)
+        XCTAssertEqual(exits.withLock { $0.count }, 1)
+
+        // 带着文件拖回接缝时，即使贴近左上角也允许退出。
+        let fileExits = OSAllocatedUnfairLock<[CGPoint]>(initialState: [])
+        let fileReceiver = RemoteScreenBridgePointerReceiver(
+            session: 12,
+            geometry: .init(seamEdge: .left, seamFrame: screen, peerSize: peerSize, alignmentOffset: 0, screens: [screen]),
+            cursor: CGPoint(x: 2, y: 5),
+            carriesFiles: true,
+            inject: { _, _ in },
+            onExit: { point in fileExits.withLock { $0.append(point) } }
+        )
+        send(1, dx: -10, to: fileReceiver, session: 12)
+        XCTAssertEqual(fileExits.withLock { $0.count }, 1)
+    }
+
+    func test_dual_emergency_interrupt_escapes_once_on_esc_and_delete() throws {
+        let baseFlags: CGEventFlags = [.maskControl, .maskAlternate, .maskCommand]
+        let shiftFlags: CGEventFlags = [.maskShift, .maskControl, .maskAlternate, .maskCommand]
+
+        for code in [UInt16(0x35), 0x33, 0x75] {
+            XCTAssertTrue(RemoteScreenBridgeEventTap.isEmergencyInterrupt(keyCode: code, flags: baseFlags))
+            XCTAssertFalse(RemoteScreenBridgeEventTap.isEmergencyInterrupt(keyCode: code, flags: shiftFlags))
+
+            // 首次按下立即召回一次，后续连发及普通按键均不再吞也不重复触发。
+            let escapeCount = OSAllocatedUnfairLock(initialState: 0)
+            let forwarded = OSAllocatedUnfairLock<[Event]>(initialState: [])
+            let tap = RemoteScreenBridgeEventTap(
+                onEvent: { event in forwarded.withLock { $0.append(event) } },
+                onEscape: { escapeCount.withLock { $0 += 1 } }
+            )
+            func sendKey(_ keyCode: UInt16, down: Bool, flags: CGEventFlags, repeats: Bool = false) throws -> Bool {
+                let event = try XCTUnwrap(CGEvent(keyboardEventSource: nil, virtualKey: keyCode, keyDown: down))
+                event.flags = flags
+                event.setIntegerValueField(.keyboardEventAutorepeat, value: repeats ? 1 : 0)
+                return tap.captures(event.type, event)
+            }
+
+            XCTAssertTrue(try sendKey(code, down: true, flags: baseFlags))
+            XCTAssertEqual(escapeCount.withLock { $0 }, 1)
+            XCTAssertTrue(forwarded.withLock { $0.isEmpty })
+            XCTAssertFalse(try sendKey(code, down: true, flags: baseFlags, repeats: true))
+            XCTAssertFalse(try sendKey(4, down: true, flags: []))
+            XCTAssertEqual(escapeCount.withLock { $0 }, 1)
+
+            // 即使首帧漏掉、直接收到 autorepeat，也只触发一次并停止接管。
+            let repeatEscapeCount = OSAllocatedUnfairLock(initialState: 0)
+            let repeatTap = RemoteScreenBridgeEventTap(onEvent: { _ in }, onEscape: { repeatEscapeCount.withLock { $0 += 1 } })
+            let repeatEvent = try XCTUnwrap(CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: true))
+            repeatEvent.flags = baseFlags
+            repeatEvent.setIntegerValueField(.keyboardEventAutorepeat, value: 1)
+            XCTAssertTrue(repeatTap.captures(.keyDown, repeatEvent))
+            XCTAssertFalse(repeatTap.captures(.keyDown, repeatEvent))
+            XCTAssertEqual(repeatEscapeCount.withLock { $0 }, 1)
+        }
+
+        // `⇧⌃⌥⌘Esc` 不触发紧急召回，照常转发且保持接管。
+        let shiftEscapeCount = OSAllocatedUnfairLock(initialState: 0)
+        let shiftForwarded = OSAllocatedUnfairLock<[Event]>(initialState: [])
+        let shiftTap = RemoteScreenBridgeEventTap(
+            onEvent: { event in shiftForwarded.withLock { $0.append(event) } },
+            onEscape: { shiftEscapeCount.withLock { $0 += 1 } }
+        )
+        let shiftDown = try XCTUnwrap(CGEvent(keyboardEventSource: nil, virtualKey: 0x35, keyDown: true))
+        shiftDown.flags = shiftFlags
+        let shiftUp = try XCTUnwrap(CGEvent(keyboardEventSource: nil, virtualKey: 0x35, keyDown: false))
+        shiftUp.flags = shiftFlags
+        XCTAssertTrue(shiftTap.captures(.keyDown, shiftDown))
+        XCTAssertTrue(shiftTap.captures(.keyUp, shiftUp))
+        XCTAssertEqual(shiftEscapeCount.withLock { $0 }, 0)
+        XCTAssertEqual(shiftForwarded.withLock { $0.count }, 2)
+    }
+
+    func test_left_drag_tap_repins_drifting_cursor_clamps_mouse_up_and_posts_two_step_retreat() throws {
+        let held = CGPoint(x: 1448, y: 300)
+        let repins = OSAllocatedUnfairLock<[CGPoint]>(initialState: [])
+        let deltas = OSAllocatedUnfairLock<[Double]>(initialState: [])
+        let tap = RemoteScreenBridgeEventTap(
+            scope: .leftDrag(heldAt: held),
+            onEvent: { event in deltas.withLock { $0.append(event.deltaX) } },
+            onEscape: {},
+            repinCursor: { point in repins.withLock { $0.append(point) } }
+        )
+
+        // 小幅漂移（5 pt < 12 pt）：吞掉并转发位移，但不频繁触发重钉。
+        let smallDrift = try XCTUnwrap(CGEvent(
+            mouseEventSource: nil,
+            mouseType: .leftMouseDragged,
+            mouseCursorPosition: CGPoint(x: 1453, y: 300),
+            mouseButton: .left
+        ))
+        smallDrift.setDoubleValueField(.mouseEventDeltaX, value: 5)
+        XCTAssertTrue(tap.captures(.leftMouseDragged, smallDrift))
+        XCTAssertEqual(deltas.withLock { $0 }, [5])
+        XCTAssertTrue(repins.withLock { $0.isEmpty })
+
+        // 大幅漂移到屏幕右沿（63.9 pt >= 12 pt）：吞掉并转发位移，同时把隐藏硬件光标钉回 1448。
+        let edgeDrift = try XCTUnwrap(CGEvent(
+            mouseEventSource: nil,
+            mouseType: .leftMouseDragged,
+            mouseCursorPosition: CGPoint(x: 1511.9, y: 300),
+            mouseButton: .left
+        ))
+        edgeDrift.setDoubleValueField(.mouseEventDeltaX, value: 58)
+        XCTAssertTrue(tap.captures(.leftMouseDragged, edgeDrift))
+        XCTAssertEqual(deltas.withLock { $0 }, [5, 58])
+        XCTAssertEqual(repins.withLock { $0 }, [held])
+
+        // 物理松手事件：不吞掉（返回 false 放行给系统与 dragMonitors），但落点钉死在 held、位移清零。
+        let mouseUp = try XCTUnwrap(CGEvent(
+            mouseEventSource: nil,
+            mouseType: .leftMouseUp,
+            mouseCursorPosition: CGPoint(x: 1511.9, y: 300),
+            mouseButton: .left
+        ))
+        mouseUp.setDoubleValueField(.mouseEventDeltaX, value: 18)
+        XCTAssertFalse(tap.captures(.leftMouseUp, mouseUp))
+        XCTAssertEqual(mouseUp.location, held)
+        XCTAssertEqual(mouseUp.getDoubleValueField(.mouseEventDeltaX), 0)
+        XCTAssertEqual(mouseUp.getDoubleValueField(.mouseEventDeltaY), 0)
+        XCTAssertEqual(repins.withLock { $0 }, [held, held])
+
+        // 两步内缩回撤帧：从 1511.9 分两步退至 1448，带 screenBridgeDragRetreatTag 与同组 mouseEventNumber。
+        var posted: [CGEvent] = []
+        RemoteScreenBridgeEventTap.postDragRetreat(
+            from: CGPoint(x: 1511.9, y: 300),
+            to: held,
+            mouseEventNumber: 4242,
+            post: { posted.append($0) }
+        )
+        XCTAssertEqual(posted.count, 2)
+        XCTAssertEqual(posted.last?.location, held)
+        for event in posted {
+            XCTAssertEqual(event.type, .leftMouseDragged)
+            XCTAssertLessThan(event.getDoubleValueField(.mouseEventDeltaX), 0)
+            XCTAssertTrue(event.flags.isEmpty)
+            XCTAssertEqual(event.getIntegerValueField(.mouseEventNumber), 4242)
+            XCTAssertEqual(event.getIntegerValueField(.eventSourceUserData), RemoteInjectedEvent.screenBridgeDragRetreatTag)
+            XCTAssertTrue(RemoteInjectedEvent.isAnyInjected(event.getIntegerValueField(.eventSourceUserData)))
+        }
     }
 }

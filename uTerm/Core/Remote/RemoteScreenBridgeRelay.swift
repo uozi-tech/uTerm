@@ -206,7 +206,7 @@ nonisolated enum RemoteScreenBridgeRelayWire {
 /// - 移动：链路上已有 `maxMovesInFlight` 条没被接走时攒着，接走一条就把攒的合成一条补发。
 /// - 按键、点击、滚轮、手势、修饰键：先送出攒着的移动，再送自己，一条都不合并、不丢，先后不变。
 /// - 每隔 `ackInterval` 在事件上带一个「请回一声」；`ackDeadline` 内没回就调 `onSilent`（对端卡住或注入不进去），
-///   由它放开键鼠。没有事件时不发、也没有定时器。
+///   由它放开键鼠。配置了 `keepaliveInterval` 时，空闲超过间隔会发一条零位移保活探针确认对端存活。
 nonisolated final class RemoteScreenBridgeRelayOutbox: @unchecked Sendable {
     /// 把一条负载交给链路；链路接走后调 `done`（不能在这次调用里同步调）。
     typealias Transmit = @Sendable (_ payload: Data, _ done: @escaping @Sendable () -> Void) -> Void
@@ -214,6 +214,7 @@ nonisolated final class RemoteScreenBridgeRelayOutbox: @unchecked Sendable {
     static let maxMovesInFlight = 2
     static let ackInterval: Duration = .milliseconds(500)
     static let ackDeadline: Duration = .milliseconds(1500)
+    static let defaultKeepaliveInterval: Duration = .seconds(2)
 
     let session: UInt32
     private let transmit: Transmit
@@ -227,6 +228,8 @@ nonisolated final class RemoteScreenBridgeRelayOutbox: @unchecked Sendable {
     private var isClosed = false
     private var awaitingAck: UInt32?
     private var lastAckRequest: ContinuousClock.Instant?
+    private var lastActivity: ContinuousClock.Instant = .now
+    private var keepaliveTimer: DispatchSourceTimer?
     private var stats = Stats()
 
     /// 一次中继的账，结束时记一行日志：掉帧、卡顿先看这里。
@@ -244,12 +247,31 @@ nonisolated final class RemoteScreenBridgeRelayOutbox: @unchecked Sendable {
         }
     }
 
-    init(session: UInt32, ackDeadline: Duration = RemoteScreenBridgeRelayOutbox.ackDeadline,
-         transmit: @escaping Transmit, onSilent: @escaping @Sendable () -> Void) {
+    init(session: UInt32,
+         ackDeadline: Duration = RemoteScreenBridgeRelayOutbox.ackDeadline,
+         keepaliveInterval: Duration? = nil,
+         transmit: @escaping Transmit,
+         onSilent: @escaping @Sendable () -> Void) {
         self.session = session
         self.ackDeadline = ackDeadline
         self.transmit = transmit
         self.onSilent = onSilent
+        if let interval = keepaliveInterval {
+            let seconds = Double(interval.components.seconds) + Double(interval.components.attoseconds) / 1e18
+            if seconds > 0 {
+                let timer = DispatchSource.makeTimerSource(queue: DispatchQueue.global(qos: .utility))
+                timer.schedule(deadline: .now() + seconds, repeating: seconds, leeway: .milliseconds(50))
+                timer.setEventHandler { [weak self] in
+                    self?.sendKeepaliveIfIdle(interval: interval)
+                }
+                keepaliveTimer = timer
+                timer.resume()
+            }
+        }
+    }
+
+    deinit {
+        keepaliveTimer?.cancel()
     }
 
     func send(_ event: RemoteScreenBridgePointerEvent) {
@@ -287,9 +309,19 @@ nonisolated final class RemoteScreenBridgeRelayOutbox: @unchecked Sendable {
     func close() -> Stats {
         lock.withLock {
             isClosed = true
+            keepaliveTimer?.cancel()
+            keepaliveTimer = nil
             pendingMove = nil
             awaitingAck = nil
             return stats
+        }
+    }
+
+    private func sendKeepaliveIfIdle(interval: Duration) {
+        lock.withLock {
+            guard !isClosed, awaitingAck == nil, movesInFlight == 0, pendingMove == nil,
+                  ContinuousClock.now - lastActivity >= interval else { return }
+            transmitLocked(RemoteScreenBridgePointerEvent(kind: .move, deltaX: 0, deltaY: 0), forcesAck: true)
         }
     }
 
@@ -307,11 +339,12 @@ nonisolated final class RemoteScreenBridgeRelayOutbox: @unchecked Sendable {
         }
     }
 
-    private func transmitLocked(_ event: RemoteScreenBridgePointerEvent, done: @escaping @Sendable () -> Void = {}) {
+    private func transmitLocked(_ event: RemoteScreenBridgePointerEvent, forcesAck: Bool = false, done: @escaping @Sendable () -> Void = {}) {
         sequence &+= 1
         var packet = RemoteScreenBridgeRelayWire.Packet(session: session, sequence: sequence, event: event)
         let now = ContinuousClock.now
-        if awaitingAck == nil, lastAckRequest.map({ now - $0 >= Self.ackInterval }) ?? true {
+        lastActivity = now
+        if awaitingAck == nil, forcesAck || (lastAckRequest.map({ now - $0 >= Self.ackInterval }) ?? true) {
             packet.wantsAck = true
             awaitingAck = sequence
             lastAckRequest = now
@@ -388,7 +421,12 @@ nonisolated final class RemoteScreenBridgePointerReceiver: @unchecked Sendable {
             }
             guard event.deltaX != 0 || event.deltaY != 0 else { return .inject(cursor) }
             let candidate = CGPoint(x: cursor.x + event.deltaX, y: cursor.y + event.deltaY)
-            if !isBound, RemoteScreenBridgeGeometry.outwardPush(of: candidate, beyond: geometry.seamFrame, edge: geometry.seamEdge) > 0 {
+            if !isBound,
+               RemoteScreenBridgeGeometry.outwardPush(of: candidate, beyond: geometry.seamFrame, edge: geometry.seamEdge) > 0,
+               carriesFiles || RemoteScreenBridgeGeometry.isWithinSeamSpan(
+                   point: candidate, localScreen: geometry.seamFrame, peerSize: geometry.peerSize,
+                   edge: geometry.seamEdge, alignmentOffset: geometry.alignmentOffset
+               ) {
                 isStopped = true
                 return .exit(reentry(from: candidate), last: Self.clamp(candidate, to: geometry.seamFrame.insetBy(dx: 1, dy: 1)))
             }
@@ -405,7 +443,7 @@ nonisolated final class RemoteScreenBridgePointerReceiver: @unchecked Sendable {
             onExit(point)
         case .inject(let point):
             inject(RemoteScreenBridgeRelayWire.encodeInjection(point: point, event: event), packet.wantsAck ? packet.sequence : nil)
-            if event.kind == .move { onMove(point) }
+            if event.kind == .move, event.deltaX != 0 || event.deltaY != 0 { onMove(point) }
         }
     }
 

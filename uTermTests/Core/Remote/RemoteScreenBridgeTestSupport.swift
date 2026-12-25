@@ -29,6 +29,7 @@ final class FakeBridgeSystem {
     var handoffDeadline: Duration = .seconds(30)
     var relayReplyDeadline: Duration = .seconds(5)
     var relayAckDeadline: Duration = .seconds(5)
+    var relayKeepaliveInterval: Duration? = nil
     var tapStarts = true
     /// 拖放剪贴板：系统的拖放一开始就换版本号。
     var dragChange = 7
@@ -46,12 +47,16 @@ final class FakeBridgeSystem {
     private(set) var taps: [FakeRelayTap] = []
     /// 窗口过去之后截着本机拖动的。
     private(set) var holds: [FakeRelayTap] = []
+    private(set) var heldLocations: [CGPoint] = []
+    private(set) var dragRetreats: [(from: CGPoint, to: CGPoint, mouseEventNumber: Int64?)] = []
     var holdStarts = true
     private(set) var isCursorHidden = false
     private(set) var listQueries = 0
     private(set) var windowQueries = 0
-    /// 提到最前的次数；`isTopmost` 是系统报的「它在不在最前」。
+    /// 提到最前的次数；`peekRaises` 是露头时不激活 App 的提层次；`isTopmost` 是系统报的「它在不在最前」。
     let raises = OSAllocatedUnfairLock(initialState: 0)
+    let peekRaises = OSAllocatedUnfairLock(initialState: 0)
+    let prewarmedWindows = OSAllocatedUnfairLock<[UInt32]>(initialState: [])
     let isTopmost = OSAllocatedUnfairLock(initialState: true)
     let defaults: UserDefaults
     private let suite = "com.uozi.uTerm.tests.screenBridge.\(UUID().uuidString)"
@@ -123,6 +128,8 @@ final class FakeBridgeSystem {
                 return Set(windows.keys)
             },
             raise: { [raises] _ in raises.withLock { $0 += 1 }; return true },
+            raiseWithoutActivating: { [peekRaises] _ in peekRaises.withLock { $0 += 1 }; return true },
+            prewarmWindow: { [prewarmedWindows] id in prewarmedWindows.withLock { $0.append(id) } },
             isTopmost: { [isTopmost] _ in isTopmost.withLock { $0 } },
             yieldFocus: { _, _, _ in },
             keepActive: { _ in },
@@ -130,10 +137,14 @@ final class FakeBridgeSystem {
             warpPointer: { self.warps.append($0); self.followsMouse = true },
             setPointerFollowsMouse: { self.followsMouse = $0 },
             cursorHider: RemoteScreenBridgeGlobalCursorHider { self.isCursorHidden = $0 },
-            holdDrag: { onMove in
+            holdDrag: { heldAt, onMove in
+                self.heldLocations.append(heldAt)
                 let hold = FakeRelayTap(starts: self.holdStarts, onEvent: { onMove(CGPoint(x: $0.deltaX, y: $0.deltaY)) }, onEscape: {})
                 self.holds.append(hold)
                 return hold.start() ? hold : nil
+            },
+            retreatWindowDrag: { from, to, mouseEventNumber in
+                self.dragRetreats.append((from: from, to: to, mouseEventNumber: mouseEventNumber))
             },
             makeTap: { onEvent, onEscape in
                 let tap = FakeRelayTap(starts: self.tapStarts, onEvent: onEvent, onEscape: onEscape)
@@ -154,16 +165,18 @@ final class FakeBridgeSystem {
                 self.catchers.append(catcher)
                 return catcher
             },
-            dropDeadline: dropDeadline)
+            dropDeadline: dropDeadline,
+            relayKeepaliveInterval: relayKeepaliveInterval)
     }
 
     /// 像用户那样抓住窗口标题栏往右拖过屏幕边缘、再推 `push` 点。`release` 为 false 时手还没松开。
-    func drag(_ id: UInt32, on controller: RemoteScreenBridgeHostController, push: CGFloat = 300, release: Bool = true) {
+    func drag(_ id: UInt32, on controller: RemoteScreenBridgeHostController, push: CGFloat = 300, release: Bool = true,
+              mouseEventNumber: Int64? = nil) {
         let bounds = windows[id]!.bounds
         let start = CGPoint(x: bounds.midX, y: bounds.minY + 12)
         pointer = start
         leftButtonDown = true
-        controller.pointerPressed(at: start)
+        controller.pointerPressed(at: start, mouseEventNumber: mouseEventNumber)
         let edge = CGPoint(x: screens[0].frame.maxX - 0.5, y: start.y)
         for target in [CGPoint(x: start.x + 5, y: start.y), edge] {
             let delta = CGPoint(x: target.x - pointer.x, y: 0)

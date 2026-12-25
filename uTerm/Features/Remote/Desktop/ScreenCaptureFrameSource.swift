@@ -293,6 +293,11 @@ nonisolated final class ScreenCaptureFrameSource: NSObject, RemoteDesktopFrameSo
             configuration.ignoreShadowsDisplay = true
             configuration.shouldBeOpaque = true
             configuration.sourceRect = sourceRect
+            if #available(macOS 14.2, *), preferFollowWindowCapture {
+                // 跨屏借出窗口停泊在源屏外角（如 (-859, 1276)），若采集子窗口，任何被 macOS 夹回物理屏内的气泡/浮层
+                // 都会与屏外主窗拼成上千点的超大包围盒，导致 contentScale 暴跌、画面被放大裁切。
+                configuration.includeChildWindows = false
+            }
         }
         let stream = SCStream(filter: filter, configuration: configuration, delegate: self)
         let frameSize = CGSize(width: configuration.width, height: configuration.height)

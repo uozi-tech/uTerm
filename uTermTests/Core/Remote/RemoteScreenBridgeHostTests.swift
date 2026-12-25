@@ -637,6 +637,98 @@ final class RemoteScreenBridgeHostTests: XCTestCase {
         XCTAssertTrue(peeked, "指针停住了，窗口在对端照样跟着鼠标走")
     }
 
+    func test_corner_guard_blocks_bare_pointer_relay_at_screen_corners() async throws {
+        let rig = try await makeRig()
+        await rig.sync(acceptsPointer: true)
+        _ = await rig.until { rig.server.connections.values.contains { $0.screenBridgeAcceptsPointer } }
+        for corner in [CGPoint(x: 1511.5, y: 6), CGPoint(x: 1511.5, y: 976)] {
+            rig.system.pointer = corner
+            rig.controller.pointerMoved(to: corner, delta: CGPoint(x: 6, y: 0))
+        }
+        await rig.settle()
+        XCTAssertTrue(rig.events(.pointerRelayStart).isEmpty, "屏幕顶角 20 pt 死区内空手推边不触发切屏")
+
+        rig.system.pointer = CGPoint(x: 1511.5, y: 400)
+        rig.controller.pointerMoved(to: rig.system.pointer, delta: CGPoint(x: 6, y: 0))
+        let asked = await rig.until { !rig.events(.pointerRelayStart).isEmpty }
+        XCTAssertTrue(asked, "远离顶角的接缝段应正常触发切屏")
+    }
+
+    func test_magic_edge_debounce_and_timeout_on_host_controller() async throws {
+        let rig = try await makeRig()
+        await rig.sync(acceptsPointer: true)
+        _ = await rig.until { rig.server.connections.values.contains { $0.screenBridgeAcceptsPointer } }
+        let t0 = ContinuousClock.now
+        let edge = CGPoint(x: 1511.5, y: 400)
+        rig.system.pointer = edge
+        rig.controller.pointerMoved(to: edge, delta: CGPoint(x: 1.5, y: 0), now: t0)
+        await rig.settle()
+        XCTAssertTrue(rig.events(.pointerRelayStart).isEmpty, "轻微 1.5 pt 轻蹭应先留在防抖期，不立刻切屏")
+
+        rig.controller.pointerMoved(to: edge, delta: CGPoint(x: 1.5, y: 0), now: t0 + .milliseconds(110))
+        let asked = await rig.until { !rig.events(.pointerRelayStart).isEmpty }
+        XCTAssertTrue(asked, "超过 100 ms 防抖窗后再轻推 1.5 pt 应触发切屏")
+
+        // 停在边上超过 1 秒后的抖动应被拒绝，直到离开边缘后才恢复。
+        let rig2 = try await makeRig()
+        await rig2.sync(acceptsPointer: true)
+        _ = await rig2.until { rig2.server.connections.values.contains { $0.screenBridgeAcceptsPointer } }
+        let t1 = ContinuousClock.now
+        rig2.system.pointer = edge
+        rig2.controller.pointerMoved(to: edge, delta: CGPoint(x: 1.5, y: 0), now: t1)
+        rig2.controller.pointerMoved(to: edge, delta: CGPoint(x: 1.5, y: 0), now: t1 + .milliseconds(1150))
+        rig2.controller.pointerMoved(to: edge, delta: CGPoint(x: 1.5, y: 0), now: t1 + .milliseconds(1260))
+        await rig2.settle()
+        XCTAssertTrue(rig2.events(.pointerRelayStart).isEmpty, "在边上滞留超过 1100 ms 后拒绝 1.5 pt 抖动")
+
+        rig2.system.pointer = CGPoint(x: 1495, y: 400)
+        rig2.controller.pointerMoved(to: rig2.system.pointer, delta: CGPoint(x: -16.5, y: 0), now: t1 + .milliseconds(1300))
+        rig2.system.pointer = edge
+        rig2.controller.pointerMoved(to: edge, delta: CGPoint(x: 1.5, y: 0), now: t1 + .milliseconds(1350))
+        rig2.controller.pointerMoved(to: edge, delta: CGPoint(x: 1.5, y: 0), now: t1 + .milliseconds(1460))
+        let recovered = await rig2.until { !rig2.events(.pointerRelayStart).isEmpty }
+        XCTAssertTrue(recovered, "离开边缘后重新靠边推动应恢复触发切屏")
+    }
+
+    func test_window_drag_hold_clears_window_manager_60pt_fling_zone() async throws {
+        let rig = try await makeRig()
+        await rig.sync()
+        rig.system.drag(42, on: rig.controller, release: false, mouseEventNumber: 77_889)
+        let held = try XCTUnwrap(rig.system.warps.last)
+        XCTAssertLessThanOrEqual(held.x, 1512 - 64, "拖窗口过边时真指针应退到 1448 及以内，避开 WindowManager 60 pt 快速甩窗分屏区")
+        XCTAssertEqual(rig.system.heldLocations.last, held, "leftDrag tap 应绑定同一停泊点以防光标漂移和松手偏回边沿")
+        XCTAssertEqual(rig.system.dragRetreats.count, 1, "过边时应向 WindowServer / WindowManager 补发内缩回撤帧")
+        let retreat = try XCTUnwrap(rig.system.dragRetreats.first)
+        XCTAssertGreaterThanOrEqual(retreat.from.x, 1511)
+        XCTAssertEqual(retreat.to, held)
+        XCTAssertEqual(retreat.mouseEventNumber, 77_889)
+
+        let retreatCG = try XCTUnwrap(CGEvent(mouseEventSource: nil, mouseType: .leftMouseDragged, mouseCursorPosition: held, mouseButton: .left))
+        retreatCG.setIntegerValueField(.eventSourceUserData, value: RemoteInjectedEvent.screenBridgeDragRetreatTag)
+        XCTAssertTrue(RemoteScreenBridgeHostController.isDragRetreatEvent(try XCTUnwrap(NSEvent(cgEvent: retreatCG))))
+
+        let peerCG = try XCTUnwrap(CGEvent(mouseEventSource: nil, mouseType: .leftMouseDragged, mouseCursorPosition: held, mouseButton: .left))
+        peerCG.setIntegerValueField(.eventSourceUserData, value: RemoteInjectedEvent.screenBridgeUserDataTag)
+        XCTAssertFalse(RemoteScreenBridgeHostController.isDragRetreatEvent(try XCTUnwrap(NSEvent(cgEvent: peerCG))))
+
+        let physicalCG = try XCTUnwrap(CGEvent(mouseEventSource: nil, mouseType: .leftMouseDragged, mouseCursorPosition: held, mouseButton: .left))
+        XCTAssertFalse(RemoteScreenBridgeHostController.isDragRetreatEvent(try XCTUnwrap(NSEvent(cgEvent: physicalCG))))
+    }
+
+    func test_idle_keepalive_releases_input_without_user_motion_when_peer_goes_silent() async throws {
+        let rig = try await makeRig {
+            $0.relayKeepaliveInterval = .milliseconds(60)
+            $0.relayAckDeadline = .milliseconds(120)
+        }
+        try await startRelay(rig)
+        let released = await rig.until {
+            rig.system.tap?.isCapturing == false && !rig.system.isCursorHidden && rig.system.followsMouse
+        }
+        XCTAssertTrue(released, "用户零操作时，空闲心跳探测到对端静默应自动归还本机键鼠")
+        let told = await rig.until { !rig.events(.pointerRelayStop).isEmpty }
+        XCTAssertTrue(told)
+    }
+
     // MARK: - 空闲开销
 
     func test_clicks_and_drags_far_from_the_seam_do_not_query_windows() async throws {
@@ -654,5 +746,19 @@ final class RemoteScreenBridgeHostTests: XCTestCase {
         controller.pointerReleased()
         XCTAssertEqual(rig.system.listQueries, 1, "认一次拖的是哪扇窗")
         XCTAssertEqual(rig.system.windowQueries, 0, "离接缝还远时位置靠算")
+    }
+
+    func test_return_peek_raises_without_activating_and_outbound_approach_prewarms() async throws {
+        let rig = try await makeRig()
+        await rig.sync()
+        await lend(rig)
+        XCTAssertTrue(rig.system.prewarmedWindows.withLock { $0.contains(42) }, "靠近接缝发送 approach 时应预热 AX 移动缓存")
+
+        rig.system.raises.withLock { $0 = 0 }
+        rig.system.peekRaises.withLock { $0 = 0 }
+        rig.send(.returnPeek, window: 42, frame: CGRect(x: 1320, y: 180, width: 600, height: 400), sequence: 1)
+        let peeked = await rig.until { rig.system.peekRaises.withLock { $0 } == 1 }
+        XCTAssertTrue(peeked, "归还露头应走不激活源 App 的 raiseWithoutActivating")
+        XCTAssertEqual(rig.system.raises.withLock { $0 }, 0, "归还露头期间绝不激活源 App")
     }
 }

@@ -300,6 +300,9 @@ final class RemoteHostConnection {
     /// 开关是否打开随锁屏状态（`unlockAvailable`）实时推送。
     private func advertisedFeatures() -> [String] {
         var features = server.localFeatures
+        if origin.path != .localNetwork {
+            features = RemoteFeature.strippingNonLocalScreenBridgeFeatures(features)
+        }
         if case .customAddress = origin {
             features = RemoteFeature.customAddressFeatures(features)
         }
@@ -1139,9 +1142,10 @@ extension RemoteHostConnection {
     /// 对端是一台肯提供文件的主控端（Mac 上的 uTerm；手机和老版本不声明）。
     var peerSharesFiles: Bool { isAuthorized && !isClosed && peerSharesFilesFeature }
 
-    /// 对端支持跨屏拖拽窗口。
+    /// 对端支持跨屏拖拽窗口（仅限雷电 / RDMA 或局域网直连，公网与自定义地址一律不启用）。
     var peerSupportsScreenBridge: Bool {
-        isAuthorized && !isClosed && peerSupportsScreenBridgeFeature
+        origin.path == .localNetwork
+            && isAuthorized && !isClosed && peerSupportsScreenBridgeFeature
             && server.localFeatures.contains(RemoteFeature.screenBridge)
     }
 

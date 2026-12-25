@@ -60,17 +60,61 @@ nonisolated enum RemoteAttachError: LocalizedError {
 /// 接入时先按会话 ID 登记接收方；收到 `attached` 的那一刻就在连接队列上把通道号绑上去。
 /// 数据流里 `attached` 总在快照之前，在队列上同步绑定才不会丢掉第一帧。
 nonisolated final class RemoteChannelTable: @unchecked Sendable {
+    private struct EarlyRawFrame {
+        let image: CVPixelBuffer
+        let metadata: RemoteRDMAFrameMetadata
+        let uptimeNanos: UInt64
+    }
+
+    private static let earlyRawFrameTTL: UInt64 = 1_500_000_000
+    private static let maxEarlyRawChannels = 8
+
     private let lock = NSLock()
     private var pending: [UUID: RemoteChannelSink] = [:]
     private var sinks: [UInt32: RemoteChannelSink] = [:]
+    /// 雷电 RDMA QP1 硬件通道比 TCP 控制通道 `.desktopStarted` 更快到达时暂存的首帧，
+    /// 等 `bind(sessionID:channel:)` 绑定通道后立即回放，避免首帧被静默丢弃导致黑屏等待。
+    private var earlyRawFrames: [UInt32: EarlyRawFrame] = [:]
 
     func expect(sessionID: UUID, sink: RemoteChannelSink) {
         lock.lock(); pending[sessionID] = sink; lock.unlock()
     }
 
     func bind(sessionID: UUID, channel: UInt32) {
-        lock.lock(); defer { lock.unlock() }
-        if let sink = pending.removeValue(forKey: sessionID) { sinks[channel] = sink }
+        let boundSink: RemoteChannelSink?
+        let early: EarlyRawFrame?
+        lock.lock()
+        if let sink = pending.removeValue(forKey: sessionID) {
+            sinks[channel] = sink
+            boundSink = sink
+            early = earlyRawFrames.removeValue(forKey: channel)
+        } else {
+            boundSink = nil
+            early = nil
+        }
+        lock.unlock()
+
+        if let boundSink, let early,
+           DispatchTime.now().uptimeNanoseconds &- early.uptimeNanos <= Self.earlyRawFrameTTL {
+            boundSink.onRawFrame?(early.image, early.metadata)
+        }
+    }
+
+    func deliverOrBufferRawFrame(channel: UInt32, image: CVPixelBuffer, metadata: RemoteRDMAFrameMetadata) {
+        let now = DispatchTime.now().uptimeNanoseconds
+        lock.lock()
+        if let sink = sinks[channel] {
+            lock.unlock()
+            sink.onRawFrame?(image, metadata)
+            return
+        }
+        earlyRawFrames = earlyRawFrames.filter { now &- $0.value.uptimeNanos <= Self.earlyRawFrameTTL }
+        if earlyRawFrames[channel] == nil, earlyRawFrames.count >= Self.maxEarlyRawChannels,
+           let oldestKey = earlyRawFrames.min(by: { $0.value.uptimeNanos < $1.value.uptimeNanos })?.key {
+            earlyRawFrames.removeValue(forKey: oldestKey)
+        }
+        earlyRawFrames[channel] = EarlyRawFrame(image: image, metadata: metadata, uptimeNanos: now)
+        lock.unlock()
     }
 
     func cancel(sessionID: UUID) {
@@ -84,6 +128,7 @@ nonisolated final class RemoteChannelTable: @unchecked Sendable {
 
     func remove(_ channel: UInt32) -> RemoteChannelSink? {
         lock.lock(); defer { lock.unlock() }
+        earlyRawFrames.removeValue(forKey: channel)
         return sinks.removeValue(forKey: channel)
     }
 
@@ -92,6 +137,7 @@ nonisolated final class RemoteChannelTable: @unchecked Sendable {
         let all = Array(sinks.values)
         sinks.removeAll()
         pending.removeAll()
+        earlyRawFrames.removeAll()
         return all
     }
 }
