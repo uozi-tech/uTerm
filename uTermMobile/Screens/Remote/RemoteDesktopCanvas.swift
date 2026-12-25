@@ -29,6 +29,8 @@ struct RemoteDesktopCanvas: UIViewRepresentable {
     var onSystemPaste: () -> Void = {}
     /// 三指轻点：弹出 / 收起键盘。
     var onToggleKeyboard: () -> Void = {}
+    /// 画面放大了、或回到了整幅。
+    var onZoomedChange: (Bool) -> Void = { _ in }
     /// 递增一次 = 回到「适配屏幕」。
     let fitToken: Int
     /// Mac 显示器的点尺寸（开流后才有）。作为参数传进来，SwiftUI 才会在它变化时调 `updateUIView`。
@@ -63,6 +65,7 @@ struct RemoteDesktopCanvas: UIViewRepresentable {
         view.onKeyboardDismissed = { DispatchQueue.main.async { keyboardVisible = false } }
         view.onSystemPaste = onSystemPaste
         view.onToggleKeyboard = onToggleKeyboard
+        view.onZoomedChange = onZoomedChange
         return view
     }
 
@@ -147,6 +150,8 @@ final class RemoteDesktopCanvasView: UIView, UIPointerInteractionDelegate {
     /// 量画布四角落在多大的屏幕圆角里（见 `screenCornerRadius`）。不画东西、不接触摸。
     private let cornerProbe = UIView()
     var fitToken = 0
+    var onZoomedChange: ((Bool) -> Void)?
+    private var reportedZoomed = false
     var onKeyboardDismissed: (() -> Void)?
     var onSystemPaste: (() -> Void)?
     var onToggleKeyboard: (() -> Void)?
@@ -529,6 +534,12 @@ final class RemoteDesktopCanvasView: UIView, UIPointerInteractionDelegate {
     }
 
     private func layoutContent() {
+        let zoomed = viewport.zoom > 1.001
+        if zoomed != reportedZoomed {
+            reportedZoomed = zoomed
+            // 可能正在 SwiftUI 的更新途中（`updateUIView`）：晚一拍再报。
+            DispatchQueue.main.async { [weak self] in self?.onZoomedChange?(zoomed) }
+        }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         let frame = viewport.displayedFrame

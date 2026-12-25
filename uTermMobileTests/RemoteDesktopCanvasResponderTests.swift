@@ -152,6 +152,24 @@ final class RemoteDesktopCanvasResponderTests: XCTestCase {
         trackpad.teardown()
     }
 
+    /// 放大、回到整幅各报一次：胶囊上的「适配屏幕」只在放大着时出现（2026-12-25 user：「点了没用」）。
+    func testReportsWhenThePictureIsZoomed() async throws {
+        let canvas = try mountedCanvas(source: RecordingSource(prefersDirectTouch: false))
+        canvas.updateContentSize(CGSize(width: 1280, height: 800))
+        canvas.layoutIfNeeded()
+        var reports: [Bool] = []
+        canvas.onZoomedChange = { reports.append($0) }
+        let anchor = CGPoint(x: canvas.bounds.midX, y: canvas.bounds.midY)
+        canvas.apply([.zoomed(by: 1.5, anchor: anchor)])
+        canvas.apply([.zoomed(by: 1.2, anchor: anchor)])
+        await turnRunLoop()
+        XCTAssertEqual(reports, [true])
+        canvas.resetViewport()
+        await turnRunLoop()
+        XCTAssertEqual(reports, [true, false])
+        canvas.teardown()
+    }
+
     /// 目标本身是触摸屏：它没有悬停，什么都不发。
     func testHoverSendsNothingToATouchScreenTarget() async throws {
         let source = RecordingSource(prefersDirectTouch: true)

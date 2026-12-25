@@ -51,6 +51,8 @@ struct RemoteDesktopScreen: View {
     @State private var keyBarShown = false
     @State private var keyboardVisible = false
     @State private var fitToken = 0
+    /// 画面放大着：这时才有「适配屏幕」可点。
+    @State private var zoomed = false
     @State private var showStats = false
     @AppStorage(DefaultsKey.remoteDesktopStatsExpanded) private var statsExpanded = false
     @State private var pickingPhoto = false
@@ -142,7 +144,7 @@ struct RemoteDesktopScreen: View {
                     if let session {
                         RemoteDesktopCanvas(session: session, keys: keys, keyboardVisible: $keyboardVisible,
                                             onSystemPaste: { Task { await pasteClipboard() } },
-                                            onToggleKeyboard: toggleKeyBar, fitToken: fitToken,
+                                            onToggleKeyboard: toggleKeyBar, onZoomedChange: { zoomed = $0 }, fitToken: fitToken,
                                             displaySize: session.info.map { CGSize(width: $0.displayWidth, height: $0.displayHeight) },
                                             contentFraction: session.contentFraction,
                                             contentOrigin: session.contentOrigin, touchMode: touchMode,
@@ -499,7 +501,10 @@ struct RemoteDesktopScreen: View {
             tools.append(.init(id: "audio", symbol: audioOn ? "speaker.wave.2.fill" : "speaker.slash",
                                title: audioOn ? "关闭声音" : "打开声音", active: audioOn) { session.toggleAudio() })
         }
-        tools.append(.init(id: "fit", symbol: "arrow.down.right.and.arrow.up.left", title: "适配屏幕") { fitToken += 1 })
+        // 没放大时点了什么都不会变，像是坏的（2026-12-25 user：「点了没用」），所以放大了才出现。
+        if zoomed {
+            tools.append(.init(id: "fit", symbol: "arrow.down.right.and.arrow.up.left", title: "适配屏幕") { fitToken += 1 })
+        }
         return tools
     }
 
