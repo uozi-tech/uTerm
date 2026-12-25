@@ -34,13 +34,14 @@ final class RemoteDesktopTouchTargetTests: XCTestCase {
         XCTAssertEqual(thrown.y, 0)
     }
 
-    /// 展开成一列：底边不动（「…」的位置换成收起键），放不下时整体往下、再不够才往里折列。
+    /// 展开始终是一列（2026-12-25 user：「尽量不要做成两栏」）：底边不动（「…」的位置换成收起键），放不下时整体往下，
+    /// 再不够先把图标排紧，最后才滚动。
     func testToolColumnGrowsUpFromTheCapsule() {
         let portrait = CGSize(width: 402, height: 780), landscape = CGSize(width: 874, height: 370)
         let capsule = CGRect(x: 352, y: 600, width: 44, height: 88)
         let column = RemoteDesktopFloatingControls.placement(collapsed: capsule, count: 8, in: portrait, sideInsets: (0, 0))
         XCTAssertEqual(column.frame, CGRect(x: 352, y: 688 - 352, width: 44, height: 352))
-        XCTAssertEqual(column.rows, 8)
+        XCTAssertEqual(column.rowHeight, 44)
 
         let high = RemoteDesktopFloatingControls.placement(collapsed: capsule.offsetBy(dx: 0, dy: -590), count: 8,
                                                            in: portrait, sideInsets: (0, 0))
@@ -49,24 +50,24 @@ final class RemoteDesktopTouchTargetTests: XCTestCase {
         let beside = RemoteDesktopFloatingControls.placement(
             collapsed: CGRect(x: 824, y: 270, width: 44, height: 88), count: 8, in: landscape, sideInsets: (62, 62))
         XCTAssertEqual(beside.frame.maxX, 874 - 62, "横握时让开侧边的灵动岛")
-        XCTAssertEqual(beside.rows, 8)
+        XCTAssertEqual(beside.rowHeight, 44)
         XCTAssertTrue(CGRect(origin: .zero, size: landscape).contains(beside.frame))
 
-        let short = CGSize(width: 874, height: 150)
-        let folded = RemoteDesktopFloatingControls.placement(
-            collapsed: CGRect(x: 6, y: 50, width: 44, height: 88), count: 8, in: short, sideInsets: (62, 62))
-        XCTAssertEqual(folded.rows, 3)
-        XCTAssertEqual(folded.frame.width, 3 * 44)
-        XCTAssertEqual(folded.frame.minX, 62)
-        XCTAssertTrue(CGRect(origin: .zero, size: short).contains(folded.frame))
-    }
+        // 展开的 Duo 横握弹着键盘：差一点放不下，排紧就够。
+        let duo = CGSize(width: 951, height: 316)
+        let tight = RemoteDesktopFloatingControls.placement(
+            collapsed: CGRect(x: 901, y: 222, width: 44, height: 88), count: 8, in: duo, sideInsets: (0, 0))
+        XCTAssertEqual(tight.frame.width, 44)
+        XCTAssertEqual(tight.rowHeight, 38)
+        XCTAssertFalse(tight.scrolls)
+        XCTAssertTrue(CGRect(origin: .zero, size: duo).contains(tight.frame))
 
-    /// 折成几列时一个不少，最常用的几个在靠边那一列。
-    func testFoldedColumnsKeepEveryToolWithTheCommonOnesAtTheEdge() {
-        let slots = ["close", "window", "touch", "audio", "fit", "menu", "keyboard", "toggle"]
-        XCTAssertEqual(RemoteDesktopFloatingControls.columns(slots, rows: 3),
-                       [["menu", "keyboard", "toggle"], ["touch", "audio", "fit"], ["close", "window"]])
-        XCTAssertEqual(RemoteDesktopFloatingControls.columns(slots, rows: 8), [slots])
+        let short = CGSize(width: 874, height: 150)
+        let scrolled = RemoteDesktopFloatingControls.placement(
+            collapsed: CGRect(x: 6, y: 50, width: 44, height: 88), count: 8, in: short, sideInsets: (62, 62))
+        XCTAssertTrue(scrolled.scrolls)
+        XCTAssertEqual(scrolled.rowHeight, 36)
+        XCTAssertEqual(scrolled.frame, CGRect(x: 62, y: 6, width: 44, height: 138))
     }
 
     func testPanelIsWiderWhenThePictureIsLandscape() {

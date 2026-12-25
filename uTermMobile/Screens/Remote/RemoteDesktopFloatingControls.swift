@@ -119,50 +119,60 @@ struct RemoteDesktopFloatingControls: View {
         CGSize(width: Self.buttonSize, height: Self.buttonSize * CGFloat(slots(expanded: false).count))
     }
 
-    /// 展开成一列时的框与每列放几个。底边和收着时对齐，上面放不下往下挪；整块高度都不够（横握又弹着键盘）就往里折成几列。
+    /// 展开成一列时的框与每个图标多高。始终只有一列（2026-12-25 user：「尽量不要做成两栏」）。
     struct Placement: Equatable {
         var frame: CGRect
-        var rows: Int
+        var rowHeight: CGFloat
+        /// 收到最紧仍放不下：上半截滚动，最下面几个固定。
+        var scrolls = false
     }
 
+    /// 高度不够时图标最多收到多矮。
+    static let minRowHeight: CGFloat = 36
+
+    /// 底边和收着时对齐，上面放不下往下挪；整块高度都不够（横握又弹着键盘）先把图标排紧，再不够才滚动。
     static func placement(collapsed: CGRect, count: Int, in size: CGSize,
                           sideInsets: (left: CGFloat, right: CGFloat)) -> Placement {
         let margin = RemoteDesktopHUDPosition.margin
-        let rows = min(count, max(1, Int((size.height - 2 * margin) / buttonSize)))
-        let columns = (count + rows - 1) / rows
-        let width = buttonSize * CGFloat(columns), height = buttonSize * CGFloat(rows)
+        let room = max(buttonSize, size.height - 2 * margin)
+        let rowHeight = min(buttonSize, max(minRowHeight, room / CGFloat(max(1, count))))
+        let full = rowHeight * CGFloat(count)
+        let height = min(room, full)
         let y = max(margin, min(collapsed.maxY, size.height - margin) - height)
-        let onRight = collapsed.midX >= size.width / 2
-        let x = onRight ? min(collapsed.maxX, size.width - max(margin, sideInsets.right)) - width
+        let x = collapsed.midX >= size.width / 2
+            ? min(collapsed.maxX, size.width - max(margin, sideInsets.right)) - buttonSize
             : max(collapsed.minX, max(margin, sideInsets.left))
-        return Placement(frame: CGRect(x: x, y: y, width: width, height: height), rows: rows)
+        return Placement(frame: CGRect(x: x, y: y, width: buttonSize, height: height), rowHeight: rowHeight,
+                         scrolls: full > room + 0.5)
     }
 
     private func placement(in size: CGSize) -> Placement {
         let center = center(in: size)
         let collapsed = CGRect(x: center.x - capsuleSize.width / 2, y: center.y - capsuleSize.height / 2,
                                width: capsuleSize.width, height: capsuleSize.height)
-        guard toolsShown else { return Placement(frame: collapsed, rows: slots(expanded: false).count) }
+        guard toolsShown else { return Placement(frame: collapsed, rowHeight: Self.buttonSize) }
         return Self.placement(collapsed: collapsed, count: slots(expanded: true).count, in: size, sideInsets: sideInsets)
     }
 
-    /// 按列分：靠屏幕边的那一列排满，装着最常用的最后几个；多出来的往里排。返回从靠边那列起的各列。
-    static func columns(_ slots: [String], rows: Int) -> [[String]] {
-        stride(from: slots.count, to: 0, by: -rows).map { Array(slots[max(0, $0 - rows)..<$0]) }
-    }
-
     private func capsule(_ placement: Placement) -> some View {
-        let columns = Self.columns(slots(expanded: toolsShown), rows: placement.rows)
-        let onRight = (savedPosition?.x ?? 1) >= 0.5
-        // 只有一列时就是胶囊。
-        let shape = RoundedRectangle(cornerRadius: Self.buttonSize / 2, style: .continuous)
-        return HStack(alignment: .bottom, spacing: 0) {
-            ForEach(Array((onRight ? columns.reversed() : columns).enumerated()), id: \.offset) { _, column in
-                VStack(spacing: 0) {
-                    ForEach(column, id: \.self) { slotButton($0) }
+        let slots = slots(expanded: toolsShown)
+        // 滚动时固定在底部的：键盘和收起键，拇指下面那两个。
+        let pinned = placement.scrolls ? slots.suffix(showsKeyboard ? 2 : 1) : slots[...]
+        let shape = Capsule()
+        return VStack(spacing: 0) {
+            if placement.scrolls {
+                ScrollView(.vertical) {
+                    VStack(spacing: 0) { ForEach(slots.dropLast(pinned.count), id: \.self) { slotButton($0) } }
                 }
+                .scrollIndicators(.hidden)
+                .scrollBounceBehavior(.basedOnSize)
+                .defaultScrollAnchor(.bottom)
             }
+            ForEach(pinned, id: \.self) { slotButton($0) }
         }
+        .frame(width: placement.frame.width, height: placement.frame.height)
+        .clipShape(shape)
+        .environment(\.toolRowHeight, placement.rowHeight)
         .mFloatingGlass(in: shape)
         .contentShape(shape)
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { onFrame($0) }
@@ -213,12 +223,7 @@ struct RemoteDesktopFloatingControls: View {
     }
 
     private func icon(_ symbol: String, active: Bool = false) -> some View {
-        Image(systemName: symbol)
-            .font(.system(size: 17, weight: .semibold))
-            .foregroundStyle(.white)
-            .frame(width: Self.buttonSize, height: Self.buttonSize)
-            .background { if active { Circle().fill(M.accent).padding(4) } }
-            .contentShape(Rectangle())
+        ToolIcon(symbol: symbol, active: active)
     }
 
     private func center(in size: CGSize) -> CGPoint {
@@ -317,6 +322,26 @@ struct RemoteDesktopFloatingControls: View {
         }
         .buttonStyle(MPressStyle())
     }
+}
+
+/// 胶囊里的一格图标，高度由胶囊按放不放得下来定。
+private struct ToolIcon: View {
+    let symbol: String
+    var active = false
+    @Environment(\.toolRowHeight) private var rowHeight
+
+    var body: some View {
+        Image(systemName: symbol)
+            .font(.system(size: 17, weight: .semibold))
+            .foregroundStyle(.white)
+            .frame(width: RemoteDesktopFloatingControls.buttonSize, height: rowHeight)
+            .background { if active { Circle().fill(M.accent).padding(rowHeight < 40 ? 2 : 4) } }
+            .contentShape(Rectangle())
+    }
+}
+
+private extension EnvironmentValues {
+    @Entry var toolRowHeight: CGFloat = RemoteDesktopFloatingControls.buttonSize
 }
 
 /// 本机转了向没有，转成了横的还是竖的。

@@ -26,13 +26,13 @@ final class RemoteDesktopGlassProbe: XCTestCase {
             scene.requestGeometryUpdate(.iOS(interfaceOrientations: orientation))
             try await Task.sleep(for: .seconds(1.2))
             let size = CGSize(width: 1512, height: 982)
-            for shot in ["controls", "tools", "keyboard", "intro-0", "intro-1", "intro-3", "intro-4"] {
+            for shot in ["controls", "tools", "keyboard", "keyboard-tools", "intro-0", "intro-1", "intro-3", "intro-4"] {
                 let client = RemoteMacClient(macName: "MacBook Pro", endpoint: .hostPort(host: "127.0.0.1", port: 9),
                                              identity: RemoteIdentityStore(role: .hosts, storage: RemoteMemoryStorage()))
                 let session = RemoteDesktopSession(client: client, maxWidth: 3024, maxHeight: 1964)
                 session.showGalleryWindow(try desktop(size), windowID: nil, title: nil, pointSize: size)
-                let screen = RemoteDesktopScreen(client: client, started: session, keyBar: shot == "keyboard", hud: shot == "tools",
-                                                 toolbar: shot == "tools", gestureIntro: false, onClose: {})
+                let screen = RemoteDesktopScreen(client: client, started: session, keyBar: shot.hasPrefix("keyboard"), hud: shot == "tools",
+                                                 toolbar: shot.hasSuffix("tools"), gestureIntro: false, onClose: {})
                 let step = shot.hasPrefix("intro") ? Int(shot.suffix(1)) : nil
                 window.rootViewController = UIHostingController(rootView: ZStack {
                     screen
@@ -45,7 +45,7 @@ final class RemoteDesktopGlassProbe: XCTestCase {
                 // 画布挂上之后再送一次画面：挂上之前送的那张它收不到。
                 try await Task.sleep(for: .milliseconds(300))
                 session.showGalleryWindow(try desktop(size), windowID: nil, title: nil, pointSize: size)
-                try await Task.sleep(for: .milliseconds(shot == "keyboard" ? 1_500 : 900))
+                try await Task.sleep(for: .milliseconds(shot.hasPrefix("keyboard") ? 1_500 : 900))
                 print("玻璃探针：\(name)-\(shot)")
                 try await Task.sleep(for: .seconds(hold))
                 window.endEditing(true)

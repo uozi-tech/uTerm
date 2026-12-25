@@ -88,7 +88,7 @@ struct MKeyBar<Panel: Hashable, Leading: View, Row: View, Trailing: View, PanelC
                 // 渐隐盖在滚动区上面（键盘条底色 → 透明），不用 `.mask`：遮罩和滚动区是同一个整体，`rowFade` 一变
                 // 滚动区就按「没有动画」的这次更新落到终点。键盘升起时右端少一个键、滚动区变宽，内容从溢出变成放得下，
                 // 渐隐正好在半路由有变无——中间这一排一步跳到终点，两端的键还在跟着键盘走（Duo 录屏与真机读数）。
-                .overlay { MKeyBarFadeOverlay(edges: rowFade) }
+                .modifier(MKeyBarRowEdges(floating: floating, edges: rowFade))
                 // 键盘条的键按物理位置排，不随从右往左的语言翻转；渐隐的左右也就跟着这一层。
                 .environment(\.layoutDirection, .leftToRight)
                 .mKeepsScrollContentInSafeArea()
@@ -144,6 +144,33 @@ private struct MKeyBarBackground: ViewModifier {
             content.clipShape(shape).mFloatingGlass(in: shape)
         } else {
             content.background(M.surface, ignoresSafeAreaEdges: .mSessionBody)
+        }
+    }
+}
+
+/// 滚动区两端怎么收边。平时盖一段键盘条底色的渐变；浮动时底是玻璃，没有「底色」可盖（盖上去就是一条看得见的边，
+/// 2026-12-25 Duo 截图），改用遮罩。遮罩两边一直都在、不随滚动变，就没有 `rowFade` 注释里说的半路跳到终点；
+/// 停在两头时内容让开渐隐的那一段，头尾两个键不会被淡掉。
+private struct MKeyBarRowEdges: ViewModifier {
+    let floating: Bool
+    let edges: MKeyBarScrollFade.Edges
+
+    func body(content: Content) -> some View {
+        if floating {
+            let width = MKeyBarScrollFade.width
+            content
+                .contentMargins(.horizontal, width, for: .scrollContent)
+                .mask {
+                    HStack(spacing: 0) {
+                        LinearGradient(colors: [.clear, .black], startPoint: .leading, endPoint: .trailing).frame(width: width)
+                        Color.black
+                        LinearGradient(colors: [.black, .clear], startPoint: .leading, endPoint: .trailing).frame(width: width)
+                    }
+                }
+                // 固定键和滚动区之间本来就有 6 点，让出的渐隐段吃掉它，键距看着不变。
+                .padding(.horizontal, -6)
+        } else {
+            content.overlay { MKeyBarFadeOverlay(edges: edges) }
         }
     }
 }

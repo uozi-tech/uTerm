@@ -460,8 +460,9 @@ struct RemoteDesktopScreen: View {
                          right: mirrored ? safeArea.leading : safeArea.trailing),
             toolsShown: $toolsShown, onFrame: { controlsFrame = $0 },
             perform: { session?.perform($0) }, toggleKeyboard: toggleKeyBar)
-            .padding(.vertical, barInsets.top)
-            .padding(.bottom, keyBarCover)
+            .padding(.top, barInsets.top)
+            // 弹着键盘时底边是键盘条，不是屏幕圆角：不用再让，高度留给那一列图标。
+            .padding(.bottom, keyBarCover > 0 ? keyBarCover : barInsets.top)
     }
 
     /// 该放哪种操作方式的手势引导：能操作、没看过，也没有别的东西正等着人处理。nil = 不放。
