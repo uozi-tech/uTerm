@@ -166,7 +166,7 @@ nonisolated enum ProviderLinkEndpoint: Equatable, Sendable {
 }
 
 /// 一个主机名或 IP 加端口。主机名至多 253 字节（DNS 的上限），端口 1–65535。
-nonisolated struct ProviderHostPort: Equatable, Sendable {
+nonisolated struct ProviderHostPort: Codable, Equatable, Sendable {
     var host: String
     var port: UInt16
 
@@ -177,5 +177,23 @@ nonisolated struct ProviderHostPort: Equatable, Sendable {
               let port, (1...65535).contains(port) else { return nil }
         self.host = bare
         self.port = UInt16(port)
+    }
+
+    private enum CodingKeys: String, CodingKey { case host, port }
+
+    init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let host = try container.decode(String.self, forKey: .host)
+        let port = try container.decode(Int.self, forKey: .port)
+        guard let valid = Self(host: host, port: port) else {
+            throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "invalid host/port"))
+        }
+        self = valid
+    }
+
+    func encode(to encoder: any Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(host, forKey: .host)
+        try container.encode(Int(port), forKey: .port)
     }
 }

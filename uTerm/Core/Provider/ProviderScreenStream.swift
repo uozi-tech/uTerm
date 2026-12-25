@@ -99,6 +99,8 @@ nonisolated enum ProviderStreamEvent: Equatable, Sendable {
     case stopped(ProviderStopReason, notice: ProviderStreamNotice?)
     /// 最近量到的延迟，画面在放时约每秒一次。
     case measured(ProviderStreamMeasure)
+    /// 统计帧里带回的宿主/虚拟机系统指标。
+    case systemStats(RemoteSystemStats)
 }
 
 /// 画面的延迟读数：从 Provider 取到这一帧到这里解出来（要先用 `ping` 估出两边时钟的差，协议 6.2），
@@ -474,7 +476,11 @@ actor ProviderScreenStream {
                     served.notice = served.notice ?? notice
                 case .pong(let id, let serverMicros):
                     meter.pong(id: id, serverMicros: serverMicros, now: clock().timeIntervalSince1970)
-                case .hello, .stats, .unknown:
+                case .stats(let stats):
+                    if let system = stats.system {
+                        await sink.stream(.systemStats(system))
+                    }
+                case .hello, .unknown:
                     break
                 }
             }

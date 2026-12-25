@@ -7,9 +7,10 @@ import Foundation
 /// 不用 `enum` 解码——用了的话 Provider 多出一个取值，整份目录就解不开。
 nonisolated enum ProviderProtocol {
     static let version = 1
+    static let utermNative = "uterm-native-v1"
     static let framedWebSocket = "framed-ws-v1"
     /// 这个客户端会的传输，按偏好排序。
-    static let transports = [framedWebSocket]
+    static let transports = [utermNative, framedWebSocket]
     /// 一帧连头至多这么大（协议 6.2）。
     static let maxFrameBytes = 4 << 20
     /// 客户端发的画面控制消息至多这么大（协议 6.1）。
@@ -106,6 +107,18 @@ nonisolated struct ProviderTokenPair: Codable, Equatable, Sendable {
     var accountName: String?
 }
 
+/// `uterm-native-v1` 会话应答里的原生连接凭据：让客户端直接复用 `RemoteMacClient` 接入目标 Mac 上的 `uTermRemoteHost`。
+nonisolated struct ProviderNativeGrant: Codable, Equatable, Sendable {
+    var macId: String
+    var publicKey: String
+    var token: String
+    var ticket: String
+    var secret: String
+    var tcp: [ProviderHostPort]?
+    var stun: [ProviderHostPort]?
+    var relayUrl: String?
+}
+
 nonisolated struct ProviderSessionGrant: Codable, Equatable, Sendable {
     /// 允许开的一种通道。`url` 是 Provider 网关的地址；给了 `links` 时可以没有，这个通道就只能经链路开（协议 13.1）。
     struct Channel: Codable, Equatable, Sendable {
@@ -133,8 +146,10 @@ nonisolated struct ProviderSessionGrant: Codable, Equatable, Sendable {
     var maxLifetimeSeconds: Int?
     /// 经链路访问目标要的东西（协议 13.1）。只放内存。
     var links: ProviderLinks?
+    /// `uterm-native-v1` 原生 uTerm 连接参数。只放内存。
+    var native: ProviderNativeGrant?
 
-    var isSupported: Bool { transport == ProviderProtocol.framedWebSocket }
+    var isSupported: Bool { ProviderProtocol.transports.contains(transport) }
 
     /// 应答里有没有这种通道：有才允许开。
     func offers(_ kind: ProviderChannelKind) -> Bool {
@@ -165,6 +180,22 @@ nonisolated struct ProviderSessionGrant: Codable, Equatable, Sendable {
     /// 按协议 5.1、13.1 核对：地址必须是 `wss`，有地址就要有凭据，每个给出的通道都要有一条能走的路。
     /// 坏的 `links` 在解码时已经丢掉（`links` 为 nil），没了它又没有地址的通道就走不通，整份不收。
     var isWellFormed: Bool {
+        if transport == ProviderProtocol.utermNative {
+            guard let native,
+                  UUID(uuidString: native.macId) != nil,
+                  Data(base64Encoded: native.publicKey)?.count == 32,
+                  Data(base64Encoded: native.token)?.count == 16,
+                  Data(base64Encoded: native.secret)?.count == 32,
+                  !native.ticket.isEmpty else { return false }
+            let hasTCP = !(native.tcp ?? []).isEmpty
+            let hasSTUN = !(native.stun ?? []).isEmpty
+            let hasRelay = native.relayUrl != nil
+            guard hasTCP || hasSTUN || hasRelay else { return false }
+            if let rawRelay = native.relayUrl {
+                guard let url = URL(string: rawRelay), Self.isSecure(url), !subprotocols.isEmpty else { return false }
+            }
+            return true
+        }
         let offered = ProviderChannelKind.allCases.filter(offers)
         guard !offered.isEmpty else { return false }
         var hasURL = false
@@ -189,7 +220,7 @@ nonisolated struct ProviderSessionGrant: Codable, Equatable, Sendable {
 nonisolated extension ProviderSessionGrant {
     private enum CodingKeys: String, CodingKey {
         case session, transport, privilege, screen, input, terminal, files, exec, subprotocols, expiresAt,
-             maxLifetimeSeconds, links
+             maxLifetimeSeconds, links, native
     }
 
     init(from decoder: any Decoder) throws {
@@ -207,6 +238,7 @@ nonisolated extension ProviderSessionGrant {
         maxLifetimeSeconds = try container.decodeIfPresent(Int.self, forKey: .maxLifetimeSeconds)
         // 链路是可选的走法：`links` 坏了只是不走链路，不连累整份应答（有网关地址的通道照样能开）。
         links = (try? container.decodeIfPresent(ProviderLinks.self, forKey: .links)) ?? nil
+        native = try container.decodeIfPresent(ProviderNativeGrant.self, forKey: .native)
     }
 }
 

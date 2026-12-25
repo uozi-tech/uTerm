@@ -28,6 +28,12 @@ extension RemoteDesktopSession {
     }
 }
 
+/// 挂在 `RemoteDesktopSession` 上的外部会话生命周期对象（例如 `uterm-native-v1` 的租约续期与断连清理）。
+@MainActor
+protocol RemoteDesktopLifecycleOwner: AnyObject {
+    func close()
+}
+
 // MARK: - 外部画面源
 
 /// 画面与输入不走这个 App 自己的远程连接（Provider）。界面照旧只读 `RemoteDesktopSession`：起停、输入、暂停、
@@ -95,9 +101,9 @@ extension RemoteDesktopSession {
         state = new
     }
 
-    /// 外部画面源报来画面的尺寸与能不能控制。`controlNote`：只能看时底部的那句说明。
+    /// 外部画面源报来画面的尺寸、编码规格与能不能控制。`controlNote`：只能看时底部的那句说明。
     func externalConfigured(displaySize: CGSize, streamWidth: Int, streamHeight: Int, canControl: Bool,
-                            controlNote: String?) {
+                            controlNote: String?, codec: RemoteVideoCodec? = nil, frameRate: Int? = nil) {
         guard !isStopped else { return }
         var shown = info ?? RemoteDesktopInfo(requestID: UUID())
         shown.displayWidth = displaySize.width
@@ -106,9 +112,17 @@ extension RemoteDesktopSession {
         shown.streamHeight = streamHeight
         shown.canControl = canControl
         shown.controlNote = controlNote
+        if let codec { shown.codec = codec }
+        if let frameRate, frameRate > 0 { shown.frameRate = frameRate }
         guard info != shown else { return }
         info = shown
         syncUpscalerNominalSize()
+    }
+
+    /// 外部画面源报来的系统指标。没变就不写。
+    func externalSystemStatsUpdated(_ stats: RemoteSystemStats?) {
+        guard !isStopped, externalSystemStats != stats else { return }
+        externalSystemStats = stats
     }
 
     /// 外部画面源量到的延迟与网络往返。没变就不写，免得读着它的界面白白重算。

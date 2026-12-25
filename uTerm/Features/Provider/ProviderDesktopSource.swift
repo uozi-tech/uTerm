@@ -240,9 +240,12 @@ final class ProviderDesktopSource: RemoteDesktopExternalSource {
                 translator.reset()
             }
             shownSize = size
+            let codec = viewer.streamConfig.flatMap { RemoteVideoCodec(rawValue: $0.codec) }
+            let frameRate = viewer.streamConfig?.maxFps.map { Int($0.rounded()) }
             session.externalConfigured(displaySize: viewer.displaySize ?? size, streamWidth: Int(size.width),
                                        streamHeight: Int(size.height), canControl: viewer.canControl,
-                                       controlNote: viewer.input == .busy ? Self.busyNote : nil)
+                                       controlNote: viewer.input == .busy ? Self.busyNote : nil,
+                                       codec: codec, frameRate: frameRate)
         }
         switch viewer.phase {
         case .connecting:
@@ -260,6 +263,7 @@ final class ProviderDesktopSource: RemoteDesktopExternalSource {
         }
         if wantedLandscape != nil, following == nil { startFollowing() }
         session.externalMeasured(latency: viewer.measure?.latency, roundTripMillis: viewer.measure?.roundTripMillis)
+        session.externalSystemStatsUpdated(viewer.systemStats)
         session.externalRouted(viewer.route.map(ProviderCopy.route))
         if let notice = viewer.notice {
             viewer.dismissNotice()

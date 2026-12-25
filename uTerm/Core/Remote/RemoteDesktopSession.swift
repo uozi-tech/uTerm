@@ -145,6 +145,15 @@ final class RemoteDesktopSession {
     var externalRoundTripMillis: Int?
     /// 外部画面源走的哪条路（读数条上显示，「局域网」「中继」「网关」）。
     var externalPathLabel: String?
+    /// 外部画面源报来的宿主/虚拟机系统指标（CPU、内存、磁盘）。
+    var externalSystemStats: RemoteSystemStats?
+    /// 原生 Provider 会话（`uterm-native-v1`）的租约与连接生命周期托管对象；窗口关闭时由 `endLifecycle()` 释放。
+    @ObservationIgnored var nativeLifecycle: (any RemoteDesktopLifecycleOwner)?
+
+    func endLifecycle() {
+        nativeLifecycle?.close()
+        nativeLifecycle = nil
+    }
     /// 外部画面源要告诉人的一句话（没能自动解锁、这样东西贴不过去）。界面接上后用自己的提示条显示。
     @ObservationIgnored var onNote: (@MainActor (String) -> Void)?
     /// 远端光标形状即时变更回调（供独立代理窗口零延迟同步指针形态，无需轮询）。

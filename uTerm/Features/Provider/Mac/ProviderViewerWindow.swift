@@ -69,11 +69,16 @@ struct ProviderViewerWindow: View {
         guard !Task.isCancelled, model == nil else { return }
         let size = RemoteDesktopWindowModel.requestedPixels()
         let maxFPS = NSScreen.screens.map(\.maximumFramesPerSecond).max() ?? 60
-        let directory = self.directory
-        let session = ProviderDesktopSource.session(target: row.target, maxWidth: size.width, maxHeight: size.height,
-                                                    maxFrameRate: maxFPS) { options in
-            // 每次打开都按当时的目录找：重试前账户可能重新授权过。
-            directory.row(id: rowID).flatMap { directory.makeViewer(for: $0, options: options) }
+        guard let session = await directory.openDesktopSession(
+            rowID: rowID, maxWidth: size.width, maxHeight: size.height,
+            pointScale: size.scale, maxFrameRate: maxFPS, cursorImages: true
+        ) else {
+            unavailable = String(localized: "目标已不存在，或你无权访问。")
+            return
+        }
+        guard !Task.isCancelled, model == nil else {
+            session.endLifecycle()
+            return
         }
         let model = RemoteDesktopWindowModel(client: session.client, session: session)
         self.model = model

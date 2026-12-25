@@ -312,7 +312,7 @@ Provider 在凭据过期后一段时间没有等到续，就把会话记为结�
 - `hello` 与 `config` 之间可能夹着 `pong` 或 `stats`：`config` 要等第一帧编出来才有。
 - 参数集只在 `description` 里，级别由编码器自己选，客户端不能写死。
 - 视频是 HEVC Main 或 H.264 High，不重排帧，没有周期关键帧：关键帧只出现在新 `config` 之后、`key` 请求、`resume` 之后，或编码器自己决定时。色彩是 P3 原色、BT.709 矩阵、视频范围，属性写在码流里。
-- `stats` 的字段是诊断用的（最近一秒的取帧数、发出帧数、码率、是否静止、是否暂停、已确认的序号等），客户端可以显示，不能依赖其中任何一项。
+- `stats` 的字段是诊断用的（最近一秒的取帧数、发出帧数、码率、是否静止、是否暂停、已确认的序号等），客户端可以显示，不能依赖其中任何一项。可选携带 `system` 对象（与原生远控的 `RemoteSystemStats` 同结构：`cpu`、`cores`、`load`、`memoryUsed`、`memoryTotal`、`diskAvailable`、`diskTotal`、`uptime` 等），供查看器在 HUD 里展示宿主或虚拟机性能读数。
 
 给实现者：从 `description` 里取出参数集建 `CMVideoFormatDescription`；`video` 的负载已经是 AVCC / HVCC 的长度前缀格式，可以直接包成 `CMSampleBuffer`。用 `ping` 的往返与 `pong.us` 估出两边时钟的差，就能把 `captureUs` 换成端到端延迟。
 
@@ -526,7 +526,7 @@ HTTP 的错误体：
 
 | 方向 | 消息 | 含义 |
 |---|---|---|
-| 客户端 | `{"t": "start", "protocol": 1, "command": "…", "cwd": "…", "stdin": false}` | 第一条，握手后 5 秒内到。由账户的登录 shell 以 `-c` 执行（不以登录方式，与 sshd 相同），`cwd` 可选、进不去按没能起来处理，`command` 至多 1 MiB |
+| 客户端 | `{"t": "start", "protocol": 1, "command": "…", "cwd": "…", "stdin": false, "sudo": false}` | 第一条，握手后 5 秒内到。由账户的登录 shell 以 `-c` 执行（不以登录方式，与 sshd 相同），`cwd` 可选、进不去按没能起来处理，`command` 至多 1 MiB；`sudo` 可选、缺省 `false`，仅对 `features` 里声明了 `sudo` 的目标可用，设为 `true` 时由服务端侧以 sudo 提权执行（服务端用自己托管的凭据或免密规则，客户端不经手密码；`sudo` 与 `stdin: true` 不能同用） |
 | 客户端 | 二进制 | 标准输入的字节。只在 `stdin` 为 `true` 时 |
 | 客户端 | `{"t": "eof"}` | 标准输入到头了 |
 | 客户端 | `{"t": "signal", "name": "TERM"}` | 发给命令的整个进程组。`name` 取 `INT`、`TERM`、`KILL`、`HUP` |
@@ -725,3 +725,11 @@ u8 kind   u64 序号（大端）   密文   16 字节 tag
 ## 14. 没有画面的目标
 
 `kind` 取 `host` 的目标是一台没有桌面可看的机器（服务器、容器），`features` 里只有 `terminal`、`files`、`exec` 中的几个。`mac` 与 `ios-vm` 也可以有这几个，和画面并列。客户端按 `features` 决定给用户哪些入口，不按 `kind` 推断。
+
+## 15. `uterm-native-v1`：桥接目标 Mac 原生远控（可选）
+
+当目标是一台已经运行着 uTerm 远控进程（`uTermRemoteHost`）的 Mac 时，Provider 可以在 `POST /v1/targets/<id>/sessions` 收到 `transports` 包含 `"uterm-native-v1"` 的桌面请求时，返回 `"transport": "uterm-native-v1"` 与 `native` 对象（含 `macId`、`publicKey`、16 字节临时 `token`、链路 `ticket` / `secret`、可选 `tcp` / `stun` 端点与 `relayUrl`），让客户端直接复用 uTerm 原生远控数据面（窗口模式、系统音频、性能读数与局域网 / ICE 打洞）。
+
+- 目标 Mac 上的 `uTermRemoteHost` 在本机回环（`127.0.0.1:0`）提供受 `0600` 文件 `~/Library/Application Support/uTerm/ProviderBridge/bridge.json` 中 256-bit Bearer 令牌保护的桥接接口（`GET /v1/status`、`POST /v1/sessions`、`POST /v1/ice`、`GET /v1/relay` 升级 `uterm-remote-v1`）。
+- 临时会话授权只驻留内存并在租约到期后自动回收，绝不写入 `trustedPeers`；且只按授权放行观看 / 控制，默认不开放终端、文件与跨屏拖拽通道。
+- 若目标 Mac 未运行原生桥接或不可用，Provider 照常回退返回 `"transport": "framed-ws-v1"`。

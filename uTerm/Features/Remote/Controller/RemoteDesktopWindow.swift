@@ -94,6 +94,7 @@ final class RemoteDesktopWindowModel {
     func close() {
         closed = true
         session.stop()
+        session.endLifecycle()
     }
 
     /// 要多大的画面：按本机最大那块屏幕的像素（见 `RemoteDesktopSession.requestedSize`）。那台 Mac 会按自己

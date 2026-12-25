@@ -99,9 +99,13 @@ struct MobileRootView: View {
         // 建好的会话交给它（`started:`），它不替外来的会话开流，这里在出现时开；关掉时由它停。
         .fullScreenCover(item: $store.providerViewer) { request in
             RemoteDesktopScreen(client: request.session.client, started: request.session) {
+                request.session.endLifecycle()
                 store.providerViewer = nil
             }
-                .task { await request.session.start() }
+                .task {
+                    if !request.session.isExternal { await request.session.client.connect() }
+                    await request.session.start()
+                }
                 .environment(\.mAccent, M.accentInk)
                 .tint(M.accentInk)
         }

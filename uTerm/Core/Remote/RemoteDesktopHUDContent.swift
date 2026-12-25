@@ -39,7 +39,8 @@ nonisolated struct RemoteDesktopHUDContent: Equatable, Sendable {
 
     init(items: [RemoteDesktopStat], video: RemoteDesktopReceiverStats.Snapshot,
          history: [RemoteDesktopPerformanceSample], info: RemoteDesktopInfo?,
-         pathLabel: String?, isRDMA: Bool = false, rdmaLinkGbps: Int? = nil) {
+         pathLabel: String?, isRDMA: Bool = false, rdmaLinkGbps: Int? = nil,
+         systemStats: RemoteSystemStats? = nil) {
         func item(_ kind: RemoteDesktopStat.Kind) -> RemoteDesktopStat? { items.first { $0.kind == kind } }
 
         summary = [item(.latency) ?? item(.network), item(.frameRate), item(.bitrate)].compactMap(\.self)
@@ -99,6 +100,38 @@ nonisolated struct RemoteDesktopHUDContent: Equatable, Sendable {
         if video.decodeFailures > 0 {
             rows.append(Row(label: String(localized: "解码失败"), value: String(video.decodeFailures)))
         }
+        if let sys = systemStats {
+            if let cpu = sys.cpu {
+                let pct = Int((min(1, max(0, cpu)) * 100).rounded())
+                let detail = sys.load.map { String(format: "负载 %.2f", $0) }
+                    ?? (sys.cores > 0 ? "\(sys.cores) 核" : nil)
+                let level: RemoteDesktopStat.Level = cpu >= 0.9 ? .poor : (cpu >= 0.75 ? .warning : .normal)
+                rows.append(Row(label: "CPU", value: "\(pct)%", detail: detail, level: level))
+            }
+            if let used = sys.memoryUsed, sys.memoryTotal > 0 {
+                let frac = sys.memoryFraction ?? 0
+                let level: RemoteDesktopStat.Level = frac >= 0.9 ? .poor : (frac >= 0.8 ? .warning : .normal)
+                rows.append(Row(label: String(localized: "内存"),
+                                value: Self.gigabyteText(used),
+                                detail: "/ \(Self.gigabyteText(sys.memoryTotal))",
+                                level: level))
+            }
+            if let avail = sys.diskAvailable, let total = sys.diskTotal, total > 0 {
+                let used = total - min(avail, total)
+                let frac = sys.diskUsedFraction ?? 0
+                let level: RemoteDesktopStat.Level = frac >= 0.95 ? .poor : (frac >= 0.85 ? .warning : .normal)
+                rows.append(Row(label: String(localized: "磁盘"),
+                                value: Self.gigabyteText(used),
+                                detail: "/ \(Self.gigabyteText(total))",
+                                level: level))
+            }
+        }
+    }
+
+    private static func gigabyteText(_ bytes: UInt64) -> String {
+        let gb = Double(bytes) / 1_073_741_824.0
+        if gb >= 100 { return String(format: "%.0f GB", gb) }
+        return String(format: "%.1f GB", gb)
     }
 
     private static func format(video: RemoteDesktopReceiverStats.Snapshot, info: RemoteDesktopInfo?,
@@ -143,7 +176,8 @@ extension RemoteDesktopSession {
     var hudContent: RemoteDesktopHUDContent {
         RemoteDesktopHUDContent(items: statItems, video: stats, history: performanceHistory, info: info,
                                 pathLabel: isExternal ? externalPathLabel : client.path?.label,
-                                isRDMA: isUsingRDMA, rdmaLinkGbps: client.rdmaLinkGbps)
+                                isRDMA: isUsingRDMA, rdmaLinkGbps: client.rdmaLinkGbps,
+                                systemStats: isExternal ? externalSystemStats : client.systemStats.latest)
     }
 }
 

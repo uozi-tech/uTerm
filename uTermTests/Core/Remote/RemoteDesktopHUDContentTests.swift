@@ -142,4 +142,25 @@ final class RemoteDesktopHUDContentTests: XCTestCase {
         shown = true
         XCTAssertEqual(mode.wrappedValue, .full)
     }
+
+    func test_system_stats_rows_render_for_provider_and_native_sessions() {
+        let video = RemoteDesktopReceiverStats.Snapshot(framesPerSecond: 60)
+        let items = RemoteDesktopStat.items(latency: nil, networkMillis: 15, video: video, audio: nil)
+        let sys = RemoteSystemStats(
+            cpu: 0.82, cores: 10, load: 4.25,
+            memoryUsed: 12 * 1_073_741_824, memoryTotal: 16 * 1_073_741_824,
+            diskAvailable: 100 * 1_073_741_824, diskTotal: 500 * 1_073_741_824,
+            received: nil, sent: nil, uptime: 3600, cpuHistory: nil
+        )
+        let content = RemoteDesktopHUDContent(items: items, video: video, history: [], info: info(),
+                                              pathLabel: "直连", systemStats: sys)
+        let cpuRow = content.rows.first { $0.label == "CPU" }
+        let memRow = content.rows.first { $0.label == String(localized: "内存") }
+        let diskRow = content.rows.first { $0.label == String(localized: "磁盘") }
+        XCTAssertEqual(cpuRow?.value, "82%")
+        XCTAssertEqual(cpuRow?.level, .warning)
+        XCTAssertEqual(memRow?.value, "12.0 GB")
+        XCTAssertEqual(diskRow?.value, "400 GB")
+        XCTAssertEqual(Set(content.rows.map(\.id)).count, content.rows.count)
+    }
 }
