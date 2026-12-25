@@ -459,7 +459,7 @@ final class RemoteHostAgentBridge: NSObject, RemoteHostAgentLink {
     private func currentSessions() -> RemoteHostAgentSessions {
         RemoteHostAgentSessions(entries: sessions.orderedSessions(), terminalEngine: sessions.terminalEngine,
                                 restored: restored, workspaces: server.localShellOpener.workspaces(),
-                                codeTabs: sessions.codeTabs(), consoles: sessions.consoles())
+                                codeTabs: sessions.codeTabs(), consoles: sessions.consoles(), chats: sessions.chatAttentions())
     }
 
     private func scheduleSessionsPush(delay: Duration = .zero) {

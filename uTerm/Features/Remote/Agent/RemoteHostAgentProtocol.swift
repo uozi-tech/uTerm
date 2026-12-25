@@ -142,6 +142,8 @@ nonisolated struct RemoteHostAgentSessions: Codable, Equatable, Sendable {
     var codeTabs: [RemoteCodeTabInfo]? = nil
     /// Mac 上的控制台（66 号消息）。老 App 不交（nil）：远控进程不发 66。
     var consoles: [RemoteConsoleInfo]? = nil
+    /// 随 66 号消息。
+    var chats: [RemoteChatAttention]? = nil
 }
 
 nonisolated struct RemoteHostAgentHello: Codable, Sendable {

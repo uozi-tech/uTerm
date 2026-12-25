@@ -237,7 +237,7 @@ enum ConsolePasteboard {
 
 /// 输入框有焦点时截住 ⌘V：剪贴板上有文件 / 图片就交给 `onFiles`、不往输入框里粘；只有文字照常。
 /// SwiftUI 的 `TextField` 自己处理粘贴（`onPasteCommand` 收不到），所以用本窗口的按键监听。
-private struct ConsolePasteAttachments: ViewModifier {
+struct ConsolePasteAttachments: ViewModifier {
     let isActive: Bool
     let onFiles: ([URL]) -> Void
     @State private var monitor = Monitor()

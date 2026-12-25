@@ -18,6 +18,8 @@ final class MobileConsoleNotifier {
 
     nonisolated static let consoleKey = "uterm.console"
     nonisolated static let macKey = "uterm.console.mac"
+    /// Code 里不进终端的会话（在 `agentd` 里的编号）。
+    nonisolated static let chatKey = "uterm.chat"
 
     /// 点了通知、还没打开的那一个（根视图上的 `MobileConsoleLinkHandler` 消费）。
     var pendingOpen: OpenRequest?
@@ -28,13 +30,21 @@ final class MobileConsoleNotifier {
         let client: RemoteMacClient?
         /// 那台 Mac（`RemoteMacDirectory.Mac.id`，即设备 ID）。
         let mac: String
-        let console: UUID
+        let target: Target
+
+        enum Target: Equatable {
+            case console(UUID)
+            case chat(String)
+        }
 
         static func == (lhs: OpenRequest, rhs: OpenRequest) -> Bool { lhs.id == rhs.id }
     }
 
     @ObservationIgnored private var visible: Set<UUID> = []
     @ObservationIgnored private var seen: [String: (seq: Int64, item: String)] = [:]
+    /// 每台 Mac 上报过的会话的事（审批、一轮的编号）。
+    @ObservationIgnored private var seenChats: [String: Set<String>] = [:]
+    @ObservationIgnored private var visibleChats: Set<String> = []
     @ObservationIgnored private var clients: [String: WeakClient] = [:]
     @ObservationIgnored private var started = false
     /// 发出去（测试换成记下来的）。
@@ -48,6 +58,30 @@ final class MobileConsoleNotifier {
         guard !started else { return }
         started = true
         RemoteMacClient.consolesChanged = { [weak self] client in self?.receive(client) }
+        RemoteMacClient.chatAttentionsChanged = { [weak self] client, chats in self?.receive(chats, from: client) }
+    }
+
+    func setVisible(chat: String, _ isVisible: Bool) {
+        if isVisible { visibleChats.insert(chat) } else { visibleChats.remove(chat) }
+    }
+
+    /// 第一次连上时已经在的不算；断开期间错过的，连上时补。
+    func receive(_ chats: [RemoteChatAttention], from client: RemoteMacClient) {
+        let mac = macKey(client)
+        clients[mac] = WeakClient(client: client)
+        let previous = seenChats[mac]
+        seenChats[mac, default: []].formUnion(chats.map(\.item))
+        guard let previous else { return }
+        for chat in chats where !previous.contains(chat.item) && !(isAppActive() && visibleChats.contains(chat.session)) {
+            let content = UNMutableNotificationContent()
+            content.title = chat.name
+            content.subtitle = "\(chat.kindLabel) · \(client.macName)"
+            content.body = chat.text
+            content.sound = .default
+            content.threadIdentifier = "chat-\(chat.session)"
+            content.userInfo = [Self.chatKey: chat.session, Self.macKey: mac]
+            deliver(UNNotificationRequest(identifier: "chat-\(chat.session)", content: content, trigger: nil))
+        }
     }
 
     /// 详情露着、App 在前台时这个控制台算「在看」（`MobileConsoleView` 报）。
@@ -96,15 +130,18 @@ final class MobileConsoleNotifier {
 
     /// 是控制台的通知吗（通知中心的 delegate 据此决定前台要不要出横幅）。
     nonisolated static func isConsoleNotification(_ userInfo: [AnyHashable: Any]) -> Bool {
-        userInfo[consoleKey] is String
+        userInfo[consoleKey] is String || userInfo[chatKey] is String
     }
 
     /// 点了通知：打开它。不是控制台的通知返回 false。
     @discardableResult
     func handleClick(_ userInfo: [AnyHashable: Any]) -> Bool {
-        guard let text = userInfo[Self.consoleKey] as? String, let console = UUID(uuidString: text),
-              let mac = userInfo[Self.macKey] as? String else { return false }
-        pendingOpen = OpenRequest(client: clients[mac]?.client, mac: mac, console: console)
+        guard let mac = userInfo[Self.macKey] as? String else { return false }
+        let console = (userInfo[Self.consoleKey] as? String).flatMap(UUID.init(uuidString:))
+        guard let target = console.map(OpenRequest.Target.console) ?? (userInfo[Self.chatKey] as? String).map(OpenRequest.Target.chat) else {
+            return false
+        }
+        pendingOpen = OpenRequest(client: clients[mac]?.client, mac: mac, target: target)
         return true
     }
 }
@@ -146,7 +183,10 @@ struct MobileConsoleLinkHandler: ViewModifier {
         }
         waiting = nil
         let code = workspace.openHistory(ClaudeHistoryTab(pairedMac: client))
-        code.selectConsole(request.console)
+        switch request.target {
+        case .console(let id): code.selectConsole(id)
+        case .chat(let id): Task { await code.showChat(remoteID: id) }
+        }
         store.showCodePage()
     }
 }

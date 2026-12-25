@@ -212,6 +212,9 @@ struct uTermApp: App {
             RemoteRegistrySessions.consoleCatalog = { [weak remoteSettings] in
                 ConsoleRemote.catalog(allowed: remoteSettings?.isLocalShellEnabled ?? false)
             }
+            RemoteRegistrySessions.chatAttentionCatalog = { [weak remoteSettings] in
+                remoteSettings?.isLocalShellEnabled == true ? CodeTabChatHost.live.host.attentions : []
+            }
             remoteServer.fileAccess = .live(settings: remoteSettings)
             remoteMacs.fileSharing = { [remoteFileSharing] macID in remoteFileSharing.access(for: macID) }
             remoteMacs.onForget = { [remoteFileSharing] macID in
@@ -385,6 +388,10 @@ struct uTermApp: App {
         ConsoleNotifier.openBot = { id in
             UTermLifecycleDelegate.revealForNewWindow()
             CodeWindowRouter.shared.showBot(id)
+        }
+        AgentChatNotifier.openChat = { session, server in
+            UTermLifecycleDelegate.revealForNewWindow()
+            CodeWindowRouter.shared.showChat(session, on: server.map(CodeWindowHost.server) ?? .local)
         }
         // 上次退出时留下的本机终端接回来。`open` 只能在 Scene 环境里拿到，所以在这里装；后台隐藏启动时等 GUI 打开。
         LocalShellRestorer.shared.install(openWindow: { windowID, firstPaneID in

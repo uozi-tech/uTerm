@@ -30,6 +30,9 @@ enum AgentSessionText {
         case .outdated?:
             return String(localized: "正在运行的执行程序是旧版本，bot 还不能用。退出 uTerm 约 10 分钟后它会自己结束，再打开就好。",
                           comment: "Bot 的状态：后台驻留的执行程序比 App 旧")
+        case .lacksAttachments?:
+            return String(localized: "正在运行的执行程序是旧版本，还不能发图片和文件。退出 uTerm 约 10 分钟后它会自己结束，再打开就好。",
+                          comment: "Code 会话：后台驻留的执行程序比 App 旧，不会收附件")
         case .rejected(_, let message)?:
             return message
         case nil:
@@ -66,6 +69,16 @@ enum AgentSessionText {
     }
 
     static var startFailed: String { String(localized: "执行程序没有启动", comment: "SSH 主机的 Code：后面另起一行是主机上报的原因") }
+
+    static var queued: String { String(localized: "排队中") }
+    static var interruptHelp: String { String(localized: "停下正在做的这一轮，马上发排着的第一条", comment: "Code 会话：排着的消息上「打断」按钮的说明") }
+
+    /// 能发、但编码工具看不了的附件。
+    static func mediaNote(_ files: [AgentdDraftFile], tool: AgentHistoryTool) -> String? {
+        let names = files.filter(\.isMedia).map(\.name).joined(separator: String(localized: "、", comment: "并列项之间的分隔符"))
+        guard !names.isEmpty else { return nil }
+        return String(localized: "\(tool.displayName) 看不了音频和视频，只会收到文件的位置：\(names)", comment: "Code 会话输入框：附件里有音频或视频；参数是工具名、文件名")
+    }
 
     static func status(_ status: AgentdTask.Status) -> String {
         switch status {

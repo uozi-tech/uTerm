@@ -220,6 +220,7 @@ extension AgentdSSHHost {
             manifest: manifest,
             binary: { AgentdHostPackage.binary($0, manifest: manifest) }))
         made.host.onNativeSession = { AgentChatLedger.record($0) }
+        AgentChatNotifier.shared.watch(made.host, on: serverID.uuidString)
         hosts[serverID] = made
         return made
     }

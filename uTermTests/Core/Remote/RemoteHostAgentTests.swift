@@ -526,6 +526,16 @@ final class RemoteHostAgentTests: XCTestCase {
         try storage.save(archive)
         let runtime = BotRuntime(store: store, environment: .fake(), makeHub: { ConsoleChatHub(consoleID: $0, storage: storage) })
         RemoteRegistrySessions.consoleCatalog = { ConsoleRemote.catalog(store: store, runtime: runtime, allowed: true) }
+        // Code 里的会话要用户注意的，随同一条消息来；会话的样子变了会再推。
+        let agentd = FakeAgentd()
+        let host = AgentdHost(writers: AgentSessionWriters(), retryDelays: [], connect: { try agentd.connect() })
+        RemoteRegistrySessions.chatAttentionCatalog = { host.attentions }
+        var received: [RemoteChatAttention]?
+        RemoteMacClient.chatAttentionsChanged = { received = $1 }
+        defer {
+            RemoteRegistrySessions.chatAttentionCatalog = nil
+            RemoteMacClient.chatAttentionsChanged = nil
+        }
         rig.appServer.consoleActions = RemoteConsoleActor {
             await ConsoleRemote.perform($0, store: store, runtime: runtime, allowed: true)
         }
@@ -543,6 +553,13 @@ final class RemoteHostAgentTests: XCTestCase {
         await connecting.value
         let listed = await waitUntil { client.consoles?.first?.id == profile.id }
         XCTAssertTrue(listed)
+        XCTAssertEqual(received, [])
+        agentd.states = [FakeAgentd.state("s1", ["turn": ["turnId": "t1", "status": "running", "prompt": "修登录", "approvals": [
+            ["approvalId": "a1", "request": ["kind": "approval", "params": ["tool": "Bash", "details": "make test"]]]]]])]
+        await host.start()
+        let pushed = await waitUntil { received?.first?.item == "a1" }
+        XCTAssertTrue(pushed)
+        XCTAssertEqual(received?.first?.name, "修登录")
 
         let chat = ConsoleRemoteChat(consoleID: profile.id, client: client)
         chat.listed(revision: client.consoles?.first?.revision)

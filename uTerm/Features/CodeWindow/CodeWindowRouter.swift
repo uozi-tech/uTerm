@@ -143,6 +143,14 @@ final class CodeWindowRouter {
         open(.local) { $0.showBot(target) }
     }
 
+    /// 点了会话的通知：打开它那台主机的 Code，切到它。
+    func showChat(_ remoteID: String, on host: CodeWindowHost) {
+        open(host) { model in
+            guard let code = model.openCode(directory: nil) else { return }
+            Task { await code.showChat(remoteID: remoteID) }
+        }
+    }
+
     /// 打开 `host` 的 Code 窗口，等它准备好（远控 64 号消息要在里面做事）。超时、开不出来为 nil。
     func openAndWait(_ host: CodeWindowHost, directory: String?, forRemote: Bool,
                      timeout: Duration = .seconds(10)) async -> TerminalWindowModel? {

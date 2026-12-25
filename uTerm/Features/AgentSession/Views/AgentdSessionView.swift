@@ -1,5 +1,8 @@
+import AppKit
 import SwiftUI
+import UAppKitBridge
 import UDesignKit
+import UniformTypeIdentifiers
 
 /// Code 右边的一个会话：顶上一行（工具、标题、「⋯」），中间整段一个 Metal 文档，下面输入框。
 struct AgentdSessionView: View {
@@ -20,6 +23,7 @@ struct AgentdSessionView: View {
             conversation
             if !isReadOnly { composer }
         }
+        .modifier(AgentdVisibility(id: session.id, isReadOnly: isReadOnly))
     }
 
     private var feed: AgentdSessionFeed {
@@ -31,7 +35,7 @@ struct AgentdSessionView: View {
     }
 
     @ViewBuilder private var conversation: some View {
-        if session.turns.isEmpty, session.earlier.isEmpty, session.queued.isEmpty, session.approvals.isEmpty {
+        if session.turns.isEmpty, session.earlier.isEmpty, session.queued.isEmpty, session.queueing.isEmpty, session.approvals.isEmpty {
             VStack(spacing: 8) {
                 Image(systemName: "bubble.left.and.text.bubble.right").font(.system(size: 28)).foregroundStyle(UD.text4)
                 Text(verbatim: RemoteLocalWorkspaces.displayPath(session.directory, home: code.connection?.homeDirectory ?? LocalShellWorkspaces.home))
@@ -107,10 +111,10 @@ struct AgentdSessionView: View {
 
     private var composer: some View {
         @Bindable var session = session
-        return AgentdComposer(tool: session.tool, code: code, text: $session.draft, model: $session.model,
+        return AgentdComposer(tool: session.tool, code: code, text: $session.draft, files: $session.draftFiles, problem: $session.problem, model: $session.model,
                               approvalMode: session.task == nil ? $session.approvalMode : nil,
                               canSend: session.canSend, canStop: session.phase == .running,
-                              onSend: { if session.send(session.draft) { session.draft = "" } },
+                              onSend: { session.sendDraft() },
                               onStop: { session.cancel() })
     }
 }
@@ -122,16 +126,20 @@ struct AgentRecordComposer: View {
     let file: AgentHistorySessionFile
 
     @State private var draft = ""
+    @State private var files: [AgentdDraftFile] = []
+    @State private var problem: String?
     @State private var model: String?
     @State private var approvalMode = AgentdApprovalMode.ask
     /// 正在发的那一句是哪份记录的；换了记录就不等它了。
     @State private var sendingPath: String?
 
     var body: some View {
-        AgentdComposer(tool: file.tool, code: code, text: $draft, model: $model, approvalMode: $approvalMode,
+        AgentdComposer(tool: file.tool, code: code, text: $draft, files: $files, problem: $problem, model: $model, approvalMode: $approvalMode,
                        canSend: sendingPath == nil, canStop: false, onSend: send, onStop: {})
             .onChange(of: file.path) {
                 draft = ""
+                files = []
+                problem = nil
                 model = nil
                 approvalMode = .ask
                 sendingPath = nil
@@ -139,13 +147,13 @@ struct AgentRecordComposer: View {
     }
 
     private func send() {
-        let prompt = draft
+        let (prompt, attached) = (draft, files)
         sendingPath = file.path
         Task {
-            let isAccepted = await code.continueRecord(file, prompt: prompt, model: model, approvalMode: approvalMode)
+            let isAccepted = await code.continueRecord(file, prompt: prompt, files: attached, model: model, approvalMode: approvalMode)
             // 等的这一会儿换到了别的记录：输入框里已经是那边的字。
             guard sendingPath == file.path else { return }
-            if isAccepted { draft = "" }
+            if isAccepted { (draft, files) = ("", []) }
             sendingPath = nil
         }
     }
@@ -156,6 +164,8 @@ struct AgentdComposer: View {
     let tool: AgentHistoryTool
     let code: CodeTabModel
     @Binding var text: String
+    @Binding var files: [AgentdDraftFile]
+    @Binding var problem: String?
     @Binding var model: String?
     /// 派出的任务沿用派活时定的，不能改，为 nil。
     let approvalMode: Binding<AgentdApprovalMode>?
@@ -163,26 +173,84 @@ struct AgentdComposer: View {
     let canStop: Bool
     let onSend: () -> Void
     let onStop: () -> Void
+    @FocusState private var isFocused: Bool
+    @State private var isDropTargeted = false
 
     var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            if let line = problem ?? AgentSessionText.mediaNote(files, tool: tool) {
+                Text(line).font(UD.caption).foregroundStyle(problem == nil ? UD.text3 : UD.danger)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, 6)
+            }
+            field
+        }
+        .frame(maxWidth: ConsoleChatView.columnWidth + 8)
+        .padding(.horizontal, 14)
+        .padding(.top, 4)
+        .padding(.bottom, 20)
+        .frame(maxWidth: .infinity)
+        .appKitDrop(of: [.fileURL], isTargeted: $isDropTargeted) { providers in
+            for provider in providers {
+                _ = provider.loadObject(ofClass: URL.self) { url, _ in
+                    guard let url else { return }
+                    Task { @MainActor in add([url]) }
+                }
+            }
+            return true
+        }
+        .overlay {
+            if isDropTargeted {
+                RoundedRectangle(cornerRadius: 10).strokeBorder(UD.accentLine, lineWidth: 2).padding(6).allowsHitTesting(false)
+            }
+        }
+    }
+
+    private func add(_ urls: [URL]) {
+        problem = files.add(urls, takesAttachments: code.takesAttachments)
+    }
+
+    private func pickFiles() {
+        let panel = NSOpenPanel()
+        panel.allowsMultipleSelection = true
+        panel.canChooseDirectories = false
+        guard panel.runModal() == .OK else { return }
+        add(panel.urls)
+    }
+
+    private var tray: some View {
+        ScrollView(.horizontal) {
+            HStack(spacing: 8) {
+                ForEach(files) { file in
+                    ConsolePendingAttachmentTile(url: file.previewURL) { files.removeAll { $0.id == file.id } }
+                }
+            }
+        }
+        .scrollIndicators(.hidden)
+    }
+
+    private var isReady: Bool { !files.isEmpty || !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+
+    private var field: some View {
         UDAgentComposer(
             text: $text,
             placeholder: String(localized: "给 \(tool.displayName) 发消息…", comment: "Code 会话输入框的占位；参数是 Claude Code / Codex"),
             fontSize: ConsoleChatView.textSize,
-            canSend: canSend && !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+            canSend: canSend && isReady,
             canStop: canStop,
+            focus: $isFocused,
             onSend: onSend,
             onStop: onStop,
             accessory: { EmptyView() },
             toolbar: {
+                Button(action: pickFiles) { Image(systemName: "paperclip") }
+                    .buttonStyle(UDComposerGhostIconStyle())
+                    .udHelp(String(localized: "添加附件", comment: "控制台聊天：附件按钮"))
                 modelMenu
                 if let approvalMode { approvalMenu(approvalMode) }
             })
-            .frame(maxWidth: ConsoleChatView.columnWidth + 8)
-            .padding(.horizontal, 14)
-            .padding(.top, 4)
-            .padding(.bottom, 20)
-            .frame(maxWidth: .infinity)
+            .attachmentTray(files.isEmpty ? nil : tray)
+            .modifier(ConsolePasteAttachments(isActive: isFocused) { add($0) })
     }
 
     private var models: [AgentdModel] { code.models(for: tool) }
@@ -224,6 +292,80 @@ struct AgentdComposer: View {
     }
 }
 
+/// 右边正显示着它：它的事不发系统通知（`AgentChatNotifier`）。bot 右侧的过程不算，bot 有自己的。
+private struct AgentdVisibility: ViewModifier {
+    let id: UUID
+    let isReadOnly: Bool
+
+    func body(content: Content) -> some View {
+        content
+            .onAppear { report(id, true) }
+            .onDisappear { report(id, false) }
+            // 换一个会话时这个视图接着用。
+            .onChange(of: id) { old, new in
+                report(old, false)
+                report(new, true)
+            }
+    }
+
+    private func report(_ id: UUID, _ isVisible: Bool) {
+        if !isReadOnly { AgentChatNotifier.shared.setVisible(id, isVisible) }
+    }
+}
+
+/// 用户的话带着的附件：文件名一枚枚排在气泡下面。
+struct AgentdFileChips: View {
+    let files: [AgentdAttachment]
+
+    var body: some View {
+        HStack(spacing: 6) {
+            ForEach(files) { file in
+                Label { Text(verbatim: file.name).lineLimit(1).truncationMode(.middle) } icon: {
+                    Image(systemName: ConsoleWire.attachmentKind(forMime: ConsoleWire.mimeType(forName: file.name)) == ConsoleWire.AttachmentKind.image
+                        ? "photo" : "doc.text")
+                }
+                .font(UD.caption).foregroundStyle(UD.text2)
+                .padding(.horizontal, 8).padding(.vertical, 4)
+                .overlay { RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(UD.border) }
+                .help(file.name)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .trailing)
+    }
+}
+
+/// 排着的一条下面那一行，说法同 bot 的聊天。
+private struct AgentdQueuedActions: View {
+    let id: String
+    let session: AgentdSession
+
+    var body: some View {
+        // 任务的队 `agentd` 自己管，交出去的不能再动；还没交到的也不能。
+        let isManaged = session.task == nil && !session.queueing.contains { $0.id == id }
+        let isIdle = !session.steering.contains(id)
+        HStack(spacing: 8) {
+            Label(AgentSessionText.queued, systemImage: "clock").foregroundStyle(UD.text4)
+            if isManaged {
+                Button(ConsoleCopy.steerMessage) { session.steer(queued: id) }
+                    .help(ConsoleCopy.steerHelp(agent: session.tool.displayName))
+                    .disabled(!session.canSteer || !isIdle)
+                    .opacity(session.canSteer && isIdle ? 1 : 0.4)
+                Button(ConsoleCopy.interruptMessage) { session.cancel() }
+                    .help(AgentSessionText.interruptHelp)
+                    .disabled(session.phase != .running || !isIdle)
+                    .opacity(session.phase == .running && isIdle ? 1 : 0.4)
+                Button(ConsoleCopy.recallMessage) { session.withdraw(queued: id) }
+                    .foregroundStyle(UD.text3)
+                    .disabled(!isIdle)
+            }
+        }
+        .buttonStyle(.udPlain)
+        .font(.system(size: 10.5))
+        .foregroundStyle(UD.accentInk)
+        .frame(maxWidth: .infinity, alignment: .trailing)
+    }
+}
+
 /// 嵌在会话里的：派出的任务、审批卡（和控制台同一张）、提问、「思考中」。
 struct AgentdSessionSlot: View {
     let slot: AgentdSessionFeed.Slot
@@ -234,6 +376,10 @@ struct AgentdSessionSlot: View {
         switch slot {
         case .thinking:
             AgentThinkingIndicator().frame(maxWidth: .infinity, alignment: .leading)
+        case .files(let id):
+            AgentdFileChips(files: AgentdSessionFeed.files(id, in: session))
+        case .queued(let id):
+            AgentdQueuedActions(id: id, session: session)
         case .task(let id):
             if let child = session.tasks.first(where: { $0.task?.id == id }), let task = child.task {
                 AgentdTaskCard(task: task, isWaiting: !child.approvals.isEmpty) { onOpenTask(child.id) }

@@ -22,6 +22,9 @@ final class AgentdSession: Identifiable {
     struct Turn: Identifiable {
         let id: String
         let prompt: String
+        var files: [AgentdAttachment] = []
+        /// 做的过程中又插进来的话。
+        var steered: [AgentdUserMessage] = []
         /// 不是用户说的：派出的任务做完了，结果送回来。
         var isReport = false
         /// 从 `agentd` 接回来的：记录里多半已经有它的一部分。
@@ -32,6 +35,7 @@ final class AgentdSession: Identifiable {
         var transcript = AgentdTranscript()
         /// 末尾的一句状态（停止、出错）。
         var note: AgentTranscriptStatusLine?
+        var outcome: AgentdTurnResult.Status?
     }
 
     let id = UUID()
@@ -40,6 +44,9 @@ final class AgentdSession: Identifiable {
     private(set) var title: String?
     /// 输入框里还没发的字：切去看别的会话再回来还在。
     var draft = ""
+    var draftFiles: [AgentdDraftFile] = []
+    /// 刚才那一下没做成的原因，显示在输入框上面；下次发就清掉。
+    var problem: String?
     /// nil = 编码工具自己的缺省。改了从下一句起生效。
     var model: String?
     var approvalMode = AgentdApprovalMode.ask
@@ -48,8 +55,12 @@ final class AgentdSession: Identifiable {
     private(set) var earlier: [AgentTranscriptItem] = []
     private(set) var reachedStart = true
     private(set) var turns: [Turn] = []
-    /// 任务正忙时说的话：等它这一轮结束再发。
-    private(set) var queued: [String] = []
+    /// 正忙时说的话：等这一轮结束再发。由 `agentd` 排着，几台设备看到的是同一份。
+    private(set) var queued: [AgentdUserMessage] = []
+    /// 正交给 `agentd` 去排的。
+    private(set) var queueing: [AgentdUserMessage] = []
+    /// 正插进这一轮的那几条：等结果，按钮先不能按。
+    private(set) var steering: Set<String> = []
     private(set) var approvals: [AgentdApproval] = []
     /// 等 App 答复的工具调用（只有 bot 的会话有）。
     private(set) var hostCalls: [AgentdHostCall] = []
@@ -99,10 +110,12 @@ final class AgentdSession: Identifiable {
 
     var isEnded: Bool { if case .ended = phase { true } else { false } }
     var isBusy: Bool { phase == .running || phase == .cancelling }
-    /// 任务正忙时也能说：排在这一轮后面。
-    var canSend: Bool { phase == .idle || task != nil && !isEnded }
+    /// 正忙时也能说：排在这一轮后面。
+    var canSend: Bool { phase == .idle || !isEnded && (task != nil || remoteID != nil && host?.canQueue == true) }
+    /// 排着的能插进这一轮。停在审批上的不行：要等审批答完它才看得到。
+    var canSteer: Bool { phase == .running && approvals.isEmpty && task == nil }
     /// 什么都没说过、也没有要说的：离开时可以直接丢掉。
-    var isBlank: Bool { remoteID == nil && nativeSessionID == nil && turns.isEmpty && draft.isEmpty }
+    var isBlank: Bool { remoteID == nil && nativeSessionID == nil && turns.isEmpty && draft.isEmpty && draftFiles.isEmpty }
     /// 派出的任务。
     var tasks: [AgentdSession] { host?.tasks(of: self) ?? [] }
 
@@ -111,42 +124,89 @@ final class AgentdSession: Identifiable {
 
     // MARK: 说话
 
-    /// 发一句。此刻不能发（上一轮没完、断开了）为 false，调用方留着输入框里的字。
+    /// 把输入框里的发出去。
+    func sendDraft() {
+        guard send(draft, files: draftFiles) else { return }
+        draft = ""
+        draftFiles = []
+    }
+
+    /// 发一句。此刻不能发（断开了，或者旧的 `agentd` 不会排队）为 false，调用方留着输入框里的字。
     @discardableResult
-    func send(_ text: String) -> Bool {
+    func send(_ text: String, files: [AgentdDraftFile] = []) -> Bool {
         let prompt = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard canSend, !prompt.isEmpty, let host else { return false }
-        if title == nil { title = ClaudeSessionScan.singleLine(prompt, limit: 60) }
-        if task == nil {
-            appendTurn(prompt)
+        guard canSend, !prompt.isEmpty || !files.isEmpty, let host else { return false }
+        problem = nil
+        nameIfNeeded(prompt, files: files)
+        let shown = prompt.isEmpty ? "[" + files.map(\.name).joined(separator: ", ") + "]" : prompt
+        let waiting = task != nil || isBusy ? AgentdUserMessage(id: UUID().uuidString, prompt: shown) : nil
+        if let waiting { queueing.append(waiting) } else {
+            appendTurn(shown)
             phase = .running
-        } else {
-            queued.append(prompt)
         }
+        let turn = turns.last?.id
         Task {
+            defer { queueing.removeAll { $0.id == waiting?.id } }
             do {
-                try await deliver(prompt, through: host)
+                let sent = try await deliver(prompt, files: files, queues: waiting != nil, through: host)
+                if waiting == nil, let index = turns.lastIndex(where: { $0.id == turn }) { turns[index].files = sent }
+                // 任务的队不报给我们：先记着，它开始下一轮时清掉。
+                if task != nil, let waiting { queued.append(.init(id: waiting.id, prompt: shown, files: sent)) }
             } catch {
-                // 断开的由 `wasDisconnected` 收尾；没开成、被拒绝的说清楚。
-                if let index = queued.firstIndex(of: prompt) {
-                    queued.remove(at: index)
-                    if draft.isEmpty { draft = prompt }
+                let message = AgentSessionText.message(for: error)
+                if waiting != nil || !files.isEmpty {
+                    // 字和附件放回输入框（已经又写了别的就不动它）。
+                    if draft.isEmpty, draftFiles.isEmpty { (draft, draftFiles) = (prompt, files) }
+                    problem = message
                 }
-                finishTurn(note: .init(text: AgentSessionText.message(for: error), symbol: "exclamationmark.triangle", isError: true))
+                // 断开的由 `wasDisconnected` 收尾；没开成、被拒绝的说清楚。
+                if waiting == nil { finishTurn(note: .init(text: message, symbol: "exclamationmark.triangle", isError: true)) }
             }
         }
         return true
     }
 
+    private func nameIfNeeded(_ prompt: String, files: [AgentdDraftFile]) {
+        if title == nil { title = ClaudeSessionScan.singleLine(prompt.isEmpty ? files.first?.name ?? "" : prompt, limit: 60) }
+    }
+
+    // MARK: 排着的
+
+    /// 不等这一轮做完，现在就交给它。
+    func steer(queued id: String) {
+        guard canSteer, let host, let remoteID, steering.insert(id).inserted else { return }
+        problem = nil
+        Task {
+            defer { steering.remove(id) }
+            do { try await host.connected().request("turn.steer", ["sessionId": remoteID, "messageId": id]) } catch {
+                // 这一轮正好结束了之类：它还排着，随后照常发。
+                problem = ConsoleCopy.steerRefused
+            }
+        }
+    }
+
+    /// 撤回排着的一条：放回输入框，好改了再发。
+    func withdraw(queued id: String) {
+        guard let host, let remoteID, let message = queued.first(where: { $0.id == id }) else { return }
+        Task {
+            // 被拒绝 = 正好发出去了。
+            guard (try? await host.connected().request("queue.remove", ["sessionId": remoteID, "messageId": id])) != nil,
+                  draft.isEmpty, draftFiles.isEmpty else { return }
+            draft = message.prompt
+            draftFiles = message.files.map { .init(name: $0.name, content: .uploaded($0)) }
+        }
+    }
+
     /// 发一句，`agentd` 收下了才返回；没收下就抛，调用方留着这句话。bot 用。
-    func submit(_ prompt: String) async throws {
+    func submit(_ prompt: String, files: [AgentdDraftFile] = []) async throws {
         guard phase == .idle, let host else { throw AgentdWire.Failure.disconnected }
-        if title == nil { title = ClaudeSessionScan.singleLine(prompt, limit: 60) }
-        appendTurn(prompt)
+        nameIfNeeded(prompt, files: files)
+        appendTurn(prompt.isEmpty ? "[" + files.map(\.name).joined(separator: ", ") + "]" : prompt)
         phase = .running
         let id = turns.last?.id
         do {
-            try await deliver(prompt, through: host)
+            let sent = try await deliver(prompt, files: files, through: host)
+            if let index = turns.lastIndex(where: { $0.id == id }) { turns[index].files = sent }
         } catch {
             // 断开的那一轮不知道收没收下：留着，连上时对得出来（`attach`）。没收下的当没说过。
             if phase == .running {
@@ -178,11 +238,16 @@ final class AgentdSession: Identifiable {
         if turns.count > limit { turns.removeFirst(turns.count - limit) }
     }
 
-    private func deliver(_ prompt: String, through host: AgentdHost) async throws {
+    /// 返回随它发出去的附件。
+    @discardableResult
+    private func deliver(_ prompt: String, files: [AgentdDraftFile], queues: Bool = false, through host: AgentdHost) async throws -> [AgentdAttachment] {
         // 先读之前的记录：发了话记录就变长了，那时候再从末尾读会和这里的重复。
         await readRecord()
         let client = try await host.connected()
         if bot != nil { try client.requireHostTools() }
+        // 先传附件：传不过去就什么都没发生。
+        var sent: [AgentdAttachment] = []
+        for file in files { sent.append(try await file.upload(through: client)) }
         let session: String
         if let remoteID {
             session = remoteID
@@ -195,14 +260,20 @@ final class AgentdSession: Identifiable {
             session = try await client.request(nativeSessionID == nil ? "session.new" : "session.resume", params).sessionID
             remoteID = session
             // 开的这一会儿里用户点了结束。
-            guard phase != .ended(nil) else { return host.close(self) }
+            guard phase != .ended(nil) else {
+                host.close(self)
+                return sent
+            }
         }
         var params: [String: Any] = ["sessionId": session, "prompt": prompt, "model": model ?? ""]
         if task == nil { params["approvalMode"] = approvalMode.rawValue }
+        if queues, task == nil { params["queue"] = true }
+        if !sent.isEmpty { params["attachments"] = sent.map(\.id) }
         try await client.request("turn.send", params)
+        return sent
     }
 
-    /// 停下这一轮（任务是取消）。输出到一半的留着。
+    /// 停下这一轮（任务是取消）。输出到一半的留着；有排着的接着发下一条。
     func cancel() {
         guard phase == .running || task?.status == .queued, let host, let remoteID else { return }
         if phase == .running { phase = .cancelling }
@@ -229,6 +300,7 @@ final class AgentdSession: Identifiable {
     private func respond(_ approvalID: String, _ response: [String: Any]) {
         guard let host, let remoteID, let index = approvals.firstIndex(where: { $0.id == approvalID }) else { return }
         approvals.remove(at: index)
+        host.refreshAttention()
         Task {
             // 被拒绝 = 已经失效（这一轮刚取消）。
             _ = try? await host.connected().request("approval.respond", [
@@ -256,6 +328,8 @@ final class AgentdSession: Identifiable {
         if let nativeSessionID { _ = host?.writers.claim(.init(tool: tool, sessionID: nativeSessionID.lowercased()), for: id) }
         approvals = state.turn?.approvals ?? []
         hostCalls = state.turn?.hostCalls ?? []
+        // 任务的队 `agentd` 不报。
+        if state.task == nil { queued = state.queue }
         phase = .idle
         for turn in state.earlierTurns { place(turn) }
         if let turn = state.turn, let prompt = turn.prompt {
@@ -275,12 +349,16 @@ final class AgentdSession: Identifiable {
         if index == nil { turns.append(Turn(id: turn.id, prompt: prompt, isReport: turn.isReport, isAttached: !hasReadRecord)) }
         let place = index ?? turns.count - 1
         turns[place].remoteID = turn.id
+        turns[place].files = turn.files
+        turns[place].steered = turn.steered
+        turns[place].outcome = turn.result?.status
         turns[place].transcript = turn.transcript ?? AgentdTranscript()
         turns[place].note = turn.result.flatMap(Self.note(for:))
         turns[place].isFinished = turn.result != nil
     }
 
     func receive(_ message: AgentdWire.Message) {
+        let messageTurn = message.turnID
         // 自己发的那一轮，编号随它的第一条消息到。
         // `turn.started` 说的总是别处开的一轮。
         if case .started = message.event {} else if isBusy, !message.turnID.isEmpty, let last = turns.indices.last, turns[last].remoteID == nil {
@@ -289,12 +367,18 @@ final class AgentdSession: Identifiable {
         switch message.event {
         case .opened(let native):
             nativeSessionID = native
-        case .started(let prompt, let isReport):
+        case .started(let prompt, let isReport, let files):
             // 连上那一刻接回来的就是这一轮。
             guard turns.last?.remoteID != message.turnID else { return }
-            queued = []
-            turns.append(Turn(id: message.turnID, prompt: prompt, isReport: isReport, remoteID: message.turnID))
+            if task != nil { queued = [] }
+            turns.append(Turn(id: message.turnID, prompt: prompt, files: files, isReport: isReport, remoteID: message.turnID))
             phase = .running
+        case .queueChanged(let messages):
+            queued = messages
+        case .steered(let message):
+            guard let index = turns.lastIndex(where: { $0.remoteID == nil || $0.remoteID == messageTurn }),
+                  !turns[index].steered.contains(where: { $0.id == message.id }) else { return }
+            turns[index].steered.append(message)
         case .updated(let transcript):
             guard isBusy, !turns.isEmpty else { return }
             turns[turns.count - 1].transcript = transcript
@@ -314,7 +398,7 @@ final class AgentdSession: Identifiable {
             if result.status == .completed || !result.transcript.items.isEmpty {
                 turns[turns.count - 1].transcript = result.transcript
             }
-            finishTurn(note: Self.note(for: result))
+            finishTurn(note: Self.note(for: result), outcome: result.status)
         case .ready, .response, .rejected, .sessionAdded, .sessionClosed, .unknown:
             break
         }
@@ -340,6 +424,8 @@ final class AgentdSession: Identifiable {
         remoteID = nil
         approvals = []
         hostCalls = []
+        // 排着的只在它的内存里：放回输入框，不自己发。附件也没了，写着文件名。
+        if !queued.isEmpty { draft = ([draft] + queued.map(\.prompt)).filter { !$0.isEmpty }.joined(separator: "\n\n") }
         queued = []
         if let last = turns.indices.last, !turns[last].isFinished {
             turns[last].isFinished = true
@@ -358,9 +444,10 @@ final class AgentdSession: Identifiable {
         turns.append(Turn(id: "turn-\(nextTurn)", prompt: prompt))
     }
 
-    private func finishTurn(note: AgentTranscriptStatusLine?) {
+    private func finishTurn(note: AgentTranscriptStatusLine?, outcome: AgentdTurnResult.Status = .failed) {
         guard isBusy, let last = turns.indices.last else { return }
         turns[last].note = note
+        turns[last].outcome = outcome
         turns[last].isFinished = true
         approvals = []
         hostCalls = []
@@ -401,7 +488,7 @@ final class AgentdSession: Identifiable {
             items = page.items + items
             isAtStart = page.reachedStart
             guard let attached else { break }
-            if let cut = items.lastIndex(where: { $0.isPrompt(attached.prompt) }) {
+            if let cut = items.lastIndex(where: { $0.isPrompt(attached.prompt, files: attached.files) }) {
                 items.removeSubrange(cut...)
                 break
             }
@@ -428,8 +515,11 @@ final class AgentdSession: Identifiable {
 
 private extension AgentTranscriptItem {
     /// 用户说的就是这一句。任务的结果会附在用户的话前面一起发，所以比末尾。
-    func isPrompt(_ prompt: String) -> Bool {
+    /// 不能当图片给的附件在末尾，一行一个路径。
+    func isPrompt(_ prompt: String, files: [AgentdAttachment]) -> Bool {
         guard case .userText(let text) = kind else { return false }
-        return text.trimmingCharacters(in: .whitespacesAndNewlines).hasSuffix(prompt)
+        var lines = text.trimmingCharacters(in: .whitespacesAndNewlines).components(separatedBy: "\n")
+        while let last = lines.last, files.contains(where: { $0.path == last }) { lines.removeLast() }
+        return lines.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines).hasSuffix(prompt)
     }
 }

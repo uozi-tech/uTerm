@@ -116,7 +116,7 @@ final class RemoteHostConnection {
     private var sentCodeTabs: [RemoteCodeTabInfo]?
     /// 对端认得控制台（66–68）。本机也要声明过才推、才认请求。
     private var peerTakesConsoles = false
-    private var sentConsoles: [RemoteConsoleInfo]?
+    private var sentConsoles: RemoteConsolesUpdate?
 
     /// 对端设备名与 ID（握手后才有）。
     private(set) var peerName = ""
@@ -999,10 +999,11 @@ final class RemoteHostConnection {
 
     /// Mac 上的控制台和上次发给这台设备的不一样就发一份（整份替换）。只发给认得这条消息、订阅了会话列表的设备。
     func sendConsolesIfChanged() {
-        guard subscribedToSessions, peerTakesConsoles, let consoles = server.sessions.consoles(),
-              consoles != sentConsoles else { return }
-        sentConsoles = consoles
-        link.send(RemoteMessage(.consoles, payload: RemoteJSON.encode(RemoteConsolesUpdate(consoles: consoles))))
+        guard subscribedToSessions, peerTakesConsoles, let consoles = server.sessions.consoles() else { return }
+        let update = RemoteConsolesUpdate(consoles: consoles, chats: server.sessions.chatAttentions())
+        guard update != sentConsoles else { return }
+        sentConsoles = update
+        link.send(RemoteMessage(.consoles, payload: RemoteJSON.encode(update)))
     }
 
     /// 设备对控制台的请求：交给 `consoleActions`（App 里的控制台），把结果回过去。只认声明过 `consoles` 的设备的。

@@ -19,6 +19,31 @@ iPhone 和控制着这台 Mac 的另一台 Mac 用的也是这台 Mac 上的
 - 右边：派活的地方是任务卡，等用户处理的审批与提问在最下面，任务的也在主会话里显示，写明是哪个任务。
   任务的结果送回来时只写一句「任务结果已送回」（`AgentdReport` 按 `agentd` 写的开头认）。
 - 输入框里选模型和审批方式，从下一句起生效。新会话一律从「每次询问」开始，不记上一次选的。
+- 正忙时说的话排着，这一轮结束后一条一轮接着发，说法和按钮同 bot：「插进这一轮」（停在审批上时不能按）、「打断」（停下这一轮，马上发
+  第一条）、「撤回」（放回输入框）。停止等于打断：有排着的会接着发。任务的队由 `agentd` 自己管，没有这几个按钮。
+
+## 附件
+
+拖入、粘贴、选文件（手机上是照片、文件、剪贴板），规则在 `AgentdAttachments.swift`。
+
+- 内容经协议传（`attachment.add`，一次 512 KB），所以本机、SSH 主机、经远控链路都是同一条路。存在 `agentd` 的 `attachments/` 里，
+  只有当前用户能进，30 天后删。
+- 一条最多 10 个，单个上限 50 MB；从手机发是 3 MB（同 bot）。文件夹、太大、读不出的不收，说明原因，整条不发。
+- PNG、JPEG、GIF、WebP 直接给工具看；HEIC、TIFF、BMP、AVIF 先换成 JPEG；别的给文件的路径。音频、视频能发，但输入框上面会说明
+  工具只收得到位置。
+- 会话读自己收到的附件不来问（由 `agentd` 放行，只认完全相同的路径）。
+- 插话时附件只能给路径。任务也是。
+
+## 通知
+
+等批准、提问、一轮做完（或出错）时发系统通知，权限和 bot 用同一份，没有另外的开关。
+
+- 有没有要说的由 `AgentdHost.attentions` 算：审批、提问每张一件，做完了一件；自己停下的、还有排着的不算做完；任务要批准的算在主会话上；
+  bot 的在它自己的聊天里报。同一件只说一次，第一次连上时已经在的不说，断开期间错过的连上时补。
+- Mac：`AgentChatNotifier`，本机和连着的 SSH 主机的都有。App 在前台、右边正是它时不发。点通知打开那台主机的 Code，切到它。
+- iPhone：随 66 号消息（`RemoteConsolesUpdate.chats`）推来，和 bot 一样由 `MobileConsoleNotifier` 发本地通知。只在和 Mac 连着时
+  收得到，没有推送；不用先打开 Code 页。Mac 上的 SSH 主机的不推。
+- uTerm 退出后会话照跑，但没有谁发通知。
 
 ## 组成
 
@@ -30,6 +55,8 @@ iPhone 和控制着这台 Mac 的另一台 Mac 用的也是这台 Mac 上的
 | `AgentdHost.swift` | 整个 App 一份：一条连接、全部会话、断线重连、模型列表 | 共享 |
 | `AgentdSession.swift` | 一个会话在界面上的样子：说话、审批、停止、之前的记录 | 共享 |
 | `AgentdSessionFeed.swift` | 会话文档的数据源（`AgentTranscriptChatFeed`） | 共享 |
+| `AgentdAttachments.swift` | 附件的规则、换格式、分块上传 | 共享 |
+| `AgentChatNotifier.swift` | 系统通知 | mac |
 | `AgentdReport.swift` | 认出送回来的任务结果、一次调用派出了哪个任务 | 共享 |
 | `AgentSessionWriters.swift` | 同一个会话只有一边在写；跑过的会话 ID（`AgentChatLedger`） | 共享 |
 | `uTerm/Features/ClaudeHistory/Views/CodeTabModel+Chat.swift` | Code 标签页里开、续接、结束，任务放在哪 | mac |
@@ -61,7 +88,8 @@ make build
 - 会话属于 `agentd`，不属于标签页或 App：关标签页、退出 uTerm 都不打断，下次打开再接回来（`AgentdHost.reconcile`）。
   没有连接、也没有在跑的活 10 分钟后它自己退出（等审批的算在跑）；App 更新之后，下次拉起的就是新包里的那一份。
 - App 更新后连上的可能还是旧的一份，它不认识的参数会被悄悄忽略。`ready` 的 `capabilities` 说它有哪些后加的能力；bot 开会话前核对
-  `hostTools`（`AgentdClient.requireHostTools`），没有就说明原因，不开。普通会话只用第一版就有的，照常。
+  `hostTools`（`AgentdClient.requireHostTools`），没有就说明原因，不开。普通会话照常，只是少 `queue` 时正忙不能说话，少 `attachments` 时
+  不能带附件（加的时候说明原因）。
 - `agentd` 重启过：正跑着的那一轮标成没完成，下次说话时按会话 ID 续接；没做完的任务标成「已中断」。
 - 测试不碰用户的 `agentd`：测试宿主里不连（`CodeTabChatHost.live`），跑真工具的用例自己起一份（`IsolatedAgentd`）。
 
@@ -75,14 +103,16 @@ make build
 | `session.new` / `session.resume` | `provider`、`directory`、`model?`、`approvalMode`、`dispatch`（Antigravity 为 `false`）；续接另带 `nativeSessionId`；bot 另带 `tag`、`instructions`、`hostTools`、`onlyHostMcpServers`（见 [`bots.md`](bots.md)） |
 | `session.list` / `session.get` / `session.close` | 后两个带 `sessionId` |
 | `models.list` | `provider` |
-| `turn.send` | `sessionId`、`prompt`、`model`、`approvalMode`（任务不带） |
-| `turn.cancel` | `sessionId` |
-| `turn.steer` | `sessionId`、`prompt`：加进正在做的这一轮，收下了才答复 |
+| `turn.send` | `sessionId`、`prompt`、`model`、`approvalMode`（任务不带）、`attachments?`（编号）、`queue?`（正忙就排着，不带则拒绝） |
+| `turn.cancel` | `sessionId`、`clearQueue?`（结束会话时带，不然接着发排着的） |
+| `queue.remove` | `sessionId`、`messageId` |
+| `attachment.add` | `name`、`size`、`offset`、`data`（base64）；第一块之后带 `attachmentId` |
+| `turn.steer` | `sessionId`、`prompt` 或排着的 `messageId`：加进正在做的这一轮，收下了才答复 |
 | `hostTool.respond` | `sessionId`、`callId`、`content`、`isError` |
 | `approval.respond` | `sessionId`、`approvalId`、`response` |
 
 消息：`ready`、`response`、`error`、`session.added`、`session.opened`、`session.closed`、`task.updated`、`turn.started`、`turn.updated`、
-`turn.finished`、`approval.requested`、`approval.expired`、`approval.resolved`、`hostTool.requested`、`hostTool.expired`。
+`turn.finished`、`queue.updated`（总是完整的队）、`turn.steered`、`approval.requested`、`approval.expired`、`approval.resolved`、`hostTool.requested`、`hostTool.expired`。
 
 - 版本不是 1、`seq` 不连续、不是合法 JSON：断开重连。少了一行，后面的状态就不可信。不认识的 `type` 跳过。
 - `turn.updated` 是这一轮的完整快照，`parts` 按执行顺序，`id` 在各次快照里不变；对面每 50 毫秒最多发一份，来不及收的只留最新的。
@@ -134,4 +164,5 @@ iPhone（配对的 Mac 的 Code 页）和另一台 Mac 的 Code 窗口：看项�
   `TEST_RUNNER_UTERM_AGENTD_LIVE=claude`（或 `codex`）打开，会花少量额度。
 - `CodeTabClickCostTests`：换记录不重建输入框；`TEST_RUNNER_CODE_CLICK_COST=1` 时在一千七百份假历史上量各种点击占主线程多久（按 CPU 时间算，
   机器忙的时候也比得了）。
-- 画廊「Code 窗口/本机_…」：记录直接续接、主会话与任务、提问、断开。
+- `AgentdParityTests`：排队、插话、附件、通知。`RemoteAgentLiveTests` 也走真的看图、读文件、排队、插话。
+- 画廊「Code 窗口/本机_…」：记录直接续接、主会话与任务、提问、排队与附件、断开。

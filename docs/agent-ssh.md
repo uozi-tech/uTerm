@@ -28,7 +28,7 @@ SSH 主机的 Code 窗口里，Claude Code、Codex、Antigravity 的会话由**�
 ~/.local/share/uterm/agentd/          0700
 ├── bin/uterm-agentd-<版本号>          0700
 ├── run/agentd.sock、.lock、.log       目录 0700，文件 0600
-└── data/                              派出的任务的记录与 worktree
+└── data/                              派出的任务的记录与 worktree，收到的附件（30 天后删）
 ```
 
 ## 3. 第一次用

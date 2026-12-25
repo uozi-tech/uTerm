@@ -35,6 +35,8 @@ final class AgentdSessionTests: XCTestCase {
             case .approval(let owner, let id): return "[审批 \(owner == session.id ? "" : "任务 ")\(id)]"
             case .task(let id): return "[任务 \(id)]"
             case .thinking: return "[思考中]"
+            case .files(let id): return "[附件 \(AgentdSessionFeed.files(id, in: session).map(\.name).joined(separator: ","))]"
+            case .queued: return "[排队]"
             case nil: return "?"
             }
         }
@@ -311,7 +313,7 @@ final class AgentdSessionTests: XCTestCase {
 
         // 任务正忙时也能说话，排在后面。
         XCTAssertTrue(task.send("顺便看看索引"))
-        XCTAssertEqual(texts(task), ["查慢查询", "顺便看看索引", "[思考中]"])
+        XCTAssertEqual(texts(task), ["查慢查询", "顺便看看索引", "[排队]", "[思考中]"])
         await waitFor("发给任务") { self.agentd.params("turn.send")?["sessionId"] as? String == "s2" }
         XCTAssertNil(agentd.params("turn.send")?["approvalMode"], "任务的审批方式不能改")
         finish("completed", session: "s2", turn: "t2", parts: [FakeAgentd.text("慢在没有索引")])

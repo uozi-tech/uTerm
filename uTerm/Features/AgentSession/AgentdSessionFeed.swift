@@ -12,12 +12,18 @@ final class AgentdSessionFeed: AgentTranscriptChatFeed {
         case approval(session: UUID, id: String)
         case task(String)
         case thinking
+        /// 用户那句话带的附件；参数是轮次或那条消息的编号。
+        case files(String)
+        /// 排着的一条下面那一行：插进这一轮、打断、撤回。
+        case queued(String)
 
         var id: String {
             switch self {
             case .approval(let session, let id): "chat-approval:\(session.uuidString):\(id)"
             case .task(let id): "chat-task:" + id
             case .thinking: "chat-thinking"
+            case .files(let id): "chat-files:" + id
+            case .queued(let id): "chat-queued:" + id
             }
         }
 
@@ -25,6 +31,8 @@ final class AgentdSessionFeed: AgentTranscriptChatFeed {
             let parts = id.split(separator: ":", maxSplits: 2).map(String.init)
             switch parts.first {
             case "chat-thinking": self = .thinking
+            case "chat-files" where parts.count == 2: self = .files(parts[1])
+            case "chat-queued" where parts.count == 2: self = .queued(parts[1])
             case "chat-task" where parts.count == 2: self = .task(parts[1])
             case "chat-approval" where parts.count == 3:
                 guard let session = UUID(uuidString: parts[1]) else { return nil }
@@ -57,11 +65,13 @@ final class AgentdSessionFeed: AgentTranscriptChatFeed {
         var items = placing(session.earlier)
         for turn in session.turns {
             items.append(turn.isReport ? AgentdReport.notice(id: turn.id) : AgentTranscriptItem(id: turn.id, kind: .userText(turn.prompt)))
-            items += placing(turn.transcript.items)
+            if !turn.files.isEmpty { items.append(Self.item(.files(turn.id))) }
+            items += Self.adding(turn.steered, to: turn.transcript, placing(turn.transcript.items))
             if let note = turn.note { items.append(AgentTranscriptItem(id: turn.id + ".note", kind: .status(note))) }
         }
-        for (index, prompt) in session.queued.enumerated() {
-            items.append(AgentTranscriptItem(id: "queued-\(index)", kind: .userText(prompt)))
+        for message in session.queued + session.queueing {
+            items += Self.items(of: message)
+            items.append(Self.item(.queued(message.id)))
         }
         // 找不到是哪次调用派出的（还没翻到那么早的记录）：没了结的放在最后，不漏掉。
         for case let task? in tasks.map(\.task) where unplaced.contains(task.id) && !(task.status.isFinished && task.isReported) {
@@ -73,6 +83,29 @@ final class AgentdSessionFeed: AgentTranscriptChatFeed {
         items += waiting
         if session.isBusy, session.approvals.isEmpty { items.append(Self.item(.thinking)) }
         return items
+    }
+
+    private static func items(of message: AgentdUserMessage) -> [AgentTranscriptItem] {
+        [AgentTranscriptItem(id: message.id, kind: .userText(message.prompt))] + (message.files.isEmpty ? [] : [item(.files(message.id))])
+    }
+
+    /// 插进来的话放在它来的那一刻。`items` 和 `transcript.items` 一一对应。
+    private static func adding(_ messages: [AgentdUserMessage], to transcript: AgentdTranscript,
+                               _ items: [AgentTranscriptItem]) -> [AgentTranscriptItem] {
+        guard !messages.isEmpty else { return items }
+        var result: [AgentTranscriptItem] = [], placed = 0
+        for message in messages {
+            let end = max(placed, message.afterPart.map { transcript.ends[$0] ?? items.count } ?? 0)
+            result += items[placed..<end] + Self.items(of: message)
+            placed = end
+        }
+        return result + items[placed...]
+    }
+
+    /// 这个槽说的是哪句话带的附件。
+    static func files(_ id: String, in session: AgentdSession) -> [AgentdAttachment] {
+        session.turns.first { $0.id == id }?.files
+            ?? (session.queued + session.turns.flatMap(\.steered)).first { $0.id == id }?.files ?? []
     }
 
     private static func item(_ slot: Slot) -> AgentTranscriptItem { AgentTranscriptItem(id: slot.id, kind: .slot(slot.id)) }
@@ -129,6 +162,12 @@ final class AgentdSessionFeed: AgentTranscriptChatFeed {
             hasher.combine(task.status)
             hasher.combine(task.errorMessage)
             hasher.combine(task.branch)
+        case .queued(let id)?:
+            hasher.combine(session.queueing.contains { $0.id == id })
+            hasher.combine(session.steering.contains(id))
+            hasher.combine(session.canSteer)
+        case .files(let id)?:
+            hasher.combine(Self.files(id, in: session).map(\.name))
         case .thinking?, nil:
             return 0
         }

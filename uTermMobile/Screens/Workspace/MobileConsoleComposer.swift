@@ -44,9 +44,7 @@ struct MobileConsoleComposer: View {
     var sendSignal = 0
     @State private var text = ""
     @State private var files: [MobileConsolePendingFile] = []
-    @State private var photos: [PhotosPickerItem] = []
-    @State private var pickingPhotos = false
-    @State private var importing = false
+    @State private var picker = MobileAttachmentPicker()
     @State private var problem: String?
     @State private var sending = false
 
@@ -82,10 +80,10 @@ struct MobileConsoleComposer: View {
                 MComposerField(placeholder: placeholder, text: $text, isFocused: $focused,
                                accessibilityName: placeholder, onReturn: send, onEscape: dismissKeyboard)
                     // 粘贴图片、文件（长按菜单、键盘上的「粘贴自截屏」、⌘V）变成附件；文字照常进输入框。
-                    .background { MobileConsolePasteHook { addPasted($0) } }
+                    .background { MobileConsolePasteHook { picker.addPasted($0) } }
                     .padding(.horizontal, 16).padding(.top, 13).padding(.bottom, 4)
                 HStack(spacing: 2) {
-                    attachMenu
+                    MobileAttachmentMenu(picker: picker) { text += $0; focused = true }
                     Spacer(minLength: 4)
                     Button(action: send) {
                         // 画出来 34pt 的圆，能点的是 44pt（frame 要在 label 里面才算进点击区）。
@@ -109,38 +107,8 @@ struct MobileConsoleComposer: View {
                 if !focused { focused = true }
             }
         }
-        .photosPicker(isPresented: $pickingPhotos, selection: $photos, maxSelectionCount: 6, matching: .images)
+        .modifier(MobileAttachmentPicking(picker: picker, onFile: append, onProblem: { problem = $0 }))
         .onChange(of: sendSignal) { _, _ in send() }
-        .onChange(of: photos) { _, picked in
-            guard !picked.isEmpty else { return }
-            photos = []
-            Task { await addPhotos(picked) }
-        }
-        .fileImporter(isPresented: $importing, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
-            guard case .success(let urls) = result else { return }
-            Task { await addFiles(urls) }
-        }
-    }
-
-    private var attachMenu: some View {
-        MMenu {
-            Button { pasteFromClipboard() } label: {
-                Label(String(localized: "从剪贴板粘贴"), systemImage: "doc.on.clipboard")
-            }
-            Button { pickingPhotos = true } label: {
-                Label(String(localized: "照片", comment: "控制台聊天：附加照片"), systemImage: "photo")
-            }
-            Button { importing = true } label: {
-                Label(String(localized: "文件", comment: "控制台聊天：附加文件"), systemImage: "doc")
-            }
-        } label: {
-            Image(systemName: "plus")
-                .font(.system(size: 16, weight: .medium))
-                .foregroundStyle(M.text2)
-                .frame(width: M.minTarget, height: M.minTarget)
-                .contentShape(Rectangle())
-        }
-        .accessibilityLabel(Text("添加附件", comment: "控制台聊天：附件按钮"))
     }
 
     private var placeholder: String { String(localized: "给 \(chat.agentName) 发消息…", comment: "Code 会话输入框的占位；参数是 Claude Code / Codex") }
@@ -164,71 +132,7 @@ struct MobileConsoleComposer: View {
         }
     }
 
-    private func addPhotos(_ items: [PhotosPickerItem]) async {
-        for item in items {
-            // 解码、缩放、压 JPEG 不在主线程（一张原图要几百毫秒，一次最多 6 张）。
-            guard let data = try? await item.loadTransferable(type: Data.self),
-                  let jpeg = await MobileConsoleImageEncoding.jpeg(from: data) else {
-                problem = String(localized: "有一张照片读不出来", comment: "控制台聊天：照片读取失败")
-                continue
-            }
-            append(RemoteConsoleRequest.File(name: "IMG-\(String(UUID().uuidString.prefix(6))).jpg", data: jpeg))
-        }
-    }
-
-    /// 附件菜单「从剪贴板粘贴」：图片、在「文件」里拷贝的文件加成附件；只有文字就接到输入框里（同终端键盘条的粘贴）。
-    /// 只看类型决定走哪条，读内容时系统照常问「允许粘贴」。
-    private func pasteFromClipboard(_ board: UIPasteboard = .general) {
-        let attachments = board.itemProviders.filter { MobileConsolePaste.isAttachment($0.registeredTypeIdentifiers) }
-        if !attachments.isEmpty {
-            addPasted(attachments)
-        } else if board.hasStrings, let pasted = board.string, !pasted.isEmpty {
-            text += pasted
-            focused = true
-        } else {
-            problem = String(localized: "剪贴板里没有可以粘贴的内容")
-        }
-    }
-
-    /// 粘贴进来的图片、文件（剪贴板或输入框的粘贴）加成待发的附件。
-    private func addPasted(_ providers: [NSItemProvider]) {
-        Task {
-            for provider in providers {
-                switch await MobileConsolePaste.read(provider, limit: RemoteConsoleLimits.attachmentBytes) {
-                case .success(.image(let jpeg)):
-                    append(RemoteConsoleRequest.File(name: "IMG-\(String(UUID().uuidString.prefix(6))).jpg", data: jpeg))
-                case .success(.file(let name, let data)):
-                    append(RemoteConsoleRequest.File(name: name, data: data))
-                case .failure(.unreadableImage):
-                    problem = String(localized: "有一张照片读不出来", comment: "控制台聊天：照片读取失败")
-                case .failure(.unreadableFile(let name)):
-                    problem = name.isEmpty ? String(localized: "无法读取这个文件")
-                        : String(localized: "读不出「\(name)」", comment: "控制台聊天：附件读取失败")
-                case .failure(.tooLarge(let name)):
-                    problem = tooLarge(name)
-                }
-            }
-        }
-    }
-
-    private func addFiles(_ urls: [URL]) async {
-        for url in urls {
-            switch await MobileConsoleFileReading.read(url, limit: RemoteConsoleLimits.attachmentBytes) {
-            case .success(let data):
-                append(RemoteConsoleRequest.File(name: url.lastPathComponent, data: data))
-            case .failure(.tooLarge):
-                problem = tooLarge(url.lastPathComponent)
-            case .failure(.unreadable):
-                problem = String(localized: "读不出「\(url.lastPathComponent)」", comment: "控制台聊天：附件读取失败")
-            }
-        }
-    }
-
     private func append(_ file: RemoteConsoleRequest.File) {
-        guard file.data.count <= RemoteConsoleLimits.attachmentBytes else {
-            problem = tooLarge(file.name)
-            return
-        }
         problem = nil
         let pending = MobileConsolePendingFile(file: file)
         files.append(pending)
@@ -239,10 +143,134 @@ struct MobileConsoleComposer: View {
             files[index].thumbnail = thumbnail
         }
     }
+}
+
+/// 选、粘贴附件（照片、文件、剪贴板）：bot 和 Code 会话的输入框共用。读好一个给一个（`onFile`），读不了的说原因。
+@MainActor
+@Observable
+final class MobileAttachmentPicker {
+    var photos: [PhotosPickerItem] = []
+    var isPickingPhotos = false
+    var isImporting = false
+    @ObservationIgnored var onFile: (RemoteConsoleRequest.File) -> Void = { _ in }
+    @ObservationIgnored var onProblem: (String) -> Void = { _ in }
+
+    private func append(_ file: RemoteConsoleRequest.File) {
+        if file.data.count <= RemoteConsoleLimits.attachmentBytes { onFile(file) } else { onProblem(tooLarge(file.name)) }
+    }
+
+    func addPhotos(_ items: [PhotosPickerItem]) async {
+        for item in items {
+            // 解码、缩放、压 JPEG 不在主线程（一张原图要几百毫秒，一次最多 6 张）。
+            guard let data = try? await item.loadTransferable(type: Data.self),
+                  let jpeg = await MobileConsoleImageEncoding.jpeg(from: data) else {
+                onProblem(String(localized: "有一张照片读不出来", comment: "控制台聊天：照片读取失败"))
+                continue
+            }
+            append(RemoteConsoleRequest.File(name: "IMG-\(String(UUID().uuidString.prefix(6))).jpg", data: jpeg))
+        }
+    }
+
+    /// 附件菜单「从剪贴板粘贴」：图片、在「文件」里拷贝的文件加成附件；只有文字就接到输入框里（同终端键盘条的粘贴）。
+    /// 只看类型决定走哪条，读内容时系统照常问「允许粘贴」。
+    func pasteFromClipboard(_ board: UIPasteboard = .general, onText: (String) -> Void) {
+        let attachments = board.itemProviders.filter { MobileConsolePaste.isAttachment($0.registeredTypeIdentifiers) }
+        if !attachments.isEmpty {
+            addPasted(attachments)
+        } else if board.hasStrings, let pasted = board.string, !pasted.isEmpty {
+            onText(pasted)
+        } else {
+            onProblem(String(localized: "剪贴板里没有可以粘贴的内容"))
+        }
+    }
+
+    /// 粘贴进来的图片、文件（剪贴板或输入框的粘贴）加成待发的附件。
+    func addPasted(_ providers: [NSItemProvider]) {
+        Task {
+            for provider in providers {
+                switch await MobileConsolePaste.read(provider, limit: RemoteConsoleLimits.attachmentBytes) {
+                case .success(.image(let jpeg)):
+                    append(RemoteConsoleRequest.File(name: "IMG-\(String(UUID().uuidString.prefix(6))).jpg", data: jpeg))
+                case .success(.file(let name, let data)):
+                    append(RemoteConsoleRequest.File(name: name, data: data))
+                case .failure(.unreadableImage):
+                    onProblem(String(localized: "有一张照片读不出来", comment: "控制台聊天：照片读取失败"))
+                case .failure(.unreadableFile(let name)):
+                    onProblem(name.isEmpty ? String(localized: "无法读取这个文件")
+                        : String(localized: "读不出「\(name)」", comment: "控制台聊天：附件读取失败"))
+                case .failure(.tooLarge(let name)):
+                    onProblem(tooLarge(name))
+                }
+            }
+        }
+    }
+
+    func addFiles(_ urls: [URL]) async {
+        for url in urls {
+            switch await MobileConsoleFileReading.read(url, limit: RemoteConsoleLimits.attachmentBytes) {
+            case .success(let data):
+                append(RemoteConsoleRequest.File(name: url.lastPathComponent, data: data))
+            case .failure(.tooLarge):
+                onProblem(tooLarge(url.lastPathComponent))
+            case .failure(.unreadable):
+                onProblem(String(localized: "读不出「\(url.lastPathComponent)」", comment: "控制台聊天：附件读取失败"))
+            }
+        }
+    }
 
     private func tooLarge(_ name: String) -> String {
         String(localized: "「\(name)」太大了，从手机最多发 \(RemoteConsoleLimits.attachmentBytes / 1_000_000) MB",
                comment: "iOS 控制台：附件超过上限")
+    }
+}
+
+struct MobileAttachmentPicking: ViewModifier {
+    @Bindable var picker: MobileAttachmentPicker
+    let onFile: (RemoteConsoleRequest.File) -> Void
+    let onProblem: (String) -> Void
+
+    func body(content: Content) -> some View {
+        picker.onFile = onFile
+        picker.onProblem = onProblem
+        return content
+            .photosPicker(isPresented: $picker.isPickingPhotos, selection: $picker.photos, maxSelectionCount: 6, matching: .images)
+            .onChange(of: picker.photos) { _, picked in
+                guard !picked.isEmpty else { return }
+                picker.photos = []
+                Task { await picker.addPhotos(picked) }
+            }
+            .fileImporter(isPresented: $picker.isImporting, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
+                guard case .success(let urls) = result else { return }
+                Task { await picker.addFiles(urls) }
+            }
+    }
+}
+
+/// 输入框左下角的「＋」。
+struct MobileAttachmentMenu: View {
+    let picker: MobileAttachmentPicker
+    /// 剪贴板上只有文字：接到输入框里。
+    let onText: (String) -> Void
+
+    var body: some View {
+        MMenu {
+            Button { picker.pasteFromClipboard(onText: onText) } label: {
+                Label(String(localized: "从剪贴板粘贴"), systemImage: "doc.on.clipboard")
+            }
+            Button { picker.isPickingPhotos = true } label: {
+                Label(String(localized: "照片", comment: "控制台聊天：附加照片"), systemImage: "photo")
+            }
+            Button { picker.isImporting = true } label: {
+                Label(String(localized: "文件", comment: "控制台聊天：附加文件"), systemImage: "doc")
+            }
+        } label: {
+            Image(systemName: "plus")
+                .font(.system(size: 16, weight: .medium))
+                .foregroundStyle(M.text2)
+                .frame(width: M.minTarget, height: M.minTarget)
+                .contentShape(Rectangle())
+        }
+        .accessibilityLabel(Text("添加附件", comment: "控制台聊天：附件按钮"))
     }
 }
 

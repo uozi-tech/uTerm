@@ -52,6 +52,14 @@ extension ClaudeHistoryTab {
 
     // MARK: 看、说
 
+    /// 点了通知：等连上再切到那个会话。它已经结束了的停在列表。
+    func showChat(remoteID: String) async {
+        // 从通知冷启动时那台 Mac 还在连。
+        for _ in 0..<100 where !canReachChats { try? await Task.sleep(for: .milliseconds(200)) }
+        await agentLink?.start()
+        if let chat = chats.first(where: { $0.remoteID == remoteID }) { selectChat(chat.id) }
+    }
+
     func selectChat(_ id: UUID) {
         restoredSelection = nil
         selectedConsoleID = nil
@@ -83,18 +91,18 @@ extension ClaudeHistoryTab {
     }
 
     /// 接着一份记录说一句。做不成抛出原因，什么都不留下。
-    func continueRecord(_ file: AgentHistorySessionFile, prompt: String, model: String?, approvalMode: AgentdApprovalMode) async throws {
+    func continueRecord(_ file: AgentHistorySessionFile, prompt: String, files: [AgentdDraftFile] = [], model: String?, approvalMode: AgentdApprovalMode) async throws {
         guard let agentLink, let history = connection.history, let directory = history.resumeCommand(for: file)?.directory else {
             throw AgentdWire.Failure.disconnected
         }
         let host = agentLink.host!
         let chat: AgentdSession
         if let running = host.writers.chat(holding: .init(AgentHistoryPinKey(file))).flatMap(host.session) {
-            guard running.send(prompt) else { throw AgentdWire.Failure.rejected(code: "busy", message: AgentSessionText.busyElsewhere) }
+            guard running.send(prompt, files: files) else { throw AgentdWire.Failure.rejected(code: "busy", message: AgentSessionText.busyElsewhere) }
             chat = running
         } else {
             chat = try await host.resumeRemotely(file, in: directory, title: AgentHistoryText.sessionTitle(file, metadata: history.metadata[file.path]),
-                                                 paging: history.source.transcript(for: file), prompt: prompt, model: model, approvalMode: approvalMode)
+                                                 paging: history.source.transcript(for: file), prompt: prompt, files: files, model: model, approvalMode: approvalMode)
         }
         // 等的这一会儿看别的去了：不抢过来。
         if history.selectedFile?.path == file.path { selectChat(chat.id) }

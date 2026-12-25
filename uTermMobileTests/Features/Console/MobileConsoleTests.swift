@@ -66,7 +66,7 @@ final class MobileConsoleTests: XCTestCase {
 
         XCTAssertTrue(notifier.handleClick(userInfo))
         XCTAssertTrue(notifier.pendingOpen?.client === mac)
-        XCTAssertEqual(notifier.pendingOpen?.console, console)
+        XCTAssertEqual(notifier.pendingOpen?.target, .console(console))
         XCTAssertFalse(notifier.handleClick(["uterm.url": "uterm://terminal/x"]), "终端的通知不归这里")
 
         // App 被系统结束后从通知点开：新进程里没有那个客户端，照样交出去，由根视图按 Mac 去配对的 Mac 里找。
@@ -74,7 +74,35 @@ final class MobileConsoleTests: XCTestCase {
         XCTAssertTrue(relaunched.handleClick(userInfo))
         XCTAssertNil(relaunched.pendingOpen?.client)
         XCTAssertEqual(relaunched.pendingOpen?.mac, userInfo[MobileConsoleNotifier.macKey] as? String)
-        XCTAssertEqual(relaunched.pendingOpen?.console, console)
+        XCTAssertEqual(relaunched.pendingOpen?.target, .console(console))
+    }
+
+    /// Code 里的会话：随同一条消息来，一样只说新来的一件，点了打开那个会话。
+    func test_chat_attention_notifies_once_and_opens_the_session() {
+        let notifier = MobileConsoleNotifier()
+        var posted: [UNNotificationRequest] = []
+        notifier.deliver = { posted.append($0) }
+        var active = true
+        notifier.isAppActive = { active }
+        let mac = client()
+        func attention(_ item: String, session: String = "s1") -> RemoteChatAttention {
+            .init(session: session, item: item, kind: .permission, name: "修登录", agent: "Claude Code", text: "make test")
+        }
+        notifier.receive([attention("a")], from: mac)
+        XCTAssertTrue(posted.isEmpty, "第一次见到：从现在算起")
+        notifier.receive([attention("a"), attention("b", session: "s2")], from: mac)
+        XCTAssertEqual(posted.map(\.content.body), ["make test"])
+        XCTAssertTrue(MobileConsoleNotifier.isConsoleNotification(posted[0].content.userInfo))
+        XCTAssertTrue(notifier.handleClick(posted[0].content.userInfo))
+        XCTAssertEqual(notifier.pendingOpen?.target, .chat("s2"))
+
+        notifier.setVisible(chat: "s1", true)
+        notifier.receive([attention("c")], from: mac)
+        XCTAssertEqual(posted.count, 1, "正看着它")
+        active = false
+        notifier.receive([attention("d")], from: mac)
+        notifier.receive([attention("d")], from: mac)
+        XCTAssertEqual(posted.count, 2, "App 在后台：照发，只发一次")
     }
 
     /// 控制台的终端：Mac 报了 shell 才开得出来，像接管普通终端一样接它；露着时键盘归它。换控制台、回到列表都收掉，

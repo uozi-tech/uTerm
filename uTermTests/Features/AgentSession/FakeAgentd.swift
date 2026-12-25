@@ -47,6 +47,9 @@ final class FakeAgentd {
     var states: [[String: Any]] = []
     var models: [[String: Any]] = []
     private var opened = 0
+    /// 收到的附件：编号 → 内容、名字。
+    private(set) var files: [String: Data] = [:]
+    private(set) var names: [String: String] = [:]
 
     private func received(_ line: Data) {
         guard let request = try? JSONSerialization.jsonObject(with: line) as? [String: Any] else { return }
@@ -70,6 +73,11 @@ final class FakeAgentd {
         case "session.new", "session.resume":
             opened += 1
             send("response", session: "s\(opened)", requestID: id)
+        case "attachment.add":
+            let file = params["attachmentId"] as? String ?? "f\(files.count + 1)"
+            files[file, default: Data()].append(Data(base64Encoded: params["data"] as? String ?? "") ?? Data())
+            if let name = params["name"] as? String { names[file] = name }
+            send("response", requestID: id, data: ["attachmentId": file, "name": names[file] ?? "", "path": "/data/\(file)/\(names[file] ?? "")"])
         default:
             send("response", session: session ?? "s1", requestID: id)
         }

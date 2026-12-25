@@ -37,6 +37,9 @@ struct CodeTabChatHost {
     @MainActor private static let sharedHost: AgentdHost = {
         let host = AgentdHost(writers: .shared, bundledBuild: AgentdHostPackage.manifest()?.build, connect: { AgentdSocket(try await LocalShellService.shared.client.openAgentd()) })
         host.onNativeSession = { AgentChatLedger.record($0) }
+        #if os(macOS)
+        AgentChatNotifier.shared.watch(host, on: AgentChatNotifier.localHost)
+        #endif
         return host
     }()
 
@@ -73,6 +76,12 @@ extension CodeTabModel {
 
     /// 经 `agentd` 跑的全部会话，含派出的任务。
     var chats: [AgentdSession] { agentd?.sessions ?? [] }
+
+    /// 点了通知：等连上（App 刚启动时）再切到那个会话。它已经结束了的什么也不做。
+    func showChat(remoteID: String) async {
+        await connectChats()
+        if let chat = chats.first(where: { $0.remoteID == remoteID }) { selectChat(chat.id) }
+    }
 
     func chat(_ id: UUID) -> AgentdSession? { chats.first { $0.id == id } }
 
@@ -164,6 +173,8 @@ extension CodeTabModel {
         return true
     }
 
+    var takesAttachments: Bool { agentd?.takesAttachments ?? true }
+
     func reconnectChats() async { await agentd?.reconnect() }
 
     func models(for tool: AgentHistoryTool) -> [AgentdModel] { agentd?.models[tool] ?? [] }
@@ -186,13 +197,13 @@ extension CodeTabModel {
     }
 
     /// 在记录下面的输入框里说了一句：接着这个会话往下聊。会话正被别处写着就不发，给一句说明，返回 false（留着输入框里的字）。
-    func continueRecord(_ file: AgentHistorySessionFile, prompt: String, model: String?, approvalMode: AgentdApprovalMode) async -> Bool {
+    func continueRecord(_ file: AgentHistorySessionFile, prompt: String, files: [AgentdDraftFile] = [], model: String?, approvalMode: AgentdApprovalMode) async -> Bool {
         guard let chatHost, let agentd, let history, canChat(with: file.tool),
               let directory = history.resumeCommand(for: file)?.directory else { return false }
         let key = AgentSessionWriters.Key(AgentHistoryPinKey(file))
         if let chat = agentd.writers.chat(holding: key).flatMap(agentd.session) {
             // 已经在跑着（从搜索结果点到了它的记录）：就在那里说。
-            guard chat.send(prompt) else {
+            guard chat.send(prompt, files: files) else {
                 selectChat(chat.id)
                 return false
             }
@@ -205,7 +216,7 @@ extension CodeTabModel {
         if chatHost.remote != nil {
             do {
                 let chat = try await agentd.resumeRemotely(file, in: directory, title: title, paging: history.source.transcript(for: file),
-                                                           prompt: prompt, model: model, approvalMode: approvalMode)
+                                                           prompt: prompt, files: files, model: model, approvalMode: approvalMode)
                 if history.selectedFile?.path == file.path { selectChat(chat.id) }
                 return true
             } catch {
@@ -230,7 +241,7 @@ extension CodeTabModel {
         chat.approvalMode = approvalMode
         // 先把之前的记录读出来再换过去：不闪一下空白。
         await chat.readRecord()
-        chat.send(prompt)
+        chat.send(prompt, files: files)
         if history.selectedFile?.path == file.path { selectChat(chat.id) }
         return true
     }

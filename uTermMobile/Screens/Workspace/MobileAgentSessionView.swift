@@ -26,10 +26,10 @@ struct MobileAgentSessionView: View {
             conversation
                 .simultaneousGesture(TapGesture().onEnded { composerFocused = false }, isEnabled: composerFocused)
                 .safeAreaInset(edge: .bottom, spacing: 0) {
-                    MobileAgentComposer(tab: tab, tool: session.tool, text: $session.draft, model: $session.model,
+                    MobileAgentComposer(tab: tab, tool: session.tool, text: $session.draft, files: $session.draftFiles, model: $session.model,
                                         approvalMode: session.task == nil ? $session.approvalMode : nil,
-                                        canSend: session.canSend, canStop: session.phase == .running, focused: $composerFocused,
-                                        onSend: { if session.send(session.draft) { session.draft = "" } },
+                                        canSend: session.canSend, canStop: session.phase == .running, problem: $session.problem, focused: $composerFocused,
+                                        onSend: { session.sendDraft() },
                                         onStop: { session.cancel() })
                         .padding(.horizontal, 10)
                         .modifier(MobileConsoleComposerDock(bottomSafeArea: bottomSafeArea))
@@ -38,6 +38,12 @@ struct MobileAgentSessionView: View {
         .background(M.surface)
         .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.bottom } action: { bottomSafeArea = $0 }
         .onChange(of: isActive) { _, active in if !active { composerFocused = false } }
+        // 正看着它：它的事不发通知。没说过话的还没有编号。
+        .onChange(of: isActive ? session.remoteID : nil, initial: true) { old, new in
+            if let old { MobileConsoleNotifier.shared.setVisible(chat: old, false) }
+            if let new { MobileConsoleNotifier.shared.setVisible(chat: new, true) }
+        }
+        .onDisappear { if let id = session.remoteID { MobileConsoleNotifier.shared.setVisible(chat: id, false) } }
         .task { await tab.prepareRecord(of: session) }
         .confirmationDialog(endTitle, isPresented: $isConfirmingEnd) {
             Button(endTitle, role: .destructive) { tab.endChat(session.id) }
@@ -55,7 +61,7 @@ struct MobileAgentSessionView: View {
     }
 
     @ViewBuilder private var conversation: some View {
-        if session.turns.isEmpty, session.earlier.isEmpty, session.queued.isEmpty, session.approvals.isEmpty {
+        if session.turns.isEmpty, session.earlier.isEmpty, session.queued.isEmpty, session.queueing.isEmpty, session.approvals.isEmpty {
             VStack(spacing: 8) {
                 Image(systemName: "bubble.left.and.text.bubble.right").font(.system(size: 30)).foregroundStyle(M.text4)
                 Text(verbatim: AgentHistoryNewSessionPlaces.displayPath(session.directory, home: tab.connection.homeDirectory))
@@ -129,6 +135,7 @@ struct MobileAgentRecordComposer: View {
     let file: AgentHistorySessionFile
 
     @State private var draft = ""
+    @State private var files: [AgentdDraftFile] = []
     @State private var model: String?
     @State private var approvalMode = AgentdApprovalMode.ask
     @State private var isSending = false
@@ -136,20 +143,20 @@ struct MobileAgentRecordComposer: View {
     @State private var focused = false
 
     var body: some View {
-        MobileAgentComposer(tab: tab, tool: file.tool, text: $draft, model: $model, approvalMode: $approvalMode,
-                            canSend: !isSending, canStop: false, problem: problem, focused: $focused, onSend: send, onStop: {})
+        MobileAgentComposer(tab: tab, tool: file.tool, text: $draft, files: $files, model: $model, approvalMode: $approvalMode,
+                            canSend: !isSending, canStop: false, problem: $problem, focused: $focused, onSend: send, onStop: {})
             .padding(.horizontal, 10)
             .padding(.bottom, 8)
     }
 
     private func send() {
-        let prompt = draft
+        let (prompt, attached) = (draft, files)
         isSending = true
         problem = nil
         Task {
             do {
-                try await tab.continueRecord(file, prompt: prompt, model: model, approvalMode: approvalMode)
-                draft = ""
+                try await tab.continueRecord(file, prompt: prompt, files: attached, model: model, approvalMode: approvalMode)
+                (draft, files) = ("", [])
             } catch { problem = AgentSessionText.message(for: error) }
             isSending = false
         }
@@ -161,31 +168,48 @@ struct MobileAgentComposer: View {
     let tab: ClaudeHistoryTab
     let tool: AgentHistoryTool
     @Binding var text: String
+    @Binding var files: [AgentdDraftFile]
     @Binding var model: String?
     /// 派出的任务沿用派活时定的，不能改，为 nil。
     let approvalMode: Binding<AgentdApprovalMode>?
     let canSend: Bool
     let canStop: Bool
-    var problem: String? = nil
+    @Binding var problem: String?
     @Binding var focused: Bool
     let onSend: () -> Void
     let onStop: () -> Void
 
-    private var isReady: Bool { canSend && !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    @State private var picker = MobileAttachmentPicker()
+
+    private var isReady: Bool { canSend && (!files.isEmpty || !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) }
     private var models: [AgentdModel] { tab.agentLink?.host.models[tool] ?? [] }
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: MRadius.concentric(34 / 2, inset: 8), style: .continuous)
         let placeholder = String(localized: "给 \(tool.displayName) 发消息…", comment: "Code 会话输入框的占位；参数是 Claude Code / Codex")
         VStack(alignment: .leading, spacing: 6) {
-            if let problem {
-                Label(problem, systemImage: "exclamationmark.triangle").font(M.sans(12.5)).foregroundStyle(M.warning).padding(.leading, 10)
+            if let line = problem ?? AgentSessionText.mediaNote(files, tool: tool) {
+                Label(line, systemImage: "exclamationmark.triangle").font(M.sans(12.5)).foregroundStyle(M.warning).padding(.leading, 10)
             }
             VStack(alignment: .leading, spacing: 2) {
+                if !files.isEmpty {
+                    ScrollView(.horizontal) {
+                        HStack(spacing: 8) {
+                            ForEach(files) { file in
+                                MobileAgentPendingFile(file: file) { files.removeAll { $0.id == file.id } }
+                            }
+                        }
+                        .padding(.horizontal, 10)
+                        .padding(.top, 10)
+                    }
+                    .scrollIndicators(.never)
+                }
                 MComposerField(placeholder: placeholder, text: $text, isFocused: $focused, accessibilityName: placeholder,
                                onReturn: { if isReady { onSend() } }, onEscape: { focused = false })
+                    .background { MobileConsolePasteHook { picker.addPasted($0) } }
                     .padding(.horizontal, 16).padding(.top, 13).padding(.bottom, 4)
                 HStack(spacing: 2) {
+                    MobileAttachmentMenu(picker: picker) { text += $0; focused = true }
                     modelMenu
                     if let approvalMode { approvalMenu(approvalMode) }
                     Spacer(minLength: 4)
@@ -209,7 +233,19 @@ struct MobileAgentComposer: View {
             .contentShape(shape)
             .onTapGesture { if !focused { focused = true } }
         }
+        .modifier(MobileAttachmentPicking(picker: picker, onFile: add, onProblem: { problem = $0 }))
         .task(id: tool) { await tab.agentLink?.host.loadModels(for: tool) }
+    }
+
+    private func add(_ file: RemoteConsoleRequest.File) {
+        if tab.agentLink?.host.takesAttachments == false {
+            problem = AgentSessionText.message(for: AgentdWire.Failure.lacksAttachments)
+        } else if files.count >= AgentdDraftFile.maxFiles {
+            problem = AgentdAttachmentError(name: file.name, refusal: .tooMany).errorDescription
+        } else {
+            problem = nil
+            files.append(.init(name: file.name, content: .data(file.data)))
+        }
     }
 
     private var modelMenu: some View {
@@ -259,6 +295,21 @@ private struct MobileAgentSessionSlot: View {
         switch slot {
         case .thinking:
             MAgentThinkingIndicator().frame(maxWidth: .infinity, alignment: .leading)
+        case .files(let id):
+            VStack(alignment: .trailing, spacing: 6) {
+                ForEach(AgentdSessionFeed.files(id, in: session)) { file in
+                    Label { Text(verbatim: file.name).lineLimit(1).truncationMode(.middle) } icon: {
+                        Image(systemName: ConsoleWire.attachmentKind(forMime: ConsoleWire.mimeType(forName: file.name)) == ConsoleWire.AttachmentKind.image
+                            ? "photo" : "doc")
+                    }
+                    .font(M.sans(12.5)).foregroundStyle(M.text2)
+                    .padding(.horizontal, 10).padding(.vertical, 6)
+                    .overlay { RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(M.border) }
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .trailing)
+        case .queued(let id):
+            MobileAgentQueuedActions(id: id, session: session)
         case .task(let id):
             if let child = session.tasks.first(where: { $0.task?.id == id }), let task = child.task {
                 MobileAgentTaskCard(task: task, isWaiting: !child.approvals.isEmpty) { onOpenTask(child.id) }
@@ -404,5 +455,56 @@ struct MobileAgentSessionRow: View {
         }
         .buttonStyle(MPressStyle())
         .modifier(ClaudeHistoryRowMenu(pins: nil, file: nil, isRunning: true) { tab.endChat(session.id) })
+    }
+}
+
+/// 输入区里待发的一个附件，画法同 bot 的。
+private struct MobileAgentPendingFile: View {
+    let file: AgentdDraftFile
+    let onRemove: () -> Void
+    @State private var thumbnail: UIImage?
+
+    private var pending: MobileConsolePendingFile {
+        var data = Data()
+        if case .data(let bytes) = file.content { data = bytes }
+        return MobileConsolePendingFile(file: .init(name: file.name, data: data), thumbnail: thumbnail)
+    }
+
+    var body: some View {
+        MobileConsolePendingTile(pending: pending, onRemove: onRemove)
+            .task {
+                guard pending.isImage, case .data(let data) = file.content else { return }
+                thumbnail = await MobileConsolePendingFile.thumbnail(data)
+            }
+    }
+}
+
+/// 排着的一条下面那一行，说法同 bot 的聊天。
+private struct MobileAgentQueuedActions: View {
+    let id: String
+    let session: AgentdSession
+
+    var body: some View {
+        // 任务的队 `agentd` 自己管，交出去的不能再动；还没交到的也不能。
+        let isManaged = session.task == nil && !session.queueing.contains { $0.id == id }
+        let isIdle = !session.steering.contains(id)
+        HStack(spacing: 14) {
+            Label(AgentSessionText.queued, systemImage: "clock").font(M.sans(12)).foregroundStyle(M.text4)
+            if isManaged {
+                Button(ConsoleCopy.steerMessage) { session.steer(queued: id) }
+                    .accessibilityHint(ConsoleCopy.steerHelp(agent: session.tool.displayName))
+                    .disabled(!session.canSteer || !isIdle)
+                    .opacity(session.canSteer && isIdle ? 1 : 0.4)
+                Button(ConsoleCopy.interruptMessage) { session.cancel() }
+                    .accessibilityHint(AgentSessionText.interruptHelp)
+                    .disabled(session.phase != .running || !isIdle)
+                    .opacity(session.phase == .running && isIdle ? 1 : 0.4)
+                Button(ConsoleCopy.recallMessage) { session.withdraw(queued: id) }
+                    .disabled(!isIdle)
+            }
+        }
+        .font(M.sans(13, weight: .medium)).foregroundStyle(M.accentInk)
+        .buttonStyle(.plain)
+        .frame(maxWidth: .infinity, alignment: .trailing)
     }
 }

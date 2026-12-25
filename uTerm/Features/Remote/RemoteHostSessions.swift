@@ -27,11 +27,14 @@ protocol RemoteHostSessions: AnyObject {
     func codeTabs() -> [RemoteCodeTabInfo]?
     /// Mac 上的控制台（66 号消息）。nil = 没有这份信息（远控进程里 App 还没交来过、App 是不报它的老版本）：那时不发 66。
     func consoles() -> [RemoteConsoleInfo]?
+    /// Code 里不进终端的会话要用户注意的（随 66 号消息）。nil = 没有这份信息。
+    func chatAttentions() -> [RemoteChatAttention]?
 }
 
 extension RemoteHostSessions {
     func codeTabs() -> [RemoteCodeTabInfo]? { nil }
     func consoles() -> [RemoteConsoleInfo]? { nil }
+    func chatAttentions() -> [RemoteChatAttention]? { nil }
 }
 
 /// 会话变化的回调。都在主线程上调。
@@ -47,7 +50,7 @@ struct RemoteHostSessionObserver {
     var orderChanged: () -> Void
     /// Code 标签页变了（`codeTabs()` 和上次报的不一样才报）。
     var codeTabsChanged: () -> Void = {}
-    /// 控制台变了（`consoles()` 和上次报的不一样才报）。
+    /// 控制台变了（`consoles()`、`chatAttentions()` 和上次报的不一样才报）。
     var consolesChanged: () -> Void = {}
 }
 

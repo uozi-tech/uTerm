@@ -52,6 +52,11 @@ final class RemoteRegistrySessions: RemoteHostSessions {
     /// （测试宿主）为 nil，不发 66。
     static var consoleCatalog: (@MainActor () -> [RemoteConsoleInfo])?
 
+    /// Code 里不进终端的会话要用户注意的，门禁同 bot。
+    static var chatAttentionCatalog: (@MainActor () -> [RemoteChatAttention])?
+
+    func chatAttentions() -> [RemoteChatAttention]? { Self.chatAttentionCatalog?() }
+
     func consoles() -> [RemoteConsoleInfo]? {
         Self.consoleCatalog?()
     }
@@ -91,20 +96,22 @@ final class RemoteRegistrySessions: RemoteHostSessions {
         observeProgramStatuses(generation)
         observeOrder(generation, listed: registry.orderedEntries().map(\.id))
         observeCodeTabs(generation, last: registry.codeTabs())
-        observeConsoles(generation, last: consoles())
+        observeConsoles(generation, last: consoles(), chats: chatAttentions())
     }
 
     /// bot：状态、聊天的版本号、等着用户的项、用过的会话变了就报。
-    private func observeConsoles(_ generation: Int, last: [RemoteConsoleInfo]?) {
+    private func observeConsoles(_ generation: Int, last: [RemoteConsoleInfo]?, chats: [RemoteChatAttention]?) {
         guard Self.consoleCatalog != nil else { return }
         withObservationTracking {
             _ = consoles()
+            _ = chatAttentions()
         } onChange: { [weak self] in
             Self.onMain {
                 guard let self, self.isCurrent(generation) else { return }
                 let current = self.consoles()
-                if current != last { self.observer?.consolesChanged() }
-                self.observeConsoles(generation, last: current)
+                let currentChats = self.chatAttentions()
+                if current != last || currentChats != chats { self.observer?.consolesChanged() }
+                self.observeConsoles(generation, last: current, chats: currentChats)
             }
         }
     }

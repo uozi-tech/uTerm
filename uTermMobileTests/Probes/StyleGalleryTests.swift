@@ -923,7 +923,7 @@ final class StyleGalleryTests: XCTestCase {
         let suite = "StyleGalleryTests.agentSessions"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { UserDefaults().removePersistentDomain(forName: suite) }
-        for shot in ["session", "question", "record", "new"] {
+        for shot in ["session", "question", "queued", "record", "new"] {
             let agentd = FakeRemoteAgentd()
             agentd.states = FakeRemoteAgentd.busy(directory: MobileClaudeFixture.directory)
             let client = RemoteMacClient(macName: "Mac Studio", endpoint: .hostPort(host: "127.0.0.1", port: 1),
@@ -942,6 +942,15 @@ final class StyleGalleryTests: XCTestCase {
                 tab.selectChat(main.id)
                 agentd.send("approval.resolved", ["approvalId": "ap1"])
                 agentd.send("approval.requested", FakeRemoteAgentd.question)
+                try await Task.sleep(for: .milliseconds(300))
+            case "queued":
+                tab.selectChat(main.id)
+                agentd.send("approval.resolved", ["approvalId": "ap1"])
+                agentd.send("queue.updated", ["queue": [
+                    ["messageId": "m1", "prompt": "顺便看看这张截图里的查询", "attachments": [["attachmentId": "f1", "name": "慢查询截图.png", "path": "/x"]]],
+                    ["messageId": "m2", "prompt": "最后跑一遍测试"]]])
+                main.draft = "还有这个文件"
+                main.draftFiles = [.init(name: "schema.sql", content: .data(Data("x".utf8)))]
                 try await Task.sleep(for: .milliseconds(300))
             case "record": tab.select(try XCTUnwrap(tab.connection.history?.files.first))
             default: _ = tab.startChat(tool: .claude, in: MobileClaudeFixture.directory)

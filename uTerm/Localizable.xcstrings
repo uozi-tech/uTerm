@@ -11050,6 +11050,113 @@
         }
       }
     },
+    "「%@」是文件夹，不能当附件发。可以直接在消息里写它的路径。" : {
+      "comment" : "Code 会话：拖进来的是文件夹",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "«%@» مجلد ولا يمكن إرفاقه. يمكنك كتابة مساره في الرسالة."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "„%@“ ist ein Ordner und kann nicht angehängt werden. Du kannst stattdessen den Pfad in die Nachricht schreiben."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%@” is a folder and can’t be attached. You can write its path in the message instead."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%@” es una carpeta y no se puede adjuntar. Puedes escribir su ruta en el mensaje."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "« %@ » est un dossier et ne peut pas être joint. Indiquez plutôt son chemin dans le message."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%@” è una cartella e non può essere allegata. Puoi scriverne il percorso nel messaggio."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "「%@」はフォルダのため添付できません。メッセージにパスを書いてください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "‘%@’은(는) 폴더라서 첨부할 수 없습니다. 메시지에 경로를 직접 적어 주세요."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%@” is een map en kan niet worden bijgevoegd. Je kunt het pad in het bericht zetten."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "„%@” to folder i nie można go załączyć. Możesz wpisać jego ścieżkę w wiadomości."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%@” é uma pasta e não pode ser anexada. Você pode escrever o caminho dela na mensagem."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "«%@» — это папка, её нельзя прикрепить. Укажите путь к ней в сообщении."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "”%@” är en mapp och kan inte bifogas. Du kan skriva sökvägen i meddelandet i stället."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%@” bir klasör olduğu için eklenemez. Bunun yerine yolunu mesaja yazabilirsiniz."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "«%@» — це папка, її не можна прикріпити. Вкажіть шлях до неї в повідомленні."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%@” là thư mục nên không thể đính kèm. Bạn có thể ghi đường dẫn của nó trong tin nhắn."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "「%@」是資料夾，不能當附件傳送。可以直接在訊息裡寫它的路徑。"
+          }
+        }
+      }
+    },
     "「%@」没有允许这台 Mac 的键鼠操作它。可在那台 Mac 的「我的 Mac」中打开「允许用它的键鼠操作本机」。" : {
       "localizations" : {
         "ar" : {
@@ -16618,6 +16725,113 @@
         }
       }
     },
+    "%@ 做完了" : {
+      "comment" : "Code 会话的通知：一轮做完；参数是 Claude Code / Codex",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "أنهى %@ العمل"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ ist fertig"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ is done"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ ha terminado"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ a terminé"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ ha finito"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ が完了しました"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 작업 완료"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ is klaar"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@: gotowe"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ terminou"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@: готово"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ är klar"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ tamamladı"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@: готово"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ đã làm xong"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 做完了"
+          }
+        }
+      }
+    },
     "%@ 写好了计划" : {
       "comment" : "Code 聊天：等用户批准计划；参数是 Claude Code / Codex",
       "localizations" : {
@@ -21732,6 +21946,113 @@
         }
       }
     },
+    "%@ 没有做完" : {
+      "comment" : "Code 会话的通知：一轮出错停下；参数是 Claude Code / Codex",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "لم يُكمل %@ العمل"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ wurde nicht fertig"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ didn’t finish"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ no ha terminado"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ n’a pas terminé"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ non ha finito"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ は完了できませんでした"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 작업이 완료되지 않음"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ is niet klaar gekomen"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@: nie ukończono"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ não terminou"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@: не завершено"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ blev inte klar"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ tamamlayamadı"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@: не завершено"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ chưa làm xong"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 沒有做完"
+          }
+        }
+      }
+    },
     "%@ 没有记下这些会话的工作目录" : {
       "localizations" : {
         "ar" : {
@@ -22897,6 +23218,113 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "無法讀取 %1$@ 的記錄：%2$@"
+          }
+        }
+      }
+    },
+    "%@ 看不了音频和视频，只会收到文件的位置：%@" : {
+      "comment" : "Code 会话输入框：附件里有音频或视频；参数是工具名、文件名",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "لا يستطيع %1$@ تشغيل الصوت أو الفيديو؛ سيتلقى موقع الملف فقط: %2$@"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ kann Audio und Video nicht abspielen und erhält nur den Speicherort: %2$@"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ can’t play audio or video; it only gets the file location: %2$@"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ no puede reproducir audio ni vídeo; solo recibe la ubicación del archivo: %2$@"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ ne peut pas lire l’audio ni la vidéo ; il ne reçoit que l’emplacement du fichier : %2$@"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ non può riprodurre audio o video; riceve solo la posizione del file: %2$@"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ は音声や動画を再生できません。ファイルの場所だけが渡されます：%2$@"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@은(는) 오디오와 비디오를 볼 수 없어 파일 위치만 전달됩니다: %2$@"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ kan geen audio of video afspelen en krijgt alleen de bestandslocatie: %2$@"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ nie odtwarza dźwięku ani wideo; otrzyma tylko lokalizację pliku: %2$@"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ não reproduz áudio nem vídeo; recebe apenas o local do arquivo: %2$@"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ не воспроизводит аудио и видео и получит только расположение файла: %2$@"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ kan inte spela upp ljud eller video och får bara filens plats: %2$@"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ ses ve video oynatamaz; yalnızca dosyanın konumunu alır: %2$@"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ не відтворює аудіо та відео й отримає лише розташування файлу: %2$@"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ không phát được âm thanh và video; chỉ nhận vị trí tệp: %2$@"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ 看不了音訊和影片，只會收到檔案的位置：%2$@"
           }
         }
       }
@@ -92598,6 +93026,113 @@
         }
       }
     },
+    "一条消息最多带 %lld 个附件" : {
+      "comment" : "Code 会话：附件太多",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يمكن أن تحتوي الرسالة على %lld مرفقات كحد أقصى"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Eine Nachricht kann bis zu %lld Anhänge haben"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A message can have up to %lld attachments"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Un mensaje puede llevar hasta %lld adjuntos"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Un message peut contenir jusqu’à %lld pièces jointes"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Un messaggio può avere al massimo %lld allegati"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "1 件のメッセージに添付できるのは %lld 個までです"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "메시지 하나에 첨부 파일은 최대 %lld개입니다"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Een bericht kan maximaal %lld bijlagen hebben"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wiadomość może mieć maksymalnie %lld załączników"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Uma mensagem pode ter até %lld anexos"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "В сообщении может быть не более %lld вложений"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ett meddelande kan ha högst %lld bilagor"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bir mesajda en fazla %lld ek olabilir"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "У повідомленні може бути не більше %lld вкладень"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mỗi tin nhắn có tối đa %lld tệp đính kèm"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "一則訊息最多帶 %lld 個附件"
+          }
+        }
+      }
+    },
     "一次最多写 %lld 字节，分片再发" : {
       "localizations" : {
         "ar" : {
@@ -127724,6 +128259,113 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "停下 Claude 正在做的事，馬上把這則交給它"
+          }
+        }
+      }
+    },
+    "停下正在做的这一轮，马上发排着的第一条" : {
+      "comment" : "Code 会话：排着的消息上「打断」按钮的说明",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "أوقف الجولة الحالية وأرسل أول رسالة منتظرة فورًا"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aktuelle Runde stoppen und die erste wartende Nachricht sofort senden"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Stop the current turn and send the first queued message right away"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Detener el turno actual y enviar de inmediato el primer mensaje en cola"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Arrêter le tour en cours et envoyer aussitôt le premier message en attente"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ferma il turno in corso e invia subito il primo messaggio in coda"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "実行中の作業を止めて、待機中の最初のメッセージをすぐに送ります"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "진행 중인 작업을 멈추고 대기 중인 첫 메시지를 바로 보냅니다"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Stop de huidige beurt en verstuur meteen het eerste wachtende bericht"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zatrzymaj bieżącą turę i od razu wyślij pierwszą wiadomość z kolejki"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Parar o turno atual e enviar imediatamente a primeira mensagem da fila"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Остановить текущий ход и сразу отправить первое сообщение из очереди"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Stoppa den pågående omgången och skicka det första köade meddelandet direkt"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Geçerli turu durdur ve sıradaki ilk mesajı hemen gönder"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Зупинити поточний хід і одразу надіслати перше повідомлення з черги"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dừng lượt hiện tại và gửi ngay tin nhắn đầu tiên đang chờ"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "停下正在做的這一輪，馬上發送排著的第一則"
           }
         }
       }
@@ -339968,6 +340610,113 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "正在執行的執行程式是舊版本，bot 還不能用。結束 uTerm 約 10 分鐘後它會自行結束，再打開即可。"
+          }
+        }
+      }
+    },
+    "正在运行的执行程序是旧版本，还不能发图片和文件。退出 uTerm 约 10 分钟后它会自己结束，再打开就好。" : {
+      "comment" : "Code 会话：后台驻留的执行程序比 App 旧，不会收附件",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "لا يزال إصدار أقدم من برنامج التشغيل قيد التشغيل، لذا لا يمكن إرسال الصور والملفات بعد. أنهِ uTerm وسيتوقف من تلقاء نفسه بعد نحو 10 دقائق، ثم افتح uTerm مجددًا."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Es läuft noch eine ältere Version des Ausführungsprogramms, daher können Bilder und Dateien noch nicht gesendet werden. Beende uTerm; nach etwa 10 Minuten beendet es sich von selbst. Öffne uTerm dann erneut."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "An older version of the agent runner is still running, so images and files can’t be sent yet. Quit uTerm and it will exit on its own in about 10 minutes; then open uTerm again."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Todavía se está ejecutando una versión anterior del programa de ejecución, así que aún no se pueden enviar imágenes ni archivos. Cierra uTerm y se detendrá solo en unos 10 minutos; después vuelve a abrirlo."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Une ancienne version du programme d’exécution tourne encore : impossible d’envoyer des images ou des fichiers. Quittez uTerm : il s’arrêtera de lui-même au bout d’environ 10 minutes, puis rouvrez uTerm."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "È ancora in esecuzione una versione precedente del programma di esecuzione, quindi non è ancora possibile inviare immagini e file. Esci da uTerm: si chiuderà da solo dopo circa 10 minuti, poi riapri uTerm."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "古いバージョンの実行プログラムがまだ動作しているため、画像やファイルはまだ送れません。uTerm を終了すると約 10 分後に自動で終了するので、その後もう一度開いてください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이전 버전의 실행 프로그램이 아직 실행 중이라 이미지와 파일을 보낼 수 없습니다. uTerm을 종료하면 약 10분 뒤 자동으로 끝나니, 그 후 다시 열어 주세요."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Er draait nog een oudere versie van het uitvoerprogramma, dus afbeeldingen en bestanden kunnen nog niet worden verstuurd. Sluit uTerm af; na ongeveer 10 minuten stopt het vanzelf. Open uTerm daarna opnieuw."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nadal działa starsza wersja programu wykonawczego, więc nie można jeszcze wysyłać obrazów i plików. Zamknij uTerm, a po około 10 minutach sam się zakończy; potem otwórz uTerm ponownie."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Uma versão mais antiga do programa de execução ainda está em execução, então ainda não é possível enviar imagens e arquivos. Encerre o uTerm e ela será finalizada sozinha em cerca de 10 minutos; depois, abra o uTerm novamente."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ещё работает старая версия программы выполнения, поэтому отправлять изображения и файлы пока нельзя. Закройте uTerm: примерно через 10 минут она завершится сама, затем откройте uTerm снова."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "En äldre version av körprogrammet körs fortfarande, så bilder och filer kan inte skickas än. Avsluta uTerm så stängs det av sig självt efter cirka 10 minuter; öppna sedan uTerm igen."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Çalıştırma programının eski bir sürümü hâlâ çalışıyor, bu yüzden görsel ve dosya henüz gönderilemiyor. uTerm’den çıkın; yaklaşık 10 dakika sonra kendiliğinden kapanır, ardından uTerm’i yeniden açın."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ще працює стара версія програми виконання, тому надсилати зображення й файли поки не можна. Закрийте uTerm: приблизно за 10 хвилин вона завершиться сама, потім відкрийте uTerm знову."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Một phiên bản cũ của chương trình thực thi vẫn đang chạy nên chưa gửi được hình ảnh và tệp. Hãy thoát uTerm, sau khoảng 10 phút chương trình sẽ tự kết thúc, rồi mở lại uTerm."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在執行的執行程式是舊版本，還不能傳送圖片和檔案。結束 uTerm 約 10 分鐘後它會自行結束，再打開即可。"
           }
         }
       }

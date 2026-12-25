@@ -9,6 +9,10 @@ nonisolated enum AgentdWire {
     static let hostToolsCapability = "hostTools"
     /// 没有轮次在跑时能请它退出，给更新的一份让位（`daemon.retire`）。
     static let retireCapability = "retire"
+    /// 正忙时说的话由它排着（`turn.send` 的 `queue`、`queue.remove`），排着的能插进这一轮（`turn.steer` 的 `messageId`）。
+    static let queueCapability = "queue"
+    /// 收附件（`attachment.add`）。
+    static let attachmentsCapability = "attachments"
     /// 一行最多多大。快照带着整轮的工具输出。
     static let maxLineBytes = 64 * 1024 * 1024
 
@@ -26,6 +30,8 @@ nonisolated enum AgentdWire {
         case notReady
         /// 连上的是更早的一份（App 更新之后旧的还驻留着），缺少要用的能力。
         case outdated
+        /// 同上，缺的是收附件。
+        case lacksAttachments
         /// 它拒绝了一个请求。
         case rejected(code: String, message: String)
     }
@@ -45,7 +51,11 @@ nonisolated enum AgentdWire {
         /// 编码工具自己的会话 ID（用来续接）。
         case opened(nativeSessionID: String)
         /// 开始了一轮：别的连接发的，或者 `agentd` 自己开的（`isReport`：任务的结果送回来）。
-        case started(prompt: String, isReport: Bool)
+        case started(prompt: String, isReport: Bool, files: [AgentdAttachment] = [])
+        /// 排着的消息，总是完整的一份。
+        case queueChanged([AgentdUserMessage])
+        /// 一句话加进了正在做的这一轮。
+        case steered(AgentdUserMessage)
         /// 这一轮此刻的完整样子，替换前一份。
         case updated(AgentdTranscript)
         case approvalRequested(AgentdApproval)
@@ -68,6 +78,8 @@ nonisolated enum AgentdWire {
         var sessions: [AgentdSessionState] = []
         /// `models.list`。
         var models: [AgentdModel] = []
+        /// `attachment.add`。
+        var attachment: AgentdAttachment?
     }
 
     /// 一条请求（不带换行）。
@@ -108,6 +120,7 @@ nonisolated enum AgentdWire {
                 let states = data["sessions"] as? [[String: Any]] ?? (data["sessionId"] == nil ? [] : [data])
                 reply.sessions = states.compactMap(AgentdSessionState.init(json:))
                 reply.models = (data["models"] as? [[String: Any]] ?? []).compactMap(AgentdModel.init(json:))
+                reply.attachment = AgentdAttachment(json: data)
                 return .response(requestID: requestID, reply)
             case "error":
                 return .rejected(requestID: requestID, code: data["code"] as? String ?? "",
@@ -122,7 +135,12 @@ nonisolated enum AgentdWire {
             case "task.updated":
                 return AgentdTask(json: data).map(Event.taskUpdated)
             case "turn.started":
-                return .started(prompt: data["prompt"] as? String ?? "", isReport: data["origin"] as? String == "tasks")
+                return .started(prompt: data["prompt"] as? String ?? "", isReport: data["origin"] as? String == "tasks",
+                                files: AgentdAttachment.list(data["attachments"]))
+            case "queue.updated":
+                return .queueChanged(AgentdUserMessage.list(data["queue"]))
+            case "turn.steered":
+                return AgentdUserMessage(json: data).map(Event.steered)
             case "turn.updated":
                 return .updated(AgentdTranscript(json: data))
             case "approval.requested":
@@ -154,6 +172,8 @@ nonisolated struct AgentdSessionState: Equatable, Sendable {
         /// 只有 `session.get` 给。
         var prompt: String?
         var transcript: AgentdTranscript?
+        var files: [AgentdAttachment] = []
+        var steered: [AgentdUserMessage] = []
     }
 
     var id: String
@@ -168,6 +188,7 @@ nonisolated struct AgentdSessionState: Equatable, Sendable {
     var earlierTurns: [Turn] = []
     /// 开会话时起的名字，原样带回（bot 的会话，见 `AgentdBotSession`）。
     var tag: String?
+    var queue: [AgentdUserMessage] = []
 
     init?(json: [String: Any]) {
         guard let id = json["sessionId"] as? String, let directory = json["directory"] as? String,
@@ -180,6 +201,7 @@ nonisolated struct AgentdSessionState: Equatable, Sendable {
         nativeSessionID = json["nativeSessionId"] as? String
         task = (json["task"] as? [String: Any]).flatMap(AgentdTask.init(json:))
         tag = json["tag"] as? String
+        queue = AgentdUserMessage.list(json["queue"])
         turn = (json["turn"] as? [String: Any]).flatMap(Turn.init(json:))
         earlierTurns = (json["earlierTurns"] as? [[String: Any]] ?? []).compactMap(Turn.init(json:))
     }
@@ -192,7 +214,8 @@ nonisolated extension AgentdSessionState.Turn {
                   approvals: (json["approvals"] as? [[String: Any]] ?? []).compactMap(AgentdApproval.init(json:)),
                   hostCalls: (json["hostCalls"] as? [[String: Any]] ?? []).compactMap(AgentdHostCall.init(json:)),
                   prompt: json["prompt"] as? String,
-                  transcript: (json["transcript"] as? [String: Any]).map(AgentdTranscript.init(json:)))
+                  transcript: (json["transcript"] as? [String: Any]).map(AgentdTranscript.init(json:)),
+                  files: AgentdAttachment.list(json["attachments"]), steered: AgentdUserMessage.list(json["steered"]))
     }
 }
 

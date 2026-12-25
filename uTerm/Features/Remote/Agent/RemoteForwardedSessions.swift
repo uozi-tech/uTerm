@@ -10,6 +10,7 @@ final class RemoteForwardedSessions: RemoteHostSessions {
     /// App 最近一次交来的 Code 标签页。App 从没交来过（老 App）为 nil；App 走了留着最后一份。
     private var latestCodeTabs: [RemoteCodeTabInfo]?
     private var latestConsoles: [RemoteConsoleInfo]?
+    private var latestChats: [RemoteChatAttention]?
     private(set) var terminalEngine: String
     /// App 报了「接回完成」。App 走了就变回 false，直到它回来再报。
     private(set) var isRestored = false
@@ -72,7 +73,8 @@ final class RemoteForwardedSessions: RemoteHostSessions {
         entries = update.entries
         let codeTabsChanged = update.codeTabs.map { $0 != latestCodeTabs } ?? false
         if let codeTabs = update.codeTabs { latestCodeTabs = codeTabs }
-        let consolesChanged = update.consoles.map { $0 != latestConsoles } ?? false
+        let consolesChanged = update.consoles.map { $0 != latestConsoles || update.chats != latestChats } ?? false
+        latestChats = update.chats
         if let consoles = update.consoles { latestConsoles = consoles }
         let becameRestored = !isRestored
         isRestored = true
@@ -110,6 +112,7 @@ final class RemoteForwardedSessions: RemoteHostSessions {
     func codeTabs() -> [RemoteCodeTabInfo]? { latestCodeTabs }
 
     func consoles() -> [RemoteConsoleInfo]? { latestConsoles }
+    func chatAttentions() -> [RemoteChatAttention]? { latestChats }
 
     func observe(_ observer: RemoteHostSessionObserver) { self.observer = observer }
 

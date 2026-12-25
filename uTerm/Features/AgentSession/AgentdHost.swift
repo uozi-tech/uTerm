@@ -21,6 +21,13 @@ final class AgentdHost {
     /// 知道了一个会话在编码工具里的 ID：记下来，历史列表照样列出它（`AgentChatLedger`）。在这里叫，不靠标签页开着。
     /// 派出的任务不算：它们在主会话下面。
     @ObservationIgnored var onNativeSession: @MainActor (String) -> Void = { _ in }
+    /// 此刻等着用户处理的、刚做完的，远控的设备据此发通知（`RemoteChatAttention`）。
+    private(set) var attentions: [RemoteChatAttention] = []
+    /// 有了新的一件。第一次连上时已经在的不算，断开期间错过的算。
+    @ObservationIgnored var onAttention: @MainActor (RemoteChatAttention, AgentdSession) -> Void = { _, _ in }
+    @ObservationIgnored private var seenAttentions: Set<String> = []
+    @ObservationIgnored private var hasConnected = false
+    @ObservationIgnored private var isAdopting = false
     @ObservationIgnored let writers: AgentSessionWriters
     @ObservationIgnored private let connect: Connect
     /// 断开后隔多久自己重连，一次比一次久；都不行就等用户点。
@@ -51,6 +58,11 @@ final class AgentdHost {
         }
     }
 
+    /// 正忙时说的话能不能排着。
+    var canQueue: Bool { capabilities.contains(AgentdWire.queueCapability) }
+    /// 能不能带附件；还没连上过不知道，先当能（发的时候会说）。
+    var takesAttachments: Bool { capabilities.isEmpty || capabilities.contains(AgentdWire.attachmentsCapability) }
+
     func makeSession(tool: AgentHistoryTool, directory: String, title: String? = nil, resuming: String? = nil,
                      paging: (any AgentTranscriptPaging)? = nil, bot: AgentdBotSession? = nil) -> AgentdSession {
         let session = AgentdSession(host: self, tool: tool, directory: directory, title: title, resuming: resuming, paging: paging, bot: bot)
@@ -72,12 +84,12 @@ final class AgentdHost {
     /// 结束一个会话：停下正在跑的一轮，从 `agentd` 里放掉。它的记录留在历史里。任务没做完的是取消，做完了的是从列表里拿掉。
     func close(_ session: AgentdSession) {
         if let task = session.task, !task.status.isFinished { return session.cancel() }
+        let isBusy = session.isBusy // 拿掉之后就看不出来了。
         remove(session)
         guard let remoteID = session.remoteID, let client else { return }
-        let isBusy = session.isBusy
         Task {
             // 正在跑的先停下，`agentd` 收完尾才放得掉。
-            if isBusy { _ = try? await client.request("turn.cancel", ["sessionId": remoteID]) }
+            if isBusy { _ = try? await client.request("turn.cancel", ["sessionId": remoteID, "clearQueue": true]) }
             for _ in 0..<50 {
                 do {
                     try await client.request("session.close", ["sessionId": remoteID])
@@ -85,6 +97,42 @@ final class AgentdHost {
                 } catch AgentdWire.Failure.rejected { try? await Task.sleep(for: .milliseconds(100)) } catch { return }
             }
         }
+    }
+
+    /// 重新看一遍有没有要用户注意的。
+    func refreshAttention(notifies: Bool = true) {
+        let current = sessions.flatMap { session in attentions(of: session).map { ($0, session) } }
+        let list = current.map(\.0)
+        if attentions != list { attentions = list }
+        for (attention, session) in current where seenAttentions.insert(attention.item).inserted && notifies {
+            onAttention(attention, session)
+        }
+    }
+
+    /// bot 的在它自己的聊天里报；派出的任务要批准的算在主会话上，做完了由主会话接着说。
+    private func attentions(of session: AgentdSession) -> [RemoteChatAttention] {
+        guard session.botID == nil, let remoteID = session.remoteID else { return [] }
+        if let task = session.task, sessions.contains(where: { $0.task == nil && $0.tasks.contains { $0.task?.id == task.id } }) { return [] }
+        let name = session.title ?? session.tool.displayName
+        let waiting = ([session] + session.tasks).flatMap { owner in owner.approvals.map { approval in
+            let kind: RemoteChatAttention.Kind = switch approval.kind {
+            case .question: .question
+            case .plan: .plan
+            case .tool, .permissions: .permission
+            }
+            let text = kind == .permission
+                ? [AgentSessionText.toolName(of: approval), owner.detail(of: approval)].filter { !$0.isEmpty }.joined(separator: " · ")
+                : approval.detail
+            return RemoteChatAttention(session: remoteID, item: approval.id, kind: kind, name: name, agent: owner.tool.displayName, text: text)
+        } }
+        guard waiting.isEmpty else { return waiting }
+        guard let turn = session.turns.last, let turnID = turn.remoteID, session.queued.isEmpty,
+              let outcome = turn.outcome, outcome != .cancelled else { return [] }
+        let reply = turn.transcript.items.last { if case .assistantText = $0.kind { true } else { false } }
+        var text = turn.note?.text ?? ""
+        if outcome == .completed, case .assistantText(let said)? = reply?.kind { text = said }
+        return [RemoteChatAttention(session: remoteID, item: turnID, kind: outcome == .completed ? .finished : .failed, name: name,
+                                    agent: session.tool.displayName, text: text)]
     }
 
     private func remove(_ session: AgentdSession) {
@@ -177,12 +225,16 @@ final class AgentdHost {
             } catch AgentdWire.Failure.rejected {}
         }
         self.client = client
+        isAdopting = true
+        defer { isAdopting = false }
         capabilities = client.capabilities
         reconcile(states)
         let missed = early ?? []
         early = nil
         // 快照里已经有的再来一遍也不碍事：每条都是当时的完整样子。
         for message in missed { receive(message) }
+        refreshAttention(notifies: hasConnected)
+        hasConnected = true
         return client
     }
 
@@ -227,6 +279,17 @@ final class AgentdHost {
     // MARK: 消息
 
     private func receive(_ message: AgentdWire.Message) {
+        handle(message)
+        // 接回来的那一会儿由 `adopt` 统一看；输出在变的时候没有新的事。
+        guard client != nil, !isAdopting else { return }
+        switch message.event {
+        // 排着的拿走一条之后马上开始下一轮：这中间不算做完了。
+        case .updated, .queueChanged: break
+        default: refreshAttention()
+        }
+    }
+
+    private func handle(_ message: AgentdWire.Message) {
         if case .sessionAdded(let state) = message.event {
             // 自己开的会话由答复接上，这里只会是别处开的和派出的任务。
             if !sessions.contains(where: { $0.remoteID == state.id }) { attach(state, to: add(state)) }

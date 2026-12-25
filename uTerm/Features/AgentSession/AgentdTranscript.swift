@@ -5,6 +5,8 @@ nonisolated struct AgentdTranscript: Equatable, Sendable {
     var items: [AgentTranscriptItem] = []
     /// 工具调用的编号 → 它动的命令或路径（审批只给编号时从这里找，`AgentdApproval.toolItemID`）。
     var toolTargets: [String: String] = [:]
+    /// 每一段写完时已经有几个条目：不是每一段都画出来，插进来的话靠它找位置。
+    var ends: [String: Int] = [:]
 
     init(items: [AgentTranscriptItem] = [], toolTargets: [String: String] = [:]) {
         self.items = items
@@ -14,6 +16,7 @@ nonisolated struct AgentdTranscript: Equatable, Sendable {
     init(json: [String: Any]) {
         for part in json["parts"] as? [[String: Any]] ?? [] {
             guard let id = part["id"] as? String, let type = part["type"] as? String else { continue }
+            defer { ends[id] = items.count }
             let text = part["text"] as? String ?? ""
             let call = part["toolCall"] as? [String: Any]
             switch type {

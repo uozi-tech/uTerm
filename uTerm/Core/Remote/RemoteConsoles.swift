@@ -91,6 +91,47 @@ nonisolated enum RemoteConsoleState: String, Sendable {
 /// 66 号消息的负载：Mac 上全部的控制台，每次整份替换。
 nonisolated struct RemoteConsolesUpdate: Codable, Equatable, Sendable {
     var consoles: [RemoteConsoleInfo]
+    /// Code 里不进终端的会话有什么要用户注意的：设备据此发通知。旧版 Mac 不发。
+    var chats: [RemoteChatAttention]? = nil
+}
+
+/// 一个会话的一件要用户注意的事：等批准、提问、做完了。
+nonisolated struct RemoteChatAttention: Codable, Equatable, Sendable {
+    nonisolated enum Kind: String, Sendable {
+        case permission, plan, question, finished, failed
+    }
+
+    /// 会话在 `agentd` 里的编号。
+    var session: String
+    /// 那张审批、那一轮的编号：同一件只通知一次。
+    var item: String
+    var kind: String
+    /// 会话的标题。
+    var name: String
+    /// 谁在问（Claude Code / Codex）。
+    var agent: String
+    /// 一句话：命令、问题、回复的开头。
+    var text: String
+
+    init(session: String, item: String, kind: Kind, name: String, agent: String, text: String) {
+        self.session = session
+        self.item = item
+        self.kind = kind.rawValue
+        self.name = name
+        self.agent = agent
+        self.text = String((text.split(whereSeparator: \.isNewline).first ?? "").prefix(200))
+    }
+
+    /// 通知的副标题。
+    var kindLabel: String {
+        switch Kind(rawValue: kind) {
+        case .plan: String(localized: "计划待批准", comment: "控制台通知：新的计划卡片")
+        case .question: String(localized: "\(agent) 有问题要问", comment: "Code 会话：等用户回答；参数是 Claude Code / Codex")
+        case .finished: String(localized: "\(agent) 做完了", comment: "Code 会话的通知：一轮做完；参数是 Claude Code / Codex")
+        case .failed: String(localized: "\(agent) 没有做完", comment: "Code 会话的通知：一轮出错停下；参数是 Claude Code / Codex")
+        case .permission, nil: String(localized: "要你确认", comment: "控制台通知：工具权限确认")
+        }
+    }
 }
 
 /// 67 号消息（设备 → Mac，通道 0）：对一个控制台做一件事。只发给 `features` 带 `consoles` 的 Mac。

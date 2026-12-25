@@ -873,7 +873,7 @@ final class CodePageTests: XCTestCase {
         try await Task.sleep(for: .milliseconds(200))
 
         let console = UUID()
-        MobileConsoleNotifier.shared.pendingOpen = .init(client: client, mac: "test-mac", console: console)
+        MobileConsoleNotifier.shared.pendingOpen = .init(client: client, mac: "test-mac", target: .console(console))
         let opened = await MobileFakeTerminal.waitUntil(timeout: .seconds(2)) { store.tab == .code }
         XCTAssertTrue(opened)
         XCTAssertFalse(store.showWorkspace)

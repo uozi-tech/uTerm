@@ -99,6 +99,9 @@ extension UICatalog {
                 try await localCodeTabRender(stage, .init(chat: .question))
             },
             // 和执行程序断开：顶上一条原因和「重新连接」，做到一半的留着。
+            UICatalogEntry("Code 窗口/本机_会话_排队与附件", source: chat, symbol: "AgentdSessionView", size: localSize, live: true) { stage in
+                try await localCodeTabRender(stage, .init(chat: .queued))
+            },
             UICatalogEntry("Code 窗口/本机_会话_断开", source: chat, symbol: "AgentdSessionView", size: localSize, live: true) { stage in
                 try await localCodeTabRender(stage, .init(chat: .disconnected))
             },
@@ -230,6 +233,8 @@ extension UICatalog {
         case task
         /// 停在提问上。
         case question
+        /// 正忙：插进去一条、排着两条，输入框里带着附件。
+        case queued
         /// 和执行程序断开。
         case disconnected
     }
@@ -237,6 +242,7 @@ extension UICatalog {
     /// 接着选中的那份记录说一句，照着协议演到 `stage` 那一步。
     private static func prepareChat(_ code: CodeTabModel, _ stage: ChatStage, defaults: UserDefaults) async {
         let agentd = FakeAgentd()
+        agentd.capabilities += [AgentdWire.queueCapability, AgentdWire.attachmentsCapability]
         // 「断开」那一张：之后再连也连不上，不然标签页一出来就自己接上了。
         let host = AgentdHost(writers: AgentSessionWriters(), retryDelays: [], connect: {
             guard agentd.connections == 0 || stage != .disconnected else { throw AgentdWire.Failure.disconnected }
@@ -252,6 +258,17 @@ extension UICatalog {
         await settle { agentd.methods.contains("turn.send") }
         let edit = FakeAgentd.tool(["id": "1", "name": "Edit", "status": "completed", "input": ["file_path": "internal/db/pool.go"],
                                     "fileChanges": [["path": "internal/db/pool.go", "diff": "-\tdb.SetMaxOpenConns(5)\n+\tdb.SetMaxOpenConns(20)"]]], id: "b")
+        if stage == .queued {
+            let shot: [String: Any] = ["attachmentId": "f1", "name": "慢查询截图.png", "path": "/data/慢查询截图.png"]
+            agentd.send("turn.updated", data: ["parts": [FakeAgentd.text("先改连接池的上限。", id: "a"), edit, FakeAgentd.text("再看慢查询。", id: "c")]])
+            agentd.send("turn.steered", data: ["messageId": "m0", "prompt": "上限先用 20，不要更大", "afterPart": "b"])
+            agentd.send("queue.updated", data: ["queue": [["messageId": "m1", "prompt": "顺便看看这张截图里的查询", "attachments": [shot]],
+                                                          ["messageId": "m2", "prompt": "最后跑一遍测试"]]])
+            chat.draft = "还有这两个文件"
+            chat.draftFiles = [.init(name: "schema.sql", content: .file(URL(fileURLWithPath: "/tmp/schema.sql"))),
+                               .init(name: "录屏.mov", content: .file(URL(fileURLWithPath: "/tmp/录屏.mov")))]
+            return await settle { chat.queued.count == 2 }
+        }
         if stage == .question || stage == .disconnected {
             agentd.send("turn.updated", data: ["parts": [FakeAgentd.text("先改连接池的上限。", id: "a"), edit]])
             await settle { chat.turns.last?.transcript.items.count == 2 }

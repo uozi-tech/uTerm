@@ -245,6 +245,7 @@ final class RemoteMacClient: Identifiable {
 
     /// 收到 Mac 的控制台列表。一样的不写。
     func receiveConsoles(_ update: RemoteConsolesUpdate) {
+        if let chats = update.chats { Self.chatAttentionsChanged?(self, chats) }
         guard consoles != update.consoles else { return }
         consoles = update.consoles
         Self.consolesChanged?(self)
@@ -258,6 +259,8 @@ final class RemoteMacClient: Identifiable {
 
     /// 任何一台 Mac 推来的控制台列表变了（iOS 据此发本地通知，`MobileConsoleNotifier`）。没人接为 nil。
     static var consolesChanged: (@MainActor (RemoteMacClient) -> Void)?
+    /// 同上，Code 里的会话要用户注意的。
+    static var chatAttentionsChanged: (@MainActor (RemoteMacClient, [RemoteChatAttention]) -> Void)?
 
     /// 收到 Mac 对控制台请求的回复（测试直接调）。不是在等的那一次就丢掉。
     func receiveConsoleReply(_ reply: RemoteConsoleReply) {
