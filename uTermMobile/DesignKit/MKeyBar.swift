@@ -141,7 +141,7 @@ private struct MKeyBarBackground: ViewModifier {
     func body(content: Content) -> some View {
         if floating {
             let shape = RoundedRectangle(cornerRadius: Self.cornerRadius, style: .continuous)
-            content.clipShape(shape).mFloatingGlass(in: shape)
+            content.clipShape(shape).mRemoteGlass(in: shape)
         } else {
             content.background(M.surface, ignoresSafeAreaEdges: .mSessionBody)
         }

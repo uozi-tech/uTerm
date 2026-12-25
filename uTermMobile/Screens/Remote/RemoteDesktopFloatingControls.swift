@@ -173,7 +173,7 @@ struct RemoteDesktopFloatingControls: View {
         .frame(width: placement.frame.width, height: placement.frame.height)
         .clipShape(shape)
         .environment(\.toolRowHeight, placement.rowHeight)
-        .mFloatingGlass(in: shape)
+        .mRemoteGlass(in: shape)
         .contentShape(shape)
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { onFrame($0) }
         .opacity(awake || voiceOver || keyboardShown || toolsShown ? 1 : 0.42)
@@ -298,7 +298,7 @@ struct RemoteDesktopFloatingControls: View {
         }
         .padding(12)
         .frame(width: CGFloat(columns) * 96 + 20)
-        .mFloatingGlass(in: RoundedRectangle(cornerRadius: 26, style: .continuous), shade: 0.4)
+        .mRemoteGlass(in: RoundedRectangle(cornerRadius: 26, style: .continuous), shade: 0.4)
         .accessibilityElement(children: .contain)
         .accessibilityAddTraits(.isModal)
         .accessibilityAction(.escape) { setOpen(false) }

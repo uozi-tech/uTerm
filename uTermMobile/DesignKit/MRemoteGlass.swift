@@ -6,7 +6,7 @@ extension View {
     /// `shade`：玻璃里垫多深的黑。画面底下常是整片白的窗口，不垫的话白图标看不清
     /// （2026-11-18 user：「按钮的配色很灾难」；2026-12-25 user：「功能按钮也要换成液态玻璃」）。
     @ViewBuilder
-    func mFloatingGlass<S: InsettableShape>(in shape: S, shade: Double = 0.42) -> some View {
+    func mRemoteGlass<S: InsettableShape>(in shape: S, shade: Double = 0.42) -> some View {
         if #available(iOS 26.0, *) {
             glassEffect(.regular.tint(.black.opacity(shade)), in: shape)
         } else {

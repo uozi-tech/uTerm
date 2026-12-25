@@ -79,7 +79,7 @@ struct RemoteDesktopGestureIntro: View {
         .padding(Self.inset)
         .frame(maxWidth: horizontal ? 680 : 380)
         .contentShape(shape)
-        .mFloatingGlass(in: shape, shade: 0.35)
+        .mRemoteGlass(in: shape, shade: 0.35)
         .gesture(paging)
     }
 
@@ -99,7 +99,7 @@ struct RemoteDesktopGestureIntro: View {
                         .buttonStyle(MPressStyle())
                         .padding(.horizontal, 14)
                         .frame(minHeight: 32)
-                        .mFloatingGlass(in: Capsule(), shade: 0.2)
+                        .mRemoteGlass(in: Capsule(), shade: 0.2)
                         .mHitOutset(horizontal: 6, vertical: 6)
                         .padding(10)
                 }
