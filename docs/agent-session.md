@@ -1,7 +1,7 @@
 # Code 里不进终端的会话（维护者说明）
 
 这台 Mac 上的 Claude Code、Codex 会话不经终端：由常驻的执行程序 `agentd` 跑着，uTerm 收结构化的消息，用和历史记录同一套画法显示，
-审批用和控制台同一张卡片。会话还能把活派给别的会话（另一种工具、另一个模型）。
+审批用和 bot 同一张卡片。会话还能把活派给别的会话（另一种工具、另一个模型）。
 
 只有本机的 Code 是这样，而且包里要带着 `agentd`。没带的构建、Antigravity、SSH 主机、镜像别的 Mac、iPhone，以及手机请 Mac 继续，
 照旧在终端里跑。
@@ -54,8 +54,10 @@ make build
   `PATH` 和环境；路径走环境变量，不拼进命令。
 - 会话属于 `agentd`，不属于标签页或 App：关标签页、退出 uTerm 都不打断，下次打开再接回来（`AgentdHost.reconcile`）。
   没有连接、也没有在跑的活 10 分钟后它自己退出（等审批的算在跑）；App 更新之后，下次拉起的就是新包里的那一份。
+- App 更新后连上的可能还是旧的一份，它不认识的参数会被悄悄忽略。`ready` 的 `capabilities` 说它有哪些后加的能力；bot 开会话前核对
+  `hostTools`（`AgentdClient.requireHostTools`），没有就说明原因，不开。普通会话只用第一版就有的，照常。
 - `agentd` 重启过：正跑着的那一轮标成没完成，下次说话时按会话 ID 续接；没做完的任务标成「已中断」。
-- 测试宿主里不碰真的 `agentd`（`CodeTabChatHost.live`），`AgentdLiveTests` 除外。
+- 测试不碰用户的 `agentd`：测试宿主里不连（`CodeTabChatHost.live`），跑真工具的用例自己起一份（`IsolatedAgentd`）。
 
 ## 协议
 
@@ -64,15 +66,17 @@ make build
 
 | 请求 | 参数 |
 |---|---|
-| `session.new` / `session.resume` | `provider`、`directory`、`model?`、`approvalMode`、`dispatch`（一律 `true`）；续接另带 `nativeSessionId` |
+| `session.new` / `session.resume` | `provider`、`directory`、`model?`、`approvalMode`、`dispatch`（一律 `true`）；续接另带 `nativeSessionId`；bot 另带 `tag`、`instructions`、`hostTools`、`onlyHostMcpServers`（见 [`bots.md`](bots.md)） |
 | `session.list` / `session.get` / `session.close` | 后两个带 `sessionId` |
 | `models.list` | `provider` |
 | `turn.send` | `sessionId`、`prompt`、`model`、`approvalMode`（任务不带） |
 | `turn.cancel` | `sessionId` |
+| `turn.steer` | `sessionId`、`prompt`：加进正在做的这一轮，收下了才答复 |
+| `hostTool.respond` | `sessionId`、`callId`、`content`、`isError` |
 | `approval.respond` | `sessionId`、`approvalId`、`response` |
 
 消息：`ready`、`response`、`error`、`session.added`、`session.opened`、`session.closed`、`task.updated`、`turn.started`、`turn.updated`、
-`turn.finished`、`approval.requested`、`approval.expired`、`approval.resolved`。
+`turn.finished`、`approval.requested`、`approval.expired`、`approval.resolved`、`hostTool.requested`、`hostTool.expired`。
 
 - 版本不是 1、`seq` 不连续、不是合法 JSON：断开重连。少了一行，后面的状态就不可信。不认识的 `type` 跳过。
 - `turn.updated` 是这一轮的完整快照，`parts` 按执行顺序，`id` 在各次快照里不变；对面每 50 毫秒最多发一份，来不及收的只留最新的。
@@ -86,7 +90,7 @@ make build
 终端和 `agentd` 各写各的会把同一份记录写岔。
 
 - **从记录续接之前**：先占住（`AgentSessionWriters.claim`），再查：这个 Code 里跑着的终端、从 Code 挪去终端窗口的、
-  Claude Code 自己登记着在跑的（`~/.claude/sessions`，控制台和别的终端 App 里的都在）、命令行里带着这个会话 ID 的
+  Claude Code 自己登记着在跑的（`~/.claude/sessions`，旧版控制台和别的终端 App 里的都在）、命令行里带着这个会话 ID 的
   `claude` / `codex` 进程。有一处就不发，给一句说明，字留在输入框里。
 - **在终端里继续之前**（手机请 Mac 继续、重新开始）：在 `agentd` 里的就切到它那里，说一句。
 - **认不出的**：在别的终端 App 里直接敲 `codex` 新开、还没退出的会话（Codex 不登记在跑的会话，命令行里也没有 ID）；

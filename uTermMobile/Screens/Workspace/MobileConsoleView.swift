@@ -68,7 +68,7 @@ struct MobileConsoleView: View {
                     }
             } else {
                 AgentHistoryStateView(icon: .warning,
-                                      title: String(localized: "这个控制台不在了", comment: "iOS 控制台：Mac 上删掉了或连接断了"),
+                                      title: String(localized: "这个 bot 不在了", comment: "iOS：看着的 bot 在 Mac 上删掉了，或者连接断了"),
                                       detail: String(localized: "Mac 上删掉了它，或者和 Mac 的连接断了。", comment: "iOS 控制台"))
             }
         }
@@ -144,7 +144,7 @@ struct MobileConsoleView: View {
                 HStack(spacing: 5) {
                     Circle().fill(ConsoleCopy.stateTone(state, connected: info?.connected == true).mColor)
                         .frame(width: 7, height: 7)
-                    Text(ConsoleCopy.state(state, connected: info?.connected == true))
+                    Text(ConsoleCopy.state(state, connected: info?.connected == true, working: info?.working == true))
                     if let directory = info?.directory {
                         Text(verbatim: "·")
                         Text(verbatim: (directory as NSString).abbreviatingWithTildeInPath)
@@ -197,7 +197,7 @@ struct MobileConsoleView: View {
                 .contentShape(Rectangle())
         }
         .padding(.trailing, 4)
-        .accessibilityLabel(Text("控制台操作", comment: "iOS 控制台顶栏的菜单：启动、停止、重新启动"))
+        .accessibilityLabel(Text("Bot 操作", comment: "iOS：bot 顶栏的菜单：启动、停止、重新启动"))
     }
 
     // MARK: 提示
@@ -239,7 +239,7 @@ struct MobileConsoleView: View {
         if state == .failed, let failure = info.failure, !failure.isEmpty { return failure }
         return switch state {
         case .ended: String(localized: "Claude 已退出。消息会排着，重新启动后交给 Claude。", comment: "iOS 控制台")
-        default: String(localized: "控制台没在运行。消息会排着，启动后交给 Claude。", comment: "iOS 控制台")
+        default: String(localized: "没在运行。消息会排着，启动后再交。", comment: "iOS：bot 停着时的提示")
         }
     }
 }

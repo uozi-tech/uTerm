@@ -245,14 +245,14 @@ final class AgentHistoryRecentTranscriptsTests: XCTestCase {
                                     waitedOut: waitedOut, canStillDraw: { _ in drawable })
         }
         XCTAssertEqual(shown(.transcript, presented: .terminal(run)), .terminal(run), "记录还在读：接着画终端")
-        XCTAssertEqual(shown(.transcript, presented: .console(run)), .console(run))
+        XCTAssertEqual(shown(.transcript, presented: .bot(run)), .bot(run))
         XCTAssertEqual(shown(.transcript, presented: .empty), .empty)
         XCTAssertEqual(shown(.transcript, presented: nil), .transcript, "刚打开标签页：没有上一页可垫")
         XCTAssertEqual(shown(.transcript, presented: .transcript), .transcript, "记录之间切换由对话那一层自己垫")
         XCTAssertEqual(shown(.transcript, presented: .terminal(run), drawable: false), .transcript, "终端已经拿掉了")
         XCTAssertEqual(shown(.transcript, presented: .terminal(run), waitedOut: ObjectIdentifier(reading)), .transcript,
                        "等过头了：露出「读取中」")
-        XCTAssertEqual(shown(.terminal(run), presented: .console(run)), .terminal(run), "只在换成记录时垫")
+        XCTAssertEqual(shown(.terminal(run), presented: .bot(run)), .terminal(run), "只在换成记录时垫")
         XCTAssertEqual(shown(.empty, presented: .terminal(run)), .empty)
 
         await sftp.releaseStat(files[0].path)

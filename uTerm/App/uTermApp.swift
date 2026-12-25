@@ -211,9 +211,6 @@ struct uTermApp: App {
             RemoteRegistrySessions.consoleCatalog = { [weak remoteSettings] in
                 ConsoleRemote.catalog(allowed: remoteSettings?.isLocalShellEnabled ?? false)
             }
-            RemoteRegistrySessions.consoleTerminal = { [weak remoteSettings] id in
-                ConsoleRemote.terminalSession(id, allowed: remoteSettings?.isLocalShellEnabled ?? false)
-            }
             remoteServer.fileAccess = .live(settings: remoteSettings)
             remoteMacs.fileSharing = { [remoteFileSharing] macID in remoteFileSharing.access(for: macID) }
             remoteMacs.onForget = { [remoteFileSharing] macID in
@@ -384,9 +381,9 @@ struct uTermApp: App {
             open(value: windowID)
         }
         // 点了控制台的通知：打开这台 Mac 的 Code 窗口、选中那个控制台。
-        ConsoleNotifier.openConsole = { id in
+        ConsoleNotifier.openBot = { id in
             UTermLifecycleDelegate.revealForNewWindow()
-            CodeWindowRouter.shared.showConsole(id)
+            CodeWindowRouter.shared.showBot(id)
         }
         // 上次退出时留下的本机终端接回来。`open` 只能在 Scene 环境里拿到，所以在这里装；后台隐藏启动时等 GUI 打开。
         LocalShellRestorer.shared.install(openWindow: { windowID, firstPaneID in
@@ -419,11 +416,9 @@ struct uTermApp: App {
             LocalShellRestorer.shared.restoreIfNeeded()
             SSHSessionRestorer.shared.restoreIfNeeded()
         }
-        // 控制台：holder 里还活着的 Claude 接回来，聊天的 socket 起好，桥接连得上（不开窗口）。
+        // bot：旧控制台迁过来，把还在 `agentd` 里跑着的接回来（不开窗口）。
+        BotRuntime.shared.startIfNeeded()
         ConsoleNotifier.shared.start()
-        if !ConsoleProfileStore.shared.profiles.isEmpty {
-            ConsoleRuntime.shared.restoreIfNeeded()
-        }
         let context = modelContainer.mainContext
         // 不走 showGUI：它在没有窗口时会多开一个欢迎窗口。
         lifecycleDelegate.dockMenu = DockMenuController(

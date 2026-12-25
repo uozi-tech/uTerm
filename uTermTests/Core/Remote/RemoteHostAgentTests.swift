@@ -510,8 +510,8 @@ final class RemoteHostAgentTests: XCTestCase {
             UserDefaults().removePersistentDomain(forName: suite)
             try? FileManager.default.removeItem(at: directory)
         }
-        let store = ConsoleProfileStore(defaults: try XCTUnwrap(UserDefaults(suiteName: suite)))
-        let profile = ConsoleProfile(name: "nginx-ui", directory: "/srv/nginx-ui", startPrompt: "/triage")
+        let store = BotStore(defaults: try XCTUnwrap(UserDefaults(suiteName: suite)))
+        let profile = BotProfile(name: "nginx-ui", directory: "/srv/nginx-ui", startPrompt: "/triage")
         store.upsert(profile)
         let storage = ConsoleChatStorage(directory: directory)
         var archive = ConsoleChatArchive()
@@ -524,7 +524,7 @@ final class RemoteHostAgentTests: XCTestCase {
                                    text: String(repeating: "第 \(index) 条：检查服务账号的权限。", count: 24), plan: plan)
         }
         try storage.save(archive)
-        let runtime = ConsoleRuntime(store: store, makeHub: { ConsoleChatHub(consoleID: $0, storage: storage) })
+        let runtime = BotRuntime(store: store, environment: .fake(), makeHub: { ConsoleChatHub(consoleID: $0, storage: storage) })
         RemoteRegistrySessions.consoleCatalog = { ConsoleRemote.catalog(store: store, runtime: runtime, allowed: true) }
         rig.appServer.consoleActions = RemoteConsoleActor {
             await ConsoleRemote.perform($0, store: store, runtime: runtime, allowed: true)

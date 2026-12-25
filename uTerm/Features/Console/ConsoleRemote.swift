@@ -1,57 +1,44 @@
 import Foundation
 
-/// 控制台经远控链路给设备用（`RemoteConsoles.swift`）在 App 里的这一半：报控制台列表、办设备的请求。
+/// bot 经远控链路给设备用（`RemoteConsoles.swift`）在 App 里的这一半：报 bot 列表、办设备的请求。
 ///
-/// 门禁同 Code 标签页：要打开「允许打开本机终端」（控制台就是在这台 Mac 上跑 Claude）。没打开时列表是空的、请求一律拒绝。
+/// 门禁同 Code 标签页：要打开「允许打开本机终端」（bot 就是在这台 Mac 上跑 Claude / Codex）。没打开时列表是空的、请求一律拒绝。
 @MainActor
 enum ConsoleRemote {
     /// 66 号消息的内容。
-    static func catalog(store: ConsoleProfileStore = .shared, runtime: ConsoleRuntime = .shared,
+    static func catalog(store: BotStore = .shared, runtime: BotRuntime = .shared,
                         allowed: Bool) -> [RemoteConsoleInfo] {
         guard allowed else { return [] }
         return store.profiles.map { profile in
             let hub = runtime.hub(for: profile.id)
             let state = runtime.state(for: profile.id)
-            let failure: String? = if case .failed(let message) = state { message } else { nil }
+            let failure: String? = switch state {
+            case .failed(let message): message
+            case .occupied: BotCopy.occupied
+            default: nil
+            }
             return RemoteConsoleInfo(id: profile.id, name: profile.name, directory: profile.directory,
                                      state: stateName(state).rawValue, failure: failure,
-                                     connected: hub?.isBridgeConnected ?? false, revision: hub?.revision ?? 0,
+                                     connected: hub?.isConnected ?? false, revision: hub?.revision ?? 0,
                                      waiting: hub?.waitingCount ?? 0, lastActivity: hub?.items.last?.date,
                                      attention: hub?.attention,
-                                     bridgeOutdated: hub?.isBridgeOutdated == true ? true : nil,
-                                     sessionIDs: hub?.sessionIDs,
-                                     terminal: attachableTerminal(of: profile.id, runtime: runtime)?.id)
+                                     sessionIDs: hub?.sessionIDs, agent: hub?.agentName,
+                                     working: hub?.isWorking == true ? true : nil)
         }
     }
 
-    /// 设备能接入的那个 shell：控制台在跑（含 Claude 已退出、shell 还在）且连着。
-    private static func attachableTerminal(of profileID: UUID, runtime: ConsoleRuntime) -> LocalShellPane? {
-        guard let pane = runtime.instance(for: profileID)?.pane, pane.session.connectionState == .connected else { return nil }
-        return pane
-    }
-
-    /// 设备按 `RemoteConsoleInfo.terminal` 接入时找会话本体（`RemoteRegistrySessions.consoleTerminal`）。门禁同列表。
-    static func terminalSession(_ id: UUID, runtime: ConsoleRuntime = .shared, allowed: Bool) -> TerminalSession? {
-        guard allowed else { return nil }
-        for profileID in runtime.instances.keys {
-            if let pane = attachableTerminal(of: profileID, runtime: runtime), pane.id == id { return pane.session }
-        }
-        return nil
-    }
-
-    static func stateName(_ state: ConsoleRuntime.State) -> RemoteConsoleState {
+    static func stateName(_ state: BotRuntime.State) -> RemoteConsoleState {
         switch state {
         case .stopped: .stopped
         case .starting: .starting
         case .running: .running
-        case .ended: .ended
-        case .failed: .failed
+        case .occupied, .failed: .failed
         }
     }
 
     /// 办设备的一个请求。
-    static func perform(_ request: RemoteConsoleRequest, store: ConsoleProfileStore = .shared,
-                        runtime: ConsoleRuntime = .shared, allowed: Bool) async -> RemoteConsoleReply {
+    static func perform(_ request: RemoteConsoleRequest, store: BotStore = .shared,
+                        runtime: BotRuntime = .shared, allowed: Bool) async -> RemoteConsoleReply {
         guard allowed else {
             return .failure(request, String(localized: "Mac 未开启「允许打开本机终端」。在 Mac 的「设置 › 远程控制 › 高级」中开启。"))
         }
@@ -59,7 +46,7 @@ enum ConsoleRemote {
             return .failure(request, String(localized: "Mac 上的 uTerm 不认识这个操作。把 Mac 上的 uTerm 更新到最新版后再试"))
         }
         guard store.profile(request.console) != nil, let hub = runtime.hub(for: request.console) else {
-            return .failure(request, String(localized: "Mac 上没有这个控制台了"))
+            return .failure(request, String(localized: "Mac 上没有这个 bot 了"))
         }
         switch action {
         case .history:
@@ -142,13 +129,13 @@ enum ConsoleRemote {
                 return .failure(request, error.localizedDescription)
             }
         case .start:
-            await runtime.start(request.console)
+            runtime.start(request.console)
             return .done(request)
         case .stop:
             runtime.stop(request.console)
             return .done(request)
         case .restart:
-            await runtime.restart(request.console)
+            runtime.restart(request.console)
             return .done(request)
         case .attachment:
             guard let id = request.attachment, let found = try? hub.attachmentData(id) else {
@@ -163,7 +150,7 @@ enum ConsoleRemote {
 }
 
 extension RemoteConsoleActor {
-    /// App 里接控制台。
+    /// App 里接 bot。
     @MainActor
     static func live(settings: RemoteControlSettings) -> RemoteConsoleActor {
         RemoteConsoleActor { [weak settings] request in

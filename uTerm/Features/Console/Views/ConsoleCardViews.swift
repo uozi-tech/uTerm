@@ -69,6 +69,7 @@ private struct ConsolePlanItemRow: View {
     let answers: ConsolePlanAnswers
     let onAnswer: (String) -> Bool
     @State private var expanded = false
+    @Environment(\.consoleAgent) private var agent
 
     private var status: String { state?.status ?? ConsoleWire.ItemStatus.pending }
     private var draft: String? { state?.draft ?? planItem.draft }
@@ -120,7 +121,7 @@ private struct ConsolePlanItemRow: View {
                                    isAnswering: isAnswering, onChoose: { onAction(.choose, $0) },
                                    onOther: { answers.open(answerID) }) { answerField }
             } else if isPending, planItem.contested == true {
-                Text(ConsoleCopy.contestedItem).font(UD.caption).foregroundStyle(UD.text3)
+                Text(ConsoleCopy.contestedItem(agent: agent)).font(UD.caption).foregroundStyle(UD.text3)
                     .fixedSize(horizontal: false, vertical: true)
             }
             if let note = state?.note, !note.isEmpty {
@@ -198,6 +199,7 @@ private struct ConsolePlanOptions<AnswerField: View>: View {
     let onChoose: (String) -> Void
     let onOther: () -> Void
     @ViewBuilder let answerField: () -> AnswerField
+    @Environment(\.consoleAgent) private var agent
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -212,7 +214,7 @@ private struct ConsolePlanOptions<AnswerField: View>: View {
                                         symbol: "square.and.pencil", action: onOther)
             }
             if !enabled {
-                Text(ConsoleCopy.contestedChoice).font(UD.caption).foregroundStyle(UD.text3)
+                Text(ConsoleCopy.contestedChoice(agent: agent)).font(UD.caption).foregroundStyle(UD.text3)
             }
         }
         .disabled(!enabled)
@@ -302,6 +304,7 @@ private struct ConsoleAnswerField: View {
     let onSubmit: (String) -> Bool
     @FocusState private var focused: Bool
     @State private var caret: TextSelection?
+    @Environment(\.consoleAgent) private var agent
     /// 这一次焦点是程序给的：光标放到末尾。AppKit 默认全选，接着写之前的草稿时第一个字就把它冲掉。
     @State private var caretGoesToEnd = false
 
@@ -320,11 +323,11 @@ private struct ConsoleAnswerField: View {
                 .onSubmit(submit)
                 .onExitCommand { answers.cancel(id) }
             HStack(alignment: .center, spacing: 6) {
-                Text(ConsoleCopy.otherOptionHint).font(UD.caption).foregroundStyle(UD.text3)
+                Text(ConsoleCopy.otherOptionHint(agent: agent)).font(UD.caption).foregroundStyle(UD.text3)
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 8)
                 UDButton(title: String(localized: "取消"), style: .secondary, height: 24) { answers.cancel(id) }
-                UDButton(title: String(localized: "交给 Claude", comment: "计划卡片：提交自己写的答复"), height: 24,
+                UDButton(title: String(localized: "交给 \(agent)", comment: "计划卡片：提交自己写的答复"), height: 24,
                          action: submit)
                     .disabled(!answers.canSubmit(id))
             }
@@ -354,7 +357,7 @@ private struct ConsoleAnswerField: View {
     }
 }
 
-/// Claude Code 的工具权限确认（终端里那个对话框的转发）。哪边先答算哪边。
+/// 工具权限确认。哪边先答算哪边。
 struct ConsolePermissionView: View {
     let item: ConsoleChatItem
     let hub: ConsoleChatHub
@@ -369,7 +372,7 @@ struct ConsolePermissionView: View {
                 .foregroundStyle(UD.text3)
             } else {
                 UDAgentApprovalCard(
-                    title: String(localized: "Claude 请求权限", comment: "控制台：工具权限确认的标题"),
+                    title: String(localized: "\(hub.agentName) 请求权限", comment: "Code 会话：等用户批准一次操作；参数是 Claude Code / Codex"),
                     toolName: request.toolName,
                     reason: request.description,
                     detail: request.inputPreview?.isEmpty == false ? request.inputPreview! : request.description,

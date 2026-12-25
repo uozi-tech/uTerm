@@ -60,9 +60,17 @@ extension CodeTabModel {
         let chats = chats
         let placed = Set(chats.filter { $0.task == nil }.flatMap(\.tasks).map(\.id))
         return chats.filter { chat in
+            // bot 和它派出的任务在侧栏顶上单独一组。
+            guard chat.botID == nil, !isBotTask(chat) else { return false }
             guard let task = chat.task else { return true }
             return !placed.contains(chat.id) && parentRecord(of: task) == nil
         }
+    }
+
+    func isBotTask(_ chat: AgentdSession) -> Bool {
+        guard let task = chat.task else { return false }
+        if let parent = task.parentNativeSessionID, botSessionIDs.contains(parent) { return true }
+        return chats.contains { $0.botID != nil && $0.remoteID == task.parentSessionID }
     }
 
     var busyChatCount: Int { chats.reduce(0) { $0 + ($1.isBusy ? 1 : 0) } }
@@ -214,6 +222,7 @@ extension CodeTabModel {
 
     func selectChat(_ id: UUID) {
         guard selectedChatID != id else { return }
+        if let bot = chat(id)?.botID { return selectBot(bot) }
         showNewSessionPage() // 别的选中都清掉。
         selectedChatID = id
     }

@@ -137,10 +137,10 @@ final class CodeWindowRouter {
         open(host, directory: directory) { $0.openCode(directory: directory, hostName: hostName) }
     }
 
-    /// 「打开控制台」（⌥⌘K）、点了控制台的通知：打开这台 Mac 的 Code，选中 `consoleID`（缺省第一个控制台）。
-    func showConsole(_ consoleID: UUID? = nil) {
-        let target = consoleID ?? ConsoleProfileStore.shared.profiles.first?.id
-        open(.local) { $0.showConsole(target) }
+    /// 「打开控制台」（⌥⌘K）、点了控制台的通知：打开这台 Mac 的 Code，选中 `botID`（缺省第一个控制台）。
+    func showBot(_ botID: UUID? = nil) {
+        let target = botID ?? BotStore.shared.profiles.first?.id
+        open(.local) { $0.showBot(target) }
     }
 
     /// 打开 `host` 的 Code 窗口，等它准备好（远控 64 号消息要在里面做事）。超时、开不出来为 nil。

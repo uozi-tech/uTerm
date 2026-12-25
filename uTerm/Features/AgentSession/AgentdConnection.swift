@@ -84,6 +84,7 @@ final class AgentdClient {
     private var waiting: [String: CheckedContinuation<AgentdWire.Reply, any Error>] = [:]
     private var readyWaiter: CheckedContinuation<Void, any Error>?
     private var isReady = false
+    private var capabilities: Set<String> = []
     private var end: AgentdWire.Failure?
     private var nextID = 0
 
@@ -127,6 +128,11 @@ final class AgentdClient {
         try await withCheckedThrowingContinuation { readyWaiter = $0 }
     }
 
+    /// bot 用之前核对：少了能力就不开，别让会话在没有工具、没有规则的样子下跑起来。
+    func requireHostTools() throws {
+        guard capabilities.contains(AgentdWire.hostToolsCapability) else { throw AgentdWire.Failure.outdated }
+    }
+
     /// 发一个请求，等它的答复。
     @discardableResult
     func request(_ method: String, _ params: [String: Any] = [:]) async throws -> AgentdWire.Reply {
@@ -145,7 +151,8 @@ final class AgentdClient {
     private func receive(_ message: AgentdWire.Message) {
         guard end == nil else { return }
         switch message.event {
-        case .ready:
+        case .ready(let capabilities):
+            self.capabilities = capabilities
             isReady = true
             readyWaiter?.resume()
             readyWaiter = nil

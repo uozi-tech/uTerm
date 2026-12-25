@@ -1,0 +1,174 @@
+import Foundation
+import Observation
+
+/// 全部 bot 怎么跑：每个 bot 一份聊天（`ConsoleChatHub`）和一个接着它的 `BotDriver`；会话在常驻的 `agentd` 里（`AgentdHost`），
+/// App 退出、更新都不打断，下次打开接回来。
+@MainActor
+@Observable
+final class BotRuntime {
+    static let shared = BotRuntime(store: .shared, environment: .live)
+
+    enum State: Equatable {
+        /// 用户停掉了。
+        case stopped
+        case starting
+        /// 随时能接话（包括正在做事）。
+        case running
+        /// 会话正在别处开着（多半是还在跑的旧控制台）：等它结束再接。
+        case occupied
+        case failed(String)
+    }
+
+    /// 和外面打交道的几样；测试换成假的。
+    struct Environment {
+        var host: AgentdHost
+        /// 包里带着执行程序。
+        var isAvailable: @MainActor () -> Bool
+        /// 这个会话是不是正被别的进程写着。
+        var isOpenElsewhere: @MainActor (AgentHistoryTool, String) async -> Bool
+        /// 读会话要发的一个文件（在沙盒外）。
+        var readFile: @MainActor (String) async throws -> Data
+        /// 用户发的附件拷到哪，会话在沙盒外读得到。
+        var attachments: @MainActor (UUID) -> URL
+        /// 占着会话时隔多久再看一次。
+        var occupiedPoll: Duration = .seconds(5)
+
+        static var live: Environment {
+            Environment(
+                host: CodeTabChatHost.live.host,
+                isAvailable: { CodeTabChatHost.live.isAvailable() },
+                isOpenElsewhere: { tool, sessionID in
+                    // Claude Code 自己登记着在跑的会话；直接在别的终端里开着、命令行里带着 ID 的看进程。
+                    if tool == .claude, let live = try? await ClaudeHistorySource(provider: RemoteMacFileProvider.localShellAgent()).liveSessions(),
+                       live.contains(where: { $0.sessionID.lowercased() == sessionID.lowercased() }) { return true }
+                    return await CodeTabChatHost.live.isOpenInProcess(sessionID)
+                },
+                readFile: { path in
+                    let files = RemoteMacFileProvider.localShellAgent()
+                    let info = try await files.stat(path)
+                    guard info.size <= ConsoleWire.maxAttachmentBytes else { throw BotTools.Failure("file too large (max 50 MB): \(path)") }
+                    return try await files.download(remotePath: path)
+                },
+                // `~/.claude/` 在沙盒的读写例外里；沿用旧版控制台收附件的地方。
+                attachments: { id in
+                    SkillTarget.realHomeDirectoryURL
+                        .appending(path: ".claude/channels/uterm/\(id.uuidString.lowercased())/inbox", directoryHint: .isDirectory)
+                })
+        }
+    }
+
+    @ObservationIgnored let store: BotStore
+    @ObservationIgnored let environment: Environment
+    @ObservationIgnored private let makeHub: (UUID) -> ConsoleChatHub
+    /// 建一个 bot 时现建，读它不算变化。
+    @ObservationIgnored private var hubs: [UUID: ConsoleChatHub] = [:]
+    @ObservationIgnored private var drivers: [UUID: BotDriver] = [:]
+    @ObservationIgnored private var didStart = false
+    /// 界面画廊直接指定状态。
+    var catalogStates: [UUID: State] = [:]
+
+    init(store: BotStore, environment: Environment, makeHub: @escaping (UUID) -> ConsoleChatHub = { ConsoleChatHub(consoleID: $0) }) {
+        self.store = store
+        self.environment = environment
+        self.makeHub = makeHub
+    }
+
+    // MARK: 查询
+
+    func hub(for id: UUID) -> ConsoleChatHub? { driver(for: id)?.hub }
+
+    func driver(for id: UUID) -> BotDriver? {
+        guard let profile = store.profile(id) else { return nil }
+        if let driver = drivers[id] { return driver }
+        let hub = hubs[id] ?? makeHub(id)
+        hubs[id] = hub
+        hub.agentName = profile.tool.agentName
+        let driver = BotDriver(id: id, hub: hub, store: store, environment: environment)
+        drivers[id] = driver
+        return driver
+    }
+
+    func state(for id: UUID) -> State { catalogStates[id] ?? driver(for: id)?.state ?? .stopped }
+
+    // MARK: 起停
+
+    /// App 启动时：把旧控制台迁过来，有 bot 就连上 `agentd`，把离开时跑着的接回来。
+    func startIfNeeded() {
+        guard !didStart, !BackgroundLaunchMode.isRunningInTestHost else { return }
+        didStart = true
+        BotMigration.run(store: store)
+        startAll()
+    }
+
+    func startAll() {
+        for profile in store.profiles { driver(for: profile.id)?.activate() }
+    }
+
+    /// 存一个新的，把开场白当第一句话说出去。
+    func create(_ profile: BotProfile) {
+        store.upsert(profile)
+        driver(for: profile.id)?.activate()
+        sayStartPrompt(profile)
+    }
+
+    /// 改了设置：换了工具或目录就开新会话，别的从下一句起生效。
+    func save(_ profile: BotProfile) {
+        guard let old = store.profile(profile.id) else { return create(profile) }
+        var saved = profile
+        // 编辑面板开着的这会儿会话 ID、停没停可能变了，以现在的为准。
+        saved.isStopped = old.isStopped
+        saved.sessionID = saved.continuesSession(of: old) ? old.sessionID : nil
+        store.upsert(saved)
+        hub(for: saved.id)?.agentName = saved.tool.agentName
+        if !saved.continuesSession(of: old) { driver(for: saved.id)?.reset() }
+    }
+
+    func start(_ id: UUID) {
+        store.update(id) { $0.isStopped = false }
+        driver(for: id)?.activate()
+    }
+
+    /// 停下正在做的，之后的消息排着。会话留着，再启动接着聊。
+    func stop(_ id: UUID) {
+        store.update(id) { $0.isStopped = true }
+        driver(for: id)?.deactivate()
+    }
+
+    /// 停下再接上，同一个会话。
+    func restart(_ id: UUID) {
+        stop(id)
+        start(id)
+    }
+
+    /// 用户明说要重新开始：之前的会话不再接（记录还在 Claude Code / Codex 那边），聊天记录留着。
+    func newSession(_ id: UUID) {
+        guard let profile = store.profile(id), let driver = driver(for: id) else { return }
+        store.update(id) {
+            $0.sessionID = nil
+            $0.isStopped = false
+        }
+        driver.reset()
+        driver.hub.note(String(localized: "已开始新的会话，之前的内容它不再记得", comment: "Bot 聊天里的系统提示"))
+        sayStartPrompt(profile)
+    }
+
+    private func sayStartPrompt(_ profile: BotProfile) {
+        guard !profile.startPrompt.isEmpty else { return }
+        try? hub(for: profile.id)?.send(text: profile.startPrompt, files: [])
+    }
+
+    /// 删掉 bot 和它的聊天记录。旧控制台的数据、会话自己的记录、项目里的文件都不动。
+    func remove(_ id: UUID) {
+        driver(for: id)?.reset()
+        let hub = hubs[id]
+        drivers[id] = nil
+        hubs[id] = nil
+        store.remove(id)
+        hub?.removeFiles()
+    }
+}
+
+extension AgentHistoryTool {
+    /// 聊天里怎么称呼它。
+    var agentName: String { self == .claude ? ConsoleCopy.defaultAgent : displayName }
+}

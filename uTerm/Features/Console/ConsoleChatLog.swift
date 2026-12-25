@@ -17,7 +17,7 @@ nonisolated struct ConsoleChatItem: Codable, Equatable, Identifiable, Sendable {
         case plan
         /// 工具权限确认。
         case permission
-        /// 系统提示（桥接连上 / 断开、控制台启动 / 退出）。
+        /// 系统提示。
         case status
     }
 
@@ -29,15 +29,15 @@ nonisolated struct ConsoleChatItem: Codable, Equatable, Identifiable, Sendable {
     var attachments: [ConsoleStoredAttachment]
     /// Claude 的回复对的是哪条消息。
     var replyTo: String?
-    /// 用户的消息：桥接已经取走。
+    /// 用户的消息：已经交给会话、或者排在它后面。
     var delivered: Bool?
-    /// 用户的消息：桥接回的已读回执（`ConsoleWire.Receipt`；Claude 正忙排着 / 已经交给 Claude）。旧桥接不回，为 nil。
+    /// 用户的消息：已读回执（`ConsoleWire.Receipt`；正忙排着 / 已经交出去）。
     var receipt: String?
     var plan: ConsolePlanCard?
     /// 计划卡片每一项的状态，按 `ConsolePlanItem.key`。
     var itemStates: [String: ConsoleItemState]?
     var permission: ConsolePermissionRequest?
-    /// 权限确认的结果：`allow` / `deny` / `resolved`（终端那边先答了或作废）。
+    /// 权限确认的结果：`allow` / `deny` / `resolved`（别处答了或作废）。
     var verdict: String?
     /// 用户的消息：发出去以后改过（`text` 是改过的）。
     var edited: Bool?
@@ -45,12 +45,11 @@ nonisolated struct ConsoleChatItem: Codable, Equatable, Identifiable, Sendable {
     var recalled: Bool?
     /// 改 / 撤回的时候 Claude 已经看过原来的（另外告诉了它）。
     var revisedAfterRead: Bool?
-    /// 用户的消息：排着的时候用户选了「引导」，App 把它敲进了控制台的终端，插进 Claude 正在做的那一轮（`receipt` 同时记已读）。
+    /// 用户的消息：排着的时候用户选了「插进这一轮」，加进了正在做的那一轮（`receipt` 同时记已读）。
     var steered: Bool?
-    /// 用户的消息：选了「插进这一轮」，App 已经把它粘贴进控制台终端的输入框，但按回车之前核到 Claude 的状态变了（停在确认上、
-    /// 这一轮结束了），没有替用户按。文字留在输入框里等用户在终端里发出或清掉（`receipt` 清空，桥接看到发出后回已读）。
+    /// 只有旧版控制台写：「插进这一轮」的文字粘贴进了终端的输入框、没有发出。留着给设备连旧版 Mac 时显示。
     var leftInTerminal: Bool?
-    /// 用户的消息：排着的时候控制台重启了（桥接连同攒着的消息一起没了），没交给 Claude，要重新发送。
+    /// 用户的消息：排着的时候没了（控制台迁成 bot 时还没交出去的），要重新发送。
     var dropped: Bool?
     /// 排着的消息上「插进这一轮」「打断」此刻能不能按（Mac 的 `ConsoleChatHub` 算好写在记录上，两端界面照着置灰；
     /// 不排着时为 nil）。旧版 Mac 不写，设备上就照旧都能按，做不成时 Mac 回原因。
@@ -77,7 +76,7 @@ nonisolated struct ConsoleChatItem: Codable, Equatable, Identifiable, Sendable {
 
     static func newID() -> String { UUID().uuidString.lowercased() }
 
-    /// 用户的消息在桥接那里排着（Claude 正忙，回执 `queued`）：这时可以「插进这一轮」或「打断」。
+    /// 用户的消息排着（Claude 正忙，回执 `queued`）：这时可以「插进这一轮」或「打断」。
     var isQueued: Bool {
         role == .user && kind == .message && recalled != true && receipt == ConsoleWire.Receipt.queued
     }
@@ -103,7 +102,7 @@ nonisolated struct ConsoleItemState: Codable, Equatable, Sendable {
     }
 }
 
-/// 存在本机的附件：公开信息 + 在控制台目录里的文件名。
+/// 存在本机的附件：公开信息 + 在聊天目录里的文件名。
 nonisolated struct ConsoleStoredAttachment: Codable, Equatable, Hashable, Sendable, Identifiable {
     var info: ConsoleAttachmentInfo
     /// `files/` 下的文件名（`<id>-<safeName>`）。
@@ -112,8 +111,7 @@ nonisolated struct ConsoleStoredAttachment: Codable, Equatable, Hashable, Sendab
     var id: String { info.id }
 }
 
-/// 聊天窗口发给 Claude、还没被桥接取走的事件。序号递增；桥接每次 poll 带回它收到的最后一个序号，
-/// 之前的就算送达、可以丢了。桥接不在（控制台没开、Claude 在忙着重启）时事件一直排着，下次接上一起交。
+/// 用户做了、还没交给会话的事件。序号递增；交出去一件拿掉一件，没在跑、正忙时一直排着。
 nonisolated struct ConsoleInbox: Codable, Equatable, Sendable {
     private(set) var nextSeq: Int64 = 1
     private(set) var pending: [ConsoleEvent] = []
@@ -131,17 +129,9 @@ nonisolated struct ConsoleInbox: Codable, Equatable, Sendable {
         return event
     }
 
-    /// 桥接确认收到了 `cursor` 及之前的。返回这次新送达的事件（标「已送达」用）。
-    @discardableResult
-    mutating func acknowledge(through cursor: Int64) -> [ConsoleEvent] {
-        let delivered = pending.filter { $0.seq <= cursor }
-        pending.removeAll { $0.seq <= cursor }
-        return delivered
-    }
+    mutating func remove(where isGone: (ConsoleEvent) -> Bool) { pending.removeAll(where: isGone) }
 
-    func events(after cursor: Int64) -> [ConsoleEvent] { pending.filter { $0.seq > cursor } }
-
-    /// 还排着的那条消息的序号（桥接还没确认收到）。
+    /// 还排着的那条消息的序号。
     func seq(ofMessage id: String) -> Int64? {
         pending.first { $0.kind == ConsoleWire.EventKind.message && $0.messageID == id }?.seq
     }
@@ -156,24 +146,23 @@ nonisolated struct ConsoleInbox: Codable, Equatable, Sendable {
             pending.remove(at: index)
         }
     }
-
-    /// 桥接重启后从 0 开始问：序号比它大的都还在，照常交。桥接带回的序号比我们发过的还大
-    ///（App 换了一份聊天记录）时当成 0。
-    func normalizedCursor(_ cursor: Int64) -> Int64 { cursor >= nextSeq ? 0 : max(0, cursor) }
 }
 
-/// 一个控制台的聊天记录在磁盘上的样子：`<容器>/Application Support/uTerm/Console/<id>/chat.json` +
+/// 一个 bot 的聊天记录在磁盘上的样子：`<容器>/Application Support/uTerm/Bots/<id>/chat.json` +
 /// `files/` 下的附件。只存本机，不进 SwiftData / CloudKit。
 nonisolated struct ConsoleChatArchive: Codable, Equatable, Sendable {
     var items: [ConsoleChatItem] = []
     var inbox = ConsoleInbox()
-    /// 这个控制台用过的 Claude Code 会话 ID（桥接 hello 报上来的），新的在后面。可选：老的 chat.json 没有这个键。
+    /// 用过的会话 ID，新的在后面。可选：老的 chat.json 没有这个键。
     var sessionIDs: [String]?
+    /// 已经放进聊天的内容的编号（`ConsoleChatHub.claim`）。
+    var posted: [String]?
 
     /// 聊天记录只留最近这么多条（附件文件随条目一起删）。
     static let capacity = 1000
     /// 会话 ID 只记最近这么多个。
     static let sessionCapacity = 200
+    static let postedCapacity = 1000
 }
 
 nonisolated struct ConsoleChatStorage: Sendable {
@@ -184,9 +173,15 @@ nonisolated struct ConsoleChatStorage: Sendable {
     }
 
     /// `base` 缺省是 `<Application Support>/uTerm/`（同 `ControlProtocol.applicationSupportDirectory`，那个类型不编进 iOS）。
-    init(consoleID: UUID, base: URL = ConsoleChatStorage.defaultBase) {
-        directory = base.appending(path: "Console", directoryHint: .isDirectory)
-            .appending(path: consoleID.uuidString.lowercased(), directoryHint: .isDirectory)
+    init(botID: UUID, base: URL = ConsoleChatStorage.defaultBase) {
+        directory = base.appending(path: "Bots", directoryHint: .isDirectory)
+            .appending(path: botID.uuidString.lowercased(), directoryHint: .isDirectory)
+    }
+
+    /// 旧版控制台放记录的地方：只在迁移时读（`BotMigration`）。
+    static func legacyConsole(_ id: UUID, base: URL = ConsoleChatStorage.defaultBase) -> ConsoleChatStorage {
+        ConsoleChatStorage(directory: base.appending(path: "Console", directoryHint: .isDirectory)
+            .appending(path: id.uuidString.lowercased(), directoryHint: .isDirectory))
     }
 
     static var defaultBase: URL {
@@ -197,10 +192,11 @@ nonisolated struct ConsoleChatStorage: Sendable {
     var archiveURL: URL { directory.appending(path: "chat.json") }
     var filesDirectory: URL { directory.appending(path: "files", directoryHint: .isDirectory) }
 
-    func load() -> ConsoleChatArchive {
-        guard let data = try? Data(contentsOf: archiveURL),
-              let archive = try? Self.decoder.decode(ConsoleChatArchive.self, from: data) else { return ConsoleChatArchive() }
-        return archive
+    func load() -> ConsoleChatArchive { loadIfReadable() ?? ConsoleChatArchive() }
+
+    /// 没有、读不懂为 nil。
+    func loadIfReadable() -> ConsoleChatArchive? {
+        (try? Data(contentsOf: archiveURL)).flatMap { try? Self.decoder.decode(ConsoleChatArchive.self, from: $0) }
     }
 
     /// 超出上限的旧条目连同附件删掉，然后原子地写一份。
@@ -232,7 +228,7 @@ nonisolated struct ConsoleChatStorage: Sendable {
         return stored
     }
 
-    /// 整个控制台的聊天记录（删控制台时）。
+    /// 整个聊天记录（删 bot 时）。
     func removeAll() { try? FileManager.default.removeItem(at: directory) }
 
     private static let encoder: JSONEncoder = {

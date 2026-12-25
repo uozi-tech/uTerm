@@ -1,14 +1,13 @@
-import Darwin
 import Foundation
 import Observation
 
-/// 一个控制台的聊天：聊天窗口（用户）和桥接（Claude）在这里碰头。
+/// 一个 bot 的聊天：聊天窗口（用户，含远控的设备）和跑着它的会话（`BotDriver`）在这里碰头。
 ///
-/// - 用户发消息、点计划卡片的按钮、答权限确认 → 记进聊天记录，同时排进 `inbox`，等桥接来 poll。
-/// - 桥接 `console-post` → 变成聊天记录里的一条（回复、提醒、计划卡片……）。
-/// - 桥接多久没来 poll 就算断开（Claude Code 退出、桥接崩了），聊天窗口据此提示。
+/// - 用户发消息、点计划卡片的按钮、答权限确认 → 记进聊天记录，同时排进 `inbox`，由 `BotDriver` 一轮一轮交给会话。
+/// - 会话说的话、调的工具 → `post`，变成聊天记录里的一条（回复、提醒、计划卡片……）。
 ///
-/// 记录与排队的事件存在容器里（`ConsoleChatStorage`），App 重启接着用。
+/// 记录与排队的事件存在容器里（`ConsoleChatStorage`），App 重启接着用。类型名沿用「控制台」：设备上的线格式就叫这个
+///（`RemoteConsoles.swift`）。
 @MainActor
 @Observable
 final class ConsoleChatHub {
@@ -25,72 +24,35 @@ final class ConsoleChatHub {
     /// 每条记录最后一次变化时的版本号、第一次出现时的版本号。启动时读进来的都算 `baseRevision`。
     @ObservationIgnored private var itemRevisions: [String: Int64] = [:]
     @ObservationIgnored private var itemCreated: [String: Int64] = [:]
-    /// 桥接上一次 hello 报的信息。
-    private(set) var bridge: ConsoleBridgeHello?
-    /// 桥接最近一次来 poll / post 的时刻。
-    private(set) var lastBridgeContact: Date?
-    /// 最近一次来过之后还没到 `bridgeTimeout`：到点由 `contactExpiry` 翻成 false。只按时间算的话，过了时限没有任何
-    /// 可观察的变化，桥接死了以后状态点和「正在等 Claude 连上」的横幅一直停在已连接。
-    private(set) var isWithinContactWindow = false
-    @ObservationIgnored private var contactExpiry: Task<Void, Never>?
-    /// 正挂着等事件的 poll 个数。挂着就是连着。
-    private(set) var waitingPolls = 0
-    /// 控制台的 shell 被收掉之后（`bridgeEnded`）：新的桥接 hello 之前，来的 poll / post 都不算连上。
-    @ObservationIgnored private var awaitsBridgeHello = false
-    /// `bridgeEnded` 每次加一：之前挂着的 poll 回来时对不上，不动 `waitingPolls`、不算联系。
-    @ObservationIgnored private var bridgeEpoch = 0
-    /// Claude 自报的状态（`status` 投递），只显示用。
-    private(set) var claudeStatus: String?
+    /// 会话接得上（`BotDriver` 连着 `agentd`）。
+    var isConnected = false
+    /// 正在做一轮。
+    var isWorking = false
+    /// 跑的是什么（Claude / Codex），界面上的称呼。
+    var agentName = ConsoleCopy.defaultAgent
 
     @ObservationIgnored private var inbox: ConsoleInbox
-    /// poll 交出去过的最大序号：桥接确认之前就可能已经拿到了（`revise` 据此判断排着的消息桥接手上有没有）。
-    @ObservationIgnored private var servedThrough: Int64 = 0
-    /// 这个控制台用过的 Claude Code 会话 ID（见 `ConsoleBridgeHello.session`）。Code 标签页的历史列表藏掉这些。
+    /// 这个 bot 用过的会话 ID。Code 标签页的历史列表藏掉这些。
     private(set) var sessionIDs: [String] = []
     @ObservationIgnored private let storage: ConsoleChatStorage
-    @ObservationIgnored private var waiters: [UUID: CheckedContinuation<Void, Never>] = [:]
     @ObservationIgnored private var saveScheduled = false
+    @ObservationIgnored private var isRemoved = false
     @ObservationIgnored private let now: () -> Date
-    /// 当前 App 包里自带的桥接脚本摘要（前 16 位 SHA-256 十六进制）。nil 表示不检查（如无资源文件或测试关闭）。
-    @ObservationIgnored private let expectedBridgeDigest: String?
-    /// 多久没来算断开（测试换成短的）。
-    @ObservationIgnored private let contactTimeout: TimeInterval
-    /// 往这个控制台的终端里敲 `/compact <留下什么>`（`ConsoleRuntime` 接上）。返回是否有终端可敲。
-    @ObservationIgnored var typeCompact: ((String) -> Bool)?
-    /// 往这个控制台的终端里敲一条引导的话（`ConsoleRuntime.typeSteer` 接上）：先粘贴、隔一会儿再按回车，**每一下之前**都
-    /// 先问 `hold`（这一半由 hub 答，见 `steerHold`）再看终端本身，有一样不对就不按。返回做到了哪一步。
-    @ObservationIgnored var typeSteer: ((String, @escaping @MainActor () -> ConsoleSteerHold?) async -> ConsoleSteerOutcome)?
-    /// 在这个控制台的终端里按一下 Esc，停下 Claude 正在做的这一轮。返回是否有终端可按。
+    /// 已经放进聊天的（一段回复、一次工具调用……的编号）：断线重连、App 重启后同样的内容会再来一遍，不放两次。
+    @ObservationIgnored private var posted: [String]
+    /// 用户做了什么、有东西要交给会话。
+    @ObservationIgnored var onEvents: (() -> Void)?
+    /// 把排着的一条加进正在做的这一轮。收不下时抛原因。
+    @ObservationIgnored var steerTurn: ((ConsoleEvent) async throws -> Void)?
+    /// 停下正在做的这一轮。没有在做的时候 false。
     @ObservationIgnored var interruptTurn: (() -> Bool)?
-    /// 控制台的终端此刻停在等回答的提示上（OSC 7501 报 `blocked`、画面上是选项菜单）：这时按 Esc 等于拒绝。
-    @ObservationIgnored var terminalAwaitsAnswer: (() -> Bool)?
-    /// 要了引导、还没有结果的消息：等桥接回话，或者正在往终端里敲。这期间不能再要、不能改、不能撤回。
-    private(set) var pendingSteers: Set<String> = []
-    /// 按过「打断」之后多久之内不再按（`interruptHoldUntil`）。等 Claude 接手排着的消息（回执 `read`）之后再缓一会儿：
-    /// 连着几下 Esc 会打断刚开始处理这条消息的那一轮，空闲时连按两下还会叫出 Claude Code 的回退菜单。
-    nonisolated static let interruptPickupWait: TimeInterval = 10
-    nonisolated static let interruptCooldown: TimeInterval = 2
-    /// 这个时刻之前不再按「打断」。
-    @ObservationIgnored private var interruptHoldUntil: Date?
-    /// 按过「打断」、还没等到 Claude 接手排着的消息。
-    @ObservationIgnored private var awaitsPickupAfterInterrupt = false
-    @ObservationIgnored private var interruptRelease: Task<Void, Never>?
-    /// 读 Claude Code 的会话状态（`~/.claude/sessions/<pid>.json` 的 `status`）。测试换成假的。
-    @ObservationIgnored private let readClaudeStatus: (Int32) -> String?
+    /// 正在交给会话的消息：这期间不能改、不能撤回。
+    private(set) var inFlight: Set<String> = []
 
-    /// 多久没有 poll 算断开。比 `ConsoleWire.maxPollSeconds` 长一截：桥接回完一次马上再问，中间只隔几毫秒。
-    nonisolated static let bridgeTimeout: TimeInterval = 75
-
-    init(consoleID: UUID, storage: ConsoleChatStorage? = nil, now: @escaping () -> Date = Date.init,
-         expectedBridgeDigest: String? = ConsoleRuntime.bundledBridgeDigest,
-         bridgeTimeout: TimeInterval = ConsoleChatHub.bridgeTimeout,
-         readClaudeStatus: @escaping (Int32) -> String? = ConsoleChatHub.claudeSessionStatus(pid:)) {
+    init(consoleID: UUID, storage: ConsoleChatStorage? = nil, now: @escaping () -> Date = Date.init) {
         self.consoleID = consoleID
-        self.readClaudeStatus = readClaudeStatus
-        self.storage = storage ?? ConsoleChatStorage(consoleID: consoleID)
+        self.storage = storage ?? ConsoleChatStorage(botID: consoleID)
         self.now = now
-        self.expectedBridgeDigest = expectedBridgeDigest
-        contactTimeout = bridgeTimeout
         let archive = self.storage.load()
         let start = Int64((now().timeIntervalSince1970 * 1000).rounded())
         baseRevision = start
@@ -99,6 +61,7 @@ final class ConsoleChatHub {
         items = archive.items
         inbox = archive.inbox
         sessionIDs = archive.sessionIDs ?? []
+        posted = archive.posted ?? []
         refreshQueuedActions()
     }
 
@@ -165,66 +128,7 @@ final class ConsoleChatHub {
 
     // MARK: - 状态
 
-    var isBridgeConnected: Bool {
-        if waitingPolls > 0 { return true }
-        guard isWithinContactWindow, let lastBridgeContact else { return false }
-        return now().timeIntervalSince(lastBridgeContact) < contactTimeout
-    }
-
-    /// 桥接来过（hello、poll、post）：记下时刻，到 `contactTimeout` 再看一次。
-    private func noteBridgeContact() {
-        guard !awaitsBridgeHello else { return }
-        lastBridgeContact = now()
-        if !isWithinContactWindow { isWithinContactWindow = true }
-        contactExpiry?.cancel()
-        let timeout = contactTimeout
-        contactExpiry = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(timeout))
-            guard !Task.isCancelled, let self else { return }
-            self.isWithinContactWindow = false
-        }
-    }
-
-    /// 控制台的 shell 被收掉了（停止、重新启动）：跑在里面的桥接跟着没了，当场算断开，不等 `contactTimeout`。
-    /// 不然重新启动后的这段时间里状态一直是「Claude 已连上聊天」，新起的 Claude 在终端里等确认，手机上的控制台却
-    /// 据此不开终端（`RemoteConsoleInfo.terminalAwaitingClaude`，2026-12-04 用户报），「还在运行旧版桥接」也收不掉。
-    /// 之后要新的桥接 hello 才再算连上：旧桥接挂着的 poll 回来、它死之前又问了一次都不算。
-    func bridgeEnded() {
-        bridgeEpoch += 1
-        awaitsBridgeHello = true
-        contactExpiry?.cancel()
-        contactExpiry = nil
-        if waitingPolls != 0 { waitingPolls = 0 }
-        if lastBridgeContact != nil { lastBridgeContact = nil }
-        if isWithinContactWindow { isWithinContactWindow = false }
-        // 桥接没了，等不到它回 `steer`；攒在它那里的消息、留在旧终端输入框里的那条也跟着没了。
-        if !pendingSteers.isEmpty { pendingSteers.removeAll() }
-        dropHeldMessages()
-        releaseInterrupts()
-    }
-
-    /// 桥接（连同它攒着的消息）没了：还显示「排着」的、留在终端输入框里的，都记成没交给 Claude（要重新发送），
-    /// 不然「插进这一轮 / 打断」一直挂在早就不存在的消息上，按了会打断新起的 Claude 在做的事。
-    private func dropHeldMessages() {
-        var copy = items
-        for index in copy.indices where copy[index].isQueued || isTerminalDraft(copy[index]) {
-            copy[index].receipt = nil
-            copy[index].leftInTerminal = nil
-            copy[index].dropped = true
-        }
-        guard copy != items else { return }
-        items = copy
-        changed()
-    }
-
-    /// 正在跑的桥接不是当前 App 包里的那一份（App 升级过，但 holder 里的 Claude 还在跑旧脚本）。
-    /// 还没连上、或包里读不到脚本时不报。
-    var isBridgeOutdated: Bool {
-        guard isBridgeConnected, let bridge, let expected = expectedBridgeDigest else { return false }
-        return bridge.digest != expected
-    }
-
-    /// 还没被 Claude 取走的消息数（桥接不在时排着的）。
+    /// 还没交给会话的（没在跑时排着的）。
     var undeliveredCount: Int { inbox.pending.count }
 
     func url(for attachment: ConsoleStoredAttachment) -> URL { storage.url(for: attachment) }
@@ -309,6 +213,7 @@ final class ConsoleChatHub {
         }
         let chosen = action == .choose ? option : nil
         items[index].itemStates = states
+        if ConsoleQuestionCard.isQuestion(plan.planID) { return changed() }
         let actionID = String(UUID().uuidString.lowercased().prefix(16))
         let sentAt = ControlProtocol.iso8601(now())
         inbox.enqueue { seq in
@@ -334,6 +239,11 @@ final class ConsoleChatHub {
         var states = items[index].itemStates ?? [:]
         states[key] = ConsoleItemState(status: ConsoleWire.ItemStatus.approved, draft: previous?.draft, answer: answer)
         items[index].itemStates = states
+        // 回答提问的卡片：答案由 `questionAnswers` 一起取，不是一条新消息。
+        if ConsoleQuestionCard.isQuestion(plan.planID) {
+            changed()
+            return true
+        }
         let messageID = ConsoleChatItem.newID()
         let message = ConsoleWire.planAnswerText(key: key, planID: plan.planID, answer: answer,
                                                  choice: planItem.isChoice)
@@ -360,7 +270,7 @@ final class ConsoleChatHub {
 
     // MARK: - 改 / 撤回自己发过的消息
 
-    /// 这条消息还能不能改、撤回：用户自己的、没撤回过的；Claude 那边已经拿到了的，要桥接认 `message_revision`。
+    /// 这条消息还能不能改、撤回：用户自己的、没撤回过、没有正在交出去的。
     func canRevise(_ item: ConsoleChatItem) -> Bool {
         revisionBlocker(for: item) == nil
     }
@@ -377,20 +287,12 @@ final class ConsoleChatHub {
 
     private func revisionBlocker(for item: ConsoleChatItem) -> ConsoleMessageRevisionError? {
         guard item.role == .user, item.kind == .message, item.recalled != true else { return .notRevisable }
-        // 正在插进这一轮（等桥接回话、正在往终端里敲）：改了撤了，敲进去的还是原来的那段。
-        if pendingSteers.contains(item.id) { return .steering }
-        if isTakenByBridge(item.id), !ConsoleWire.bridgeHandlesRevisions(bridge?.version) { return .bridgeTooOld }
-        return nil
+        // 正在交过去的：改了撤了，交出去的还是原来的那段。
+        return inFlight.contains(item.id) ? .handingOver : nil
     }
 
-    /// 桥接手上有（或可能有）这条：确认收到了，或者 poll 已经交出去了。
-    private func isTakenByBridge(_ messageID: String) -> Bool {
-        guard let seq = inbox.seq(ofMessage: messageID) else { return true }
-        return seq <= servedThrough
-    }
-
-    /// 桥接还没拿到：在排队里当场改掉 / 拿掉，Claude 永远看不到原来的。已经拿到了：发 `message_revision`，
-    /// 桥接还攒着就改掉，交给 Claude 了就另外告诉它（见桥接的 `apply_revision`）。
+    /// 还排着：当场改掉 / 拿掉，会话永远看不到原来的。已经交出去了：另外告诉它（`message_revision`），还没说出去的那一条
+    /// 换成最新的。
     private func revise(messageID: String, text: String?) throws {
         guard let index = items.firstIndex(where: { $0.id == messageID }) else { throw ConsoleMessageRevisionError.notRevisable }
         var item = items[index]
@@ -398,14 +300,16 @@ final class ConsoleChatHub {
         if let text, !ConsoleDraftEdit.isSubmittable(text, current: item.text) {
             throw ConsoleMessageRevisionError.unchanged
         }
-        let taken = isTakenByBridge(messageID)
+        let taken = inbox.seq(ofMessage: messageID) == nil
+        let original = item.text
         inbox.revise(message: messageID, text: text)
         if taken {
+            inbox.remove { $0.kind == ConsoleWire.EventKind.messageRevision && $0.messageID == messageID }
             let sentAt = ControlProtocol.iso8601(now())
             inbox.enqueue { seq in
                 ConsoleEvent(seq: seq, kind: ConsoleWire.EventKind.messageRevision, messageID: messageID, text: text,
                              action: text == nil ? ConsoleWire.MessageRevision.recall : ConsoleWire.MessageRevision.edit,
-                             sentAt: sentAt)
+                             sentAt: sentAt, original: original)
             }
         }
         if item.receipt == ConsoleWire.Receipt.read { item.revisedAfterRead = true }
@@ -424,157 +328,52 @@ final class ConsoleChatHub {
 
     // MARK: - 排着的消息：引导 / 打断
 
-    /// 能不能「插进这一轮」：排着、没带附件（附件敲不进终端）、桥接认引导（7 起，报了 Claude 的进程号）、没在等结果、
-    /// 终端的输入框里没留着上次没发出的一条、没有等着答的权限确认。
+    /// 能不能「插进这一轮」「打断」。
     func canSteer(_ item: ConsoleChatItem) -> Bool { steerBlocker(for: item) == nil }
-
-    /// 能不能「打断」。
-    func canInterrupt(_ item: ConsoleChatItem) -> Bool { interruptBlocker(for: item) == nil }
+    func canInterrupt(_ item: ConsoleChatItem) -> Bool { item.isQueued && !inFlight.contains(item.id) }
 
     private func steerBlocker(for item: ConsoleChatItem) -> ConsoleQueuedMessageError? {
-        guard item.isQueued, !pendingSteers.contains(item.id) else { return .notQueued }
-        guard item.attachments.isEmpty else { return .hasAttachments }
-        guard ConsoleWire.bridgeHandlesSteering(bridge?.version), bridge?.claudePid != nil else { return .bridgeTooOld }
-        if hasTerminalDraft { return .terminalHasDraft }
-        if isAwaitingPermission { return .awaitingAnswer }
-        return nil
+        guard item.isQueued, !inFlight.contains(item.id) else { return .notQueued }
+        // 会话停在审批上：加进去的话要等审批答完才看得到，等于没插。
+        return isAwaitingPermission ? .awaitingAnswer : nil
     }
 
-    private func interruptBlocker(for item: ConsoleChatItem) -> ConsoleQueuedMessageError? {
-        guard item.isQueued else { return .notQueued }
-        if isAwaitingPermission { return .awaitingAnswer }
-        if let until = interruptHoldUntil, now() < until { return .justInterrupted }
-        return nil
-    }
-
-    /// 聊天里有还没答的权限确认，而且它之后 Claude 没有接过用户的消息（接过就说明那个提示早已过去，只是终端那边答的、
-    /// 卡片没收起来）。这时 Claude 多半停在终端的确认框上：按 Esc 等于拒绝，敲字会落进框里。
-    /// 过时的卡片也会拦住；在卡片上答一下就放开（终端那边答过的，Claude Code 丢掉晚到的回答）。
+    /// 有还没答的权限确认、提问。
     var isAwaitingPermission: Bool {
-        let lastRead = items.lastIndex { $0.role == .user && $0.receipt == ConsoleWire.Receipt.read } ?? -1
-        return items.indices.contains { index in
-            index > lastRead && items[index].kind == .permission && items[index].verdict == nil
-        }
+        items.contains { $0.kind == .permission && $0.verdict == nil || isOpenQuestion($0) }
     }
 
-    /// 终端的输入框里留着「插进这一轮」粘贴进去、没有按回车的一条（用户还没在终端里发出或清掉）。
-    /// 这期间不再往终端里敲任何东西（引导、`/compact`）：敲进去会和它拼成一段，回车把两样一起发出去。
-    var hasTerminalDraft: Bool { items.contains(where: isTerminalDraft) }
-
-    private func isTerminalDraft(_ item: ConsoleChatItem) -> Bool {
-        item.leftInTerminal == true && item.receipt != ConsoleWire.Receipt.read && item.recalled != true
-            && item.dropped != true
-    }
-
-    /// 把排着的一条插进 Claude 正在做的这一轮：请桥接把它拿出来（只有桥接知道 Claude 这时在干什么），桥接回 `steer`
-    /// 后 App 敲进终端（`apply` 里的 `PostKind.steer`）。channel 消息中途送到会被 Claude Code 当成不可信的外部数据，
-    /// 敲进终端的才算用户的话。
+    /// 把排着的一条加进正在做的这一轮。
     func steer(messageID: String) throws {
-        guard let item = items.first(where: { $0.id == messageID }) else { throw ConsoleQueuedMessageError.notQueued }
+        guard let item = items.first(where: { $0.id == messageID }),
+              let event = inbox.pending.first(where: { $0.kind == ConsoleWire.EventKind.message && $0.messageID == messageID }) else {
+            throw ConsoleQueuedMessageError.notQueued
+        }
         if let blocker = steerBlocker(for: item) { throw blocker }
-        pendingSteers.insert(messageID)
-        let sentAt = ControlProtocol.iso8601(now())
-        inbox.enqueue { seq in
-            ConsoleEvent(seq: seq, kind: ConsoleWire.EventKind.messageSteer, messageID: messageID, sentAt: sentAt)
-        }
+        guard let steerTurn else { throw ConsoleQueuedMessageError.notRunning }
+        inFlight.insert(messageID)
         changed()
-    }
-
-    /// 停下 Claude 正在做的这一轮（终端里按一下 Esc）。Claude 空下来以后桥接照常把排着的交给它，一条一轮。
-    /// 等着答的确认（聊天里的卡片、终端里的提示）还在时不按：那一下等于拒绝。按过之后一阵子不再按（`interruptPickupWait`）。
-    func interrupt(messageID: String) throws {
-        guard let item = items.first(where: { $0.id == messageID }) else { throw ConsoleQueuedMessageError.notQueued }
-        if let blocker = interruptBlocker(for: item) { throw blocker }
-        if terminalAwaitsAnswer?() == true { throw ConsoleQueuedMessageError.awaitingAnswer }
-        guard interruptTurn?() == true else { throw ConsoleQueuedMessageError.notRunning }
-        awaitsPickupAfterInterrupt = true
-        holdInterrupts(for: Self.interruptPickupWait)
-        note(String(localized: "已打断 Claude 正在做的事，排着的消息马上交给它",
-                    comment: "控制台聊天：用户在排着的消息上按了「打断」，App 在终端里按了 Esc"))
-    }
-
-    private func holdInterrupts(for seconds: TimeInterval) {
-        interruptHoldUntil = now().addingTimeInterval(seconds)
-        interruptRelease?.cancel()
-        interruptRelease = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(seconds))
-            guard !Task.isCancelled else { return }
-            self?.refreshQueuedActions()
-        }
-        refreshQueuedActions()
-    }
-
-    private func releaseInterrupts() {
-        interruptRelease?.cancel()
-        interruptRelease = nil
-        interruptHoldUntil = nil
-        awaitsPickupAfterInterrupt = false
-        refreshQueuedActions()
-    }
-
-    private func applySteer(_ post: ConsolePost) -> ConsoleChatItem? {
-        guard let id = post.replyTo, pendingSteers.contains(id),
-              let index = items.firstIndex(where: { $0.id == id }) else { return nil }
-        guard post.status == ConsoleWire.Steer.steer else {
-            pendingSteers.remove(id)
-            let item = ConsoleChatItem(role: .system, kind: .status, text: ConsoleCopy.steerRefused(reason: post.reason))
-            items.append(item)
+        Task {
+            do {
+                try await steerTurn(event)
+                complete([event])
+                if let index = items.firstIndex(where: { $0.id == messageID }) { items[index].steered = true }
+            } catch {
+                // 这一轮正好结束了之类：照旧排着，随后照常交。
+                inFlight.remove(messageID)
+                note(ConsoleCopy.steerRefused)
+            }
             changed()
-            return item
-        }
-        guard let typeSteer, items[index].recalled != true else {
-            finishSteer(id, .notTyped(.terminalGone))
-            return nil
-        }
-        let text = ConsoleWire.steerText(messageID: id, text: items[index].text)
-        Task { [weak self] in
-            let outcome = await typeSteer(text) { [weak self] in
-                guard let self else { return .terminalGone }
-                return self.steerHold()
-            }
-            self?.finishSteer(id, outcome)
-        }
-        return nil
-    }
-
-    /// 「插进这一轮」往终端里按每一下（粘贴、回车）之前，hub 这一半的核对：聊天里有没答的权限确认、Claude Code 自己记的
-    /// 会话状态不是「在做这一轮」（停在确认上、这一轮结束了、读不到）——有一样就不按。终端画面那一半由 `ConsoleRuntime` 看。
-    /// 桥接说可以敲的那一刻 Claude 在做主线那一轮（`busy`）；之后状态一变，回车就可能落进确认框、替用户答了它。
-    func steerHold() -> ConsoleSteerHold? {
-        if isAwaitingPermission { return .awaitingAnswer }
-        guard let pid = bridge?.claudePid, let status = readClaudeStatus(pid) else { return .statusUnknown }
-        switch status {
-        case "busy": return nil
-        case "waiting", "blocked": return .awaitingAnswer
-        default: return .statusChanged
         }
     }
 
-    private func finishSteer(_ id: String, _ outcome: ConsoleSteerOutcome) {
-        pendingSteers.remove(id)
-        let result: String
-        switch outcome {
-        case .sent:
-            result = ConsoleWire.SteerResult.sent
-            if let index = items.firstIndex(where: { $0.id == id }) {
-                items[index].receipt = ConsoleWire.Receipt.read
-                items[index].steered = true
-            }
-        case .notTyped(let hold):
-            result = ConsoleWire.SteerResult.kept
-            items.append(ConsoleChatItem(role: .system, kind: .status, text: ConsoleCopy.steerNotTyped(hold)))
-        case .leftInInput(let hold):
-            result = ConsoleWire.SteerResult.pasted
-            if let index = items.firstIndex(where: { $0.id == id }) {
-                items[index].receipt = nil
-                items[index].leftInTerminal = true
-            }
-            items.append(ConsoleChatItem(role: .system, kind: .status, text: ConsoleCopy.steerLeftInTerminal(hold)))
+    /// 停下正在做的这一轮，空下来以后照常把排着的交过去，一条一轮。
+    func interrupt(messageID: String) throws {
+        guard let item = items.first(where: { $0.id == messageID }), canInterrupt(item) else {
+            throw ConsoleQueuedMessageError.notQueued
         }
-        inbox.enqueue { seq in
-            ConsoleEvent(seq: seq, kind: ConsoleWire.EventKind.messageSteerResult, messageID: id, action: result)
-        }
-        changed()
+        guard interruptTurn?() == true else { throw ConsoleQueuedMessageError.notRunning }
+        note(ConsoleCopy.interrupted(agent: agentName))
     }
 
     /// 排着的消息上两个按钮此刻能不能按，写在记录上（`steerable` / `interruptible`）：两端界面都照着置灰，设备经远控同步到。
@@ -583,15 +382,16 @@ final class ConsoleChatHub {
         for index in copy.indices {
             let queued = copy[index].isQueued
             let steerable: Bool? = queued ? steerBlocker(for: copy[index]) == nil : nil
-            let interruptible: Bool? = queued ? interruptBlocker(for: copy[index]) == nil : nil
+            let interruptible: Bool? = queued ? canInterrupt(copy[index]) : nil
             if copy[index].steerable != steerable { copy[index].steerable = steerable }
             if copy[index].interruptible != interruptible { copy[index].interruptible = interruptible }
         }
         if copy != items { items = copy }
     }
 
-    /// 系统提示（控制台启动、退出）。不发给 Claude。
-    func note(_ text: String) {
+    /// 系统提示。不发给会话。`key`：同一件事只说一次。
+    func note(_ text: String, key: String? = nil) {
+        guard claim(key) else { return }
         items.append(ConsoleChatItem(role: .system, kind: .status, text: text))
         changed()
     }
@@ -602,60 +402,142 @@ final class ConsoleChatHub {
         changed()
     }
 
-    // MARK: - 桥接这一侧
+    // MARK: - 会话这一侧（`BotDriver`）
 
-    func hello(_ hello: ConsoleBridgeHello) {
-        let wasConnected = isBridgeConnected
-        // 换了一个桥接进程（终端里 /mcp 重连、Claude 重启了 MCP）：旧的攒着的消息跟着没了，同 `bridgeEnded`。
-        // App 自己重启时 `bridge` 是 nil，接回的还是原来那个桥接，排着的照旧排着。
-        let replaced = bridge?.pid != nil && hello.pid != nil && bridge?.pid != hello.pid
-        bridge = hello
-        if replaced {
-            pendingSteers.removeAll()
-            dropHeldMessages()
-        }
+    /// 用户做了、还没交给会话的事，按先后。
+    var pendingEvents: [ConsoleEvent] { inbox.pending }
+
+    /// 开始交这几件：期间不能改、不能撤回。没交成时 `release`，照旧排着。
+    func hold(_ events: [ConsoleEvent]) {
+        inFlight.formUnion(events.compactMap(\.messageID))
         refreshQueuedActions()
-        awaitsBridgeHello = false
-        noteBridgeContact()
-        if let session = hello.session?.trimmingCharacters(in: .whitespaces), !session.isEmpty,
-           !sessionIDs.contains(session) {
-            sessionIDs.append(session)
-            if sessionIDs.count > ConsoleChatArchive.sessionCapacity {
-                sessionIDs.removeFirst(sessionIDs.count - ConsoleChatArchive.sessionCapacity)
-            }
-            scheduleSave()
-        }
-        if !wasConnected {
-            note(String(localized: "Claude 已连上聊天", comment: "控制台聊天：桥接进程连上了"))
-        }
     }
 
-    /// 长轮询。先确认 `cursor` 及之前的已送达，有新事件马上回，没有就等到有或者到时限。
-    func poll(cursor: Int64, waitSeconds: Double) async -> (events: [ConsoleEvent], cursor: Int64) {
-        noteBridgeContact()
-        let cursor = inbox.normalizedCursor(cursor)
-        acknowledge(through: cursor)
-        var events = inbox.events(after: cursor)
-        if events.isEmpty, waitSeconds > 0 {
-            // 挂着的这段时间里 shell 可能被收掉（`bridgeEnded`）：回来时对不上就不算，也不把新桥接挂着的那次减掉。
-            let epoch = bridgeEpoch
-            let counted = !awaitsBridgeHello
-            if counted { waitingPolls += 1 }
-            await waitForEvent(seconds: min(waitSeconds, ConsoleWire.maxPollSeconds))
-            if epoch == bridgeEpoch {
-                if counted { waitingPolls -= 1 }
-                noteBridgeContact()
-            }
-            events = inbox.events(after: cursor)
-        }
-        if let last = events.last?.seq { servedThrough = max(servedThrough, last) }
-        return (events, events.last?.seq ?? cursor)
+    func release(_ events: [ConsoleEvent]) {
+        inFlight.subtract(events.compactMap(\.messageID))
+        refreshQueuedActions()
     }
 
-    /// 桥接投来的一条。`files` 是随请求交来的内容（已经从 fd 读出来）。
+    /// 交给会话了（或者不用交了）：从排队里拿掉，用户的消息标成已读。
+    func complete(_ events: [ConsoleEvent]) {
+        guard !events.isEmpty else { return }
+        let seqs = Set(events.map(\.seq))
+        inbox.remove { seqs.contains($0.seq) }
+        inFlight.subtract(events.compactMap(\.messageID))
+        setReceipt(ConsoleWire.Receipt.read, on: Set(events.compactMap { $0.kind == ConsoleWire.EventKind.message ? $0.messageID : nil }))
+        refreshQueuedActions()
+        scheduleSave()
+    }
+
+    /// 会话正忙：排着的消息标成「做完当前任务后查看」。
+    func markQueued() {
+        setReceipt(ConsoleWire.Receipt.queued, on: Set(inbox.pending.compactMap {
+            $0.kind == ConsoleWire.EventKind.message && !inFlight.contains($0.messageID ?? "") ? $0.messageID : nil
+        }))
+    }
+
+    /// 只改用户自己的消息；已读不退回排队。
+    private func setReceipt(_ receipt: String, on ids: Set<String>) {
+        guard !ids.isEmpty else { return }
+        var copy = items
+        for index in copy.indices where copy[index].role == .user && ids.contains(copy[index].id)
+            && copy[index].receipt != ConsoleWire.Receipt.read {
+            copy[index].receipt = receipt
+            copy[index].delivered = true
+        }
+        guard copy != items else { return }
+        items = copy
+        refreshQueuedActions()
+        scheduleSave()
+    }
+
+    /// 会话的 ID（换了会话就多一个）。
+    func opened(session: String) {
+        guard !session.isEmpty, sessionIDs.last != session else { return }
+        sessionIDs.removeAll { $0 == session }
+        sessionIDs.append(session)
+        if sessionIDs.count > ConsoleChatArchive.sessionCapacity {
+            sessionIDs.removeFirst(sessionIDs.count - ConsoleChatArchive.sessionCapacity)
+        }
+        scheduleSave()
+    }
+
+    func isPosted(_ key: String) -> Bool { posted.contains(key) }
+
+    /// 第一次见到这件事为 true；没有编号的总是。
+    private func claim(_ key: String?) -> Bool {
+        guard let key else { return true }
+        guard !posted.contains(key) else { return false }
+        posted.append(key)
+        if posted.count > ConsoleChatArchive.postedCapacity {
+            posted.removeFirst(posted.count - ConsoleChatArchive.postedCapacity)
+        }
+        return true
+    }
+
+    /// 会话要一次权限。`id` 是审批的编号，答了以后 `pendingEvents` 里有对应的 `permission_verdict`。
+    func postPermission(_ request: ConsolePermissionRequest) {
+        guard !items.contains(where: { $0.permission?.requestID == request.requestID }) else { return }
+        items.append(ConsoleChatItem(role: .claude, kind: .permission, text: request.description, permission: request))
+        changed()
+    }
+
+    /// 会话问了几个问题：画成一张计划卡片（选项按钮、「其他」、「跳过」都现成，旧版设备也能答）。
+    func postQuestion(_ card: ConsolePlanCard) {
+        guard !items.contains(where: { $0.plan?.planID == card.planID }) else { return }
+        items.append(ConsoleChatItem(role: .claude, kind: .plan, text: card.title, plan: card, itemStates: [:]))
+        changed()
+    }
+
+    /// 提问的卡片上每一项都处理了：各项的状态。还没答完为 nil。
+    func questionStates(_ planID: String) -> [String: ConsoleItemState]? {
+        guard let item = items.last(where: { $0.plan?.planID == planID }), let plan = item.plan else { return nil }
+        let states = item.itemStates ?? [:]
+        return plan.items.allSatisfy { !ConsoleCopy.isPending(states[$0.key]?.status ?? ConsoleWire.ItemStatus.pending) } ? states : nil
+    }
+
+    /// 只留着还在等的审批与提问（`ids`）：别的失效了、在别处答过了，卡片收起。
+    func retireApprovals(except ids: Set<String>) {
+        var copy = items
+        for index in copy.indices {
+            if copy[index].kind == .permission, copy[index].verdict == nil, let id = copy[index].permission?.requestID,
+               !ids.contains(id) {
+                copy[index].verdict = "resolved"
+            } else if let plan = copy[index].plan, ConsoleQuestionCard.isQuestion(plan.planID),
+                      !ids.contains(ConsoleQuestionCard.approvalID(of: plan.planID)) {
+                var states = copy[index].itemStates ?? [:]
+                for item in plan.items {
+                    switch states[item.key]?.status ?? ConsoleWire.ItemStatus.pending {
+                    case ConsoleWire.ItemStatus.pending: states[item.key] = ConsoleItemState(status: ConsoleWire.ItemStatus.expired)
+                    case ConsoleWire.ItemStatus.approved: states[item.key]?.status = ConsoleWire.ItemStatus.executed
+                    default: break
+                    }
+                }
+                copy[index].itemStates = states
+            }
+        }
+        guard copy != items else { return }
+        items = copy
+        refreshQueuedActions()
+        scheduleSave()
+    }
+
+    private func isOpenQuestion(_ item: ConsoleChatItem) -> Bool {
+        guard let plan = item.plan, ConsoleQuestionCard.isQuestion(plan.planID) else { return false }
+        return plan.items.contains { ConsoleCopy.isPending(item.itemStates?[$0.key]?.status ?? ConsoleWire.ItemStatus.pending) }
+    }
+
+    /// 会话投来的一条。`files` 是附件的内容。`key`：同一件事只放一次。
     @discardableResult
-    func post(_ post: ConsolePost, files: [(name: String, mime: String?, data: Data)]) throws -> ConsoleChatItem? {
-        noteBridgeContact()
+    func post(_ post: ConsolePost, files: [(name: String, mime: String?, data: Data)] = [], key: String? = nil) throws -> ConsoleChatItem? {
+        guard key.map({ !posted.contains($0) }) ?? true else { return nil }
+        let item = try apply(post, files: files)
+        _ = claim(key)
+        scheduleSave()
+        return item
+    }
+
+    private func apply(_ post: ConsolePost, files: [(name: String, mime: String?, data: Data)]) throws -> ConsoleChatItem? {
         switch post.kind {
         case ConsoleWire.PostKind.reply, ConsoleWire.PostKind.notify:
             let stored = try files.prefix(ConsoleWire.maxFilesPerPost).map {
@@ -677,7 +559,7 @@ final class ConsoleChatHub {
             changed()
             return item
         case ConsoleWire.PostKind.cardUpdate:
-            // 对不上的一律报错：桥接把错误交给 Claude。以前不吭声，Claude 以为改上了（2026-12-03 填错 plan_id，
+            // 对不上的一律报错：错误是工具调用的结果，Claude 看得到。以前不吭声，Claude 以为改上了（2026-12-03 填错 plan_id，
             // 那一项在卡片上一直「已批准，待执行」）。
             guard let update = post.update else { throw ConsoleCardUpdateError.unknownPlan("") }
             guard let index = items.lastIndex(where: { $0.plan?.planID == update.planID }),
@@ -711,50 +593,7 @@ final class ConsoleChatHub {
             items[index] = item
             changed()
             return items[index]
-        case ConsoleWire.PostKind.permissionRequest:
-            guard let request = post.permission, ConsoleWire.isPermissionRequestID(request.requestID) else { return nil }
-            let item = ConsoleChatItem(role: .claude, kind: .permission, text: request.description, permission: request)
-            items.append(item)
-            changed()
-            return item
-        case ConsoleWire.PostKind.permissionResolved:
-            guard let requestID = post.permission?.requestID ?? post.text,
-                  let index = items.lastIndex(where: { $0.permission?.requestID == requestID }),
-                  items[index].verdict == nil else { return nil }
-            items[index].verdict = "resolved"
-            changed()
-            return items[index]
-        case ConsoleWire.PostKind.status:
-            claudeStatus = post.status
-            return nil
-        case ConsoleWire.PostKind.receipt:
-            applyReceipt(post.receipt)
-            return nil
-        case ConsoleWire.PostKind.steer:
-            return applySteer(post)
-        case ConsoleWire.PostKind.compact:
-            guard let keep = ConsoleWire.compactInstructions(post.text) else { return nil }
-            // 输入框里留着没发出的一条：敲进去会和它拼成一段，回车把两样一起发出去。
-            if hasTerminalDraft {
-                let item = ConsoleChatItem(role: .system, kind: .status, text: String(
-                    localized: "Claude 想压缩上下文，但控制台终端的输入框里还留着没发出的一条，没有执行",
-                    comment: "控制台聊天：Claude 要求压缩上下文，但「插进这一轮」粘贴的文字还在终端输入框里，没敲 /compact"))
-                items.append(item)
-                changed()
-                return item
-            }
-            let typed = typeCompact?(keep) ?? false
-            let text = typed
-                ? String(localized: "Claude 在压缩上下文（已在终端里执行 /compact）",
-                         comment: "控制台聊天：Claude 自己要求压缩上下文，App 替它在终端里敲了 /compact")
-                : String(localized: "Claude 想压缩上下文，但控制台的终端不在，没有执行",
-                         comment: "控制台聊天：Claude 要求压缩上下文，但这个控制台没有在跑的终端")
-            let item = ConsoleChatItem(role: .system, kind: .status, text: text)
-            items.append(item)
-            changed()
-            return item
         default:
-            // 新版桥接的新种类：旧 App 不认，忽略，不报错（线格式只加不改）。
             return nil
         }
     }
@@ -797,30 +636,7 @@ final class ConsoleChatHub {
         return item.itemStates?[key]?.status ?? ConsoleWire.ItemStatus.pending
     }
 
-    /// 已读回执：只改用户自己的消息；已读不退回排队；不认识的状态不收。
-    private func applyReceipt(_ receipt: ConsoleReceipt?) {
-        guard let receipt, [ConsoleWire.Receipt.queued, ConsoleWire.Receipt.read].contains(receipt.state) else { return }
-        let ids = Set(receipt.messageIDs)
-        // 要了引导、桥接却照常交了（Claude 正好空下来）：不用再等它回 `steer`。
-        if receipt.state == ConsoleWire.Receipt.read {
-            pendingSteers.subtract(ids)
-            // 打断之后 Claude 接手了排着的消息：新的一轮刚开始，再缓一会儿才让按（连着的 Esc 会打断它）。
-            if awaitsPickupAfterInterrupt {
-                awaitsPickupAfterInterrupt = false
-                holdInterrupts(for: Self.interruptCooldown)
-            }
-        }
-        var touched = false
-        for index in items.indices where items[index].role == .user && ids.contains(items[index].id) {
-            if items[index].receipt == ConsoleWire.Receipt.read || items[index].receipt == receipt.state { continue }
-            items[index].receipt = receipt.state
-            items[index].delivered = true
-            touched = true
-        }
-        if touched { changed() }
-    }
-
-    /// 取一个附件的内容（`console-fetch`）。
+    /// 取一个附件的内容。
     func attachmentData(_ id: String) throws -> (info: ConsoleAttachmentInfo, url: URL) {
         guard let stored = items.lazy.flatMap(\.attachments).first(where: { $0.info.id == id }) else {
             throw ConsoleAttachmentError.notFound
@@ -830,43 +646,9 @@ final class ConsoleChatHub {
 
     // MARK: - 内部
 
-    private func acknowledge(through cursor: Int64) {
-        let delivered = inbox.acknowledge(through: cursor)
-        guard !delivered.isEmpty else { return }
-        let ids = Set(delivered.compactMap { $0.kind == ConsoleWire.EventKind.message ? $0.messageID : nil })
-        for index in items.indices where ids.contains(items[index].id) { items[index].delivered = true }
-        scheduleSave()
-    }
-
-    private func waitForEvent(seconds: Double) async {
-        let id = UUID()
-        let timer = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(seconds))
-            self?.wake(id)
-        }
-        await withTaskCancellationHandler {
-            await withCheckedContinuation { continuation in
-                if Task.isCancelled { continuation.resume() } else { waiters[id] = continuation }
-            }
-        } onCancel: {
-            Task { @MainActor [weak self] in self?.wake(id) }
-        }
-        timer.cancel()
-    }
-
-    private func wake(_ id: UUID) {
-        waiters.removeValue(forKey: id)?.resume()
-    }
-
-    private func wakeAll() {
-        let pending = waiters
-        waiters.removeAll()
-        for continuation in pending.values { continuation.resume() }
-    }
-
     private func changed() {
         refreshQueuedActions()
-        if !inbox.isEmpty { wakeAll() }
+        onEvents?()
         scheduleSave()
     }
 
@@ -881,8 +663,15 @@ final class ConsoleChatHub {
         }
     }
 
+    /// bot 删掉了：连同聊天记录一起删，之后不再写盘。
+    func removeFiles() {
+        isRemoved = true
+        storage.removeAll()
+    }
+
     func saveNow() {
-        try? storage.save(ConsoleChatArchive(items: items, inbox: inbox, sessionIDs: sessionIDs))
+        guard !isRemoved else { return }
+        try? storage.save(ConsoleChatArchive(items: items, inbox: inbox, sessionIDs: sessionIDs, posted: posted))
     }
 }
 
@@ -938,151 +727,44 @@ nonisolated enum ConsoleMessageRevisionError: LocalizedError, Equatable {
     case notRevisable
     /// 改出来和原来一样，或者是空的。
     case unchanged
-    /// Claude 那边已经拿到了，但跑着的桥接是旧版，不认改 / 撤回。
-    case bridgeTooOld
-    /// 正在插进 Claude 这一轮（等桥接回话、正在往终端里敲）。
-    case steering
+    /// 正在交给会话。
+    case handingOver
 
     var errorDescription: String? {
         switch self {
-        case .steering:
-            String(localized: "这条正在插进 Claude 这一轮，等一下再改或撤回",
-                   comment: "控制台聊天：插进这一轮还没有结果时改 / 撤回这条")
+        case .handingOver:
+            String(localized: "这条正在交出去，等一下再改或撤回", comment: "Bot 聊天：消息正在交给 Claude / Codex 时改 / 撤回它")
         case .notRevisable:
             String(localized: "这条消息不能再改或撤回了", comment: "控制台聊天：改 / 撤回消息失败")
         case .unchanged:
             String(localized: "内容没有变", comment: "控制台聊天：改消息时没改动")
-        case .bridgeTooOld:
-            String(localized: "Claude 已经拿到这条消息，控制台里跑的还是旧版桥接，改不了。在控制台的终端里输入 /mcp 重连 uterm-console 后再试。",
-                   comment: "控制台聊天：桥接太旧，改 / 撤回不了已经交出去的消息")
         }
     }
 }
 
-/// 排着的消息上的「引导」「打断」做不成。
+/// 排着的消息上的「插进这一轮」「打断」做不成。
 nonisolated enum ConsoleQueuedMessageError: LocalizedError, Equatable {
-    /// 这条已经不在排队了（交给 Claude 了、撤回了、正在引导）。
+    /// 这条已经不在排队了（交出去了、撤回了、正在交）。
     case notQueued
-    /// 带附件的消息敲不进终端。
-    case hasAttachments
-    /// 控制台里跑的桥接不认引导。
-    case bridgeTooOld
-    /// 控制台的终端不在。
+    /// 没有在做的一轮。
     case notRunning
-    /// Claude 在等一个回答（聊天里没答的权限确认、终端里的提示）：这时按 Esc 等于拒绝，敲字会落进提示。
+    /// 会话在等一个回答（没答的权限确认、提问）。
     case awaitingAnswer
-    /// 刚按过「打断」，还没等到 Claude 接手排着的消息。
-    case justInterrupted
-    /// 终端的输入框里还留着上次粘贴、没有发出的一条。
-    case terminalHasDraft
 
     var errorDescription: String? {
         switch self {
         case .awaitingAnswer:
-            String(localized: "Claude 在等你回答一个确认（权限或问题）。先在卡片或终端里答完；这时打断会被当成拒绝。",
-                   comment: "控制台聊天：有没答的确认时按了「打断」或「插进这一轮」")
-        case .justInterrupted:
-            String(localized: "刚打断过，等 Claude 接手排着的消息之后再试",
-                   comment: "控制台聊天：连着按「打断」")
-        case .terminalHasDraft:
-            String(localized: "控制台终端的输入框里还留着上次粘贴、没有发出的一条。先到终端里发出或清掉它；已经清掉的话，撤回那条消息即可。",
-                   comment: "控制台聊天：上次「插进这一轮」没按回车，文字还在终端输入框里")
+            String(localized: "有一个确认或问题还没答。先在卡片上答完，再插进这一轮。",
+                   comment: "Bot 聊天：有没答的确认时按了「插进这一轮」")
         case .notQueued:
             String(localized: "这条消息已经不在排队了", comment: "控制台聊天：引导 / 打断时这条已经交给 Claude 了")
-        case .hasAttachments:
-            String(localized: "带附件的消息不能插进 Claude 正在做的这一轮，可以打断后再交", comment: "控制台聊天：引导带附件的消息")
-        case .bridgeTooOld:
-            String(localized: "控制台里跑的还是旧版桥接，不能插进这一轮。重启控制台后再试，或者先打断。",
-                   comment: "控制台聊天：桥接太旧，不认引导")
         case .notRunning:
-            String(localized: "控制台的终端不在", comment: "控制台聊天：打断 / 引导时控制台没有在跑的终端")
+            String(localized: "没有正在做的事可以打断", comment: "Bot 聊天：按「打断」时没有在做的一轮")
         }
     }
 }
 
-/// 「插进这一轮」往终端里按一下之前核到的不能按的原因。
-nonisolated enum ConsoleSteerHold: Equatable, Sendable {
-    /// Claude 在等一个回答：聊天里没答的权限确认、终端停在提示上、会话状态 `waiting` / `blocked`。
-    case awaitingAnswer
-    /// Claude 不在做这一轮了（会话状态不是 `busy`）。
-    case statusChanged
-    /// 读不到 Claude 的会话状态。
-    case statusUnknown
-    /// 控制台的终端不在了（停了、重启了）。
-    case terminalGone
-}
-
-/// 「插进这一轮」敲到了哪一步（`ConsoleChatHub.typeSteer`）。
-nonisolated enum ConsoleSteerOutcome: Equatable, Sendable {
-    /// 粘贴、回车都按了。
-    case sent
-    /// 粘贴之前就核到不能按：终端里什么都没敲，这条照旧排着。
-    case notTyped(ConsoleSteerHold)
-    /// 粘贴进去了，回车之前核到不能按：文字留在终端的输入框里，等用户在那里发出或清掉。
-    case leftInInput(ConsoleSteerHold)
-}
-
-extension ConsoleChatHub {
-    /// Claude Code 给每个活着的会话写的 `~/.claude/sessions/<pid>.json` 里的 `status`（同桥接的 `claude_session_record`）。
-    /// 文件不在、读不了、记的不是这个进程时 nil。
-    nonisolated static func claudeSessionStatus(pid: Int32) -> String? {
-        let url = SkillTarget.realHomeDirectoryURL.appending(path: ".claude/sessions/\(pid).json")
-        guard let data = try? Data(contentsOf: url),
-              let record = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
-        if let recorded = record["pid"] as? Int, recorded != Int(pid) { return nil }
-        return record["status"] as? String
-    }
-}
-
-/// 「插进这一轮」没做成时聊天里那一句（只在 Mac 上生成，设备上看到的是记录里的文字）。
-extension ConsoleCopy {
-    /// 桥接说这时插不进去（`ConsoleWire.SteerBlock`；旧桥接不带原因）。这条照旧排着。
-    static func steerRefused(reason: String?) -> String {
-        switch reason ?? "" {
-        case ConsoleWire.SteerBlock.prompt:
-            String(localized: "Claude 正停在终端里等你回答（权限确认或问题），这条插不进去，等这一轮做完再交给它",
-                   comment: "控制台聊天：插进这一轮失败，Claude 在终端里等一个回答（敲字会落进那个提示）")
-        case ConsoleWire.SteerBlock.pickup:
-            String(localized: "Claude 刚接到上一条消息、马上开始新的一轮，这条插不进去，接在它后面交给 Claude",
-                   comment: "控制台聊天：插进这一轮失败，桥接刚把上一条交给 Claude、它还没接手")
-        case ConsoleWire.SteerBlock.attachments:
-            String(localized: "带附件的消息插不进这一轮，等这一轮做完再交给 Claude",
-                   comment: "控制台聊天：插进这一轮失败，消息带附件")
-        default:
-            String(localized: "这时插不进 Claude 正在做的这一轮，这条照旧排着，等这一轮做完再交给它",
-                   comment: "控制台聊天：插进这一轮失败，原因不明（旧版桥接不说原因）")
-        }
-    }
-
-    /// 往终端里敲之前就核到不能敲：什么都没敲，这条照旧排着。
-    static func steerNotTyped(_ hold: ConsoleSteerHold) -> String {
-        switch hold {
-        case .awaitingAnswer:
-            String(localized: "Claude 正停在确认上（权限或问题），这条没有插进去，照旧排着，等这一轮做完再交给它",
-                   comment: "控制台聊天：插进这一轮，往终端里敲之前发现 Claude 在等一个回答，没敲")
-        case .statusChanged, .statusUnknown:
-            String(localized: "Claude 这时已经不在做这一轮了，这条没有插进去，照旧排着",
-                   comment: "控制台聊天：插进这一轮，往终端里敲之前发现 Claude 的状态变了，没敲")
-        case .terminalGone:
-            String(localized: "控制台的终端不在，这条没有插进去，照旧排着",
-                   comment: "控制台聊天：插进这一轮，控制台的终端不在了，没敲")
-        }
-    }
-
-    /// 粘贴进去了、回车之前核到不能按：文字留在终端的输入框里。
-    static func steerLeftInTerminal(_ hold: ConsoleSteerHold) -> String {
-        switch hold {
-        case .awaitingAnswer:
-            String(localized: "这条已经粘贴进控制台终端的输入框，但 Claude 这时停在确认上，没有替你按回车。先在终端里答完确认，再按回车发出这条，或者清掉它。你处理之前不会再往终端里敲别的。",
-                   comment: "控制台聊天：插进这一轮，粘贴之后 Claude 停在了确认上，回车没按，文字留在终端输入框里")
-        case .statusChanged, .statusUnknown, .terminalGone:
-            String(localized: "这条已经粘贴进控制台终端的输入框，但这时 Claude 的状态变了，没有替你按回车。到终端里看一眼：要发就按回车，不要就清掉。你处理之前不会再往终端里敲别的。",
-                   comment: "控制台聊天：插进这一轮，粘贴之后 Claude 的状态变了，回车没按，文字留在终端输入框里")
-        }
-    }
-}
-
-/// `card_update` 对不上卡片。说明是给 Claude 看的（经桥接变成工具调用的错误），所以用英文、不进文案目录。
+/// `card_update` 对不上卡片。说明是给 Claude 看的（工具调用的错误），所以用英文、不进文案目录。
 nonisolated enum ConsoleCardUpdateError: LocalizedError, Equatable {
     case unknownPlan(String)
     case unknownItem(String, planID: String, keys: [String])

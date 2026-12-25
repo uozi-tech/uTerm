@@ -101,10 +101,10 @@ extension TerminalWindowModel {
         return code
     }
 
-    /// 选中控制台（⌥⌘K、控制台的通知）。`consoleID` 为 nil 时只开出 Code。
-    func showConsole(_ consoleID: UUID?) {
-        guard let code = openCode(directory: nil), let consoleID else { return }
-        code.selectConsole(consoleID)
+    /// 选中控制台（⌥⌘K、控制台的通知）。`botID` 为 nil 时只开出 Code。
+    func showBot(_ botID: UUID?) {
+        guard let code = openCode(directory: nil), let botID else { return }
+        code.selectBot(botID)
     }
 
     // MARK: 接线

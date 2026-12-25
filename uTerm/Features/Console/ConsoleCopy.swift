@@ -1,4 +1,5 @@
 import Foundation
+import SwiftUI
 
 /// 控制台在界面上的说法（两端共用：Mac 的 Code 标签页、设备上看配对的 Mac 的控制台）。颜色各端按 `Tone` 取。
 nonisolated enum ConsoleCopy {
@@ -7,12 +8,25 @@ nonisolated enum ConsoleCopy {
         case accent, success, warning, danger, neutral, secondary, muted
     }
 
+    /// 没说是谁时的称呼（旧版 Mac 不报，跑的都是 Claude）。
+    static let defaultAgent = "Claude"
+
+    /// 「插进这一轮」没插成时聊天里那一句。
+    static var steerRefused: String {
+        String(localized: "没能插进这一轮，这条照旧排着，做完再交", comment: "Bot 聊天：插进正在做的这一轮失败")
+    }
+
+    static func interrupted(agent: String) -> String {
+        String(localized: "已打断 \(agent)，接着交排着的消息", comment: "Bot 聊天：用户在排着的消息上按了「打断」；参数是 Claude / Codex")
+    }
+
     /// 控制台的状态。`connected`：Claude 在跑时聊天连没连上（桥接在 poll）。
-    static func state(_ state: RemoteConsoleState, connected: Bool) -> String {
+    static func state(_ state: RemoteConsoleState, connected: Bool, working: Bool = false) -> String {
         switch state {
+        case .running where working: String(localized: "正在处理…", comment: "Bot 的状态：正在做一轮")
         case .stopped: String(localized: "未运行", comment: "控制台状态")
         case .starting: String(localized: "正在启动…", comment: "控制台状态")
-        case .running: connected ? String(localized: "运行中", comment: "控制台状态")
+        case .running: connected ? String(localized: "待命", comment: "Bot 的状态：空着，随时能接话")
             : String(localized: "运行中，聊天未连上", comment: "控制台状态：Claude 在跑但桥接没连上")
         case .ended: String(localized: "Claude 已退出", comment: "控制台状态")
         case .failed: String(localized: "启动失败", comment: "控制台状态")
@@ -60,8 +74,8 @@ nonisolated enum ConsoleCopy {
     static func isPending(_ status: String) -> Bool { status == ConsoleWire.ItemStatus.pending }
 
     /// 有争议、没有选项的项，按钮上面那一行：为什么没有「批准」、接下来会怎样。
-    static var contestedItem: String {
-        String(localized: "验证有争议，暂时不能批准。Claude 核实清楚后会解除，「批准」就会出现；你也可以点「其他」写下想法，或者跳过。",
+    static func contestedItem(agent: String = defaultAgent) -> String {
+        String(localized: "验证有争议，暂时不能批准。\(agent) 核实清楚后会解除，「批准」就会出现；你也可以点「其他」写下想法，或者跳过。",
                comment: "计划卡片：有争议的项（没有选项）上的说明")
     }
 
@@ -71,22 +85,22 @@ nonisolated enum ConsoleCopy {
     static var recallMessage: String { String(localized: "撤回", comment: "控制台聊天：撤回自己发过的一条消息") }
     /// 排着的消息上的两个按钮。
     static var steerMessage: String { String(localized: "插进这一轮", comment: "控制台聊天：排着的消息，现在就交给 Claude 正在做的这一轮（引导）") }
-    static var steerHelp: String {
-        String(localized: "不等 Claude 做完，现在就把这条交给它，它边做边调整", comment: "控制台聊天：「插进这一轮」按钮的说明")
+    static func steerHelp(agent: String = defaultAgent) -> String {
+        String(localized: "不等 \(agent) 做完，现在就把这条交给它，它边做边调整", comment: "控制台聊天：「插进这一轮」按钮的说明")
     }
     static var interruptMessage: String { String(localized: "打断", comment: "控制台聊天：排着的消息，停下 Claude 正在做的事、马上交这条") }
-    static var interruptHelp: String {
-        String(localized: "停下 Claude 正在做的事，马上把这条交给它", comment: "控制台聊天：「打断」按钮的说明")
+    static func interruptHelp(agent: String = defaultAgent) -> String {
+        String(localized: "停下 \(agent) 正在做的事，马上把这条交给它", comment: "控制台聊天：「打断」按钮的说明")
     }
     static var editTitle: String { String(localized: "编辑消息", comment: "控制台聊天：改消息的编辑框标题") }
     static var saveEdit: String { String(localized: "保存", comment: "控制台聊天：改消息的编辑框，确认改动") }
 
     /// 编辑框下面那一行：Claude 会看到什么。
-    static func editHint(receipt: String?) -> String {
+    static func editHint(receipt: String?, agent: String = defaultAgent) -> String {
         receipt == ConsoleWire.Receipt.read
-            ? String(localized: "Claude 已经看过这条。改完会另外告诉它以新的为准，它已经做了的不会撤销。",
+            ? String(localized: "\(agent) 已经看过这条。改完会另外告诉它以新的为准，它已经做了的不会撤销。",
                      comment: "控制台聊天：改一条 Claude 已经看过的消息")
-            : String(localized: "Claude 还没看到这条，交给它的会是改过的。",
+            : String(localized: "\(agent) 还没看到这条，交给它的会是改过的。",
                      comment: "控制台聊天：改一条 Claude 还没看到的消息")
     }
 
@@ -94,18 +108,18 @@ nonisolated enum ConsoleCopy {
     static var edited: String { String(localized: "已编辑", comment: "控制台聊天：这条消息发出去以后改过") }
 
     /// 「已编辑」的提示：Claude 看到的是哪一份。
-    static func editedDetail(afterRead: Bool) -> String {
+    static func editedDetail(afterRead: Bool, agent: String = defaultAgent) -> String {
         afterRead
-            ? String(localized: "Claude 看过原来的，已告诉它以改过的为准", comment: "控制台聊天：已编辑的消息，改之前 Claude 已经看过")
-            : String(localized: "Claude 只看到改过的", comment: "控制台聊天：已编辑的消息，改之前 Claude 还没看到")
+            ? String(localized: "\(agent) 看过原来的，已告诉它以改过的为准", comment: "控制台聊天：已编辑的消息，改之前 Claude 已经看过")
+            : String(localized: "\(agent) 只看到改过的", comment: "控制台聊天：已编辑的消息，改之前 Claude 还没看到")
     }
 
     /// 撤回的消息那一行。
-    static func recalled(afterRead: Bool) -> String {
+    static func recalled(afterRead: Bool, agent: String = defaultAgent) -> String {
         afterRead
-            ? String(localized: "你撤回了一条消息。Claude 已经看过，已告诉它不用管。",
+            ? String(localized: "你撤回了一条消息。\(agent) 已经看过，已告诉它不用管。",
                      comment: "控制台聊天：撤回了一条 Claude 已经看过的消息")
-            : String(localized: "你撤回了一条消息，Claude 没有看到。", comment: "控制台聊天：撤回了一条 Claude 还没看到的消息")
+            : String(localized: "你撤回了一条消息，\(agent) 没有看到。", comment: "控制台聊天：撤回了一条 Claude 还没看到的消息")
     }
 
     /// 撤回后存进记录的文字：只给不认「撤回」的旧版设备看（新版按 `recalled` 画 `recalled(afterRead:)`）。
@@ -116,16 +130,16 @@ nonisolated enum ConsoleCopy {
     /// 用户消息下面时间旁的那一点状态。nil = 不显示（Claude 的消息；旧桥接只知道取没取走、取走了就不显示）。
     /// `showsText` 为 false 时只画图标、文字作提示。
     static func delivery(delivered: Bool?, receipt: String?, steered: Bool? = nil, leftInTerminal: Bool? = nil,
-                         dropped: Bool? = nil) -> (symbol: String, text: String, showsText: Bool, tone: Tone)? {
+                         dropped: Bool? = nil, agent: String = defaultAgent) -> (symbol: String, text: String, showsText: Bool, tone: Tone)? {
         if steered == true {
             return ("arrow.turn.down.right",
-                    String(localized: "已插进 Claude 正在做的这一轮", comment: "控制台聊天：消息经引导敲进了终端、交给了正在做事的 Claude"),
+                    String(localized: "已插进 \(agent) 正在做的这一轮", comment: "控制台聊天：消息经引导敲进了终端、交给了正在做事的 Claude"),
                     true, .secondary)
         }
         if dropped == true {
             return ("exclamationmark.circle",
-                    String(localized: "控制台重启了，这条没交给 Claude，请重新发送",
-                           comment: "控制台聊天：消息排着的时候控制台重启，消息丢了"),
+                    String(localized: "这条没有交给 \(agent)，请重新发送",
+                           comment: "Bot 聊天：从旧版控制台迁来时还没交出去的消息"),
                     true, .warning)
         }
         if leftInTerminal == true, receipt != ConsoleWire.Receipt.read {
@@ -138,11 +152,11 @@ nonisolated enum ConsoleCopy {
         case ConsoleWire.Receipt.read:
             ("checkmark", String(localized: "已读", comment: "控制台聊天：消息已经交给 Claude"), true, .secondary)
         case ConsoleWire.Receipt.queued:
-            ("hourglass", String(localized: "Claude 完成当前任务后查看", comment: "控制台聊天：消息排着，等 Claude 这一轮做完"),
+            ("hourglass", String(localized: "\(agent) 完成当前任务后查看", comment: "控制台聊天：消息排着，等 Claude 这一轮做完"),
              true, .warning)
         default:
             delivered == false
-                ? ("clock", String(localized: "还没交给 Claude", comment: "控制台聊天：消息排队中"), false, .muted)
+                ? ("clock", String(localized: "还没交给 \(agent)", comment: "控制台聊天：消息排队中"), false, .muted)
                 : nil
         }
     }
@@ -166,16 +180,16 @@ nonisolated enum ConsoleCopy {
     }
 
     /// 输入框下面那一行：交出去之后会怎样。
-    static var otherOptionHint: String {
-        String(localized: "Claude 会按你写的处理这一项，做不了或有疑问会在聊天里说。", comment: "计划卡片：自己写答复的输入框下面的说明")
+    static func otherOptionHint(agent: String = defaultAgent) -> String {
+        String(localized: "\(agent) 会按你写的处理这一项，做不了或有疑问会在聊天里说。", comment: "计划卡片：自己写答复的输入框下面的说明")
     }
 
     /// 自己写过答复之后，答复上面的小标题。
     static var ownAnswer: String { String(localized: "你的答复", comment: "计划卡片：没按选项、自己写的答复") }
 
     /// 带选项的项有争议时，选项下面那一行。
-    static var contestedChoice: String {
-        String(localized: "验证有争议，暂时不能选。Claude 核实清楚后会解除；你也可以在聊天里说明，或者跳过。",
+    static func contestedChoice(agent: String = defaultAgent) -> String {
+        String(localized: "验证有争议，暂时不能选。\(agent) 核实清楚后会解除；你也可以在聊天里说明，或者跳过。",
                comment: "计划卡片：有争议的项，选项按钮不能按")
     }
 
@@ -184,7 +198,7 @@ nonisolated enum ConsoleCopy {
         switch verdict {
         case "allow": String(localized: "已允许 \(tool)", comment: "控制台：权限确认的结果")
         case "deny": String(localized: "已拒绝 \(tool)", comment: "控制台：权限确认的结果")
-        default: String(localized: "\(tool) 的权限确认已在终端里处理", comment: "控制台：权限确认的结果")
+        default: String(localized: "\(tool) 的权限确认已失效，或已在别处处理", comment: "控制台：权限确认的结果")
         }
     }
 
@@ -193,6 +207,11 @@ nonisolated enum ConsoleCopy {
         plan.items.filter { (states?[$0.key]?.status ?? ConsoleWire.ItemStatus.pending) != ConsoleWire.ItemStatus.pending }
             .count
     }
+}
+
+extension EnvironmentValues {
+    /// 聊天对面是谁（Claude / Codex）：卡片、回执上的称呼。
+    @Entry var consoleAgent: String = ConsoleCopy.defaultAgent
 }
 
 /// 旧版设备「改措辞」（`plan_action` 的 `edit`）的规矩；现在的卡片上是「其他」，不再直接改草稿。

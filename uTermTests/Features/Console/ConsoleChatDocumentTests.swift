@@ -33,7 +33,7 @@ final class ConsoleChatDocumentTests: XCTestCase {
 
     private func mount(_ hub: ConsoleChatHub, feed: ConsoleChatFeed? = nil, control: AgentTranscriptMetalControl? = nil,
                        size: NSSize = NSSize(width: 760, height: 620)) -> NSHostingView<ConsoleChatView> {
-        let host = NSHostingView(rootView: ConsoleChatView(hub: hub, isRunning: true, onShowTerminal: {},
+        let host = NSHostingView(rootView: ConsoleChatView(hub: hub,
                                                            directory: "/srv/app", chatFeed: feed, chatControl: control))
         host.frame = NSRect(origin: .zero, size: size)
         let window = ProbeWindow.make(contentRect: host.frame, contentView: host, placement: .transparentOnScreen)

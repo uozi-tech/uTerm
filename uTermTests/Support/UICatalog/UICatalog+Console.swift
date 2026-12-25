@@ -4,65 +4,73 @@ import UDesignKit
 import XCTest
 @testable import uTerm
 
-/// 控制台在这台 Mac 的 Code 窗口里：侧栏顶上「控制台」一组，选中后右边是聊天。聊天是假的（临时目录里的记录，
-/// 事件不发给任何人），不起 Claude、不连桥接；历史列表是 Code 窗口画廊同一份假数据。
+/// bot 在这台 Mac 的 Code 窗口里：侧栏顶上bot 一组，选中后右边是聊天。聊天是假的（临时目录里的记录，
+/// 事件不发给任何人），不起会话、不连执行程序；历史列表是 Code 窗口画廊同一份假数据。
 extension UICatalog {
+    /// 编辑面板要一个标签页读模型列表；画廊里没有执行程序，读不到。
+    private static func editorCode() -> CodeTabModel { CodeTabModel(hostName: "Mac", directory: "/Users/demo") { _ in nil } }
+
     static var console: [UICatalogEntry] {
-        let src = "uTerm/Features/Console/Views/ConsoleCodeTab.swift"
+        let src = "uTerm/Features/Bots/Views/BotCodeTab.swift"
         let size = CGSize(width: 1180, height: 780)
         return [
-            UICatalogEntry("Code 窗口/控制台_聊天", source: src, symbol: "ConsoleDetailView", size: size) { stage in
+            UICatalogEntry("Code 窗口/bot_聊天", source: src, symbol: "BotDetailView", size: size) { stage in
                 let fixture = try ConsoleCatalogFixture()
                 return try await localCodeTabRender(stage, .init(selects: false, consoles: fixture,
                                                                  showsConsole: fixture.selected))
             },
             // 跑着、Claude 连着聊天：用户的消息都送到了（宣传用图也取这一张）。
-            UICatalogEntry("Code 窗口/控制台_聊天_运行中", source: src, symbol: "ConsoleDetailView",
+            UICatalogEntry("Code 窗口/bot_聊天_运行中", source: src, symbol: "BotDetailView",
                            size: CGSize(width: 1180, height: 900)) { stage in
                 let fixture = try ConsoleCatalogFixture()
-                try await fixture.markRunning()
+                fixture.markRunning()
                 return try await localCodeTabRender(stage, .init(selects: false, consoles: fixture,
                                                                  showsConsole: fixture.selected))
             },
             // 计划卡片和权限确认之后又来了一串消息，卡片被顶到视口上面：顶部出「待你处理 ↑」。
-            UICatalogEntry("Code 窗口/控制台_聊天_上面有待处理", source: "uTerm/Features/Console/Views/ConsoleChatView.swift",
+            UICatalogEntry("Code 窗口/bot_聊天_上面有待处理", source: "uTerm/Features/Console/Views/ConsoleChatView.swift",
                            symbol: "ConsolePendingCards", size: size) { stage in
                 let fixture = try ConsoleCatalogFixture(trailingReplies: 8)
                 return try await localCodeTabRender(stage, .init(selects: false, consoles: fixture,
                                                                  showsConsole: fixture.selected))
             },
-            // 有控制台、选的是历史会话：控制台一组在列表上面，历史照常。
-            UICatalogEntry("Code 窗口/控制台_侧栏", source: src, symbol: "ConsoleCodeSidebarSection", size: size) { stage in
+            // 有 bot、选的是历史会话：bot 一组在列表上面，历史照常。
+            UICatalogEntry("Code 窗口/bot_侧栏", source: src, symbol: "BotSidebarSection", size: size) { stage in
                 try await localCodeTabRender(stage, .init(running: ["x-tests"], consoles: try ConsoleCatalogFixture()))
             },
+            // 会话还被旧控制台占着：横幅说清楚，话排着。
+            UICatalogEntry("Code 窗口/bot_会话被占着", source: src, symbol: "BotDetailView", size: size) { stage in
+                let fixture = try ConsoleCatalogFixture()
+                if let selected = fixture.selected { fixture.runtime.catalogStates[selected] = .occupied }
+                return try await localCodeTabRender(stage, .init(selects: false, consoles: fixture, showsConsole: fixture.selected))
+            },
             // 新建：只有工作目录必填，空着时「创建」灰着，不先报错。
-            UICatalogEntry("控制台/新建控制台", source: src, symbol: "ConsoleProfileEditor",
+            UICatalogEntry("Bot/新建", source: src, symbol: "BotEditor",
                            size: CGSize(width: 480, height: 600)) { stage in
                 let s = try stage.session()
-                return UICatalogRender(s.wrap(ConsoleProfileEditor(profile: ConsoleProfile(name: "", directory: ""),
-                                                                   isNew: true) { _ in }))
+                return UICatalogRender(s.wrap(BotEditor(profile: BotProfile(name: "", directory: ""),
+                                                                   isNew: true, code: editorCode()) { _ in }))
             },
-            // 编辑：开场白写成了选项（以「-」开头），错误就在那一栏下面。
-            UICatalogEntry("控制台/编辑控制台_出错", source: src, symbol: "ConsoleProfileEditor",
+            // 编辑：目录写成了相对路径，错误就在那一栏下面；目录变了，底下说会开始新的会话。
+            UICatalogEntry("Bot/编辑_出错", source: src, symbol: "BotEditor",
                            size: CGSize(width: 480, height: 640)) { stage in
                 let s = try stage.session()
-                let profile = ConsoleProfile(name: "nginx-ui", directory: "/Users/demo/Workspace/nginxui/console",
-                                             startPrompt: "--resume", model: "opus")
-                return UICatalogRender(s.wrap(ConsoleProfileEditor(profile: profile, isNew: false) { _ in }))
+                let profile = BotProfile(name: "nginx-ui", directory: "Workspace/nginx-ui", startPrompt: "/triage", tool: .codex)
+                return UICatalogRender(s.wrap(BotEditor(profile: profile, isNew: false, code: editorCode()) { _ in }))
             },
             // 输入框里带着两个待发的附件（一张图、一个文件）：缩略图一排在文字上面，文字从卡片左边开始。
-            UICatalogEntry("控制台/输入框_带附件", source: "uTerm/Features/Console/Views/ConsoleChatView.swift",
+            UICatalogEntry("Bot/输入框_带附件", source: "uTerm/Features/Console/Views/ConsoleChatView.swift",
                            symbol: "ConsolePendingAttachmentTile", size: CGSize(width: 760, height: 420)) { stage in
                 let s = try stage.session()
                 let fixture = try ConsoleCatalogFixture()
                 let hub = try XCTUnwrap(fixture.selected.flatMap { fixture.runtime.hub(for: $0) })
                 let files = try ConsoleCatalogFixture.pendingFiles()
-                return UICatalogRender(s.wrap(ConsoleChatView(hub: hub, isRunning: true, onShowTerminal: {},
+                return UICatalogRender(s.wrap(ConsoleChatView(hub: hub,
                                                               catalogPendingFiles: files)),
                                        cleanup: { fixture.cleanup() })
             },
             // 计划卡片的「其他」就地展开成输入框：一项带选项（写了字），一项不带（空着）。
-            UICatalogEntry("控制台/计划卡片_自己写答复", source: "uTerm/Features/Console/Views/ConsoleCardViews.swift",
+            UICatalogEntry("Bot/计划卡片_自己写答复", source: "uTerm/Features/Console/Views/ConsoleCardViews.swift",
                            symbol: "ConsoleAnswerField", size: CGSize(width: 760, height: 1180)) { stage in
                 let s = try stage.session()
                 let fixture = try ConsoleCatalogFixture()
@@ -73,12 +81,12 @@ extension UICatalog {
                 feed.planAnswers.text(choice).wrappedValue = "先加分页，导出接口下个版本再改。"
                 feed.planAnswers.open(.init(itemID: card, key: "pr#123"))
                 feed.planAnswers.open(choice)
-                return UICatalogRender(s.wrap(ConsoleChatView(hub: hub, isRunning: true, onShowTerminal: {}, chatFeed: feed)
+                return UICatalogRender(s.wrap(ConsoleChatView(hub: hub, chatFeed: feed)
                     .background(UD.bg)),
                                        cleanup: { fixture.cleanup() })
             },
-            // 一个控制台都没有：只有一行「控制台 ＋」。
-            UICatalogEntry("Code 窗口/控制台_空", source: src, symbol: "ConsoleCodeSidebarSection", size: size) { stage in
+            // 一个 bot 都没有：侧栏顶上没有这一组。
+            UICatalogEntry("Code 窗口/bot_空", source: src, symbol: "BotSidebarSection", size: size) { stage in
                 try await localCodeTabRender(stage, .init(selects: false))
             },
         ]
@@ -87,10 +95,10 @@ extension UICatalog {
 
 @MainActor
 final class ConsoleCatalogFixture {
-    let store: ConsoleProfileStore
-    let runtime: ConsoleRuntime
+    let store: BotStore
+    let runtime: BotRuntime
     let selected: UUID?
-    var consoles: CodeTabConsoles { CodeTabConsoles(store: store, runtime: runtime) }
+    var bots: CodeTabBots { CodeTabBots(store: store, runtime: runtime) }
     private let suite = "ui-catalog-console-\(UUID().uuidString)"
     private let directory = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
         .appending(path: "ui-catalog-console-\(UUID().uuidString.prefix(6))", directoryHint: .isDirectory)
@@ -98,19 +106,21 @@ final class ConsoleCatalogFixture {
     /// `trailingReplies`：卡片后面再接几轮问答（把卡片顶到视口上面）。
     init(empty: Bool = false, trailingReplies: Int = 0) throws {
         let defaults = UserDefaults(suiteName: suite)!
-        store = ConsoleProfileStore(defaults: defaults)
+        store = BotStore(defaults: defaults)
         let base = directory
-        runtime = ConsoleRuntime(store: store, makeHub: { id in
+        runtime = BotRuntime(store: store, environment: .fake(), makeHub: { id in
             ConsoleChatHub(consoleID: id, storage: ConsoleChatStorage(directory: base.appending(path: id.uuidString)))
         })
         guard !empty else {
             selected = nil
             return
         }
-        let acme = ConsoleProfile(name: "acme-api", directory: "/Users/demo/Workspace/acme-api",
+        let acme = BotProfile(name: "acme-api", directory: "/Users/demo/Workspace/acme-api",
                                   startPrompt: "/triage")
         store.upsert(acme)
-        store.upsert(ConsoleProfile(name: "uTerm", directory: "/Users/demo/Workspace/uTerm"))
+        let other = BotProfile(name: "uTerm", directory: "/Users/demo/Workspace/uTerm", tool: .codex)
+        store.upsert(other)
+        runtime.catalogStates = [acme.id: .stopped, other.id: .running]
         selected = acme.id
         let hub = runtime.hub(for: acme.id)!
         try fill(hub)
@@ -123,8 +133,7 @@ final class ConsoleCatalogFixture {
     }
 
     private func fill(_ hub: ConsoleChatHub) throws {
-        hub.note("控制台已启动：acme-api")
-        hub.hello(ConsoleBridgeHello(version: "2", transport: "uterm", digest: ConsoleRuntime.bundledBridgeDigest))
+        hub.isConnected = true
         try hub.send(text: "今天有什么要我处理的？顺便看看这个报错截图。", files: [("error.png", Self.samplePNG)])
         try hub.post(ConsolePost(kind: ConsoleWire.PostKind.reply, text: """
             截图里是 **1.4.2** 的旧问题，1.4.3 已经修了（`issue#96`）。
@@ -158,21 +167,15 @@ final class ConsoleCatalogFixture {
         try hub.post(ConsolePost(kind: ConsoleWire.PostKind.cardUpdate, update: ConsoleCardUpdate(
             planID: plan.planID, itemKey: "issue#118", status: ConsoleWire.ItemStatus.executed,
             note: "已回复 https://github.com/example/acme-api/issues/118#issuecomment-1")), files: [])
-        try hub.post(ConsolePost(kind: ConsoleWire.PostKind.permissionRequest, permission: ConsolePermissionRequest(
-            requestID: "abcde", toolName: "Bash", description: "Merge PR #123",
-            inputPreview: "gh pr merge 123 --squash")), files: [])
+        hub.postPermission(ConsolePermissionRequest(requestID: "abcde", toolName: "Bash", description: "Merge PR #123",
+                                                    inputPreview: "gh pr merge 123 --squash"))
     }
 
-    /// 选中的控制台显示成「运行中」：一个接着 `MockBackend` 的假终端；排着的消息当作 Claude 都取走了。
-    func markRunning() async throws {
+    /// 选中的显示成待命，排着的消息都交出去了。
+    func markRunning() {
         guard let selected, let hub = runtime.hub(for: selected) else { return }
-        let pane = LocalShellPane(ordinal: 1, directory: "/Users/demo/Workspace/acme-api",
-                                  namespace: ConsoleRuntime.consoleNamespace)
-        pane.session.attentionSink = { _ in }
-        await pane.session.connect(using: MockBackend())
-        runtime.instances[selected] = ConsoleRuntime.Instance(profileID: selected, pane: pane, startedAt: Date())
-        let pending = await hub.poll(cursor: 0, waitSeconds: 0)
-        _ = await hub.poll(cursor: pending.cursor, waitSeconds: 0)
+        hub.complete(hub.pendingEvents)
+        runtime.catalogStates[selected] = .running
     }
 
     func cleanup() {

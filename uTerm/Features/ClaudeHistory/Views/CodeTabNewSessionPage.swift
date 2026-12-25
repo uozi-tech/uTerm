@@ -57,13 +57,13 @@ struct CodeTabNewSessionPage: View {
                     .padding(.top, 8)
             }
             // 本机的 Code 标签页：也能在这里开一个控制台（常驻的 Claude，聊天与审批），和新会话同在「＋」后面。
-            if code.allowsConsoles {
-                Button { code.newConsole() } label: {
+            if code.allowsBots {
+                Button { code.newBot() } label: {
                     VStack(spacing: 2) {
-                        Text("新建控制台…")
+                        Text("新建 bot…")
                             .font(.system(size: 12, weight: .medium))
                             .foregroundStyle(UD.accentInk)
-                        Text("常驻一个 Claude Code，在这里聊天、批准它的计划")
+                        Text("长期留着同一个会话，能派任务给别的模型")
                             .font(.caption)
                             .foregroundStyle(UD.text3)
                     }

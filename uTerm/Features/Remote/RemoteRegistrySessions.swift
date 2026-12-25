@@ -48,20 +48,16 @@ final class RemoteRegistrySessions: RemoteHostSessions {
         registry.codeTabs()
     }
 
-    /// Mac 上的控制台（66 号消息）。App 启动时接上（`ConsoleRemote.catalog`，带「允许打开本机终端」的门禁）；没接上
+    /// Mac 上的 bot（66 号消息）。App 启动时接上（`ConsoleRemote.catalog`，带「允许打开本机终端」的门禁）；没接上
     /// （测试宿主）为 nil，不发 66。
     static var consoleCatalog: (@MainActor () -> [RemoteConsoleInfo])?
-
-    /// 控制台的 shell（`RemoteConsoleInfo.terminal`）：不在 `registry` 里（不进会话列表，接管全部终端时不带走），
-    /// 设备在控制台里看终端时按 id 在这里找。App 启动时接上（`ConsoleRemote.terminalSession`，同列表的门禁）。
-    static var consoleTerminal: (@MainActor (UUID) -> TerminalSession?)?
 
     func consoles() -> [RemoteConsoleInfo]? {
         Self.consoleCatalog?()
     }
 
     func attach(_ request: RemoteHostAttachRequest) async -> Result<any RemoteHostTerminalAttachment, RemoteHostAttachError> {
-        guard let session = registry.session(for: request.sessionID) ?? Self.consoleTerminal?(request.sessionID),
+        guard let session = registry.session(for: request.sessionID),
               session.connectionState == .connected else {
             return .failure(.unavailable)
         }
@@ -98,7 +94,7 @@ final class RemoteRegistrySessions: RemoteHostSessions {
         observeConsoles(generation, last: consoles())
     }
 
-    /// 控制台：状态、聊天的版本号、等着用户的项、用过的会话变了就报。
+    /// bot：状态、聊天的版本号、等着用户的项、用过的会话变了就报。
     private func observeConsoles(_ generation: Int, last: [RemoteConsoleInfo]?) {
         guard Self.consoleCatalog != nil else { return }
         withObservationTracking {

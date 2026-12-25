@@ -20,7 +20,7 @@ final class ConsoleDropLayerTests: XCTestCase {
 
         let hub = ConsoleChatHub(consoleID: UUID(),
                                  storage: ConsoleChatStorage(directory: directory.appendingPathComponent("chat")))
-        let (window, host) = T.host(ConsoleChatView(hub: hub, isRunning: true, onShowTerminal: {}),
+        let (window, host) = T.host(ConsoleChatView(hub: hub),
                                     size: NSSize(width: 760, height: 520))
         defer { T.close(window) }
 

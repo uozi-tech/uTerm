@@ -23,9 +23,9 @@ struct NewWelcomeWindowCommands: Commands {
             }
 
             Divider()
-            // 控制台在这台 Mac 的 Code 窗口里（侧栏顶上一组）。
-            Button("打开控制台") {
-                CodeWindowRouter.shared.showConsole()
+            // bot 在这台 Mac 的 Code 窗口里（侧栏顶上一组）。
+            Button("打开 bot") {
+                CodeWindowRouter.shared.showBot()
             }
             .keyboardShortcut("k", modifiers: [.command, .option])
         }

@@ -17,18 +17,17 @@ final class RemoteConsoleTests: XCTestCase {
 
     override func tearDown() async throws {
         RemoteRegistrySessions.consoleCatalog = nil
-        RemoteRegistrySessions.consoleTerminal = nil
         UserDefaults().removePersistentDomain(forName: suite)
         try? FileManager.default.removeItem(at: directory)
     }
 
-    private func fixture() -> (ConsoleProfileStore, ConsoleRuntime, ConsoleProfile) {
-        let store = ConsoleProfileStore(defaults: UserDefaults(suiteName: suite)!)
+    private func fixture() -> (BotStore, BotRuntime, BotProfile) {
+        let store = BotStore(defaults: UserDefaults(suiteName: suite)!)
         let base = directory!
-        let runtime = ConsoleRuntime(store: store, makeHub: { id in
+        let runtime = BotRuntime(store: store, environment: .fake(), makeHub: { id in
             ConsoleChatHub(consoleID: id, storage: ConsoleChatStorage(directory: base.appending(path: id.uuidString)))
         })
-        let profile = ConsoleProfile(name: "nginx-ui", directory: "/srv/nginx-ui", startPrompt: "/triage")
+        let profile = BotProfile(name: "nginx-ui", directory: "/srv/nginx-ui", startPrompt: "/triage")
         store.upsert(profile)
         return (store, runtime, profile)
     }
@@ -93,8 +92,7 @@ final class RemoteConsoleTests: XCTestCase {
         let plan = ConsolePlanCard(planID: "P1", title: "nginx-ui：2 项待批准", items: [
             ConsolePlanItem(key: "pr#1", summary: "合并"), ConsolePlanItem(key: "pr#2", summary: "合并")])
         let card = try XCTUnwrap(try hub.post(ConsolePost(kind: ConsoleWire.PostKind.planCard, plan: plan), files: []))
-        _ = try hub.post(ConsolePost(kind: ConsoleWire.PostKind.permissionRequest, permission: ConsolePermissionRequest(
-            requestID: "abcde", toolName: "Bash", description: "Merge PR #1")), files: [])
+        hub.postPermission(ConsolePermissionRequest(requestID: "abcde", toolName: "Bash", description: "Merge PR #1"))
         var info = try XCTUnwrap(ConsoleRemote.catalog(store: store, runtime: runtime, allowed: true).first)
         XCTAssertEqual(info.waiting, 3)
         XCTAssertEqual(info.attention?.kind, "permission")
@@ -105,44 +103,17 @@ final class RemoteConsoleTests: XCTestCase {
         info = try XCTUnwrap(ConsoleRemote.catalog(store: store, runtime: runtime, allowed: true).first)
         XCTAssertEqual(info.waiting, 2)
         XCTAssertEqual(info.attention?.seq, seq, "卡片状态变了不算新的一件事（不再发一次通知）")
-        XCTAssertNil(info.bridgeOutdated, "没连桥接时不报过期")
 
-        hub.hello(ConsoleBridgeHello(version: "1", transport: "uterm"))
+        // 旧版设备靠这几样判断：没有终端、没有「旧桥接」。新版多出称呼与在不在忙。
+        XCTAssertNil(info.terminal)
+        XCTAssertNil(info.bridgeOutdated)
+        XCTAssertNil(info.terminalAwaitingClaude)
+        XCTAssertEqual(info.agent, "Claude")
+        XCTAssertNil(info.working)
+        hub.isWorking = true
         info = try XCTUnwrap(ConsoleRemote.catalog(store: store, runtime: runtime, allowed: true).first)
-        XCTAssertEqual(info.bridgeOutdated, true, "跑着旧桥接：推给手机")
-        let roundTripped = try RemoteJSON.decode(RemoteConsoleInfo.self, from: RemoteJSON.encode(info))
-        XCTAssertEqual(roundTripped.bridgeOutdated, true)
-
-        hub.hello(ConsoleBridgeHello(version: "2", transport: "uterm", digest: ConsoleRuntime.bundledBridgeDigest))
-        info = try XCTUnwrap(ConsoleRemote.catalog(store: store, runtime: runtime, allowed: true).first)
-        XCTAssertNil(info.bridgeOutdated, "换上当前包里的桥接：不再报过期")
+        XCTAssertEqual(try RemoteJSON.decode(RemoteConsoleInfo.self, from: RemoteJSON.encode(info)).working, true)
         XCTAssertEqual(ConsoleRemote.catalog(store: store, runtime: runtime, allowed: false), [], "没打开「允许打开本机终端」：不报")
-    }
-
-    /// 2026-12-04 用户报：手机上点「重新启动」后不跳到终端。停止 / 重新启动把控制台的 shell 收掉时，报给设备的
-    /// 「Claude 连着聊天」要当场变成没连上（原来旧桥接最后一次联系后的 75 秒里一直报连着，手机据此不开终端）；
-    /// 新起的 Claude 的桥接 hello 之后才再报连着。
-    func test_catalog_reports_claude_disconnected_as_soon_as_the_console_shell_is_torn_down() throws {
-        let (store, runtime, profile) = fixture()
-        let hub = try XCTUnwrap(runtime.hub(for: profile.id))
-        runtime.adoptInstanceForTesting(profile.id)
-        hub.hello(ConsoleBridgeHello(version: "1", transport: "uterm"))
-        var info = try XCTUnwrap(ConsoleRemote.catalog(store: store, runtime: runtime, allowed: true).first)
-        XCTAssertTrue(info.connected)
-        XCTAssertEqual(info.bridgeOutdated, true)
-
-        runtime.stop(profile.id)
-        info = try XCTUnwrap(ConsoleRemote.catalog(store: store, runtime: runtime, allowed: true).first)
-        XCTAssertFalse(info.connected, "shell 收掉了：旧桥接不再算连着")
-        XCTAssertNil(info.bridgeOutdated, "「还在运行旧版桥接」的提示也收掉")
-
-        // 重新启动后新的 shell 起来、Claude 还在终端里等确认：设备据此打开终端。
-        info.state = RemoteConsoleState.running.rawValue
-        info.terminal = UUID()
-        XCTAssertEqual(info.terminalAwaitingClaude, info.terminal)
-
-        hub.hello(ConsoleBridgeHello(version: "2", transport: "uterm", digest: ConsoleRuntime.bundledBridgeDigest))
-        XCTAssertTrue(try XCTUnwrap(ConsoleRemote.catalog(store: store, runtime: runtime, allowed: true).first).connected)
     }
 
     /// 多选的一项：设备带着选项按下去；还不认选项的旧手机只会发「批准」，Mac 不收、告诉它去更新（否则 Claude 收到一个
@@ -267,8 +238,8 @@ final class RemoteConsoleTests: XCTestCase {
     func test_catalog_carries_the_console_session_ids() throws {
         let (store, runtime, profile) = fixture()
         let hub = try XCTUnwrap(runtime.hub(for: profile.id))
-        hub.hello(ConsoleBridgeHello(version: "1", transport: "uterm", session: "console-s1"))
-        hub.hello(ConsoleBridgeHello(version: "1", transport: "uterm", session: "console-s2"))  // `/clear` 换了一个
+        hub.opened(session: "console-s1")
+        hub.opened(session: "console-s2")  // `/clear` 换了一个
         let info = try XCTUnwrap(ConsoleRemote.catalog(store: store, runtime: runtime, allowed: true).first)
         XCTAssertEqual(info.sessionIDs, ["console-s1", "console-s2"])
         XCTAssertEqual([info].sessionIDs, ["console-s1", "console-s2"])
@@ -284,7 +255,7 @@ final class RemoteConsoleTests: XCTestCase {
     /// 设备上的历史列表按控制台的会话 ID 藏掉那几行（iOS 的 Code 标签页照 `consoles.sessionIDs` 设 `hiddenSessionIDs`）。
     func test_history_list_hides_the_sessions_a_console_used() async throws {
         let (store, runtime, profile) = fixture()
-        runtime.hub(for: profile.id)?.hello(ConsoleBridgeHello(version: "1", session: "console-s1"))
+        runtime.hub(for: profile.id)?.opened(session: "console-s1")
         let consoles = ConsoleRemote.catalog(store: store, runtime: runtime, allowed: true)
         AgentHistoryListCache.shared.removeAll()
         defer { AgentHistoryListCache.shared.removeAll() }
@@ -299,45 +270,6 @@ final class RemoteConsoleTests: XCTestCase {
         _ = await waitUntil { !history.hasMore && !history.isListing && history.visibleFiles.count == 2 }
         history.hiddenSessionIDs = consoles.sessionIDs
         XCTAssertEqual(history.visibleFiles.map(\.sessionID), ["mine"], "控制台的会话不在列表里重复")
-    }
-
-    /// 设备在控制台里看终端：控制台的 shell 不在会话列表里（接管全部终端时不带走），按列表里报的 `terminal` 照样接得进去；
-    /// 门禁关了（钩子回 nil）就接不进。这之前的 Mac 不发这个键，设备上解出来是 nil、不出「终端」开关。
-    func test_console_terminal_attaches_outside_the_session_list() async throws {
-        let legacy = #"{"id":"\#(UUID().uuidString)","name":"a","directory":"/","state":"running","connected":true,"revision":1,"waiting":0}"#
-        XCTAssertNil(try JSONDecoder().decode(RemoteConsoleInfo.self, from: Data(legacy.utf8)).terminal)
-
-        let session = TerminalSession()
-        await session.connect(using: MockBackend())
-        let shell = UUID()
-        var allowed = true
-        RemoteRegistrySessions.consoleTerminal = { id in allowed && id == shell ? session : nil }
-        let server = RemoteHostServer(registry: TerminalSessionRegistry(),
-                                      identity: RemoteIdentityStore(role: .controllers, storage: RemoteMemoryStorage()),
-                                      localName: "测试 Mac", localID: UUID(), advertises: false)
-        server.start()
-        defer {
-            server.stop()
-            session.dispose()
-        }
-        _ = await waitUntil { server.port != nil }
-        let client = RemoteMacClient(macName: "测试 Mac",
-                                     endpoint: .hostPort(host: "127.0.0.1", port: NWEndpoint.Port(rawValue: try XCTUnwrap(server.port))!),
-                                     identity: RemoteIdentityStore(role: .hosts, storage: RemoteMemoryStorage()))
-        let connecting = Task { await client.connect() }
-        _ = await waitUntil { !server.pairingRequests.isEmpty }
-        server.approvePairing(try XCTUnwrap(server.pairingRequests.first?.id))
-        await connecting.value
-        XCTAssertTrue(server.sessionInfos().isEmpty, "控制台的 shell 不进会话列表")
-
-        let sink = RemoteChannelSink(onOutput: { _ in }, onClosed: { _, _ in })
-        _ = try await client.attach(sessionID: shell, size: RemoteGridSize(cols: 80, rows: 24), sink: sink)
-
-        allowed = false
-        do {
-            _ = try await client.attach(sessionID: shell, size: RemoteGridSize(cols: 80, rows: 24), sink: sink)
-            XCTFail("门禁关了不该接得进")
-        } catch {}
     }
 
     /// 真的客户端对真的服务端：设备收到列表、取聊天、发消息、按卡片、答权限；没打开门禁时请求被拒、连接不断。
@@ -370,7 +302,7 @@ final class RemoteConsoleTests: XCTestCase {
         let listed = await waitUntil { client.consoles?.first?.id == profile.id }
         XCTAssertTrue(listed, "列表推到了设备")
         XCTAssertEqual(client.consoles?.first?.waiting, 1)
-        hub.hello(ConsoleBridgeHello(version: "1", transport: "uterm", session: "console-s1"))
+        hub.opened(session: "console-s1")
         let sessions = await waitUntil { client.consoles?.first?.sessionIDs == ["console-s1"] }
         XCTAssertTrue(sessions, "控制台换了会话：列表重推，设备拿到会话 ID（用来在历史列表里藏掉）")
 

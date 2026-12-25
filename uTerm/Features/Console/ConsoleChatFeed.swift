@@ -61,6 +61,8 @@ final class ConsoleChatFeed: AgentTranscriptChatFeed {
     private let source: () -> [ConsoleChatItem]
     /// 前面还有没同步过来的（iOS 只同步最近一页）：最上面一行「更早的记录在 Mac 上看」。
     private let hasEarlier: () -> Bool
+    /// 对面是谁。
+    private let agent: () -> String
     /// 平台给的：一个槽里画什么（第二个参数是那一条消息，来自载进来的那几条）。
     @ObservationIgnored var slotView: ((Slot, ConsoleChatItem) -> AnyView)?
     /// 长按你的消息那个气泡时菜单里的项（iOS：拷贝文字 / 编辑 / 撤回）；给了它，气泡就是可点的框。
@@ -82,8 +84,10 @@ final class ConsoleChatFeed: AgentTranscriptChatFeed {
     /// 视口里看得见的几条（宿主报的可见范围换成消息编号）：「待你处理 ↑」只读它。
     let visibleRows = ConsoleVisibleRows()
 
-    init(items: @escaping () -> [ConsoleChatItem], hasEarlier: @escaping () -> Bool = { false }) {
+    init(items: @escaping () -> [ConsoleChatItem], hasEarlier: @escaping () -> Bool = { false },
+         agent: @escaping () -> String = { ConsoleCopy.defaultAgent }) {
         source = items
+        self.agent = agent
         self.hasEarlier = hasEarlier
         lastSeenID = items().last?.id
     }
@@ -111,7 +115,7 @@ final class ConsoleChatFeed: AgentTranscriptChatFeed {
                 items += cached.items
                 continue
             }
-            let fresh = Self.items(of: message, statusShowsTime: statusShowsTime)
+            let fresh = Self.items(of: message, statusShowsTime: statusShowsTime, agent: agent())
             cache[message.id] = (message, fresh, (cache[message.id]?.revision ?? 0) + 1)
             items += fresh
         }
@@ -123,7 +127,8 @@ final class ConsoleChatFeed: AgentTranscriptChatFeed {
     }
 
     /// 一条消息换成的条目（见类型的说明）。
-    static func items(of message: ConsoleChatItem, statusShowsTime: Bool) -> [AgentTranscriptItem] {
+    static func items(of message: ConsoleChatItem, statusShowsTime: Bool,
+                      agent: String = ConsoleCopy.defaultAgent) -> [AgentTranscriptItem] {
         let id = message.id
         let time = message.date.formatted(date: .omitted, time: .shortened)
         func slot(_ slot: Slot) -> AgentTranscriptItem { AgentTranscriptItem(id: entryID(id, slot.id), kind: .slot(slot.id)) }
@@ -151,8 +156,8 @@ final class ConsoleChatFeed: AgentTranscriptChatFeed {
                 items.append(slot(.footer(id)))
             } else {
                 let notify = message.kind == .notify
-                let speaker = notify ? String(localized: "Claude 提醒", comment: "控制台聊天：主动提醒的标签")
-                                     : String(localized: "Claude", comment: "控制台聊天：回复者")
+                let speaker = notify ? String(localized: "\(agent) 提醒", comment: "控制台聊天：主动提醒的标签")
+                                     : agent
                 items.append(AgentTranscriptItem(id: entryID(id, "speaker"), kind: .speaker(.init(
                     text: speaker + "  " + time, symbol: notify ? "bell" : "sparkles"))))
                 if !message.text.isEmpty {

@@ -117,6 +117,8 @@ final class DefaultsKeyTests: XCTestCase {
         (DefaultsKey.mobileCodeLastDevice, "mobile.codeLastDevice"),
         (DefaultsKey.mobileTakenOverMacs, "mobile.takenOverMacs"),
         (DefaultsKey.consoleProfiles, "console.profiles"),
+        (DefaultsKey.botProfiles, "bot.profiles"),
+        (DefaultsKey.botMigratedConsoles, "bot.migratedConsoles"),
         (DefaultsKey.fileBrowserSortKey, "fileBrowser.sortKey"),
         (DefaultsKey.fileBrowserSortAscending, "fileBrowser.sortAscending"),
         (DefaultsKey.fileBrowserFoldersFirst, "fileBrowser.foldersFirst"),

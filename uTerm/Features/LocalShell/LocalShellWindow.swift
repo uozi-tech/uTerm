@@ -60,8 +60,7 @@ final class LocalShellPane: Identifiable {
     /// 文件标签：⌘ 点的 Markdown、程序请求预览的文件，在终端旁边打开、能改、自动保存（同 SSH 终端窗口的文件标签）。
     /// 不是 shell；文档归窗口的 `FilePreviewModel`，最后一个引用它的标签关掉时由窗口放掉。
     let fileBuffer: FileBuffer?
-    /// 会话放在 holder 的哪个命名空间。缺省是本机终端的那个（重启时 `LocalShellRestorer` 接回）；控制台
-    ///（`ConsoleRuntime`）用自己的，免得被当成普通标签开进窗口。
+    /// 会话放在 holder 的哪个命名空间。缺省是本机终端的那个（重启时 `LocalShellRestorer` 接回）。
     let namespace: String
 
     /// `cd` 没有事件可等，只能隔一阵问一次。只是一次系统调用，开销可以忽略；短暂路过的目录也不会被记进最近列表。
@@ -666,9 +665,9 @@ final class LocalShellWindowModel {
     }
 
     private func showFilePanes(of session: UUID?, in code: CodeTabModel, codePane: UUID) {
-        // 控制台不在 `runs` 里：删掉了才算没了。
-        let consoles = CodeTabConsoles.live.store
-        let released = filePaneOwners.show(session, isAlive: { code.hasRun($0) || consoles.profile($0) != nil },
+        // bot 不在 `runs` 里：删掉了才算没了。
+        let bots = CodeTabBots.live.store
+        let released = filePaneOwners.show(session, isAlive: { code.hasRun($0) || bots.profile($0) != nil },
                                            codePane: codePane, in: tabs)
         releaseFilePanes(released, savingFirst: true)
     }
@@ -879,8 +878,8 @@ struct LocalShellTerminalArea: View {
             terminal: { terminal, ended in codeTabTerminal(terminal, ended: ended, code: code, background: background) },
             onMoveToTab: { runID in model.moveCodeRunToTab(runID, fromCodeTab: tabID) },
             onEndRun: { runID in TerminalCloseGuard.requestEndSession(runID, in: code) { ($0 as? LocalShellPane)?.session } },
-            consoles: .live)
-        // 控制台里点的 Markdown、图片（附件、消息里的路径）开在 Code 旁边（`ConsoleFileOpening`）。
+            bots: .live)
+        // bot 的聊天里点的 Markdown、图片（附件、消息里的路径）开在 Code 旁边（`ConsoleFileOpening`）。
         .environment(\.consoleOpenFile, ConsoleFileOpener { path in Task { await model.openFile(path, besidePane: tabID) } })
         // 旁边开着的文件跟着右边显示的会话换，不跨会话。
         .onChange(of: code.displayedSessionID, initial: true) { _, _ in

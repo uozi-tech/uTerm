@@ -4,14 +4,12 @@ import UAppKitBridge
 import UDesignKit
 import UniformTypeIdentifiers
 
-/// 控制台的聊天：上面是记录（消息、计划卡片、权限确认），下面是输入框（能带附件）。
+/// bot 的聊天：上面是记录（消息、计划卡片、权限确认），下面是输入框（能带附件）。
 struct ConsoleChatView: View {
     let hub: ConsoleChatHub
-    let isRunning: Bool
-    let onShowTerminal: () -> Void
-    /// 桥接过期横幅上的「重新启动」。
-    var onRestart: (() -> Void)? = nil
-    /// 控制台的工作目录：消息里的相对路径按它解析（`ConsoleLinkOpener`）。
+    /// 用户停掉了：说一声排着几条。
+    var isStopped = false
+    /// 工作目录：消息里的相对路径按它解析（`ConsoleLinkOpener`）。
     var directory: String? = nil
     /// 画廊 / 测试用：一出来输入框里就带着这些待发的附件。App 里恒为空。
     var catalogPendingFiles: [URL] = []
@@ -52,26 +50,9 @@ struct ConsoleChatView: View {
     // MARK: 顶部提示
 
     @ViewBuilder private var banner: some View {
-        if isRunning, !hub.isBridgeConnected {
-            ConsoleBanner(
-                systemImage: "hourglass",
-                text: String(localized: "正在等 Claude 连上聊天。第一次启动时终端里会问是否加载开发中的 channel，请在终端里确认。",
-                             comment: "控制台：桥接还没连上"),
-                actionTitle: String(localized: "显示终端"), action: onShowTerminal)
-        } else if isRunning, hub.isBridgeOutdated {
-            ConsoleBanner(
-                systemImage: "arrow.triangle.2.circlepath",
-                tint: UD.warning,
-                text: String(localized: "桥接已更新，这个控制台还在运行旧版。重新启动控制台生效，或在终端里用 /mcp 重连以保留对话。",
-                             comment: "控制台：App 升级后正在跑的桥接脚本还是旧的"),
-                actionTitle: onRestart == nil ? nil : String(localized: "重新启动"),
-                action: { onRestart?() })
-        } else if !isRunning, hub.undeliveredCount > 0 {
-            ConsoleBanner(
-                systemImage: "tray.full",
-                text: String(localized: "\(hub.undeliveredCount) 条消息排队中，控制台启动后交给 Claude",
-                             comment: "控制台：桥接不在时排着的消息"),
-                actionTitle: nil, action: {})
+        if isStopped, hub.undeliveredCount > 0 {
+            ConsoleBanner(systemImage: "tray.full",
+                          text: String(localized: "\(hub.undeliveredCount) 条消息排着，启动后再交", comment: "Bot 聊天：没在运行时排着的消息"))
         }
     }
 
@@ -89,7 +70,7 @@ struct ConsoleChatView: View {
             }
             UDAgentComposer(
                 text: $draft,
-                placeholder: String(localized: "给 Claude 发消息…", comment: "控制台聊天输入框的占位"),
+                placeholder: String(localized: "给 \(hub.agentName) 发消息…", comment: "Code 会话输入框的占位；参数是 Claude Code / Codex"),
                 minLines: 2,
                 fontSize: Self.textSize,
                 canSend: canSend && !isSending,
@@ -298,7 +279,7 @@ private struct ConsoleTranscript: View {
     let chatControl: AgentTranscriptMetalControl?
 
     @State private var feeds = ChatFeedCache { (hub: ConsoleChatHub) in
-        ConsoleChatFeed(items: { [weak hub] in hub?.items ?? [] })
+        ConsoleChatFeed(items: { [weak hub] in hub?.items ?? [] }, agent: { [weak hub] in hub?.agentName ?? ConsoleCopy.defaultAgent })
     }
     @State private var control = AgentTranscriptMetalControl()
     /// 正在改的那一条。编辑的单子挂在这里，不挂在它那一行上：那一行滚远了会拆掉、换给别的消息用。
@@ -321,7 +302,7 @@ private struct ConsoleTranscript: View {
         // 消息里的网址、文件路径都能点（`MarkdownAutolink` 写成链接）：路径按控制台的目录解析，交给本机打开（`ConsoleLinkOpener`）。
         .environment(\.openURL, OpenURLAction { url in ConsoleLinkOpener.open(url, directory: directory, inApp: openFile) })
         .sheet(item: $editing) { item in
-            ConsoleMessageEditor(current: item.text, receipt: item.receipt) { text in
+            ConsoleMessageEditor(current: item.text, receipt: item.receipt, agent: hub.agentName) { text in
                 try? hub.edit(messageID: item.id, text: text)
             }
         }
@@ -346,7 +327,7 @@ private struct ConsoleTranscript: View {
     private var emptyState: some View {
         VStack(spacing: 8) {
             Image(systemName: "bubble.left.and.text.bubble.right").font(.system(size: 28)).foregroundStyle(UD.text4)
-            Text("在这里和控制台里的 Claude 对话").font(UD.body).foregroundStyle(UD.text2)
+            Text("在这里和 \(hub.agentName) 对话", comment: "Bot 空聊天的标题；参数是 Claude / Codex").font(UD.body).foregroundStyle(UD.text2)
             Text("计划、提醒和需要你确认的操作也会出现在这里。可以拖入图片或文件。")
                 .font(UD.caption).foregroundStyle(UD.text3).multilineTextAlignment(.center)
         }
@@ -392,12 +373,12 @@ struct ConsoleJumpPill<Label: View>: View {
 }
 
 /// 聊天上方的一行提示。
-private struct ConsoleBanner: View {
+struct ConsoleBanner: View {
     let systemImage: String
     var tint: Color = UD.text3
     let text: String
-    let actionTitle: String?
-    let action: () -> Void
+    var actionTitle: String? = nil
+    var action: () -> Void = {}
 
     var body: some View {
         HStack(spacing: 8) {
@@ -498,7 +479,8 @@ enum ConsoleChatSlots {
                         answers: ConsolePlanAnswers, edit: @escaping (ConsoleChatItem) -> Void) -> AnyView {
         switch slot {
         case .plan:
-            return AnyView(ConsolePlanCardView(item: item, hub: hub, answers: answers).padding(.vertical, 2))
+            return AnyView(ConsolePlanCardView(item: item, hub: hub, answers: answers).padding(.vertical, 2)
+                .environment(\.consoleAgent, hub.agentName))
         case .permission:
             return AnyView(ConsolePermissionView(item: item, hub: hub).padding(.vertical, 2))
         case .attachments:
@@ -531,7 +513,7 @@ private struct ConsoleUserMessageFooter: View {
         Group {
             if item.recalled == true {
                 HStack(spacing: 4) {
-                    Text(ConsoleCopy.recalled(afterRead: item.revisedAfterRead == true))
+                    Text(ConsoleCopy.recalled(afterRead: item.revisedAfterRead == true, agent: hub.agentName))
                     Text(verbatim: "·")
                     Text(item.date, style: .time)
                 }
@@ -562,14 +544,12 @@ private struct ConsoleUserMessageFooter: View {
                 // 排着的时候一直显示（不等悬停）：要不要插进这一轮、打断，正是这时候决定。
                 // 能不能按由 hub 算好写在记录上（`steerable` / `interruptible`），同手机；按下去做不成的原因记进聊天。
                 HStack(spacing: 8) {
-                    if item.attachments.isEmpty, ConsoleWire.bridgeHandlesSteering(hub.bridge?.version) {
-                        Button(ConsoleCopy.steerMessage) { perform { try hub.steer(messageID: item.id) } }
-                            .help(ConsoleCopy.steerHelp)
-                            .disabled(item.steerable == false)
-                            .opacity(item.steerable == false ? 0.4 : 1)
-                    }
+                    Button(ConsoleCopy.steerMessage) { perform { try hub.steer(messageID: item.id) } }
+                        .help(ConsoleCopy.steerHelp(agent: hub.agentName))
+                        .disabled(item.steerable == false)
+                        .opacity(item.steerable == false ? 0.4 : 1)
                     Button(ConsoleCopy.interruptMessage) { perform { try hub.interrupt(messageID: item.id) } }
-                        .help(ConsoleCopy.interruptHelp)
+                        .help(ConsoleCopy.interruptHelp(agent: hub.agentName))
                         .disabled(item.interruptible == false)
                         .opacity(item.interruptible == false ? 0.4 : 1)
                 }
@@ -579,7 +559,7 @@ private struct ConsoleUserMessageFooter: View {
             }
             if let delivery = ConsoleCopy.delivery(delivered: item.delivered, receipt: item.receipt,
                                                    steered: item.steered, leftInTerminal: item.leftInTerminal,
-                                                   dropped: item.dropped) {
+                                                   dropped: item.dropped, agent: hub.agentName) {
                 HStack(spacing: 3) {
                     Image(systemName: delivery.symbol).font(.system(size: 9.5, weight: .semibold))
                     if delivery.showsText { Text(delivery.text) }
@@ -592,7 +572,7 @@ private struct ConsoleUserMessageFooter: View {
             }
             if item.edited == true {
                 Text(ConsoleCopy.edited)
-                    .help(ConsoleCopy.editedDetail(afterRead: item.revisedAfterRead == true))
+                    .help(ConsoleCopy.editedDetail(afterRead: item.revisedAfterRead == true, agent: hub.agentName))
                 Text(verbatim: "·")
             }
             Text(item.date, style: .time)
@@ -608,6 +588,7 @@ private struct ConsoleUserMessageFooter: View {
 private struct ConsoleMessageEditor: View {
     let current: String
     let receipt: String?
+    let agent: String
     let onSubmit: (String) -> Void
     @State private var text = ""
     @Environment(\.dismiss) private var dismiss
@@ -619,7 +600,7 @@ private struct ConsoleMessageEditor: View {
                 .frame(minWidth: 520, minHeight: 200)
                 .padding(6)
                 .background(UD.inputBg, in: RoundedRectangle(cornerRadius: 8))
-            Text(ConsoleCopy.editHint(receipt: receipt))
+            Text(ConsoleCopy.editHint(receipt: receipt, agent: agent))
                 .font(UD.caption).foregroundStyle(UD.text3)
             HStack {
                 Spacer()

@@ -52,7 +52,7 @@ final class ConsolePlanCardTextTests: XCTestCase {
         for index in 12 ..< 16 {
             try hub.post(ConsolePost(kind: ConsoleWire.PostKind.reply, text: "第 \(index) 条回答。"), files: [])
         }
-        let host = NSHostingView(rootView: ConsoleChatView(hub: hub, isRunning: true, onShowTerminal: {},
+        let host = NSHostingView(rootView: ConsoleChatView(hub: hub,
                                                            directory: "/srv/app"))
         host.frame = NSRect(x: 0, y: 0, width: 760, height: 620)
         windows.append(ProbeWindow.make(contentRect: host.frame, contentView: host, placement: .transparentOnScreen))

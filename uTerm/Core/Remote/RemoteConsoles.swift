@@ -1,6 +1,6 @@
 import Foundation
 
-// 控制台（Mac 上常驻的 Claude Code，见 `docs/console-runtime.md`）经远控链路到设备上：66 号消息推控制台列表，
+// Mac 上的 bot（见 `docs/bots.md`；线格式里沿用旧名「控制台」，新旧版本的 Mac 与设备都认）经远控链路到设备上：66 号消息推控制台列表，
 // 67 / 68 号是设备的请求与 Mac 的回复（看聊天、发消息、按卡片、答权限、起停）。
 //
 // 聊天怎么同步：Mac 上每个控制台的聊天有一个只增不减的版本号（`ConsoleChatHub.revision`），每条记录记着自己最后一次
@@ -34,7 +34,11 @@ nonisolated struct RemoteConsoleInfo: Codable, Equatable, Sendable {
     /// 控制台用过的 Claude Code 会话（`ConsoleChatHub.sessionIDs`，`/clear` 一次多一个）：设备的 Code 标签页据此把它们从
     /// 历史列表里藏掉，不和最顶上的控制台重复（同 Mac 的 `AgentHistoryModel.hiddenSessionIDs`）。这之前的 Mac 不发，为 nil。
     var sessionIDs: [String]?
-    /// 控制台那个 shell 在远控里的会话 id：设备拿它像接管普通终端一样接入（`RemoteRegistrySessions.consoleTerminal`），
+    /// 跑的是谁（Claude / Codex），聊天里的称呼。旧版 Mac 不发，都是 Claude。
+    var agent: String?
+    /// 正在做一轮。旧版 Mac 不发。
+    var working: Bool?
+    /// 旧版 Mac 才有：控制台那个 shell 在远控里的会话 id：设备拿它像接管普通终端一样接入（`RemoteRegistrySessions.consoleTerminal`），
     /// 在控制台里看终端（第一次启动要在终端里确认加载开发中的 channel）。它不在会话列表里，接管全部终端时不会被带走。
     /// 没在跑、shell 没连上时为 nil；这之前的 Mac 不发，设备上就没有「终端」开关。
     var terminal: UUID? = nil
@@ -70,11 +74,12 @@ extension Sequence where Element == RemoteConsoleInfo {
 
 extension RemoteConsoleInfo.Attention {
     /// 通知副标题：这是哪一类事（Mac 的系统通知与 iOS 的本地通知同一套说法）。
-    var kindLabel: String {
-        switch kind {
+    func kindLabel(agent: String?) -> String {
+        let agent = agent ?? "Claude"
+        return switch kind {
         case "plan": String(localized: "计划待批准", comment: "控制台通知：新的计划卡片")
         case "permission": String(localized: "要你确认", comment: "控制台通知：工具权限确认")
-        default: String(localized: "Claude 提醒", comment: "控制台聊天：主动提醒的标签")
+        default: String(localized: "\(agent) 提醒", comment: "控制台聊天：主动提醒的标签")
         }
     }
 }

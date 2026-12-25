@@ -70,8 +70,8 @@ uTerm 是**原生多语言**项目：源语言简体中文（`zh-Hans`），App 
   - **往主机放东西一律先问用户（维护者定）**：任何自动往 SSH 主机写文件的行为必须走 `RemoteInstallConsentCenter`（拒绝 = 停用并清理已装组件，只读探测不用问）。
   - `uTermLiveActivity` 扩展不编 `uTerm/` 共享源码，文案由主 App 写入 `ContentState`，扩展内仅 `Text(verbatim:)`。
   - 完整机制与测试见 [`docs/host-holder.md`](docs/host-holder.md)。
-- **Code 里不进终端的会话（`agentd`）**：协议、常驻进程、派出的任务、「同一个会话只有一边在写」（`AgentSessionWriters`）见 [`docs/agent-session.md`](docs/agent-session.md)；执行程序是可选的，没有它时构建与运行都必须照常（会话在终端里跑）。
-- **控制台运行时**：见 [`docs/console-runtime.md`](docs/console-runtime.md)；终端文件预览（OSC 6975 / `uterm-open`）见 [`docs/terminal-file-preview.md`](docs/terminal-file-preview.md)。
+- **Code 里不进终端的会话（`agentd`）**：协议、常驻进程、派出的任务、「同一个会话只有一边在写」（`AgentSessionWriters`）见 [`docs/agent-session.md`](docs/agent-session.md)；执行程序是可选的，没有它时构建与运行都必须照常（会话在终端里跑；bot 没有终端里的退路，说明原因）。
+- **Bot**（长期驻留的会话，取代旧版控制台；聊天与远控那一层沿用 `Console…` 的名字）：见 [`docs/bots.md`](docs/bots.md)，旧控制台的数据只读不改；终端文件预览（OSC 6975 / `uterm-open`）见 [`docs/terminal-file-preview.md`](docs/terminal-file-preview.md)。
 
 ---
 

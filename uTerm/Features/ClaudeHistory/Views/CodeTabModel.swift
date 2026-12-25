@@ -104,8 +104,8 @@ final class CodeTabModel {
         case transcript
         /// 一个跑着的会话的终端。
         case terminal(UUID)
-        /// 一个控制台（本机 Code 标签页侧栏顶上那一组，`CodeTabConsoles`）：聊天、计划卡片，终端可在右侧打开。
-        case console(UUID)
+        /// 一个bot （本机 Code 标签页侧栏顶上那一组，`CodeTabBots`）：聊天、计划卡片，终端可在右侧打开。
+        case bot(UUID)
         /// 一个经 `agentd` 跑的会话（`CodeTabModel+Chat`），没有终端。
         case chat(UUID)
     }
@@ -125,9 +125,9 @@ final class CodeTabModel {
     }
     /// 选中的是一个还没对上记录的新会话（它在列表里没有行）。选中有记录的会话走 `AgentHistoryModel.selectedFile`。
     private(set) var selectedRunID: UUID?
-    /// 选中的控制台（只有本机的 Code 标签页有控制台）。选了别的会话、点了「＋」就清掉。
-    private(set) var selectedConsoleID: UUID?
-    /// 选中的会话（经 `agentd` 跑的，`CodeTabModel+Chat`）。和 `selectedConsoleID` 一样，选了别的就清掉。
+    /// 选中的bot （只有本机的 Code 标签页有bot ）。选了别的会话、点了「＋」就清掉。
+    private(set) var selectedBotID: UUID?
+    /// 选中的会话（经 `agentd` 跑的，`CodeTabModel+Chat`）。和 `selectedBotID` 一样，选了别的就清掉。
     var selectedChatID: UUID?
     /// 正在核对能不能续接的会话：核对要一会儿，这期间再点不重复开。
     @ObservationIgnored var preparingChats: Set<AgentSessionWriters.Key> = []
@@ -135,15 +135,17 @@ final class CodeTabModel {
     @ObservationIgnored var chatHost: CodeTabChatHost?
     /// 要弹给用户看的一句话（会话正被另一边占着）。
     var notice: String?
-    /// 这个标签页带控制台（本机的 Code 标签页）：起始页与「≡」菜单里有「新建控制台…」。
-    var allowsConsoles = false
-    /// 正在新建 / 编辑的控制台（标签页里的编辑面板开着）。新建时它还不在列表里。
-    var consoleEditor: ConsoleProfile?
+    /// 这个标签页带bot （本机的 Code 标签页）：起始页与「≡」菜单里有「新建 bot…」。
+    var allowsBots = false
+    /// 正在新建 / 编辑的bot （标签页里的编辑面板开着）。新建时它还不在列表里。
+    var botEditor: BotProfile?
+    /// bot 用过的会话 ID：它们派出的任务在 bot 下面，不在项目里出（视图从 `CodeTabBots` 同步过来）。
+    var botSessionIDs: Set<String> = []
 
-    /// 「新建控制台…」：开编辑面板，目录默认是新会话的目录。
-    func newConsole() {
+    /// 「新建 bot…」：开编辑面板，目录默认是新会话的目录。
+    func newBot() {
         let directory = newSessionDirectory ?? ""
-        consoleEditor = ConsoleProfile(name: "", directory: directory)
+        botEditor = BotProfile(name: "", directory: directory)
     }
     /// 要列表定位到哪个目录（标签页右键「历史会话…」）。
     private(set) var reveal: AgentHistoryReveal?
@@ -256,7 +258,7 @@ final class CodeTabModel {
 
     var detail: Detail {
         if let selectedChatID, chats.contains(where: { $0.id == selectedChatID }) { return .chat(selectedChatID) }
-        if let selectedConsoleID { return .console(selectedConsoleID) }
+        if let selectedBotID { return .bot(selectedBotID) }
         if let selectedRunID, let run = runs.first(where: { $0.id == selectedRunID }) {
             let showsRecord = run.showsTranscript && run.path != nil && history?.selectedFile?.path == run.path
             return showsRecord ? .transcript : .terminal(run.id)
@@ -268,15 +270,15 @@ final class CodeTabModel {
 
     /// 右边那个会话对应的跑着的终端（看终端或者切到了记录都算）。
     var displayedRun: Run? {
-        if selectedConsoleID != nil || selectedChatID != nil { return nil }
+        if selectedBotID != nil || selectedChatID != nil { return nil }
         if let selectedRunID { return runs.first { $0.id == selectedRunID } }
         guard let path = history?.selectedFile?.path else { return nil }
         return runs.first { $0.path == path }
     }
 
-    /// 右边此刻是哪个会话（跑着的会话、控制台；看着它的记录也算）。终端旁边开着的文件格按它显示：
+    /// 右边此刻是哪个会话（跑着的会话、bot ；看着它的记录也算）。终端旁边开着的文件格按它显示：
     /// 只放这个会话开的，别的会话开的收起来（`TerminalFilePaneOwners`）。
-    var displayedSessionID: UUID? { selectedConsoleID ?? selectedChatID ?? displayedRun?.id }
+    var displayedSessionID: UUID? { selectedBotID ?? selectedChatID ?? displayedRun?.id }
 
     /// 这个会话还在标签页里。
     func hasRun(_ id: UUID) -> Bool { runs.contains { $0.id == id } || chats.contains { $0.id == id } }
@@ -310,7 +312,7 @@ final class CodeTabModel {
     func selectRun(_ id: UUID) {
         guard let index = runs.firstIndex(where: { $0.id == id }) else { return }
         restoredSelection = nil
-        selectedConsoleID = nil
+        selectedBotID = nil
         selectedChatID = nil
         runs[index].showsTranscript = false
         if let file = history?.file(at: runs[index].path), isPrimaryRun(id, forPath: file.path) {
@@ -329,20 +331,20 @@ final class CodeTabModel {
         runs.first(where: { $0.path == path })?.id == id
     }
 
-    /// 侧栏顶上「控制台」那一组里点了一个：右边换成它的聊天。列表的选中清掉（之后点回原来那一行也算一次换选中），
+    /// 侧栏顶上「bot 」那一组里点了一个：右边换成它的聊天。列表的选中清掉（之后点回原来那一行也算一次换选中），
     /// 跑着的会话不受影响。窄的时候盖着的侧栏收回去。
-    func selectConsole(_ id: UUID) {
+    func selectBot(_ id: UUID) {
         restoredSelection = nil
         selectedRunID = nil
         history?.select(nil)
         selectedChatID = nil
-        selectedConsoleID = id
+        selectedBotID = id
         sidebarOverlayShown = false
     }
 
-    /// 控制台被删了：正看着它就回到起始页。
-    func consoleRemoved(_ id: UUID) {
-        if selectedConsoleID == id { selectedConsoleID = nil }
+    /// bot 被删了：正看着它就回到起始页。
+    func botRemoved(_ id: UUID) {
+        if selectedBotID == id { selectedBotID = nil }
     }
 
     /// 列表的选中变了（用户点了列表里的一行）：不再看那个没对上记录的新会话。
@@ -352,13 +354,13 @@ final class CodeTabModel {
         if let selectedRunID,
            let run = runs.first(where: { $0.id == selectedRunID }),
            run.showsTranscript, run.path == selectedPath {
-            selectedConsoleID = nil
+            selectedBotID = nil
             selectedChatID = nil
             restoredSelection = nil
             return
         }
         selectedRunID = nil
-        selectedConsoleID = nil
+        selectedBotID = nil
         selectedChatID = nil
         restoredSelection = nil
     }
@@ -408,7 +410,7 @@ final class CodeTabModel {
         if let index = runs.firstIndex(where: { $0.path == file.path }) {
             runs[index].showsTranscript = false
             selectedRunID = nil
-            selectedConsoleID = nil
+            selectedBotID = nil
             selectedChatID = nil
             history.select(file)
             return runs[index]
@@ -470,7 +472,7 @@ final class CodeTabModel {
     func showNewSessionPage() {
         restoredSelection = nil
         selectedRunID = nil
-        selectedConsoleID = nil
+        selectedBotID = nil
         selectedChatID = nil
         history?.select(nil)
         sidebarOverlayShown = false
@@ -521,7 +523,7 @@ final class CodeTabModel {
                        title: String?, key: AgentHistoryPinKey?, resumesRecord: Bool,
                        presetSessionID: String? = nil) -> Run? {
         guard !isClosed, let terminal = makeTerminal(directory) else { return nil }
-        selectedConsoleID = nil
+        selectedBotID = nil
         selectedChatID = nil
         terminal.runCodeCommand(command)
         let run = Run(terminal: terminal, tool: tool, directory: directory, startedAt: Date(), path: path,

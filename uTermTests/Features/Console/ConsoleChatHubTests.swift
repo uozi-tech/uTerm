@@ -1,10 +1,8 @@
-import Darwin
 import Foundation
-import Observation
 import XCTest
 @testable import uTerm
 
-/// 聊天的状态机：用户发、桥接取、Claude 回、卡片与权限确认的去重，加上经 `ConsoleChatService` 的整条路（含 fd）。
+/// 聊天的状态机：用户发、交给会话、会话回、卡片与权限确认的去重。
 @MainActor
 final class ConsoleChatHubTests: XCTestCase {
     private var directory: URL!
@@ -22,25 +20,37 @@ final class ConsoleChatHubTests: XCTestCase {
         ConsoleChatHub(consoleID: UUID(), storage: ConsoleChatStorage(directory: directory), now: now)
     }
 
-    // MARK: 控制台自己的 Claude 会话
+    // MARK: 用过的会话
 
-    /// 桥接在 hello 里报所在的 Claude Code 会话：记一次（重复的不记），存盘后还在，`/clear` 换的新 ID 接在后面；
-    /// 老的 chat.json 没有这个键也读得出来。Code 标签页靠它把控制台自己的会话从历史列表里藏掉。
-    func testHelloRecordsTheClaudeSessionsAndKeepsThem() throws {
+    /// 换了会话接在后面，存盘后还在；老的 chat.json 没有这个键也读得出来。Code 标签页靠它把 bot 的会话从历史列表里藏掉。
+    func testRemembersTheSessionsItUsed() throws {
         let hub = makeHub()
-        hub.hello(ConsoleBridgeHello(version: "1", transport: "uterm"))
-        XCTAssertEqual(hub.sessionIDs, [], "还没读到会话：不记")
-        hub.hello(ConsoleBridgeHello(version: "1", transport: "uterm", session: "s1"))
-        hub.hello(ConsoleBridgeHello(version: "1", transport: "uterm", session: " s1 "))
-        hub.hello(ConsoleBridgeHello(version: "1", transport: "uterm", session: "s2"))
+        for id in ["", "s1", "s1", "s2"] { hub.opened(session: id) }
         XCTAssertEqual(hub.sessionIDs, ["s1", "s2"])
-        XCTAssertEqual(hub.items.filter { $0.kind == .status }.count, 1, "再报一次 hello 不重复记「已连上」")
+        hub.opened(session: "s1")
+        XCTAssertEqual(hub.sessionIDs, ["s2", "s1"], "现在这个总在最后")
         hub.saveNow()
-        XCTAssertEqual(makeHub().sessionIDs, ["s1", "s2"], "重开之后还在")
+        XCTAssertEqual(makeHub().sessionIDs, ["s2", "s1"], "重开之后还在")
 
         let legacy = try JSONEncoder().encode(ConsoleChatArchive())
         XCTAssertFalse(String(decoding: legacy, as: UTF8.self).contains("sessionIDs"))
         XCTAssertNil(try JSONDecoder().decode(ConsoleChatArchive.self, from: Data(#"{"items":[],"inbox":{"pending":[],"nextSeq":1}}"#.utf8)).sessionIDs)
+    }
+
+    /// 同样的内容带着同一个编号再来一遍（重连、App 重启）：只放一次，清空过聊天也不再冒出来。
+    func testTheSameContentIsPostedOnce() throws {
+        let hub = makeHub()
+        let post = ConsolePost(kind: ConsoleWire.PostKind.reply, text: "好")
+        XCTAssertNotNil(try hub.post(post, key: "p1"))
+        XCTAssertNil(try hub.post(post, key: "p1"))
+        hub.note("派出任务", key: "t1")
+        hub.note("派出任务", key: "t1")
+        XCTAssertEqual(hub.items.count, 2)
+        hub.clearHistory()
+        hub.saveNow()
+        let reopened = makeHub()
+        XCTAssertNil(try reopened.post(post, key: "p1"))
+        XCTAssertTrue(reopened.items.isEmpty)
     }
 
     // MARK: 用户 → Claude
@@ -62,38 +72,29 @@ final class ConsoleChatHubTests: XCTestCase {
         XCTAssertEqual(hub.undeliveredCount, 0)
     }
 
-    /// 已读回执（桥接 2 起）：Claude 正忙时桥接攒着消息、回「排队」，交给 Claude 时回「已读」。只改用户自己的消息，
-    /// 已读不会退回排队；聊天的版本号跟着变（手机据此取到）。
-    func testReceiptsMarkMessagesQueuedThenRead() async throws {
+    /// 正忙时标「排队」，交过去标「已读」；已读不退回排队，聊天的版本号跟着变（手机据此取到）。
+    func testReceiptsMarkMessagesQueuedThenRead() throws {
         let hub = makeHub()
         try hub.send(text: "合并，然后继续修复", files: [])
         try hub.send(text: "另外看一下 #2161", files: [])
-        let first = try XCTUnwrap(hub.items.first), second = try XCTUnwrap(hub.items.last)
-        XCTAssertNil(first.receipt)
-        try hub.post(ConsolePost(kind: ConsoleWire.PostKind.reply, text: "好"), files: [])
-        let reply = try XCTUnwrap(hub.items.last)
-
+        XCTAssertNil(hub.items[0].receipt)
         let before = hub.revision
-        try hub.post(ConsolePost(kind: ConsoleWire.PostKind.receipt, receipt: ConsoleReceipt(
-            messageIDs: [first.id, second.id, reply.id, "nope"], state: ConsoleWire.Receipt.queued)), files: [])
+        hub.markQueued()
         XCTAssertGreaterThan(hub.revision, before)
-        XCTAssertEqual(hub.items.map(\.receipt), [ConsoleWire.Receipt.queued, ConsoleWire.Receipt.queued, nil])
-        XCTAssertEqual(hub.items.first?.delivered, true, "桥接回了回执就是取走了")
+        XCTAssertEqual(hub.items.map(\.receipt), [ConsoleWire.Receipt.queued, ConsoleWire.Receipt.queued])
+        XCTAssertEqual(hub.items.map(\.interruptible), [true, true])
 
-        try hub.post(ConsolePost(kind: ConsoleWire.PostKind.receipt, receipt: ConsoleReceipt(
-            messageIDs: [first.id], state: ConsoleWire.Receipt.read)), files: [])
-        try hub.post(ConsolePost(kind: ConsoleWire.PostKind.receipt, receipt: ConsoleReceipt(
-            messageIDs: [first.id], state: ConsoleWire.Receipt.queued)), files: [])
-        XCTAssertEqual(hub.items.first?.receipt, ConsoleWire.Receipt.read, "已读不退回排队")
-        try hub.post(ConsolePost(kind: ConsoleWire.PostKind.receipt, receipt: ConsoleReceipt(
-            messageIDs: [second.id], state: "seen-by-martians")), files: [])
-        XCTAssertEqual(hub.items[1].receipt, ConsoleWire.Receipt.queued, "不认识的状态不收")
+        hub.complete([hub.pendingEvents[0]])
+        hub.markQueued()
+        XCTAssertEqual(hub.items.map(\.receipt), [ConsoleWire.Receipt.read, ConsoleWire.Receipt.queued])
+        XCTAssertNil(hub.items[0].interruptible)
+        XCTAssertEqual(hub.pendingEvents.map(\.text), ["另外看一下 #2161"])
     }
 
     // MARK: 改 / 撤回自己发过的消息
 
-    /// 桥接还没拿到：在排队里当场改掉 / 拿掉，Claude 永远看不到原来的；撤回的附件跟着删。
-    func testEditAndRecallBeforeTheBridgeTakesTheMessage() async throws {
+    /// 还排着：在排队里当场改掉 / 拿掉，Claude 永远看不到原来的；撤回的附件跟着删。
+    func testEditAndRecallWhileTheMessageWaits() async throws {
         let hub = makeHub()
         try hub.send(text: "部署到 prod", files: [])
         try hub.send(text: "token 是 abc", files: [("key.txt", Data("abc".utf8))])
@@ -117,45 +118,39 @@ final class ConsoleChatHubTests: XCTestCase {
         XCTAssertEqual(polled.events.map(\.text), ["部署到 staging"], "交出去的只有改过的，撤回的不交")
     }
 
-    /// 桥接已经拿到（poll 交出去了，确认之前也算）：发 `message_revision`，Claude 看过的记下来。
-    func testEditAndRecallAfterTheBridgeTookTheMessage() async throws {
+    /// 已经交过去的：另外告诉会话改成了什么、原来是什么；还没说出去就又改了，只说最后一次。
+    func testEditAndRecallAfterItWasHandedOver() throws {
         let hub = makeHub()
-        hub.hello(ConsoleBridgeHello(version: "5", transport: "uterm"))
         try hub.send(text: "先修 #12", files: [])
         try hub.send(text: "再修 #13", files: [])
-        let first = try XCTUnwrap(hub.items.first { $0.text == "先修 #12" })
-        let second = try XCTUnwrap(hub.items.first { $0.text == "再修 #13" })
-        let taken = await hub.poll(cursor: 0, waitSeconds: 0)
-        try hub.post(ConsolePost(kind: ConsoleWire.PostKind.receipt, receipt: ConsoleReceipt(
-            messageIDs: [first.id], state: ConsoleWire.Receipt.read)), files: [])
+        let ids = hub.items.map(\.id)
+        hub.complete(hub.pendingEvents)
 
-        try hub.edit(messageID: first.id, text: "先修 #14")
-        try hub.recall(messageID: second.id)
-        let next = await hub.poll(cursor: taken.cursor, waitSeconds: 0)
-        XCTAssertEqual(next.events.map(\.kind), [ConsoleWire.EventKind.messageRevision, ConsoleWire.EventKind.messageRevision])
-        XCTAssertEqual(next.events.map(\.messageID), [first.id, second.id])
-        XCTAssertEqual(next.events.map(\.action), [ConsoleWire.MessageRevision.edit, ConsoleWire.MessageRevision.recall])
-        XCTAssertEqual(next.events.map(\.text), ["先修 #14", nil])
-        XCTAssertEqual(hub.items.first { $0.id == first.id }?.revisedAfterRead, true, "Claude 看过原来的")
-        XCTAssertNil(hub.items.first { $0.id == second.id }?.revisedAfterRead, "还在桥接手上排着：Claude 没看过")
+        try hub.edit(messageID: ids[0], text: "先修 #14")
+        try hub.recall(messageID: ids[1])
+        XCTAssertEqual(hub.pendingEvents.map(\.kind), [ConsoleWire.EventKind.messageRevision, ConsoleWire.EventKind.messageRevision])
+        XCTAssertEqual(hub.pendingEvents.map(\.messageID), ids)
+        XCTAssertEqual(hub.pendingEvents.map(\.text), ["先修 #14", nil])
+        XCTAssertEqual(hub.pendingEvents.map(\.original), ["先修 #12", "再修 #13"])
+        XCTAssertEqual(hub.items.map(\.revisedAfterRead), [true, true])
+
+        try hub.edit(messageID: ids[0], text: "先修 #15")
+        XCTAssertEqual(hub.pendingEvents.filter { $0.messageID == ids[0] }.map(\.text), ["先修 #15"])
     }
 
-    /// 旧桥接不认 `message_revision`：它拿到的消息改不了（菜单不出），还排在 App 里的照样能改。
-    func testOldBridgeCannotReviseWhatItAlreadyTook() async throws {
+    /// 正在交过去的那一会儿改不了：交出去的还是原来那段。
+    func testCannotReviseWhileHandingOver() throws {
         let hub = makeHub()
-        hub.hello(ConsoleBridgeHello(version: "4", transport: "uterm"))
         try hub.send(text: "a", files: [])
-        let taken = try XCTUnwrap(hub.items.last)
-        _ = await hub.poll(cursor: 0, waitSeconds: 0)
-        try hub.send(text: "b", files: [])
-        let queued = try XCTUnwrap(hub.items.last)
-
-        XCTAssertFalse(hub.canRevise(taken))
-        XCTAssertThrowsError(try hub.edit(messageID: taken.id, text: "c")) {
-            XCTAssertEqual($0 as? ConsoleMessageRevisionError, .bridgeTooOld)
+        let events = hub.pendingEvents
+        hub.hold(events)
+        XCTAssertFalse(hub.canRevise(hub.items[0]))
+        XCTAssertThrowsError(try hub.edit(messageID: hub.items[0].id, text: "b")) {
+            XCTAssertEqual($0 as? ConsoleMessageRevisionError, .handingOver)
         }
-        XCTAssertTrue(hub.canRevise(queued))
-        try hub.recall(messageID: queued.id)
+        hub.release(events)
+        try hub.edit(messageID: hub.items[0].id, text: "b")
+        XCTAssertEqual(hub.pendingEvents.map(\.text), ["b"])
     }
 
     /// 改出来一样 / 空的不改；Claude 的消息、系统提示不能改。
@@ -185,123 +180,6 @@ final class ConsoleChatHubTests: XCTestCase {
         XCTAssertTrue(hub.items.isEmpty)
         let result = await hub.poll(cursor: 0, waitSeconds: 0)
         XCTAssertEqual(result.events, [])
-    }
-
-    /// 挂着的 poll 在用户发消息时马上回，不等到时限。
-    func testWaitingPollWakesOnSend() async throws {
-        let hub = makeHub()
-        let started = Date()
-        async let result = hub.poll(cursor: 0, waitSeconds: 20)
-        try await Task.sleep(for: .milliseconds(100))
-        XCTAssertTrue(hub.isBridgeConnected, "挂着 poll 就算连着")
-        try hub.send(text: "ping", files: [])
-        let events = await result.events
-        XCTAssertEqual(events.map(\.text), ["ping"])
-        XCTAssertLessThan(Date().timeIntervalSince(started), 5)
-    }
-
-    func testPollTimesOutWithNoEvents() async {
-        let hub = makeHub()
-        let result = await hub.poll(cursor: 0, waitSeconds: 0.2)
-        XCTAssertEqual(result.events, [])
-        XCTAssertEqual(result.cursor, 0)
-    }
-
-    func testBridgeCountsAsDisconnectedAfterSilence() {
-        var clock = Date()
-        let hub = makeHub(now: { clock })
-        XCTAssertFalse(hub.isBridgeConnected)
-        hub.hello(ConsoleBridgeHello(version: "1"))
-        XCTAssertTrue(hub.isBridgeConnected)
-        clock = clock.addingTimeInterval(ConsoleChatHub.bridgeTimeout + 1)
-        XCTAssertFalse(hub.isBridgeConnected)
-    }
-
-    /// 2026-12-04 用户报：手机上点控制台的「重新启动」，新的 Claude 在终端里等确认，手机却不跳到终端。
-    /// 原因在 Mac 这头：旧桥接跟着 shell 一起没了，但「连着」只按最近一次联系算（75 秒内都算），重启后这段时间里
-    /// 报给手机的仍是「Claude 已连上聊天」，手机就不开终端（`RemoteConsoleInfo.terminalAwaitingClaude`）。
-    /// 控制台的 shell 被收掉时当场算断开，之后要新的桥接 hello 才再算连上。
-    func testBridgeCountsAsDisconnectedAsSoonAsTheConsoleShellEnds() async throws {
-        let expected = "0123456789abcdef"
-        let hub = ConsoleChatHub(consoleID: UUID(), storage: ConsoleChatStorage(directory: directory),
-                                 expectedBridgeDigest: expected)
-        hub.hello(ConsoleBridgeHello(version: "1", transport: "uterm"))
-        let hanging = Task { await hub.poll(cursor: 0, waitSeconds: 20) }
-        try await Task.sleep(for: .milliseconds(100))
-        XCTAssertTrue(hub.isBridgeConnected)
-        XCTAssertTrue(hub.isBridgeOutdated)
-
-        let changed = expectation(description: "读 isBridgeConnected 的收到变化")
-        withObservationTracking {
-            _ = hub.isBridgeConnected
-        } onChange: {
-            changed.fulfill()
-        }
-        hub.bridgeEnded()
-        XCTAssertFalse(hub.isBridgeConnected, "shell 收掉了：不等 75 秒")
-        XCTAssertFalse(hub.isBridgeOutdated, "「还在运行旧版桥接」的提示也跟着收掉")
-        await fulfillment(of: [changed], timeout: 1)
-
-        // 旧桥接挂着的那次 poll 回来、它死之前又问了一次、又投了一条：都不算重新连上。
-        hanging.cancel()
-        _ = await hanging.value
-        XCTAssertFalse(hub.isBridgeConnected, "旧 poll 回来不算")
-        _ = await hub.poll(cursor: 0, waitSeconds: 0)
-        XCTAssertFalse(hub.isBridgeConnected, "没 hello 过的 poll 不算")
-        let stray = Task { await hub.poll(cursor: 0, waitSeconds: 20) }
-        try await Task.sleep(for: .milliseconds(100))
-        XCTAssertFalse(hub.isBridgeConnected, "挂着的也不算")
-        try hub.post(ConsolePost(kind: ConsoleWire.PostKind.reply, text: "还在说"), files: [])
-        XCTAssertFalse(hub.isBridgeConnected)
-        let notes = hub.items.filter { $0.kind == .status }.count
-
-        // 新起的 Claude 确认完、桥接 hello：连上了，聊天里记一条。
-        hub.hello(ConsoleBridgeHello(version: "2", transport: "uterm", digest: expected))
-        XCTAssertTrue(hub.isBridgeConnected)
-        XCTAssertEqual(hub.items.filter { $0.kind == .status }.count, notes + 1, "重新连上要记「已连上聊天」")
-        let next = Task { await hub.poll(cursor: 0, waitSeconds: 20) }
-        try await Task.sleep(for: .milliseconds(100))
-        // 重启前挂着的 poll 这时才回来：不能把新桥接挂着的那一次也减掉。
-        stray.cancel()
-        _ = await stray.value
-        XCTAssertEqual(hub.waitingPolls, 1)
-        XCTAssertTrue(hub.isBridgeConnected)
-        next.cancel()
-        _ = await next.value
-        XCTAssertEqual(hub.waitingPolls, 0)
-    }
-
-    /// 正在跑的桥接不是当前 App 包里那一份（老桥接没报 digest，或摘要对不上）：连着时标过期，换上新桥接或断开后清掉。
-    func testBridgeOutdatedDetectsMissingAndMismatchedDigest() throws {
-        var clock = Date()
-        let expected = "0123456789abcdef"
-        let hub = ConsoleChatHub(consoleID: UUID(), storage: ConsoleChatStorage(directory: directory),
-                                 now: { clock }, expectedBridgeDigest: expected)
-        XCTAssertFalse(hub.isBridgeOutdated, "还没连上：不报过期")
-
-        hub.hello(ConsoleBridgeHello(version: "1", transport: "uterm"))
-        XCTAssertTrue(hub.isBridgeOutdated, "没报 digest 的旧桥接：算过期")
-
-        hub.hello(ConsoleBridgeHello(version: "2", transport: "uterm", digest: "fedcba9876543210"))
-        XCTAssertTrue(hub.isBridgeOutdated, "摘要不一致（脚本改过但控制台没重启）：算过期")
-
-        hub.hello(ConsoleBridgeHello(version: "2", transport: "uterm", digest: expected))
-        XCTAssertFalse(hub.isBridgeOutdated, "摘要一致：不再报过期")
-
-        hub.hello(ConsoleBridgeHello(version: "1", transport: "uterm"))
-        XCTAssertTrue(hub.isBridgeOutdated)
-        clock = clock.addingTimeInterval(ConsoleChatHub.bridgeTimeout + 1)
-        XCTAssertFalse(hub.isBridgeOutdated, "断开之后不报过期")
-
-        let unchecked = ConsoleChatHub(consoleID: UUID(), storage: ConsoleChatStorage(directory: directory),
-                                       expectedBridgeDigest: nil)
-        unchecked.hello(ConsoleBridgeHello(version: "1", transport: "uterm"))
-        XCTAssertFalse(unchecked.isBridgeOutdated, "包里读不到脚本时不误报")
-
-        XCTAssertEqual(ConsoleRuntime.bridgeDigest(of: Data("abc".utf8)), "ba7816bf8f01cfea",
-                       "和桥接的 hashlib.sha256(...).hexdigest()[:16] 一致")
-        let bundled = try XCTUnwrap(ConsoleRuntime.bundledBridgeDigest)
-        XCTAssertEqual(bundled.count, 16)
     }
 
     // MARK: 计划卡片
@@ -778,55 +656,42 @@ final class ConsoleChatHubTests: XCTestCase {
 
     // MARK: 权限确认
 
-    // MARK: 压缩上下文
+    // MARK: 权限确认
 
-    /// Claude 自己敲不了 /compact（2026-11-29：它只能请维护者去终端敲）。桥接的 `compact` 工具交来一行说明，
-    /// 聊天把它交给终端去敲、记一条系统提示；说明里的控制字符（敲进终端就是按键）去掉、换行折成一行。
-    func testCompactIsTypedIntoTheTerminalAsOneSafeLine() async throws {
+    func testPermissionVerdictIsSentOnce() throws {
         let hub = makeHub()
-        var typed: [String] = []
-        hub.typeCompact = { typed.append($0); return true }
-        let item = try XCTUnwrap(hub.post(ConsolePost(kind: ConsoleWire.PostKind.compact,
-                                                      text: " 保留 state.json\n pending_plan\u{1b}[2J\u{7}  "), files: []))
-        XCTAssertEqual(typed, ["保留 state.json pending_plan [2J"])
-        XCTAssertEqual(item.role, .system)
-        XCTAssertEqual(item.kind, .status)
-        XCTAssertTrue(item.text.contains("/compact"))
-        let polled = await hub.poll(cursor: 0, waitSeconds: 0)
-        XCTAssertEqual(polled.events, [], "这是给终端的，不发回给 Claude")
-
-        XCTAssertNil(try hub.post(ConsolePost(kind: ConsoleWire.PostKind.compact, text: " \n "), files: []), "空的不敲")
-        XCTAssertNil(try hub.post(ConsolePost(kind: ConsoleWire.PostKind.compact,
-                                              text: String(repeating: "x", count: ConsoleWire.maxCompactInstructions + 1)),
-                                  files: []), "太长的不敲")
-        XCTAssertEqual(typed.count, 1)
+        let request = ConsolePermissionRequest(requestID: "a1", toolName: "Bash", description: "run gh", inputPreview: "gh pr merge")
+        hub.postPermission(request)
+        hub.postPermission(request)
+        XCTAssertEqual(hub.items.count, 1)
+        XCTAssertTrue(hub.isAwaitingPermission)
+        hub.answerPermission(itemID: hub.items[0].id, allow: true)
+        hub.answerPermission(itemID: hub.items[0].id, allow: false)
+        XCTAssertEqual(hub.pendingEvents.map(\.requestID), ["a1"])
+        XCTAssertEqual(hub.pendingEvents.map(\.behavior), ["allow"])
+        XCTAssertFalse(hub.isAwaitingPermission)
     }
 
-    /// 控制台没在跑（终端不在）：不敲，聊天里照实说没执行。
-    func testCompactWithoutATerminalSaysItWasNotRun() throws {
+    /// 失效的、在别处答过的收起来；还在等的留着。
+    func testRetiresApprovalsThatAreGone() {
         let hub = makeHub()
-        let item = try XCTUnwrap(hub.post(ConsolePost(kind: ConsoleWire.PostKind.compact, text: "keep"), files: []))
-        XCTAssertFalse(item.text.contains("已在终端里执行"))
+        for id in ["a1", "a2"] { hub.postPermission(ConsolePermissionRequest(requestID: id, toolName: "Bash", description: id)) }
+        hub.retireApprovals(except: ["a2"])
+        XCTAssertEqual(hub.items.map(\.verdict), ["resolved", nil])
     }
 
-    func testPermissionVerdictIsSentOnce() async throws {
-        let hub = makeHub()
-        let request = ConsolePermissionRequest(requestID: "abcde", toolName: "Bash", description: "run gh",
-                                               inputPreview: "gh pr merge")
-        let item = try XCTUnwrap(try hub.post(ConsolePost(kind: ConsoleWire.PostKind.permissionRequest,
-                                                          permission: request), files: []))
-        hub.answerPermission(itemID: item.id, allow: true)
-        hub.answerPermission(itemID: item.id, allow: false)
-        let events = await hub.poll(cursor: 0, waitSeconds: 0).events
-        XCTAssertEqual(events.map(\.requestID), ["abcde"])
-        XCTAssertEqual(events.map(\.behavior), ["allow"])
+    func testUnknownKindsAreIgnored() throws {
+        XCTAssertNil(try makeHub().post(ConsolePost(kind: "from-the-future")))
     }
 
-    func testMalformedPermissionRequestsAreIgnored() throws {
+    /// 删掉之后不再写盘：排着的那次保存不会把目录又建出来。
+    func testRemovedChatsStayRemoved() async throws {
         let hub = makeHub()
-        let bad = ConsolePermissionRequest(requestID: "ABC", toolName: "Bash", description: "x")
-        XCTAssertNil(try hub.post(ConsolePost(kind: ConsoleWire.PostKind.permissionRequest, permission: bad), files: []))
-        XCTAssertNil(try hub.post(ConsolePost(kind: "from-the-future"), files: []), "不认识的种类忽略，不报错")
+        hub.note("x")
+        hub.removeFiles()
+        try await Task.sleep(for: .milliseconds(50))
+        hub.saveNow()
+        XCTAssertFalse(FileManager.default.fileExists(atPath: directory.path))
     }
 
     // MARK: 持久化
@@ -855,85 +720,5 @@ final class ConsoleChatHubTests: XCTestCase {
             XCTAssertEqual(error as? ConsoleAttachmentError, .tooLarge)
         }
         XCTAssertTrue(hub.items.isEmpty)
-    }
-
-    // MARK: 经服务端（含 fd）
-
-    private func service(for hub: ConsoleChatHub) -> ConsoleChatService {
-        let service = ConsoleChatService()
-        service.hubLookup = { $0 == hub.consoleID ? hub : nil }
-        service.nameLookup = { _ in "demo" }
-        return service
-    }
-
-    private func request(_ action: ControlAction, _ payload: ConsoleWireRequest) -> ControlRequest {
-        var request = ControlRequest(action: action)
-        request.console = payload
-        return request
-    }
-
-    private func tempFile(_ contents: Data) throws -> URL {
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        let url = directory.appending(path: "f-\(UUID().uuidString.prefix(6))")
-        try contents.write(to: url)
-        return url
-    }
-
-    func testPostWithPassedFilesStoresThem() async throws {
-        let hub = makeHub()
-        let service = service(for: hub)
-        let file = try tempFile(Data("report body".utf8))
-        let fd = open(file.path, O_RDONLY)
-        let post = ConsolePost(kind: ConsoleWire.PostKind.reply, text: "done",
-                               files: [ConsoleOutgoingFile(name: "report.txt")])
-        let response = await ControlRequestContext.$current.withValue(ControlRequestContext(fileDescriptors: [fd])) {
-            await service.handle(request(.consolePost, ConsoleWireRequest(console: hub.consoleID.uuidString, post: post)))
-        }
-        XCTAssertTrue(response.ok, response.message)
-        let attachment = try XCTUnwrap(hub.items.last?.attachments.first)
-        XCTAssertEqual(attachment.info.name, "report.txt")
-        XCTAssertEqual(try Data(contentsOf: hub.url(for: attachment)), Data("report body".utf8))
-    }
-
-    func testFetchWritesTheAttachmentIntoThePassedFD() async throws {
-        let hub = makeHub()
-        try hub.send(text: "", files: [("shot.png", Data([1, 2, 3]))])
-        let id = try XCTUnwrap(hub.items.first?.attachments.first?.info.id)
-        let target = try tempFile(Data())
-        let fd = open(target.path, O_WRONLY | O_TRUNC)
-        let response = await ControlRequestContext.$current.withValue(ControlRequestContext(fileDescriptors: [fd])) {
-            await service(for: hub).handle(request(.consoleFetch,
-                                                   ConsoleWireRequest(console: hub.consoleID.uuidString, attachment: id)))
-        }
-        XCTAssertTrue(response.ok, response.message)
-        XCTAssertEqual(response.console?.attachment?.name, "shot.png")
-        XCTAssertEqual(try Data(contentsOf: target), Data([1, 2, 3]))
-    }
-
-    /// 对不上卡片的 `card_update` 经服务端回失败，桥接据此报错给 Claude（不再回「updated」）。
-    func testRefusedCardUpdateIsAFailureResponse() async throws {
-        let hub = makeHub()
-        _ = try postPlan(hub)
-        let post = ConsolePost(kind: ConsoleWire.PostKind.cardUpdate, update: ConsoleCardUpdate(
-            planID: "plan-x", itemKey: "pr#123", status: ConsoleWire.ItemStatus.executed))
-        let response = await service(for: hub).handle(request(.consolePost,
-                                                             ConsoleWireRequest(console: hub.consoleID.uuidString, post: post)))
-        XCTAssertFalse(response.ok)
-        XCTAssertTrue(response.message.contains("plan-x"), response.message)
-    }
-
-    func testUnknownConsoleAndForeignActionsAreRejected() async {
-        let hub = makeHub()
-        let service = service(for: hub)
-        let unknown = await service.handle(request(.consoleHello, ConsoleWireRequest(console: UUID().uuidString)))
-        XCTAssertFalse(unknown.ok)
-        XCTAssertEqual(unknown.code, ControlErrorCode.invalid_request.rawValue)
-        let foreign = await service.handle(ControlRequest(action: .hosts))
-        XCTAssertFalse(foreign.ok, "控制台的 socket 不接命令行接口的动作")
-        let hello = await service.handle(request(.consoleHello, ConsoleWireRequest(
-            console: hub.consoleID.uuidString, hello: ConsoleBridgeHello(version: "1", transport: "uterm"))))
-        XCTAssertTrue(hello.ok)
-        XCTAssertEqual(hello.console?.name, "demo")
-        XCTAssertEqual(hub.bridge?.transport, "uterm")
     }
 }

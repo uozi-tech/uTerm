@@ -24,8 +24,8 @@ struct CodeTabView<Terminal: View>: View {
     var onMoveToTab: ((UUID) -> Void)? = nil
     /// 「结束会话」：宿主先问前台程序（`TerminalCloseGuard.requestEndSession`），再结束。nil = 不出这个按钮。
     var onEndRun: ((UUID) -> Void)? = nil
-    /// 侧栏顶上的「控制台」一组（只有本机的 Code 标签页给）。
-    var consoles: CodeTabConsoles? = nil
+    /// 侧栏顶上的「bot」一组（只有本机的 Code 标签页给）。
+    var bots: CodeTabBots? = nil
 
     var body: some View {
         content
@@ -49,7 +49,7 @@ struct CodeTabView<Terminal: View>: View {
                 }
             case .ready(let history):
                 CodeTabBrowser(code: code, history: history, terminal: terminal, onMoveToTab: onMoveToTab,
-                               onEndRun: onEndRun, consoles: consoles)
+                               onEndRun: onEndRun, bots: bots)
             }
         } else {
             RemoteMacProgressView(text: String(localized: "正在连接…"))
@@ -67,7 +67,7 @@ private struct CodeTabBrowser<Terminal: View>: View {
     let terminal: (any CodeTabTerminal, _ ended: Bool) -> Terminal
     let onMoveToTab: ((UUID) -> Void)?
     let onEndRun: ((UUID) -> Void)?
-    let consoles: CodeTabConsoles?
+    let bots: CodeTabBots?
 
     @Environment(\.scenePhase) private var scenePhase
     /// 右边上一次画的是什么；nil = 还没画过（刚打开时不垫任何东西）。
@@ -75,19 +75,19 @@ private struct CodeTabBrowser<Terminal: View>: View {
     /// 等过头了的那份记录（见 `CodeTabDetailHold`）。
     @State private var detailWaitedOut: ObjectIdentifier?
 
-    /// 右边此刻画什么：从终端、控制台、起始页点到一份记录，它的第一页还没读回来时接着画原来那一页。
+    /// 右边此刻画什么：从终端、bot、起始页点到一份记录，它的第一页还没读回来时接着画原来那一页。
     private var shownDetail: CodeTabModel.Detail {
         CodeTabDetailHold.shown(target: code.detail, presented: presentedDetail, transcript: history.transcript,
                                 waitedOut: detailWaitedOut, canStillDraw: canStillDraw)
     }
 
-    /// 原来那一页还画得出来（终端、控制台还在）。
+    /// 原来那一页还画得出来（终端、bot还在）。
     private func canStillDraw(_ detail: CodeTabModel.Detail) -> Bool {
         switch detail {
         case .empty: true
         case .transcript: false
         case .terminal(let id): code.runs.contains { $0.id == id }
-        case .console(let id): consoles?.store.profile(id) != nil && consoles?.runtime.hub(for: id) != nil
+        case .bot(let id): bots?.store.profile(id) != nil && bots?.runtime.hub(for: id) != nil
         case .chat(let id): code.chats.contains { $0.id == id }
         }
     }
@@ -141,25 +141,26 @@ private struct CodeTabBrowser<Terminal: View>: View {
         } message: {
             Text(code.notice ?? "")
         }
-        .onChange(of: consoles != nil, initial: true) { _, has in code.allowsConsoles = has }
-        .sheet(item: Bindable(code).consoleEditor) { profile in
-            if let consoles {
-                ConsoleProfileEditor(profile: profile, isNew: consoles.store.profile(profile.id) == nil) { saved in
-                    consoles.store.upsert(saved)
-                    code.selectConsole(saved.id)
+        .onChange(of: bots != nil, initial: true) { _, has in code.allowsBots = has }
+        .sheet(item: Bindable(code).botEditor) { profile in
+            if let bots {
+                BotEditor(profile: profile, isNew: bots.store.profile(profile.id) == nil, code: code) { saved in
+                    bots.runtime.save(saved)
+                    code.selectBot(saved.id)
                 }
             }
         }
-        // 控制台自己的会话不在历史列表里重复出现（控制台在侧栏顶上单独一组）；派出的任务在主会话下面。
-        .onChange(of: (consoles?.sessionIDs ?? []).union(code.taskSessionIDs), initial: true) { _, ids in
+        // bot自己的会话不在历史列表里重复出现（bot在侧栏顶上单独一组）；派出的任务在主会话下面。
+        .onChange(of: (bots?.sessionIDs ?? []).union(code.taskSessionIDs), initial: true) { _, ids in
             history.hiddenSessionIDs = ids
         }
+        .onChange(of: bots?.sessionIDs ?? [], initial: true) { _, ids in code.botSessionIDs = ids }
         .onChange(of: code.selectedChatID) { left, _ in if let left { code.dropBlankChat(left) } }
         .onChange(of: code.chatRecordRevision) { _, _ in Task { await code.chatRecordsChanged() } }
         // 跑着的会话已对上记录但因活跃时间较早落出当前分页窗口时，按真实时间保底留在列表里（不掉进 `leading` 强行提到第一）。
         .onChange(of: code.activeRecordPaths, initial: true) { _, paths in history.activeRunPaths = paths }
-        // 看着控制台、跑着的会话的终端时，侧栏底部的「上下文」是那个会话的（记录不一定开着；同 iOS）。
-        .modifier(CodeContextSync(code: code, history: history, consoles: consoles))
+        // 看着bot、跑着的会话的终端时，侧栏底部的「上下文」是那个会话的（记录不一定开着；同 iOS）。
+        .modifier(CodeContextSync(code: code, history: history, bots: bots))
     }
 
     /// 实时跟随只在看得见记录时查：右边是终端、侧栏占满了、标签页切走了、App 进了后台都停。
@@ -193,13 +194,13 @@ private struct CodeTabBrowser<Terminal: View>: View {
             }, children: { taskRows }),
             onCollapse: onCollapse,
             onResume: { code.resume($0) },
-            // 有控制台才出这一组；新建在「＋」起始页与「≡」菜单里（不在这一组上再放一个「＋」）。
+            // 有bot才出这一组；新建在「＋」起始页与「≡」菜单里（不在这一组上再放一个「＋」）。
             topSection: {
-                if let consoles, !consoles.store.profiles.isEmpty {
-                    ConsoleCodeSidebarSection(consoles: consoles, code: code)
+                if let bots, !bots.store.profiles.isEmpty {
+                    BotSidebarSection(bots: bots, code: code)
                 }
             },
-            onNewConsole: consoles == nil ? nil : { code.newConsole() })
+            onNewBot: bots == nil ? nil : { code.newBot() })
     }
 
     /// 跑着的会话：终端里的，和经 `agentd` 跑的（主会话、普通会话；派出的任务在它们下面，见 `taskRows`）。
@@ -230,7 +231,7 @@ private struct CodeTabBrowser<Terminal: View>: View {
     private var taskRows: AgentHistoryRunChildren {
         var children = AgentHistoryRunChildren()
         for chat in code.chats {
-            guard let task = chat.task else { continue }
+            guard let task = chat.task, !code.isBotTask(chat) else { continue }
             if let parent = code.chats.first(where: { $0.task == nil && $0.tasks.contains { $0 === chat } }) {
                 children.byRun[parent.id, default: []].append(chatRow(chat))
             } else if let path = code.parentRecord(of: task)?.path {
@@ -258,11 +259,9 @@ private struct CodeTabBrowser<Terminal: View>: View {
                     AgentRecordComposer(code: code, file: file)
                 }
             }
-        case .console(let id):
-            if let consoles, let profile = consoles.store.profile(id), let hub = consoles.runtime.hub(for: id) {
-                ConsoleDetailView(profile: profile, hub: hub, store: consoles.store, runtime: consoles.runtime,
-                                  onRemoved: { code.consoleRemoved(id) })
-                    .id(id)
+        case .bot(let id):
+            if let bots, let profile = bots.store.profile(id) {
+                BotDetailView(profile: profile, bots: bots, code: code).id(id)
             } else {
                 CodeTabNewSessionPage(code: code, history: history)
             }
@@ -339,12 +338,12 @@ private struct CodeTabBrowser<Terminal: View>: View {
     }
 }
 
-/// Code 标签页右边要换成一份记录、它的第一页还没读回来时，接着画原来那一页（终端、控制台、起始页），不先换成
+/// Code 标签页右边要换成一份记录、它的第一页还没读回来时，接着画原来那一页（终端、bot、起始页），不先换成
 /// 只有标题和「读取中」的一页再换成内容。记录之间互相切换由 `AgentHistoryTranscriptStack` 自己垫着。
 enum CodeTabDetailHold {
     /// - Parameters:
     ///   - presented: 上一次画的；nil = 还没画过。
-    ///   - canStillDraw: 原来那一页还画得出来（它的终端、控制台没被拿掉）。
+    ///   - canStillDraw: 原来那一页还画得出来（它的终端、bot没被拿掉）。
     static func shown(target: CodeTabModel.Detail, presented: CodeTabModel.Detail?, transcript: AgentTranscriptModel?,
                       waitedOut: ObjectIdentifier?, canStillDraw: (CodeTabModel.Detail) -> Bool) -> CodeTabModel.Detail {
         guard target == .transcript, let presented, presented != .transcript, let transcript,
@@ -434,13 +433,13 @@ private struct CodeTabRail: View {
     }
 }
 
-/// 把侧栏底部「上下文」指到右边看着的那个会话的记录：控制台是它此刻那个 Claude 会话（桥接报上来的最后一个会话 ID），
+/// 把侧栏底部「上下文」指到右边看着的那个会话的记录：bot是它此刻那个 Claude 会话（桥接报上来的最后一个会话 ID），
 /// 跑着的会话的终端是它对上的那份记录（列表里没选中它时记录没开着：同一份记录的第二个终端）。看记录时是开着的那份，不用指。
 /// 单独一层：找记录要读整张 `history.files`，放在这里列表一变只重算这一层，不连带整个 `CodeTabBrowser`。
 private struct CodeContextSync: ViewModifier {
     let code: CodeTabModel
     let history: AgentHistoryModel
-    let consoles: CodeTabConsoles?
+    let bots: CodeTabBots?
 
     func body(content: Content) -> some View {
         content
@@ -450,8 +449,8 @@ private struct CodeContextSync: ViewModifier {
 
     private var path: String? {
         switch code.detail {
-        case .console(let id):
-            return consoles?.runtime.hub(for: id)?.sessionIDs.last.flatMap(history.path(forSessionID:))
+        case .bot(let id):
+            return bots?.runtime.hub(for: id)?.sessionIDs.last.flatMap(history.path(forSessionID:))
         case .terminal(let id):
             return code.runs.first { $0.id == id }?.path
         case .chat(let id):
@@ -461,11 +460,11 @@ private struct CodeContextSync: ViewModifier {
         }
     }
 
-    /// 看着的会话是哪种工具的：记录还没写出来（新会话还没发过话）时底部的额度靠它放对工具。控制台跑的是 Claude Code。
+    /// 看着的会话是哪种工具的：记录还没写出来（新会话还没发过话）时底部的额度靠它放对工具。
     private var tool: AgentHistoryTool? {
         switch code.detail {
-        case .console:
-            return .claude
+        case .bot(let id):
+            return bots?.store.profile(id)?.tool
         case .terminal(let id):
             return code.runs.first { $0.id == id }?.tool
         case .chat(let id):

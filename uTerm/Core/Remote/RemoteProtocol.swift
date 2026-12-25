@@ -263,7 +263,7 @@ nonisolated enum RemoteFeature {
     /// （在那台主机的 Code 标签页里做）。之前的 Mac 不读 `server`，会把 SSH 主机的请求当成本机的做，所以设备只对声明了的
     /// Mac 发 SSH 主机的请求。
     static let codeTabHosts = "code-tab-hosts"
-    /// Mac 上的控制台（`docs/console-runtime.md`）：Mac 给声明了的设备推控制台列表（66），认得设备的请求（67）、回 68。
+    /// Mac 上的 bot（`docs/bots.md`）：Mac 给声明了的设备推控制台列表（66），认得设备的请求（67）、回 68。
     /// 两端都要声明：老设备收到 66 会断开整条连接，老 Mac 收到 67 也会。
     static let consoles = "consoles"
     /// 局域网 TCP 控制连接旁边的伴随 UDP 媒体通道：两端都声明时，`RemoteLink` 在握手完成后交换本机临时 UDP 端口（69）、

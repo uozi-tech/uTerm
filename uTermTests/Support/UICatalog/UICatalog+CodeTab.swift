@@ -331,7 +331,7 @@ extension UICatalog {
         let window = TerminalWindowModel(local: LocalShellWindowModel(startShell: { _ in }), role: .code(.local))
         let model = window.local
         let consoles = try setup.consoles ?? ConsoleCatalogFixture(empty: true)
-        CodeTabConsoles.catalog = consoles.consoles
+        CodeTabBots.catalog = consoles.bots
         let codeID = model.openCodeTab(directory: UICatalogCodeMode.localShop)
         guard let code = model.tabs.pane(codeID)?.payload.codeTab else { throw CancellationError() }
         var fixtures = setup.fixtures
@@ -340,7 +340,7 @@ extension UICatalog {
         // 本机最近待过的目录换成假的（真的那份是这台 Mac 上的路径）。
         code.recentDirectories = { [UICatalogCodeMode.localHome + "/notes", UICatalogCodeMode.localHome + "/Downloads"] }
         let terminals = await prepare(code, setup, fixtures: fixtures, home: UICatalogCodeMode.localHome)
-        if let console = setup.showsConsole { code.selectConsole(console) }
+        if let console = setup.showsConsole { code.selectBot(console) }
         code.chatHost = nil // 不碰真的执行程序。
         if let chat = setup.chat { await prepareChat(code, chat, defaults: s.defaults) }
         let view = s.wrap(CodeWindowView(windowID: CodeWindowID(host: .local), catalogModel: window))
@@ -349,7 +349,7 @@ extension UICatalog {
         }, cleanup: {
             AgentHistoryPinDragModel.catalogPreset = nil
             AgentHistoryRowActionsCatalog.hover = .none
-            CodeTabConsoles.catalog = nil
+            CodeTabBots.catalog = nil
             consoles.cleanup()
             window.dispose(registry: nil, windowID: nil)
         })

@@ -38,8 +38,8 @@ final class AgentdHost {
     // MARK: 会话
 
     func makeSession(tool: AgentHistoryTool, directory: String, title: String? = nil, resuming: String? = nil,
-                     paging: (any AgentTranscriptPaging)? = nil) -> AgentdSession {
-        let session = AgentdSession(host: self, tool: tool, directory: directory, title: title, resuming: resuming, paging: paging)
+                     paging: (any AgentTranscriptPaging)? = nil, bot: AgentdBotSession? = nil) -> AgentdSession {
+        let session = AgentdSession(host: self, tool: tool, directory: directory, title: title, resuming: resuming, paging: paging, bot: bot)
         sessions.append(session)
         return session
     }
@@ -154,7 +154,7 @@ final class AgentdHost {
 
     private func attach(_ state: AgentdSessionState, to session: AgentdSession) {
         session.attach(state)
-        if state.task == nil, let native = state.nativeSessionID { onNativeSession(native) }
+        if state.task == nil, session.botID == nil, let native = state.nativeSessionID { onNativeSession(native) }
     }
 
     private func add(_ state: AgentdSessionState) -> AgentdSession {
@@ -195,7 +195,7 @@ final class AgentdHost {
             // 新会话的 ID 是刚生成的，不会有别人占着。
             _ = writers.claim(.init(tool: session.tool, sessionID: native.lowercased()), for: session.id)
             session.receive(message)
-            if session.task == nil { onNativeSession(native) }
+            if session.task == nil, session.botID == nil { onNativeSession(native) }
             recordRevision += 1
         case .finished:
             session.receive(message)

@@ -3,11 +3,11 @@ import SwiftUI
 import XCTest
 @testable import uTerm
 
-/// 控制台里「聊天 | 终端」的分隔条拖着要跟手（2026-12-20 用户报：拖拽的时候非常卡顿）。
+/// 控制台里「聊天 | 过程」的分隔条拖着要跟手（2026-12-20 用户报：拖拽的时候非常卡顿）。
 ///
 /// 聊天整段是一个 Metal 文档，宽一变要按新宽重排；计划卡片、你的消息下面那一行是嵌在文档里的 SwiftUI 视图（槽），
 /// 高度跟着宽走。拖动时每个鼠标事件都换一次宽，这些活都在主线程上：一步超过一帧，分隔条就跟不上指针。
-/// 用例挂真的 `ConsoleDetailView`（真的 `HSplitView`、真的终端 surface），一步步挪分隔条，量每一步主线程忙多久。
+/// 用例挂真的 `BotDetailView`（真的 `HSplitView`），一步步挪分隔条，量每一步主线程忙多久。
 @MainActor
 final class ConsoleSplitDragTests: XCTestCase {
     private var fixture: ConsoleCatalogFixture!
@@ -70,21 +70,20 @@ final class ConsoleSplitDragTests: XCTestCase {
         let id = try XCTUnwrap(fixture.selected)
         let hub = try XCTUnwrap(fixture.runtime.hub(for: id))
         try fill(hub, turns: 120)
-        // 在跑、聊天还没连上：控制台自己把终端打开（用户看到的那个并排的样子）。
-        try await fixture.markRunning()
-        hub.bridgeEnded()
+        // 右侧开着「过程」：并排的样子。
+        fixture.markRunning()
         let profile = try XCTUnwrap(fixture.store.profiles.first { $0.id == id })
 
         let rect = NSRect(x: 0, y: 0, width: 1500, height: 1000)
-        let host = NSHostingView(rootView: ConsoleDetailView(profile: profile, hub: hub, store: fixture.store,
-                                                             runtime: fixture.runtime, onRemoved: {}))
+        let host = NSHostingView(rootView: BotDetailView(
+            profile: profile, bots: fixture.bots, code: CodeTabModel(hostName: "Mac", directory: "/") { _ in nil }, catalogShowsProcess: true))
         host.frame = rect
         let window = ProbeWindow.make(contentRect: rect, contentView: host, placement: .transparentOnScreen, keepsDrawing: true)
         defer { window.orderOut(nil) }
         await waitUntil(.seconds(10)) { self.firstSplitView(in: host).flatMap(self.firstDocument(in:)) != nil }
-        let split = try XCTUnwrap(firstSplitView(in: host), "终端没打开，没有分隔条")
+        let split = try XCTUnwrap(firstSplitView(in: host), "过程没打开，没有分隔条")
         let document = try XCTUnwrap(firstDocument(in: split))
-        // 打开时每张卡片量高、终端挂上、两栏分好：等它们都停下来。
+        // 打开时每张卡片量高、两栏分好：等它们都停下来。
         await waitUntil(.seconds(10)) { !document.liveSlotIDsForTesting.isEmpty }
         try await Task.sleep(for: .seconds(1.5))
         let start = split.arrangedSubviews[0].frame.width

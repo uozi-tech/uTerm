@@ -5,16 +5,20 @@ import UDesignKit
 struct AgentdSessionView: View {
     let session: AgentdSession
     let code: CodeTabModel
+    /// 只看过程：没有顶栏和输入框（bot 右侧）。
+    var isReadOnly = false
     let onEnd: () -> Void
 
     @State private var feeds = ChatFeedCache { (session: AgentdSession) in AgentdSessionFeed(session: session) }
 
     var body: some View {
         VStack(spacing: 0) {
-            header
-            if case .ended(let reason?) = session.phase { disconnectedBanner(reason) }
+            if !isReadOnly {
+                header
+                if case .ended(let reason?) = session.phase { disconnectedBanner(reason) }
+            }
             conversation
-            composer
+            if !isReadOnly { composer }
         }
     }
 

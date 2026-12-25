@@ -66,7 +66,7 @@ final class ConsolePlanAnswerInlineTests: XCTestCase {
         try talk(before ..< before + after)
 
         let feed = ConsoleChatFeed(items: { [weak hub] in hub?.items ?? [] })
-        let host = NSHostingView(rootView: ConsoleChatView(hub: hub, isRunning: true, onShowTerminal: {},
+        let host = NSHostingView(rootView: ConsoleChatView(hub: hub,
                                                            directory: "/srv/app", chatFeed: feed))
         host.frame = NSRect(x: 0, y: 0, width: 760, height: 620)
         window = ProbeWindow.make(contentRect: host.frame, contentView: host, placement: .transparentOnScreen)

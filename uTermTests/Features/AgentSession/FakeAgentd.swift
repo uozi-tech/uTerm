@@ -10,6 +10,7 @@ final class FakeAgentd {
     private var sequence = 0
     /// 收到会话、发话、取消、审批的请求就答应；要拒绝的用例关掉它自己答。
     var answersRequests = true
+    var capabilities = [AgentdWire.hostToolsCapability]
     private(set) var isDisconnected = false
     private(set) var connections = 0
 
@@ -35,7 +36,7 @@ final class FakeAgentd {
             }
             self?.isDisconnected = true
         }
-        if ready { send("ready") }
+        if ready { send("ready", data: ["capabilities": capabilities]) }
         return AgentdSocket(FileHandle(fileDescriptor: pair[0], closeOnDealloc: true))
     }
 

@@ -20,13 +20,13 @@ struct AgentHistorySessionList<TopSection: View>: View {
     /// 列表上面另挂的一块（本机 Code 标签页的「控制台」一组）。搜索时不显示。泛型槽，不用 `AnyView` 擦类型；
     /// 没有这一块的调用处走下面 `TopSection == EmptyView` 的 init。
     let topSection: TopSection
-    /// 「≡」菜单里的「新建控制台…」（本机 Code 标签页）；nil = 不出。
-    var onNewConsole: (() -> Void)?
+    /// 「≡」菜单里的「新建 bot…」（本机 Code 标签页）；nil = 不出。
+    var onNewBot: (() -> Void)?
 
     init(history: AgentHistoryModel, newSession: AgentHistoryNewSession? = nil, reveal: AgentHistoryReveal? = nil,
          running: AgentHistoryRunning? = nil, onCollapse: (() -> Void)? = nil,
          onResume: ((AgentHistorySessionFile) -> Void)? = nil,
-         @ViewBuilder topSection: () -> TopSection, onNewConsole: (() -> Void)? = nil) {
+         @ViewBuilder topSection: () -> TopSection, onNewBot: (() -> Void)? = nil) {
         self.history = history
         self.newSession = newSession
         self.reveal = reveal
@@ -34,7 +34,7 @@ struct AgentHistorySessionList<TopSection: View>: View {
         self.onCollapse = onCollapse
         self.onResume = onResume
         self.topSection = topSection()
-        self.onNewConsole = onNewConsole
+        self.onNewBot = onNewBot
     }
 
     @AppStorage(DefaultsKey.agentHistoryGrouping) private var groupingRaw = AgentHistoryGrouping.default.rawValue
@@ -219,9 +219,9 @@ struct AgentHistorySessionList<TopSection: View>: View {
             groupingRaw = AgentHistoryGrouping.default.rawValue
             shownToolsRaw = ""
         })
-        if let onNewConsole {
+        if let onNewBot {
             items.append(.divider())
-            items.append(UDMenuItem(label: String(localized: "新建控制台…")) { onNewConsole() })
+            items.append(UDMenuItem(label: String(localized: "新建 bot…")) { onNewBot() })
         }
         items.append(.divider())
         items.append(UDMenuItem(label: String(localized: "刷新")) { Task { await history.reload() } })
@@ -710,8 +710,8 @@ extension AgentHistorySessionList where TopSection == EmptyView {
     /// 列表上面不另挂东西（独立的历史窗口、测试）。
     init(history: AgentHistoryModel, newSession: AgentHistoryNewSession? = nil, reveal: AgentHistoryReveal? = nil,
          running: AgentHistoryRunning? = nil, onCollapse: (() -> Void)? = nil,
-         onResume: ((AgentHistorySessionFile) -> Void)? = nil, onNewConsole: (() -> Void)? = nil) {
+         onResume: ((AgentHistorySessionFile) -> Void)? = nil, onNewBot: (() -> Void)? = nil) {
         self.init(history: history, newSession: newSession, reveal: reveal, running: running, onCollapse: onCollapse,
-                  onResume: onResume, topSection: { EmptyView() }, onNewConsole: onNewConsole)
+                  onResume: onResume, topSection: { EmptyView() }, onNewBot: onNewBot)
     }
 }

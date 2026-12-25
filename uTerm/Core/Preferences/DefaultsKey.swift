@@ -198,8 +198,12 @@ nonisolated enum DefaultsKey {
     static let mobileCodeLastDevice = "mobile.codeLastDevice"
     /// iOS：接管着、还没手动断开的 Mac（设备 ID 的字符串数组，`MobileTakeoverMemory`）。只存本机。
     static let mobileTakenOverMacs = "mobile.takenOverMacs"
-    /// macOS：控制台列表（`ConsoleProfileStore`，JSON）。只存本机：目录与 Claude Code 都是这台 Mac 上的。
+    /// macOS：旧版的控制台列表（JSON）。只读：迁成 bot 时用（`BotMigration`），留给旧版 App。
     static let consoleProfiles = "console.profiles"
+    /// macOS：bot 列表（`BotStore`，JSON）。只存本机：目录与编码工具都是这台 Mac 上的。
+    static let botProfiles = "bot.profiles"
+    /// macOS：已经迁成 bot 的控制台 ID。
+    static let botMigratedConsoles = "bot.migratedConsoles"
 
     /// macOS SFTP 浏览器的排序 / 过滤偏好（`fileBrowserShowHidden` 缺键默认 true，显示隐藏文件）。
     static let fileBrowserSortKey = "fileBrowser.sortKey"

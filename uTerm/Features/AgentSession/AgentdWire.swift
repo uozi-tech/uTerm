@@ -5,6 +5,8 @@ import Foundation
 /// 只认自己用得到的消息；不认识的 `type` 跳过（对面新版本加的），版本号与序号不对就断开：少了一行，后面的状态就不可信。
 nonisolated enum AgentdWire {
     static let protocolVersion = 1
+    /// bot 要的那几样（`tag`、`instructions`、`hostTools`、`onlyHostMcpServers`、`turn.steer`）。旧的一份不认识它们，也不报错。
+    static let hostToolsCapability = "hostTools"
     /// 一行最多多大。快照带着整轮的工具输出。
     static let maxLineBytes = 64 * 1024 * 1024
 
@@ -20,6 +22,8 @@ nonisolated enum AgentdWire {
         case disconnected
         /// 等不到它就绪。
         case notReady
+        /// 连上的是更早的一份（App 更新之后旧的还驻留着），缺少要用的能力。
+        case outdated
         /// 它拒绝了一个请求。
         case rejected(code: String, message: String)
     }
@@ -32,7 +36,8 @@ nonisolated enum AgentdWire {
     }
 
     nonisolated enum Event: Equatable, Sendable {
-        case ready
+        /// `capabilities`：协议第一版之后加的能力里它有哪些（`hostToolsCapability`）。
+        case ready(capabilities: Set<String>)
         case response(requestID: String, Reply)
         case rejected(requestID: String, code: String, message: String)
         /// 编码工具自己的会话 ID（用来续接）。
@@ -44,6 +49,9 @@ nonisolated enum AgentdWire {
         case approvalRequested(AgentdApproval)
         /// 审批没了：失效，或者别的连接答了。
         case approvalGone(id: String)
+        /// 会话调了一个由 App 实现的工具（`AgentdHostTools`），等着答复。
+        case hostCallRequested(AgentdHostCall)
+        case hostCallGone(id: String)
         case finished(AgentdTurnResult)
         case sessionAdded(AgentdSessionState)
         case sessionClosed
@@ -92,7 +100,7 @@ nonisolated enum AgentdWire {
         private static func event(_ type: String, requestID: String, sessionID: String, data: [String: Any]) -> Event? {
             switch type {
             case "ready":
-                return .ready
+                return .ready(capabilities: Set(data["capabilities"] as? [String] ?? []))
             case "response":
                 var reply = Reply(sessionID: sessionID)
                 let states = data["sessions"] as? [[String: Any]] ?? (data["sessionId"] == nil ? [] : [data])
@@ -119,6 +127,10 @@ nonisolated enum AgentdWire {
                 return AgentdApproval(json: data).map(Event.approvalRequested)
             case "approval.expired", "approval.resolved":
                 return (data["approvalId"] as? String).map(Event.approvalGone)
+            case "hostTool.requested":
+                return AgentdHostCall(json: data).map(Event.hostCallRequested)
+            case "hostTool.expired":
+                return (data["callId"] as? String).map(Event.hostCallGone)
             case "turn.finished":
                 return AgentdTurnResult(json: data).map(Event.finished)
             default:
@@ -136,6 +148,7 @@ nonisolated struct AgentdSessionState: Equatable, Sendable {
         var result: AgentdTurnResult?
         var isReport: Bool
         var approvals: [AgentdApproval]
+        var hostCalls: [AgentdHostCall]
         /// 只有 `session.get` 给。
         var prompt: String?
         var transcript: AgentdTranscript?
@@ -149,6 +162,10 @@ nonisolated struct AgentdSessionState: Equatable, Sendable {
     var nativeSessionID: String?
     var task: AgentdTask?
     var turn: Turn?
+    /// 用户上次说话以来、`turn` 之前的几轮（任务的结果送回来自己开的）：App 不在的时候错过的。只有 `session.get` 给。
+    var earlierTurns: [Turn] = []
+    /// 开会话时起的名字，原样带回（bot 的会话，见 `AgentdBotSession`）。
+    var tag: String?
 
     init?(json: [String: Any]) {
         guard let id = json["sessionId"] as? String, let directory = json["directory"] as? String,
@@ -160,11 +177,59 @@ nonisolated struct AgentdSessionState: Equatable, Sendable {
         approvalMode = (json["approvalMode"] as? String).flatMap(AgentdApprovalMode.init(rawValue:)) ?? .ask
         nativeSessionID = json["nativeSessionId"] as? String
         task = (json["task"] as? [String: Any]).flatMap(AgentdTask.init(json:))
-        guard let turn = json["turn"] as? [String: Any], let turnID = turn["turnId"] as? String else { return }
-        self.turn = Turn(id: turnID, result: AgentdTurnResult(json: turn), isReport: turn["origin"] as? String == "tasks",
-                         approvals: (turn["approvals"] as? [[String: Any]] ?? []).compactMap(AgentdApproval.init(json:)),
-                         prompt: turn["prompt"] as? String,
-                         transcript: (turn["transcript"] as? [String: Any]).map(AgentdTranscript.init(json:)))
+        tag = json["tag"] as? String
+        turn = (json["turn"] as? [String: Any]).flatMap(Turn.init(json:))
+        earlierTurns = (json["earlierTurns"] as? [[String: Any]] ?? []).compactMap(Turn.init(json:))
+    }
+}
+
+nonisolated extension AgentdSessionState.Turn {
+    init?(json: [String: Any]) {
+        guard let id = json["turnId"] as? String else { return nil }
+        self.init(id: id, result: AgentdTurnResult(json: json), isReport: json["origin"] as? String == "tasks",
+                  approvals: (json["approvals"] as? [[String: Any]] ?? []).compactMap(AgentdApproval.init(json:)),
+                  hostCalls: (json["hostCalls"] as? [[String: Any]] ?? []).compactMap(AgentdHostCall.init(json:)),
+                  prompt: json["prompt"] as? String,
+                  transcript: (json["transcript"] as? [String: Any]).map(AgentdTranscript.init(json:)))
+    }
+}
+
+/// 会话调了一个由 App 实现的工具。
+nonisolated struct AgentdHostCall: Equatable, Sendable, Identifiable {
+    var id: String
+    var tool: String
+    /// 参数（JSON 对象）。
+    var arguments: Data
+
+    init?(json: [String: Any]) {
+        guard let id = json["callId"] as? String, let tool = json["tool"] as? String,
+              let arguments = try? JSONSerialization.data(withJSONObject: json["arguments"] as? [String: Any] ?? [:]) else { return nil }
+        self.id = id
+        self.tool = tool
+        self.arguments = arguments
+    }
+}
+
+/// bot 的会话比普通会话多带的：认回来用的名字、规矩、由 App 实现的工具。
+nonisolated struct AgentdBotSession: Equatable, Sendable {
+    var botID: UUID
+    var instructions: String
+    /// `hostTools` 那一段（JSON 对象）。
+    var tools: Data
+
+    private static let tagPrefix = "uterm-bot:"
+
+    static func botID(ofTag tag: String?) -> UUID? {
+        guard let tag, tag.hasPrefix(tagPrefix) else { return nil }
+        return UUID(uuidString: String(tag.dropFirst(tagPrefix.count)))
+    }
+
+    /// 开会话的请求里多出来的几个参数。Claude 不加载用户自己的 MCP 服务器：长期驻留的会话每一轮都背着它们的全部定义。
+    func parameters(for tool: AgentHistoryTool) -> [String: Any] {
+        var parameters: [String: Any] = ["tag": Self.tagPrefix + botID.uuidString.lowercased(), "instructions": instructions,
+                                         "hostTools": (try? JSONSerialization.jsonObject(with: tools)) ?? [:]]
+        if tool == .claude { parameters["onlyHostMcpServers"] = true }
+        return parameters
     }
 }
 

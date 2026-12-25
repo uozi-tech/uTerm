@@ -5,7 +5,7 @@ import XCTest
 /// `TEST_RUNNER_UTERM_AGENTD_LIVE=claude`（或 `codex`）打开；要先 `scripts/build-agentd.sh` 再构建。
 ///
 /// 一共说六句：写一个小文件（批准）、输出到一半停下、停在审批上时停下、结束后从历史续接、拒绝一次写文件、派一个任务（结果会再开一轮）。
-/// 用的是真的数据目录（`~/Library/Application Support/uTerm/agentd`）；跑完把自己开的会话和任务都放掉。
+/// `agentd` 是自己起的一份（`IsolatedAgentd`），不碰用户正开着的 App 的那一份。
 @MainActor
 final class AgentdLiveTests: XCTestCase {
     private static let environment = ProcessInfo.processInfo.environment
@@ -20,6 +20,9 @@ final class AgentdLiveTests: XCTestCase {
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
 
+        let agentd = try await IsolatedAgentd.start()
+        addTeardownBlock { await agentd.stop() }
+
         // 目录在沙盒外新建（App 的临时目录在容器里）。
         let shell = RemoteMacFileProvider.localShellAgent()
         let directory = try await shell.exec("cd \"$(mktemp -d /tmp/uterm-agentd-live.XXXXXX)\" && pwd -P")
@@ -31,7 +34,7 @@ final class AgentdLiveTests: XCTestCase {
         let code = CodeTabModel(hostName: "mac", directory: directory) { _ in nil }
         var chatHost = CodeTabChatHost.live
         chatHost.isAvailable = { true }
-        chatHost.host = AgentdHost(writers: AgentSessionWriters(), connect: { AgentdSocket(try await LocalShellService.shared.client.openAgentd()) })
+        chatHost.host = AgentdHost(writers: AgentSessionWriters(), connect: { try agentd.connect() })
         chatHost.host.onNativeSession = { AgentChatLedger.record($0, in: defaults) }
         chatHost.defaults = defaults
         code.chatHost = chatHost

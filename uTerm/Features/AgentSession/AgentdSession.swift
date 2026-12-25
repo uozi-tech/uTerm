@@ -51,12 +51,17 @@ final class AgentdSession: Identifiable {
     /// 任务正忙时说的话：等它这一轮结束再发。
     private(set) var queued: [String] = []
     private(set) var approvals: [AgentdApproval] = []
+    /// 等 App 答复的工具调用（只有 bot 的会话有）。
+    private(set) var hostCalls: [AgentdHostCall] = []
     /// 编码工具自己的会话 ID。新会话说了第一句话之后才有。
     private(set) var nativeSessionID: String?
     /// 是主会话派出的任务；主会话、普通会话为 nil。
     private(set) var task: AgentdTask?
     /// 在 `agentd` 里的编号；还没开为 nil。
     private(set) var remoteID: String?
+    /// 是哪个 bot 的会话；普通会话、任务为 nil。
+    let botID: UUID?
+    @ObservationIgnored private var bot: AgentdBotSession?
 
     @ObservationIgnored private weak var host: AgentdHost?
     @ObservationIgnored private var paging: (any AgentTranscriptPaging)?
@@ -68,13 +73,15 @@ final class AgentdSession: Identifiable {
     ///   - resuming: 续接哪个会话（编码工具的会话 ID）；调用方已经替它占住（`AgentSessionWriters.claim`）。nil = 新会话。
     ///   - paging: 续接的那份记录怎么读。
     init(host: AgentdHost, tool: AgentHistoryTool, directory: String, title: String? = nil, resuming: String? = nil,
-         paging: (any AgentTranscriptPaging)? = nil) {
+         paging: (any AgentTranscriptPaging)? = nil, bot: AgentdBotSession? = nil) {
         self.host = host
         self.tool = tool
         self.directory = directory
         self.title = title
         nativeSessionID = resuming
         self.paging = paging
+        self.bot = bot
+        botID = bot?.botID
         reachedStart = paging == nil
     }
 
@@ -84,7 +91,11 @@ final class AgentdSession: Identifiable {
         tool = state.tool
         directory = state.directory
         remoteID = state.id
+        botID = AgentdBotSession.botID(ofTag: state.tag)
     }
+
+    /// `agentd` 重启过、从它那里接回来的会话再续接时要带上的。
+    func configure(_ bot: AgentdBotSession) { self.bot = bot }
 
     var isEnded: Bool { if case .ended = phase { true } else { false } }
     var isBusy: Bool { phase == .running || phase == .cancelling }
@@ -127,10 +138,51 @@ final class AgentdSession: Identifiable {
         return true
     }
 
+    /// 发一句，`agentd` 收下了才返回；没收下就抛，调用方留着这句话。bot 用。
+    func submit(_ prompt: String) async throws {
+        guard phase == .idle, let host else { throw AgentdWire.Failure.disconnected }
+        if title == nil { title = ClaudeSessionScan.singleLine(prompt, limit: 60) }
+        appendTurn(prompt)
+        phase = .running
+        let id = turns.last?.id
+        do {
+            try await deliver(prompt, through: host)
+        } catch {
+            // 断开的那一轮不知道收没收下：留着，连上时对得出来（`attach`）。没收下的当没说过。
+            if phase == .running {
+                turns.removeAll { $0.id == id }
+                // 正好有任务的结果送回来、先开了一轮。
+                if turns.last?.isFinished ?? true { phase = .idle }
+            }
+            throw error
+        }
+    }
+
+    /// 加进正在做的这一轮。
+    func steer(_ prompt: String) async throws {
+        guard phase == .running, let host, let remoteID else { throw AgentdWire.Failure.disconnected }
+        try await host.connected().request("turn.steer", ["sessionId": remoteID, "prompt": prompt])
+    }
+
+    /// 答一次工具调用。没送到的（断开了）连上时还在 `hostCalls` 里。
+    func respond(to call: AgentdHostCall, _ content: String, isError: Bool) async {
+        guard let host, let remoteID else { return }
+        _ = try? await host.connected().request("hostTool.respond", [
+            "sessionId": remoteID, "callId": call.id, "content": content, "isError": isError,
+        ])
+        hostCalls.removeAll { $0.id == call.id }
+    }
+
+    /// 只留最近几轮：bot 的会话一直开着，过程不在内存里越攒越多。
+    func trimTurns(keeping limit: Int) {
+        if turns.count > limit { turns.removeFirst(turns.count - limit) }
+    }
+
     private func deliver(_ prompt: String, through host: AgentdHost) async throws {
         // 先读之前的记录：发了话记录就变长了，那时候再从末尾读会和这里的重复。
         await readRecord()
         let client = try await host.connected()
+        if bot != nil { try client.requireHostTools() }
         let session: String
         if let remoteID {
             session = remoteID
@@ -139,6 +191,7 @@ final class AgentdSession: Identifiable {
                                          "approvalMode": approvalMode.rawValue, "dispatch": true]
             if let model { params["model"] = model }
             if let nativeSessionID { params["nativeSessionId"] = nativeSessionID }
+            if let bot { params.merge(bot.parameters(for: tool)) { $1 } }
             session = try await client.request(nativeSessionID == nil ? "session.new" : "session.resume", params).sessionID
             remoteID = session
             // 开的这一会儿里用户点了结束。
@@ -202,25 +255,35 @@ final class AgentdSession: Identifiable {
         if let native = state.nativeSessionID, nativeSessionID != native { nativeSessionID = native }
         if let nativeSessionID { _ = host?.writers.claim(.init(tool: tool, sessionID: nativeSessionID.lowercased()), for: id) }
         approvals = state.turn?.approvals ?? []
+        hostCalls = state.turn?.hostCalls ?? []
         phase = .idle
-        guard let turn = state.turn, let prompt = turn.prompt else { return }
-        // 断开之前就在看的那一轮接着用它的位置，别的都当成新的一轮。
-        let isShown = turns.last.map { last in
-            last.remoteID == turn.id || last.remoteID == nil && !last.isFinished && last.prompt == prompt
-        } ?? false
-        if !isShown { turns.append(Turn(id: turn.id, prompt: prompt, isReport: turn.isReport, isAttached: !hasReadRecord)) }
-        let last = turns.count - 1
-        turns[last].remoteID = turn.id
-        turns[last].transcript = turn.transcript ?? AgentdTranscript()
-        turns[last].note = turn.result.flatMap(Self.note(for:))
-        turns[last].isFinished = turn.result != nil
-        if turn.result == nil { phase = .running }
-        if title == nil, !turn.isReport { title = ClaudeSessionScan.singleLine(prompt, limit: 60) }
+        for turn in state.earlierTurns { place(turn) }
+        if let turn = state.turn, let prompt = turn.prompt {
+            place(turn)
+            if turn.result == nil { phase = .running }
+            if title == nil, !turn.isReport { title = ClaudeSessionScan.singleLine(prompt, limit: 60) }
+        }
+        // bot 说的话排在它自己的队里：那边没有的就是没收到，由它重新交。
+        if botID != nil { turns.removeAll { $0.remoteID == nil && !$0.isFinished } }
+    }
+
+    /// 那边的一轮放到该在的位置：断开之前就在看的接着用它的位置，别的都当成新的一轮。
+    private func place(_ turn: AgentdSessionState.Turn) {
+        guard let prompt = turn.prompt else { return }
+        let index = turns.lastIndex { $0.remoteID == turn.id }
+            ?? turns.lastIndex { $0.remoteID == nil && !$0.isFinished && $0.prompt == prompt }
+        if index == nil { turns.append(Turn(id: turn.id, prompt: prompt, isReport: turn.isReport, isAttached: !hasReadRecord)) }
+        let place = index ?? turns.count - 1
+        turns[place].remoteID = turn.id
+        turns[place].transcript = turn.transcript ?? AgentdTranscript()
+        turns[place].note = turn.result.flatMap(Self.note(for:))
+        turns[place].isFinished = turn.result != nil
     }
 
     func receive(_ message: AgentdWire.Message) {
         // 自己发的那一轮，编号随它的第一条消息到。
-        if isBusy, !message.turnID.isEmpty, let last = turns.indices.last, turns[last].remoteID == nil {
+        // `turn.started` 说的总是别处开的一轮。
+        if case .started = message.event {} else if isBusy, !message.turnID.isEmpty, let last = turns.indices.last, turns[last].remoteID == nil {
             turns[last].remoteID = message.turnID
         }
         switch message.event {
@@ -237,6 +300,10 @@ final class AgentdSession: Identifiable {
             turns[turns.count - 1].transcript = transcript
         case .approvalRequested(let approval):
             if !approvals.contains(where: { $0.id == approval.id }) { approvals.append(approval) }
+        case .hostCallRequested(let call):
+            if !hostCalls.contains(where: { $0.id == call.id }) { hostCalls.append(call) }
+        case .hostCallGone(let id):
+            hostCalls.removeAll { $0.id == id }
         case .approvalGone(let id):
             approvals.removeAll { $0.id == id }
         case .taskUpdated(let task):
@@ -264,6 +331,7 @@ final class AgentdSession: Identifiable {
     /// 连接断了。会话还在 `agentd` 里；`agentd` 自己没了的，连上时由 `wasForgotten` 收尾。
     func wasDisconnected(_ reason: String) {
         approvals = []
+        hostCalls = []
         phase = .ended(reason)
     }
 
@@ -271,6 +339,7 @@ final class AgentdSession: Identifiable {
     func wasForgotten() {
         remoteID = nil
         approvals = []
+        hostCalls = []
         queued = []
         if let last = turns.indices.last, !turns[last].isFinished {
             turns[last].isFinished = true
@@ -294,6 +363,7 @@ final class AgentdSession: Identifiable {
         turns[last].note = note
         turns[last].isFinished = true
         approvals = []
+        hostCalls = []
         phase = .idle
     }
 

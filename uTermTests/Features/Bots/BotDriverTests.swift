@@ -1,0 +1,439 @@
+import XCTest
+@testable import uTerm
+
+/// bot 的聊天接着 `agentd` 里的会话：真 socket、假的 `agentd`，不起进程、不花额度。
+@MainActor
+final class BotDriverTests: XCTestCase {
+    private let agentd = FakeAgentd()
+    private let suite = "BotDriverTests-\(UUID().uuidString)"
+    private var directory: URL!
+    private var defaults: UserDefaults!
+    private var store: BotStore!
+    private var runtime: BotRuntime!
+    private var host: AgentdHost!
+    private var isOpenElsewhere = false
+    private var files: [String: Data] = [:]
+    private let writers = AgentSessionWriters()
+
+    override func setUp() async throws {
+        directory = FileManager.default.temporaryDirectory.appending(path: "bot-driver-\(UUID().uuidString.prefix(6))", directoryHint: .isDirectory)
+        defaults = UserDefaults(suiteName: suite)
+        store = BotStore(defaults: defaults)
+        makeRuntime()
+    }
+
+    override func tearDown() async throws {
+        defaults.removePersistentDomain(forName: suite)
+        try? FileManager.default.removeItem(at: directory)
+    }
+
+    /// 像 App 重启那样从头来一套，存着的数据还是那份。
+    private func makeRuntime(retryDelays: [Duration] = [.milliseconds(10)]) {
+        host = AgentdHost(writers: writers, retryDelays: retryDelays, connect: { [agentd] in try agentd.connect() })
+        let base = directory!
+        runtime = BotRuntime(store: store, environment: .fake(
+            host: host, attachments: base.appending(path: "inbox", directoryHint: .isDirectory),
+            isOpenElsewhere: { [unowned self] in isOpenElsewhere },
+            readFile: { [unowned self] path in
+                guard let data = files[path] else { throw BotTools.Failure("no such file: \(path)") }
+                return data
+            }), makeHub: { ConsoleChatHub(consoleID: $0, storage: ConsoleChatStorage(botID: $0, base: base)) })
+    }
+
+    private func addBot(_ change: (inout BotProfile) -> Void = { _ in }) async throws -> (BotDriver, ConsoleChatHub) {
+        var profile = BotProfile(name: "triage", directory: "/srv/shop")
+        change(&profile)
+        store.upsert(profile)
+        return try await activate(profile.id)
+    }
+
+    private func activate(_ id: UUID) async throws -> (BotDriver, ConsoleChatHub) {
+        let driver = try XCTUnwrap(runtime.driver(for: id))
+        runtime.startAll()
+        await waitFor("连上") { driver.state != .starting }
+        return (driver, driver.hub)
+    }
+
+    /// 说一句，等它到 `agentd`。
+    private func say(_ hub: ConsoleChatHub, _ text: String, session: String = "s1", turn: String = "t1") async throws {
+        let sent = turns
+        try hub.send(text: text, files: [])
+        await waitFor("交过去") { self.turns == sent + 1 && hub.pendingEvents.isEmpty }
+        agentd.send("session.opened", session: session, turn: turn, data: ["nativeSessionId": "native-1"])
+    }
+
+    private var turns: Int { agentd.methods.filter { $0 == "turn.send" }.count }
+
+    private func finish(_ text: String, id: String = "p1", session: String = "s1", turn: String = "t1", status: String = "completed") {
+        agentd.send("turn.finished", session: session, turn: turn, data: ["status": status, "transcript": ["parts": [FakeAgentd.text(text, id: id)]]])
+    }
+
+    private func texts(_ hub: ConsoleChatHub, _ role: ConsoleChatItem.Role = .claude) -> [String] {
+        hub.items.filter { $0.role == role }.map(\.text)
+    }
+
+    // MARK: 说话
+
+    func testFirstMessageOpensOneSessionThatStays() async throws {
+        let (driver, hub) = try await addBot { $0.model = "haiku"; $0.approvalMode = .auto }
+        XCTAssertEqual(driver.state, .running)
+        XCTAssertEqual(turns, 0, "没说话之前不开会话")
+        try await say(hub, "你好")
+        let opened = try XCTUnwrap(agentd.params("session.new"))
+        XCTAssertEqual(opened["provider"] as? String, "claude")
+        XCTAssertEqual(opened["approvalMode"] as? String, "auto")
+        XCTAssertEqual(opened["dispatch"] as? Bool, true, "能派任务给别的模型")
+        XCTAssertEqual(opened["tag"] as? String, "uterm-bot:" + driver.id.uuidString.lowercased())
+        XCTAssertEqual((opened["hostTools"] as? [String: Any])?["name"] as? String, "uterm_bot")
+        XCTAssertEqual(agentd.params("turn.send")?["model"] as? String, "haiku")
+        await waitFor("在忙") { hub.isWorking }
+        XCTAssertEqual(hub.items.first?.receipt, ConsoleWire.Receipt.read)
+
+        // 写完一段放一段：后面还没有别的，说明还在写。
+        agentd.send("turn.updated", data: ["parts": [FakeAgentd.text("先看", id: "a")]])
+        agentd.send("turn.updated", data: ["parts": [FakeAgentd.text("先看一下。", id: "a"), FakeAgentd.tool(["id": "1", "name": "Bash", "status": "running"])]])
+        await waitFor("第一段") { self.texts(hub) == ["先看一下。"] }
+        agentd.send("turn.finished", data: ["status": "completed", "transcript": ["parts": [FakeAgentd.text("先看一下。", id: "a"), FakeAgentd.text("好了", id: "b")]]])
+        await waitFor("第二段") { self.texts(hub) == ["先看一下。", "好了"] }
+        await waitFor("空下来") { !hub.isWorking }
+        XCTAssertEqual(store.profile(driver.id)?.sessionID, "native-1")
+        XCTAssertEqual(hub.sessionIDs, ["native-1"])
+
+        try await say(hub, "接着", turn: "t2")
+        XCTAssertEqual(agentd.methods.filter { $0.hasPrefix("session.new") || $0 == "session.resume" }.count, 1, "一直是同一个会话")
+        XCTAssertTrue(AgentChatLedger.sessionIDs(in: defaults).isEmpty)
+    }
+
+    /// 忙着的时候说的排着，一句一轮；排着的能插进去、能打断。
+    func testMessagesWaitTheirTurn() async throws {
+        let (_, hub) = try await addBot()
+        try await say(hub, "一")
+        try hub.send(text: "二", files: [])
+        try hub.send(text: "三", files: [])
+        await waitFor("排着") { hub.items.filter(\.isQueued).count == 2 }
+        XCTAssertEqual(turns, 1)
+        try hub.steer(messageID: hub.items[1].id)
+        await waitFor("插进去") { hub.items[1].steered == true }
+        XCTAssertEqual(agentd.params("turn.steer")?["prompt"] as? String, "二")
+        try hub.interrupt(messageID: hub.items[2].id)
+        await waitFor("停") { self.agentd.methods.contains("turn.cancel") }
+        finish("", status: "cancelled")
+        await waitFor("下一句") { self.turns == 2 }
+        XCTAssertEqual(agentd.params("turn.send")?["prompt"] as? String, "三", "插进去的不再单独交")
+    }
+
+    /// 正好有任务的结果先开了一轮，这一句被拒绝：不算出错，排着等下一轮。
+    func testAReportThatStartsFirstDoesNotLoseTheMessage() async throws {
+        let (driver, hub) = try await addBot()
+        try await say(hub, "一")
+        finish("好")
+        await waitFor("空下来") { !driver.isWorking }
+        agentd.answersRequests = false
+        try hub.send(text: "二", files: [])
+        await waitFor("交过去") { self.turns == 2 }
+        let request = agentd.requests.last?["id"] as? String
+        agentd.send("turn.started", turn: "t9", data: ["prompt": "[agentd task report: x", "origin": "tasks"])
+        agentd.send("error", requestID: request, data: ["code": "invalid_request", "message": "Session already has a running turn"])
+        await waitFor("排着") { hub.items.contains(where: \.isQueued) }
+        XCTAssertEqual(driver.state, .running)
+        agentd.answersRequests = true
+        finish("汇总", id: "p9", turn: "t9")
+        await waitFor("重新交") { self.turns == 3 && hub.pendingEvents.isEmpty }
+        XCTAssertEqual(texts(hub), ["好", "汇总"])
+        XCTAssertEqual(texts(hub, .user), ["一", "二"])
+    }
+
+    func testAttachmentsAreCopiedWhereTheSessionCanReadThem() async throws {
+        let (driver, hub) = try await addBot()
+        try hub.send(text: "看图", files: [("a b.png", Data([7]))])
+        await waitFor("交过去") { self.turns == 1 }
+        let prompt = try XCTUnwrap(agentd.params("turn.send")?["prompt"] as? String)
+        let path = try XCTUnwrap(prompt.components(separatedBy: "\n- ").last)
+        XCTAssertTrue(path.contains(driver.id.uuidString.lowercased()))
+        XCTAssertEqual(try Data(contentsOf: URL(fileURLWithPath: path)), Data([7]))
+        // 读自己收到的附件不用再问；读别的照问。
+        func ask(_ id: String, _ path: String) {
+            agentd.send("approval.requested", data: ["approvalId": id, "request": ["kind": "approval", "params": ["tool": "Read", "details": path]]])
+        }
+        ask("a1", path)
+        ask("a2", (path as NSString).deletingLastPathComponent + "/../../secret")
+        await waitFor("只问第二个") { hub.items.contains { $0.permission?.requestID == "a2" } }
+        await waitFor("答了第一个") { self.agentd.params("approval.respond")?["approvalId"] as? String == "a1" }
+        XCTAssertFalse(hub.items.contains { $0.permission?.requestID == "a1" })
+    }
+
+    // MARK: 卡片、审批、提问
+
+    func testPermissionAndQuestionsGoThroughTheChat() async throws {
+        let (_, hub) = try await addBot()
+        try await say(hub, "做")
+        agentd.send("approval.requested", data: ["approvalId": "a1", "request": ["kind": "approval", "params": ["tool": "Bash", "details": "rm x", "reason": "清理"]]])
+        await waitFor("权限卡") { hub.isAwaitingPermission }
+        let card = try XCTUnwrap(hub.items.last)
+        XCTAssertEqual(card.permission, ConsolePermissionRequest(requestID: "a1", toolName: "Bash", description: "清理", inputPreview: "rm x"))
+        XCTAssertEqual(hub.attention?.kind, "permission", "系统通知和手机通知照这个发")
+        hub.answerPermission(itemID: card.id, allow: true)
+        await waitFor("答过去") { self.agentd.params("approval.respond") != nil }
+        XCTAssertEqual((agentd.params("approval.respond")?["response"] as? [String: String])?["decision"], "accept")
+
+        agentd.send("approval.requested", data: ["approvalId": "a2", "request": ["kind": "question", "params": ["questions": [
+            ["question": "哪个", "options": [["label": "甲"], ["label": "乙"]]], ["question": "几个", "options": [["label": "1"], ["label": "2"]]]]]]])
+        await waitFor("提问卡") { hub.items.last?.kind == .plan }
+        let question = try XCTUnwrap(hub.items.last)
+        XCTAssertEqual(hub.waitingCount, 2)
+        hub.planAction(itemID: question.id, key: "q1", action: .choose, option: "o1")
+        try await Task.sleep(for: .milliseconds(50))
+        XCTAssertEqual(agentd.params("approval.respond")?["approvalId"] as? String, "a1", "答完全部才交")
+        XCTAssertTrue(hub.planAnswer(itemID: question.id, key: "q2", text: "三个"))
+        await waitFor("答过去") { self.agentd.params("approval.respond")?["approvalId"] as? String == "a2" }
+        let answers = (agentd.params("approval.respond")?["response"] as? [String: Any])?["answers"] as? [String: [String: [String]]]
+        XCTAssertEqual(answers, ["哪个": ["answers": ["乙"]], "几个": ["answers": ["三个"]]])
+        XCTAssertTrue(hub.pendingEvents.isEmpty, "答案不再当成一句话交一遍")
+        await waitFor("收起") { hub.items.last?.itemStates?["q1"]?.status == ConsoleWire.ItemStatus.executed }
+
+        // 没答就停了：卡片收起。
+        agentd.send("approval.requested", data: ["approvalId": "a3", "request": ["kind": "approval", "params": ["tool": "Bash"]]])
+        await waitFor("第三张") { hub.items.last?.permission?.requestID == "a3" }
+        agentd.send("approval.expired", data: ["approvalId": "a3"])
+        await waitFor("作废") { hub.items.last?.verdict == "resolved" }
+    }
+
+    func testToolsPostCardsAndFiles() async throws {
+        files["/srv/shop/report.md"] = Data("# r".utf8)
+        let (_, hub) = try await addBot()
+        try await say(hub, "出计划")
+        func request(_ id: String, _ tool: String, _ arguments: [String: Any]) async -> (String?, Bool?) {
+            agentd.send("hostTool.requested", data: ["callId": id, "tool": tool, "arguments": arguments])
+            await waitFor("答复 \(id)") { self.agentd.params("hostTool.respond")?["callId"] as? String == id }
+            let reply = agentd.params("hostTool.respond")
+            return (reply?["content"] as? String, reply?["isError"] as? Bool)
+        }
+        var reply = await request("c1", "send_plan_card", ["plan_id": "P1", "title": "一项", "items": [["key": "pr#1", "summary": "合并"]]])
+        XCTAssertEqual(reply.1, false)
+        let card = try XCTUnwrap(hub.items.last)
+        reply = await request("c2", "update_plan_item", ["plan_id": "P1", "item_key": "nope", "status": "executed"])
+        XCTAssertEqual(reply.1, true, "对不上的报错，让它自己改")
+        reply = await request("c3", "notify", ["text": "好了", "files": ["/srv/shop/report.md"]])
+        XCTAssertEqual(reply.1, false)
+        XCTAssertEqual(hub.items.last?.kind, .notify)
+        XCTAssertEqual(hub.items.last?.attachments.first?.info.name, "report.md")
+        reply = await request("c4", "send_files", ["files": ["/missing"]])
+        XCTAssertEqual(reply.0?.contains("no such file"), true)
+
+        // 批准：空下来以后当成一轮交过去。
+        hub.planAction(itemID: card.id, key: "pr#1", action: .approve)
+        finish("计划在上面")
+        await waitFor("交过去") { self.turns == 2 }
+        XCTAssertEqual(agentd.params("turn.send")?["prompt"] as? String, "[plan-action] approve pr#1 plan=P1")
+    }
+
+    /// 派给别的模型的任务：聊天里说一声（手机上也看得到），它要的批准也在这里答。
+    func testDispatchedTasksShowInTheChat() async throws {
+        let (driver, hub) = try await addBot()
+        try await say(hub, "分头做")
+        let task = FakeAgentd.task("k1", session: "s7", status: "running")
+        agentd.send("session.added", session: "s7", data: FakeAgentd.state("s7", provider: "codex", ["task": task]))
+        await waitFor("派出去") { driver.tasks.count == 1 }
+        await waitFor("说一声") { self.texts(hub, .system).contains { $0.contains("任务 k1") && $0.contains("gpt-6.3-astra") } }
+        agentd.send("approval.requested", session: "s7", turn: "t7", data: ["approvalId": "b1", "request": ["kind": "approval", "params": ["tool": "Bash", "details": "make"]]])
+        await waitFor("它的权限") { hub.items.last?.permission?.requestID == "b1" }
+        XCTAssertEqual(hub.items.last?.permission?.description.contains("任务 k1"), true)
+        hub.answerPermission(itemID: try XCTUnwrap(hub.items.last).id, allow: false)
+        await waitFor("答给任务") { self.agentd.params("approval.respond")?["sessionId"] as? String == "s7" }
+        agentd.send("task.updated", session: "s7", data: FakeAgentd.task("k1", session: "s7", status: "completed"))
+        await waitFor("做完") { self.texts(hub, .system).contains { $0.contains(AgentSessionText.status(.completed)) } }
+        finish("派了")
+        agentd.send("turn.started", turn: "t2", data: ["prompt": "[agentd task report: x", "origin": "tasks"])
+        finish("汇总好了", id: "p2", turn: "t2")
+        await waitFor("汇总") { self.texts(hub).last == "汇总好了" }
+        XCTAssertEqual(texts(hub, .user), ["分头做"], "任务的结果不当成用户说的")
+    }
+
+    // MARK: 断开、重启
+
+    /// App 重启：按名字认回来，离开时跑完的补上，看过的不重复，等着的审批和工具调用接着办。
+    func testReattachesAfterAnAppRestart() async throws {
+        let (first, hub) = try await addBot()
+        try await say(hub, "一")
+        agentd.send("turn.updated", data: ["parts": [FakeAgentd.text("看过的", id: "a"), FakeAgentd.tool(["id": "1", "name": "Bash", "status": "running"])]])
+        await waitFor("第一段") { self.texts(hub) == ["看过的"] }
+        hub.saveNow()
+        let turn: (String, String, [String: Any]) -> [String: Any] = { id, prompt, more in ["turnId": id, "prompt": prompt].merging(more) { $1 } }
+        agentd.states = [FakeAgentd.state("s1", ["tag": "uterm-bot:" + first.id.uuidString.lowercased(), "nativeSessionId": "native-1",
+            "earlierTurns": [turn("t1", "一", ["status": "completed", "transcript": ["parts": [FakeAgentd.text("看过的", id: "a"), FakeAgentd.text("错过的", id: "b")]]])],
+            "turn": turn("t2", "[agentd task report: x", ["origin": "tasks", "status": "running",
+                "transcript": ["parts": [] as [Any]],
+                "approvals": [["approvalId": "a1", "request": ["kind": "approval", "params": ["tool": "Bash"]]]],
+                "hostCalls": [["callId": "c1", "tool": "notify", "arguments": ["text": "离开时"]]]])])]
+        agentd.disconnect()
+        makeRuntime()
+        let (driver, again) = try await activate(first.id)
+        await waitFor("补上") { self.texts(again).contains("错过的") }
+        XCTAssertEqual(texts(again).filter { $0 == "看过的" }.count, 1)
+        await waitFor("工具") { self.agentd.params("hostTool.respond")?["callId"] as? String == "c1" }
+        XCTAssertTrue(again.isAwaitingPermission)
+        XCTAssertTrue(driver.isWorking)
+        XCTAssertEqual(driver.session?.remoteID, "s1")
+        XCTAssertFalse(agentd.methods.contains("session.resume"), "会话还在，不用续接")
+    }
+
+    /// `agentd` 自己重启过：下一句话按会话 ID 续接，还是同一个上下文。
+    func testResumesAfterAgentdRestarted() async throws {
+        let (driver, hub) = try await addBot()
+        try await say(hub, "一")
+        finish("好")
+        await waitFor("空下来") { !driver.isWorking }
+        agentd.disconnect()
+        await waitFor("重新连上") { self.agentd.connections == 2 && driver.state == .running }
+        try hub.send(text: "二", files: [])
+        await waitFor("续接") { self.agentd.params("session.resume") != nil }
+        XCTAssertEqual(agentd.params("session.resume")?["nativeSessionId"] as? String, "native-1")
+        XCTAssertNotNil(agentd.params("session.resume")?["hostTools"])
+        await waitFor("交过去") { self.turns == 2 }
+        XCTAssertEqual(texts(hub), ["好"])
+    }
+
+    /// 正交着断开了：那边收到过就不再交，没收到就重新交，都只有一遍。
+    func testAMessageCutOffByADisconnectIsSentOnce() async throws {
+        for isReceived in [true, false] {
+            let (driver, hub) = try await addBot()
+            let session = "s\(agentd.methods.filter { $0 == "session.new" }.count + 1)"
+            try await say(hub, "一", session: session)
+            finish("好", session: session)
+            await waitFor("空下来") { !driver.isWorking }
+            let before = turns
+            agentd.answersRequests = false
+            try hub.send(text: "二", files: [])
+            await waitFor("交过去") { self.turns == before + 1 }
+            let last: [String: Any] = isReceived ? ["turnId": "t2", "prompt": "二", "status": "running"] : ["turnId": "t1", "prompt": "一", "status": "completed"]
+            agentd.states = [FakeAgentd.state(session, ["tag": "uterm-bot:" + driver.id.uuidString.lowercased(), "nativeSessionId": "native-1", "turn": last])]
+            agentd.answersRequests = true
+            agentd.disconnect()
+            await waitFor("对上（收到过：\(isReceived)）") { hub.pendingEvents.isEmpty }
+            XCTAssertEqual(turns, before + (isReceived ? 1 : 2))
+            XCTAssertEqual(driver.session?.turns.filter { $0.prompt == "二" }.count, 1)
+            agentd.states = []
+            runtime.remove(driver.id)
+        }
+    }
+
+    // MARK: 旧控制台还在跑
+
+    func testWaitsWhileTheSessionIsOpenElsewhere() async throws {
+        isOpenElsewhere = true
+        let (driver, hub) = try await addBot { $0.sessionID = "legacy" }
+        await waitFor("占着") { driver.state == .occupied }
+        try hub.send(text: "接着", files: [])
+        try await Task.sleep(for: .milliseconds(80))
+        XCTAssertFalse(agentd.methods.contains("session.resume"), "两边不能同时写同一个会话")
+        XCTAssertEqual(hub.pendingEvents.count, 1, "话留着")
+        let info = try XCTUnwrap(ConsoleRemote.catalog(store: store, runtime: runtime, allowed: true).first)
+        XCTAssertEqual(info.failure, BotCopy.occupied, "手机上说清楚为什么")
+
+        isOpenElsewhere = false
+        await waitFor("接上") { self.agentd.params("session.resume") != nil }
+        XCTAssertEqual(agentd.params("session.resume")?["nativeSessionId"] as? String, "legacy")
+        await waitFor("交过去") { hub.pendingEvents.isEmpty }
+        XCTAssertEqual(driver.state, .running)
+        // 接上之后别的地方开不了它。
+        XCTAssertNotNil(writers.chat(holding: .init(tool: .claude, sessionID: "legacy")))
+    }
+
+    // MARK: 起停、换设置
+
+    func testStopKeepsTheMessagesAndTheSession() async throws {
+        let (driver, hub) = try await addBot()
+        try await say(hub, "一")
+        finish("好")
+        await waitFor("空下来") { !driver.isWorking }
+        runtime.stop(driver.id)
+        XCTAssertEqual(driver.state, .stopped)
+        await waitFor("放掉") { self.agentd.methods.contains("session.close") }
+        try hub.send(text: "二", files: [])
+        try await Task.sleep(for: .milliseconds(50))
+        XCTAssertEqual(turns, 1)
+        runtime.start(driver.id)
+        await waitFor("启动后再交") { self.turns == 2 }
+        XCTAssertEqual(agentd.params("session.resume")?["nativeSessionId"] as? String, "native-1")
+    }
+
+    func testChangingTheToolStartsOverButTheModelDoesNot() async throws {
+        let (driver, hub) = try await addBot { $0.startPrompt = "/triage" }
+        try await say(hub, "一")
+        finish("好")
+        await waitFor("空下来") { !driver.isWorking }
+        var profile = try XCTUnwrap(store.profile(driver.id))
+        profile.model = "opus"
+        runtime.save(profile)
+        XCTAssertEqual(store.profile(driver.id)?.sessionID, "native-1")
+        try await say(hub, "二", turn: "t2")
+        XCTAssertEqual(agentd.params("turn.send")?["model"] as? String, "opus")
+        finish("好", id: "p2", turn: "t2")
+        await waitFor("空下来") { !driver.isWorking }
+
+        profile.tool = .codex
+        profile.model = nil
+        runtime.save(profile)
+        XCTAssertNil(store.profile(driver.id)?.sessionID, "Codex 接不上 Claude 的会话")
+        XCTAssertEqual(hub.agentName, AgentHistoryTool.codex.displayName)
+        try hub.send(text: "三", files: [])
+        await waitFor("新会话") { self.agentd.params("session.new")?["provider"] as? String == "codex" }
+        XCTAssertNil(agentd.params("session.new")?["onlyHostMcpServers"])
+    }
+
+    func testANewBotSaysItsOpening() async throws {
+        let profile = BotProfile(name: "triage", directory: "/srv/shop", startPrompt: "/triage")
+        runtime.create(profile)
+        await waitFor("开场白") { self.turns == 1 }
+        XCTAssertEqual(agentd.params("turn.send")?["prompt"] as? String, "/triage")
+        let hub = try XCTUnwrap(runtime.hub(for: profile.id))
+        XCTAssertEqual(texts(hub, .user), ["/triage"])
+        agentd.send("session.opened", data: ["nativeSessionId": "native-1"])
+        finish("好")
+        await waitFor("记下会话") { self.store.profile(profile.id)?.sessionID == "native-1" }
+        runtime.newSession(profile.id)
+        XCTAssertNil(store.profile(profile.id)?.sessionID)
+        await waitFor("新会话也说") { self.turns == 2 }
+        XCTAssertFalse(agentd.methods.contains("session.resume"))
+    }
+
+    func testRemovingClosesTheSessionAndDeletesTheChat() async throws {
+        let (driver, hub) = try await addBot()
+        try await say(hub, "一")
+        hub.saveNow()
+        let chat = ConsoleChatStorage(botID: driver.id, base: directory).directory
+        XCTAssertTrue(FileManager.default.fileExists(atPath: chat.path))
+        runtime.remove(driver.id)
+        await waitFor("放掉") { self.agentd.methods.contains("session.close") }
+        XCTAssertNil(runtime.driver(for: driver.id))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: chat.path))
+    }
+
+    /// App 更新了、旧的 `agentd` 还驻留着：不在它上面开会话，说清楚怎么办；换成新的一份之后接着来。
+    func testAnOlderAgentdIsNotUsed() async throws {
+        agentd.capabilities = []
+        let (driver, hub) = try await addBot()
+        await waitFor("说明原因") { if case .failed = driver.state { true } else { false } }
+        try hub.send(text: "在吗", files: [])
+        XCTAssertFalse(agentd.methods.contains("session.new"))
+        XCTAssertEqual(hub.pendingEvents.count, 1)
+
+        agentd.disconnect()
+        agentd.capabilities = [AgentdWire.hostToolsCapability]
+        await waitFor("断开") { self.agentd.isDisconnected }
+        driver.activate()
+        await waitFor("排着的交过去") { self.agentd.methods.contains("turn.send") }
+    }
+
+    /// 没带执行程序的构建：说清楚，不假装在跑；消息排着。
+    func testWithoutTheHelper() async throws {
+        runtime = BotRuntime(store: store, environment: .fake(host: host, isAvailable: false), makeHub: { [directory] in
+            ConsoleChatHub(consoleID: $0, storage: ConsoleChatStorage(botID: $0, base: directory!))
+        })
+        let (driver, hub) = try await addBot()
+        guard case .failed = driver.state else { return XCTFail("\(driver.state)") }
+        try hub.send(text: "在吗", files: [])
+        XCTAssertEqual(agentd.connections, 0)
+        XCTAssertEqual(hub.pendingEvents.count, 1)
+    }
+}

@@ -19,7 +19,8 @@ import UniformTypeIdentifiers
 struct MobileConsoleTranscript: View {
     let chat: ConsoleRemoteChat
     @State private var feeds = ChatFeedCache { (chat: ConsoleRemoteChat) in
-        ConsoleChatFeed(items: { [weak chat] in chat?.items ?? [] }, hasEarlier: { [weak chat] in chat?.hasEarlier ?? false })
+        ConsoleChatFeed(items: { [weak chat] in chat?.items ?? [] }, hasEarlier: { [weak chat] in chat?.hasEarlier ?? false },
+                        agent: { [weak chat] in chat?.agentName ?? ConsoleCopy.defaultAgent })
     }
     @State private var control = AgentTranscriptMetalControl()
     @State private var editing: ConsoleChatItem?
@@ -65,7 +66,7 @@ struct MobileConsoleTranscript: View {
             }
         }
         .sheet(item: $editing) { item in
-            MobileConsoleMessageEditor(current: item.text, receipt: item.receipt) { text in
+            MobileConsoleMessageEditor(current: item.text, receipt: item.receipt, agent: chat.agentName) { text in
                 Task { await chat.edit(item: item, text: text) }
             }
         }
@@ -80,7 +81,7 @@ struct MobileConsoleTranscript: View {
                 .padding(.top, 20)
         } else {
             VStack(spacing: 6) {
-                Text("在这里和控制台里的 Claude 对话").font(M.sans(15, weight: .medium)).foregroundStyle(M.text2)
+                Text("在这里和 \(chat.agentName) 对话", comment: "Bot 空聊天的标题；参数是 Claude / Codex").font(M.sans(15, weight: .medium)).foregroundStyle(M.text2)
                 Text("计划、提醒和需要你确认的操作也会出现在这里。", comment: "iOS 控制台空聊天的说明")
                     .font(M.sans(13)).foregroundStyle(M.text3)
             }
@@ -130,7 +131,8 @@ enum MobileConsoleSlots {
                         answers: ConsolePlanAnswers, edit: @escaping (ConsoleChatItem) -> Void) -> AnyView {
         switch slot {
         case .plan:
-            return AnyView(MobileConsolePlanCard(item: item, chat: chat, answers: answers).padding(.vertical, 2))
+            return AnyView(MobileConsolePlanCard(item: item, chat: chat, answers: answers).padding(.vertical, 2)
+                .environment(\.consoleAgent, chat.agentName))
         case .permission:
             return AnyView(MobileConsolePermission(item: item, chat: chat).padding(.vertical, 2))
         case .attachments:
@@ -155,7 +157,7 @@ private struct MobileConsoleUserFooter: View {
         VStack(alignment: .trailing, spacing: 6) {
             if item.recalled == true {
                 HStack(spacing: 4) {
-                    Text(ConsoleCopy.recalled(afterRead: item.revisedAfterRead == true))
+                    Text(ConsoleCopy.recalled(afterRead: item.revisedAfterRead == true, agent: chat.agentName))
                     Text(verbatim: "·")
                     Text(item.date, style: .time)
                 }
@@ -168,12 +170,12 @@ private struct MobileConsoleUserFooter: View {
                     HStack(spacing: 14) {
                         if item.attachments.isEmpty {
                             Button(ConsoleCopy.steerMessage) { Task { await chat.steer(item: item) } }
-                                .accessibilityHint(ConsoleCopy.steerHelp)
+                                .accessibilityHint(ConsoleCopy.steerHelp(agent: chat.agentName))
                                 .disabled(item.steerable == false)
                                 .opacity(item.steerable == false ? 0.4 : 1)
                         }
                         Button(ConsoleCopy.interruptMessage) { Task { await chat.interrupt(item: item) } }
-                            .accessibilityHint(ConsoleCopy.interruptHelp)
+                            .accessibilityHint(ConsoleCopy.interruptHelp(agent: chat.agentName))
                             .disabled(item.interruptible == false)
                             .opacity(item.interruptible == false ? 0.4 : 1)
                     }
@@ -183,7 +185,7 @@ private struct MobileConsoleUserFooter: View {
                 HStack(spacing: 4) {
                     if let delivery = ConsoleCopy.delivery(delivered: item.delivered, receipt: item.receipt,
                                                            steered: item.steered, leftInTerminal: item.leftInTerminal,
-                                                           dropped: item.dropped) {
+                                                           dropped: item.dropped, agent: chat.agentName) {
                         HStack(spacing: 3) {
                             Image(systemName: delivery.symbol).font(.system(size: 10, weight: .semibold))
                             if delivery.showsText { Text(delivery.text) }
@@ -195,7 +197,7 @@ private struct MobileConsoleUserFooter: View {
                     }
                     if item.edited == true {
                         Text(ConsoleCopy.edited)
-                            .accessibilityHint(ConsoleCopy.editedDetail(afterRead: item.revisedAfterRead == true))
+                            .accessibilityHint(ConsoleCopy.editedDetail(afterRead: item.revisedAfterRead == true, agent: chat.agentName))
                         Text(verbatim: "·")
                     }
                     Text(item.date, style: .time)
@@ -238,12 +240,14 @@ private struct MobileConsoleMessageEditor: View {
     let onSubmit: (String) -> Void
     private let current: String
     private let receipt: String?
+    private let agent: String
     @State private var text: String
     @Environment(\.dismiss) private var dismiss
 
-    init(current: String, receipt: String?, onSubmit: @escaping (String) -> Void) {
+    init(current: String, receipt: String?, agent: String, onSubmit: @escaping (String) -> Void) {
         self.current = current
         self.receipt = receipt
+        self.agent = agent
         self.onSubmit = onSubmit
         _text = State(initialValue: current)
     }
@@ -254,7 +258,7 @@ private struct MobileConsoleMessageEditor: View {
                 PlainTextEditor(text: $text, font: M.uiSans(16), textColor: M.text, verticalInset: 8)
                     .padding(8)
                     .background(M.inputBg, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                Text(ConsoleCopy.editHint(receipt: receipt))
+                Text(ConsoleCopy.editHint(receipt: receipt, agent: agent))
                     .font(M.sans(12.5)).foregroundStyle(M.text3)
             }
             .padding(16)

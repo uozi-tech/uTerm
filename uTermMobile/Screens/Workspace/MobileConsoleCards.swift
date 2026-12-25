@@ -74,6 +74,8 @@ private struct MobileConsolePlanItemRow: View {
     private var isAnswering: Bool { answers.isOpen(answerID) }
     private var answerField: some View { MobileConsoleAnswerField(id: answerID, answers: answers, onSubmit: onAnswer) }
 
+    @Environment(\.consoleAgent) private var agent
+
     var body: some View {
         VStack(alignment: .leading, spacing: 9) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
@@ -152,7 +154,7 @@ private struct MobileConsolePlanItemRow: View {
                                          isAnswering: isAnswering, onChoose: { onAction(.choose, $0) },
                                          onOther: { answers.open(answerID) }) { answerField }
             } else if isPending, planItem.contested == true {
-                Text(ConsoleCopy.contestedItem).font(M.sans(13)).foregroundStyle(M.text3)
+                Text(ConsoleCopy.contestedItem(agent: agent)).font(M.sans(13)).foregroundStyle(M.text3)
                     .fixedSize(horizontal: false, vertical: true)
             }
             if isPending, !planItem.isChoice, isAnswering { answerField }
@@ -191,6 +193,8 @@ private struct MobileConsolePlanOptions<AnswerField: View>: View {
     let onOther: () -> Void
     @ViewBuilder let answerField: () -> AnswerField
 
+    @Environment(\.consoleAgent) private var agent
+
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             ForEach(options) { option in
@@ -207,7 +211,7 @@ private struct MobileConsolePlanOptions<AnswerField: View>: View {
                 .buttonStyle(MPressStyle())
             }
             if !enabled {
-                Text(ConsoleCopy.contestedChoice).font(M.sans(13)).foregroundStyle(M.text3)
+                Text(ConsoleCopy.contestedChoice(agent: agent)).font(M.sans(13)).foregroundStyle(M.text3)
             }
         }
         .disabled(!enabled)
@@ -254,6 +258,7 @@ private struct MobileConsoleAnswerField: View {
     let answers: ConsolePlanAnswers
     let onSubmit: @MainActor (String) async -> Bool
     @FocusState private var focused: Bool
+    @Environment(\.consoleAgent) private var agent
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
@@ -271,13 +276,13 @@ private struct MobileConsoleAnswerField: View {
                     answers.cancel(id)
                     return .handled
                 }
-            Text(ConsoleCopy.otherOptionHint).font(M.sans(12.5)).foregroundStyle(M.text3)
+            Text(ConsoleCopy.otherOptionHint(agent: agent)).font(M.sans(12.5)).foregroundStyle(M.text3)
                 .fixedSize(horizontal: false, vertical: true)
             HStack(spacing: 8) {
                 Spacer(minLength: 0)
                 MBtn(title: String(localized: "取消"), kind: .secondary, height: M.minTarget) { answers.cancel(id) }
                     .fixedSize()
-                MBtn(title: String(localized: "交给 Claude", comment: "计划卡片：提交自己写的答复"), height: M.minTarget,
+                MBtn(title: String(localized: "交给 \(agent)", comment: "计划卡片：提交自己写的答复"), height: M.minTarget,
                      disabled: !answers.canSubmit(id), action: submit)
                     .fixedSize()
             }
@@ -298,7 +303,7 @@ private struct MobileConsoleAnswerField: View {
 
 // MARK: - 权限确认
 
-/// Claude Code 的工具权限确认（Mac 终端里那个对话框的转发）。哪边先答算哪边。
+/// 工具权限确认。哪边先答算哪边。
 struct MobileConsolePermission: View {
     let item: ConsoleChatItem
     let chat: ConsoleRemoteChat
@@ -315,7 +320,7 @@ struct MobileConsolePermission: View {
                 VStack(alignment: .leading, spacing: 10) {
                     HStack(spacing: 6) {
                         Image(systemName: "exclamationmark.shield").foregroundStyle(M.warning)
-                        Text("Claude 请求权限", comment: "控制台：工具权限确认的标题")
+                        Text("\(chat.agentName) 请求权限", comment: "Code 会话：等用户批准一次操作；参数是 Claude Code / Codex")
                             .font(M.sans(15, weight: .semibold)).foregroundStyle(M.text)
                         Spacer(minLength: 4)
                         Text(verbatim: request.toolName).font(M.mono(12.5)).foregroundStyle(M.text2)

@@ -143,7 +143,7 @@ struct MobileConsoleComposer: View {
         .accessibilityLabel(Text("添加附件", comment: "控制台聊天：附件按钮"))
     }
 
-    private var placeholder: String { String(localized: "给 Claude 发消息…", comment: "控制台聊天输入框的占位") }
+    private var placeholder: String { String(localized: "给 \(chat.agentName) 发消息…", comment: "Code 会话输入框的占位；参数是 Claude Code / Codex") }
 
     private func dismissKeyboard() {
         focused = false

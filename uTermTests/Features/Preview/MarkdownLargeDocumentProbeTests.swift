@@ -264,7 +264,7 @@ final class MarkdownLargeDocumentProbeTests: XCTestCase {
                              files: [])
             }
             let start = CACurrentMediaTime()
-            let host = NSHostingView(rootView: ConsoleChatView(hub: hub, isRunning: true, onShowTerminal: {}))
+            let host = NSHostingView(rootView: ConsoleChatView(hub: hub))
             host.frame = NSRect(origin: .zero, size: NSSize(width: 760, height: 620))
             let window = ProbeWindow.make(contentRect: host.frame, contentView: host, placement: .transparentOnScreen)
             windows.append(window)

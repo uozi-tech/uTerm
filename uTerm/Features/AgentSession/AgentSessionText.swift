@@ -17,6 +17,9 @@ enum AgentSessionText {
             return String(localized: "执行程序意外退出或没有响应。", comment: "Code 会话断开的原因")
         case .unsupportedVersion?, .malformed?, .lostMessages?, .lineTooLong?:
             return String(localized: "和执行程序的通信出错，已断开。", comment: "Code 会话断开的原因：协议版本不符或丢了消息")
+        case .outdated?:
+            return String(localized: "正在运行的执行程序是旧版本，bot 还不能用。退出 uTerm 约 10 分钟后它会自己结束，再打开就好。",
+                          comment: "Bot 的状态：后台驻留的执行程序比 App 旧")
         case .rejected(_, let message)?:
             return message
         case nil:

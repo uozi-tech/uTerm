@@ -48,7 +48,7 @@ final class ConsoleChatScrollTests: XCTestCase {
     func testOpensAtTheBottomWithoutScrollingDown() async throws {
         let hub = try makeHub()
         let rect = NSRect(x: 0, y: 0, width: 760, height: 620)
-        let host = NSHostingView(rootView: ConsoleChatView(hub: hub, isRunning: true, onShowTerminal: {}))
+        let host = NSHostingView(rootView: ConsoleChatView(hub: hub))
         host.frame = rect
         let window = ProbeWindow.make(contentRect: rect, contentView: host, placement: .transparentOnScreen)
         defer { window.orderOut(nil) }
@@ -72,7 +72,7 @@ final class ConsoleChatScrollTests: XCTestCase {
     func testFollowsNewMessagesOnlyWhenAtTheBottom() async throws {
         let hub = try makeHub()
         let rect = NSRect(x: 0, y: 0, width: 760, height: 620)
-        let host = NSHostingView(rootView: ConsoleChatView(hub: hub, isRunning: true, onShowTerminal: {}))
+        let host = NSHostingView(rootView: ConsoleChatView(hub: hub))
         host.frame = rect
         let window = ProbeWindow.make(contentRect: rect, contentView: host, placement: .transparentOnScreen)
         defer { window.orderOut(nil) }
@@ -113,7 +113,7 @@ final class ConsoleChatScrollTests: XCTestCase {
     func testScrollingBackKeepsTheDocumentHeight() async throws {
         let hub = try makeHub()
         let rect = NSRect(x: 0, y: 0, width: 760, height: 620)
-        let host = NSHostingView(rootView: ConsoleChatView(hub: hub, isRunning: true, onShowTerminal: {}))
+        let host = NSHostingView(rootView: ConsoleChatView(hub: hub))
         host.frame = rect
         let window = ProbeWindow.make(contentRect: rect, contentView: host, placement: .transparentOnScreen)
         defer { window.orderOut(nil) }
@@ -149,7 +149,7 @@ final class ConsoleChatScrollTests: XCTestCase {
     func testFollowsABurstOfPostsAndAfterScrollingBackDown() async throws {
         let hub = try makeHub()
         let rect = NSRect(x: 0, y: 0, width: 760, height: 620)
-        let host = NSHostingView(rootView: ConsoleChatView(hub: hub, isRunning: true, onShowTerminal: {}))
+        let host = NSHostingView(rootView: ConsoleChatView(hub: hub))
         host.frame = rect
         let window = ProbeWindow.make(contentRect: rect, contentView: host, placement: .transparentOnScreen)
         defer { window.orderOut(nil) }
@@ -200,7 +200,7 @@ final class ConsoleChatScrollTests: XCTestCase {
     func testFollowsMessagesThatArriveWhileTheWindowIsHidden() async throws {
         let hub = try makeHub()
         let rect = NSRect(x: 0, y: 0, width: 760, height: 620)
-        let host = NSHostingView(rootView: ConsoleChatView(hub: hub, isRunning: true, onShowTerminal: {}))
+        let host = NSHostingView(rootView: ConsoleChatView(hub: hub))
         host.frame = rect
         let window = ProbeWindow.make(contentRect: rect, contentView: host, placement: .transparentOnScreen)
         defer { window.orderOut(nil) }
@@ -236,7 +236,7 @@ final class ConsoleChatScrollTests: XCTestCase {
 
     @Observable final class TerminalToggle { var showsTerminal = false }
 
-    /// 和 `ConsoleDetailView` 一样：开着终端时聊天在左、终端在右，关了只剩聊天（切一次聊天视图就重建一次）。
+    /// 和 `BotDetailView` 一样：开着终端时聊天在左、终端在右，关了只剩聊天（切一次聊天视图就重建一次）。
     struct ChatWithTerminal: View {
         let hub: ConsoleChatHub
         let toggle: TerminalToggle
@@ -244,11 +244,11 @@ final class ConsoleChatScrollTests: XCTestCase {
             GeometryReader { _ in
                 if toggle.showsTerminal {
                     HSplitView {
-                        ConsoleChatView(hub: hub, isRunning: true, onShowTerminal: {}).frame(minWidth: 300)
+                        ConsoleChatView(hub: hub).frame(minWidth: 300)
                         Color.black.frame(minWidth: 300)
                     }
                 } else {
-                    ConsoleChatView(hub: hub, isRunning: true, onShowTerminal: {})
+                    ConsoleChatView(hub: hub)
                 }
             }
         }

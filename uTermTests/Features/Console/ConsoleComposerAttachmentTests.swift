@@ -23,7 +23,7 @@ final class ConsoleComposerAttachmentTests: XCTestCase {
     private func inputFrame(pending: [URL]) async throws -> NSRect {
         let hub = ConsoleChatHub(consoleID: UUID(), storage: ConsoleChatStorage(directory: directory.appending(path: "chat")))
         let rect = NSRect(x: 0, y: 0, width: 760, height: 520)
-        let host = NSHostingView(rootView: ConsoleChatView(hub: hub, isRunning: true, onShowTerminal: {},
+        let host = NSHostingView(rootView: ConsoleChatView(hub: hub,
                                                            catalogPendingFiles: pending))
         host.frame = rect
         let window = ProbeWindow.make(contentRect: rect, contentView: host, placement: .transparentOnScreen)

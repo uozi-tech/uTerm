@@ -1,7 +1,7 @@
 import SwiftUI
 import UDesignKit
 
-/// 配对的 Mac 上的控制台（Mac 上常驻的 Claude Code，见 `docs/console-runtime.md`）：Code 列表最顶上一组，
+/// 配对的 Mac 上的 bot（旧版 Mac 是控制台，见 `docs/bots.md`；代码里沿用旧名）：Code 列表最顶上一组，
 /// 点一个在详情里看聊天、发消息、批计划卡片、答权限、起停（`MobileConsoleView`）。数据是 Mac 推来的列表
 /// （`RemoteMacClient.consoles`）和按版本号增量同步的聊天（共享的 `ConsoleRemoteChat`）。直连主机的标签页没有控制台。
 extension ClaudeHistoryTab {
@@ -87,15 +87,20 @@ extension ClaudeHistoryTab {
 
     /// 那个控制台的聊天（第一次看时建，之后留着：切回来不重取）。
     func consoleChat(_ id: UUID) -> ConsoleRemoteChat? {
-        if let chat = consoleChats[id] { return chat }
+        let agent = consoles.first { $0.id == id }?.agent ?? ConsoleCopy.defaultAgent
+        if let chat = consoleChats[id] {
+            if chat.agentName != agent { chat.agentName = agent }
+            return chat
+        }
         guard let remoteMac else { return nil }
         let chat = ConsoleRemoteChat(consoleID: id, client: remoteMac)
+        chat.agentName = agent
         consoleChats[id] = chat
         return chat
     }
 }
 
-/// 列表最顶上「控制台」那一组：一个控制台一行，行上是状态与等着你处理的个数。没有控制台时不出。
+/// 列表最顶上 bot 那一组：一个一行，行上是状态与等着你处理的个数。没有控制台时不出。
 struct CodeConsoleListSection: View {
     let tab: ClaudeHistoryTab
 
@@ -103,7 +108,7 @@ struct CodeConsoleListSection: View {
         let consoles = tab.consoles
         if !consoles.isEmpty {
             VStack(alignment: .leading, spacing: 2) {
-                Text("控制台", comment: "Code 列表：控制台那一组的标题")
+                Text("Bot", comment: "Code 列表：bot 那一组的标题；bot 是长期驻留的 Claude / Codex 会话")
                     .font(M.sans(13, weight: .semibold)).foregroundStyle(M.text3)
                     .padding(.horizontal, 10)
                     .padding(.top, 6)
@@ -128,7 +133,7 @@ private struct CodeConsoleRow: View {
     var body: some View {
         let style = AgentHistoryListStyle.platform
         let state = RemoteConsoleState(rawValue: info.state) ?? .stopped
-        let stateText = ConsoleCopy.state(state, connected: info.connected)
+        let stateText = ConsoleCopy.state(state, connected: info.connected, working: info.working == true)
         HStack(spacing: 10) {
             Circle().fill(ConsoleCopy.stateTone(state, connected: info.connected).mColor)
                 .frame(width: 8, height: 8)

@@ -9,6 +9,8 @@ import Observation
 @Observable
 final class ConsoleRemoteChat {
     let consoleID: UUID
+    /// 对面是谁（Mac 报的，`RemoteConsoleInfo.agent`）。
+    var agentName = ConsoleCopy.defaultAgent
     /// 聊天记录，按时间先后。
     private(set) var items: [ConsoleChatItem] = []
     /// 更早的记录这次没取（Mac 只给最近一页）。

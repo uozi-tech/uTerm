@@ -1,52 +1,6 @@
 import Foundation
-import Observation
 import XCTest
 @testable import uTerm
-
-/// 桥接过了时限没再来：`isBridgeConnected` 不光算出来是 false，读它的界面也要收到变化（原来只按时间算，过了 75 秒
-/// 没有任何可观察的变化，状态点和「正在等 Claude 连上」的横幅一直停在已连接）。
-@MainActor
-final class ConsoleChatHubExpiryTests: XCTestCase {
-    private var directory: URL!
-
-    override func setUp() async throws {
-        directory = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
-            .appending(path: "console-expiry-\(UUID().uuidString.prefix(8))", directoryHint: .isDirectory)
-    }
-
-    override func tearDown() async throws {
-        try? FileManager.default.removeItem(at: directory)
-    }
-
-    func testConnectionExpiresObservably() async throws {
-        let hub = ConsoleChatHub(consoleID: UUID(), storage: ConsoleChatStorage(directory: directory),
-                                 bridgeTimeout: 0.2)
-        hub.hello(ConsoleBridgeHello(version: "1"))
-        XCTAssertTrue(hub.isBridgeConnected)
-
-        let changed = expectation(description: "读 isBridgeConnected 的收到变化")
-        withObservationTracking {
-            _ = hub.isBridgeConnected
-        } onChange: {
-            changed.fulfill()
-        }
-        await fulfillment(of: [changed], timeout: 3)
-        XCTAssertFalse(hub.isBridgeConnected, "过了时限算断开")
-    }
-
-    /// 时限内又来了：重新计时，不会在第一次的时限到点时翻成断开。
-    func testNewContactRestartsTheWindow() async throws {
-        let hub = ConsoleChatHub(consoleID: UUID(), storage: ConsoleChatStorage(directory: directory),
-                                 bridgeTimeout: 0.4)
-        hub.hello(ConsoleBridgeHello(version: "1"))
-        try await Task.sleep(for: .milliseconds(250))
-        _ = await hub.poll(cursor: 0, waitSeconds: 0)
-        try await Task.sleep(for: .milliseconds(250))
-        XCTAssertTrue(hub.isBridgeConnected, "第二次来过之后还没到时限")
-        try await Task.sleep(for: .milliseconds(400))
-        XCTAssertFalse(hub.isBridgeConnected)
-    }
-}
 
 /// 附件先看大小再读，有一个不行整条不发、已经存下的删掉。
 final class ConsoleAttachmentImportTests: XCTestCase {

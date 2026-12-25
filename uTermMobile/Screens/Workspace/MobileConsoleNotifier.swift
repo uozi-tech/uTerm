@@ -77,7 +77,7 @@ final class MobileConsoleNotifier {
     private func post(_ attention: RemoteConsoleInfo.Attention, console: RemoteConsoleInfo, mac: String, macName: String) {
         let content = UNMutableNotificationContent()
         content.title = console.name
-        content.subtitle = "\(attention.kindLabel) · \(macName)"
+        content.subtitle = "\(attention.kindLabel(agent: console.agent)) · \(macName)"
         content.body = attention.text
         content.sound = .default
         content.threadIdentifier = "console-\(console.id.uuidString)"
