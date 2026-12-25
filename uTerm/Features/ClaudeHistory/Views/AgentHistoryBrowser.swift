@@ -213,6 +213,7 @@ struct AgentTranscriptPane: View {
     var onOpenPart: (AgentHistorySessionFile) -> Void = { _ in }
 
     @Environment(\.agentHistoryHeaderDivider) private var showsHeaderDivider
+    @Environment(\.agentHistoryChat) private var chat
 
     var body: some View {
         VStack(spacing: 0) {
@@ -256,6 +257,12 @@ struct AgentTranscriptPane: View {
                     .help(String(localized: "这个会话正在这个标签页里运行，回到它的终端",
                                  comment: "Code 标签页：看记录时回到正在跑的那个终端"))
             } else if transcript.subagent == nil {
+                if let chat, chat.isSupported(transcript.file) {
+                    UDButton(title: AgentSessionText.resumeInChat, style: .secondary, systemImage: "bubble.left.and.text.bubble.right") {
+                        chat.resume(transcript.file)
+                    }
+                    .disabled(!canResume)
+                }
                 UDButton(title: String(localized: "继续这个会话"), systemImage: "play.fill", action: onResume)
                     .disabled(!canResume)
                     .help(AgentHistoryText.resumeHelp(transcript.file.tool, canResume: canResume))
@@ -271,6 +278,14 @@ extension EnvironmentValues {
     /// 会话列表、对话记录顶上那一行下面画不画横线。Code 标签页里不画（侧栏与右边的标题行连成一片）；
     /// 独立的历史会话窗口照旧画。
     @Entry var agentHistoryHeaderDivider = true
+    /// 记录标题行上的「用聊天继续」。nil = 不出。
+    @Entry var agentHistoryChat: AgentHistoryChatAction? = nil
+}
+
+/// 不进终端、在聊天里续接一个会话（只有本机的 Code 给）。
+struct AgentHistoryChatAction {
+    let isSupported: (AgentHistorySessionFile) -> Bool
+    let resume: (AgentHistorySessionFile) -> Void
 }
 
 /// 会话列表顶部的尺寸。单独放：列表是泛型（`TopSection`），泛型类型里不能有静态存储属性，外面也不用写泛型参数。

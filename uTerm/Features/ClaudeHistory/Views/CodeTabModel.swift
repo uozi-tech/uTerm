@@ -6,12 +6,10 @@ import Observation
 ///
 /// 只要这几样，不碰终端引擎与界面：`CodeTabModel` 因此不沾 AppKit / UIKit，两端以后可以共用一份（iOS 的终端换成它自己的实现）。
 @MainActor
-protocol CodeTabTerminal: AnyObject {
+protocol CodeTabTerminal: CodeTabTerminalActivity {
     var id: UUID { get }
     /// 连上、行编辑器起来之后打进这条命令（继续 / 新开会话）。不包子 shell。
     func runCodeCommand(_ command: String)
-    /// 那条命令跑完了（用户退出了编码工具），或者 shell 自己退出了。连接失败不算：面板上给重试。
-    var codeCommandHasEnded: Bool { get }
     /// 结束这个终端（关 shell、注销）。
     func dispose()
     /// 那条命令起止标记的编号（存进保持进程的布局，重启后据此认出程序退出）。没有为 nil。
@@ -108,6 +106,8 @@ final class CodeTabModel {
         case terminal(UUID)
         /// 一个控制台（本机 Code 标签页侧栏顶上那一组，`CodeTabConsoles`）：聊天、计划卡片，终端可在右侧打开。
         case console(UUID)
+        /// 一个聊天（`CodeTabModel+Chat`）：Agent 由 `agentd` 跑着，没有终端。
+        case chat(UUID)
     }
 
     /// 主机名（标签页标题用）。
@@ -127,6 +127,16 @@ final class CodeTabModel {
     private(set) var selectedRunID: UUID?
     /// 选中的控制台（只有本机的 Code 标签页有控制台）。选了别的会话、点了「＋」就清掉。
     private(set) var selectedConsoleID: UUID?
+    /// 在这个标签页里开着的聊天（只有本机的 Code 有，`CodeTabModel+Chat`）。
+    var chats: [AgentdSession] = []
+    /// 选中的聊天。和 `selectedConsoleID` 一样，选了别的就清掉。
+    var selectedChatID: UUID?
+    /// 正在核对能不能用聊天续接的会话：核对要一会儿，这期间再点不重复开。
+    @ObservationIgnored var preparingChats: Set<AgentSessionWriters.Key> = []
+    /// 能不能开聊天、怎么开；nil = 这个标签页不支持（SSH 主机、镜像别的 Mac）。
+    @ObservationIgnored var chatHost: CodeTabChatHost?
+    /// 要弹给用户看的一句话（会话正被另一边占着）。
+    var notice: String?
     /// 这个标签页带控制台（本机的 Code 标签页）：起始页与「≡」菜单里有「新建控制台…」。
     var allowsConsoles = false
     /// 正在新建 / 编辑的控制台（标签页里的编辑面板开着）。新建时它还不在列表里。
@@ -203,6 +213,7 @@ final class CodeTabModel {
     func open(_ make: () -> AgentHistoryConnection) async {
         guard !isClosed else { return }
         if connection == nil { connection = make() }
+        syncChatListing()
         await connection?.open()
         syncActiveRunPaths()
         applyRestoredState()
@@ -212,6 +223,7 @@ final class CodeTabModel {
     func install(_ connection: AgentHistoryConnection) {
         self.connection = connection
         syncActiveRunPaths()
+        syncChatListing()
     }
 
     /// 把已对上记录的跑着的会话路径同步给历史模型，超分页窗口时按真实活跃时间保底留在列表里。
@@ -230,6 +242,9 @@ final class CodeTabModel {
         watcher = nil
         for run in runs { run.terminal.dispose() }
         runs = []
+        for chat in chats { chat.close() }
+        chats = []
+        selectedChatID = nil
         selectedRunID = nil
         restoredSelection = nil
         connection?.close()
@@ -244,6 +259,7 @@ final class CodeTabModel {
     // MARK: 右边显示什么
 
     var detail: Detail {
+        if let selectedChatID { return .chat(selectedChatID) }
         if let selectedConsoleID { return .console(selectedConsoleID) }
         if let selectedRunID, let run = runs.first(where: { $0.id == selectedRunID }) {
             let showsRecord = run.showsTranscript && run.path != nil && history?.selectedFile?.path == run.path
@@ -256,23 +272,25 @@ final class CodeTabModel {
 
     /// 右边那个会话对应的跑着的终端（看终端或者切到了记录都算）。
     var displayedRun: Run? {
-        if selectedConsoleID != nil { return nil }
+        if selectedConsoleID != nil || selectedChatID != nil { return nil }
         if let selectedRunID { return runs.first { $0.id == selectedRunID } }
         guard let path = history?.selectedFile?.path else { return nil }
         return runs.first { $0.path == path }
     }
 
-    /// 右边此刻是哪个会话（跑着的会话、控制台；看着它的记录也算）。终端旁边开着的文件格按它显示：
+    /// 右边此刻是哪个会话（跑着的会话、控制台、聊天；看着它的记录也算）。终端旁边开着的文件格按它显示：
     /// 只放这个会话开的，别的会话开的收起来（`TerminalFilePaneOwners`）。
-    var displayedSessionID: UUID? { selectedConsoleID ?? displayedRun?.id }
+    var displayedSessionID: UUID? { selectedConsoleID ?? selectedChatID ?? displayedRun?.id }
 
     /// 这个会话还在标签页里。
-    func hasRun(_ id: UUID) -> Bool { runs.contains { $0.id == id } }
+    func hasRun(_ id: UUID) -> Bool { runs.contains { $0.id == id } || chats.contains { $0.id == id } }
 
     /// ⌘W 在这个标签页上做什么。
     enum CloseShortcut: Equatable {
         /// 结束右边那个会话（「结束会话」，宿主先问前台程序；已结束、留着画面的同「关闭」）。标签页留着。
         case endSession(UUID)
+        /// 结束右边那个聊天。
+        case endChat(UUID)
         /// 照旧关整个标签页。
         case closeTab
     }
@@ -280,7 +298,7 @@ final class CodeTabModel {
     /// ⌘W（同 Claude Code Desktop 的「关闭会话」）：右边显示着这个标签页里的会话（它的终端，或者还在跑时切到的它的记录）
     /// 就结束那个会话；起始页、看的是没在这里跑的会话的记录时关标签页。两种宿主都按它分派（`TerminalCloseGuard.endDisplayedSession`）。
     var closeShortcut: CloseShortcut {
-        displayedRun.map { .endSession($0.id) } ?? .closeTab
+        selectedChatID.map { .endChat($0) } ?? displayedRun.map { .endSession($0.id) } ?? .closeTab
     }
 
     /// 右边正显示的终端（标题栏、状态栏、注册表的前台会话跟着它）。看记录时为 nil。
@@ -299,6 +317,7 @@ final class CodeTabModel {
         guard let index = runs.firstIndex(where: { $0.id == id }) else { return }
         restoredSelection = nil
         selectedConsoleID = nil
+        selectedChatID = nil
         runs[index].showsTranscript = false
         if let file = history?.file(at: runs[index].path), isPrimaryRun(id, forPath: file.path) {
             selectedRunID = nil
@@ -322,6 +341,7 @@ final class CodeTabModel {
         restoredSelection = nil
         selectedRunID = nil
         history?.select(nil)
+        selectedChatID = nil
         selectedConsoleID = id
         sidebarOverlayShown = false
     }
@@ -339,11 +359,13 @@ final class CodeTabModel {
            let run = runs.first(where: { $0.id == selectedRunID }),
            run.showsTranscript, run.path == selectedPath {
             selectedConsoleID = nil
+            selectedChatID = nil
             restoredSelection = nil
             return
         }
         selectedRunID = nil
         selectedConsoleID = nil
+        selectedChatID = nil
         restoredSelection = nil
     }
 
@@ -375,12 +397,13 @@ final class CodeTabModel {
     /// 「继续这个会话」：已经在这个标签页里跑着就回到它的终端，否则在右边起一个终端跑继续的命令。
     @discardableResult
     func resume(_ file: AgentHistorySessionFile) -> Run? {
-        guard let history else { return nil }
+        guard let history, !isHeldByChat(AgentHistoryPinKey(file)) else { return nil }
         restoredSelection = nil
         if let index = runs.firstIndex(where: { $0.path == file.path }) {
             runs[index].showsTranscript = false
             selectedRunID = nil
             selectedConsoleID = nil
+            selectedChatID = nil
             history.select(file)
             return runs[index]
         }
@@ -414,7 +437,7 @@ final class CodeTabModel {
             selectRun(running.id)
             return runs.first { $0.id == running.id }
         }
-        guard let key, let directory,
+        guard let key, let directory, !isHeldByChat(key),
               let command = history.source(for: tool)?.resumeCommand(sessionID: key.sessionID, directory: directory),
               let run = start(command, tool: tool, directory: directory, path: path, title: nil, key: key,
                               resumesRecord: true) else {
@@ -442,6 +465,7 @@ final class CodeTabModel {
         restoredSelection = nil
         selectedRunID = nil
         selectedConsoleID = nil
+        selectedChatID = nil
         history?.select(nil)
         sidebarOverlayShown = false
     }
@@ -488,6 +512,7 @@ final class CodeTabModel {
                        presetSessionID: String? = nil) -> Run? {
         guard !isClosed, let terminal = makeTerminal(directory) else { return nil }
         selectedConsoleID = nil
+        selectedChatID = nil
         terminal.runCodeCommand(command)
         let run = Run(terminal: terminal, tool: tool, directory: directory, startedAt: Date(), path: path,
                       knownPaths: Set(history?.files.map(\.path) ?? []), title: title, key: key, command: command,
@@ -546,6 +571,9 @@ final class CodeTabModel {
         other.selectedRunID = nil
         other.restoredSelection = nil
         runs.append(contentsOf: incoming)
+        chats += other.chats
+        other.chats = []
+        other.selectedChatID = nil
         if newSessionDirectory == nil { newSessionDirectory = other.newSessionDirectory }
         if selectedRunID == nil, restoredSelection == nil {
             restoredSelection = otherRestored
@@ -638,6 +666,8 @@ final class CodeTabModel {
         guard let index = runs.firstIndex(where: { $0.id == id }) else { return nil }
         let run = runs.remove(at: index)
         if selectedRunID == id { selectedRunID = nil }
+        // 挪走之后这里看不到它了，但它还在写那份记录。
+        if let key = run.key { chatHost?.writers.noteTerminal(run.terminal, writing: .init(key)) }
         return run.terminal
     }
 
@@ -782,6 +812,7 @@ final class CodeTabModel {
         }
         let file = history.file(at: old.path ?? history.file(for: old.key)?.path)
         let resumes = old.resumesRecord && file != nil
+        if resumes, let key = old.key, isHeldByChat(key) { return nil }
         // 起的时候定了会话 ID 的新会话：重新开始要换一个新的 ID（原样再打一次会撞上用过的那个）。
         let fresh = !resumes && (old.command == nil || old.presetSessionID != nil)
             ? history.newSessionLaunch(tool: old.tool, directory: old.directory) : nil

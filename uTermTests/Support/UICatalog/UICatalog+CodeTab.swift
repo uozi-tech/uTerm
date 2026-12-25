@@ -12,6 +12,7 @@ extension UICatalog {
         let src = "uTerm/Features/ClaudeHistory/Views/CodeTabView.swift"
         let page = "uTerm/Features/ClaudeHistory/Views/CodeTabNewSessionPage.swift"
         let window = "uTerm/Features/CodeWindow/CodeWindowView.swift"
+        let chat = "uTerm/Features/AgentSession/Views/AgentdSessionView.swift"
         let size = CGSize(width: 1180, height: 760)
         let localSize = CGSize(width: 1100, height: 700)
         let minimum = CGSize(width: CodeWindowView.minimumWidth, height: CodeWindowView.minimumHeight)
@@ -80,6 +81,21 @@ extension UICatalog {
             // 这台主机上只有 Claude Code：不出工具标记、「工具」分组和「显示」。
             UICatalogEntry("Code 窗口/SSH 主机_只有一种工具", source: src, symbol: "CodeTabView", size: size) { stage in
                 try await codeTabRender(stage, .init(fixtures: .init(tools: [.claude])))
+            },
+            // 打开了「用聊天运行会话」（实验）：记录标题行上多一个「用聊天继续」，起始页多一个「用聊天开始」。
+            UICatalogEntry("Code 窗口/本机_聊天入口_记录", source: src, symbol: "AgentHistoryChatAction", size: localSize) { stage in
+                try await localCodeTabRender(stage, .init(chat: .offered))
+            },
+            UICatalogEntry("Code 窗口/本机_聊天入口_起始页", source: page, symbol: "CodeTabNewSessionPage", size: localSize) { stage in
+                try await localCodeTabRender(stage, .init(selects: false, chat: .offered))
+            },
+            // 续接的聊天：上面是之前的记录，下面这一轮停在审批卡上；侧栏顶上「聊天」一组，点是黄的。
+            UICatalogEntry("Code 窗口/本机_聊天_审批", source: chat, symbol: "AgentdSessionView", size: localSize, live: true) { stage in
+                try await localCodeTabRender(stage, .init(chat: .approval))
+            },
+            // 执行程序中途退出：顶上一条原因和「重新连接」，做到一半的留着。
+            UICatalogEntry("Code 窗口/本机_聊天_断开", source: chat, symbol: "AgentdSessionView", size: localSize, live: true) { stage in
+                try await localCodeTabRender(stage, .init(chat: .disconnected))
             },
             // 什么都没选：右边是「新会话」起始页（目录选择器、几种工具可选、开始）。
             UICatalogEntry("Code 窗口/SSH 主机_新会话起始页", source: page, symbol: "CodeTabNewSessionPage",
@@ -196,6 +212,45 @@ extension UICatalog {
         var consoles: ConsoleCatalogFixture? = nil
         /// 右边显示这个控制台（`consoles` 里的 id）。
         var showsConsole: UUID?
+        /// 打开了聊天的入口（只有本机的 Code 有），执行程序是假的。
+        var chat: ChatStage?
+    }
+
+    enum ChatStage {
+        /// 只看入口：记录标题行与起始页上的按钮。
+        case offered
+        /// 续接了一个会话，说了一句，停在一张审批卡上。
+        case approval
+        /// 执行程序中途退出。
+        case disconnected
+    }
+
+    /// 开一个聊天，照着协议演到 `stage` 那一步。
+    private static func prepareChat(_ code: CodeTabModel, _ stage: ChatStage, defaults: UserDefaults) async {
+        let agentd = FakeAgentd()
+        code.chatHost = CodeTabChatHost(isAvailable: { true }, connect: { try agentd.connect() }, isOpenInProcess: { _ in false },
+                                        writers: AgentSessionWriters(), defaults: defaults)
+        guard stage != .offered, let file = code.history?.selectedFile, let chat = await code.resumeInChat(file) else { return }
+        func settle(_ done: () -> Bool) async {
+            for _ in 0..<200 where !done() { try? await Task.sleep(for: .milliseconds(10)) }
+        }
+        await settle { chat.phase == .idle }
+        chat.send("把连接池上限调到 20，再跑一遍登录的测试。")
+        agentd.send("turn.updated", data: ["parts": [
+            FakeAgentd.text("先改连接池的上限，再跑测试。", id: "a"),
+            FakeAgentd.tool(["id": "1", "name": "Edit", "status": "completed", "input": ["file_path": "internal/db/pool.go"],
+                             "fileChanges": [["path": "internal/db/pool.go", "diff": "-\tdb.SetMaxOpenConns(5)\n+\tdb.SetMaxOpenConns(20)"]]], id: "b"),
+        ]])
+        await settle { chat.turns.last?.transcript.items.count == 2 }
+        if stage == .disconnected {
+            agentd.disconnect()
+            await settle { chat.isEnded }
+        } else {
+            agentd.send("approval.requested", data: ["approvalId": "a1", "request": [
+                "kind": "approval", "method": "tool/requestApproval",
+                "params": ["tool": "Bash", "details": "go test ./internal/auth/... -run TestLogin"]]])
+            await settle { !chat.approvals.isEmpty }
+        }
     }
 
     /// SSH 主机（prod-web-01）的 Code 窗口。
@@ -241,6 +296,8 @@ extension UICatalog {
         code.recentDirectories = { [UICatalogCodeMode.localHome + "/notes", UICatalogCodeMode.localHome + "/Downloads"] }
         let terminals = await prepare(code, setup, fixtures: fixtures, home: UICatalogCodeMode.localHome)
         if let console = setup.showsConsole { code.selectConsole(console) }
+        code.chatHost = nil // 设置里开没开不影响画廊。
+        if let chat = setup.chat { await prepareChat(code, chat, defaults: s.defaults) }
         let view = s.wrap(CodeWindowView(windowID: CodeWindowID(host: .local), catalogModel: window))
         return UICatalogRender(view, after: { _ in
             await feed(terminals)

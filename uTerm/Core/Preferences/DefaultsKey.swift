@@ -75,6 +75,10 @@ nonisolated enum DefaultsKey {
     static let agentHistoryPinnedSessionsModified = "agentHistory.pinnedSessionsModified"
     /// Code 标签页新开会话上一次用的编码工具（`AgentHistoryTool` 的原始值）。只存本机，不进同步。
     static let codeNewSessionTool = "code.newSessionTool"
+    /// macOS：Code 里可以用聊天运行会话（实验，默认关）。只存本机。
+    static let codeChatEnabled = "code.chatEnabled"
+    /// macOS：在 Code 的聊天里聊过的会话 ID（`AgentChatLedger`）。只存本机，不存标题与内容。
+    static let codeChatSessions = "code.chatSessions"
     /// iOS 键盘条面板里的启动命令 / 提示词 / 斜杠命令（`TerminalPhrases` 的 JSON，空串 = 默认值）。
     static let terminalKeyBarPhrases = "terminalKeyBar.phrases"
 

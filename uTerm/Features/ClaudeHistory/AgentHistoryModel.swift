@@ -174,6 +174,16 @@ final class AgentHistoryModel {
         }
     }
 
+    /// 不是命令行起的也照样列出来的会话（按会话 ID）：在 Code 的聊天里聊过的（`AgentChatLedger`）。
+    var listedSessionIDs: Set<String> = [] {
+        didSet {
+            guard listedSessionIDs != oldValue else { return }
+            cachedGroups = nil
+            rebuildListSnapshot()
+            fill()
+        }
+    }
+
     /// Code 标签页里跑着（含已结束留着画面）且已对上记录文件的路径：即使因活跃时间较早排在当前分页窗口（`displayLimit`）之后，
     /// 也先于翻页读出元数据并在 `visibleFiles` 里按真实活跃时间保底保留，不让它掉进 `AgentHistoryRunPlacement.leading`
     /// 强行排到分组第一行。
@@ -189,7 +199,8 @@ final class AgentHistoryModel {
     /// 列表最上面「置顶」一组的行（按用户排的顺序；$O(P)$ 查索引，已随续聊链换到最新一份、滤掉隐藏会话）。
     var pinnedFiles: [AgentHistorySessionFile] {
         guard let pins else { return [] }
-        return listSnapshot.pinnedFiles(for: pins.keys, metadata: metadata, hiddenSessionIDs: hiddenSessionIDs)
+        return listSnapshot.pinnedFiles(for: pins.keys, metadata: metadata, hiddenSessionIDs: hiddenSessionIDs,
+                                         listedSessionIDs: listedSessionIDs)
     }
 
     /// 按指定分组方式返回列表分组（已带「置顶」组且已按有效活跃时间排好序），结果按快照与元数据版本记忆化缓存。
@@ -208,7 +219,8 @@ final class AgentHistoryModel {
            cached.dayStart == dayStart {
             return cached.groups
         }
-        let pinned = snapshot.pinnedFiles(for: pinKeys, metadata: metadata, hiddenSessionIDs: hidden)
+        let pinned = snapshot.pinnedFiles(for: pinKeys, metadata: metadata, hiddenSessionIDs: hidden,
+                                          listedSessionIDs: listedSessionIDs)
         let groups = AgentHistoryListing.groups(
             snapshot.visibleFiles, by: grouping, metadata: metadata, pinned: pinned,
             date: lastActivity(of:), now: now, calendar: calendar)
@@ -448,6 +460,7 @@ final class AgentHistoryModel {
         }
         let hasVisibleContent = !listSnapshot.visibleFiles.isEmpty
         if showsLoading || phase != .ready { phase = .loading }
+        await source.setListedSessionIDs(listedSessionIDs)
         do {
             let composite = source as? AgentHistoryCompositeSource
             // 侧栏已有缓存行可看、在后台静默重列时，跳过 patience 提前截断，等全部工具一次合入，消除两波跳动；
@@ -976,6 +989,7 @@ final class AgentHistoryModel {
             files: files,
             metadata: metadata,
             hiddenSessionIDs: hiddenSessionIDs,
+            listedSessionIDs: listedSessionIDs,
             activeRunPaths: activeRunPaths,
             liveSessions: liveSessions,
             displayLimit: displayLimit,

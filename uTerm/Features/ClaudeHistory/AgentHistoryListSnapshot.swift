@@ -136,6 +136,7 @@ nonisolated struct AgentHistoryListSnapshot: Equatable, Sendable {
     init(files: [AgentHistorySessionFile],
          metadata: [String: AgentHistorySessionMetadata],
          hiddenSessionIDs: Set<String>,
+         listedSessionIDs: Set<String> = [],
          activeRunPaths: Set<String> = [],
          liveSessions: [AgentLiveSession],
          displayLimit: Int,
@@ -158,7 +159,7 @@ nonisolated struct AgentHistoryListSnapshot: Equatable, Sendable {
                 continue
             }
             if prefixOpen { prefixCount += 1 }
-            if !info.isListed {
+            if !info.isListed, !listedSessionIDs.contains(file.sessionID) {
                 hidden += 1
                 continue
             }
@@ -193,14 +194,15 @@ nonisolated struct AgentHistoryListSnapshot: Equatable, Sendable {
     /// $O(P)$ 解析「置顶」一组的行：按置顶键顺序查索引、顺着续聊链换到最新一份、去重并滤掉隐藏会话。
     func pinnedFiles(for pinKeys: [AgentHistoryPinKey],
                      metadata: [String: AgentHistorySessionMetadata],
-                     hiddenSessionIDs: Set<String>) -> [AgentHistorySessionFile] {
+                     hiddenSessionIDs: Set<String>,
+                     listedSessionIDs: Set<String> = []) -> [AgentHistorySessionFile] {
         guard !pinKeys.isEmpty else { return [] }
         var pinned: [AgentHistorySessionFile] = []
         var seen = Set<String>()
         pinned.reserveCapacity(pinKeys.count)
         for key in pinKeys {
             guard let base = continuation.file(for: key),
-                  let info = metadata[base.path], info.isListed else { continue }
+                  let info = metadata[base.path], info.isListed || listedSessionIDs.contains(base.sessionID) else { continue }
             let target = continuation.latest(of: base) ?? base
             guard !hiddenSessionIDs.contains(target.sessionID),
                   seen.insert(target.path).inserted else { continue }

@@ -28,6 +28,7 @@ struct TerminalSettingsView: View {
 
     @AppStorage(TerminalQuitPolicy.behaviorKey) private var quitBehavior = TerminalQuitPolicy.Behavior.ask.rawValue
     @AppStorage(LocalShellNetworkPolicy.key) private var keepsLANConnections = false
+    @AppStorage(DefaultsKey.codeChatEnabled) private var codeChatEnabled = false
 
     var body: some View {
         SettingsScroll {
@@ -66,6 +67,15 @@ struct TerminalSettingsView: View {
                 SettingsRow(label: String(localized: "重启时保持本机终端的局域网连接"),
                             hint: String(localized: "需要系统再授权一次，对新开的本机终端生效。")) {
                     UDToggle($keepsLANConnections)
+                }
+            }
+            // 包里没带执行程序时打开了也没用，不出这一组。
+            if AgentdHelper.isBundled {
+                SettingsGroup(title: "Code") {
+                    SettingsRow(label: String(localized: "在 Code 里用聊天运行会话（实验）"),
+                                hint: String(localized: "新建或继续这台 Mac 上的 Claude Code、Codex 会话时，可以不进终端，直接在聊天里收发消息和审批操作。")) {
+                        UDToggle($codeChatEnabled)
+                    }
                 }
             }
         }

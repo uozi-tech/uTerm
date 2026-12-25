@@ -43,6 +43,10 @@ actor CodexHistorySource: AgentHistorySource {
     /// 子代理记录开头抄进来的父会话上下文从第几条起不算（`subagent_history_start_ordinal`），按路径记。
     private var subagentStart: [String: Int?] = [:]
 
+    /// 不是命令行起的也要列的会话：它们所在的目录也算项目。
+    private var listedSessionIDs: Set<String> = []
+    func setListedSessionIDs(_ ids: Set<String>) async { listedSessionIDs = ids }
+
     // MARK: 读索引（`readsIndex`）
 
     /// 上一次查过的库（路径、主文件与 `-wal` 的大小与时间）：没变就不再查。
@@ -188,7 +192,7 @@ actor CodexHistorySource: AgentHistorySource {
         let byDirectory = Dictionary(grouping: newest.values, by: { Self.normalized($0.header.cwd ?? "") })
         var projects: [AgentHistoryProject] = []
         var sessions: [String: [AgentHistorySessionFile]] = [:]
-        for (directory, entries) in byDirectory where entries.contains(where: { $0.header.isFromCommandLine }) {
+        for (directory, entries) in byDirectory where entries.contains(where: { $0.header.isFromCommandLine || listedSessionIDs.contains($0.header.id) }) {
             let modified = entries.map(\.file.modifiedAt).max()
             let project = AgentHistoryProject(id: directory, path: root, modifiedAt: modified, directory: directory, tool: .codex)
             projects.append(project)

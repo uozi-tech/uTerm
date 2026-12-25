@@ -101,6 +101,10 @@ actor AgentHistoryCompositeSource: AgentHistorySource {
         return AgentLiveSession.ordered(found)
     }
 
+    func setListedSessionIDs(_ ids: Set<String>) async {
+        for source in sources { await source.setListedSessionIDs(ids) }
+    }
+
     // MARK: 列表
 
     func projects() async throws -> [AgentHistoryProject] {

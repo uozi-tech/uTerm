@@ -1,0 +1,123 @@
+import XCTest
+@testable import uTerm
+
+/// 真的走一遍：Code 标签页 → 辅助程序 → 包里的 `agentd` → 真的 Claude Code / Codex。会花少量额度，默认跳过，
+/// `TEST_RUNNER_UTERM_AGENTD_LIVE=claude`（或 `codex`）打开；要先 `scripts/build-agentd.sh` 再构建。
+///
+/// 一共说五句：写一个小文件（批准）、输出到一半停下、停在审批上时停下、换一个聊天从历史续接、拒绝一次写文件。
+@MainActor
+final class AgentdLiveTests: XCTestCase {
+    private static let environment = ProcessInfo.processInfo.environment
+
+    func testNewApproveCancelAndResume() async throws {
+        guard let tool = Self.environment["UTERM_AGENTD_LIVE"].flatMap(AgentHistoryTool.init(rawValue:)) else {
+            throw XCTSkip("要花额度，默认不跑")
+        }
+        try XCTSkipUnless(AgentdHelper.isBundled, "包里没有 agentd")
+        let model = Self.environment["UTERM_AGENTD_MODEL"]
+        let suite = "AgentdLiveTests-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        // 目录在沙盒外新建（App 的临时目录在容器里）。
+        let shell = RemoteMacFileProvider.localShellAgent()
+        let directory = try await shell.exec("cd \"$(mktemp -d /tmp/uterm-agentd-live.XXXXXX)\" && pwd -P")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        XCTAssertTrue(directory.hasPrefix("/private/tmp/uterm-agentd-live."), directory)
+
+        let connection = AgentHistoryConnection(preferredDirectory: directory, tools: [tool], followsCurrentProject: false,
+                                                cacheKey: suite, connect: { _ in shell })
+        let code = CodeTabModel(hostName: "mac", directory: directory) { _ in nil }
+        var host = CodeTabChatHost.live
+        host.isAvailable = { AgentdHelper.isBundled }
+        host.writers = AgentSessionWriters()
+        host.defaults = defaults
+        code.chatHost = host
+        await code.open { connection }
+        defer { code.close() }
+
+        // 新建，批准一次写文件。
+        let chat = try XCTUnwrap(code.startChat(tool: tool, in: directory, model: model))
+        await waitFor("连上", within: 30) { chat.phase != .connecting }
+        XCTAssertEqual(chat.phase, .idle)
+        XCTAssertTrue(chat.send("用写文件的工具在当前目录新建 hello.txt，内容是 hi。做完只回复：好"))
+        await waitFor("审批卡", within: 90) { !chat.approvals.isEmpty || !chat.isBusy }
+        let first = try XCTUnwrap(chat.approvals.first, "没有来问就结束了：\(summary(chat))")
+        XCTAssertTrue(chat.detail(of: first).contains("hello.txt"), "卡片上看得到文件：\(first)")
+        let early = try await shell.exec("ls \"\(directory)\"")
+        XCTAssertFalse(early.contains("hello.txt"), "没批准之前不能写")
+        while chat.isBusy {
+            for approval in chat.approvals { chat.answer(approval.id, allow: true) }
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        let written = try await shell.exec("cat \"\(directory)/hello.txt\"")
+        XCTAssertEqual(written.trimmingCharacters(in: .whitespacesAndNewlines), "hi")
+        XCTAssertNil(chat.turns[0].note, summary(chat))
+        let native = try XCTUnwrap(chat.nativeSessionID)
+        log("新建 + 批准", chat)
+
+        // 输出到一半停下。
+        XCTAssertTrue(chat.send("不用工具，直接写 300 条编号的中文短句，每条一行。"))
+        await waitFor("出字", within: 90) { self.answer(chat).count > 40 || !chat.isBusy }
+        XCTAssertTrue(chat.isBusy, "还没写完")
+        chat.cancel()
+        await waitFor("停下", within: 30) { !chat.isBusy }
+        XCTAssertEqual(chat.turns[1].note?.text, AgentSessionText.stopped)
+        XCTAssertGreaterThan(answer(chat).count, 40, "停下之前的字留着")
+        log("输出到一半停下", chat)
+
+        // 停在审批上时停下。
+        XCTAssertTrue(chat.send("用写文件的工具新建 cancelled.txt，内容是 no。"))
+        await waitFor("审批卡", within: 90) { !chat.approvals.isEmpty || !chat.isBusy }
+        XCTAssertFalse(chat.approvals.isEmpty, summary(chat))
+        chat.cancel()
+        await waitFor("停下", within: 30) { !chat.isBusy }
+        XCTAssertTrue(chat.approvals.isEmpty)
+        log("停在审批上时停下", chat)
+
+        // 结束，从历史里续接：列表列得出来、之前的话看得到、它记得。
+        code.endChat(chat.id)
+        await code.refreshList()
+        let history = try XCTUnwrap(code.history)
+        var file: AgentHistorySessionFile?
+        for _ in 0..<50 where file == nil {
+            file = history.visibleFiles.first { $0.sessionID == native }
+            if file == nil { try await Task.sleep(for: .milliseconds(200)); await code.refreshList() }
+        }
+        let resumed = await code.resumeInChat(try XCTUnwrap(file, "历史里没有它"), model: model)
+        let again = try XCTUnwrap(resumed, code.notice ?? "")
+        await waitFor("续接连上", within: 30) { again.phase != .connecting }
+        XCTAssertEqual(again.phase, .idle)
+        XCTAssertTrue(again.earlier.contains { $0.plainText.contains("hello.txt") }, "之前的记录在上面")
+        XCTAssertNil(code.resume(try XCTUnwrap(file)), "聊着的时候终端里不能继续")
+        XCTAssertTrue(again.send("我最开始让你新建的文件叫什么？只回复文件名，不用工具。"))
+        await waitFor("回答", within: 90) { !again.isBusy }
+        XCTAssertTrue(answer(again).contains("hello.txt"), summary(again))
+        XCTAssertEqual(again.nativeSessionID, native, "还是同一个会话")
+        log("从历史续接", again)
+
+        // 拒绝。
+        XCTAssertTrue(again.send("用写文件的工具新建 denied.txt，内容是 no。被拒绝就停下，不要换别的办法。"))
+        while again.isBusy {
+            for approval in again.approvals { again.answer(approval.id, allow: false) }
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        log("拒绝", again)
+        let listing = try await shell.exec("ls \"\(directory)\"")
+        XCTAssertEqual(listing.split(separator: "\n").map(String.init), ["hello.txt"], "停下、拒绝的都没有写")
+    }
+
+    private func answer(_ chat: AgentdSession) -> String {
+        (chat.turns.last?.transcript.items ?? []).compactMap {
+            if case .assistantText(let text) = $0.kind { text } else { nil }
+        }.joined()
+    }
+
+    private func summary(_ chat: AgentdSession) -> String {
+        "\(chat.phase) " + (chat.turns.last.map { "\($0.note?.text ?? "") \($0.transcript.items.map(\.plainText))" } ?? "")
+    }
+
+    private func log(_ step: String, _ chat: AgentdSession) {
+        print("AGENTD-LIVE \(step): \(summary(chat).prefix(400))")
+    }
+}

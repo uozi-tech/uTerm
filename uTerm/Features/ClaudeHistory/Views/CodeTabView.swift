@@ -87,6 +87,7 @@ private struct CodeTabBrowser<Terminal: View>: View {
         case .transcript: false
         case .terminal(let id): code.runs.contains { $0.id == id }
         case .console(let id): consoles?.store.profile(id) != nil && consoles?.runtime.hub(for: id) != nil
+        case .chat(let id): code.chats.contains { $0.id == id }
         }
     }
 
@@ -134,6 +135,10 @@ private struct CodeTabBrowser<Terminal: View>: View {
             guard let transcript = history.transcript,
                   (try? await Task.sleep(for: AgentHistoryTranscriptStack.holdLimit)) != nil else { return }
             if !transcript.hasFirstPage { detailWaitedOut = ObjectIdentifier(transcript) }
+        }
+        .alert(Text("无法继续这个会话"), isPresented: Binding(get: { code.notice != nil }, set: { if !$0 { code.notice = nil } })) {
+        } message: {
+            Text(code.notice ?? "")
         }
         .onChange(of: consoles != nil, initial: true) { _, has in code.allowsConsoles = has }
         .sheet(item: Bindable(code).consoleEditor) { profile in
@@ -194,6 +199,7 @@ private struct CodeTabBrowser<Terminal: View>: View {
             onResume: { code.resume($0) },
             // 有控制台才出这一组；新建在「＋」起始页与「≡」菜单里（不在这一组上再放一个「＋」）。
             topSection: {
+                if !code.chats.isEmpty { AgentdSidebarSection(code: code) }
                 if let consoles, !consoles.store.profiles.isEmpty {
                     ConsoleCodeSidebarSection(consoles: consoles, code: code)
                 }
@@ -212,11 +218,18 @@ private struct CodeTabBrowser<Terminal: View>: View {
             // 看着一个仍在跑的会话的记录：不另加一条，记录标题行上「继续这个会话」换成「返回终端」。
             AgentHistoryTranscriptStack(history: history, onResume: { file in code.resume(file) },
                                         isRunning: { code.run(for: $0.path) != nil })
+                .environment(\.agentHistoryChat, chatAction)
         case .console(let id):
             if let consoles, let profile = consoles.store.profile(id), let hub = consoles.runtime.hub(for: id) {
                 ConsoleDetailView(profile: profile, hub: hub, store: consoles.store, runtime: consoles.runtime,
                                   onRemoved: { code.consoleRemoved(id) })
                     .id(id)
+            } else {
+                CodeTabNewSessionPage(code: code, history: history)
+            }
+        case .chat(let id):
+            if let chat = code.chats.first(where: { $0.id == id }) {
+                AgentdSessionView(session: chat, onEnd: { TerminalCloseGuard.requestEndChat(id, in: code) }).id(id)
             } else {
                 CodeTabNewSessionPage(code: code, history: history)
             }
@@ -231,6 +244,13 @@ private struct CodeTabBrowser<Terminal: View>: View {
                 }
             }
         }
+    }
+
+    /// 记录标题行上的「用聊天继续」；这个标签页不能开聊天时为 nil。
+    private var chatAction: AgentHistoryChatAction? {
+        guard code.canChat else { return nil }
+        return AgentHistoryChatAction(isSupported: { CodeTabChatHost.tools.contains($0.tool) },
+                                      resume: { file in Task { await code.resumeInChat(file) } })
     }
 
     /// 跑着的会话的终端顶上那一条：工具标记、标题，右端一个「⋯」菜单（移到新标签页、结束会话）。
@@ -401,6 +421,8 @@ private struct CodeContextSync: ViewModifier {
             return consoles?.runtime.hub(for: id)?.sessionIDs.last.flatMap(history.path(forSessionID:))
         case .terminal(let id):
             return code.runs.first { $0.id == id }?.path
+        case .chat(let id):
+            return code.chats.first { $0.id == id }?.nativeSessionID.flatMap(history.path(forSessionID:))
         case .empty, .transcript:
             return nil
         }
@@ -413,6 +435,8 @@ private struct CodeContextSync: ViewModifier {
             return .claude
         case .terminal(let id):
             return code.runs.first { $0.id == id }?.tool
+        case .chat(let id):
+            return code.chats.first { $0.id == id }?.tool
         case .empty, .transcript:
             return nil
         }

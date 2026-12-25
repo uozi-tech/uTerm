@@ -1,0 +1,172 @@
+import Darwin
+import Foundation
+
+/// 到一个 `agentd` 进程的连接：一头接着它标准输入输出的 socket。读、写各在自己的队列上，不占主线程。
+nonisolated final class AgentdSocket: @unchecked Sendable {
+    private let handle: FileHandle
+    private let reading = DispatchQueue(label: "com.uozi.uTerm.agentd.read")
+    private let writing = DispatchQueue(label: "com.uozi.uTerm.agentd.write")
+    private let lock = NSLock()
+    private var isClosed = false
+
+    init(_ handle: FileHandle) {
+        self.handle = handle
+        var on: Int32 = 1
+        _ = setsockopt(handle.fileDescriptor, SOL_SOCKET, SO_NOSIGPIPE, &on, socklen_t(MemoryLayout<Int32>.size))
+    }
+
+    deinit { close() }
+
+    /// 读一段；读到末尾、出错为 nil。一次只能有一个在读。
+    func read() async -> Data? {
+        await withCheckedContinuation { continuation in
+            reading.async { [handle] in
+                var buffer = [UInt8](repeating: 0, count: 64 * 1024)
+                var count: Int
+                repeat { count = Darwin.read(handle.fileDescriptor, &buffer, buffer.count) } while count < 0 && errno == EINTR
+                continuation.resume(returning: count > 0 ? Data(buffer[..<count]) : nil)
+            }
+        }
+    }
+
+    /// 排队写一行。写不出去说明那头没了，读的一边会知道。
+    func send(_ line: Data) {
+        writing.async { [handle] in
+            (line + Data([0x0A])).withUnsafeBytes { bytes in
+                var offset = 0
+                while offset < bytes.count {
+                    let count = Darwin.write(handle.fileDescriptor, bytes.baseAddress! + offset, bytes.count - offset)
+                    if count < 0, errno == EINTR { continue }
+                    guard count > 0 else { return }
+                    offset += count
+                }
+            }
+        }
+    }
+
+    /// 断开：那头读到末尾，取消手上的活、退出。卡在读、写上的随之返回；文件描述符等都用完了再关（`handle` 释放时）。
+    func close() {
+        lock.withLock {
+            guard !isClosed else { return }
+            isClosed = true
+            shutdown(handle.fileDescriptor, SHUT_RDWR)
+        }
+    }
+}
+
+/// 把收到的字节切成行。
+nonisolated struct AgentdLineSplitter: Sendable {
+    private var pending = Data()
+    /// `pending` 里已经找过、没有换行的长度：一行很长时不反复从头找。
+    private var scanned = 0
+
+    mutating func append(_ chunk: Data) throws -> [Data] {
+        pending.append(chunk)
+        var lines: [Data] = []
+        var start = pending.startIndex
+        while let newline = pending[(max(start, pending.startIndex + scanned))...].firstIndex(of: 0x0A) {
+            if newline > start { lines.append(Data(pending[start..<newline])) }
+            start = newline + 1
+            scanned = start - pending.startIndex
+        }
+        pending = Data(pending[start...])
+        scanned = pending.count
+        guard pending.count <= AgentdWire.maxLineBytes else { throw AgentdWire.Failure.lineTooLong }
+        return lines
+    }
+}
+
+/// 请求与事件：发请求等它答复，别的消息按先后交给 `onEvent`。断开（进程退出、协议对不上）只报一次 `onEnd`。
+@MainActor
+final class AgentdClient {
+    private let socket: AgentdSocket
+    private var reader: Task<Void, Never>?
+    private var waiting: [String: CheckedContinuation<String, any Error>] = [:]
+    private var readyWaiter: CheckedContinuation<Void, any Error>?
+    private var isReady = false
+    private var end: AgentdWire.Failure?
+    private var nextID = 0
+
+    var onEvent: (AgentdWire.Event) -> Void = { _ in }
+    var onEnd: (AgentdWire.Failure) -> Void = { _ in }
+
+    init(socket: AgentdSocket) {
+        self.socket = socket
+        // 解析在主线程外；一条处理完再读下一条，来得太快时由 socket 挡住对面，不在内存里堆。
+        reader = Task.detached { [socket, weak self] in
+            var splitter = AgentdLineSplitter()
+            var decoder = AgentdWire.Decoder()
+            var failure = AgentdWire.Failure.disconnected
+            do {
+                while let chunk = await socket.read() {
+                    for line in try splitter.append(chunk) {
+                        let event = try decoder.decode(line)
+                        guard let self else { return socket.close() }
+                        await self.receive(event)
+                    }
+                }
+            } catch {
+                failure = error as? AgentdWire.Failure ?? .malformed
+            }
+            socket.close()
+            await self?.finish(failure)
+        }
+    }
+
+    deinit { socket.close() }
+
+    /// 等它报 `ready`。
+    func waitUntilReady(timeout: Duration = .seconds(15)) async throws {
+        if let end { throw end }
+        guard !isReady else { return }
+        let timer = Task { [weak self] in
+            guard (try? await Task.sleep(for: timeout)) != nil else { return }
+            self?.finish(.notReady)
+        }
+        defer { timer.cancel() }
+        try await withCheckedThrowingContinuation { readyWaiter = $0 }
+    }
+
+    /// 发一个请求，返回答复里的会话编号。
+    @discardableResult
+    func request(_ method: String, _ params: [String: Any]) async throws -> String {
+        if let end { throw end }
+        nextID += 1
+        let id = String(nextID)
+        let line = try AgentdWire.request(id: id, method: method, params: params)
+        return try await withCheckedThrowingContinuation { continuation in
+            waiting[id] = continuation
+            socket.send(line)
+        }
+    }
+
+    func close() { finish(.disconnected) }
+
+    private func receive(_ event: AgentdWire.Event) {
+        guard end == nil else { return }
+        switch event {
+        case .ready:
+            isReady = true
+            readyWaiter?.resume()
+            readyWaiter = nil
+        case .response(let id, let sessionID):
+            waiting.removeValue(forKey: id)?.resume(returning: sessionID)
+        case .rejected(let id, let code, let message):
+            waiting.removeValue(forKey: id)?.resume(throwing: AgentdWire.Failure.rejected(code: code, message: message))
+        default:
+            onEvent(event)
+        }
+    }
+
+    private func finish(_ failure: AgentdWire.Failure) {
+        guard end == nil else { return }
+        end = failure
+        socket.close()
+        readyWaiter?.resume(throwing: failure)
+        readyWaiter = nil
+        let pending = waiting.values
+        waiting = [:]
+        for continuation in pending { continuation.resume(throwing: failure) }
+        onEnd(failure)
+    }
+}

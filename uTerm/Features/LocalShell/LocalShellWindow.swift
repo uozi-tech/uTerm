@@ -515,6 +515,7 @@ final class LocalShellWindowModel {
                                 recentDirectories: {
                                     LocalShellWorkspaces.shared.list(open: LocalShellWindowRouter.shared.openDirectories)
                                 }, makeTerminal: codeRunFactory())
+        code.chatHost = .live
         let pane = LocalShellPane(id: id, ordinal: 0, codeTab: code)
         return UPaneTab(id: pane.id, payload: pane)
     }

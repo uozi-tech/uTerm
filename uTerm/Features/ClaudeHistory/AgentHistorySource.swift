@@ -241,9 +241,13 @@ protocol AgentHistorySource: Actor {
     /// 主机上此刻正在运行的会话（不管在哪开的），侧栏据此排序、在行的右端标状态（`AgentHistoryLiveRuns`）。
     /// 读不了照常抛（断线、跑不了命令），模型留着上一次的。不知道哪些在跑的工具用默认的（空）。
     func liveSessions() async throws -> [AgentLiveSession]
+    /// 不是命令行起的也要列的会话（按会话 ID，见 `AgentHistoryModel.listedSessionIDs`）。列项目之前给。列项目时就把整个
+    /// 目录筛掉的工具（Codex）才要管；别的照常报 `isListed`，由列表放行。
+    func setListedSessionIDs(_ ids: Set<String>) async
 }
 
 extension AgentHistorySource {
+    func setListedSessionIDs(_ ids: Set<String>) async {}
     func wantsStatusLine() async -> Bool { false }
     func prepareStatusLine() async {}
     func removeStatusLine() async {}

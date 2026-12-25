@@ -104,6 +104,8 @@ final class AgentHistoryConnection {
     @ObservationIgnored private let home: String?
     @ObservationIgnored private var provider: (any SFTPProviding)?
     @ObservationIgnored private var isOpening = false
+    /// 建出来的列表一开始就要列的会话（`AgentHistoryModel.listedSessionIDs`）：在第一趟列之前给。
+    @ObservationIgnored var listedSessionIDs: Set<String> = []
     @ObservationIgnored private var isClosed = false
 
     /// 这台主机能不能跑命令（搜索要用）：连上之后问一次。标成只许 SFTP 的主机不能。
@@ -205,6 +207,7 @@ final class AgentHistoryConnection {
             let history = AgentHistoryModel(source: makeSource(provider, home), preferredDirectory: preferredDirectory,
                                             allowsSearch: allowsCommands(), followsCurrentProject: followsCurrentProject,
                                             cacheKey: cacheKey ?? host.map { Self.cacheKey(host: $0, tools: tools, home: home) })
+            history.listedSessionIDs = listedSessionIDs
             history.pins = host.map { AgentHistoryPins(host: $0, defaults: pinDefaults) }
             history.statusLineInstallApproval = Self.statusLineInstallApproval(
                 host: host, name: hostName() ?? String(localized: "该主机"), consent: installConsent)

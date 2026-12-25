@@ -52,6 +52,16 @@ final class CodexHistorySourceTests: XCTestCase {
         XCTAssertNil(outside)
     }
 
+    /// 在 Code 的聊天里聊过的会话（`originator` 不是命令行）：只有它的目录也算项目。
+    func testChattedSessionBringsItsProject() async throws {
+        let source = CodexHistorySource(provider: await makeHost())
+        await source.setListedSessionIDs([desktop])
+        let projects = try await source.projects()
+        XCTAssertEqual(projects.map(\.id), [F.cwd, "/home/user/desktop-only", CodexZstdFixture.cwd])
+        let sessions = try await source.sessions(in: projects[1])
+        XCTAssertEqual(sessions.map(\.sessionID), [desktop])
+    }
+
     func testNoCodexDirectoryMeansEmpty() async throws {
         let projects = try await CodexHistorySource(provider: MockSFTP()).projects()
         XCTAssertEqual(projects, [])

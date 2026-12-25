@@ -110,15 +110,31 @@ enum TerminalCloseGuard {
         window: NSWindow? = NSApp.keyWindow,
         session: (any CodeTabTerminal) -> TerminalSession?
     ) -> Bool {
-        guard let code, case .endSession(let runID) = code.closeShortcut else { return false }
-        requestEndSession(runID, in: code, session: session, window: window)
+        guard let code else { return false }
+        switch code.closeShortcut {
+        case .endSession(let runID): requestEndSession(runID, in: code, session: session, window: window)
+        case .endChat(let chatID): requestEndChat(chatID, in: code, window: window)
+        case .closeTab: return false
+        }
         return true
+    }
+
+    /// 结束 Code 里的一个聊天：正忙着才问，问法同结束会话。
+    static func requestEndChat(_ chatID: UUID, in code: CodeTabModel, window: NSWindow? = NSApp.keyWindow) {
+        guard let chat = code.chats.first(where: { $0.id == chatID }) else { return }
+        guard let prompt = TerminalClosePrompt.forTab([chat.activity], tabName: nil) else { return code.endChat(chatID) }
+        Task {
+            guard await confirm(prompt.endingSession, action: AgentHistoryText.endSession, in: window) else { return }
+            code.endChat(chatID)
+        }
     }
 
     /// 关窗前问一遍窗口里的所有终端。逐个探测：一条连接上最多 6 个 shell，同时再各开一个 exec
     /// 通道会撞上 sshd 默认的 `MaxSessions 10`，开不了的就成了「判断不了」。
-    static func confirmClosingWindow(_ window: NSWindow, sessions: [TerminalSession]) async -> Bool {
-        var activities: [TerminalActivity] = []
+    /// `others`：不是终端、关窗也会中断的（Code 里的聊天）。
+    static func confirmClosingWindow(_ window: NSWindow, sessions: [TerminalSession],
+                                     others: [TerminalActivity] = []) async -> Bool {
+        var activities = others
         for session in sessions { activities.append(await session.foregroundActivity()) }
         guard let prompt = TerminalClosePrompt.forWindow(activities) else { return true }
         return await confirm(prompt, action: String(localized: "关闭窗口"), in: window)
@@ -160,20 +176,26 @@ extension TerminalClosePrompt {
 /// 在那里统一确认。
 struct TerminalWindowCloseGuardInstaller: NSViewRepresentable {
     let sessions: () -> [TerminalSession]
+    var others: () -> [TerminalActivity] = { [] }
 
     func makeNSView(context: Context) -> InstallerView {
         let view = InstallerView()
         view.sessions = sessions
+        view.others = others
         return view
     }
 
     func updateNSView(_ nsView: InstallerView, context: Context) {
         nsView.sessions = sessions
+        nsView.others = others
     }
 
     final class InstallerView: NSView {
         var sessions: () -> [TerminalSession] = { [] } {
             didSet { proxy?.terminalSessions = sessions }
+        }
+        var others: () -> [TerminalActivity] = { [] } {
+            didSet { proxy?.otherActivities = others }
         }
         private var proxy: WindowCloseProxy?
 
@@ -182,6 +204,7 @@ struct TerminalWindowCloseGuardInstaller: NSViewRepresentable {
             guard let window else { return }
             let proxy = WindowCloseProxy.installed(on: window)
             proxy.terminalSessions = sessions
+            proxy.otherActivities = others
             self.proxy = proxy
         }
     }
