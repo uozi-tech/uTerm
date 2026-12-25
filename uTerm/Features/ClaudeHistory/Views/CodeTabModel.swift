@@ -104,7 +104,7 @@ final class CodeTabModel {
         case transcript
         /// 一个跑着的会话的终端。
         case terminal(UUID)
-        /// 一个bot （本机 Code 标签页侧栏顶上那一组，`CodeTabBots`）：聊天、计划卡片，终端可在右侧打开。
+        /// 一个 bot（本机 Code 标签页侧栏顶上那一组，`CodeTabBots`）：聊天、计划卡片，终端可在右侧打开。
         case bot(UUID)
         /// 一个经 `agentd` 跑的会话（`CodeTabModel+Chat`），没有终端。
         case chat(UUID)
@@ -125,7 +125,7 @@ final class CodeTabModel {
     }
     /// 选中的是一个还没对上记录的新会话（它在列表里没有行）。选中有记录的会话走 `AgentHistoryModel.selectedFile`。
     private(set) var selectedRunID: UUID?
-    /// 选中的bot （只有本机的 Code 标签页有bot ）。选了别的会话、点了「＋」就清掉。
+    /// 选中的 bot（只有本机的 Code 标签页有 bot）。选了别的会话、点了「＋」就清掉。
     private(set) var selectedBotID: UUID?
     /// 选中的会话（经 `agentd` 跑的，`CodeTabModel+Chat`）。和 `selectedBotID` 一样，选了别的就清掉。
     var selectedChatID: UUID?
@@ -135,9 +135,9 @@ final class CodeTabModel {
     @ObservationIgnored var chatHost: CodeTabChatHost?
     /// 要弹给用户看的一句话（会话正被另一边占着）。
     var notice: String?
-    /// 这个标签页带bot （本机的 Code 标签页）：起始页与「≡」菜单里有「新建 bot…」。
+    /// 这个标签页带 bot（本机的 Code 标签页）：起始页与「≡」菜单里有「新建 bot…」。
     var allowsBots = false
-    /// 正在新建 / 编辑的bot （标签页里的编辑面板开着）。新建时它还不在列表里。
+    /// 正在新建 / 编辑的 bot（标签页里的编辑面板开着）。新建时它还不在列表里。
     var botEditor: BotProfile?
     /// bot 用过的会话 ID：它们派出的任务在 bot 下面，不在项目里出（视图从 `CodeTabBots` 同步过来）。
     var botSessionIDs: Set<String> = []
@@ -276,7 +276,7 @@ final class CodeTabModel {
         return runs.first { $0.path == path }
     }
 
-    /// 右边此刻是哪个会话（跑着的会话、bot ；看着它的记录也算）。终端旁边开着的文件格按它显示：
+    /// 右边此刻是哪个会话（跑着的会话、bot；看着它的记录也算）。终端旁边开着的文件格按它显示：
     /// 只放这个会话开的，别的会话开的收起来（`TerminalFilePaneOwners`）。
     var displayedSessionID: UUID? { selectedBotID ?? selectedChatID ?? displayedRun?.id }
 
@@ -331,7 +331,7 @@ final class CodeTabModel {
         runs.first(where: { $0.path == path })?.id == id
     }
 
-    /// 侧栏顶上「bot 」那一组里点了一个：右边换成它的聊天。列表的选中清掉（之后点回原来那一行也算一次换选中），
+    /// 侧栏顶上「bot」那一组里点了一个：右边换成它的聊天。列表的选中清掉（之后点回原来那一行也算一次换选中），
     /// 跑着的会话不受影响。窄的时候盖着的侧栏收回去。
     func selectBot(_ id: UUID) {
         restoredSelection = nil

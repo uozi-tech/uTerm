@@ -83,6 +83,20 @@ final class BotMigrationTests: XCTestCase {
         XCTAssertEqual(defaults.data(forKey: DefaultsKey.consoleProfiles), list)
     }
 
+    /// 第一次打开新版：连上 `agentd` 就停在那里，不开会话、不替用户说话（开场白、没交出去的都不发），不花额度。
+    func testFirstLaunchSendsNothing() async throws {
+        try saveConsoles([id])
+        _ = try fillLegacy()
+        let store = BotStore(defaults: defaults), agentd = FakeAgentd(), base = base!
+        BotMigration.run(store: store, base: base)
+        let runtime = BotRuntime(store: store, environment: .fake(host: AgentdHost(writers: AgentSessionWriters(), connect: { try agentd.connect() })),
+                                 makeHub: { ConsoleChatHub(consoleID: $0, storage: ConsoleChatStorage(botID: $0, base: base)) })
+        runtime.startAll()
+        await waitFor("连上") { runtime.state(for: self.id) == .running }
+        try await Task.sleep(for: .milliseconds(200))
+        XCTAssertEqual(Set(agentd.methods), ["session.list"])
+    }
+
     /// 再来几遍：不覆盖用户之后的改动，删掉的不会再冒出来；后来在旧版里新建的照样迁。
     func testRunningAgainChangesNothing() throws {
         try saveConsoles([id])

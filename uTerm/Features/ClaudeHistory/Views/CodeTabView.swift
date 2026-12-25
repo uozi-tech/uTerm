@@ -81,7 +81,7 @@ private struct CodeTabBrowser<Terminal: View>: View {
                                 waitedOut: detailWaitedOut, canStillDraw: canStillDraw)
     }
 
-    /// 原来那一页还画得出来（终端、bot还在）。
+    /// 原来那一页还画得出来（终端、bot 还在）。
     private func canStillDraw(_ detail: CodeTabModel.Detail) -> Bool {
         switch detail {
         case .empty: true
@@ -150,7 +150,7 @@ private struct CodeTabBrowser<Terminal: View>: View {
                 }
             }
         }
-        // bot自己的会话不在历史列表里重复出现（bot在侧栏顶上单独一组）；派出的任务在主会话下面。
+        // bot 自己的会话不在历史列表里重复出现（bot 在侧栏顶上单独一组）；派出的任务在主会话下面。
         .onChange(of: (bots?.sessionIDs ?? []).union(code.taskSessionIDs), initial: true) { _, ids in
             history.hiddenSessionIDs = ids
         }
@@ -159,7 +159,7 @@ private struct CodeTabBrowser<Terminal: View>: View {
         .onChange(of: code.chatRecordRevision) { _, _ in Task { await code.chatRecordsChanged() } }
         // 跑着的会话已对上记录但因活跃时间较早落出当前分页窗口时，按真实时间保底留在列表里（不掉进 `leading` 强行提到第一）。
         .onChange(of: code.activeRecordPaths, initial: true) { _, paths in history.activeRunPaths = paths }
-        // 看着bot、跑着的会话的终端时，侧栏底部的「上下文」是那个会话的（记录不一定开着；同 iOS）。
+        // 看着 bot、跑着的会话的终端时，侧栏底部的「上下文」是那个会话的（记录不一定开着；同 iOS）。
         .modifier(CodeContextSync(code: code, history: history, bots: bots))
     }
 
@@ -194,7 +194,7 @@ private struct CodeTabBrowser<Terminal: View>: View {
             }, children: { taskRows }),
             onCollapse: onCollapse,
             onResume: { code.resume($0) },
-            // 有bot才出这一组；新建在「＋」起始页与「≡」菜单里（不在这一组上再放一个「＋」）。
+            // 有 bot 才出这一组；新建在「＋」起始页与「≡」菜单里（不在这一组上再放一个「＋」）。
             topSection: {
                 if let bots, !bots.store.profiles.isEmpty {
                     BotSidebarSection(bots: bots, code: code)
@@ -343,7 +343,7 @@ private struct CodeTabBrowser<Terminal: View>: View {
 enum CodeTabDetailHold {
     /// - Parameters:
     ///   - presented: 上一次画的；nil = 还没画过。
-    ///   - canStillDraw: 原来那一页还画得出来（它的终端、bot没被拿掉）。
+    ///   - canStillDraw: 原来那一页还画得出来（它的终端、bot 没被拿掉）。
     static func shown(target: CodeTabModel.Detail, presented: CodeTabModel.Detail?, transcript: AgentTranscriptModel?,
                       waitedOut: ObjectIdentifier?, canStillDraw: (CodeTabModel.Detail) -> Bool) -> CodeTabModel.Detail {
         guard target == .transcript, let presented, presented != .transcript, let transcript,
@@ -433,7 +433,7 @@ private struct CodeTabRail: View {
     }
 }
 
-/// 把侧栏底部「上下文」指到右边看着的那个会话的记录：bot是它此刻那个 Claude 会话（桥接报上来的最后一个会话 ID），
+/// 把侧栏底部「上下文」指到右边看着的那个会话的记录：bot 是它此刻那个 Claude 会话（桥接报上来的最后一个会话 ID），
 /// 跑着的会话的终端是它对上的那份记录（列表里没选中它时记录没开着：同一份记录的第二个终端）。看记录时是开着的那份，不用指。
 /// 单独一层：找记录要读整张 `history.files`，放在这里列表一变只重算这一层，不连带整个 `CodeTabBrowser`。
 private struct CodeContextSync: ViewModifier {

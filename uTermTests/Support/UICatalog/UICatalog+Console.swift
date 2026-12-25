@@ -4,7 +4,7 @@ import UDesignKit
 import XCTest
 @testable import uTerm
 
-/// bot 在这台 Mac 的 Code 窗口里：侧栏顶上bot 一组，选中后右边是聊天。聊天是假的（临时目录里的记录，
+/// bot 在这台 Mac 的 Code 窗口里：侧栏顶上 bot 一组，选中后右边是聊天。聊天是假的（临时目录里的记录，
 /// 事件不发给任何人），不起会话、不连执行程序；历史列表是 Code 窗口画廊同一份假数据。
 extension UICatalog {
     /// 编辑面板要一个标签页读模型列表；画廊里没有执行程序，读不到。
