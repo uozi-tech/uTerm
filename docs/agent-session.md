@@ -3,8 +3,8 @@
 这台 Mac 上的 Claude Code、Codex 会话不经终端：由常驻的执行程序 `agentd` 跑着，uTerm 收结构化的消息，用和历史记录同一套画法显示，
 审批用和 bot 同一张卡片。会话还能把活派给别的会话（另一种工具、另一个模型）。
 
-只有本机的 Code 是这样，而且包里要带着 `agentd`。没带的构建、Antigravity、SSH 主机、镜像别的 Mac、iPhone，以及手机请 Mac 继续，
-照旧在终端里跑。
+包里要带着 `agentd`。没带的构建、Antigravity、SSH 主机照旧在终端里跑。iPhone 和控制着这台 Mac 的另一台 Mac 用的也是这台 Mac 上的
+`agentd`，见「远程」。
 
 ## 界面
 
@@ -32,6 +32,9 @@
 | `uTerm/Features/ClaudeHistory/Views/CodeTabModel+Chat.swift` | Code 标签页里开、续接、结束，任务放在哪 | mac |
 | `uTerm/Features/AgentSession/Views/AgentdSessionView.swift` | 界面 | mac |
 | `uTermShellAgent/ShellAgentServer.swift`（`openAgentd`） | 在沙盒外连上或拉起 `agentd` | mac |
+| `Remote/AgentdRelay.swift` / `Remote/AgentdRemoteLink.swift` / `Remote/AgentdRelayCodec.swift` | 远程：Mac 这头 / 设备这头 / 流的格式 | mac / 共享 / 共享 |
+| `AgentChatPlacement.swift` | 会话与任务在列表里放哪、提问选了什么 | 共享 |
+| `uTermMobile/Screens/Workspace/MobileAgentSessionView.swift`、`ClaudeHistoryTab+Chats.swift` | 手机上的界面 | iOS |
 | `scripts/build-agentd.sh` | 准备要嵌进包里的 `agentd` | — |
 
 ## 构建
@@ -92,9 +95,25 @@ make build
 - **从记录续接之前**：先占住（`AgentSessionWriters.claim`），再查：这个 Code 里跑着的终端、从 Code 挪去终端窗口的、
   Claude Code 自己登记着在跑的（`~/.claude/sessions`，旧版控制台和别的终端 App 里的都在）、命令行里带着这个会话 ID 的
   `claude` / `codex` 进程。有一处就不发，给一句说明，字留在输入框里。
-- **在终端里继续之前**（手机请 Mac 继续、重新开始）：在 `agentd` 里的就切到它那里，说一句。
+- **在终端里继续之前**（旧版手机请 Mac 继续、重新开始）：在 `agentd` 里的就切到它那里，说一句。
 - **认不出的**：在别的终端 App 里直接敲 `codex` 新开、还没退出的会话（Codex 不登记在跑的会话，命令行里也没有 ID）；
   反过来，用户在别的终端 App 里自己敲命令续接正在跑的会话，uTerm 也拦不住。
+
+## 远程
+
+iPhone（配对的 Mac 的 Code 页）和另一台 Mac 的 Code 窗口：看项目、会话和派出的任务，新开、续接、说话、停止、审批、回答提问。
+
+- **设备上跑的是同一套** `AgentdHost` / `AgentdSession` / `AgentdSessionFeed`：远控链路上转的就是 `agentd` 自己的协议。
+  `AgentdRemoteLink` 给 `AgentdHost` 一对本机 socket 的一头，另一头在链路上搬。
+- **97 / 98 号消息**（`RemoteAgentLink.swift`，能力 `agent-sessions`）：`open` 开一条线，`send` 交几行，`poll` 等消息（最多挂 10 秒），
+  `close`。只有请求和回复：App 与远控进程之间照原样转（`RemoteHostAppRequest.agentRequest`），设备收得慢时 Mac 自然攒着。
+- **流量**（`AgentdRelayCodec.swift`）：同一轮的快照只留最新的，最快 200 毫秒一份，只发和上一份不同的那一段，再压缩。
+- **Mac 这头**（`AgentdRelay`）一台设备一条线、一个 `agentd` 连接。门禁同本机终端（「允许打开本机终端」）。只放行会话用得到的方法和
+  参数（`mcpServers` 之类能起任意程序的不放），bot 的会话不给也不许动。续接之前由 Mac 查有没有别处正写着，占住之后才转。
+  设备 60 秒没来就收掉那条线，会话照旧跑。
+- **新旧混用**：设备先看能力再发。旧的 Mac、没带执行程序的 Mac：照旧请它开终端，新会话页上写明原因。旧的设备请 Mac 继续，照旧开
+  终端；会话正在 `agentd` 里跑着的给不了终端，回一句「更新这台设备」。
+- 直连主机（SSH）的 Code 页不变。App 不在时没有推送；手机不在 Code 页时不连。
 
 ## 历史列表
 
@@ -106,6 +125,8 @@ make build
 ## 测试
 
 - `AgentdWireTests`、`AgentdSessionTests`、`CodeTabChatTests`：真 socket 接假的 `agentd`（`FakeAgentd`），不花额度。
+- `AgentdRelayCodecTests`、`RemoteAgentSessionTests`（真客户端对真服务端）、`MobileAgentSessionTests`（手机，`FakeRemoteAgentd`）。
+  `RemoteAgentLiveTests` 跑真的 Claude Code，默认跳过，`TEST_RUNNER_UTERM_AGENT_LINK_LIVE=1` 打开。
 - `AgentdLiveTests`：经辅助程序拉起包里的 `agentd`，跑真的 Claude Code / Codex。默认跳过，
   `TEST_RUNNER_UTERM_AGENTD_LIVE=claude`（或 `codex`）打开，会花少量额度。
 - `CodeTabClickCostTests`：换记录不重建输入框；`TEST_RUNNER_CODE_CLICK_COST=1` 时在一千七百份假历史上量各种点击占主线程多久（按 CPU 时间算，

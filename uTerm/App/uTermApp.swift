@@ -208,6 +208,7 @@ struct uTermApp: App {
             remoteServer.localShellOpener = .live(settings: remoteSettings, registry: terminalRegistry)
             remoteServer.codeTabActions = .live(settings: remoteSettings)
             remoteServer.consoleActions = .live(settings: remoteSettings)
+            remoteServer.agentActions = .live(settings: remoteSettings, codeTabs: { [terminalRegistry] in terminalRegistry.codeTabs() })
             RemoteRegistrySessions.consoleCatalog = { [weak remoteSettings] in
                 ConsoleRemote.catalog(allowed: remoteSettings?.isLocalShellEnabled ?? false)
             }

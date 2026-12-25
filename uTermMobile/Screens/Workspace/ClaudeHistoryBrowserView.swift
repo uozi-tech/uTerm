@@ -53,11 +53,15 @@ struct ClaudeHistorySessionBody: View {
             if let hostSwitcher, tab.connection.history == nil { CodeHostRow(tab: tab, switcher: hostSwitcher) }
         }
         .background(M.surface, ignoresSafeAreaEdges: .mSessionBody)
+        // 配对的 Mac 连上（再连上）：接上它的 `agentd`。露着才接，收事件要一直挂着请求。
+        .task(id: isActive && tab.canReachChats) { if isActive, tab.canReachChats { await tab.connectChats() } }
+        .onChange(of: tab.agentLink?.host.recordRevision ?? 0) { _, _ in Task { await tab.chatRecordsChanged() } }
         // 接管时在后台开出来的直连主机标签页：第一次露出来才连那台主机。
         .onChange(of: isActive, initial: true) { _, active in if active { tab.startIfDeferred() } }
         .mBottomPanel(item: Bindable(tab).newSessionDraft) { draft in
             if let history = tab.connection.history {
-                CodeNewSessionPanel(draft: draft, history: history, connection: tab.connection, hostName: tab.hostName) {
+                CodeNewSessionPanel(draft: draft, history: history, connection: tab.connection, hostName: tab.hostName,
+                                    note: tab.chatFallbackReason) {
                     tool, directory in
                     startNewSession(tool, in: directory, history: history)
                 }
@@ -97,6 +101,7 @@ struct ClaudeHistorySessionBody: View {
         guard let launch = history.newSessionLaunch(tool: tool, directory: directory) else { return }
         tab.chooseNewSessionDirectory(directory)
         tab.newSessionDraft = nil
+        if tab.startChat(tool: tool, in: directory) { return }
         startNew(tool, command: launch.command, directory: directory, presetSessionID: launch.sessionID)
     }
 
@@ -105,6 +110,8 @@ struct ClaudeHistorySessionBody: View {
     private func resume(_ file: AgentHistorySessionFile, in history: AgentHistoryModel) {
         // 这份记录正在那台 Mac 的 Code 窗口里跑着（镜像过来的）：回到它的终端，不在 Mac 上再开一个。
         if tab.focusRunningMirror(for: file) { return }
+        // 不用开终端的：打开它，在下面的输入框里直接说。
+        if tab.canChat(with: file.tool) { return tab.select(file) }
         guard let plan = history.resumeCommand(for: file) else { return }
         if tab.runsOnMacCodeTab {
             let (workspace, store) = (workspace, store)
@@ -201,6 +208,7 @@ struct ClaudeHistoryBrowser: View {
     /// 窄屏上详情这一层露着：看着一份记录，或者看着一个跑着的会话。
     private var detailActive: Bool {
         history.transcript != nil || code?.board.focused != nil || code?.tab.selectedConsoleID != nil
+            || code?.tab.selectedChatID != nil
     }
     /// 详情露着的是终端（而不是记录）。
     private var terminalShown: Bool { code?.board.focused?.showsTerminal ?? false }
@@ -212,15 +220,17 @@ struct ClaudeHistoryBrowser: View {
         // 实时跟随只在看得见时查：标签不在前台、工作区收起、App 进了后台就停（省电），回来马上查一次。
         .modifier(CodeTranscriptVisibility(history: history, active: isActive))
         // 正露着一个跑着的会话的终端、一个控制台：侧栏底部、Duo 那一列的上下文跟着它（它的记录不一定开着，镜像 Mac 的就不开）。
-        .modifier(CodeContextSync(history: history, runPath: code?.board.focused?.sessionPath,
+        .modifier(CodeContextSync(history: history, runPath: code?.tab.selectedChat.flatMap { code?.tab.record(of: $0)?.path } ?? code?.board.focused?.sessionPath,
                                   consoleSession: code?.tab.selectedConsole?.sessionIDs?.last,
-                                  tool: code?.tab.selectedConsoleID != nil ? .claude : code?.board.focused?.tool))
+                                  tool: code?.tab.selectedConsoleID != nil ? .claude
+                                      : code?.tab.selectedChat?.tool ?? code?.board.focused?.tool))
         // 控制台自己的会话（跑 Workflow 的那个）不在历史列表里重复出现：控制台在列表最顶上单独一组。
-        .onChange(of: code?.tab.consoleSessionIDs ?? [], initial: true) { _, ids in
+        // 派出的任务在主会话下面，也不另占一行。
+        .onChange(of: (code?.tab.consoleSessionIDs ?? []).union(code?.tab.chatPlacement.taskSessionIDs ?? []), initial: true) { _, ids in
             history.hiddenSessionIDs = ids
         }
         // 跑着的会话已对上记录但因活跃时间较早落出当前分页窗口时，按真实时间保底留在列表里（不掉进 `leading` 强行提到第一）。
-        .onChange(of: Set(code?.board.runs.compactMap(\.sessionPath) ?? []), initial: true) { _, paths in
+        .onChange(of: Set(code?.board.runs.compactMap(\.sessionPath) ?? []).union(code?.tab.chatRecordPaths ?? []), initial: true) { _, paths in
             history.activeRunPaths = paths
         }
     }
@@ -272,6 +282,10 @@ struct ClaudeHistoryBrowser: View {
                     CodeRunPane(code: code, run: run, shown: shown, isActive: isActive && shown,
                                 showsBack: showsBack)
                 }
+                if let chat = code.tab.selectedChat {
+                    MobileAgentSessionView(tab: code.tab, session: chat, showsBack: showsBack, isActive: isActive && visible)
+                        .id(chat.id)
+                }
                 // 配对的 Mac 上的控制台：盖在最上面（看控制台时没有选中的记录、跑着的会话）。
                 if let id = code.tab.selectedConsoleID, let chat = code.tab.consoleChat(id) {
                     MobileConsoleView(tab: code.tab, consoleID: id, chat: chat, showsBack: showsBack,
@@ -293,6 +307,7 @@ struct ClaudeHistoryBrowser: View {
                     ClaudeTranscriptView(transcript: level,
                                          metadata: history.metadata[level.file.path],
                                          canResume: canResume && history.resumeCommand(for: level.file) != nil,
+                                         composerTab: level.subagent == nil && code?.tab.continuesInline(level.file) == true ? code?.tab : nil,
                                          onBack: back(for: level, showsBack: showsBack),
                                          onResume: { onResume(level.file) },
                                          onOpenSubagent: { history.openSubagent($0) },
@@ -360,6 +375,8 @@ private struct ClaudeTranscriptView: View {
     let transcript: AgentTranscriptModel
     let metadata: AgentHistorySessionMetadata?
     let canResume: Bool
+    /// 直接输入就能续接（那台 Mac 上不用开终端）：下面放输入框，顶上不出「继续」。
+    var composerTab: ClaudeHistoryTab? = nil
     /// 窄屏：回到列表；子代理的记录：回上一层。宽屏的主对话没有（列表一直在左边）。
     let onBack: (() -> Void)?
     let onResume: () -> Void
@@ -380,6 +397,7 @@ private struct ClaudeTranscriptView: View {
                                    onJumpToLatest: onJumpToLatest, onOpenPart: onOpenPart)
             // 整份记录画成一个 Metal 文档（同 Mac，`AgentTranscriptMetalMessages`）。
             AgentTranscriptMetalMessages(transcript: transcript, onOpenSubagent: onOpenSubagent)
+            if let composerTab { MobileAgentRecordComposer(tab: composerTab, file: transcript.file) }
         }
     }
 
@@ -453,7 +471,7 @@ private struct ClaudeTranscriptView: View {
                 MBtn(title: AgentHistoryText.backToTerminal, icon: "term", kind: .tinted, height: 34, action: onBackToTerminal)
                     .fixedSize()
                     .padding(.trailing, 10)
-            } else if transcript.subagent == nil {
+            } else if transcript.subagent == nil, composerTab == nil {
                 // 按钮上只写「继续」，和标题收在一行（iPhone 竖屏也放得下）；读屏仍读全称。
                 MBtn(title: String(localized: "code.resume.short", defaultValue: "继续",
                                    comment: "Code 对话顶上的按钮：继续这个会话（短，和标题放在同一行）"),

@@ -44,6 +44,8 @@ nonisolated final class AgentdSocket: @unchecked Sendable {
         }
     }
 
+    var isClosedLocally: Bool { lock.withLock { isClosed } }
+
     /// 断开。`agentd` 手上的活照旧。卡在读、写上的随之返回；文件描述符等都用完了再关（`handle` 释放时）。
     func close() {
         lock.withLock {

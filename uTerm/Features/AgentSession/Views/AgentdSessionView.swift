@@ -34,7 +34,7 @@ struct AgentdSessionView: View {
         if session.turns.isEmpty, session.earlier.isEmpty, session.queued.isEmpty, session.approvals.isEmpty {
             VStack(spacing: 8) {
                 Image(systemName: "bubble.left.and.text.bubble.right").font(.system(size: 28)).foregroundStyle(UD.text4)
-                Text(verbatim: RemoteLocalWorkspaces.displayPath(session.directory, home: LocalShellWorkspaces.home))
+                Text(verbatim: RemoteLocalWorkspaces.displayPath(session.directory, home: code.connection?.homeDirectory ?? LocalShellWorkspaces.home))
                     .font(UD.caption).foregroundStyle(UD.text3).lineLimit(1).truncationMode(.middle)
             }
             .padding()
@@ -242,7 +242,7 @@ struct AgentdSessionSlot: View {
             if let owner = AgentdSessionFeed.owner(ownerID, in: session),
                let approval = owner.approvals.first(where: { $0.id == id }) {
                 if case .question(let questions) = approval.kind {
-                    AgentdQuestionCard(title: questionTitle(owner), questions: questions) { owner.answer(id, answers: $0) }
+                    AgentdQuestionCard(title: AgentSessionText.questionTitle(owner, in: session), questions: questions) { owner.answer(id, answers: $0) }
                 } else {
                     card(approval, owner: owner)
                 }
@@ -252,33 +252,17 @@ struct AgentdSessionSlot: View {
 
     /// 在主会话里显示任务的审批时，说清楚是哪个任务要的。
     private func card(_ approval: AgentdApproval, owner: AgentdSession) -> some View {
-        let isPlan = approval.kind == .plan
-        let title: String = if owner !== session, let task = owner.task {
-            isPlan ? String(localized: "任务「\(task.title)」写好了计划", comment: "Code 会话：派出的任务等用户批准计划")
-                : String(localized: "任务「\(task.title)」请求权限", comment: "Code 会话：派出的任务等用户批准一次操作")
-        } else {
-            isPlan ? String(localized: "\(owner.tool.displayName) 写好了计划", comment: "Code 会话：等用户批准计划；参数是 Claude Code / Codex")
-                : String(localized: "\(owner.tool.displayName) 请求权限", comment: "Code 会话：等用户批准一次操作；参数是 Claude Code / Codex")
-        }
-        let isDispatch = approval.toolName == AgentdApproval.outsideDirectoryTool
+        let title = AgentSessionText.title(of: approval, owner: owner, in: session)
         return UDAgentApprovalCard(
             title: title,
-            toolName: approval.toolName.isEmpty || isDispatch ? ""
-                : AgentToolPresentation.label(AgentToolPresentation.kind(of: approval.toolName)),
-            reason: isDispatch ? String(localized: "这个任务要在主会话的目录之外工作。", comment: "Code 会话：派出的任务开始前请用户确认目录")
-                : approval.reason,
+            toolName: AgentSessionText.toolName(of: approval),
+            reason: AgentSessionText.reason(of: approval),
             detail: owner.detail(of: approval),
             allowForSessionTitle: nil,
             onDeny: { owner.answer(approval.id, allow: false) },
             onAllow: { owner.answer(approval.id, allow: true) })
     }
 
-    private func questionTitle(_ owner: AgentdSession) -> String {
-        if owner !== session, let task = owner.task {
-            return String(localized: "任务「\(task.title)」有问题要问", comment: "Code 会话：派出的任务等用户回答")
-        }
-        return String(localized: "\(owner.tool.displayName) 有问题要问", comment: "Code 会话：等用户回答；参数是 Claude Code / Codex")
-    }
 }
 
 /// 主会话里一个派出的任务：标题、用什么跑的、到哪一步了。点开看它的过程。
@@ -336,8 +320,7 @@ struct AgentdQuestionCard: View {
     let questions: [AgentdApproval.Question]
     let onAnswer: ([String: [String]]) -> Void
 
-    @State private var selected: [String: Set<String>] = [:]
-    @State private var written: [String: String] = [:]
+    @State private var draft = AgentdQuestionDraft()
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -348,14 +331,14 @@ struct AgentdQuestionCard: View {
                         .fixedSize(horizontal: false, vertical: true)
                     ForEach(question.options, id: \.label) { option(question, $0) }
                     UDTextField(placeholder: String(localized: "其他答案…", comment: "回答 Agent 的提问：自己写一个"),
-                                text: Binding(get: { written[question.id] ?? "" }, set: { write($0, for: question) }))
+                                text: Binding(get: { draft.written[question.id] ?? "" }, set: { draft.write($0, for: question) }))
                 }
             }
             HStack(spacing: 8) {
                 Spacer(minLength: 0)
                 UDButton(title: String(localized: "跳过", comment: "Code 会话：不回答 Agent 的问题"), style: .secondary) { onAnswer([:]) }
-                UDButton(title: String(localized: "提交", comment: "Code 会话：把选的答案发给 Agent")) { onAnswer(answers) }
-                    .disabled(answers.count < questions.count)
+                UDButton(title: String(localized: "提交", comment: "Code 会话：把选的答案发给 Agent")) { onAnswer(draft.answers(to: questions)) }
+                    .disabled(draft.answers(to: questions).count < questions.count)
             }
         }
         .padding(12)
@@ -364,10 +347,10 @@ struct AgentdQuestionCard: View {
     }
 
     private func option(_ question: AgentdApproval.Question, _ option: AgentdApproval.Question.Option) -> some View {
-        let isSelected = selected[question.id]?.contains(option.label) == true
+        let isSelected = draft.isSelected(option.label, for: question)
         let symbol = question.allowsMultiple ? (isSelected ? "checkmark.square.fill" : "square")
             : (isSelected ? "largecircle.fill.circle" : "circle")
-        return Button { choose(option.label, for: question) } label: {
+        return Button { draft.choose(option.label, for: question) } label: {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Image(systemName: symbol).font(.system(size: 12)).foregroundStyle(isSelected ? UD.accentInk : UD.text4)
                 VStack(alignment: .leading, spacing: 1) {
@@ -384,24 +367,5 @@ struct AgentdQuestionCard: View {
         }
         .buttonStyle(.udPlain)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
-    }
-
-    private func choose(_ label: String, for question: AgentdApproval.Question) {
-        guard question.allowsMultiple else {
-            selected[question.id] = [label]
-            written[question.id] = nil
-            return
-        }
-        selected[question.id, default: []].formSymmetricDifference([label])
-    }
-
-    /// 单选的自己写了就不算选了别的。
-    private func write(_ text: String, for question: AgentdApproval.Question) {
-        written[question.id] = text
-        if !question.allowsMultiple, !text.isEmpty { selected[question.id] = nil }
-    }
-
-    private var answers: [String: [String]] {
-        AgentdApproval.answers(to: questions, selected: selected, written: written)
     }
 }

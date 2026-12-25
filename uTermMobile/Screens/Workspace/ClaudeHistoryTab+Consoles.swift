@@ -24,6 +24,7 @@ extension ClaudeHistoryTab {
     func selectConsole(_ id: UUID) {
         restoredSelection = nil
         runs.focus(nil)
+        selectedChatID = nil
         connection.history?.select(nil)
         selectedConsoleID = id
     }

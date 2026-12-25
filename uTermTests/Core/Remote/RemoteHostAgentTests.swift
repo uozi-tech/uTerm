@@ -555,6 +555,41 @@ final class RemoteHostAgentTests: XCTestCase {
         client.disconnect()
     }
 
+    /// 设备用 Mac 上的 `agentd`（97 号）：经远控进程转给 App，回复原样带回来；挂着的 `poll` 不挡住别的请求。
+    func test_agentd_requests_pass_through_the_agent() async throws {
+        let rig = await Rig(grace: .seconds(30))
+        defer { rig.tearDown() }
+        let own = FakeAgentd(), agentd = FakeAgentd()
+        agentd.states = [FakeAgentd.state("s1", ["nativeSessionId": "n1"])]
+        let relay = AgentdRelay(environment: .init(
+            isAllowed: { true }, isAvailable: { true },
+            host: AgentdHost(writers: AgentSessionWriters(), retryDelays: [], connect: { try own.connect() }),
+            connect: { try agentd.connect() }, isOpenElsewhere: { _, _ in false }, listedSessions: { [] }))
+        rig.appServer.agentActions = RemoteAgentActor { await relay.perform($0) }
+        rig.startApp()
+        let listening = await waitUntil { rig.agentServer?.port != nil }
+        XCTAssertTrue(listening)
+        let client = RemoteMacClient(macName: "测试 Mac",
+                                     endpoint: .hostPort(host: "127.0.0.1", port: NWEndpoint.Port(rawValue: try XCTUnwrap(rig.agentServer?.port))!),
+                                     identity: RemoteIdentityStore(role: .hosts, storage: RemoteMemoryStorage()))
+        let connecting = Task { await client.connect() }
+        let asked = await waitUntil { !rig.appServer.pairingRequests.isEmpty }
+        XCTAssertTrue(asked)
+        rig.appServer.approvePairing(try XCTUnwrap(rig.appServer.pairingRequests.first?.id))
+        await connecting.value
+
+        await client.agentLink.start()
+        XCTAssertEqual(client.agentLink.availability, .available)
+        let chat = try XCTUnwrap(client.agentLink.host.sessions.first)
+        let start = ContinuousClock.now
+        try await chat.submit("在吗")
+        XCTAssertLessThan(ContinuousClock.now - start, .seconds(3))
+        agentd.send("turn.finished", data: ["status": "completed", "transcript": ["parts": [FakeAgentd.text("在")]]])
+        let answered = await waitUntil { chat.turns.last?.isFinished == true }
+        XCTAssertTrue(answered)
+        client.disconnect()
+    }
+
     /// 设备上亲手排过 Mac 的标签：请求经远控进程转给 App，App 的窗口照着排（`TerminalSessionRegistry.arrangeTabs`）。
     func test_device_arrangement_reaches_the_app_windows_through_the_agent() async throws {
         let rig = await Rig(grace: .seconds(30))

@@ -34,7 +34,7 @@ struct CodeTabView<Terminal: View>: View {
             // 侧栏、终端、对话记录顶上那一行下面都不画横线（同 iOS 的 Code 标签页）。
             .environment(\.agentHistoryHeaderDivider, false)
             .task { await code.open(makeConnection) }
-            .task { await code.connectChats() }
+            .task(id: code.canReachChats) { if code.canReachChats { await code.connectChats() } }
     }
 
     @ViewBuilder private var content: some View {
@@ -151,10 +151,10 @@ private struct CodeTabBrowser<Terminal: View>: View {
             }
         }
         // bot 自己的会话不在历史列表里重复出现（bot 在侧栏顶上单独一组）；派出的任务在主会话下面。
-        .onChange(of: (bots?.sessionIDs ?? []).union(code.taskSessionIDs), initial: true) { _, ids in
+        .onChange(of: botSessionIDs.union(code.taskSessionIDs), initial: true) { _, ids in
             history.hiddenSessionIDs = ids
         }
-        .onChange(of: bots?.sessionIDs ?? [], initial: true) { _, ids in code.botSessionIDs = ids }
+        .onChange(of: botSessionIDs, initial: true) { _, ids in code.botSessionIDs = ids }
         .onChange(of: code.selectedChatID) { left, _ in if let left { code.dropBlankChat(left) } }
         .onChange(of: code.chatRecordRevision) { _, _ in Task { await code.chatRecordsChanged() } }
         // 跑着的会话已对上记录但因活跃时间较早落出当前分页窗口时，按真实时间保底留在列表里（不掉进 `leading` 强行提到第一）。
@@ -162,6 +162,8 @@ private struct CodeTabBrowser<Terminal: View>: View {
         // 看着 bot、跑着的会话的终端时，侧栏底部的「上下文」是那个会话的（记录不一定开着；同 iOS）。
         .modifier(CodeContextSync(code: code, history: history, bots: bots))
     }
+
+    private var botSessionIDs: Set<String> { bots?.sessionIDs ?? code.chatHost?.botSessionIDs() ?? [] }
 
     /// 实时跟随只在看得见记录时查：右边是终端、侧栏占满了、标签页切走了、App 进了后台都停。
     private func updateTranscriptVisibility() {
@@ -227,14 +229,13 @@ private struct CodeTabBrowser<Terminal: View>: View {
             status: AgentHistoryRunStatus { chat.runStatus }, hasTerminal: false, task: chat.task)
     }
 
-    /// 派出的任务放在主会话那一行下面；主会话没在 `agentd` 里的（重启过），放在它的记录下面。
     private var taskRows: AgentHistoryRunChildren {
+        let placement = code.chatPlacement
         var children = AgentHistoryRunChildren()
-        for chat in code.chats {
-            guard let task = chat.task, !code.isBotTask(chat) else { continue }
-            if let parent = code.chats.first(where: { $0.task == nil && $0.tasks.contains { $0 === chat } }) {
+        for chat in code.chats where chat.task != nil && !placement.isBotTask(chat) {
+            if let parent = placement.parent(of: chat) {
                 children.byRun[parent.id, default: []].append(chatRow(chat))
-            } else if let path = code.parentRecord(of: task)?.path {
+            } else if let path = chat.task.flatMap(placement.parentRecord)?.path {
                 children.byPath[path, default: []].append(chatRow(chat))
             }
         }

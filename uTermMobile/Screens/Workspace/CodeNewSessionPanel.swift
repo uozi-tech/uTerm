@@ -31,6 +31,8 @@ struct CodeNewSessionPanel: View {
     let history: AgentHistoryModel
     let connection: AgentHistoryConnection
     let hostName: String
+    /// 会话为什么还是开在终端里（那台 Mac 版本旧之类）。
+    var note: String? = nil
     let onStart: (_ tool: AgentHistoryTool, _ directory: String) -> Void
 
     @AppStorage(DefaultsKey.codeNewSessionTool) private var storedTool = ""
@@ -66,7 +68,7 @@ struct CodeNewSessionPanel: View {
                     onStart(tool, directory)
                 }
                 .padding(.top, 20)
-                if let reason = AgentHistoryText.newSessionBlockedReason(directory: draft.directory, tools: tools) {
+                if let reason = AgentHistoryText.newSessionBlockedReason(directory: draft.directory, tools: tools) ?? note {
                     Text(reason)
                         .font(M.sans(12.5)).foregroundStyle(M.text3)
                         .frame(maxWidth: .infinity)

@@ -114,6 +114,7 @@ extension ClaudeHistoryTab {
     func select(_ file: AgentHistorySessionFile) {
         guard let history = connection.history else { return }
         selectedConsoleID = nil
+        selectedChatID = nil
         restoredSelection = nil
         runs.focus(runs.run(forSession: file.path)?.id)
         history.select(file)
@@ -123,6 +124,7 @@ extension ClaudeHistoryTab {
     func focusRun(_ id: UUID) {
         guard let run = runs.run(id: id), let history = connection.history else { return }
         selectedConsoleID = nil
+        selectedChatID = nil
         restoredSelection = nil
         runs.focus(id)
         runs.setShowsTerminal(id, true)
@@ -136,6 +138,7 @@ extension ClaudeHistoryTab {
     /// 窄屏左上角返回列表。
     func backToList() {
         selectedConsoleID = nil
+        selectedChatID = nil
         restoredSelection = nil
         runs.focus(nil)
         connection.history?.select(nil)
@@ -148,6 +151,7 @@ extension ClaudeHistoryTab {
         guard shows || file != nil else { return }
         restoredSelection = nil
         selectedConsoleID = nil
+        selectedChatID = nil
         runs.focus(id)
         runs.setShowsTerminal(id, shows)
         if let file { connection.history?.select(file) }

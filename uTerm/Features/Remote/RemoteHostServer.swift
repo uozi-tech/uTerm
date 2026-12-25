@@ -135,6 +135,8 @@ final class RemoteHostServer {
     @ObservationIgnored var codeTabActions: RemoteCodeTabActor = .unavailable
     /// 设备对控制台的请求（67 号消息）。App 里接控制台，远控进程里转给 App。
     @ObservationIgnored var consoleActions: RemoteConsoleActor = .unavailable
+    /// 设备用这台 Mac 上的 `agentd`（97 号消息）。App 里接上，远控进程里转给 App。
+    @ObservationIgnored var agentActions: RemoteAgentActor = .unavailable
     /// 远控文件请求（列目录、读写、搜索、跑命令）的落点。和 `localShellOpener` 一样由 app 在启动时接上。
     @ObservationIgnored var fileAccess: RemoteFileAccess = .unavailable
     /// 雷电 RDMA 零编码 XPC 桥接（App 内是 `LocalShellService.shared.client`，远控进程里是 `RemoteHostFileClient.shared`）。

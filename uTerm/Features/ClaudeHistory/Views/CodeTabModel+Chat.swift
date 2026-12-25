@@ -1,6 +1,7 @@
 import Foundation
 
-/// Code 标签页里不进终端的会话怎么跑：由常驻的 `agentd` 跑着（`AgentdHost`），几个标签页看的是同一批。只有本机的 Code 有。
+/// Code 标签页里不进终端的会话怎么跑：由常驻的 `agentd` 跑着（`AgentdHost`），几个标签页看的是同一批。
+/// 本机的 Code，和控制着的另一台 Mac 的 Code（`remote`，那台 Mac 上的 `agentd`）有；SSH 主机的没有。
 struct CodeTabChatHost {
     /// 能这样跑的编码工具。
     static let tools: Set<AgentHistoryTool> = [.claude, .codex]
@@ -12,6 +13,22 @@ struct CodeTabChatHost {
     var isOpenInProcess: @MainActor (_ sessionID: String) async -> Bool
     /// 跑过的会话记在哪（测试换成一次性的）。
     var defaults: UserDefaults = .standard
+    /// 另一台 Mac 的：经远控链路。
+    var remote: AgentdRemoteLink?
+    /// 那台 Mac 此刻连着。连上（再连上）时接一次。
+    var isReachable: @MainActor () -> Bool = { true }
+    /// 那台 Mac 上 bot 的会话：不在历史里列出来，也不能从这里续接。本机的由 `CodeTabBots` 给。
+    var botSessionIDs: @MainActor () -> Set<String> = { [] }
+
+    /// 控制着的另一台 Mac 的。
+    static func pairedMac(_ client: RemoteMacClient) -> CodeTabChatHost {
+        let link = client.agentLink
+        return CodeTabChatHost(isAvailable: { link.isAvailable }, host: link.host,
+                               // 有没有别的程序开着，由那台 Mac 自己查（`AgentdRelay`）。
+                               isOpenInProcess: { _ in false },
+                               remote: link, isReachable: { client.state == .connected },
+                               botSessionIDs: { (client.consoles ?? []).sessionIDs })
+    }
 
     @MainActor private static let sharedHost: AgentdHost = {
         let host = AgentdHost(writers: .shared, connect: { AgentdSocket(try await LocalShellService.shared.client.openAgentd()) })
@@ -55,23 +72,11 @@ extension CodeTabModel {
 
     func chat(_ id: UUID) -> AgentdSession? { chats.first { $0.id == id } }
 
-    /// 侧栏里自己占一行的：主会话、普通会话，和找不到主会话的任务（主会话的记录删掉了、还没列到）。
-    var topLevelChats: [AgentdSession] {
-        let chats = chats
-        let placed = Set(chats.filter { $0.task == nil }.flatMap(\.tasks).map(\.id))
-        return chats.filter { chat in
-            // bot 和它派出的任务在侧栏顶上单独一组。
-            guard chat.botID == nil, !isBotTask(chat) else { return false }
-            guard let task = chat.task else { return true }
-            return !placed.contains(chat.id) && parentRecord(of: task) == nil
-        }
+    var chatPlacement: AgentChatPlacement {
+        AgentChatPlacement(chats: chats, botSessionIDs: botSessionIDs, parentRecord: { [weak self] in self?.parentRecord(of: $0) })
     }
 
-    func isBotTask(_ chat: AgentdSession) -> Bool {
-        guard let task = chat.task else { return false }
-        if let parent = task.parentNativeSessionID, botSessionIDs.contains(parent) { return true }
-        return chats.contains { $0.botID != nil && $0.remoteID == task.parentSessionID }
-    }
+    var topLevelChats: [AgentdSession] { chatPlacement.topLevel }
 
     var busyChatCount: Int { chats.reduce(0) { $0 + ($1.isBusy ? 1 : 0) } }
 
@@ -93,11 +98,7 @@ extension CodeTabModel {
         Set(runs.compactMap(\.path) + topLevelChats.compactMap { record(of: $0)?.path })
     }
 
-    /// 派出的任务自己的会话 ID：它们在主会话下面，不在历史里另占一行。
-    var taskSessionIDs: Set<String> {
-        let topLevel = Set(topLevelChats.map(\.id))
-        return Set(chats.filter { $0.task != nil && !topLevel.contains($0.id) }.compactMap(\.nativeSessionID))
-    }
+    var taskSessionIDs: Set<String> { chatPlacement.taskSessionIDs }
 
     /// 记录里的名字（编码工具起的、用户改的）优先，没有才用第一句话。
     func title(of chat: AgentdSession) -> String {
@@ -126,7 +127,7 @@ extension CodeTabModel {
     /// 经 `agentd` 跑过的会话在历史列表里照样列出来（见 `AgentChatLedger`）。
     func syncChatListing() {
         guard let chatHost else { return }
-        let ids = AgentChatLedger.sessionIDs(in: chatHost.defaults)
+        let ids = chatHost.remote?.listedSessions ?? AgentChatLedger.sessionIDs(in: chatHost.defaults)
         connection?.listedSessionIDs = ids
         history?.listedSessionIDs = ids
     }
@@ -134,7 +135,17 @@ extension CodeTabModel {
     // MARK: 新开、续接
 
     /// 打开标签页时连上 `agentd`：上次留着的会话、任务随之出现在侧栏里。
-    func connectChats() async { await agentd?.start() }
+    func connectChats() async {
+        guard let remote = chatHost?.remote else { await agentd?.start(); return }
+        await remote.start()
+        // 那台 Mac 说了哪些会话要列出来。
+        if remote.isAvailable { await chatRecordsChanged() }
+    }
+
+    var canReachChats: Bool { chatHost?.isReachable() ?? true }
+
+    /// 控制着的那台 Mac 不能这样跑会话的原因（版本旧、没带执行程序）：会话在终端里开。能跑、还不知道为 nil。
+    var chatFallbackReason: String? { chatHost?.remote.flatMap { AgentSessionText.fallback($0.availability) } }
 
     func reconnectChats() async { await agentd?.reconnect() }
 
@@ -173,6 +184,18 @@ extension CodeTabModel {
         }
         guard preparingChats.insert(key).inserted else { return false }
         defer { preparingChats.remove(key) }
+        let title = AgentHistoryText.sessionTitle(file, metadata: history.metadata[file.path])
+        if chatHost.remote != nil {
+            do {
+                let chat = try await agentd.resumeRemotely(file, in: directory, title: title, paging: history.source.transcript(for: file),
+                                                           prompt: prompt, model: model, approvalMode: approvalMode)
+                if history.selectedFile?.path == file.path { selectChat(chat.id) }
+                return true
+            } catch {
+                notice = AgentSessionText.message(for: error)
+                return false
+            }
+        }
         // 先占住再核对：核对的这一会儿里，终端那边也开不了它。
         let holder = UUID()
         guard agentd.writers.claim(key, for: holder) else { return false }
@@ -183,7 +206,7 @@ extension CodeTabModel {
             return false
         }
         let chat = agentd.makeSession(tool: file.tool, directory: directory,
-                                      title: AgentHistoryText.sessionTitle(file, metadata: history.metadata[file.path]),
+                                      title: title,
                                       resuming: file.sessionID, paging: history.source.transcript(for: file))
         _ = agentd.writers.claim(key, for: chat.id)
         chat.model = model
@@ -204,6 +227,8 @@ extension CodeTabModel {
         if history.liveSessions.contains(where: { $0.key == key }) { return true }
         return await host.isOpenInProcess(file.sessionID)
     }
+
+    func isRunningAsChat(_ key: AgentHistoryPinKey) -> Bool { agentd?.writers.chat(holding: .init(key)) != nil }
 
     /// 这个会话正由 `agentd` 跑着：终端里不能再继续它，切到它那里，说一句。
     func isHeldByChat(_ key: AgentHistoryPinKey) -> Bool {
@@ -242,17 +267,4 @@ extension CodeTabModel {
         selectedChatID = nil
         if let record { history?.select(record) }
     }
-}
-
-extension AgentdSession {
-    /// 侧栏那一行上的状态，和终端里跑的同一套标记。
-    var runStatus: CodeRunStatus {
-        let isBlocked = !approvals.isEmpty
-        let state: ProgramState = isBlocked ? .blocked : isBusy ? .working : turns.last?.note?.isError == true ? .error : .idle
-        return .program(ProgramStatusRecord(state: state, kind: isBlocked ? .permission : nil))
-    }
-}
-
-extension AgentSessionWriters.Key {
-    init(_ key: AgentHistoryPinKey) { self.init(tool: key.tool, sessionID: key.sessionID.lowercased()) }
 }

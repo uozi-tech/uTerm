@@ -10,6 +10,8 @@ struct RemoteMacCodeTabHooks {
     var perform: @MainActor (RemoteMacClient, RemoteCodeTabAction) async throws -> UUID = {
         try await $0.performCodeTabAction($1)
     }
+    /// 那台 Mac 上不进终端的会话。
+    var chatHost: @MainActor (RemoteMacClient) -> CodeTabChatHost? = { .pairedMac($0) }
     var end: @MainActor (RemoteMacClient, UUID) -> Void = { $0.closeSessionOnMac($1) }
 }
 
@@ -106,6 +108,7 @@ extension RemoteMacWindowModel {
         // 这边从不自己起终端：会话都在那台 Mac 上起（老 Mac 开成终端标签，见 `CodeTabRemote.runInNewTerminal`）。
         let code = CodeTabModel(hostName: client.macName, directory: nil, directoryChooser: .typedPath, remote: remote,
                                 makeTerminal: { _ in nil })
+        code.chatHost = codeHooks.chatHost(client)
         return RemoteTerminalPane(id: UUID(), client: client, codeTab: code)
     }
 

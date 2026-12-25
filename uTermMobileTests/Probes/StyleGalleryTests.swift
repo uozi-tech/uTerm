@@ -916,6 +916,47 @@ final class StyleGalleryTests: XCTestCase {
         }
     }
 
+    /// 配对的 Mac 上不进终端的会话：列表里的任务、审批卡、任务卡，提问，记录下面的输入框，新会话。
+    func testAgentSessions() async throws {
+        defer { MobileProbeWindow.closeAll() }
+        let c = try MobileFixtures.modelContainer(seed: .smoke)
+        let suite = "StyleGalleryTests.agentSessions"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { UserDefaults().removePersistentDomain(forName: suite) }
+        for shot in ["session", "question", "record", "new"] {
+            let agentd = FakeRemoteAgentd()
+            agentd.states = FakeRemoteAgentd.busy(directory: MobileClaudeFixture.directory)
+            let client = RemoteMacClient(macName: "Mac Studio", endpoint: .hostPort(host: "127.0.0.1", port: 1),
+                                         identity: RemoteIdentityStore(role: .hosts, storage: RemoteMemoryStorage()))
+            client.adoptAgentLinkForTesting(agentd.link())
+            let tab = ClaudeHistoryTab(host: client.filesTabHost, connection: AgentHistoryConnection(
+                preferredDirectory: nil, tools: AgentHistoryTool.allCases, followsCurrentProject: false) { _ in MobileClaudeFixture.standard() },
+                                       remoteMac: client)
+            await tab.connection.open()
+            await MobileFakeClaudeHistory.settle(tab)
+            await tab.connectChats()
+            let main = try XCTUnwrap(tab.chatPlacement.topLevel.first)
+            switch shot {
+            case "session": tab.selectChat(main.id)
+            case "question":
+                tab.selectChat(main.id)
+                agentd.send("approval.resolved", ["approvalId": "ap1"])
+                agentd.send("approval.requested", FakeRemoteAgentd.question)
+                try await Task.sleep(for: .milliseconds(300))
+            case "record": tab.select(try XCTUnwrap(tab.connection.history?.files.first))
+            default: _ = tab.startChat(tool: .claude, in: MobileClaudeFixture.directory)
+            }
+            let workspace = MobileWorkspace()
+            workspace.openHistory(tab)
+            for device in Self.devices where ["iphone", "ipad"].contains(device.name) {
+                try await shoot("agent-\(shot)", on: device, settle: .milliseconds(900)) {
+                    codeShell(workspace, container: c, relay: HostKeyChallengeRelay(), defaults: defaults)
+                }
+            }
+            tab.close()
+        }
+    }
+
     func testAgentComposerAndProviders() async throws {
         defer { MobileProbeWindow.closeAll() }
         let c = try MobileFixtures.emptyContainer()

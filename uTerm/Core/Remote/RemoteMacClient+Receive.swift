@@ -137,6 +137,9 @@ extension RemoteMacClient {
             if let update = try? RemoteJSON.decode(RemoteConsolesUpdate.self, from: message.payload) {
                 receiveConsoles(update)
             }
+        case .agentReply:
+            guard let reply = try? RemoteJSON.decode(RemoteAgentReply.self, from: message.payload) else { return }
+            receiveAgentReply(reply)
         case .consoleReply:
             guard let reply = try? RemoteJSON.decode(RemoteConsoleReply.self, from: message.payload) else { return }
             receiveConsoleReply(reply)

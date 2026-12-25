@@ -144488,6 +144488,113 @@
         }
       }
     },
+    "内容太长，在 Mac 上发" : {
+      "comment" : "手机上给 Code 会话发的一句话太长",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "المحتوى طويل جدًا. أرسله من جهاز Mac"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zu lang. Sende es auf dem Mac"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Too long to send from here. Send it on the Mac"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Es demasiado largo. Envíalo desde el Mac"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Texte trop long. Envoyez-le depuis le Mac"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Testo troppo lungo. Invialo dal Mac"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "長すぎるため、Mac から送信してください"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "내용이 너무 깁니다. Mac에서 보내세요"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Te lang. Verstuur het op de Mac"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Treść jest za długa. Wyślij ją na Macu"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Conteúdo longo demais. Envie pelo Mac"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Слишком длинный текст. Отправьте его на Mac"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "För långt. Skicka det på Mac-datorn"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "İçerik çok uzun. Mac’ten gönderin"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Текст задовгий. Надішліть його на Mac"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nội dung quá dài. Hãy gửi trên máy Mac"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "內容太長，請在 Mac 上傳送"
+          }
+        }
+      }
+    },
     "内容已取回，请再粘贴一次" : {
       "localizations" : {
         "ar" : {
@@ -201103,6 +201210,113 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "它是在這台 Mac 上手動配對的，要在這裡撤銷"
+          }
+        }
+      }
+    },
+    "它正在做的这一轮会停下。" : {
+      "comment" : "手机上结束一个正在运行的 Code 会话之前的确认",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ستتوقف الجولة الجارية."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Der laufende Durchgang wird angehalten."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The turn in progress will stop."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Se detendrá el turno en curso."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Le tour en cours sera interrompu."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Il turno in corso verrà interrotto."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "実行中の処理は停止します。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "진행 중인 작업이 중단됩니다."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "De lopende beurt wordt gestopt."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bieżąca tura zostanie zatrzymana."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O turno em andamento será interrompido."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Текущий ход будет остановлен."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Den pågående omgången stoppas."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Devam eden tur durdurulacak."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Поточний хід буде зупинено."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lượt đang chạy sẽ dừng lại."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "它正在進行的這一輪會停下。"
           }
         }
       }
@@ -433188,6 +433402,113 @@
         }
       }
     },
+    "这个会话正在 Mac 的 Code 里运行。把这台设备上的 uTerm 更新到最新版后，可以在这里接着聊。" : {
+      "comment" : "旧版手机请 Mac 继续一个会话",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "هذه الجلسة قيد التشغيل في Code على جهاز Mac. حدّث uTerm على هذا الجهاز لمتابعتها هنا."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Diese Sitzung läuft in Code auf dem Mac. Aktualisiere uTerm auf diesem Gerät, um sie hier fortzusetzen."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This session is running in Code on the Mac. Update uTerm on this device to continue it here."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Esta sesión se está ejecutando en Code en el Mac. Actualiza uTerm en este dispositivo para continuarla aquí."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cette session est en cours dans Code sur le Mac. Mettez à jour uTerm sur cet appareil pour la poursuivre ici."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Questa sessione è in esecuzione in Code sul Mac. Aggiorna uTerm su questo dispositivo per continuarla qui."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このセッションは Mac の Code で実行中です。このデバイスの uTerm を最新版に更新すると、ここで続けられます。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 세션은 Mac의 Code에서 실행 중입니다. 이 기기의 uTerm을 최신 버전으로 업데이트하면 여기서 이어갈 수 있습니다."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Deze sessie draait in Code op de Mac. Werk uTerm op dit apparaat bij om hier verder te gaan."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ta sesja działa w Code na Macu. Zaktualizuj uTerm na tym urządzeniu, aby kontynuować ją tutaj."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Esta sessão está em execução no Code do Mac. Atualize o uTerm neste dispositivo para continuar aqui."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Этот сеанс выполняется в Code на Mac. Обновите uTerm на этом устройстве, чтобы продолжить здесь."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Den här sessionen körs i Code på Mac-datorn. Uppdatera uTerm på den här enheten för att fortsätta här."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bu oturum Mac’teki Code’da çalışıyor. Burada devam etmek için bu aygıttaki uTerm’i güncelleyin."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Цей сеанс виконується в Code на Mac. Оновіть uTerm на цьому пристрої, щоб продовжити тут."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Phiên này đang chạy trong Code trên máy Mac. Hãy cập nhật uTerm trên thiết bị này để tiếp tục tại đây."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "這個工作階段正在 Mac 的 Code 裡執行。將這台裝置上的 uTerm 更新到最新版後，就能在這裡接著聊。"
+          }
+        }
+      }
+    },
     "这个会话正在别处运行（旧版控制台或终端）。在那边结束后，这里自动接着聊。" : {
       "comment" : "Bot 的状态：它的会话还开在别的进程里，两边不能同时写",
       "localizations" : {
@@ -439255,6 +439576,112 @@
         }
       }
     },
+    "这台 Mac 上的 uTerm 不能远程使用 Code 会话" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "لا يمكن لتطبيق uTerm على هذا الـ Mac استخدام جلسات Code عن بُعد"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "uTerm auf diesem Mac kann Code-Sitzungen nicht aus der Ferne verwenden"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "uTerm on this Mac can’t use Code sessions remotely"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "uTerm en este Mac no puede usar sesiones de Code de forma remota"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "uTerm sur ce Mac ne peut pas utiliser les sessions Code à distance"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "uTerm su questo Mac non può usare le sessioni di Code da remoto"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "この Mac の uTerm では Code セッションをリモートで使えません"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 Mac의 uTerm에서는 Code 세션을 원격으로 사용할 수 없습니다"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "uTerm op deze Mac kan Code-sessies niet op afstand gebruiken"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "uTerm na tym Macu nie może zdalnie używać sesji Code"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O uTerm neste Mac não pode usar sessões do Code remotamente"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "uTerm на этом Mac не может использовать сеансы Code удалённо"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "uTerm på den här Mac-datorn kan inte använda Code-sessioner på distans"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bu Mac’teki uTerm, Code oturumlarını uzaktan kullanamıyor"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "uTerm на цьому Mac не може використовувати сеанси Code віддалено"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "uTerm trên máy Mac này không thể dùng phiên Code từ xa"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "這台 Mac 上的 uTerm 無法遠端使用 Code 工作階段"
+          }
+        }
+      }
+    },
     "这台 Mac 上的 uTerm 不能远程使用控制台" : {
       "localizations" : {
         "ar" : {
@@ -439357,6 +439784,113 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "這台 Mac 上的 uTerm 不能遠端使用主控台"
+          }
+        }
+      }
+    },
+    "这台 Mac 上的 uTerm 没有带上执行程序，会话在终端里继续" : {
+      "comment" : "手机上：Mac 的构建里没有放进 agentd",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "لا يتضمن uTerm على هذا الـ Mac برنامج التشغيل، لذا تستمر الجلسات في الطرفية"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "uTerm auf diesem Mac enthält das Ausführungsprogramm nicht, daher laufen Sitzungen im Terminal weiter"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "uTerm on this Mac doesn’t include the agent runner, so sessions continue in a terminal"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "uTerm en este Mac no incluye el programa de ejecución, así que las sesiones continúan en un terminal"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "uTerm sur ce Mac n’inclut pas le programme d’exécution : les sessions se poursuivent dans un terminal"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "uTerm su questo Mac non include il programma di esecuzione, quindi le sessioni continuano in un terminale"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "この Mac の uTerm には実行プログラムが含まれていないため、セッションはターミナルで続行します"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 Mac의 uTerm에는 실행 프로그램이 없어 세션이 터미널에서 계속됩니다"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "uTerm op deze Mac bevat het uitvoerprogramma niet, dus sessies gaan verder in een terminal"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "uTerm na tym Macu nie zawiera programu wykonawczego, więc sesje są kontynuowane w terminalu"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O uTerm neste Mac não inclui o programa de execução, então as sessões continuam em um terminal"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "В uTerm на этом Mac нет программы выполнения, поэтому сеансы продолжаются в терминале"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "uTerm på den här Mac-datorn saknar körprogrammet, så sessioner fortsätter i en terminal"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bu Mac’teki uTerm çalıştırma programını içermiyor, bu yüzden oturumlar terminalde sürer"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "В uTerm на цьому Mac немає програми виконання, тому сеанси тривають у терміналі"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "uTerm trên máy Mac này không kèm chương trình thực thi nên phiên sẽ tiếp tục trong terminal"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "這台 Mac 上的 uTerm 沒有帶上執行程式，工作階段會在終端機裡繼續"
           }
         }
       }
@@ -440426,6 +440960,113 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "這台 Mac 上的 uTerm 版本太舊，不能遠端使用主控台。把 Mac 上的 uTerm 更新到最新版後再試"
+          }
+        }
+      }
+    },
+    "这台 Mac 上的 uTerm 版本较旧，会话会在终端里打开。更新后可以直接在这里聊天、审批。" : {
+      "comment" : "手机或另一台 Mac 上的 Code 新会话页",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "إصدار uTerm على هذا الـ Mac أقدم، لذا تُفتح الجلسات في الطرفية. حدّثه للدردشة والموافقة هنا مباشرة."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "uTerm auf diesem Mac ist eine ältere Version, daher öffnen sich Sitzungen im Terminal. Aktualisiere es, um direkt hier zu chatten und zu genehmigen."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "uTerm on this Mac is an older version, so sessions open in a terminal. Update it to chat and approve right here."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "uTerm en este Mac es una versión anterior, así que las sesiones se abren en un terminal. Actualízalo para chatear y aprobar aquí mismo."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "uTerm sur ce Mac est une ancienne version : les sessions s’ouvrent dans un terminal. Mettez-le à jour pour discuter et approuver directement ici."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "uTerm su questo Mac è una versione precedente, quindi le sessioni si aprono in un terminale. Aggiornalo per chattare e approvare direttamente qui."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "この Mac の uTerm は古いバージョンのため、セッションはターミナルで開きます。更新すると、ここで会話や承認ができます。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 Mac의 uTerm이 이전 버전이라 세션이 터미널에서 열립니다. 업데이트하면 여기서 바로 대화하고 승인할 수 있습니다."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "uTerm op deze Mac is een oudere versie, dus sessies openen in een terminal. Werk het bij om hier direct te chatten en goed te keuren."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "uTerm na tym Macu to starsza wersja, więc sesje otwierają się w terminalu. Zaktualizuj go, aby rozmawiać i zatwierdzać bezpośrednio tutaj."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O uTerm neste Mac é uma versão antiga, então as sessões abrem em um terminal. Atualize-o para conversar e aprovar aqui mesmo."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "На этом Mac старая версия uTerm, поэтому сеансы открываются в терминале. Обновите её, чтобы общаться и подтверждать прямо здесь."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "uTerm på den här Mac-datorn är en äldre version, så sessioner öppnas i en terminal. Uppdatera för att chatta och godkänna direkt här."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bu Mac’teki uTerm eski bir sürüm, bu yüzden oturumlar terminalde açılır. Doğrudan burada sohbet etmek ve onaylamak için güncelleyin."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "На цьому Mac старіша версія uTerm, тому сеанси відкриваються в терміналі. Оновіть її, щоб спілкуватися й підтверджувати просто тут."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "uTerm trên máy Mac này là phiên bản cũ nên phiên sẽ mở trong terminal. Hãy cập nhật để trò chuyện và phê duyệt ngay tại đây."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "這台 Mac 上的 uTerm 版本較舊，工作階段會在終端機裡打開。更新後可以直接在這裡聊天、審批。"
           }
         }
       }
@@ -445212,6 +445853,113 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "這時插不進 Claude 正在做的這一輪，這則照舊排著，等這一輪做完再交給它"
+          }
+        }
+      }
+    },
+    "这是 bot 的会话，到 bot 的聊天里说" : {
+      "comment" : "手机上：普通会话的入口不能操作 bot 的会话",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "هذه الجلسة تخص bot. استخدم محادثة الـ bot"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Diese Sitzung gehört zu einem Bot. Nutze den Chat des Bots"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This session belongs to a bot. Use the bot’s chat instead"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Esta sesión pertenece a un bot. Usa el chat del bot"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cette session appartient à un bot. Utilisez la discussion du bot"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Questa sessione appartiene a un bot. Usa la chat del bot"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "これは bot のセッションです。bot のチャットから送ってください"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "bot의 세션입니다. bot 채팅에서 말하세요"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Deze sessie hoort bij een bot. Gebruik de chat van de bot"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ta sesja należy do bota. Użyj czatu bota"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Esta sessão pertence a um bot. Use o chat do bot"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Этот сеанс принадлежит боту. Пишите в чат бота"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Den här sessionen tillhör en bot. Använd botens chatt"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bu oturum bir bota ait. Botun sohbetini kullanın"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Цей сеанс належить боту. Пишіть у чат бота"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Phiên này thuộc về bot. Hãy dùng cuộc trò chuyện của bot"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "這是 bot 的工作階段，請到 bot 的聊天裡說"
           }
         }
       }
@@ -458329,6 +459077,112 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "連線逾時（停在「%@」）"
+          }
+        }
+      }
+    },
+    "连着的设备太多，稍后再试" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "عدد الأجهزة المتصلة كبير جدًا. أعد المحاولة لاحقًا"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zu viele Geräte sind verbunden. Versuche es später erneut"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Too many devices are connected. Try again later"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hay demasiados dispositivos conectados. Inténtalo más tarde"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Trop d’appareils sont connectés. Réessayez plus tard"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Troppi dispositivi connessi. Riprova più tardi"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "接続中のデバイスが多すぎます。後でもう一度お試しください"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "연결된 기기가 너무 많습니다. 나중에 다시 시도하세요"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Er zijn te veel apparaten verbonden. Probeer het later opnieuw"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Połączonych jest zbyt wiele urządzeń. Spróbuj później"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Há dispositivos demais conectados. Tente novamente mais tarde"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Подключено слишком много устройств. Повторите попытку позже"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "För många enheter är anslutna. Försök igen senare"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Çok fazla aygıt bağlı. Daha sonra yeniden deneyin"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Під’єднано забагато пристроїв. Спробуйте пізніше"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Có quá nhiều thiết bị đang kết nối. Hãy thử lại sau"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "連線的裝置太多，請稍後再試"
           }
         }
       }

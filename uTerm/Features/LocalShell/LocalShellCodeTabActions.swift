@@ -116,6 +116,10 @@ extension CodeTabActionHost {
                 return .failure(action, LocalShellCodeTabText.notReady)
             }
             if kind == .resume {
+                // 旧版设备只会接着看终端：在 `agentd` 里跑着的给不了，说清楚。
+                if let id = action.sessionID, code.isRunningAsChat(AgentHistoryPinKey(tool: tool, sessionID: id)) {
+                    return .failure(action, LocalShellCodeTabText.runningAsChat)
+                }
                 guard let run = code.resume(path: action.path, tool: tool, sessionID: action.sessionID,
                                             directory: action.directory) else {
                     return .failure(action, LocalShellCodeTabText.resumeFailed)
@@ -158,6 +162,10 @@ enum LocalShellCodeTabText {
         String(localized: "Mac 上的 uTerm 不认识这个操作。把 Mac 上的 uTerm 更新到最新版后再试")
     }
     static var sessionGone: String { String(localized: "这个会话已经不在 Mac 的 Code 里了") }
+    static var runningAsChat: String {
+        String(localized: "这个会话正在 Mac 的 Code 里运行。把这台设备上的 uTerm 更新到最新版后，可以在这里接着聊。",
+               comment: "旧版手机请 Mac 继续一个会话")
+    }
     static var stillRunning: String { String(localized: "这个会话还在运行，结束之后才能重新开始") }
     static var restartFailed: String { String(localized: "Mac 上没能重新开始这个会话") }
     static var moveFailed: String { String(localized: "Mac 上没能把这个会话移到终端窗口") }

@@ -103,6 +103,10 @@ final class ClaudeHistoryTab: Identifiable {
     var selectedConsoleID: UUID? {
         didSet { if consoleTerminal != nil, consoleTerminal?.console != selectedConsoleID { closeConsoleTerminal() } }
     }
+    /// 详情看着的那个不进终端的会话（`ClaudeHistoryTab+Chats`）；nil = 没在看。离开一个什么都没说过的新会话就不留它。
+    var selectedChatID: UUID? {
+        didSet { if let oldValue, oldValue != selectedChatID, let chat = chat(oldValue), chat.isBlank { agentLink?.host.close(chat) } }
+    }
     /// 看过的控制台的聊天（同步状态留着，切回来不用重取）。
     @ObservationIgnored var consoleChats: [UUID: ConsoleRemoteChat] = [:]
     /// 看着的控制台露出来的终端（Mac 上那个 shell 的镜像，`ClaudeHistoryTab+Consoles`）：只在打开「终端」时有，

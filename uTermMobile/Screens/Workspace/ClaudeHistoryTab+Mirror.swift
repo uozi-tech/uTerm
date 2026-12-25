@@ -99,6 +99,7 @@ extension ClaudeHistoryTab {
             focusRun(session)
         } else {
             selectedConsoleID = nil
+            selectedChatID = nil
             runs.focus(session)
             runs.setShowsTerminal(session, true)
             restoredSelection = .run(session, showsTranscript: false)

@@ -364,7 +364,7 @@ private struct MobileAgentToolSlot: View {
 /// 等首个 token 时的占位：「思考中」+ 已等秒数（对齐 macOS `AgentThinkingIndicator`）。
 /// 图标脉动走系统符号动效（不是 SwiftUI `.repeatForever`，后者会让整窗满帧重绘）；
 /// 秒数每秒才刷一次。
-private struct MAgentThinkingIndicator: View {
+struct MAgentThinkingIndicator: View {
     @State private var startedAt = Date()
     @Environment(\.mAccent) private var accent
 

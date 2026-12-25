@@ -358,6 +358,11 @@ final class RemoteHostAgentService: NSObject, NSXPCListenerDelegate {
             }
             return reply.console ?? .failure(request, reply.error ?? String(localized: "Mac 上的控制台没能完成这个操作"))
         }
+        server.agentActions = RemoteAgentActor { [weak self] request in
+            guard let self else { return .failure(request, String(localized: "远控进程正在退出")) }
+            return await self.sessions.request(.agentRequest(request))?.agent
+                ?? .failure(request, RemoteHostAttachError.appUnavailable.message)
+        }
         server.fileAccess = environment.makeFileAccess(settings)
         server.screenBridgeSystem = environment.screenBridgeSystem
         server.screenBridgeInjector = environment.screenBridgeInjector

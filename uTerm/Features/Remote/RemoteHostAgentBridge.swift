@@ -581,6 +581,8 @@ final class RemoteHostAgentBridge: NSObject, RemoteHostAgentLink {
             return RemoteHostAppReply(error: result.error ?? String(localized: "Mac 上的 Code 没能完成这个操作"))
         case .consoleRequest(let request):
             return RemoteHostAppReply(console: await server.consoleActions.perform(request))
+        case .agentRequest(let request):
+            return RemoteHostAppReply(agent: await server.agentActions.perform(request))
         case .persistScreenBridge(let data):
             RemoteScreenBridgeStore.shared.mergeSnapshot(from: data)
             return RemoteHostAppReply()

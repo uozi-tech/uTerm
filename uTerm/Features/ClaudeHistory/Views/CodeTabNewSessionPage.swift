@@ -56,6 +56,14 @@ struct CodeTabNewSessionPage: View {
                     .frame(width: Self.formWidth)
                     .padding(.top, 8)
             }
+            if let reason = code.chatFallbackReason {
+                Text(reason)
+                    .font(.caption)
+                    .foregroundStyle(UD.text3)
+                    .multilineTextAlignment(.center)
+                    .frame(width: Self.formWidth)
+                    .padding(.top, 8)
+            }
             // 本机的 Code 标签页：也能在这里开一个控制台（常驻的 Claude，聊天与审批），和新会话同在「＋」后面。
             if code.allowsBots {
                 Button { code.newBot() } label: {

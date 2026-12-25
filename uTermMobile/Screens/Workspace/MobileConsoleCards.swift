@@ -317,42 +317,51 @@ struct MobileConsolePermission: View {
                 }
                 .font(M.sans(13)).foregroundStyle(M.text3)
             } else {
-                VStack(alignment: .leading, spacing: 10) {
-                    HStack(spacing: 6) {
-                        Image(systemName: "exclamationmark.shield").foregroundStyle(M.warning)
-                        Text("\(chat.agentName) 请求权限", comment: "Code 会话：等用户批准一次操作；参数是 Claude Code / Codex")
-                            .font(M.sans(15, weight: .semibold)).foregroundStyle(M.text)
-                        Spacer(minLength: 4)
-                        Text(verbatim: request.toolName).font(M.mono(12.5)).foregroundStyle(M.text2)
-                    }
-                    if !request.description.isEmpty {
-                        Text(verbatim: request.description).font(M.sans(14.5)).foregroundStyle(M.text)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                    if let preview = request.inputPreview, !preview.isEmpty, preview != request.description {
-                        Text(verbatim: preview)
-                            .font(M.mono(12.5)).foregroundStyle(M.text2)
-                            .lineLimit(12)
-                            .padding(10)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(M.border))
-                    }
-                    HStack(spacing: 8) {
-                        Spacer(minLength: 0)
-                        MBtn(title: String(localized: "拒绝"), kind: .secondary, height: M.minTarget) {
-                            Task { await chat.answerPermission(item: item, allow: false) }
-                        }
-                        .fixedSize()
-                        MBtn(title: String(localized: "允许"), height: M.minTarget) {
-                            Task { await chat.answerPermission(item: item, allow: true) }
-                        }
-                        .fixedSize()
-                    }
+                MobilePermissionCard(title: String(localized: "\(chat.agentName) 请求权限", comment: "Code 会话：等用户批准一次操作；参数是 Claude Code / Codex"),
+                                     toolName: request.toolName, reason: request.description, detail: request.inputPreview ?? "") { allow in
+                    Task { await chat.answerPermission(item: item, allow: allow) }
                 }
-                .padding(14)
-                .background(M.card, in: RoundedRectangle(cornerRadius: MRadius.card, style: .continuous))
-                .overlay { RoundedRectangle(cornerRadius: MRadius.card, style: .continuous).strokeBorder(M.warning.opacity(0.5)) }
             }
         }
+    }
+}
+
+/// 等用户点头的一张卡：谁要做什么，允许或拒绝。bot 的聊天和 Code 的会话同一张。
+struct MobilePermissionCard: View {
+    let title: String
+    let toolName: String
+    let reason: String
+    let detail: String
+    let onAnswer: (Bool) -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 6) {
+                Image(systemName: "exclamationmark.shield").foregroundStyle(M.warning)
+                Text(verbatim: title).font(M.sans(15, weight: .semibold)).foregroundStyle(M.text)
+                Spacer(minLength: 4)
+                Text(verbatim: toolName).font(M.mono(12.5)).foregroundStyle(M.text2)
+            }
+            if !reason.isEmpty {
+                Text(verbatim: reason).font(M.sans(14.5)).foregroundStyle(M.text)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if !detail.isEmpty, detail != reason {
+                Text(verbatim: detail)
+                    .font(M.mono(12.5)).foregroundStyle(M.text2)
+                    .lineLimit(12)
+                    .padding(10)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(M.border))
+            }
+            HStack(spacing: 8) {
+                Spacer(minLength: 0)
+                MBtn(title: String(localized: "拒绝"), kind: .secondary, height: M.minTarget) { onAnswer(false) }.fixedSize()
+                MBtn(title: String(localized: "允许"), height: M.minTarget) { onAnswer(true) }.fixedSize()
+            }
+        }
+        .padding(14)
+        .background(M.card, in: RoundedRectangle(cornerRadius: MRadius.card, style: .continuous))
+        .overlay { RoundedRectangle(cornerRadius: MRadius.card, style: .continuous).strokeBorder(M.warning.opacity(0.5)) }
     }
 }

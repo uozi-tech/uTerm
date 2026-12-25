@@ -11,6 +11,16 @@ enum AgentSessionText {
     static var cancelTask: String { String(localized: "取消任务", comment: "Code：停下派出的任务") }
     static var removeTask: String { String(localized: "从列表移除", comment: "Code：任务已经结束，不再显示它") }
 
+    /// 设备上：会话为什么还是开在终端里。
+    static func fallback(_ availability: AgentdRemoteLink.Availability) -> String? {
+        switch availability {
+        case .unknown, .available: nil
+        case .outdated: String(localized: "这台 Mac 上的 uTerm 版本较旧，会话会在终端里打开。更新后可以直接在这里聊天、审批。",
+                               comment: "手机或另一台 Mac 上的 Code 新会话页")
+        case .unavailable(let reason): reason
+        }
+    }
+
     static func message(for error: any Error) -> String {
         switch error as? AgentdWire.Failure {
         case .disconnected?, .notReady?:
@@ -25,6 +35,34 @@ enum AgentSessionText {
         case nil:
             return error.localizedDescription
         }
+    }
+
+    /// 审批卡的标题。在主会话里显示任务的审批时，说清楚是哪个任务要的。
+    static func title(of approval: AgentdApproval, owner: AgentdSession, in session: AgentdSession) -> String {
+        let isPlan = approval.kind == .plan
+        if owner !== session, let task = owner.task {
+            return isPlan ? String(localized: "任务「\(task.title)」写好了计划", comment: "Code 会话：派出的任务等用户批准计划")
+                : String(localized: "任务「\(task.title)」请求权限", comment: "Code 会话：派出的任务等用户批准一次操作")
+        }
+        return isPlan ? String(localized: "\(owner.tool.displayName) 写好了计划", comment: "Code 会话：等用户批准计划；参数是 Claude Code / Codex")
+            : String(localized: "\(owner.tool.displayName) 请求权限", comment: "Code 会话：等用户批准一次操作；参数是 Claude Code / Codex")
+    }
+
+    static func toolName(of approval: AgentdApproval) -> String {
+        approval.toolName.isEmpty || approval.toolName == AgentdApproval.outsideDirectoryTool ? ""
+            : AgentToolPresentation.label(AgentToolPresentation.kind(of: approval.toolName))
+    }
+
+    static func reason(of approval: AgentdApproval) -> String? {
+        approval.toolName == AgentdApproval.outsideDirectoryTool
+            ? String(localized: "这个任务要在主会话的目录之外工作。", comment: "Code 会话：派出的任务开始前请用户确认目录") : approval.reason
+    }
+
+    static func questionTitle(_ owner: AgentdSession, in session: AgentdSession) -> String {
+        if owner !== session, let task = owner.task {
+            return String(localized: "任务「\(task.title)」有问题要问", comment: "Code 会话：派出的任务等用户回答")
+        }
+        return String(localized: "\(owner.tool.displayName) 有问题要问", comment: "Code 会话：等用户回答；参数是 Claude Code / Codex")
     }
 
     static func status(_ status: AgentdTask.Status) -> String {

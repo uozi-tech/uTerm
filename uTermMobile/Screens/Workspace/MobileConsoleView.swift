@@ -244,7 +244,7 @@ struct MobileConsoleView: View {
     }
 }
 
-private struct MobileConsoleBanner: View {
+struct MobileConsoleBanner: View {
     let icon: String
     let tint: Color
     let text: String

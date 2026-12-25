@@ -253,6 +253,7 @@ final class RemoteMacClient: Identifiable {
     #if DEBUG
     /// 测试：不握手，当作 Mac 声明了这些能力（挂界面的用例用，真链路走 `RemoteConsoleTests`）。
     func adoptFeaturesForTesting(_ features: [String]) { macFeatures = features }
+    func adoptAgentLinkForTesting(_ link: AgentdRemoteLink) { agentLink = link }
     #endif
 
     /// 任何一台 Mac 推来的控制台列表变了（iOS 据此发本地通知，`MobileConsoleNotifier`）。没人接为 nil。
@@ -261,6 +262,28 @@ final class RemoteMacClient: Identifiable {
     /// 收到 Mac 对控制台请求的回复（测试直接调）。不是在等的那一次就丢掉。
     func receiveConsoleReply(_ reply: RemoteConsoleReply) {
         consoleWaiters.removeValue(forKey: reply.requestID)?.resume(returning: reply)
+    }
+
+    /// Mac 上 Code 里不进终端的会话能在这里看、接着聊（`agent-sessions`）。
+    var supportsAgentSessions: Bool { macFeatures.contains(RemoteFeature.agentSessions) }
+
+    /// 对 Mac 上的 `agentd` 做一件事（`AgentdRemoteLink`）。只在连着的时候发，不自己去连：断了就是这条线没了。
+    func performAgentRequest(_ request: RemoteAgentRequest) async throws -> RemoteAgentReply {
+        guard state == .connected, let link else { throw connectionFailure }
+        guard supportsAgentSessions else { throw RemoteProtocolError.closed }
+        return try await withCheckedThrowingContinuation { continuation in
+            agentWaiters[request.requestID] = continuation
+            link.send(RemoteMessage(.agentRequest, payload: RemoteJSON.encode(request)))
+            let (id, limit) = (request.requestID, consoleReplyLimit)
+            Task { [weak self] in
+                try? await Task.sleep(for: limit)
+                self?.agentWaiters.removeValue(forKey: id)?.resume(throwing: RemoteProtocolError.timeout)
+            }
+        }
+    }
+
+    func receiveAgentReply(_ reply: RemoteAgentReply) {
+        agentWaiters.removeValue(forKey: reply.requestID)?.resume(returning: reply)
     }
 
     /// Mac 也报 SSH 主机的 Code 标签页、能在它们里面做事（`code-tab-hosts`）。
@@ -373,6 +396,9 @@ final class RemoteMacClient: Identifiable {
     @ObservationIgnored var desktopWaiters: [UUID: CheckedContinuation<(UInt32, RemoteDesktopInfo), Error>] = [:]
     @ObservationIgnored var localShellWaiters: [UUID: CheckedContinuation<UUID, Error>] = [:]
     @ObservationIgnored private var codeTabActionWaiters: [UUID: CheckedContinuation<UUID, Error>] = [:]
+    @ObservationIgnored private var agentWaiters: [UUID: CheckedContinuation<RemoteAgentReply, Error>] = [:]
+    /// 那台 Mac 上的 `agentd`（`AgentdRemoteLink`）。第一次用时建。
+    @ObservationIgnored private(set) lazy var agentLink = Self.makeAgentLink(for: self)
     @ObservationIgnored private var consoleWaiters: [UUID: CheckedContinuation<RemoteConsoleReply, Error>] = [:]
     /// 取控制台聊天等 Mac 回复的上限（测试改短）。比 Mac 上远控进程等 App 的 30 秒长：App 不在时它会回原因。
     @ObservationIgnored var consoleReplyLimit: Duration = .seconds(45)
@@ -1071,6 +1097,8 @@ final class RemoteMacClient: Identifiable {
         codeTabActionWaiters.removeAll()
         for (_, waiter) in consoleWaiters { waiter.resume(throwing: RemoteProtocolError.closed) }
         consoleWaiters.removeAll()
+        for (_, waiter) in agentWaiters { waiter.resume(throwing: RemoteProtocolError.closed) }
+        agentWaiters.removeAll()
         for (_, waiter) in workspaceWaiters { waiter.resume(returning: nil) }
         workspaceWaiters.removeAll()
         for (_, waiter) in imageWaiters { waiter.resume(throwing: RemoteProtocolError.closed) }

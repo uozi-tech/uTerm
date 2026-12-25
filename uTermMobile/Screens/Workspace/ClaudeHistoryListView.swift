@@ -240,7 +240,7 @@ struct ClaudeHistoryList: View {
 
     private var content: some View {
         AgentHistoryListContent(history: history,
-                                hasRuns: !(code?.board.runs.isEmpty ?? true) || !(code?.tab.consoles.isEmpty ?? true)) {
+                                hasRuns: !(code?.board.runs.isEmpty ?? true) || !(code?.tab.chatPlacement.topLevel.isEmpty ?? true) || !(code?.tab.consoles.isEmpty ?? true)) {
             list(history.listSnapshot)
         }
     }
@@ -250,21 +250,26 @@ struct ClaudeHistoryList: View {
         let listed = history.groups(by: grouping)
         // 跑着的会话（含已结束、留着画面的）不另起一块：有记录的在那一行上（置顶或它那一组）；还没有记录行的（刚开的
         // 新会话）在它那一组的最上面，哪一组都对不上的才在最顶上，它那一组排在前面（同 Mac）。
-        let placement = AgentHistoryRunPlacement(runs: code?.board.runs ?? [], path: \.sessionPath, directory: \.directory,
-                                                 tool: \.tool, groups: listed)
+        let chats = code?.tab.chatPlacement
+        let placement = AgentHistoryRunPlacement(runs: (code?.board.runs ?? []).map(CodeListRun.run)
+                                                     + (chats?.topLevel ?? []).map { .chat($0, path: code?.tab.record(of: $0)?.path) },
+                                                 path: \.sessionPath, directory: \.directory, tool: \.tool, groups: listed)
         // 主机上在跑的会话（在别处开的也算）行右端标状态，两路合起来（同 Mac）。
         let host = snapshot.hostRunStatuses
         // 只看结束了没有（`liftingNewRuns` 只分结束与否）：不在这里读 `programReport`，Claude 每报一次状态不重排整个列表。
         let groups = AgentHistoryListing.liftingNewRuns(listed, placement: placement, status: {
-            $0.isRunning ? .unreported : .ended
+            $0.isEnded ? .ended : .unreported
         })
-        let focusedRunPath = code?.board.focused?.sessionPath
+        let focusedRunPath = code?.board.focused?.sessionPath ?? code?.tab.selectedChat.flatMap { code?.tab.record(of: $0)?.path }
         // 看着的新会话放在哪一组（它那一组收着就打开）。
-        let focusedID = code?.board.focusedID
+        let focusedID = code?.board.focusedID ?? code?.tab.selectedChatID
         let focusedLeadingGroup = placement.groupID(ofLeading: { $0.id == focusedID })
         // 拍平成一个数组：懒栈里一个 `ForEach`、每个元素一个视图（见 `AgentHistoryListRow`）。
         let rows = AgentHistoryListing.rows(groups: groups, placement: placement, tool: \.tool,
-                                            collapsed: history.collapsedGroups, isMultiTool: history.isMultiTool)
+                                            collapsed: history.collapsedGroups, isMultiTool: history.isMultiTool,
+                                            children: { run, path in
+                                                (chats?.tasks(under: run?.id, record: path) ?? []).map { .chat($0, path: nil) }
+                                            })
         return ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 2) {
@@ -301,21 +306,22 @@ struct ClaudeHistoryList: View {
 
     /// 拍平后的一行。外面包一层 `VStack`：懒栈里每个元素是一个视图，不是裸 `switch`（裸的走慢路径）。
     /// 组标题上的状态点只在收起时、在组标题自己的闭包里读 `programReport`。
-    private func listRow(_ item: AgentHistoryListRow<CodeRunBoard<TermTab>.Run>,
-                         placement: AgentHistoryRunPlacement<CodeRunBoard<TermTab>.Run>,
+    private func listRow(_ item: AgentHistoryListRow<CodeListRun>,
+                         placement: AgentHistoryRunPlacement<CodeListRun>,
                          host: [String: CodeRunStatus]) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             switch item {
             case .run(let run, let showsTool):
-                if let code { unlistedRunRow(run, code: code, showsTool: showsTool) }
+                switch run {
+                case .run(let run): if let code { unlistedRunRow(run, code: code, showsTool: showsTool) }
+                case .chat(let chat, _): if let code { MobileAgentSessionRow(tab: code.tab, session: chat, showsTool: showsTool) }
+                }
             case .pinDropAnchor:
                 EmptyView()
             case .header(let group, let collapsed):
                 AgentHistoryGroupHeader(group: group, collapsed: collapsed, runs: {
                     guard collapsed else { return [] }
-                    return placement.statuses(in: group, status: {
-                        CodeRunStatus.of(isEnded: !$0.isRunning, report: $0.terminal.programReport)
-                    }, host: { host[$0] })
+                    return placement.statuses(in: group, status: { $0.status }, host: { host[$0] })
                 }) {
                     toggle(group.id)
                 }
@@ -341,14 +347,13 @@ struct ClaudeHistoryList: View {
     /// `run`：这份记录正在 Code 里跑着——行上写它此刻的状态，点一下回到它的终端（同最顶上那几行）。
     /// `host`：主机上那个会话此刻的状态（在别处开的也有）：只影响行右端的标记，操作照旧只对 `run` 有。
     private func row(_ file: AgentHistorySessionFile, showsTool: Bool,
-                     run: CodeRunBoard<TermTab>.Run?, host: CodeRunStatus?) -> some View {
-        let showsItsTerminal = run.map { code?.board.focusedID == $0.id && $0.showsTerminal } ?? false
+                     run: CodeListRun?, host: CodeRunStatus?) -> some View {
+        let showsItsTerminal = run.map { $0.isShown(in: code) } ?? false
         let label = AgentHistorySessionRow(
             history: history, file: file, metadata: history.metadata[file.path], showsTool: showsTool,
             isSelected: showsItsTerminal || history.selectedFile?.path == file.path,
             status: {
-                CodeRunStatus.merging(run.map { CodeRunStatus.of(isEnded: !$0.isRunning, report: $0.terminal.programReport) },
-                                      host: host)
+                CodeRunStatus.merging(run?.status, host: host)
             },
             renaming: renaming)
         return Group {
@@ -358,7 +363,7 @@ struct ClaudeHistoryList: View {
             } else {
                 Button {
                     if let code, let run {
-                        code.tab.focusRun(run.id)
+                        run.show(in: code.tab)
                     } else if let code {
                         code.tab.select(file)
                     } else {
@@ -370,10 +375,10 @@ struct ClaudeHistoryList: View {
                 .buttonStyle(MPressStyle())
             }
         }
-        .modifier(ClaudeHistoryRowMenu(history: history, pins: history.pins, file: file, isRunning: run?.isRunning == true,
+        .modifier(ClaudeHistoryRowMenu(history: history, pins: history.pins, file: file, isRunning: run.map { !$0.isEnded } ?? false,
                                        onResume: onResume, onDelete: { pendingDelete = $0 },
                                        onRename: { renaming.start($0) }) {
-            if let code, let run { code.tab.endRun(run.id) }
+            if let code, let run { run.end(in: code.tab) }
         })
     }
 

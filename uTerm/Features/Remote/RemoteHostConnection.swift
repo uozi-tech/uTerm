@@ -763,6 +763,16 @@ final class RemoteHostConnection {
             guard providerAllowShell,
                   let action = try? RemoteJSON.decode(RemoteCodeTabAction.self, from: message.payload) else { return }
             performCodeTabAction(action)
+        case .agentRequest:
+            guard providerAllowShell, server.localFeatures.contains(RemoteFeature.agentSessions),
+                  let request = try? RemoteJSON.decode(RemoteAgentRequest.self, from: message.payload) else { return }
+            Task { [weak self] in
+                guard let actor = self?.server.agentActions else { return }
+                var reply = await actor.perform(request)
+                guard let self, !self.isClosed else { return }
+                reply.requestID = request.requestID
+                self.link.send(RemoteMessage(.agentReply, payload: RemoteJSON.encode(reply)))
+            }
         case .consoleRequest:
             guard providerAllowShell,
                   let request = try? RemoteJSON.decode(RemoteConsoleRequest.self, from: message.payload) else { return }
@@ -926,7 +936,7 @@ final class RemoteHostConnection {
              .desktopScreenState, .desktopUnlockResult, .desktopCursorImage, .desktopAudioFormat, .desktopAudioFrame,
              .linkAck, .linkFragment, .programStatus, .terminalSnapshot, .fileReply, .vouchResult, .revokeSiblingResult,
              .desktopWindowList, .desktopAppList, .desktopAppLaunchResult, .desktopGeometry, .desktopMenuSnapshot, .desktopPopupOverlay, .desktopWindowTopology, .desktopAuthPromptResult, .codeTabs, .codeTabActionResult,
-             .consoles, .consoleReply, .lanDatagramPort, .computerUseOpened, .computerUseReply, .systemStats:
+             .consoles, .consoleReply, .agentReply, .lanDatagramPort, .computerUseOpened, .computerUseReply, .systemStats:
             break
         }
     }
