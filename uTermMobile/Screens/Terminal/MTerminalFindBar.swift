@@ -51,7 +51,7 @@ struct MTerminalFindBar: View {
         // 定高 40pt、浮在终端上：字到辅助功能档不再变大（同系统的搜索栏）。
         .dynamicTypeSize(...M.barTextLimit)
         .frame(maxWidth: 520)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .mFloatingGlass(in: RoundedRectangle(cornerRadius: 12, style: .continuous))
         .padding(.horizontal, 8)
         .padding(.top, 8)
         .onAppear { fieldFocused = true }

@@ -32,14 +32,9 @@ struct AgentNewMessagesPill: View {
             .foregroundStyle(M.accentInk)
             .padding(.horizontal, 14)
             .frame(minHeight: 36)
-            // 浮层的底色（浅色下是白的），同 Mac。
-            .background { Capsule().fill(M.overlay) }
-            .overlay { Capsule().strokeBorder(M.border, lineWidth: 1) }
-            // 淡而散的投影（2026-12-14 用户嫌原来的 0.18 / 5 太重）。
-            .shadow(color: .black.opacity(0.08), radius: 12, y: 3)
-            .contentShape(Capsule())
+            .mFloatingPill()
         }
-        .buttonStyle(MPressStyle())
+        .buttonStyle(MGlassPressStyle())
     }
 }
 
