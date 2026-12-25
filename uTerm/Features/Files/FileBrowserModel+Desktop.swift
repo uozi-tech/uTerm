@@ -1,4 +1,4 @@
-import Foundation
+import AppKit
 import UniformTypeIdentifiers
 
 /// `FileBrowserModel` 的 macOS 专属部分：远程条目拖出到 Finder / 拖到别的目录，
@@ -9,6 +9,51 @@ extension FileBrowserModel {
         guard let profile = connectedProfile else { return nil }
         return ExternalOpenHost(id: profile.id, name: profile.name,
                                 usesJumpHost: profile.jumpHost != nil)
+    }
+
+    /// 「下载…」：一个文件问存成什么，多个文件问放进哪个文件夹。进度都在传输队列里。
+    func downloadChoosingDestination(_ files: [RemoteEntry]) {
+        guard files.count > 1 else {
+            guard let file = files.first else { return }
+            let panel = NSSavePanel()
+            panel.nameFieldStringValue = file.name
+            guard panel.runModal() == .OK, let url = panel.url else { return }
+            Task { _ = await downloadWithProgress(entry: file, to: url) }
+            return
+        }
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.canCreateDirectories = true
+        panel.prompt = String(localized: "下载")
+        guard panel.runModal() == .OK, let folder = panel.url else { return }
+        // 名字与远端路径在这一刻定下来：下载排队期间用户可能切走目录。
+        for (file, url) in zip(files, Self.downloadURLs(for: files.map(\.name), in: folder)) {
+            let path = Self.join(currentPath, file.name)
+            Task {
+                _ = await downloadWithProgress(remotePath: path, fileName: file.name,
+                                               size: Self.int64Size(file.size), to: url)
+            }
+        }
+    }
+
+    /// 一批文件在 `folder` 里的落盘位置：远端给的名字先清洗，与已有文件或同批重名的加序号
+    /// （「a 2.txt」），不覆盖任何东西。同批比对不分大小写 —— Mac 的磁盘默认不分。
+    static func downloadURLs(for names: [String], in folder: URL) -> [URL] {
+        var taken: Set<String> = []
+        return names.map { name in
+            let safe = ExternalFileStager.sanitizedFileName(name) as NSString
+            let ext = safe.pathExtension
+            var candidate = safe as String
+            var number = 2
+            while taken.contains(candidate.lowercased())
+                || FileManager.default.fileExists(atPath: folder.appendingPathComponent(candidate).path) {
+                candidate = "\(safe.deletingPathExtension) \(number)" + (ext.isEmpty ? "" : ".\(ext)")
+                number += 1
+            }
+            taken.insert(candidate.lowercased())
+            return folder.appendingPathComponent(candidate, isDirectory: false)
+        }
     }
 
     func remoteDragItem(for entry: RemoteEntry) -> RemoteFileDragItem {

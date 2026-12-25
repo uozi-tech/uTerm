@@ -319,6 +319,7 @@
 				"Features/Files/FileBrowserModel+Desktop.swift",
 				Features/Files/RemoteFileDragPayload.swift,
 				Features/Files/RemoteRowDropTargeting.swift,
+				Features/Files/RemoteRowSelection.swift,
 				Features/Files/Views/FileBrowserView.swift,
 				Features/Groups/Views/GroupRowDragModifier.swift,
 				Features/Groups/Views/GroupsManagerView.swift,

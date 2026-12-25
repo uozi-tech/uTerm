@@ -682,19 +682,30 @@ final class FileBrowserModel {
 
     /// 删除一个条目（等它结束）。见 `beginDelete`。
     func delete(entry: RemoteEntry, in directory: String? = nil) async {
-        await beginDelete(entry, in: directory)?.value
+        await delete(entries: [entry], in: directory)
+    }
+
+    /// 依次删除几个条目（等它们结束）。
+    func delete(entries: [RemoteEntry], in directory: String? = nil) async {
+        await beginDelete(entries, in: directory)?.value
+    }
+
+    @discardableResult
+    func beginDelete(_ entry: RemoteEntry, in directory: String? = nil) -> Task<Void, Never>? {
+        beginDelete([entry], in: directory)
     }
 
     /// 发起删除，返回执行它的任务（守卫没过返回 nil）。文件 = 一次 `removeFile`；目录 = 枚举整棵
     /// 子树后逐项删，全程把进度写进 `deletion` 驱动进度条，并可中途取消（`cancelDeletion()`）。
+    /// 多个条目依次删，全程占着 `deletion`；取消或哪一项失败就停在那里，后面的不删。
     ///
     /// 守卫与进度在**调用这一刻**同步落地（iOS 是发射后不管的调用，要立刻有进度可显示、
     /// 第二次删除立刻提示）。无论成功 / 失败 / 取消，收尾都会 `refresh()` —— 失败或取消时远端
     /// 多半已被删掉一部分，列表必须跟着变。错误消息在 refresh **之后**再置，因为 refresh 成功会
     /// 清空 `transientError`。
     @discardableResult
-    func beginDelete(_ entry: RemoteEntry, in directory: String? = nil) -> Task<Void, Never>? {
-        guard let provider else { return nil }
+    func beginDelete(_ entries: [RemoteEntry], in directory: String? = nil) -> Task<Void, Never>? {
+        guard let provider, let first = entries.first else { return nil }
         // 同一条 SFTP 通道上一次只跑一个删除任务。静默吞掉第二次请求会让用户
         // 以为点击没生效（他刚在确认框上按了「删除」），故明确说一声。
         if let running = deletion {
@@ -702,17 +713,28 @@ final class FileBrowserModel {
             return nil
         }
         let dir = directory ?? currentPath
-        if entry.isDirectory {
+        let tracksProgress = entries.count > 1 || first.isDirectory
+        if tracksProgress {
             deletionCancelled = false
-            deletion = .starting(entry.name)
+            deletion = .starting(first.name)
         }
         return Task { [weak self] in
             var failure: Error?
             do {
-                try await RemoteFileOperations.delete(
-                    entry, in: dir, provider: provider,
-                    isCancelled: { self?.deletionCancelled ?? true },
-                    onProgress: { self?.deletion?.apply($0) })
+                for (index, entry) in entries.enumerated() {
+                    if tracksProgress {
+                        guard let self, !self.deletionCancelled else { break }
+                        if index > 0 { self.deletion = .starting(entry.name) }
+                        // 单个文件没有子项可数，进度显示这批删到第几个。
+                        if !entry.isDirectory {
+                            self.deletion?.apply(.deleting(done: index, total: entries.count))
+                        }
+                    }
+                    try await RemoteFileOperations.delete(
+                        entry, in: dir, provider: provider,
+                        isCancelled: { self?.deletionCancelled ?? true },
+                        onProgress: { self?.deletion?.apply($0) })
+                }
             } catch is RemoteFileOperations.DeletionCancelled {
                 // 用户主动取消：不是错误，只把已删掉的部分刷出来。
             } catch {

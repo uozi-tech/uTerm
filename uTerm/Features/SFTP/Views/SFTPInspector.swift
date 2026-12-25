@@ -5,6 +5,8 @@ import SwiftUI
 /// WS 暗色调色板，对齐设计稿 `pages/sftp.jsx` 的 `Inspector`。
 struct SFTPInspector: View {
     let item: RemoteEntry?
+    /// 选中了几项；多选时没有单个条目可看详情，只报数量。
+    let selectedCount: Int
     let currentPath: String
     let onOpen: (RemoteEntry) -> Void
     let onDownload: (RemoteEntry) -> Void
@@ -21,7 +23,7 @@ struct SFTPInspector: View {
         }
     }
 
-    // MARK: 空态
+    // MARK: 空态 / 多选
 
     private var empty: some View {
         VStack(spacing: 14) {
@@ -31,9 +33,11 @@ struct SFTPInspector: View {
                 .frame(width: 56, height: 56)
                 .background { RoundedRectangle(cornerRadius: 14).fill(UD.fillFaint) }
             VStack(spacing: 6) {
-                Text("未选择文件").font(.system(size: 14, weight: .medium))
+                Text(selectedCount > 1 ? "已选择 \(selectedCount) 项" : "未选择文件").font(.system(size: 14, weight: .medium))
                     .foregroundStyle(UD.text2)
-                Text("选择文件或文件夹，\n查看详情与可用操作。")
+                Text(selectedCount > 1
+                     ? "右键点按选中的项目，\n可以一起下载、拷贝或删除。"
+                     : "选择文件或文件夹，\n查看详情与可用操作。")
                     .font(.system(size: 12.5)).multilineTextAlignment(.center)
                     .foregroundStyle(UD.text4).lineSpacing(3)
             }

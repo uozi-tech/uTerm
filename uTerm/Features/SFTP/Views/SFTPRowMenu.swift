@@ -10,6 +10,8 @@ import AppKit
 struct SFTPRowActions {
     /// 当前所在目录的绝对路径——「拷贝路径」据此拼完整路径 / 父目录。
     var currentPath: String
+    /// 在某一行上点右键时菜单作用于哪些条目（多选时是整组，见 `RemoteRowSelection.targets`）。
+    var targets: (RemoteEntry) -> [RemoteEntry] = { [$0] }
 
     /// 双击 / 回车：目录 = 进入；文件 = 所在窗口的主动作（工作区 = 预览，独立窗口 = 打开）。
     var onActivate: (RemoteEntry) -> Void
@@ -19,13 +21,13 @@ struct SFTPRowActions {
     var onPreview: ((RemoteEntry) -> Void)? = nil
     /// 打开 / 打开方式 ▸：本机应用打开、保存自动回传（nil 隐藏两项）。
     var onOpen: ((RemoteEntry, ExternalOpenCoordinator.Route) -> Void)? = nil
-    /// 下载…：另存到本地（nil 隐藏）。
-    var onDownload: ((RemoteEntry) -> Void)? = nil
+    /// 下载…：另存到本地（nil 隐藏）。只会收到文件，不含文件夹。
+    var onDownload: (([RemoteEntry]) -> Void)? = nil
     /// 显示简介（选中并确保检视器可见；侧栏无检视器 → nil 隐藏）。
     var onShowInfo: ((RemoteEntry) -> Void)? = nil
     var onRename: (RemoteEntry) -> Void
     var onPermissions: (RemoteEntry) -> Void
-    var onDelete: (RemoteEntry) -> Void
+    var onDelete: ([RemoteEntry]) -> Void
 }
 
 /// 文件 / 文件夹右键菜单内容（对齐设计稿 `pages/file-ops.jsx` 的 `FileContextMenu`）。
@@ -39,6 +41,41 @@ struct SFTPRowMenu: View {
     let actions: SFTPRowActions
 
     var body: some View {
+        let targets = actions.targets(entry)
+        if targets.count > 1 {
+            batchMenu(targets)
+        } else {
+            singleMenu
+        }
+    }
+
+    /// 多选时的菜单：只留能对一组条目做的事。文件夹不能下载，所以下载按文件数报。
+    @ViewBuilder
+    private func batchMenu(_ targets: [RemoteEntry]) -> some View {
+        let files = targets.filter { !$0.isDirectory }
+        if let onDownload = actions.onDownload, !files.isEmpty {
+            Button { onDownload(files) } label: {
+                Label("下载 \(files.count) 个文件…", systemImage: RemoteFileAction.download.systemImage)
+            }
+            Divider()
+        }
+        Button { Self.copy(targets.map(\.name).joined(separator: "\n")) } label: {
+            Label("拷贝名称", systemImage: "doc.on.clipboard")
+        }
+        Button {
+            Self.copy(targets.map { FileBrowserModel.join(actions.currentPath, $0.name) }
+                .joined(separator: "\n"))
+        } label: {
+            Label("拷贝路径", systemImage: "doc.on.doc")
+        }
+        Divider()
+        Button(role: .destructive) { actions.onDelete(targets) } label: {
+            Label("删除 \(targets.count) 项", systemImage: "trash")
+        }
+    }
+
+    @ViewBuilder
+    private var singleMenu: some View {
         // ① 打开
         if entry.isDirectory {
             Button {
@@ -76,7 +113,7 @@ struct SFTPRowMenu: View {
         Divider()
 
         // ④ 删除
-        Button(role: .destructive) { actions.onDelete(entry) } label: {
+        Button(role: .destructive) { actions.onDelete([entry]) } label: {
             Label("删除", systemImage: "trash")
         }
     }
@@ -91,7 +128,7 @@ struct SFTPRowMenu: View {
             OpenWithMenu(path: entry.name) { onOpen(entry, $0) }
         }
         if let onDownload = actions.onDownload {
-            Button { onDownload(entry) } label: { Self.label(.download) }
+            Button { onDownload([entry]) } label: { Self.label(.download) }
         }
     }
 
@@ -102,6 +139,26 @@ struct SFTPRowMenu: View {
     private static func copy(_ text: String) {
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(text, forType: .string)
+    }
+}
+
+/// 删除确认框的文案，独立 SFTP 窗口与工作区侧栏共用。
+enum SFTPDeletePrompt {
+    static func title(_ entries: [RemoteEntry]) -> String {
+        entries.count > 1
+            ? String(localized: "删除选中的 \(entries.count) 项？")
+            : String(localized: "删除「\(RemoteName.isolated(entries.first?.name ?? ""))」？")
+    }
+
+    static func message(_ entries: [RemoteEntry]) -> String {
+        if entries.count > 1 {
+            return entries.contains(where: \.isDirectory)
+                ? String(localized: "选中的文件和文件夹（包括其中的内容）将被永久删除。")
+                : String(localized: "选中的文件将被永久删除。")
+        }
+        return entries.first?.isDirectory == true
+            ? String(localized: "该文件夹及其内容将被永久删除。")
+            : String(localized: "该文件将被永久删除。")
     }
 }
 

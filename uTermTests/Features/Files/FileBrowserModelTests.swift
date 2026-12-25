@@ -484,6 +484,62 @@ final class FileBrowserModelTests: XCTestCase {
         XCTAssertEqual(dirs, ["/home/user/d/sub", "/home/user/d"])
     }
 
+    func testDeleteSeveralEntriesInOrder() async {
+        let mock = MockSFTP(tree: [
+            "/home/user": dir([("d", true), ("a.txt", false), ("keep", false)]),
+            "/home/user/d": dir([("inner.txt", false)]),
+        ])
+        let model = FileBrowserModel(testProvider: mock, startPath: "/home/user")
+        await model.refresh()
+        await model.delete(entries: model.entries.filter { $0.name != "keep" })
+        let files = await mock.removedFiles
+        let dirs = await mock.removedDirs
+        XCTAssertEqual(files, ["/home/user/d/inner.txt", "/home/user/a.txt"])
+        XCTAssertEqual(dirs, ["/home/user/d"])
+        XCTAssertNil(model.deletion)
+        XCTAssertNil(model.transientError)
+    }
+
+    /// 一批文件也要有进度、能取消：取消后没轮到的不删。
+    func testCancelBatchDeleteLeavesRemainingFiles() async {
+        let mock = MockSFTP(tree: ["/home/user": dir([("a", false), ("b", false), ("c", false)])])
+        await mock.setBlockRemovals(true)
+        let model = FileBrowserModel(testProvider: mock, startPath: "/home/user")
+        await model.refresh()
+        let task = model.beginDelete(model.entries)
+        await waitUntil { model.deletion?.phase == .deleting }
+        XCTAssertEqual(model.deletion?.total, 3)
+        model.cancelDeletion()
+        await mock.releaseRemovals()
+        await task?.value
+        let files = await mock.removedFiles
+        XCTAssertLessThanOrEqual(files.count, 1)
+        XCTAssertNil(model.deletion)
+        XCTAssertNil(model.transientError)
+    }
+
+    /// 中间一项删不掉：停在那里并报错，后面的不删。
+    func testBatchDeleteStopsAtFirstFailure() async {
+        let mock = MockSFTP(tree: ["/home/user": dir([("a", false), ("b", false), ("c", false)])])
+        await mock.setFailingRemovePaths(["/home/user/b"])
+        let model = FileBrowserModel(testProvider: mock, startPath: "/home/user")
+        await model.refresh()
+        await model.delete(entries: model.entries)
+        let files = await mock.removedFiles
+        XCTAssertFalse(files.contains("/home/user/c"))
+        XCTAssertNotNil(model.transientError)
+        XCTAssertNil(model.deletion)
+    }
+
+    /// 批量下载的落盘名：不覆盖已有文件、同批不撞名、远端给的怪名字跳不出所选文件夹。
+    func testBatchDownloadNamesNeverCollideOrEscape() throws {
+        let (folder, _) = try tempFiles(["a.txt"])
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let urls = FileBrowserModel.downloadURLs(for: ["a.txt", "B", "b", "../../evil", ".."], in: folder)
+        XCTAssertEqual(urls.map(\.lastPathComponent), ["a 2.txt", "B", "b 2", "evil", "download"])
+        XCTAssertTrue(urls.allSatisfy { $0.deletingLastPathComponent().path == folder.path })
+    }
+
     /// 删目录期间必须有可展示的进度：统计阶段总数未知，删除阶段给出 done/total，
     /// 收尾后清空（进度条随之撤掉）。
     func testDeleteDirectoryPublishesProgressThenClearsIt() async {

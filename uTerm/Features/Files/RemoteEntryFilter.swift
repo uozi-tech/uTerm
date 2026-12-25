@@ -23,6 +23,7 @@ final class RemoteEntryFilter {
     private var cachedResult: [RemoteEntry] = []
     /// 上次按 id 找到的条目（`cachedResult` 里的）。一次 body 会问好几遍同一个。
     private var cachedEntry: (id: RemoteEntry.ID, entry: RemoteEntry?)?
+    private var cachedCount: (ids: Set<RemoteEntry.ID>, count: Int)?
     /// `cachedSource` 各名字折叠过大小写与变音的样子，第一次筛选时建，之后每个字只剩子串查找。
     private var foldedNames: [String]?
 
@@ -40,6 +41,7 @@ final class RemoteEntryFilter {
         cachedQuery = query
         cachedResult = query.isEmpty ? source : filtered(source, query: query)
         cachedEntry = nil
+        cachedCount = nil
         return cachedResult
     }
 
@@ -56,7 +58,7 @@ final class RemoteEntryFilter {
     }
 
     /// 在**过滤后的**列表里按 id 找条目。选中项被筛掉时返回 nil —— 与原先
-    /// `visible.first { $0.id == selectedID }` 的语义一字不差。
+    /// `visible.first { $0.id == id }` 的语义一字不差。
     func entry(id: RemoteEntry.ID?, in source: [RemoteEntry], query: String) -> RemoteEntry? {
         guard let id else { return nil }
         _ = apply(source, query: query)
@@ -65,5 +67,14 @@ final class RemoteEntryFilter {
         let entry = cachedResult.first { $0.name.utf8.elementsEqual(id.utf8) }
         cachedEntry = (id, entry)
         return entry
+    }
+
+    /// 多选的条目里，**过滤后的**列表还看得见几个。
+    func count(ids: Set<RemoteEntry.ID>, in source: [RemoteEntry], query: String) -> Int {
+        _ = apply(source, query: query)
+        if let cachedCount, cachedCount.ids == ids { return cachedCount.count }
+        let count = cachedResult.count { ids.contains($0.id) }
+        cachedCount = (ids, count)
+        return count
     }
 }

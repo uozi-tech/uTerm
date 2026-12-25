@@ -7,9 +7,9 @@ import UniformTypeIdentifiers
 /// 文件浏览窗格的内容：路径栏 + 条目列表。model 由 `PaneView` 持有并驱动连接。
 struct FileBrowserContent: View {
     let model: FileBrowserModel
-    /// 当前高亮选中的行（Finder 风格：单击选中，双击 / 回车才激活）。
+    /// 当前高亮选中的行（Finder 风格：单击选中、⌘ 点击加选，双击 / 回车才激活）。
     /// 纯 UI 状态，留视图层，不进 FileBrowserModel。导航后清空（见 content）。
-    @State private var selectedID: RemoteEntry.ID?
+    @State private var selection = RemoteRowSelection()
     /// 列表容器是否持有键盘焦点。单击行时置 true，让方向键 / 回车导航生效。
     @FocusState private var browserFocused: Bool
     @State private var sortPopoverPresented = false
@@ -18,7 +18,7 @@ struct FileBrowserContent: View {
     // 现补齐完整右键菜单——这些状态承载各操作的目标项与输入。
     @State private var renameTarget: RemoteEntry?
     @State private var renameText = ""
-    @State private var deleteTarget: RemoteEntry?
+    @State private var deleteTargets: [RemoteEntry]?
     @State private var permissionTarget: RemoteEntry?
     // 空白处右键「新建文件夹 / 新建文件」驱动的输入对话框状态。
     @State private var newFolderPresented = false
@@ -29,12 +29,10 @@ struct FileBrowserContent: View {
     @State private var overwritePendingURLs: [URL]?
     @State private var overwriteConflictNames: [String] = []
     /// 整表一个 tracking area 的悬停跟踪器状态；行不再各装 `.onHover`
-    /// （见 `UAppKitBridge/RowHoverTracker.swift`）。id 与 `selectedID` 同源
-    /// （`..` 行用 `upRowID` 哨兵）。
+    /// （见 `UAppKitBridge/RowHoverTracker.swift`）。id 与 `selection` 同源
+    /// （`..` 行用 `RemoteRowSelection.parentRowID`）。
     @State private var rowHover = RowHoverState()
-    /// `..` 上级行的 selectedID 哨兵。真实条目名不会是 ".."（SFTP list 已过滤），
-    /// 故可安全复用 selectedID 表示「`..` 行被选中」。
-    private static let upRowID: RemoteEntry.ID = ".."
+    private static let upRowID = RemoteRowSelection.parentRowID
     /// 行高（`..` 行与条目行同高）。**整表一个拖放目标**靠它把落点换算成行号
     /// （见 `RemoteRowDropTargeting`），所以这个常量与 `upRow` / `entryRow` 的
     /// `.frame(height:)` 必须同源。
@@ -84,14 +82,15 @@ struct FileBrowserContent: View {
                 if !newFileText.isEmpty { Task { await model.makeFile(name: newFileText) } }
             }
         }
-        .confirmationDialog("删除「\(deleteTarget?.name ?? "")」？", item: $deleteTarget) { t in
+        .confirmationDialog(SFTPDeletePrompt.title(deleteTargets ?? []), item: $deleteTargets) { targets in
             Button("删除", role: .destructive) {
-                Task { await model.delete(entry: t) }
-                deleteTarget = nil
+                selection.deselect(targets)
+                Task { await model.delete(entries: targets) }
+                deleteTargets = nil
             }
-            Button("取消", role: .cancel) { deleteTarget = nil }
-        } message: { t in
-            Text(t.isDirectory ? "该文件夹及其内容将被永久删除。" : "该文件将被永久删除。")
+            Button("取消", role: .cancel) { deleteTargets = nil }
+        } message: { targets in
+            Text(SFTPDeletePrompt.message(targets))
         }
         // 冲突的文件名和待传的 URL 总是一起写（`requestUpload`），关掉时名字留着也只在下次弹出前被覆盖。
         .confirmationDialog(overwriteDialogTitle, item: $overwritePendingURLs) { urls in
@@ -119,13 +118,14 @@ struct FileBrowserContent: View {
     private var sidebarActions: SFTPRowActions {
         SFTPRowActions(
             currentPath: model.currentPath,
+            targets: { selection.targets(for: $0, in: model.sortedEntries) },
             onActivate: activate,
             onPreview: activate,
             onOpen: { openExternally($0, route: $1) },
-            onDownload: { downloadFile($0) },
+            onDownload: { model.downloadChoosingDestination($0) },
             onRename: { renameTarget = $0; renameText = $0.name },
             onPermissions: { permissionTarget = $0 },
-            onDelete: { deleteTarget = $0 }
+            onDelete: { deleteTargets = $0 }
         )
     }
 
@@ -255,7 +255,7 @@ struct FileBrowserContent: View {
 
     /// 文件列表主体。刻意不用 SwiftUI `List` —— 它在 NavigationSplitView sidebar
     /// 里会套用 `.sidebar` 样式，把选中行画成系统蓝色胶囊，跟全 app 的中性灰
-    /// 选中态（见 ServerRow）撞色。改用 ScrollView + LazyVStack + 手动 selectedID
+    /// 选中态（见 ServerRow）撞色。改用 ScrollView + LazyVStack + 手动 selection
     /// （与主列表 ServerList 同款），选中高亮完全自绘，系统蓝由此根除。
     private var browser: some View {
         ScrollViewReader { proxy in
@@ -289,8 +289,8 @@ struct FileBrowserContent: View {
                 // 打开。行里不能挂 `onTapGesture(count: 2) + onTapGesture` —— SwiftUI
                 // 要等满系统双击间隔才发单击（见 `ClickSelectActivate.swift`）。
                 // 落点 → 行号复用整表拖放那套算术，**同样必须挂在 `.padding` 之前**。
-                .clickToSelect(select: { y, _ in clickRow(atY: y, activating: false) },
-                               activate: { y, _ in clickRow(atY: y, activating: true) })
+                .clickToSelect(select: { y, _, keys in clickRow(atY: y, modifiers: keys, activating: false) },
+                               activate: { y, _, keys in clickRow(atY: y, modifiers: keys, activating: true) })
                 // 整表一个 tracking area 的悬停跟踪器：落点 → 行号复用上面拖放 /
                 // 点击层那套算术（固定行高）。行里因此一个 `.onHover` 都没有 ——
                 // SwiftUI 内部那张 hover 区域表按 `.onHover` 个数变长，鼠标位置或
@@ -321,7 +321,7 @@ struct FileBrowserContent: View {
             .focusEffectDisabled()
             // 选中行后按回车 = 双击：进入文件夹 / 打开文件。
             .onKeyPress(.return) {
-                guard let id = selectedID else { return .ignored }
+                guard let id = selection.single else { return .ignored }
                 if id == Self.upRowID {
                     Task { await model.navigateUp() }
                     return .handled
@@ -338,7 +338,7 @@ struct FileBrowserContent: View {
             // 进入 / 返回上级后清空高亮，避免旧选中带进新目录（新旧同名 entry
             // 会误高亮）。覆盖所有改 currentPath 的来源。
             .onChange(of: model.currentPath) {
-                selectedID = nil
+                selection.clear()
             }
         }
         // 条目为空时的提示盖在列表上（`..` 行在它后面照常可点）；排在切目录盖层之前，加载中被盖住。
@@ -378,7 +378,7 @@ struct FileBrowserContent: View {
     /// 容器里首击会被焦点接管吞掉（要点两次才触发）；gesture 首击即生效，与
     /// entryRow 同款。键盘 / VoiceOver 激活由 .accessibilityAction 补回 button trait。
     private var upRow: some View {
-        let upSelected = selectedID == Self.upRowID
+        let upSelected = selection.contains(Self.upRowID)
         return HStack(spacing: 9) {
             RemoteFileIcon(kind: .folder, isUp: true, size: 16).frame(width: 22)
             Text("..")
@@ -405,7 +405,7 @@ struct FileBrowserContent: View {
     /// 整表点击层的落点分派：`activating == false` 是第一下（选中 + 预览），
     /// `true` 是第二下（进目录 / 永久打开）。落点 → 行号复用整表拖放那套算术
     /// （`RemoteRowDropTargeting`，固定行高，纯算术）。
-    private func clickRow(atY y: CGFloat, activating: Bool) {
+    private func clickRow(atY y: CGFloat, modifiers: NSEvent.ModifierFlags, activating: Bool) {
         let entries = model.sortedEntries
         let target = RemoteRowDropTargeting.target(atY: y,
                                                    showsParentRow: model.currentPath != "/",
@@ -418,48 +418,50 @@ struct FileBrowserContent: View {
         switch target {
         case .parent:
             guard !activating else {
-                if selectedID == Self.upRowID { Task { await model.navigateUp() } }
+                if selection.single == Self.upRowID { Task { await model.navigateUp() } }
                 return
             }
-            selectedID = Self.upRowID
+            guard !modifiers.contains(.command) else { return }
+            selection.select(Self.upRowID)
             browserFocused = true
         case .entry(let index):
             let entry = entries[index]
-            guard !activating else {
-                if selectedID == entry.id { activate(entry) }
+            // ⌘ 连点同一行是反复加选 / 取消，不当双击打开。
+            guard !activating || modifiers.contains(.command) else {
+                if selection.single == entry.id { activate(entry) }
                 return
             }
-            selectedID = entry.id
+            let isPlainClick = selection.press(entry.id, modifiers: modifiers)
             browserFocused = true
-            if !entry.isDirectory { open(entry, asPreview: true) }
+            if isPlainClick, !entry.isDirectory { open(entry, asPreview: true) }
         case nil:
             break
         }
     }
 
-    /// 方向键移动选中：在 sortedEntries 里前后挪一格并滚动到可见。selectedID 为
-    /// 空时，↓ 选第一项、↑ 选最后一项。
+    /// 方向键移动选中：在 sortedEntries 里前后挪一格并滚动到可见。没有选中时，
+    /// ↓ 选第一项、↑ 选最后一项。
     private func moveSelection(by delta: Int, proxy: ScrollViewProxy) {
         let entries = model.sortedEntries
         guard !entries.isEmpty else { return }
         let newIndex: Int
-        if let current = entries.firstIndex(where: { $0.id == selectedID }) {
+        if let current = entries.firstIndex(where: { $0.id == selection.lead }) {
             newIndex = max(0, min(entries.count - 1, current + delta))
         } else {
             newIndex = delta > 0 ? 0 : entries.count - 1
         }
         let id = entries[newIndex].id
-        selectedID = id
+        selection.select(id)
         proxy.scrollTo(id, anchor: .center)
     }
 
     private func entryRow(_ entry: RemoteEntry) -> some View {
-        // 不用 Button —— Button 会拦截点击、破坏单击选中。单击由下面的
-        // onTapGesture 设 selectedID（并聚焦容器）；双击 / 回车 / VoiceOver 才
+        // 不用 Button —— Button 会拦截点击、破坏单击选中。单击由整表的
+        // 点击层改 selection（并聚焦容器）；双击 / 回车 / VoiceOver 才
         // activate(_:)。键盘 + VoiceOver 激活由 .accessibilityAction 补回 button
         // trait + 激活能力（双击是鼠标专属，键盘走选中 + 回车）。
         let kind = entry.kind
-        let isSelected = entry.id == selectedID
+        let isSelected = selection.contains(entry.id)
         let base = HStack(spacing: 9) {
             // 复用独立 SFTP 窗口同款图标（双色蓝文件夹 + 文件类型彩色角标），按
             // 侧边栏窄栏缩到 16pt。
@@ -490,7 +492,7 @@ struct FileBrowserContent: View {
         // 行里**不能**写 `onTapGesture(count: 2)` + `onTapGesture`：SwiftUI 把两者
         // 当互斥手势消歧，单击要等满系统双击间隔才发出（实测点一行 390~510ms 才高亮，
         // 用户报的就是这个）。也不能换 `simultaneousGesture(count: 2)`：那让单 / 双击
-        // 各自独立计时、互相抢，两次慢单击被当成双击、真双击第二下又常在 selectedID
+        // 各自独立计时、互相抢，两次慢单击被当成双击、真双击第二下又常在选中
         // 改动触发行重渲染后丢失。出路是 AppKit 的 `NSEvent.clickCount` —— 系统已经
         // 做完消歧，第一下不用等（见 `ClickSelectActivate.swift`）。
         .onDrag {
@@ -686,13 +688,6 @@ struct FileBrowserContent: View {
 
     private func postOpenExternally(path: String, route: ExternalOpenCoordinator.Route) {
         RemoteFileCommand.open(path: path, route: route).post()
-    }
-
-    private func downloadFile(_ entry: RemoteEntry) {
-        let panel = NSSavePanel()
-        panel.nameFieldStringValue = entry.name
-        guard panel.runModal() == .OK, let url = panel.url else { return }
-        Task { _ = await model.downloadWithProgress(entry: entry, to: url) }
     }
 
     /// 上传文件到当前目录：入队到 FileBrowserModel 的传输队列（`enqueueUploads`），

@@ -72,12 +72,12 @@ struct SFTPFileTableColumnWidths: Equatable {
 /// 文件表：列头（名称/所有者/权限/修改时间/大小，可点击排序）+ `..` 行 + 文件行。
 ///
 /// 刻意不用 SwiftUI `List` —— List 会套系统样式（蓝色选中胶囊 / 玻璃材质 / 固定
-/// inset），与设计稿暗色语言冲突。改用 ScrollView + LazyVStack + 手动 selectedID
+/// inset），与设计稿暗色语言冲突。改用 ScrollView + LazyVStack + 手动 selection
 /// （与 `FileBrowserContent`、`ServerList` 同款），选中高亮完全自绘，系统玻璃根除。
 struct SFTPFileTable: View {
     let entries: [RemoteEntry]
     let showParent: Bool
-    @Binding var selectedID: RemoteEntry.ID?
+    @Binding var selection: RemoteRowSelection
     let sortKey: FileBrowserModel.SortKey
     let sortAscending: Bool
     let onToggleSort: (FileBrowserModel.SortKey) -> Void
@@ -175,8 +175,8 @@ struct SFTPFileTable: View {
                 // 行里不能挂 `onTapGesture(count: 2) + onTapGesture` —— SwiftUI 把
                 // 两者当互斥手势消歧，单击要等满系统双击间隔才发出（见
                 // `ClickSelectActivate.swift`）。落点 → 行号复用整表拖放那套算术。
-                .clickToSelect(select: { y, _ in clickRow(atY: y, activating: false) },
-                               activate: { y, _ in clickRow(atY: y, activating: true) })
+                .clickToSelect(select: { y, _, keys in clickRow(atY: y, modifiers: keys, activating: false) },
+                               activate: { y, _, keys in clickRow(atY: y, modifiers: keys, activating: true) })
                 // 整表一个 tracking area 的悬停跟踪器：落点 → 行号复用上面拖放 /
                 // 点击层那套算术（`RemoteRowDropTargeting.hoverGeometry`，固定行高）。
                 // 行里因此一个 `.onHover` 都没有 —— SwiftUI 内部那张 hover 区域表
@@ -199,7 +199,7 @@ struct SFTPFileTable: View {
             .focused($focused)
             .focusEffectDisabled()
             .onKeyPress(.return) {
-                guard let id = selectedID, let e = entries.first(where: { $0.id == id })
+                guard let id = selection.single, let e = entries.first(where: { $0.id == id })
                 else { return .ignored }
                 onActivate(e); return .handled
             }
@@ -217,7 +217,7 @@ struct SFTPFileTable: View {
     /// 整表点击层的落点分派：`activating == false` 是第一下（`..` 行直接返回上级、
     /// 条目行选中），`true` 是第二下（打开）。落点 → 行号复用整表拖放那套算术
     /// （`RemoteRowDropTargeting`，固定行高，纯算术）。
-    private func clickRow(atY y: CGFloat, activating: Bool) {
+    private func clickRow(atY y: CGFloat, modifiers: NSEvent.ModifierFlags, activating: Bool) {
         let target = RemoteRowDropTargeting.target(atY: y,
                                                    showsParentRow: showParent,
                                                    parentRowHeight: Self.parentRowHeight,
@@ -231,15 +231,16 @@ struct SFTPFileTable: View {
             onUp()
         case .entry(let index):
             let e = entries[index]
-            guard !activating else {
+            // ⌘ 连点同一行是反复加选 / 取消，不当双击打开。
+            guard !activating || modifiers.contains(.command) else {
                 // **第二下只认「第一下刚选中的那一行」**：`..` 的第一下会立刻换目录，
                 // 第二下落在的已经是新列表 —— 没有这条守卫，「双击 `..` 回到根目录」
                 // 会顺手打开新列表里同位置的那个条目（`showParent` 在根目录变 false，
                 // 同一个 y 于是落到 entry 0 上）。对齐 `NSTableView` 的 doubleAction。
-                if selectedID == e.id { onActivate(e) }
+                if selection.single == e.id { onActivate(e) }
                 return
             }
-            selectedID = e.id
+            _ = selection.press(e.id, modifiers: modifiers)
             focused = true
         case nil:
             break
@@ -249,12 +250,12 @@ struct SFTPFileTable: View {
     private func move(_ delta: Int, _ proxy: ScrollViewProxy) {
         guard !entries.isEmpty else { return }
         let idx: Int
-        if let cur = entries.firstIndex(where: { $0.id == selectedID }) {
+        if let cur = entries.firstIndex(where: { $0.id == selection.lead }) {
             idx = max(0, min(entries.count - 1, cur + delta))
         } else {
             idx = delta > 0 ? 0 : entries.count - 1
         }
-        selectedID = entries[idx].id
+        selection.select(entries[idx].id)
         proxy.scrollTo(entries[idx].id, anchor: .center)
     }
 
@@ -330,7 +331,7 @@ struct SFTPFileTable: View {
 
     private func row(_ e: RemoteEntry, widths: SFTPFileTableColumnWidths) -> some View {
         let kind = e.kind
-        let selected = e.id == selectedID
+        let selected = selection.contains(e.id)
         let base = HStack(spacing: SFTPFileTableColumnWidths.spacing) {
             RemoteFileIcon(kind: kind, size: 19).frame(width: SFTPFileTableColumnWidths.iconWidth)
             // 名称（权限已移到独立列，去掉原本的副标题）。

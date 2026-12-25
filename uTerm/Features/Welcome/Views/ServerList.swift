@@ -215,14 +215,14 @@ struct ServerList: View {
                     // 要等满系统双击间隔才发单击（见 `ClickSelectActivate.swift`）。
                     // **必须挂在 `.padding` 之前**，落点坐标才与行容器同源。
                     .clickToSelect(
-                        select: { y, height in
+                        select: { y, height, _ in
                             guard let i = UniformRowHit.index(atY: y,
                                                               containerHeight: height,
                                                               rowCount: profiles.count)
                             else { return }
                             selectedID = profiles[i].id
                         },
-                        activate: { y, height in
+                        activate: { y, height, _ in
                             guard let i = UniformRowHit.index(atY: y,
                                                               containerHeight: height,
                                                               rowCount: profiles.count)

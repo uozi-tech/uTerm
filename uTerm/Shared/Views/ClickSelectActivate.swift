@@ -56,9 +56,9 @@ import UAppKitBridge
 /// 2. 只装一个（挂在行容器上），不是逐行装。
 final class RowClickLayerView: NSView {
     /// 左键按下且落在本视图可见范围内。参数是落点在本视图坐标系里的纵坐标
-    /// （原点在左上，与 `AppKitDropInfo.location` 同源）、本视图高度、以及
-    /// `NSEvent.clickCount`。始终在主线程同步回调。
-    var onClick: ((CGFloat, CGFloat, Int) -> Void)?
+    /// （原点在左上，与 `AppKitDropInfo.location` 同源）、本视图高度、
+    /// `NSEvent.clickCount` 与按住的修饰键。始终在主线程同步回调。
+    var onClick: ((CGFloat, CGFloat, Int, NSEvent.ModifierFlags) -> Void)?
 
     private var monitor: Any?
 
@@ -80,7 +80,7 @@ final class RowClickLayerView: NSView {
                 // 单独用又不是「本视图露出来的部分」（在 ScrollView 里它是整个视口，
                 // 可能比 bounds 还大）。理由同 `PointerDownHitTest`。
                 if self.bounds.intersection(self.visibleRect).contains(local) {
-                    self.onClick?(local.y, self.bounds.height, event.clickCount)
+                    self.onClick?(local.y, self.bounds.height, event.clickCount, event.modifierFlags)
                 }
                 return event   // 原样放行：绝不消费
             }
@@ -95,8 +95,8 @@ final class RowClickLayerView: NSView {
 }
 
 private struct RowClickLayer: NSViewRepresentable {
-    let select: (CGFloat, CGFloat) -> Void
-    let activate: (CGFloat, CGFloat) -> Void
+    let select: (CGFloat, CGFloat, NSEvent.ModifierFlags) -> Void
+    let activate: (CGFloat, CGFloat, NSEvent.ModifierFlags) -> Void
     /// 窗口里有浮层盖在列表上（命令面板）时为 false：监视器只看落点在不在列表范围里、不管上面盖着什么，
     /// 不关掉的话双击面板里的一项会先选中下面那一行、第二下直接打开它。
     let enabled: Bool
@@ -115,15 +115,15 @@ private struct RowClickLayer: NSViewRepresentable {
         nsView.removeMonitor()
     }
 
-    private var handler: (CGFloat, CGFloat, Int) -> Void {
-        { y, height, clickCount in
+    private var handler: (CGFloat, CGFloat, Int, NSEvent.ModifierFlags) -> Void {
+        { y, height, clickCount, modifiers in
             guard enabled else { return }
             // clickCount 1 = 第一下（立刻选中，零等待）；2 = 第二下（打开）。
             // 三连击及以上（clickCount ≥ 3）不再重复触发打开 —— 与 Finder 一致。
             if clickCount == 1 {
-                select(y, height)
+                select(y, height, modifiers)
             } else if clickCount == 2 {
-                activate(y, height)
+                activate(y, height, modifiers)
             }
         }
     }
@@ -136,10 +136,12 @@ extension View {
     /// 上、`.padding` 之前**，否则落点坐标会带上内边距的偏移。
     ///
     /// - Parameters:
-    ///   - select: 第一下按下。参数为落点在容器坐标系里的纵坐标（原点顶部）与容器高度。
+    ///   - select: 第一下按下。参数为落点在容器坐标系里的纵坐标（原点顶部）、容器高度与修饰键。
     ///   - activate: 第二下按下（双击）。参数同上。
-    func clickToSelect(select: @escaping (_ y: CGFloat, _ containerHeight: CGFloat) -> Void,
-                       activate: @escaping (_ y: CGFloat, _ containerHeight: CGFloat) -> Void)
+    func clickToSelect(select: @escaping (_ y: CGFloat, _ containerHeight: CGFloat,
+                                          _ modifiers: NSEvent.ModifierFlags) -> Void,
+                       activate: @escaping (_ y: CGFloat, _ containerHeight: CGFloat,
+                                            _ modifiers: NSEvent.ModifierFlags) -> Void)
         -> some View {
         modifier(ClickToSelectModifier(select: select, activate: activate))
     }
@@ -147,8 +149,8 @@ extension View {
 
 /// 读 `rowClicksSuspended` 再交给点击层：放在 modifier 里，浮层一开一关点击层就跟着更新。
 private struct ClickToSelectModifier: ViewModifier {
-    let select: (CGFloat, CGFloat) -> Void
-    let activate: (CGFloat, CGFloat) -> Void
+    let select: (CGFloat, CGFloat, NSEvent.ModifierFlags) -> Void
+    let activate: (CGFloat, CGFloat, NSEvent.ModifierFlags) -> Void
     @Environment(\.rowClicksSuspended) private var suspended
 
     func body(content: Content) -> some View {

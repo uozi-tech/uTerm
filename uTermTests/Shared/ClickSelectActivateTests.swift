@@ -85,12 +85,13 @@ final class ClickSelectActivateTests: XCTestCase {
     ///
     /// - Returns: 从 `sendEvent` 返回为止的墙钟毫秒。
     @discardableResult
-    private func mouseDown(_ host: NSView, layerY: CGFloat, clickCount: Int) throws -> Double {
+    private func mouseDown(_ host: NSView, layerY: CGFloat, clickCount: Int,
+                           modifiers: NSEvent.ModifierFlags = []) throws -> Double {
         let layer = try clickLayer(in: host)
         let window = try XCTUnwrap(host.window)
         let inWindow = layer.convert(NSPoint(x: 60, y: layerY), to: nil)
         let event = try XCTUnwrap(NSEvent.mouseEvent(
-            with: .leftMouseDown, location: inWindow, modifierFlags: [],
+            with: .leftMouseDown, location: inWindow, modifierFlags: modifiers,
             timestamp: ProcessInfo.processInfo.systemUptime,
             windowNumber: window.windowNumber, context: nil,
             eventNumber: 0, clickCount: clickCount, pressure: 1))
@@ -179,13 +180,13 @@ final class ClickSelectActivateTests: XCTestCase {
         let showParent: Bool
         var emptyReason: RemoteListEmptyReason?
         let recorder: SFTPRecorder
-        @State private var selectedID: RemoteEntry.ID?
+        @State private var selection = RemoteRowSelection()
 
         var body: some View {
             SFTPFileTable(entries: entries,
                           showParent: showParent,
-                          selectedID: Binding(get: { selectedID },
-                                              set: { selectedID = $0; recorder.selected = $0 }),
+                          selection: Binding(get: { selection },
+                                             set: { selection = $0; recorder.selection = $0 }),
                           sortKey: .name,
                           sortAscending: true,
                           onToggleSort: { _ in },
@@ -209,7 +210,8 @@ final class ClickSelectActivateTests: XCTestCase {
     }
 
     private final class SFTPRecorder {
-        var selected: RemoteEntry.ID?
+        var selection = RemoteRowSelection()
+        var selected: RemoteEntry.ID? { selection.single }
         var activated: [String] = []
         var wentUp = 0
     }
@@ -237,6 +239,31 @@ final class ClickSelectActivateTests: XCTestCase {
         try mouseDown(host, layerY: SFTPFileTable.parentRowHeight / 2, clickCount: 2)
         XCTAssertEqual(recorder.wentUp, 1, "`..` 行第一下就返回上级，第二下不再重复")
         XCTAssertEqual(recorder.activated, [entries[2].name], "双击 `..` 不能打开条目")
+    }
+
+    /// ⌘ 点击加选 / 取消，连点不当双击；再普通单击收回成一行。
+    func testSFTPFileTableCommandClickTogglesRows() throws {
+        defer { closeAllWindows() }
+        let entries = FileBrowserProbeFixture.entries(60)
+        let recorder = SFTPRecorder()
+        let host = try mount(SFTPTableHarness(entries: entries, showParent: true, recorder: recorder),
+                             size: NSSize(width: 1200, height: 780))
+        func y(_ row: Int) -> CGFloat {
+            SFTPFileTable.parentRowHeight + SFTPFileTable.rowHeight * (CGFloat(row) + 0.5)
+        }
+        try mouseDown(host, layerY: y(1), clickCount: 1)
+        try mouseDown(host, layerY: y(4), clickCount: 1, modifiers: .command)
+        XCTAssertEqual(recorder.selection.ids, [entries[1].id, entries[4].id])
+
+        try mouseDown(host, layerY: y(4), clickCount: 2, modifiers: .command)
+        XCTAssertEqual(recorder.selection.ids, [entries[1].id], "⌘ 连点同一行 = 再取消")
+        XCTAssertEqual(recorder.activated, [], "⌘ 连点不能打开")
+
+        try mouseDown(host, layerY: y(3), clickCount: 1, modifiers: .command)
+        try mouseDown(host, layerY: y(3), clickCount: 1, modifiers: .control)
+        XCTAssertEqual(recorder.selection.ids.count, 2, "⌃ 点击出右键菜单，不能拆散多选")
+        try mouseDown(host, layerY: y(3), clickCount: 1)
+        XCTAssertEqual(recorder.selection.ids, [entries[3].id])
     }
 
     /// 「这里只有隐藏文件」的提示盖在整张表上，不能挡住 `..` 行。
@@ -307,6 +334,11 @@ final class ClickSelectActivateTests: XCTestCase {
         XCTAssertTrue(posted.first?.path.hasSuffix(entries[fileIndex].name) ?? false,
                       "预览的必须是被点的那一行：\(posted.first?.path ?? "-") "
                       + "vs \(entries[fileIndex].name)")
+
+        // ⌘ 点击只改选中，不预览（⌘ 点两次回到原样）。
+        try mouseDown(host, layerY: y, clickCount: 1, modifiers: .command)
+        try mouseDown(host, layerY: y, clickCount: 1, modifiers: .command)
+        XCTAssertEqual(posted.count, 1, "⌘ 点击不能打开预览")
 
         try mouseDown(host, layerY: y, clickCount: 2)
         XCTAssertEqual(posted.count, 2, "第二下必须再发一次（永久打开）")

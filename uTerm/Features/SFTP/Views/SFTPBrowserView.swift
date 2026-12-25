@@ -19,11 +19,11 @@ struct SFTPBrowserView: View {
 
     @State private var history: [String] = []
     @State private var hIdx = 0
-    @State private var selectedID: RemoteEntry.ID?
+    @State private var selection = RemoteRowSelection()
     @State private var query = ""
     @State private var renameTarget: RemoteEntry?
     @State private var renameText = ""
-    @State private var deleteTarget: RemoteEntry?
+    @State private var deleteTargets: [RemoteEntry]?
     @State private var permissionTarget: RemoteEntry?
     @State private var newFolderPresented = false
     @State private var newFolderText = ""
@@ -57,7 +57,12 @@ struct SFTPBrowserView: View {
     /// 从 `visible` 取（而非 sortedEntries）—— 选中项被过滤隐藏后，检视器与计数
     /// 应同步清空，不再展示一个列表里看不到的条目。
     private var selected: RemoteEntry? {
-        entryFilter.entry(id: selectedID, in: model.sortedEntries, query: query)
+        entryFilter.entry(id: selection.single, in: model.sortedEntries, query: query)
+    }
+    /// 列表里看得见的选中项数。多选里被筛掉的不算，与右键菜单作用的范围一致。
+    private var selectedCount: Int {
+        guard selection.isMultiple else { return selected == nil ? 0 : 1 }
+        return entryFilter.count(ids: selection.ids, in: model.sortedEntries, query: query)
     }
 
     private var emptyReason: RemoteListEmptyReason? {
@@ -112,7 +117,7 @@ struct SFTPBrowserView: View {
             if case .browsing = model.state {
                 // 状态栏自己读 model 的传输队列：传输每推进一块只重算状态栏，不重算整个浏览器。
                 SFTPStatusBar(model: model,
-                              selectedCount: selected == nil ? 0 : 1,
+                              selectedCount: selectedCount,
                               externalOpen: externalOpen)
             }
         }
@@ -122,7 +127,7 @@ struct SFTPBrowserView: View {
         .overlay { dropOverlay }
         .onChange(of: model.currentPath) { _, newPath in
             syncHistory(to: newPath)
-            selectedID = nil
+            selection.clear()
             query = ""   // 进入新目录清掉过滤词，避免旧 query 把新目录过滤成空。
         }
         // initial: 远程 Mac 的文件窗口一打开就是 .browsing，不补这一次历史就是空的，「返回」回不到起始目录。
@@ -153,14 +158,15 @@ struct SFTPBrowserView: View {
                 if !newFileText.isEmpty { Task { await model.makeFile(name: newFileText) } }
             }
         }
-        .confirmationDialog("删除「\(deleteTarget?.name ?? "")」？", item: $deleteTarget) { t in
+        .confirmationDialog(SFTPDeletePrompt.title(deleteTargets ?? []), item: $deleteTargets) { targets in
             Button("删除", role: .destructive) {
-                Task { await model.delete(entry: t) }
-                deleteTarget = nil
+                selection.deselect(targets)
+                Task { await model.delete(entries: targets) }
+                deleteTargets = nil
             }
-            Button("取消", role: .cancel) { deleteTarget = nil }
-        } message: { t in
-            Text(t.isDirectory ? "该文件夹及其内容将被永久删除。" : "该文件将被永久删除。")
+            Button("取消", role: .cancel) { deleteTargets = nil }
+        } message: { targets in
+            Text(SFTPDeletePrompt.message(targets))
         }
         // 冲突的文件名和待传的 URL 总是一起写（`requestUpload`），关掉时名字留着也只在下次弹出前被覆盖。
         .confirmationDialog(overwriteDialogTitle, item: $overwritePendingURLs) { urls in
@@ -191,14 +197,15 @@ struct SFTPBrowserView: View {
     private var rowActions: SFTPRowActions {
         SFTPRowActions(
             currentPath: model.currentPath,
+            targets: { selection.targets(for: $0, in: visible) },
             onActivate: activate,
             onOpenWorkspace: openWorkspace,
             onOpen: externalOpen == nil ? nil : { openFile($0, route: $1) },
-            onDownload: { downloadFile($0) },
-            onShowInfo: { selectedID = $0.id },
+            onDownload: { model.downloadChoosingDestination($0) },
+            onShowInfo: { selection.select($0.id) },
             onRename: { renameTarget = $0; renameText = $0.name },
             onPermissions: { permissionTarget = $0 },
-            onDelete: { deleteTarget = $0 }
+            onDelete: { deleteTargets = $0 }
         )
     }
 
@@ -256,7 +263,7 @@ struct SFTPBrowserView: View {
                     SFTPFileTable(
                         entries: visible,
                         showParent: model.currentPath != "/",
-                        selectedID: $selectedID,
+                        selection: $selection,
                         sortKey: model.sortKey, sortAscending: model.sortAscending,
                         onToggleSort: { setSort($0) },
                         onActivate: activate,
@@ -284,13 +291,13 @@ struct SFTPBrowserView: View {
                 VStack(spacing: 0) {
                     pathBar(.trailing)
                     SFTPInspector(
-                        item: selected, currentPath: model.currentPath,
+                        item: selected, selectedCount: selectedCount, currentPath: model.currentPath,
                         onOpen: { e in openFile(e, route: .preferred) },
-                        onDownload: { e in downloadFile(e) },
+                        onDownload: { e in model.downloadChoosingDestination([e]) },
                         onOpenFolder: { e in activate(e) },
                         onPermissions: { e in permissionTarget = e },
                         onRename: { e in renameTarget = e; renameText = e.name },
-                        onDelete: { e in deleteTarget = e }
+                        onDelete: { e in deleteTargets = [e] }
                     )
                 }
                 .frame(width: inspectorWidth)
@@ -339,7 +346,7 @@ struct SFTPBrowserView: View {
         if entry.isDirectory {
             Task { await model.navigate(into: entry) }
         } else if externalOpen == nil {
-            downloadFile(entry)
+            model.downloadChoosingDestination([entry])
         } else {
             openFile(entry, route: .preferred)
         }
@@ -476,12 +483,5 @@ struct SFTPBrowserView: View {
             }
         }
         return true
-    }
-
-    private func downloadFile(_ entry: RemoteEntry) {
-        let panel = NSSavePanel()
-        panel.nameFieldStringValue = entry.name
-        guard panel.runModal() == .OK, let url = panel.url else { return }
-        Task { _ = await model.downloadWithProgress(entry: entry, to: url) }
     }
 }
