@@ -30,6 +30,8 @@ final class RemoteHostConnection {
     final class DesktopStreamSlot {
         let channel: UInt32
         let streamer: RemoteDesktopStreamer
+        /// 看的是哪块显示器；只看一个窗口时是开流那一刻窗口所在的那块。
+        let displayID: UInt32
         let windowID: UInt32?
         let windowOwnerPID: pid_t?
         let virtualDisplayOwnerID: UUID?
@@ -48,7 +50,7 @@ final class RemoteHostConnection {
         var fitWaitTask: Task<Void, Never>?
         var pendingFit: CGSize?
 
-        init(channel: UInt32, streamer: RemoteDesktopStreamer, windowID: UInt32?,
+        init(channel: UInt32, streamer: RemoteDesktopStreamer, displayID: UInt32, windowID: UInt32?,
              windowOwnerPID: pid_t? = nil,
              virtualDisplayOwnerID: UUID? = nil, canControl: Bool, watching: Bool,
              wantsCursorImages: Bool, ownsPointer: Bool, usesDatagrams: Bool,
@@ -56,6 +58,7 @@ final class RemoteHostConnection {
              windowStream: (windowID: UInt32, maxWidth: Int, maxHeight: Int)?) {
             self.channel = channel
             self.streamer = streamer
+            self.displayID = displayID
             self.windowID = windowID
             self.windowOwnerPID = windowOwnerPID
             self.virtualDisplayOwnerID = virtualDisplayOwnerID
@@ -211,6 +214,8 @@ final class RemoteHostConnection {
     var authPromptWatch: Task<Void, Never>?
     var lastAuthPrompt: RemoteDesktopAuthPrompt?
     var lastSecureInput = false
+    /// 各桌面通道上次报出去的菜单栏高度（没显示的不在里面）。
+    var lastMenuBarHeights: [UInt32: Double] = [:]
     /// 试过、发现不收密码的框（窗口号）：不再报给主控端。进程名认不出框里有没有密码框（沙盒里 AX 读不到），
     /// 只有叫到前台、改用密码之后才知道。
     var nonPasswordAuthPrompts: Set<UInt32> = []

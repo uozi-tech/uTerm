@@ -138,7 +138,8 @@ struct RemoteDesktopScreen: View {
                                             streamPixels: session.info.map { CGSize(width: $0.streamWidth, height: $0.streamHeight) },
                                             fitHeight: fitHeight,
                                             cursorImage: session.cursorImage,
-                                            expectsPassword: session.screen.expectsPassword)
+                                            expectsPassword: session.screen.expectsPassword,
+                                            menuBarHeight: session.menuBarHeight)
                         .overlay {
                             ZStack {
                                 statsHUD(session)

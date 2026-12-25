@@ -888,6 +888,8 @@ final class FakeDesktopMac {
     let secureInput = FlagBox()
     /// 屏上有系统验证框。
     var authPromptShown = false
+    /// 顶上显示着的菜单栏多高（按显示器号），没有的就是没显示。
+    var menuBarHeights: [UInt32: Double] = [:]
     /// 屏上系统授权框（TCC）的全局坐标范围；nil = 没有。
     var consentPromptBounds: CGRect?
     /// 程序用的注入器（和人的远程桌面的 `injector` 分开，同生产）。
@@ -1044,6 +1046,7 @@ final class FakeDesktopMac {
                 self.mainReplaced = true
             },
             isScreenLocked: { [weak self] in self?.screenLocked ?? false },
+            menuBarHeight: { [weak self] id in self?.menuBarHeights[id] },
             isAudioEnabled: { [weak self] in self?.audioEnabled ?? false },
             makeAudioSource: { [weak self] _, windowAppOnly in
                 self?.audioRequests.append(windowAppOnly)

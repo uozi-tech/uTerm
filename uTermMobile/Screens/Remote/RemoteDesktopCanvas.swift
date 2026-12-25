@@ -47,6 +47,8 @@ struct RemoteDesktopCanvas: UIViewRepresentable {
     var cursorImage: RemoteDesktopCursorImage?
     /// 现在打的字确定是 Mac 的密码（`RemoteDesktopScreenState.expectsPassword`）。
     var expectsPassword = false
+    /// Mac 顶上此刻显示着的菜单栏多高（点），0 = 没有。见 `RemoteDesktopMenuBarFit`。
+    var menuBarHeight: CGFloat = 0
 
     func makeUIView(context: Context) -> RemoteDesktopCanvasView {
         let view = RemoteDesktopCanvasView(session: session, keys: keys)
@@ -66,6 +68,7 @@ struct RemoteDesktopCanvas: UIViewRepresentable {
         view.updateContentSize(displaySize)
         view.updateContentFraction(contentFraction, origin: contentOrigin)
         view.updateStreamPixels(streamPixels)
+        view.updateMenuBarHeight(menuBarHeight)
         view.updateSizeTransition(active: session.isTransitioningSize, token: session.transitionToken)
         view.updateCursorImage(cursorImage ?? session.cursorImage)
         view.setExpectsPassword(expectsPassword)
@@ -105,6 +108,8 @@ final class RemoteDesktopCanvasView: UIView, UIPointerInteractionDelegate {
     /// 放大后 Mac 只送来看得见的那一块（按原生像素）：画在这层里面，盖住下面那张整块的。它是单位坐标的图层，
     /// 里面的画面摆在哪儿由每帧自己带的区域定（`RemoteDesktopRegionStage`）。
     private let regionSpace = CALayer()
+    /// 菜单栏让开屏幕圆角时盖在画面顶上的那一条。
+    private let menuBarStage = RemoteDesktopMenuBarStage()
     /// 画面的像素比屏幕上要显示的少时（窗口模式：Mac 每点 2 像素，手机 3 像素；或捏合放大超过源像素密度）先经 MetalFX+CAS 超分再显示。
     private let upscaler = RemoteDesktopUpscaler()
     private let zoomViewport = RemoteZoomViewport()
@@ -118,6 +123,9 @@ final class RemoteDesktopCanvasView: UIView, UIPointerInteractionDelegate {
     var fitHeight: CGFloat?
     /// 画面此刻画在哪（视图坐标，测试读）。
     var pictureFrame: CGRect { viewport.displayedFrame }
+    /// 菜单栏此刻怎么收、收到位该是什么样（测试读）。
+    var menuBarFit: RemoteDesktopMenuBarFit? { viewport.menuBarFit }
+    var menuBarRestFit: RemoteDesktopMenuBarFit? { viewport.menuBarRestFit }
     private let cursorLayer = CAShapeLayer()
     private let remoteCursorLayer = CALayer()
     private var currentCursorPNG: Data?
@@ -183,6 +191,7 @@ final class RemoteDesktopCanvasView: UIView, UIPointerInteractionDelegate {
         pictureView.isUserInteractionEnabled = false
         pictureView.layer.addSublayer(displayLayer)
         pictureView.layer.addSublayer(regionSpace)
+        pictureView.layer.addSublayer(menuBarStage.layer)
         if #available(iOS 26.0, *) {
             let extensionView = UIBackgroundExtensionView()
             extensionView.isUserInteractionEnabled = false
@@ -218,7 +227,9 @@ final class RemoteDesktopCanvasView: UIView, UIPointerInteractionDelegate {
         keyInput.onPaste = { [weak self] in self?.onSystemPaste?() }
         keyInput.movePointer = { [weak self] delta, speed in self?.moveWithKeyboardTrackpad(by: delta, speed: speed) }
         let gate = proMotionGate
+        let menuBarStage = self.menuBarStage
         session.attachCanvas(displayLayer, regionSpace: regionSpace, upscaler: upscaler, zoomViewport: zoomViewport,
+                             onWhole: { menuBarStage.present($0) },
                              onPresent: { [weak self] in
             guard gate.shouldNotify(now: DispatchTime.now().uptimeNanoseconds) else { return }
             DispatchQueue.main.async { [weak self] in self?.noteVideoFramePresented() }
@@ -360,6 +371,13 @@ final class RemoteDesktopCanvasView: UIView, UIPointerInteractionDelegate {
 
     private var streamPixels: CGSize?
 
+    /// Mac 顶上的菜单栏出现、收走或换了高度（换显示器）。
+    func updateMenuBarHeight(_ height: CGFloat) {
+        guard height != viewport.menuBarHeight else { return }
+        viewport.menuBarHeight = height
+        layoutContent()
+    }
+
     /// 视频帧有多少像素。画面里内容的像素数和屏幕上要占的像素数只差一丝时，按原生像素一比一排（不拉伸）。
     func updateStreamPixels(_ pixels: CGSize?) {
         guard pixels != streamPixels else { return }
@@ -444,7 +462,7 @@ final class RemoteDesktopCanvasView: UIView, UIPointerInteractionDelegate {
     func hover(at point: CGPoint) {
         guard session.canControl, !dragging, !session.prefersDirectTouch else { return }
         noteLocalInput()
-        let next = Self.pointer(at: point, picture: viewport.displayedFrame)
+        let next = viewport.source(at: point)
         guard next != pointer else { return }
         pointer = next
         macCursorVisible = true
@@ -476,12 +494,14 @@ final class RemoteDesktopCanvasView: UIView, UIPointerInteractionDelegate {
                                     width: videoWidth, height: videoHeight)
         displayLayer.applyRemoteDesktopCorners(viewport.pictureCorners)
         RemoteDesktopRegionPlacement.layout(regionSpace, in: pictureView.bounds)
+        menuBarStage.layout(viewport.menuBarFit, size: frame.size, needed: viewport.menuBarRestFit != nil,
+                            contentFraction: contentFraction, contentOrigin: contentOrigin)
         zoomViewport.syncCanvasLayout(pictureFrame: frame, unzoomedFitSize: viewport.contentFrame.size,
                                       viewBounds: bounds, zoom: viewport.zoom, displayScale: effectiveDisplayScale,
                                       contentOrigin: contentOrigin, contentFraction: contentFraction,
                                       upscaler: upscaler)
         regionScheduler.schedule(session: session, pictureFrame: frame, viewBounds: bounds, zoom: viewport.zoom)
-        let cursorPosition = CGPoint(x: frame.minX + pointer.x * frame.width, y: frame.minY + pointer.y * frame.height)
+        let cursorPosition = viewport.displayedPoint(of: pointer)
         cursorLayer.position = cursorPosition
         remoteCursorLayer.position = cursorPosition
         // 画面里已经画着目标自己的指针（外部画面源）时不另画一个。
@@ -489,7 +509,7 @@ final class RemoteDesktopCanvasView: UIView, UIPointerInteractionDelegate {
         remoteCursorLayer.isHidden = !showsCursor || !hasRemoteCursorImage
         cursorLayer.isHidden = !showsCursor || hasRemoteCursorImage
         CATransaction.commit()
-        if peekTarget != viewport.peekInsets { wake() }
+        if peekTarget != viewport.peekInsets || viewport.menuBarTarget != viewport.menuBarAmount { wake() }
     }
 
     /// 指针在被屏幕圆角切掉的角上时画面四边该收多少（见 `RemoteDesktopViewport.cornerPeek`）。
@@ -532,7 +552,9 @@ final class RemoteDesktopCanvasView: UIView, UIPointerInteractionDelegate {
         let edgeMoving = stepDragEdge(duration: duration)
         let peekBefore = viewport.peekInsets
         let peeking = viewport.stepPeek(toward: peekTarget, duration: duration)
-        if viewport.peekInsets != peekBefore { layoutContent() }
+        let menuBarBefore = viewport.menuBarAmount
+        let menuBarMoving = viewport.stepMenuBar(duration: duration)
+        if viewport.peekInsets != peekBefore || viewport.menuBarAmount != menuBarBefore { layoutContent() }
         if lastSentPointer != pointer, session.canControl {
             lastSentPointer = pointer
             session.send(.move(x: Float(pointer.x), y: Float(pointer.y)))
@@ -541,7 +563,7 @@ final class RemoteDesktopCanvasView: UIView, UIPointerInteractionDelegate {
         let videoActive = now < videoActiveUntil
         let inputActive = now - lastLocalInput < Self.inputKeepAlive
         if !momentumActive && !scrolling && pendingScrollDelta == .zero && !videoActive && !inputActive && !edgeMoving
-            && !peeking && !gesture.needsTick && lastSentPointer == pointer {
+            && !peeking && !menuBarMoving && !gesture.needsTick && lastSentPointer == pointer {
             link.isPaused = true
         }
     }
@@ -677,18 +699,11 @@ final class RemoteDesktopCanvasView: UIView, UIPointerInteractionDelegate {
     /// 触摸屏模式：指针直接到手指的位置（落在画面外的收到画面边上）。只能看时不动。
     private func jumpPointer(to point: CGPoint) {
         guard session.canControl else { return }
-        let target = Self.pointer(at: point, picture: viewport.displayedFrame)
+        let target = viewport.source(at: point)
         guard target != pointer else { return }
         pointer = target
         macCursorVisible = true
         wake()
-    }
-
-    /// 视图上的一点对应画面里的哪儿（归一化坐标，收在 0…1 里）。
-    static func pointer(at point: CGPoint, picture: CGRect) -> CGPoint {
-        guard picture.width > 0, picture.height > 0 else { return CGPoint(x: 0.5, y: 0.5) }
-        return CGPoint(x: min(1, max(0, (point.x - picture.minX) / picture.width)),
-                       y: min(1, max(0, (point.y - picture.minY) / picture.height)))
     }
 
     private func noteLocalInput() {

@@ -220,6 +220,12 @@ final class RemoteDesktopSession {
     var supportsVirtualDisplay: Bool { !isExternal && client.supportsDesktopVirtualDisplay }
     var isVirtualDisplay: Bool { info?.isVirtualDisplay == true }
 
+    /// 画面顶上此刻显示着的 Mac 菜单栏多高（显示器的点），0 = 没有：只看一个窗口、App 全屏、老 Mac 不报。
+    var menuBarHeight: CGFloat {
+        guard info != nil, info?.windowID == nil, let height = screen.menuBarHeight, height.isFinite, height > 0 else { return 0 }
+        return height
+    }
+
     /// 改要的尺寸：下一次开流（第一次、手动重试、重连）按它要，已经在放的流不动。手机要等顶栏和屏幕圆角
     /// 量出来才知道画布多大（`RemoteDesktopRequestSize`），会话可能已经在建连了。
     func setRequestedSize(width: Int, height: Int) {

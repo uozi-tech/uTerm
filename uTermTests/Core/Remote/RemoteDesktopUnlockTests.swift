@@ -205,6 +205,61 @@ final class RemoteDesktopUnlockTests: XCTestCase {
         XCTAssertTrue(lockedAvail)
     }
 
+    // MARK: - 菜单栏高度
+
+    /// 开流就报，App 进出全屏（菜单栏收走 / 回来）跟着变，锁屏上没有。
+    func test_menu_bar_height_follows_the_mac() async throws {
+        let mac = FakeDesktopMac()
+        mac.screen.locked = false
+        mac.menuBarHeights = [mac.display.id: 30]
+        let server = try await makeServer(mac)
+        defer { server.stop() }
+        let client = try await makeClient(server)
+        defer { client.disconnect() }
+        let session = await startSession(client)
+        defer { session.stop() }
+        let shown = await waitUntil { session.menuBarHeight == 30 }
+        XCTAssertTrue(shown)
+
+        mac.menuBarHeights = [:]
+        let hidden = await waitUntil { session.menuBarHeight == 0 }
+        XCTAssertTrue(hidden, "App 全屏")
+        mac.menuBarHeights = [mac.display.id: 37]
+        let back = await waitUntil { session.menuBarHeight == 37 }
+        XCTAssertTrue(back)
+
+        mac.screen.locked = true
+        let locked = await waitUntil { session.screen.locked && session.menuBarHeight == 0 }
+        XCTAssertTrue(locked, "锁屏上没有菜单栏")
+    }
+
+    func test_menu_bar_height_is_optional_on_the_wire() throws {
+        let old = #"{"locked":false,"curtained":false,"unlockAvailable":true}"#
+        XCTAssertNil(try JSONDecoder().decode(RemoteDesktopScreenState.self, from: Data(old.utf8)).menuBarHeight)
+        var state = RemoteDesktopScreenState(locked: false, curtained: false, unlockAvailable: true)
+        XCTAssertFalse(String(decoding: try JSONEncoder().encode(state), as: UTF8.self).contains("menuBarHeight"))
+        state.menuBarHeight = 30
+        XCTAssertEqual(try JSONDecoder().decode(RemoteDesktopScreenState.self, from: JSONEncoder().encode(state)), state)
+    }
+
+    /// 认菜单栏的规则：每块屏一条、贴着顶边、和屏一样宽。
+    func test_menu_bar_is_recognised_in_the_window_list() {
+        func bar(_ bounds: CGRect, app: String = "Window Server", layer: Int = 24) -> RemoteDesktopWindows.Entry {
+            RemoteDesktopWindows.Entry(id: 1, pid: 1, app: app, title: "Menubar", bounds: bounds, layer: layer, alpha: 1)
+        }
+        let main = CGRect(x: 0, y: 0, width: 1280, height: 900), second = CGRect(x: 1280, y: 0, width: 1920, height: 1080)
+        let bars = [bar(CGRect(x: 1280, y: 0, width: 1920, height: 24)), bar(CGRect(x: 0, y: 0, width: 1280, height: 37))]
+        XCTAssertEqual(RemoteDesktopWindows.menuBarHeight(on: main, in: bars), 37)
+        XCTAssertEqual(RemoteDesktopWindows.menuBarHeight(on: second, in: bars), 24)
+        XCTAssertNil(RemoteDesktopWindows.menuBarHeight(on: main, in: []), "App 全屏")
+        XCTAssertNil(RemoteDesktopWindows.menuBarHeight(on: main, in: [bar(CGRect(x: 0, y: -20, width: 1280, height: 37))]),
+                     "自动隐藏的正在滑出来")
+        XCTAssertNil(RemoteDesktopWindows.menuBarHeight(on: main, in: [
+            bar(CGRect(x: 0, y: 0, width: 1280, height: 37), app: "Notes"),
+            bar(CGRect(x: 0, y: 0, width: 1280, height: 37), layer: 0),
+        ]), "别的程序的窗口")
+    }
+
     // MARK: - 解锁
 
     func test_unlock_with_correct_password_enters_curtain() async throws {

@@ -51,6 +51,7 @@
         "ParallelRunProbeTests",
         "ProbeRigSelfTests",
         "PromoGalleryTests",
+        "RemoteDesktopMenuBarProbe",
         "SFTPScreenProbeTests",
         "ScenePassProbeTests",
         "ScrollGlassTraceTests",

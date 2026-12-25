@@ -701,6 +701,26 @@ nonisolated enum RemoteDesktopWindows {
             && abs(window.width - screen.width) < 1 && abs(window.height - screen.height) < 1
     }
 
+    /// 这块显示器顶上此刻显示着的菜单栏多高（点）；没显示返回 nil。
+    static func menuBarHeight(displayID: UInt32) -> Double? {
+        // 菜单栏是 WindowServer 自己的窗口，算「桌面元素」以外的，照样在 `onScreenEntries` 里。
+        menuBarHeight(on: CGDisplayBounds(displayID), in: onScreenEntries()).map(Double.init)
+    }
+
+    /// 纯规则：每块屏一条菜单栏，是 WindowServer 的窗口（层级 24），和屏一样宽、贴着顶边。
+    /// App 全屏时它不在屏幕上；自动隐藏的滑出来途中不贴顶，也不算。全屏的窗口上面临时滑出来的那条照样算。
+    static func menuBarHeight(on screen: CGRect, in entries: [Entry]) -> CGFloat? {
+        entries.first { entry in
+            entry.layer == menuBarLayer && entry.app == "Window Server" && entry.alpha > 0.01
+                && abs(entry.bounds.minX - screen.minX) < 1 && abs(entry.bounds.minY - screen.minY) < 1
+                && abs(entry.bounds.width - screen.width) < 1
+                && entry.bounds.height > 0 && entry.bounds.height <= 80
+        }?.bounds.height
+    }
+
+    /// `CGWindowLevelForKey(.mainMenuWindow)`。
+    private static let menuBarLayer = 24
+
     /// 走全局输入通道、只看一个窗口时，每次按下之前调：这个点上盖着别的 App 的窗口就先把要看的窗口提到最前，
     /// 等它真的排到上面（最多约 0.3 秒）。全局通道的点击只落到最上面的窗口上，不提就点到别人头上
     /// （2026-11-18 user 反馈）。同步等辅助功能接口，别在主线程上调。

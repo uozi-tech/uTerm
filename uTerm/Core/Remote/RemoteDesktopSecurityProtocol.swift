@@ -16,6 +16,9 @@ nonisolated struct RemoteDesktopScreenState: Codable, Equatable, Sendable {
     var secureInput: Bool? = nil
     /// 锁着、允许远程解锁，却没有自动解锁的原因，主控端在解锁界面上说明。插件正常、没查到时不带；老主控端忽略这个键。
     var autoUnlockIssue: RemoteDesktopAutoUnlockIssue? = nil
+    /// 看整块显示器时，那块屏顶上此刻显示着的菜单栏多高（显示器的点）。没显示（App 全屏、自动隐藏、锁屏）、只看一个
+    /// 窗口时不带；老 Mac 不发，老主控端忽略这个键。手机据此把菜单栏两端收进屏幕圆角以内（`RemoteDesktopMenuBarFit`）。
+    var menuBarHeight: Double? = nil
 
     /// 现在打的字确定是密码：停在锁屏上，或者屏上有要密码的系统框。主控端只在这时换密码键盘——
     /// 密码键盘切不到中文等输入法，只凭 `secureInput` 就换会让人一直打不了中文。

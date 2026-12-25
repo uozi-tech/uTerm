@@ -113,6 +113,8 @@ struct RemoteDesktopEnvironment {
     /// Mac 此刻停在锁屏界面。窗口模式靠它判断「窗口调不动大小是不是因为锁着屏」（见
     /// `RemoteHostConnection.awaitWindowFit`）。和 `makeScreenController` 分开：那个只在支持远程解锁时才有。
     var isScreenLocked: @MainActor () -> Bool = { false }
+    /// 这块显示器顶上此刻显示着的菜单栏多高（点）；没显示返回 nil。
+    var menuBarHeight: @MainActor (_ displayID: UInt32) -> Double? = { _ in nil }
     /// 用户是否打开了「允许传输声音」。
     var isAudioEnabled: @MainActor () -> Bool = { false }
     /// 系统声音的来源。nil = 这台 Mac 不送声音。
@@ -235,6 +237,7 @@ struct RemoteDesktopEnvironment {
             isUnlockEnabled: { settings.isDesktopEnabled },
             wakeDisplay: { id in await RemoteDisplayWake.wake(display: id) },
             isScreenLocked: { RemoteScreenLock.isLocked() },
+            menuBarHeight: { id in RemoteDesktopWindows.menuBarHeight(displayID: id) },
             isAudioEnabled: { settings.isDesktopAudioEnabled },
             makeAudioSource: { display, windowAppOnly in
                 ScreenCaptureAudioSource(displayID: display.id, windowID: windowAppOnly ? display.windowID : nil)

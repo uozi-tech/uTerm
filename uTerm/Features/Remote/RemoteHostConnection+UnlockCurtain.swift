@@ -18,18 +18,20 @@ extension RemoteHostConnection {
         watchAuthPrompts(controller)
     }
 
-    /// 验证框与 `SecureInput` 没有统一通知可听，每半秒看一次（几毫秒），框或安全输入态变了就推新状态。
+    /// 验证框、`SecureInput`、菜单栏露没露着都没有统一通知可听，每半秒看一次（几毫秒），变了就推新状态。
     private func watchAuthPrompts(_ controller: any RemoteScreenController) {
         authPromptWatch?.cancel()
         lastAuthPrompt = peerSupportsAuthPrompt ? reportableAuthPrompt(controller) : nil
         lastSecureInput = controller.isSecureInputActive
+        lastMenuBarHeights = menuBarHeights(controller)
         authPromptWatch = Task { [weak self, weak controller] in
             while !Task.isCancelled {
                 try? await Task.sleep(for: Self.authPromptPollInterval)
                 guard let self, let controller, !Task.isCancelled else { return }
                 let prompt = self.peerSupportsAuthPrompt ? self.reportableAuthPrompt(controller) : nil
                 let secure = controller.isSecureInputActive
-                guard prompt != self.lastAuthPrompt || secure != self.lastSecureInput else { continue }
+                guard prompt != self.lastAuthPrompt || secure != self.lastSecureInput
+                    || self.menuBarHeights(controller) != self.lastMenuBarHeights else { continue }
                 if prompt != self.lastAuthPrompt, let prompt {
                     AppLogger.notice("远程桌面：Mac 上出现验证框（\(prompt.kind.rawValue)）", category: RemoteLog.category)
                 }
@@ -47,11 +49,19 @@ extension RemoteHostConnection {
         return prompt
     }
 
+    /// 看整块显示器的各路桌面流，那块屏顶上此刻显示着的菜单栏多高。锁屏上没有菜单栏；只看一个窗口的不报。
+    private func menuBarHeights(_ controller: any RemoteScreenController) -> [UInt32: Double] {
+        guard !controller.isLocked else { return [:] }
+        return desktops.filter { $0.value.windowID == nil }
+            .compactMapValues { server.desktopEnvironment.menuBarHeight($0.displayID) }
+    }
+
     func teardownScreenControl() {
         authPromptWatch?.cancel()
         authPromptWatch = nil
         lastAuthPrompt = nil
         lastSecureInput = false
+        lastMenuBarHeights = [:]
         nonPasswordAuthPrompts.removeAll()
         for observer in lockObservers { DistributedNotificationCenter.default().removeObserver(observer) }
         lockObservers.removeAll()
@@ -88,9 +98,13 @@ extension RemoteHostConnection {
             state.authPrompt = reportableAuthPrompt(controller)
             lastAuthPrompt = state.authPrompt
         }
-        let payload = RemoteJSON.encode(state)
+        let menuBars = menuBarHeights(controller)
+        // 已经停掉的通道不留着：留着就一直和现状对不上，每半秒白推一次。
+        lastMenuBarHeights = lastMenuBarHeights.filter { desktops[$0.key] != nil }
         for ch in channels {
-            link.send(RemoteMessage(.desktopScreenState, channel: ch, payload: payload))
+            state.menuBarHeight = menuBars[ch]
+            lastMenuBarHeights[ch] = menuBars[ch]
+            link.send(RemoteMessage(.desktopScreenState, channel: ch, payload: RemoteJSON.encode(state)))
         }
     }
 

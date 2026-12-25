@@ -333,7 +333,7 @@ extension RemoteHostConnection {
         let owner = display.windowID.flatMap { environment.windowOwner($0) }
         // 锁屏单窗口不再冻结首帧：立即发当前尺寸画面供按进程直操，解锁后由 `awaitWindowFit` 原地 retarget。
         let slot = DesktopStreamSlot(
-            channel: channel, streamer: streamer, windowID: display.windowID,
+            channel: channel, streamer: streamer, displayID: display.id, windowID: display.windowID,
             windowOwnerPID: owner?.pid,
             virtualDisplayOwnerID: acquiredVirtualOwnerID,
             canControl: canControl, watching: watching,

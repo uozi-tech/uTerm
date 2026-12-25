@@ -102,12 +102,12 @@ final class RemoteDesktopCanvasResponderTests: XCTestCase {
     // MARK: - 触摸屏模式的落点
 
     func testTouchPointMapsIntoThePicture() {
-        let picture = CGRect(x: 20, y: 40, width: 400, height: 200)
-        XCTAssertEqual(RemoteDesktopCanvasView.pointer(at: CGPoint(x: 220, y: 140), picture: picture),
-                       CGPoint(x: 0.5, y: 0.5))
-        XCTAssertEqual(RemoteDesktopCanvasView.pointer(at: CGPoint(x: 20, y: 40), picture: picture), .zero)
-        XCTAssertEqual(RemoteDesktopCanvasView.pointer(at: CGPoint(x: 5, y: 500), picture: picture),
-                       CGPoint(x: 0, y: 1), "落在画面外的收到画面边上")
+        // 200×100 的画面放进 400×280：左右贴边，上下各留 40。
+        let viewport = RemoteDesktopViewport(contentSize: CGSize(width: 200, height: 100),
+                                             viewSize: CGSize(width: 400, height: 280), bleedsIntoCorners: true)
+        XCTAssertEqual(viewport.source(at: CGPoint(x: 200, y: 140)), CGPoint(x: 0.5, y: 0.5))
+        XCTAssertEqual(viewport.source(at: CGPoint(x: 0, y: 40)), .zero)
+        XCTAssertEqual(viewport.source(at: CGPoint(x: -5, y: 500)), CGPoint(x: 0, y: 1), "落在画面外的收到画面边上")
     }
 
     // MARK: - 鼠标、Apple Pencil 悬停
@@ -143,6 +143,40 @@ final class RemoteDesktopCanvasResponderTests: XCTestCase {
         canvas.hover(at: CGPoint(x: canvas.pictureFrame.midX + 40, y: canvas.pictureFrame.midY))
         try await Task.sleep(for: .milliseconds(200))
         XCTAssertEqual(source.inputs, [])
+        canvas.teardown()
+    }
+
+    /// 菜单栏让开屏幕圆角后，画在哪儿就点到哪儿：悬停在画出来的苹果图标上，发给 Mac 的是图标在 Mac 上的位置。
+    func testHoverOnTheNarrowedMenuBarHitsWhatIsDrawn() async throws {
+        let source = RecordingSource(prefersDirectTouch: false)
+        let canvas = try mountedCanvas(source: source)
+        // 和屏幕一个比例的 Mac 屏幕：画面贴满，上面两个角落在屏幕圆角里。
+        let display = CGSize(width: canvas.bounds.width * 2, height: canvas.bounds.height * 2)
+        canvas.updateContentSize(display)
+        canvas.updateMenuBarHeight(30)
+        canvas.layoutIfNeeded()
+        guard let fit = canvas.menuBarRestFit else { throw XCTSkip("这台设备的屏幕没有圆角") }
+        for _ in 0..<100 where canvas.menuBarFit != fit { try await Task.sleep(for: .milliseconds(20)) }
+        XCTAssertEqual(canvas.menuBarFit, fit, "收到位")
+        XCTAssertGreaterThan(fit.left, 0)
+        XCTAssertEqual(fit.left, fit.right, accuracy: 0.001)
+
+        let logo = CGPoint(x: 20 / display.width, y: 15 / display.height)
+        let drawn = fit.displayed(logo)
+        XCTAssertGreaterThan(drawn.x, logo.x)
+        let before = source.inputs.count
+        let picture = canvas.pictureFrame
+        canvas.hover(at: CGPoint(x: picture.minX + drawn.x * picture.width, y: picture.minY + drawn.y * picture.height))
+        // 收菜单栏的动画每帧都走节拍器，指针的初始位置那时已经发过一次；看悬停之后的那一次。
+        for _ in 0..<100 where source.inputs.count == before { try await Task.sleep(for: .milliseconds(20)) }
+        guard source.inputs.count > before, case .move(let x, let y)? = source.inputs.last else {
+            return XCTFail("没有移动指针：\(source.inputs)")
+        }
+        XCTAssertEqual(CGFloat(x), logo.x, accuracy: 0.001)
+        XCTAssertEqual(CGFloat(y), logo.y, accuracy: 0.001)
+
+        canvas.updateMenuBarHeight(0)
+        XCTAssertNil(canvas.menuBarFit, "菜单栏没了（App 全屏）就照原样画")
         canvas.teardown()
     }
 

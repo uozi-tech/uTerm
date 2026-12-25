@@ -167,3 +167,108 @@ extension CALayer {
     }
 }
 #endif
+
+/// 贴边铺满时，Mac 菜单栏那一条单独横向收窄，两端让出屏幕圆角：苹果菜单和时钟不被切掉，画面其余部分不动、不留黑边。
+///
+/// 只有画面上角真的落进屏幕圆角时才收（没接显示器的 Mac 按手机比例建虚拟屏、手机横握看整块屏幕）；画面上下有黑边、
+/// 上面有顶栏时角本来就在圆弧外。按菜单栏里文字上沿那个高度算圆弧切进来多深，不是按屏幕最顶边：顶边切得深得多，
+/// 但那里没有字。两端空出来的地方由菜单栏自己的边缘（`edgeSample`）拉开补上，下沿淡出到原画面，见
+/// `RemoteDesktopMenuBarStage`。
+///
+/// 数值都是占画面（`RemoteDesktopViewport.displayedFrame`）的比例，指针换算与图层摆放共用。
+nonisolated struct RemoteDesktopMenuBarFit: Equatable {
+    /// 菜单栏占画面高度的比例。
+    var height: CGFloat
+    /// 左右两端各让出画面宽度的多少。
+    var left: CGFloat
+    var right: CGFloat
+    /// 画面最边上这么宽（占画面宽度的比例）拉开去补空出来的两端：这一截里没有图标，只有菜单栏的底色。
+    var edgeSample: CGFloat
+
+    /// 菜单栏里文字、图标的上沿在它高度的哪儿（30 点高的菜单栏里 13 点的字约从 8.5 点起）。
+    static let glyphTop: CGFloat = 0.28
+    /// 苹果图标、时钟自己离屏幕边至少这么多（Mac 的点），这一截不用再让。
+    static let builtInMargin: CGFloat = 10
+    /// 让开后字离圆弧再留这么多（视图点）。
+    static let clearance: CGFloat = 2
+    /// 要让的不到这么多（视图点）就不收：16:10 的真显示器上只差 1–3 点，图标本来就没碰到圆弧。
+    static let minimumInset: CGFloat = 4
+    /// 拉开去补两端的那一截（Mac 的点）。
+    static let edgeSamplePoints: CGFloat = 4
+
+    /// 半径 `radius` 的圆角在离顶边 `y` 处从侧边切进来多深。系统圆角是连续曲率，比正圆弧早一点开始弯，但这个高度上
+    /// 两者只差约 1 点，`clearance` 盖得住。
+    static func cut(radius: CGFloat, y: CGFloat) -> CGFloat {
+        guard radius > 0 else { return 0 }
+        let y = max(0, y)
+        guard y < radius else { return 0 }
+        return radius - (radius * radius - (radius - y) * (radius - y)).squareRoot()
+    }
+
+    /// `picture`：适配屏幕（不放大）时画面在视图里的位置；`menuBarHeight`、`display` 是 Mac 的点。不用收时返回 nil。
+    init?(picture: CGRect, view: CGSize, corners: RemoteDesktopCornerRadii, menuBarHeight: CGFloat, display: CGSize) {
+        guard menuBarHeight > 0, display.width > 0, display.height > menuBarHeight,
+              picture.width > 0, picture.height > 0 else { return nil }
+        let bar = menuBarHeight / display.height
+        let y = max(0, picture.minY) + bar * picture.height * Self.glyphTop
+        let margin = Self.builtInMargin * picture.width / display.width
+        func inset(_ radius: CGFloat, gap: CGFloat) -> CGFloat {
+            let cut = Self.cut(radius: radius, y: y)
+            guard cut > 0 else { return 0 }
+            let needed = cut + Self.clearance - max(0, gap) - margin
+            return needed >= Self.minimumInset ? needed : 0
+        }
+        let left = inset(corners.topLeft, gap: picture.minX) / picture.width
+        let right = inset(corners.topRight, gap: view.width - picture.maxX) / picture.width
+        guard left + right > 0, left + right < 0.4 else { return nil }
+        self.init(height: bar, left: left, right: right, edgeSample: Self.edgeSamplePoints / display.width)
+    }
+
+    init(height: CGFloat, left: CGFloat, right: CGFloat, edgeSample: CGFloat) {
+        self.height = height
+        self.left = left
+        self.right = right
+        self.edgeSample = edgeSample
+    }
+
+    /// 收到一半（动画中间）：`amount` 从 0（原样）到 1（收到位）。
+    func scaled(by amount: CGFloat) -> RemoteDesktopMenuBarFit {
+        RemoteDesktopMenuBarFit(height: height, left: left * amount, right: right * amount, edgeSample: edgeSample)
+    }
+
+    /// Mac 上的一点（归一化坐标）画在画面的哪儿（占画面的比例）。
+    func displayed(_ point: CGPoint) -> CGPoint {
+        guard point.y >= 0, point.y < height else { return point }
+        return CGPoint(x: left + point.x * (1 - left - right), y: point.y)
+    }
+
+    /// 画面上的一点（占画面的比例）对应 Mac 上的哪儿；落在两端补出来的地方算菜单栏的头 / 尾。
+    func source(_ point: CGPoint) -> CGPoint {
+        guard point.y >= 0, point.y < height else { return point }
+        return CGPoint(x: min(1, max(0, (point.x - left) / (1 - left - right))), y: point.y)
+    }
+
+    /// 某一段在图层里怎么摆：`clip` 露出哪一块，`picture` 是整张画面要拉成多大、放在哪儿（都是画面坐标，相对 `clip` 的
+    /// 父层）。中间是整条菜单栏压窄，两端各是画面最边上那一截拉开。
+    struct Piece: Equatable {
+        var clip: CGRect
+        var picture: CGRect
+    }
+
+    /// 左端、中间、右端。`size` 是画面此刻的大小（视图点）。两端往中间多盖 `overlap`，接缝处不漏一条细线（中间那段画在
+    /// 上面）。
+    func pieces(in size: CGSize, overlap: CGFloat = 1) -> [Piece] {
+        let bar = height * size.height
+        let left = left * size.width, right = right * size.width
+        func edge(_ width: CGFloat) -> CGFloat { width / edgeSample }
+        let leftWidth = left + overlap, rightWidth = right + overlap
+        return [
+            Piece(clip: CGRect(x: 0, y: 0, width: leftWidth, height: bar),
+                  picture: CGRect(x: 0, y: 0, width: edge(leftWidth), height: size.height)),
+            Piece(clip: CGRect(x: left, y: 0, width: size.width - left - right, height: bar),
+                  picture: CGRect(x: left, y: 0, width: size.width - left - right, height: size.height)),
+            Piece(clip: CGRect(x: size.width - rightWidth, y: 0, width: rightWidth, height: bar),
+                  picture: CGRect(x: size.width - edge(rightWidth), y: 0, width: edge(rightWidth), height: size.height)),
+        ]
+    }
+}

@@ -27,6 +27,27 @@
 - 实测脚本：`scripts/remote-host-live-test.sh`（登记临时 launchd 任务跑 `RemoteHostAgentLiveTests`，验沙盒、mach 通信、双端验签、内嵌文件服务与 App 重启续接）。
 - 公证包手工清单：SMAppService 注册、辅助功能/录屏 TCC 归属、Sparkle 换包断连恢复、真机端到端远控。
 
+### 手机上的屏幕圆角与 Mac 菜单栏
+
+手机上「适配屏幕」贴边铺满，不留窄边（2026-11-15 user 定）。画面的角落进屏幕圆角时按顺序有三层处理，都在
+`RemoteDesktopViewport`（`uTerm/Core/Remote/RemoteDesktopFlow.swift`、`RemoteDesktopCornerFit.swift`）：
+
+1. 上下或左右有黑边：画面往黑边里挪，角躲到圆弧外（`RemoteDesktopCornerFit.origin`）。真显示器大多走这条。
+2. 没有黑边可挪：**菜单栏那一条单独横向收窄**（`RemoteDesktopMenuBarFit`），苹果菜单和时钟一直看得全。只在上面两个角
+   真的切到菜单栏时才收，典型是没接显示器的 Mac（虚拟屏按手机比例建）、手机横握看整块屏幕。Duo 约窄 5%，普通 iPhone
+   约 8%。菜单栏以下的画面不动。
+3. 其余的角（程序坞两头、菜单栏下面的内容）：指针走到那里时画面朝对角缩一点（`cornerPeek`）。
+
+菜单栏多高由 Mac 报：`desktopScreenState.menuBarHeight`（可选字段，点），从系统窗口表里认 WindowServer 那条层级 24 的窗口，
+每半秒看一次。只看一个窗口、锁屏、App 全屏时不带；老 Mac 不发，手机照原样画。自动隐藏的菜单栏滑出来、收走时最多晚半秒跟上。
+
+手机上收窄的那一条由 `RemoteDesktopMenuBarStage` 画：三个显示层放同一张整块画面（中间压窄，两端把画面最边上 4 点拉开补满），
+盖在底图上，下沿四分之一淡出——菜单栏是透明的，压窄后里面的壁纸和下面错开，硬切有一条明显的缝。放大后 0.25 秒内恢复
+原样。画出来的位置和 Mac 上的位置互换只走 `displayedPoint(of:)` / `source(at:)`（光标、悬停、触摸落点共用），别再直接按
+画面的框换算。展开的菜单仍在 Mac 上原来的位置，比画出来的图标偏外十几到三十几点。
+
+看样子：`RemoteDesktopMenuBarProbe`（`TEST_RUNNER_UTERM_MENUBAR_HOLD=20`，横屏停住供截图）。
+
 ### 拖窗口过边缘与桌面空间
 
 - 真指针按着窗口顶在屏幕边上不动会触发系统边缘热区：实测苹果阈值为 Dock 换桌面 `0.75 s` / 距边 `1 pt` / `20 pt` 顶角 / `10×10 pt` 防抖盒、Stage Manager `16 pt` @ `150 ms`、WindowManager `20 pt` 软热区 @ `200 ms` 与 `60 pt` 快速甩窗分屏区 @ `50 ms` 速度窗。所以虚拟指针一到对端，真指针就退到离边 64 点（`dragHoldClearance`）的地方停住（`holdPointerOffEdge`）；对端的鼠标在拖时，注入的位置也夹在这条线以内（`injector.confine`）。

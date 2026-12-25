@@ -350,13 +350,17 @@ extension RemoteDesktopSession {
                          upscaler: upscaler, zoomViewport: zoomViewport, onPresent: onPresent, onCursor: onCursor)
     }
     #else
+    /// `onWhole`：每送一张整块的画面进 `layer`，就把同一张也交出去（手机上菜单栏让开圆角时要用，见
+    /// `RemoteDesktopMenuBarStage`）。在送显示的队列上调。
     func attachCanvas(_ layer: AVSampleBufferDisplayLayer, regionSpace: CALayer? = nil,
                       upscaler: RemoteDesktopUpscaler? = nil,
                       zoomViewport: RemoteZoomViewport? = nil,
+                      onWhole: (@Sendable (CVPixelBuffer) -> Void)? = nil,
                       onPresent: (@Sendable () -> Void)? = nil,
                       onCursor: @escaping @MainActor (RemoteDesktopCursor) -> Void) {
         attachCanvasImpl(layer, regionSpace: regionSpace,
-                         upscaler: upscaler, zoomViewport: zoomViewport, onPresent: onPresent, onCursor: onCursor)
+                         upscaler: upscaler, zoomViewport: zoomViewport, onWhole: onWhole,
+                         onPresent: onPresent, onCursor: onCursor)
     }
     #endif
 
@@ -364,6 +368,7 @@ extension RemoteDesktopSession {
                                   metalPresenter: AnyObject? = nil,
                                   upscaler: RemoteDesktopUpscaler? = nil,
                                   zoomViewport: RemoteZoomViewport? = nil,
+                                  onWhole: (@Sendable (CVPixelBuffer) -> Void)? = nil,
                                   onPresent: (@Sendable () -> Void)? = nil,
                                   onCursor: @escaping @MainActor (RemoteDesktopCursor) -> Void) {
         let renderer = RemoteDesktopRenderer(layer.sampleBufferRenderer)
@@ -387,6 +392,7 @@ extension RemoteDesktopSession {
                 if !isRawMetal, frame.region == nil, vp?.needsOverlay != true,
                    let sharp = upscaler.settle(image, qualityFactor: q) {
                     renderer.enqueue(sharp)
+                    onWhole?(sharp)
                 }
                 if let stage, let vp, vp.needsOverlay,
                    let zoomed = upscaler.settleZoomed(image, imageRegion: frame.region, viewport: vp, qualityFactor: q) {
@@ -433,7 +439,9 @@ extension RemoteDesktopSession {
             metal?.setActive(false)
             receiverStats.setMetalDirect(false, lanczos: false)
             #endif
-            renderer.enqueue(wantsOverlay ? image : (upscaler?.process(image, qualityFactor: q, isRefine: isRefine) ?? image))
+            let whole = wantsOverlay ? image : (upscaler?.process(image, qualityFactor: q, isRefine: isRefine) ?? image)
+            renderer.enqueue(whole)
+            onWhole?(whole)
             if let stage, let upscaler, let vp, vp.needsOverlay {
                 if !vp.isPinching,
                    let zoomed = upscaler.upscaleZoomed(image, imageRegion: nil, viewport: vp,
