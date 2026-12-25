@@ -2,26 +2,35 @@ import Foundation
 import Observation
 import SwiftUI
 
-/// 一个聊天（`AgentdSession`）画成一个 Metal 文档时的数据源：续接之前的记录、每一轮的话与工具调用是文档里的内容，
-/// 等用户点头的事和「思考中」是嵌在末尾的槽（里面画什么由平台给，`slotView`）。
+/// 一个会话（`AgentdSession`）画成一个 Metal 文档时的数据源：之前的记录、每一轮的话与工具调用是文档里的内容，
+/// 派出的任务、等用户处理的事和「思考中」是嵌进去的槽（里面画什么由平台给，`slotView`）。
 @MainActor
 @Observable
 final class AgentdSessionFeed: AgentTranscriptChatFeed {
     nonisolated enum Slot: Hashable, Sendable {
-        case approval(String)
+        /// `session`：这张审批是谁的（主会话自己，或者它派出的任务）。
+        case approval(session: UUID, id: String)
+        case task(String)
         case thinking
 
         var id: String {
             switch self {
-            case .approval(let id): return "chat-approval:" + id
-            case .thinking: return "chat-thinking"
+            case .approval(let session, let id): "chat-approval:\(session.uuidString):\(id)"
+            case .task(let id): "chat-task:" + id
+            case .thinking: "chat-thinking"
             }
         }
 
         init?(id: String) {
-            if id == "chat-thinking" { self = .thinking }
-            else if id.hasPrefix("chat-approval:") { self = .approval(String(id.dropFirst(14))) }
-            else { return nil }
+            let parts = id.split(separator: ":", maxSplits: 2).map(String.init)
+            switch parts.first {
+            case "chat-thinking": self = .thinking
+            case "chat-task" where parts.count == 2: self = .task(parts[1])
+            case "chat-approval" where parts.count == 3:
+                guard let session = UUID(uuidString: parts[1]) else { return nil }
+                self = .approval(session: session, id: parts[2])
+            default: return nil
+            }
         }
     }
 
@@ -34,13 +43,34 @@ final class AgentdSessionFeed: AgentTranscriptChatFeed {
     init(session: AgentdSession) { self.session = session }
 
     var items: [AgentTranscriptItem] {
-        var items = session.earlier
+        let tasks = session.tasks
+        var unplaced = Set(tasks.compactMap { $0.task?.id })
+        // 「派任务」的那次调用换成任务的卡片；一个任务只放一处。
+        func placing(_ items: [AgentTranscriptItem]) -> [AgentTranscriptItem] {
+            guard !unplaced.isEmpty else { return items }
+            return items.map { item in
+                guard case .toolCall(let call) = item.kind, let id = AgentdReport.dispatchedTask(by: call),
+                      unplaced.remove(id) != nil else { return item }
+                return Self.item(.task(id))
+            }
+        }
+        var items = placing(session.earlier)
         for turn in session.turns {
-            items.append(AgentTranscriptItem(id: turn.id, kind: .userText(turn.prompt)))
-            items += turn.transcript.items
+            items.append(turn.isReport ? AgentdReport.notice(id: turn.id) : AgentTranscriptItem(id: turn.id, kind: .userText(turn.prompt)))
+            items += placing(turn.transcript.items)
             if let note = turn.note { items.append(AgentTranscriptItem(id: turn.id + ".note", kind: .status(note))) }
         }
-        for approval in session.approvals { items.append(Self.item(.approval(approval.id))) }
+        for (index, prompt) in session.queued.enumerated() {
+            items.append(AgentTranscriptItem(id: "queued-\(index)", kind: .userText(prompt)))
+        }
+        // 找不到是哪次调用派出的（还没翻到那么早的记录）：没了结的放在最后，不漏掉。
+        for case let task? in tasks.map(\.task) where unplaced.contains(task.id) && !(task.status.isFinished && task.isReported) {
+            items.append(Self.item(.task(task.id)))
+        }
+        let waiting = ([session] + tasks).flatMap { owner in
+            owner.approvals.map { Self.item(.approval(session: owner.id, id: $0.id)) }
+        }
+        items += waiting
         if session.isBusy, session.approvals.isEmpty { items.append(Self.item(.thinking)) }
         return items
     }
@@ -66,10 +96,11 @@ final class AgentdSessionFeed: AgentTranscriptChatFeed {
         }
     }
 
-    /// 自己发了一句：不管翻到哪里都回到底部。
+    /// 自己发了一句：不管翻到哪里都回到底部。任务的结果自己送回来的不算，不打断往上翻着看的人。
     func itemsWillChange() {
-        guard let last = session.turns.last?.id, last != lastTurnID else { return }
-        lastTurnID = last
+        guard let last = session.turns.last, last.id != lastTurnID else { return }
+        lastTurnID = last.id
+        guard !last.isReport else { return }
         followsTail = true
         guard hasNewBelow else { return }
         Task { @MainActor [weak self] in
@@ -80,9 +111,27 @@ final class AgentdSessionFeed: AgentTranscriptChatFeed {
 
     func slotContent(_ id: String) -> AnyView? { Slot(id: id).flatMap { slotView?($0, session) } }
 
+    /// 这张卡是谁的。
+    static func owner(_ id: UUID, in session: AgentdSession) -> AgentdSession? {
+        session.id == id ? session : session.tasks.first { $0.id == id }
+    }
+
+    /// 槽里的内容变了没有（高度可能跟着变）。
     func slotVersion(_ id: String) -> Int {
-        guard case .approval(let approvalID)? = Slot(id: id),
-              let approval = session.approvals.first(where: { $0.id == approvalID }) else { return 0 }
-        return session.detail(of: approval).count
+        var hasher = Hasher()
+        switch Slot(id: id) {
+        case .approval(let owner, let approvalID)?:
+            guard let owner = Self.owner(owner, in: session),
+                  let approval = owner.approvals.first(where: { $0.id == approvalID }) else { return 0 }
+            hasher.combine(owner.detail(of: approval))
+        case .task(let id)?:
+            guard let task = session.tasks.compactMap(\.task).first(where: { $0.id == id }) else { return 0 }
+            hasher.combine(task.status)
+            hasher.combine(task.errorMessage)
+            hasher.combine(task.branch)
+        case .thinking?, nil:
+            return 0
+        }
+        return hasher.finalize()
     }
 }

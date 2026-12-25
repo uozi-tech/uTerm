@@ -1,24 +1,37 @@
-# Code 里的聊天（维护者说明）
+# Code 里不进终端的会话（维护者说明）
 
-在 Code 里新建或继续这台 Mac 上的 Claude Code、Codex 会话时，可以不进终端：Agent 由一个叫 `agentd` 的执行程序跑着，
-uTerm 收结构化的消息，用和历史记录同一套画法显示，审批用和控制台同一张卡片。
+这台 Mac 上的 Claude Code、Codex 会话不经终端：由常驻的执行程序 `agentd` 跑着，uTerm 收结构化的消息，用和历史记录同一套画法显示，
+审批用和控制台同一张卡片。会话还能把活派给别的会话（另一种工具、另一个模型）。
 
-实验功能，默认关（设置 › 终端 › Code，`DefaultsKey.codeChatEnabled`）。只有本机的 Code 有；SSH 主机、镜像别的 Mac、iOS 都没有。
-历史侧栏、终端里继续、控制台都照旧。
+只有本机的 Code 是这样，而且包里要带着 `agentd`。没带的构建、Antigravity、SSH 主机、镜像别的 Mac、iPhone，以及手机请 Mac 继续，
+照旧在终端里跑。
+
+## 界面
+
+- 侧栏按 Project（工作目录，就是历史列表的默认分组）放会话和历史，不另起一组：跑着的会话在它那份记录的那一行上，
+  新会话在那一组最上面。
+- 派出的任务缩进在主会话下面，行尾写工具与状态。主会话没在 `agentd` 里的（它重启过），放在主会话的记录下面；
+  记录也找不到的，自己占一行。任务自己的记录不在历史里重复出现。
+- 打开一份记录，下面就是输入框，说一句就续接。说第一句话时才真的起，没说过话的新会话离开就不留。
+- 右边：派活的地方是任务卡，等用户处理的审批与提问在最下面，任务的也在主会话里显示，写明是哪个任务。
+  任务的结果送回来时只写一句「任务结果已送回」（`AgentdReport` 按 `agentd` 写的开头认）。
+- 输入框里选模型和审批方式，从下一句起生效。新会话一律从「每次询问」开始，不记上一次选的。
 
 ## 组成
 
 | 文件 | 职责 | 平台 |
 |---|---|---|
-| `uTerm/Features/AgentSession/AgentdWire.swift` | 线格式：请求、事件、审批的答复；核对协议版本与序号 | 共享 |
+| `uTerm/Features/AgentSession/AgentdWire.swift` | 线格式：请求、事件、会话与任务的样子、审批的答复；核对协议版本与序号 | 共享 |
 | `AgentdTranscript.swift` | 一轮的快照 → `AgentTranscriptItem` | 共享 |
 | `AgentdConnection.swift` | socket 读写、切行、请求与答复配对（`AgentdClient`） | 共享 |
-| `AgentdSession.swift` | 一个聊天的状态机：连接、说话、审批、停止、断开、重连 | 共享 |
-| `AgentdSessionFeed.swift` | 聊天文档的数据源（`AgentTranscriptChatFeed`） | 共享 |
-| `AgentSessionWriters.swift` | 同一个会话只有一边在写；聊过的会话 ID（`AgentChatLedger`） | 共享 |
-| `uTerm/Features/ClaudeHistory/Views/CodeTabModel+Chat.swift` | Code 标签页里开、续接、结束聊天 | mac |
+| `AgentdHost.swift` | 整个 App 一份：一条连接、全部会话、断线重连、模型列表 | 共享 |
+| `AgentdSession.swift` | 一个会话在界面上的样子：说话、审批、停止、之前的记录 | 共享 |
+| `AgentdSessionFeed.swift` | 会话文档的数据源（`AgentTranscriptChatFeed`） | 共享 |
+| `AgentdReport.swift` | 认出送回来的任务结果、一次调用派出了哪个任务 | 共享 |
+| `AgentSessionWriters.swift` | 同一个会话只有一边在写；跑过的会话 ID（`AgentChatLedger`） | 共享 |
+| `uTerm/Features/ClaudeHistory/Views/CodeTabModel+Chat.swift` | Code 标签页里开、续接、结束，任务放在哪 | mac |
 | `uTerm/Features/AgentSession/Views/AgentdSessionView.swift` | 界面 | mac |
-| `uTermShellAgent/ShellAgentServer.swift`（`openAgentd`） | 在沙盒外拉起 `agentd` | mac |
+| `uTermShellAgent/ShellAgentServer.swift`（`openAgentd`） | 在沙盒外连上或拉起 `agentd` | mac |
 | `scripts/build-agentd.sh` | 准备要嵌进包里的 `agentd` | — |
 
 ## 构建
@@ -31,55 +44,64 @@ make build
 ```
 
 「Embed Shell Agent」构建阶段把 `build/agentd/uterm-agentd`（或构建设置 `UTERM_AGENTD` 指的文件）放进 `Contents/Helpers/`，
-用和 App 同一个身份签名。没有这个文件时照常构建，设置项和入口都不出现（`AgentdHelper.isBundled`）。`make clean` 会清掉它。
+用和 App 同一个身份签名。没有这个文件时照常构建，会话在终端里跑（`AgentdHelper.isBundled`）。`make clean` 会清掉它。
 
 ## 进程
 
-- 一个聊天一个 `agentd` 进程。主程序在沙盒里，由 `uTermShellAgent` 拉起，只有主程序能要（核对调用方签名）。
-- 经登录 shell 起，要的是用户的 `PATH` 和环境。shell 的启动文件可能往标准输出写东西，会混进协议里，所以 shell 自己的
-  标准流都接 `/dev/null`，socket 放在 3 号，换成 `agentd` 时才接到标准输入输出上。
-- 没有单独的「关闭」请求：关掉 socket，它就取消手上的活、退出。uTerm 退出或崩溃也一样，所以聊天不像终端那样留着；
-  之后从历史里续接。
+- 整台 Mac 一个 `agentd`，在 `~/Library/Application Support/uTerm/agentd`：`agentd.sock`（协议）、`agentd.sock.tools`（派活工具）、
+  `tasks/`（任务记录）、`worktrees/`（任务的 worktree）、`agentd.log`。目录只有当前用户能进。
+- 主程序在沙盒里，由 `uTermShellAgent` 连上；没在跑就拉起来，只有主程序能要（核对调用方签名）。经登录 shell 起，要的是用户的
+  `PATH` 和环境；路径走环境变量，不拼进命令。
+- 会话属于 `agentd`，不属于标签页或 App：关标签页、退出 uTerm 都不打断，下次打开再接回来（`AgentdHost.reconcile`）。
+  没有连接、也没有在跑的活 10 分钟后它自己退出（等审批的算在跑）；App 更新之后，下次拉起的就是新包里的那一份。
+- `agentd` 重启过：正跑着的那一轮标成没完成，下次说话时按会话 ID 续接；没做完的任务标成「已中断」。
+- 测试宿主里不碰真的 `agentd`（`CodeTabChatHost.live`），`AgentdLiveTests` 除外。
 
 ## 协议
 
-标准输入输出，每行一个 JSON。请求 `{protocolVersion, id, method, params}`，消息
-`{protocolVersion, seq, type, requestId?, sessionId?, turnId?, data?}`。当前版本 1。
+每行一个 JSON。请求 `{protocolVersion, id, method, params}`，消息
+`{protocolVersion, seq, type, requestId?, sessionId?, turnId?, taskId?, parentSessionId?, data?}`。当前版本 1。
 
 | 请求 | 参数 |
 |---|---|
-| `session.new` / `session.resume` | `provider`、`directory`、`model?`、`approvalMode`（一律 `ask`）；续接另带 `nativeSessionId` |
-| `turn.send` | `sessionId`、`prompt` |
+| `session.new` / `session.resume` | `provider`、`directory`、`model?`、`approvalMode`、`dispatch`（一律 `true`）；续接另带 `nativeSessionId` |
+| `session.list` / `session.get` / `session.close` | 后两个带 `sessionId` |
+| `models.list` | `provider` |
+| `turn.send` | `sessionId`、`prompt`、`model`、`approvalMode`（任务不带） |
 | `turn.cancel` | `sessionId` |
 | `approval.respond` | `sessionId`、`approvalId`、`response` |
 
-消息：`ready`、`response`、`error`、`session.opened`、`turn.updated`、`approval.requested`、`approval.expired`、`turn.finished`。
+消息：`ready`、`response`、`error`、`session.added`、`session.opened`、`session.closed`、`task.updated`、`turn.started`、`turn.updated`、
+`turn.finished`、`approval.requested`、`approval.expired`、`approval.resolved`。
 
-- 版本不是 1、`seq` 不连续、不是合法 JSON：断开。少了一行，后面的状态就不可信。不认识的 `type` 跳过。
-- `turn.updated` 是这一轮的完整快照，`parts` 按执行顺序，`id` 在各次快照里不变；对面每 50 毫秒最多发一份。
-  一条处理完才读下一条，来得太快由 socket 挡住对面。
-- 审批没点允许的一律答拒绝。临时权限（Codex）只给这一轮。Agent 提的问题还不能在卡片上选答案，只能跳过。
+- 版本不是 1、`seq` 不连续、不是合法 JSON：断开重连。少了一行，后面的状态就不可信。不认识的 `type` 跳过。
+- `turn.updated` 是这一轮的完整快照，`parts` 按执行顺序，`id` 在各次快照里不变；对面每 50 毫秒最多发一份，来不及收的只留最新的。
+- 重连：先 `session.list`，有过一轮的再 `session.get`；这期间到的事件攒着，接上之后再补。
+- 接回来的那一轮，历史记录里多半已经有一部分：从用户说那句话的地方截掉记录，不显示两遍（`AgentdSession.readRecord`）。
+- 审批没点允许的一律答拒绝。临时权限（Codex）只给这一轮。提问的答案是 `{问题 ID: {"answers": [选的或写的]}}`，跳过是空的。
+- 任务的审批只能由用户答；任务的审批方式在派活时定下，不能改。
 
 ## 同一个会话只有一边在写
 
-终端和聊天各写各的会把同一份记录写岔。
+终端和 `agentd` 各写各的会把同一份记录写岔。
 
-- **用聊天继续之前**：先占住（`AgentSessionWriters.claim`），再查：这个 Code 里跑着的终端、从 Code 挪去终端窗口的、
+- **从记录续接之前**：先占住（`AgentSessionWriters.claim`），再查：这个 Code 里跑着的终端、从 Code 挪去终端窗口的、
   Claude Code 自己登记着在跑的（`~/.claude/sessions`，控制台和别的终端 App 里的都在）、命令行里带着这个会话 ID 的
-  `claude` / `codex` 进程。有一处就不开，给一句说明。
-- **在终端里继续之前**（Code 里点继续、重新开始，手机请 Mac 继续）：有聊天开着它就切到那个聊天，或者给一句说明。
+  `claude` / `codex` 进程。有一处就不发，给一句说明，字留在输入框里。
+- **在终端里继续之前**（手机请 Mac 继续、重新开始）：在 `agentd` 里的就切到它那里，说一句。
 - **认不出的**：在别的终端 App 里直接敲 `codex` 新开、还没退出的会话（Codex 不登记在跑的会话，命令行里也没有 ID）；
-  反过来，用户在别的终端 App 里自己敲命令续接正在聊的会话，uTerm 也拦不住。
+  反过来，用户在别的终端 App 里自己敲命令续接正在跑的会话，uTerm 也拦不住。
 
 ## 历史列表
 
 编码工具把经 `agentd` 起的会话记成「程序调用的」（Claude Code 的 `entrypoint` 是 `sdk-cli`，Codex 的 `originator` 不是
-命令行），历史列表本来不列；原来在命令行里开的 Claude Code 会话用聊天续接之后也会变成这样。所以聊过的会话 ID 记在
+命令行），历史列表本来不列；原来在命令行里开的 Claude Code 会话续接之后也会变成这样。所以跑过的会话 ID 记在
 `DefaultsKey.codeChatSessions`（只存本机，最多 1000 个），列表照样列出来（`AgentHistoryModel.listedSessionIDs`）。
-跨会话搜索还搜不到只在聊天里开过的会话。
+跨会话搜索还搜不到只在这里开过的会话。
 
 ## 测试
 
 - `AgentdWireTests`、`AgentdSessionTests`、`CodeTabChatTests`：真 socket 接假的 `agentd`（`FakeAgentd`），不花额度。
 - `AgentdLiveTests`：经辅助程序拉起包里的 `agentd`，跑真的 Claude Code / Codex。默认跳过，
   `TEST_RUNNER_UTERM_AGENTD_LIVE=claude`（或 `codex`）打开，会花少量额度。
+- 画廊「Code 窗口/本机_…」：记录直接续接、主会话与任务、提问、断开。

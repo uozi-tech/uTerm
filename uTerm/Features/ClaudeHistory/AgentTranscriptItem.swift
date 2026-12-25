@@ -414,6 +414,8 @@ nonisolated enum AgentTranscriptAssembler {
                 } else {
                     output.append(item)
                 }
+            case .userText(let text):
+                output += AgentdReport.items(for: item, text: text) ?? [item]
             default:
                 output.append(item)
             }

@@ -1,7 +1,7 @@
 import XCTest
 @testable import uTerm
 
-/// Code 标签页里的聊天：入口开关、从历史续接、同一个会话只有一边在写、聊过的会话照样列出来。
+/// Code 标签页里经 `agentd` 跑的会话：新开、从记录直接续接、同一个会话只有一边在写、派出的任务放在哪、跑过的照样列出来。
 @MainActor
 final class CodeTabChatTests: XCTestCase {
     private final class FakeTerminal: CodeTabTerminal {
@@ -14,7 +14,12 @@ final class CodeTabChatTests: XCTestCase {
     private static let shop = "/srv/shop"
     private let agentd = FakeAgentd()
     private let writers = AgentSessionWriters()
-    private var isEnabled = true
+    private var isBundled = true
+    private lazy var host: AgentdHost = {
+        let host = AgentdHost(writers: writers, retryDelays: [], connect: { [agentd] in try agentd.connect() })
+        host.onNativeSession = { [defaults] in AgentChatLedger.record($0, in: defaults!) }
+        return host
+    }()
     private var isOpenInProcess = false
     private var terminals: [FakeTerminal] = []
     private var defaults: UserDefaults!
@@ -41,10 +46,8 @@ final class CodeTabChatTests: XCTestCase {
             return terminals.last
         }
         if chat {
-            code.chatHost = CodeTabChatHost(isAvailable: { [unowned self] in isEnabled },
-                                            connect: { [agentd] in try agentd.connect() },
-                                            isOpenInProcess: { [unowned self] _ in isOpenInProcess },
-                                            writers: writers, defaults: defaults)
+            code.chatHost = CodeTabChatHost(isAvailable: { [unowned self] in isBundled }, host: host,
+                                            isOpenInProcess: { [unowned self] _ in isOpenInProcess }, defaults: defaults)
         }
         code.install(AgentHistoryConnection(history: history))
         for _ in 0..<200 where history.hasMore || history.isListing { try? await Task.sleep(for: .milliseconds(10)) }
@@ -55,101 +58,134 @@ final class CodeTabChatTests: XCTestCase {
         try XCTUnwrap(history.files.first { $0.sessionID == id })
     }
 
-    func testOffByDefaultAndOnlyWhereSupported() async throws {
+    private func say(_ code: CodeTabModel, _ file: AgentHistorySessionFile, _ prompt: String = "接着") async -> Bool {
+        await code.continueRecord(file, prompt: prompt, model: nil, approvalMode: .ask)
+    }
+
+    /// 包里没带执行程序、SSH 主机：照旧在终端里跑。
+    func testFallsBackToTheTerminalWhereUnsupported() async throws {
         let (code, history) = await makeCode([session("a")])
-        isEnabled = false
-        XCTAssertFalse(code.canChat)
-        XCTAssertNil(code.startChat(tool: .claude, in: Self.shop))
-        let blocked = await code.resumeInChat(try file(history, "a"))
-        XCTAssertNil(blocked)
+        isBundled = false
+        let a = try file(history, "a")
+        XCTAssertFalse(code.canChat(with: .claude))
+        XCTAssertFalse(code.continuesInline(a))
+        XCTAssertNotNil(code.resume(a))
+        XCTAssertNotNil(code.startNewSession(tool: .claude, in: Self.shop))
+        XCTAssertEqual(terminals.count, 2)
         XCTAssertEqual(agentd.connections, 0)
         let (ssh, _) = await makeCode([session("a")], chat: false)
-        XCTAssertFalse(ssh.canChat, "SSH 主机、镜像的标签页没有")
-        XCTAssertFalse(defaults.bool(forKey: DefaultsKey.codeChatEnabled))
+        XCTAssertFalse(ssh.canChat(with: .claude))
+        isBundled = true
+        XCTAssertFalse(code.canChat(with: .antigravity), "它还在终端里跑")
     }
 
-    func testNewChatIsShownAndEnds() async throws {
+    func testNewSessionNeedsNoTerminal() async throws {
         let (code, _) = await makeCode([session("a")])
-        let chat = try XCTUnwrap(code.startChat(tool: .claude, in: Self.shop))
+        XCTAssertNil(code.startNewSession(tool: .claude, in: Self.shop))
+        XCTAssertTrue(terminals.isEmpty)
+        let chat = try XCTUnwrap(code.chats.first)
         XCTAssertEqual(code.detail, .chat(chat.id))
-        XCTAssertEqual(code.closeShortcut, .endChat(chat.id))
-        await waitFor("连上") { chat.phase == .idle }
+        XCTAssertEqual(code.closeShortcut, .closeTab, "会话不随标签页结束")
+
+        // 什么都没说就离开：不留着。打了字的留着。
         code.showNewSessionPage()
-        XCTAssertEqual(code.detail, .empty, "看别的不结束它")
-        XCTAssertFalse(chat.isEnded)
-        code.selectChat(chat.id)
-        code.endChat(chat.id)
-        XCTAssertTrue(chat.isEnded)
-        XCTAssertEqual(code.detail, .empty)
+        code.dropBlankChat(chat.id)
         XCTAssertTrue(code.chats.isEmpty)
+        let kept = try XCTUnwrap(code.startChat(tool: .claude, in: Self.shop))
+        kept.draft = "想一想"
+        code.dropBlankChat(kept.id)
+        XCTAssertEqual(code.chats.map(\.id), [kept.id])
+        XCTAssertEqual(agentd.connections, 0, "没说话之前什么都不起")
     }
 
-    func testClosingTheTabEndsChats() async throws {
+    /// 关掉标签页，会话照旧跑着；别的标签页看到的是同一批。
+    func testSessionsOutliveTheTab() async throws {
         let (code, _) = await makeCode([])
         let chat = try XCTUnwrap(code.startChat(tool: .codex, in: Self.shop))
-        await waitFor("连上") { chat.phase == .idle }
+        XCTAssertTrue(chat.send("你好"))
+        await waitFor("发话") { self.agentd.methods.contains("turn.send") }
         code.close()
-        XCTAssertTrue(chat.isEnded)
-        await waitFor("执行程序断开") { self.agentd.isDisconnected }
+        XCTAssertEqual(chat.phase, .running)
+        XCTAssertFalse(agentd.isDisconnected)
+        let (other, _) = await makeCode([])
+        XCTAssertEqual(other.chats.map(\.id), [chat.id])
+        XCTAssertEqual(other.busyChatCount, 1)
     }
 
-    // MARK: 同一个会话只有一边在写
+    // MARK: 从记录续接
 
-    func testChatBlocksTheTerminal() async throws {
+    func testTypingUnderARecordContinuesIt() async throws {
         let (code, history) = await makeCode([session("a")])
         let a = try file(history, "a")
-        let started = await code.resumeInChat(a)
-        let chat = try XCTUnwrap(started)
-        await waitFor("续接") { self.agentd.params("session.resume")?["nativeSessionId"] as? String == "a" }
-
-        history.select(a)
-        code.historySelectionChanged()
+        XCTAssertNil(code.resume(a), "「继续」只是打开它的记录")
         XCTAssertEqual(code.detail, .transcript)
-        XCTAssertNil(code.resume(a), "终端里不能再继续它")
-        XCTAssertEqual(code.detail, .chat(chat.id), "切回开着的那个聊天")
-        XCTAssertNil(code.resume(path: nil, tool: .claude, sessionID: "A", directory: Self.shop), "手机请 Mac 继续也不行，ID 不分大小写")
-        XCTAssertTrue(terminals.isEmpty)
-        let again = await code.resumeInChat(a)
-        XCTAssertNil(again, "不开第二个")
-        XCTAssertEqual(code.chats.count, 1)
-
-        // 别的窗口里的 Code：没有这个聊天可切，说一句。
-        let (other, otherHistory) = await makeCode([session("a")])
-        XCTAssertNil(other.resume(try file(otherHistory, "a")))
-        XCTAssertEqual(other.notice, AgentSessionText.busyInChat)
+        XCTAssertTrue(code.continuesInline(a))
+        let sent = await say(code, a)
+        XCTAssertTrue(sent)
+        await waitFor("续接") { self.agentd.params("session.resume")?["nativeSessionId"] as? String == "a" }
+        let chat = try XCTUnwrap(code.chats.first)
+        XCTAssertEqual(code.detail, .chat(chat.id))
+        XCTAssertEqual(code.title(of: chat), "会话 a")
+        XCTAssertEqual(code.record(of: chat), a, "侧栏里就是它那份记录的那一行")
 
         code.endChat(chat.id)
-        XCTAssertNotNil(code.resume(a), "聊天结束之后可以")
+        XCTAssertEqual(history.selectedFile, a, "结束之后回到记录")
+        XCTAssertNil(writers.chat(holding: .init(tool: .claude, sessionID: "a")))
     }
 
-    func testTerminalBlocksTheChat() async throws {
+    func testRunningSessionBlocksTheTerminal() async throws {
         let (code, history) = await makeCode([session("a")])
         let a = try file(history, "a")
-        let run = try XCTUnwrap(code.resume(a))
-        var chat = await code.resumeInChat(a)
-        XCTAssertNil(chat)
+        _ = await say(code, a)
+        let chat = try XCTUnwrap(code.chats.first)
+        history.select(a)
+        code.historySelectionChanged()
+        XCTAssertNil(code.resume(path: nil, tool: .claude, sessionID: "A", directory: Self.shop), "手机请 Mac 继续也不行，ID 不分大小写")
+        XCTAssertEqual(code.detail, .chat(chat.id), "切到它那里")
+        XCTAssertEqual(code.notice, AgentSessionText.busyElsewhere)
+        XCTAssertTrue(terminals.isEmpty)
+        let again = await say(code, a, "再说一句")
+        XCTAssertFalse(again, "上一轮没完，字留着")
+        XCTAssertEqual(code.chats.count, 1, "不开第二个")
+    }
+
+    /// 手机请 Mac 继续：它要接着看那个终端，仍在终端里跑。
+    func testDevicesStillContinueInTheTerminal() async throws {
+        let (code, history) = await makeCode([session("a")])
+        let a = try file(history, "a")
+        XCTAssertNotNil(code.resume(path: a.path, tool: .claude, sessionID: "a", directory: Self.shop))
+        XCTAssertEqual(terminals.count, 1)
+        XCTAssertFalse(code.continuesInline(a), "终端里正跑着，记录下面没有输入框")
+    }
+
+    func testTerminalBlocksTheSession() async throws {
+        let (code, history) = await makeCode([session("a")])
+        let a = try file(history, "a")
+        let run = try XCTUnwrap(code.resume(path: a.path, tool: .claude, sessionID: "a", directory: Self.shop))
+        var sent = await say(code, a)
+        XCTAssertFalse(sent)
         XCTAssertEqual(code.notice, AgentSessionText.busyInTerminal)
 
         // 挪去终端窗口：这里看不到它了，但它还在写。
         code.notice = nil
         let terminal = try XCTUnwrap(code.detach(run.id) as? FakeTerminal)
-        chat = await code.resumeInChat(a)
-        XCTAssertNil(chat)
+        sent = await say(code, a)
+        XCTAssertFalse(sent)
         XCTAssertNotNil(code.notice)
 
         // 退出了，但别的终端 App 里还开着。
         terminal.codeCommandHasEnded = true
         isOpenInProcess = true
         code.notice = nil
-        chat = await code.resumeInChat(a)
-        XCTAssertNil(chat)
+        sent = await say(code, a)
+        XCTAssertFalse(sent)
         XCTAssertNotNil(code.notice)
         XCTAssertNil(writers.chat(holding: .init(tool: .claude, sessionID: "a")), "没开成就不占着")
 
         isOpenInProcess = false
-        chat = await code.resumeInChat(a)
-        XCTAssertNotNil(chat)
-        await waitFor("连上") { chat?.phase == .idle }
+        sent = await say(code, a)
+        XCTAssertTrue(sent)
+        await waitFor("发话") { self.agentd.methods.contains("turn.send") }
         XCTAssertEqual(agentd.connections, 1, "前面几次都没去连")
     }
 
@@ -187,19 +223,70 @@ final class CodeTabChatTests: XCTestCase {
 
     // MARK: 历史列表
 
-    /// 聊过的会话被编码工具记成「程序调用的」，照样列出来；别的程序调用的仍然不列。
-    func testChattedSessionsStayListed() async throws {
+    /// 经 `agentd` 跑的会话被编码工具记成「程序调用的」，照样列出来；别的程序调用的仍然不列。
+    func testSessionsStayListed() async throws {
         let (code, history) = await makeCode([session("a"), session("sdk", isListed: false), session("other", isListed: false)])
         XCTAssertEqual(history.visibleFiles.map(\.sessionID), ["a"])
         let chat = try XCTUnwrap(code.startChat(tool: .claude, in: Self.shop))
-        await waitFor("连上") { chat.phase == .idle }
         XCTAssertTrue(chat.send("你好"))
         await waitFor("发话") { self.agentd.methods.contains("turn.send") }
         agentd.send("session.opened", data: ["nativeSessionId": "sdk", "resumed": false])
-        await waitFor("列出来") { Set(history.visibleFiles.map(\.sessionID)) == ["a", "sdk"] }
+        await waitFor("知道 ID") { code.chatRecordRevision == 1 }
+        await code.chatRecordsChanged()
+        XCTAssertEqual(Set(history.visibleFiles.map(\.sessionID)), ["a", "sdk"])
 
         let (reopened, reopenedHistory) = await makeCode([session("sdk", isListed: false)])
         XCTAssertEqual(reopenedHistory.visibleFiles.map(\.sessionID), ["sdk"], "重启之后还在")
         reopened.close()
+    }
+
+    // MARK: 派出的任务
+
+    /// 任务在主会话下面，自己的记录不另占一行；主会话没在跑时在它的记录下面；都找不到时自己占一行。
+    func testWhereTasksGo() async throws {
+        agentd.states = [
+            FakeAgentd.state("s1", ["nativeSessionId": "a"]),
+            FakeAgentd.state("s2", ["nativeSessionId": "t-live", "task": FakeAgentd.task("1", session: "s2", status: "running")]),
+            FakeAgentd.state("s3", ["nativeSessionId": "t-old", "task": FakeAgentd.task("2", session: "s3", status: "interrupted", parent: "gone",
+                                                                                         ["parentNativeSessionId": "B"])]),
+            FakeAgentd.state("s4", ["nativeSessionId": "t-lost", "task": FakeAgentd.task("3", session: "s4", status: "completed", parent: "gone")]),
+        ]
+        let (code, _) = await makeCode([session("a"), session("b")])
+        await code.connectChats()
+        XCTAssertEqual(code.topLevelChats.compactMap(\.remoteID), ["s1", "s4"])
+        XCTAssertEqual(code.chats.first?.tasks.compactMap(\.remoteID), ["s2"])
+        XCTAssertEqual(code.chats[2].task.flatMap(code.parentRecord)?.sessionID, "b", "ID 不分大小写")
+        XCTAssertEqual(code.taskSessionIDs, ["t-live", "t-old"])
+        XCTAssertEqual(AgentChatLedger.sessionIDs(in: defaults), ["a"], "任务不记：移除之后不冒到历史里")
+    }
+
+    func testTaskRowsFollowTheirParent() {
+        func run(_ title: String, path: String? = nil) -> AgentHistoryRunRow {
+            AgentHistoryRunRow(id: UUID(), title: title, tool: .claude, directory: Self.shop, isSelected: false, path: path,
+                               status: AgentHistoryRunStatus { .unreported })
+        }
+        func record(_ id: String) -> AgentHistorySessionFile {
+            AgentHistorySessionFile(sessionID: id, project: AgentHistoryProject(id: "p", path: "/r", modifiedAt: nil), path: "/r/\(id).jsonl",
+                                    size: 1, modifiedAt: Date())
+        }
+        let file = record("a"), other = record("b")
+        let live = run("主会话", path: file.path), new = run("新会话")
+        let group = AgentHistoryGroup(id: "g", kind: .all, files: [file, other])
+        let placement = AgentHistoryRunPlacement(runs: [live, new], path: \.path, listed: [file.path, other.path], home: { _ in "g" })
+        var children = AgentHistoryRunChildren()
+        children.byRun[live.id] = [run("任务一"), run("任务二")]
+        children.byRun[new.id] = [run("任务三")]
+        children.byPath[other.path] = [run("任务四")]
+        func titles(collapsed: Set<String>) -> [String] {
+            AgentHistoryListing.rows(groups: [group], placement: placement, tool: \.tool, collapsed: collapsed, isMultiTool: false,
+                                     children: { children.rows(run: $0?.id, path: $1) }).compactMap {
+                switch $0 {
+                case .run(let run, _): run.title
+                case .file(let file, _, _): file.path
+                default: nil
+                }
+            }
+        }
+        XCTAssertEqual(titles(collapsed: []), ["新会话", "任务三", "/r/a.jsonl", "任务一", "任务二", "/r/b.jsonl", "任务四"])
     }
 }

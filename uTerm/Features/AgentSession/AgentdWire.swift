@@ -1,6 +1,6 @@
 import Foundation
 
-/// 和 `agentd`（独立的 Agent 执行程序）说话的线格式：标准输入输出，每行一个 JSON。协议说明见 `docs/agent-session.md`。
+/// 和 `agentd`（独立的 Agent 执行程序）说话的线格式：本机 socket，每行一个 JSON。一条连接上有许多会话。协议说明见 `docs/agent-session.md`。
 ///
 /// 只认自己用得到的消息；不认识的 `type` 跳过（对面新版本加的），版本号与序号不对就断开：少了一行，后面的状态就不可信。
 nonisolated enum AgentdWire {
@@ -24,18 +24,40 @@ nonisolated enum AgentdWire {
         case rejected(code: String, message: String)
     }
 
+    /// 一条消息：说的是哪个会话、哪一轮，和发生了什么。
+    nonisolated struct Message: Equatable, Sendable {
+        var sessionID = ""
+        var turnID = ""
+        var event: Event
+    }
+
     nonisolated enum Event: Equatable, Sendable {
         case ready
-        case response(requestID: String, sessionID: String)
+        case response(requestID: String, Reply)
         case rejected(requestID: String, code: String, message: String)
         /// 编码工具自己的会话 ID（用来续接）。
         case opened(nativeSessionID: String)
+        /// 开始了一轮：别的连接发的，或者 `agentd` 自己开的（`isReport`：任务的结果送回来）。
+        case started(prompt: String, isReport: Bool)
         /// 这一轮此刻的完整样子，替换前一份。
-        case updated(turnID: String, AgentdTranscript)
+        case updated(AgentdTranscript)
         case approvalRequested(AgentdApproval)
-        case approvalExpired(id: String)
-        case finished(turnID: String, AgentdTurnResult)
+        /// 审批没了：失效，或者别的连接答了。
+        case approvalGone(id: String)
+        case finished(AgentdTurnResult)
+        case sessionAdded(AgentdSessionState)
+        case sessionClosed
+        case taskUpdated(AgentdTask)
         case unknown(String)
+    }
+
+    /// 请求的答复里用得到的那几样。
+    nonisolated struct Reply: Equatable, Sendable {
+        var sessionID = ""
+        /// `session.list` / `session.get`。
+        var sessions: [AgentdSessionState] = []
+        /// `models.list`。
+        var models: [AgentdModel] = []
     }
 
     /// 一条请求（不带换行）。
@@ -49,7 +71,7 @@ nonisolated enum AgentdWire {
     nonisolated struct Decoder: Sendable {
         private var lastSequence: UInt64 = 0
 
-        mutating func decode(_ line: Data) throws -> Event {
+        mutating func decode(_ line: Data) throws -> Message {
             guard let object = try? JSONSerialization.jsonObject(with: line) as? [String: Any],
                   let version = object["protocolVersion"] as? Int else { throw Failure.malformed }
             guard version == protocolVersion else { throw Failure.unsupportedVersion(version) }
@@ -59,37 +81,159 @@ nonisolated enum AgentdWire {
                 throw Failure.lostMessages(expected: lastSequence + 1, got: sequence)
             }
             lastSequence = sequence
-
+            let sessionID = object["sessionId"] as? String ?? ""
             let data = object["data"] as? [String: Any] ?? [:]
-            let requestID = object["requestId"] as? String ?? ""
-            let turnID = object["turnId"] as? String ?? ""
+            guard let event = Self.event(type, requestID: object["requestId"] as? String ?? "", sessionID: sessionID,
+                                         data: data) else { throw Failure.malformed }
+            return Message(sessionID: sessionID, turnID: object["turnId"] as? String ?? "", event: event)
+        }
+
+        /// 认得的类型但内容不对为 nil。
+        private static func event(_ type: String, requestID: String, sessionID: String, data: [String: Any]) -> Event? {
             switch type {
             case "ready":
                 return .ready
             case "response":
-                return .response(requestID: requestID, sessionID: object["sessionId"] as? String ?? "")
+                var reply = Reply(sessionID: sessionID)
+                let states = data["sessions"] as? [[String: Any]] ?? (data["sessionId"] == nil ? [] : [data])
+                reply.sessions = states.compactMap(AgentdSessionState.init(json:))
+                reply.models = (data["models"] as? [[String: Any]] ?? []).compactMap(AgentdModel.init(json:))
+                return .response(requestID: requestID, reply)
             case "error":
                 return .rejected(requestID: requestID, code: data["code"] as? String ?? "",
                                  message: data["message"] as? String ?? "")
             case "session.opened":
-                guard let native = data["nativeSessionId"] as? String, !native.isEmpty else { throw Failure.malformed }
+                guard let native = data["nativeSessionId"] as? String, !native.isEmpty else { return nil }
                 return .opened(nativeSessionID: native)
+            case "session.added":
+                return AgentdSessionState(json: data).map(Event.sessionAdded)
+            case "session.closed":
+                return .sessionClosed
+            case "task.updated":
+                return AgentdTask(json: data).map(Event.taskUpdated)
+            case "turn.started":
+                return .started(prompt: data["prompt"] as? String ?? "", isReport: data["origin"] as? String == "tasks")
             case "turn.updated":
-                return .updated(turnID: turnID, AgentdTranscript(json: data))
+                return .updated(AgentdTranscript(json: data))
             case "approval.requested":
-                guard let approval = AgentdApproval(json: data) else { throw Failure.malformed }
-                return .approvalRequested(approval)
-            case "approval.expired":
-                guard let id = data["approvalId"] as? String else { throw Failure.malformed }
-                return .approvalExpired(id: id)
+                return AgentdApproval(json: data).map(Event.approvalRequested)
+            case "approval.expired", "approval.resolved":
+                return (data["approvalId"] as? String).map(Event.approvalGone)
             case "turn.finished":
-                guard let result = AgentdTurnResult(json: data) else { throw Failure.malformed }
-                return .finished(turnID: turnID, result)
+                return AgentdTurnResult(json: data).map(Event.finished)
             default:
                 return .unknown(type)
             }
         }
     }
+}
+
+/// `agentd` 里的一个会话此刻的样子（重连后靠它接上）。
+nonisolated struct AgentdSessionState: Equatable, Sendable {
+    nonisolated struct Turn: Equatable, Sendable {
+        var id: String
+        /// nil = 还在跑。
+        var result: AgentdTurnResult?
+        var isReport: Bool
+        var approvals: [AgentdApproval]
+        /// 只有 `session.get` 给。
+        var prompt: String?
+        var transcript: AgentdTranscript?
+    }
+
+    var id: String
+    var tool: AgentHistoryTool
+    var directory: String
+    var model: String?
+    var approvalMode: AgentdApprovalMode
+    var nativeSessionID: String?
+    var task: AgentdTask?
+    var turn: Turn?
+
+    init?(json: [String: Any]) {
+        guard let id = json["sessionId"] as? String, let directory = json["directory"] as? String,
+              let tool = (json["provider"] as? String).flatMap(AgentHistoryTool.init(rawValue:)) else { return nil }
+        self.id = id
+        self.tool = tool
+        self.directory = directory
+        model = json["model"] as? String
+        approvalMode = (json["approvalMode"] as? String).flatMap(AgentdApprovalMode.init(rawValue:)) ?? .ask
+        nativeSessionID = json["nativeSessionId"] as? String
+        task = (json["task"] as? [String: Any]).flatMap(AgentdTask.init(json:))
+        guard let turn = json["turn"] as? [String: Any], let turnID = turn["turnId"] as? String else { return }
+        self.turn = Turn(id: turnID, result: AgentdTurnResult(json: turn), isReport: turn["origin"] as? String == "tasks",
+                         approvals: (turn["approvals"] as? [[String: Any]] ?? []).compactMap(AgentdApproval.init(json:)),
+                         prompt: turn["prompt"] as? String,
+                         transcript: (turn["transcript"] as? [String: Any]).map(AgentdTranscript.init(json:)))
+    }
+}
+
+/// 主会话派给别的会话做的一件事。
+nonisolated struct AgentdTask: Equatable, Sendable, Identifiable {
+    nonisolated enum Status: String, Sendable {
+        case queued, running, completed, failed, cancelled, interrupted
+        var isFinished: Bool { self != .queued && self != .running }
+    }
+
+    var id: String
+    var title: String
+    var status: Status
+    var tool: AgentHistoryTool
+    var model: String?
+    /// 派活时说的目录；在独立 worktree 里做的，`worktree` 是实际的位置。
+    var directory: String
+    var worktree: String?
+    var branch: String?
+    var sessionID: String
+    var nativeSessionID: String?
+    var parentSessionID: String
+    /// 主会话自己的会话 ID：`agentd` 重启之后靠它认出是谁派的。
+    var parentNativeSessionID: String?
+    var parentTool: AgentHistoryTool?
+    var errorMessage: String?
+    /// 结果已经送回主会话。
+    var isReported: Bool
+
+    init?(json: [String: Any]) {
+        guard let id = json["taskId"] as? String, let sessionID = json["sessionId"] as? String,
+              let status = (json["status"] as? String).flatMap(Status.init(rawValue:)),
+              let tool = (json["provider"] as? String).flatMap(AgentHistoryTool.init(rawValue:)) else { return nil }
+        self.id = id
+        self.sessionID = sessionID
+        self.status = status
+        self.tool = tool
+        title = json["title"] as? String ?? ""
+        model = json["model"] as? String
+        directory = json["directory"] as? String ?? ""
+        worktree = json["worktree"] as? String
+        branch = json["branch"] as? String
+        nativeSessionID = json["nativeSessionId"] as? String
+        parentSessionID = json["parentSessionId"] as? String ?? ""
+        parentNativeSessionID = json["parentNativeSessionId"] as? String
+        parentTool = (json["parentProvider"] as? String).flatMap(AgentHistoryTool.init(rawValue:))
+        errorMessage = json["error"] as? String
+        isReported = json["reported"] as? Bool ?? false
+    }
+}
+
+nonisolated struct AgentdModel: Equatable, Sendable, Identifiable {
+    var id: String
+    var name: String
+
+    init?(json: [String: Any]) {
+        guard let id = json["id"] as? String, !id.isEmpty else { return nil }
+        self.id = id
+        name = (json["name"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? id
+    }
+}
+
+/// 哪些操作要先问用户。原始值是协议里的。
+nonisolated enum AgentdApprovalMode: String, CaseIterable, Sendable {
+    case ask
+    case auto
+    case ai
+    case readOnly = "readonly"
+    case fullAccess = "full-access"
 }
 
 /// 一轮的结果。
@@ -124,8 +268,32 @@ nonisolated struct AgentdApproval: Equatable, Sendable, Identifiable {
         case permissions(requested: Data)
         /// 计划写好了，要不要照做。
         case plan
-        /// Agent 问了问题。这里还不能作答，只能跳过。
-        case question
+        /// Agent 问了几个问题，每个选答案（或者自己写）。
+        case question([Question])
+    }
+
+    nonisolated struct Question: Equatable, Sendable, Identifiable {
+        nonisolated struct Option: Equatable, Sendable {
+            var label: String
+            var detail: String?
+        }
+
+        var id: String
+        var header: String?
+        var text: String
+        var options: [Option]
+        var allowsMultiple: Bool
+
+        init?(json: [String: Any]) {
+            guard let text = json["question"] as? String else { return nil }
+            self.text = text
+            id = (json["id"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? text
+            header = (json["header"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+            options = (json["options"] as? [[String: Any]] ?? []).compactMap { option in
+                (option["label"] as? String).map { Option(label: $0, detail: option["description"] as? String) }
+            }
+            allowsMultiple = json["multiSelect"] as? Bool ?? false
+        }
     }
 
     let id: String
@@ -154,8 +322,9 @@ nonisolated struct AgentdApproval: Equatable, Sendable, Identifiable {
         let item = params["itemId"] as? String
         switch request["kind"] as? String {
         case "question":
-            let questions = (params["questions"] as? [[String: Any]] ?? []).compactMap { $0["question"] as? String }
-            self.init(id: id, kind: .question, toolName: "", reason: reason, detail: questions.joined(separator: "\n"))
+            let questions = (params["questions"] as? [[String: Any]] ?? []).compactMap(Question.init(json:))
+            self.init(id: id, kind: .question(questions), toolName: "", reason: reason,
+                      detail: questions.map(\.text).joined(separator: "\n"))
         case "plan_confirmation":
             self.init(id: id, kind: .plan, toolName: "", reason: reason, detail: params["plan"] as? String ?? "")
         default:
@@ -184,7 +353,27 @@ nonisolated struct AgentdApproval: Equatable, Sendable, Identifiable {
             let granted = allow ? (try? JSONSerialization.jsonObject(with: requested)) : nil
             return ["permissions": granted ?? [String: Any](), "scope": "turn"]
         case .question:
-            return ["answers": [String: Any]()]
+            return Self.response(answers: [:])
         }
+    }
+
+    /// 任务要在主会话的目录之外工作，`agentd` 开始前先问的那一次，工具名是这个。
+    static let outsideDirectoryTool = "dispatch_task"
+
+    /// 选的（按选项的先后）加上自己写的；没答的问题不在里面。
+    static func answers(to questions: [Question], selected: [String: Set<String>], written: [String: String]) -> [String: [String]] {
+        var answers: [String: [String]] = [:]
+        for question in questions {
+            var values = question.options.map(\.label).filter { selected[question.id]?.contains($0) == true }
+            let own = (written[question.id] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            if !own.isEmpty { values.append(own) }
+            if !values.isEmpty { answers[question.id] = values }
+        }
+        return answers
+    }
+
+    /// 答提问：问题 ID → 选的（或者写的）答案。空的 = 跳过。
+    static func response(answers: [String: [String]]) -> [String: Any] {
+        ["answers": answers.mapValues { ["answers": $0] }]
     }
 }

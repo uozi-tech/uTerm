@@ -137,8 +137,8 @@ nonisolated enum LocalShellAgent {
     /// 替主程序读剪贴板里的内容（`request` 是 JSON 编码的 `SharePasteboardRead`）。回 `SharePasteboard.pack` 打包的条目；
     /// nil = 没有这些类型，或剪贴板已经换了别的。
     func shareRead(_ request: Data, reply: @escaping @Sendable (Data?) -> Void)
-    /// 仅主程序可调用：经登录 shell（要用户的 `PATH` 与环境）起一个 `Helpers/uterm-agentd`，回接着它标准输入输出的
-    /// socket。那一头关掉（含主程序退出、崩溃）它就取消手上的活、退出，这边不用管它。
+    /// 仅主程序可调用：连上常驻的 `Helpers/uterm-agentd`，没在跑就经登录 shell（要用户的 `PATH` 与环境）拉起来。
+    /// 回一条到它的连接；关掉（含主程序退出、崩溃）不影响它手上的活，闲下来一会儿它自己退出。
     func openAgentd(reply: @escaping @Sendable (FileHandle?, String?) -> Void)
 }
 

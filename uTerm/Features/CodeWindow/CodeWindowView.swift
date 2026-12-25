@@ -259,9 +259,7 @@ private struct CodeWindowChromeBindings: ViewModifier {
             .background(HeldWindowTrackerBinding(tracker: model.local.windowTracker))
             // 关窗前先存旁边文件格里改了没存的，再问还有程序在跑的会话。
             .background(EditorWindowCloseGuardInstaller(models: { [model.ssh.filePreviewModel, model.local.filePreviewModel] }))
-            .background(TerminalWindowCloseGuardInstaller(sessions: { model.sessions }, others: {
-                model.local.tabs.panes.flatMap { $0.payload.codeTab?.chats ?? [] }.map(\.activity)
-            }))
+            .background(TerminalWindowCloseGuardInstaller(sessions: { model.sessions }))
             .background(HostWindowProbe { [weak model] window in
                 model?.hostWindow = window
                 if let windowID, !isCatalog { CodeWindowRouter.shared.update(windowID: windowID.id, window: window) }

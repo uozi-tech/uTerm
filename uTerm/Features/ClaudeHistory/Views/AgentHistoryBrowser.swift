@@ -13,6 +13,18 @@ struct AgentHistoryRunning {
     let onSelect: (UUID) -> Void
     /// 行上的操作（右键菜单、悬停的 ×）。nil = 没有（只能点一下回到它）。
     var actions: AgentHistoryRunActions? = nil
+    /// 一行下面缩进着的：主会话派出的任务。按跑着的会话认，没在跑的按记录的路径认。
+    var children: () -> AgentHistoryRunChildren = { .init() }
+}
+
+/// 主会话派出的任务放在哪一行下面。
+struct AgentHistoryRunChildren {
+    var byRun: [UUID: [AgentHistoryRunRow]] = [:]
+    var byPath: [String: [AgentHistoryRunRow]] = [:]
+
+    func rows(run: UUID?, path: String?) -> [AgentHistoryRunRow] {
+        run.flatMap { byRun[$0] } ?? path.flatMap { byPath[$0] } ?? []
+    }
 }
 
 /// 跑着的会话那一行的操作（右键菜单与悬停的 ×）。
@@ -42,6 +54,10 @@ struct AgentHistoryRunRow: Identifiable {
     var showsRecord = false
     /// 能切到看它的记录（`CodeTabModel.canShowRecord`）：右键菜单里出不出「查看记录」。
     var canShowRecord = false
+    /// 在终端里跑（能移到新标签页）。经 `agentd` 跑的没有终端。
+    var hasTerminal = true
+    /// 派出的任务：缩进显示，行尾写工具与状态。
+    var task: AgentdTask? = nil
 }
 
 /// 一个跑着的会话此刻的状态（规则见 `CodeRunStatus`）。`read` 在显示它的那一小块视图里调：状态变了只重画那一行，
@@ -213,7 +229,7 @@ struct AgentTranscriptPane: View {
     var onOpenPart: (AgentHistorySessionFile) -> Void = { _ in }
 
     @Environment(\.agentHistoryHeaderDivider) private var showsHeaderDivider
-    @Environment(\.agentHistoryChat) private var chat
+    @Environment(\.agentHistoryContinuesInline) private var continuesInline
 
     var body: some View {
         VStack(spacing: 0) {
@@ -257,15 +273,12 @@ struct AgentTranscriptPane: View {
                     .help(String(localized: "这个会话正在这个标签页里运行，回到它的终端",
                                  comment: "Code 标签页：看记录时回到正在跑的那个终端"))
             } else if transcript.subagent == nil {
-                if let chat, chat.isSupported(transcript.file) {
-                    UDButton(title: AgentSessionText.resumeInChat, style: .secondary, systemImage: "bubble.left.and.text.bubble.right") {
-                        chat.resume(transcript.file)
-                    }
-                    .disabled(!canResume)
+                // 下面有输入框的直接说就行，不要这个按钮。
+                if !continuesInline(transcript.file) {
+                    UDButton(title: String(localized: "继续这个会话"), systemImage: "play.fill", action: onResume)
+                        .disabled(!canResume)
+                        .help(AgentHistoryText.resumeHelp(transcript.file.tool, canResume: canResume))
                 }
-                UDButton(title: String(localized: "继续这个会话"), systemImage: "play.fill", action: onResume)
-                    .disabled(!canResume)
-                    .help(AgentHistoryText.resumeHelp(transcript.file.tool, canResume: canResume))
             }
         }
         .padding(.horizontal, 14)
@@ -278,14 +291,8 @@ extension EnvironmentValues {
     /// 会话列表、对话记录顶上那一行下面画不画横线。Code 标签页里不画（侧栏与右边的标题行连成一片）；
     /// 独立的历史会话窗口照旧画。
     @Entry var agentHistoryHeaderDivider = true
-    /// 记录标题行上的「用聊天继续」。nil = 不出。
-    @Entry var agentHistoryChat: AgentHistoryChatAction? = nil
-}
-
-/// 不进终端、在聊天里续接一个会话（只有本机的 Code 给）。
-struct AgentHistoryChatAction {
-    let isSupported: (AgentHistorySessionFile) -> Bool
-    let resume: (AgentHistorySessionFile) -> Void
+    /// 这份记录下面有输入框、直接输入就能续接（本机的 Code）：标题行上不出「继续这个会话」。
+    @Entry var agentHistoryContinuesInline: (AgentHistorySessionFile) -> Bool = { _ in false }
 }
 
 /// 会话列表顶部的尺寸。单独放：列表是泛型（`TopSection`），泛型类型里不能有静态存储属性，外面也不用写泛型参数。

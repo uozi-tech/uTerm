@@ -82,19 +82,24 @@ extension UICatalog {
             UICatalogEntry("Code 窗口/SSH 主机_只有一种工具", source: src, symbol: "CodeTabView", size: size) { stage in
                 try await codeTabRender(stage, .init(fixtures: .init(tools: [.claude])))
             },
-            // 打开了「用聊天运行会话」（实验）：记录标题行上多一个「用聊天继续」，起始页多一个「用聊天开始」。
-            UICatalogEntry("Code 窗口/本机_聊天入口_记录", source: src, symbol: "AgentHistoryChatAction", size: localSize) { stage in
+            // 本机的记录：下面就是输入框，直接说话就能续接；标题行上没有「继续这个会话」。
+            UICatalogEntry("Code 窗口/本机_记录_直接续接", source: chat, symbol: "AgentRecordComposer", size: localSize) { stage in
                 try await localCodeTabRender(stage, .init(chat: .offered))
             },
-            UICatalogEntry("Code 窗口/本机_聊天入口_起始页", source: page, symbol: "CodeTabNewSessionPage", size: localSize) { stage in
-                try await localCodeTabRender(stage, .init(selects: false, chat: .offered))
+            // 主会话派出三个任务：侧栏里缩进在它下面，行尾是工具与状态；右边派活的地方是任务卡，最下面是一个任务的审批。
+            UICatalogEntry("Code 窗口/本机_主会话_任务与审批", source: chat, symbol: "AgentdSessionView", size: localSize, live: true) { stage in
+                try await localCodeTabRender(stage, .init(chat: .tasks))
             },
-            // 续接的聊天：上面是之前的记录，下面这一轮停在审批卡上；侧栏顶上「聊天」一组，点是黄的。
-            UICatalogEntry("Code 窗口/本机_聊天_审批", source: chat, symbol: "AgentdSessionView", size: localSize, live: true) { stage in
-                try await localCodeTabRender(stage, .init(chat: .approval))
+            // 点开一个任务：看得到过程，能说话；顶上能回主会话。
+            UICatalogEntry("Code 窗口/本机_任务", source: chat, symbol: "AgentdSessionView", size: localSize, live: true) { stage in
+                try await localCodeTabRender(stage, .init(chat: .task))
             },
-            // 执行程序中途退出：顶上一条原因和「重新连接」，做到一半的留着。
-            UICatalogEntry("Code 窗口/本机_聊天_断开", source: chat, symbol: "AgentdSessionView", size: localSize, live: true) { stage in
+            // Agent 提问：单选、多选，也能自己写。
+            UICatalogEntry("Code 窗口/本机_会话_提问", source: chat, symbol: "AgentdQuestionCard", size: localSize, live: true) { stage in
+                try await localCodeTabRender(stage, .init(chat: .question))
+            },
+            // 和执行程序断开：顶上一条原因和「重新连接」，做到一半的留着。
+            UICatalogEntry("Code 窗口/本机_会话_断开", source: chat, symbol: "AgentdSessionView", size: localSize, live: true) { stage in
                 try await localCodeTabRender(stage, .init(chat: .disconnected))
             },
             // 什么都没选：右边是「新会话」起始页（目录选择器、几种工具可选、开始）。
@@ -212,45 +217,85 @@ extension UICatalog {
         var consoles: ConsoleCatalogFixture? = nil
         /// 右边显示这个控制台（`consoles` 里的 id）。
         var showsConsole: UUID?
-        /// 打开了聊天的入口（只有本机的 Code 有），执行程序是假的。
+        /// 会话经 `agentd` 跑（只有本机的 Code 有），执行程序是假的。
         var chat: ChatStage?
     }
 
     enum ChatStage {
-        /// 只看入口：记录标题行与起始页上的按钮。
+        /// 还没说话：看着一份记录。
         case offered
-        /// 续接了一个会话，说了一句，停在一张审批卡上。
-        case approval
-        /// 执行程序中途退出。
+        /// 主会话派出了任务，其中一个等审批。
+        case tasks
+        /// 看着其中一个任务。
+        case task
+        /// 停在提问上。
+        case question
+        /// 和执行程序断开。
         case disconnected
     }
 
-    /// 开一个聊天，照着协议演到 `stage` 那一步。
+    /// 接着选中的那份记录说一句，照着协议演到 `stage` 那一步。
     private static func prepareChat(_ code: CodeTabModel, _ stage: ChatStage, defaults: UserDefaults) async {
         let agentd = FakeAgentd()
-        code.chatHost = CodeTabChatHost(isAvailable: { true }, connect: { try agentd.connect() }, isOpenInProcess: { _ in false },
-                                        writers: AgentSessionWriters(), defaults: defaults)
-        guard stage != .offered, let file = code.history?.selectedFile, let chat = await code.resumeInChat(file) else { return }
+        // 「断开」那一张：之后再连也连不上，不然标签页一出来就自己接上了。
+        let host = AgentdHost(writers: AgentSessionWriters(), retryDelays: [], connect: {
+            guard agentd.connections == 0 || stage != .disconnected else { throw AgentdWire.Failure.disconnected }
+            return try agentd.connect()
+        })
+        code.chatHost = CodeTabChatHost(isAvailable: { true }, host: host, isOpenInProcess: { _ in false }, defaults: defaults)
         func settle(_ done: () -> Bool) async {
             for _ in 0..<200 where !done() { try? await Task.sleep(for: .milliseconds(10)) }
         }
-        await settle { chat.phase == .idle }
-        chat.send("把连接池上限调到 20，再跑一遍登录的测试。")
-        agentd.send("turn.updated", data: ["parts": [
-            FakeAgentd.text("先改连接池的上限，再跑测试。", id: "a"),
-            FakeAgentd.tool(["id": "1", "name": "Edit", "status": "completed", "input": ["file_path": "internal/db/pool.go"],
-                             "fileChanges": [["path": "internal/db/pool.go", "diff": "-\tdb.SetMaxOpenConns(5)\n+\tdb.SetMaxOpenConns(20)"]]], id: "b"),
-        ]])
-        await settle { chat.turns.last?.transcript.items.count == 2 }
-        if stage == .disconnected {
-            agentd.disconnect()
-            await settle { chat.isEnded }
-        } else {
-            agentd.send("approval.requested", data: ["approvalId": "a1", "request": [
-                "kind": "approval", "method": "tool/requestApproval",
-                "params": ["tool": "Bash", "details": "go test ./internal/auth/... -run TestLogin"]]])
-            await settle { !chat.approvals.isEmpty }
+        guard stage != .offered, let file = code.history?.selectedFile,
+              await code.continueRecord(file, prompt: "把连接池上限调到 20；慢查询和部署脚本分给别的模型同时看。", model: nil, approvalMode: .auto),
+              let chat = code.chats.first else { return }
+        await settle { agentd.methods.contains("turn.send") }
+        let edit = FakeAgentd.tool(["id": "1", "name": "Edit", "status": "completed", "input": ["file_path": "internal/db/pool.go"],
+                                    "fileChanges": [["path": "internal/db/pool.go", "diff": "-\tdb.SetMaxOpenConns(5)\n+\tdb.SetMaxOpenConns(20)"]]], id: "b")
+        if stage == .question || stage == .disconnected {
+            agentd.send("turn.updated", data: ["parts": [FakeAgentd.text("先改连接池的上限。", id: "a"), edit]])
+            await settle { chat.turns.last?.transcript.items.count == 2 }
+            guard stage == .question else {
+                agentd.disconnect()
+                return await settle { chat.isEnded }
+            }
+            agentd.send("approval.requested", data: ["approvalId": "q", "request": ["kind": "question", "params": ["questions": [
+                ["id": "1", "question": "测试跑哪一套数据库？", "options": [
+                    ["label": "SQLite", "description": "快，和线上不完全一样"], ["label": "Postgres 容器", "description": "和线上一致，要先起容器"]]],
+                ["id": "2", "question": "还要顺便做什么？", "multiSelect": true, "options": [["label": "补索引"], ["label": "更新文档"]]],
+            ]]]])
+            return await settle { !chat.approvals.isEmpty }
         }
+
+        func task(_ id: String, _ title: String, _ status: String, _ more: [String: Any]) -> [String: Any] {
+            FakeAgentd.task(id, session: "t" + id, status: status, more.merging(["title": title, "directory": file.project.directory ?? chat.directory]) { $1 })
+        }
+        let tasks = [
+            task("a1", "查订单列表的慢查询", "running", ["branch": "agent/slow-orders-a1"]),
+            task("b2", "检查部署脚本", "completed", ["provider": "claude", "model": "haiku"]),
+            task("c3", "补登录超时的测试", "queued", ["model": "gpt-6.3-astra"]),
+        ]
+        for item in tasks {
+            let id = item["sessionId"] as! String
+            agentd.send("session.added", session: id, data: FakeAgentd.state(id, provider: item["provider"] as! String, ["task": item]))
+        }
+        agentd.send("turn.updated", data: ["parts": [FakeAgentd.text("连接池我来改，另外两件事和测试分给别的会话。", id: "a"), edit] + tasks.map { item in
+            FakeAgentd.tool(["id": item["taskId"]!, "name": "mcp__agentd_tasks__dispatch_task", "status": "completed",
+                             "output": #"{"taskId":"\#(item["taskId"]!)"}"#], id: "d-\(item["taskId"]!)")
+        }])
+        agentd.send("turn.finished", data: ["status": "completed", "transcript": ["parts": [FakeAgentd.text("连接池我来改，另外两件事和测试分给别的会话。", id: "a"), edit] + tasks.map { item in
+            FakeAgentd.tool(["id": item["taskId"]!, "name": "mcp__agentd_tasks__dispatch_task", "status": "completed",
+                             "output": #"{"taskId":"\#(item["taskId"]!)"}"#], id: "d-\(item["taskId"]!)")
+        }]])
+        agentd.send("turn.started", session: "ta1", turn: "x", data: ["prompt": "订单列表接口很慢。找出原因，给出改法，不要改表结构。"])
+        agentd.send("turn.updated", session: "ta1", turn: "x", data: ["parts": [
+            FakeAgentd.text("`ListOrders` 按 `created_at` 排序，没有索引可用。先看一下执行计划。", id: "a"),
+        ]])
+        agentd.send("approval.requested", session: "ta1", turn: "x", data: ["approvalId": "p", "request": [
+            "kind": "approval", "method": "item/commandExecution/requestApproval",
+            "params": ["command": "psql shop -c 'EXPLAIN ANALYZE SELECT * FROM orders ORDER BY created_at DESC LIMIT 50'"]]])
+        await settle { code.chats.contains { !$0.approvals.isEmpty } && !chat.isBusy }
+        if stage == .task, let running = chat.tasks.first { code.selectChat(running.id) }
     }
 
     /// SSH 主机（prod-web-01）的 Code 窗口。
@@ -296,7 +341,7 @@ extension UICatalog {
         code.recentDirectories = { [UICatalogCodeMode.localHome + "/notes", UICatalogCodeMode.localHome + "/Downloads"] }
         let terminals = await prepare(code, setup, fixtures: fixtures, home: UICatalogCodeMode.localHome)
         if let console = setup.showsConsole { code.selectConsole(console) }
-        code.chatHost = nil // 设置里开没开不影响画廊。
+        code.chatHost = nil // 不碰真的执行程序。
         if let chat = setup.chat { await prepareChat(code, chat, defaults: s.defaults) }
         let view = s.wrap(CodeWindowView(windowID: CodeWindowID(host: .local), catalogModel: window))
         return UICatalogRender(view, after: { _ in

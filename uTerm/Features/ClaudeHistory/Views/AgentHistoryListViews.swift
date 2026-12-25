@@ -507,6 +507,8 @@ struct AgentHistoryRowMenuContent<Extras: View>: View {
     var onRename: (AgentHistorySessionFile) -> Void = { _ in }
     var onDelete: (AgentHistorySessionFile) -> Void = { _ in }
     var onEnd: () -> Void = {}
+    /// 最后那一项叫什么（派出的任务是「取消任务」「从列表移除」）。
+    var endTitle = AgentHistoryText.endSession
     @ViewBuilder var extras: () -> Extras
 
     var body: some View {
@@ -549,7 +551,7 @@ struct AgentHistoryRowMenuContent<Extras: View>: View {
             }
         case .endSession:
             Button(role: .destructive, action: onEnd) {
-                Label(AgentHistoryText.endSession, systemImage: "xmark.circle")
+                Label(endTitle, systemImage: "xmark.circle")
             }
         }
     }

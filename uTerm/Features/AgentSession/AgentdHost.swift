@@ -1,0 +1,214 @@
+import Foundation
+import Observation
+
+/// 这台 Mac 上的 `agentd`：一个常驻进程、一条连接，里面是所有经它跑的会话和它们派出的任务。
+///
+/// App 里只有一份（`shared`），几个 Code 标签页看的是同一批会话。App 退出时会话照旧在 `agentd` 里跑，下次连上再接回来
+/// （`reconcile`）。对话内容只在内存里，历史由编码工具自己写记录。
+@MainActor
+@Observable
+final class AgentdHost {
+    typealias Connect = @MainActor () async throws -> AgentdSocket
+
+    /// 按出现的先后。派出的任务也在里面（`AgentdSession.task` 不为 nil）。
+    private(set) var sessions: [AgentdSession] = []
+    private(set) var models: [AgentHistoryTool: [AgentdModel]] = [:]
+    /// 有会话写了新记录（知道了会话 ID、一轮结束）就加一：历史列表据此重列。
+    private(set) var recordRevision = 0
+
+    /// 知道了一个会话在编码工具里的 ID：记下来，历史列表照样列出它（`AgentChatLedger`）。在这里叫，不靠标签页开着。
+    /// 派出的任务不算：它们在主会话下面。
+    @ObservationIgnored var onNativeSession: @MainActor (String) -> Void = { _ in }
+    @ObservationIgnored let writers: AgentSessionWriters
+    @ObservationIgnored private let connect: Connect
+    /// 断开后隔多久自己重连，一次比一次久；都不行就等用户点。
+    @ObservationIgnored private let retryDelays: [Duration]
+    @ObservationIgnored private var client: AgentdClient?
+    @ObservationIgnored private var connecting: Task<AgentdClient, any Error>?
+    @ObservationIgnored private var retry: Task<Void, Never>?
+    @ObservationIgnored private var loadingModels: Set<AgentHistoryTool> = []
+
+    init(writers: AgentSessionWriters, retryDelays: [Duration] = [.seconds(1), .seconds(3), .seconds(10)],
+         connect: @escaping Connect) {
+        self.writers = writers
+        self.retryDelays = retryDelays
+        self.connect = connect
+    }
+
+    // MARK: 会话
+
+    func makeSession(tool: AgentHistoryTool, directory: String, title: String? = nil, resuming: String? = nil,
+                     paging: (any AgentTranscriptPaging)? = nil) -> AgentdSession {
+        let session = AgentdSession(host: self, tool: tool, directory: directory, title: title, resuming: resuming, paging: paging)
+        sessions.append(session)
+        return session
+    }
+
+    func session(_ id: UUID) -> AgentdSession? { sessions.first { $0.id == id } }
+
+    /// 一个主会话派出的任务。`agentd` 重启过的按主会话自己的会话 ID 认。
+    func tasks(of parent: AgentdSession) -> [AgentdSession] {
+        sessions.filter { child in
+            guard let task = child.task else { return false }
+            if let remoteID = parent.remoteID, task.parentSessionID == remoteID { return true }
+            return parent.nativeSessionID.map { task.wasDispatched(by: $0, tool: parent.tool) } ?? false
+        }
+    }
+
+    /// 结束一个会话：停下正在跑的一轮，从 `agentd` 里放掉。它的记录留在历史里。任务没做完的是取消，做完了的是从列表里拿掉。
+    func close(_ session: AgentdSession) {
+        if let task = session.task, !task.status.isFinished { return session.cancel() }
+        remove(session)
+        guard let remoteID = session.remoteID, let client else { return }
+        let isBusy = session.isBusy
+        Task {
+            // 正在跑的先停下，`agentd` 收完尾才放得掉。
+            if isBusy { _ = try? await client.request("turn.cancel", ["sessionId": remoteID]) }
+            for _ in 0..<50 {
+                do {
+                    try await client.request("session.close", ["sessionId": remoteID])
+                    return
+                } catch AgentdWire.Failure.rejected { try? await Task.sleep(for: .milliseconds(100)) } catch { return }
+            }
+        }
+    }
+
+    private func remove(_ session: AgentdSession) {
+        sessions.removeAll { $0 === session }
+        writers.release(chat: session.id)
+        session.wasRemoved()
+    }
+
+    // MARK: 模型
+
+    /// 读一种工具能用的模型。读过就不再读；读不到不报错，选择器里只有「默认」。
+    func loadModels(for tool: AgentHistoryTool) async {
+        guard models[tool] == nil, loadingModels.insert(tool).inserted else { return }
+        defer { loadingModels.remove(tool) }
+        guard let reply = try? await connected().request("models.list", ["provider": tool.rawValue]) else { return }
+        models[tool] = reply.models
+    }
+
+    // MARK: 连接
+
+    /// 连上（没连着的话），把 `agentd` 里已有的会话接回来。打开 Code 标签页时调。
+    func start() async { _ = try? await connected() }
+
+    /// 用户点了「重新连接」。
+    func reconnect() async {
+        retry?.cancel()
+        do { _ = try await connected() } catch { markDisconnected(error) }
+    }
+
+    func connected() async throws -> AgentdClient {
+        if let client { return client }
+        if let connecting { return try await connecting.value }
+        let task = Task { try await open() }
+        connecting = task
+        defer { connecting = nil }
+        return try await task.value
+    }
+
+    private func open() async throws -> AgentdClient {
+        let client = AgentdClient(socket: try await connect())
+        // 列表的答复之后，事件一条不漏地接着来；接回来之前到的先攒着。
+        var early: [AgentdWire.Message]? = []
+        client.onMessage = { [weak self] message in
+            if early != nil { early?.append(message) } else { self?.receive(message) }
+        }
+        client.onEnd = { [weak self, weak client] failure in
+            guard let self, let client, self.client === client else { return }
+            self.client = nil
+            self.markDisconnected(failure)
+            self.retryLater()
+        }
+        try await client.waitUntilReady()
+        let list = try await client.request("session.list").sessions
+        var states: [AgentdSessionState] = []
+        for state in list {
+            // 有过一轮的再取一次完整的：列表里不带对话内容。取的这一会儿里被关掉了就算了。
+            guard state.turn != nil else { states.append(state); continue }
+            do {
+                states += try await client.request("session.get", ["sessionId": state.id]).sessions
+            } catch AgentdWire.Failure.rejected {}
+        }
+        self.client = client
+        reconcile(states)
+        let missed = early ?? []
+        early = nil
+        // 快照里已经有的再来一遍也不碍事：每条都是当时的完整样子。
+        for message in missed { receive(message) }
+        return client
+    }
+
+    /// 照 `agentd` 说的对一遍：它有的接上，这里没有的加进来；它没有的（重启过）下次说话时再续接。
+    private func reconcile(_ states: [AgentdSessionState]) {
+        for state in states {
+            attach(state, to: sessions.first { $0.remoteID == state.id } ?? add(state))
+        }
+        let known = Set(states.map(\.id))
+        for session in sessions where session.remoteID.map({ !known.contains($0) }) ?? session.isEnded {
+            if session.task != nil { remove(session) } else { session.wasForgotten() }
+        }
+    }
+
+    private func attach(_ state: AgentdSessionState, to session: AgentdSession) {
+        session.attach(state)
+        if state.task == nil, let native = state.nativeSessionID { onNativeSession(native) }
+    }
+
+    private func add(_ state: AgentdSessionState) -> AgentdSession {
+        let session = AgentdSession(host: self, state: state)
+        sessions.append(session)
+        return session
+    }
+
+    private func markDisconnected(_ error: any Error) {
+        for session in sessions where session.remoteID != nil { session.wasDisconnected(AgentSessionText.message(for: error)) }
+    }
+
+    private func retryLater() {
+        // 没有连着的会话就不急：下次用到再连。
+        guard sessions.contains(where: { $0.remoteID != nil }) else { return }
+        retry?.cancel()
+        retry = Task { [weak self, retryDelays] in
+            for delay in retryDelays {
+                guard (try? await Task.sleep(for: delay)) != nil, let self else { return }
+                if (try? await self.connected()) != nil { return }
+            }
+        }
+    }
+
+    // MARK: 消息
+
+    private func receive(_ message: AgentdWire.Message) {
+        if case .sessionAdded(let state) = message.event {
+            // 自己开的会话由答复接上，这里只会是别处开的和派出的任务。
+            if !sessions.contains(where: { $0.remoteID == state.id }) { attach(state, to: add(state)) }
+            return
+        }
+        guard let session = sessions.first(where: { $0.remoteID == message.sessionID }) else { return }
+        switch message.event {
+        case .sessionClosed:
+            remove(session)
+        case .opened(let native):
+            // 新会话的 ID 是刚生成的，不会有别人占着。
+            _ = writers.claim(.init(tool: session.tool, sessionID: native.lowercased()), for: session.id)
+            session.receive(message)
+            if session.task == nil { onNativeSession(native) }
+            recordRevision += 1
+        case .finished:
+            session.receive(message)
+            recordRevision += 1
+        default:
+            session.receive(message)
+        }
+    }
+}
+
+extension AgentdTask {
+    /// 是不是这个会话派出的（`sessionID` 是编码工具的会话 ID）。
+    nonisolated func wasDispatched(by sessionID: String, tool: AgentHistoryTool) -> Bool {
+        parentTool == tool && parentNativeSessionID?.lowercased() == sessionID.lowercased()
+    }
+}

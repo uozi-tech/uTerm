@@ -731,9 +731,10 @@ nonisolated final class ShellAgentServer: NSObject, NSXPCListenerDelegate, Local
         }
     }
 
-    /// 登录 shell 的启动文件可能往标准输出写东西，会混进协议里：shell 自己的三个标准流都接 `/dev/null`，socket 放在
-    /// 3 号，换成 `agentd` 的那一刻才接到它的标准输入输出上。路径走环境变量，不拼进命令。
-    private static let agentdCommand = #"exec /bin/sh -c 'exec "$UTERM_AGENTD" <&3 >&3 3>&-'"#
+    /// 路径都走环境变量，不拼进命令。没有连接、也没有在跑的活 10 分钟后它自己退出，下次拉起的就是当时包里的那一份。
+    private static let agentdCommand = #"exec "$UTERM_AGENTD" --socket "$UTERM_AGENTD_DIR/agentd.sock" --data "$UTERM_AGENTD_DIR" --idle-exit 10m"#
+    /// 用户的 shell 启动文件可能很慢。
+    private static let agentdWaitSeconds: TimeInterval = 20
 
     func openAgentd(reply: @escaping @Sendable (FileHandle?, String?) -> Void) {
         guard isCurrentConnectionMainApp() else {
@@ -744,18 +745,17 @@ nonisolated final class ShellAgentServer: NSObject, NSXPCListenerDelegate, Local
         queue.async {
             do {
                 let agentd = try self.helper("uterm-agentd")
-                var pair: [Int32] = [-1, -1]
-                guard socketpair(AF_UNIX, SOCK_STREAM, 0, &pair) == 0 else { throw AgentError(String(localized: "建控制通道失败")) }
-                _ = fcntl(pair[0], F_SETFD, FD_CLOEXEC)
-                _ = fcntl(pair[1], F_SETFD, FD_CLOEXEC)
-                let appEnd = FileHandle(fileDescriptor: pair[0], closeOnDealloc: true)
-                defer { close(pair[1]) }
+                let directory = NSHomeDirectory() + "/Library/Application Support/uTerm/agentd"
+                try FileManager.default.createDirectory(atPath: directory, withIntermediateDirectories: true,
+                                                        attributes: [.posixPermissions: 0o700])
+                if let running = self.connect(directory: directory, name: "agentd.sock") { return reply(running, nil) }
                 let shell = Self.loginShell()
                 let pid = try Self.spawnDetached(
                     executable: shell, arguments: ["-" + (shell as NSString).lastPathComponent, "-c", Self.agentdCommand],
-                    environment: Self.environment(shell: shell) + ["UTERM_AGENTD=\(agentd)"], controlFD: pair[1])
+                    environment: Self.environment(shell: shell) + ["UTERM_AGENTD=\(agentd)", "UTERM_AGENTD_DIR=\(directory)"],
+                    logPath: directory + "/agentd.log")
                 self.log.info("起 agentd pid=\(pid)")
-                reply(appEnd, nil)
+                self.awaitAgentd(in: directory, until: Date().addingTimeInterval(Self.agentdWaitSeconds), reply: reply)
             } catch {
                 self.log.error("起 agentd 失败：\(error.localizedDescription, privacy: .public)")
                 reply(nil, error.localizedDescription)
@@ -763,9 +763,18 @@ nonisolated final class ShellAgentServer: NSObject, NSXPCListenerDelegate, Local
         }
     }
 
-    /// 脱离这个服务的进程组起一个程序，三个标准流接 `/dev/null`，只把 `controlFD` 带过去（在 `childControlFD` 号）。
-    private static func spawnDetached(executable: String, arguments: [String], environment: [String],
-                                      controlFD: Int32) throws -> pid_t {
+    /// 等它开始监听。一次只占 `queue` 一下：登录 shell 可能要好几秒，这期间别的会话照常开。
+    private func awaitAgentd(in directory: String, until deadline: Date, reply: @escaping @Sendable (FileHandle?, String?) -> Void) {
+        if let connected = connect(directory: directory, name: "agentd.sock") { return reply(connected, nil) }
+        guard Date() < deadline else {
+            log.error("等 agentd 就绪超时")
+            return reply(nil, String(localized: "执行程序没有启动，详情见 \(directory)/agentd.log"))
+        }
+        queue.asyncAfter(deadline: .now() + 0.03) { self.awaitAgentd(in: directory, until: deadline, reply: reply) }
+    }
+
+    /// 脱离这个服务的进程组起一个程序，输出进 `logPath`。
+    private static func spawnDetached(executable: String, arguments: [String], environment: [String], logPath: String) throws -> pid_t {
         var attributes: posix_spawnattr_t?
         posix_spawnattr_init(&attributes)
         defer { posix_spawnattr_destroy(&attributes) }
@@ -775,8 +784,8 @@ nonisolated final class ShellAgentServer: NSObject, NSXPCListenerDelegate, Local
         defer { posix_spawn_file_actions_destroy(&actions) }
         posix_spawn_file_actions_addopen(&actions, 0, "/dev/null", O_RDONLY, 0)
         posix_spawn_file_actions_addopen(&actions, 1, "/dev/null", O_WRONLY, 0)
-        posix_spawn_file_actions_addopen(&actions, 2, "/dev/null", O_WRONLY, 0)
-        posix_spawn_file_actions_adddup2(&actions, controlFD, childControlFD)
+        // 只留这一次的：它很少写，不攒着。
+        posix_spawn_file_actions_addopen(&actions, 2, logPath, O_WRONLY | O_CREAT | O_TRUNC, 0o600)
         let cArguments = arguments.map { strdup($0) } + [nil]
         let cEnvironment = environment.map { strdup($0) } + [nil]
         defer {

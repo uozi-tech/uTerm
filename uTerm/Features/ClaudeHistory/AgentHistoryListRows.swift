@@ -37,11 +37,16 @@ nonisolated enum AgentHistoryListRow<Run: Identifiable>: Identifiable where Run.
 nonisolated extension AgentHistoryListing {
     /// 按画出来的顺序拍平：最顶上跑着的会话、（要的话）置顶落点锚，再一组一组：组标题（`showsHeader`）、展开着的组里
     /// 最上面那几个跑着的会话与组里的记录。收起的组只有组标题。
+    /// `children`：一行下面跟着的（主会话派出的任务），紧接在它后面。
     static func rows<Run: Identifiable>(groups: [AgentHistoryGroup], placement: AgentHistoryRunPlacement<Run>,
                                         tool: (Run) -> AgentHistoryTool, collapsed: Set<String>,
-                                        isMultiTool: Bool, pinDropAnchor: Bool = false) -> [AgentHistoryListRow<Run>]
+                                        isMultiTool: Bool, pinDropAnchor: Bool = false,
+                                        children: (_ run: Run?, _ path: String?) -> [Run] = { _, _ in [] }) -> [AgentHistoryListRow<Run>]
     where Run.ID == UUID {
-        var rows: [AgentHistoryListRow<Run>] = placement.top.map { .run($0, showsTool: isMultiTool) }
+        func family(_ run: Run, showsTool: Bool) -> [AgentHistoryListRow<Run>] {
+            [.run(run, showsTool: showsTool)] + children(run, nil).map { .run($0, showsTool: true) }
+        }
+        var rows = placement.top.flatMap { family($0, showsTool: isMultiTool) }
         if pinDropAnchor { rows.append(.pinDropAnchor) }
         for group in groups {
             let isCollapsed = collapsed.contains(group.id)
@@ -50,10 +55,13 @@ nonisolated extension AgentHistoryListing {
             let showsTool = group.mixesTools
             for run in placement.leading(in: group) {
                 let runTool = tool(run)
-                rows.append(.run(run, showsTool: showsTool || group.files.contains { $0.tool != runTool }))
+                rows += family(run, showsTool: showsTool || group.files.contains { $0.tool != runTool })
             }
             let inPinned = group.kind == .pinned
-            for file in group.files { rows.append(.file(file, inPinned: inPinned, showsTool: showsTool)) }
+            for file in group.files {
+                rows.append(.file(file, inPinned: inPinned, showsTool: showsTool))
+                rows += children(placement.inList[file.path], file.path).map { .run($0, showsTool: true) }
+            }
         }
         return rows
     }

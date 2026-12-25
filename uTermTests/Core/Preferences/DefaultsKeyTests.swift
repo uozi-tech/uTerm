@@ -48,7 +48,6 @@ final class DefaultsKeyTests: XCTestCase {
         (DefaultsKey.agentHistoryGrouping, "agentHistory.grouping"),
         (DefaultsKey.agentHistoryShownTools, "agentHistory.shownTools"),
         (DefaultsKey.codeNewSessionTool, "code.newSessionTool"),
-        (DefaultsKey.codeChatEnabled, "code.chatEnabled"),
         (DefaultsKey.codeChatSessions, "code.chatSessions"),
         (DefaultsKey.agentHistoryPinnedSessions, "agentHistory.pinnedSessions"),
         (DefaultsKey.agentHistoryPinnedSessionsModified, "agentHistory.pinnedSessionsModified"),

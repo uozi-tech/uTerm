@@ -19,7 +19,7 @@ final class FakeAgentd {
         requests.last { $0["method"] as? String == method }?["params"] as? [String: Any]
     }
 
-    /// 给 `AgentdSession` 的那一头。
+    /// 给 `AgentdHost` 的那一头。
     func connect(ready: Bool = true) throws -> AgentdSocket {
         var pair: [Int32] = [-1, -1]
         guard socketpair(AF_UNIX, SOCK_STREAM, 0, &pair) == 0 else { throw POSIXError(.EIO) }
@@ -39,15 +39,36 @@ final class FakeAgentd {
         return AgentdSocket(FileHandle(fileDescriptor: pair[0], closeOnDealloc: true))
     }
 
+    /// 它手上已有的会话（`session.list` / `session.get` 答的）。
+    var states: [[String: Any]] = []
+    var models: [[String: Any]] = []
+    private var opened = 0
+
     private func received(_ line: Data) {
         guard let request = try? JSONSerialization.jsonObject(with: line) as? [String: Any] else { return }
         requests.append(request)
-        if answersRequests { send("response", requestID: request["id"] as? String) }
+        guard answersRequests else { return }
+        let id = request["id"] as? String, params = request["params"] as? [String: Any] ?? [:]
+        let session = params["sessionId"] as? String
+        switch request["method"] as? String {
+        case "session.list":
+            send("response", requestID: id, data: ["sessions": states])
+        case "session.get":
+            send("response", session: session ?? "", requestID: id, data: states.first { $0["sessionId"] as? String == session })
+        case "models.list":
+            send("response", requestID: id, data: ["models": models])
+        case "session.new", "session.resume":
+            opened += 1
+            send("response", session: "s\(opened)", requestID: id)
+        default:
+            send("response", session: session ?? "s1", requestID: id)
+        }
     }
 
-    func send(_ type: String, requestID: String? = nil, data: [String: Any]? = nil, skipping: Int = 0, version: Int = 1) {
+    func send(_ type: String, session: String = "s1", turn: String = "t1", requestID: String? = nil, data: [String: Any]? = nil,
+              skipping: Int = 0, version: Int = 1) {
         sequence += 1 + skipping
-        var message: [String: Any] = ["protocolVersion": version, "seq": sequence, "type": type, "sessionId": "s1", "turnId": "t1"]
+        var message: [String: Any] = ["protocolVersion": version, "seq": sequence, "type": type, "sessionId": session, "turnId": turn]
         if let requestID { message["requestId"] = requestID }
         if let data { message["data"] = data }
         sendRaw(try! JSONSerialization.data(withJSONObject: message))
@@ -55,6 +76,15 @@ final class FakeAgentd {
 
     func sendRaw(_ line: Data) { socket?.send(line) }
     func disconnect() { socket?.close() }
+
+    static func task(_ id: String, session: String, status: String, parent: String = "s1", _ more: [String: Any] = [:]) -> [String: Any] {
+        ["taskId": id, "title": "任务 \(id)", "status": status, "provider": "codex", "model": "gpt-6.3-astra", "directory": "/srv/shop",
+         "sessionId": session, "parentSessionId": parent, "parentProvider": "claude", "reported": false].merging(more) { $1 }
+    }
+
+    static func state(_ id: String, provider: String = "claude", _ more: [String: Any] = [:]) -> [String: Any] {
+        ["sessionId": id, "provider": provider, "directory": "/srv/shop", "approvalMode": "ask"].merging(more) { $1 }
+    }
 
     static func text(_ text: String, id: String = "p1") -> [String: Any] { ["id": id, "type": "text", "text": text] }
 

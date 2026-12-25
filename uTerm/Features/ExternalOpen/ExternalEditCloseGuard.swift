@@ -126,8 +126,6 @@ final class WindowCloseProxy: NSObject, NSWindowDelegate {
     nonisolated(unsafe) private weak var original: NSWindowDelegate?
     var coordinators: () -> [ExternalOpenCoordinator] = { [] }
     var terminalSessions: () -> [TerminalSession] = { [] }
-    /// 不是终端、关窗也会中断的（Code 里的聊天）。
-    var otherActivities: () -> [TerminalActivity] = { [] }
     /// 窗口里的编辑器（预览区、终端区的文件标签）：改了没存的先存（`EditorCloseGuard`）。
     var editors: () -> [FilePreviewModel] = { [] }
     /// 默认弹框、走网络，单测里换掉。
@@ -220,11 +218,10 @@ final class WindowCloseProxy: NSObject, NSWindowDelegate {
             return false
         case .notStarted:
             let sessions = terminalSessions()
-            let others = otherActivities()
-            guard !sessions.isEmpty || others.contains(where: { $0 != .idle }) else { return true }
+            guard !sessions.isEmpty else { return true }
             terminalCheck = .probing
             Task { @MainActor in
-                let approved = await TerminalCloseGuard.confirmClosingWindow(window, sessions: sessions, others: others)
+                let approved = await TerminalCloseGuard.confirmClosingWindow(window, sessions: sessions)
                 terminalCheck = approved ? .approved : .notStarted
                 if approved { window.performClose(nil) }
             }

@@ -1,34 +1,39 @@
 import Foundation
 
-/// Code 里的聊天怎么开。只有本机的 Code 有：Agent 由包里的 `agentd` 跑着，经沙盒外的辅助程序拉起。
+/// Code 标签页里不进终端的会话怎么跑：由常驻的 `agentd` 跑着（`AgentdHost`），几个标签页看的是同一批。只有本机的 Code 有。
 struct CodeTabChatHost {
-    /// 能用聊天跑的编码工具。
+    /// 能这样跑的编码工具。
     static let tools: Set<AgentHistoryTool> = [.claude, .codex]
 
-    /// 此刻能不能开（设置里打开了、包里带着执行程序）。每次现问：设置随时会改。
+    /// 包里带着执行程序。
     var isAvailable: @MainActor () -> Bool
-    /// 起一个执行程序，接上它。
-    var connect: AgentdSession.Connect
+    var host: AgentdHost
     /// 这台 Mac 上有没有别的编码工具进程正开着这个会话。
     var isOpenInProcess: @MainActor (_ sessionID: String) async -> Bool
-    var writers: AgentSessionWriters = .shared
-    /// 聊过的会话记在哪（测试换成一次性的）。
+    /// 跑过的会话记在哪（测试换成一次性的）。
     var defaults: UserDefaults = .standard
+
+    @MainActor private static let sharedHost: AgentdHost = {
+        let host = AgentdHost(writers: .shared, connect: { AgentdSocket(try await LocalShellService.shared.client.openAgentd()) })
+        host.onNativeSession = { AgentChatLedger.record($0) }
+        return host
+    }()
 
     @MainActor static var live: CodeTabChatHost {
         CodeTabChatHost(
-            isAvailable: { AgentdHelper.isBundled && UserDefaults.standard.bool(forKey: DefaultsKey.codeChatEnabled) },
-            connect: { AgentdSocket(try await LocalShellService.shared.client.openAgentd()) },
+            // 测试宿主里不碰真的：它和正式版用同一个数据目录。
+            isAvailable: { AgentdHelper.isBundled && !TestHostEnvironment.isActive },
+            host: sharedHost,
             isOpenInProcess: { sessionID in
                 guard let command = AgentSessionWriters.processCheckCommand(sessionID: sessionID) else { return false }
-                // 没找到时管道最后的 `head` 也是成功退出。查不了（辅助程序连不上）时聊天自己也起不来，会报那边的错。
+                // 没找到时管道最后的 `head` 也是成功退出。查不了（辅助程序连不上）时会话自己也起不来，会报那边的错。
                 let found = try? await RemoteMacFileProvider.localShellAgent().exec(command)
                 return found?.isEmpty == false
             })
     }
 }
 
-/// 包里的执行程序。构建时没给就没有（见 `docs/agent-session.md`），那时聊天的入口都不出现。
+/// 包里的执行程序。构建时没给就没有（见 `docs/agent-session.md`），那时照旧在终端里跑。
 nonisolated enum AgentdHelper {
     static let executable = "uterm-agentd"
 
@@ -37,106 +42,205 @@ nonisolated enum AgentdHelper {
 }
 
 extension CodeTabModel {
-    var canChat: Bool { chatHost?.isAvailable() == true }
+    /// 这个标签页的会话由谁跑；不支持、包里没带执行程序为 nil。
+    private var agentd: AgentdHost? {
+        guard let chatHost, chatHost.isAvailable() else { return nil }
+        return chatHost.host
+    }
 
-    /// 起始页「用聊天开始」。
+    func canChat(with tool: AgentHistoryTool) -> Bool { agentd != nil && CodeTabChatHost.tools.contains(tool) }
+
+    /// 经 `agentd` 跑的全部会话，含派出的任务。
+    var chats: [AgentdSession] { agentd?.sessions ?? [] }
+
+    func chat(_ id: UUID) -> AgentdSession? { chats.first { $0.id == id } }
+
+    /// 侧栏里自己占一行的：主会话、普通会话，和找不到主会话的任务（主会话的记录删掉了、还没列到）。
+    var topLevelChats: [AgentdSession] {
+        let chats = chats
+        let placed = Set(chats.filter { $0.task == nil }.flatMap(\.tasks).map(\.id))
+        return chats.filter { chat in
+            guard let task = chat.task else { return true }
+            return !placed.contains(chat.id) && parentRecord(of: task) == nil
+        }
+    }
+
+    var busyChatCount: Int { chats.reduce(0) { $0 + ($1.isBusy ? 1 : 0) } }
+
+    // MARK: 记录
+
+    /// 这个会话的记录（历史列表里那一份）。
+    func record(of chat: AgentdSession) -> AgentHistorySessionFile? {
+        chat.nativeSessionID.flatMap { history?.file(tool: chat.tool, sessionID: $0) }
+    }
+
+    /// 派出这个任务的会话的记录。
+    func parentRecord(of task: AgentdTask) -> AgentHistorySessionFile? {
+        guard let tool = task.parentTool, let id = task.parentNativeSessionID else { return nil }
+        return history?.file(tool: tool, sessionID: id)
+    }
+
+    /// 跑着的会话的记录：很久没动过也留在列表里。
+    var activeRecordPaths: Set<String> {
+        Set(runs.compactMap(\.path) + topLevelChats.compactMap { record(of: $0)?.path })
+    }
+
+    /// 派出的任务自己的会话 ID：它们在主会话下面，不在历史里另占一行。
+    var taskSessionIDs: Set<String> {
+        let topLevel = Set(topLevelChats.map(\.id))
+        return Set(chats.filter { $0.task != nil && !topLevel.contains($0.id) }.compactMap(\.nativeSessionID))
+    }
+
+    /// 记录里的名字（编码工具起的、用户改的）优先，没有才用第一句话。
+    func title(of chat: AgentdSession) -> String {
+        if chat.task == nil, let file = record(of: chat), let title = history?.metadata[file.path]?.title { return title }
+        return chat.title ?? AgentHistoryText.newSession
+    }
+
+    /// 从 `agentd` 接回来的会话第一次显示时，把之前的记录读出来。
+    func prepareRecord(of chat: AgentdSession) async {
+        if chat.nativeSessionID != nil, record(of: chat) == nil { await refreshList() }
+        chat.provideRecord { [weak self] in
+            guard let self, let file = self.record(of: chat) else { return nil }
+            return self.history?.source.transcript(for: file)
+        }
+        await chat.readRecord()
+    }
+
+    /// 有会话写了新记录就变（视图据此叫 `chatRecordsChanged`）。
+    var chatRecordRevision: Int { agentd?.recordRevision ?? 0 }
+
+    func chatRecordsChanged() async {
+        syncChatListing()
+        await refreshList()
+    }
+
+    /// 经 `agentd` 跑过的会话在历史列表里照样列出来（见 `AgentChatLedger`）。
+    func syncChatListing() {
+        guard let chatHost else { return }
+        let ids = AgentChatLedger.sessionIDs(in: chatHost.defaults)
+        connection?.listedSessionIDs = ids
+        history?.listedSessionIDs = ids
+    }
+
+    // MARK: 新开、续接
+
+    /// 打开标签页时连上 `agentd`：上次留着的会话、任务随之出现在侧栏里。
+    func connectChats() async { await agentd?.start() }
+
+    func reconnectChats() async { await agentd?.reconnect() }
+
+    func models(for tool: AgentHistoryTool) -> [AgentdModel] { agentd?.models[tool] ?? [] }
+
+    func loadModels(for tool: AgentHistoryTool) async { await agentd?.loadModels(for: tool) }
+
+    /// 起始页「开始」。说第一句话时才真的起。
     @discardableResult
-    func startChat(tool: AgentHistoryTool, in directory: String, model: String? = nil) -> AgentdSession? {
-        guard canChat, let chatHost else { return nil }
+    func startChat(tool: AgentHistoryTool, in directory: String) -> AgentdSession? {
+        guard canChat(with: tool), let agentd else { return nil }
         chooseNewSessionDirectory(directory)
-        let chat = AgentdSession(tool: tool, directory: directory, model: model, writers: chatHost.writers,
-                                 onNativeSession: { [weak self] in self?.chatDidOpen($0) }, connect: chatHost.connect)
-        show(chat)
+        let chat = agentd.makeSession(tool: tool, directory: directory)
+        selectChat(chat.id)
         return chat
     }
 
-    /// 记录标题行上的「用聊天继续」。会话正被别处写着就不开，给一句说明；已经有聊天开着它就回到那个聊天。
-    @discardableResult
-    func resumeInChat(_ file: AgentHistorySessionFile, model: String? = nil) async -> AgentdSession? {
-        guard canChat, let chatHost, let history, let directory = history.resumeCommand(for: file)?.directory else { return nil }
-        let pin = AgentHistoryPinKey(file)
-        let key = AgentSessionWriters.Key(pin)
-        guard !preparingChats.contains(key) else { return nil }
-        if isHeldByChat(pin) { return nil }
+    /// 这份记录下面放不放输入框：能续接，又没有终端正跑着它。
+    func continuesInline(_ file: AgentHistorySessionFile) -> Bool {
+        canChat(with: file.tool) && run(for: file.path) == nil && history?.resumeCommand(for: file) != nil
+    }
 
-        let chat = AgentdSession(tool: file.tool, directory: directory,
-                                 title: AgentHistoryText.sessionTitle(file, metadata: history.metadata[file.path]),
-                                 model: model, resuming: file.sessionID, paging: history.source.transcript(for: file),
-                                 writers: chatHost.writers,
-                                 onNativeSession: { [weak self] in self?.chatDidOpen($0) }, connect: chatHost.connect)
-        // 先占住再核对：核对的这一会儿里，终端那边也开不了它。
-        guard chatHost.writers.claim(key, for: chat.id) else { return nil }
-        preparingChats.insert(key)
-        let busy = await isWrittenElsewhere(key, file: file, host: chatHost, history: history)
-        preparingChats.remove(key)
-        guard !busy else {
-            chatHost.writers.release(chat: chat.id)
-            notice = AgentSessionText.busyInTerminal
-            return nil
+    /// 在记录下面的输入框里说了一句：接着这个会话往下聊。会话正被别处写着就不发，给一句说明，返回 false（留着输入框里的字）。
+    func continueRecord(_ file: AgentHistorySessionFile, prompt: String, model: String?, approvalMode: AgentdApprovalMode) async -> Bool {
+        guard let chatHost, let agentd, let history, canChat(with: file.tool),
+              let directory = history.resumeCommand(for: file)?.directory else { return false }
+        let key = AgentSessionWriters.Key(AgentHistoryPinKey(file))
+        if let chat = agentd.writers.chat(holding: key).flatMap(agentd.session) {
+            // 已经在跑着（从搜索结果点到了它的记录）：就在那里说。
+            guard chat.send(prompt) else {
+                selectChat(chat.id)
+                return false
+            }
+            selectChat(chat.id)
+            return true
         }
-        show(chat)
-        return chat
+        guard preparingChats.insert(key).inserted else { return false }
+        defer { preparingChats.remove(key) }
+        // 先占住再核对：核对的这一会儿里，终端那边也开不了它。
+        let holder = UUID()
+        guard agentd.writers.claim(key, for: holder) else { return false }
+        let isBusy = await isWrittenElsewhere(key, file: file, host: chatHost, history: history)
+        agentd.writers.release(chat: holder)
+        guard !isBusy else {
+            notice = AgentSessionText.busyInTerminal
+            return false
+        }
+        let chat = agentd.makeSession(tool: file.tool, directory: directory,
+                                      title: AgentHistoryText.sessionTitle(file, metadata: history.metadata[file.path]),
+                                      resuming: file.sessionID, paging: history.source.transcript(for: file))
+        _ = agentd.writers.claim(key, for: chat.id)
+        chat.model = model
+        chat.approvalMode = approvalMode
+        // 先把之前的记录读出来再换过去：不闪一下空白。
+        await chat.readRecord()
+        chat.send(prompt)
+        if history.selectedFile?.path == file.path { selectChat(chat.id) }
+        return true
     }
 
     private func isWrittenElsewhere(_ key: AgentSessionWriters.Key, file: AgentHistorySessionFile, host: CodeTabChatHost,
                                     history: AgentHistoryModel) async -> Bool {
         if runs.contains(where: { !$0.isEnded && ($0.path == file.path || $0.key.map(AgentSessionWriters.Key.init) == key) })
-            || host.writers.isTerminalWriting(key) { return true }
+            || host.host.writers.isTerminalWriting(key) { return true }
         // Claude Code 自己登记着在跑的会话（控制台、别的终端 App 里的也在）；Codex 没有，看进程的参数。
         await history.refreshLiveSessions()
         if history.liveSessions.contains(where: { $0.key == key }) { return true }
         return await host.isOpenInProcess(file.sessionID)
     }
 
-    /// 这个会话有聊天开着：终端里不能再继续它。是这里的聊天就切过去，是别处的给一句说明。
+    /// 这个会话正由 `agentd` 跑着：终端里不能再继续它，切到它那里，说一句。
     func isHeldByChat(_ key: AgentHistoryPinKey) -> Bool {
-        guard let chatHost, let holder = chatHost.writers.chat(holding: .init(key)) else { return false }
-        if chats.contains(where: { $0.id == holder }) {
-            selectChat(holder)
-        } else {
-            notice = AgentSessionText.busyInChat
-        }
+        guard let agentd, let holder = agentd.writers.chat(holding: .init(key)) else { return false }
+        if chat(holder) != nil { selectChat(holder) }
+        notice = AgentSessionText.busyElsewhere
         return true
     }
 
-    private func show(_ chat: AgentdSession) {
-        chats.append(chat)
-        selectChat(chat.id)
-        Task { await chat.start() }
+    // MARK: 选择、结束
+
+    /// 点了侧栏里一个跑着的会话：终端里的，或者经 `agentd` 跑的。
+    func selectSession(_ id: UUID) {
+        if chat(id) != nil { selectChat(id) } else { selectRun(id) }
     }
 
     func selectChat(_ id: UUID) {
+        guard selectedChatID != id else { return }
         showNewSessionPage() // 别的选中都清掉。
         selectedChatID = id
     }
 
-    /// 结束一个聊天：执行程序退出，侧栏里它那一行拿掉。有记录的右边换成它的记录。
+    /// 离开了一个什么都没说过的新会话：不在侧栏里留着。
+    func dropBlankChat(_ id: UUID) {
+        if let chat = chat(id), chat.isBlank { agentd?.close(chat) }
+    }
+
+    /// 结束一个会话（派出的任务是取消、移除）。有记录的右边换成它的记录。
     func endChat(_ id: UUID) {
-        guard let index = chats.firstIndex(where: { $0.id == id }) else { return }
-        let chat = chats.remove(at: index)
-        chat.close()
+        guard let agentd, let chat = chat(id) else { return }
         let wasSelected = selectedChatID == id
-        if wasSelected { selectedChatID = nil }
-        Task { [weak self] in
-            await self?.refreshList()
-            guard let self, wasSelected, detail == .empty, let native = chat.nativeSessionID,
-                  let file = history?.file(tool: chat.tool, sessionID: native) else { return }
-            history?.select(file)
-        }
+        let record = chat.task == nil ? record(of: chat) : nil
+        agentd.close(chat)
+        guard wasSelected, self.chat(id) == nil else { return }
+        selectedChatID = nil
+        if let record { history?.select(record) }
     }
+}
 
-    private func chatDidOpen(_ sessionID: String) {
-        guard let chatHost else { return }
-        AgentChatLedger.record(sessionID, in: chatHost.defaults)
-        syncChatListing()
-    }
-
-    /// 聊过的会话在历史列表里照样列出来（见 `AgentChatLedger`）。
-    func syncChatListing() {
-        guard let chatHost else { return }
-        let ids = AgentChatLedger.sessionIDs(in: chatHost.defaults)
-        connection?.listedSessionIDs = ids
-        history?.listedSessionIDs = ids
+extension AgentdSession {
+    /// 侧栏那一行上的状态，和终端里跑的同一套标记。
+    var runStatus: CodeRunStatus {
+        let isBlocked = !approvals.isEmpty
+        let state: ProgramState = isBlocked ? .blocked : isBusy ? .working : turns.last?.note?.isError == true ? .error : .idle
+        return .program(ProgramStatusRecord(state: state, kind: isBlocked ? .permission : nil))
     }
 }
 

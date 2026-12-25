@@ -56,16 +56,6 @@ struct CodeTabNewSessionPage: View {
                     .frame(width: Self.formWidth)
                     .padding(.top, 8)
             }
-            if code.canChat, let tool, CodeTabChatHost.tools.contains(tool) {
-                UDButton(title: AgentSessionText.startInChat, style: .secondary, fillsWidth: true) {
-                    guard let directory else { return }
-                    storedTool = tool.rawValue
-                    code.startChat(tool: tool, in: directory)
-                }
-                .disabled(directory == nil)
-                .frame(width: Self.formWidth)
-                .padding(.top, 8)
-            }
             // 本机的 Code 标签页：也能在这里开一个控制台（常驻的 Claude，聊天与审批），和新会话同在「＋」后面。
             if code.allowsConsoles {
                 Button { code.newConsole() } label: {

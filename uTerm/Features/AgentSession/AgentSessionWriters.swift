@@ -1,6 +1,6 @@
 import Foundation
 
-/// 同一个会话同一时刻只能有一边在写：Code 里的聊天（`AgentdSession`），或者终端里的编码工具。两边各写各的会把同一份
+/// 同一个会话同一时刻只能有一边在写：经 `agentd` 跑的（`AgentdSession`），或者终端里的编码工具。两边各写各的会把同一份
 /// 记录写岔。App 里只有一份（只管这台 Mac 上的会话）。
 @MainActor
 final class AgentSessionWriters {
@@ -14,7 +14,7 @@ final class AgentSessionWriters {
 
     private struct WeakTerminal { weak var terminal: (any CodeTabTerminalActivity)? }
 
-    /// 聊天占住一个会话。已经被别的聊天占着时为 false。
+    /// 占住一个会话。已经被别的占着时为 false。
     func claim(_ key: Key, for chat: UUID) -> Bool {
         if let holder = chats[key], holder != chat { return false }
         chats[key] = chat
@@ -51,7 +51,7 @@ protocol CodeTabTerminalActivity: AnyObject {
     var codeCommandHasEnded: Bool { get }
 }
 
-/// 在 Code 里聊过的会话。编码工具把这样的会话记成「程序调用的」，历史列表本来不列；记下它们的 ID，列表照样列出来，
+/// 在 Code 里经 `agentd` 跑过的会话。编码工具把这样的会话记成「程序调用的」，历史列表本来不列；记下它们的 ID，列表照样列出来，
 /// 退出之后还能接着聊。只存本机，不存标题与内容。
 @MainActor
 enum AgentChatLedger {

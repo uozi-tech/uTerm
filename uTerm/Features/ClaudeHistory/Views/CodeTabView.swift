@@ -34,6 +34,7 @@ struct CodeTabView<Terminal: View>: View {
             // 侧栏、终端、对话记录顶上那一行下面都不画横线（同 iOS 的 Code 标签页）。
             .environment(\.agentHistoryHeaderDivider, false)
             .task { await code.open(makeConnection) }
+            .task { await code.connectChats() }
     }
 
     @ViewBuilder private var content: some View {
@@ -108,7 +109,7 @@ private struct CodeTabBrowser<Terminal: View>: View {
                     ColumnResizer(width: Bindable(code).sidebarWidth,
                                   range: AgentHistoryBrowser.sidebarRange.lowerBound...upper, sign: 1)
                 } else {
-                    CodeTabRail(runningCount: code.runningCount) {
+                    CodeTabRail(runningCount: code.runningCount + code.busyChatCount) {
                         if compact { code.sidebarOverlayShown = true } else { code.sidebarHidden = false }
                     }
                     Rectangle().fill(UD.border).frame(width: 1)
@@ -149,10 +150,14 @@ private struct CodeTabBrowser<Terminal: View>: View {
                 }
             }
         }
-        // 控制台自己的会话不在历史列表里重复出现（控制台在侧栏顶上单独一组）。
-        .onChange(of: consoles?.sessionIDs ?? [], initial: true) { _, ids in history.hiddenSessionIDs = ids }
+        // 控制台自己的会话不在历史列表里重复出现（控制台在侧栏顶上单独一组）；派出的任务在主会话下面。
+        .onChange(of: (consoles?.sessionIDs ?? []).union(code.taskSessionIDs), initial: true) { _, ids in
+            history.hiddenSessionIDs = ids
+        }
+        .onChange(of: code.selectedChatID) { left, _ in if let left { code.dropBlankChat(left) } }
+        .onChange(of: code.chatRecordRevision) { _, _ in Task { await code.chatRecordsChanged() } }
         // 跑着的会话已对上记录但因活跃时间较早落出当前分页窗口时，按真实时间保底留在列表里（不掉进 `leading` 强行提到第一）。
-        .onChange(of: Set(code.runs.compactMap(\.path)), initial: true) { _, paths in history.activeRunPaths = paths }
+        .onChange(of: code.activeRecordPaths, initial: true) { _, paths in history.activeRunPaths = paths }
         // 看着控制台、跑着的会话的终端时，侧栏底部的「上下文」是那个会话的（记录不一定开着；同 iOS）。
         .modifier(CodeContextSync(code: code, history: history, consoles: consoles))
     }
@@ -168,23 +173,14 @@ private struct CodeTabBrowser<Terminal: View>: View {
             // 「＋」不直接开：右边换成起始页，在那里选目录和工具。
             newSession: AgentHistoryNewSession(presenting: { code.showNewSessionPage() }),
             reveal: code.reveal,
-            running: AgentHistoryRunning(rows: {
-                let selected = code.displayedRun?.id
-                let showsRecord = code.detail == .transcript
-                return code.runs.map { run in
-                    AgentHistoryRunRow(
-                        id: run.id, title: code.title(of: run), tool: run.tool, directory: run.directory,
-                        isSelected: run.id == selected, path: run.path,
-                        status: AgentHistoryRunStatus { run.status },
-                        showsRecord: showsRecord && run.id == selected,
-                        canShowRecord: code.canShowRecord(run))
-                }
-            }, onSelect: { id in
-                code.selectRun(id)
+            running: AgentHistoryRunning(rows: { runRows }, onSelect: { id in
+                code.selectSession(id)
                 code.sidebarOverlayShown = false
             }, actions: onEndRun.map { end in
                 AgentHistoryRunActions(
-                    end: end,
+                    end: { id in
+                        if code.chat(id) != nil { TerminalCloseGuard.requestEndChat(id, in: code) } else { end(id) }
+                    },
                     showRecord: { id in
                         code.showRecord(of: id)
                         code.sidebarOverlayShown = false
@@ -194,17 +190,54 @@ private struct CodeTabBrowser<Terminal: View>: View {
                         code.sidebarOverlayShown = false
                     },
                     moveToTab: onMoveToTab)
-            }),
+            }, children: { taskRows }),
             onCollapse: onCollapse,
             onResume: { code.resume($0) },
             // 有控制台才出这一组；新建在「＋」起始页与「≡」菜单里（不在这一组上再放一个「＋」）。
             topSection: {
-                if !code.chats.isEmpty { AgentdSidebarSection(code: code) }
                 if let consoles, !consoles.store.profiles.isEmpty {
                     ConsoleCodeSidebarSection(consoles: consoles, code: code)
                 }
             },
             onNewConsole: consoles == nil ? nil : { code.newConsole() })
+    }
+
+    /// 跑着的会话：终端里的，和经 `agentd` 跑的（主会话、普通会话；派出的任务在它们下面，见 `taskRows`）。
+    private var runRows: [AgentHistoryRunRow] {
+        let selected = code.displayedRun?.id
+        let showsRecord = code.detail == .transcript
+        let terminals = code.runs.map { run in
+            AgentHistoryRunRow(
+                id: run.id, title: code.title(of: run), tool: run.tool, directory: run.directory,
+                isSelected: run.id == selected, path: run.path,
+                status: AgentHistoryRunStatus { run.status },
+                showsRecord: showsRecord && run.id == selected,
+                canShowRecord: code.canShowRecord(run))
+        }
+        return terminals + code.topLevelChats.map { chatRow($0) }
+    }
+
+    private func chatRow(_ chat: AgentdSession) -> AgentHistoryRunRow {
+        AgentHistoryRunRow(
+            id: chat.id, title: code.title(of: chat), tool: chat.tool,
+            // 任务按派活时的目录归到项目里，不按 worktree 的位置。
+            directory: chat.task?.directory ?? chat.directory,
+            isSelected: code.selectedChatID == chat.id, path: chat.task == nil ? code.record(of: chat)?.path : nil,
+            status: AgentHistoryRunStatus { chat.runStatus }, hasTerminal: false, task: chat.task)
+    }
+
+    /// 派出的任务放在主会话那一行下面；主会话没在 `agentd` 里的（重启过），放在它的记录下面。
+    private var taskRows: AgentHistoryRunChildren {
+        var children = AgentHistoryRunChildren()
+        for chat in code.chats {
+            guard let task = chat.task else { continue }
+            if let parent = code.chats.first(where: { $0.task == nil && $0.tasks.contains { $0 === chat } }) {
+                children.byRun[parent.id, default: []].append(chatRow(chat))
+            } else if let path = code.parentRecord(of: task)?.path {
+                children.byPath[path, default: []].append(chatRow(chat))
+            }
+        }
+        return children
     }
 
     // MARK: 右边
@@ -216,9 +249,15 @@ private struct CodeTabBrowser<Terminal: View>: View {
             CodeTabNewSessionPage(code: code, history: history)
         case .transcript:
             // 看着一个仍在跑的会话的记录：不另加一条，记录标题行上「继续这个会话」换成「返回终端」。
-            AgentHistoryTranscriptStack(history: history, onResume: { file in code.resume(file) },
-                                        isRunning: { code.run(for: $0.path) != nil })
-                .environment(\.agentHistoryChat, chatAction)
+            VStack(spacing: 0) {
+                AgentHistoryTranscriptStack(history: history, onResume: { file in code.resume(file) },
+                                            isRunning: { code.run(for: $0.path) != nil })
+                    .environment(\.agentHistoryContinuesInline, code.continuesInline)
+                // 直接输入就能续接。看着子代理的记录时没有（那是只读的）。
+                if let file = history.selectedFile, history.subagentStack.isEmpty, code.continuesInline(file) {
+                    AgentRecordComposer(code: code, file: file).id(file.path)
+                }
+            }
         case .console(let id):
             if let consoles, let profile = consoles.store.profile(id), let hub = consoles.runtime.hub(for: id) {
                 ConsoleDetailView(profile: profile, hub: hub, store: consoles.store, runtime: consoles.runtime,
@@ -229,7 +268,8 @@ private struct CodeTabBrowser<Terminal: View>: View {
             }
         case .chat(let id):
             if let chat = code.chats.first(where: { $0.id == id }) {
-                AgentdSessionView(session: chat, onEnd: { TerminalCloseGuard.requestEndChat(id, in: code) }).id(id)
+                AgentdSessionView(session: chat, code: code, onEnd: { TerminalCloseGuard.requestEndChat(id, in: code) }).id(id)
+                    .task { await code.prepareRecord(of: chat) }
             } else {
                 CodeTabNewSessionPage(code: code, history: history)
             }
@@ -244,13 +284,6 @@ private struct CodeTabBrowser<Terminal: View>: View {
                 }
             }
         }
-    }
-
-    /// 记录标题行上的「用聊天继续」；这个标签页不能开聊天时为 nil。
-    private var chatAction: AgentHistoryChatAction? {
-        guard code.canChat else { return nil }
-        return AgentHistoryChatAction(isSupported: { CodeTabChatHost.tools.contains($0.tool) },
-                                      resume: { file in Task { await code.resumeInChat(file) } })
     }
 
     /// 跑着的会话的终端顶上那一条：工具标记、标题，右端一个「⋯」菜单（移到新标签页、结束会话）。

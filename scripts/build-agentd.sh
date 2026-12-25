@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# 准备 Code 聊天用的执行程序 agentd（可选），放到 build/agentd/uterm-agentd；之后照常构建，App 会带上它并一起签名。
-# 源码不在本仓库里，二进制也不进版本库；没跑过这个脚本时 App 照常能构建，只是没有聊天入口。
+# 准备 Code 会话用的执行程序 agentd（可选），放到 build/agentd/uterm-agentd；之后照常构建，App 会带上它并一起签名。
+# 源码不在本仓库里，二进制也不进版本库；没跑过这个脚本时 App 照常能构建，会话在终端里跑。
 #
 #   scripts/build-agentd.sh --source <agent-core 源码目录>   # 现编，需要 Go
 #   scripts/build-agentd.sh --binary <编好的 agentd>

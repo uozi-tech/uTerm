@@ -1,72 +1,100 @@
 import XCTest
 @testable import uTerm
 
-/// 一个聊天从连上到结束：真的 socket、真的客户端，另一头是假的 `agentd`（`FakeAgentd`）。
+/// 会话从说第一句话到断线重连、派出任务：真的 socket、真的客户端，另一头是假的 `agentd`（`FakeAgentd`）。
 @MainActor
 final class AgentdSessionTests: XCTestCase {
     private let agentd = FakeAgentd()
     private let writers = AgentSessionWriters()
-    private var opened: [String] = []
 
-    private func makeSession(resuming: String? = nil, paging: (any AgentTranscriptPaging)? = nil) -> AgentdSession {
-        AgentdSession(tool: .claude, directory: "/tmp", model: "haiku", resuming: resuming, paging: paging, writers: writers,
-                      onNativeSession: { [unowned self] in opened.append($0) },
-                      connect: { [agentd] in try agentd.connect() })
+    /// 会话不留着它的 `AgentdHost`（App 里那份一直在），用例自己拿着。
+    private var hosts: [AgentdHost] = []
+
+    private func makeHost(retryDelays: [Duration] = []) -> AgentdHost {
+        let host = AgentdHost(writers: writers, retryDelays: retryDelays, connect: { [agentd] in try agentd.connect() })
+        hosts.append(host)
+        return host
     }
 
     private func startTurn(_ session: AgentdSession, _ prompt: String = "写个文件") async {
-        await session.start()
-        XCTAssertEqual(session.phase, .idle)
+        let sent = agentd.methods.filter { $0 == "turn.send" }.count
         XCTAssertTrue(session.send(prompt))
-        await waitFor("发话的请求") { self.agentd.methods.contains("turn.send") }
+        await waitFor("发话的请求") { self.agentd.methods.filter { $0 == "turn.send" }.count == sent + 1 }
     }
 
-    private func finish(_ status: String, parts: [[String: Any]] = [], error: String? = nil) {
+    private func finish(_ status: String, session: String = "s1", turn: String = "t1", parts: [[String: Any]] = [], error: String? = nil) {
         var data: [String: Any] = ["status": status, "transcript": ["parts": parts]]
         if let error { data["error"] = ["code": "x", "message": error] }
-        agentd.send("turn.finished", data: data)
+        agentd.send("turn.finished", session: session, turn: turn, data: data)
     }
 
     private func texts(_ session: AgentdSession) -> [String] {
         AgentdSessionFeed(session: session).items.map { item in
-            if case .slot(let id) = item.kind { return "[\(id)]" }
-            return item.plainText
+            guard case .slot(let id) = item.kind else { return item.plainText }
+            switch AgentdSessionFeed.Slot(id: id) {
+            case .approval(let owner, let id): return "[审批 \(owner == session.id ? "" : "任务 ")\(id)]"
+            case .task(let id): return "[任务 \(id)]"
+            case .thinking: return "[思考中]"
+            case nil: return "?"
+            }
         }
     }
 
+    private var report: String { AgentdReport.notice(id: "").plainText }
+
+    // MARK: 一轮
+
     func testNewSessionStreamsAndFinishes() async {
-        let session = makeSession()
+        let host = makeHost()
+        let session = host.makeSession(tool: .claude, directory: "/tmp")
+        XCTAssertEqual(agentd.connections, 0, "说话之前什么都不起")
+        session.model = "haiku"
+        session.approvalMode = .auto
         await startTurn(session)
         let params = agentd.params("session.new")
         XCTAssertEqual(params?["provider"] as? String, "claude")
-        XCTAssertEqual(params?["approvalMode"] as? String, "ask", "默认每件事都问")
+        XCTAssertEqual(params?["approvalMode"] as? String, "auto")
         XCTAssertEqual(params?["model"] as? String, "haiku")
+        XCTAssertEqual(params?["dispatch"] as? Bool, true, "能派任务")
         XCTAssertNil(params?["nativeSessionId"])
-        XCTAssertEqual(texts(session), ["写个文件", "[chat-thinking]"])
+        XCTAssertEqual(texts(session), ["写个文件", "[思考中]"])
         XCTAssertFalse(session.send("再来"), "一轮没完不能再发")
 
         agentd.send("session.opened", data: ["nativeSessionId": "ABC", "resumed": false])
         agentd.send("turn.updated", data: ["parts": [FakeAgentd.text("好")]])
         agentd.send("turn.updated", data: ["parts": [FakeAgentd.text("好的")]])
-        await waitFor("流式的字") { self.texts(session) == ["写个文件", "好的", "[chat-thinking]"] }
-        XCTAssertEqual(opened, ["ABC"])
+        await waitFor("流式的字") { self.texts(session) == ["写个文件", "好的", "[思考中]"] }
+        XCTAssertEqual(host.recordRevision, 1)
         XCTAssertEqual(writers.chat(holding: .init(tool: .claude, sessionID: "abc")), session.id, "知道 ID 之后就占住")
 
         finish("completed", parts: [FakeAgentd.text("好的，写完了")])
         await waitFor("这一轮结束") { session.phase == .idle }
         XCTAssertEqual(texts(session), ["写个文件", "好的，写完了"])
-        XCTAssertTrue(session.send("谢谢"))
+
+        // 换模型、换审批方式，从下一句起生效。
+        session.model = nil
+        session.approvalMode = .readOnly
+        await startTurn(session, "谢谢")
+        XCTAssertEqual(agentd.params("turn.send")?["model"] as? String, "")
+        XCTAssertEqual(agentd.params("turn.send")?["approvalMode"] as? String, "readonly")
+        XCTAssertEqual(agentd.methods.filter { $0 == "session.new" }.count, 1)
+    }
+
+    func testDefaultsToAskingEveryTime() async {
+        let session = makeHost().makeSession(tool: .codex, directory: "/tmp")
+        await startTurn(session)
+        XCTAssertEqual(agentd.params("session.new")?["approvalMode"] as? String, "ask")
     }
 
     func testApprovalIsAnsweredOnce() async throws {
-        let session = makeSession()
+        let session = makeHost().makeSession(tool: .codex, directory: "/tmp")
         await startTurn(session)
         agentd.send("turn.updated", data: ["parts": [FakeAgentd.tool(["id": "exec-1", "name": "File changes", "status": "running",
                                                                       "command": "/tmp/hello.txt"])]])
         agentd.send("approval.requested", data: ["approvalId": "a1", "request": [
             "kind": "approval", "method": "item/fileChange/requestApproval", "params": ["itemId": "exec-1"]]])
         await waitFor("审批卡") { session.approvals.count == 1 }
-        XCTAssertEqual(texts(session).last, "[chat-approval:a1]", "等用户时不显示「思考中」")
+        XCTAssertEqual(texts(session).last, "[审批 a1]", "等用户时不显示「思考中」")
         XCTAssertEqual(session.detail(of: session.approvals[0]), "/tmp/hello.txt", "请求里没写路径，从工具调用里找")
 
         session.answer("a1", allow: true)
@@ -79,7 +107,7 @@ final class AgentdSessionTests: XCTestCase {
 
     /// 输出到一半停下：已经出来的字留着，审批收掉，能接着说。
     func testCancelKeepsPartialOutput() async {
-        let session = makeSession()
+        let session = makeHost().makeSession(tool: .claude, directory: "/tmp")
         await startTurn(session)
         agentd.send("turn.updated", data: ["parts": [FakeAgentd.text("第一段")]])
         agentd.send("approval.requested", data: ["approvalId": "a1", "request": ["kind": "approval", "params": [:]]])
@@ -96,7 +124,7 @@ final class AgentdSessionTests: XCTestCase {
     }
 
     func testFailedAndRejectedTurnsCanContinue() async {
-        let session = makeSession()
+        let session = makeHost().makeSession(tool: .claude, directory: "/tmp")
         await startTurn(session)
         finish("failed", error: "额度用完了")
         await waitFor("出错") { session.phase == .idle }
@@ -110,43 +138,80 @@ final class AgentdSessionTests: XCTestCase {
         XCTAssertEqual(texts(session).last, "不行")
     }
 
-    // MARK: 断开
+    func testFailureToStartIsExplainedAndCanBeRetried() async {
+        var fails = true
+        let host = AgentdHost(writers: writers, retryDelays: [], connect: { [agentd] in
+            if fails { throw LocalShellError.openFailed("没有") }
+            return try agentd.connect()
+        })
+        let session = host.makeSession(tool: .claude, directory: "/tmp")
+        XCTAssertTrue(session.send("在吗"))
+        await waitFor("没起来") { session.phase == .idle }
+        XCTAssertEqual(session.turns.last?.note?.isError, true)
+        fails = false
+        await startTurn(session, "再来")
+    }
 
-    /// 执行程序中途没了：说清楚这一轮没完成，放开会话；重连接着同一个会话。
-    func testDisconnectReleasesAndReconnectResumes() async {
-        let session = makeSession()
+    // MARK: 断线重连
+
+    /// 连接断了，那一轮在 `agentd` 里接着跑：自己重连，快照、审批接回来，不重复显示。
+    func testReconnectPicksUpTheRunningTurn() async {
+        let host = makeHost(retryDelays: [.milliseconds(20)])
+        let session = host.makeSession(tool: .claude, directory: "/tmp")
         await startTurn(session)
         agentd.send("session.opened", data: ["nativeSessionId": "abc", "resumed": false])
         agentd.send("turn.updated", data: ["parts": [FakeAgentd.text("一半")]])
         await waitFor("一半的字") { self.texts(session).contains("一半") }
+        agentd.states = [FakeAgentd.state("s1", ["nativeSessionId": "abc", "turn": [
+            "turnId": "t1", "status": "running", "prompt": "写个文件", "transcript": ["parts": [FakeAgentd.text("一半，又写了些")]],
+            "approvals": [["approvalId": "a9", "request": ["kind": "approval", "params": ["tool": "Bash"]]]],
+        ]])]
+        agentd.disconnect()
+        await waitFor("断开") { session.isEnded }
+        XCTAssertFalse(session.send("还在吗"))
+        await waitFor("接回来") { session.phase == .running }
+        XCTAssertEqual(texts(session), ["写个文件", "一半，又写了些", "[审批 a9]"])
+        finish("completed", parts: [FakeAgentd.text("都写完了")])
+        await waitFor("结束") { session.phase == .idle }
+        XCTAssertEqual(texts(session), ["写个文件", "都写完了"])
+        XCTAssertEqual(host.sessions.count, 1)
+        XCTAssertEqual(agentd.connections, 2)
+    }
+
+    /// `agentd` 自己没了：说清楚这一轮没完成；再说话时按会话 ID 续接。
+    func testRestartedDaemonResumesOnTheNextMessage() async {
+        let host = makeHost(retryDelays: [.milliseconds(20)])
+        let session = host.makeSession(tool: .claude, directory: "/tmp")
+        await startTurn(session)
+        agentd.send("session.opened", data: ["nativeSessionId": "abc", "resumed": false])
+        await waitFor("知道 ID") { session.nativeSessionID == "abc" }
+        agentd.disconnect()
+        await waitFor("断开") { session.isEnded }
+        await waitFor("连上了新的") { session.phase == .idle }
+        XCTAssertEqual(texts(session), ["写个文件", AgentSessionText.interrupted])
+        await startTurn(session, "接着写")
+        XCTAssertEqual(agentd.params("session.resume")?["nativeSessionId"] as? String, "abc")
+    }
+
+    func testReconnectButtonAfterGivingUp() async {
+        let host = makeHost()
+        let session = host.makeSession(tool: .claude, directory: "/tmp")
+        await startTurn(session)
         agentd.disconnect()
         await waitFor("断开") { session.isEnded }
         guard case .ended(let reason?) = session.phase else { return XCTFail("要有原因") }
         XCTAssertFalse(reason.isEmpty)
-        XCTAssertEqual(texts(session), ["写个文件", "一半", AgentSessionText.interrupted])
-        XCTAssertFalse(session.send("还在吗"))
-        let key = AgentSessionWriters.Key(tool: .claude, sessionID: "abc")
-        XCTAssertNil(writers.chat(holding: key))
-
-        await session.reconnect()
+        await host.reconnect()
         XCTAssertEqual(session.phase, .idle)
-        XCTAssertEqual(agentd.params("session.resume")?["nativeSessionId"] as? String, "abc")
-        XCTAssertEqual(writers.chat(holding: key), session.id)
-
-        // 断开期间别处占住了它：不能再连。
-        agentd.disconnect()
-        await waitFor("又断开") { session.isEnded }
-        XCTAssertTrue(writers.claim(key, for: UUID()))
-        await session.reconnect()
-        XCTAssertEqual(session.phase, .ended(AgentSessionText.busyInChat))
-        XCTAssertEqual(agentd.connections, 2)
     }
 
-    func testProtocolProblemsEndTheSession() async {
+    func testProtocolProblemsDisconnect() async {
         for problem in ["gap", "version", "garbage"] {
             let agentd = FakeAgentd()
-            let session = AgentdSession(tool: .codex, directory: "/tmp", writers: writers, connect: { try agentd.connect() })
-            await session.start()
+            let host = AgentdHost(writers: writers, retryDelays: [], connect: { try agentd.connect() })
+            let session = host.makeSession(tool: .codex, directory: "/tmp")
+            session.send("在吗")
+            await waitFor("发话") { agentd.methods.contains("turn.send") }
             switch problem {
             case "gap": agentd.send("turn.updated", data: [:], skipping: 1)
             case "version": agentd.send("turn.updated", data: [:], version: 2)
@@ -157,39 +222,134 @@ final class AgentdSessionTests: XCTestCase {
         }
     }
 
-    func testConnectFailureAndClose() async {
-        let failing = AgentdSession(tool: .claude, directory: "/tmp", writers: writers,
-                                    connect: { throw LocalShellError.openFailed("没有") })
-        await failing.start()
-        XCTAssertTrue(failing.isEnded)
-
-        let session = makeSession()
-        await startTurn(session)
-        session.close()
-        XCTAssertEqual(session.phase, .ended(nil))
-        await waitFor("执行程序那头也断了") { self.agentd.isDisconnected }
+    /// 重开 App：`agentd` 里的会话、任务接回来，几处同时要连也只连一次。
+    func testOpensWithTheSessionsTheDaemonKept() async {
+        agentd.states = [
+            FakeAgentd.state("s1", ["nativeSessionId": "abc", "model": "opus", "turn": [
+                "turnId": "t1", "status": "completed", "prompt": "查一下", "transcript": ["parts": [FakeAgentd.text("查完了")]]]]),
+            FakeAgentd.state("s2", provider: "codex", ["task": FakeAgentd.task("x1", session: "s2", status: "interrupted")]),
+        ]
+        let host = makeHost()
+        async let first: Void = host.start()
+        async let second: Void = host.start()
+        _ = await (first, second)
+        XCTAssertEqual(agentd.connections, 1)
+        XCTAssertEqual(host.sessions.map(\.tool), [.claude, .codex])
+        let main = host.sessions[0]
+        XCTAssertEqual(main.model, "opus")
+        XCTAssertEqual(texts(main), ["查一下", "查完了", "[任务 x1]"])
+        XCTAssertEqual(host.tasks(of: main).map(\.title), ["任务 x1"])
+        XCTAssertNotNil(writers.chat(holding: .init(tool: .claude, sessionID: "abc")))
     }
 
-    // MARK: 续接
+    // MARK: 之前的记录
 
     private actor Pages: AgentTranscriptPaging {
-        var pages = [["早"], ["旧问", "旧答"]]
+        var pages: [[AgentTranscriptItem]]
+        init(_ pages: [[AgentTranscriptItem]] = [["早"], ["旧问", "旧答"]].map { $0.map { .init(id: $0, kind: .assistantText($0)) } }) {
+            self.pages = pages
+        }
         func loadPrevious() async throws -> (items: [AgentTranscriptItem], reachedStart: Bool) {
-            let page = pages.popLast() ?? []
-            return (page.map { AgentTranscriptItem(id: $0, kind: .assistantText($0)) }, pages.isEmpty)
+            (pages.popLast() ?? [], pages.isEmpty)
         }
         func loadNewer() async throws -> AgentTranscriptGrowth { .unchanged }
     }
 
     func testResumeShowsEarlierRecordFirst() async {
-        let session = makeSession(resuming: "abc", paging: Pages())
+        let session = makeHost().makeSession(tool: .claude, directory: "/tmp", resuming: "abc", paging: Pages())
         await startTurn(session, "接着")
         XCTAssertEqual(agentd.params("session.resume")?["nativeSessionId"] as? String, "abc")
         let feed = AgentdSessionFeed(session: session)
-        XCTAssertEqual(texts(session), ["旧问", "旧答", "接着", "[chat-thinking]"])
+        XCTAssertEqual(texts(session), ["旧问", "旧答", "接着", "[思考中]"])
         XCTAssertFalse(feed.reachedStart)
         await feed.loadEarlier()
-        XCTAssertEqual(texts(session), ["早", "旧问", "旧答", "接着", "[chat-thinking]"])
+        XCTAssertEqual(texts(session), ["早", "旧问", "旧答", "接着", "[思考中]"])
         XCTAssertTrue(feed.reachedStart)
+    }
+
+    /// 接回来的那一轮，记录里已经写了一部分：从用户说那句话的地方截掉，不显示两遍；说过的同一句更早的话留着。
+    func testAttachedTurnIsNotShownTwice() async {
+        agentd.states = [FakeAgentd.state("s1", ["nativeSessionId": "abc", "turn": [
+            "turnId": "t1", "status": "running", "prompt": "继续", "transcript": ["parts": [FakeAgentd.text("新的回答")]]]])]
+        let host = makeHost()
+        await host.start()
+        let session = host.sessions[0]
+        func item(_ id: String, _ kind: AgentTranscriptItem.Kind) -> AgentTranscriptItem { .init(id: id, kind: kind) }
+        session.provideRecord {
+            Pages([[item("1", .userText("继续")), item("2", .assistantText("旧的回答")), item("3", .userText("继续"))],
+                   [item("4", .assistantText("新的"))]])
+        }
+        await session.readRecord()
+        XCTAssertEqual(texts(session), ["继续", "旧的回答", "继续", "新的回答", "[思考中]"])
+        XCTAssertTrue(session.reachedStart)
+    }
+
+    // MARK: 派出的任务
+
+    func testTasksShowInTheirMainSession() async throws {
+        let host = makeHost()
+        let main = host.makeSession(tool: .claude, directory: "/srv/shop")
+        await startTurn(main, "分头查")
+        agentd.send("session.added", session: "s2", data: FakeAgentd.state("s2", provider: "codex", [
+            "task": FakeAgentd.task("68a6", session: "s2", status: "queued")]))
+        let dispatched = [FakeAgentd.text("派出去"), FakeAgentd.tool([
+            "id": "c1", "name": "mcp__agentd_tasks__dispatch_task", "status": "completed", "output": #"{"taskId":"68a6"}"#], id: "p3")]
+        agentd.send("turn.updated", data: ["parts": dispatched])
+        await waitFor("任务卡在派活的地方") { self.texts(main) == ["分头查", "派出去", "[任务 68a6]", "[思考中]"] }
+        let task = try XCTUnwrap(host.tasks(of: main).first)
+        XCTAssertEqual(task.tool, .codex)
+
+        // 任务的审批出现在主会话里，答复发给任务。
+        agentd.send("task.updated", session: "s2", data: FakeAgentd.task("68a6", session: "s2", status: "running", ["branch": "agent/x", "worktree": "/w"]))
+        agentd.send("turn.started", session: "s2", turn: "t2", data: ["prompt": "查慢查询"])
+        agentd.send("approval.requested", session: "s2", turn: "t2", data: ["approvalId": "b1", "request": ["kind": "approval", "params": ["tool": "Bash"]]])
+        await waitFor("任务的审批") { self.texts(main).contains("[审批 任务 b1]") }
+        XCTAssertEqual(main.approvals, [], "不是主会话自己的")
+        XCTAssertEqual(task.directory, "/w")
+        task.answer("b1", allow: true)
+        await waitFor("答复") { self.agentd.params("approval.respond")?["sessionId"] as? String == "s2" }
+
+        // 任务正忙时也能说话，排在后面。
+        XCTAssertTrue(task.send("顺便看看索引"))
+        XCTAssertEqual(texts(task), ["查慢查询", "顺便看看索引", "[思考中]"])
+        await waitFor("发给任务") { self.agentd.params("turn.send")?["sessionId"] as? String == "s2" }
+        XCTAssertNil(agentd.params("turn.send")?["approvalMode"], "任务的审批方式不能改")
+        finish("completed", session: "s2", turn: "t2", parts: [FakeAgentd.text("慢在没有索引")])
+        agentd.send("turn.started", session: "s2", turn: "t3", data: ["prompt": "顺便看看索引"])
+        await waitFor("接着跑") { self.texts(task) == ["查慢查询", "慢在没有索引", "顺便看看索引", "[思考中]"] }
+
+        // 结果送回主会话：不当成用户说的。
+        finish("completed", parts: dispatched)
+        agentd.send("turn.started", turn: "t4", data: ["prompt": "[agentd task report: …]", "origin": "tasks"])
+        agentd.send("turn.updated", turn: "t4", data: ["parts": [FakeAgentd.text("加个索引就好")]])
+        await waitFor("主会话接着答") { self.texts(main).suffix(3) == [self.report, "加个索引就好", "[思考中]"] }
+    }
+
+    func testEndingSessionsAndTasks() async {
+        agentd.states = [
+            FakeAgentd.state("s1", ["nativeSessionId": "abc"]),
+            FakeAgentd.state("s2", provider: "codex", ["task": FakeAgentd.task("a", session: "s2", status: "queued")]),
+            FakeAgentd.state("s3", provider: "codex", ["task": FakeAgentd.task("b", session: "s3", status: "completed")]),
+        ]
+        let host = makeHost()
+        await host.start()
+        let (main, queued, finished) = (host.sessions[0], host.sessions[1], host.sessions[2])
+        host.close(queued)
+        await waitFor("排队的是取消") { self.agentd.params("turn.cancel")?["sessionId"] as? String == "s2" }
+        XCTAssertTrue(host.sessions.contains { $0 === queued }, "取消了还看得到")
+        host.close(finished)
+        await waitFor("做完的是移除") { self.agentd.params("session.close")?["sessionId"] as? String == "s3" }
+        host.close(main)
+        XCTAssertEqual(host.sessions.map(\.id), [queued.id])
+        XCTAssertNil(writers.chat(holding: .init(tool: .claude, sessionID: "abc")))
+    }
+
+    func testModelsAreReadOnce() async {
+        agentd.models = [["id": "opus", "name": "Opus"], ["id": "haiku"], ["name": "没有编号"]]
+        let host = makeHost()
+        await host.loadModels(for: .claude)
+        await host.loadModels(for: .claude)
+        XCTAssertEqual(host.models[.claude]?.map(\.name), ["Opus", "haiku"])
+        XCTAssertEqual(agentd.methods.filter { $0 == "models.list" }.count, 1)
     }
 }

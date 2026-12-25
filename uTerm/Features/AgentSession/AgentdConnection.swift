@@ -1,7 +1,7 @@
 import Darwin
 import Foundation
 
-/// 到一个 `agentd` 进程的连接：一头接着它标准输入输出的 socket。读、写各在自己的队列上，不占主线程。
+/// 到 `agentd` 的一条连接。读、写各在自己的队列上，不占主线程。
 nonisolated final class AgentdSocket: @unchecked Sendable {
     private let handle: FileHandle
     private let reading = DispatchQueue(label: "com.uozi.uTerm.agentd.read")
@@ -44,7 +44,7 @@ nonisolated final class AgentdSocket: @unchecked Sendable {
         }
     }
 
-    /// 断开：那头读到末尾，取消手上的活、退出。卡在读、写上的随之返回；文件描述符等都用完了再关（`handle` 释放时）。
+    /// 断开。`agentd` 手上的活照旧。卡在读、写上的随之返回；文件描述符等都用完了再关（`handle` 释放时）。
     func close() {
         lock.withLock {
             guard !isClosed else { return }
@@ -76,18 +76,18 @@ nonisolated struct AgentdLineSplitter: Sendable {
     }
 }
 
-/// 请求与事件：发请求等它答复，别的消息按先后交给 `onEvent`。断开（进程退出、协议对不上）只报一次 `onEnd`。
+/// 请求与事件：发请求等它答复，别的消息按先后交给 `onMessage`。断开（进程退出、协议对不上）只报一次 `onEnd`。
 @MainActor
 final class AgentdClient {
     private let socket: AgentdSocket
     private var reader: Task<Void, Never>?
-    private var waiting: [String: CheckedContinuation<String, any Error>] = [:]
+    private var waiting: [String: CheckedContinuation<AgentdWire.Reply, any Error>] = [:]
     private var readyWaiter: CheckedContinuation<Void, any Error>?
     private var isReady = false
     private var end: AgentdWire.Failure?
     private var nextID = 0
 
-    var onEvent: (AgentdWire.Event) -> Void = { _ in }
+    var onMessage: (AgentdWire.Message) -> Void = { _ in }
     var onEnd: (AgentdWire.Failure) -> Void = { _ in }
 
     init(socket: AgentdSocket) {
@@ -100,9 +100,9 @@ final class AgentdClient {
             do {
                 while let chunk = await socket.read() {
                     for line in try splitter.append(chunk) {
-                        let event = try decoder.decode(line)
+                        let message = try decoder.decode(line)
                         guard let self else { return socket.close() }
-                        await self.receive(event)
+                        await self.receive(message)
                     }
                 }
             } catch {
@@ -127,9 +127,9 @@ final class AgentdClient {
         try await withCheckedThrowingContinuation { readyWaiter = $0 }
     }
 
-    /// 发一个请求，返回答复里的会话编号。
+    /// 发一个请求，等它的答复。
     @discardableResult
-    func request(_ method: String, _ params: [String: Any]) async throws -> String {
+    func request(_ method: String, _ params: [String: Any] = [:]) async throws -> AgentdWire.Reply {
         if let end { throw end }
         nextID += 1
         let id = String(nextID)
@@ -142,19 +142,19 @@ final class AgentdClient {
 
     func close() { finish(.disconnected) }
 
-    private func receive(_ event: AgentdWire.Event) {
+    private func receive(_ message: AgentdWire.Message) {
         guard end == nil else { return }
-        switch event {
+        switch message.event {
         case .ready:
             isReady = true
             readyWaiter?.resume()
             readyWaiter = nil
-        case .response(let id, let sessionID):
-            waiting.removeValue(forKey: id)?.resume(returning: sessionID)
+        case .response(let id, let reply):
+            waiting.removeValue(forKey: id)?.resume(returning: reply)
         case .rejected(let id, let code, let message):
             waiting.removeValue(forKey: id)?.resume(throwing: AgentdWire.Failure.rejected(code: code, message: message))
         default:
-            onEvent(event)
+            onMessage(message)
         }
     }
 

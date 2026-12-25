@@ -1,20 +1,20 @@
 import Foundation
 import Observation
 
-/// Code 里的一个聊天：经 `agentd` 跑着的编码工具会话。一个会话一个 `agentd` 进程，关掉连接它就退出。
+/// 经 `agentd` 跑着的一个编码工具会话。会话在 `agentd` 里（`AgentdHost`），这里是它在界面上的样子：
+/// 之前的记录、每一轮的话与内容、等用户处理的审批。
 ///
-/// 对话内容只在内存里；历史由编码工具自己写记录，之后从历史侧栏打开、续接（`nativeSessionID`）。
+/// 说第一句话时才在 `agentd` 里开（`remoteID`），所以新会话、从历史打开还没说话的会话都不占资源。
 @MainActor
 @Observable
 final class AgentdSession: Identifiable {
     nonisolated enum Phase: Equatable, Sendable {
-        case connecting
         /// 等着用户说话。
         case idle
         case running
         /// 点了停止，等它收尾。
         case cancelling
-        /// 断开了，不会再有新内容。带一句原因；用户自己结束的为 nil。
+        /// 和 `agentd` 断开了，带一句原因。会话还在那边，连上就接回来。从列表里拿掉了的为 nil。
         case ended(String?)
     }
 
@@ -22,160 +22,164 @@ final class AgentdSession: Identifiable {
     struct Turn: Identifiable {
         let id: String
         let prompt: String
+        /// 不是用户说的：派出的任务做完了，结果送回来。
+        var isReport = false
+        /// 从 `agentd` 接回来的：记录里多半已经有它的一部分。
+        var isAttached = false
+        /// 在 `agentd` 里的编号。
+        var remoteID: String?
+        var isFinished = false
         var transcript = AgentdTranscript()
         /// 末尾的一句状态（停止、出错）。
         var note: AgentTranscriptStatusLine?
     }
 
-    typealias Connect = @MainActor () async throws -> AgentdSocket
-
     let id = UUID()
     let tool: AgentHistoryTool
-    let directory: String
-    /// nil = 编码工具自己的缺省。
-    let model: String?
+    private(set) var directory: String
     private(set) var title: String?
-    private(set) var phase = Phase.connecting
-    /// 续接的会话：之前的记录（只读），往上翻再往前读。
+    /// 输入框里还没发的字：切去看别的会话再回来还在。
+    var draft = ""
+    /// nil = 编码工具自己的缺省。改了从下一句起生效。
+    var model: String?
+    var approvalMode = AgentdApprovalMode.ask
+    private(set) var phase = Phase.idle
+    /// 之前的记录（只读），往上翻再往前读。
     private(set) var earlier: [AgentTranscriptItem] = []
     private(set) var reachedStart = true
     private(set) var turns: [Turn] = []
+    /// 任务正忙时说的话：等它这一轮结束再发。
+    private(set) var queued: [String] = []
     private(set) var approvals: [AgentdApproval] = []
     /// 编码工具自己的会话 ID。新会话说了第一句话之后才有。
     private(set) var nativeSessionID: String?
+    /// 是主会话派出的任务；主会话、普通会话为 nil。
+    private(set) var task: AgentdTask?
+    /// 在 `agentd` 里的编号；还没开为 nil。
+    private(set) var remoteID: String?
 
-    @ObservationIgnored private let connect: Connect
-    @ObservationIgnored private let writers: AgentSessionWriters
-    @ObservationIgnored private let paging: (any AgentTranscriptPaging)?
-    @ObservationIgnored private let onNativeSession: @MainActor (String) -> Void
-    @ObservationIgnored private var client: AgentdClient?
-    @ObservationIgnored private var sessionID = ""
+    @ObservationIgnored private weak var host: AgentdHost?
+    @ObservationIgnored private var paging: (any AgentTranscriptPaging)?
+    @ObservationIgnored private var hasReadRecord = false
     @ObservationIgnored private var isLoadingEarlier = false
     @ObservationIgnored private var nextTurn = 0
 
     /// - Parameters:
     ///   - resuming: 续接哪个会话（编码工具的会话 ID）；调用方已经替它占住（`AgentSessionWriters.claim`）。nil = 新会话。
     ///   - paging: 续接的那份记录怎么读。
-    ///   - onNativeSession: 知道会话 ID 了（新会话第一次说话之后）。
-    init(tool: AgentHistoryTool, directory: String, title: String? = nil, model: String? = nil, resuming: String? = nil,
-         paging: (any AgentTranscriptPaging)? = nil, writers: AgentSessionWriters = .shared,
-         onNativeSession: @escaping @MainActor (String) -> Void = { _ in }, connect: @escaping Connect) {
+    init(host: AgentdHost, tool: AgentHistoryTool, directory: String, title: String? = nil, resuming: String? = nil,
+         paging: (any AgentTranscriptPaging)? = nil) {
+        self.host = host
         self.tool = tool
         self.directory = directory
         self.title = title
-        self.model = model
         nativeSessionID = resuming
         self.paging = paging
-        self.writers = writers
-        self.onNativeSession = onNativeSession
-        self.connect = connect
         reachedStart = paging == nil
+    }
+
+    /// `agentd` 里已有的会话，随后 `attach`。
+    init(host: AgentdHost, state: AgentdSessionState) {
+        self.host = host
+        tool = state.tool
+        directory = state.directory
+        remoteID = state.id
     }
 
     var isEnded: Bool { if case .ended = phase { true } else { false } }
     var isBusy: Bool { phase == .running || phase == .cancelling }
-    var canSend: Bool { phase == .idle }
+    /// 任务正忙时也能说：排在这一轮后面。
+    var canSend: Bool { phase == .idle || task != nil && !isEnded }
+    /// 什么都没说过、也没有要说的：离开时可以直接丢掉。
+    var isBlank: Bool { remoteID == nil && nativeSessionID == nil && turns.isEmpty && draft.isEmpty }
+    /// 派出的任务。
+    var tasks: [AgentdSession] { host?.tasks(of: self) ?? [] }
 
-    /// 关掉它之前要不要问（同终端：前台有程序在跑才问）。
+    /// 结束它之前要不要问（同终端：前台有程序在跑才问）。
     var activity: TerminalActivity { isBusy ? .running(tool.displayName) : .idle }
-
-    // MARK: 起止
-
-    func start() async {
-        // 先读之前的记录：发了话记录就变长了，那时候再从末尾读会和这里的重复。
-        if earlier.isEmpty { await loadEarlier() }
-        await open()
-    }
-
-    /// 断开之后再连一次，接着同一个会话。
-    func reconnect() async {
-        guard isEnded else { return }
-        if let nativeSessionID, !writers.claim(.init(tool: tool, sessionID: nativeSessionID.lowercased()), for: id) {
-            phase = .ended(AgentSessionText.busyInChat)
-            return
-        }
-        phase = .connecting
-        await open()
-    }
-
-    private func open() async {
-        guard phase == .connecting else { return }
-        do {
-            let socket = try await connect()
-            guard phase == .connecting else { return socket.close() }
-            let client = AgentdClient(socket: socket)
-            self.client = client
-            client.onEvent = { [weak self] in self?.receive($0) }
-            client.onEnd = { [weak self, weak client] failure in
-                guard let self, let client, self.client === client else { return }
-                self.end(AgentSessionText.message(for: failure))
-            }
-            try await client.waitUntilReady()
-            var params: [String: Any] = ["provider": tool.rawValue, "directory": directory, "approvalMode": "ask"]
-            if let model { params["model"] = model }
-            if let nativeSessionID { params["nativeSessionId"] = nativeSessionID }
-            sessionID = try await client.request(nativeSessionID == nil ? "session.new" : "session.resume", params)
-            if phase == .connecting { phase = .idle }
-        } catch {
-            end(AgentSessionText.message(for: error))
-        }
-    }
-
-    /// 用户结束它（或者标签页关了）。
-    func close() { end(nil) }
-
-    private func end(_ reason: String?) {
-        guard !isEnded else { return }
-        if isBusy, !turns.isEmpty {
-            turns[turns.count - 1].note = .init(text: AgentSessionText.interrupted, symbol: "exclamationmark.triangle", isError: true)
-        }
-        approvals = []
-        phase = .ended(reason)
-        writers.release(chat: id)
-        let client = client
-        self.client = nil
-        client?.close()
-    }
 
     // MARK: 说话
 
-    /// 发一句。此刻不能发（还没连上、上一轮没完）为 false，调用方留着输入框里的字。
+    /// 发一句。此刻不能发（上一轮没完、断开了）为 false，调用方留着输入框里的字。
     @discardableResult
     func send(_ text: String) -> Bool {
         let prompt = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard canSend, !prompt.isEmpty, let client else { return false }
-        nextTurn += 1
-        turns.append(Turn(id: "turn-\(nextTurn)", prompt: prompt))
+        guard canSend, !prompt.isEmpty, let host else { return false }
         if title == nil { title = ClaudeSessionScan.singleLine(prompt, limit: 60) }
-        phase = .running
+        if task == nil {
+            appendTurn(prompt)
+            phase = .running
+        } else {
+            queued.append(prompt)
+        }
         Task {
             do {
-                try await client.request("turn.send", ["sessionId": sessionID, "prompt": prompt])
-            } catch AgentdWire.Failure.rejected(_, let message) {
-                finishTurn(note: .init(text: message, symbol: "exclamationmark.triangle", isError: true))
-            } catch {} // 断开由 `onEnd` 收尾。
+                try await deliver(prompt, through: host)
+            } catch {
+                // 断开的由 `wasDisconnected` 收尾；没开成、被拒绝的说清楚。
+                if let index = queued.firstIndex(of: prompt) {
+                    queued.remove(at: index)
+                    if draft.isEmpty { draft = prompt }
+                }
+                finishTurn(note: .init(text: AgentSessionText.message(for: error), symbol: "exclamationmark.triangle", isError: true))
+            }
         }
         return true
     }
 
-    /// 停下这一轮。输出到一半的留着。
+    private func deliver(_ prompt: String, through host: AgentdHost) async throws {
+        // 先读之前的记录：发了话记录就变长了，那时候再从末尾读会和这里的重复。
+        await readRecord()
+        let client = try await host.connected()
+        let session: String
+        if let remoteID {
+            session = remoteID
+        } else {
+            var params: [String: Any] = ["provider": tool.rawValue, "directory": directory,
+                                         "approvalMode": approvalMode.rawValue, "dispatch": true]
+            if let model { params["model"] = model }
+            if let nativeSessionID { params["nativeSessionId"] = nativeSessionID }
+            session = try await client.request(nativeSessionID == nil ? "session.new" : "session.resume", params).sessionID
+            remoteID = session
+            // 开的这一会儿里用户点了结束。
+            guard phase != .ended(nil) else { return host.close(self) }
+        }
+        var params: [String: Any] = ["sessionId": session, "prompt": prompt, "model": model ?? ""]
+        if task == nil { params["approvalMode"] = approvalMode.rawValue }
+        try await client.request("turn.send", params)
+    }
+
+    /// 停下这一轮（任务是取消）。输出到一半的留着。
     func cancel() {
-        guard phase == .running, let client else { return }
-        phase = .cancelling
+        guard phase == .running || task?.status == .queued, let host, let remoteID else { return }
+        if phase == .running { phase = .cancelling }
         Task {
             // 这时刚好自己跑完了会被拒绝，`turn.finished` 已经在路上。
-            _ = try? await client.request("turn.cancel", ["sessionId": sessionID])
+            _ = try? await host.connected().request("turn.cancel", ["sessionId": remoteID])
         }
     }
 
-    /// 答一张审批卡。先收起卡片：连点两下只答一次。
+    // MARK: 审批
+
+    /// 答一张审批卡。
     func answer(_ approvalID: String, allow: Bool) {
-        guard let client, let index = approvals.firstIndex(where: { $0.id == approvalID }) else { return }
-        let approval = approvals.remove(at: index)
+        guard let approval = approvals.first(where: { $0.id == approvalID }) else { return }
+        respond(approvalID, approval.response(allow: allow))
+    }
+
+    /// 答提问。空的 = 跳过。
+    func answer(_ approvalID: String, answers: [String: [String]]) {
+        respond(approvalID, AgentdApproval.response(answers: answers))
+    }
+
+    /// 先收起卡片：连点两下只答一次。
+    private func respond(_ approvalID: String, _ response: [String: Any]) {
+        guard let host, let remoteID, let index = approvals.firstIndex(where: { $0.id == approvalID }) else { return }
+        approvals.remove(at: index)
         Task {
             // 被拒绝 = 已经失效（这一轮刚取消）。
-            _ = try? await client.request("approval.respond", [
-                "sessionId": sessionID, "approvalId": approvalID, "response": approval.response(allow: allow),
+            _ = try? await host.connected().request("approval.respond", [
+                "sessionId": remoteID, "approvalId": approvalID, "response": response,
             ])
         }
     }
@@ -186,49 +190,160 @@ final class AgentdSession: Identifiable {
         return approval.toolItemID.flatMap { turns.last?.transcript.toolTargets[$0] } ?? ""
     }
 
-    private func receive(_ event: AgentdWire.Event) {
-        switch event {
+    // MARK: agentd 那边的变化
+
+    /// 照 `agentd` 说的接上：刚连上、别处开的、派出的任务。
+    func attach(_ state: AgentdSessionState) {
+        remoteID = state.id
+        directory = state.directory
+        model = state.model.flatMap { $0.isEmpty ? nil : $0 }
+        approvalMode = state.approvalMode
+        apply(state.task)
+        if let native = state.nativeSessionID, nativeSessionID != native { nativeSessionID = native }
+        if let nativeSessionID { _ = host?.writers.claim(.init(tool: tool, sessionID: nativeSessionID.lowercased()), for: id) }
+        approvals = state.turn?.approvals ?? []
+        phase = .idle
+        guard let turn = state.turn, let prompt = turn.prompt else { return }
+        // 断开之前就在看的那一轮接着用它的位置，别的都当成新的一轮。
+        let isShown = turns.last.map { last in
+            last.remoteID == turn.id || last.remoteID == nil && !last.isFinished && last.prompt == prompt
+        } ?? false
+        if !isShown { turns.append(Turn(id: turn.id, prompt: prompt, isReport: turn.isReport, isAttached: !hasReadRecord)) }
+        let last = turns.count - 1
+        turns[last].remoteID = turn.id
+        turns[last].transcript = turn.transcript ?? AgentdTranscript()
+        turns[last].note = turn.result.flatMap(Self.note(for:))
+        turns[last].isFinished = turn.result != nil
+        if turn.result == nil { phase = .running }
+        if title == nil, !turn.isReport { title = ClaudeSessionScan.singleLine(prompt, limit: 60) }
+    }
+
+    func receive(_ message: AgentdWire.Message) {
+        // 自己发的那一轮，编号随它的第一条消息到。
+        if isBusy, !message.turnID.isEmpty, let last = turns.indices.last, turns[last].remoteID == nil {
+            turns[last].remoteID = message.turnID
+        }
+        switch message.event {
         case .opened(let native):
             nativeSessionID = native
-            // 新会话的 ID 是刚生成的，不会有别人占着。
-            _ = writers.claim(.init(tool: tool, sessionID: native.lowercased()), for: id)
-            onNativeSession(native)
-        case .updated(_, let transcript):
+        case .started(let prompt, let isReport):
+            // 连上那一刻接回来的就是这一轮。
+            guard turns.last?.remoteID != message.turnID else { return }
+            queued = []
+            turns.append(Turn(id: message.turnID, prompt: prompt, isReport: isReport, remoteID: message.turnID))
+            phase = .running
+        case .updated(let transcript):
             guard isBusy, !turns.isEmpty else { return }
             turns[turns.count - 1].transcript = transcript
         case .approvalRequested(let approval):
-            approvals.append(approval)
-        case .approvalExpired(let id):
+            if !approvals.contains(where: { $0.id == approval.id }) { approvals.append(approval) }
+        case .approvalGone(let id):
             approvals.removeAll { $0.id == id }
-        case .finished(_, let result):
+        case .taskUpdated(let task):
+            apply(task)
+        case .finished(let result):
             guard isBusy, !turns.isEmpty else { return }
             // 取消、出错的最后一份可能是空的：留着已经显示出来的。
             if result.status == .completed || !result.transcript.items.isEmpty {
                 turns[turns.count - 1].transcript = result.transcript
             }
-            switch result.status {
-            case .completed: finishTurn(note: nil)
-            case .cancelled: finishTurn(note: .init(text: AgentSessionText.stopped, symbol: "stop.circle"))
-            case .failed:
-                finishTurn(note: .init(text: result.errorMessage ?? AgentSessionText.failed,
-                                       symbol: "exclamationmark.triangle", isError: true))
-            }
-        case .ready, .response, .rejected, .unknown:
+            finishTurn(note: Self.note(for: result))
+        case .ready, .response, .rejected, .sessionAdded, .sessionClosed, .unknown:
             break
         }
     }
 
+    private func apply(_ task: AgentdTask?) {
+        guard let task else { return }
+        self.task = task
+        title = task.title
+        directory = task.worktree ?? task.directory
+        if task.status.isFinished { queued = [] }
+    }
+
+    /// 连接断了。会话还在 `agentd` 里；`agentd` 自己没了的，连上时由 `wasForgotten` 收尾。
+    func wasDisconnected(_ reason: String) {
+        approvals = []
+        phase = .ended(reason)
+    }
+
+    /// `agentd` 重启过，不认得这个会话了：下次说话时按会话 ID 续接。
+    func wasForgotten() {
+        remoteID = nil
+        approvals = []
+        queued = []
+        if let last = turns.indices.last, !turns[last].isFinished {
+            turns[last].isFinished = true
+            turns[last].note = .init(text: AgentSessionText.interrupted, symbol: "exclamationmark.triangle", isError: true)
+        }
+        phase = .idle
+    }
+
+    func wasRemoved() {
+        approvals = []
+        phase = .ended(nil)
+    }
+
+    private func appendTurn(_ prompt: String) {
+        nextTurn += 1
+        turns.append(Turn(id: "turn-\(nextTurn)", prompt: prompt))
+    }
+
     private func finishTurn(note: AgentTranscriptStatusLine?) {
-        guard isBusy, !turns.isEmpty else { return }
-        turns[turns.count - 1].note = note
+        guard isBusy, let last = turns.indices.last else { return }
+        turns[last].note = note
+        turns[last].isFinished = true
         approvals = []
         phase = .idle
     }
 
+    private static func note(for result: AgentdTurnResult) -> AgentTranscriptStatusLine? {
+        switch result.status {
+        case .completed: nil
+        case .cancelled: .init(text: AgentSessionText.stopped, symbol: "stop.circle")
+        case .failed: .init(text: result.errorMessage ?? AgentSessionText.failed, symbol: "exclamationmark.triangle", isError: true)
+        }
+    }
+
     // MARK: 之前的记录
 
-    /// 往前读一页续接之前的记录。读不了就当没有更早的：不挡着继续聊。
+    /// 从 `agentd` 接回来的会话，第一次显示时给它读记录的办法。
+    func provideRecord(_ makePaging: () -> (any AgentTranscriptPaging)?) {
+        guard paging == nil, !hasReadRecord, let made = makePaging() else { return }
+        paging = made
+        reachedStart = false
+    }
+
+    /// 第一次读之前的记录。接回来的那一轮记录里多半已经有了：从用户说那句话的地方截掉，不显示两遍。
+    func readRecord() async {
+        guard let paging, !hasReadRecord, !isLoadingEarlier else { return }
+        isLoadingEarlier = true
+        defer { isLoadingEarlier = false }
+        hasReadRecord = true
+        let attached = turns.first.flatMap { $0.isAttached ? $0 : nil }
+        var items: [AgentTranscriptItem] = []
+        var isAtStart = false
+        for _ in 0..<(attached == nil ? 1 : 5) {
+            guard let page = try? await paging.loadPrevious() else {
+                isAtStart = true
+                break
+            }
+            items = page.items + items
+            isAtStart = page.reachedStart
+            guard let attached else { break }
+            if let cut = items.lastIndex(where: { $0.isPrompt(attached.prompt) }) {
+                items.removeSubrange(cut...)
+                break
+            }
+            if isAtStart { break }
+        }
+        earlier = AgentTranscriptAssembler.attachResults(items)
+        reachedStart = isAtStart
+    }
+
+    /// 往前读一页。读不了就当没有更早的：不挡着继续聊。
     func loadEarlier() async {
+        guard hasReadRecord else { return await readRecord() }
         guard let paging, !reachedStart, !isLoadingEarlier else { return }
         isLoadingEarlier = true
         defer { isLoadingEarlier = false }
@@ -241,27 +356,10 @@ final class AgentdSession: Identifiable {
     }
 }
 
-/// 聊天里 App 自己说的话。
-@MainActor
-enum AgentSessionText {
-    static var stopped: String { String(localized: "已停止", comment: "Code 聊天：用户停下了这一轮") }
-    static var failed: String { String(localized: "这一轮没有完成", comment: "Code 聊天：Agent 出错了但没给原因") }
-    static var interrupted: String { String(localized: "连接断开，这一轮没有完成", comment: "Code 聊天：执行程序中途退出") }
-    static var startInChat: String { String(localized: "用聊天开始", comment: "Code 新会话页：不进终端，在聊天里新开会话") }
-    static var resumeInChat: String { String(localized: "用聊天继续", comment: "Code 历史记录：不进终端，在聊天里续接会话") }
-    static var busyInChat: String { String(localized: "这个会话正在 Code 的聊天里运行。先结束那个聊天，再继续。") }
-    static var busyInTerminal: String { String(localized: "这个会话正在终端里运行。先在终端里退出它，再用聊天继续。") }
-
-    static func message(for error: any Error) -> String {
-        switch error as? AgentdWire.Failure {
-        case .disconnected?, .notReady?:
-            return String(localized: "执行程序意外退出或没有响应。", comment: "Code 聊天断开的原因")
-        case .unsupportedVersion?, .malformed?, .lostMessages?, .lineTooLong?:
-            return String(localized: "和执行程序的通信出错，已断开。", comment: "Code 聊天断开的原因：协议版本不符或丢了消息")
-        case .rejected(_, let message)?:
-            return message
-        case nil:
-            return error.localizedDescription
-        }
+private extension AgentTranscriptItem {
+    /// 用户说的就是这一句。任务的结果会附在用户的话前面一起发，所以比末尾。
+    func isPrompt(_ prompt: String) -> Bool {
+        guard case .userText(let text) = kind else { return false }
+        return text.trimmingCharacters(in: .whitespacesAndNewlines).hasSuffix(prompt)
     }
 }

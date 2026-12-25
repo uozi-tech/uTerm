@@ -255,9 +255,11 @@ struct AgentHistorySessionList<TopSection: View>: View {
         let selectedLeadingGroup = placement.groupID(ofLeading: \.isSelected)
         let pins = history.pins
         // 拍平成一个数组：懒栈里一个 `ForEach`、每个元素一个视图（见 `AgentHistoryListRow`）。
+        let children = running?.children() ?? .init()
         let rows = AgentHistoryListing.rows(groups: groups, placement: placement, tool: \.tool,
                                             collapsed: history.collapsedGroups, isMultiTool: history.isMultiTool,
-                                            pinDropAnchor: pins != nil && pinned.isEmpty)
+                                            pinDropAnchor: pins != nil && pinned.isEmpty,
+                                            children: { children.rows(run: $0?.id, path: $1) })
         let rowLayout = AgentHistoryRowLayout(rows: rows)
         let pinShift = AgentHistoryPinShiftLayout(rows: rows)
         return GeometryReader { viewport in
@@ -447,7 +449,17 @@ private struct AgentHistoryUnlistedRunRow: View {
 
     var body: some View {
         AgentHistoryTitleRow(title: row.title, tool: showsTool ? row.tool : nil, isSelected: row.isSelected,
-                             indicator: AgentHistoryRunIndicator(row.status.read()), detail: detail)
+                             indicator: AgentHistoryRunIndicator(row.status.read()), detail: detail) {
+            if let task = row.task {
+                Text(verbatim: "\(task.tool.displayName) · \(AgentSessionText.status(task.status))")
+                    .font(.system(size: 11))
+                    .foregroundStyle(task.status == .failed || task.status == .interrupted ? UD.danger : UD.text3)
+                    .lineLimit(1)
+                    .fixedSize()
+            }
+        }
+        // 派出的任务缩进在主会话下面；底色跟着缩，一眼看得出是谁的。
+        .padding(.leading, row.task == nil ? 0 : 16)
     }
 
     private var detail: String {
@@ -496,6 +508,11 @@ struct AgentHistoryRunRowActions: ViewModifier {
         }
     }
 
+    private var endTitle: String {
+        guard let task = row.task else { return AgentHistoryText.endSession }
+        return task.status.isFinished ? AgentSessionText.removeTask : AgentSessionText.cancelTask
+    }
+
     private var isLifted: Bool {
         guard let drag, let file else { return false }
         return drag.isLifted(AgentHistoryPinKey(file))
@@ -512,7 +529,7 @@ struct AgentHistoryRunRowActions: ViewModifier {
             isPinned: file.map { pins?.isPinned($0) ?? false } ?? false, isRunning: true, canDelete: false,
             canRename: allowRename)
         return AgentHistoryRowMenuContent(items: items, file: file, title: resolvedTitle, pins: pins,
-                                          onRename: { onRename?($0) }, onEnd: { actions.end(row.id) }) {
+                                          onRename: { onRename?($0) }, onEnd: { actions.end(row.id) }, endTitle: endTitle) {
             if row.canShowRecord {
                 if row.showsRecord {
                     Button(AgentHistoryText.backToTerminal) { actions.showTerminal(row.id) }
@@ -520,7 +537,7 @@ struct AgentHistoryRunRowActions: ViewModifier {
                     Button(AgentHistoryText.viewRecord) { actions.showRecord(row.id) }
                 }
             }
-            if let move = actions.moveToTab {
+            if row.hasTerminal, let move = actions.moveToTab {
                 Button(AgentHistoryText.moveToTerminalWindow) { move(row.id) }
             }
         }

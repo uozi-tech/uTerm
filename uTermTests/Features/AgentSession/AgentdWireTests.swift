@@ -8,8 +8,8 @@ final class AgentdWireTests: XCTestCase {
 
     func testRejectsOtherVersionsAndGaps() throws {
         var decoder = AgentdWire.Decoder()
-        XCTAssertEqual(try decoder.decode(line(#"{"protocolVersion":1,"seq":1,"type":"ready"}"#)), .ready)
-        XCTAssertEqual(try decoder.decode(line(#"{"protocolVersion":1,"seq":2,"type":"something.new","data":{"a":1}}"#)),
+        XCTAssertEqual(try decoder.decode(line(#"{"protocolVersion":1,"seq":1,"type":"ready"}"#)).event, .ready)
+        XCTAssertEqual(try decoder.decode(line(#"{"protocolVersion":1,"seq":2,"type":"something.new","data":{"a":1}}"#)).event,
                        .unknown("something.new"), "新版本加的消息跳过，不断开")
         XCTAssertThrowsError(try decoder.decode(line(#"{"protocolVersion":1,"seq":4,"type":"ready"}"#))) {
             XCTAssertEqual($0 as? AgentdWire.Failure, .lostMessages(expected: 3, got: 4))
@@ -63,10 +63,74 @@ final class AgentdWireTests: XCTestCase {
         XCTAssertEqual(plan.kind, .plan)
         XCTAssertEqual(plan.detail, "1. 改")
 
-        let question = try approval(["kind": "question", "method": "item/tool/requestUserInput",
-                                     "params": ["questions": [["question": "用哪个？"], ["question": "要测试吗？"]]]])
-        XCTAssertEqual(question.detail, "用哪个？\n要测试吗？")
-        XCTAssertEqual(Array(question.response(allow: true).keys), ["answers"], "这里不能替用户选答案")
+    }
+
+    func testQuestionsAreAnsweredByID() throws {
+        let request = try approval(["kind": "question", "method": "item/tool/requestUserInput", "params": ["questions": [
+            ["id": "db", "question": "用哪个？", "header": "数据库", "options": [["label": "SQLite", "description": "本机"], ["label": "Postgres"]]],
+            ["question": "测哪些？", "multiSelect": true, "options": [["label": "单测"], ["label": "界面"], ["label": "端到端"]]],
+        ]]])
+        guard case .question(let questions) = request.kind else { return XCTFail("是提问") }
+        XCTAssertEqual(questions.map(\.id), ["db", "测哪些？"], "没给编号的用问题本身")
+        XCTAssertEqual(questions[0].options, [.init(label: "SQLite", detail: "本机"), .init(label: "Postgres", detail: nil)])
+        XCTAssertEqual(request.detail, "用哪个？\n测哪些？")
+
+        let answers = AgentdApproval.answers(to: questions, selected: ["测哪些？": ["端到端", "单测"]], written: ["db": " DuckDB ", "测哪些？": " "])
+        XCTAssertEqual(answers, ["db": ["DuckDB"], "测哪些？": ["单测", "端到端"]], "照选项的先后")
+        let response = AgentdApproval.response(answers: answers)["answers"] as? [String: [String: [String]]]
+        XCTAssertEqual(response?["db"], ["answers": ["DuckDB"]])
+        XCTAssertEqual((request.response(allow: true)["answers"] as? [String: Any])?.count, 0, "不能替用户选答案")
+        XCTAssertEqual(AgentdApproval.answers(to: questions, selected: [:], written: [:]), [:])
+    }
+
+    // MARK: 会话与任务
+
+    func testSessionStates() throws {
+        var decoder = AgentdWire.Decoder()
+        let message = try decoder.decode(line(#"""
+        {"protocolVersion":1,"seq":1,"type":"response","requestId":"2","data":{"sessions":[
+          {"sessionId":"s1","provider":"claude","directory":"/a","approvalMode":"auto","nativeSessionId":"n1","dispatch":true,
+           "turn":{"turnId":"t1","status":"running","approvals":[{"approvalId":"a1","request":{"kind":"approval","params":{"tool":"Bash"}}}]}},
+          {"sessionId":"s2","provider":"codex","directory":"/w","approvalMode":"readonly",
+           "task":{"taskId":"x","title":"查","status":"interrupted","provider":"codex","directory":"/a","worktree":"/w","sessionId":"s2",
+                   "parentSessionId":"old","parentNativeSessionId":"N1","parentProvider":"claude","reported":false}},
+          {"sessionId":"s3","provider":"somebody-else","directory":"/a"}]}}
+        """#.replacingOccurrences(of: "\n", with: "")))
+        guard case .response("2", let reply) = message.event else { return XCTFail("是答复") }
+        XCTAssertEqual(reply.sessions.map(\.id), ["s1", "s2"], "不认识的工具跳过")
+        XCTAssertNil(try XCTUnwrap(reply.sessions[0].turn).result, "还在跑")
+        XCTAssertEqual(reply.sessions[0].turn?.approvals.map(\.id), ["a1"])
+        XCTAssertEqual(reply.sessions[0].approvalMode, .auto)
+        let task = try XCTUnwrap(reply.sessions[1].task)
+        XCTAssertEqual(task.status, .interrupted)
+        XCTAssertTrue(task.wasDispatched(by: "n1", tool: .claude), "不分大小写")
+        XCTAssertFalse(task.wasDispatched(by: "n1", tool: .codex))
+    }
+
+    // MARK: 任务的结果
+
+    func testReportsAreNotShownAsTheUsersWords() {
+        let report = "[agentd task report: sent by the host]\n\nTask x: completed\nOutput:\n好了"
+        let items = AgentTranscriptAssembler.attachResults([
+            .init(id: "1", kind: .userText("开始")), .init(id: "2", kind: .userText(report)),
+            .init(id: "3", kind: .userText(report + "\n\n[Message from the user]\n接着做")),
+        ])
+        XCTAssertEqual(items.map(\.id), ["1", "2.report", "3.report", "3"])
+        XCTAssertEqual(items.last?.kind, .userText("接着做"), "用户说的那句留着")
+        XCTAssertFalse(items.contains { $0.plainText.contains("Task x") })
+        XCTAssertEqual(AgentTranscriptAssembler.attachResults(items).map(\.id), items.map(\.id), "再来一遍不变")
+    }
+
+    func testFindsTheDispatchedTask() {
+        func call(_ name: String, _ result: String?) -> AgentToolCall {
+            AgentToolCall(toolUseID: "1", name: name, summary: "", result: result.map {
+                AgentToolResult(toolUseID: "1", content: AgentClippedText($0, limit: 4000), isError: false, imageCount: 0)
+            })
+        }
+        XCTAssertEqual(AgentdReport.dispatchedTask(by: call("mcp__agentd_tasks__dispatch_task", #"{"taskId":"68a6ace9271a","title":"x"}"#)), "68a6ace9271a")
+        XCTAssertEqual(AgentdReport.dispatchedTask(by: call("dispatch_task", #"[{"text":"{\"taskId\":\"68a6ace9271a\"}"}]"#)), "68a6ace9271a")
+        XCTAssertNil(AgentdReport.dispatchedTask(by: call("mcp__agentd_tasks__dispatch_task", nil)))
+        XCTAssertNil(AgentdReport.dispatchedTask(by: call("mcp__agentd_tasks__read_task", #"{"taskId":"68a6ace9271a"}"#)))
     }
 
     /// 给权限的请求：允许时原样给回它要的、只管这一轮；拒绝时什么都不给。

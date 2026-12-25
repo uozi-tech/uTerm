@@ -75,8 +75,6 @@ nonisolated enum SettingsCatalog {
         Item(id: "terminal.localShellKeepsLAN", section: .terminal, group: "行为",
              title: "重启时保持本机终端的局域网连接",
              kind: .toggle, key: DefaultsKey.localShellKeepsLANConnections, syncScope: .local, platforms: .macOS),
-        Item(id: "terminal.codeChat", section: .terminal, group: "Code", title: "在 Code 里用聊天运行会话（实验）",
-             kind: .toggle, key: DefaultsKey.codeChatEnabled, syncScope: .local, platforms: .macOS),
         // iOS 终端字体 / 字号固定，只读展示。
         Item(id: "terminal.mobileFont", section: .terminal, group: "终端", title: "字体",
              kind: .status, key: nil, syncScope: .none, platforms: .iOS),

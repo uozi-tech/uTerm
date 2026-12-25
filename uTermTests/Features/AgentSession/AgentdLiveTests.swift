@@ -4,7 +4,8 @@ import XCTest
 /// 真的走一遍：Code 标签页 → 辅助程序 → 包里的 `agentd` → 真的 Claude Code / Codex。会花少量额度，默认跳过，
 /// `TEST_RUNNER_UTERM_AGENTD_LIVE=claude`（或 `codex`）打开；要先 `scripts/build-agentd.sh` 再构建。
 ///
-/// 一共说五句：写一个小文件（批准）、输出到一半停下、停在审批上时停下、换一个聊天从历史续接、拒绝一次写文件。
+/// 一共说六句：写一个小文件（批准）、输出到一半停下、停在审批上时停下、结束后从历史续接、拒绝一次写文件、派一个任务（结果会再开一轮）。
+/// 用的是真的数据目录（`~/Library/Application Support/uTerm/agentd`）；跑完把自己开的会话和任务都放掉。
 @MainActor
 final class AgentdLiveTests: XCTestCase {
     private static let environment = ProcessInfo.processInfo.environment
@@ -28,18 +29,18 @@ final class AgentdLiveTests: XCTestCase {
         let connection = AgentHistoryConnection(preferredDirectory: directory, tools: [tool], followsCurrentProject: false,
                                                 cacheKey: suite, connect: { _ in shell })
         let code = CodeTabModel(hostName: "mac", directory: directory) { _ in nil }
-        var host = CodeTabChatHost.live
-        host.isAvailable = { AgentdHelper.isBundled }
-        host.writers = AgentSessionWriters()
-        host.defaults = defaults
-        code.chatHost = host
+        var chatHost = CodeTabChatHost.live
+        chatHost.isAvailable = { true }
+        chatHost.host = AgentdHost(writers: AgentSessionWriters(), connect: { AgentdSocket(try await LocalShellService.shared.client.openAgentd()) })
+        chatHost.host.onNativeSession = { AgentChatLedger.record($0, in: defaults) }
+        chatHost.defaults = defaults
+        code.chatHost = chatHost
         await code.open { connection }
         defer { code.close() }
 
         // 新建，批准一次写文件。
-        let chat = try XCTUnwrap(code.startChat(tool: tool, in: directory, model: model))
-        await waitFor("连上", within: 30) { chat.phase != .connecting }
-        XCTAssertEqual(chat.phase, .idle)
+        let chat = try XCTUnwrap(code.startChat(tool: tool, in: directory))
+        chat.model = model
         XCTAssertTrue(chat.send("用写文件的工具在当前目录新建 hello.txt，内容是 hi。做完只回复：好"))
         await waitFor("审批卡", within: 90) { !chat.approvals.isEmpty || !chat.isBusy }
         let first = try XCTUnwrap(chat.approvals.first, "没有来问就结束了：\(summary(chat))")
@@ -77,20 +78,19 @@ final class AgentdLiveTests: XCTestCase {
 
         // 结束，从历史里续接：列表列得出来、之前的话看得到、它记得。
         code.endChat(chat.id)
-        await code.refreshList()
+        await code.chatRecordsChanged()
         let history = try XCTUnwrap(code.history)
         var file: AgentHistorySessionFile?
         for _ in 0..<50 where file == nil {
             file = history.visibleFiles.first { $0.sessionID == native }
             if file == nil { try await Task.sleep(for: .milliseconds(200)); await code.refreshList() }
         }
-        let resumed = await code.resumeInChat(try XCTUnwrap(file, "历史里没有它"), model: model)
-        let again = try XCTUnwrap(resumed, code.notice ?? "")
-        await waitFor("续接连上", within: 30) { again.phase != .connecting }
-        XCTAssertEqual(again.phase, .idle)
+        let record = try XCTUnwrap(file, "历史里没有它")
+        history.select(record)
+        let sent = await code.continueRecord(record, prompt: "我最开始让你新建的文件叫什么？只回复文件名，不用工具。", model: model, approvalMode: .ask)
+        XCTAssertTrue(sent, code.notice ?? "")
+        let again = try XCTUnwrap(code.chats.first { $0.task == nil })
         XCTAssertTrue(again.earlier.contains { $0.plainText.contains("hello.txt") }, "之前的记录在上面")
-        XCTAssertNil(code.resume(try XCTUnwrap(file)), "聊着的时候终端里不能继续")
-        XCTAssertTrue(again.send("我最开始让你新建的文件叫什么？只回复文件名，不用工具。"))
         await waitFor("回答", within: 90) { !again.isBusy }
         XCTAssertTrue(answer(again).contains("hello.txt"), summary(again))
         XCTAssertEqual(again.nativeSessionID, native, "还是同一个会话")
@@ -105,6 +105,18 @@ final class AgentdLiveTests: XCTestCase {
         log("拒绝", again)
         let listing = try await shell.exec("ls \"\(directory)\"")
         XCTAssertEqual(listing.split(separator: "\n").map(String.init), ["hello.txt"], "停下、拒绝的都没有写")
+
+        // 派一个只读任务，结果自己送回来。
+        XCTAssertTrue(again.send("用派任务的工具派一个任务：provider claude，model haiku，access read，提示词是「读 hello.txt，只回复它的内容」。派完就结束这一轮，等结果。"))
+        await waitFor("派出去", within: 90) { !again.tasks.isEmpty || !again.isBusy }
+        let task = try XCTUnwrap(again.tasks.first, summary(again))
+        await waitFor("任务做完", within: 90) { task.task?.status.isFinished == true }
+        XCTAssertEqual(task.task?.status, .completed, summary(task))
+        await waitFor("结果送回，主会话接着答完", within: 90) { again.turns.last?.isReport == true && !again.isBusy }
+        log("派任务", again)
+        code.endChat(task.id)
+        code.endChat(again.id)
+        try await Task.sleep(for: .seconds(1))
     }
 
     private func answer(_ chat: AgentdSession) -> String {
