@@ -42,7 +42,7 @@ nonisolated final class RemoteZoomViewport: @unchecked Sendable {
     struct State: Equatable, Sendable {
         /// 当前露在屏幕上的归一化区域（nil = 未捏合放大）。
         var visible: RemoteDesktopRegion?
-        /// 整张桌面/窗口按当前 `zoom` 铺开后的物理像素总尺寸（`displayedFrame.size × displayScale`）。
+        /// 整张桌面/窗口按当前 `zoom` 铺开后的物理像素总尺寸（`contentFrame.size × displayScale`）。
         var picturePixels: CGSize
         var contentOrigin: CGPoint
         var contentFraction: CGSize

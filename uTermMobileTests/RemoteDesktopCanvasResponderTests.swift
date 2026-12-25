@@ -217,6 +217,25 @@ final class RemoteDesktopCanvasResponderTests: XCTestCase {
         canvas.teardown()
     }
 
+    /// 指针走到四个角上，画面不缩、不挪（2026-12-25 user：「鼠标移动到四角的时候不再缩放填充」）。
+    func testPointerInACornerLeavesThePictureAlone() async throws {
+        let source = RecordingSource(prefersDirectTouch: false)
+        let canvas = try mountedCanvas(source: source)
+        canvas.updateContentSize(CGSize(width: canvas.bounds.width * 2, height: canvas.bounds.height * 2))
+        canvas.layoutIfNeeded()
+        let resting = canvas.pictureFrame
+        for corner in [CGPoint(x: resting.minX + 4, y: resting.maxY - 4), CGPoint(x: resting.maxX - 4, y: resting.maxY - 4),
+                       CGPoint(x: resting.minX + 4, y: resting.minY + 4), CGPoint(x: resting.maxX - 4, y: resting.minY + 4)] {
+            let sent = source.inputs.count
+            canvas.hover(at: corner)
+            for _ in 0..<50 where source.inputs.count == sent { try await Task.sleep(for: .milliseconds(20)) }
+            XCTAssertGreaterThan(source.inputs.count, sent, "指针照样到得了角上")
+            try await Task.sleep(for: .milliseconds(300))
+            XCTAssertEqual(canvas.pictureFrame, resting)
+        }
+        canvas.teardown()
+    }
+
     /// 和屏幕一个比例的画面贴满整屏：四个角都报给 Mac；有黑边的真显示器不报。
     func testCornerCutsFollowThePicture() throws {
         let canvas = try mountedCanvas(source: RecordingSource(prefersDirectTouch: false))

@@ -1051,26 +1051,6 @@ nonisolated struct RemoteDesktopViewport: Equatable {
         return CGRect(origin: origin, size: size)
     }
 
-    // MARK: 角落让开（贴边铺满时）
-
-    /// 屏幕圆角从角上沿对角线往里切多深，按半径的比例：iOS 的连续曲线圆角量出来是 0.2915，
-    /// 正圆弧是 0.2929（1 − sin45°），取 0.3 留一丝余量。画面的角往里退这么多，就落在弧线里面。
-    static let cornerClearance: CGFloat = 0.3
-    /// 指针离角多近（沿两条边，按半径的比例）开始让开：连续曲线圆角从角起沿边约 1.49 个半径才变直。
-    static let cornerZone: CGFloat = 1.5
-
-    /// 当前画面四条边往里收了多少（视图点），由画布逐帧往 `cornerPeek(for:)` 逼近。只影响画面画在哪
-    ///（`displayedFrame`），不影响缩放、平移和指针换算——那些照旧按 `contentFrame`。
-    var peekInsets = RemoteDesktopEdgeInsets.zero
-
-    /// 画面实际画在哪：`contentFrame` 四边各收 `peekInsets`。
-    var displayedFrame: CGRect {
-        let f = contentFrame
-        return CGRect(x: f.minX + peekInsets.left, y: f.minY + peekInsets.top,
-                      width: f.width - peekInsets.left - peekInsets.right,
-                      height: f.height - peekInsets.top - peekInsets.bottom)
-    }
-
     // MARK: 菜单栏让开圆角（贴边铺满时）
 
     /// Mac 顶上此刻显示着的菜单栏多高（显示器的点），0 = 没有（只看一个窗口、App 全屏、老 Mac 不报）。
@@ -1079,7 +1059,7 @@ nonisolated struct RemoteDesktopViewport: Equatable {
     private(set) var menuBarAmount: CGFloat = 0
 
     /// 适配屏幕时菜单栏该怎么收（见 `RemoteDesktopMenuBarFit`），不用收时为 nil。按不放大、键盘收着时的位置算，
-    /// 放大、弹键盘、画面让角时比例都不变。
+    /// 放大、弹键盘时比例都不变。
     var menuBarRestFit: RemoteDesktopMenuBarFit? {
         guard bleedsIntoCorners, menuBarHeight > 0 else { return nil }
         let size = CGSize(width: pictureSize.width * fitScale, height: pictureSize.height * fitScale)
@@ -1113,8 +1093,11 @@ nonisolated struct RemoteDesktopViewport: Equatable {
         return menuBarRestFit?.scaled(by: menuBarAmount)
     }
 
-    /// 放大后恢复原样：那时要看的是放大的那一块，指针顶到角上照旧由 `cornerPeek` 让开。
+    /// 放大后恢复原样：那时要看的是放大的那一块，拖一下就看得到角上。
     var menuBarTarget: CGFloat { zoom <= 1.001 && menuBarRestFit != nil ? 1 : 0 }
+
+    /// 收、放的时间常数：约 0.25 s 走完 95%。
+    static let menuBarTimeConstant: CFTimeInterval = 0.08
 
     /// 朝目标走一帧，返回还要不要再走。
     mutating func stepMenuBar(duration: CFTimeInterval) -> Bool {
@@ -1124,7 +1107,7 @@ nonisolated struct RemoteDesktopViewport: Equatable {
             menuBarAmount = 0
             return false
         }
-        let next = menuBarAmount + (target - menuBarAmount) * (1 - exp(-max(0, duration) / Self.peekTimeConstant))
+        let next = menuBarAmount + (target - menuBarAmount) * (1 - exp(-max(0, duration) / Self.menuBarTimeConstant))
         guard abs(next - target) >= 0.01 else {
             menuBarAmount = target
             return false
@@ -1133,78 +1116,21 @@ nonisolated struct RemoteDesktopViewport: Equatable {
         return true
     }
 
-    /// Mac 上的一点（归一化坐标）此刻画在视图的哪儿：算上让角收缩和菜单栏收窄。
+    /// Mac 上的一点（归一化坐标）此刻画在视图的哪儿：算上菜单栏收窄。
     func displayedPoint(of point: CGPoint) -> CGPoint {
-        let frame = displayedFrame
+        let frame = contentFrame
         let p = menuBarFit?.displayed(point) ?? point
         return CGPoint(x: frame.minX + p.x * frame.width, y: frame.minY + p.y * frame.height)
     }
 
     /// 视图上的一点对应 Mac 上的哪儿（归一化坐标，收在 0…1 里）。
     func source(at point: CGPoint) -> CGPoint {
-        let frame = displayedFrame
+        let frame = contentFrame
         guard frame.width > 0, frame.height > 0 else { return CGPoint(x: 0.5, y: 0.5) }
         let p = CGPoint(x: min(1, max(0, (point.x - frame.minX) / frame.width)),
                         y: min(1, max(0, (point.y - frame.minY) / frame.height)))
         return menuBarFit?.source(p) ?? p
     }
-
-    /// 指针走进某个被屏幕圆角切掉的角时，画面四边该收多少（视图点），否则为零。
-    ///
-    /// 贴边铺满时画面的角由屏幕圆角切掉（`bleedsIntoCorners`），程序坞两头、触发角就落在里面看不全。
-    /// 指针进到那个角附近，画面以视图的对角（左下角让开时是右上角）为不动点等比缩小，直到这个角在两个方向上
-    /// 都退开 `cornerClearance` 个半径；离开后回到原样。按对角缩小而不是平移：平移会把对边推出视图——
-    /// 往上挪就把 Mac 的菜单栏压到顶栏底下（2026-11-16 Duo 实测），缩小时对角那两条边纹丝不动。
-    /// 缩小比例按视图的短边算，长边方向退得更多（Duo 横着：下边退 17pt、左边退约 26pt）。
-    /// 用不带收缩的位置判断（`contentFrame`），收缩本身不会让指针出入区域、来回抖。
-    /// 只在画面的那两条边正好贴着视图边（适配屏幕，或放大后拖到了那个角）时才让开。
-    func cornerPeek(for pointer: CGPoint) -> RemoteDesktopEdgeInsets {
-        guard bleedsIntoCorners else { return .zero }
-        // 菜单栏已经让开圆角，指针在它上面时不用再缩画面。
-        if menuBarTarget > 0, let bar = menuBarRestFit, pointer.y < bar.height { return .zero }
-        let frame = contentFrame
-        let side = min(viewSize.width, viewSize.height)
-        guard frame.width > 0, frame.height > 0, side > 0 else { return .zero }
-        let p = viewPoint(normalized: pointer)
-        let touchesLeft = frame.minX >= -0.5, touchesRight = frame.maxX <= viewSize.width + 0.5
-        let touchesTop = frame.minY >= -0.5, touchesBottom = frame.maxY <= viewSize.height + 0.5
-        // (半径, 横向是不是左边, 纵向是不是上边)
-        let candidates: [(CGFloat, Bool, Bool)] = [
-            (corners.topLeft, true, true), (corners.topRight, false, true),
-            (corners.bottomLeft, true, false), (corners.bottomRight, false, false),
-        ]
-        for (radius, left, top) in candidates where radius > 0 {
-            guard (left ? touchesLeft : touchesRight), (top ? touchesTop : touchesBottom) else { continue }
-            let zone = radius * Self.cornerZone
-            let dx = left ? p.x : viewSize.width - p.x
-            let dy = top ? p.y : viewSize.height - p.y
-            guard dx <= zone, dy <= zone else { continue }
-            let clearance = (radius * Self.cornerClearance).rounded(.up)
-            let shrink = min(0.5, clearance / side)
-            // 不动点：视图的对角。
-            let anchor = CGPoint(x: left ? viewSize.width : 0, y: top ? viewSize.height : 0)
-            return RemoteDesktopEdgeInsets(left: shrink * (anchor.x - frame.minX), top: shrink * (anchor.y - frame.minY),
-                                           right: shrink * (frame.maxX - anchor.x),
-                                           bottom: shrink * (frame.maxY - anchor.y))
-        }
-        return .zero
-    }
-
-    /// 朝目标收缩走一帧（四条边各自指数逼近，`duration` 秒）。离目标都不到 0.25 点时直接到位，
-    /// 返回还要不要再走。从一个角换到另一个角时四条边各走各的，中间几帧比例差一丝，看不出来。
-    mutating func stepPeek(toward target: RemoteDesktopEdgeInsets, duration: CFTimeInterval) -> Bool {
-        let t = 1 - exp(-max(0, duration) / Self.peekTimeConstant)
-        let next = peekInsets.moved(toward: target, by: t)
-        if next.distance(to: target) < 0.25 {
-            peekInsets = target
-            return false
-        }
-        peekInsets = next
-        return true
-    }
-
-    /// 让开的时间常数：约 0.25 s 走完 95%。
-    static let peekTimeConstant: CFTimeInterval = 0.08
 
     func viewPoint(normalized point: CGPoint) -> CGPoint {
         let frame = contentFrame
@@ -1322,7 +1248,7 @@ nonisolated struct RemoteDesktopViewport: Equatable {
     }
 }
 
-/// 画面四条边各往里收多少（视图点，正数往里）。
+/// 四条边各往里收多少（正数往里）。
 nonisolated struct RemoteDesktopEdgeInsets: Equatable {
     var left: CGFloat = 0
     var top: CGFloat = 0
@@ -1330,16 +1256,6 @@ nonisolated struct RemoteDesktopEdgeInsets: Equatable {
     var bottom: CGFloat = 0
 
     static let zero = RemoteDesktopEdgeInsets()
-
-    func moved(toward target: RemoteDesktopEdgeInsets, by t: CGFloat) -> RemoteDesktopEdgeInsets {
-        RemoteDesktopEdgeInsets(left: left + (target.left - left) * t, top: top + (target.top - top) * t,
-                                right: right + (target.right - right) * t, bottom: bottom + (target.bottom - bottom) * t)
-    }
-
-    /// 四条边里差得最多的那条。
-    func distance(to other: RemoteDesktopEdgeInsets) -> CGFloat {
-        max(abs(left - other.left), abs(top - other.top), abs(right - other.right), abs(bottom - other.bottom))
-    }
 }
 
 /// 触控板式指针：手指相对移动 → 指针在显示器上的相对移动。

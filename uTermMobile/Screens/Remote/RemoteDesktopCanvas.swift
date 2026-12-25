@@ -111,7 +111,7 @@ final class RemoteDesktopCanvasView: UIView, UIPointerInteractionDelegate {
     private let session: RemoteDesktopSession
     private let keys: RemoteDesktopKeyState
     private let displayLayer = AVSampleBufferDisplayLayer()
-    /// 画面挂在这个视图上（位置大小 = `displayedFrame`）。iOS 26 起它是 `extensionView` 的内容视图。
+    /// 画面挂在这个视图上（位置大小 = `contentFrame`）。
     private let pictureView = UIView()
     private var contentFraction = CGSize(width: 1, height: 1)
     private var contentOrigin = CGPoint.zero
@@ -126,11 +126,6 @@ final class RemoteDesktopCanvasView: UIView, UIPointerInteractionDelegate {
     private let upscaler = RemoteDesktopUpscaler()
     private let zoomViewport = RemoteZoomViewport()
     private let regionScheduler = RemoteRegionReportScheduler()
-    /// 角落让开（画面朝对角缩小）时空出来的那两条窄缝用画面自己的边延伸补满（系统的背景延伸：边缘镜像再模糊），
-    /// 不露黑底。它的范围是「不让开时的画面 ∪ 让开后的画面」：平时两者重合、什么也不补（系统也不挂镜像和模糊层，
-    /// 见 `BackgroundExtensionProbeTests`），看真显示器留的黑边照旧是黑的；只有让开时空出的缝在它的范围里。
-    /// iOS 26 之前没有，缝是黑的。
-    private var extensionView: UIView?
     /// 见 `RemoteDesktopCanvas.fitHeight`。
     var fitHeight: CGFloat?
     /// 见 `RemoteDesktopCanvas.coveredBottom`。
@@ -138,7 +133,7 @@ final class RemoteDesktopCanvasView: UIView, UIPointerInteractionDelegate {
     /// 没被键盘条盖住的那块。
     private var openSize: CGSize { CGSize(width: bounds.width, height: max(0, bounds.height - coveredBottom)) }
     /// 画面此刻画在哪（视图坐标，测试读）。
-    var pictureFrame: CGRect { viewport.displayedFrame }
+    var pictureFrame: CGRect { viewport.contentFrame }
     /// 菜单栏此刻怎么收、收到位该是什么样（测试读）。
     var menuBarFit: RemoteDesktopMenuBarFit? { viewport.menuBarFit }
     var menuBarRestFit: RemoteDesktopMenuBarFit? { viewport.menuBarRestFit }
@@ -217,16 +212,7 @@ final class RemoteDesktopCanvasView: UIView, UIPointerInteractionDelegate {
         pictureView.layer.addSublayer(displayLayer)
         pictureView.layer.addSublayer(regionSpace)
         pictureView.layer.addSublayer(menuBarStage.layer)
-        if #available(iOS 26.0, *) {
-            let extensionView = UIBackgroundExtensionView()
-            extensionView.isUserInteractionEnabled = false
-            extensionView.automaticallyPlacesContentView = false
-            extensionView.contentView = pictureView
-            addSubview(extensionView)
-            self.extensionView = extensionView
-        } else {
-            addSubview(pictureView)
-        }
+        addSubview(pictureView)
         cursorLayer.path = RemoteDesktopArrowCursor.path()
         cursorLayer.fillColor = UIColor.black.cgColor
         cursorLayer.strokeColor = UIColor.white.cgColor
@@ -388,7 +374,7 @@ final class RemoteDesktopCanvasView: UIView, UIPointerInteractionDelegate {
     func updateSizeTransition(active: Bool, token: Int) {
         if active, transitionSnapshot == nil, pictureView.bounds.width > 0, pictureView.bounds.height > 0,
            let captured = pictureView.snapshotView(afterScreenUpdates: false) {
-            let holder = UIView(frame: viewport.displayedFrame)
+            let holder = UIView(frame: viewport.contentFrame)
             holder.isUserInteractionEnabled = false
             holder.clipsToBounds = true
             captured.frame = holder.bounds
@@ -411,7 +397,7 @@ final class RemoteDesktopCanvasView: UIView, UIPointerInteractionDelegate {
         appliedTransitionToken = token
         guard !active, let snapshot = transitionSnapshot else { return }
         transitionSnapshot = nil
-        let targetFrame = viewport.displayedFrame
+        let targetFrame = viewport.contentFrame
         UIView.animate(withDuration: 0.18, delay: 0, options: [.curveEaseOut, .allowUserInteraction], animations: {
             snapshot.frame = targetFrame
             snapshot.alpha = 0
@@ -542,14 +528,8 @@ final class RemoteDesktopCanvasView: UIView, UIPointerInteractionDelegate {
         }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        let frame = viewport.displayedFrame
-        if let extensionView {
-            let area = viewport.contentFrame.union(frame)
-            extensionView.frame = area
-            pictureView.frame = frame.offsetBy(dx: -area.minX, dy: -area.minY)
-        } else {
-            pictureView.frame = frame
-        }
+        let frame = viewport.contentFrame
+        pictureView.frame = frame
         let videoWidth = pictureView.bounds.width / contentFraction.width
         let videoHeight = pictureView.bounds.height / contentFraction.height
         displayLayer.frame = CGRect(x: -contentOrigin.x * videoWidth, y: -contentOrigin.y * videoHeight,
@@ -571,15 +551,7 @@ final class RemoteDesktopCanvasView: UIView, UIPointerInteractionDelegate {
         remoteCursorLayer.isHidden = !showsCursor || !hasRemoteCursorImage
         cursorLayer.isHidden = !showsCursor || hasRemoteCursorImage
         CATransaction.commit()
-        if peekTarget != viewport.peekInsets || viewport.menuBarTarget != viewport.menuBarAmount { wake() }
-    }
-
-    /// 指针在被屏幕圆角切掉的角上时画面四边该收多少（见 `RemoteDesktopViewport.cornerPeek`）。
-    /// 光标藏着（在别的显示器上 / 还没开流）时不收。
-    private var peekTarget: RemoteDesktopEdgeInsets {
-        // 触摸屏模式没有光标可让。
-        guard session.info != nil, macCursorVisible, !touchMode else { return .zero }
-        return viewport.cornerPeek(for: pointer)
+        if viewport.menuBarTarget != viewport.menuBarAmount { wake() }
     }
 
     // MARK: - 每帧合并
@@ -612,11 +584,9 @@ final class RemoteDesktopCanvasView: UIView, UIPointerInteractionDelegate {
         flushScrollDelta(at: link.targetTimestamp)
         if momentumActive { stepMomentum(duration: duration, at: link.targetTimestamp) }
         let edgeMoving = stepDragEdge(duration: duration)
-        let peekBefore = viewport.peekInsets
-        let peeking = viewport.stepPeek(toward: peekTarget, duration: duration)
         let menuBarBefore = viewport.menuBarAmount
         let menuBarMoving = viewport.stepMenuBar(duration: duration)
-        if viewport.peekInsets != peekBefore || viewport.menuBarAmount != menuBarBefore { layoutContent() }
+        if viewport.menuBarAmount != menuBarBefore { layoutContent() }
         if lastSentPointer != pointer, session.canControl {
             lastSentPointer = pointer
             session.send(.move(x: Float(pointer.x), y: Float(pointer.y)))
@@ -625,7 +595,7 @@ final class RemoteDesktopCanvasView: UIView, UIPointerInteractionDelegate {
         let videoActive = now < videoActiveUntil
         let inputActive = now - lastLocalInput < Self.inputKeepAlive
         if !momentumActive && !scrolling && pendingScrollDelta == .zero && !videoActive && !inputActive && !edgeMoving
-            && !peeking && !menuBarMoving && !gesture.needsTick && lastSentPointer == pointer {
+            && !menuBarMoving && !gesture.needsTick && lastSentPointer == pointer {
             link.isPaused = true
         }
     }
@@ -852,7 +822,7 @@ final class RemoteDesktopCanvasView: UIView, UIPointerInteractionDelegate {
     /// 触摸屏模式下每一下都是手指重新落的，落点差在 `touchRepeatRadius` 以内都算。
     private func isRepeat(of last: CGPoint) -> Bool {
         guard touchMode else { return hypot(last.x - pointer.x, last.y - pointer.y) < 0.01 }
-        let frame = viewport.displayedFrame
+        let frame = viewport.contentFrame
         return hypot((last.x - pointer.x) * frame.width, (last.y - pointer.y) * frame.height) < Self.touchRepeatRadius
     }
 

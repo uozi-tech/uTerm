@@ -175,7 +175,7 @@ extension CALayer {
 /// 但那里没有字。两端空出来的地方由菜单栏自己的边缘（`edgeSample`）拉开补上，下沿淡出到原画面，见
 /// `RemoteDesktopMenuBarStage`。
 ///
-/// 数值都是占画面（`RemoteDesktopViewport.displayedFrame`）的比例，指针换算与图层摆放共用。
+/// 数值都是占画面（`RemoteDesktopViewport.contentFrame`）的比例，指针换算与图层摆放共用。
 nonisolated struct RemoteDesktopMenuBarFit: Equatable {
     /// 菜单栏占画面高度的比例。
     var height: CGFloat
