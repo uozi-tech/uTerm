@@ -42,11 +42,12 @@ final class MobileSSHSessionTests: XCTestCase {
     /// 假主机：没装过；装好之后连到假的 `agentd`。
     private final class FakeConnection: AgentdSSHConnection, @unchecked Sendable {
         var uploads = 0
+        var processes = ""
         let answer: @MainActor () throws -> AgentdSocket
 
         init(answer: @escaping @MainActor () throws -> AgentdSocket) { self.answer = answer }
         func exec(_ command: String) async throws -> String {
-            command == AgentdHostPackage.inspectCommand ? "Linux x86_64\nagentd-build 0\n" : ""
+            command == AgentdHostPackage.inspectCommand ? "Linux x86_64\nagentd-build 0\n" : command.contains("ps -axww") ? processes : ""
         }
         func upload(_ data: Data, command: String) async throws -> String {
             uploads += 1
@@ -62,7 +63,7 @@ final class MobileSSHSessionTests: XCTestCase {
                       retryDelays: [])
     }
 
-    /// 打开只看一眼；要继续、新开时才问。不装的照旧开终端，说明原因。
+    /// 打开只看一眼；要继续、新开时才问。不装的说明原因。
     func testAsksBeforeInstallingOnTheHost() async throws {
         let connection = FakeConnection { throw AgentdWire.Failure.disconnected }
         let tab = await makeTab(fakeHost(connection))
@@ -86,6 +87,32 @@ final class MobileSSHSessionTests: XCTestCase {
         XCTAssertNotNil(tab.chatFallbackReason)
         XCTAssertTrue(tab.canOpenTerminal, "给「打开终端」")
         XCTAssertFalse(tab.offersInstall { XCTFail("拒绝过了，不再问") })
+    }
+
+    /// 接着聊之前看主机上有没有别人用着：确定的拦住、说在哪里，看不准的先问。
+    func testLooksForTheSessionBeforeContinuing() async throws {
+        let connection = FakeConnection { throw AgentdWire.Failure.disconnected }
+        let tab = await makeTab(fakeHost(connection))
+        let file = try XCTUnwrap(tab.connection.history?.files.first { tab.connection.history?.resumeDirectory(for: $0) != nil })
+        let directory = try XCTUnwrap(tab.connection.history?.resumeDirectory(for: file))
+        connection.processes = "P|7|claude|pts/1|05:00|1|0|0|0|\n"
+        do {
+            try await tab.continueRecord(file, prompt: "接着", options: .init())
+            XCTFail("该拦住")
+        } catch { XCTAssertTrue(AgentSessionText.message(for: error).contains("pts/1")) }
+
+        connection.processes = "P|7|claude|pts/1|05:00|0|0|1|0|\nC|7|\(directory)\n"
+        for goesOn in [false, true] {
+            let sending = Task { try await tab.continueRecord(file, prompt: "接着", options: .init()) }
+            let asked = await reached { tab.usePrompt.message != nil }
+            XCTAssertTrue(asked)
+            tab.usePrompt.answer(goesOn)
+            do {
+                try await sending.value
+                XCTAssertTrue(goesOn)
+            } catch { XCTAssertTrue(error is CancellationError && !goesOn, "\(error)") }
+            XCTAssertEqual(tab.chatHost?.host.sessions.count, goesOn ? 1 : 0)
+        }
     }
 
     /// 包里带着给主机用的程序，和清单对得上。

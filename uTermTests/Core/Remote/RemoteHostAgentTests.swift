@@ -520,7 +520,7 @@ final class RemoteHostAgentTests: XCTestCase {
         let relay = AgentdRelay(environment: .init(
             isAllowed: { true }, isAvailable: { true },
             host: AgentdHost(writers: AgentSessionWriters(), retryDelays: [], connect: { try own.connect() }),
-            connect: { try agentd.connect() }, isOpenElsewhere: { _, _ in false }, listedSessions: { [] }))
+            connect: { try agentd.connect() }, use: { _ in .free }, listedSessions: { [] }))
         rig.appServer.agentActions = RemoteAgentActor { await relay.perform($0) }
         rig.startApp()
         let listening = await waitUntil { rig.agentServer?.port != nil }

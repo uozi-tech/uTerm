@@ -202,7 +202,7 @@ extension UICatalog {
             guard agentd.connections == 0 || stage != .disconnected else { throw AgentdWire.Failure.disconnected }
             return try agentd.connect()
         })
-        code.chatHost = CodeTabChatHost(isAvailable: { true }, host: host, isOpenInProcess: { _ in false }, defaults: defaults)
+        code.chatHost = CodeTabChatHost(isAvailable: { true }, host: host, use: { _ in .free }, defaults: defaults)
         func settle(_ done: () -> Bool) async {
             for _ in 0..<200 where !done() { try? await Task.sleep(for: .milliseconds(10)) }
         }

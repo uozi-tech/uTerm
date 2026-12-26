@@ -77,7 +77,7 @@ final class BotEnterCostTests: XCTestCase {
         let history = AgentHistoryModel(source: AgentHistoryFakeSource(tool: .claude, sessions: []), preferredDirectory: "/srv", followsCurrentProject: false)
         await history.start()
         let code = CodeTabModel(hostName: "Mac", directory: "/srv")
-        code.chatHost = CodeTabChatHost(isAvailable: { true }, host: host, isOpenInProcess: { _ in false }, defaults: UserDefaults(suiteName: suite)!)
+        code.chatHost = CodeTabChatHost(isAvailable: { true }, host: host, use: { _ in .free }, defaults: UserDefaults(suiteName: suite)!)
         code.install(AgentHistoryConnection(history: history))
         let rect = NSRect(x: 0, y: 0, width: 1180, height: 780)
         let view = NSHostingView(rootView: CodeTabView(code: code, makeConnection: { AgentHistoryConnection(history: history) }, bots: .live))

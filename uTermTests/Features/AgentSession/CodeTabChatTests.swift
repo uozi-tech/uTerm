@@ -16,7 +16,8 @@ final class CodeTabChatTests: XCTestCase {
         host.onNativeSession = { [defaults] in AgentChatLedger.record($0, in: defaults!) }
         return host
     }()
-    private var isOpenInProcess = false
+    private var use = AgentSessionUse.free
+    private var asked: [AgentSessionUse.Target] = []
     private var defaults: UserDefaults!
     private var suite = ""
 
@@ -39,7 +40,10 @@ final class CodeTabChatTests: XCTestCase {
         let code = CodeTabModel(hostName: "mac", directory: Self.shop)
         if chat {
             code.chatHost = CodeTabChatHost(isAvailable: { [unowned self] in isBundled }, host: host,
-                                            isOpenInProcess: { [unowned self] _ in isOpenInProcess }, defaults: defaults)
+                                            use: { [unowned self] in
+                asked.append($0)
+                return use
+            }, defaults: defaults)
         }
         code.install(AgentHistoryConnection(history: history))
         for _ in 0..<200 where history.hasMore || history.isListing { try? await Task.sleep(for: .milliseconds(10)) }
@@ -172,50 +176,53 @@ final class CodeTabChatTests: XCTestCase {
         XCTAssertEqual(code.notice, AgentSessionText.busyInTerminal)
 
         terminal.agentHasExited = true
-        isOpenInProcess = true
+        use = .open(.init(app: "Terminal", tty: "ttys003", pid: 1234))
         code.notice = nil
         sent = await say(code, a)
         XCTAssertFalse(sent)
-        XCTAssertNotNil(code.notice)
+        for part in ["Terminal", "ttys003", "1234"] { XCTAssertTrue(code.notice?.contains(part) == true, "说得出在哪里：\(code.notice ?? "")") }
+        XCTAssertEqual(asked.last, .init(tool: .claude, sessionID: "a", directory: Self.shop))
         XCTAssertNil(writers.chat(holding: .init(tool: .claude, sessionID: "a")), "没开成就不占着")
 
-        isOpenInProcess = false
+        use = .free
         sent = await say(code, a)
         XCTAssertTrue(sent)
         await waitFor("发话") { self.agentd.methods.contains("turn.send") }
         XCTAssertEqual(agentd.connections, 1, "前面几次都没去连")
     }
 
-    func testProcessCheckOnlyTakesUUIDs() {
-        XCTAssertNil(AgentSessionWriters.processCheckCommand(sessionID: "a'; rm -rf ~; '"))
-        XCTAssertNotNil(AgentSessionWriters.processCheckCommand(sessionID: UUID().uuidString))
+    /// 只是可能有人在用：先问，不继续就什么都没发生，继续就照常。
+    func testAsksWhenItMayBeOpen() async throws {
+        let (code, history) = await makeCode([session("a")])
+        let a = try file(history, "a")
+        use = .suspected(.init(tty: "ttys003", pid: 1234))
+        for goesOn in [false, true] {
+            let sending = Task { await say(code, a) }
+            await waitFor("问") { code.usePrompt.message != nil }
+            XCTAssertTrue(code.usePrompt.message?.contains("ttys003") == true)
+            XCTAssertEqual(agentd.connections, 0, "没回答之前不发")
+            code.usePrompt.answer(goesOn)
+            let result = await sending.value
+            XCTAssertEqual(result, goesOn)
+            XCTAssertNil(code.notice, "用户自己不继续的，不再弹一句")
+            XCTAssertEqual(code.chats.count, goesOn ? 1 : 0)
+        }
+        await waitFor("发话") { self.agentd.methods.contains("turn.send") }
+        XCTAssertNil(agentd.params("session.resume")?[AgentSessionUse.ignoresSuspicion], "`agentd` 不认这一项")
     }
 
-    /// 那条命令真的认得出：命令行里带着会话 ID 的 claude / codex 算，自己和别的程序不算。
-    func testProcessCheckCommandFindsRealProcesses() throws {
-        #if os(macOS)
-        let id = UUID().uuidString.lowercased()
-        let command = try XCTUnwrap(AgentSessionWriters.processCheckCommand(sessionID: id))
-        let filter = try XCTUnwrap(command.range(of: " | ")).upperBound
-        func matches(_ line: String) throws -> Bool {
-            let process = Process(), output = Pipe(), input = Pipe()
-            process.executableURL = URL(fileURLWithPath: "/bin/sh")
-            process.arguments = ["-c", String(command[filter...])]
-            process.standardOutput = output
-            process.standardInput = input
-            try process.run()
-            input.fileHandleForWriting.write(Data((line + "\n").utf8))
-            try input.fileHandleForWriting.close()
-            process.waitUntilExit()
-            XCTAssertEqual(process.terminationStatus, 0)
-            return !output.fileHandleForReading.readDataToEndOfFile().isEmpty
-        }
-        XCTAssertTrue(try matches("claude --resume \(id)"))
-        XCTAssertTrue(try matches("node /opt/homebrew/bin/codex resume \(id.uppercased())"))
-        XCTAssertFalse(try matches("claude --resume \(UUID().uuidString)"))
-        XCTAssertFalse(try matches("vim /tmp/claude-notes-\(id).txt"))
-        XCTAssertFalse(try matches("/bin/sh -c \(command)"), "查的时候自己那一行")
-        #endif
+    /// 问着的时候关了窗口：当没继续。
+    func testClosingWhileAskingSendsNothing() async throws {
+        let (code, history) = await makeCode([session("a")])
+        let a = try file(history, "a")
+        use = .suspected(.init(pid: 1))
+        let sending = Task { await say(code, a) }
+        await waitFor("问") { code.usePrompt.message != nil }
+        code.close()
+        let result = await sending.value
+        XCTAssertFalse(result)
+        XCTAssertEqual(agentd.connections, 0)
+        XCTAssertNil(writers.chat(holding: .init(tool: .claude, sessionID: "a")))
     }
 
     // MARK: 历史列表

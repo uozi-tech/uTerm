@@ -125,7 +125,7 @@ final class BotDriver {
         let key = AgentSessionWriters.Key(tool: profile.tool, sessionID: sessionID.lowercased())
         let holder = host.writers.chat(holding: key)
         var isBusy = host.writers.isTerminalWriting(key) || holder != nil && holder != session?.id
-        if !isBusy { isBusy = await environment.isOpenElsewhere(profile.tool, sessionID) }
+        if !isBusy, case .open = await environment.use(.init(tool: profile.tool, sessionID: sessionID)) { isBusy = true }
         guard isActive else { return true }
         isOccupied = isBusy
         occupiedCheck?.cancel()

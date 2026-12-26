@@ -21,6 +21,12 @@ enum AgentSessionText {
     static var interrupted: String { String(localized: "执行程序中断，这一轮没有完成", comment: "Code 会话：执行程序中途退出") }
     static var busyElsewhere: String { String(localized: "这个会话正在 Code 里运行。先结束它，再从别处继续。") }
     static var busyInTerminal: String { String(localized: "这个会话正在终端里运行。先在终端里退出它，再继续。") }
+    static func open(at place: AgentSessionUse.Place) -> String {
+        String(localized: "这个会话正在别处运行（\(place.text)）。先在那里退出，再继续。", comment: "Code：同一个会话正被别的编码工具进程用着；参数是在哪里，比如「Terminal、终端 ttys003、进程 1234」")
+    }
+    static func mayBeOpen(_ tool: AgentHistoryTool, at place: AgentSessionUse.Place) -> String {
+        String(localized: "\(tool.displayName) 正在同一个目录里运行（\(place.text)），看不出它用的是不是这个会话。如果是，两边同时写，记录可能会乱。", comment: "Code：接着聊之前的提醒")
+    }
     static var cancelTask: String { String(localized: "取消任务", comment: "Code：停下派出的任务") }
     static var removeTask: String { String(localized: "从列表移除", comment: "Code：任务已经结束，不再显示它") }
 

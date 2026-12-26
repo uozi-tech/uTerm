@@ -9,7 +9,7 @@ final class RemoteAgentSessionTests: XCTestCase {
     /// Mac 上 App 自己的连接，和替设备开的那条。
     private let own = FakeAgentd(), agentd = FakeAgentd()
     private let writers = AgentSessionWriters()
-    private var isAllowed = true, isAvailable = true, isOpenElsewhere = false
+    private var isAllowed = true, isAvailable = true, use = AgentSessionUse.free
     private var server: RemoteHostServer!
     private var client: RemoteMacClient!
     private var relay: AgentdRelay!
@@ -33,7 +33,7 @@ final class RemoteAgentSessionTests: XCTestCase {
         macHost = AgentdHost(writers: writers, retryDelays: [], connect: { [own] in try own.connect() })
         relay = AgentdRelay(environment: .init(
             isAllowed: { [unowned self] in isAllowed }, isAvailable: { [unowned self] in isAvailable }, host: macHost,
-            connect: { [agentd] in try agentd.connect() }, isOpenElsewhere: { [unowned self] _, _ in isOpenElsewhere },
+            connect: { [agentd] in try agentd.connect() }, use: { [unowned self] _ in use },
             listedSessions: { ["seen-1"] }, server: { [unowned self] id in id == serverID ? sshServer : nil }, pollWait: .milliseconds(300), idleLimit: idleLimit))
         server = RemoteHostServer(registry: TerminalSessionRegistry(),
                                   identity: RemoteIdentityStore(role: .controllers, storage: RemoteMemoryStorage()),
@@ -78,7 +78,7 @@ final class RemoteAgentSessionTests: XCTestCase {
             serverUsers += 1
             return serverProblem
         }, release: { [unowned self] _ in serverUsers -= 1 }, host: sshHost, connect: { [sshAgentd] in try sshAgentd.connect() },
-           isOpenElsewhere: { _, _ in false }, files: { [files] in files })
+           use: { _ in .free }, files: { [files] in files })
     }
 
     /// 设备指明了哪台主机：连的是那台主机上的 `agentd`，不是 Mac 自己的；用完放掉。
@@ -257,17 +257,17 @@ final class RemoteAgentSessionTests: XCTestCase {
             try await link.host.resumeRemotely(file, in: "/srv/shop", title: "旧的", paging: nil, prompt: "接着", options: .init())
         }
         // 正开在 Mac 的终端里：不发，什么都不留下。
-        isOpenElsewhere = true
+        use = .open(.init(app: "Terminal", pid: 1234))
         do {
             _ = try await resume()
             XCTFail("该被拒绝")
-        } catch { XCTAssertEqual(AgentSessionText.message(for: error), AgentSessionText.busyInTerminal) }
+        } catch { XCTAssertEqual(AgentSessionText.message(for: error), AgentSessionText.open(at: .init(app: "Terminal", pid: 1234))) }
         XCTAssertFalse(agentd.methods.contains("session.resume"))
         XCTAssertTrue(link.host.sessions.isEmpty)
         let key = AgentSessionWriters.Key(tool: .claude, sessionID: "aaaa-1")
         XCTAssertNil(writers.chat(holding: key), "没开成就不占着")
 
-        isOpenElsewhere = false
+        use = .free
         let chat = try await resume()
         XCTAssertEqual(agentd.params("session.resume")?["nativeSessionId"] as? String, "AAAA-1")
         XCTAssertEqual(chat.turns.map(\.prompt), ["接着"])
@@ -332,6 +332,33 @@ final class RemoteAgentSessionTests: XCTestCase {
         XCTAssertTrue(expired)
     }
 
+    /// 这台 Mac 看不准：回给设备，设备问过用户再发一次；那一项不转给 `agentd`。
+    func testTheDeviceAsksWhenItMayBeOpen() async throws {
+        try await connect()
+        await link.start()
+        use = .suspected(.init(tty: "ttys003", pid: 1234))
+        let history = AgentHistoryModel(source: AgentHistoryFakeSource(tool: .claude, sessions: [
+            .init(id: "a", projectID: ClaudeProjectPath.encode("/srv/shop"), resumeDirectory: "/srv/shop", title: "会话 a", modifiedAt: Date())]),
+            preferredDirectory: "/srv/shop", followsCurrentProject: false)
+        await history.start()
+        let file = try XCTUnwrap(history.files.first), chatHost = CodeTabChatHost.pairedMac(client)
+        var questions: [String] = []
+        for goesOn in [false, true] {
+            do {
+                _ = try await chatHost.resume(file, in: "/srv/shop", title: "a", history: history, prompt: "接着", files: [], options: .init()) {
+                    questions.append($0)
+                    return goesOn
+                }
+                XCTAssertTrue(goesOn)
+            } catch is CancellationError { XCTAssertFalse(goesOn) }
+            XCTAssertEqual(link.host.sessions.count, goesOn ? 1 : 0)
+            XCTAssertEqual(agentd.methods.contains("session.resume"), goesOn)
+        }
+        XCTAssertEqual(questions.count, 2)
+        XCTAssertTrue(questions[0].contains("ttys003"))
+        XCTAssertNil(agentd.params("session.resume")?[AgentSessionUse.ignoresSuspicion])
+    }
+
     /// 控制着这台 Mac 的另一台 Mac 的 Code 窗口：和本机一样在记录下面直接接着聊；这台 Mac 不让的，字留着、说原因。
     func testTheOtherMacsCodeWindowUsesTheSameChat() async throws {
         try await connect()
@@ -352,17 +379,18 @@ final class RemoteAgentSessionTests: XCTestCase {
         history.select(file)
         XCTAssertTrue(code.continuesInline(file))
 
-        isOpenElsewhere = true
+        use = .open(.init(app: "Terminal", pid: 1234))
         var accepted = await code.continueRecord(file, prompt: "接着", options: .init())
         XCTAssertFalse(accepted)
-        XCTAssertEqual(code.notice, AgentSessionText.busyInTerminal)
+        XCTAssertEqual(code.notice, AgentSessionText.open(at: .init(app: "Terminal", pid: 1234)))
         XCTAssertTrue(code.chats.isEmpty)
 
-        isOpenElsewhere = false
+        use = .free
         accepted = await code.continueRecord(file, prompt: "接着", options: .init(approvalMode: .auto))
         XCTAssertTrue(accepted)
         XCTAssertEqual(agentd.params("session.resume")?["approvalMode"] as? String, "auto")
         XCTAssertEqual(code.selectedChatID, code.chats.first?.id)
+        XCTAssertNil(agentd.params("session.resume")?[AgentSessionUse.ignoresSuspicion])
         code.startNewSession(tool: .codex, in: "/srv/shop")
         XCTAssertEqual(code.chats.last?.tool, .codex, "新开的也在这里聊")
         code.close()

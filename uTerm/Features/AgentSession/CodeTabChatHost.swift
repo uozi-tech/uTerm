@@ -6,8 +6,8 @@ struct CodeTabChatHost {
     /// 包里带着执行程序。
     var isAvailable: @MainActor () -> Bool
     var host: AgentdHost
-    /// 这台 Mac 上有没有别的编码工具进程正开着这个会话。
-    var isOpenInProcess: @MainActor (_ sessionID: String) async -> Bool
+    /// 那台机器上有没有别的编码工具进程正用着这个会话。
+    var use: @MainActor (AgentSessionUse.Target) async -> AgentSessionUse
     /// 跑过的会话记在哪（测试换成一次性的）。
     var defaults: UserDefaults = .standard
     /// 另一台 Mac 的：经远控链路。
@@ -21,13 +21,13 @@ struct CodeTabChatHost {
     var ssh: AgentdSSHHost?
 
     static func server(_ ssh: AgentdSSHHost) -> CodeTabChatHost {
-        CodeTabChatHost(isAvailable: { ssh.isAvailable }, host: ssh.host, isOpenInProcess: { await ssh.isOpenInProcess($0) }, ssh: ssh)
+        CodeTabChatHost(isAvailable: { ssh.isAvailable }, host: ssh.host, use: { await ssh.use(of: $0) }, ssh: ssh)
     }
 
     /// 经一台配对的 Mac 用它的 SSH 主机上的。
     static func server(_ id: UUID, through client: RemoteMacClient) -> CodeTabChatHost {
         let link = client.agentLink(server: id)
-        return CodeTabChatHost(isAvailable: { link.isAvailable }, host: link.host, isOpenInProcess: { _ in false },
+        return CodeTabChatHost(isAvailable: { link.isAvailable }, host: link.host, use: { _ in .free },
                                remote: link, isReachable: { client.state == .connected })
     }
 
@@ -42,35 +42,49 @@ struct CodeTabChatHost {
         let link = client.agentLink
         return CodeTabChatHost(isAvailable: { link.isAvailable }, host: link.host,
                                // 有没有别的程序开着，由那台 Mac 自己查（`AgentdRelay`）。
-                               isOpenInProcess: { _ in false },
+                               use: { _ in .free },
                                remote: link, isReachable: { client.state == .connected },
                                botSessionIDs: { (client.consoles ?? []).sessionIDs })
     }
 }
 
 extension CodeTabChatHost {
-    /// 接着一份记录说一句。会话正被别处写着就不发，抛出原因，什么都不留下。
+    /// 接着一份记录说一句。会话正被别处写着就不发，抛出原因，什么都不留下。只是可能的，问过用户（`confirm`）再说，不继续抛 `CancellationError`。
     @MainActor
     func resume(_ file: AgentHistorySessionFile, in directory: String, title: String, history: AgentHistoryModel,
-                prompt: String, files: [AgentdDraftFile], options: AgentdTurnOptions) async throws -> AgentdSession {
+                prompt: String, files: [AgentdDraftFile], options: AgentdTurnOptions,
+                confirm: @MainActor (String) async -> Bool) async throws -> AgentdSession {
         let paging = history.source.transcript(for: file)
         // 另一台 Mac 的：有没有别处开着由它自己查。
         if remote != nil {
-            return try await host.resumeRemotely(file, in: directory, title: title, paging: paging, prompt: prompt, files: files,
-                                                 options: options)
+            func resume(ignoringSuspicion: Bool) async throws -> AgentdSession {
+                try await host.resumeRemotely(file, in: directory, title: title, paging: paging, prompt: prompt, files: files,
+                                              options: options, ignoringSuspicion: ignoringSuspicion)
+            }
+            do { return try await resume(ignoringSuspicion: false) } catch AgentdWire.Failure.rejected(AgentSessionUse.suspectedCode, let message) {
+                guard await confirm(message) else { throw CancellationError() }
+                return try await resume(ignoringSuspicion: true)
+            }
         }
         let key = AgentSessionWriters.Key(AgentHistoryPinKey(file)), holder = UUID()
         // 先占住再核对：核对的这一会儿里，终端那边也开不了它。
         guard host.writers.claim(key, for: holder) else { throw AgentdWire.Failure.rejected(code: "busy", message: AgentSessionText.busyElsewhere) }
-        var isBusy = host.writers.isTerminalWriting(key)
-        if !isBusy {
-            // Claude Code 自己登记着在跑的会话（控制台、别的终端 App 里的也在）；Codex 没有，看进程的参数。
-            await history.refreshLiveSessions()
-            isBusy = history.liveSessions.contains { $0.key == key }
+        defer { host.writers.release(chat: holder) }
+        func reject(_ message: String) -> AgentdWire.Failure { .rejected(code: "busy", message: message) }
+        // 旧版 Code 留在终端里的。
+        if host.writers.isTerminalWriting(key) { throw reject(AgentSessionText.busyInTerminal) }
+        // Claude Code 自己登记着在跑的会话（控制台、别的终端 App 里的也在）；别的看进程。
+        await history.refreshLiveSessions()
+        if let live = history.liveSessions.first(where: { $0.key == key }) {
+            throw reject(AgentSessionText.open(at: .init(pid: live.pid)))
         }
-        if !isBusy { isBusy = await isOpenInProcess(file.sessionID) }
+        switch await use(.init(tool: file.tool, sessionID: file.sessionID, directory: directory)) {
+        case .free: break
+        case .open(let place): throw reject(AgentSessionText.open(at: place))
+        case .suspected(let place):
+            guard await confirm(AgentSessionText.mayBeOpen(file.tool, at: place)) else { throw CancellationError() }
+        }
         host.writers.release(chat: holder)
-        guard !isBusy else { throw AgentdWire.Failure.rejected(code: "busy", message: AgentSessionText.busyInTerminal) }
         let chat = host.makeSession(tool: file.tool, directory: directory, title: title, resuming: file.sessionID, paging: paging)
         _ = host.writers.claim(key, for: chat.id)
         chat.options = options

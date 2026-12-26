@@ -41,6 +41,8 @@ final class CodeTabModel {
     @ObservationIgnored var openTerminal: (@MainActor (_ directory: String?) -> Void)?
     /// 要弹给用户看的一句话（会话正被另一边占着、这台主机跑不了）。
     var notice: String?
+    /// 这个会话可能正在别处用着：问用户要不要继续。
+    let usePrompt = AgentSessionUsePrompt()
     /// 这个标签页带 bot（本机的 Code 标签页）：起始页与「≡」菜单里有「新建 bot…」。
     var allowsBots = false
     /// 正在新建 / 编辑的 bot（标签页里的编辑面板开着）。新建时它还不在列表里。
@@ -106,6 +108,7 @@ final class CodeTabModel {
     /// 关标签页：文件通道放掉。会话不跟着结束。
     func close() {
         isClosed = true
+        usePrompt.answer(false)
         chatHost?.ssh?.stop(for: self)
         selectedChatID = nil
         connection?.close()

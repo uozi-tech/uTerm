@@ -17,7 +17,7 @@ final class RemoteAgentLiveTests: XCTestCase {
 
         let macHost = AgentdHost(writers: AgentSessionWriters(), connect: { try agentd.connect() })
         let relay = AgentdRelay(environment: .init(isAllowed: { true }, isAvailable: { true }, host: macHost, connect: { try agentd.connect() },
-                                                   isOpenElsewhere: { _, _ in false }, listedSessions: { [] }))
+                                                   use: { _ in .free }, listedSessions: { [] }))
         let server = RemoteHostServer(registry: TerminalSessionRegistry(),
                                       identity: RemoteIdentityStore(role: .controllers, storage: RemoteMemoryStorage()),
                                       localName: "测试 Mac", localID: UUID(), advertises: false)

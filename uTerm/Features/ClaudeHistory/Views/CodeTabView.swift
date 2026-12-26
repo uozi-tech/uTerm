@@ -126,6 +126,7 @@ private struct CodeTabBrowser: View {
         } message: {
             Text(code.notice ?? "")
         }
+        .confirmsSessionUse(code.usePrompt)
         .onChange(of: bots != nil, initial: true) { _, has in code.allowsBots = has }
         .sheet(item: Bindable(code).botEditor) { profile in
             if let bots {

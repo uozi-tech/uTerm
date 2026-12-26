@@ -136,11 +136,18 @@ make build UTERM_AGENTD_SOURCE=<agent-core 源码目录>     # 每次构建前�
 
 终端和 `agentd` 各写各的会把同一份记录写岔。
 
-- **从记录续接之前**：先占住（`AgentSessionWriters.claim`），再查：旧版留在终端里还没退出的、
-  Claude Code 自己登记着在跑的（`~/.claude/sessions`，旧版控制台和别的终端 App 里的都在）、命令行里带着这个会话 ID 的
-  `claude` / `codex` / `agy` 进程。有一处就不发，给一句说明，字留在输入框里。
-- **认不出的**：在别的终端 App 里直接敲 `codex` 新开、还没退出的会话（Codex 不登记在跑的会话，命令行里也没有 ID）；
-  反过来，用户在别的终端 App 里自己敲命令续接正在跑的会话，uTerm 也拦不住。
+- **从记录续接之前**：先占住（`AgentSessionWriters.claim`），再查：旧版留在终端里还没退出的、Claude Code 自己登记着在跑的
+  （`~/.claude/sessions`，旧版控制台和别的终端 App 里的都在），再看进程（`AgentSessionUseProbe`）。只在说第一句话时查，打开记录不查。
+- **看进程**：一条只读的命令，本机、SSH 主机（Linux 看 `/proc`，macOS 用 `lsof`）是同一条，只看当前用户的 `codex`、`agy`、`claude`。
+  带出来的只有进程号、终端、哪个 App、工作目录和会话文件的名字，不带命令行和内容。`agentd` 起的不算。
+  - **确定**：进程正打开着这份记录写（Codex 从写第一句起一直开着，桌面版的后台服务也是），或者命令行里带着这个会话 ID、又没有
+    开着别的会话。拦住，说明在哪里运行，字留在输入框里。
+  - **可能**：有终端的同一种工具在同一个目录里跑着，看不出开着哪一份，而这份记录在它起来之后写过，或者它是用「接着旧会话」起的。
+    先问用户（`AgentSessionUsePrompt`）。没有终端的 `agy` 打开着的也只算可能。bot 自己续接时不问，只认确定的。
+- **经 Mac 续接**：由那台 Mac 查。看不准时回 `suspected`，设备问过用户再发一次，带上 `ignoreSuspectedUse`（不转给 `agentd`）。
+- **认不出的**：看不出开着哪一份、又在别的目录里跑着的；没有权限看、没有 `ps` 的主机。反过来，用户在别的终端里自己续接 Code 里
+  正在跑的会话，uTerm 也拦不住。
+- 改了那条命令要跑 `scripts/agent-session-use-check.sh`（假的编码工具，在这台 Mac 和 Debian、Alpine 容器里跑）。
 
 ## 旧版留在终端里的会话
 

@@ -21098,6 +21098,113 @@
         }
       }
     },
+    "%@ 正在同一个目录里运行（%@），看不出它用的是不是这个会话。如果是，两边同时写，记录可能会乱。" : {
+      "comment" : "Code：接着聊之前的提醒",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يعمل %1$@ في المجلد نفسه (%2$@)، ولا يتضح ما إذا كان يستخدم هذه الجلسة. إن كان كذلك، فسيكتب الطرفان في الوقت نفسه وقد يتلف السجل."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ läuft im selben Verzeichnis (%2$@). Es ist nicht erkennbar, ob es diese Sitzung verwendet. Falls ja, würden beide gleichzeitig schreiben und der Verlauf könnte beschädigt werden."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ is running in the same directory (%2$@), and it isn’t clear whether it’s using this session. If it is, both would write at once and could corrupt the history."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ se está ejecutando en el mismo directorio (%2$@) y no está claro si usa esta sesión. Si la usa, ambos escribirían a la vez y el historial podría dañarse."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ s’exécute dans le même dossier (%2$@), sans qu’on puisse savoir s’il utilise cette session. Si c’est le cas, les deux écriraient en même temps et l’historique pourrait être endommagé."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ è in esecuzione nella stessa cartella (%2$@) e non è chiaro se stia usando questa sessione. In tal caso, entrambi scriverebbero contemporaneamente e la cronologia potrebbe danneggiarsi."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ が同じディレクトリで実行中です（%2$@）。このセッションを使っているかどうかは判別できません。使っている場合、両方から同時に書き込まれ、履歴が壊れる可能性があります。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@이(가) 같은 디렉터리에서 실행 중입니다(%2$@). 이 세션을 사용 중인지는 알 수 없습니다. 사용 중이라면 양쪽에서 동시에 기록해 기록이 손상될 수 있습니다."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ draait in dezelfde map (%2$@) en het is niet duidelijk of deze sessie wordt gebruikt. Zo ja, dan schrijven beide tegelijk en kan de geschiedenis beschadigd raken."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ działa w tym samym katalogu (%2$@) i nie wiadomo, czy używa tej sesji. Jeśli tak, zapis odbywałby się z dwóch stron naraz i historia mogłaby się uszkodzić."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ está em execução no mesmo diretório (%2$@) e não dá para saber se está usando esta sessão. Se estiver, os dois gravariam ao mesmo tempo e o histórico poderia ser corrompido."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ работает в том же каталоге (%2$@), и неясно, использует ли он этот сеанс. Если да, запись пойдёт с двух сторон одновременно и история может повредиться."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ körs i samma katalog (%2$@) och det går inte att avgöra om det använder den här sessionen. Om det gör det skriver båda samtidigt och historiken kan skadas."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ aynı dizinde çalışıyor (%2$@) ve bu oturumu kullanıp kullanmadığı anlaşılamıyor. Kullanıyorsa ikisi aynı anda yazar ve geçmiş bozulabilir."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ працює в тому самому каталозі (%2$@), і незрозуміло, чи використовує він цей сеанс. Якщо так, запис піде з двох боків одночасно й історія може пошкодитися."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ đang chạy trong cùng thư mục (%2$@) và không rõ có đang dùng phiên này hay không. Nếu có, cả hai sẽ ghi cùng lúc và lịch sử có thể bị hỏng."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ 正在同一個目錄裡執行（%2$@），看不出它用的是不是這個工作階段。如果是，兩邊同時寫入，記錄可能會亂。"
+          }
+        }
+      }
+    },
     "%@ 正在接管" : {
       "localizations" : {
         "ar" : {
@@ -116681,6 +116788,112 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "仍要旁觀"
+          }
+        }
+      }
+    },
+    "仍要继续" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "متابعة على أي حال"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Trotzdem fortfahren"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Continue Anyway"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Continuar de todos modos"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Continuer quand même"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Continua comunque"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "それでも続ける"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "그래도 계속"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Toch doorgaan"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kontynuuj mimo to"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Continuar mesmo assim"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Всё равно продолжить"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fortsätt ändå"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Yine de Devam Et"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Усе одно продовжити"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vẫn tiếp tục"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "仍要繼續"
           }
         }
       }
@@ -392250,6 +392463,113 @@
         }
       }
     },
+    "终端 %@" : {
+      "comment" : "编码工具在哪里运行；参数是终端设备名，比如 ttys003",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "الطرفية %@"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Terminal %@"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "terminal %@"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "terminal %@"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "terminal %@"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "terminale %@"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ターミナル %@"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "터미널 %@"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "terminal %@"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "terminal %@"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "terminal %@"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "терминал %@"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "terminal %@"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "terminal %@"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "термінал %@"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "terminal %@"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "終端機 %@"
+          }
+        }
+      }
+    },
     "终端、屏幕与文件" : {
       "localizations" : {
         "ar" : {
@@ -437585,6 +437905,112 @@
         }
       }
     },
+    "这个会话可能正在别处使用" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "قد تكون هذه الجلسة مستخدمة في مكان آخر"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Diese Sitzung wird möglicherweise anderswo verwendet"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This Session May Be in Use Elsewhere"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Puede que esta sesión se esté usando en otro lugar"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cette session est peut-être utilisée ailleurs"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Questa sessione potrebbe essere in uso altrove"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このセッションは別の場所で使用中の可能性があります"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 세션이 다른 곳에서 사용 중일 수 있음"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Deze sessie is mogelijk elders in gebruik"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ta sesja może być używana gdzie indziej"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Esta sessão pode estar em uso em outro lugar"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Возможно, этот сеанс используется в другом месте"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Den här sessionen kanske används någon annanstans"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bu oturum başka bir yerde kullanılıyor olabilir"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Можливо, цей сеанс використовується деінде"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Phiên này có thể đang được dùng ở nơi khác"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "這個工作階段可能正在別處使用"
+          }
+        }
+      }
+    },
     "这个会话已经不在 Mac 的 Code 标签页里了" : {
       "extractionState" : "stale",
       "localizations" : {
@@ -438009,6 +438435,113 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "這個工作階段正在 Mac 的 Code 裡執行。將這台裝置上的 uTerm 更新到最新版後，就能在這裡接著聊。"
+          }
+        }
+      }
+    },
+    "这个会话正在别处运行（%@）。先在那里退出，再继续。" : {
+      "comment" : "Code：同一个会话正被别的编码工具进程用着；参数是在哪里，比如「Terminal、终端 ttys003、进程 1234」",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "هذه الجلسة قيد التشغيل في مكان آخر (%@). أنهِها هناك أولًا ثم تابع."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Diese Sitzung läuft anderswo (%@). Beende sie zuerst dort und fahre dann fort."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This session is running elsewhere (%@). Quit it there first, then continue."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Esta sesión se está ejecutando en otro lugar (%@). Ciérrala allí primero y luego continúa."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cette session s’exécute ailleurs (%@). Quittez-la d’abord là-bas, puis continuez."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Questa sessione è in esecuzione altrove (%@). Chiudila prima lì, poi continua."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このセッションは別の場所で実行中です（%@）。先にそちらを終了してから続けてください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 세션이 다른 곳에서 실행 중입니다(%@). 먼저 그곳에서 종료한 뒤 계속하세요."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Deze sessie draait elders (%@). Sluit hem daar eerst af en ga dan verder."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ta sesja działa gdzie indziej (%@). Najpierw zakończ ją tam, a potem kontynuuj."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Esta sessão está em execução em outro lugar (%@). Encerre-a lá primeiro e depois continue."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Этот сеанс работает в другом месте (%@). Сначала завершите его там, затем продолжите."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Den här sessionen körs någon annanstans (%@). Avsluta den där först och fortsätt sedan."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bu oturum başka bir yerde çalışıyor (%@). Önce orada kapatın, sonra devam edin."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Цей сеанс працює деінде (%@). Спочатку завершіть його там, потім продовжте."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Phiên này đang chạy ở nơi khác (%@). Hãy thoát ở đó trước rồi tiếp tục."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "這個工作階段正在別處執行（%@）。先在那裡結束，再繼續。"
           }
         }
       }
@@ -455164,6 +455697,113 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "進度"
+          }
+        }
+      }
+    },
+    "进程 %@" : {
+      "comment" : "编码工具在哪里运行；参数是进程号",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "العملية %@"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Prozess %@"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "process %@"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "proceso %@"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "processus %@"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "processo %@"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "プロセス %@"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "프로세스 %@"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "proces %@"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "proces %@"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "processo %@"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "процесс %@"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "process %@"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "işlem %@"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "процес %@"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "tiến trình %@"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "行程 %@"
           }
         }
       }

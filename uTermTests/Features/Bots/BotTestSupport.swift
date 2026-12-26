@@ -7,7 +7,7 @@ extension BotRuntime.Environment {
                      isOpenElsewhere: @escaping @MainActor () -> Bool = { false },
                      readFile: @escaping @MainActor (String) throws -> Data = { _ in throw CocoaError(.fileNoSuchFile) }) -> Self {
         .init(host: host ?? AgentdHost(writers: AgentSessionWriters(), retryDelays: [], connect: { throw AgentdWire.Failure.notReady }),
-              isAvailable: { isAvailable }, isOpenElsewhere: { _, _ in isOpenElsewhere() }, readFile: { try readFile($0) },
+              isAvailable: { isAvailable }, use: { _ in isOpenElsewhere() ? .open(.init(pid: 1)) : .suspected(.init(pid: 1)) }, readFile: { try readFile($0) },
               attachments: { attachments.appending(path: $0.uuidString.lowercased(), directoryHint: .isDirectory) },
               occupiedPoll: .milliseconds(20))
     }

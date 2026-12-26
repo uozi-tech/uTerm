@@ -25,7 +25,7 @@ final class BotRuntime {
         /// 包里带着执行程序。
         var isAvailable: @MainActor () -> Bool
         /// 这个会话是不是正被别的进程写着。
-        var isOpenElsewhere: @MainActor (AgentHistoryTool, String) async -> Bool
+        var use: @MainActor (AgentSessionUse.Target) async -> AgentSessionUse
         /// 读会话要发的一个文件（在沙盒外）。
         var readFile: @MainActor (String) async throws -> Data
         /// 用户发的附件拷到哪，会话在沙盒外读得到。
@@ -37,11 +37,11 @@ final class BotRuntime {
             Environment(
                 host: CodeTabChatHost.live.host,
                 isAvailable: { CodeTabChatHost.live.isAvailable() },
-                isOpenElsewhere: { tool, sessionID in
-                    // Claude Code 自己登记着在跑的会话；直接在别的终端里开着、命令行里带着 ID 的看进程。
-                    if tool == .claude, let live = try? await ClaudeHistorySource(provider: RemoteMacFileProvider.localShellAgent()).liveSessions(),
-                       live.contains(where: { $0.sessionID.lowercased() == sessionID.lowercased() }) { return true }
-                    return await CodeTabChatHost.live.isOpenInProcess(sessionID)
+                use: { target in
+                    // Claude Code 自己登记着在跑的会话；别的看进程。
+                    if target.tool == .claude, let live = try? await ClaudeHistorySource(provider: RemoteMacFileProvider.localShellAgent()).liveSessions(),
+                       let mine = live.first(where: { $0.sessionID.lowercased() == target.sessionID.lowercased() }) { return .open(.init(pid: mine.pid)) }
+                    return await CodeTabChatHost.live.use(target)
                 },
                 readFile: { path in
                     let files = RemoteMacFileProvider.localShellAgent()

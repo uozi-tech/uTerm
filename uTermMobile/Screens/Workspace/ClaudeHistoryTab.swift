@@ -44,6 +44,8 @@ final class ClaudeHistoryTab: Identifiable {
     @ObservationIgnored private let route: Route
     /// 正在问要不要在主机上安装执行程序。
     @ObservationIgnored var isOfferingInstall = false
+    /// 这个会话可能正在别处用着：问用户要不要继续。
+    let usePrompt = AgentSessionUsePrompt()
 
     /// 建连接时还没有标签页：走哪条路放在这里，每次去连时现看。
     final class Route { weak var mac: RemoteMacClient? }
@@ -194,6 +196,7 @@ final class ClaudeHistoryTab: Identifiable {
     }
 
     func close() {
+        usePrompt.answer(false)
         closeConsoleTerminal()
         consoleChats.removeAll()
         serverChatHost?.ssh?.stop(for: self)

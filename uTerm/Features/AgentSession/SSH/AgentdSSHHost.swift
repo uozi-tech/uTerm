@@ -183,12 +183,12 @@ final class AgentdSSHHost {
         }
     }
 
-    /// 有没有别的编码工具进程正开着这个会话。
-    func isOpenInProcess(_ sessionID: String) async -> Bool {
-        guard let command = AgentSessionWriters.processCheckCommand(sessionID: sessionID, usesSystemPaths: false),
-              let connection = try? await environment.connect() else { return false }
+    /// 主机上有没有别的编码工具进程正用着这个会话。查不了时会话自己也起不来，会报那边的错。
+    func use(of target: AgentSessionUse.Target) async -> AgentSessionUse {
+        guard let command = AgentSessionUseProbe.command(sessionID: target.sessionID),
+              let connection = try? await environment.connect() else { return .free }
         defer { Task { await connection.close() } }
-        return (try? await connection.exec(command))?.contains(sessionID) == true
+        return AgentSessionUseProbe.use(of: target, in: (try? await connection.exec(command)) ?? "")
     }
 }
 

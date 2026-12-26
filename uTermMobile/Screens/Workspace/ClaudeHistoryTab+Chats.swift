@@ -112,7 +112,7 @@ extension ClaudeHistoryTab {
         canChat(with: file.tool) && connection.history?.resumeDirectory(for: file) != nil
     }
 
-    /// 接着一份记录说一句。做不成抛出原因，什么都不留下。
+    /// 接着一份记录说一句。做不成抛出原因，什么都不留下；用户看了提醒不继续的抛 `CancellationError`。
     func continueRecord(_ file: AgentHistorySessionFile, prompt: String, files: [AgentdDraftFile] = [], options: AgentdTurnOptions) async throws {
         guard let chatHost, let history = connection.history, let directory = history.resumeDirectory(for: file) else {
             throw AgentdWire.Failure.disconnected
@@ -124,7 +124,7 @@ extension ClaudeHistoryTab {
         } else {
             chat = try await chatHost.resume(file, in: directory, title: AgentHistoryText.sessionTitle(file, metadata: history.metadata[file.path]),
                                              history: history,
-                                             prompt: prompt, files: files, options: options)
+                                             prompt: prompt, files: files, options: options, confirm: usePrompt.ask)
         }
         // 等的这一会儿看别的去了：不抢过来。
         if history.selectedFile?.path == file.path { selectChat(chat.id) }

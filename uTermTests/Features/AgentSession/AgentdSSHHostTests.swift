@@ -10,6 +10,7 @@ final class AgentdSSHHostTests: XCTestCase {
         var inspection = "Linux x86_64\nagentd-build 0\n"
         var probe = #"{"agentd":3,"sha256":"SHA","survivesLogout":"yes"}"#
         var commands: [String] = []
+        var processes = ""
         var uploads = 0
         let agentd: FakeAgentd
 
@@ -17,7 +18,7 @@ final class AgentdSSHHostTests: XCTestCase {
 
         func exec(_ command: String) async throws -> String {
             commands.append(command)
-            return command == AgentdHostPackage.inspectCommand ? inspection : ""
+            return command == AgentdHostPackage.inspectCommand ? inspection : command.contains("ps -axww") ? processes : ""
         }
 
         func upload(_ data: Data, command: String) async throws -> String {
@@ -166,6 +167,21 @@ final class AgentdSSHHostTests: XCTestCase {
             code.close()
             XCTAssertFalse(host.host.isConnected, "没有标签页看着了就断开")
         }
+    }
+
+    /// 主机上有没有别人用着这个会话：一条只读的命令；连不上、什么都没回当没有。
+    func testLooksForTheSessionOnTheHost() async {
+        let host = makeHost(), id = UUID().uuidString.lowercased()
+        let wanted = AgentSessionUse.Target(tool: .codex, sessionID: id, directory: "/srv/shop")
+        var use = await host.use(of: wanted)
+        XCTAssertEqual(use, .free)
+        connection.processes = "P|7|codex|pts/1|05:00|0|0|0|0|\nF|7|rollout-2026-12-26T10-00-00-\(id).jsonl\n"
+        use = await host.use(of: wanted)
+        XCTAssertEqual(use, .open(.init(tty: "pts/1", pid: 7)))
+        XCTAssertEqual(connection.commands.count, 2)
+        canConnect = false
+        use = await host.use(of: wanted)
+        XCTAssertEqual(use, .free)
     }
 
     /// App 更新过、旧的一份还驻留着：空闲就请它让位，有活在跑就先用着。

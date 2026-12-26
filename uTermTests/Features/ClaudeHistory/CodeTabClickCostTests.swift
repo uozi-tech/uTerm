@@ -34,7 +34,7 @@ final class CodeTabClickCostTests: XCTestCase {
         await history.start()
         let code = CodeTabModel(hostName: "Mac", directory: "/srv/project-0")
         let host = AgentdHost(writers: AgentSessionWriters(), retryDelays: [], connect: { [agentd] in try agentd.connect() })
-        code.chatHost = CodeTabChatHost(isAvailable: { true }, host: host, isOpenInProcess: { _ in false }, defaults: UserDefaults(suiteName: suite)!)
+        code.chatHost = CodeTabChatHost(isAvailable: { true }, host: host, use: { _ in .free }, defaults: UserDefaults(suiteName: suite)!)
         agentd.states = (1...3).map { index in
             FakeAgentd.state("s\(index)", ["directory": "/srv/project-\(index)", "nativeSessionId": UUID().uuidString.lowercased(),
                                            "turn": ["turnId": "t\(index)", "prompt": "看一下", "status": index == 1 ? "running" : "completed",

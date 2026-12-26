@@ -183,7 +183,7 @@ final class LocalShellFileTabTests: XCTestCase {
         let codeID = model.openCodeTab(directory: "/Users/me/repo")
         let code = try XCTUnwrap(model.tabs.pane(codeID)?.payload.codeTab)
         code.chatHost = CodeTabChatHost(isAvailable: { true }, host: AgentdHost(writers: AgentSessionWriters(), retryDelays: [], connect: { [agentd] in try agentd.connect() }),
-                                        isOpenInProcess: { _ in false }, defaults: .standard)
+                                        use: { _ in .free }, defaults: .standard)
         // 打了字的会话切走也留着。
         let chats = try (0..<2).map { _ in try XCTUnwrap(code.startChat(tool: .claude, in: "/Users/me/repo")) }
         for chat in chats { chat.draft = "想一想" }

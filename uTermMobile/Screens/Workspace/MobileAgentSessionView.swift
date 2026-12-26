@@ -145,6 +145,7 @@ struct MobileAgentRecordComposer: View {
                             canSend: !isSending, canStop: false, problem: $problem, focused: $focused, onSend: send, onStop: {})
             .padding(.horizontal, 10)
             .padding(.bottom, 8)
+            .confirmsSessionUse(tab.usePrompt)
     }
 
     private func send() {
@@ -155,7 +156,7 @@ struct MobileAgentRecordComposer: View {
             do {
                 try await tab.continueRecord(file, prompt: prompt, files: attached, options: options)
                 (draft, files) = ("", [])
-            } catch { problem = AgentSessionText.message(for: error) }
+            } catch is CancellationError {} catch { problem = AgentSessionText.message(for: error) }
             isSending = false
         }
     }

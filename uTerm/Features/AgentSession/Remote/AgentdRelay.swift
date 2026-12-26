@@ -15,7 +15,7 @@ final class AgentdRelay {
         var host: AgentdHost
         var connect: AgentdHost.Connect
         /// 这个会话是不是正在终端里、别的程序里开着，或者是哪个 bot 的。
-        var isOpenElsewhere: @MainActor (AgentHistoryTool, String) async -> Bool
+        var use: @MainActor (AgentSessionUse.Target) async -> AgentSessionUse
         var listedSessions: @MainActor () -> [String]
         /// 设备指明了一台 SSH 主机时：换成那台主机上的；没有这台主机为 nil。
         var server: @MainActor (UUID) -> Server? = { _ in nil }
@@ -30,7 +30,7 @@ final class AgentdRelay {
         var release: @MainActor (_ user: AnyObject) -> Void
         var host: AgentdHost
         var connect: AgentdHost.Connect
-        var isOpenElsewhere: @MainActor (AgentHistoryTool, String) async -> Bool
+        var use: @MainActor (AgentSessionUse.Target) async -> AgentSessionUse
         /// 读它的文件、跑命令。
         var files: @MainActor () async throws -> any SFTPProviding
     }
@@ -39,7 +39,7 @@ final class AgentdRelay {
     private static let methods: [String: Set<String>] = [
         "session.list": [], "session.get": ["sessionId"], "session.close": ["sessionId"],
         "session.new": ["provider", "directory", "model", "approvalMode", "dispatch"],
-        "session.resume": ["provider", "directory", "model", "approvalMode", "dispatch", "nativeSessionId"],
+        "session.resume": ["provider", "directory", "model", "approvalMode", "dispatch", "nativeSessionId", AgentSessionUse.ignoresSuspicion],
         "models.list": ["provider"],
         "turn.send": ["sessionId", "prompt", "model", "approvalMode", "reasoningEffort", "planMode", "queue", "attachments"], "turn.cancel": ["sessionId", "clearQueue"],
         "turn.steer": ["sessionId", "prompt", "messageId", "attachments"], "queue.remove": ["sessionId", "messageId"],
@@ -98,7 +98,7 @@ final class AgentdRelay {
         await environment.host.start()
         do {
             let socket = try await environment.connect()
-            add(Link(socket: socket, idleLimit: environment.idleLimit, host: environment.host, isOpenElsewhere: environment.isOpenElsewhere),
+            add(Link(socket: socket, idleLimit: environment.idleLimit, host: environment.host, use: environment.use),
                 for: request.link)
         } catch {
             return .failure(request, AgentSessionText.message(for: error))
@@ -125,7 +125,7 @@ final class AgentdRelay {
         }
         do {
             let link = Link(socket: try await server.connect(), idleLimit: environment.idleLimit, host: server.host,
-                            isOpenElsewhere: server.isOpenElsewhere)
+                            use: server.use)
             link.onClose = { server.release(user) }
             add(link, for: request.link)
         } catch {
@@ -162,11 +162,12 @@ final class AgentdRelay {
         guard let allowed = Self.methods[method] else {
             return link.reject(id, String(localized: "Mac 上的 uTerm 不认识这个操作。把 Mac 上的 uTerm 更新到最新版后再试"))
         }
-        let params = (object["params"] as? [String: Any] ?? [:]).filter { allowed.contains($0.key) }
+        var params = (object["params"] as? [String: Any] ?? [:]).filter { allowed.contains($0.key) }
         if method != "session.get", let session = params["sessionId"] as? String,
            link.host.sessions.contains(where: { $0.remoteID == session && $0.botID != nil }) {
             return link.reject(id, String(localized: "这是 bot 的会话，到 bot 的聊天里说", comment: "手机上：普通会话的入口不能操作 bot 的会话"))
         }
+        let ignoresSuspicion = params.removeValue(forKey: AgentSessionUse.ignoresSuspicion) as? Bool == true
         guard let request = try? AgentdWire.request(id: id, method: method, params: params) else { return }
         guard method == "session.resume" else { return link.send(request) }
         guard let tool = (params["provider"] as? String).flatMap(AgentHistoryTool.init(rawValue:)),
@@ -175,11 +176,16 @@ final class AgentdRelay {
         let writers = link.host.writers, holder = UUID()
         // 先占住再查，同在 Mac 上续接（`CodeTabModel.continueRecord`）。
         guard writers.claim(key, for: holder) else { return link.reject(id, AgentSessionText.busyElsewhere) }
-        var isBusy = writers.isTerminalWriting(key)
-        if !isBusy { isBusy = await link.isOpenElsewhere(tool, native) }
-        guard !isBusy else {
+        func refuse(_ message: String, code: String = Link.refused) {
             writers.release(chat: holder)
-            return link.reject(id, AgentSessionText.busyInTerminal)
+            link.reject(id, message, code: code)
+        }
+        if writers.isTerminalWriting(key) { return refuse(AgentSessionText.busyInTerminal) }
+        switch await link.use(.init(tool: tool, sessionID: native, directory: params["directory"] as? String)) {
+        case .free: break
+        case .open(let place): return refuse(AgentSessionText.open(at: place))
+        case .suspected(let place):
+            if !ignoresSuspicion { return refuse(AgentSessionText.mayBeOpen(tool, at: place), code: AgentSessionUse.suspectedCode) }
         }
         // 开成了就由 App 自己那份接着占。
         link.onReply(to: id) { [weak host = link.host] session in
@@ -212,14 +218,14 @@ final class AgentdRelay {
         private let idleLimit: Duration
         private(set) var isClosed = false
         let host: AgentdHost
-        let isOpenElsewhere: @MainActor (AgentHistoryTool, String) async -> Bool
+        let use: @MainActor (AgentSessionUse.Target) async -> AgentSessionUse
         var onClose: () -> Void = {}
         var onIdle: () -> Void = {}
 
         init(socket: AgentdSocket, idleLimit: Duration, host: AgentdHost,
-             isOpenElsewhere: @escaping @MainActor (AgentHistoryTool, String) async -> Bool) {
+             use: @escaping @MainActor (AgentSessionUse.Target) async -> AgentSessionUse) {
             self.host = host
-            self.isOpenElsewhere = isOpenElsewhere
+            self.use = use
             self.socket = socket
             self.idleLimit = idleLimit
             // 解析在主线程外；处理完一条再读下一条。
@@ -247,8 +253,9 @@ final class AgentdRelay {
 
         func send(_ line: Data) { socket.send(line) }
 
-        func reject(_ id: String, _ message: String) {
-            push(["protocolVersion": AgentdWire.protocolVersion, "type": "error", "requestId": id, "data": ["code": "refused", "message": message]])
+        static let refused = "refused"
+        func reject(_ id: String, _ message: String, code: String = refused) {
+            push(["protocolVersion": AgentdWire.protocolVersion, "type": "error", "requestId": id, "data": ["code": code, "message": message]])
         }
 
         func onReply(to id: String, _ action: @escaping (String?) -> Void) { replies[id] = action }
@@ -333,11 +340,10 @@ extension RemoteAgentActor {
             isAllowed: { [weak settings] in settings?.isLocalShellEnabled ?? false },
             isAvailable: chat.isAvailable, host: chat.host,
             connect: { AgentdSocket(try await LocalShellService.shared.client.openAgentd()) },
-            isOpenElsewhere: { tool, sessionID in
-                if BotStore.shared.profiles.contains(where: { $0.sessionID?.lowercased() == sessionID.lowercased() }) { return true }
-                // 旧版 Code 留下来、现在是普通终端的：新开的 Codex 会话在进程参数里认不出来。
-                if chat.host.writers.isTerminalWriting(.init(tool: tool, sessionID: sessionID.lowercased())) { return true }
-                return await BotRuntime.Environment.live.isOpenElsewhere(tool, sessionID)
+            use: { target in
+                // bot 的会话不给设备续接。
+                if BotStore.shared.profiles.contains(where: { $0.sessionID?.lowercased() == target.sessionID.lowercased() }) { return .open(.init(app: "bot")) }
+                return await BotRuntime.Environment.live.use(target)
             },
             listedSessions: { chat.defaults.stringArray(forKey: DefaultsKey.codeChatSessions) ?? [] },
             server: { AgentdRelay.Server.live($0, container: container) }))
@@ -360,7 +366,7 @@ extension AgentdRelay.Server {
                 ? String(localized: "这台主机还没有安装执行程序。先在 Mac 上打开它的 Code，新开一个会话并同意安装。", comment: "手机经 Mac 用 SSH 主机上的 Code")
                 : ssh.note ?? String(localized: "Mac 连不上这台主机", comment: "手机经 Mac 用 SSH 主机上的 Code")
         }, release: { ssh.stop(for: $0) }, host: ssh.host, connect: { try await ssh.open() },
-           isOpenElsewhere: { await ssh.isOpenInProcess($1) }, files: { try await files.provider() })
+           use: { await ssh.use(of: $0) }, files: { try await files.provider() })
     }
 }
 

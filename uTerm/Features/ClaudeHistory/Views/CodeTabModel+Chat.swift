@@ -15,11 +15,10 @@ extension CodeTabChatHost {
             // 测试宿主里不碰真的：它和正式版用同一个数据目录。
             isAvailable: { AgentdHelper.isBundled && !TestHostEnvironment.isActive },
             host: sharedHost,
-            isOpenInProcess: { sessionID in
-                guard let command = AgentSessionWriters.processCheckCommand(sessionID: sessionID) else { return false }
-                // 没找到时管道最后的 `head` 也是成功退出。查不了（辅助程序连不上）时会话自己也起不来，会报那边的错。
-                let found = try? await RemoteMacFileProvider.localShellAgent().exec(command)
-                return found?.isEmpty == false
+            use: { target in
+                guard let command = AgentSessionUseProbe.command(sessionID: target.sessionID) else { return .free }
+                // 查不了（辅助程序连不上）时会话自己也起不来，会报那边的错。
+                return AgentSessionUseProbe.use(of: target, in: (try? await RemoteMacFileProvider.localShellAgent().exec(command)) ?? "")
             })
     }
 }
@@ -184,9 +183,11 @@ extension CodeTabModel {
         let title = AgentHistoryText.sessionTitle(file, metadata: history.metadata[file.path])
         do {
             let chat = try await chatHost.resume(file, in: directory, title: title, history: history,
-                                                 prompt: prompt, files: files, options: options)
+                                                 prompt: prompt, files: files, options: options, confirm: usePrompt.ask)
             if history.selectedFile?.path == file.path { selectChat(chat.id) }
             return true
+        } catch is CancellationError {
+            return false
         } catch {
             notice = AgentSessionText.message(for: error)
             return false

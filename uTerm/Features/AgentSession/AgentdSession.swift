@@ -222,6 +222,9 @@ final class AgentdSession: Identifiable {
         try await host.connected().request("turn.steer", ["sessionId": remoteID, "prompt": prompt])
     }
 
+    /// 另一台 Mac 上的：它说这个会话可能正在别处用着，用户看过之后仍要继续。
+    @ObservationIgnored var ignoresSuspectedUse = false
+
     /// 答一次工具调用。没送到的（断开了）连上时还在 `hostCalls` 里。
     func respond(to call: AgentdHostCall, _ content: String, isError: Bool) async {
         guard let host, let remoteID else { return }
@@ -254,6 +257,7 @@ final class AgentdSession: Identifiable {
                                          "approvalMode": options.approvalMode.rawValue, "dispatch": tool.takesTools(client.capabilities)]
             if let model = options.model { params["model"] = model }
             if let nativeSessionID { params["nativeSessionId"] = nativeSessionID }
+            if ignoresSuspectedUse { params[AgentSessionUse.ignoresSuspicion] = true }
             if let bot { params.merge(bot.parameters(for: tool)) { $1 } }
             session = try await client.request(nativeSessionID == nil ? "session.new" : "session.resume", params).sessionID
             remoteID = session
