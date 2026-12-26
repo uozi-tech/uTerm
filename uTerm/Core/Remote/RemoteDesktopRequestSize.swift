@@ -95,3 +95,21 @@ nonisolated enum RemoteDesktopRequestSizeMemory {
         return (try? JSONDecoder().decode([String: RemoteDesktopRequestSize].self, from: data)) ?? [:]
     }
 }
+
+/// 整屏远程桌面的原生 HiDPI 界面/文字缩放档位（驱动被控无头 Mac 的 2× 虚拟屏逻辑点数）。
+nonisolated enum RemoteDesktopTextScale {
+    static let standard = 1.0
+    static let large = 1.25
+    static let extraLarge = 1.5
+    static let presets: [Double] = [standard, large, extraLarge]
+
+    static func normalized(_ raw: Double) -> Double {
+        guard raw.isFinite, raw > 0 else { return standard }
+        return presets.min(by: { abs($0 - raw) < abs($1 - raw) }) ?? standard
+    }
+
+    static func stored(defaults: UserDefaults = RemoteLocalState.defaults) -> Double {
+        let raw = defaults.double(forKey: DefaultsKey.remoteDesktopTextScale)
+        return raw > 0 ? normalized(raw) : standard
+    }
+}

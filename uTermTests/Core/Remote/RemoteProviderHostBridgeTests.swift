@@ -79,6 +79,7 @@ final class RemoteProviderHostBridgeTests: XCTestCase {
         let macID = try XCTUnwrap(UUID(uuidString: macIDString))
         let macKey = try XCTUnwrap(Data(base64Encoded: macKeyBase64))
         XCTAssertEqual(statusObj["tcpPort"] as? Int, Int(listenPort))
+        XCTAssertEqual(statusObj["activeSessions"] as? Int, 0)
         XCTAssertEqual(macID, server.localID)
         XCTAssertEqual(macKey.count, 32)
 
@@ -113,6 +114,12 @@ final class RemoteProviderHostBridgeTests: XCTestCase {
         XCTAssertTrue(server.pairingRequests.isEmpty)
         XCTAssertTrue(server.trustedPeers.isEmpty, "ephemeral Provider grant must never enter server.trustedPeers")
         XCTAssertTrue(lanIdentity.trustedPeers().isEmpty, "ephemeral client must never persist paired peer")
+
+        // 刚完成握手的 Provider 连接在开流预解锁窗口（15 秒内）即计入 activeSessions，让外部解锁插件可先于首帧采集放行。
+        let activeStatusResp = try await httpRequest(port: bridgePort, method: "GET", path: "/v1/status", token: bridgeToken, body: nil)
+        XCTAssertEqual(activeStatusResp.status, 200)
+        let activeStatusObj = try XCTUnwrap(JSONSerialization.jsonObject(with: activeStatusResp.body) as? [String: Any])
+        XCTAssertEqual(activeStatusObj["activeSessions"] as? Int, 1)
 
         // allowShell == false refuses openLocalShell.
         do {

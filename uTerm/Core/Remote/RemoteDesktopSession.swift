@@ -103,7 +103,9 @@ final class RemoteDesktopSession {
     var maxWidth: Int
     var maxHeight: Int
     /// 本机每个点几个像素（见 `RemoteDesktopStartRequest.pointScale`）。
-    private let pointScale: Double?
+    private(set) var pointScale: Double?
+    /// 整屏桌面的原生 HiDPI 界面文字缩放倍率（1.0 = 标准 100%，1.25 = 大 125%，1.5 = 特大 150%）。
+    private(set) var displayTextScale: Double
     /// 本机屏幕支持的最高刷新率（ProMotion 为 120，未指定时不特报）。
     let maxFrameRate: Int?
     /// 要看的显示器（nil = 那台 Mac 的主显示器）。`switchDisplay` 改它再重开流。
@@ -149,8 +151,17 @@ final class RemoteDesktopSession {
     var externalSystemStats: RemoteSystemStats?
     /// 原生 Provider 会话（`uterm-native-v1`）的租约与连接生命周期托管对象；窗口关闭时由 `endLifecycle()` 释放。
     @ObservationIgnored var nativeLifecycle: (any RemoteDesktopLifecycleOwner)?
+    /// 原生 Provider 会话的免密解锁回调：握手完成瞬间并发触发（避免采到锁屏帧），锁屏兜底时亦可重试。
+    @ObservationIgnored var providerUnlock: (@MainActor () async -> (outcome: String, note: String?)?)?
+    /// 正在向 Provider 请求免密解锁期间为 true，暂不闪出输密码遮罩。
+    private(set) var isProviderUnlocking = false
+    @ObservationIgnored private var providerUnlockAttemptedGeneration: Int?
+    @ObservationIgnored private var providerUnlockTask: Task<Void, Never>?
 
     func endLifecycle() {
+        providerUnlockTask?.cancel()
+        providerUnlockTask = nil
+        isProviderUnlocking = false
         nativeLifecycle?.close()
         nativeLifecycle = nil
     }
@@ -190,6 +201,7 @@ final class RemoteDesktopSession {
     ///   - outputPixelFormat: 解出来的像素格式。nil = 按码流位深出 4:2:0（Main10 出 10-bit）；测试比对用 BGRA。
     ///   - audioOutput: 声音放到哪里。nil = 系统扬声器（`RemoteAudioEnginePlayer`）；Mac 单测传一个不出声的。
     init(client: RemoteMacClient, maxWidth: Int, maxHeight: Int, pointScale: Double? = nil,
+         displayTextScale: Double = RemoteDesktopTextScale.stored(),
          maxFrameRate: Int? = nil, codec: RemoteVideoCodec = .hevc, outputPixelFormat: OSType? = nil,
          displayID: UInt32? = nil, virtualDisplay: Bool = false, windowID: UInt32? = nil, windowFit: CGSize? = nil,
          windowKeepFront: Bool = false, windowIndependentInput: Bool = true,
@@ -198,6 +210,7 @@ final class RemoteDesktopSession {
         self.client = client
         external = source
         self.pointScale = pointScale
+        self.displayTextScale = RemoteDesktopTextScale.normalized(displayTextScale)
         self.maxFrameRate = maxFrameRate
         self.displayID = displayID
         self.usesVirtualDisplay = virtualDisplay && windowID == nil
@@ -232,6 +245,35 @@ final class RemoteDesktopSession {
         guard width > 0, height > 0 else { return }
         maxWidth = width
         maxHeight = height
+    }
+
+    /// 动态调整整屏桌面的目标像素、每点像素倍数或原生 HiDPI 文字缩放倍率；
+    /// 正在播放整屏画面时保留旧画面平滑切换（`beginRetarget`），不闪黑屏遮罩。
+    func reconfigureDisplay(maxWidth: Int? = nil, maxHeight: Int? = nil,
+                            pointScale: Double? = nil, displayTextScale: Double? = nil) async {
+        let nextW = maxWidth.map { $0 > 0 ? $0 : self.maxWidth } ?? self.maxWidth
+        let nextH = maxHeight.map { $0 > 0 ? $0 : self.maxHeight } ?? self.maxHeight
+        let nextPointScale = pointScale ?? self.pointScale
+        let nextTextScale = displayTextScale.map(RemoteDesktopTextScale.normalized) ?? self.displayTextScale
+        let sizeChanged = abs(nextW - self.maxWidth) >= 8 || abs(nextH - self.maxHeight) >= 8
+        let scaleChanged = nextPointScale != self.pointScale || abs(nextTextScale - self.displayTextScale) > 0.01
+        guard sizeChanged || scaleChanged else { return }
+        self.maxWidth = nextW
+        self.maxHeight = nextH
+        if let pointScale { self.pointScale = pointScale }
+        self.displayTextScale = nextTextScale
+        guard !isExternal, windowID == nil else { return }
+        switch state {
+        case .streaming:
+            if !awaitingFirstFrame { beginRetarget() }
+            stop()
+            await start()
+        case .reconnecting:
+            stop()
+            await start()
+        case .idle, .connecting, .failed, .ended, .unsupported:
+            break
+        }
     }
 
     /// 能不能把本机的键鼠、粘贴发过去：Mac 给了控制权，且不是旁观。
@@ -345,6 +387,9 @@ final class RemoteDesktopSession {
         reconnectTask = nil
         statsTask?.cancel()
         statsTask = nil
+        providerUnlockTask?.cancel()
+        providerUnlockTask = nil
+        isProviderUnlocking = false
         generation += 1
         if let attachment {
             client.stopDesktop(attachment)
@@ -634,6 +679,9 @@ final class RemoteDesktopSession {
                                                  + "本路 generation \(current)/\(self.generation)）", category: RemoteLog.category)
                             }
                             self.screen = state
+                            if current == self.generation {
+                                self.triggerProviderUnlockIfNeeded(generation: current)
+                            }
                         }
                     }
                 case .desktopCursorImage:
@@ -712,7 +760,9 @@ final class RemoteDesktopSession {
                                                 virtualDisplay: usesVirtualDisplay && windowID == nil
                                                     && client.supportsDesktopVirtualDisplay ? true : nil,
                                                 popupOverlay: onPopupOverlay != nil && windowID != nil ? true : nil,
-                                                preferFollowWindowCapture: preferFollowWindowCapture && windowID != nil ? true : nil)
+                                                preferFollowWindowCapture: preferFollowWindowCapture && windowID != nil ? true : nil,
+                                                awaitExternalUnlock: providerUnlock != nil && !watching ? true : nil,
+                                                displayTextScale: displayTextScale > 1.01 ? displayTextScale : nil)
         let wasConnected = client.state == .connected
         let closesBefore = channelCloses
         let startStep = trace.begin(.desktopStart, detail: wasConnected ? nil : String(localized: "含建连"))
@@ -725,7 +775,9 @@ final class RemoteDesktopSession {
             video.startAudioReceiving { payload, _ in audioReceiver.receive(frame: payload) }
         } : nil
         do {
-            (attached, info) = try await client.startDesktop(request, sink: sink, prepareVideo: prepareVideo)
+            (attached, info) = try await client.startDesktop(request, sink: sink, onConnected: { [weak self] in
+                self?.beginProviderUnlock(generation: current)
+            }, prepareVideo: prepareVideo)
         } catch {
             receiver.detach()
             if ownsDatagrams { client.releaseVideoDatagram(owner: datagramOwnerID) }
@@ -780,6 +832,7 @@ final class RemoteDesktopSession {
         attached.link.expectSteadyTraffic(!backgrounded, token: steadyTrafficToken)
         occupiedBy = nil
         state = .streaming
+        triggerProviderUnlockIfNeeded(generation: current)
         // 开流前画布就放大着（重连、换显示器）：新的流从整块起步，把想要的那一块补发过去。
         sendWantedRegion()
         sendRemoteWindowFocusIfNeeded()
@@ -787,6 +840,41 @@ final class RemoteDesktopSession {
         if backgrounded { sendPause(true) }
         // 重连后重新要声音：Mac 那边的声音流随旧的桌面流一起结束了。第一次开流时，上次看这台 Mac 开着声音就照样打开。
         if wantsAudio { requestAudio(true) } else if autoRestoreAudio { restoreAudioIfWanted() }
+    }
+
+    func beginProviderUnlock(generation current: Int) {
+        guard let providerUnlock, !isStopped, !watchOnly,
+              current == generation, providerUnlockAttemptedGeneration != current else { return }
+        providerUnlockAttemptedGeneration = current
+        isProviderUnlocking = true
+        providerUnlockTask?.cancel()
+        providerUnlockTask = Task { [weak self] in
+            defer {
+                if let self, current == self.generation {
+                    self.isProviderUnlocking = false
+                }
+            }
+            var result = await providerUnlock()
+            guard !Task.isCancelled, let self, !self.isStopped, current == self.generation else { return }
+            let needsRetry = result?.outcome == "still_locked"
+                || (result?.outcome != "ok" && self.screen.locked)
+            if needsRetry {
+                try? await Task.sleep(for: .milliseconds(500))
+                guard !Task.isCancelled, !self.isStopped, current == self.generation else { return }
+                if self.screen.locked || self.state != .streaming {
+                    result = await providerUnlock()
+                }
+            }
+            guard !Task.isCancelled, !self.isStopped, current == self.generation else { return }
+            if self.state == .streaming, self.screen.locked, let note = result?.note {
+                self.onNote?(note)
+            }
+        }
+    }
+
+    func triggerProviderUnlockIfNeeded(generation current: Int) {
+        guard state == .streaming, screen.locked else { return }
+        beginProviderUnlock(generation: current)
     }
 
     /// 只看一个窗口时画面对应的范围变了：点尺寸换掉（画布的比例与「1 点多大」跟着变），占比交给画布裁切。

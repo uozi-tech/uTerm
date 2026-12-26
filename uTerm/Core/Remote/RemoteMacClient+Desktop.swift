@@ -15,6 +15,7 @@ extension RemoteMacClient {
     /// 调用前应已确认 `supportsDesktop`；这里再挡一次，老 Mac 收到桌面消息会断开整条连接。
     /// `prepareVideo`：这条连接能从数据报通道收视频时调用，要在开流之前挂好接收端（第一帧可能比回复先到）。
     func startDesktop(_ request: RemoteDesktopStartRequest, sink: RemoteChannelSink,
+                      onConnected: (@MainActor () -> Void)? = nil,
                       prepareVideo: ((any RemoteVideoDatagramChannel, RemoteLink) -> Void)? = nil) async throws
         -> (attachment: RemoteAttachment, info: RemoteDesktopInfo) {
         await connect()
@@ -22,6 +23,7 @@ extension RemoteMacClient {
             throw connectionFailure
         }
         guard supportsDesktop else { throw RemoteDesktopError.macTooOld }
+        onConnected?()
         await link.waitForCompanionVideo(limit: .milliseconds(120))
         // 等待伴随 UDP 探测或切回主线程期间，旧连接可能已经断开并跑完 `linkClosed`（2026-12-09 Duo 回前台复现）：
         // 不能再往旧连接发开流，也不能在 `linkClosed` 清空之后把等待塞进 `desktopWaiters`。

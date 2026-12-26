@@ -32,6 +32,7 @@ struct RemoteDesktopEnvironment {
     var display: @MainActor (_ requested: UInt32?) -> RemoteDesktopDisplay?
     /// 同步主控端期望的最高刷新率给无头虚拟屏与窗口模式虚拟屏（`RemoteHeadlessDisplay` / `RemoteWindowStage` 共用 120Hz/60Hz 建屏逻辑）。
     var setPreferredRefreshRate: @MainActor (_ maxFrameRate: Int?) -> Void = { _ in }
+    var setPreferredTextScale: @MainActor (_ textScale: Double?) -> Void = { _ in }
     /// 开流前整理显示器：无显示器的 Mac 建一块按看的设备像素（与方向无关）和它的像素倍数来的 2 倍虚拟屏
     ///（`RemoteHeadlessDisplay`）。`pointScale` 为 nil 是老的主控端没报。
     var prepareDisplays: @MainActor (_ viewerPixels: (width: Int, height: Int), _ pointScale: Double?) async -> Void
@@ -160,6 +161,9 @@ struct RemoteDesktopEnvironment {
             display: { requested in RemoteDesktopEnvironment.display(id: requested ?? CGMainDisplayID()) },
             setPreferredRefreshRate: { maxFrameRate in
                 RemoteHeadlessDisplay.setPreferredFrameRate(maxFrameRate)
+            },
+            setPreferredTextScale: { textScale in
+                RemoteHeadlessDisplay.setPreferredTextScale(textScale)
             },
             prepareDisplays: { viewer, scale in
                 await RemoteHeadlessDisplay.ensureHiDPI(viewerPixels: viewer, pointScale: scale)

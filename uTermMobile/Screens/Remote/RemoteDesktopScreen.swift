@@ -75,6 +75,7 @@ struct RemoteDesktopScreen: View {
     @State private var windowBottom: CGFloat = 0
     @State private var refitTask: Task<Void, Never>?
     @AppStorage(DefaultsKey.remoteDesktopWindowTextScale) private var windowTextScale = RemoteDesktopWindowFit.defaultTextScale
+    @AppStorage(DefaultsKey.remoteDesktopTextScale) private var desktopTextScale = RemoteDesktopTextScale.standard
     /// 窗口模式下用触摸屏的方式操作（点哪里就是哪里），不用触控板式的指针。
     @AppStorage(DefaultsKey.remoteDesktopWindowTouchMode) private var windowTouchMode = false
     /// 看整个屏幕时用触摸屏的方式操作。和窗口模式分开记：整个屏幕上的东西小，有人只想在窗口里直接点。
@@ -581,6 +582,17 @@ struct RemoteDesktopScreen: View {
                 set: { id in Task { await session.switchDisplay(to: id) } })
     }
 
+    private func desktopTextScaleBinding(_ session: RemoteDesktopSession) -> Binding<Double> {
+        Binding(
+            get: { RemoteDesktopTextScale.normalized(desktopTextScale) },
+            set: { value in
+                let normalized = RemoteDesktopTextScale.normalized(value)
+                desktopTextScale = normalized
+                Task { await session.reconfigureDisplay(displayTextScale: normalized) }
+            }
+        )
+    }
+
     /// 「更多」菜单。**要矮**：横握时屏幕只有六百多点高，以前十行（两块显示器各占两行、操作方式两行、密码两行）
     /// 比屏幕还高，系统把菜单顶出屏幕外，上下都点不全（2026-11-18 Duo 录屏）。所以成组的选项收进子菜单，
     /// 窗口模式、触摸屏模式在胶囊展开的那一列里，不重复放。
@@ -598,6 +610,19 @@ struct RemoteDesktopScreen: View {
                     }
                 } label: {
                     Label("切换显示器", systemImage: "display.2")
+                }
+                .pickerStyle(.menu)
+            }
+            if let session, !windowMode, !session.isExternal {
+                Picker(selection: desktopTextScaleBinding(session)) {
+                    Text(verbatim: "\(String(localized: "标准", comment: "远程窗口的文字大小")) (100%)")
+                        .tag(RemoteDesktopTextScale.standard)
+                    Text(verbatim: "\(String(localized: "大", comment: "远程窗口的文字大小")) (125%)")
+                        .tag(RemoteDesktopTextScale.large)
+                    Text(verbatim: "\(String(localized: "特大", comment: "远程窗口的文字大小")) (150%)")
+                        .tag(RemoteDesktopTextScale.extraLarge)
+                } label: {
+                    Label("文字大小", systemImage: "textformat.size")
                 }
                 .pickerStyle(.menu)
             }

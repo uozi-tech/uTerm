@@ -450,8 +450,12 @@ nonisolated struct RemoteLinkEstimator {
             trips.removeAll()
         } else if queueDelay > config.queueThreshold, activelySending {
             // 瓶颈在排队：退到略低于实际送达的速率，把队列放空。
+            // 未积压且尚无满载送达依据时，deliveryRate 只是刚连上或微运动时的稀疏流量，单个 Wi-Fi 往返尖峰单步最多折半，
+            // 避免一把从 8 Mbps 砍到 0.25 Mbps 地板造成数秒 0.5 fps 卡顿；真窄链路处于积压态照旧一步退到位。
             let delivered = deliveryRate
-            pacingRate = delivered > 0 ? min(pacingRate, delivered * config.backoff) : pacingRate * config.backoff
+            let target = delivered > 0 ? min(pacingRate, delivered * config.backoff) : pacingRate * config.backoff
+            let stepFloor = (wasBacklogged || steadyDelivery >= pacingRate * 0.5) ? config.minRate : pacingRate * 0.5
+            pacingRate = max(stepFloor, target)
             foundCeiling = true
             cleanProbeSteps = 0
             // 这一轮的样本都是排着队量的，留着会连续误判。
@@ -487,7 +491,10 @@ nonisolated struct RemoteLinkEstimator {
             pacingRate = max(pacingRate, min(grown, limit))
         }
         if !wasBacklogged, now &- lastProven > config.unprovenHold {
-            let floor = max(config.initialRate, (provenRates.first?.rate ?? 0) * config.deliveryHeadroom)
+            let lowRTTBase: Double = (shallowSince == nil && lossRate < 0.01 && (minTrip ?? .max) < 20_000_000)
+                ? min(config.maxRate, max(config.initialRate, 2_000_000))
+                : config.initialRate
+            let floor = max(lowRTTBase, (provenRates.first?.rate ?? 0) * config.deliveryHeadroom)
             if pacingRate > floor { pacingRate = max(floor, pacingRate * 0.9) }
         }
         pacingRate = min(config.maxRate, max(config.minRate, pacingRate))

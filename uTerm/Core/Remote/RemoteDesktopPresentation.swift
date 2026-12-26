@@ -117,7 +117,7 @@ extension RemoteDesktopSession {
     /// 「已结束」的提示、「重新连接」按钮压在一起（真机截图），而且这时输密码也送不过去。
     /// 单窗口模式（含独立窗口）支持按进程投递输入，锁屏时可以直接看、直接操作，不再盖阻塞式解锁遮罩。
     func lockPrompt(macName: String) -> RemoteDesktopLockPrompt {
-        guard case .streaming = state, supportsUnlock, screen.locked else { return .none }
+        guard case .streaming = state, supportsUnlock, screen.locked, !isProviderUnlocking else { return .none }
         if windowID != nil, client.supportsLockedWindowDirect { return .none }
         if watchOnly { return .caption(String(localized: "\(macName) 已锁定。旁观时不能解锁，要解锁先点「接管」。")) }
         if screen.unlockAvailable { return .unlock }

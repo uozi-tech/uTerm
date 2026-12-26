@@ -455,7 +455,7 @@ nonisolated struct RemoteVideoReassembler {
             if let since = missingSince.removeValue(forKey: videoSequence),
                lastMissingNack[videoSequence] == nil
                 || now &- (since &+ reorderWindow) < UInt64(header.roundTripMillis) * 500_000 {
-                noteReordering(lateness: now &- since)
+                noteReordering(lateness: now >= since ? now - since : 0)
             }
             missing[videoSequence] = nil
             lastMissingNack[videoSequence] = nil
@@ -500,7 +500,7 @@ nonisolated struct RemoteVideoReassembler {
                 let original = partial.lastNack[index].map { now &- $0 < UInt64(header.roundTripMillis) * 500_000 } ?? true
                 if index < partial.highestIndex, original,
                    let earliest = partial.arrivals[(index + 1)...].lazy.filter({ $0 > 0 }).min() {
-                    noteReordering(lateness: now &- earliest)
+                    noteReordering(lateness: now >= earliest ? now - earliest : 0)
                 }
             }
         } else if index - partial.fragments.count < partial.parities.count, body.count == RemoteVideoPacketizer.fragmentBytes {
@@ -572,7 +572,13 @@ nonisolated struct RemoteVideoReassembler {
     /// 一个没被要过重传的分片（或整帧）比它后面的晚到了 `lateness`。
     private mutating func noteReordering(lateness: UInt64) {
         if lateness > reorderWindow {
-            reorderWindow = min(Self.maxReorderWindowNanos, lateness + lateness / 8)
+            let cap = Self.maxReorderWindowNanos
+            if lateness >= cap {
+                reorderWindow = cap
+            } else {
+                let (grown, overflow) = lateness.addingReportingOverflow(lateness / 8)
+                reorderWindow = overflow ? cap : min(cap, grown)
+            }
         } else {
             reorderWindow = max(Self.reorderWaitNanos, reorderWindow - (reorderWindow - lateness) / 64)
         }

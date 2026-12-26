@@ -40,6 +40,8 @@ enum RemoteHeadlessDisplay {
     /// 虚拟屏点数的下限与上限：太小了窗口和菜单栏放不下，太大的像素 WindowServer 不收。
     /// 下限 1280×800（老款 13 寸 MacBook 的大小）：Duo 内屏 → 1280×828，iPhone 横屏 → 约 2020×800。
     nonisolated static let minimumPoints = (width: 1280, height: 800)
+    /// 显式开启「大 / 特大」原生 HiDPI 文字缩放时允许下探到 MacBook 原生「更大字体」同级下限（1024×640 点 @ 2×）。
+    nonisolated static let scaledMinimumPoints = (width: 1024, height: 640)
     /// 老的主控端不报像素倍数（`RemoteDesktopStartRequest.pointScale`）：照原来的规则，按 2 倍算、下限 1920×1080。
     nonisolated static let legacyMinimumPoints = (width: 1920, height: 1080)
     nonisolated static let maximumPoints = (width: 3840, height: 2160)
@@ -85,15 +87,25 @@ enum RemoteHeadlessDisplay {
     /// 看的设备要的像素（与方向无关）→ 虚拟屏的点数。Mac 的屏总是横的：长边做宽。点数先取那台设备自己的
     /// 点数（像素除以它的像素倍数 `pointScale`），哪一边不到下限就整体等比放大到够（宽高比照旧，不拉变形），
     /// 再夹在上限之内；不知道多大（nil）时与占位屏同大。`pointScale` 为 nil（老的主控端）按 2 倍、老下限算。
-    nonisolated static func virtualSize(viewerPixels: (width: Int, height: Int)?, pointScale: Double? = nil) -> VirtualSize {
+    nonisolated static func virtualSize(viewerPixels: (width: Int, height: Int)?,
+                                        pointScale: Double? = nil,
+                                        textScale: Double? = nil) -> VirtualSize {
         guard let viewerPixels, viewerPixels.width > 0, viewerPixels.height > 0 else {
             return VirtualSize(width: defaultPoints.width, height: defaultPoints.height)
         }
         let scale = pointScale.map { $0.isFinite ? min(4, max(1, $0)) : 2 } ?? 2
-        let minimumPoints = pointScale == nil ? legacyMinimumPoints : minimumPoints
-        let long = Double(max(viewerPixels.width, viewerPixels.height)) / scale
-        let short = Double(min(viewerPixels.width, viewerPixels.height)) / scale
-        let grow = max(1, Double(minimumPoints.width) / long, Double(minimumPoints.height) / short)
+        let uiScale = textScale.flatMap { $0.isFinite && $0 > 1.01 ? min(2.0, max(1.0, $0)) : nil } ?? 1.0
+        let floorPoints: (width: Int, height: Int) = if pointScale == nil {
+            legacyMinimumPoints
+        } else if uiScale > 1.01 {
+            scaledMinimumPoints
+        } else {
+            minimumPoints
+        }
+        let effectiveScale = scale * uiScale
+        let long = Double(max(viewerPixels.width, viewerPixels.height)) / effectiveScale
+        let short = Double(min(viewerPixels.width, viewerPixels.height)) / effectiveScale
+        let grow = max(1, Double(floorPoints.width) / long, Double(floorPoints.height) / short)
         return VirtualSize(width: min(maximumPoints.width, Int((long * grow).rounded())),
                            height: min(maximumPoints.height, Int((short * grow).rounded())))
     }
@@ -163,7 +175,16 @@ enum RemoteHeadlessDisplay {
         currentRefreshRate = preferredRefreshRate(for: maxFrameRate)
     }
 
+    static func setPreferredTextScale(_ textScale: Double?) {
+        if let ts = textScale, ts.isFinite, ts > 1.01 {
+            currentTextScale = min(2.0, max(1.0, ts))
+        } else {
+            currentTextScale = nil
+        }
+    }
+
     fileprivate static var currentRefreshRate: Int = 60
+    fileprivate static var currentTextScale: Double? = nil
 
     /// 虚拟屏建好 / 换了模式之后，该切到的那个 2 倍模式在 `available` 里的下标；已经是它、或者没有它时为 nil。
     ///
@@ -475,7 +496,7 @@ enum RemoteHeadlessDisplay {
     private static func prepare(viewerPixels: (width: Int, height: Int)?, pointScale: Double?) async {
         cancelPendingReleaseTask()
         releaseIfRealDisplayAppeared()
-        let wanted = virtualSize(viewerPixels: viewerPixels, pointScale: pointScale)
+        let wanted = virtualSize(viewerPixels: viewerPixels, pointScale: pointScale, textScale: currentTextScale)
         let rate = currentRefreshRate
         if let state = virtualState, virtualDisplay != nil {
             switch change(from: state, to: wanted, refreshRate: rate) {
@@ -1141,10 +1162,12 @@ enum RemoteExtendedVirtualDisplay {
 
     /// 按主控端请求的像素与缩放倍数算出 2× HiDPI 虚拟屏点数（偶对齐，夹在合理范围内）。
     nonisolated static func targetSize(viewerPixels: (width: Int, height: Int),
-                                       pointScale: Double?) -> RemoteHeadlessDisplay.VirtualSize {
-        let base = RemoteHeadlessDisplay.virtualSize(viewerPixels: viewerPixels, pointScale: pointScale)
-        let evenW = max(RemoteHeadlessDisplay.minimumPoints.width, (base.width + 1) & ~1)
-        let evenH = max(RemoteHeadlessDisplay.minimumPoints.height, (base.height + 1) & ~1)
+                                       pointScale: Double?,
+                                       textScale: Double? = nil) -> RemoteHeadlessDisplay.VirtualSize {
+        let base = RemoteHeadlessDisplay.virtualSize(viewerPixels: viewerPixels, pointScale: pointScale, textScale: textScale)
+        let minPoints = (textScale ?? 1) > 1.01 ? RemoteHeadlessDisplay.scaledMinimumPoints : RemoteHeadlessDisplay.minimumPoints
+        let evenW = max(minPoints.width, (base.width + 1) & ~1)
+        let evenH = max(minPoints.height, (base.height + 1) & ~1)
         return RemoteHeadlessDisplay.VirtualSize(
             width: min(RemoteHeadlessDisplay.maximumPoints.width, evenW),
             height: min(RemoteHeadlessDisplay.maximumPoints.height, evenH)
@@ -1158,7 +1181,8 @@ enum RemoteExtendedVirtualDisplay {
         releaseTask = nil
         owners.insert(owner)
 
-        let wanted = targetSize(viewerPixels: viewerPixels, pointScale: pointScale)
+        let wanted = targetSize(viewerPixels: viewerPixels, pointScale: pointScale,
+                                textScale: RemoteHeadlessDisplay.currentTextScale)
         let rate = refreshRate >= 120 ? 120 : 60
 
         // 已建好且在最大像素范围内：原地切模式或直接复用。

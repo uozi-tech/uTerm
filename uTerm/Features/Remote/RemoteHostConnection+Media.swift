@@ -38,7 +38,7 @@ extension RemoteHostConnection {
             }
         }
         let controllerLabel = "\(peerName) · \(request.agentName)"
-        if canControl {
+        if canControl, !isProviderSession {
             heldCurtain = await server.acquireAutoUnlockIfNeeded(holderID: curtainHolderID, controllerName: controllerLabel)
             guard !isClosed else { return }
         }

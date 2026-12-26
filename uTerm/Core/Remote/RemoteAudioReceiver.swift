@@ -66,6 +66,8 @@ nonisolated final class RemoteAudioReceiver: @unchecked Sendable {
     private var silentThrough: UInt32?
     /// 跳过的序号：之后到了按晚到算（让缓冲撑深）。只留最近的。
     private var skipped: [UInt32] = []
+    /// 队列上观察到的单调递增最大到达时刻，防止跨线程先采样后入队造成无符号减法回绕。
+    private var latestArrival: UInt64 = 0
     private var reorderWindow = RemoteAudioReceiver.minimumReorderWindowNanos
     /// 每换一次流加一：换流之前排好的检查作废。
     private var generation = 0
@@ -100,8 +102,10 @@ nonisolated final class RemoteAudioReceiver: @unchecked Sendable {
 
     /// 一包声音（`RemoteDesktopAudioFrame` 编码后的字节）。
     func receive(frame payload: Data) {
-        let arrival = clock()
+        let sampledArrival = clock()
         queue.async { [self] in
+            let arrival = max(sampledArrival, latestArrival)
+            latestArrival = arrival
             guard let frame = try? RemoteDesktopAudioFrame(decoding: payload), decoder != nil else { return }
             lock.lock()
             let current = stream
@@ -132,7 +136,7 @@ nonisolated final class RemoteAudioReceiver: @unchecked Sendable {
             guard pending[frame.sequence] == nil else { return }
             if lastDecoded.map({ frame.sequence == $0 &+ 1 }) == true, let earliest = pending.values.map(\.arrival).min() {
                 // 缺的那包到了，比它后面的晚了这么久：按这个撑大乱序窗口（RACK 的思路，之后慢慢收回）。
-                noteReordering(lateness: arrival &- earliest)
+                noteReordering(lateness: arrival >= earliest ? arrival - earliest : 0)
                 lock.lock()
                 reordered += 1
                 lock.unlock()
@@ -198,7 +202,7 @@ nonisolated final class RemoteAudioReceiver: @unchecked Sendable {
         let packet = buffer?.packetDuration ?? 0
         lock.unlock()
         guard let earliest = pending.values.map(\.arrival).min() else { return true }
-        let waited = now &- earliest
+        let waited = now >= earliest ? now - earliest : 0
         // 等得比缓冲最深还久，到了也用不上了。也兜住没人来取的时候（播放被打断、单测不拉取）：缓冲一直显得很满。
         if waited >= config.maximumTargetNanos { return true }
         if playing { return buffered <= Self.giveUpMarginNanos }
@@ -210,7 +214,13 @@ nonisolated final class RemoteAudioReceiver: @unchecked Sendable {
 
     private func noteReordering(lateness: UInt64) {
         if lateness > reorderWindow {
-            reorderWindow = min(config.maximumTargetNanos, lateness + lateness / 8)
+            let cap = config.maximumTargetNanos
+            if lateness >= cap {
+                reorderWindow = cap
+            } else {
+                let (grown, overflow) = lateness.addingReportingOverflow(lateness / 8)
+                reorderWindow = overflow ? cap : min(cap, grown)
+            }
         } else {
             reorderWindow = max(Self.minimumReorderWindowNanos, reorderWindow - (reorderWindow - lateness) / 64)
         }
@@ -243,7 +253,11 @@ nonisolated final class RemoteAudioReceiver: @unchecked Sendable {
 
     /// 单测：等解码队列上已经排着的活干完，再按当前的钟查一次缺的包。
     func settle() {
-        queue.sync { drain(now: clock()) }
+        queue.sync {
+            let now = max(clock(), latestArrival)
+            latestArrival = now
+            drain(now: now)
+        }
     }
 
     private func resetOrdering() {
@@ -253,6 +267,7 @@ nonisolated final class RemoteAudioReceiver: @unchecked Sendable {
         pending.removeAll()
         silentThrough = nil
         skipped.removeAll()
+        latestArrival = 0
         reorderWindow = Self.minimumReorderWindowNanos
     }
 

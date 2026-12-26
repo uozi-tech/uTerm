@@ -85,8 +85,11 @@ struct RemoteDesktopContent: View {
     @AppStorage(DefaultsKey.remoteDesktopSendSystemShortcuts) private var sendSystemShortcuts = true
     @AppStorage(DefaultsKey.remoteDesktopFitWindow) private var fitsWindow = false
     @AppStorage(DefaultsKey.remoteDesktopWindowIndependentInput) private var independentWindowInput = true
+    @AppStorage(DefaultsKey.remoteDesktopTextScale) private var desktopTextScale = RemoteDesktopTextScale.standard
+    @AppStorage(DefaultsKey.remoteDesktopFitCanvas) private var fitCanvas = false
     @State private var canvasSize = CGSize.zero
     @State private var refitTask: Task<Void, Never>?
+    @State private var displayReconfigureTask: Task<Void, Never>?
     @State private var password = ""
     @State private var unlocking = false
     @State private var unlockError: String?
@@ -152,6 +155,9 @@ struct RemoteDesktopContent: View {
                 canvasSize = size
                 if !(model.isStandaloneWindow && nativeWindowMode) {
                     scheduleWindowRefit(size)
+                }
+                if fitCanvas, !isAnyFullScreen, session.windowID == nil, !session.isExternal {
+                    scheduleDisplayReconfigure(for: size)
                 }
             }
             .overlay(alignment: .top) { toast }
@@ -251,9 +257,14 @@ struct RemoteDesktopContent: View {
             resetFullScreenBarTasks()
             nativePillHideTask?.cancel()
             nativePillHideTask = nil
+            displayReconfigureTask?.cancel()
+            displayReconfigureTask = nil
             isExclusiveFullScreen = false
             session.onMenuSubmenuUpdate = nil
             RemoteMenuBarSwitcher.shared.deactivate(ownerID: ObjectIdentifier(session))
+        }
+        .onChange(of: isAnyFullScreen) { _, _ in
+            if fitCanvas { scheduleDisplayReconfigure(for: canvasSize, immediate: true) }
         }
         .onChange(of: session.state) { _, _ in syncRemoteMenuBar() }
         .onChange(of: session.menuSnapshot) { _, _ in applyMirroredMenuIfKey() }
@@ -699,6 +710,9 @@ struct RemoteDesktopContent: View {
                         session.toggleAudio()
                     }
                 }
+                if !session.isExternal, session.windowID == nil, !session.watchOnly {
+                    textScaleMenu
+                }
                 barButton(zoomLevel > 1 ? "minus.magnifyingglass" : "plus.magnifyingglass", active: zoomLevel > 1,
                           help: zoomLevel > 1
                             ? String(localized: "已放大。点按切换倍率，也可双指捏合。")
@@ -781,6 +795,82 @@ struct RemoteDesktopContent: View {
         .fixedSize()
         .help(String(localized: "切换显示器"))
         .accessibilityLabel(Text("切换显示器"))
+    }
+
+    /// 整屏桌面原生 HiDPI 文字缩放（100% / 125% / 150%）与非全屏「适应窗口」菜单。
+    private var textScaleMenu: some View {
+        let currentScale = RemoteDesktopTextScale.normalized(desktopTextScale)
+        let active = currentScale > 1.01 || (fitCanvas && !isAnyFullScreen)
+        return Menu {
+            Button {
+                fitCanvas.toggle()
+                scheduleDisplayReconfigure(for: canvasSize, immediate: true)
+            } label: {
+                if fitCanvas {
+                    Label(String(localized: "适应窗口"), systemImage: "checkmark")
+                } else {
+                    Text("适应窗口")
+                }
+            }
+            Divider()
+            ForEach([
+                (RemoteDesktopTextScale.standard, "\(String(localized: "标准", comment: "远程窗口的文字大小")) (100%)"),
+                (RemoteDesktopTextScale.large, "\(String(localized: "大", comment: "远程窗口的文字大小")) (125%)"),
+                (RemoteDesktopTextScale.extraLarge, "\(String(localized: "特大", comment: "远程窗口的文字大小")) (150%)"),
+            ], id: \.0) { scale, title in
+                Button {
+                    desktopTextScale = scale
+                    scheduleDisplayReconfigure(for: canvasSize, immediate: true)
+                } label: {
+                    if abs(currentScale - scale) < 0.01 {
+                        Label { Text(verbatim: title) } icon: { Image(systemName: "checkmark") }
+                    } else {
+                        Text(verbatim: title)
+                    }
+                }
+            }
+        } label: {
+            Image(systemName: "textformat.size")
+                .font(.system(size: 12.5, weight: .medium))
+                .foregroundStyle(active ? .white : .white.opacity(0.6))
+                .frame(width: 28, height: 24)
+                .background(Color.white.opacity(active ? 0.16 : 0), in: RoundedRectangle(cornerRadius: 6))
+                .contentShape(Rectangle())
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .help(String(localized: "文字大小"))
+        .accessibilityLabel(Text("文字大小"))
+    }
+
+    private func scheduleDisplayReconfigure(for size: CGSize, immediate: Bool = false) {
+        displayReconfigureTask?.cancel()
+        guard !session.isExternal, session.windowID == nil, !model.isStandaloneWindow else { return }
+        let targetTextScale = RemoteDesktopTextScale.normalized(desktopTextScale)
+        let useCanvas = fitCanvas && !isAnyFullScreen && size.width >= 320 && size.height >= 240
+        displayReconfigureTask = Task {
+            if !immediate {
+                try? await Task.sleep(for: .milliseconds(250))
+                guard !Task.isCancelled, canvasSize == size else { return }
+            }
+            let targetWidth: Int
+            let targetHeight: Int
+            let targetPointScale: Double
+            if useCanvas {
+                let backing = NSApp.keyWindow?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2.0
+                targetWidth = max(640, Int((size.width * backing).rounded()) & ~1)
+                targetHeight = max(480, Int((size.height * backing).rounded()) & ~1)
+                targetPointScale = RemoteDesktopRequestSize.pointScale(displayScale: backing)
+            } else {
+                let full = RemoteDesktopWindowModel.requestedPixels()
+                targetWidth = full.width
+                targetHeight = full.height
+                targetPointScale = full.scale
+            }
+            await session.reconfigureDisplay(maxWidth: targetWidth, maxHeight: targetHeight,
+                                             pointScale: targetPointScale, displayTextScale: targetTextScale)
+        }
     }
 
     // MARK: - 窗口墙

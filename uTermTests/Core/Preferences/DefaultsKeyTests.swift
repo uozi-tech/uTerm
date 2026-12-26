@@ -86,6 +86,8 @@ final class DefaultsKeyTests: XCTestCase {
         (DefaultsKey.remoteDesktopSendSystemShortcuts, "remote.desktop.sendSystemShortcuts"),
         (DefaultsKey.remoteDesktopFitWindow, "remote.desktop.fitWindow"),
         (DefaultsKey.remoteDesktopWindowTextScale, "remote.desktop.windowTextScale"),
+        (DefaultsKey.remoteDesktopTextScale, "remote.desktop.textScale"),
+        (DefaultsKey.remoteDesktopFitCanvas, "remote.desktop.fitCanvas"),
         (DefaultsKey.remoteDesktopWindowTouchMode, "remote.desktop.windowTouchMode"),
         (DefaultsKey.remoteDesktopTouchMode, "remote.desktop.touchMode"),
         (DefaultsKey.remoteDesktopTrackpadIntroSeen, "remote.desktop.gestureIntro.trackpad"),

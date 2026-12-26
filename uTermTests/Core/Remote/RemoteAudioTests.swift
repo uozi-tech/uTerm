@@ -534,6 +534,49 @@ final class RemoteAudioTests: XCTestCase {
         XCTAssertEqual(snapshot.counters.underruns, 0, "\(snapshot)")
         XCTAssertEqual(snapshot.counters.stretched, 0, "\(snapshot)")
     }
+
+    /// 跨线程并发调用 `receive(frame:)` 时，先采样的包可能后入解码队列，导致到达时间戳小于已缓存后序包（2026-12-24 Mac Studio
+    /// 崩溃：`arrival &- earliest` 回绕到 `~UInt64.max`，`noteReordering` 内 `lateness + lateness / 8` 触发算术溢出 SIGTRAP）。
+    /// 必须既不崩溃，也不因 `shouldGiveUp` 内 `now &- earliest` 回绕而误跳过有效音频包。
+    func test_receiver_survives_inverted_arrival_timestamps_across_concurrent_callers() throws {
+        let encoder = try RemoteAudioEncoder(codec: .opus, bitrate: 64_000)
+        let packets = try encoder.encode(sine(seconds: 0.2), captureNanos: 1_000_000_000)
+        XCTAssertGreaterThanOrEqual(packets.count, 6)
+        let clock = ManualClock()
+        let receiver = RemoteAudioReceiver(config: .direct, clock: { clock.now })
+        receiver.receive(format: RemoteDesktopAudioFormat(stream: 1, codec: .opus, framesPerPacket: encoder.framesPerPacket))
+
+        func send(_ index: Int, at time: UInt64) {
+            clock.now = time
+            let packet = packets[index]
+            receiver.receive(frame: RemoteDesktopAudioFrame(
+                stream: 1,
+                sequence: UInt32(index),
+                captureNanos: packet.captureNanos,
+                data: packet.data
+            ).encoded())
+        }
+
+        // 先正常解出第 0 包。
+        send(0, at: 1_000_000_000)
+        receiver.settle()
+
+        // 复现并发交错：第 2 包先入队且时间戳更晚，第 1 包后入队但预采样时间戳早 5 µs。
+        send(2, at: 1_020_005_000)
+        send(1, at: 1_020_000_000)
+        receiver.settle()
+
+        // 再验证 pending 等待缺包（3）期间，后入队的第 5 包带更早时间戳不会触发 shouldGiveUp 回绕误跳第 3 包。
+        send(4, at: 1_060_010_000)
+        send(5, at: 1_060_001_000)
+        send(3, at: 1_060_012_000)
+        receiver.settle()
+
+        let snapshot = receiver.snapshot()
+        XCTAssertEqual(snapshot.skipped, 0, "时间戳微倒挂不应误判超时跳包：\(snapshot)")
+        XCTAssertEqual(snapshot.received, 6, "\(snapshot)")
+        XCTAssertGreaterThanOrEqual(snapshot.reorderWindowMillis, 10)
+    }
 }
 
 /// 单测里手拨的钟。

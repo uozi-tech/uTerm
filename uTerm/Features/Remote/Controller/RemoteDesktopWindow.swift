@@ -46,11 +46,14 @@ final class RemoteDesktopWindowModel {
         self.client = client
         self.isStandaloneWindow = windowID != nil
         self.isStandaloneVirtualDisplay = virtualDisplay && windowID == nil
-        let size = Self.requestedPixels()
+        let size = (windowID == nil && !virtualDisplay)
+            ? Self.initialRequestedPixels(defaultWindowCanvas: CGSize(width: 1280, height: 802))
+            : Self.requestedPixels()
         let maxFPS = NSScreen.screens.map(\.maximumFramesPerSecond).max() ?? 60
         self.session = session ?? RemoteDesktopSession(
             client: client, maxWidth: size.width, maxHeight: size.height,
-            pointScale: size.scale, maxFrameRate: maxFPS,
+            pointScale: size.scale, displayTextScale: RemoteDesktopTextScale.stored(),
+            maxFrameRate: maxFPS,
             virtualDisplay: virtualDisplay,
             windowID: windowID, windowFit: windowFit,
             windowIndependentInput: windowIndependentInput,
@@ -60,8 +63,8 @@ final class RemoteDesktopWindowModel {
     /// 连上（第一次时在那台 Mac 上核对配对数字），再开流。已经在放就什么也不做。
     func start() async {
         closed = false
-        // 外部画面源的会话没有要连的 Mac（`client` 只是个名字），直接开流。
-        if !session.isExternal { await client.connect() }
+        // 外部画面源的会话没有要连的 Mac；原生 Provider 会话由 `session.start()` 自己建连以便在握手完成瞬间触发预解锁。
+        if !session.isExternal, session.nativeLifecycle == nil { await client.connect() }
         await startStreamIfConnected()
     }
 
@@ -100,6 +103,19 @@ final class RemoteDesktopWindowModel {
     /// 要多大的画面：按本机最大那块屏幕的像素（见 `RemoteDesktopSession.requestedSize`）。那台 Mac 会按自己
     /// 显示器的比例套进这个框里；它没接显示器时按这些像素除以 `scale` 的点数建虚拟屏（和这块屏一样大）。
     /// `scale` 取像素最多的那块屏的。
+    /// 首次打开整屏桌面窗口时的请求像素：开启「适应窗口」时直接按默认窗口画布尺寸起步，免去首帧后再重配一次虚拟屏。
+    static func initialRequestedPixels(defaultWindowCanvas: CGSize = CGSize(width: 1180, height: 742),
+                                       defaults: UserDefaults = RemoteLocalState.defaults) -> (width: Int, height: Int, scale: Double) {
+        if defaults.bool(forKey: DefaultsKey.remoteDesktopFitCanvas),
+           defaultWindowCanvas.width >= 320, defaultWindowCanvas.height >= 240 {
+            let backing = NSScreen.main?.backingScaleFactor ?? 2.0
+            let w = max(640, Int((defaultWindowCanvas.width * backing).rounded()) & ~1)
+            let h = max(480, Int((defaultWindowCanvas.height * backing).rounded()) & ~1)
+            return (w, h, RemoteDesktopRequestSize.pointScale(displayScale: backing))
+        }
+        return requestedPixels()
+    }
+
     static func requestedPixels(screens: [NSScreen] = NSScreen.screens) -> (width: Int, height: Int, scale: Double) {
         requestedPixels(screens: screens.map { (size: $0.frame.size, scale: $0.backingScaleFactor) })
     }

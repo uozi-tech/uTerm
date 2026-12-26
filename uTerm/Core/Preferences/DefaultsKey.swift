@@ -158,6 +158,10 @@ nonisolated enum DefaultsKey {
     /// iOS：调窗口大小时字要多大（`RemoteDesktopWindowFit.textScales` 里的一个，1 = 和在 Mac 上一样大；
     /// 0 = 「最清晰」，像素一一对应，也是默认值）。
     static let remoteDesktopWindowTextScale = "remote.desktop.windowTextScale"
+    /// 整屏远程桌面（无头虚拟屏 / 虚拟扩展屏）的原生 HiDPI 界面与文字缩放倍率（1.0 = 标准 100%，1.25 = 大 125%，1.5 = 特大 150%）。只存本机。
+    static let remoteDesktopTextScale = "remote.desktop.textScale"
+    /// macOS：非全屏窗口看整屏远程桌面时，让无头虚拟屏的逻辑点尺寸与宽高比跟随当前窗口画布大小（默认关）。只存本机。
+    static let remoteDesktopFitCanvas = "remote.desktop.fitCanvas"
     /// 窗口模式下用触摸屏的方式操作（点哪里就是哪里、不显示指针），不用触控板式的指针。默认关。只存本机。
     static let remoteDesktopWindowTouchMode = "remote.desktop.windowTouchMode"
     /// iOS：看整个屏幕时用触摸屏的方式操作，和窗口模式的那个开关分开记。默认关。只存本机。

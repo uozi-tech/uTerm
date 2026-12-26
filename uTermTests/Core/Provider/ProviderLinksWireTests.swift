@@ -1,4 +1,5 @@
 import CryptoKit
+import Darwin
 import XCTest
 @testable import uTerm
 
@@ -248,5 +249,112 @@ final class ProviderLinksWireTests: XCTestCase {
         _ = try await client.openSession(targetID: "mac_1", channels: [.screen])
         let defaultBody = try XCTUnwrap(JSONSerialization.jsonObject(with: try XCTUnwrap(transport.calls.last).body) as? [String: Any])
         XCTAssertEqual(defaultBody["transports"] as? [String], ["framed-ws-v1"])
+    }
+
+    func testPhysicalLANSubnetGateAndTunnelExclusion() {
+        let up = UInt32(IFF_UP)
+        let upP2P = UInt32(IFF_UP | IFF_POINTOPOINT)
+        let upLoop = UInt32(IFF_UP | IFF_LOOPBACK)
+        XCTAssertTrue(ProviderLocalSubnet.isPhysicalLANInterface(name: "en0", flags: up))
+        XCTAssertTrue(ProviderLocalSubnet.isPhysicalLANInterface(name: "bridge0", flags: up))
+        XCTAssertFalse(ProviderLocalSubnet.isPhysicalLANInterface(name: "utun4", flags: up))
+        XCTAssertFalse(ProviderLocalSubnet.isPhysicalLANInterface(name: "en0", flags: upP2P))
+        XCTAssertFalse(ProviderLocalSubnet.isPhysicalLANInterface(name: "lo0", flags: upLoop))
+        XCTAssertFalse(ProviderLocalSubnet.isPhysicalLANInterface(name: "pdp_ip0", flags: up))
+        XCTAssertFalse(ProviderLocalSubnet.isPhysicalLANInterface(name: "ipsec0", flags: up))
+
+        func v4(_ a: UInt8, _ b: UInt8, _ c: UInt8, _ d: UInt8) -> UInt32 {
+            (UInt32(a) << 24) | (UInt32(b) << 16) | (UInt32(c) << 8) | UInt32(d)
+        }
+        let lan = [ProviderLocalSubnet.IPv4Subnet(address: v4(192, 168, 31, 15), netmask: v4(255, 255, 255, 0))]
+        XCTAssertTrue(ProviderLocalSubnet.matches(ip: "192.168.31.107", v4Subnets: lan, v6Subnets: []))
+        XCTAssertTrue(ProviderLocalSubnet.matches(ip: "::ffff:192.168.31.107", v4Subnets: lan, v6Subnets: []))
+        XCTAssertFalse(ProviderLocalSubnet.matches(ip: "192.168.2.107", v4Subnets: lan, v6Subnets: []))
+        XCTAssertFalse(ProviderLocalSubnet.matches(ip: "10.0.0.5", v4Subnets: lan, v6Subnets: []))
+
+        let zeroMask = [ProviderLocalSubnet.IPv4Subnet(address: v4(192, 168, 31, 15), netmask: 0)]
+        XCTAssertFalse(ProviderLocalSubnet.matches(ip: "192.168.2.107", v4Subnets: zeroMask, v6Subnets: []))
+    }
+
+    func testServerReflexiveCandidateDetection() {
+        XCTAssertTrue(RemoteDirectAttempt.isServerReflexiveCandidate(
+            "a=candidate:2 1 UDP 1686052607 203.0.113.9 50000 typ srflx raddr 192.168.31.15 rport 49160"
+        ))
+        XCTAssertFalse(RemoteDirectAttempt.isServerReflexiveCandidate(
+            "a=candidate:1 1 UDP 2122317823 192.168.31.15 49160 typ host"
+        ))
+    }
+
+    @MainActor
+    func testNativeDesktopCoordinatorHoldsRouteDefersUnlockAndRacesRelayWhenICEStalls() async throws {
+        let pub = Data(repeating: 2, count: 32).base64EncodedString()
+        let tok = Data(repeating: 3, count: 16).base64EncodedString()
+        let nativeGrant = try decode(#"""
+            {
+              "session": "rs_race_1",
+              "transport": "uterm-native-v1",
+              "privilege": "control",
+              "subprotocols": ["vphone-console.v1", "ticket.abc", "link.def"],
+              "expiresAt": "2030-01-01T00:00:00Z",
+              "native": {
+                "macId": "11111111-2222-3333-4444-555555555555",
+                "publicKey": "\#(pub)",
+                "token": "\#(tok)",
+                "ticket": "lt-1",
+                "secret": "\#(secret)",
+                "relayUrl": "wss://console.example.com/m/h1/v1/native-link"
+              }
+            }
+            """#)
+        let broker = ProviderFakeBroker()
+        let socket = ProviderFakeSocket()
+        let connector = ProviderFakeConnector([.socket(socket)])
+        let target = ProviderTarget(
+            id: "mac_1", kind: "mac", name: "mac-01", group: nil, detail: nil,
+            privilege: "control", features: ["screen", "input", "unlock"], availability: .ready
+        )
+
+        let coordinator = try XCTUnwrap(ProviderNativeDesktopCoordinator(
+            target: target, grant: nativeGrant, broker: broker, connector: connector
+        ))
+        defer { coordinator.close() }
+        XCTAssertEqual(coordinator.client.holdsRoute?(), true, "Provider 原生连接应禁止后台局域网回切探针误掐断在线公网连接")
+        try await Task.sleep(for: .milliseconds(40))
+        XCTAssertFalse(broker.calls.contains("unlock"), "初始化阶段尚未建好桌面流，不应抢先调用 unlock")
+
+        let handler = try XCTUnwrap(coordinator.makeUnlockHandler())
+        let unlockResult = await handler()
+        XCTAssertEqual(unlockResult?.outcome, "ok")
+        XCTAssertTrue(broker.calls.contains("unlock"), "桌面流就绪后经回调应触发 unlock")
+
+        let viewBroker = ProviderFakeBroker()
+        var viewGrant = nativeGrant
+        viewGrant.privilege = "view"
+        let viewCoordinator = try XCTUnwrap(ProviderNativeDesktopCoordinator(
+            target: target, grant: viewGrant, broker: viewBroker, connector: ProviderFakeConnector([])
+        ))
+        defer { viewCoordinator.close() }
+        XCTAssertNil(viewCoordinator.makeUnlockHandler(), "只读会话不得提供 unlock 回调")
+        try await Task.sleep(for: .milliseconds(40))
+        XCTAssertFalse(viewBroker.calls.contains("unlock"), "只读会话不得触发 unlock")
+
+        let dialer = ProviderNativeDesktopCoordinator.makeInternetDialer(
+            sessionID: nativeGrant.session,
+            readGrant: { nativeGrant },
+            broker: broker,
+            connector: connector,
+            relayStartDelay: .milliseconds(20),
+            directPriorityWindow: .milliseconds(60),
+            iceDialer: { _, _, _ in
+                try await Task.sleep(for: .seconds(5))
+                throw ProviderLinkError.timeout
+            }
+        )
+        let started = ContinuousClock.now
+        let dialed = try await dialer(RemoteDialContext(pairingToken: nil, trace: .silent()))
+        let elapsed = ContinuousClock.now - started
+        XCTAssertEqual(dialed.path, .relay)
+        XCTAssertLessThan(elapsed, .seconds(1), "ICE 卡住时中继竞速应在优先级窗口后立即胜出，不得干等 ICE 超时")
+        dialed.transport.cancel()
     }
 }

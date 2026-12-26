@@ -67,11 +67,12 @@ struct ProviderViewerWindow: View {
         }
         // 验证框还开着时窗口可能已经被关掉：这时不再开会话。
         guard !Task.isCancelled, model == nil else { return }
-        let size = RemoteDesktopWindowModel.requestedPixels()
+        let size = RemoteDesktopWindowModel.initialRequestedPixels(defaultWindowCanvas: CGSize(width: 1180, height: 742))
         let maxFPS = NSScreen.screens.map(\.maximumFramesPerSecond).max() ?? 60
         guard let session = await directory.openDesktopSession(
             rowID: rowID, maxWidth: size.width, maxHeight: size.height,
-            pointScale: size.scale, maxFrameRate: maxFPS, cursorImages: true
+            pointScale: size.scale, displayTextScale: RemoteDesktopTextScale.stored(),
+            maxFrameRate: maxFPS, cursorImages: true
         ) else {
             unavailable = String(localized: "目标已不存在，或你无权访问。")
             return

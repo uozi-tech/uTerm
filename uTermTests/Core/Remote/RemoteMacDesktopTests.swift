@@ -346,6 +346,22 @@ final class RemoteMacDesktopTests: XCTestCase {
         }
     }
 
+    /// 原生 HiDPI 界面文字缩放（125% / 150%）：按倍率缩小虚拟屏逻辑点数（2× 渲染不变），并允许下探到 1024×640。
+    func test_virtual_display_text_scale_enlarges_hidpi_ui_without_changing_default() {
+        typealias Display = RemoteHeadlessDisplay
+        typealias Size = RemoteHeadlessDisplay.VirtualSize
+        XCTAssertEqual(Display.virtualSize(viewerPixels: (5120, 2880), pointScale: 2, textScale: 1.0), Size(width: 2560, height: 1440))
+        XCTAssertEqual(Display.virtualSize(viewerPixels: (5120, 2880), pointScale: 2, textScale: 1.25), Size(width: 2048, height: 1152))
+        XCTAssertEqual(Display.virtualSize(viewerPixels: (5120, 2880), pointScale: 2, textScale: 1.5), Size(width: 1707, height: 960))
+        // Duo 画布（2670×1876 @ pointScale 2）：100% 保持 1335×938，125% -> 1068×750，150% 触及 1024 下限 -> 1024×719。
+        XCTAssertEqual(Display.virtualSize(viewerPixels: (2670, 1876), pointScale: 2, textScale: 1.0), Size(width: 1335, height: 938))
+        XCTAssertEqual(Display.virtualSize(viewerPixels: (2670, 1876), pointScale: 2, textScale: 1.25), Size(width: 1068, height: 750))
+        XCTAssertEqual(Display.virtualSize(viewerPixels: (2670, 1876), pointScale: 2, textScale: 1.5), Size(width: 1024, height: 719))
+        // 1.0 / nil 必须与既有规则逐像素一致。
+        XCTAssertEqual(Display.virtualSize(viewerPixels: (3046, 1206), pointScale: 3, textScale: nil), Size(width: 2021, height: 800))
+        XCTAssertEqual(Display.virtualSize(viewerPixels: (3046, 1206), pointScale: 3, textScale: 1.0), Size(width: 2021, height: 800))
+    }
+
     /// Mac 主控端报的像素倍数取像素最多的那块屏的。
     func test_mac_viewer_reports_the_scale_of_its_largest_screen() {
         let retina = RemoteDesktopWindowModel.requestedPixels(screens: [(CGSize(width: 1512, height: 982), 2)])
