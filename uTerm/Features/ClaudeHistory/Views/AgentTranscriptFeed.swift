@@ -61,6 +61,8 @@ protocol AgentTranscriptFeed: AnyObject {
     var reportsVisibleRows: Bool { get }
     /// 视口里看得见的几行（文档的行编号）变了。
     func visibleRowsChanged(_ rowIDs: [String])
+    /// 往前接的下一页里有哪些槽：先量好（`MarkdownDocumentSlots.measureAhead`）。
+    func slotsInEarlierPage() -> [String]
     /// 正在某个槽里打字（控制台计划卡片的「其他」）：这期间不跟着末尾。
     var isWritingInSlot: Bool { get }
     /// 打字的那一块在哪。
@@ -70,6 +72,7 @@ protocol AgentTranscriptFeed: AnyObject {
 extension AgentTranscriptFeed {
     var reportsVisibleRows: Bool { false }
     func visibleRowsChanged(_ rowIDs: [String]) {}
+    func slotsInEarlierPage() -> [String] { [] }
     var isWritingInSlot: Bool { false }
     var heldArea: MarkdownHeldArea? { nil }
     func isGroupable(_ call: AgentToolCall) -> Bool { subagentLink(for: call) == nil }

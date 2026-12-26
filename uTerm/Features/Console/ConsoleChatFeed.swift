@@ -111,19 +111,28 @@ final class ConsoleChatFeed: AgentTranscriptChatFeed {
                 text: String(localized: "更早的记录在 Mac 上看", comment: "iOS 控制台：只同步了最近一页"), symbol: ""))))
         }
         for message in messages[start...] {
-            if let cached = cache[message.id], cached.message == message {
-                items += cached.items
-                continue
-            }
-            let fresh = Self.items(of: message, statusShowsTime: statusShowsTime, agent: agent())
-            cache[message.id] = (message, fresh, (cache[message.id]?.revision ?? 0) + 1)
-            items += fresh
+            items += entries(of: message)
         }
         if cache.count > messages.count + 64 {
             let ids = Set(messages.map(\.id))
             cache = cache.filter { ids.contains($0.key) }
         }
         return items
+    }
+
+    private func entries(of message: ConsoleChatItem) -> [AgentTranscriptItem] {
+        if let cached = cache[message.id], cached.message == message { return cached.items }
+        let fresh = Self.items(of: message, statusShowsTime: statusShowsTime, agent: agent())
+        cache[message.id] = (message, fresh, (cache[message.id]?.revision ?? 0) + 1)
+        return fresh
+    }
+
+    func slotsInEarlierPage() -> [String] {
+        let messages = source()
+        // 离得近的先量。
+        return messages[window.earlierPage(of: messages, id: \.id, weight: Self.weight)].reversed().flatMap(entries).compactMap {
+            if case .slot(let id) = $0.kind { id } else { nil }
+        }
     }
 
     /// 一条消息换成的条目（见类型的说明）。

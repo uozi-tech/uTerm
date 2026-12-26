@@ -102,6 +102,8 @@ App 启动时 `BotMigration.run`：
 
 - 一打开只排最近一页，按分量算（`ConsoleChatFeed.weight`、`ChatTailWindow`）：卡片、附件是嵌进文档的 SwiftUI，要逐个量高，一张抵几十条字。
   只按条数算的话，最近四百条里有一百多张卡片，每次点进去主线程要卡四百多毫秒（2026-12-26 用户报）。
+- 往上翻：下一页的卡片趁空闲一张张先量好（`MarkdownDocumentSlots.measureAhead`），接的那一下不再量。快速翻到顶超过 33 毫秒的帧从 36 到 0。
+- 数字（侧栏、手机列表）是没批的计划项、没答的权限和提问（`ConsoleChatHub.waitingCount`），不是未读。
 - `BotEnterCostTests`：`TEST_RUNNER_BOT_ENTER_COST=1` 量首次进入、再次进入、bot 之间切换、往前接一页、普通会话和任务。停顿超过 0.2 秒时
   打印主线程当时在做什么（`MainThreadWatch`；`sample` 会把被量的拖慢好几倍）。
 - 2026-12-26 读数（Debug，1000 条，按真实记录的构成造）：再次进入 424–447 → 75–97 毫秒，首次 456 → 122 毫秒，往前接一页约 50 毫秒。

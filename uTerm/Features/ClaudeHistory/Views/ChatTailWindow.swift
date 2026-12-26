@@ -66,6 +66,12 @@ final class ChatTailWindow {
         return start
     }
 
+    /// 再往前接一页会接上哪些；到头了为空。
+    func earlierPage<Message>(of messages: [Message], id: (Message) -> String, weight: (Message) -> Int = { _ in 1 }) -> Range<Int> {
+        let start = self.start(of: messages, id: id, weight: weight)
+        return Self.pageStart(before: start, in: messages, weight: weight)..<start
+    }
+
     /// 把第 `index` 条（和它之后的）载进来（控制台：「待你处理 ↑」跳到一张还没载进来的卡片）。
     func include<Message>(_ index: Int, of messages: [Message], id: (Message) -> String, weight: (Message) -> Int = { _ in 1 }) {
         let start = self.start(of: messages, id: id, weight: weight)

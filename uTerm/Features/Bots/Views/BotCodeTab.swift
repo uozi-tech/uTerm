@@ -102,19 +102,15 @@ private struct BotSidebarRow: View {
             AgentHistoryToolBadge(tool: profile.tool, size: 15)
             VStack(alignment: .leading, spacing: 1) {
                 Text(verbatim: profile.name).font(UD.body).foregroundStyle(UD.text).lineLimit(1)
-                Text(BotCopy.title(state, isWorking: hub?.isWorking == true))
+                Text(BotCopy.title(state, isWorking: hub?.isWorking == true, waiting: hub?.waitingCount ?? 0))
                     .font(UD.caption).foregroundStyle(BotCopy.tone(state) == .danger ? UD.danger : UD.text3).lineLimit(1)
             }
             Spacer(minLength: 0)
             // 等着你处理的：没批的计划、没答的权限和问题。
             if let waiting = hub?.waitingCount, waiting > 0 {
-                Text(verbatim: "\(waiting)")
-                    .font(.system(size: 10.5, weight: .semibold).monospacedDigit())
-                    .foregroundStyle(UD.warning)
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 1)
-                    .overlay(Capsule().strokeBorder(UD.border))
-                    .accessibilityLabel(Text("\(waiting) 项等你处理", comment: "Bot 一行的读屏：没批的计划、没答的权限和问题"))
+                AttentionBadge(count: waiting, fill: UD.warning)
+                    .help(BotCopy.waiting(waiting))
+                    .accessibilityLabel(Text(BotCopy.waiting(waiting)))
             }
         }
         .padding(.horizontal, 10)

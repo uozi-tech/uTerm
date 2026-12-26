@@ -134,7 +134,9 @@ private struct CodeConsoleRow: View {
     var body: some View {
         let style = AgentHistoryListStyle.platform
         let state = RemoteConsoleState(rawValue: info.state) ?? .stopped
-        let stateText = ConsoleCopy.state(state, connected: info.connected, working: info.working == true)
+        let isWaiting = state == .running && info.working != true && info.waiting > 0
+        let stateText = isWaiting ? String(localized: "\(info.waiting) 项等你处理", comment: "Bot 一行：没批的计划、没答的权限和问题")
+            : ConsoleCopy.state(state, connected: info.connected, working: info.working == true)
         HStack(spacing: 10) {
             Circle().fill(ConsoleCopy.stateTone(state, connected: info.connected).mColor)
                 .frame(width: 8, height: 8)
@@ -148,12 +150,7 @@ private struct CodeConsoleRow: View {
             }
             Spacer(minLength: 4)
             if info.waiting > 0 {
-                Text(verbatim: "\(info.waiting)")
-                    .font(M.sans(11.5, weight: .semibold).monospacedDigit())
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 6)
-                    .frame(minWidth: 20, minHeight: 20)
-                    .background { Capsule().fill(M.warning) }
+                AttentionBadge(count: info.waiting, fill: M.warning, fontSize: 11.5)
             }
         }
         .padding(style.rowPadding)
@@ -161,7 +158,7 @@ private struct CodeConsoleRow: View {
         .modifier(AgentHistoryRowBackground(isSelected: selected))
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text(verbatim: info.name))
-        .accessibilityValue(Text(info.waiting > 0
+        .accessibilityValue(Text(info.waiting > 0 && !isWaiting
             ? String(localized: "\(stateText)，\(info.waiting) 项等你处理", comment: "控制台列表一行的读屏：状态与待处理个数")
             : stateText))
         .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)

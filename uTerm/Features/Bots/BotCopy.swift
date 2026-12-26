@@ -8,7 +8,13 @@ enum BotCopy {
                comment: "Bot 的状态：它的会话还开在别的进程里，两边不能同时写")
     }
 
-    static func title(_ state: BotRuntime.State, isWorking: Bool) -> String {
+    static func waiting(_ count: Int) -> String {
+        String(localized: "\(count) 项等你处理", comment: "Bot 一行：没批的计划、没答的权限和问题")
+    }
+
+    /// `waiting`：它停下来等着用户的有几项。有的话不说「待命」：那像是什么事都没有。
+    static func title(_ state: BotRuntime.State, isWorking: Bool, waiting: Int = 0) -> String {
+        if state == .running, !isWorking, waiting > 0 { return Self.waiting(waiting) }
         if state == .occupied { return String(localized: "会话正在别处运行", comment: "Bot 的状态，在侧栏一行里") }
         return ConsoleCopy.state(ConsoleRemote.stateName(state), connected: true, working: isWorking)
     }

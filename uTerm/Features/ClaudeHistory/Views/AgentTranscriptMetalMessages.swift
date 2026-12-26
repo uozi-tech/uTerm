@@ -175,6 +175,7 @@ private struct AgentTranscriptMetalRepresentable: TranscriptViewRepresentable {
         var onOpenSubagent: (AgentSubagentLink) -> Void = { _ in }
         private weak var transcript: (any AgentTranscriptFeed)?
         private var transcriptID: ObjectIdentifier?
+        private var preparedFor: ObjectIdentifier?
         private var items: [AgentTranscriptItem] = []
         private var subagentCount = 0
         private var document: AgentTranscriptDocument?
@@ -187,6 +188,14 @@ private struct AgentTranscriptMetalRepresentable: TranscriptViewRepresentable {
         func update(transcript: any AgentTranscriptFeed, items: [AgentTranscriptItem], subagentCount: Int,
                     edges: AgentTranscriptDocument.Edges, isWriting: Bool, highlightedItemID: String?, focusGeneration: Int) {
             guard let view else { return }
+            let loadedFrom = self.items.first?.id
+            defer {
+                // 前面的变了（刚打开、刚接了一页）：趁现在把再前面一页的卡片量好。
+                if items.first?.id != loadedFrom || ObjectIdentifier(transcript) != preparedFor {
+                    preparedFor = ObjectIdentifier(transcript)
+                    view.measureSlotsAhead(transcript.slotsInEarlierPage())
+                }
+            }
             writingChanged(to: isWriting, transcript: transcript, view: view)
             let id = ObjectIdentifier(transcript)
             let isNew = id != transcriptID

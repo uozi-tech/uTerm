@@ -285,6 +285,7 @@ extension MarkdownDocumentView {
         isRelayingOut = false
         placeSlots()
         revealHeldArea()
+        if !slots.waitingForWidth.isEmpty { measureSlotsAhead(slots.waitingForWidth) }
     }
 
     /// 马上要换到没排过的一屏（刚换上文档、跳到末尾、跳到某一段）：画之前把那一屏排好，答完核心要的尺寸（行内图、槽），
@@ -435,6 +436,9 @@ extension MarkdownDocumentView {
         guard heldArea() != nil else { return }
         DispatchQueue.main.async { [weak self] in self?.revealHeldArea() }
     }
+
+    /// 马上要接进来的几个槽：趁现在一个个量好。
+    func measureSlotsAhead(_ ids: [String]) { slots.measureAhead(ids, columnWidth: columnWidth) }
 
     /// 这几个槽的内容变了（用处的模型状态变了）：换上新内容，高度变了交给核心重排。
     func refreshSlots(_ ids: some Sequence<String>) {

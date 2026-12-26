@@ -140,6 +140,22 @@ final class BotEnterCostTests: XCTestCase {
         XCTAssertEqual(slots(), messages.reduce(0) { $0 + ($1.plan == nil && $1.attachments.isEmpty ? 0 : 1) + ($1.role == .user ? 1 : 0) })
     }
 
+    /// 往上翻的前一页先量好：接上来的那一下不再逐张量卡片。
+    func testMeasuresTheEarlierPageAheadOfTime() async throws {
+        let rig = try await open()
+        rig.code.selectBot(rig.bot.id)
+        await waitFor("聊天") { self.all(AgentTranscriptMetalView.self, in: rig.view).contains { $0.firstFrameTime != nil } }
+        let view = try XCTUnwrap(all(AgentTranscriptMetalView.self, in: rig.view).first)
+        for _ in 0..<3 {
+            let ahead = try XCTUnwrap(view.slots.aheadOfTime)
+            await ahead.value
+            let fits = view.slots.fits, length = view.sourceText.count
+            view.onNearTop?()
+            await waitFor("接上一页") { view.sourceText.count > length }
+            XCTAssertEqual(view.slots.fits, fits, "接的时候又量了一遍")
+        }
+    }
+
     /// `agentd` 迟迟起不来：聊天马上就在，也能打字、发，先排着。
     func testShowsTheChatBeforeAgentdAnswers() async throws {
         let rig = try await open(connect: {
@@ -163,6 +179,32 @@ final class BotEnterCostTests: XCTestCase {
         let hub = try XCTUnwrap(rig.runtime.hub(for: rig.bot.id))
         try hub.send(text: "先记着", files: [])
         XCTAssertEqual(hub.undeliveredCount, 1)
+    }
+
+    /// 快速往上翻到顶：每一帧主线程用了多久。一帧 8.3 毫秒（120 Hz）。
+    func testScrollUpCost() async throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["BOT_ENTER_COST"] == "1", "量耗时，默认不跑")
+        let rig = try await open()
+        rig.code.selectBot(rig.bot.id)
+        try await Task.sleep(for: .milliseconds(500))
+        let view = try XCTUnwrap(all(AgentTranscriptMetalView.self, in: rig.view).first { $0.firstFrameTime != nil })
+        let scroll = try XCTUnwrap(view.firstScrollView())
+        var frames: [Double] = [], jumps = 0, travelled = 0.0
+        scroll.userScroll(0, phase: 1)
+        while frames.count < 1500 {
+            let before = ProbeMetrics.threadCPUSeconds(), next = CACurrentMediaTime() + 1 / 120
+            let fromTop = scroll.contentView.bounds.minY - view.pageFrame.minY
+            if fromTop < 1, frames.count > 20, !view.sourceText.contains("加载更早的消息") { break }
+            scroll.userScroll(120, phase: 2)
+            travelled += 120
+            repeat { try await Task.sleep(for: .milliseconds(1)) } while CACurrentMediaTime() < next
+            frames.append((ProbeMetrics.threadCPUSeconds() - before) * 1000)
+            if fromTop < 1 { jumps += 1 }
+        }
+        scroll.userScroll(0, phase: 4)
+        func over(_ limit: Double) -> Int { frames.filter { $0 > limit }.count }
+        print(String(format: "[bot-enter] 往上翻到顶 %d 帧 | p50 %.1f p99 %.1f 最长 %.0f ms | 超过 8.3 ms %d 帧，超过 16.7 ms %d 帧，超过 33 ms %d 帧 | 撞到顶等加载 %d 帧",
+                     frames.count, ProbeMetrics.percentile(frames, 0.5), ProbeMetrics.percentile(frames, 0.99), frames.max() ?? 0, over(8.3), over(16.7), over(33), jumps))
     }
 
     /// 普通会话、派出的任务也是点一下就换过去：几百次工具调用的一轮，上面还有很长的记录。

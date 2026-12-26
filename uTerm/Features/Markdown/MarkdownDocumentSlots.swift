@@ -297,6 +297,7 @@ final class MarkdownDocumentSlots {
         let measurer = measurer ?? Self.controller(root(content, id: nil))
         self.measurer = measurer
         measurer.rootView = root(content, id: nil)
+        fits += 1
         let height = Self.fit(measurer, width: width)
         // 量完放掉：它抓着内容（内容又抓着用处的模型）。
         measurer.rootView = MarkdownSlotRoot(content: AnyView(EmptyView()))
@@ -423,6 +424,30 @@ final class MarkdownDocumentSlots {
         for (id, size) in sizes { given[id] = size }
         giveSizes?(sizes.map { (MarkdownDocumentSlot.address(id: $0.0), $0.1) })
         didResize?()
+    }
+
+    // MARK: 提前量
+
+    private(set) var aheadOfTime: Task<Void, Never>?
+    /// 视图还没排过、不知道一栏多宽时要量的：第一次排完再量。
+    private(set) var waitingForWidth: [String] = []
+    /// 另建一份量过几次（测试用）。
+    private(set) var fits = 0
+
+    /// 马上要接进来的一页里的槽（往上翻时的前一页）：先一个个量好，接的那一下就不用再量。量一张卡片要两三毫秒，
+    /// 十来张连着量就掉几帧；量一会儿让一让，用户正滚着也不卡。
+    func measureAhead(_ ids: [String], columnWidth: CGFloat) {
+        aheadOfTime?.cancel()
+        waitingForWidth = columnWidth > 1 ? [] : ids
+        guard !ids.isEmpty, columnWidth > 1 else { return }
+        aheadOfTime = Task { [weak self] in
+            for id in ids {
+                try? await Task.sleep(for: Self.settleSlice)
+                // 栏宽在变时让给 `settle`；下一次换文档还会再叫。
+                guard !Task.isCancelled, let self, self.settling == nil else { return }
+                _ = self.height(of: id, width: columnWidth)
+            }
+        }
     }
 
     // MARK: 位置
