@@ -123,6 +123,12 @@ final class BotDriver {
 
     // MARK: 自动运行
 
+    /// 开了，而且正在运行的 `agentd` 办得到（App 更新之后，旧的一份可能还没退）。
+    var runsAlone: Bool {
+        guard let profile = store.profile(id) else { return false }
+        return profile.canRunAlone && profile.runsAlone == true && host.capabilities.contains(AgentdWire.autoRunCapability)
+    }
+
     /// 开了自动运行的会话要在 `agentd` 里：定好的时间到了，它才能自己开始。不说话，不花额度。
     private func keepReady() {
         guard isActive, !isOccupied, !isDelivering, !isOpening, failure == nil, let profile = store.profile(id), profile.canRunAlone, profile.runsAlone == true,

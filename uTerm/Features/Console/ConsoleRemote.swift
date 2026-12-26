@@ -25,7 +25,7 @@ enum ConsoleRemote {
                                      sessionIDs: hub?.sessionIDs, agent: hub?.agentName,
                                      working: hub?.isWorking == true ? true : nil,
                                      nextRunAt: runtime.driver(for: profile.id)?.session?.auto?.nextRunAt,
-                                     runsAlone: profile.canRunAlone && profile.runsAlone == true)
+                                     runsAlone: runtime.driver(for: profile.id)?.runsAlone)
         }
     }
 

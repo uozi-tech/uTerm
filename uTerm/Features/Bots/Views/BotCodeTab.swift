@@ -296,7 +296,7 @@ struct BotDetailView: View {
                     Text(BotCopy.title(state, isWorking: driver.isWorking)).fixedSize()
                     Text(verbatim: "·")
                     if state == .running {
-                        Text(BotCopy.auto(profile, driver.session?.auto)).lineLimit(1).layoutPriority(1)
+                        Text(BotCopy.auto(driver)).lineLimit(1).layoutPriority(1)
                         Text(verbatim: "·")
                     }
                     Text(verbatim: RemoteLocalWorkspaces.displayPath(profile.directory, home: LocalShellWorkspaces.home))

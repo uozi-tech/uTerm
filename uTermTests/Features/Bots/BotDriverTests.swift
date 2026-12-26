@@ -335,7 +335,7 @@ final class BotDriverTests: XCTestCase {
         await waitFor("接上") { driver.session?.remoteID != nil }
         XCTAssertEqual(agentd.params("session.resume")?["autoRun"] as? Bool, true)
         XCTAssertEqual(turns, 0, "不花额度")
-        XCTAssertEqual(BotCopy.auto(try XCTUnwrap(store.profile(driver.id)), driver.session?.auto), "自动运行已开启，还没有定好的时间")
+        XCTAssertEqual(BotCopy.auto(driver), "自动运行已开启，还没有定好的时间")
 
         let next = Date(timeIntervalSince1970: 1_800_000_000)
         agentd.send("session.auto", data: auto(["nextRunAt": "2027-01-15T08:00:00Z", "missed": ["2026-12-24T01:02:03.4567Z"]]))
@@ -351,7 +351,7 @@ final class BotDriverTests: XCTestCase {
 
         agentd.send("session.auto", data: auto(["paused": true]))
         await waitFor("到上限") { driver.session?.auto?.isPaused == true }
-        XCTAssertEqual(BotCopy.auto(try XCTUnwrap(store.profile(driver.id)), driver.session?.auto), AgentSessionText.neverRuns)
+        XCTAssertEqual(BotCopy.auto(driver), AgentSessionText.neverRuns)
         runtime.setRunsAlone(true, for: driver.id)
         await waitFor("接着") { self.agentd.params("session.auto")?["autoRun"] as? Bool == true }
     }
@@ -362,7 +362,7 @@ final class BotDriverTests: XCTestCase {
         let (driver, _) = try await addBot { ($0.sessionID, $0.runsAlone) = ("native-1", nil) }
         try await Task.sleep(for: .milliseconds(80))
         XCTAssertFalse(agentd.methods.contains("session.resume"))
-        XCTAssertEqual(BotCopy.auto(try XCTUnwrap(store.profile(driver.id)), nil), AgentSessionText.neverRuns)
+        XCTAssertEqual(BotCopy.auto(driver), AgentSessionText.neverRuns)
         runtime.setRunsAlone(true, for: driver.id)
         await waitFor("接上") { driver.session?.remoteID != nil }
         XCTAssertEqual(turns, 0)
@@ -372,12 +372,18 @@ final class BotDriverTests: XCTestCase {
 
     /// 只有 Claude Code 有；`agentd` 旧的一份没有。
     func testDoesNotClaimToRunAlone() async throws {
-        let (_, _) = try await addBot { $0.sessionID = "native-1" }
+        let (old, _) = try await addBot { $0.sessionID = "native-1" }
+        XCTAssertEqual(BotCopy.auto(old), AgentSessionText.neverRuns, "旧的一份还没退：不说已经开启")
+        try await Task.sleep(for: .milliseconds(80))
+        XCTAssertFalse(agentd.methods.contains("session.resume"))
+    }
+
+    func testCodexDoesNotRunAlone() async throws {
         canRunAlone()
         let (codex, _) = try await addBot { ($0.tool, $0.sessionID) = (.codex, "native-2") }
         try await Task.sleep(for: .milliseconds(80))
         XCTAssertFalse(agentd.methods.contains("session.resume"))
-        XCTAssertEqual(BotCopy.auto(try XCTUnwrap(store.profile(codex.id)), nil), AgentSessionText.neverRuns)
+        XCTAssertEqual(BotCopy.auto(codex), AgentSessionText.neverRuns)
         XCTAssertEqual(ConsoleRemote.catalog(store: store, runtime: runtime, allowed: true).last?.runsAlone, false)
     }
 

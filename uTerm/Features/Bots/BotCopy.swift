@@ -35,9 +35,10 @@ enum BotCopy {
     }
 
     /// 没人说话时会怎样，写在名字下面。
-    static func auto(_ profile: BotProfile, _ auto: AgentdAuto?) -> String {
+    static func auto(_ driver: BotDriver) -> String {
+        let auto = driver.session?.auto
         if let auto, auto.background > 0 { return AgentSessionText.waitingForBackground(auto.background) }
-        guard profile.canRunAlone, profile.runsAlone == true, auto?.isPaused != true else { return AgentSessionText.neverRuns }
+        guard driver.runsAlone, auto?.isPaused != true else { return AgentSessionText.neverRuns }
         return auto?.nextRunAt.map(AgentSessionText.nextRun)
             ?? String(localized: "自动运行已开启，还没有定好的时间", comment: "Bot 的状态：它自己没有安排定时")
     }

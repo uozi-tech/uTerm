@@ -152,7 +152,7 @@ final class BotLiveTests: XCTestCase {
         await waitFor("下次") { driver.session?.auto?.nextRunAt != nil }
         let next = try XCTUnwrap(driver.session?.auto?.nextRunAt)
         XCTAssertEqual(Calendar.current.component(.hour, from: next), 3)
-        print("BOT-LIVE \(BotCopy.auto(try XCTUnwrap(runtime.store.profile(bot.id)), driver.session?.auto))")
+        print("BOT-LIVE \(BotCopy.auto(driver))")
 
         // 像重启过电脑：`agentd` 没了，App 也从头来。
         driver.hub.saveNow()
