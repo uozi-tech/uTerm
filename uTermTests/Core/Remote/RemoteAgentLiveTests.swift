@@ -37,7 +37,7 @@ final class RemoteAgentLiveTests: XCTestCase {
         let host = client.agentLink.host!
         await client.agentLink.start()
         let chat = host.makeSession(tool: .claude, directory: directory)
-        chat.model = "haiku"
+        chat.options.model = "haiku"
         XCTAssertTrue(chat.send("用写文件的工具在当前目录新建 hello.txt，内容是 hi。做完只回复：蓝鲸42"))
         await waitFor("审批", within: 90) { !chat.approvals.isEmpty || !chat.isBusy }
         XCTAssertTrue(chat.detail(of: try XCTUnwrap(chat.approvals.first)).contains("hello.txt"))
@@ -56,7 +56,7 @@ final class RemoteAgentLiveTests: XCTestCase {
         let file = AgentHistorySessionFile(sessionID: native, project: AgentHistoryProject(id: "p", path: "/p", modifiedAt: nil),
                                            path: "/p/\(native).jsonl", size: 1, modifiedAt: Date())
         let again = try await host.resumeRemotely(file, in: directory, title: "旧的", paging: nil, prompt: "刚才让你最后回复的暗号是什么？只回复暗号。",
-                                                  model: "haiku", approvalMode: .ask)
+                                                  options: .init(model: "haiku", approvalMode: .ask))
         await waitFor("回答", within: 90) { !again.isBusy }
         let said = again.turns.last?.transcript.items.compactMap { if case .assistantText(let text) = $0.kind { text } else { nil } }.joined() ?? ""
         print("AGENT-LINK-LIVE 续接后：\(said)")

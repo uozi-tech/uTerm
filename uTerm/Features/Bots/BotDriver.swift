@@ -339,8 +339,7 @@ final class BotDriver {
             }
             guard isActive, self.session === session else { return hub.release(batch) }
             known = Set(session.turns.compactMap(\.remoteID))
-            session.model = profile.model
-            session.approvalMode = profile.approvalMode
+            session.options = AgentdTurnOptions(model: profile.model, effort: profile.effort, approvalMode: profile.approvalMode)
             try await session.submit(prompt)
             delivered(batch)
         } catch {

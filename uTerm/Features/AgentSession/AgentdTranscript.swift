@@ -7,6 +7,8 @@ nonisolated struct AgentdTranscript: Equatable, Sendable {
     var toolTargets: [String: String] = [:]
     /// 每一段写完时已经有几个条目：不是每一段都画出来，插进来的话靠它找位置。
     var ends: [String: Int] = [:]
+    /// 有一份写好的计划（Codex 的计划模式）。
+    var hasPlan = false
 
     init(items: [AgentTranscriptItem] = [], toolTargets: [String: String] = [:]) {
         self.items = items
@@ -31,6 +33,13 @@ nonisolated struct AgentdTranscript: Equatable, Sendable {
                     AgentClippedText(thinking, limit: AgentTranscriptLimits.thinkingCharacters))))
             default:
                 guard let call else { continue }
+                // Codex 的计划：是写给用户看的正文，不折成一次工具调用。
+                if call["name"] as? String == "Plan", let plan = call["output"] as? String, !plan.isEmpty {
+                    hasPlan = true
+                    items.append(AgentTranscriptItem(id: id, kind: .assistantText(
+                        AgentClippedText(plan, limit: AgentTranscriptLimits.textCharacters).text)))
+                    continue
+                }
                 let target = Self.target(of: call)
                 if let callID = call["id"] as? String, !target.isEmpty { toolTargets[callID] = target }
                 if let kind = Self.item(for: call, id: id, target: target) {

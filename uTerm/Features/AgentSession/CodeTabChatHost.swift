@@ -52,12 +52,12 @@ extension CodeTabChatHost {
     /// 接着一份记录说一句。会话正被别处写着就不发，抛出原因，什么都不留下。`isInTerminal`：这个 Code 自己的终端里正跑着它。
     @MainActor
     func resume(_ file: AgentHistorySessionFile, in directory: String, title: String, history: AgentHistoryModel, isInTerminal: Bool,
-                prompt: String, files: [AgentdDraftFile], model: String?, approvalMode: AgentdApprovalMode) async throws -> AgentdSession {
+                prompt: String, files: [AgentdDraftFile], options: AgentdTurnOptions) async throws -> AgentdSession {
         let paging = history.source.transcript(for: file)
         // 另一台 Mac 的：有没有别处开着由它自己查。
         if remote != nil {
             return try await host.resumeRemotely(file, in: directory, title: title, paging: paging, prompt: prompt, files: files,
-                                                 model: model, approvalMode: approvalMode)
+                                                 options: options)
         }
         let key = AgentSessionWriters.Key(AgentHistoryPinKey(file)), holder = UUID()
         // 先占住再核对：核对的这一会儿里，终端那边也开不了它。
@@ -73,8 +73,7 @@ extension CodeTabChatHost {
         guard !isBusy else { throw AgentdWire.Failure.rejected(code: "busy", message: AgentSessionText.busyInTerminal) }
         let chat = host.makeSession(tool: file.tool, directory: directory, title: title, resuming: file.sessionID, paging: paging)
         _ = host.writers.claim(key, for: chat.id)
-        chat.model = model
-        chat.approvalMode = approvalMode
+        chat.options = options
         // 先把之前的记录读出来再换过去：不闪一下空白。
         await chat.readRecord()
         chat.send(prompt, files: files)

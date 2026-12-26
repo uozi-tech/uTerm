@@ -16,6 +16,8 @@ final class AgentdSessionFeed: AgentTranscriptChatFeed {
         case files(String)
         /// 排着的一条下面那一行：插进这一轮、打断、撤回。
         case queued(String)
+        /// 计划写好了，照做的按钮。
+        case plan
 
         var id: String {
             switch self {
@@ -24,6 +26,7 @@ final class AgentdSessionFeed: AgentTranscriptChatFeed {
             case .thinking: "chat-thinking"
             case .files(let id): "chat-files:" + id
             case .queued(let id): "chat-queued:" + id
+            case .plan: "chat-plan"
             }
         }
 
@@ -31,6 +34,7 @@ final class AgentdSessionFeed: AgentTranscriptChatFeed {
             let parts = id.split(separator: ":", maxSplits: 2).map(String.init)
             switch parts.first {
             case "chat-thinking": self = .thinking
+            case "chat-plan": self = .plan
             case "chat-files" where parts.count == 2: self = .files(parts[1])
             case "chat-queued" where parts.count == 2: self = .queued(parts[1])
             case "chat-task" where parts.count == 2: self = .task(parts[1])
@@ -81,6 +85,7 @@ final class AgentdSessionFeed: AgentTranscriptChatFeed {
             owner.approvals.map { Self.item(.approval(session: owner.id, id: $0.id)) }
         }
         items += waiting
+        if session.hasPlanReady { items.append(Self.item(.plan)) }
         if session.isBusy, session.approvals.isEmpty { items.append(Self.item(.thinking)) }
         return items
     }
@@ -168,7 +173,7 @@ final class AgentdSessionFeed: AgentTranscriptChatFeed {
             hasher.combine(session.canSteer)
         case .files(let id)?:
             hasher.combine(Self.files(id, in: session).map(\.name))
-        case .thinking?, nil:
+        case .thinking?, .plan?, nil:
             return 0
         }
         return hasher.finalize()

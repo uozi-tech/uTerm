@@ -43,7 +43,7 @@ final class AgentdLiveTests: XCTestCase {
 
         // 新建，批准一次写文件。
         let chat = try XCTUnwrap(code.startChat(tool: tool, in: directory))
-        chat.model = model
+        chat.options.model = model
         XCTAssertTrue(chat.send("用写文件的工具在当前目录新建 hello.txt，内容是 hi。做完只回复：好"))
         await waitFor("审批卡", within: 90) { !chat.approvals.isEmpty || !chat.isBusy }
         let first = try XCTUnwrap(chat.approvals.first, "没有来问就结束了：\(summary(chat))")
@@ -90,7 +90,7 @@ final class AgentdLiveTests: XCTestCase {
         }
         let record = try XCTUnwrap(file, "历史里没有它")
         history.select(record)
-        let sent = await code.continueRecord(record, prompt: "我最开始让你新建的文件叫什么？只回复文件名，不用工具。", model: model, approvalMode: .ask)
+        let sent = await code.continueRecord(record, prompt: "我最开始让你新建的文件叫什么？只回复文件名，不用工具。", options: .init(model: model, approvalMode: .ask))
         XCTAssertTrue(sent, code.notice ?? "")
         let again = try XCTUnwrap(code.chats.first { $0.task == nil })
         XCTAssertTrue(again.earlier.contains { $0.plainText.contains("hello.txt") }, "之前的记录在上面")

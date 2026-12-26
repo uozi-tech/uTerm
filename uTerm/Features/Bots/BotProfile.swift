@@ -16,6 +16,8 @@ nonisolated struct BotProfile: Codable, Equatable, Hashable, Identifiable, Senda
     var tool: AgentHistoryTool
     /// nil = 编码工具自己的缺省。派出的任务用什么模型由 bot 自己选，不受它限制。
     var model: String?
+    /// 推理强度；nil = 编码工具自己的缺省。
+    var effort: String?
     /// `AgentdApprovalMode` 的原始值。
     var approval: String
     /// 一直接着往下聊的那个会话；还没有过为 nil。

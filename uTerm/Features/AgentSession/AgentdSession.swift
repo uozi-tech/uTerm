@@ -47,9 +47,7 @@ final class AgentdSession: Identifiable {
     var draftFiles: [AgentdDraftFile] = []
     /// 刚才那一下没做成的原因，显示在输入框上面；下次发就清掉。
     var problem: String?
-    /// nil = 编码工具自己的缺省。改了从下一句起生效。
-    var model: String?
-    var approvalMode = AgentdApprovalMode.ask
+    var options = AgentdTurnOptions()
     private(set) var phase = Phase.idle
     /// 之前的记录（只读），往上翻再往前读。
     private(set) var earlier: [AgentTranscriptItem] = []
@@ -253,8 +251,8 @@ final class AgentdSession: Identifiable {
             session = remoteID
         } else {
             var params: [String: Any] = ["provider": tool.rawValue, "directory": directory,
-                                         "approvalMode": approvalMode.rawValue, "dispatch": tool.takesTools(client.capabilities)]
-            if let model { params["model"] = model }
+                                         "approvalMode": options.approvalMode.rawValue, "dispatch": tool.takesTools(client.capabilities)]
+            if let model = options.model { params["model"] = model }
             if let nativeSessionID { params["nativeSessionId"] = nativeSessionID }
             if let bot { params.merge(bot.parameters(for: tool)) { $1 } }
             session = try await client.request(nativeSessionID == nil ? "session.new" : "session.resume", params).sessionID
@@ -265,8 +263,10 @@ final class AgentdSession: Identifiable {
                 return sent
             }
         }
-        var params: [String: Any] = ["sessionId": session, "prompt": prompt, "model": model ?? ""]
-        if task == nil { params["approvalMode"] = approvalMode.rawValue }
+        // 任务沿用派活时定的，只能换模型。
+        var params: [String: Any] = task == nil ? try options.parameters(for: client.capabilities) : ["model": options.model ?? ""]
+        params["sessionId"] = session
+        params["prompt"] = prompt
         if queues, task == nil { params["queue"] = true }
         if !sent.isEmpty { params["attachments"] = sent.map(\.id) }
         try await client.request("turn.send", params)
@@ -283,11 +283,25 @@ final class AgentdSession: Identifiable {
         }
     }
 
+    /// Codex 写完计划就停下，不来问：等用户说照做，还是接着改。
+    var hasPlanReady: Bool {
+        tool == .codex && options.isPlanning && !isBusy && queued.isEmpty && turns.last?.outcome == .completed && turns.last?.transcript.hasPlan == true
+    }
+
+    /// 照刚写好的计划做。
+    func startPlan() {
+        guard hasPlanReady, canSend else { return }
+        options.isPlanning = false
+        send(AgentSessionText.startPlan)
+    }
+
     // MARK: 审批
 
     /// 答一张审批卡。
     func answer(_ approvalID: String, allow: Bool) {
         guard let approval = approvals.first(where: { $0.id == approvalID }) else { return }
+        // 同意了计划就开始做：之后是普通的会话。
+        if approval.kind == .plan, allow { options.isPlanning = false }
         respond(approvalID, approval.response(allow: allow))
     }
 
@@ -321,8 +335,7 @@ final class AgentdSession: Identifiable {
     func attach(_ state: AgentdSessionState) {
         remoteID = state.id
         directory = state.directory
-        model = state.model.flatMap { $0.isEmpty ? nil : $0 }
-        approvalMode = state.approvalMode
+        options = state.options
         apply(state.task)
         if let native = state.nativeSessionID, nativeSessionID != native { nativeSessionID = native }
         if let nativeSessionID { _ = host?.writers.claim(.init(tool: tool, sessionID: nativeSessionID.lowercased()), for: id) }
@@ -388,8 +401,9 @@ final class AgentdSession: Identifiable {
             if !hostCalls.contains(where: { $0.id == call.id }) { hostCalls.append(call) }
         case .hostCallGone(let id):
             hostCalls.removeAll { $0.id == id }
-        case .approvalGone(let id):
+        case .approvalGone(let id, let endsPlan):
             approvals.removeAll { $0.id == id }
+            if endsPlan { options.isPlanning = false }
         case .taskUpdated(let task):
             apply(task)
         case .finished(let result):

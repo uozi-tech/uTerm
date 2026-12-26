@@ -26,8 +26,7 @@ struct MobileAgentSessionView: View {
             conversation
                 .simultaneousGesture(TapGesture().onEnded { composerFocused = false }, isEnabled: composerFocused)
                 .safeAreaInset(edge: .bottom, spacing: 0) {
-                    MobileAgentComposer(tab: tab, tool: session.tool, text: $session.draft, files: $session.draftFiles, model: $session.model,
-                                        approvalMode: session.task == nil ? $session.approvalMode : nil,
+                    MobileAgentComposer(tab: tab, tool: session.tool, text: $session.draft, files: $session.draftFiles, options: $session.options, isTask: session.task != nil,
                                         canSend: session.canSend, canStop: session.phase == .running, problem: $session.problem, focused: $composerFocused,
                                         onSend: { session.sendDraft() },
                                         onStop: { session.cancel() })
@@ -136,14 +135,13 @@ struct MobileAgentRecordComposer: View {
 
     @State private var draft = ""
     @State private var files: [AgentdDraftFile] = []
-    @State private var model: String?
-    @State private var approvalMode = AgentdApprovalMode.ask
+    @State private var options = AgentdTurnOptions()
     @State private var isSending = false
     @State private var problem: String?
     @State private var focused = false
 
     var body: some View {
-        MobileAgentComposer(tab: tab, tool: file.tool, text: $draft, files: $files, model: $model, approvalMode: $approvalMode,
+        MobileAgentComposer(tab: tab, tool: file.tool, text: $draft, files: $files, options: $options,
                             canSend: !isSending, canStop: false, problem: $problem, focused: $focused, onSend: send, onStop: {})
             .padding(.horizontal, 10)
             .padding(.bottom, 8)
@@ -155,7 +153,7 @@ struct MobileAgentRecordComposer: View {
         problem = nil
         Task {
             do {
-                try await tab.continueRecord(file, prompt: prompt, files: attached, model: model, approvalMode: approvalMode)
+                try await tab.continueRecord(file, prompt: prompt, files: attached, options: options)
                 (draft, files) = ("", [])
             } catch { problem = AgentSessionText.message(for: error) }
             isSending = false
@@ -169,9 +167,9 @@ struct MobileAgentComposer: View {
     let tool: AgentHistoryTool
     @Binding var text: String
     @Binding var files: [AgentdDraftFile]
-    @Binding var model: String?
-    /// 派出的任务沿用派活时定的，不能改，为 nil。
-    let approvalMode: Binding<AgentdApprovalMode>?
+    @Binding var options: AgentdTurnOptions
+    /// 派出的任务沿用派活时定的，只能换模型。
+    var isTask = false
     let canSend: Bool
     let canStop: Bool
     @Binding var problem: String?
@@ -211,7 +209,7 @@ struct MobileAgentComposer: View {
                 HStack(spacing: 2) {
                     MobileAttachmentMenu(picker: picker) { text += $0; focused = true }
                     modelMenu
-                    if let approvalMode { approvalMenu(approvalMode) }
+                    if !isTask { approvalMenu }
                     Spacer(minLength: 4)
                     // 没字可发、正在跑：停止。写了字的任务照样能发（排在这一轮后面）。
                     let stops = canStop && !isReady
@@ -248,28 +246,46 @@ struct MobileAgentComposer: View {
         }
     }
 
+    private var takesTurnOptions: Bool { tab.chatHost?.host.takesTurnOptions == true }
+
     private var modelMenu: some View {
-        let name = model.map { id in models.first { $0.id == id }?.name ?? id } ?? String(localized: "默认模型", comment: "模型选择器：用编码工具自己的设置")
+        let name = AgentSessionText.model(options, among: models)
+        let efforts = isTask || !takesTurnOptions ? [] : models.efforts(of: options.model)
         return MMenu {
-            Picker(selection: $model) {
+            Picker(selection: Binding { options.model } set: { options.choose($0, from: models) }) {
                 Text("默认模型", comment: "模型选择器：用编码工具自己的设置").tag(String?.none)
                 ForEach(models) { Text(verbatim: $0.name).tag(String?.some($0.id)) }
             } label: { Text("模型") }
             .pickerStyle(.inline)
+            // 能选哪几档由模型定。
+            if !efforts.isEmpty {
+                Picker(selection: $options.effort) {
+                    Text(AgentSessionText.defaultEffort).tag(String?.none)
+                    ForEach(efforts, id: \.self) { Text(verbatim: $0).tag(String?.some($0)) }
+                } label: { Text("推理强度", comment: "Code 会话：模型想多久") }
+                .pickerStyle(.menu)
+            }
         } label: { menuLabel(name, color: M.text2) }
             .accessibilityLabel(Text("模型"))
             .accessibilityValue(Text(verbatim: name))
     }
 
-    private func approvalMenu(_ mode: Binding<AgentdApprovalMode>) -> some View {
-        MMenu {
-            Picker(selection: mode) {
+    private var approvalMenu: some View {
+        let name = options.isPlanning ? AgentSessionText.planMode : AgentSessionText.name(options.approvalMode)
+        return MMenu {
+            Picker(selection: $options.approvalMode) {
                 ForEach(tool.approvalModes, id: \.self) { Text(AgentSessionText.name($0)).tag($0) }
             } label: { Text("审批方式", comment: "Code 会话输入框：哪些操作要先问") }
             .pickerStyle(.inline)
-        } label: { menuLabel(AgentSessionText.name(mode.wrappedValue), color: mode.wrappedValue == .fullAccess ? M.warning : M.text2) }
+            if takesTurnOptions || options.isPlanning {
+                Toggle(isOn: $options.isPlanning) {
+                    Text(AgentSessionText.planMode)
+                    Text(AgentSessionText.planModeHint)
+                }
+            }
+        } label: { menuLabel(name, color: options.isPlanning ? M.accent : options.approvalMode == .fullAccess ? M.warning : M.text2) }
             .accessibilityLabel(Text("审批方式", comment: "Code 会话输入框：哪些操作要先问"))
-            .accessibilityValue(Text(AgentSessionText.name(mode.wrappedValue)))
+            .accessibilityValue(Text(name))
     }
 
     private func menuLabel(_ text: String, color: Color) -> some View {
@@ -293,6 +309,10 @@ private struct MobileAgentSessionSlot: View {
 
     var body: some View {
         switch slot {
+        case .plan:
+            MBtn(title: AgentSessionText.startPlan, icon: "play", kind: .tinted, height: 40) { session.startPlan() }
+                .fixedSize()
+                .frame(maxWidth: .infinity, alignment: .leading)
         case .thinking:
             MAgentThinkingIndicator().frame(maxWidth: .infinity, alignment: .leading)
         case .files(let id):

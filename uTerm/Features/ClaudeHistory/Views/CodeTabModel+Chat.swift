@@ -146,6 +146,8 @@ extension CodeTabModel {
 
     func models(for tool: AgentHistoryTool) -> [AgentdModel] { agentd?.models[tool] ?? [] }
 
+    var takesTurnOptions: Bool { agentd?.takesTurnOptions == true }
+
     func loadModels(for tool: AgentHistoryTool) async { await agentd?.loadModels(for: tool) }
 
     /// 起始页「开始」。说第一句话时才真的起。
@@ -164,7 +166,7 @@ extension CodeTabModel {
     }
 
     /// 在记录下面的输入框里说了一句：接着这个会话往下聊。会话正被别处写着就不发，给一句说明，返回 false（留着输入框里的字）。
-    func continueRecord(_ file: AgentHistorySessionFile, prompt: String, files: [AgentdDraftFile] = [], model: String?, approvalMode: AgentdApprovalMode) async -> Bool {
+    func continueRecord(_ file: AgentHistorySessionFile, prompt: String, files: [AgentdDraftFile] = [], options: AgentdTurnOptions) async -> Bool {
         guard let chatHost, let agentd, let history, canChat(with: file.tool),
               let directory = history.resumeCommand(for: file)?.directory else { return false }
         let key = AgentSessionWriters.Key(AgentHistoryPinKey(file))
@@ -183,7 +185,7 @@ extension CodeTabModel {
         do {
             let isInTerminal = runs.contains { !$0.isEnded && ($0.path == file.path || $0.key.map(AgentSessionWriters.Key.init) == key) }
             let chat = try await chatHost.resume(file, in: directory, title: title, history: history, isInTerminal: isInTerminal,
-                                                 prompt: prompt, files: files, model: model, approvalMode: approvalMode)
+                                                 prompt: prompt, files: files, options: options)
             if history.selectedFile?.path == file.path { selectChat(chat.id) }
             return true
         } catch {

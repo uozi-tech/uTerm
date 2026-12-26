@@ -50,11 +50,10 @@ struct AgentChatPlacement {
 extension AgentdHost {
     /// 续接那台 Mac 上的一份记录，说第一句话。能不能续接由那台 Mac 查（`AgentdRelay`），它不让就抛，什么都不留下。
     func resumeRemotely(_ file: AgentHistorySessionFile, in directory: String, title: String, paging: (any AgentTranscriptPaging)?,
-                        prompt: String, files: [AgentdDraftFile] = [], model: String?, approvalMode: AgentdApprovalMode) async throws -> AgentdSession {
+                        prompt: String, files: [AgentdDraftFile] = [], options: AgentdTurnOptions) async throws -> AgentdSession {
         let chat = makeSession(tool: file.tool, directory: directory, title: title, resuming: file.sessionID, paging: paging)
         _ = writers.claim(.init(AgentHistoryPinKey(file)), for: chat.id)
-        chat.model = model
-        chat.approvalMode = approvalMode
+        chat.options = options
         do { try await chat.submit(prompt, files: files) } catch {
             close(chat)
             throw error

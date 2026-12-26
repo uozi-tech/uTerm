@@ -36,14 +36,14 @@ final class MobileAgentSessionTests: XCTestCase {
 
         agentd.refusal = "正在终端里运行"
         do {
-            try await tab.continueRecord(file, prompt: "接着", model: nil, approvalMode: .ask)
+            try await tab.continueRecord(file, prompt: "接着", options: .init())
             XCTFail("该被拒绝")
         } catch { XCTAssertEqual(AgentSessionText.message(for: error), "正在终端里运行") }
         XCTAssertNil(tab.selectedChatID)
         XCTAssertTrue(tab.chats.isEmpty)
 
         agentd.refusal = nil
-        try await tab.continueRecord(file, prompt: "接着", model: "haiku", approvalMode: .auto)
+        try await tab.continueRecord(file, prompt: "接着", options: .init(model: "haiku", approvalMode: .auto))
         XCTAssertEqual(agentd.params("session.resume")?["nativeSessionId"] as? String, file.sessionID)
         XCTAssertEqual(agentd.params("turn.send")?["model"] as? String, "haiku")
         let chat = try XCTUnwrap(tab.selectedChat)

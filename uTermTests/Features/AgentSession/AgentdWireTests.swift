@@ -122,7 +122,7 @@ final class AgentdWireTests: XCTestCase {
         XCTAssertEqual(reply.sessions.map(\.id), ["s1", "s2"], "不认识的工具跳过")
         XCTAssertNil(try XCTUnwrap(reply.sessions[0].turn).result, "还在跑")
         XCTAssertEqual(reply.sessions[0].turn?.approvals.map(\.id), ["a1"])
-        XCTAssertEqual(reply.sessions[0].approvalMode, .auto)
+        XCTAssertEqual(reply.sessions[0].options.approvalMode, .auto)
         let task = try XCTUnwrap(reply.sessions[1].task)
         XCTAssertEqual(task.status, .interrupted)
         XCTAssertTrue(task.wasDispatched(by: "n1", tool: .claude), "不分大小写")

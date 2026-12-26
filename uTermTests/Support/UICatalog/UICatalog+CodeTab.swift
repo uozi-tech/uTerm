@@ -98,6 +98,10 @@ extension UICatalog {
             UICatalogEntry("Code 窗口/本机_会话_提问", source: chat, symbol: "AgentdQuestionCard", size: localSize, live: true) { stage in
                 try await localCodeTabRender(stage, .init(chat: .question))
             },
+            // 计划模式：计划在卡片里，输入框下面写着模型、强度和「计划模式」。
+            UICatalogEntry("Code 窗口/本机_会话_计划", source: chat, symbol: "AgentdSessionView", size: localSize, live: true) { stage in
+                try await localCodeTabRender(stage, .init(chat: .plan))
+            },
             // 和执行程序断开：顶上一条原因和「重新连接」，做到一半的留着。
             UICatalogEntry("Code 窗口/本机_会话_排队与附件", source: chat, symbol: "AgentdSessionView", size: localSize, live: true) { stage in
                 try await localCodeTabRender(stage, .init(chat: .queued))
@@ -235,6 +239,8 @@ extension UICatalog {
         case question
         /// 正忙：插进去一条、排着两条，输入框里带着附件。
         case queued
+        /// 计划写好了，等用户同意。
+        case plan
         /// 和执行程序断开。
         case disconnected
     }
@@ -242,7 +248,7 @@ extension UICatalog {
     /// 接着选中的那份记录说一句，照着协议演到 `stage` 那一步。
     private static func prepareChat(_ code: CodeTabModel, _ stage: ChatStage, defaults: UserDefaults) async {
         let agentd = FakeAgentd()
-        agentd.capabilities += [AgentdWire.queueCapability, AgentdWire.attachmentsCapability]
+        agentd.capabilities += [AgentdWire.queueCapability, AgentdWire.attachmentsCapability, AgentdWire.turnOptionsCapability]
         // 「断开」那一张：之后再连也连不上，不然标签页一出来就自己接上了。
         let host = AgentdHost(writers: AgentSessionWriters(), retryDelays: [], connect: {
             guard agentd.connections == 0 || stage != .disconnected else { throw AgentdWire.Failure.disconnected }
@@ -253,7 +259,7 @@ extension UICatalog {
             for _ in 0..<200 where !done() { try? await Task.sleep(for: .milliseconds(10)) }
         }
         guard stage != .offered, let file = code.history?.selectedFile,
-              await code.continueRecord(file, prompt: "把连接池上限调到 20；慢查询和部署脚本分给别的模型同时看。", model: nil, approvalMode: .auto),
+              await code.continueRecord(file, prompt: "把连接池上限调到 20；慢查询和部署脚本分给别的模型同时看。", options: .init(approvalMode: .auto)),
               let chat = code.chats.first else { return }
         await settle { agentd.methods.contains("turn.send") }
         let edit = FakeAgentd.tool(["id": "1", "name": "Edit", "status": "completed", "input": ["file_path": "internal/db/pool.go"],
@@ -268,6 +274,12 @@ extension UICatalog {
             chat.draftFiles = [.init(name: "schema.sql", content: .file(URL(fileURLWithPath: "/tmp/schema.sql"))),
                                .init(name: "录屏.mov", content: .file(URL(fileURLWithPath: "/tmp/录屏.mov")))]
             return await settle { chat.queued.count == 2 }
+        }
+        if stage == .plan {
+            chat.options = .init(model: "opus", effort: "high", approvalMode: .ask, isPlanning: true)
+            agentd.send("approval.requested", data: ["approvalId": "p", "request": ["kind": "plan_confirmation", "params": [
+                "plan": "1. 把连接池上限改成 20\n2. 给 `created_at` 加索引\n3. 跑一遍测试"]]])
+            return await settle { !chat.approvals.isEmpty }
         }
         if stage == .question || stage == .disconnected {
             agentd.send("turn.updated", data: ["parts": [FakeAgentd.text("先改连接池的上限。", id: "a"), edit]])

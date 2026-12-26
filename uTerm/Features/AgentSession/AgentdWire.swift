@@ -14,6 +14,7 @@ nonisolated enum AgentdWire {
     /// 收附件（`attachment.add`）。
     static let attachmentsCapability = "attachments"
     /// Antigravity 也能用 App 的工具、派任务、接任务。
+    static let turnOptionsCapability = "turnOptions"
     static let antigravityToolsCapability = "antigravityTools"
     /// 一行最多多大。快照带着整轮的工具输出。
     static let maxLineBytes = 64 * 1024 * 1024
@@ -62,7 +63,7 @@ nonisolated enum AgentdWire {
         case updated(AgentdTranscript)
         case approvalRequested(AgentdApproval)
         /// 审批没了：失效，或者别的连接答了。
-        case approvalGone(id: String)
+        case approvalGone(id: String, endsPlan: Bool)
         /// 会话调了一个由 App 实现的工具（`AgentdHostTools`），等着答复。
         case hostCallRequested(AgentdHostCall)
         case hostCallGone(id: String)
@@ -151,7 +152,7 @@ nonisolated enum AgentdWire {
             case "approval.requested":
                 return AgentdApproval(json: data).map(Event.approvalRequested)
             case "approval.expired", "approval.resolved":
-                return (data["approvalId"] as? String).map(Event.approvalGone)
+                return (data["approvalId"] as? String).map { .approvalGone(id: $0, endsPlan: data["planMode"] as? Bool == false) }
             case "hostTool.requested":
                 return AgentdHostCall(json: data).map(Event.hostCallRequested)
             case "hostTool.expired":
@@ -184,8 +185,7 @@ nonisolated struct AgentdSessionState: Equatable, Sendable {
     var id: String
     var tool: AgentHistoryTool
     var directory: String
-    var model: String?
-    var approvalMode: AgentdApprovalMode
+    var options: AgentdTurnOptions
     var nativeSessionID: String?
     var task: AgentdTask?
     var turn: Turn?
@@ -201,8 +201,10 @@ nonisolated struct AgentdSessionState: Equatable, Sendable {
         self.id = id
         self.tool = tool
         self.directory = directory
-        model = json["model"] as? String
-        approvalMode = (json["approvalMode"] as? String).flatMap(AgentdApprovalMode.init(rawValue:)) ?? .ask
+        func text(_ key: String) -> String? { (json[key] as? String).flatMap { $0.isEmpty ? nil : $0 } }
+        options = AgentdTurnOptions(model: text("model"), effort: text("reasoningEffort"),
+                                    approvalMode: text("approvalMode").flatMap(AgentdApprovalMode.init(rawValue:)) ?? .ask,
+                                    isPlanning: json["planMode"] as? Bool ?? false)
         nativeSessionID = json["nativeSessionId"] as? String
         task = (json["task"] as? [String: Any]).flatMap(AgentdTask.init(json:))
         tag = json["tag"] as? String
@@ -326,11 +328,52 @@ nonisolated struct AgentdTask: Equatable, Sendable, Identifiable {
 nonisolated struct AgentdModel: Equatable, Sendable, Identifiable {
     var id: String
     var name: String
+    /// 能选的推理强度，由低到高。空 = 这个模型不能选。
+    var efforts: [String] = []
+    /// 编码工具说这是它的默认模型。
+    var isDefault = false
 
     init?(json: [String: Any]) {
         guard let id = json["id"] as? String, !id.isEmpty else { return nil }
         self.id = id
+        efforts = (json["reasoningLevels"] as? [[String: Any]] ?? []).compactMap { $0["id"] as? String }
+        isDefault = json["isDefault"] as? Bool ?? false
         name = (json["name"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? id
+    }
+}
+
+extension [AgentdModel] {
+    /// 选了这个模型时能选的推理强度；nil = 默认模型，编码工具没说是哪个就不能选。
+    nonisolated func efforts(of model: String?) -> [String] {
+        first { model == nil ? $0.isDefault : $0.id == model }?.efforts ?? []
+    }
+}
+
+/// 一轮怎么跑，在输入框下面选；改了从下一句起生效。
+nonisolated struct AgentdTurnOptions: Equatable, Sendable {
+    /// nil = 编码工具自己的缺省。
+    var model: String?
+    var effort: String?
+    var approvalMode = AgentdApprovalMode.ask
+    /// 计划模式：只查看、写计划，用户同意了才动手。
+    var isPlanning = false
+
+    /// 换模型：新的那个没有的强度回到默认。
+    mutating func choose(_ model: String?, from models: [AgentdModel]) {
+        self.model = model
+        if let effort, !models.efforts(of: model).contains(effort) { self.effort = nil }
+    }
+
+    /// `turn.send` 的参数。旧的一份不认强度和计划模式（`turnOptionsCapability`）。
+    func parameters(for capabilities: Set<String>) throws -> [String: Any] {
+        var parameters: [String: Any] = ["model": model ?? "", "approvalMode": approvalMode.rawValue]
+        if capabilities.contains(AgentdWire.turnOptionsCapability) {
+            parameters["reasoningEffort"] = effort ?? ""
+            parameters["planMode"] = isPlanning
+        } else if isPlanning {
+            throw AgentdWire.Failure.outdated // 不能当成普通的一轮跑：用户以为它不会动手。
+        }
+        return parameters
     }
 }
 

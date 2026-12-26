@@ -111,8 +111,8 @@ struct AgentdSessionView: View {
 
     private var composer: some View {
         @Bindable var session = session
-        return AgentdComposer(tool: session.tool, code: code, text: $session.draft, files: $session.draftFiles, problem: $session.problem, model: $session.model,
-                              approvalMode: session.task == nil ? $session.approvalMode : nil,
+        return AgentdComposer(tool: session.tool, code: code, text: $session.draft, files: $session.draftFiles, problem: $session.problem, options: $session.options,
+                              isTask: session.task != nil,
                               canSend: session.canSend, canStop: session.phase == .running,
                               onSend: { session.sendDraft() },
                               onStop: { session.cancel() })
@@ -128,20 +128,18 @@ struct AgentRecordComposer: View {
     @State private var draft = ""
     @State private var files: [AgentdDraftFile] = []
     @State private var problem: String?
-    @State private var model: String?
-    @State private var approvalMode = AgentdApprovalMode.ask
+    @State private var options = AgentdTurnOptions()
     /// 正在发的那一句是哪份记录的；换了记录就不等它了。
     @State private var sendingPath: String?
 
     var body: some View {
-        AgentdComposer(tool: file.tool, code: code, text: $draft, files: $files, problem: $problem, model: $model, approvalMode: $approvalMode,
+        AgentdComposer(tool: file.tool, code: code, text: $draft, files: $files, problem: $problem, options: $options,
                        canSend: sendingPath == nil, canStop: false, onSend: send, onStop: {})
             .onChange(of: file.path) {
                 draft = ""
                 files = []
                 problem = nil
-                model = nil
-                approvalMode = .ask
+                options = AgentdTurnOptions()
                 sendingPath = nil
             }
     }
@@ -150,7 +148,7 @@ struct AgentRecordComposer: View {
         let (prompt, attached) = (draft, files)
         sendingPath = file.path
         Task {
-            let isAccepted = await code.continueRecord(file, prompt: prompt, files: attached, model: model, approvalMode: approvalMode)
+            let isAccepted = await code.continueRecord(file, prompt: prompt, files: attached, options: options)
             // 等的这一会儿换到了别的记录：输入框里已经是那边的字。
             guard sendingPath == file.path else { return }
             if isAccepted { (draft, files) = ("", []) }
@@ -166,9 +164,9 @@ struct AgentdComposer: View {
     @Binding var text: String
     @Binding var files: [AgentdDraftFile]
     @Binding var problem: String?
-    @Binding var model: String?
-    /// 派出的任务沿用派活时定的，不能改，为 nil。
-    let approvalMode: Binding<AgentdApprovalMode>?
+    @Binding var options: AgentdTurnOptions
+    /// 派出的任务沿用派活时定的，只能换模型。
+    var isTask = false
     let canSend: Bool
     let canStop: Bool
     let onSend: () -> Void
@@ -247,7 +245,7 @@ struct AgentdComposer: View {
                     .buttonStyle(UDComposerGhostIconStyle())
                     .udHelp(String(localized: "添加附件", comment: "控制台聊天：附件按钮"))
                 modelMenu
-                if let approvalMode { approvalMenu(approvalMode) }
+                if !isTask { approvalMenu }
             })
             .attachmentTray(files.isEmpty ? nil : tray)
             .modifier(ConsolePasteAttachments(isActive: isFocused) { add($0) })
@@ -258,12 +256,12 @@ struct AgentdComposer: View {
     private var modelMenu: some View {
         UDDropdown(anchor: .leading) { open in
             UDComposerGhostLabel(open: open) {
-                Text(verbatim: model.map { id in models.first { $0.id == id }?.name ?? id } ?? defaultModel)
-                    .lineLimit(1).truncationMode(.middle).frame(maxWidth: 150)
+                Text(verbatim: AgentSessionText.model(options, among: models))
+                    .lineLimit(1).truncationMode(.middle).frame(maxWidth: 190)
             }
         } content: {
-            UDMenu(width: 240, items: [UDMenuItem(key: "default", label: defaultModel, active: model == nil) { model = nil }]
-                + models.map { item in UDMenuItem(key: item.id, label: item.name, active: model == item.id) { model = item.id } })
+            UDMenu(width: 240, items: [modelItem(nil, AgentSessionText.model(.init(), among: []))]
+                + models.map { modelItem($0.id, $0.name) } + effortItems)
                 .task { await code.loadModels(for: tool) }
         }
         .fixedSize()
@@ -271,24 +269,43 @@ struct AgentdComposer: View {
         .accessibilityLabel(Text("模型"))
     }
 
-    private var defaultModel: String { String(localized: "默认模型", comment: "模型选择器：用编码工具自己的设置") }
+    private func modelItem(_ id: String?, _ name: String) -> UDMenuItem {
+        UDMenuItem(key: id ?? "default", label: name, active: options.model == id) { options.choose(id, from: models) }
+    }
 
-    private func approvalMenu(_ mode: Binding<AgentdApprovalMode>) -> some View {
+    /// 推理强度接在模型下面：能选哪几档由模型定。
+    private var effortItems: [UDMenuItem] {
+        let efforts = models.efforts(of: options.model)
+        guard !isTask, code.takesTurnOptions, !efforts.isEmpty else { return [] }
+        return [UDMenuItem(label: "", isDivider: true),
+                UDMenuItem(key: "effort:", label: AgentSessionText.defaultEffort, checked: options.effort == nil) { options.effort = nil }]
+            + efforts.map { effort in
+                UDMenuItem(key: "effort:" + effort, label: effort, checked: options.effort == effort) { options.effort = effort }
+            }
+    }
+
+    private var approvalMenu: some View {
         UDDropdown(anchor: .leading) { open in
             UDComposerGhostLabel(open: open) {
-                Text(AgentSessionText.name(mode.wrappedValue))
-                    .foregroundStyle(mode.wrappedValue == .fullAccess ? UD.warning : UD.text2)
+                Text(options.isPlanning ? AgentSessionText.planMode : AgentSessionText.name(options.approvalMode))
+                    .foregroundStyle(options.isPlanning ? UD.accent : options.approvalMode == .fullAccess ? UD.warning : UD.text2)
             }
         } content: {
-            UDMenu(width: 180, items: tool.approvalModes.map { item in
-                UDMenuItem(key: item.rawValue, label: AgentSessionText.name(item), active: mode.wrappedValue == item) {
-                    mode.wrappedValue = item
+            UDMenu(width: 200, items: tool.approvalModes.map { item in
+                UDMenuItem(key: item.rawValue, label: AgentSessionText.name(item), active: options.approvalMode == item) {
+                    options.approvalMode = item
                 }
-            })
+            } + planItems)
         }
         .fixedSize()
-        .help(String(localized: "审批方式", comment: "Code 会话输入框：哪些操作要先问"))
+        .help(options.isPlanning ? AgentSessionText.planModeHint : String(localized: "审批方式", comment: "Code 会话输入框：哪些操作要先问"))
         .accessibilityLabel(Text("审批方式", comment: "Code 会话输入框：哪些操作要先问"))
+    }
+
+    private var planItems: [UDMenuItem] {
+        guard code.takesTurnOptions || options.isPlanning else { return [] }
+        return [UDMenuItem(label: "", isDivider: true),
+                UDMenuItem(key: "plan", label: AgentSessionText.planMode, checked: options.isPlanning) { options.isPlanning.toggle() }]
     }
 }
 
@@ -384,6 +401,12 @@ struct AgentdSessionSlot: View {
             if let child = session.tasks.first(where: { $0.task?.id == id }), let task = child.task {
                 AgentdTaskCard(task: task, isWaiting: !child.approvals.isEmpty) { onOpenTask(child.id) }
             }
+        case .plan:
+            HStack(spacing: 10) {
+                UDButton(title: AgentSessionText.startPlan, systemImage: "play") { session.startPlan() }
+                Text("也可以直接说要改哪里", comment: "Code 会话：计划写好了，按钮旁边的说明").font(UD.caption).foregroundStyle(UD.text3)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
         case .approval(let ownerID, let id):
             if let owner = AgentdSessionFeed.owner(ownerID, in: session),
                let approval = owner.approvals.first(where: { $0.id == id }) {

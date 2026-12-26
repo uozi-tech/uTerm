@@ -61,6 +61,7 @@ final class AgentdHost {
     /// 正忙时说的话能不能排着。
     var canQueue: Bool { capabilities.contains(AgentdWire.queueCapability) }
     /// 能不能带附件；还没连上过不知道，先当能（发的时候会说）。
+    var takesTurnOptions: Bool { capabilities.contains(AgentdWire.turnOptionsCapability) }
     var takesAttachments: Bool { capabilities.isEmpty || capabilities.contains(AgentdWire.attachmentsCapability) }
 
     func makeSession(tool: AgentHistoryTool, directory: String, title: String? = nil, resuming: String? = nil,

@@ -59,7 +59,7 @@ final class CodeTabChatTests: XCTestCase {
     }
 
     private func say(_ code: CodeTabModel, _ file: AgentHistorySessionFile, _ prompt: String = "接着") async -> Bool {
-        await code.continueRecord(file, prompt: prompt, model: nil, approvalMode: .ask)
+        await code.continueRecord(file, prompt: prompt, options: .init())
     }
 
     /// 包里没带执行程序、SSH 主机：照旧在终端里跑。

@@ -428,7 +428,7 @@ struct BotEditor: View {
                 FormField(label: String(localized: "工具", comment: "Bot 编辑面板：用 Claude Code 还是 Codex 跑")) {
                     picker(selected: profile.tool.displayName, items: BotProfile.tools.map { tool in
                         UDMenuItem(key: tool.rawValue, label: tool.displayName, active: tool == profile.tool) {
-                            if tool != profile.tool { model = "" }
+                            if tool != profile.tool { (model, profile.effort) = ("", nil) }
                             profile.tool = tool
                             if !tool.approvalModes.contains(profile.approvalMode) { profile.approvalMode = .ask }
                         }
@@ -441,12 +441,23 @@ struct BotEditor: View {
                     picker(selected: modelName, items: modelItems)
                 }
             }
-            FormField(label: String(localized: "审批方式", comment: "Code 会话输入框：哪些操作要先问")) {
-                picker(selected: AgentSessionText.name(profile.approvalMode), items: profile.tool.approvalModes.map { mode in
-                    UDMenuItem(key: mode.rawValue, label: AgentSessionText.name(mode), active: mode == profile.approvalMode) {
-                        profile.approvalMode = mode
+            HStack(alignment: .top, spacing: 14) {
+                FormField(label: String(localized: "审批方式", comment: "Code 会话输入框：哪些操作要先问")) {
+                    picker(selected: AgentSessionText.name(profile.approvalMode), items: profile.tool.approvalModes.map { mode in
+                        UDMenuItem(key: mode.rawValue, label: AgentSessionText.name(mode), active: mode == profile.approvalMode) {
+                            profile.approvalMode = mode
+                        }
+                    })
+                }
+                if !efforts.isEmpty {
+                    FormField(label: String(localized: "推理强度", comment: "Code 会话：模型想多久")) {
+                        picker(selected: profile.effort ?? AgentSessionText.defaultEffort,
+                               items: [UDMenuItem(key: "default", label: AgentSessionText.defaultEffort, active: profile.effort == nil) { profile.effort = nil }]
+                                   + efforts.map { effort in
+                                       UDMenuItem(key: effort, label: effort, active: profile.effort == effort) { profile.effort = effort }
+                                   })
                     }
-                })
+                }
             }
             FormField(label: String(localized: "开场白")) {
                 VStack(alignment: .leading, spacing: 6) {
@@ -462,6 +473,17 @@ struct BotEditor: View {
     }
 
     private var defaultModel: String { String(localized: "默认", comment: "新建控制台：模型留空时用 Claude Code 自己的缺省") }
+    /// 能选的强度由模型定；存着的那一档在模型列表读到之前也列着。
+    private var efforts: [String] {
+        let known = code.takesTurnOptions ? code.models(for: profile.tool).efforts(of: model.isEmpty ? nil : model) : []
+        return known.isEmpty ? [profile.effort].compactMap { $0 } : known
+    }
+
+    private func choose(_ id: String) {
+        model = id
+        if let effort = profile.effort, !code.models(for: profile.tool).efforts(of: id.isEmpty ? nil : id).contains(effort) { profile.effort = nil }
+    }
+
     private var modelName: String {
         model.isEmpty ? defaultModel : code.models(for: profile.tool).first { $0.id == model }?.name ?? model
     }
@@ -470,8 +492,8 @@ struct BotEditor: View {
     private var modelItems: [UDMenuItem] {
         var known = code.models(for: profile.tool).map { ($0.id, $0.name) }
         if !model.isEmpty, !known.contains(where: { $0.0 == model }) { known.insert((model, model), at: 0) }
-        return [UDMenuItem(key: "default", label: defaultModel, active: model.isEmpty) { model = "" }]
-            + known.map { id, name in UDMenuItem(key: id, label: name, active: model == id) { model = id } }
+        return [UDMenuItem(key: "default", label: defaultModel, active: model.isEmpty) { choose("") }]
+            + known.map { id, name in UDMenuItem(key: id, label: name, active: model == id) { choose(id) } }
     }
 
     private func picker(selected: String, items: [UDMenuItem]) -> some View {

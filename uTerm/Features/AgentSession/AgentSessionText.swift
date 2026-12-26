@@ -104,6 +104,18 @@ enum AgentSessionText {
         }
     }
 
+    static var planMode: String { String(localized: "计划模式", comment: "Code 会话：只查看、写计划，用户同意了才动手") }
+    static var planModeHint: String { String(localized: "先看代码、写计划，你同意后才动手", comment: "Code 会话：计划模式的说明") }
+    static var startPlan: String { String(localized: "照计划做", comment: "Code 会话：计划写好了，开始做的按钮，也是发给 Agent 的话") }
+    static var defaultEffort: String { String(localized: "默认强度", comment: "Code 会话：推理强度用编码工具自己的设置") }
+
+    /// 模型和强度并成一个标签：「Opus · high」。
+    static func model(_ options: AgentdTurnOptions, among models: [AgentdModel]) -> String {
+        let name = options.model.map { id in models.first { $0.id == id }?.name ?? id }
+            ?? String(localized: "默认模型", comment: "模型选择器：用编码工具自己的设置")
+        return [name, options.effort].compactMap { $0 }.joined(separator: " · ")
+    }
+
     static func name(_ mode: AgentdApprovalMode) -> String {
         switch mode {
         case .ask: String(localized: "每次询问", comment: "审批方式：每个操作都先问")

@@ -37,6 +37,7 @@ final class AgentdSessionTests: XCTestCase {
             case .thinking: return "[思考中]"
             case .files(let id): return "[附件 \(AgentdSessionFeed.files(id, in: session).map(\.name).joined(separator: ","))]"
             case .queued: return "[排队]"
+            case .plan: return "[照计划做]"
             case nil: return "?"
             }
         }
@@ -50,8 +51,8 @@ final class AgentdSessionTests: XCTestCase {
         let host = makeHost()
         let session = host.makeSession(tool: .claude, directory: "/tmp")
         XCTAssertEqual(agentd.connections, 0, "说话之前什么都不起")
-        session.model = "haiku"
-        session.approvalMode = .auto
+        session.options.model = "haiku"
+        session.options.approvalMode = .auto
         await startTurn(session)
         let params = agentd.params("session.new")
         XCTAssertEqual(params?["provider"] as? String, "claude")
@@ -74,12 +75,58 @@ final class AgentdSessionTests: XCTestCase {
         XCTAssertEqual(texts(session), ["写个文件", "好的，写完了"])
 
         // 换模型、换审批方式，从下一句起生效。
-        session.model = nil
-        session.approvalMode = .readOnly
+        session.options.model = nil
+        session.options.approvalMode = .readOnly
         await startTurn(session, "谢谢")
         XCTAssertEqual(agentd.params("turn.send")?["model"] as? String, "")
         XCTAssertEqual(agentd.params("turn.send")?["approvalMode"] as? String, "readonly")
         XCTAssertEqual(agentd.methods.filter { $0 == "session.new" }.count, 1)
+    }
+
+    /// 强度和计划模式随每一句发；同意了计划就关掉。旧的一份不认：强度不发，计划模式不发出去（它会当成普通的一轮动手）。
+    func testEffortAndPlanMode() async throws {
+        agentd.capabilities.append(AgentdWire.turnOptionsCapability)
+        let session = makeHost().makeSession(tool: .claude, directory: "/tmp")
+        session.options.effort = "high"
+        session.options.isPlanning = true
+        await startTurn(session)
+        XCTAssertEqual(agentd.params("turn.send")?["reasoningEffort"] as? String, "high")
+        XCTAssertEqual(agentd.params("turn.send")?["planMode"] as? Bool, true)
+        agentd.send("approval.requested", data: ["approvalId": "a1", "request": ["kind": "plan_confirmation", "params": ["plan": "先改 A"]]])
+        await waitFor("计划") { session.approvals.count == 1 }
+        session.answer("a1", allow: false)
+        XCTAssertTrue(session.options.isPlanning, "还要接着改")
+        agentd.send("approval.requested", data: ["approvalId": "a2", "request": ["kind": "plan_confirmation", "params": ["plan": "先改 B"]]])
+        await waitFor("改过的计划") { session.approvals.count == 1 }
+        session.answer("a2", allow: true)
+        XCTAssertFalse(session.options.isPlanning)
+        // 别的设备上同意的。
+        session.options.isPlanning = true
+        agentd.send("approval.resolved", data: ["approvalId": "a3", "planMode": false])
+        await waitFor("关掉") { !session.options.isPlanning }
+
+        let models = [AgentdModel(json: ["id": "opus", "isDefault": true, "reasoningLevels": [["id": "low"], ["id": "max"]]])!,
+                      AgentdModel(json: ["id": "haiku", "reasoningLevels": [["id": "low"]]])!]
+        XCTAssertEqual(models.efforts(of: nil), ["low", "max"])
+        var options = AgentdTurnOptions(model: "opus", effort: "max")
+        options.choose("haiku", from: models)
+        XCTAssertEqual(options, AgentdTurnOptions(model: "haiku"), "新的模型没有这一档")
+        XCTAssertNil(try AgentdTurnOptions(effort: "low").parameters(for: [])["reasoningEffort"])
+        XCTAssertThrowsError(try AgentdTurnOptions(isPlanning: true).parameters(for: []))
+    }
+
+    /// Codex 写完计划就停下：正文照常显示，下面有「照计划做」。
+    func testCodexPlanWaitsForTheUser() async {
+        agentd.capabilities.append(AgentdWire.turnOptionsCapability)
+        let session = makeHost().makeSession(tool: .codex, directory: "/tmp")
+        session.options.isPlanning = true
+        await startTurn(session, "加个缓存")
+        finish("completed", parts: [FakeAgentd.tool(["id": "p", "name": "Plan", "status": "completed", "output": "1. 先加测试"])])
+        await waitFor("计划") { self.texts(session) == ["加个缓存", "1. 先加测试", "[照计划做]"] }
+        session.startPlan()
+        await waitFor("开始做") { self.agentd.methods.filter { $0 == "turn.send" }.count == 2 }
+        XCTAssertEqual(agentd.params("turn.send")?["planMode"] as? Bool, false)
+        XCTAssertEqual(texts(session).last, "[思考中]")
     }
 
     func testDefaultsToAskingEveryTime() async {
@@ -238,7 +285,7 @@ final class AgentdSessionTests: XCTestCase {
         XCTAssertEqual(agentd.connections, 1)
         XCTAssertEqual(host.sessions.map(\.tool), [.claude, .codex])
         let main = host.sessions[0]
-        XCTAssertEqual(main.model, "opus")
+        XCTAssertEqual(main.options.model, "opus")
         XCTAssertEqual(texts(main), ["查一下", "查完了", "[任务 x1]"])
         XCTAssertEqual(host.tasks(of: main).map(\.title), ["任务 x1"])
         XCTAssertNotNil(writers.chat(holding: .init(tool: .claude, sessionID: "abc")))

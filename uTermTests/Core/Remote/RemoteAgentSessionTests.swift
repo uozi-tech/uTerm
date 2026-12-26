@@ -159,7 +159,7 @@ final class RemoteAgentSessionTests: XCTestCase {
         XCTAssertEqual(link.listedSessions, ["seen-1"])
 
         let chat = link.host.makeSession(tool: .claude, directory: "/srv/shop")
-        chat.model = "haiku"
+        chat.options.model = "haiku"
         XCTAssertTrue(chat.send("改一下首页"))
         var arrived = await reached { self.agentd.methods.contains("turn.send") }
         XCTAssertTrue(arrived)
@@ -254,7 +254,7 @@ final class RemoteAgentSessionTests: XCTestCase {
         await link.start()
         let file = AgentHistorySessionFile(sessionID: "AAAA-1", project: AgentHistoryProject(id: "-srv-shop", path: "/r", modifiedAt: nil), path: "/r/AAAA-1.jsonl", size: 1, modifiedAt: Date())
         func resume() async throws -> AgentdSession {
-            try await link.host.resumeRemotely(file, in: "/srv/shop", title: "旧的", paging: nil, prompt: "接着", model: nil, approvalMode: .ask)
+            try await link.host.resumeRemotely(file, in: "/srv/shop", title: "旧的", paging: nil, prompt: "接着", options: .init())
         }
         // 正开在 Mac 的终端里：不发，什么都不留下。
         isOpenElsewhere = true
@@ -355,13 +355,13 @@ final class RemoteAgentSessionTests: XCTestCase {
         XCTAssertTrue(code.continuesInline(file))
 
         isOpenElsewhere = true
-        var accepted = await code.continueRecord(file, prompt: "接着", model: nil, approvalMode: .ask)
+        var accepted = await code.continueRecord(file, prompt: "接着", options: .init())
         XCTAssertFalse(accepted)
         XCTAssertEqual(code.notice, AgentSessionText.busyInTerminal)
         XCTAssertTrue(code.chats.isEmpty)
 
         isOpenElsewhere = false
-        accepted = await code.continueRecord(file, prompt: "接着", model: nil, approvalMode: .auto)
+        accepted = await code.continueRecord(file, prompt: "接着", options: .init(approvalMode: .auto))
         XCTAssertTrue(accepted)
         XCTAssertEqual(agentd.params("session.resume")?["approvalMode"] as? String, "auto")
         XCTAssertEqual(code.selectedChatID, code.chats.first?.id)

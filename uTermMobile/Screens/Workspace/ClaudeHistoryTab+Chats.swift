@@ -114,7 +114,7 @@ extension ClaudeHistoryTab {
     }
 
     /// 接着一份记录说一句。做不成抛出原因，什么都不留下。
-    func continueRecord(_ file: AgentHistorySessionFile, prompt: String, files: [AgentdDraftFile] = [], model: String?, approvalMode: AgentdApprovalMode) async throws {
+    func continueRecord(_ file: AgentHistorySessionFile, prompt: String, files: [AgentdDraftFile] = [], options: AgentdTurnOptions) async throws {
         guard let chatHost, let history = connection.history, let directory = history.resumeCommand(for: file)?.directory else {
             throw AgentdWire.Failure.disconnected
         }
@@ -125,7 +125,7 @@ extension ClaudeHistoryTab {
         } else {
             chat = try await chatHost.resume(file, in: directory, title: AgentHistoryText.sessionTitle(file, metadata: history.metadata[file.path]),
                                              history: history, isInTerminal: runs.run(forSession: file.path) != nil,
-                                             prompt: prompt, files: files, model: model, approvalMode: approvalMode)
+                                             prompt: prompt, files: files, options: options)
         }
         // 等的这一会儿看别的去了：不抢过来。
         if history.selectedFile?.path == file.path { selectChat(chat.id) }

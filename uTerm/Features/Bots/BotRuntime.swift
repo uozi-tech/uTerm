@@ -125,7 +125,7 @@ final class BotRuntime {
         saved.isStopped = old.isStopped
         (saved.sessionID, saved.parked, saved.carry, saved.joinedAt) = (old.sessionID, old.parked, old.carry, old.joinedAt)
         // 编辑面板开着的这会儿忙起来了：别的照存，工具不换。
-        if saved.tool != old.tool, !canChangeTool(of: saved.id) { (saved.tool, saved.model) = (old.tool, old.model) }
+        if saved.tool != old.tool, !canChangeTool(of: saved.id) { (saved.tool, saved.model, saved.effort) = (old.tool, old.model, old.effort) }
         let continues = saved.continuesSession(of: old)
         if !continues { saved.takeOver(from: old, at: Date()) }
         store.upsert(saved)
