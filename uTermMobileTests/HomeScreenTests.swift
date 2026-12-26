@@ -145,12 +145,29 @@ final class HomeScreenTests: XCTestCase {
         XCTAssertLessThan(try XCTUnwrap(widths.max()) / XCTUnwrap(widths.min()), 1.3)
     }
 
-    /// 侧栏图标全用实心款（2026-12-24 用户定），底部标签栏仍是线条款：同一个标签，侧栏的墨迹明显更多。
+    /// 底部标签栏：首页、命令、设置实心，Code 仍是线条的 `>_`（2026-12-26 用户定）。看墨迹占外框的比例，线条款都到不了。
+    func testTabGlyphsAreFilledExceptCode() throws {
+        for tab in MTab.allCases where tab != .code {
+            try assertFilled(MTabGlyph.image(for: tab), tab)
+        }
+        let prompt = MTabGlyph.image(for: .code)
+        let ink = try XCTUnwrap(Self.inkBounds(prompt))
+        XCTAssertLessThan(try Self.coverage(prompt) / (ink.width * ink.height), 0.45)
+    }
+
+    private func assertFilled(_ image: UIImage, _ tab: MTab) throws {
+        let ink = try XCTUnwrap(Self.inkBounds(image), "\(tab) 是空的")
+        // 闪电是斜的，实心也空出两个角。
+        let least: CGFloat = tab == .commands ? 0.32 : 0.5
+        XCTAssertGreaterThan(try Self.coverage(image) / (ink.width * ink.height), least, "\(tab)")
+    }
+
+    /// 侧栏图标全用实心款（2026-12-24 用户定），Code 也是。
     func testSidebarGlyphsAreFilled() throws {
         for tab in MTab.allCases {
-            let filled = MSidebarGlyph.image(for: tab)
-            XCTAssertEqual(filled.renderingMode, .alwaysTemplate, "颜色由侧栏定")
-            XCTAssertGreaterThan(try Self.coverage(filled), try Self.coverage(MTabGlyph.image(for: tab)) * 1.2, "\(tab)")
+            let image = MSidebarGlyph.image(for: tab)
+            XCTAssertEqual(image.renderingMode, .alwaysTemplate, "颜色由侧栏定")
+            try assertFilled(image, tab)
         }
         for filter in [HomeFilter.pinned, .recent, .macs, .hosts, .provider(UUID())] {
             let image = try XCTUnwrap(MSidebarGlyph.image(for: filter), "\(filter)")
