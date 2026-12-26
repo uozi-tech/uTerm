@@ -352,6 +352,10 @@ nonisolated struct AgentdTurnResult: Equatable, Sendable {
     var status: Status
     var transcript: AgentdTranscript
     var errorMessage: String?
+    /// 编码工具没有登录。
+    var isSignedOut = false
+    /// 没有登录，又是经 SSH 在 Mac 上：登录状态可能在钥匙串里，那边读不到。
+    var isKeychainOutOfReach = false
 
     init(status: Status, transcript: AgentdTranscript = AgentdTranscript(), errorMessage: String? = nil) {
         self.status = status
@@ -363,6 +367,9 @@ nonisolated struct AgentdTurnResult: Equatable, Sendable {
         guard let status = (json["status"] as? String).flatMap(Status.init(rawValue:)) else { return nil }
         self.init(status: status, transcript: AgentdTranscript(json: json["transcript"] as? [String: Any] ?? [:]),
                   errorMessage: (json["error"] as? [String: Any])?["message"] as? String)
+        let error = json["error"] as? [String: Any]
+        isSignedOut = error?["code"] as? String == "run.provider_not_signed_in"
+        isKeychainOutOfReach = isSignedOut && error?["sshKeychain"] as? Bool == true
     }
 }
 

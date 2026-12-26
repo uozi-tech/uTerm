@@ -22053,6 +22053,113 @@
         }
       }
     },
+    "%@ 没有登录。在运行它的电脑上打开终端，运行 %@，然后再发一次。" : {
+      "comment" : "Code 会话；参数是工具名、登录命令",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "لم يُسجَّل الدخول إلى %1$@. افتح الطرفية على الكمبيوتر الذي يعمل عليه، وشغّل %2$@، ثم أرسل مرة أخرى."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ ist nicht angemeldet. Öffne auf dem Computer, auf dem es läuft, ein Terminal, führe %2$@ aus und sende erneut."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ isn’t signed in. Open a terminal on the computer it runs on, run %2$@, then send again."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ no ha iniciado sesión. Abre un terminal en el ordenador donde se ejecuta, ejecuta %2$@ y vuelve a enviar."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ n’est pas connecté. Ouvrez un terminal sur l’ordinateur où il s’exécute, lancez %2$@, puis renvoyez."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ non ha effettuato l’accesso. Apri un terminale sul computer in cui è in esecuzione, esegui %2$@ e invia di nuovo."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ にサインインしていません。実行しているコンピュータでターミナルを開き、%2$@ を実行してから、もう一度送信してください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@에 로그인되어 있지 않습니다. 실행 중인 컴퓨터에서 터미널을 열고 %2$@을(를) 실행한 뒤 다시 보내세요."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ is niet ingelogd. Open een terminal op de computer waarop het draait, voer %2$@ uit en verstuur opnieuw."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@: brak logowania. Otwórz terminal na komputerze, na którym działa, uruchom %2$@ i wyślij ponownie."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ não está com a sessão iniciada. Abra um terminal no computador em que ele é executado, execute %2$@ e envie de novo."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@: вход не выполнен. Откройте терминал на компьютере, где он работает, выполните %2$@ и отправьте ещё раз."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ är inte inloggat. Öppna en terminal på datorn där det körs, kör %2$@ och skicka igen."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ oturumu açık değil. Çalıştığı bilgisayarda bir terminal açın, %2$@ komutunu çalıştırın ve yeniden gönderin."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@: вхід не виконано. Відкрийте термінал на комп’ютері, де він працює, виконайте %2$@ і надішліть ще раз."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ chưa đăng nhập. Mở terminal trên máy tính đang chạy nó, chạy %2$@ rồi gửi lại."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ 沒有登入。在執行它的電腦上打開終端機，執行 %2$@，然後再傳一次。"
+          }
+        }
+      }
+    },
     "%@ 没有记下这些会话的工作目录" : {
       "localizations" : {
         "ar" : {
@@ -370090,6 +370197,7 @@
     },
     "目前只支持 x86-64 和 ARM64 的 Linux 主机（这台是 %@），会话在终端里打开。" : {
       "comment" : "SSH 主机的 Code；参数是 uname 的输出，比如 Darwin arm64",
+      "extractionState" : "stale",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
@@ -370191,6 +370299,113 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "目前只支援 x86-64 和 ARM64 的 Linux 主機（這台是 %@），工作階段會在終端機裡打開。"
+          }
+        }
+      }
+    },
+    "目前只支持 x86-64 和 ARM64 的 Linux、macOS 主机（这台是 %@），会话在终端里打开。" : {
+      "comment" : "SSH 主机的 Code；参数是 uname 的输出，比如 FreeBSD amd64",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يُدعم حاليًا مضيفو Linux وmacOS بمعمارية x86-64 وARM64 فقط (هذا المضيف %@). تُفتح الجلسات في الطرفية."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Derzeit werden nur Linux- und macOS-Hosts mit x86-64 und ARM64 unterstützt (dieser ist %@). Sitzungen werden in einem Terminal geöffnet."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Only x86-64 and ARM64 Linux and macOS hosts are supported for now (this one is %@). Sessions open in a terminal."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Por ahora solo se admiten hosts Linux y macOS x86-64 y ARM64 (este es %@). Las sesiones se abren en un terminal."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Seuls les hôtes Linux et macOS x86-64 et ARM64 sont pris en charge pour l’instant (celui-ci : %@). Les sessions s’ouvrent dans un terminal."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Per ora sono supportati solo host Linux e macOS x86-64 e ARM64 (questo è %@). Le sessioni si aprono in un terminale."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "現在対応しているのは x86-64 と ARM64 の Linux および macOS ホストのみです（このホストは %@）。セッションはターミナルで開きます。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "현재 x86-64 및 ARM64 Linux, macOS 호스트만 지원합니다(이 호스트: %@). 세션은 터미널에서 열립니다."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Voorlopig worden alleen Linux- en macOS-hosts met x86-64 en ARM64 ondersteund (deze is %@). Sessies openen in een terminal."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Na razie obsługiwane są tylko hosty Linux i macOS x86-64 i ARM64 (ten to %@). Sesje otwierają się w terminalu."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Por enquanto, só há suporte a hosts Linux e macOS x86-64 e ARM64 (este é %@). As sessões abrem em um terminal."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Пока поддерживаются только хосты Linux и macOS на x86-64 и ARM64 (этот — %@). Сеансы открываются в терминале."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "För närvarande stöds bara Linux- och macOS-värdar med x86-64 och ARM64 (den här är %@). Sessioner öppnas i en terminal."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Şimdilik yalnızca x86-64 ve ARM64 Linux ile macOS ana makineleri destekleniyor (bu: %@). Oturumlar terminalde açılır."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Наразі підтримуються лише хости Linux і macOS на x86-64 та ARM64 (цей — %@). Сеанси відкриваються в терміналі."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hiện chỉ hỗ trợ máy chủ Linux và macOS x86-64 và ARM64 (máy này là %@). Phiên sẽ mở trong terminal."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "目前只支援 x86-64 和 ARM64 的 Linux、macOS 主機（這台是 %@），工作階段在終端機裡打開。"
           }
         }
       }
@@ -392968,6 +393183,113 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "經由 %@ 接入"
+          }
+        }
+      }
+    },
+    "经 SSH 读不到 %@ 的登录状态：可能没有登录，也可能存在这台 Mac 锁着的钥匙串里。用 SSH 终端连上它，运行 %@，然后再发一次。" : {
+      "comment" : "Code 会话；参数是工具名、登录命令",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تتعذر قراءة تسجيل الدخول إلى %1$@ عبر SSH: ربما لم يُسجَّل الدخول، أو أنه محفوظ في سلسلة مفاتيح مقفلة على جهاز Mac هذا. اتصل به من طرفية SSH، وشغّل %2$@، ثم أرسل مرة أخرى."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Die Anmeldung von %1$@ ist über SSH nicht lesbar: Entweder fehlt sie, oder sie liegt im gesperrten Schlüsselbund dieses Mac. Verbinde dich in einem SSH-Terminal, führe %2$@ aus und sende erneut."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Can’t read the %1$@ sign-in over SSH: it may not be signed in, or the sign-in may be in this Mac’s locked keychain. Connect to it in an SSH terminal, run %2$@, then send again."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se puede leer el inicio de sesión de %1$@ por SSH: puede que no se haya iniciado sesión o que esté en el llavero bloqueado de este Mac. Conéctate en un terminal SSH, ejecuta %2$@ y vuelve a enviar."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Impossible de lire la connexion de %1$@ via SSH : soit elle n’existe pas, soit elle se trouve dans le trousseau verrouillé de ce Mac. Connectez-vous-y dans un terminal SSH, lancez %2$@, puis renvoyez."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Impossibile leggere l’accesso di %1$@ tramite SSH: potrebbe non essere stato effettuato o trovarsi nel portachiavi bloccato di questo Mac. Connettiti in un terminale SSH, esegui %2$@ e invia di nuovo."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "SSH 経由で %1$@ のサインイン情報を読み取れません。サインインしていないか、この Mac のロックされたキーチェーンに保存されている可能性があります。SSH ターミナルで接続し、%2$@ を実行してから、もう一度送信してください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "SSH에서 %1$@의 로그인 상태를 읽을 수 없습니다. 로그인하지 않았거나 이 Mac의 잠긴 키체인에 저장되어 있을 수 있습니다. SSH 터미널로 연결해 %2$@을(를) 실행한 뒤 다시 보내세요."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "De login van %1$@ is via SSH niet te lezen: er is misschien niet ingelogd, of de login staat in de vergrendelde sleutelhanger van deze Mac. Maak verbinding in een SSH-terminal, voer %2$@ uit en verstuur opnieuw."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nie można odczytać logowania %1$@ przez SSH: może go brakować albo jest w zablokowanym pęku kluczy tego Maca. Połącz się z nim w terminalu SSH, uruchom %2$@ i wyślij ponownie."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Não é possível ler o login do %1$@ por SSH: talvez a sessão não tenha sido iniciada ou o login esteja nas chaves bloqueadas deste Mac. Conecte-se em um terminal SSH, execute %2$@ e envie de novo."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Не удаётся прочитать данные входа %1$@ через SSH: вход не выполнен или данные хранятся в заблокированной связке ключей этого Mac. Подключитесь к нему в терминале SSH, выполните %2$@ и отправьте ещё раз."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Det går inte att läsa inloggningen för %1$@ via SSH: den kan saknas eller ligga i den låsta nyckelringen på den här Mac-datorn. Anslut i en SSH-terminal, kör %2$@ och skicka igen."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ oturum bilgisi SSH üzerinden okunamıyor: oturum açılmamış ya da bilgi bu Mac’in kilitli anahtar zincirinde olabilir. SSH terminaliyle bağlanın, %2$@ komutunu çalıştırın ve yeniden gönderin."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Не вдається прочитати дані входу %1$@ через SSH: вхід не виконано або дані зберігаються в заблокованій в’язці ключів цього Mac. Підключіться до нього в терміналі SSH, виконайте %2$@ і надішліть ще раз."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Không đọc được thông tin đăng nhập %1$@ qua SSH: có thể chưa đăng nhập, hoặc thông tin nằm trong chuỗi khóa đang khóa của máy Mac này. Kết nối bằng terminal SSH, chạy %2$@ rồi gửi lại."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "經 SSH 讀不到 %1$@ 的登入狀態：可能沒有登入，也可能存在這台 Mac 鎖著的鑰匙圈裡。用 SSH 終端機連上它，執行 %2$@，然後再傳一次。"
           }
         }
       }

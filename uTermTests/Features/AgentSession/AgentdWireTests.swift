@@ -4,6 +4,21 @@ import XCTest
 /// `agentd` 的线格式与快照换成记录条目。消息的样子取自真的 Claude Code 与 Codex 跑出来的。
 @MainActor
 final class AgentdWireTests: XCTestCase {
+    /// 没有登录：说清楚在哪台机器上怎么登录；经 SSH 在 Mac 上的多说一句钥匙串。
+    func testMissingLoginSaysHowToSignIn() {
+        func result(_ error: [String: Any]) -> AgentdTurnResult? { AgentdTurnResult(json: ["status": "failed", "error": error]) }
+        let local = result(["code": "run.provider_not_signed_in", "message": "Not logged in"])
+        XCTAssertEqual(local?.isSignedOut, true)
+        XCTAssertEqual(local?.isKeychainOutOfReach, false)
+        let remote = result(["code": "run.provider_not_signed_in", "message": "Not logged in", "sshKeychain": true])
+        XCTAssertEqual(remote?.isKeychainOutOfReach, true)
+        XCTAssertEqual(result(["code": "internal.error", "message": "x", "sshKeychain": true])?.isSignedOut, false)
+        for (tool, command) in [(AgentHistoryTool.claude, "claude auth login"), (.codex, "codex login"), (.antigravity, "agy login")] {
+            XCTAssertTrue(AgentSessionText.signedOut(tool, keychainOutOfReach: true).contains(command))
+            XCTAssertTrue(AgentSessionText.signedOut(tool, keychainOutOfReach: false).contains(command))
+        }
+    }
+
     /// Antigravity 把「其他」也列成一个选项：界面上本来就能自己写。
     func testQuestionLeavesOutThePlaceholderOption() {
         let question = AgentdApproval.Question(json: ["question": "哪种颜色？", "options": [

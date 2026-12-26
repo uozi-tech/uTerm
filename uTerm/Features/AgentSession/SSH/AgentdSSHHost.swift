@@ -108,8 +108,8 @@ final class AgentdSSHHost {
                 return
             }
             guard let platform = AgentdHostPackage.platform(forUname: installed.system) else {
-                availability = .unsupported(String(localized: "目前只支持 x86-64 和 ARM64 的 Linux 主机（这台是 \(installed.system)），会话在终端里打开。",
-                                                   comment: "SSH 主机的 Code；参数是 uname 的输出，比如 Darwin arm64"))
+                availability = .unsupported(String(localized: "目前只支持 x86-64 和 ARM64 的 Linux、macOS 主机（这台是 \(installed.system)），会话在终端里打开。",
+                                                   comment: "SSH 主机的 Code；参数是 uname 的输出，比如 FreeBSD amd64"))
                 return
             }
             var survives = installed.survivesLogout

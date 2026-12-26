@@ -5,6 +5,19 @@ import Foundation
 enum AgentSessionText {
     static var stopped: String { String(localized: "已停止") }
     static var failed: String { String(localized: "这一轮没有完成", comment: "Code 会话：Agent 出错了但没给原因") }
+    /// 没有登录：在那台机器上怎么登录。
+    static func signedOut(_ tool: AgentHistoryTool, keychainOutOfReach: Bool) -> String {
+        let command = switch tool {
+        case .claude: "claude auth login"
+        case .codex: "codex login"
+        case .antigravity: "agy login"
+        }
+        return keychainOutOfReach
+            ? String(localized: "经 SSH 读不到 \(tool.displayName) 的登录状态：可能没有登录，也可能存在这台 Mac 锁着的钥匙串里。用 SSH 终端连上它，运行 \(command)，然后再发一次。",
+                     comment: "Code 会话；参数是工具名、登录命令")
+            : String(localized: "\(tool.displayName) 没有登录。在运行它的电脑上打开终端，运行 \(command)，然后再发一次。",
+                     comment: "Code 会话；参数是工具名、登录命令")
+    }
     static var interrupted: String { String(localized: "执行程序中断，这一轮没有完成", comment: "Code 会话：执行程序中途退出") }
     static var busyElsewhere: String { String(localized: "这个会话正在 Code 里运行。先结束它，再从别处继续。") }
     static var busyInTerminal: String { String(localized: "这个会话正在终端里运行。先在终端里退出它，再继续。") }

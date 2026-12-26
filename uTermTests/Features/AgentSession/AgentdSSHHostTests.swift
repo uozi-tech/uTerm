@@ -115,11 +115,11 @@ final class AgentdSSHHostTests: XCTestCase {
 
     func testSaysWhyAHostCannotBeUsed() async throws {
         answer(true)
-        connection.inspection = "Darwin arm64\nagentd-build 0\n"
+        connection.inspection = "FreeBSD amd64\nagentd-build 0\n"
         let mac = makeHost()
         await mac.offerInstall()
         guard case .unsupported(let reason) = mac.availability else { return XCTFail("\(mac.availability)") }
-        XCTAssertTrue(reason.contains("Darwin arm64"), reason)
+        XCTAssertTrue(reason.contains("FreeBSD amd64"), reason)
         XCTAssertTrue(asked.isEmpty, "用不了就不问")
         XCTAssertEqual(connection.uploads, 0)
 
@@ -206,7 +206,10 @@ final class AgentdSSHHostTests: XCTestCase {
         XCTAssertEqual(AgentdHostPackage.parseInspection(output), .init(system: "Linux aarch64", build: 12, survivesLogout: "unknown"))
         XCTAssertNil(AgentdHostPackage.parseInspection("command not found"))
         XCTAssertEqual(AgentdHostPackage.platform(forUname: "Linux aarch64"), "linux-arm64")
+        XCTAssertEqual(AgentdHostPackage.platform(forUname: "Darwin arm64"), "darwin-arm64")
+        XCTAssertEqual(AgentdHostPackage.platform(forUname: "Darwin x86_64"), "darwin-amd64")
         XCTAssertNil(AgentdHostPackage.platform(forUname: "Linux riscv64"))
+        XCTAssertNil(AgentdHostPackage.platform(forUname: "FreeBSD amd64"))
 
         var preamble = AgentdPreamble()
         XCTAssertNil(preamble.append(Data("Welcome {\"to\"".utf8)))

@@ -15,7 +15,7 @@ nonisolated enum AgentdHostPackage {
 
         /// 只增不减的版本号，和 `ready` 里报的是同一个。
         var build: Int
-        /// `linux-amd64`、`linux-arm64`。
+        /// `linux-amd64`、`linux-arm64`、`darwin-amd64`、`darwin-arm64`。
         var files: [String: File]
     }
 
@@ -39,10 +39,11 @@ nonisolated enum AgentdHostPackage {
     /// `uname -sm` 对应的那一份的名字；不支持的系统为 nil。
     static func platform(forUname uname: String) -> String? {
         let words = uname.split(whereSeparator: \.isWhitespace)
-        guard words.count >= 2, words[0] == "Linux" else { return nil }
+        guard words.count >= 2, words[0] == "Linux" || words[0] == "Darwin" else { return nil }
+        let system = words[0].lowercased()
         switch words[1] {
-        case "x86_64", "amd64": return "linux-amd64"
-        case "aarch64", "arm64": return "linux-arm64"
+        case "x86_64", "amd64": return system + "-amd64"
+        case "aarch64", "arm64": return system + "-arm64"
         default: return nil
         }
     }

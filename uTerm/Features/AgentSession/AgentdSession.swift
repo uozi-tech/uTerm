@@ -353,7 +353,7 @@ final class AgentdSession: Identifiable {
         turns[place].steered = turn.steered
         turns[place].outcome = turn.result?.status
         turns[place].transcript = turn.transcript ?? AgentdTranscript()
-        turns[place].note = turn.result.flatMap(Self.note(for:))
+        turns[place].note = turn.result.flatMap(note(for:))
         turns[place].isFinished = turn.result != nil
     }
 
@@ -398,7 +398,7 @@ final class AgentdSession: Identifiable {
             if result.status == .completed || !result.transcript.items.isEmpty {
                 turns[turns.count - 1].transcript = result.transcript
             }
-            finishTurn(note: Self.note(for: result), outcome: result.status)
+            finishTurn(note: note(for: result), outcome: result.status)
         case .ready, .response, .rejected, .sessionAdded, .sessionClosed, .unknown:
             break
         }
@@ -454,10 +454,13 @@ final class AgentdSession: Identifiable {
         phase = .idle
     }
 
-    private static func note(for result: AgentdTurnResult) -> AgentTranscriptStatusLine? {
+    private func note(for result: AgentdTurnResult) -> AgentTranscriptStatusLine? {
         switch result.status {
         case .completed: nil
         case .cancelled: .init(text: AgentSessionText.stopped, symbol: "stop.circle")
+        case .failed where result.isSignedOut:
+            .init(text: AgentSessionText.signedOut(tool, keychainOutOfReach: result.isKeychainOutOfReach),
+                  symbol: "exclamationmark.triangle", isError: true)
         case .failed: .init(text: result.errorMessage ?? AgentSessionText.failed, symbol: "exclamationmark.triangle", isError: true)
         }
     }

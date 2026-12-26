@@ -20,7 +20,7 @@ SSH 主机的 Code 窗口里，Claude Code、Codex、Antigravity 的会话由**�
 | `uTerm/Features/AgentSession/SSH/AgentdHostPackage.swift` | 包里带着哪几份、主机上的路径、几条命令、核对 |
 | `AgentdSSHHost.swift` | 一台主机一份：检查、问、装、连；为什么用不了。exec 通道和 `AgentdHost` 的 socket 对接 |
 | `uTerm/Services/SSH/RemoteInstallConsent.swift` | 问和记（各种「往主机上放东西」共用） |
-| `scripts/build-agentd.sh --source` | 连同 Linux amd64 / arm64 各编一份，写 `agentd.json`（版本号、大小、SHA-256） |
+| `scripts/build-agentd.sh --source` | 连同 Linux、macOS 的 amd64 / arm64 各编一份，写 `agentd.json`（版本号、大小、SHA-256） |
 
 主机上：
 
@@ -34,7 +34,7 @@ SSH 主机的 Code 窗口里，Claude Code、Codex、Antigravity 的会话由**�
 ## 3. 第一次用
 
 1. **检查**（只读，`inspectCommand`）：`uname -sm`、装着的最新一份、它的 `probe`。
-2. **判断**：不是 Linux amd64 / arm64 就到此为止，不问。
+2. **判断**：不是 Linux / macOS 的 amd64 / arm64 就到此为止，不问。
 3. **问用户**，同意了才传。没地方问（窗口没了）不算拒绝，也不装。
 4. **装**（`installCommand`）：先写到旁边的临时文件，核对 SHA-256、跑一次 `probe`，都对才换上；不对就删掉。
 5. **能不能留下**：`probe` 的 `survivesLogout` 为 `no`（`KillUserProcesses=yes` 且没开 linger）时不用，提示管理员怎么开。
@@ -66,13 +66,23 @@ SSH 主机的 Code 窗口里，Claude Code、Codex、Antigravity 的会话由**�
 
 两条路，会话都在主机上，两边看到的是同一个：
 
-- **直连**：和 Mac 同一套代码（`AgentdSSHHost`），两份 Linux 程序也在 iPhone 包里（多约 6 MB，构建阶段「Embed Agent Runner for Hosts」）。
+- **直连**：和 Mac 同一套代码（`AgentdSSHHost`），四份程序也在 iPhone 包里（多约 13 MB，构建阶段「Embed Agent Runner for Hosts」）。
   一样先问再装、核对 SHA-256。App 开着、连着时有通知。
 - **经 Mac**：手机连不上主机时，出错页上可以选一台在线的 Mac 转（`ClaudeHistoryTab.connect(through:)`）。请求带上主机
   （`AgentdRelay.Server`，能力 `agent-servers`），Mac 用自己存着的同一台主机去连；会话记录经 `AgentdServerFiles` 只读地取。
   手机上没有的主机不列；主机上还没装的，要先在 Mac 上同意安装，手机不能替它同意。Mac 没有这台主机、连不上、版本旧，都说明原因。
 
-## 8. 测试
+## 8. macOS 主机
+
+装法、命令、更新都一样，差别在登录状态：桌面上登录的多半在钥匙串里，SSH 会话可能读不到。
+
+- 三个工具自己都管这件事：Claude Code 在 SSH 里登录、钥匙串写不进去时改存 `~/.claude/.credentials.json`；Codex 默认就存
+  `~/.codex/auth.json`；Antigravity 钥匙串开着就用，锁着就存文件。所以在 SSH 终端里登录一次就行。
+- `agentd` 发现没有登录（`run.provider_not_signed_in`）时，聊天里写明运行哪条命令（`AgentSessionText.signedOut`），macOS 上多说一句
+  钥匙串。**不读凭据、不解锁钥匙串、不借桌面会话去读**，也不替用户登录。
+- 「桌面」「文稿」等受系统保护的文件夹，SSH 里能不能进由那台 Mac 的「远程登录」设置决定。
+
+## 9. 测试
 
 - `AgentdSSHHostTests`：假连接，什么时候问、装、说用不了、让位。
 - `AgentdSSHLiveTests`：真的 SSH 主机（容器，只听 127.0.0.1），编码工具是假的：
@@ -85,8 +95,10 @@ SSH 主机的 Code 窗口里，Claude Code、Codex、Antigravity 的会话由**�
 
 - `MobileSSHSessionTests`：手机直连，同一个容器，端口同样用 `TEST_RUNNER_UTERM_AGENTD_SSH_PORT` 传。经 Mac 的在 `RemoteAgentSessionTests`。
 
-## 9. 还没做
+- `scripts/agentd-mac-host-check.sh`：同样的命令在这台 Mac 上用临时主目录跑一遍（zsh、bash、tcsh），不经 SSH。
 
-- **macOS 主机**：Claude Code 的登录状态在钥匙串里，SSH 会话多半读不到，要先验证。
+## 10. 还没做
+
+- macOS 主机没有经真的 SSH 试过：桌面上登录过、钥匙串开着时各工具读不读得到，以它们自己为准。
 - 手机经 Mac 用的 SSH 主机没有通知。
 - BusyBox 的 `ps` 不支持 `-o command=`：那样的主机上查不出别的终端里正开着同一个 Codex 会话。
