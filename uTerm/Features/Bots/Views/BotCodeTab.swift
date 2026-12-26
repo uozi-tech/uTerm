@@ -209,7 +209,7 @@ struct BotDetailView: View {
                 hasLegacyShell = await LegacyConsole.shell(of: profile.id) != nil
             }
             .sheet(item: $editing) { profile in
-                BotEditor(profile: profile, isNew: false, code: code) { runtime.save($0) }
+                BotEditor(profile: profile, isNew: false, code: code, canChangeTool: runtime.canChangeTool(of: profile.id)) { runtime.save($0) }
             }
             .botDeleteConfirmation(profile: $deleting) { profile in
                 runtime.remove(profile.id)
@@ -335,17 +335,19 @@ struct BotDetailView: View {
 struct BotEditor: View {
     let isNew: Bool
     let code: CodeTabModel
+    var canChangeTool = true
     let onSave: (BotProfile) -> Void
     private let original: BotProfile
     @State private var profile: BotProfile
     @State private var model: String
     @Environment(\.dismiss) private var dismiss
 
-    init(profile: BotProfile, isNew: Bool, code: CodeTabModel, onSave: @escaping (BotProfile) -> Void) {
+    init(profile: BotProfile, isNew: Bool, code: CodeTabModel, canChangeTool: Bool = true, onSave: @escaping (BotProfile) -> Void) {
         original = profile
         _profile = State(initialValue: profile)
         _model = State(initialValue: profile.model ?? "")
         self.isNew = isNew
+        self.canChangeTool = canChangeTool
         self.code = code
         self.onSave = onSave
     }
@@ -354,6 +356,17 @@ struct BotEditor: View {
         var saved = profile
         saved.model = model
         return saved.normalized
+    }
+
+    /// 换了工具或目录，存下去会怎样；没换为 nil。
+    private var consequence: String? {
+        guard !isNew, !candidate.continuesSession(of: original) else { return nil }
+        guard candidate.directory == original.directory else {
+            return String(localized: "换了目录，会开始新的会话。聊天记录留着。", comment: "Bot 编辑面板")
+        }
+        return original.parked?[candidate.tool.rawValue] == nil
+            ? String(localized: "会开始新的会话，并把最近的聊天带给它，更早的它不知道。原来的会话留着，换回来能接着用。", comment: "Bot 编辑面板：换了工具")
+            : String(localized: "接着用它原来的会话，并把离开期间的聊天带给它。", comment: "Bot 编辑面板：换回以前用过的工具")
     }
 
     var body: some View {
@@ -374,9 +387,10 @@ struct BotEditor: View {
             fields(problem: candidate.problem)
             Rectangle().fill(UD.border).frame(height: 1)
             HStack(spacing: 10) {
-                if !isNew, original.sessionID != nil, !candidate.continuesSession(of: original) {
-                    Label("换了工具或目录，会开始新的会话", systemImage: "info.circle")
-                        .font(.system(size: 11)).foregroundStyle(UD.warning).lineLimit(2)
+                if let consequence {
+                    Label(consequence, systemImage: "info.circle")
+                        .font(.system(size: 11)).foregroundStyle(UD.warning)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer(minLength: 8)
                 UDButton(title: String(localized: "取消"), style: .secondary) { dismiss() }
@@ -416,15 +430,19 @@ struct BotEditor: View {
                         UDMenuItem(key: tool.rawValue, label: tool.displayName, active: tool == profile.tool) {
                             if tool != profile.tool { model = "" }
                             profile.tool = tool
+                            if !tool.approvalModes.contains(profile.approvalMode) { profile.approvalMode = .ask }
                         }
                     })
+                    .disabled(!canChangeTool)
+                    .opacity(canChangeTool ? 1 : 0.5)
+                    .help(canChangeTool ? "" : BotCopy.cannotChangeTool)
                 }
                 FormField(label: String(localized: "默认模型", comment: "模型选择器：用编码工具自己的设置")) {
                     picker(selected: modelName, items: modelItems)
                 }
             }
             FormField(label: String(localized: "审批方式", comment: "Code 会话输入框：哪些操作要先问")) {
-                picker(selected: AgentSessionText.name(profile.approvalMode), items: AgentdApprovalMode.allCases.map { mode in
+                picker(selected: AgentSessionText.name(profile.approvalMode), items: profile.tool.approvalModes.map { mode in
                     UDMenuItem(key: mode.rawValue, label: AgentSessionText.name(mode), active: mode == profile.approvalMode) {
                         profile.approvalMode = mode
                     }

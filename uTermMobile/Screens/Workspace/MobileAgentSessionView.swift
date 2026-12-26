@@ -264,7 +264,7 @@ struct MobileAgentComposer: View {
     private func approvalMenu(_ mode: Binding<AgentdApprovalMode>) -> some View {
         MMenu {
             Picker(selection: mode) {
-                ForEach(AgentdApprovalMode.allCases, id: \.self) { Text(AgentSessionText.name($0)).tag($0) }
+                ForEach(tool.approvalModes, id: \.self) { Text(AgentSessionText.name($0)).tag($0) }
             } label: { Text("审批方式", comment: "Code 会话输入框：哪些操作要先问") }
             .pickerStyle(.inline)
         } label: { menuLabel(AgentSessionText.name(mode.wrappedValue), color: mode.wrappedValue == .fullAccess ? M.warning : M.text2) }

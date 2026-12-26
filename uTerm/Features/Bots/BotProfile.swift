@@ -1,11 +1,11 @@
 import Foundation
 import Observation
 
-/// 一个 bot：在某个目录里长期留着同一个会话（Claude Code 或 Codex），由常驻的 `agentd` 跑。只存本机，不跨设备同步：
+/// 一个 bot：在某个目录里长期留着同一个会话（Claude Code、Codex 或 Antigravity），由常驻的 `agentd` 跑。只存本机，不跨设备同步：
 /// 目录、编码工具与它们的登录都是这台 Mac 上的。说明见 `docs/bots.md`。
 nonisolated struct BotProfile: Codable, Equatable, Hashable, Identifiable, Sendable {
     /// 能跑 bot 的编码工具。
-    static let tools: [AgentHistoryTool] = [.claude, .codex]
+    static let tools: [AgentHistoryTool] = [.claude, .codex, .antigravity]
 
     var id: UUID
     var name: String
@@ -22,6 +22,24 @@ nonisolated struct BotProfile: Codable, Equatable, Hashable, Identifiable, Senda
     var sessionID: String?
     /// 用户停掉了：消息排着，不交。
     var isStopped: Bool
+    /// 换走的工具各自的会话：换回来接着用。
+    var parked: [String: Parked]?
+    /// 换了工具、还没说过话：下一句带上之前的聊天。
+    var carry: Carry?
+    /// 现在这个工具是什么时候接手的；一直没换过为 nil。
+    var joinedAt: Date?
+
+    struct Parked: Codable, Equatable, Hashable, Sendable {
+        var sessionID: String
+        var leftAt: Date
+    }
+
+    struct Carry: Codable, Equatable, Hashable, Sendable {
+        /// 之前是谁在聊（称呼）。
+        var from: String
+        /// 只带这之后的（换回来的，之前的它自己记得）；nil = 从最近的往前带。
+        var since: Date?
+    }
 
     init(id: UUID = UUID(), name: String, directory: String, startPrompt: String = "", tool: AgentHistoryTool = .claude,
          model: String? = nil, approvalMode: AgentdApprovalMode = .ask, sessionID: String? = nil, isStopped: Bool = false) {
@@ -49,6 +67,22 @@ nonisolated struct BotProfile: Codable, Equatable, Hashable, Identifiable, Senda
 
     /// 换了工具或目录：原来的会话接不上（记录是按工具、按目录存的），要开新的。
     func continuesSession(of other: BotProfile) -> Bool { tool == other.tool && directory == other.directory }
+
+    /// 从 `old` 换成现在的工具：各工具的会话不能互相续接，原来的留着，换回来的接着用，之前的聊天随下一句带过去。
+    /// 换了目录的不带：说的是别处的事。
+    mutating func takeOver(from old: BotProfile, at date: Date) {
+        guard directory == old.directory else {
+            (sessionID, parked, carry, joinedAt) = (nil, nil, nil, nil)
+            return
+        }
+        var parked = old.parked ?? [:]
+        if let sessionID = old.sessionID { parked[old.tool.rawValue] = Parked(sessionID: sessionID, leftAt: date) }
+        let back = parked.removeValue(forKey: tool.rawValue)
+        sessionID = back?.sessionID
+        carry = Carry(from: old.tool.agentName, since: back?.leftAt)
+        joinedAt = date
+        self.parked = parked.isEmpty ? nil : parked
+    }
 
     enum Problem: Error, Equatable {
         case directory

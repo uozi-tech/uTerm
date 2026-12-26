@@ -122,7 +122,7 @@ final class ConsoleChatFeed: AgentTranscriptChatFeed {
 
     private func entries(of message: ConsoleChatItem) -> [AgentTranscriptItem] {
         if let cached = cache[message.id], cached.message == message { return cached.items }
-        let fresh = Self.items(of: message, statusShowsTime: statusShowsTime, agent: agent())
+        let fresh = Self.items(of: message, statusShowsTime: statusShowsTime, agent: message.agent ?? agent())
         cache[message.id] = (message, fresh, (cache[message.id]?.revision ?? 0) + 1)
         return fresh
     }

@@ -119754,6 +119754,113 @@
         }
       }
     },
+    "会开始新的会话，并把最近的聊天带给它，更早的它不知道。原来的会话留着，换回来能接着用。" : {
+      "comment" : "Bot 编辑面板：换了工具",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ستبدأ جلسة جديدة وتتلقى الدردشة الأخيرة، ولن تعرف ما قبلها. تبقى الجلسة الحالية محفوظة ويمكنك العودة إليها ومتابعتها."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Es beginnt eine neue Sitzung, die den letzten Teil des Chats erhält; Früheres kennt sie nicht. Die bisherige Sitzung bleibt erhalten, du kannst zurückwechseln und dort weitermachen."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This starts a new session and gives it the recent chat; it won’t know anything earlier. The current session is kept, so you can switch back and continue it."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Se inicia una sesión nueva con el chat reciente; no conocerá lo anterior. La sesión actual se conserva y podrás volver a ella y continuarla."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Une nouvelle session démarre et reçoit la discussion récente ; elle ignore ce qui précède. La session actuelle est conservée : revenez-y pour la poursuivre."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Inizia una nuova sessione che riceve la chat recente; non saprà nulla di quanto precede. La sessione attuale resta: puoi tornarci e continuarla."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "新しいセッションを開始し、最近の会話を引き継ぎます。それより前の内容は伝わりません。元のセッションは残るので、戻せば続きから使えます。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "새 세션을 시작하고 최근 대화를 전달하며, 그 이전 내용은 알지 못합니다. 원래 세션은 남아 있어 다시 바꾸면 이어서 쓸 수 있습니다."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Er begint een nieuwe sessie die de recente chat meekrijgt; wat eerder is gezegd kent die niet. De huidige sessie blijft bewaard, je kunt terugwisselen en verdergaan."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Rozpocznie się nowa sesja, która otrzyma ostatnią część czatu; wcześniejszej nie będzie znać. Obecna sesja zostaje, możesz do niej wrócić i ją kontynuować."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Uma nova sessão será iniciada com a conversa recente; ela não saberá do que veio antes. A sessão atual é mantida e você pode voltar e continuá-la."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Начнётся новый сеанс, он получит недавнюю часть чата, но не узнает о более раннем. Текущий сеанс сохранится: можно вернуться и продолжить его."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "En ny session startar och får den senaste delen av chatten; det tidigare känner den inte till. Den nuvarande sessionen finns kvar, så du kan byta tillbaka och fortsätta."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Yeni bir oturum başlar ve son sohbeti alır; öncesini bilmez. Mevcut oturum saklanır, geri dönüp sürdürebilirsiniz."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Почнеться новий сеанс, він отримає нещодавню частину чату, але не знатиме про попереднє. Поточний сеанс збережеться: можна повернутися й продовжити його."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Phiên mới sẽ bắt đầu và nhận phần trò chuyện gần đây; nó không biết những gì trước đó. Phiên hiện tại được giữ lại, bạn có thể đổi về và tiếp tục."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "會開始新的工作階段，並把最近的聊天帶給它，更早的它不知道。原來的工作階段會留著，換回來能接著用。"
+          }
+        }
+      }
+    },
     "会打断 Mac 前的使用者" : {
       "extractionState" : "stale",
       "localizations" : {
@@ -269967,6 +270074,7 @@
       }
     },
     "换了工具或目录，会开始新的会话" : {
+      "extractionState" : "stale",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
@@ -270068,6 +270176,541 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "換了工具或目錄，會開始新的工作階段"
+          }
+        }
+      }
+    },
+    "换了目录，会开始新的会话。聊天记录留着。" : {
+      "comment" : "Bot 编辑面板",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تغيّر المجلد، لذا ستبدأ جلسة جديدة. يبقى سجل الدردشة."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Das Verzeichnis wurde geändert, daher beginnt eine neue Sitzung. Der Chatverlauf bleibt erhalten."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The directory changed, so a new session will start. The chat history is kept."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cambió el directorio, así que se iniciará una sesión nueva. El historial del chat se conserva."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Le dossier a changé : une nouvelle session démarrera. L’historique de discussion est conservé."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La cartella è cambiata, quindi inizierà una nuova sessione. La cronologia della chat resta."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ディレクトリが変わったため、新しいセッションを開始します。会話の履歴は残ります。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "디렉터리가 바뀌어 새 세션을 시작합니다. 대화 기록은 남습니다."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "De map is gewijzigd, dus er begint een nieuwe sessie. De chatgeschiedenis blijft bewaard."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zmieniono katalog, więc rozpocznie się nowa sesja. Historia czatu zostaje."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O diretório mudou, então uma nova sessão será iniciada. O histórico da conversa é mantido."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Каталог изменён, поэтому начнётся новый сеанс. История чата сохранится."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Katalogen har ändrats, så en ny session startar. Chatthistoriken finns kvar."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dizin değişti, bu yüzden yeni bir oturum başlayacak. Sohbet geçmişi saklanır."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Каталог змінено, тому почнеться новий сеанс. Історія чату збережеться."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Thư mục đã đổi nên phiên mới sẽ bắt đầu. Lịch sử trò chuyện được giữ lại."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "換了目錄，會開始新的工作階段。聊天記錄會留著。"
+          }
+        }
+      }
+    },
+    "换回了 %@，接着用它原来的会话。" : {
+      "comment" : "Bot 聊天里的系统提示；参数是工具名",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تم الرجوع إلى %@ ومتابعة جلسته السابقة."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zurück zu %@ gewechselt, die frühere Sitzung wird fortgesetzt."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Switched back to %@, continuing its earlier session."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Se volvió a %@ y continúa su sesión anterior."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Retour à %@, dans sa session précédente."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Di nuovo %@, continua la sua sessione precedente."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ に戻しました。以前のセッションを続けます。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@(으)로 되돌렸습니다. 이전 세션을 이어서 사용합니다."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Teruggewisseld naar %@, de eerdere sessie gaat verder."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ponownie %@, kontynuacja wcześniejszej sesji."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "De volta ao %@, continuando a sessão anterior dele."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Снова %@, продолжается прежний сеанс."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bytte tillbaka till %@, den tidigare sessionen fortsätter."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ aracına dönüldü, önceki oturumu sürüyor."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Знову %@, триває попередній сеанс."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Đã đổi về %@, tiếp tục phiên trước đó."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "換回了 %@，接著用它原來的工作階段。"
+          }
+        }
+      }
+    },
+    "换回了 %@，接着用它原来的会话。离开期间的 %lld 条聊天会随你的下一条消息一起交给它。" : {
+      "comment" : "Bot 聊天里的系统提示；参数是工具名、条数",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تم الرجوع إلى %1$@ ومتابعة جلسته السابقة. سيتلقى ما دار أثناء غيابه مع رسالتك التالية (عدد الرسائل: %2$lld)."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zurück zu %1$@ gewechselt, die frühere Sitzung wird fortgesetzt. Der Chat aus der Zwischenzeit wird mit deiner nächsten Nachricht übergeben (Nachrichten: %2$lld)."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Switched back to %1$@, continuing its earlier session. It gets the chat from while it was away with your next message (messages: %2$lld)."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Se volvió a %1$@ y continúa su sesión anterior. Recibirá lo hablado mientras tanto con tu próximo mensaje (mensajes: %2$lld)."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Retour à %1$@, dans sa session précédente. La discussion tenue entre-temps lui sera transmise avec votre prochain message (messages : %2$lld)."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Di nuovo %1$@, continua la sua sessione precedente. Riceverà la chat avvenuta nel frattempo con il tuo prossimo messaggio (messaggi: %2$lld)."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ に戻しました。以前のセッションを続けます。離れていた間の会話 %2$lld 件は、次のメッセージと一緒に渡されます。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@(으)로 되돌렸습니다. 이전 세션을 이어서 사용합니다. 그동안의 대화 %2$lld개는 다음 메시지와 함께 전달됩니다."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Teruggewisseld naar %1$@, de eerdere sessie gaat verder. De chat van de tussentijd gaat mee met je volgende bericht (berichten: %2$lld)."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ponownie %1$@, kontynuacja wcześniejszej sesji. Czat z czasu nieobecności zostanie przekazany z następną wiadomością (wiadomości: %2$lld)."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "De volta ao %1$@, continuando a sessão anterior dele. A conversa desse intervalo vai junto com sua próxima mensagem (mensagens: %2$lld)."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Снова %1$@, продолжается прежний сеанс. Чат за время отсутствия будет передан с вашим следующим сообщением (сообщений: %2$lld)."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bytte tillbaka till %1$@, den tidigare sessionen fortsätter. Chatten under tiden skickas med ditt nästa meddelande (meddelanden: %2$lld)."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ aracına dönüldü, önceki oturumu sürüyor. Bu aradaki sohbet bir sonraki mesajınızla birlikte iletilecek (mesaj: %2$lld)."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Знову %1$@, триває попередній сеанс. Чат за час відсутності буде передано з вашим наступним повідомленням (повідомлень: %2$lld)."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Đã đổi về %1$@, tiếp tục phiên trước đó. Phần trò chuyện trong lúc vắng mặt sẽ được gửi kèm tin nhắn tiếp theo của bạn (số tin: %2$lld)."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "換回了 %1$@，接著用它原來的工作階段。離開期間的 %2$lld 則聊天會隨你的下一則訊息一起交給它。"
+          }
+        }
+      }
+    },
+    "换成了 %@，开始新的会话。" : {
+      "comment" : "Bot 聊天里的系统提示；参数是工具名",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تم التبديل إلى %@ وبدء جلسة جديدة."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zu %@ gewechselt, eine neue Sitzung beginnt."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Switched to %@, starting a new session."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Se cambió a %@ y comienza una sesión nueva."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Passage à %@, nouvelle session."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Passaggio a %@, inizia una nuova sessione."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ に切り替え、新しいセッションを開始します。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@(으)로 바꾸고 새 세션을 시작합니다."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gewisseld naar %@, er begint een nieuwe sessie."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zmieniono na %@, rozpoczyna się nowa sesja."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mudou para %@, iniciando uma nova sessão."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Теперь %@, начинается новый сеанс."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bytte till %@, en ny session startar."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ aracına geçildi, yeni oturum başlıyor."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Тепер %@, починається новий сеанс."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Đã đổi sang %@, bắt đầu phiên mới."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "換成了 %@，開始新的工作階段。"
+          }
+        }
+      }
+    },
+    "换成了 %@，开始新的会话。最近的 %lld 条聊天会随你的下一条消息一起交给它，更早的它不知道。" : {
+      "comment" : "Bot 聊天里的系统提示；参数是工具名、条数",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تم التبديل إلى %1$@ وبدء جلسة جديدة. سيتلقى الدردشة الأخيرة مع رسالتك التالية (عدد الرسائل: %2$lld) ولن يعرف ما قبلها."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zu %1$@ gewechselt, eine neue Sitzung beginnt. Der letzte Teil des Chats wird mit deiner nächsten Nachricht übergeben (Nachrichten: %2$lld), Früheres ist nicht bekannt."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Switched to %1$@, starting a new session. It gets the recent chat with your next message (messages: %2$lld) and won’t know anything earlier."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Se cambió a %1$@ y comienza una sesión nueva. Recibirá el chat reciente con tu próximo mensaje (mensajes: %2$lld) y no conocerá lo anterior."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Passage à %1$@, nouvelle session. La discussion récente lui sera transmise avec votre prochain message (messages : %2$lld) ; il ignore ce qui précède."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Passaggio a %1$@, inizia una nuova sessione. Riceverà la chat recente con il tuo prossimo messaggio (messaggi: %2$lld) e non saprà nulla di quanto precede."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ に切り替え、新しいセッションを開始します。最近の会話 %2$lld 件は次のメッセージと一緒に渡されます。それより前の内容は伝わりません。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@(으)로 바꾸고 새 세션을 시작합니다. 최근 대화 %2$lld개는 다음 메시지와 함께 전달되며, 그 이전 내용은 알지 못합니다."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gewisseld naar %1$@, er begint een nieuwe sessie. De recente chat gaat mee met je volgende bericht (berichten: %2$lld); wat eerder is gezegd is niet bekend."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zmieniono na %1$@, rozpoczyna się nowa sesja. Ostatnia część czatu zostanie przekazana z następną wiadomością (wiadomości: %2$lld); wcześniejsza nie będzie znana."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mudou para %1$@, iniciando uma nova sessão. A conversa recente vai junto com sua próxima mensagem (mensagens: %2$lld); o que veio antes ele não sabe."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Теперь %1$@, начинается новый сеанс. Недавняя часть чата будет передана с вашим следующим сообщением (сообщений: %2$lld), о более раннем он не узнает."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bytte till %1$@, en ny session startar. Den senaste delen av chatten skickas med ditt nästa meddelande (meddelanden: %2$lld); det tidigare är okänt."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ aracına geçildi, yeni oturum başlıyor. Son sohbet bir sonraki mesajınızla birlikte iletilecek (mesaj: %2$lld); öncesini bilmez."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Тепер %1$@, починається новий сеанс. Нещодавню частину чату буде передано з вашим наступним повідомленням (повідомлень: %2$lld), про попереднє він не знатиме."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Đã đổi sang %1$@, bắt đầu phiên mới. Phần trò chuyện gần đây sẽ được gửi kèm tin nhắn tiếp theo của bạn (số tin: %2$lld); nó không biết những gì trước đó."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "換成了 %1$@，開始新的工作階段。最近的 %2$lld 則聊天會隨你的下一則訊息一起交給它，更早的它不知道。"
           }
         }
       }
@@ -272512,6 +273155,113 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "接收狀態"
+          }
+        }
+      }
+    },
+    "接着用它原来的会话，并把离开期间的聊天带给它。" : {
+      "comment" : "Bot 编辑面板：换回以前用过的工具",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ستُتابع جلسته السابقة وسيتلقى ما دار أثناء غيابه."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Die frühere Sitzung wird fortgesetzt und erhält den Chat aus der Zwischenzeit."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This continues its earlier session and gives it the chat from while it was away."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Continúa su sesión anterior y recibe lo hablado mientras tanto."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sa session précédente reprend et reçoit la discussion tenue entre-temps."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Continua la sua sessione precedente e riceve la chat avvenuta nel frattempo."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "以前のセッションを続け、離れていた間の会話を引き継ぎます。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이전 세션을 이어서 사용하고 그동안의 대화를 전달합니다."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "De eerdere sessie gaat verder en krijgt de chat van de tussentijd mee."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wcześniejsza sesja będzie kontynuowana i otrzyma czat z czasu nieobecności."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A sessão anterior dele continua e recebe a conversa desse intervalo."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Продолжится прежний сеанс, он получит чат за время отсутствия."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Den tidigare sessionen fortsätter och får chatten från tiden emellan."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Önceki oturumu sürer ve bu aradaki sohbeti alır."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Продовжиться попередній сеанс, він отримає чат за час відсутності."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tiếp tục phiên trước đó và nhận phần trò chuyện trong lúc vắng mặt."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "接著用它原來的工作階段，並把離開期間的聊天帶給它。"
           }
         }
       }
@@ -332427,6 +333177,113 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "正在傳輸這台 Mac 的聲音"
+          }
+        }
+      }
+    },
+    "正在做事或等你批准时不能换工具" : {
+      "comment" : "Bot 编辑面板",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "لا يمكن تغيير الأداة أثناء العمل أو انتظار موافقتك"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Während der Arbeit oder beim Warten auf deine Genehmigung kann das Werkzeug nicht gewechselt werden"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "You can’t change the tool while it is working or waiting for your approval"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No puedes cambiar la herramienta mientras trabaja o espera tu aprobación"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Impossible de changer d’outil pendant qu’il travaille ou attend votre approbation"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Non puoi cambiare strumento mentre lavora o attende la tua approvazione"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "作業中や承認待ちの間はツールを変更できません"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "작업 중이거나 승인을 기다리는 동안에는 도구를 바꿀 수 없습니다"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Je kunt het hulpmiddel niet wijzigen terwijl het werkt of op je goedkeuring wacht"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nie można zmienić narzędzia, gdy pracuje lub czeka na zatwierdzenie"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Não é possível trocar a ferramenta enquanto ele trabalha ou aguarda sua aprovação"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Нельзя сменить инструмент, пока он работает или ждёт подтверждения"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Du kan inte byta verktyg medan det arbetar eller väntar på ditt godkännande"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Çalışırken veya onayınızı beklerken araç değiştirilemez"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Не можна змінити інструмент, поки він працює або чекає на підтвердження"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Không thể đổi công cụ khi đang làm việc hoặc chờ bạn phê duyệt"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在做事或等你批准時不能換工具"
           }
         }
       }

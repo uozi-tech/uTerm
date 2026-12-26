@@ -5,7 +5,7 @@
 
 包里要带着 `agentd`。没带的构建照旧在终端里跑。
 SSH 主机的会话由主机上的 `agentd` 跑，见 [`agent-ssh.md`](agent-ssh.md)。
-Antigravity 只有普通会话：不能派任务、不能当 bot，`agentd` 要有 `antigravity` 这项能力（`AgentdHost.runs`），没有就照旧在终端里。
+Antigravity 要 `agentd` 有 `antigravity` 这项能力（`AgentdHost.runs`），没有就照旧在终端里；派任务、当 bot、接任务要 `antigravityTools`。它没有只读的审批方式。
 iPhone 和控制着这台 Mac 的另一台 Mac 用的也是这台 Mac 上的
 `agentd`，见「远程」。
 
@@ -100,7 +100,7 @@ make build
 
 | 请求 | 参数 |
 |---|---|
-| `session.new` / `session.resume` | `provider`、`directory`、`model?`、`approvalMode`、`dispatch`（Antigravity 为 `false`）；续接另带 `nativeSessionId`；bot 另带 `tag`、`instructions`、`hostTools`、`onlyHostMcpServers`（见 [`bots.md`](bots.md)） |
+| `session.new` / `session.resume` | `provider`、`directory`、`model?`、`approvalMode`、`dispatch`；续接另带 `nativeSessionId`；bot 另带 `tag`、`instructions`、`hostTools`、`onlyHostMcpServers`（见 [`bots.md`](bots.md)） |
 | `session.list` / `session.get` / `session.close` | 后两个带 `sessionId` |
 | `models.list` | `provider` |
 | `turn.send` | `sessionId`、`prompt`、`model`、`approvalMode`（任务不带）、`attachments?`（编号）、`queue?`（正忙就排着，不带则拒绝） |

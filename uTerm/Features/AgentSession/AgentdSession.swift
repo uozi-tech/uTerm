@@ -244,7 +244,7 @@ final class AgentdSession: Identifiable {
         // 先读之前的记录：发了话记录就变长了，那时候再从末尾读会和这里的重复。
         await readRecord()
         let client = try await host.connected()
-        if bot != nil { try client.requireHostTools() }
+        if bot != nil { try client.requireHostTools(for: tool) }
         // 先传附件：传不过去就什么都没发生。
         var sent: [AgentdAttachment] = []
         for file in files { sent.append(try await file.upload(through: client)) }
@@ -253,7 +253,7 @@ final class AgentdSession: Identifiable {
             session = remoteID
         } else {
             var params: [String: Any] = ["provider": tool.rawValue, "directory": directory,
-                                         "approvalMode": approvalMode.rawValue, "dispatch": tool.canDispatch]
+                                         "approvalMode": approvalMode.rawValue, "dispatch": tool.takesTools(client.capabilities)]
             if let model { params["model"] = model }
             if let nativeSessionID { params["nativeSessionId"] = nativeSessionID }
             if let bot { params.merge(bot.parameters(for: tool)) { $1 } }

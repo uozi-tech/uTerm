@@ -381,6 +381,96 @@ final class BotDriverTests: XCTestCase {
         XCTAssertNil(agentd.params("session.new")?["onlyHostMcpServers"])
     }
 
+    /// 换工具：聊天留着，开新会话，最近的聊天随下一句带过去一次；换回来接着用原来的会话，只带离开期间的。
+    func testChangingTheToolCarriesTheRecentChat() async throws {
+        agentd.capabilities.append(AgentdWire.antigravityToolsCapability)
+        let (driver, hub) = try await addBot()
+        try await say(hub, "部署到哪台？")
+        XCTAssertFalse(runtime.canChangeTool(of: driver.id), "正忙")
+        var profile = try XCTUnwrap(store.profile(driver.id))
+        profile.tool = .antigravity
+        profile.name = "改名"
+        runtime.save(profile)
+        XCTAssertEqual(store.profile(driver.id)?.tool, .claude, "忙的时候不换")
+        XCTAssertEqual(store.profile(driver.id)?.name, "改名")
+        finish("web-1")
+        await waitFor("空下来") { !hub.isWorking && self.texts(hub) == ["web-1"] }
+        XCTAssertTrue(runtime.canChangeTool(of: driver.id))
+
+        profile = try XCTUnwrap(store.profile(driver.id))
+        profile.tool = .antigravity
+        runtime.save(profile)
+        XCTAssertNil(store.profile(driver.id)?.sessionID)
+        XCTAssertEqual(texts(hub).first, "web-1", "聊天留着")
+        XCTAssertEqual(hub.items.first { $0.text == "web-1" }?.agent, "Claude", "说这句的不是新来的")
+        XCTAssertTrue(texts(hub, .system).last?.contains("2") == true, "界面上看得到带了几条：\(texts(hub, .system))")
+
+        let sent = turns
+        try hub.send(text: "那就部署", files: [])
+        await waitFor("交过去") { self.turns == sent + 1 && hub.pendingEvents.isEmpty }
+        XCTAssertEqual(agentd.params("session.new")?["provider"] as? String, "antigravity")
+        XCTAssertEqual(agentd.params("session.new")?["dispatch"] as? Bool, true)
+        let prompt = try XCTUnwrap(agentd.params("turn.send")?["prompt"] as? String)
+        XCTAssertTrue(prompt.contains("User: 部署到哪台？\n\nClaude: web-1\n[End"), prompt)
+        XCTAssertTrue(prompt.hasSuffix("\n\n那就部署"), prompt)
+        XCTAssertEqual(prompt.components(separatedBy: "那就部署").count, 2, "这一句不算之前的聊天")
+        agentd.send("session.opened", session: "s2", turn: "t2", data: ["nativeSessionId": "agy-1"])
+        finish("部署好了", id: "p2", session: "s2", turn: "t2")
+        await waitFor("答完") { !hub.isWorking && self.store.profile(driver.id)?.sessionID == "agy-1" }
+        try hub.send(text: "再看看", files: [])
+        await waitFor("第二句") { self.agentd.params("turn.send")?["prompt"] as? String == "再看看" }
+        finish("好的", id: "p3", session: "s2", turn: "t3")
+        await waitFor("答完") { !hub.isWorking }
+
+        profile = try XCTUnwrap(store.profile(driver.id))
+        profile.tool = .claude
+        runtime.save(profile)
+        try hub.send(text: "回来了", files: [])
+        await waitFor("续接") { self.agentd.params("session.resume")?["nativeSessionId"] as? String == "native-1" }
+        await waitFor("交过去") { hub.pendingEvents.isEmpty }
+        let back = try XCTUnwrap(agentd.params("turn.send")?["prompt"] as? String)
+        XCTAssertTrue(back.contains("Antigravity: 部署好了"), back)
+        XCTAssertFalse(back.contains("web-1"), "它自己记得的不再带：\(back)")
+    }
+
+    /// 等着批准时不换；换过之后批准旧卡片，把那一项的内容一起带给没见过它的会话。
+    func testOldCardsKeepTheirMeaningAfterAChange() async throws {
+        let (driver, hub) = try await addBot()
+        try hub.post(ConsolePost(kind: ConsoleWire.PostKind.planCard, plan: ConsolePlanCard(planID: "P1", title: "发布", items: [
+            ConsolePlanItem(key: "pr#1", summary: "合并 #1", draft: "Thanks!"), ConsolePlanItem(key: "pr#2", summary: "合并 #2")])), files: [])
+        XCTAssertTrue(runtime.canChangeTool(of: driver.id), "没批的计划卡片不挡着")
+        var profile = try XCTUnwrap(store.profile(driver.id))
+        profile.tool = .codex
+        runtime.save(profile)
+        hub.planAction(itemID: try XCTUnwrap(hub.items.first?.id), key: "pr#1", action: .approve)
+        await waitFor("交过去") { self.turns == 1 }
+        let prompt = try XCTUnwrap(agentd.params("turn.send")?["prompt"] as? String)
+        XCTAssertTrue(prompt.contains("[plan-action] approve pr#1 plan=P1"), prompt)
+        XCTAssertTrue(prompt.contains("pr#1: 合并 #1") && prompt.contains("Thanks!"), prompt)
+
+        agentd.send("approval.requested", data: ["approvalId": "a1", "request": ["kind": "approval", "params": ["tool": "Bash", "command": "ls"]]])
+        await waitFor("审批") { hub.isAwaitingPermission }
+        XCTAssertFalse(runtime.canChangeTool(of: driver.id))
+    }
+
+    func testCarriedChatIsBounded() {
+        let items = (0..<200).map { ConsoleChatItem(role: $0 % 2 == 0 ? .user : .claude, kind: .message, text: "第 \($0) 条" + String(repeating: "字", count: $0 == 199 ? 5000 : 100)) }
+        let carried = BotPrompt.carried(items, carry: .init(from: "Claude"))
+        XCTAssertLessThanOrEqual(carried?.count ?? 0, 30)
+        XCTAssertLessThan(carried?.text.count ?? .max, 9_000)
+        XCTAssertTrue(carried?.text.contains("第 199 条") == true)
+        XCTAssertNil(BotPrompt.carried([], carry: .init(from: "Claude")))
+    }
+
+    /// 旧的 `agentd` 不能给 Antigravity 加工具：说清楚，不在没有工具的样子下跑。
+    func testAntigravityNeedsANewerAgentd() async throws {
+        let (driver, hub) = try await addBot { $0.tool = .antigravity }
+        XCTAssertEqual(driver.state, .failed(AgentSessionText.message(for: AgentdWire.Failure.outdated)))
+        try hub.send(text: "在吗", files: [])
+        XCTAssertEqual(turns, 0)
+        XCTAssertFalse(AgentHistoryTool.antigravity.approvalModes.contains(.readOnly))
+    }
+
     func testANewBotSaysItsOpening() async throws {
         let profile = BotProfile(name: "triage", directory: "/srv/shop", startPrompt: "/triage")
         runtime.create(profile)

@@ -47,6 +47,8 @@ nonisolated struct ConsoleChatItem: Codable, Equatable, Identifiable, Sendable {
     var revisedAfterRead: Bool?
     /// 用户的消息：排着的时候用户选了「插进这一轮」，加进了正在做的那一轮（`receipt` 同时记已读）。
     var steered: Bool?
+    /// 这一条是谁说的（Claude / Codex……）：bot 换过工具时才记，没记的就是现在这个。
+    var agent: String?
     /// 只有旧版控制台写：「插进这一轮」的文字粘贴进了终端的输入框、没有发出。留着给设备连旧版 Mac 时显示。
     var leftInTerminal: Bool?
     /// 用户的消息：排着的时候没了（控制台迁成 bot 时还没交出去的），要重新发送。

@@ -13,6 +13,8 @@ nonisolated enum AgentdWire {
     static let queueCapability = "queue"
     /// 收附件（`attachment.add`）。
     static let attachmentsCapability = "attachments"
+    /// Antigravity 也能用 App 的工具、派任务、接任务。
+    static let antigravityToolsCapability = "antigravityTools"
     /// 一行最多多大。快照带着整轮的工具输出。
     static let maxLineBytes = 64 * 1024 * 1024
 
@@ -259,8 +261,15 @@ nonisolated struct AgentdBotSession: Equatable, Sendable {
 }
 
 extension AgentHistoryTool {
-    /// 会话能不能派任务：要能给它加上派活的工具。
-    nonisolated var canDispatch: Bool { self != .antigravity }
+    /// 会话能不能派任务、能不能当 bot：要能给它加上工具。`capabilities` 是连着的那一份 `agentd` 的。
+    nonisolated func takesTools(_ capabilities: Set<String>) -> Bool {
+        self != .antigravity || capabilities.contains(AgentdWire.antigravityToolsCapability)
+    }
+
+    /// 能选的审批方式。Antigravity 没有只读：限制不住它的工具。
+    nonisolated var approvalModes: [AgentdApprovalMode] {
+        self == .antigravity ? AgentdApprovalMode.allCases.filter { $0 != .readOnly } : AgentdApprovalMode.allCases
+    }
 }
 
 /// 主会话派给别的会话做的一件事。
@@ -384,7 +393,8 @@ nonisolated struct AgentdApproval: Equatable, Sendable, Identifiable {
             self.text = text
             id = (json["id"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? text
             header = (json["header"] as? String).flatMap { $0.isEmpty ? nil : $0 }
-            options = (json["options"] as? [[String: Any]] ?? []).compactMap { option in
+            // 「其他」界面上另有一栏自己写，对面列出来的那个占位的不当选项。
+            options = (json["options"] as? [[String: Any]] ?? []).filter { $0["isOther"] as? Bool != true }.compactMap { option in
                 (option["label"] as? String).map { Option(label: $0, detail: option["description"] as? String) }
             }
             allowsMultiple = json["multiSelect"] as? Bool ?? false

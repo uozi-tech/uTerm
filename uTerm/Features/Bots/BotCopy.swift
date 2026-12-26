@@ -19,6 +19,21 @@ enum BotCopy {
         return ConsoleCopy.state(ConsoleRemote.stateName(state), connected: true, working: isWorking)
     }
 
+    /// 换了工具之后聊天里的一句。
+    static func changedTool(to tool: AgentHistoryTool, resumes: Bool, carrying count: Int) -> String {
+        let name = tool.displayName
+        return switch (resumes, count > 0) {
+        case (false, true): String(localized: "换成了 \(name)，开始新的会话。最近的 \(count) 条聊天会随你的下一条消息一起交给它，更早的它不知道。", comment: "Bot 聊天里的系统提示；参数是工具名、条数")
+        case (false, false): String(localized: "换成了 \(name)，开始新的会话。", comment: "Bot 聊天里的系统提示；参数是工具名")
+        case (true, true): String(localized: "换回了 \(name)，接着用它原来的会话。离开期间的 \(count) 条聊天会随你的下一条消息一起交给它。", comment: "Bot 聊天里的系统提示；参数是工具名、条数")
+        case (true, false): String(localized: "换回了 \(name)，接着用它原来的会话。", comment: "Bot 聊天里的系统提示；参数是工具名")
+        }
+    }
+
+    static var cannotChangeTool: String {
+        String(localized: "正在做事或等你批准时不能换工具", comment: "Bot 编辑面板")
+    }
+
     static func tone(_ state: BotRuntime.State) -> ConsoleCopy.Tone {
         state == .occupied ? .warning : ConsoleCopy.stateTone(ConsoleRemote.stateName(state), connected: true)
     }

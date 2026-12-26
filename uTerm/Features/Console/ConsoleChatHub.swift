@@ -389,6 +389,14 @@ final class ConsoleChatHub {
         if copy != items { items = copy }
     }
 
+    /// 换工具了：到现在为止的话是 `name` 说的。
+    func attributeReplies(to name: String) {
+        var copy = items
+        for index in copy.indices where copy[index].role == .claude && copy[index].agent == nil { copy[index].agent = name }
+        items = copy
+        changed()
+    }
+
     /// 系统提示。不发给会话。`key`：同一件事只说一次。
     func note(_ text: String, key: String? = nil) {
         guard claim(key) else { return }

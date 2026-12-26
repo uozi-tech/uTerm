@@ -69,7 +69,7 @@ final class BotDriver {
         isStarting = true
         Task {
             do {
-                try await host.connected().requireHostTools()
+                try await host.connected().requireHostTools(for: profile.tool)
                 isActive = true
             } catch {
                 failure = AgentSessionText.message(for: error)
@@ -321,7 +321,7 @@ final class BotDriver {
         guard let profile = store.profile(id) else { return }
         var known: Set<String> = []
         do {
-            guard let prompt = BotPrompt.text(for: batch, files: try copyAttachments(of: batch)) else { return hub.complete(batch) }
+            guard let prompt = try prompt(for: batch, profile: profile) else { return hub.complete(batch) }
             let session: AgentdSession
             if let current = self.session {
                 session = current
@@ -342,7 +342,7 @@ final class BotDriver {
             session.model = profile.model
             session.approvalMode = profile.approvalMode
             try await session.submit(prompt)
-            hub.complete(batch)
+            delivered(batch)
         } catch {
             if let session, session.remoteID != nil {
                 // 断开了，不知道收没收下：等连上再对。
@@ -359,16 +359,30 @@ final class BotDriver {
         }
     }
 
+    private func prompt(for batch: [ConsoleEvent], profile: BotProfile) throws -> String? {
+        guard var text = BotPrompt.text(for: batch, files: try copyAttachments(of: batch)) else { return nil }
+        if let context = BotPrompt.cardContext(for: batch, in: hub.items, joinedAt: profile.joinedAt) { text += "\n\n" + context }
+        // 排着的都是换工具之后要说的，不算之前的聊天。
+        let waiting = Set(hub.pendingEvents.compactMap(\.messageID))
+        guard let carry = profile.carry, let earlier = BotPrompt.carried(hub.items, carry: carry, excluding: waiting) else { return text }
+        return earlier.text + "\n\n" + text
+    }
+
+    private func delivered(_ batch: [ConsoleEvent]) {
+        store.update(id) { $0.carry = nil }
+        hub.complete(batch)
+    }
+
     /// 断开的那一刻正在交的：连上以后那边有这一轮就是收下了，没有就重新交。
     private func settle(_ batch: [ConsoleEvent], known: Set<String>) async {
         defer { hub.release(batch) }
-        guard let session, let prompt = BotPrompt.text(for: batch, files: (try? copyAttachments(of: batch)) ?? []) else { return }
+        guard let session, let profile = store.profile(id), let prompt = try? prompt(for: batch, profile: profile) else { return }
         do { _ = try await host.connected() } catch {
             failure = AgentSessionText.message(for: error)
             return
         }
         if session.turns.contains(where: { $0.prompt == prompt && $0.remoteID.map { !known.contains($0) } == true }) {
-            hub.complete(batch)
+            delivered(batch)
         }
     }
 

@@ -4,6 +4,13 @@ import XCTest
 /// `agentd` 的线格式与快照换成记录条目。消息的样子取自真的 Claude Code 与 Codex 跑出来的。
 @MainActor
 final class AgentdWireTests: XCTestCase {
+    /// Antigravity 把「其他」也列成一个选项：界面上本来就能自己写。
+    func testQuestionLeavesOutThePlaceholderOption() {
+        let question = AgentdApproval.Question(json: ["question": "哪种颜色？", "options": [
+            ["label": "red"], ["label": "blue"], ["label": "Other", "isOther": true]]])
+        XCTAssertEqual(question?.options.map(\.label), ["red", "blue"])
+    }
+
     private func line(_ json: String) -> Data { Data(json.utf8) }
 
     func testRejectsOtherVersionsAndGaps() throws {

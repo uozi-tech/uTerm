@@ -280,7 +280,7 @@ struct AgentdComposer: View {
                     .foregroundStyle(mode.wrappedValue == .fullAccess ? UD.warning : UD.text2)
             }
         } content: {
-            UDMenu(width: 180, items: AgentdApprovalMode.allCases.map { item in
+            UDMenu(width: 180, items: tool.approvalModes.map { item in
                 UDMenuItem(key: item.rawValue, label: AgentSessionText.name(item), active: mode.wrappedValue == item) {
                     mode.wrappedValue = item
                 }

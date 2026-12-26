@@ -136,8 +136,8 @@ final class AgentdClient {
     }
 
     /// bot 用之前核对：少了能力就不开，别让会话在没有工具、没有规则的样子下跑起来。
-    func requireHostTools() throws {
-        guard capabilities.contains(AgentdWire.hostToolsCapability) else { throw AgentdWire.Failure.outdated }
+    func requireHostTools(for tool: AgentHistoryTool) throws {
+        guard capabilities.contains(AgentdWire.hostToolsCapability), tool.takesTools(capabilities) else { throw AgentdWire.Failure.outdated }
     }
 
     /// 发一个请求，等它的答复。

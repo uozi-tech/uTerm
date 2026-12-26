@@ -86,6 +86,50 @@ nonisolated enum BotPrompt {
         }
     }
 
+    private static let carriedMessages = 30, carriedCharacters = 8_000, carriedPerMessage = 1_000
+
+    /// 换了工具：之前的聊天写成一段，放在下一句前面。只带最近的，长的截短；没有可带的为 nil。
+    static func carried(_ items: [ConsoleChatItem], carry: BotProfile.Carry, excluding skipped: Set<String> = []) -> (text: String, count: Int)? {
+        var lines: [String] = [], length = 0
+        for item in items.reversed() where !skipped.contains(item.id) && item.recalled != true {
+            if let since = carry.since, item.date <= since { break }
+            guard let said = said(item) else { continue }
+            let line = (item.role == .user ? "User: " : carry.from + ": ") + String(said.prefix(carriedPerMessage))
+            guard lines.count < carriedMessages, length + line.count <= carriedCharacters else { break }
+            lines.append(line)
+            length += line.count
+        }
+        guard !lines.isEmpty else { return nil }
+        return ("[Earlier in this chat, before you took over from \(carry.from). For context only: it has been dealt with, do not act on it again.]\n"
+            + lines.reversed().joined(separator: "\n\n") + "\n[End of the earlier chat]", lines.count)
+    }
+
+    private static func said(_ item: ConsoleChatItem) -> String? {
+        if let plan = item.plan {
+            let items = plan.items.map { "- \($0.key) (\(item.itemStates?[$0.key]?.status ?? ConsoleWire.ItemStatus.pending)): \($0.summary)" }
+            return "[Plan card \(plan.planID): \(plan.title)]\n" + items.joined(separator: "\n")
+        }
+        guard item.kind == .message || item.kind == .notify else { return nil }
+        let files = item.attachments.map { "[file: \($0.info.name)]" }
+        let text = ([item.text] + files).filter { !$0.isEmpty }.joined(separator: "\n")
+        return text.isEmpty ? nil : text
+    }
+
+    /// 按的是换工具之前的卡片：现在这个会话没见过它，把那几项的内容带上。
+    static func cardContext(for events: [ConsoleEvent], in items: [ConsoleChatItem], joinedAt: Date?) -> String? {
+        guard let joinedAt, let planID = events.first?.planID,
+              let card = items.last(where: { $0.plan?.planID == planID }), card.date < joinedAt, let plan = card.plan else { return nil }
+        let keys = Set(events.compactMap(\.itemKey))
+        let parts = plan.items.filter { keys.contains($0.key) }.map { item in
+            var lines = ["\(item.key): \(item.summary)"]
+            if let detail = item.detail { lines.append(detail) }
+            if let draft = card.itemStates?[item.key]?.draft ?? item.draft { lines.append("Draft:\n" + fenced(draft)) }
+            for option in item.options ?? [] { lines.append("Option \(option.id): \(option.label)") }
+            return lines.joined(separator: "\n")
+        }
+        return parts.isEmpty ? nil : "That card was sent before you took over. What it says:\n" + parts.joined(separator: "\n\n")
+    }
+
     private static func fenced(_ text: String) -> String { "```\n" + text.replacingOccurrences(of: "```", with: "'''") + "\n```" }
 }
 
@@ -179,7 +223,7 @@ nonisolated enum BotTools {
         permission requests already notify them. Use `send_files` to show files in the chat.
 
         Work that is independent, long, or better suited to another model goes to a task with the `agentd_tasks` tools: \
-        `list_models` lists the Claude and Codex models, `dispatch_task` starts one. Pick the provider and model that fit \
+        `list_models` lists the Claude, Codex and Antigravity models, `dispatch_task` starts one. Pick the provider and model that fit \
         the work, and give parallel parts to different tasks. Results come back to you as a message.
 
         Plans that need approval: send them with `send_plan_card` (plan_id = an id for this plan, one item per decision, \

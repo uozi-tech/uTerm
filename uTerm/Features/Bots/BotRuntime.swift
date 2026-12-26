@@ -111,16 +111,32 @@ final class BotRuntime {
         sayStartPrompt(profile)
     }
 
-    /// 改了设置：换了工具或目录就开新会话，别的从下一句起生效。
+    /// 正在做事、等着你批准时不能换工具：做到一半的、等着的都会丢。
+    func canChangeTool(of id: UUID) -> Bool {
+        guard let driver = driver(for: id) else { return true }
+        return !driver.isWorking && !driver.hub.isAwaitingPermission && driver.hub.inFlight.isEmpty
+    }
+
+    /// 改了设置：换了工具或目录就换会话，别的从下一句起生效。
     func save(_ profile: BotProfile) {
         guard let old = store.profile(profile.id) else { return create(profile) }
         var saved = profile
         // 编辑面板开着的这会儿会话 ID、停没停可能变了，以现在的为准。
         saved.isStopped = old.isStopped
-        saved.sessionID = saved.continuesSession(of: old) ? old.sessionID : nil
+        (saved.sessionID, saved.parked, saved.carry, saved.joinedAt) = (old.sessionID, old.parked, old.carry, old.joinedAt)
+        // 编辑面板开着的这会儿忙起来了：别的照存，工具不换。
+        if saved.tool != old.tool, !canChangeTool(of: saved.id) { (saved.tool, saved.model) = (old.tool, old.model) }
+        let continues = saved.continuesSession(of: old)
+        if !continues { saved.takeOver(from: old, at: Date()) }
         store.upsert(saved)
-        hub(for: saved.id)?.agentName = saved.tool.agentName
-        if !saved.continuesSession(of: old) { driver(for: saved.id)?.reset() }
+        guard let driver = driver(for: saved.id) else { return }
+        if saved.tool != old.tool { driver.hub.attributeReplies(to: old.tool.agentName) }
+        if saved.tool != old.tool, let carry = saved.carry {
+            let count = BotPrompt.carried(driver.hub.items, carry: carry)?.count ?? 0
+            driver.hub.note(BotCopy.changedTool(to: saved.tool, resumes: saved.sessionID != nil, carrying: count))
+        }
+        driver.hub.agentName = saved.tool.agentName
+        if !continues { driver.reset() }
     }
 
     func start(_ id: UUID) {
@@ -145,6 +161,7 @@ final class BotRuntime {
         guard let profile = store.profile(id), let driver = driver(for: id) else { return }
         store.update(id) {
             $0.sessionID = nil
+            $0.carry = nil
             $0.isStopped = false
         }
         driver.reset()
@@ -170,5 +187,5 @@ final class BotRuntime {
 
 extension AgentHistoryTool {
     /// 聊天里怎么称呼它。
-    var agentName: String { self == .claude ? ConsoleCopy.defaultAgent : displayName }
+    nonisolated var agentName: String { self == .claude ? ConsoleCopy.defaultAgent : displayName }
 }
