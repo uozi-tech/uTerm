@@ -130,9 +130,6 @@ final class RemoteHostServer {
     }
     /// 手机要的「新建本机终端」：开窗口、等会话登记好，回会话 id。测试里换成假的。
     @ObservationIgnored var localShellOpener: RemoteLocalShellOpener = .unavailable
-    /// 设备请 Mac 在它的 Code 标签页里做的事（64 号消息）。和 `localShellOpener` 一样由 app 在启动时接上，
-    /// 远控进程里转给 App，测试里换成假的。
-    @ObservationIgnored var codeTabActions: RemoteCodeTabActor = .unavailable
     /// 设备对控制台的请求（67 号消息）。App 里接控制台，远控进程里转给 App。
     @ObservationIgnored var consoleActions: RemoteConsoleActor = .unavailable
     /// 设备用这台 Mac 上的 `agentd`（97 号消息）。App 里接上，远控进程里转给 App。
@@ -252,9 +249,6 @@ final class RemoteHostServer {
     @ObservationIgnored var pushedProgramReports: [UUID: ProgramStatusRecord] = [:]
     /// 上次发出去的会话列表里的先后。重排之后跟它不同才重发列表：新开、关掉标签时列表已经随之发过了。
     @ObservationIgnored var listedTabOrder: [UUID] = []
-    /// 上次看到的 Code 标签页：变的只是标题、记录路径时并进节流（`codeTabPush`），别的马上推。
-    @ObservationIgnored var observedCodeTabs: [RemoteCodeTabInfo]?
-    @ObservationIgnored var codeTabPush: Task<Void, Never>?
     @ObservationIgnored let systemRecorder = RemoteSystemRecorder()
     /// 跨屏拖拽窗口的被控端控制器（仅在真实提供服务的进程里运行：远控进程或 App 内回退）。
     @ObservationIgnored lazy var screenBridge: RemoteScreenBridgeHostController = {
@@ -355,9 +349,6 @@ final class RemoteHostServer {
             observationGeneration &+= 1
             tabTitlePush?.cancel()
             tabTitlePush = nil
-            codeTabPush?.cancel()
-            codeTabPush = nil
-            observedCodeTabs = sessions.codeTabs()
             pushedProgramReports = currentProgramReports()
             listedTabOrder = sessions.orderedSessions().map(\.id)
             observeSessions(generation: observationGeneration)

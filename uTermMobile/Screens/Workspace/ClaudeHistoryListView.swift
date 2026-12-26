@@ -13,9 +13,9 @@ struct ClaudeHistoryList: View {
     let newSession: AgentHistoryNewSession?
     @Binding var reveal: AgentHistoryReveal?
     /// Code 里跑着的会话：不另起一块，就在它那份记录平常的那一行上（置顶了在「置顶」，否则在它那一组），
-    /// 行上标它此刻的状态，点一下回到它的终端；列表里没有行的（还没对上记录的新会话）放在列表最顶上。
+    /// 行上标它此刻的状态，点一下回到它；列表里没有行的（还没写出记录的新会话）放在列表最顶上。
     /// 规则同 Mac（`AgentHistoryRunPlacement`）。
-    var code: CodeTabRuns? = nil
+    var code: CodeTabContext? = nil
     /// 继续一个会话（长按菜单里那一项）；nil = 这台主机继续不了，不出。
     var onResume: ((AgentHistorySessionFile) -> Void)? = nil
     /// 并排着、详情露着一份记录或一个会话：顶上出「收起列表」。
@@ -54,11 +54,10 @@ struct ClaudeHistoryList: View {
                     .allowsHitTesting(history.search == nil)
                     .accessibilityHidden(history.search != nil)
                 if let search = history.search {
-                    AgentHistorySearchResults(history: history, search: search) { file in
-                        // 点开的那份正跑着：看它的记录（停在命中那里），终端还在，切回去就是。
-                        guard let code, let run = code.board.run(forSession: file.path) else { return }
-                        code.board.focus(run.id)
-                        code.board.setShowsTerminal(run.id, false)
+                    AgentHistorySearchResults(history: history, search: search) { _ in
+                        // 看它的记录（停在命中那里）。
+                        code?.tab.selectedConsoleID = nil
+                        code?.tab.selectedChatID = nil
                     }
                 }
             }
@@ -197,50 +196,20 @@ struct ClaudeHistoryList: View {
         .accessibilityValue(Text(AgentHistoryText.groupingName(grouping)))
     }
 
-    /// 「＋」：Code 里弹出新会话面板（在那里选目录、选工具）；只挂列表的地方照旧是菜单——能开的工具在里面选，
-    /// 开不了（不知道目录、这台主机上的工具都不能新开）时菜单里说明原因，手机上没有悬停提示，灰掉的按钮说不清为什么。
-    @ViewBuilder private func newSessionButton(_ newSession: AgentHistoryNewSession) -> some View {
-        if let present = newSession.present {
-            Button(action: present) {
-                MIcon(name: "plus", size: 15, color: M.text2, weight: .semibold)
-                    .frame(width: M.minTarget, height: M.minTarget)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(MPressStyle())
-            .accessibilityLabel(Text(AgentHistoryText.newSession))
-        } else {
-            newSessionMenu(newSession)
-        }
-    }
-
-    private func newSessionMenu(_ newSession: AgentHistoryNewSession) -> some View {
-        let tools = history.newSessionTools(directory: newSession.directory)
-        return MMenu {
-            if let directory = newSession.directory, !tools.isEmpty {
-                Section(AgentHistoryText.newSessionTitle(directory: directory)) {
-                    ForEach(tools) { tool in
-                        Button(tool.displayName) {
-                            guard let command = history.newSessionCommand(tool: tool, directory: directory) else { return }
-                            newSession.start(tool, command, directory)
-                        }
-                    }
-                }
-            } else {
-                Text(newSession.directory == nil
-                     ? AgentHistoryText.newSessionHelp(directory: nil)
-                     : String(localized: "这台主机上的编码工具都不能在终端里新开会话"))
-            }
-        } label: {
+    /// 「＋」：弹出新会话面板，在那里选目录、选工具。
+    private func newSessionButton(_ newSession: AgentHistoryNewSession) -> some View {
+        Button(action: newSession.present) {
             MIcon(name: "plus", size: 15, color: M.text2, weight: .semibold)
                 .frame(width: M.minTarget, height: M.minTarget)
                 .contentShape(Rectangle())
         }
+        .buttonStyle(MPressStyle())
         .accessibilityLabel(Text(AgentHistoryText.newSession))
     }
 
     private var content: some View {
         AgentHistoryListContent(history: history,
-                                hasRuns: !(code?.board.runs.isEmpty ?? true) || !(code?.tab.chatPlacement.topLevel.isEmpty ?? true) || !(code?.tab.consoles.isEmpty ?? true)) {
+                                hasRuns: !(code?.tab.chatPlacement.topLevel.isEmpty ?? true) || !(code?.tab.consoles.isEmpty ?? true)) {
             list(history.listSnapshot)
         }
     }
@@ -248,27 +217,26 @@ struct ClaudeHistoryList: View {
     private func list(_ snapshot: AgentHistoryListSnapshot) -> some View {
         // 快照已按有效活跃时间排好序，分组结果由模型记忆化缓存（不在视图热路径重复 O(N) 排序与分组）。
         let listed = history.groups(by: grouping)
-        // 跑着的会话（含已结束、留着画面的）不另起一块：有记录的在那一行上（置顶或它那一组）；还没有记录行的（刚开的
+        // 跑着的会话不另起一块：有记录的在那一行上（置顶或它那一组）；还没有记录行的（刚开的
         // 新会话）在它那一组的最上面，哪一组都对不上的才在最顶上，它那一组排在前面（同 Mac）。
         let chats = code?.tab.chatPlacement
-        let placement = AgentHistoryRunPlacement(runs: (code?.board.runs ?? []).map(CodeListRun.run)
-                                                     + (chats?.topLevel ?? []).map { .chat($0, path: code?.tab.record(of: $0)?.path) },
+        let placement = AgentHistoryRunPlacement(runs: (chats?.topLevel ?? []).map {
+                                                     CodeListRun(chat: $0, sessionPath: code?.tab.record(of: $0)?.path)
+                                                 },
                                                  path: \.sessionPath, directory: \.directory, tool: \.tool, groups: listed)
         // 主机上在跑的会话（在别处开的也算）行右端标状态，两路合起来（同 Mac）。
         let host = snapshot.hostRunStatuses
-        // 只看结束了没有（`liftingNewRuns` 只分结束与否）：不在这里读 `programReport`，Claude 每报一次状态不重排整个列表。
-        let groups = AgentHistoryListing.liftingNewRuns(listed, placement: placement, status: {
-            $0.isEnded ? .ended : .unreported
-        })
-        let focusedRunPath = code?.board.focused?.sessionPath ?? code?.tab.selectedChat.flatMap { code?.tab.record(of: $0)?.path }
+        // 不在这里读会话的状态：它每变一次不重排整个列表。
+        let groups = AgentHistoryListing.liftingNewRuns(listed, placement: placement)
+        let focusedRunPath = code?.tab.selectedChat.flatMap { code?.tab.record(of: $0)?.path }
         // 看着的新会话放在哪一组（它那一组收着就打开）。
-        let focusedID = code?.board.focusedID ?? code?.tab.selectedChatID
+        let focusedID = code?.tab.selectedChatID
         let focusedLeadingGroup = placement.groupID(ofLeading: { $0.id == focusedID })
         // 拍平成一个数组：懒栈里一个 `ForEach`、每个元素一个视图（见 `AgentHistoryListRow`）。
         let rows = AgentHistoryListing.rows(groups: groups, placement: placement, tool: \.tool,
                                             collapsed: history.collapsedGroups, isMultiTool: history.isMultiTool,
                                             children: { run, path in
-                                                (chats?.tasks(under: run?.id, record: path) ?? []).map { .chat($0, path: nil) }
+                                                (chats?.tasks(under: run?.id, record: path) ?? []).map { CodeListRun(chat: $0, sessionPath: nil) }
                                             })
         return ScrollViewReader { proxy in
             ScrollView {
@@ -305,23 +273,20 @@ struct ClaudeHistoryList: View {
     }
 
     /// 拍平后的一行。外面包一层 `VStack`：懒栈里每个元素是一个视图，不是裸 `switch`（裸的走慢路径）。
-    /// 组标题上的状态点只在收起时、在组标题自己的闭包里读 `programReport`。
+    /// 组标题上的状态点只在收起时、在组标题自己的闭包里读会话的状态。
     private func listRow(_ item: AgentHistoryListRow<CodeListRun>,
                          placement: AgentHistoryRunPlacement<CodeListRun>,
                          host: [String: CodeRunStatus]) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             switch item {
             case .run(let run, let showsTool):
-                switch run {
-                case .run(let run): if let code { unlistedRunRow(run, code: code, showsTool: showsTool) }
-                case .chat(let chat, _): if let code { MobileAgentSessionRow(tab: code.tab, session: chat, showsTool: showsTool) }
-                }
+                if let code { MobileAgentSessionRow(tab: code.tab, session: run.chat, showsTool: showsTool) }
             case .pinDropAnchor:
                 EmptyView()
             case .header(let group, let collapsed):
                 AgentHistoryGroupHeader(group: group, collapsed: collapsed, runs: {
                     guard collapsed else { return [] }
-                    return placement.statuses(in: group, status: { $0.status }, host: { host[$0] })
+                    return placement.statuses(in: group, status: { $0.chat.runStatus }, host: { host[$0] })
                 }) {
                     toggle(group.id)
                 }
@@ -331,29 +296,16 @@ struct ClaudeHistoryList: View {
         }
     }
 
-    /// 跑着、列表里没有它记录行的会话那一行（列表最顶上，或者它那一组的最上面）。
-    private func unlistedRunRow(_ run: CodeRunBoard<TermTab>.Run, code: CodeTabRuns, showsTool: Bool) -> some View {
-        Button { code.tab.focusRun(run.id) } label: {
-            CodeUnlistedRunRow(code: code, run: run, showsTool: showsTool,
-                               selected: code.board.focusedID == run.id && run.showsTerminal)
-        }
-        .buttonStyle(MPressStyle())
-        .modifier(ClaudeHistoryRowMenu(pins: nil, file: nil, isRunning: run.isRunning) {
-            code.tab.endRun(run.id)
-        })
-    }
-
     /// 一行会话：点一下看它；长按菜单「置顶」/「取消置顶」（iOS 不做拖动排序：会和滚动、标签拖动抢手势），在跑的还有「结束会话」。
-    /// `run`：这份记录正在 Code 里跑着——行上写它此刻的状态，点一下回到它的终端（同最顶上那几行）。
+    /// `run`：这份记录正在 Code 里跑着——行上写它此刻的状态，点一下回到它。
     /// `host`：主机上那个会话此刻的状态（在别处开的也有）：只影响行右端的标记，操作照旧只对 `run` 有。
     private func row(_ file: AgentHistorySessionFile, showsTool: Bool,
                      run: CodeListRun?, host: CodeRunStatus?) -> some View {
-        let showsItsTerminal = run.map { $0.isShown(in: code) } ?? false
         let label = AgentHistorySessionRow(
             history: history, file: file, metadata: history.metadata[file.path], showsTool: showsTool,
-            isSelected: showsItsTerminal || history.selectedFile?.path == file.path,
+            isSelected: history.selectedFile?.path == file.path || run.map { $0.id == code?.tab.selectedChatID } ?? false,
             status: {
-                CodeRunStatus.merging(run?.status, host: host)
+                CodeRunStatus.merging(run?.chat.runStatus, host: host)
             },
             renaming: renaming)
         return Group {
@@ -363,7 +315,7 @@ struct ClaudeHistoryList: View {
             } else {
                 Button {
                     if let code, let run {
-                        run.show(in: code.tab)
+                        code.tab.selectChat(run.id)
                     } else if let code {
                         code.tab.select(file)
                     } else {
@@ -375,10 +327,10 @@ struct ClaudeHistoryList: View {
                 .buttonStyle(MPressStyle())
             }
         }
-        .modifier(ClaudeHistoryRowMenu(history: history, pins: history.pins, file: file, isRunning: run.map { !$0.isEnded } ?? false,
+        .modifier(ClaudeHistoryRowMenu(history: history, pins: history.pins, file: file, isRunning: run != nil,
                                        onResume: onResume, onDelete: { pendingDelete = $0 },
                                        onRename: { renaming.start($0) }) {
-            if let code, let run { run.end(in: code.tab) }
+            if let code, let run { code.tab.endChat(run.id) }
         })
     }
 
@@ -421,7 +373,7 @@ struct ClaudeHistoryRowMenu: ViewModifier {
     let pins: AgentHistoryPins?
     /// nil = 没有记录的行（列表最顶上还没对上记录的新会话），不能置顶。
     let file: AgentHistorySessionFile?
-    /// 在 Code 里跑着（已结束的那一行上有「回到记录」「关闭」，不再出「结束会话」）。
+    /// 在 Code 里跑着。
     let isRunning: Bool
     /// 能不能删这一份（`history` 为 nil 时生效）。
     var canDelete = false

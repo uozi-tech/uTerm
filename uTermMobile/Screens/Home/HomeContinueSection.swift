@@ -68,7 +68,7 @@ struct HomeContinueSection: View {
     /// 这台主机的 Code 里有几件事等人处理：控制台里没答的卡片，加上停下来等人的会话。
     static func waitingCount(_ code: ClaudeHistoryTab) -> Int {
         code.consoles.reduce(0) { $0 + $1.waiting }
-            + code.runs.runs.count { $0.terminal.programStatus?.tone == .needsAttention }
+            + code.chats.count { !$0.approvals.isEmpty }
     }
 }
 

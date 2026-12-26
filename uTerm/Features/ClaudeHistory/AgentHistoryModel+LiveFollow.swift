@@ -140,37 +140,19 @@ extension AgentHistoryModel {
         updateFollowing()
     }
 
-    /// 在终端里继续选中的会话要敲的命令。目录用记录里对得上项目的那个，对不上用终端当前目录对上的项目目录。
-    func resumeCommand(for file: AgentHistorySessionFile) -> (command: String, directory: String)? {
+    /// 选中的会话接着聊时在哪个目录里：记录里对得上项目的那个，对不上用终端当前目录对上的项目目录。接不了为 nil。
+    func resumeDirectory(for file: AgentHistorySessionFile) -> String? {
         let info = metadata[file.path]
         let directory = info?.resumeDirectory ?? file.project.directory
             ?? (currentProject?.id == file.project.id && currentProject?.tool == file.tool ? currentProject?.directory : nil)
-        guard let directory, let source = source(for: file.tool),
-              let command = source.resumeCommand(sessionID: file.sessionID, directory: directory) else {
-            return nil
-        }
-        return (command, directory)
+        guard let directory, let source = source(for: file.tool), source.canResume(sessionID: file.sessionID, directory: directory) else { return nil }
+        return directory
     }
 
-    /// 在 `directory` 里新开一个某种工具的会话要敲的命令；那种工具不在终端里用、或者目录不合法为 nil。
-    func newSessionCommand(tool: AgentHistoryTool, directory: String) -> String? {
-        source(for: tool)?.newSessionCommand(directory: directory)
-    }
-
-    /// 新开一个会话：命令行收得了会话 ID 的工具（Claude Code 的 `--session-id`）先定好 ID，带着它起；
-    /// 收不了的退回普通的新会话命令，`sessionID` 为 nil（事后再去对记录）。
-    func newSessionLaunch(tool: AgentHistoryTool, directory: String) -> (command: String, sessionID: String?)? {
-        let sessionID = UUID().uuidString.lowercased()
-        if let command = source(for: tool)?.newSessionCommand(directory: directory, sessionID: sessionID) {
-            return (command, sessionID)
-        }
-        return newSessionCommand(tool: tool, directory: directory).map { ($0, nil) }
-    }
-
-    /// 「＋」新会话能选的工具：这台主机上有记录的（一种都没有就是建了数据源的那几种），能在终端里新开的。
+    /// 「＋」新会话能选的工具：这台主机上有记录的（一种都没有就是建了数据源的那几种），能新开的。
     func newSessionTools(directory: String?) -> [AgentHistoryTool] {
         guard let directory else { return [] }
         let candidates = availableTools.isEmpty ? configuredTools : availableTools
-        return candidates.filter { newSessionCommand(tool: $0, directory: directory) != nil }
+        return candidates.filter { source(for: $0)?.canStartSession(in: directory) == true }
     }
 }

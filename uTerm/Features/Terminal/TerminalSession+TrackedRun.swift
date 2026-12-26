@@ -57,7 +57,7 @@ struct TerminalTrackedRun {
 
     /// 重启后接回的会话里那条命令（Code 标签页里继续 / 新开的）：编号沿用重启前的，程序退出时打出的结束标记照样认得出；
     /// 已经在跑，不再打进去。命令原文不记（`command` 为空）。不知道编号时另起一个（那就只能靠接回时的探测，见
-    /// `TerminalSession.restoreCodeCommand`）。
+    /// `TerminalSession.trackRestoredAgent`）。
     init(resuming id: String?, requestedAt: Date) {
         self.id = id.flatMap { $0.isEmpty ? nil : $0 } ?? Self.newID()
         command = ""
@@ -208,19 +208,6 @@ extension TerminalSession {
         }
     }
 
-    /// 连上、行编辑器起来之后打进一行命令，不加标记、不跟踪（`TerminalCommandTyping`）。远控镜像上的
-    /// 「继续这个会话」用：镜像的画面归被控的 Mac 管，不能像 `startTrackedRun` 那样在本端改写回显。
-    func typeWhenLineEditorReady(_ command: String) {
-        Task { [weak self] in
-            guard let self else { return }
-            await TerminalCommandTyping.type(
-                command, shadow: shadow,
-                generation: { [weak self] in self?.feedGeneration ?? -1 },
-                isConnected: { [weak self] in self?.connectionState == .connected },
-                send: { [weak self] line in try? await self?.injectInput(line) })
-        }
-    }
-
     /// 开始标记一进影子就改写回显（在泵的线程上、标记之后的字节之前）。
     private func rewriteEcho(of run: TerminalTrackedRun) {
         let shadow = shadow, box = run.rewrittenStart, pump = outputPump
@@ -304,31 +291,23 @@ extension TerminalSession {
 }
 
 extension TerminalSession {
-    /// Code 标签页里继续 / 新开会话：连上、行编辑器起来之后打进命令。不包子 shell（`cd` 进项目目录后起编码工具）。
-    func startCodeCommand(_ command: String) {
-        startTrackedRun(command, inSubshell: false)
-    }
-
-    /// 那条命令跑完了（编码工具退出），或者 shell 自己退出了。
-    var codeCommandHasEnded: Bool {
+    /// 接回来的编码工具退出了，或者 shell 自己退出了。
+    var agentHasExited: Bool {
         if case .finished = trackedRun?.phase { return true }
         return connectionState == .disconnected
     }
 
-    /// 起止标记的编号（重启后接回时要用，见 `restoreCodeCommand`）。还没有命令为 nil。
-    var codeCommandMarker: String? { trackedRun?.id }
-
-    /// App 重启后接回 Code 标签页里的会话：命令照「还在跑」接上（编号沿用重启前的 `marker`，之后程序退出时的结束标记
+    /// 接回旧版 Code 在终端里跑着的会话：命令照「还在跑」接上（编号沿用重启前的 `marker`，之后程序退出时的结束标记
     /// 照样认得出），然后判一次 App 不在的那段时间里程序是不是已经退出了。
     ///
     /// 退出的那一刻打出的结束标记可能已经认不出来了：App 不在时它进了保持进程，接回时补回来的那段字节不一定还带着它
     /// （超了保存的上限，或者已经折进了检查点）。所以连上之后再问一次前台进程（关标签前的确认用的同一个探测）：
-    /// - 前台是 shell 自己、停在提示符上（`.idle`）：程序已经退出了，标成跑完，Code 标签页随后照常收尾、回到记录。
+    /// - 前台是 shell 自己、停在提示符上（`.idle`）：程序已经退出了，标成跑完，Code 里就能接着那份记录聊了。
     /// - 前台还有程序（`.running`）：接着当它在跑。
     /// - 判断不了（`.unknown`：主机上没有 `ps`、探测超时），或者一直没连上（`waitLimit` 内）：也当它在跑。
-    ///   宁可让用户看见一个停在提示符上的终端（自己关掉或挪成普通标签页），也不能把还在跑的会话当成结束了关掉。
-    /// shell 自己退出了（`.disconnected`）照旧由 `codeCommandHasEnded` 认出。
-    func restoreCodeCommand(marker: String?, startedAt: Date, waitLimit: Duration = .seconds(120)) {
+    ///   宁可让用户先去关掉那个终端，也不能两边同时写一份记录。
+    /// shell 自己退出了（`.disconnected`）照旧由 `agentHasExited` 认出。
+    func trackRestoredAgent(marker: String?, startedAt: Date, waitLimit: Duration = .seconds(120)) {
         let run = TerminalTrackedRun(resuming: marker, requestedAt: startedAt)
         trackedRun = run
         let id = run.id

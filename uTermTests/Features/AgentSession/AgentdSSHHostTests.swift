@@ -141,14 +141,8 @@ final class AgentdSSHHostTests: XCTestCase {
         XCTAssertEqual(offline.availability, .unknown, "没连上不下结论")
     }
 
-    /// 还没装时点了「开始」：问完、装好，开出来的就是聊天。拒绝了在终端里开。
+    /// 还没装时点了「开始」：问完、装好，开出来的就是聊天。拒绝了什么都不开，说明原因，给「打开终端」的路。
     func testStartingASessionOffersTheInstall() async throws {
-        final class Terminal: CodeTabTerminal {
-            let id = UUID()
-            var codeCommandHasEnded = false
-            func runCodeCommand(_ command: String) {}
-            func dispose() {}
-        }
         for allowed in [true, false] {
             consent.store.forget(target)
             connection.inspection = "Linux x86_64\nagentd-build 0\n"
@@ -159,17 +153,15 @@ final class AgentdSSHHostTests: XCTestCase {
                 preferredDirectory: "/srv/shop", followsCurrentProject: false)
             await history.start()
             var terminals = 0
-            let code = CodeTabModel(hostName: "web-1", directory: "/srv/shop") { _ in
-                terminals += 1
-                return Terminal()
-            }
+            let code = CodeTabModel(hostName: "web-1", directory: "/srv/shop")
+            code.openTerminal = { _ in terminals += 1 }
             code.chatHost = .server(host)
             code.install(AgentHistoryConnection(history: history))
             await code.connectChats()
-            XCTAssertNil(code.startNewSession(tool: .claude, in: "/srv/shop"))
-            await waitFor("开出来") { !code.chats.isEmpty || terminals > 0 }
+            code.startNewSession(tool: .claude, in: "/srv/shop")
+            await waitFor("问完") { allowed ? !code.chats.isEmpty : code.chatFallbackReason != nil }
             XCTAssertEqual(code.chats.count, allowed ? 1 : 0)
-            XCTAssertEqual(terminals, allowed ? 0 : 1)
+            XCTAssertEqual(terminals, 0, "终端只在用户点了之后才开")
             XCTAssertEqual(code.chatFallbackReason == nil, allowed)
             code.close()
             XCTAssertFalse(host.host.isConnected, "没有标签页看着了就断开")

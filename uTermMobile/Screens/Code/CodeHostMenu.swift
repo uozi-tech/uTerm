@@ -20,13 +20,8 @@ struct CodeHostMenu: View {
     let active: ClaudeHistoryTab
     let switcher: CodeHostSwitcher
     @Environment(MobileWorkspace.self) private var workspace
-    @Environment(TerminalActivityCenter.self) private var activityCenter: TerminalActivityCenter?
     @Environment(RemoteMacDirectory.self) private var remoteMacs: RemoteMacDirectory?
     @Environment(\.modelContext) private var context
-    /// 「关闭这台主机」前的确认（里面有在这边起的会话还在跑）。
-    @State private var closeFlow = MTabCloseFlow()
-    /// 菜单里点了「离开后继续运行」，系统没让。
-    @State private var keepAliveRefused = false
 
     var body: some View {
         MLazyMenu(title: String(localized: "切换主机"), value: active.displayHostName, items: items) {
@@ -42,11 +37,6 @@ struct CodeHostMenu: View {
             .frame(minHeight: M.minTarget)
             .contentShape(Rectangle())
         }
-        .terminalKeepAliveRefusedAlert(isPresented: $keepAliveRefused)
-        // 挂在按钮上：宽屏下确认框从这里弹出。
-        .modifier(TabCloseDialog(tabID: active.id, prompt: $closeFlow.pending, busyActionTitle: "关闭这台主机") { _ in
-            workspace.closeCodeByUser(active.id)
-        })
     }
 
     /// 点开时才调（`MLazyMenu`）。
@@ -57,20 +47,12 @@ struct CodeHostMenu: View {
                 workspace.activateCode(code.id)
             }
         }
-        // 同工作区标签条长按菜单里那一项（同一份逻辑）：这台主机里有会话在跑才给。
-        let keepAlive = TerminalKeepAliveMenuItem.elements(activityCenter?.keepAlive, hasTerminals: active.offersKeepAlive,
-                                                           onRefused: { keepAliveRefused = true })
         let close = UIAction(title: String(localized: "关闭这台主机"), image: UIImage(systemName: MGlyph.symbol("x")),
-                             attributes: .destructive) { _ in requestClose() }
+                             attributes: .destructive) { _ in workspace.closeCodeByUser(active.id) }
         let choices = CodeDeviceChoices(hosts: CodeDeviceChoices.hosts(in: context), directory: remoteMacs, opened: workspace.codes)
         return [UIMenu(options: .displayInline, children: opened)]
             + choices.menuElements(openMac: switcher.openMac, openHost: switcher.openHost)
-            + [UIMenu(options: .displayInline, children: keepAlive + [close])]
-    }
-
-    /// 里面有在这边起的会话还在跑就先问（同关终端标签页），镜像那台 Mac 的不问（关掉只断开镜像）。
-    private func requestClose() {
-        closeFlow.request(code: active) { id in workspace.closeCodeByUser(id) }
+            + [UIMenu(options: .displayInline, children: [close])]
     }
 }
 

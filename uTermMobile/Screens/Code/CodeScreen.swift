@@ -29,7 +29,7 @@ struct CodeScreen: View {
         ClaudeHistoryTab(server: $0, directory: nil, container: $1)
     }
     /// 「继续这个会话」等没做成（那台 Mac 不能新建终端等）。
-    @State private var actionError: CodeActionFailure?
+    @State private var notice: String?
     @State private var switcher = CodeHostSwitcher()
     /// 这一页有多宽：放得下列表与详情并排时不要导航栏。
     @State private var pageWidth: CGFloat = 0
@@ -76,11 +76,9 @@ struct CodeScreen: View {
         .onChange(of: workspace.chosenCode?.device, initial: true) { _, device in
             if let device { lastDevice = device.stored }
         }
-        .alert(actionError?.title ?? "", item: $actionError) { _ in
-            Button("好", role: .cancel) { actionError = nil }
-        } message: { error in
-            Text(verbatim: error.message)
-        }
+        .alert("无法继续这个会话", item: $notice) { _ in
+            Button("好", role: .cancel) { notice = nil }
+        } message: { Text(verbatim: $0) }
     }
 
     // MARK: - 一台主机
@@ -102,9 +100,7 @@ struct CodeScreen: View {
             ForEach(workspace.codes) { code in
                 let current = code.id == active.id
                 ClaudeHistorySessionBody(tab: code, isActive: pageVisible && current,
-                                         onFailure: { actionError = $0 }) { command, directory in
-                    runInNewTerminal(code, command: command, directory: directory)
-                }
+                                         onNotice: { notice = $0 })
                 .opacity(current ? 1 : 0)
                 .allowsHitTesting(current)
                 .accessibilityHidden(!current)
@@ -217,20 +213,6 @@ struct CodeScreen: View {
         })
     }
 
-    // MARK: - 在新终端里跑
-
-    /// 配对的 Mac 上「继续这个会话」「＋新会话」（Mac 不认得 `codeTabAction` 时）：请它开一个本机终端（开在项目目录里），
-    /// 再整台接管、把那个终端放到工作区前台。直连的主机不走这里，就在 Code 里起终端（`ClaudeHistoryTab.resumeInPlace`）。
-    private func runInNewTerminal(_ code: ClaudeHistoryTab, command: String, directory: String) {
-        Task {
-            do {
-                try await code.runInNewTerminal(command, directory: directory, store: store)
-            } catch {
-                actionError = CodeActionFailure(title: String(localized: "无法继续这个会话"),
-                                                message: error.localizedDescription)
-            }
-        }
-    }
 }
 
 /// 第一次用 Code 时的整页选择：配对过的 Mac 在前，已保存的主机在后（体验主机没有）。没有一台可选时说一句。

@@ -5,14 +5,6 @@ import XCTest
 /// 新开会话就回去；bot 被删了回到起始页；bot 自己的 Claude 会话不在历史列表里重复出现。终端都是假的。
 @MainActor
 final class BotCodeTabTests: XCTestCase {
-    private final class FakeTerminal: CodeTabTerminal {
-        let id = UUID()
-        private(set) var disposed = false
-        var codeCommandHasEnded = false
-        func runCodeCommand(_ command: String) {}
-        func dispose() { disposed = true }
-    }
-
     private typealias Session = AgentHistoryFakeSource.Session
     private static let shop = "/srv/shop"
 
@@ -29,41 +21,29 @@ final class BotCodeTabTests: XCTestCase {
         for _ in 0..<200 where history.hasMore || history.isListing {
             try? await Task.sleep(for: .milliseconds(10))
         }
-        let code = CodeTabModel(hostName: "Mac", directory: Self.shop) { _ in FakeTerminal() }
+        let code = CodeTabModel(hostName: "Mac", directory: Self.shop)
         code.install(AgentHistoryConnection(history: history))
         return (code, history)
     }
 
-    func testSelectingABotShowsItWithoutTouchingRunningSessions() async throws {
+    func testSelectingABotAndLeavingIt() async throws {
         let (code, history) = await makeCode()
         let a = try XCTUnwrap(history.files.first { $0.sessionID == "a" })
-        let run = try XCTUnwrap(code.resume(a))
-        let console = UUID()
+        code.resume(a)
+        let bot = UUID()
 
-        code.selectBot(console)
-        XCTAssertEqual(code.detail, .bot(console))
+        code.selectBot(bot)
+        XCTAssertEqual(code.detail, .bot(bot))
         XCTAssertNil(history.selectedFile, "列表的选中清掉：之后点回原来那一行也算一次换选中")
-        XCTAssertNil(code.displayedRun)
-        XCTAssertNil(code.displayedTerminal)
-        XCTAssertEqual(code.closeShortcut, .closeTab, "看着bot 时 ⌘W 不去结束别的会话")
-        XCTAssertEqual(code.runs.count, 1)
-        XCTAssertFalse((run.terminal as? FakeTerminal)?.disposed ?? true, "跑着的会话不受影响")
+        XCTAssertEqual(code.displayedSessionID, bot)
 
-        code.selectRun(run.id)
-        XCTAssertEqual(code.detail, .terminal(run.id), "点跑着的会话：回到它的终端")
-
-        code.selectBot(console)
         history.select(a)
         code.historySelectionChanged()
-        XCTAssertNotEqual(code.detail, .bot(console), "点列表里一行：看那个会话")
+        XCTAssertEqual(code.detail, .transcript, "点列表里一行：看那个会话")
 
-        code.selectBot(console)
+        code.selectBot(bot)
         code.showNewSessionPage()
         XCTAssertEqual(code.detail, .empty, "「＋」：起始页")
-
-        code.selectBot(console)
-        let started = try XCTUnwrap(code.startNewSession(tool: .claude, command: "claude", directory: Self.shop))
-        XCTAssertEqual(code.detail, .terminal(started.id), "新开的会话：右边是它")
     }
 
     func testRemovingTheShownBotFallsBackToTheStartPage() async {

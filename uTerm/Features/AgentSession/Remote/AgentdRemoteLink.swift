@@ -14,7 +14,7 @@ final class AgentdRemoteLink {
         case available
         /// 那台 Mac 的 uTerm 旧，不认得这样用。
         case outdated
-        /// 没带执行程序、没放行（带给人看的原因）。会话照旧在终端里。
+        /// 没带执行程序、没放行（带给人看的原因）。
         case unavailable(String)
     }
 

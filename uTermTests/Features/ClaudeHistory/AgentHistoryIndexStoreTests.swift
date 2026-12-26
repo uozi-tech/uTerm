@@ -275,7 +275,7 @@ final class AgentHistoryIndexStoreTests: XCTestCase {
         let projectGroups = model.groups(by: .project, now: now, calendar: calendar)
         let projectPlacement = AgentHistoryRunPlacement(runs: runs, path: \.path, directory: \.directory,
                                                         tool: \.tool, groups: projectGroups)
-        let lifted = AgentHistoryListing.liftingNewRuns(projectGroups, placement: projectPlacement, status: { _ in .unreported })
+        let lifted = AgentHistoryListing.liftingNewRuns(projectGroups, placement: projectPlacement)
         XCTAssertEqual(lifted.map(\.id), ["project:/srv/shop", "project:/srv/other"])
 
         // 翻页加载剩余会话：中间会话插入到 morning-run 上面，总数 42 且不重复、最终 hasMore 归 false。

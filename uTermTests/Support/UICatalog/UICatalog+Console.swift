@@ -8,7 +8,7 @@ import XCTest
 /// 事件不发给任何人），不起会话、不连执行程序；历史列表是 Code 窗口画廊同一份假数据。
 extension UICatalog {
     /// 编辑面板要一个标签页读模型列表；画廊里没有执行程序，读不到。
-    private static func editorCode() -> CodeTabModel { CodeTabModel(hostName: "Mac", directory: "/Users/demo") { _ in nil } }
+    private static func editorCode() -> CodeTabModel { CodeTabModel(hostName: "Mac", directory: "/Users/demo") }
 
     static var console: [UICatalogEntry] {
         let src = "uTerm/Features/Bots/Views/BotCodeTab.swift"
@@ -36,7 +36,7 @@ extension UICatalog {
             },
             // 有 bot、选的是历史会话：bot 一组在列表上面，历史照常。
             UICatalogEntry("Code 窗口/bot_侧栏", source: src, symbol: "BotSidebarSection", size: size) { stage in
-                try await localCodeTabRender(stage, .init(running: ["x-tests"], consoles: try ConsoleCatalogFixture()))
+                try await localCodeTabRender(stage, .init(consoles: try ConsoleCatalogFixture()))
             },
             // 会话还被旧控制台占着：横幅说清楚，话排着。
             UICatalogEntry("Code 窗口/bot_会话被占着", source: src, symbol: "BotDetailView", size: size) { stage in

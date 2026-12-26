@@ -5,11 +5,10 @@ import UPaneGroups
 ///
 /// - 普通终端：顶替、复用只认同一个会话开的那一格；分屏里两个终端各开各的，不互相顶掉。
 /// - Code 标签页：好几个会话共用一个窗口标签、右边只显示其中一个。显示的会话换了（`show`），别的会话开的文件格收起来
-///  （从分屏树里摘下，文档不放、不存），换回那个会话时放回 Code 标签页右边。会话移到新标签页时它的文件格跟过去
-///  （`follow`），会话结束、Code 标签页关掉时收着的交给调用方放掉。
+///  （从分屏树里摘下，文档不放、不存），换回那个会话时放回 Code 标签页右边。会话结束、Code 标签页关掉时收着的交给调用方放掉。
 ///
 /// 没登记归属的文件格（从预览区拖进来的、换窗口交过来以前就开着的）不收起。会话 id 是终端会话的 id
-/// （SSH 是 `PaneModel.id`，本机是 `LocalShellPane.id`；Code 标签页里跑着的会话同 `CodeTabModel.Run.id`）。
+/// （SSH 是 `PaneModel.id`，本机是 `LocalShellPane.id`；Code 里的会话是 `CodeTabModel.displayedSessionID`）。
 @MainActor
 final class TerminalFilePaneOwners<Payload> {
     /// 窗格的载荷是哪条终端会话（不是终端的为 nil）。用来认 Code 标签页旁边分屏开着的普通终端：它开的文件格不收。
@@ -82,21 +81,6 @@ final class TerminalFilePaneOwners<Payload> {
         parked[codePane] = stash.isEmpty ? nil : stash
         if let focused, groups.groups[focused] != nil { groups.focusGroup(focused) }
         return released
-    }
-
-    /// 会话从 Code 标签页 `codePane` 移成了自己的标签 `sessionPane`：它开的文件格（显示着的、收着的）跟过去，排在它右边。
-    func follow(_ session: UUID, from codePane: UUID, to sessionPane: UUID, in tabs: TerminalTabsModel<Payload>) {
-        guard let target = tabs.locate(sessionPane) else { return }
-        var moving: [UPaneTab<Payload>] = []
-        if let at = tabs.locate(codePane) {
-            for pane in at.tab.groups.allTabs where owners[pane.id] == session {
-                if let detached = at.tab.groups.detachTab(pane.id) { moving.append(detached) }
-            }
-        }
-        moving += parked[codePane]?.removeValue(forKey: session) ?? []
-        if parked[codePane]?.isEmpty == true { parked[codePane] = nil }
-        insert(moving, besides: sessionPane, in: target.tab.groups)
-        target.tab.groups.focusGroup(target.groupID)
     }
 
     /// Code 标签页关掉了：收着的文件格交还调用方放掉文档。

@@ -76,7 +76,7 @@ final class ConsoleSplitDragTests: XCTestCase {
 
         let rect = NSRect(x: 0, y: 0, width: 1500, height: 1000)
         let host = NSHostingView(rootView: BotDetailView(
-            profile: profile, bots: fixture.bots, code: CodeTabModel(hostName: "Mac", directory: "/") { _ in nil }, catalogShowsProcess: true))
+            profile: profile, bots: fixture.bots, code: CodeTabModel(hostName: "Mac", directory: "/"), catalogShowsProcess: true))
         host.frame = rect
         let window = ProbeWindow.make(contentRect: rect, contentView: host, placement: .transparentOnScreen, keepsDrawing: true)
         defer { window.orderOut(nil) }

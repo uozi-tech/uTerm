@@ -60,7 +60,7 @@ final class AgentHistoryRunIndicatorTests: XCTestCase {
             XCTFail("等人处理：黄点")
         }
         if case .error = AgentHistoryRunIndicator(program(.error)) {} else { XCTFail("出错：警示图标") }
-        for quiet in [program(.idle), program(.done), CodeRunStatus.ended, CodeRunStatus.unreported] {
+        for quiet in [program(.idle), program(.done), CodeRunStatus.unreported] {
             XCTAssertEqual(AgentHistoryRunIndicator(quiet), AgentHistoryRunIndicator.none, "\(quiet) 不画任何东西")
         }
     }

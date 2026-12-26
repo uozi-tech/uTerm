@@ -35,14 +35,13 @@ final class AgentHistoryLiveRunsTests: XCTestCase {
         XCTAssertEqual(CodeRunStatus.merging(.unreported, host: Self.working), Self.working,
                        "Code 标签页里还没报状态、主机上已经在干活：运行中")
         XCTAssertEqual(CodeRunStatus.merging(Self.waiting, host: Self.working), Self.waiting, "等人处理更要紧")
-        XCTAssertEqual(CodeRunStatus.merging(.ended, host: Self.idle), Self.idle, "本设备的画面结束了，主机上还在跑")
         let local = CodeRunStatus.program(ProgramStatusRecord(state: .working, app: "claude-code", message: "编译中"))
         XCTAssertEqual(CodeRunStatus.merging(local, host: Self.working), local, "一样要紧用本设备的（带着消息）")
         XCTAssertEqual(CodeRunStatus.merging(.unreported, host: Self.idle), Self.idle)
 
         XCTAssertEqual(CodeRunStatus.listRank(local: nil, host: nil), 0)
         XCTAssertEqual(CodeRunStatus.listRank(local: nil, host: Self.idle), 1, "主机上停在输入框的也算在跑")
-        XCTAssertEqual(CodeRunStatus.listRank(local: .ended, host: Self.working), 3)
+        XCTAssertEqual(CodeRunStatus.listRank(local: .unreported, host: Self.working), 3)
         XCTAssertEqual(CodeRunStatus.listRank(local: nil, host: AgentLiveSession(
             tool: .claude, sessionID: "a", pid: 1, directory: nil, state: .waiting).runStatus), 4)
     }

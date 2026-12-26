@@ -206,9 +206,8 @@ struct uTermApp: App {
                 relay: launchRelay
             )
             remoteServer.localShellOpener = .live(settings: remoteSettings, registry: terminalRegistry)
-            remoteServer.codeTabActions = .live(settings: remoteSettings)
             remoteServer.consoleActions = .live(settings: remoteSettings)
-            remoteServer.agentActions = .live(settings: remoteSettings, container: modelContainer, codeTabs: { [terminalRegistry] in terminalRegistry.codeTabs() })
+            remoteServer.agentActions = .live(settings: remoteSettings, container: modelContainer)
             RemoteRegistrySessions.consoleCatalog = { [weak remoteSettings] in
                 ConsoleRemote.catalog(allowed: remoteSettings?.isLocalShellEnabled ?? false)
             }
@@ -369,14 +368,9 @@ struct uTermApp: App {
             UTermLifecycleDelegate.revealForNewWindow()
             return open.newLocalShell(directory: directory, forRemote: requester == .remote)
         }
-        // Code 窗口（每台主机一扇）：替远端开的锁着也挂内容，同新建本机终端。
-        CodeWindowRouter.shared.openWindow = { windowID, forRemote in
-            if forRemote {
-                AppLockRemoteAccess.shared.begin(lock)
-                AppLockRemoteAccess.shared.admit(windowID.id)
-            } else {
-                AppLockRemoteAccess.shared.admitIfActive(windowID.id)
-            }
+        // Code 窗口（每台主机一扇）。
+        CodeWindowRouter.shared.openWindow = { windowID in
+            AppLockRemoteAccess.shared.admitIfActive(windowID.id)
             UTermLifecycleDelegate.revealForNewWindow()
             open(value: windowID)
         }
@@ -399,8 +393,6 @@ struct uTermApp: App {
             AppLockRemoteAccess.shared.admitIfActive(windowID)
             UTermLifecycleDelegate.revealForNewWindow()
             open(value: LocalShellWindowID(id: windowID, firstPaneID: firstPaneID))
-        }, openCodeWindow: { host, windowID in
-            CodeWindowRouter.shared.open(host, windowID: windowID)
         })
         let container = modelContainer
         SSHSessionRestorer.shared.install(
@@ -416,9 +408,6 @@ struct uTermApp: App {
                 } else {
                     open(value: TerminalWindowID(id: windowID, serverID: serverID))
                 }
-            },
-            openCodeWindow: { host, windowID in
-                CodeWindowRouter.shared.open(host, windowID: windowID)
             })
         // 后台唤起时等界面露出来再接回；如果入口装上之前界面已经被要求露出（用户打开了 uTerm、远控要终端），现在就接回。
         if !BackgroundLaunchMode.shouldStartHidden || UTermLifecycleDelegate.hasShownGUI {
@@ -698,7 +687,7 @@ struct uTermApp: App {
         .routesNewWindowToWelcome()
 
         // Code 窗口：每台主机一扇（本机、一台 SSH 主机、一台配对的 Mac），里面是那台主机编码工具的会话，没有标签条。
-        // 会话的真值在 holder 里，同终端窗口由恢复器接回（`HeldCodeWindowSplit`），不用系统的窗口恢复。
+        // 会话由 `agentd` 跑，不随窗口走；重启后不替用户打开它。
         WindowGroup(for: CodeWindowID.self) { $codeID in
             CodeWindowView(windowID: codeID)
                 .modifier(AppAppearanceSync(preference: currentAppearance))

@@ -1,7 +1,7 @@
 import SwiftUI
 
-/// 不进终端的会话（`docs/agent-session.md`「远程」、`docs/agent-ssh.md`）：由那台 Mac 或主机的 `agentd` 跑着，这里看、接着聊、
-/// 审批、停止、新开。做不了的（版本旧、没带执行程序、没同意安装）照旧开终端。
+/// 会话（`docs/agent-session.md`「远程」、`docs/agent-ssh.md`）：由那台 Mac 或主机的 `agentd` 跑着，这里看、接着聊、
+/// 审批、停止、新开。做不了的（版本旧、没带执行程序、没同意安装）说明原因。
 extension ClaudeHistoryTab {
     /// 会话在哪台机器的 `agentd` 里：配对的 Mac 的、直连的 SSH 主机的，或者经一台 Mac 转的那台主机的。
     var chatHost: CodeTabChatHost? {
@@ -24,7 +24,7 @@ extension ClaudeHistoryTab {
         return chatHost.host.sessions
     }
 
-    /// 主机上还没装执行程序：先问用户、装好，再做 `action`（没装成的照旧）。不用问的为 false。
+    /// 主机上还没装执行程序：先问用户、装好，再做 `action`。不用问的为 false。
     func offersInstall(then action: @escaping @MainActor () -> Void) -> Bool {
         guard let ssh = chatHost?.ssh, ssh.needsInstall, !isOfferingInstall else { return false }
         isOfferingInstall = true
@@ -86,7 +86,6 @@ extension ClaudeHistoryTab {
     func selectChat(_ id: UUID) {
         restoredSelection = nil
         selectedConsoleID = nil
-        runs.focus(nil)
         connection.history?.select(nil)
         selectedChatID = id
     }
@@ -101,21 +100,21 @@ extension ClaudeHistoryTab {
         await chat.readRecord()
     }
 
-    /// 新开一个。说第一句话时才真的起。不能这样开的为 false，调用方照旧请 Mac 开终端。
+    /// 新开一个。说第一句话时才真的起。跑不了的为 false。
     func startChat(tool: AgentHistoryTool, in directory: String) -> Bool {
         guard canChat(with: tool), let chatHost else { return false }
         selectChat(chatHost.host.makeSession(tool: tool, directory: directory).id)
         return true
     }
 
-    /// 这份记录下面放不放输入框：能续接，又没有终端正跑着它。
+    /// 这份记录下面放不放输入框：能续接。
     func continuesInline(_ file: AgentHistorySessionFile) -> Bool {
-        canChat(with: file.tool) && runs.run(forSession: file.path) == nil && connection.history?.resumeCommand(for: file) != nil
+        canChat(with: file.tool) && connection.history?.resumeDirectory(for: file) != nil
     }
 
     /// 接着一份记录说一句。做不成抛出原因，什么都不留下。
     func continueRecord(_ file: AgentHistorySessionFile, prompt: String, files: [AgentdDraftFile] = [], options: AgentdTurnOptions) async throws {
-        guard let chatHost, let history = connection.history, let directory = history.resumeCommand(for: file)?.directory else {
+        guard let chatHost, let history = connection.history, let directory = history.resumeDirectory(for: file) else {
             throw AgentdWire.Failure.disconnected
         }
         let host = chatHost.host, chat: AgentdSession
@@ -124,7 +123,7 @@ extension ClaudeHistoryTab {
             chat = running
         } else {
             chat = try await chatHost.resume(file, in: directory, title: AgentHistoryText.sessionTitle(file, metadata: history.metadata[file.path]),
-                                             history: history, isInTerminal: runs.run(forSession: file.path) != nil,
+                                             history: history,
                                              prompt: prompt, files: files, options: options)
         }
         // 等的这一会儿看别的去了：不抢过来。
@@ -143,67 +142,14 @@ extension ClaudeHistoryTab {
     }
 }
 
-/// 列表里跑着的一个：终端里的，或者不进终端的。
-enum CodeListRun: Identifiable {
-    case run(CodeRunBoard<TermTab>.Run)
-    case chat(AgentdSession, path: String?)
+/// 列表里跑着的一个会话。
+struct CodeListRun: Identifiable {
+    let chat: AgentdSession
+    /// 对上的记录；派出的任务、还没写出记录的新会话为 nil。
+    let sessionPath: String?
 
-    nonisolated var id: UUID {
-        switch self {
-        case .run(let run): run.id
-        case .chat(let chat, _): chat.id
-        }
-    }
-
-    var sessionPath: String? {
-        switch self {
-        case .run(let run): run.sessionPath
-        case .chat(_, let path): path
-        }
-    }
-
+    nonisolated var id: UUID { chat.id }
     /// 任务按派活时的目录归到项目里，不按 worktree 的位置。
-    var directory: String {
-        switch self {
-        case .run(let run): run.directory
-        case .chat(let chat, _): chat.task?.directory ?? chat.directory
-        }
-    }
-
-    var tool: AgentHistoryTool {
-        switch self {
-        case .run(let run): run.tool
-        case .chat(let chat, _): chat.tool
-        }
-    }
-
-    var isEnded: Bool { if case .run(let run) = self { !run.isRunning } else { false } }
-
-    var status: CodeRunStatus {
-        switch self {
-        case .run(let run): CodeRunStatus.of(isEnded: !run.isRunning, report: run.terminal.programReport)
-        case .chat(let chat, _): chat.runStatus
-        }
-    }
-
-    func isShown(in code: CodeTabRuns?) -> Bool {
-        switch self {
-        case .run(let run): code?.board.focusedID == run.id && run.showsTerminal
-        case .chat(let chat, _): code?.tab.selectedChatID == chat.id
-        }
-    }
-
-    func show(in tab: ClaudeHistoryTab) {
-        switch self {
-        case .run(let run): tab.focusRun(run.id)
-        case .chat(let chat, _): tab.selectChat(chat.id)
-        }
-    }
-
-    func end(in tab: ClaudeHistoryTab) {
-        switch self {
-        case .run(let run): tab.endRun(run.id)
-        case .chat(let chat, _): tab.endChat(chat.id)
-        }
-    }
+    var directory: String { chat.task?.directory ?? chat.directory }
+    var tool: AgentHistoryTool { chat.tool }
 }

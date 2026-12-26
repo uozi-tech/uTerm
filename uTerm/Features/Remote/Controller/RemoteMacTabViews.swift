@@ -169,31 +169,9 @@ struct RemoteMacPaneContent: View {
         }
     }
 
-    /// Code 右边的终端面板。具体类型（不包 `AnyView`），同本机的 `codeTabTerminal`。
-    @ViewBuilder
-    private func codeTabTerminal(_ terminal: any CodeTabTerminal, background: SwiftUI.Color) -> some View {
-        if let pane = terminal as? RemoteTerminalPane {
-            RemoteTerminalPaneView(pane: pane, background: background)
-        }
-    }
-
-    /// Code：读那台 Mac 上的记录（经远控链路的文件通道），右边的终端接着它上面那个会话。
+    /// Code：读那台 Mac 上的记录（经远控链路的文件通道）。
     private func codeTab(_ code: CodeTabModel) -> some View {
-        CodeTabView(
-            code: code,
-            makeConnection: { model.makeCodeConnection(for: code) },
-            terminal: { terminal, _ in codeTabTerminal(terminal, background: background) },
-            onMoveToTab: model.supportsCodeTabActions ? { runID in model.moveCodeRunToTab(runID) } : nil,
-            onEndRun: { runID in
-                TerminalCloseGuard.requestEndSession(runID, in: code) { ($0 as? RemoteTerminalPane)?.session }
-            })
-        // `remote` 是可选的，键路径写不进去，用只读值 + 关掉时清掉。
-        .alert(code.remote?.failure?.title ?? "",
-               item: Binding(code.remote?.failure, onDismiss: { code.remote?.failure = nil })) { _ in
-            Button("好", role: .cancel) {}
-        } message: { failure in
-            Text(failure.message)
-        }
+        CodeTabView(code: code, makeConnection: { model.makeCodeConnection(for: code) })
     }
 }
 
@@ -297,13 +275,11 @@ struct RemoteMacConnectionNotice: View {
     }
 }
 
-/// 跟着那台 Mac 走：连上就接管它的全部终端，之后它的终端列表、Code 变了就跟着增减、排序；用户在这边拖过标签
-/// 就让那台 Mac 跟着排。窗口是为「继续这个会话」开的，连上之后开那个终端。Code 窗口里只跟着它的 Code。看不见，挂在窗口上。
+/// 跟着那台 Mac 走：连上就接管它的全部终端，之后它的终端列表变了就跟着增减、排序；用户在这边拖过标签
+/// 就让那台 Mac 跟着排。Code 窗口里只跟着它的 Code。看不见，挂在窗口上。
 struct RemoteMacFollower: View {
     let model: RemoteMacWindowModel
     let macID: String
-    /// 「继续这个会话」在那台 Mac 上没开起来的原因。
-    @State private var resumeError: String?
 
     var body: some View {
         let client = model.client
@@ -313,29 +289,10 @@ struct RemoteMacFollower: View {
             .onChange(of: client.state, initial: true) { _, state in
                 guard state == .connected else { return }
                 model.takeOver()
-                guard !model.isCodeWindow else { return }
-                if let pending = ClaudeHistoryResumeRouter.shared.takePendingRemote(macID) {
-                    Task {
-                        do {
-                            try await model.resumeAgentSession(directory: pending.directory, command: pending.command)
-                        } catch {
-                            resumeError = error.localizedDescription
-                        }
-                    }
-                }
             }
             .onChange(of: client.listedSessionIDs) { _, ids in model.follow(ids, order: client.sessions.macTabOrder) }
-            // 那台 Mac 的 Code 变了（会话进出、结束、对上记录、改名）：同一份会话列表也要再对一次。
-            .onChange(of: client.codeTabs) { _, _ in
-                model.follow(client.listedSessionIDs, order: client.sessions.macTabOrder)
-            }
             // 用户拖过标签就马上让那台 Mac 跟着排（只看布局变没变，拖动排序没有单独的回调）。
             .onChange(of: model.layout) { _, _ in model.layoutChanged() }
-            .alert("无法继续这个会话", item: $resumeError) { _ in
-                Button("好", role: .cancel) {}
-            } message: { error in
-                Text(error)
-            }
     }
 }
 

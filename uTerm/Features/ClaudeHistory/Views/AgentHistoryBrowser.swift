@@ -4,11 +4,11 @@ import UAppKitBridge
 import UDesignKit
 import UniformTypeIdentifiers
 
-/// 在 Code 标签页里跑着的会话（`CodeTabModel.runs`）：不另起一块「正在运行」，列表里有它那份记录的就在那份记录平常的
+/// 在 Code 里跑着的会话（`AgentdSession`）：不另起一块「正在运行」，列表里有它那份记录的就在那份记录平常的
 /// 位置（置顶了在「置顶」，否则在它那一组），行上是它此刻的状态（`CodeRunStatus`）；列表里没有记录的（还没对上记录的
 /// 新会话等）放在它那一组的最上面，对不上任何一组的在列表最顶上。规则见 `AgentHistoryRunPlacement`。独立的历史窗口没有。
 struct AgentHistoryRunning {
-    /// 在 Code 标签页里跑着（或已结束、留着画面）的会话，按起来的先后。
+    /// 跑着的会话，按起来的先后。
     let rows: () -> [AgentHistoryRunRow]
     let onSelect: (UUID) -> Void
     /// 行上的操作（右键菜单、悬停的 ×）。nil = 没有（只能点一下回到它）。
@@ -31,12 +31,6 @@ struct AgentHistoryRunChildren {
 struct AgentHistoryRunActions {
     /// 「结束会话」（右键菜单与悬停的 ×）。前台还有程序在跑时先问，由宿主管。
     let end: (UUID) -> Void
-    /// 「查看记录」：有记录的会话右边看它的记录。
-    let showRecord: (UUID) -> Void
-    /// 「返回终端」：右边正看着它的记录时回到它的终端。
-    let showTerminal: (UUID) -> Void
-    /// 「移到新标签页」；nil = 不出这一项。
-    let moveToTab: ((UUID) -> Void)?
 }
 
 /// 一个跑着的会话。列表里有它那份记录的，那一行（在置顶或它那一组里）画成跑着的样子；没有的（还没写出记录的新会话）
@@ -50,12 +44,6 @@ struct AgentHistoryRunRow: Identifiable {
     /// 对上的记录；新会话还没对上为 nil。
     let path: String?
     let status: AgentHistoryRunStatus
-    /// 右边正看着它的记录（右键菜单里是「返回终端」，否则「查看记录」）。
-    var showsRecord = false
-    /// 能切到看它的记录（`CodeTabModel.canShowRecord`）：右键菜单里出不出「查看记录」。
-    var canShowRecord = false
-    /// 在终端里跑（能移到新标签页）。经 `agentd` 跑的没有终端。
-    var hasTerminal = true
     /// 派出的任务：缩进显示，行尾写工具与状态。
     var task: AgentdTask? = nil
 }
@@ -66,12 +54,10 @@ struct AgentHistoryRunStatus {
     let read: @MainActor () -> CodeRunStatus
 }
 
-/// 历史会话的内容：左边会话列表（可拖宽），右边选中会话的对话。独立的历史窗口用它；Code 标签页另摆（`CodeTabView`），
+/// 历史会话的内容：左边会话列表（可拖宽），右边选中会话的对话，只读。独立的历史窗口用它；Code 标签页另摆（`CodeTabView`），
 /// 用的是同样的列表与对话。
 struct AgentHistoryBrowser: View {
     let history: AgentHistoryModel
-    let onResume: (AgentHistorySessionFile) -> Void
-    var newSession: AgentHistoryNewSession? = nil
     var reveal: AgentHistoryReveal? = nil
 
     @Environment(\.scenePhase) private var scenePhase
@@ -84,12 +70,9 @@ struct AgentHistoryBrowser: View {
     static let sidebarRange = 220.0...420.0
     static let minimumDetailWidth = 420.0
 
-    init(history: AgentHistoryModel, onResume: @escaping (AgentHistorySessionFile) -> Void,
-         newSession: AgentHistoryNewSession? = nil, reveal: AgentHistoryReveal? = nil,
+    init(history: AgentHistoryModel, reveal: AgentHistoryReveal? = nil,
          sidebarWidth: Binding<Double>? = nil) {
         self.history = history
-        self.onResume = onResume
-        self.newSession = newSession
         self.reveal = reveal
         externalWidth = sidebarWidth
         _ownWidth = State(initialValue: 300)
@@ -100,7 +83,7 @@ struct AgentHistoryBrowser: View {
             let upper = max(Self.sidebarRange.lowerBound,
                             min(Self.sidebarRange.upperBound, Double(proxy.size.width) - Self.minimumDetailWidth))
             HStack(spacing: 0) {
-                AgentHistorySessionList(history: history, newSession: newSession, reveal: reveal, onResume: onResume)
+                AgentHistorySessionList(history: history, reveal: reveal)
                     .frame(width: min(max(sidebarWidth.wrappedValue, Self.sidebarRange.lowerBound), upper))
                 ColumnResizer(width: sidebarWidth, range: Self.sidebarRange.lowerBound...upper, sign: 1)
                 detail
@@ -115,7 +98,7 @@ struct AgentHistoryBrowser: View {
 
     @ViewBuilder private var detail: some View {
         if history.transcript != nil {
-            AgentHistoryTranscriptStack(history: history, onResume: onResume)
+            AgentHistoryTranscriptStack(history: history)
         } else {
             AgentHistorySelectPrompt(history: history)
         }
@@ -139,9 +122,8 @@ struct AgentHistorySelectPrompt: View {
 /// 选中会话的只读对话：主对话与点进去的一层层子代理记录都挂着，只露出最里面那层（返回上一层时滚动位置、展开的块都还在）。
 struct AgentHistoryTranscriptStack: View {
     let history: AgentHistoryModel
-    let onResume: (AgentHistorySessionFile) -> Void
-    /// 这个会话正在 Code 标签页里跑着：「继续这个会话」的位置换成「返回终端」（`onResume` 回到它的终端）。
-    var isRunning: (AgentHistorySessionFile) -> Bool = { _ in false }
+    /// 「继续这个会话」；nil = 只能看，不出按钮。
+    var onResume: ((AgentHistorySessionFile) -> Void)? = nil
 
     /// 上一次画出来的那几层。换了一份对话、新的第一页还没读回来时接着画它，不先换成「读取中」那一行再换成内容
     ///（本机读第一页只要二三十毫秒，中间那一下看着就是闪）。
@@ -191,9 +173,8 @@ struct AgentHistoryTranscriptStack: View {
                     let isTop = level.path == top
                     AgentTranscriptPane(transcript: level,
                                         metadata: history.metadata[level.file.path],
-                                        canResume: history.resumeCommand(for: level.file) != nil,
-                                        isRunning: level.subagent == nil && isRunning(level.file),
-                                        onResume: { onResume(level.file) },
+                                        canResume: history.resumeDirectory(for: level.file) != nil,
+                                        onResume: onResume.map { resume in { resume(level.file) } },
                                         onBack: level.subagent == nil ? nil : { history.closeSubagent() },
                                         onOpenSubagent: { history.openSubagent($0) },
                                         onJumpToLatest: { history.jumpToLatest() },
@@ -216,9 +197,8 @@ struct AgentTranscriptPane: View {
     let transcript: AgentTranscriptModel
     let metadata: AgentHistorySessionMetadata?
     let canResume: Bool
-    /// 这个会话正在 Code 标签页里跑着：按钮是「返回终端」。
-    var isRunning = false
-    let onResume: () -> Void
+    /// nil = 只能看。
+    var onResume: (() -> Void)? = nil
     /// 子代理的记录：回到上一层。主对话为 nil。
     var onBack: (() -> Void)? = nil
     var onOpenSubagent: (AgentSubagentLink) -> Void = { _ in }
@@ -268,11 +248,7 @@ struct AgentTranscriptPane: View {
             .frame(width: 28, height: 26)
             .help(String(localized: "拷贝"))
             // 子代理的记录只读：不能单独继续。
-            if transcript.subagent == nil, isRunning {
-                UDButton(title: AgentHistoryText.backToTerminal, systemImage: "terminal", action: onResume)
-                    .help(String(localized: "这个会话正在这个标签页里运行，回到它的终端",
-                                 comment: "Code 标签页：看记录时回到正在跑的那个终端"))
-            } else if transcript.subagent == nil {
+            if transcript.subagent == nil, let onResume {
                 // 下面有输入框的直接说就行，不要这个按钮。
                 if !continuesInline(transcript.file) {
                     UDButton(title: String(localized: "继续这个会话"), systemImage: "play.fill", action: onResume)

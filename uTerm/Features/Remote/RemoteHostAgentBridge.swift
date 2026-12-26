@@ -158,7 +158,6 @@ final class RemoteHostAgentBridge: NSObject, RemoteHostAgentLink {
             programStatusChanged: { [weak self] in self?.scheduleSessionsPush() },
             orderChanged: { [weak self] in self?.scheduleSessionsPush() },
             // 标题的节流在远控进程里做（同 63 的其余推送规则），这里只管尽快交过去。
-            codeTabsChanged: { [weak self] in self?.scheduleSessionsPush() },
             consolesChanged: { [weak self] in self?.scheduleSessionsPush() }))
         // 远控关着时不拉起远控进程：没必要让一个空闲的进程常驻。
         if settings.isEnabled { connect() }
@@ -459,7 +458,7 @@ final class RemoteHostAgentBridge: NSObject, RemoteHostAgentLink {
     private func currentSessions() -> RemoteHostAgentSessions {
         RemoteHostAgentSessions(entries: sessions.orderedSessions(), terminalEngine: sessions.terminalEngine,
                                 restored: restored, workspaces: server.localShellOpener.workspaces(),
-                                codeTabs: sessions.codeTabs(), consoles: sessions.consoles(), chats: sessions.chatAttentions())
+                                consoles: sessions.consoles(), chats: sessions.chatAttentions())
     }
 
     private func scheduleSessionsPush(delay: Duration = .zero) {
@@ -575,10 +574,8 @@ final class RemoteHostAgentBridge: NSObject, RemoteHostAgentLink {
         case .arrangeSessions(let order):
             await sessions.requestArrange(order: order)
             return RemoteHostAppReply()
-        case .codeTabAction(let action):
-            let result = await server.codeTabActions.perform(action)
-            if let session = result.session { return RemoteHostAppReply(sessionID: session) }
-            return RemoteHostAppReply(error: result.error ?? String(localized: "Mac 上的 Code 没能完成这个操作"))
+        case .codeTabAction:
+            return RemoteHostAppReply() // 不再有人发，见 `RemoteHostConnection.performCodeTabAction`。
         case .consoleRequest(let request):
             return RemoteHostAppReply(console: await server.consoleActions.perform(request))
         case .agentRequest(let request):

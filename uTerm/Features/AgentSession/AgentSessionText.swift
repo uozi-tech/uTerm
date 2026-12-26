@@ -24,11 +24,17 @@ enum AgentSessionText {
     static var cancelTask: String { String(localized: "取消任务", comment: "Code：停下派出的任务") }
     static var removeTask: String { String(localized: "从列表移除", comment: "Code：任务已经结束，不再显示它") }
 
-    /// 设备上：会话为什么还是开在终端里。
+    /// 跑不了会话、又没有更具体的原因。
+    static var cannotRun: String { String(localized: "这里不能接着聊，只能看记录。", comment: "Code：这台主机跑不了会话") }
+    /// 跑不了会话时给的另一条路：只打开终端，不替用户打命令。
+    static var openTerminal: String { String(localized: "打开终端", comment: "Code：这台主机跑不了会话时的按钮，打开一个普通终端") }
+    static var useTerminal: String { String(localized: "也可以打开终端，自己运行编码工具。", comment: "Code：这台主机跑不了会话时，原因下面的一句") }
+
+    /// 设备上：那台 Mac 为什么跑不了会话。
     static func fallback(_ availability: AgentdRemoteLink.Availability) -> String? {
         switch availability {
         case .unknown, .available: nil
-        case .outdated: String(localized: "这台 Mac 上的 uTerm 版本较旧，会话会在终端里打开。更新后可以直接在这里聊天、审批。",
+        case .outdated: String(localized: "这台 Mac 上的 uTerm 版本较旧，还不能在这里聊天。把它更新到最新版后再试。",
                                comment: "手机或另一台 Mac 上的 Code 新会话页")
         case .unavailable(let reason): reason
         }

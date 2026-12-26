@@ -1,13 +1,16 @@
-# Code 里不进终端的会话（维护者说明）
+# Code 里的会话（维护者说明）
 
 这台 Mac 上的 Claude Code、Codex 会话不经终端：由常驻的执行程序 `agentd` 跑着，uTerm 收结构化的消息，用和历史记录同一套画法显示，
 审批用和 bot 同一张卡片。会话还能把活派给别的会话（另一种工具、另一个模型）。
 
 包里一定带着 `agentd`：没有它构建失败，见「构建」。
 SSH 主机的会话由主机上的 `agentd` 跑，见 [`agent-ssh.md`](agent-ssh.md)。
-Antigravity 要 `agentd` 有 `antigravity` 这项能力（`AgentdHost.runs`），没有就照旧在终端里；派任务、当 bot、接任务要 `antigravityTools`。它没有只读的审批方式。
+Antigravity 要 `agentd` 有 `antigravity` 这项能力（`AgentdHost.runs`），没有就跑不了，新会话页上说明；派任务、当 bot、接任务要 `antigravityTools`。它没有只读的审批方式。
 iPhone 和控制着这台 Mac 的另一台 Mac 用的也是这台 Mac 上的
 `agentd`，见「远程」。
+
+Code 不再把会话跑在终端里，也没有退路和开关：跑不了的写明原因，给一个「打开终端」，开的是普通终端，不替用户打命令
+（`CodeTabModel.openTerminal`、`ClaudeHistoryTab.openTerminal`）。终端里自己敲 `claude`、`codex` 照常。旧版留下的会话见「旧版留在终端里的会话」。
 
 ## 界面
 
@@ -133,12 +136,22 @@ make build UTERM_AGENTD_SOURCE=<agent-core 源码目录>     # 每次构建前�
 
 终端和 `agentd` 各写各的会把同一份记录写岔。
 
-- **从记录续接之前**：先占住（`AgentSessionWriters.claim`），再查：这个 Code 里跑着的终端、从 Code 挪去终端窗口的、
+- **从记录续接之前**：先占住（`AgentSessionWriters.claim`），再查：旧版留在终端里还没退出的、
   Claude Code 自己登记着在跑的（`~/.claude/sessions`，旧版控制台和别的终端 App 里的都在）、命令行里带着这个会话 ID 的
   `claude` / `codex` / `agy` 进程。有一处就不发，给一句说明，字留在输入框里。
-- **在终端里继续之前**（旧版手机请 Mac 继续、重新开始）：在 `agentd` 里的就切到它那里，说一句。
 - **认不出的**：在别的终端 App 里直接敲 `codex` 新开、还没退出的会话（Codex 不登记在跑的会话，命令行里也没有 ID）；
   反过来，用户在别的终端 App 里自己敲命令续接正在跑的会话，uTerm 也拦不住。
+
+## 旧版留在终端里的会话
+
+旧版的 Code 把会话跑在它自己的终端里，由保持进程留着，归属和布局里记着哪些终端是哪个会话（`HeldSessionLayout.codeTabs`、
+iPhone 归档的 `codeTabs`）。升级后：
+
+- 每个都接回成**普通终端标签页**，接的是同一个 shell，一个不丢。程序退出之后关掉即可。
+- 那份归属只读、不再写。哪个终端是哪个会话另记在终端自己身上（`agentRun: CodeRunRecord`，Mac 在保持进程的归属里，iPhone 在归档的
+  `Tab` 里），再重启几次也还记得。
+- 它没退出，Code 里就不能接着那份记录写（`AgentSessionWriters.noteTerminal`，一台主机一份）。退出靠结束标记认；连上之后还会问一次
+  前台进程，停在提示符上就算退出了；问不出来的当它还在跑。
 
 ## 远程
 
@@ -152,8 +165,9 @@ iPhone（配对的 Mac 的 Code 页）和另一台 Mac 的 Code 窗口：看项�
 - **Mac 这头**（`AgentdRelay`）一台设备一条线、一个 `agentd` 连接。门禁同本机终端（「允许打开本机终端」）。只放行会话用得到的方法和
   参数（`mcpServers` 之类能起任意程序的不放），bot 的会话不给也不许动。续接之前由 Mac 查有没有别处正写着，占住之后才转。
   设备 60 秒没来就收掉那条线，会话照旧跑。
-- **新旧混用**：设备先看能力再发。旧的 Mac、没带执行程序的 Mac：照旧请它开终端，新会话页上写明原因。旧的设备请 Mac 继续，照旧开
-  终端；会话正在 `agentd` 里跑着的给不了终端，回一句「更新这台设备」。
+- **新旧混用**：设备先看能力再发。旧的 Mac、没带执行程序的 Mac：只能看记录，新会话页上写明原因，能开终端的给「打开终端」；它的 Code
+  里还在终端里跑着的，接管时就是普通终端。旧的设备：给它空的 63 号消息（它把会话都当普通终端），请 Mac 继续、新开（64）一律回绝，
+  说明要更新这台设备。63–65 只留线格式（`RemoteCodeTabs.swift`）。
 - 手机上 SSH 主机的 Code（直连或经 Mac）见 [`agent-ssh.md`](agent-ssh.md) 的「手机」。App 不在时没有推送；手机不在 Code 页时不连。
 
 ## 历史列表

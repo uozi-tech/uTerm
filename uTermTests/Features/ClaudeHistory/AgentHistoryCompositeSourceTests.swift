@@ -346,39 +346,18 @@ final class AgentHistoryCompositeSourceTests: XCTestCase {
         XCTAssertEqual(model.scope, .project(current), "iOS 照旧落在当前项目上")
     }
 
-    func testResumeAndNewSessionCommandsRouteByTool() async throws {
+    func testResumeAndNewSessionsRouteByTool() async throws {
         let model = AgentHistoryModel(source: AgentHistoryCompositeSource([claude(), codex(startsSessions: false)]),
                                       preferredDirectory: nil, followsCurrentProject: false)
         await model.start()
         await drainMetadata(model)
         let codexFile = try XCTUnwrap(model.visibleFiles.first { $0.tool == .codex })
-        XCTAssertEqual(model.resumeCommand(for: codexFile)?.command, "cd -- '\(shop)' && codex resume x-mid")
+        XCTAssertEqual(model.resumeDirectory(for: codexFile), shop)
         let claudeFile = try XCTUnwrap(model.visibleFiles.first { $0.tool == .claude })
-        XCTAssertEqual(model.resumeCommand(for: claudeFile)?.command, "cd -- '\(shop)' && claude resume c-new")
+        XCTAssertEqual(model.resumeDirectory(for: claudeFile), shop)
 
-        XCTAssertEqual(model.newSessionTools(directory: shop), [.claude], "不能在终端里新开的工具不进可选项")
-        XCTAssertEqual(model.newSessionCommand(tool: .claude, directory: shop), "cd -- '\(shop)' && claude")
+        XCTAssertEqual(model.newSessionTools(directory: shop), [.claude], "不能新开的工具不进可选项")
         XCTAssertEqual(model.newSessionTools(directory: nil), [])
-    }
-
-    // MARK: Claude Code 的新会话命令
-
-    func testClaudeNewSessionCommandQuotesDirectory() {
-        let source = ClaudeHistorySource(provider: MockSFTP(), home: "/h")
-        XCTAssertEqual(source.newSessionCommand(directory: "/home/dev/it's here"), #"cd -- '/home/dev/it'\''s here' && claude"#)
-        XCTAssertNil(source.newSessionCommand(directory: "relative/dir"))
-        XCTAssertNil(source.newSessionCommand(directory: "/tmp/a\nrm -rf ~"))
-    }
-
-    /// 新会话带上定好的会话 ID（`--session-id`）：ID 只收 UUID 的形状，大写的改成小写（记录文件名是小写的）。
-    func testClaudeNewSessionCommandPresetsSessionID() {
-        let source = ClaudeHistorySource(provider: MockSFTP(), home: "/h")
-        let id = "0B7E5A1C-2D3F-4A5B-8C9D-0E1F2A3B4C5D"
-        XCTAssertEqual(source.newSessionCommand(directory: "/srv/shop", sessionID: id),
-                       "cd -- '/srv/shop' && claude --session-id \(id.lowercased())")
-        XCTAssertNil(source.newSessionCommand(directory: "/srv/shop", sessionID: "x; rm -rf ~"), "不是 UUID：不给命令")
-        XCTAssertNil(CodexHistorySource(provider: MockSFTP(), home: "/h")
-            .newSessionCommand(directory: "/srv/shop", sessionID: id), "Codex 收不了：照旧事后对记录")
     }
 
     // MARK: 辅助

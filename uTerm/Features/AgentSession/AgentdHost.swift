@@ -50,7 +50,7 @@ final class AgentdHost {
 
     // MARK: 会话
 
-    /// 这种工具的会话能不能由 `agentd` 跑。Antigravity 是后加的：旧的一份不认，照旧在终端里。
+    /// 这种工具的会话能不能由 `agentd` 跑。Antigravity 是后加的：旧的一份不认。
     func runs(_ tool: AgentHistoryTool) -> Bool {
         switch tool {
         case .claude, .codex: true

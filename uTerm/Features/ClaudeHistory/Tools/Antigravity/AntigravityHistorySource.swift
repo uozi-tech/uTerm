@@ -385,15 +385,14 @@ actor AntigravityHistorySource: AgentHistorySource {
     // MARK: 继续 / 新开
 
     /// 只有命令行（`~/.gemini/antigravity-cli`）写的会话能继续；桌面版的要先在 `agy` 里导入（会复制成新会话），没法直接接上。
-    nonisolated func resumeCommand(sessionID: String, directory: String) -> String? {
-        guard cliState.withLock({ $0.sessionIDs.contains(sessionID.lowercased()) }) else { return nil }
-        return AntigravityResumeCommand.resume(sessionID: sessionID, directory: directory, settings: statusLine.settingsPath)
+    nonisolated func canResume(sessionID: String, directory: String) -> Bool {
+        AgentSessionPlace.isSessionID(sessionID) && AgentSessionPlace.isDirectory(directory)
+            && cliState.withLock { $0.sessionIDs.contains(sessionID.lowercased()) }
     }
 
-    /// 这台主机上用过命令行才给。
-    nonisolated func newSessionCommand(directory: String) -> String? {
-        guard cliState.withLock({ $0.isInstalled }) else { return nil }
-        return AntigravityResumeCommand.newSession(directory: directory, settings: statusLine.settingsPath)
+    /// 这台主机上用过命令行才行。
+    nonisolated func canStartSession(in directory: String) -> Bool {
+        AgentSessionPlace.isDirectory(directory) && cliState.withLock { $0.isInstalled }
     }
 
     // MARK: - 状态栏转接（账号额度、上下文窗口）
@@ -468,21 +467,6 @@ actor AntigravityHistorySource: AgentHistorySource {
     /// 等正在进行的现读结束（测试用）。
     func waitForQuotaProbe() async {
         await quotaProbe?.value
-    }
-}
-
-/// 在终端里接着用 / 新开 `agy`。会话 ID 只收 UUID 的形状，目录按 POSIX shell 的单引号规则引起来（同 `ClaudeResumeCommand`）。
-nonisolated enum AntigravityResumeCommand {
-    /// `settings`：状态栏转接装好了时传给 `--settings` 的文件（`AgentStatusLineBridge`）。
-    static func resume(sessionID: String, directory: String, settings: String? = nil) -> String? {
-        guard ClaudeResumeCommand.isSessionID(sessionID),
-              let quoted = ClaudeResumeCommand.quotedDirectory(directory) else { return nil }
-        return "cd -- \(quoted) && agy\(ClaudeResumeCommand.settingsArgument(settings)) --conversation \(sessionID.lowercased())"
-    }
-
-    static func newSession(directory: String, settings: String? = nil) -> String? {
-        guard let quoted = ClaudeResumeCommand.quotedDirectory(directory) else { return nil }
-        return "cd -- \(quoted) && agy\(ClaudeResumeCommand.settingsArgument(settings))"
     }
 }
 

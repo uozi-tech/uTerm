@@ -112,8 +112,7 @@ final class RemoteHostConnection {
     private var peerTakesTerminalReplay = false
     /// 对端认得 `codeTabs`（老设备收到会当未知消息断开整条连接）。本机也要声明过才推。
     private var peerTakesCodeTabs = false
-    /// 上次发给这台设备的 Code 标签页。没变就不再发：会话列表每推一次都先问一遍。
-    private var sentCodeTabs: [RemoteCodeTabInfo]?
+    private var sentCodeTabs = false
     /// 对端认得控制台（66–68）。本机也要声明过才推、才认请求。
     private var peerTakesConsoles = false
     private var sentConsoles: RemoteConsolesUpdate?
@@ -991,8 +990,7 @@ final class RemoteHostConnection {
 
     func sendSessions() {
         guard subscribedToSessions else { return }
-        // 先于列表：设备收到列表时已经知道哪些会话归 Code 标签页（见 `RemoteMessage.Kind.codeTabs`）。
-        sendCodeTabsIfChanged()
+        sendNoCodeTabs()
         link.send(RemoteMessage(.sessions, payload: RemoteJSON.encode(server.sessionInfos())))
         sendConsolesIfChanged()
     }
@@ -1018,12 +1016,11 @@ final class RemoteHostConnection {
         }
     }
 
-    /// Mac 上的 Code 标签页和上次发给这台设备的不一样就发一份（整份替换）。只发给认得这条消息、订阅了会话列表的设备；
-    /// 会话这边报不出来（远控进程里 App 还没交来过）时一条都不发。
-    func sendCodeTabsIfChanged() {
-        guard subscribedToSessions, peerTakesCodeTabs, let tabs = server.sessions.codeTabs(), tabs != sentCodeTabs else { return }
-        sentCodeTabs = tabs
-        link.send(RemoteMessage(.codeTabs, payload: RemoteJSON.encode(RemoteCodeTabsUpdate(tabs: tabs))))
+    /// 旧版设备等着 Mac 报 Code 里有哪些终端（63）：现在一个都没有，说一次。先于会话列表。
+    private func sendNoCodeTabs() {
+        guard peerTakesCodeTabs, !sentCodeTabs else { return }
+        sentCodeTabs = true
+        link.send(RemoteMessage(.codeTabs, payload: RemoteJSON.encode(RemoteCodeTabsUpdate(tabs: []))))
     }
 
     private func watchSystemStats(_ enabled: Bool) {
@@ -1118,23 +1115,13 @@ final class RemoteHostConnection {
         }
     }
 
-    /// 设备请 Mac 在它的 Code 标签页里做一件事：交给 `codeTabActions`（可能要先开窗口、开 Code 标签页、等列表），
-    /// 把做完的会话 id 或失败原因回过去。等的这几秒里连接照常收发；新会话随后照常出现在 63 / 20 号推送里。
+    /// 旧版设备请 Mac 在 Code 里开终端继续、新开（64）：不做，说明要更新设备。
     private func performCodeTabAction(_ action: RemoteCodeTabAction) {
-        let device = peerName
-        AppLogger.info("远控：\(device) 请求在 Code 标签页里 \(action.action)", category: RemoteLog.category)
-        Task { [weak self] in
-            guard let actor = self?.server.codeTabActions else { return }
-            let result = await actor.perform(action)
-            guard let self, !self.isClosed else { return }
-            if let error = result.error {
-                AppLogger.info("远控：Code 标签页的 \(action.action) 没做成：\(error)", category: RemoteLog.category)
-            }
-            // 回复里的 requestID 以请求为准（落点没带对也不让设备一直等）。
-            let reply = RemoteCodeTabActionResult(requestID: action.requestID, session: result.session,
-                                                  error: result.session == nil ? result.error : nil)
-            self.link.send(RemoteMessage(.codeTabActionResult, payload: RemoteJSON.encode(reply)))
-        }
+        AppLogger.info("远控：\(self.peerName) 请求在 Code 里 \(action.action)，已回绝（旧版设备）", category: RemoteLog.category)
+        let reply = RemoteCodeTabActionResult(requestID: action.requestID, session: nil, error: String(
+            localized: "这台 Mac 上的会话不再在终端里运行。把这台设备上的 uTerm 更新到最新版，就可以在 Code 里接着聊。",
+            comment: "旧版手机请 Mac 继续或新开一个会话"))
+        link.send(RemoteMessage(.codeTabActionResult, payload: RemoteJSON.encode(reply)))
     }
 
     private func sendAttachResult(_ channel: UInt32, _ sessionID: UUID, error: String?, retryable: Bool = false) {

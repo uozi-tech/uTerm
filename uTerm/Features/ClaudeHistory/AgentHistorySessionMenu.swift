@@ -3,8 +3,7 @@ import Foundation
 /// 历史会话列表里一行的菜单（Mac 右键、iOS 长按）有哪几项、按什么顺序。两端同一份。
 ///
 /// 顺序同 Claude Code Desktop：继续、置顶、重命名、拷贝会话名、拷贝会话 ID，隔一条线是删除。
-/// 在 Code 标签页里跑着的那一行没有「继续」「拷贝会话 ID」「删除」，最后是「结束会话」（Mac 上另有「查看记录」
-/// 「移到新标签页」，见 `AgentHistoryRunRowActions`）：跑着的会话不能删，它的记录还在往下写。
+/// 跑着的那一行没有「继续」「拷贝会话 ID」「删除」，最后是「结束会话」：跑着的会话不能删，它的记录还在往下写。
 nonisolated enum AgentHistorySessionMenuItem: Hashable, Sendable {
     case resume
     case pin(isPinned: Bool)

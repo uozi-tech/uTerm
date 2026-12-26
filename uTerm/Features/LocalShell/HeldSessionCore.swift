@@ -272,14 +272,8 @@ nonisolated private final class HolderSessionReceiver: @unchecked Sendable {
 /// 一遍，各份副本可能新旧不一（刚开的会话还没连上、写的那一刻某个 holder 正好没接上），恢复时取 `revision`
 /// 最大的一份。
 ///
-/// Code 窗格也在树里，记成它自己的 id（`CodeTabRecord.id`），它是什么、里面跑着哪些会话记在 `codeTabs`。
-/// 这样旧版读到新版写的布局也不出事：更早的版本不认 `codeTabs`（不认识的键被忽略），树里那个 id 不是它手里的会话，
-/// 照「布局里有、会话没了」丢掉；Code 里跑着的会话不在树里，照「布局里没有的会话」接在后面成普通终端标签页。
-///
-/// Code 是独立窗口之后，Code 窗口写的布局多一个 `windowRole`（`codeWindowRole`），树里只有 Code 窗格。还不认得它的版本
-/// （Code 还是终端窗口里的标签页）照旧读：开成一个只有 Code 标签页的终端窗口，里面的会话一个不少。终端窗口写的布局里
-/// 不再有 `codeTabs`。认得它的版本见 `HeldCodeWindowSplit`：Code 窗口的布局开回 Code 窗口；旧版写的、终端窗口里带着
-/// Code 标签页的布局，Code 拆到那台主机的 Code 窗口，其余照旧回到终端窗口。
+/// 旧版的 Code 把会话跑在终端里，那些会话记在 `codeTabs`（树里只有 Code 窗格自己的 id）。现在只读不写：接回时它们照
+/// 「布局里没有的会话」开成普通终端标签（`agentRun(of:)` 说得出是哪个会话），不结束。
 nonisolated struct HeldSessionLayout: Codable, Equatable, Sendable {
     /// 写下这份布局的时刻（Unix 秒）。
     var revision: Double
@@ -290,20 +284,11 @@ nonisolated struct HeldSessionLayout: Codable, Equatable, Sendable {
     var windowTabs: TerminalTabsSnapshot<UUID>?
     /// 窗口的位置与大小。旧版写的、还没挂上窗口时写的没有。
     var window: HeldWindowFrame? = nil
-    /// 窗口里的 Code 标签页（树里记着它们的 id）。旧版写的没有。
+    /// 旧版 Code 里跑在终端里的会话。只读。
     var codeTabs: [CodeTabRecord]? = nil
     /// 整个窗口标签条的先后：每个标签记它第一个窗格的 id，SSH 与本机的混在一起（终端窗口里两种标签混排，
     /// 各自的 `windowTabs` 只记得自己那几个）。旧版写的、只有一种标签的窗口没有。
     var windowOrder: [UUID]? = nil
-    /// 写下它的是哪种窗口：Code 窗口是 `codeWindowRole`；终端窗口、工作区窗口、旧版写的没有。
-    var windowRole: String? = nil
-
-    /// Code 窗口写的布局（`windowRole`）。
-    static let codeWindowRole = "code"
-
-    /// 是 Code 窗口写的。
-    var isCodeWindow: Bool { windowRole == Self.codeWindowRole }
-
     init(revision: Double, tree: UPaneGroupsSnapshot<UUID>, window: HeldWindowFrame? = nil,
          codeTabs: [CodeTabRecord]? = nil) {
         self.revision = revision
@@ -314,14 +299,13 @@ nonisolated struct HeldSessionLayout: Codable, Equatable, Sendable {
     }
 
     init(revision: Double, tabs: TerminalTabsSnapshot<UUID>, window: HeldWindowFrame? = nil,
-         codeTabs: [CodeTabRecord]? = nil, windowOrder: [UUID]? = nil, windowRole: String? = nil) {
+         codeTabs: [CodeTabRecord]? = nil, windowOrder: [UUID]? = nil) {
         self.revision = revision
         self.tree = tabs.legacyTree
         self.windowTabs = tabs
         self.window = window
         self.codeTabs = codeTabs
         self.windowOrder = windowOrder
-        self.windowRole = windowRole
     }
 
     /// 窗口的标签：新版写的照原样，旧版写的从旧树迁移（每个窗格一个标签）。
@@ -337,7 +321,11 @@ nonisolated struct HeldSessionLayout: Codable, Equatable, Sendable {
         window = try container.decodeIfPresent(HeldWindowFrame.self, forKey: .window)
         codeTabs = try? container.decodeIfPresent([CodeTabRecord].self, forKey: .codeTabs)
         windowOrder = try? container.decodeIfPresent([UUID].self, forKey: .windowOrder)
-        windowRole = try? container.decodeIfPresent(String.self, forKey: .windowRole)
+    }
+
+    /// 旧版 Code 里跑着的这个会话是哪份记录。
+    func agentRun(of session: UUID) -> CodeRunRecord? {
+        codeTabs?.lazy.flatMap(\.runs).first { $0.session == session }
     }
 
     static func newest(_ layouts: some Sequence<HeldSessionLayout?>) -> HeldSessionLayout? {
@@ -390,18 +378,11 @@ extension UPaneGroupsModel {
     /// 按 `ids` 的顺序交给 `append`。只在模型还空着时套用布局，已经有标签的不动它们的位置。
     /// `id` 取标签的会话 id（SSH 终端的标签 id 与会话 id 不是同一个）。
     /// 返回是否套用了布局（模型原本空着）：说明这个窗口就是为接回开的，窗口位置也该照布局还原。
-    ///
-    /// `extras`：布局树里不是会话的标签（Code 标签页，`HeldSessionLayout.codeTabs`），由 `makeExtra` 开回来。
-    /// 模型空着时和会话一样照布局放回原位；模型里已经有标签（工作区窗口的快照先放好了）时放到它在布局里的邻居旁边
-    /// （`insertNearLayoutNeighbors`），不动已有标签的位置和前台。`makeExtra` 返回 nil 的不开。
     @discardableResult
     func adoptHeldSessions(_ ids: [UUID], layout: HeldSessionLayout?, id: (UPaneTab<Payload>) -> UUID?,
-                           make: (UUID) -> UPaneTab<Payload>, append: (UUID) -> Void,
-                           extras: [UUID] = [], makeExtra: (UUID) -> UPaneTab<Payload>? = { _ in nil }) -> Bool {
+                           make: (UUID) -> UPaneTab<Payload>, append: (UUID) -> Void) -> Bool {
         let existing = Set(allTabs.compactMap(id))
         var remaining = ids.filter { !existing.contains($0) }
-        let wantedExtras = Set(extras).subtracting(existing).subtracting(remaining)
-        var remainingExtras = extras.filter { wantedExtras.contains($0) }
         var restoredActive: UUID?
         var applied = false
         if allTabs.isEmpty, let layout {
@@ -409,62 +390,18 @@ extension UPaneGroupsModel {
             var placed: Set<UUID> = []
             restore(layout.tree) { id -> UPaneTab<Payload>? in
                 if wanted.contains(id), placed.insert(id).inserted { return make(id) }
-                if wantedExtras.contains(id), placed.insert(id).inserted { return makeExtra(id) }
                 return nil
             }
             remaining.removeAll { placed.contains($0) }
-            remainingExtras.removeAll { placed.contains($0) }
             restoredActive = activeTab?.id
             applied = true
         }
-        let fronts = groupIDs.compactMap { group in groups[group]?.activeTab.map { (group: group, tab: $0.id) } }
-        let activeGroup = activeGroupID
         for id in remaining { append(id) }
-        var insertedExtra = false
-        for extra in remainingExtras {
-            guard let tab = makeExtra(extra) else { continue }
-            insertNearLayoutNeighbors(tab, layoutID: extra, layout: applied ? nil : layout, id: id)
-            insertedExtra = true
-        }
-        if applied {
-            // 补在后面的会话开进来时会抢成前台，把布局里的前台标签还回去。
-            if !remaining.isEmpty || insertedExtra, let restoredActive, let at = locateTab(restoredActive) {
-                activateTab(groupID: at.groupID, index: at.index)
-            }
-        } else if insertedExtra {
-            // 插进已有标签之间的 Code 标签页不抢前台：各组的前台标签与活动组还回去（活动组最后还）。
-            for front in fronts.filter({ $0.group != activeGroup }) + fronts.filter({ $0.group == activeGroup }) {
-                if let at = locateTab(front.tab) { activateTab(groupID: at.groupID, index: at.index) }
-            }
+        // 补在后面的会话开进来时会抢成前台，把布局里的前台标签还回去。
+        if applied, !remaining.isEmpty, let restoredActive, let at = locateTab(restoredActive) {
+            activateTab(groupID: at.groupID, index: at.index)
         }
         return applied
-    }
-
-    /// 把 `tab` 放到布局里它邻居的旁边：同一组里排在它前面、现在在场的最近一个之后；前面一个都不在场就放在后面
-    /// 最近一个之前；整组都不在场（或者没有布局）就接在活动组末尾。
-    private func insertNearLayoutNeighbors(_ tab: UPaneTab<Payload>, layoutID: UUID, layout: HeldSessionLayout?,
-                                           id: (UPaneTab<Payload>) -> UUID?) {
-        var present: [UUID: UUID] = [:]
-        for existing in allTabs {
-            if let layoutKey = id(existing), present[layoutKey] == nil { present[layoutKey] = existing.id }
-        }
-        let siblings = layout?.tree.groups.first { $0.tabs.contains(layoutID) }?.tabs ?? []
-        let position = siblings.firstIndex(of: layoutID) ?? 0
-        let before = siblings[..<min(position, siblings.count)].reversed().lazy.compactMap { present[$0] }.first
-        let after = siblings.dropFirst(position + 1).lazy.compactMap { present[$0] }.first
-        if let before, let at = locateTab(before) {
-            openTab({ tab }, in: at.groupID)
-            // `openTab` 接在组的末尾；邻居后面还有标签就挪到紧挨着邻居的那一格。
-            if let tabs = groups[at.groupID]?.tabs, let index = tabs.firstIndex(where: { $0.id == before }),
-               index + 1 < tabs.count, tabs[index + 1].id != tab.id {
-                reorderTab(tab.id, before: tabs[index + 1].id)
-            }
-        } else if let after, let at = locateTab(after) {
-            openTab({ tab }, in: at.groupID)
-            reorderTab(tab.id, before: after)
-        } else {
-            openTab({ tab }, in: nil)
-        }
     }
 }
 
@@ -497,46 +434,28 @@ extension TerminalTabsModel {
     }
 
     /// 接回上次留下的会话（同 `UPaneGroupsModel.adoptHeldSessions` 的约定）：模型空着时照布局放回标签与分屏，
-    /// 布局里没有的会话交给 `append`（各开一个标签），Code 标签页（`extras`）由 `makeExtra` 开回来。
-    /// 模型里已经有标签时，补进来的 Code 标签页开在布局里排在它前面、现在在场的那个会话所在的标签后面，不抢当前标签。
+    /// 布局里没有的会话交给 `append`（各开一个标签），不抢当前标签。
     /// 返回是否套用了布局（模型原本空着）。
     @discardableResult
     func adoptHeldSessions(_ ids: [UUID], layout: HeldSessionLayout?, id: (UPaneTab<Payload>) -> UUID?,
-                           make: (UUID) -> UPaneTab<Payload>, append: (UUID) -> Void,
-                           extras: [UUID] = [], makeExtra: (UUID) -> UPaneTab<Payload>? = { _ in nil }) -> Bool {
+                           make: (UUID) -> UPaneTab<Payload>, append: (UUID) -> Void) -> Bool {
         let existing = Set(panes.compactMap(id))
         var remaining = ids.filter { !existing.contains($0) }
-        let wantedExtras = Set(extras).subtracting(existing).subtracting(remaining)
-        var remainingExtras = extras.filter { wantedExtras.contains($0) }
         var applied = false
         if isEmpty, let layout {
             let wanted = Set(remaining)
             var placed: Set<UUID> = []
             restore(layout.tabs) { id -> UPaneTab<Payload>? in
                 if wanted.contains(id), placed.insert(id).inserted { return make(id) }
-                if wantedExtras.contains(id), placed.insert(id).inserted { return makeExtra(id) }
                 return nil
             }
             remaining.removeAll { placed.contains($0) }
-            remainingExtras.removeAll { placed.contains($0) }
             applied = true
         }
         let active = strip.activeID
         for id in remaining { append(id) }
-        let order = layout?.tabs.paneOrder ?? []
-        for extra in remainingExtras {
-            guard let tab = makeExtra(extra) else { continue }
-            var present: [UUID: UUID] = [:]
-            for pane in panes {
-                if let key = id(pane), present[key] == nil { present[key] = pane.id }
-            }
-            let position = order.firstIndex(of: extra) ?? 0
-            let before = order[..<min(position, order.count)].reversed().first { present[$0] != nil }
-                .flatMap { present[$0] }
-            openPane(tab, after: before.flatMap { tabID(ofPane: $0) } ?? tabs.last?.id)
-        }
         // 补进来的标签不抢前台：布局里（或原来）的当前标签还回去。
-        if let active, !remaining.isEmpty || !remainingExtras.isEmpty { strip.activeID = active }
+        if let active, !remaining.isEmpty { strip.activeID = active }
         return applied
     }
 }
@@ -569,8 +488,6 @@ final class HeldLayoutWriter {
     /// 此刻的标签与分屏（标签记成会话 id）。返回 nil = 模型已经没了，不再写。观察时读它。
     private let tabs: @MainActor () -> TerminalTabsSnapshot<UUID>?
     private let write: @MainActor (HeldSessionLayout) -> Void
-    /// 窗口里的 Code 此刻的样子（跑着哪些会话、看着哪一个）。它们变了也要重写：观察时一并读。
-    private let codeTabs: @MainActor () -> [CodeTabRecord]
     private var pending: Task<Void, Never>?
     /// 布局变了、还没写。变化的那一刻就记下（观察回调里同步），不等攒批任务排上：⌘Q 可能就在下一刻。
     private var isDirty = false
@@ -584,38 +501,26 @@ final class HeldLayoutWriter {
             changed()
         }
     }
-    /// 窗口的角色（`HeldSessionLayout.windowRole`）。Code 窗口建好时给。
-    var windowRole: String? {
-        didSet {
-            guard windowRole != oldValue else { return }
-            isDirty = true
-            changed()
-        }
-    }
-
     /// `id` 返回 nil 的窗格（文件预览）不进布局。
     convenience init<Payload>(tabs model: TerminalTabsModel<Payload>, delay: Duration = .milliseconds(300),
                               id: @escaping (UPaneTab<Payload>) -> UUID?,
-                              codeTabs: @escaping @MainActor () -> [CodeTabRecord] = { [] },
                               write: @escaping @MainActor (HeldSessionLayout) -> Void) {
-        self.init(delay: delay, tabs: { [weak model] in model?.snapshot(id) }, codeTabs: codeTabs, write: write)
+        self.init(delay: delay, tabs: { [weak model] in model?.snapshot(id) }, write: write)
     }
 
     /// 旧的编辑组树（还没换成标签条的窗口）：写成每个窗格一个标签。
     convenience init<Payload>(groups: UPaneGroupsModel<Payload>, delay: Duration = .milliseconds(300),
                               id: @escaping (UPaneTab<Payload>) -> UUID?,
-                              codeTabs: @escaping @MainActor () -> [CodeTabRecord] = { [] },
                               write: @escaping @MainActor (HeldSessionLayout) -> Void) {
         self.init(delay: delay, tabs: { [weak groups] in
             groups.map { TerminalTabsSnapshot(legacy: $0.snapshot(id)) }
-        }, codeTabs: codeTabs, write: write)
+        }, write: write)
     }
 
     init(delay: Duration, tabs: @escaping @MainActor () -> TerminalTabsSnapshot<UUID>?,
-         codeTabs: @escaping @MainActor () -> [CodeTabRecord], write: @escaping @MainActor (HeldSessionLayout) -> Void) {
+         write: @escaping @MainActor (HeldSessionLayout) -> Void) {
         self.delay = delay
         self.tabs = tabs
-        self.codeTabs = codeTabs
         self.write = write
         observe()
         HeldLayoutWriters.add(self) { [weak self] in self?.flushPending() }
@@ -654,17 +559,14 @@ final class HeldLayoutWriter {
         pending = nil
         isDirty = false
         guard !isStopped, let tabs = tabs() else { return }
-        let codeTabs = codeTabs()
         write(HeldSessionLayout(revision: Date().timeIntervalSince1970, tabs: tabs, window: window,
-                                codeTabs: codeTabs.isEmpty ? nil : codeTabs, windowOrder: windowOrder?(),
-                                windowRole: windowRole))
+                                windowOrder: windowOrder?()))
     }
 
     private func observe() {
         guard !isStopped else { return }
         withObservationTracking {
             _ = tabs()
-            _ = codeTabs()
             _ = windowOrder?()
         } onChange: { [weak self] in
             // 布局模型只在主线程上改，回调同步跑在改它的那一刻。

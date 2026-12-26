@@ -138,7 +138,7 @@ final class MobileConsoleScrollTests: XCTestCase {
         tab.consoleChats[console] = chat(items(count), delay: .milliseconds(300))
 
         let (window, host) = MobileProbeWindow.make(size: CGSize(width: width, height: 760), rootView: AnyView(
-            ClaudeHistorySessionBody(tab: tab, onRun: { _, _ in })
+            ClaudeHistorySessionBody(tab: tab)
                 // 探针窗口所在的场景不算前台；App 里露着的标签页是前台。
                 .environment(\.scenePhase, .active)))
         defer { window.isHidden = true }

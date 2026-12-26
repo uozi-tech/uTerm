@@ -56,7 +56,7 @@ final class AgentHistoryRunPriorityTests: XCTestCase {
         let placement = AgentHistoryRunPlacement(runs: runs, path: \.path, directory: { _ in "/srv/none" },
                                                  tool: { _ in .claude }, groups: groups)
 
-        let ordered = AgentHistoryListing.liftingNewRuns(groups, placement: placement, status: \.status)
+        let ordered = AgentHistoryListing.liftingNewRuns(groups, placement: placement)
 
         XCTAssertEqual(ordered.map { [$0.id] + $0.files.map(\.sessionID) },
                        [[AgentHistoryGroup.pinnedID, "p1", "p2"], ["shop", "s1", "s2", "s3"], ["infra", "i1", "i2"]])
@@ -69,19 +69,9 @@ final class AgentHistoryRunPriorityTests: XCTestCase {
         let pinned = AgentHistoryGroup(id: AgentHistoryGroup.pinnedID, kind: .pinned, files: [file("p1", "shop")])
         let placement = AgentHistoryRunPlacement(runs: [Run(path: nil)], path: \.path, directory: { _ in "/srv/infra" },
                                                  tool: { _ in .claude }, groups: [pinned, shop, infra, blog])
-        XCTAssertEqual(AgentHistoryListing.liftingNewRuns([pinned, shop, infra, blog], placement: placement,
-                                                          status: \.status).map(\.id),
+        XCTAssertEqual(AgentHistoryListing.liftingNewRuns([pinned, shop, infra, blog], placement: placement).map(\.id),
                        [AgentHistoryGroup.pinnedID, "infra", "shop", "blog"],
                        "还没对上记录的新会话刚开，比哪份记录都新：它那一组排前面（「置顶」照旧最上面）")
     }
 
-    func testEndedNewSessionDoesNotLiftItsGroup() {
-        let shop = group("shop", [file("s1", "shop")])
-        let infra = group("infra", [file("i1", "infra")])
-        let placement = AgentHistoryRunPlacement(runs: [Run(path: nil, status: .ended)], path: \.path,
-                                                 directory: { _ in "/srv/infra" }, tool: { _ in .claude },
-                                                 groups: [shop, infra])
-        XCTAssertEqual(AgentHistoryListing.liftingNewRuns([shop, infra], placement: placement, status: \.status).map(\.id),
-                       ["shop", "infra"], "已结束、留着画面的不往前挪")
-    }
 }

@@ -672,91 +672,30 @@ final class StyleGalleryTests: XCTestCase {
         }
     }
 
-    /// Code 页里继续聊天：右边（窄屏是详情那一层）是活终端（假传输喂一段写好的输出），跑着两个（一个继续的 Codex 会话，
-    /// 列表里它那一行（在它那一组里）标着此刻的状态；一个还没有记录的新会话，在列表最顶上）；同一个会话切到「记录」；
-    /// 列表顶上「置顶」一组（跑着的那个也置顶了：在「置顶」里，不在别处）；连接中的样子。
-    func testCodeTabRuns() async throws {
+    /// Code 列表顶上「置顶」一组：组里混着两种工具，行上写工具名。
+    func testCodePinned() async throws {
         defer { MobileProbeWindow.closeAll() }
         let c = try MobileFixtures.modelContainer(seed: .smoke)
         let host = try XCTUnwrap(MobileFixtures.firstServer(in: c))
-        let relay = HostKeyChallengeRelay()
         let suite = "StyleGalleryTests.codeTab"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { UserDefaults().removePersistentDomain(forName: suite) }
-        let output = [
-            "\u{1B}[2m% codex resume x-tests\u{1B}[0m",
-            "",
-            "\u{1B}[1m>_ Codex\u{1B}[0m  \u{1B}[2m(resumed · ~/projects/shop-api)\u{1B}[0m",
-            "",
-            "\u{1B}[36m›\u{1B}[0m 给订单服务补上集成测试：下单、取消、退款各两条。",
-            "",
-            "\u{1B}[32m•\u{1B}[0m Ran \u{1B}[1mgo test ./internal/order/...\u{1B}[0m",
-            "  \u{1B}[2m└ ok   shop-api/internal/order  1.42s\u{1B}[0m",
-            "",
-            "\u{1B}[32m•\u{1B}[0m 补了 6 个用例，全部通过。",
-            "",
-            "\u{1B}[36m›\u{1B}[0m 再看看退款的边界情况",
-            "",
-            "\u{1B}[33m•\u{1B}[0m Working (12s • esc to interrupt)",
-        ].joined(separator: "\r\n")
-            // 程序经 OSC 7501 报「运行中」：侧栏里它那一行上写着（同 Codex 在干活时报的）。
-            + "\u{1B}]7501;state=working:app=codex\u{1B}\\"
-
-        func mount(_ workspace: MobileWorkspace) -> some View {
-            codeShell(workspace, container: c, relay: relay, defaults: defaults)
-        }
-
-        /// Code 页上的一台主机，继续了 Codex 那个会话、又开了一个新会话；`connectsSlowly` 时继续的那个停在连接中。
-        func codeTab(connectsSlowly: Bool = false) async throws -> (MobileWorkspace, ClaudeHistoryTab, UUID) {
+        for device in Self.devices where ["iphone", "ipad", "duo-split", "duo-unfolded"].contains(device.name) {
             let workspace = MobileWorkspace()
             let tab = workspace.openHistory(MobileAgentHistoryFixture.tab(host: host, source: MobileAgentHistoryFixture.source()))
-            var script = MobileFakeTerminalScript.transcript(output)
-            if connectsSlowly { script.connectLatency = .seconds(60) }
-            tab.runTerminalFactory = { MobileFakeTerminal.tab(host: $0, script).0 }
             _ = await MobileFakeClaudeHistory.settle(tab)
             let model = try XCTUnwrap(tab.connection.history)
-            tab.startNewInPlace(tool: .claude, command: "cd -- '\(MobileAgentHistoryFixture.shop)' && claude",
-                                directory: MobileAgentHistoryFixture.shop, container: c, relay: relay)
-            let file = try XCTUnwrap(model.visibleFiles.first { $0.tool == .codex })
-            tab.select(file)
-            let plan = try XCTUnwrap(model.resumeCommand(for: file))
-            tab.resumeInPlace(file, command: plan.command, directory: plan.directory, container: c, relay: relay)
-            let run = try XCTUnwrap(tab.runs.focused)
-            for each in tab.runs.runs where !(connectsSlowly && each.id == run.id) {
-                _ = await MobileFakeTerminal.waitUntilConnected(each.terminal.controller)
+            let pins = AgentHistoryPins(host: .server(host.id), defaults: defaults)
+            model.pins = pins
+            for id in ["x-tests", "x-cert", "c-nginx"] {
+                if let file = model.files.first(where: { $0.sessionID == id }) { pins.pin(AgentHistoryPinKey(file)) }
             }
-            return (workspace, tab, run.id)
-        }
-
-        let shots = Self.devices.filter { ["iphone", "ipad", "duo-split", "duo-unfolded"].contains($0.name) }
-        for device in shots {
-            let (live, liveTab, runID) = try await codeTab()
-            try await shoot("code-run-terminal", on: device, settle: .milliseconds(1200)) { mount(live) }
-            liveTab.setShowsTerminal(runID, false)
-            _ = await MobileFakeTerminal.waitUntil { liveTab.connection.history?.transcript?.reachedStart == true }
-            try await shoot("code-run-record", on: device, settle: .milliseconds(900)) { mount(live) }
-            // 窄屏回到列表：还没对上记录的新会话在最顶上一行，继续着的那个在它那一组里自己那一行上标着状态。
-            liveTab.backToList()
-            try await shoot("code-run-list", on: device, settle: .milliseconds(600)) { mount(live) }
-            // 置顶两个（Codex、Claude Code 各一）再加上跑着的那个：最上面一组「置顶」，跑着的那个就在里面（行上标着状态，
-            // 不在别处）；组里混着两种工具，行上写工具名。
-            if let model = liveTab.connection.history {
-                let pins = AgentHistoryPins(host: .server(host.id), defaults: defaults)
-                model.pins = pins
-                let runningPath = liveTab.runs.run(id: runID)?.sessionPath
-                if let file = model.files.first(where: { $0.path == runningPath }) { pins.pin(AgentHistoryPinKey(file)) }
-                for id in ["x-cert", "c-nginx"] {
-                    if let file = model.files.first(where: { $0.sessionID == id }) { pins.pin(AgentHistoryPinKey(file)) }
-                }
-                _ = await MobileFakeTerminal.waitUntil { model.pinnedFiles.count == 3 }
+            _ = await MobileFakeTerminal.waitUntil { model.pinnedFiles.count == 3 }
+            try await shoot("code-pinned", on: device, settle: .milliseconds(600)) {
+                codeShell(workspace, container: c, relay: HostKeyChallengeRelay(), defaults: defaults)
             }
-            try await shoot("code-run-pinned", on: device, settle: .milliseconds(600)) { mount(live) }
             defaults.removeObject(forKey: DefaultsKey.agentHistoryPinnedSessions)
-            liveTab.close()
-
-            let (slow, slowTab, _) = try await codeTab(connectsSlowly: true)
-            try await shoot("code-run-connecting", on: device, settle: .milliseconds(900)) { mount(slow) }
-            slowTab.close()
+            tab.close()
         }
     }
 

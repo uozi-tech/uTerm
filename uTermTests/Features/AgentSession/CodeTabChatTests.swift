@@ -4,12 +4,8 @@ import XCTest
 /// Code 标签页里经 `agentd` 跑的会话：新开、从记录直接续接、同一个会话只有一边在写、派出的任务放在哪、跑过的照样列出来。
 @MainActor
 final class CodeTabChatTests: XCTestCase {
-    private final class FakeTerminal: CodeTabTerminal {
-        let id = UUID()
-        var codeCommandHasEnded = false
-        func runCodeCommand(_ command: String) {}
-        func dispose() {}
-    }
+    /// 旧版 Code 留下、接回成普通终端的会话。
+    private final class OldTerminal: AgentTerminalActivity { var agentHasExited = false }
 
     private static let shop = "/srv/shop"
     private let agentd = FakeAgentd()
@@ -21,7 +17,6 @@ final class CodeTabChatTests: XCTestCase {
         return host
     }()
     private var isOpenInProcess = false
-    private var terminals: [FakeTerminal] = []
     private var defaults: UserDefaults!
     private var suite = ""
 
@@ -41,10 +36,7 @@ final class CodeTabChatTests: XCTestCase {
         let history = AgentHistoryModel(source: AgentHistoryFakeSource(tool: .claude, sessions: sessions),
                                         preferredDirectory: Self.shop, followsCurrentProject: false)
         await history.start()
-        let code = CodeTabModel(hostName: "mac", directory: Self.shop) { [unowned self] _ in
-            terminals.append(FakeTerminal())
-            return terminals.last
-        }
+        let code = CodeTabModel(hostName: "mac", directory: Self.shop)
         if chat {
             code.chatHost = CodeTabChatHost(isAvailable: { [unowned self] in isBundled }, host: host,
                                             isOpenInProcess: { [unowned self] _ in isOpenInProcess }, defaults: defaults)
@@ -62,16 +54,21 @@ final class CodeTabChatTests: XCTestCase {
         await code.continueRecord(file, prompt: prompt, options: .init())
     }
 
-    /// 包里没带执行程序、SSH 主机：照旧在终端里跑。
-    func testFallsBackToTheTerminalWhereUnsupported() async throws {
+    /// 跑不了会话的主机：什么都不开、不替用户开终端，说明原因。
+    func testSaysWhyWhereUnsupported() async throws {
         let (code, history) = await makeCode([session("a")])
+        var terminals = 0
+        code.openTerminal = { _ in terminals += 1 }
         isBundled = false
         let a = try file(history, "a")
         XCTAssertFalse(code.canChat(with: .claude))
         XCTAssertFalse(code.continuesInline(a))
-        XCTAssertNotNil(code.resume(a))
-        XCTAssertNotNil(code.startNewSession(tool: .claude, in: Self.shop))
-        XCTAssertEqual(terminals.count, 2)
+        code.resume(a)
+        XCTAssertEqual(code.detail, .transcript, "记录照样看")
+        XCTAssertNotNil(code.notice)
+        code.startNewSession(tool: .claude, in: Self.shop)
+        XCTAssertTrue(code.chats.isEmpty)
+        XCTAssertEqual(terminals, 0)
         XCTAssertEqual(agentd.connections, 0)
         let (ssh, _) = await makeCode([session("a")], chat: false)
         XCTAssertFalse(ssh.canChat(with: .claude))
@@ -79,12 +76,11 @@ final class CodeTabChatTests: XCTestCase {
         XCTAssertFalse(code.canChat(with: .antigravity), "还没连上，不知道 `agentd` 认不认它")
     }
 
-    /// Antigravity：`agentd` 认得才不进终端；不能派任务。旧的一份照旧在终端里。
+    /// Antigravity：`agentd` 认得才能跑；不能派任务。旧的一份跑不了。
     func testAntigravityNeedsAnAgentdThatKnowsIt() async throws {
         let (code, _) = await makeCode([])
         await code.connectChats()
-        XCTAssertNil(code.startNewSession(tool: .antigravity, in: Self.shop))
-        XCTAssertTrue(terminals.isEmpty)
+        code.startNewSession(tool: .antigravity, in: Self.shop)
         let chat = try XCTUnwrap(code.chats.first)
         XCTAssertTrue(chat.send("你好"))
         await waitFor("发话") { self.agentd.methods.contains("turn.send") }
@@ -99,13 +95,11 @@ final class CodeTabChatTests: XCTestCase {
         XCTAssertTrue(code.canChat(with: .claude))
     }
 
-    func testNewSessionNeedsNoTerminal() async throws {
+    func testBlankSessionIsDropped() async throws {
         let (code, _) = await makeCode([session("a")])
-        XCTAssertNil(code.startNewSession(tool: .claude, in: Self.shop))
-        XCTAssertTrue(terminals.isEmpty)
+        code.startNewSession(tool: .claude, in: Self.shop)
         let chat = try XCTUnwrap(code.chats.first)
         XCTAssertEqual(code.detail, .chat(chat.id))
-        XCTAssertEqual(code.closeShortcut, .closeTab, "会话不随标签页结束")
 
         // 什么都没说就离开：不留着。打了字的留着。
         code.showNewSessionPage()
@@ -137,8 +131,8 @@ final class CodeTabChatTests: XCTestCase {
     func testTypingUnderARecordContinuesIt() async throws {
         let (code, history) = await makeCode([session("a")])
         let a = try file(history, "a")
-        XCTAssertNil(code.resume(a), "「继续」只是打开它的记录")
-        XCTAssertEqual(code.detail, .transcript)
+        code.resume(a)
+        XCTAssertEqual(code.detail, .transcript, "「继续」只是打开它的记录")
         XCTAssertTrue(code.continuesInline(a))
         let sent = await say(code, a)
         XCTAssertTrue(sent)
@@ -153,48 +147,31 @@ final class CodeTabChatTests: XCTestCase {
         XCTAssertNil(writers.chat(holding: .init(tool: .claude, sessionID: "a")))
     }
 
-    func testRunningSessionBlocksTheTerminal() async throws {
+    func testRunningSessionIsNotOpenedTwice() async throws {
         let (code, history) = await makeCode([session("a")])
         let a = try file(history, "a")
         _ = await say(code, a)
         let chat = try XCTUnwrap(code.chats.first)
         history.select(a)
         code.historySelectionChanged()
-        XCTAssertNil(code.resume(path: nil, tool: .claude, sessionID: "A", directory: Self.shop), "手机请 Mac 继续也不行，ID 不分大小写")
+        code.resume(a)
         XCTAssertEqual(code.detail, .chat(chat.id), "切到它那里")
-        XCTAssertEqual(code.notice, AgentSessionText.busyElsewhere)
-        XCTAssertTrue(terminals.isEmpty)
         let again = await say(code, a, "再说一句")
         XCTAssertFalse(again, "上一轮没完，字留着")
         XCTAssertEqual(code.chats.count, 1, "不开第二个")
     }
 
-    /// 手机请 Mac 继续：它要接着看那个终端，仍在终端里跑。
-    func testDevicesStillContinueInTheTerminal() async throws {
-        let (code, history) = await makeCode([session("a")])
-        let a = try file(history, "a")
-        XCTAssertNotNil(code.resume(path: a.path, tool: .claude, sessionID: "a", directory: Self.shop))
-        XCTAssertEqual(terminals.count, 1)
-        XCTAssertFalse(code.continuesInline(a), "终端里正跑着，记录下面没有输入框")
-    }
-
+    /// 旧版 Code 留下的终端里，或者别的终端 App 里，它还开着：不能再接着同一份记录写。退出之后就可以。
     func testTerminalBlocksTheSession() async throws {
         let (code, history) = await makeCode([session("a")])
         let a = try file(history, "a")
-        let run = try XCTUnwrap(code.resume(path: a.path, tool: .claude, sessionID: "a", directory: Self.shop))
+        let terminal = OldTerminal()
+        writers.noteTerminal(terminal, writing: .init(tool: .claude, sessionID: "a"))
         var sent = await say(code, a)
         XCTAssertFalse(sent)
         XCTAssertEqual(code.notice, AgentSessionText.busyInTerminal)
 
-        // 挪去终端窗口：这里看不到它了，但它还在写。
-        code.notice = nil
-        let terminal = try XCTUnwrap(code.detach(run.id) as? FakeTerminal)
-        sent = await say(code, a)
-        XCTAssertFalse(sent)
-        XCTAssertNotNil(code.notice)
-
-        // 退出了，但别的终端 App 里还开着。
-        terminal.codeCommandHasEnded = true
+        terminal.agentHasExited = true
         isOpenInProcess = true
         code.notice = nil
         sent = await say(code, a)

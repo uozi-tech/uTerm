@@ -10,18 +10,17 @@ final class CodeRunGroupMarkTests: XCTestCase {
 
     func test_no_running_session_draws_no_mark() {
         XCTAssertNil(CodeRunGroupMark([]))
-        XCTAssertNil(CodeRunGroupMark([.ended, .ended]), "只剩已结束、留着画面的：不算在跑")
     }
 
     func test_unreported_sessions_draw_a_grey_mark() {
-        let mark = CodeRunGroupMark([.unreported, .ended, .unreported])
+        let mark = CodeRunGroupMark([.unreported, .unreported])
         XCTAssertEqual(mark?.running, 2)
         XCTAssertEqual(mark?.status, .unreported)
     }
 
     func test_most_urgent_status_wins() {
         let mark = CodeRunGroupMark([program(.idle), .unreported, program(.working), program(.blocked, kind: .permission),
-                                     program(.error), .ended])
+                                     program(.error)])
         XCTAssertEqual(mark?.running, 5)
         XCTAssertEqual(mark?.status, program(.blocked, kind: .permission))
 

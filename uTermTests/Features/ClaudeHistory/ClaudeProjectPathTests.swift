@@ -62,33 +62,21 @@ final class ClaudeProjectPathTests: XCTestCase {
     }
 }
 
-final class ClaudeResumeCommandTests: XCTestCase {
-    func testBuildsQuotedCommand() {
-        XCTAssertEqual(ClaudeResumeCommand.make(sessionID: ClaudeFixture.sessionID, directory: "/home/user/demo"),
-                       "cd -- '/home/user/demo' && claude --resume \(ClaudeFixture.sessionID)")
-    }
-
-    func testLowercasesSessionID() {
-        let upper = ClaudeFixture.sessionID.uppercased()
-        XCTAssertEqual(ClaudeResumeCommand.make(sessionID: upper, directory: "/a"),
-                       "cd -- '/a' && claude --resume \(ClaudeFixture.sessionID)")
-    }
-
-    func testQuotesSingleQuotesAndShellMetacharacters() {
-        XCTAssertEqual(ClaudeResumeCommand.make(sessionID: ClaudeFixture.sessionID, directory: "/a/it's $(x) `y`"),
-                       #"cd -- '/a/it'\''s $(x) `y`' && claude --resume "# + ClaudeFixture.sessionID)
-    }
-
-    func testRejectsNonUUIDSessionIDs() {
+/// 接着聊、新开之前核对会话 ID 与目录的样子。
+final class AgentSessionPlaceTests: XCTestCase {
+    func testSessionIDs() {
+        XCTAssertTrue(AgentSessionPlace.isSessionID(ClaudeFixture.sessionID))
+        XCTAssertTrue(AgentSessionPlace.isSessionID(ClaudeFixture.sessionID.uppercased()))
         for bad in ["", "abc", "0b0e5f3a-1c2d-4e5f-8a9b-0c1d2e3f4a5b; rm -rf ~", "0b0e5f3a1c2d4e5f8a9b0c1d2e3f4a5b",
                     "zzzzzzzz-1c2d-4e5f-8a9b-0c1d2e3f4a5b", "0b0e5f3a-1c2d-4e5f-8a9b-0c1d2e3f4a5b\n"] {
-            XCTAssertNil(ClaudeResumeCommand.make(sessionID: bad, directory: "/a"), bad)
+            XCTAssertFalse(AgentSessionPlace.isSessionID(bad), bad)
         }
     }
 
-    func testRejectsRelativeOrMultilineDirectories() {
-        XCTAssertNil(ClaudeResumeCommand.make(sessionID: ClaudeFixture.sessionID, directory: "relative"))
-        XCTAssertNil(ClaudeResumeCommand.make(sessionID: ClaudeFixture.sessionID, directory: "/a\nrm -rf ~"))
-        XCTAssertNil(ClaudeResumeCommand.make(sessionID: ClaudeFixture.sessionID, directory: "/a\u{1B}]0;x\u{07}"))
+    func testDirectories() {
+        XCTAssertTrue(AgentSessionPlace.isDirectory("/a/it's $(x) `y`"))
+        for bad in ["", "relative", "/a\nrm -rf ~", "/a\u{1B}]0;x\u{07}", "/a\u{7F}"] {
+            XCTAssertFalse(AgentSessionPlace.isDirectory(bad), bad)
+        }
     }
 }

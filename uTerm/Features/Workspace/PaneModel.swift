@@ -23,6 +23,8 @@ final class PaneModel: Identifiable {
     @ObservationIgnored private let sessionOrder: Double
     /// 所在窗口最近一次的布局，跟归属一起存进 holder：重启后按它放回标签的位置与分屏。
     @ObservationIgnored private var layout: HeldSessionLayout?
+    /// 旧版 Code 在这个终端里跑着的会话（`trackAgent`）。
+    @ObservationIgnored private(set) var agentRun: CodeRunRecord?
 
     /// 跨窗口会话注册的凭条（CLI 的 `terminals` / `terminal-read` / `terminal-send`）。
     /// 由 `WorkspaceModel.attachSessionRegistry` 在窗口视图注入注册表后 stamp；
@@ -50,8 +52,7 @@ final class PaneModel: Identifiable {
         }
     }
 
-    /// 是终端标签（不是文件、不是 Code 标签页）。只有它连主机、登记；保持进程的布局里记的是它的会话 id
-    ///（Code 标签页记它自己的 id，见 `WorkspaceModel.layoutTabID`）。
+    /// 是终端标签（不是文件、不是 Code 标签页）。只有它连主机、登记；保持进程的布局里记的是它的会话 id。
     var isTerminal: Bool { fileBuffer == nil && codeTab == nil }
 
     /// 按连接状态同步跨窗口注册表：`.connected` 登记，其余一律注销。
@@ -192,7 +193,7 @@ final class PaneModel: Identifiable {
         guard let registrar else { return nil }
         return SSHSessionAttributes(
             windowID: registrar.windowID, windowKind: registrar.windowKind, serverID: serverProfileID,
-            title: tabTitle ?? title ?? "", order: sessionOrder, layout: layout)
+            title: tabTitle ?? title ?? "", order: sessionOrder, layout: layout, agentRun: agentRun)
     }
 
     /// 窗口布局变了。已经交给 holder 的会话立刻改写归属；还没建连的等 `makeHeldBackend` 时一起带上。
@@ -239,13 +240,13 @@ final class PaneModel: Identifiable {
     }
 }
 
-/// Code 标签页里跑着会话的终端就是一个不在标签树里的 `PaneModel`（见 `WorkspaceModel.makeCodeRun`）。
-extension PaneModel: CodeTabTerminal {
-    func runCodeCommand(_ command: String) { session.startCodeCommand(command) }
-    var codeCommandHasEnded: Bool { session.codeCommandHasEnded }
-    var codeCommandMarker: String? { session.codeCommandMarker }
-    var codeProgramStatus: ProgramStatusRecord? { session.programReport }
-    func restoreCodeCommand(marker: String?, startedAt: Date) {
-        session.restoreCodeCommand(marker: marker, startedAt: startedAt)
+/// 旧版 Code 在终端里跑着的会话，接回成了普通终端：它没退出之前，Code 里不能再接着同一份记录。
+extension PaneModel: AgentTerminalActivity {
+    var agentHasExited: Bool { session.agentHasExited }
+
+    func trackAgent(_ run: CodeRunRecord) {
+        agentRun = run
+        session.trackRestoredAgent(marker: run.marker, startedAt: run.startedAt)
+        if let key = run.key { AgentSessionWriters.server(serverProfileID).noteTerminal(self, writing: .init(key)) }
     }
 }

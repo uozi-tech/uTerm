@@ -26,9 +26,6 @@ final class RemoteMacClient: Identifiable {
     /// 这条连接上最新收到的终端列表；还没收到（刚连上、断开了）时为 nil。那时 `sessions` 也是空的，
     /// 但不代表 Mac 上没有终端。
     var listedSessionIDs: [UUID]?
-    /// 这条连接上最新收到的 Mac 的 Code 标签页（63 号消息）。nil = 还没收到：老 Mac 不发、刚连上、断开了。
-    /// 那时设备照旧把每个会话开成终端标签页。新 Mac 先发它再发会话列表，收到列表时它已经在了。
-    private(set) var codeTabs: [RemoteCodeTabInfo]?
     /// 这条连接上最新收到的 Mac 的控制台（66 号消息）。nil = 还没收到（老 Mac 不发、刚连上、断开了）。
     private(set) var consoles: [RemoteConsoleInfo]?
     /// Mac 上的人拒绝了配对（或没有确认）。再连只会再弹一次审批，自动重连到此为止。
@@ -202,18 +199,8 @@ final class RemoteMacClient: Identifiable {
     var supportsDesktopAudioLossless: Bool { macFeatures.contains(RemoteFeature.desktopAudioLossless) }
     /// Mac 会推终端里程序的状态（`programStatus`）。老 Mac 不推，标签只显示连接状态。
     var supportsProgramStatus: Bool { macFeatures.contains(RemoteFeature.programStatus) }
-    /// Mac 会报它的 Code 标签页（`codeTabs`）。
+    /// Mac 有 Code（`code-tabs`）。
     var supportsCodeTabs: Bool { macFeatures.contains(RemoteFeature.codeTabs) }
-
-    /// 设备上开成 Code 标签页的那一个里面跑着的会话（`Array.mirrored`；认不出工具的不算，它们照旧开成终端标签页）。
-    /// 还没收到 Mac 的 Code 标签页时为空。
-    var codeRunSessionIDs: Set<UUID> { codeRunSessionIDs(serverIDs: [RemoteConstants.localShellServerID]) }
-
-    /// 这几台主机（`RemoteCodeTabInfo.serverID`）开成 Code 标签页的那一个（每台一个，`mirroredPerHost`）里面跑着的会话。
-    func codeRunSessionIDs(serverIDs: Set<UUID>) -> Set<UUID> {
-        let tabs = (codeTabs ?? []).mirroredPerHost.filter { serverIDs.contains($0.serverID) }
-        return Set(tabs.flatMap { $0.runs.filter { AgentHistoryTool(rawValue: $0.tool) != nil }.map(\.session) })
-    }
 
     /// Mac 会报它的控制台、认得设备对控制台的请求（`consoles`）。
     var supportsConsoles: Bool { macFeatures.contains(RemoteFeature.consoles) }
@@ -293,41 +280,6 @@ final class RemoteMacClient: Identifiable {
         agentWaiters.removeValue(forKey: reply.requestID)?.resume(returning: reply)
     }
 
-    /// Mac 也报 SSH 主机的 Code 标签页、能在它们里面做事（`code-tab-hosts`）。
-    var supportsCodeTabHosts: Bool { macFeatures.contains(RemoteFeature.codeTabHosts) }
-
-    /// Mac 能在它的 Code 标签页里继续、新开、重新开始会话，能把会话移到新标签页（`codeTabAction`）。
-    var supportsCodeTabActions: Bool { macFeatures.contains(RemoteFeature.codeTabActions) }
-
-    /// 请 Mac 在它的 Code 标签页里做一件事（`RemoteCodeTabAction`），返回做完之后的那个会话 id（见
-    /// `RemoteCodeTabActionResult.session`）。Mac 做不成抛 `RemoteAttachError.rejected`（带给人看的原因），连不上抛
-    /// 连接失败，老 Mac 不认抛 `.rejected`。这个会话随后出现在 Mac 推来的 Code 标签页（63）里，不一定比回复先到。
-    func performCodeTabAction(_ action: RemoteCodeTabAction) async throws -> UUID {
-        await connect()
-        guard state == .connected, let link else { throw connectionFailure }
-        guard supportsCodeTabActions else {
-            throw RemoteAttachError.rejected(String(localized: "Mac 上的 uTerm 版本太旧，不支持在 Code 中开会话。请先更新。"))
-        }
-        return try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<UUID, Error>) in
-            codeTabActionWaiters[action.requestID] = continuation
-            link.send(RemoteMessage(.codeTabAction, payload: RemoteJSON.encode(action)))
-        }
-    }
-
-    /// 收到 Mac 对 `codeTabAction` 的回复（测试直接调）。不是在等的那一次就丢掉。
-    func receiveCodeTabActionResult(_ result: RemoteCodeTabActionResult) {
-        guard let waiter = codeTabActionWaiters.removeValue(forKey: result.requestID) else { return }
-        if let session = result.session {
-            waiter.resume(returning: session)
-        } else {
-            waiter.resume(throwing: RemoteAttachError.rejected(result.error ?? String(localized: "Mac 上的 Code 没能完成这个操作")))
-        }
-    }
-
-    /// 收到 Mac 的 Code 标签页。一样的不写（标题变化时每秒都可能来一次，不让跟随逻辑白跑）。
-    func receiveCodeTabs(_ update: RemoteCodeTabsUpdate) {
-        if codeTabs != update.tabs { codeTabs = update.tabs }
-    }
     /// 各会话的程序状态。要在单枚标签自己的 body 里读（同 `TerminalSession.programStatus`）。
     var programStatusBook = RemoteProgramStatusBook()
 
@@ -402,7 +354,6 @@ final class RemoteMacClient: Identifiable {
     @ObservationIgnored var attachTally = RemoteAttachTally()
     @ObservationIgnored var desktopWaiters: [UUID: CheckedContinuation<(UInt32, RemoteDesktopInfo), Error>] = [:]
     @ObservationIgnored var localShellWaiters: [UUID: CheckedContinuation<UUID, Error>] = [:]
-    @ObservationIgnored private var codeTabActionWaiters: [UUID: CheckedContinuation<UUID, Error>] = [:]
     @ObservationIgnored private var agentWaiters: [UUID: CheckedContinuation<RemoteAgentReply, Error>] = [:]
     /// 那台 Mac 上的 `agentd`（`AgentdRemoteLink`）。第一次用时建。
     @ObservationIgnored private(set) lazy var agentLink = Self.makeAgentLink(for: self)
@@ -1090,7 +1041,6 @@ final class RemoteMacClient: Identifiable {
         roundTripMillis = nil
         sessions = []
         listedSessionIDs = nil
-        codeTabs = nil
         consoles = nil
         programStatusBook.removeAllReports()
         if state == .connected || state == .connecting {
@@ -1109,8 +1059,6 @@ final class RemoteMacClient: Identifiable {
         desktopWaiters.removeAll()
         for (_, waiter) in localShellWaiters { waiter.resume(throwing: RemoteProtocolError.closed) }
         localShellWaiters.removeAll()
-        for (_, waiter) in codeTabActionWaiters { waiter.resume(throwing: RemoteProtocolError.closed) }
-        codeTabActionWaiters.removeAll()
         for (_, waiter) in consoleWaiters { waiter.resume(throwing: RemoteProtocolError.closed) }
         consoleWaiters.removeAll()
         for (_, waiter) in agentWaiters { waiter.resume(throwing: RemoteProtocolError.closed) }

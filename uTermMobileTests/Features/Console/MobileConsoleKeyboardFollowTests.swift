@@ -167,7 +167,7 @@ final class MobileConsoleKeyboardFollowTests: XCTestCase {
             RemoteConsoleReply(requestID: request.requestID, revision: 1, items: all, reset: true)
         }
         let (window, host) = MobileProbeWindow.make(placement: .visibleOnScreen, isolateHost: true, rootView: AnyView(
-            ClaudeHistorySessionBody(tab: tab, onRun: { _, _ in })
+            ClaudeHistorySessionBody(tab: tab)
                 .environment(\.scenePhase, .active)))
         host.safeAreaRegions = .all
         try await Task.sleep(for: .milliseconds(300))

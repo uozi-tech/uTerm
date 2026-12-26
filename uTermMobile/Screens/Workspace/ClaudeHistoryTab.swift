@@ -8,15 +8,10 @@ import UIKit
 /// 会话列表，右边看记录（只读）或继续聊天。连接、列表、分组、翻页都在两端共用的 `AgentHistoryConnection` /
 /// `AgentHistoryModel` / `AgentHistoryListing` 里，这里只是标签与画面。
 ///
-/// 直连的主机上「继续这个会话」「＋新会话」就在这个标签页里起一个活终端（`runs`，见 `ClaudeHistoryTab+Runs`）；
-/// 配对的 Mac 认得 `codeTabAction` 时请它在它自己的 Code 窗口里开，再经镜像出现在这里（`ClaudeHistoryTab+MacActions`）；
-/// 老 Mac 照旧经接管开终端标签页（接管会把那台 Mac 的终端都镜像成标签页，放进这里会重复）。
-/// 直连主机的 Code 还可以镜像接管着的那台 Mac 上这台主机的 Code（`mirrorClient`）：镜像过来的会话和这边起的
-/// 放在一起，Mac 认得 `code-tab-hosts` 时「继续」「＋」请 Mac 做，否则照旧在这边起。
+/// 会话由那台机器的 `agentd` 跑（`ClaudeHistoryTab+Chats`），不进终端；跑不了的说明原因，给一个「打开终端」。
 ///
-/// 列表与记录只在内存里：不落盘、不进 iCloud。直连主机的 Code 连同里面跑着的会话记进归档
-/// （`MobileTerminalTabArchive`，只记是哪台主机、哪些会话、看着哪一个），App 被系统结束后照原样开回来、会话接回它里面
-/// （`restoreRuns`）；配对的 Mac 的不记（归档只管直连主机）。一台主机（一台 Mac）至多一个，再开就带到前台。
+/// 列表与记录只在内存里：不落盘、不进 iCloud。直连主机的 Code 记进归档（`MobileTerminalTabArchive`，只记是哪台主机、
+/// 看着哪一份记录），App 被系统结束后照原样开回来；配对的 Mac 的不记。一台主机（一台 Mac）至多一个，再开就带到前台。
 @MainActor
 @Observable
 final class ClaudeHistoryTab: Identifiable {
@@ -64,54 +59,10 @@ final class ClaudeHistoryTab: Identifiable {
     /// 「＋」弹出的新会话面板（选目录、选工具）。开着时不为 nil。放在标签上：横竖屏切换换外壳时面板不跟着丢。
     var newSessionDraft: CodeNewSessionDraft?
 
-    // 在标签页里跑着的会话（`ClaudeHistoryTab+Runs`）。扩展里存不了属性，放在这里。
-    /// 哪些会话正跑着活终端、详情看哪个（状态机，不沾界面）。
-    let runs = CodeRunBoard<TermTab>()
-    /// 新会话对上记录之后读到的标题（继续的会话标题在 `history.metadata` 里）。
-    var runTitles: [UUID: String] = [:]
-    /// 建 run 的终端（测试换成接假传输的）。
-    @ObservationIgnored var runTerminalFactory: @MainActor (ServerProfile) -> TermTab = { TermTab(host: $0) }
-    /// 每个 run 要打进去的命令与在途的打字任务（重试时作废旧的，免得打两遍）。
-    @ObservationIgnored var runCommands: [UUID: String] = [:]
-    /// 每个 run 起的时候的命令（不带后面接的 `; exit`）：「重新开始」照原样再起一次。重新打开后接回的没有（按记录现算）。
-    @ObservationIgnored var runStartCommands: [UUID: String] = [:]
-    /// 对新会话记录时在主机上看到的记录（列表里可能还没有），按路径。
-    @ObservationIgnored var matchedFiles: [String: AgentHistorySessionFile] = [:]
-    @ObservationIgnored var runTyping: [UUID: Task<Void, Never>] = [:]
-    /// 有会话在跑时隔一会儿去主机上看一眼（新会话认记录、跑着的会话的标题，见 `pollNewSessionsIfNeeded`）。
-    @ObservationIgnored var newSessionPoll: Task<Void, Never>?
-    /// 建 run 连接用的容器与主机密钥裁决（第一次起 run 时由界面交进来，重试沿用）。
-    @ObservationIgnored var runContainer: ModelContainer?
-    @ObservationIgnored var runRelay: HostKeyChallengeRelay?
-    /// App 重新打开后要还原的「详情看的是哪一个」：列表读出来之后还原（`applyRestoredState`），用户先点了别的就作废。
-    var restoredSelection: CodeRestoredSelection?
-    /// 镜像着接管的那台 Mac 上的哪个 Code（`ClaudeHistoryTab+Mirror`）；nil = 没在镜像。
-    var mirroredMacTabID: UUID?
-    /// 是接管时为了镜像才开出来的：Mac 上那个 Code 没了就跟着关。用户自己开的（「＋」、终端标签长按）不关。
-    var opensForMirror = false
-    /// 镜像着哪台 Mac 的 Code 窗口（`ClaudeHistoryTab+Mirror`）。配对的 Mac 的标签页就是 `remoteMac`；直连主机的标签页
-    /// 镜像那台 Mac 上这台主机的 Code 时是那台 Mac（记录照旧经这边自己的 SSH 读，见 `remoteMac`），不镜像时为 nil。
-    @ObservationIgnored weak var mirrorClient: RemoteMacClient?
-    /// 接管时在后台开出来、还没露出来过：等第一次露出来再连（`startIfDeferred`），接管时不去连一台用户不一定看的主机。
-    @ObservationIgnored var startsWhenShown = false
-    /// 镜像着的会话上点了「结束会话」：请那台 Mac 结束它（`RemoteMacClient.closeSessionOnMac`，消息 8）。测试换成记下来的。
-    @ObservationIgnored var endOnMac: @MainActor (UUID) -> Void = { _ in }
-    /// 请那台 Mac 在它的 Code 窗口里做一件事（`RemoteMacClient.performCodeTabAction`，消息 64），返回做完之后的会话 id。
-    /// 测试换成假的（`ClaudeHistoryTab+MacActions`）。
-    @ObservationIgnored var macCodeTabAction: @MainActor (RemoteCodeTabAction) async throws -> UUID = { _ in
-        throw RemoteProtocolError.closed
-    }
-    /// 那台 Mac 认不认得 `codeTabAction`（`RemoteMacClient.supportsCodeTabActions`，握手时定）。测试换成固定的。
-    @ObservationIgnored var macSupportsCodeTabActions: @MainActor () -> Bool = { false }
-    /// 那台 Mac 能不能在 SSH 主机的 Code 里做事（`RemoteMacClient.supportsCodeTabHosts`）。测试换成固定的。
-    @ObservationIgnored var macSupportsCodeTabHosts: @MainActor () -> Bool = { false }
-    /// 有一个请 Mac 做的事还没回复：这时再点不再发（`ClaudeHistoryTab+MacActions`）。
-    var macActionInFlight = false
-    /// 请 Mac 做完了、回复里的那个会话还没出现在这里（Mac 推来的 Code 列表晚于回复到）：出现时选上它。
-    var pendingMacFocus: UUID?
-    @ObservationIgnored var pendingMacFocusExpiry: Task<Void, Never>?
-    /// 详情看着配对的 Mac 上的哪个控制台（`ClaudeHistoryTab+Consoles`）；nil = 没在看。看控制台时不看记录、不看跑着的会话。
-    /// 换了、放下了就收掉露着的那个控制台的终端（回到记录、返回列表、点了跑着的会话……都经这里）。
+    /// App 重新打开后要还原的「看着哪份记录」：列表读出来之后还原（`applyRestoredState`），用户先点了别的就作废。
+    var restoredSelection: AgentHistoryPinKey?
+    /// 详情看着配对的 Mac 上的哪个控制台（`ClaudeHistoryTab+Consoles`）；nil = 没在看。看控制台时不看记录、不看会话。
+    /// 换了、放下了就收掉露着的那个控制台的终端。
     var selectedConsoleID: UUID? {
         didSet { if consoleTerminal != nil, consoleTerminal?.console != selectedConsoleID { closeConsoleTerminal() } }
     }
@@ -184,28 +135,21 @@ final class ClaudeHistoryTab: Identifiable {
                                                          return try await connect(hostKeys)
                                                      }),
                   remoteMac: client)
-        attachMirror(client)
     }
 
-    /// 镜像起这台 Mac 的 Code 窗口：「结束会话」、请 Mac 做的事都发给它。配对的 Mac 开标签页时就接上；直连主机的标签页
-    /// 由工作区在第一次接上那台 Mac 上这台主机的 Code 时接上（`MobileWorkspace.follow`）。
-    func attachMirror(_ client: RemoteMacClient) {
-        mirrorClient = client
-        endOnMac = { [weak client] session in client?.closeSessionOnMac(session) }
-        macCodeTabAction = { [weak client] action in
-            guard let client else { throw RemoteProtocolError.closed }
-            return try await client.performCodeTabAction(action)
-        }
-        macSupportsCodeTabActions = { [weak client] in client?.supportsCodeTabActions ?? false }
-        macSupportsCodeTabHosts = { [weak client] in client?.supportsCodeTabHosts ?? false }
+    /// 能不能「继续这个会话」「＋新会话」：仅 SFTP 的主机跑不了命令。真的跑不跑得起来由 `chatHost` 说（`chatFallbackReason`）。
+    var canResume: Bool { remoteMac != nil || !host.sftpOnly }
+
+    /// 能在那台机器上开一个普通终端（会话跑不了时给的另一条路）。
+    var canOpenTerminal: Bool {
+        if let remoteMac { return remoteMac.supportsLocalShell }
+        return macRoute == nil && !host.sftpOnly
     }
 
-    /// 能不能「继续这个会话」「＋新会话」：要在那台主机上开终端。仅 SFTP 的主机开不了；配对的 Mac 要认得「新建本机终端」。
-    var canResume: Bool {
-        if let remoteMac { return remoteMac.supportsLocalShell || runsOnMacCodeTab }
-        // 经 Mac 连着的开不了终端，只有不进终端的会话。
-        if macRoute != nil { return chatHost?.isAvailable() == true }
-        return !host.sftpOnly
+    /// 打开一个普通终端，不替用户打命令。配对的 Mac 开在 `directory`，直连主机从主目录起。
+    func openTerminal(directory: String?, store: MobileStore) async throws {
+        guard let remoteMac else { return store.requestConnect(host, kind: .terminal, allowDuplicate: true) }
+        store.takeOver(remoteMac, focus: try await remoteMac.openLocalShell(directory: directory))
     }
 
     /// 从终端标签再来一次（标签已经开着）：记下终端现在的目录，列表定位到它那一组。不知道目录就什么都不做。
@@ -242,28 +186,7 @@ final class ClaudeHistoryTab: Identifiable {
         self.directory = ClaudeProjectPath.normalized(directory) ?? directory
     }
 
-    /// 在这台主机上新开一个终端标签页，连上、行编辑器起来之后打进 `command`（「继续这个会话」「＋新会话」）。
-    /// 直连主机新开一个终端标签页（同「新建终端」）；配对的 Mac 先请它开一个本机终端（开在 `directory`），
-    /// 再整台接管、把那个终端放到前台。开不成（那台 Mac 不能新建终端等）抛出来，由界面提示。
-    func runInNewTerminal(_ command: String, directory: String, store: MobileStore) async throws {
-        guard canResume else { return }
-        if let remoteMac {
-            let sessionID = try await remoteMac.openLocalShell(directory: directory)
-            store.takeOver(remoteMac, focus: sessionID, typing: command)
-        } else {
-            store.requestConnect(host, kind: .terminal, allowDuplicate: true, typing: command)
-        }
-    }
-
-    /// 接管时在后台开出来的（`startsWhenShown`）第一次露出来：这时才连。
-    func startIfDeferred() {
-        guard startsWhenShown else { return }
-        startsWhenShown = false
-        start()
-    }
-
     func start() {
-        startsWhenShown = false
         Task {
             await connection.open()
             applyRestoredState()
@@ -271,11 +194,48 @@ final class ClaudeHistoryTab: Identifiable {
     }
 
     func close() {
-        closeAllRuns()
         closeConsoleTerminal()
         consoleChats.removeAll()
         serverChatHost?.ssh?.stop(for: self)
         if macRoute != nil { chatHost?.host.disconnect() }
         connection.close()
+    }
+
+    // MARK: 看哪个
+
+    /// 列表里点了一份记录。
+    func select(_ file: AgentHistorySessionFile) {
+        selectedConsoleID = nil
+        selectedChatID = nil
+        restoredSelection = nil
+        connection.history?.select(file)
+    }
+
+    /// 窄屏左上角返回列表。
+    func backToList() {
+        selectedConsoleID = nil
+        selectedChatID = nil
+        restoredSelection = nil
+        connection.history?.select(nil)
+    }
+
+    /// 详情此刻露出来、可以打字的终端（只有控制台的）。键盘归它。
+    var keyboardTerminal: TermTab? { shownConsoleTerminal }
+
+    // MARK: 归档
+
+    /// 记进归档的样子（`MobileTerminalTabArchive.codeTabs`）。配对的 Mac、主机已经删了的不记（nil）。
+    var archiveRecord: CodeTabRecord? {
+        guard remoteMac == nil, !host.isDeleted, host.modelContext != nil else { return nil }
+        let selected = restoredSelection ?? connection.history?.selectedFile.map(AgentHistoryPinKey.init)
+        return CodeTabRecord(id: id, host: host.id, directory: directory, selectedRecord: selected?.stored)
+    }
+
+    /// 列表读出来之后：还原看着的那份记录，找不到就停在列表。列表还没读出来时什么都不做（`start` 读完之后再来）。
+    func applyRestoredState() {
+        guard let history = connection.history, history.phase == .ready || history.phase == .empty,
+              let key = restoredSelection else { return }
+        restoredSelection = nil
+        if let file = history.file(for: key) { history.select(file) }
     }
 }

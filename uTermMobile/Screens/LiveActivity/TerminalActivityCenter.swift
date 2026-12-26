@@ -114,21 +114,12 @@ final class TerminalActivityCenter {
         }
     }
 
-    /// 终端标签页，加上 Code 页上各台主机跑着的会话（照终端标签页那样算；深链接带的是那个会话终端的 id，
-    /// 打开时由 `MobileWorkspace.revealTerminal` 找回它在 Code 页的哪台主机）。
+    /// 各终端标签页。
     static func entries(in workspace: MobileWorkspace) -> [TerminalActivityEntry] {
-        let terminals = workspace.tabs.compactMap { tab -> TerminalActivityEntry? in
+        workspace.tabs.compactMap { tab -> TerminalActivityEntry? in
             guard let terminal = tab.terminal, let status = terminal.programStatus else { return nil }
             return TerminalActivityEntry(tabID: terminal.id, title: tab.title, host: tab.hostName, status: status)
         }
-        let codes = workspace.codes.flatMap { code in
-            code.runs.runs.compactMap { run -> TerminalActivityEntry? in
-                guard let status = run.terminal.programStatus else { return nil }
-                return TerminalActivityEntry(tabID: run.terminal.id, title: code.title(of: run), host: code.displayHostName,
-                                             status: status)
-            }
-        }
-        return terminals + codes
     }
 
     private func scheduleRefresh() {
@@ -448,12 +439,8 @@ struct TerminalActivityLinkHandler: ViewModifier {
             .onChange(of: center.pendingOpen) { _, request in
                 guard let request else { return }
                 center.pendingOpen = nil
-                let place = request.tabID.flatMap { workspace.revealTerminal($0) }
-                if place == .code {
-                    store.showCodePage()
-                } else if !workspace.isEmpty {
-                    store.showWorkspace = true
-                }
+                if let id = request.tabID { workspace.revealTerminal(id) }
+                if !workspace.isEmpty { store.showWorkspace = true }
             }
     }
 }

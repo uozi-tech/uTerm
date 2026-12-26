@@ -221,13 +221,10 @@ protocol AgentHistorySource: Actor {
     func subagents(of target: AgentTranscriptTarget) async throws -> [AgentSubagentFile]
     /// 子代理附带的信息（`hasInfo` 为 true 的才有）。实现自己缓存；读不了为 nil。
     func info(of subagent: AgentSubagentFile) async -> AgentSubagentInfo?
-    /// 在终端里继续这个会话要敲的命令；ID 或目录不合法时为 nil。这种工具没法在终端里继续的一律 nil（界面不出按钮）。
-    nonisolated func resumeCommand(sessionID: String, directory: String) -> String?
-    /// 在这个目录里新开一个会话要敲的命令；目录不合法、或者这种工具不是在终端里用的为 nil。
-    nonisolated func newSessionCommand(directory: String) -> String?
-    /// 同上，但会话 ID 由我们先定好（`sessionID` 是小写 UUID），记录写出来后按 ID 认，不用事后去猜是哪一份。
-    /// 命令行不收这个参数的工具为 nil（照旧用上面那条，事后对记录）。
-    nonisolated func newSessionCommand(directory: String, sessionID: String) -> String?
+    /// 能不能接着这个会话聊：ID、目录合规矩，这种工具的命令行认得它。
+    nonisolated func canResume(sessionID: String, directory: String) -> Bool
+    /// 能不能在这个目录里新开一个会话。
+    nonisolated func canStartSession(in directory: String) -> Bool
     /// 能不能删掉一个会话的记录。一个会话就是一个（或一组）只属于它的文件的工具能；好几个会话存在同一个数据库里的
     /// （Antigravity）不能：删文件会连别的会话一起删掉。
     nonisolated var supportsDelete: Bool { get }
@@ -258,8 +255,10 @@ extension AgentHistorySource {
     }
 
     nonisolated var supportsSearch: Bool { true }
-    nonisolated func newSessionCommand(directory: String) -> String? { nil }
-    nonisolated func newSessionCommand(directory: String, sessionID: String) -> String? { nil }
+    nonisolated func canStartSession(in directory: String) -> Bool { AgentSessionPlace.isDirectory(directory) }
+    nonisolated func canResume(sessionID: String, directory: String) -> Bool {
+        AgentSessionPlace.isSessionID(sessionID) && AgentSessionPlace.isDirectory(directory)
+    }
     nonisolated var supportsDelete: Bool { false }
     func delete(_ file: AgentHistorySessionFile) async throws { throw AgentHistoryDeleteError.unsupported }
     nonisolated var supportsRename: Bool { false }

@@ -282,7 +282,6 @@ struct TerminalWindowView: View {
             guard let providerDirectory else { throw ProviderEntryError.targetGone }
             return try await providerDirectory.openFiles(hostID: id)
         }
-        workspace.connectCodeRun = WorkspaceModel.liveCodeRunConnector(container: modelContext.container)
         model.attach(registry: registry, windowID: windowID.id)
         TerminalTabHub.shared.register(windowID: windowID.id, model: model)
         // 从别的窗口拖出来的：接过那个标签就是全部内容。
@@ -290,12 +289,12 @@ struct TerminalWindowView: View {
         if !windowID.isTransientCLIWindow {
             let held = await SSHSessionRestorer.shared.claim(windowID: windowID.id)
             if !held.isEmpty {
-                workspace.adoptHeldSessions(held, knownServerIDs: Set(profiles.map(\.id)))
+                workspace.adoptHeldSessions(held)
                 workspace.reattachHeldSessions(held, profiles: profiles, modelContainer: modelContext.container)
             }
             LocalShellRestorer.shared.adoptPending(windowID: windowID.id, into: model.local)
         }
-        // 按标签数，不按会话数。Code 里的会话恢复器已经交给了 Code 窗口（`HeldCodeWindowSplit`），不会领到这里来。
+        // 按标签数，不按会话数。
         guard model.isEmpty else { return }
         if let serverID = windowID.serverID {
             openTab(serverID: serverID, paneID: windowID.firstPaneID)
@@ -342,10 +341,6 @@ struct TerminalWindowView: View {
         if !remoteMacs.isActivated { remoteMacs.activate() }
         guard let mac = remoteMacs.mac(id: macID) else { return }
         let remote = model.addRemote(macID: macID, client: remoteMacs.acquireClient(for: mac))
-        // Claude 历史会话里的「继续这个会话」：在这台 Mac 上新开终端，开在这个窗口里。
-        ClaudeHistoryResumeRouter.shared.registerRemote(macID) { [weak remote] directory, command in
-            try await remote?.resumeAgentSession(directory: directory, command: command)
-        }
         Task { await remote.client.connectInteractively() }
     }
 
@@ -665,7 +660,6 @@ private struct RemoteMacWindowBindings: ViewModifier {
                 guard !isCatalog else { return }
                 model.onRemoteDropped = { [remoteMacs] macID in
                     remoteMacs.releaseClient(macID: macID)
-                    ClaudeHistoryResumeRouter.shared.unregisterRemote(macID)
                 }
             }
     }

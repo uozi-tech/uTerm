@@ -120,7 +120,7 @@ struct WorkspaceWindowView: View {
                               knownServerIDs: Set(profiles.map(\.id)))
         }
         // 还活着的 SSH 会话不跟「恢复布局」这个开关走：里面的程序还在跑，不能丢。
-        workspace.adoptHeldSessions(heldSessions, knownServerIDs: Set(profiles.map(\.id)))
+        workspace.adoptHeldSessions(heldSessions)
         workspace.reattachHeldSessions(heldSessions, profiles: profiles, modelContainer: modelContext.container)
         // 兜底：快照为空 / 关了自动恢复 / 叶子全被剪掉 —— 都必须留下一个
         // 连本窗口服务器的可用终端。
@@ -129,7 +129,6 @@ struct WorkspaceWindowView: View {
         }
         // 连别的主机的终端里 ⌘ 点的路径开在终端区，按那个终端的主机读（侧栏那台的进预览区）。
         workspace.makeFileProvider = WorkspaceModel.liveFileProvider(container: modelContext.container)
-        workspace.connectCodeRun = WorkspaceModel.liveCodeRunConnector(container: modelContext.container)
         await workspace.connectSharedSFTP(profile: server, modelContainer: modelContext.container)
         if workspace.fileBrowserModel.state == .browsing {
             await workspace.filePreviewModel.loadRestoredBuffersIfNeeded()

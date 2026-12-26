@@ -38,23 +38,6 @@ final class MTabCloseFlow {
         macSupportsClosing && connected
     }
 
-    /// Code 页上「关闭这台主机」：里面有在这边起的会话在跑就照终端标签页问一句（确认后它们一起结束）。镜像那台 Mac 的会话
-    /// 不问：关掉只断开镜像，Mac 上的会话照旧跑。确认框按 `code.id` 挂（`MTabClosePrompt.tabID`）。
-    func request(code: ClaudeHistoryTab, close: @escaping (UUID) -> Void) {
-        let id = code.id
-        guard code.remoteMac == nil, !code.localRunTerminals.isEmpty else { return close(id) }
-        let name = code.hostName
-        Task {
-            await probe.probe(id, tabName: name, activity: { await code.foregroundActivity() }) { prompt in
-                if let prompt {
-                    pending = MTabClosePrompt(tabID: id, kind: .busy(prompt))
-                } else {
-                    close(id)
-                }
-            }
-        }
-    }
-
     func request(_ tab: MWorkTab, close: @escaping (UUID) -> Void) {
         let id = tab.id
         guard let term = tab.terminal else {

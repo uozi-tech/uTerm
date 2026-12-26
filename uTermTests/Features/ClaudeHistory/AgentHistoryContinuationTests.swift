@@ -84,7 +84,6 @@ final class AgentHistoryContinuationTests: XCTestCase {
         XCTAssertEqual(history.visibleFiles.map(\.sessionID), ["new", "other"], "同一个对话只有一行")
         let old = try XCTUnwrap(history.files.first { $0.sessionID == "old" })
         let new = try XCTUnwrap(history.files.first { $0.sessionID == "new" })
-        XCTAssertEqual(history.latestPart(of: old)?.path, new.path)
         XCTAssertEqual(history.continuationLink(of: new), .previous(old), "新的那份顶上能翻回之前那段")
         XCTAssertEqual(history.continuationLink(of: old), .next(new), "翻回去之后能再回到后来那段")
         XCTAssertNil(history.continuationLink(of: try XCTUnwrap(history.files.first { $0.sessionID == "other" })))

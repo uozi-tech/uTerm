@@ -99,11 +99,9 @@ final class AgentHistorySidebarScrollCostTests: XCTestCase {
                 path: file.path,
                 status: AgentHistoryRunStatus {
                     .program(ProgramStatusRecord(state: idx == 0 ? .working : .blocked, app: "claude-code"))
-                },
-                showsRecord: false,
-                canShowRecord: true)
+                })
         }
-        let actions = AgentHistoryRunActions(end: { _ in }, showRecord: { _ in }, showTerminal: { _ in }, moveToTab: { _ in })
+        let actions = AgentHistoryRunActions(end: { _ in })
         return AgentHistoryRunning(rows: { rows }, onSelect: { _ in }, actions: actions)
     }
 

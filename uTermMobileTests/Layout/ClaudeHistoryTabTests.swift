@@ -50,8 +50,7 @@ final class ClaudeHistoryTabTests: XCTestCase {
         XCTAssertEqual(model.visibleFiles.map { model.metadata[$0.path]?.title },
                        ["登录接口偶发 500", "给订单接口加分页", "排查 502"], "新的在前，桌面版的不列")
         XCTAssertEqual(model.hiddenCount, 1)
-        XCTAssertEqual(model.resumeCommand(for: model.visibleFiles[0])?.command,
-                       "cd -- '\(MobileClaudeFixture.directory)' && claude --resume \(MobileClaudeFixture.sessionID(1))")
+        XCTAssertEqual(model.resumeDirectory(for: model.visibleFiles[0]), MobileClaudeFixture.directory)
     }
 
     func testSameHostReusesItsHistoryTab() {
@@ -280,39 +279,6 @@ final class ClaudeHistoryTabTests: XCTestCase {
         XCTAssertEqual(ws.endTakeover(of: client), [history.id])
     }
 
-    // MARK: - 继续这个会话
-
-    /// 新开的终端标签：连上了、行编辑器还没起来时不打；zsh 打开括号粘贴之后打进命令和回车。
-    func testResumeTypesCommandOnceLineEditorIsReady() async throws {
-        let container = try MobileFixtures.modelContainer(seed: .smoke)
-        let server = try XCTUnwrap(MobileFixtures.firstServer(in: container))
-        let ws = MobileWorkspace()
-        ws.openHistory(MobileFakeClaudeHistory.tab(host: server, tree: MobileClaudeFixture.standard()))
-        let command = "cd -- '/home/user/projects/shop-api' && claude --resume \(MobileClaudeFixture.sessionID(1))"
-        // 连上之后 0.7 秒才出提示符（rc 跑得慢），提示符出来时打开括号粘贴。
-        let (term, handles) = MobileFakeTerminal.tab(host: server, .transcript("Last login: today\r\n% \u{1B}[?2004h"))
-        term.controller.start(profile: server, container: container, relay: HostKeyChallengeRelay())
-
-        ws.open(.terminal(term), typing: command)
-
-        XCTAssertEqual(ws.activeTab?.id, term.id, "开到前台")
-        let settled = await MobileFakeTerminal.waitUntilConnected(term.controller)
-        XCTAssertTrue(settled)
-        try await Task.sleep(for: .milliseconds(300))
-        let early = await handles.latest?.writtenText ?? ""
-        XCTAssertFalse(early.contains("claude --resume"), "行编辑器还没起来，不打")
-        let deadline = ContinuousClock.now + .seconds(5)
-        var written = ""
-        while ContinuousClock.now < deadline {
-            written = await handles.latest?.writtenText ?? ""
-            if written.contains(command) { break }
-            try await Task.sleep(for: .milliseconds(50))
-        }
-        XCTAssertTrue(written.hasSuffix(command + "\r"), "打进命令和回车：\(written.debugDescription)")
-        XCTAssertEqual(written.components(separatedBy: "claude --resume").count, 2, "只打一次")
-        term.controller.close()
-    }
-
     // MARK: - 几种工具
 
     /// App 里建的两种标签：几种工具都读、一直列全部项目；直连主机记下终端目录并要求定位，配对的 Mac 没有目录、不定位。
@@ -354,7 +320,7 @@ final class ClaudeHistoryTabTests: XCTestCase {
         model.collapsedGroups = [shopID]
         defer { MobileProbeWindow.closeAll() }
         _ = MobileProbeWindow.make(size: CGSize(width: 390, height: 700), rootView:
-            ClaudeHistorySessionBody(tab: tab) { _, _ in }.defaultAppStorage(defaults))
+            ClaudeHistorySessionBody(tab: tab).defaultAppStorage(defaults))
         let revealed = await MobileFakeTerminal.waitUntil { tab.pendingReveal == nil }
         XCTAssertTrue(revealed, "列表列出那一组之后清掉定位请求")
         XCTAssertFalse(model.collapsedGroups.contains(shopID), "折着的那一组展开")
@@ -378,7 +344,7 @@ final class ClaudeHistoryTabTests: XCTestCase {
         let model = try XCTUnwrap(tab.connection.history)
         defer { MobileProbeWindow.closeAll() }
         _ = MobileProbeWindow.make(size: CGSize(width: 390, height: 700), rootView:
-            ClaudeHistorySessionBody(tab: tab) { _, _ in }.defaultAppStorage(defaults))
+            ClaudeHistorySessionBody(tab: tab).defaultAppStorage(defaults))
 
         let filtered = await MobileFakeTerminal.waitUntil {
             model.shownTools == [.codex, .antigravity] && !model.hasMore && !model.visibleFiles.isEmpty
@@ -417,46 +383,6 @@ final class ClaudeHistoryTabTests: XCTestCase {
         let note = AgentHistoryText.searchUnsupported(model.searchExcludedTools)
         XCTAssertTrue(note.contains(AgentHistoryTool.antigravity.displayName), note)
         XCTAssertFalse(note.contains(AgentHistoryTool.claude.displayName), note)
-    }
-
-    /// 「继续这个会话」按工具出命令、「＋新会话」先选工具，都在这台主机上开一个新的终端标签页跑；
-    /// 「+」菜单开的标签不知道目录，「＋」里只有说明；只许 SFTP 的主机都开不了。
-    func testResumeAndNewSessionOpenANewTerminalTab() async throws {
-        let server = host()
-        let ws = MobileWorkspace()
-        let tab = ws.openHistory(MobileAgentHistoryFixture.tab(host: server, source: MobileAgentHistoryFixture.source()))
-        let settled = await MobileFakeClaudeHistory.settle(tab)
-        XCTAssertTrue(settled)
-        let model = try XCTUnwrap(tab.connection.history)
-        let codexFile = try XCTUnwrap(model.visibleFiles.first { $0.tool == .codex })
-        let plan = try XCTUnwrap(model.resumeCommand(for: codexFile))
-        XCTAssertEqual(plan.command, "cd -- '\(MobileAgentHistoryFixture.shop)' && codex resume x-tests", "Codex 的会话用 Codex 的命令")
-
-        let store = MobileStore()
-        try await tab.runInNewTerminal(plan.command, directory: plan.directory, store: store)
-        XCTAssertEqual(store.openTarget?.kind, .terminal)
-        XCTAssertEqual(store.openTarget?.command, plan.command)
-        XCTAssertEqual(store.openTarget?.allowDuplicate, true, "总是新开一个终端标签页")
-
-        XCTAssertEqual(model.newSessionTools(directory: tab.directory), [.claude, .codex, .antigravity], "不止一种：先选工具")
-        let directory = try XCTUnwrap(tab.directory)
-        let newCommand = try XCTUnwrap(model.newSessionCommand(tool: .antigravity, directory: directory))
-        let fresh = MobileStore()
-        try await tab.runInNewTerminal(newCommand, directory: directory, store: fresh)
-        XCTAssertEqual(fresh.openTarget?.command, "cd -- '\(MobileAgentHistoryFixture.shop)' && antigravity")
-
-        let picked = ws.openHistory(MobileAgentHistoryFixture.tab(host: host("db-01"), source: MobileAgentHistoryFixture.source(),
-                                                                  directory: nil))
-        XCTAssertNil(picked.directory)
-        XCTAssertEqual(model.newSessionTools(directory: picked.directory), [], "不知道目录：「＋」里只有说明")
-
-        let sftp = host("files-only")
-        sftp.sftpOnly = true
-        let blocked = MobileAgentHistoryFixture.tab(host: sftp, source: MobileAgentHistoryFixture.source())
-        XCTAssertFalse(blocked.canResume, "只许 SFTP：不出「＋」，「继续这个会话」灰掉")
-        let untouched = MobileStore()
-        try await blocked.runInNewTerminal(plan.command, directory: plan.directory, store: untouched)
-        XCTAssertNil(untouched.openTarget)
     }
 
     /// 用例自己的设置存储：`.standard` 是宿主 App 的真实设置，不能写。

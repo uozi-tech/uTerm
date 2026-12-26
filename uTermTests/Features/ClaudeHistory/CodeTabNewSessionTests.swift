@@ -3,7 +3,7 @@ import XCTest
 
 /// Code 标签页新开会话前选目录：候选目录（排序、去重、上限、主目录、当前目录在前）、主目录缩写、上一次用的工具、
 /// 手输路径的展开与核对（经假的文件通道），以及 `CodeTabModel` 的起始页（「＋」→ 起始页、选目录写回、在选的目录里起、
-/// 起始页上点记录、目录不知道的标签页选了目录就能起）。数据全是手写的假数据，终端是假的。
+/// 起始页上点记录、目录不知道的标签页选了目录就能起）。数据全是手写的假数据，
 @MainActor
 final class CodeTabNewSessionTests: XCTestCase {
     private typealias Session = AgentHistoryFakeSource.Session
@@ -13,18 +13,6 @@ final class CodeTabNewSessionTests: XCTestCase {
     private static let shop = "/home/deploy/shop-api"
     private static let infra = "/home/deploy/infra"
     private static let blog = "/home/deploy/blog"
-
-    private final class FakeTerminal: CodeTabTerminal {
-        let id = UUID()
-        let directory: String
-        private(set) var command: String?
-        var codeCommandHasEnded = false
-        init(directory: String) { self.directory = directory }
-        func runCodeCommand(_ command: String) { self.command = command }
-        func dispose() {}
-    }
-
-    private var made: [FakeTerminal] = []
 
     private func session(_ id: String, in directory: String, ago seconds: TimeInterval,
                          tool: AgentHistoryTool = .claude) -> Session {
@@ -46,12 +34,7 @@ final class CodeTabNewSessionTests: XCTestCase {
 
     private func code(directory: String?, history: AgentHistoryModel, provider: (any SFTPProviding)? = nil,
                       recent: [String] = []) -> CodeTabModel {
-        let code = CodeTabModel(hostName: "prod-web-01", directory: directory, recentDirectories: { recent }) {
-            [unowned self] directory in
-            let terminal = FakeTerminal(directory: directory)
-            made.append(terminal)
-            return terminal
-        }
+        let code = CodeTabModel(hostName: "prod-web-01", directory: directory, recentDirectories: { recent })
         code.install(AgentHistoryConnection(history: history, provider: provider, home: Self.home))
         return code
     }
@@ -162,20 +145,11 @@ final class CodeTabNewSessionTests: XCTestCase {
         XCTAssertEqual(code.detail, .empty, "「＋」：清掉列表的选中，右边换成起始页")
         XCTAssertNil(history.selectedFile)
         XCTAssertFalse(code.sidebarOverlayShown, "窄的时候盖着的侧栏收回去")
-        XCTAssertTrue(made.isEmpty, "「＋」不直接起会话")
+        XCTAssertTrue(code.chats.isEmpty, "「＋」不直接起会话")
 
         history.select(a)
         code.historySelectionChanged()
         XCTAssertEqual(code.detail, .transcript, "起始页开着时点列表里的一行照常看那份记录")
-
-        // 跑着一个会话时点「＋」：会话照跑，右边换成起始页。
-        let run = try XCTUnwrap(code.resume(a))
-        XCTAssertEqual(code.detail, .terminal(run.id))
-        code.showNewSessionPage()
-        XCTAssertEqual(code.detail, .empty)
-        XCTAssertEqual(code.runs.count, 1)
-        code.selectRun(run.id)
-        XCTAssertEqual(code.detail, .terminal(run.id), "点回去还是它的终端")
     }
 
     func testChoosingADirectoryWritesItBackAndStartsThere() async throws {
@@ -185,18 +159,7 @@ final class CodeTabNewSessionTests: XCTestCase {
 
         code.chooseNewSessionDirectory(Self.infra + "/")
         XCTAssertEqual(code.newSessionDirectory, Self.infra, "写回（规整过）")
-        XCTAssertEqual(code.record(id: UUID()).directory, Self.infra, "随布局存着")
         XCTAssertEqual(code.newSessionDirectoryChoices.first, Self.infra, "选的排第一")
-
-        let run = try XCTUnwrap(code.startNewSession(tool: .claude, in: Self.infra))
-        XCTAssertEqual(made.last?.directory, Self.infra, "在选的目录里起")
-        let preset = try XCTUnwrap(run.presetSessionID, "Claude 起的时候就定好会话 ID")
-        XCTAssertEqual(made.last?.command, "cd -- '\(Self.infra)' && claude --session-id \(preset)")
-        XCTAssertEqual(code.detail, .terminal(run.id), "之后同原来的新会话：右边换成它的终端")
-        XCTAssertEqual(code.unlistedRuns(shown: Set(history.files.map(\.path))).map(\.id), [run.id],
-                       "侧栏顶上出「新会话」那一行")
-
-        XCTAssertNil(code.startNewSession(tool: .codex, in: Self.infra), "这台主机上没有这种工具：起不了")
     }
 
     func testTabWithoutADirectoryCanStartOnceOneIsChosen() async throws {
@@ -210,8 +173,6 @@ final class CodeTabNewSessionTests: XCTestCase {
         code.chooseNewSessionDirectory(Self.home)
         XCTAssertEqual(history.newSessionTools(directory: code.newSessionDirectory), [.claude])
         XCTAssertNil(AgentHistoryText.newSessionBlockedReason(directory: Self.home, tools: [.claude]))
-        XCTAssertNotNil(code.startNewSession(tool: .claude, in: Self.home))
-        XCTAssertEqual(made.last?.directory, Self.home)
     }
 
     func testStartTitleNamesTheOnlyTool() {

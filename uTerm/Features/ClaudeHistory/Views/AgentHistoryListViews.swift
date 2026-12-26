@@ -210,7 +210,7 @@ struct AgentHistoryRunDot: View {
 }
 
 /// 会话一行：只有名字（`AgentHistoryTitleRow`）。时间、大小、分支、项目不占列表的地方，悬停提示与读屏里有。
-/// `status`：在 Code 标签页里跑着时它此刻的状态（两端的状态对象不同，各自给）。在这一行的 `body` 里读：
+/// `status`：在 Code 里跑着时它此刻的状态（两端的状态对象不同，各自给）。在这一行的 `body` 里读：
 /// 状态变了只重画这一行。
 struct AgentHistorySessionRow: View {
     let history: AgentHistoryModel
@@ -494,9 +494,8 @@ private struct AgentHistorySearchHitRow: View {
 // MARK: - 行的菜单
 
 /// 列表一行的菜单内容，两端共用（Mac 右键、iOS 长按；怎么弹出来由各端的 `agentHistoryRowMenu`）。
-/// 条目与顺序见 `AgentHistorySessionMenuItem`；Mac 上跑着的会话另有的几样（查看记录 / 返回终端、移到新标签页）
-/// 由 `extras` 放在最前面。
-struct AgentHistoryRowMenuContent<Extras: View>: View {
+/// 条目与顺序见 `AgentHistorySessionMenuItem`。
+struct AgentHistoryRowMenuContent: View {
     let items: [AgentHistorySessionMenuItem]
     /// 这一行的记录；还没对上记录的新会话为 nil（只有「结束会话」）。
     let file: AgentHistorySessionFile?
@@ -509,10 +508,8 @@ struct AgentHistoryRowMenuContent<Extras: View>: View {
     var onEnd: () -> Void = {}
     /// 最后那一项叫什么（派出的任务是「取消任务」「从列表移除」）。
     var endTitle = AgentHistoryText.endSession
-    @ViewBuilder var extras: () -> Extras
 
     var body: some View {
-        extras()
         ForEach(items, id: \.self) { item in
             if item.isDestructive, items.count > 1 { Divider() }
             button(item)
@@ -554,15 +551,6 @@ struct AgentHistoryRowMenuContent<Extras: View>: View {
                 Label(endTitle, systemImage: "xmark.circle")
             }
         }
-    }
-}
-
-extension AgentHistoryRowMenuContent where Extras == EmptyView {
-    init(items: [AgentHistorySessionMenuItem], file: AgentHistorySessionFile?, title: String, pins: AgentHistoryPins?,
-         onResume: ((AgentHistorySessionFile) -> Void)? = nil, onRename: @escaping (AgentHistorySessionFile) -> Void = { _ in },
-         onDelete: @escaping (AgentHistorySessionFile) -> Void = { _ in }, onEnd: @escaping () -> Void = {}) {
-        self.init(items: items, file: file, title: title, pins: pins, onResume: onResume, onRename: onRename,
-                  onDelete: onDelete, onEnd: onEnd) { EmptyView() }
     }
 }
 

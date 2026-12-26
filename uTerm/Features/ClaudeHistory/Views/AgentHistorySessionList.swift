@@ -11,7 +11,7 @@ struct AgentHistorySessionList<TopSection: View>: View {
     let history: AgentHistoryModel
     var newSession: AgentHistoryNewSession?
     var reveal: AgentHistoryReveal?
-    /// Code 标签页里跑着的会话：在它那份记录平常的那一行上（没有记录的在最顶上），行上是它此刻的状态。
+    /// Code 里跑着的会话：在它那份记录平常的那一行上（没有记录的在最顶上），行上是它此刻的状态。
     var running: AgentHistoryRunning?
     /// 收起侧栏（Code 标签页，放在菜单里）；nil = 菜单里不出这一项。
     var onCollapse: (() -> Void)?
@@ -117,65 +117,17 @@ struct AgentHistorySessionList<TopSection: View>: View {
         .frame(minHeight: AgentHistorySessionListMetrics.headerHeight)
     }
 
-    /// 「＋」：Code 标签页里叫出右边的起始页（在那里选目录、选工具）；独立的历史窗口里能新开的工具不止一种时先选工具，
-    /// 只有一种就直接开。
-    @ViewBuilder private func newSessionButton(_ newSession: AgentHistoryNewSession) -> some View {
-        if let present = newSession.present {
-            Button(action: present) {
-                Image(systemName: "plus")
-                    .frame(width: 26, height: 26)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.udPlain)
-            .iconButtonHover(cornerRadius: 6)
-            .help(AgentHistoryText.newSession)
-            .accessibilityLabel(Text(AgentHistoryText.newSession))
-        } else {
-            directNewSessionButton(newSession)
+    /// 「＋」：叫出右边的起始页，在那里选目录、选工具。
+    private func newSessionButton(_ newSession: AgentHistoryNewSession) -> some View {
+        Button(action: newSession.present) {
+            Image(systemName: "plus")
+                .frame(width: 26, height: 26)
+                .contentShape(Rectangle())
         }
-    }
-
-    @ViewBuilder private func directNewSessionButton(_ newSession: AgentHistoryNewSession) -> some View {
-        let tools = history.newSessionTools(directory: newSession.directory)
-        let help = tools.isEmpty && newSession.directory != nil
-            ? String(localized: "这台主机上的编码工具都不能在终端里新开会话")
-            : AgentHistoryText.newSessionHelp(directory: newSession.directory)
-        if tools.count > 1, let directory = newSession.directory {
-            Menu {
-                Section(AgentHistoryText.newSessionTitle(directory: directory)) {
-                    ForEach(tools) { tool in
-                        Button(tool.displayName) { start(tool, in: directory, newSession) }
-                    }
-                }
-            } label: {
-                Image(systemName: "plus")
-            }
-            .menuStyle(.borderlessButton)
-            .menuIndicator(.hidden)
-            .frame(width: 26, height: 26)
-            .contentShape(Rectangle())
-            .iconButtonHover(cornerRadius: 6)
-            .help(help)
-            .accessibilityLabel(Text(AgentHistoryText.newSession))
-        } else {
-            Button {
-                if let tool = tools.first, let directory = newSession.directory { start(tool, in: directory, newSession) }
-            } label: {
-                Image(systemName: "plus")
-                    .frame(width: 26, height: 26)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.udPlain)
-            .iconButtonHover(cornerRadius: 6)
-            .disabled(tools.isEmpty)
-            .help(help)
-            .accessibilityLabel(Text(AgentHistoryText.newSession))
-        }
-    }
-
-    private func start(_ tool: AgentHistoryTool, in directory: String, _ newSession: AgentHistoryNewSession) {
-        guard let command = history.newSessionCommand(tool: tool, directory: directory) else { return }
-        newSession.start(tool, command, directory)
+        .buttonStyle(.udPlain)
+        .iconButtonHover(cornerRadius: 6)
+        .help(AgentHistoryText.newSession)
+        .accessibilityLabel(Text(AgentHistoryText.newSession))
     }
 
     /// 分组方式、只看哪几种工具、恢复默认。排序这一轮只有「最近更新」一种，不出。
@@ -249,7 +201,7 @@ struct AgentHistorySessionList<TopSection: View>: View {
                                                  groups: listed)
         // 主机上在跑的会话（在别处开的也算）：行右端标状态，和本设备跑着的两路合起来（`CodeRunStatus.merging`）。
         let host = snapshot.hostRunStatuses
-        let groups = AgentHistoryListing.liftingNewRuns(listed, placement: placement, status: { $0.status.read() })
+        let groups = AgentHistoryListing.liftingNewRuns(listed, placement: placement)
         let selectedRunPath = runs.first(where: \.isSelected)?.path
         // 选中的新会话放在哪一组（它那一组收着就打开）。
         let selectedLeadingGroup = placement.groupID(ofLeading: \.isSelected)
@@ -351,7 +303,7 @@ struct AgentHistorySessionList<TopSection: View>: View {
 
     /// 一行会话：点一下选中；Mac 上能拖进 / 拖出「置顶」（由列表容器级 `AgentHistoryRowDragModifier` 承接，带 12pt 死区），
     /// 右键「置顶」/「取消置顶」（同一件事，菜单好找）。
-    /// `run`：这份记录正在 Code 标签页里跑着——行上写它此刻的状态，点一下回到它的终端，右键是跑着的会话那几样操作
+    /// `run`：这份记录正在 Code 里跑着——行上写它此刻的状态，点一下切到它，右键是跑着的会话那几样操作
     ///（含置顶），悬停出「⋯」。照样能拖进 / 拖出「置顶」。
     /// `host`：主机上那个会话此刻的状态（在别处开的也有）：只影响行右端的标记，操作照旧只对 `run` 有。
     @ViewBuilder
@@ -468,8 +420,7 @@ private struct AgentHistoryUnlistedRunRow: View {
     }
 }
 
-/// 跑着的会话那一行的操作：菜单（右键与悬停时右端的「⋯」，见 `AgentHistoryRowActions`）里跑着的会话那几样
-///（「查看记录」/「返回终端」、「移到新标签页」）在共用的条目前面，最后是「结束会话」。
+/// 跑着的会话那一行的操作：菜单（右键与悬停时右端的「⋯」，见 `AgentHistoryRowActions`），最后是「结束会话」。
 /// 有记录的那一行在置顶或它那一组里，照样能拖进 / 拖出「置顶」；最顶上没有记录的那几行不能置顶。
 struct AgentHistoryRunRowActions: ViewModifier {
     let row: AgentHistoryRunRow
@@ -518,7 +469,7 @@ struct AgentHistoryRunRowActions: ViewModifier {
         return drag.isLifted(AgentHistoryPinKey(file))
     }
 
-    /// 跑着的会话那几样放在共用的菜单前面（`AgentHistoryRowMenuContent`），只在菜单弹出时求值。
+    /// 只在菜单弹出时求值。
     private func menu(_ actions: AgentHistoryRunActions) -> some View {
         let allowRename = onRename != nil && (file.flatMap { history?.canRename($0) } ?? true)
         let resolvedTitle = title ?? file.map {
@@ -529,18 +480,7 @@ struct AgentHistoryRunRowActions: ViewModifier {
             isPinned: file.map { pins?.isPinned($0) ?? false } ?? false, isRunning: true, canDelete: false,
             canRename: allowRename)
         return AgentHistoryRowMenuContent(items: items, file: file, title: resolvedTitle, pins: pins,
-                                          onRename: { onRename?($0) }, onEnd: { actions.end(row.id) }, endTitle: endTitle) {
-            if row.canShowRecord {
-                if row.showsRecord {
-                    Button(AgentHistoryText.backToTerminal) { actions.showTerminal(row.id) }
-                } else {
-                    Button(AgentHistoryText.viewRecord) { actions.showRecord(row.id) }
-                }
-            }
-            if row.hasTerminal, let move = actions.moveToTab {
-                Button(AgentHistoryText.moveToTerminalWindow) { move(row.id) }
-            }
-        }
+                                          onRename: { onRename?($0) }, onEnd: { actions.end(row.id) }, endTitle: endTitle)
     }
 }
 
@@ -586,7 +526,7 @@ private struct AgentHistoryRowMenu: ViewModifier {
                                                     isLifted: drag?.isLifted(AgentHistoryPinKey(file)) ?? false,
                                                     rowHover: rowHover, rowID: rowID ?? file.path, helpText: help) {
                 let items = AgentHistorySessionMenuItem.items(
-                    hasRecord: true, canResume: onResume != nil && history.resumeCommand(for: file) != nil,
+                    hasRecord: true, canResume: onResume != nil && history.resumeDirectory(for: file) != nil,
                     canPin: pins != nil, isPinned: pins?.isPinned(file) ?? false, isRunning: false,
                     canDelete: history.canDelete(file), canRename: history.canRename(file))
                 AgentHistoryRowMenuContent(items: items, file: file,

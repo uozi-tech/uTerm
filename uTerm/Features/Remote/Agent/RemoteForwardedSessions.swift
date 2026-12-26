@@ -7,8 +7,6 @@ import Foundation
 @MainActor
 final class RemoteForwardedSessions: RemoteHostSessions {
     private(set) var entries: [RemoteHostSessionEntry] = []
-    /// App 最近一次交来的 Code 标签页。App 从没交来过（老 App）为 nil；App 走了留着最后一份。
-    private var latestCodeTabs: [RemoteCodeTabInfo]?
     private var latestConsoles: [RemoteConsoleInfo]?
     private var latestChats: [RemoteChatAttention]?
     private(set) var terminalEngine: String
@@ -71,8 +69,6 @@ final class RemoteForwardedSessions: RemoteHostSessions {
         guard update.restored else { return }
         let previous = entries
         entries = update.entries
-        let codeTabsChanged = update.codeTabs.map { $0 != latestCodeTabs } ?? false
-        if let codeTabs = update.codeTabs { latestCodeTabs = codeTabs }
         let consolesChanged = update.consoles.map { $0 != latestConsoles || update.chats != latestChats } ?? false
         latestChats = update.chats
         if let consoles = update.consoles { latestConsoles = consoles }
@@ -83,8 +79,6 @@ final class RemoteForwardedSessions: RemoteHostSessions {
             restoreWaiters.removeAll()
             resumeSuspended()
         }
-        // Code 标签页先报：之后会话列表推出去之前，归属已经发给了设备（同一轮里 63 先于 20）。
-        if codeTabsChanged { observer?.codeTabsChanged() }
         notifyChanges(from: previous)
         if consolesChanged { observer?.consolesChanged() }
     }
@@ -108,8 +102,6 @@ final class RemoteForwardedSessions: RemoteHostSessions {
     // MARK: - RemoteHostSessions
 
     func orderedSessions() -> [RemoteHostSessionEntry] { entries }
-
-    func codeTabs() -> [RemoteCodeTabInfo]? { latestCodeTabs }
 
     func consoles() -> [RemoteConsoleInfo]? { latestConsoles }
     func chatAttentions() -> [RemoteChatAttention]? { latestChats }

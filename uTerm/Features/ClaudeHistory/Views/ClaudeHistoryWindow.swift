@@ -32,86 +32,6 @@ nonisolated struct ClaudeHistoryWindowID: Codable, Hashable, Sendable {
     }
 }
 
-/// 配对的 Mac 的「继续这个会话」要开回那台 Mac 的远程窗口：窗口开着时登记一个入口。
-@MainActor
-final class ClaudeHistoryResumeRouter {
-    static let shared = ClaudeHistoryResumeRouter()
-
-    private init() {}
-
-    /// 在那台 Mac 上新开本机终端（开在 `directory`），接上之后打进 `command`。
-    typealias RemoteHandler = @MainActor (_ directory: String, _ command: String) async throws -> Void
-
-    /// 一台 Mac 在终端窗口里至多一处（`RemoteMacTabRouter` 送到已经接管着它的窗口），所以按 Mac 登记，不按打开历史的那一次。
-    private var remoteHandlers: [String: RemoteHandler] = [:]
-    /// 那扇窗口已经关了：先记下，窗口重新打开、连上之后由它取走（`takePendingRemote`）。
-    private var pendingRemote: [String: (directory: String, command: String)] = [:]
-
-    func registerRemote(_ macID: String, handler: @escaping RemoteHandler) {
-        remoteHandlers[macID] = handler
-    }
-
-    func unregisterRemote(_ macID: String) {
-        remoteHandlers[macID] = nil
-    }
-
-    func remoteHandler(for macID: String) -> RemoteHandler? {
-        remoteHandlers[macID]
-    }
-
-    func queueRemote(_ macID: String, directory: String, command: String) {
-        pendingRemote[macID] = (directory, command)
-    }
-
-    func takePendingRemote(_ macID: String) -> (directory: String, command: String)? {
-        pendingRemote.removeValue(forKey: macID)
-    }
-}
-
-/// 「继续这个会话」「＋新会话」：在同一台主机上开新终端标签，执行数据源给的命令（如 `cd -- '<目录>' && claude --resume <ID>`）。
-/// 命令经 `startTrackedRun` 打进去：连上、等行编辑器起来之后才打，用户看到的就是这一行命令。
-/// 不包子 shell：退出 Claude Code 之后 shell 留在项目目录里（SSH 的新标签是从主目录起的）。
-@MainActor
-enum ClaudeHistoryResume {
-    /// 等新开的终端连上的上限。SSH 首连可能要确认主机密钥，所以给得宽。
-    static let connectTimeout: Duration = .seconds(30)
-
-    static func local(command: String, directory: String, registry: TerminalSessionRegistry) {
-        guard let open = registry.openLocalShell, let paneID = open(directory, .local) else { return }
-        // 加进已有本机终端窗口的标签马上就在；新开窗口的要等窗口搭起来、会话登记上。
-        if let pane = LocalShellWindowRouter.shared.allPanes.first(where: { $0.id == paneID }) {
-            pane.session.startTrackedRun(command, inSubshell: false)
-            return
-        }
-        Task {
-            guard await registry.waitForSession(id: paneID, timeout: connectTimeout) != nil,
-                  let session = registry.session(for: paneID) else { return }
-            session.startTrackedRun(command, inSubshell: false)
-        }
-    }
-
-    /// 配对的 Mac：哪个终端窗口里接管着它就在那里新开终端；没有就先打开它，连上之后再开（`takePendingRemote`）。
-    static func pairedMac(macID: String, directory: String, command: String, openWindow: OpenWindowAction) async throws {
-        if let handler = ClaudeHistoryResumeRouter.shared.remoteHandler(for: macID) {
-            try await handler(directory, command)
-            return
-        }
-        ClaudeHistoryResumeRouter.shared.queueRemote(macID, directory: directory, command: command)
-        openWindow.openRemoteMac(macID)
-    }
-
-    /// SSH 主机：新开一个终端标签跑（这个窗口只剩系统恢复的旧窗口会走到，SSH 主机用它的 Code 窗口）。
-    static func ssh(serverID: UUID, command: String, registry: TerminalSessionRegistry) {
-        guard let open = registry.openTerminal else { return }
-        Task {
-            guard let paneID = await open(serverID),
-                  await registry.waitForSession(id: paneID, timeout: connectTimeout) != nil,
-                  let session = registry.session(for: paneID) else { return }
-            session.startTrackedRun(command, inSubshell: false)
-        }
-    }
-}
-
 extension OpenWindowAction {
     /// 从远程 Mac 窗口里的终端标签打开：读那台 Mac 上的 `~/.claude`。远控协议里没有终端的当前目录，所以列全部项目。
     /// （SSH 主机与本机用各自的 Code 窗口，不再开这个窗口。）
@@ -207,17 +127,14 @@ final class ClaudeHistoryWindowModel {
 
 /// 「历史会话」窗口：左边会话列表（可分组），右边只读的对话内容。
 /// 只剩老版本配对的 Mac（不报 Code）还开它：终端窗口里那台 Mac 的标签右键或标题栏的 Code 入口；别的主机都用 Code 窗口（同一套列表与对话组件）。
-/// 本机与 SSH 主机这两种身份留着：系统恢复的旧窗口、窗口的「继续这个会话」仍然走得通。
+/// 只看：那台 Mac 更新之后才能接着聊。本机与 SSH 主机这两种身份留着给系统恢复的旧窗口。
 struct ClaudeHistoryWindowView: View {
     let windowID: ClaudeHistoryWindowID?
 
     @Environment(\.modelContext) private var modelContext
-    @Environment(TerminalSessionRegistry.self) private var registry
     @Environment(RemoteMacDirectory.self) private var macs
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.openWindow) private var openWindow
     @State private var model: ClaudeHistoryWindowModel?
-    @State private var resumeError: String?
     private let isCatalog: Bool
 
     init(windowID: ClaudeHistoryWindowID?, catalogModel: ClaudeHistoryWindowModel? = nil) {
@@ -242,11 +159,6 @@ struct ClaudeHistoryWindowView: View {
         .frame(minWidth: 820, minHeight: 480)
         .disablesInitialAutoFocus()
         .task { await start() }
-        .alert("无法继续这个会话", item: $resumeError) { _ in
-            Button("好", role: .cancel) {}
-        } message: { error in
-            Text(error)
-        }
         .onDisappear {
             guard !isCatalog else { return }
             model?.close()
@@ -282,13 +194,6 @@ struct ClaudeHistoryWindowView: View {
                 }
             case .ready(let history):
                 AgentHistoryBrowser(history: history,
-                                    onResume: { file in
-                                        guard let plan = history.resumeCommand(for: file) else { return }
-                                        run(plan.command, directory: plan.directory)
-                                    },
-                                    newSession: AgentHistoryNewSession(directory: windowID?.directory) { _, command, directory in
-                                        run(command, directory: directory)
-                                    },
                                     reveal: windowID?.directory.map { AgentHistoryReveal(directory: $0, generation: 0) })
             }
         } else if model != nil {
@@ -307,26 +212,5 @@ struct ClaudeHistoryWindowView: View {
         let model = ClaudeHistoryWindowModel(windowID: windowID)
         self.model = model
         await model.open(container: modelContext.container, macs: macs)
-    }
-
-    /// 在那台主机上新开终端跑 `command`（继续一个会话，或者新开一个）。
-    private func run(_ command: String, directory: String) {
-        guard let windowID, model != nil else { return }
-        switch windowID.host {
-        case .local:
-            ClaudeHistoryResume.local(command: command, directory: directory, registry: registry)
-        case .server(let id):
-            ClaudeHistoryResume.ssh(serverID: id, command: command, registry: registry)
-        case .pairedMac(let macID):
-            let openWindow = openWindow
-            Task {
-                do {
-                    try await ClaudeHistoryResume.pairedMac(macID: macID, directory: directory,
-                                                            command: command, openWindow: openWindow)
-                } catch {
-                    resumeError = error.localizedDescription
-                }
-            }
-        }
     }
 }

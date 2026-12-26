@@ -88,7 +88,7 @@ final class ClaudeHistoryLocalLiveTests: XCTestCase {
             if let directory = info.resumeDirectory {
                 // 记录里的目录换成项目目录名，要和它所在的项目目录对得上——这是拿真数据核换名规则。
                 XCTAssertEqual(ClaudeProjectPath.encode(directory), file.project.id, "继续会话的目录和项目目录对不上")
-                XCTAssertNotNil(source.resumeCommand(sessionID: file.sessionID, directory: directory))
+                XCTAssertTrue(source.canResume(sessionID: file.sessionID, directory: directory))
                 resumable += 1
             }
         }
@@ -249,7 +249,7 @@ final class ClaudeHistoryLocalLiveTests: XCTestCase {
         XCTAssertEqual(model.phase, .ready)
 
         let rect = NSRect(x: 0, y: 0, width: 1100, height: 720)
-        let host = NSHostingView(rootView: AgentHistoryBrowser(history: model, onResume: { _ in }))
+        let host = NSHostingView(rootView: AgentHistoryBrowser(history: model))
         host.frame = rect
         let window = ProbeWindow.make(contentRect: rect, contentView: host, placement: .transparentOnScreen)
         defer { window.orderOut(nil) }
@@ -376,47 +376,6 @@ final class ClaudeHistoryLocalLiveTests: XCTestCase {
         }
     }
 
-    // MARK: - 继续这个会话
-
-    /// 真的登录 shell（你的 zsh 配置都在）里执行那条命令：先进项目目录，再带 `--resume <ID>` 调 `claude`。
-    func testResumeCommandRunsInARealLoginShell() async throws {
-        // 目录带空格、单引号、中文。建在测试宿主自己的临时目录里（沙盒只让写这里），不带沙盒的 shell 进得去。
-        let root = FileManager.default.temporaryDirectory
-            .appendingPathComponent("uterm-claude-history-e2e-" + UUID().uuidString.prefix(8).lowercased())
-        scratch = root
-        let project = root.appendingPathComponent("it's a 项目")
-        try FileManager.default.createDirectory(at: project, withIntermediateDirectories: true)
-        let record = root.appendingPathComponent("record.txt")
-        let sessionID = "22222222-aaaa-4bbb-8ccc-000000000001"
-        let command = try XCTUnwrap(ClaudeResumeCommand.make(sessionID: sessionID, directory: project.path))
-
-        let backend = LocalShellBackend(client: client, namespace: "integration-test", columns: 120, rows: 30)
-        let session = TerminalSession()
-        await session.connect(using: backend)
-        XCTAssertEqual(session.connectionState, .connected)
-        defer { session.dispose() }
-
-        // 假的 `claude`：把所在目录和参数一行一个记下来。写成函数，不碰你装的那个，也不受别名影响。
-        let quotedRecord = "'" + record.path.replacingOccurrences(of: "'", with: "'\\''") + "'"
-        session.sendHostBytes(Data(
-            " unalias claude 2>/dev/null; function claude { { pwd -P; printf '%s\\n' \"$@\"; } > \(quotedRecord); }\n".utf8))
-
-        session.startTrackedRun(command, inSubshell: false)
-        await waitUntil("命令跑完") {
-            if case .finished = session.trackedRun?.phase { return true }
-            return false
-        }
-        XCTAssertEqual(session.trackedRun?.phase, .finished(0))
-
-        let recorded = try String(contentsOf: record, encoding: .utf8)
-        XCTAssertEqual(recorded.split(separator: "\n").map(String.init),
-                       [project.resolvingSymlinksInPath().path, "--resume", sessionID])
-        // 「退出」之后 shell 还在项目目录里。
-        let current = await backend.workingDirectory()
-        XCTAssertEqual(current.map { URL(fileURLWithPath: $0).resolvingSymlinksInPath().path },
-                       project.resolvingSymlinksInPath().path)
-        await backend.close()
-    }
 }
 
 /// 只记数字：几份有命中、几条、第一批什么时候到、到没到上限。

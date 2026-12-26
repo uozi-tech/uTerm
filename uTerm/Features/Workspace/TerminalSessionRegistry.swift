@@ -131,10 +131,6 @@ final class TerminalSessionRegistry {
         let read: @MainActor () -> [UUID]
     }
 
-    /// 每个窗口「读它此刻的 Code」的入口（手机远控把它们镜像成设备上的 Code，见 `codeTabs()`）。只有 Code 窗口报。
-    /// 可观察：窗口登记、撤掉时远控重推。
-    private var codeTabReaders: [UUID: @MainActor () -> [RemoteCodeTabInfo]] = [:]
-
     private final class WeakSessionBox {
         weak var value: TerminalSession?
         /// 登记时到底给没给会话本体。给了却读出 nil = 会话已被释放（幻影行，要清）；
@@ -208,26 +204,6 @@ final class TerminalSessionRegistry {
         }
     }
 
-    /// 窗口登记（或用 nil 撤掉）「读它此刻的 Code」的入口。`read` 读可观察的模型，变了观察方就会知道。
-    func setCodeTabs(forWindow windowID: UUID, _ read: (@MainActor () -> [RemoteCodeTabInfo])?) {
-        codeTabReaders[windowID] = read
-    }
-
-    /// 全部窗口的 Code（63 号消息），窗口按登记标签顺序的先后（没登记的排在最后）。Code 是独立窗口，不在会话的先后里占
-    /// 位置：`slot` 一律不报（nil），设备就不往它的标签顺序里插（老设备也这样认）。在观察里读会跟踪到各窗口的模型。
-    func codeTabs() -> [RemoteCodeTabInfo] {
-        guard !codeTabReaders.isEmpty else { return [] }
-        let registered = tabOrders.map(\.windowID)
-        let unordered = codeTabReaders.keys.filter { !registered.contains($0) }.sorted { $0.uuidString < $1.uuidString }
-        return (registered + unordered).flatMap { windowID in
-            (codeTabReaders[windowID]?() ?? []).map { info in
-                var info = info
-                info.slot = nil
-                return info
-            }
-        }
-    }
-
     /// 窗口登记（或用 nil 撤掉）「照给的先后排标签」的入口。
     func setArranger(forWindow windowID: UUID, _ arranger: (@MainActor ([UUID]) -> Void)?) {
         arrangers[windowID] = arranger
@@ -294,7 +270,6 @@ final class TerminalSessionRegistry {
         closers.removeValue(forKey: windowID)
         revealers.removeValue(forKey: windowID)
         arrangers.removeValue(forKey: windowID)
-        codeTabReaders.removeValue(forKey: windowID)
         setTabOrder(forWindow: windowID, nil)
     }
 

@@ -126,13 +126,8 @@ extension RemoteMacClient {
             if let update = try? RemoteJSON.decode(RemoteProgramStatusUpdate.self, from: message.payload) {
                 receiveProgramStatus(update)
             }
-        case .codeTabs:
-            if let update = try? RemoteJSON.decode(RemoteCodeTabsUpdate.self, from: message.payload) {
-                receiveCodeTabs(update)
-            }
-        case .codeTabActionResult:
-            guard let result = try? RemoteJSON.decode(RemoteCodeTabActionResult.self, from: message.payload) else { return }
-            receiveCodeTabActionResult(result)
+        case .codeTabs, .codeTabActionResult:
+            break // 旧版 Mac 报它的 Code 里有哪些终端；它们照普通终端显示。
         case .consoles:
             if let update = try? RemoteJSON.decode(RemoteConsolesUpdate.self, from: message.payload) {
                 receiveConsoles(update)

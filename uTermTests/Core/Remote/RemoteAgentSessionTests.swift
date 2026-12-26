@@ -339,9 +339,7 @@ final class RemoteAgentSessionTests: XCTestCase {
             .init(id: "a", projectID: ClaudeProjectPath.encode("/srv/shop"), resumeDirectory: "/srv/shop", title: "会话 a", modifiedAt: Date(), isListed: true)]),
             preferredDirectory: "/srv/shop", followsCurrentProject: false)
         await history.start()
-        let code = CodeTabModel(hostName: "mac", directory: "/srv/shop", remote: CodeTabRemote(
-            supportsActions: { true }, perform: { _ in XCTFail("不该请 Mac 开终端"); throw RemoteProtocolError.closed },
-            end: { _ in }, runInNewTerminal: { _, _ in XCTFail("不该开终端") }), makeTerminal: { _ in nil })
+        let code = CodeTabModel(hostName: "mac", directory: "/srv/shop")
         code.chatHost = .pairedMac(client)
         code.install(AgentHistoryConnection(history: history))
         XCTAssertFalse(code.canChat(with: .claude), "还没接上")
@@ -365,7 +363,7 @@ final class RemoteAgentSessionTests: XCTestCase {
         XCTAssertTrue(accepted)
         XCTAssertEqual(agentd.params("session.resume")?["approvalMode"] as? String, "auto")
         XCTAssertEqual(code.selectedChatID, code.chats.first?.id)
-        XCTAssertNil(code.startNewSession(tool: .codex, in: "/srv/shop"))
+        code.startNewSession(tool: .codex, in: "/srv/shop")
         XCTAssertEqual(code.chats.last?.tool, .codex, "新开的也在这里聊")
         code.close()
     }

@@ -126,7 +126,7 @@ final class TerminalWindowModelTests: XCTestCase {
         defer { window.dispose(registry: nil, windowID: nil) }
         window.ssh.adoptHeldSessions([SSHSessionRestorer.Session(id: sshSession, serverID: server, title: "web",
                                                                  order: 1, layout: sshLayout)])
-        window.local.adopt([(id: localSession, ordinal: 1)], layout: localLayout)
+        window.local.adopt([.init(id: localSession, ordinal: 1)], layout: localLayout)
 
         XCTAssertEqual(window.sessionOrder(), [localSession, sshSession])
         XCTAssertEqual(window.layoutOrder(), order, "写回去的也是这个先后")
@@ -158,30 +158,6 @@ final class TerminalWindowModelTests: XCTestCase {
         XCTAssertTrue(target.ssh.terminalTabs.pane(moved)?.payload === pane, "同一个窗格，没重开")
         XCTAssertNotNil(pane.session.ghostty.view.delegate, "会话没被关掉")
         XCTAssertEqual(pane.registrar?.windowID, targetID, "之后在新窗口名下登记、写保持进程的归属")
-    }
-
-    func testMovingALocalTabCarriesItsCodeTabFactoryToTheNewWindow() throws {
-        let registry = TerminalSessionRegistry()
-        let source = makeWindow(), target = makeWindow()
-        let targetID = UUID()
-        source.attach(registry: registry, windowID: UUID())
-        target.attach(registry: registry, windowID: targetID)
-        defer {
-            source.dispose(registry: nil, windowID: nil)
-            target.dispose(registry: nil, windowID: nil)
-        }
-        source.local.addTab()
-        let codeID = source.local.openCodeTab(directory: "/tmp")
-        let code = try XCTUnwrap(source.local.tabs.pane(codeID)?.payload.codeTab)
-        let tabID = try XCTUnwrap(source.local.tabs.tabID(ofPane: codeID))
-
-        XCTAssertTrue(source.moveTab(tabID, to: target, at: .end))
-        let run = try XCTUnwrap(code.startNewSession(tool: .claude, command: "claude", directory: "/tmp"))
-
-        let shell = try XCTUnwrap(run.terminal as? LocalShellPane)
-        XCTAssertEqual(shell.attributes?.windowID, targetID, "新会话由新窗口建")
-        XCTAssertNotNil(target.local.pane(shell.id))
-        XCTAssertNil(source.local.pane(shell.id))
     }
 
     func testMovingWithinTheSameWindowOnlyReorders() throws {

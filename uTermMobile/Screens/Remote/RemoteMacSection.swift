@@ -467,25 +467,14 @@ struct RemoteMacSheet: View {
                 if client.sessions.isEmpty {
                     MInsetRow(icon: "term", label: String(localized: "Mac 上没有已连接的终端"), last: true)
                 } else {
-                    // Mac 的 Code 每台主机收成一行（里面的会话接管后在手机的 Code 页上那台主机里），排在它在 Mac 上的位置。
-                    let rows = RemoteMacSessionRow.rows(sessions: client.sessions, codeTabs: client.codeTabs)
-                    ForEach(rows) { row in
+                    ForEach(client.sessions) { session in
                         // 分隔线交给 List（`last: true` 关掉行自带的），滑动时才会跟着行走。
-                        switch row {
-                        case .session(let session):
-                            MInsetRow(icon: "term", label: session.displayTitle, sub: subtitle(session),
-                                      chevron: true, last: true) {
-                                takeOver(focus: session.id)
-                            }
-                            .swipeActions(edge: .leading, allowsFullSwipe: false) { closeAction(session) }
-                            .swipeActions(edge: .trailing, allowsFullSwipe: false) { closeAction(session) }
-                        case .codeTab(let info, let sessions):
-                            // 接管并切到 Code 页看这台主机。一个会话都没有时接管落在别的终端上；整台 Mac 一个终端都没有就不能点。
-                            let focus = row.focus ?? client.sessions.first?.id
-                            MInsetRow(icon: "code", label: "Code", sub: codeSubtitle(info, sessions: sessions),
-                                      chevron: focus != nil, last: true,
-                                      onTap: focus.map { focus in { takeOver(focus: focus, revealingCode: info.serverID) } })
+                        MInsetRow(icon: "term", label: session.displayTitle, sub: subtitle(session),
+                                  chevron: true, last: true) {
+                            takeOver(focus: session.id)
                         }
+                        .swipeActions(edge: .leading, allowsFullSwipe: false) { closeAction(session) }
+                        .swipeActions(edge: .trailing, allowsFullSwipe: false) { closeAction(session) }
                     }
                 }
                 if workspace.followedClients.contains(where: { $0 === client }) {
@@ -552,16 +541,6 @@ struct RemoteMacSheet: View {
         return parts.joined(separator: " · ")
     }
 
-    /// Code 那一行：哪台主机、谁在接管（里面任一个被接管就写）。
-    /// 不写「几个会话正在运行」：Mac 只报程序退出没有（`endedAt`），停在输入框里的也算在跑，数出来比真在干活的多得多。
-    private func codeSubtitle(_ info: RemoteCodeTabInfo, sessions: [RemoteSessionInfo]) -> String {
-        var parts = [info.serverName]
-        if let controller = sessions.lazy.compactMap(\.controlledBy).first {
-            parts.append(String(localized: "\(controller) 正在接管"))
-        }
-        return parts.joined(separator: " · ")
-    }
-
     /// `window`：直接只看这个窗口（不先开整个屏幕）。窗口要按画布的大小调，得等全屏页排好版才知道，所以不提前开流。
     private func openDesktop(window: UInt32? = nil) {
         let tapped = ContinuousClock.now
@@ -603,12 +582,11 @@ struct RemoteMacSheet: View {
         store.teardownTabIDs = workspace.endTakeover(of: client)
     }
 
-    /// `revealingCode`：点的是 Code 那一行，接管完切到 Code 页看 Mac 上这台主机（`RemoteCodeTabInfo.serverID`）。
-    private func takeOver(focus: UUID, revealingCode server: UUID? = nil) {
+    private func takeOver(focus: UUID) {
         let client = self.client
         let store = self.store
         // 等面板收起再开，避免工作区展开与收起动画叠在一起。
-        afterDismiss { store.takeOver(client, focus: focus, revealingCode: server) }
+        afterDismiss { store.takeOver(client, focus: focus) }
         dismiss()
     }
 

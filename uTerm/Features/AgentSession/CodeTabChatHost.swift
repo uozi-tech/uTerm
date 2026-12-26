@@ -1,6 +1,6 @@
 import Foundation
 
-/// Code 标签页里不进终端的会话怎么跑：由常驻的 `agentd` 跑着（`AgentdHost`），几个标签页看的是同一批。
+/// Code 里的会话怎么跑：由常驻的 `agentd` 跑着（`AgentdHost`），几个标签页看的是同一批。
 /// 本机的、控制着的另一台 Mac 的（`remote`）、SSH 主机的（`ssh`）：各用那台机器上的 `agentd`。
 struct CodeTabChatHost {
     /// 包里带着执行程序。
@@ -31,7 +31,7 @@ struct CodeTabChatHost {
                                remote: link, isReachable: { client.state == .connected })
     }
 
-    /// 会话为什么还是开在终端里；能用、还不知道为 nil。
+    /// 为什么跑不了会话；能用、还不知道为 nil。
     @MainActor var fallbackReason: String? { ssh?.note ?? remote.flatMap { AgentSessionText.fallback($0.availability) } }
 
     /// 历史列表里照样要列出来的会话。
@@ -49,9 +49,9 @@ struct CodeTabChatHost {
 }
 
 extension CodeTabChatHost {
-    /// 接着一份记录说一句。会话正被别处写着就不发，抛出原因，什么都不留下。`isInTerminal`：这个 Code 自己的终端里正跑着它。
+    /// 接着一份记录说一句。会话正被别处写着就不发，抛出原因，什么都不留下。
     @MainActor
-    func resume(_ file: AgentHistorySessionFile, in directory: String, title: String, history: AgentHistoryModel, isInTerminal: Bool,
+    func resume(_ file: AgentHistorySessionFile, in directory: String, title: String, history: AgentHistoryModel,
                 prompt: String, files: [AgentdDraftFile], options: AgentdTurnOptions) async throws -> AgentdSession {
         let paging = history.source.transcript(for: file)
         // 另一台 Mac 的：有没有别处开着由它自己查。
@@ -62,7 +62,7 @@ extension CodeTabChatHost {
         let key = AgentSessionWriters.Key(AgentHistoryPinKey(file)), holder = UUID()
         // 先占住再核对：核对的这一会儿里，终端那边也开不了它。
         guard host.writers.claim(key, for: holder) else { throw AgentdWire.Failure.rejected(code: "busy", message: AgentSessionText.busyElsewhere) }
-        var isBusy = isInTerminal || host.writers.isTerminalWriting(key)
+        var isBusy = host.writers.isTerminalWriting(key)
         if !isBusy {
             // Claude Code 自己登记着在跑的会话（控制台、别的终端 App 里的也在）；Codex 没有，看进程的参数。
             await history.refreshLiveSessions()

@@ -24,7 +24,7 @@ extension CodeTabChatHost {
     }
 }
 
-/// 包里的执行程序。构建时没给就没有（见 `docs/agent-session.md`），那时照旧在终端里跑。
+/// 包里的执行程序（见 `docs/agent-session.md`）。
 nonisolated enum AgentdHelper {
     static let executable = "uterm-agentd"
 
@@ -75,7 +75,7 @@ extension CodeTabModel {
 
     /// 跑着的会话的记录：很久没动过也留在列表里。
     var activeRecordPaths: Set<String> {
-        Set(runs.compactMap(\.path) + topLevelChats.compactMap { record(of: $0)?.path })
+        Set(topLevelChats.compactMap { record(of: $0)?.path })
     }
 
     var taskSessionIDs: Set<String> { chatPlacement.taskSessionIDs }
@@ -125,10 +125,10 @@ extension CodeTabModel {
 
     var canReachChats: Bool { chatHost?.isReachable() ?? true }
 
-    /// 控制着的那台 Mac 不能这样跑会话的原因（版本旧、没带执行程序）：会话在终端里开。能跑、还不知道为 nil。
+    /// 跑不了会话的原因（那台 Mac 版本旧、主机装不了执行程序、用户没同意装）。能跑、还不知道为 nil。
     var chatFallbackReason: String? { chatHost?.fallbackReason }
 
-    /// SSH 主机上还没装执行程序：先问用户、装好，再做 `action`（没装成的照旧在终端里做）。不用问的为 false。
+    /// SSH 主机上还没装执行程序：先问用户、装好，再做 `action`（没装成的说明原因）。不用问的为 false。
     func offersInstall(for tool: AgentHistoryTool, then action: @escaping @MainActor () -> Void) -> Bool {
         guard let ssh = chatHost?.ssh, ssh.needsInstall, !isOfferingInstall else { return false }
         isOfferingInstall = true
@@ -160,15 +160,15 @@ extension CodeTabModel {
         return chat
     }
 
-    /// 这份记录下面放不放输入框：能续接，又没有终端正跑着它。
+    /// 这份记录下面放不放输入框：能续接。
     func continuesInline(_ file: AgentHistorySessionFile) -> Bool {
-        canChat(with: file.tool) && run(for: file.path) == nil && history?.resumeCommand(for: file) != nil
+        canChat(with: file.tool) && history?.resumeDirectory(for: file) != nil
     }
 
     /// 在记录下面的输入框里说了一句：接着这个会话往下聊。会话正被别处写着就不发，给一句说明，返回 false（留着输入框里的字）。
     func continueRecord(_ file: AgentHistorySessionFile, prompt: String, files: [AgentdDraftFile] = [], options: AgentdTurnOptions) async -> Bool {
         guard let chatHost, let agentd, let history, canChat(with: file.tool),
-              let directory = history.resumeCommand(for: file)?.directory else { return false }
+              let directory = history.resumeDirectory(for: file) else { return false }
         let key = AgentSessionWriters.Key(AgentHistoryPinKey(file))
         if let chat = agentd.writers.chat(holding: key).flatMap(agentd.session) {
             // 已经在跑着（从搜索结果点到了它的记录）：就在那里说。
@@ -183,8 +183,7 @@ extension CodeTabModel {
         defer { preparingChats.remove(key) }
         let title = AgentHistoryText.sessionTitle(file, metadata: history.metadata[file.path])
         do {
-            let isInTerminal = runs.contains { !$0.isEnded && ($0.path == file.path || $0.key.map(AgentSessionWriters.Key.init) == key) }
-            let chat = try await chatHost.resume(file, in: directory, title: title, history: history, isInTerminal: isInTerminal,
+            let chat = try await chatHost.resume(file, in: directory, title: title, history: history,
                                                  prompt: prompt, files: files, options: options)
             if history.selectedFile?.path == file.path { selectChat(chat.id) }
             return true
@@ -194,22 +193,14 @@ extension CodeTabModel {
         }
     }
 
-    func isRunningAsChat(_ key: AgentHistoryPinKey) -> Bool { agentd?.writers.chat(holding: .init(key)) != nil }
-
-    /// 这个会话正由 `agentd` 跑着：终端里不能再继续它，切到它那里，说一句。
+    /// 这个会话已经在跑着：切到它那里，说一句。
     func isHeldByChat(_ key: AgentHistoryPinKey) -> Bool {
         guard let agentd, let holder = agentd.writers.chat(holding: .init(key)) else { return false }
-        if chat(holder) != nil { selectChat(holder) }
-        notice = AgentSessionText.busyElsewhere
+        if chat(holder) != nil { selectChat(holder) } else { notice = AgentSessionText.busyElsewhere }
         return true
     }
 
     // MARK: 选择、结束
-
-    /// 点了侧栏里一个跑着的会话：终端里的，或者经 `agentd` 跑的。
-    func selectSession(_ id: UUID) {
-        if chat(id) != nil { selectChat(id) } else { selectRun(id) }
-    }
 
     func selectChat(_ id: UUID) {
         guard selectedChatID != id else { return }

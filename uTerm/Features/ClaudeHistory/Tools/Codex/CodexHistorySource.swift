@@ -635,16 +635,6 @@ for key in children.keys { children[key]?.sort(by: AgentSubagentFile.newestFirst
         return value
     }
 
-    // MARK: - 命令
-
-    nonisolated func resumeCommand(sessionID: String, directory: String) -> String? {
-        CodexResumeCommand.resume(sessionID: sessionID, directory: directory)
-    }
-
-    nonisolated func newSessionCommand(directory: String) -> String? {
-        CodexResumeCommand.newSession(directory: directory)
-    }
-
     // MARK: - 删除
 
     nonisolated var supportsDelete: Bool { true }
@@ -707,21 +697,6 @@ nonisolated struct CodexRecordFile: Hashable, Sendable {
         let name = entry.name
         guard name.hasPrefix("rollout-"), name.hasSuffix(".jsonl") || name.hasSuffix(".jsonl.zst") else { return nil }
         self.init(path: directory + "/" + name, size: entry.size ?? 0, modifiedAt: entry.modifiedAt ?? .distantPast)
-    }
-}
-
-/// 「继续这个会话」：`cd -- '<目录>' && codex resume <线程 ID>`；新开：`cd -- '<目录>' && codex`。
-/// 线程 ID 只收 UUID 的形状（Codex 的是 UUIDv7），目录的引法同 Claude 的。
-nonisolated enum CodexResumeCommand {
-    static func resume(sessionID: String, directory: String) -> String? {
-        guard ClaudeResumeCommand.isSessionID(sessionID),
-              let quoted = ClaudeResumeCommand.quotedDirectory(directory) else { return nil }
-        return "cd -- \(quoted) && codex resume \(sessionID.lowercased())"
-    }
-
-    static func newSession(directory: String) -> String? {
-        guard let quoted = ClaudeResumeCommand.quotedDirectory(directory) else { return nil }
-        return "cd -- \(quoted) && codex"
     }
 }
 

@@ -21,6 +21,8 @@ final class TermTab: Identifiable {
     let controller: MobileTerminalController
     /// 远控标签：接入的是某台 Mac 上正在运行的终端，而不是手机直连这台主机。
     let remote: MRemoteSource?
+    /// 旧版 Code 在这个终端里跑着的会话（`trackAgent`）；它退出了、普通终端为 nil。
+    @ObservationIgnored fileprivate(set) var agentRun: CodeRunRecord?
     let agent = AssistantModel()
     /// Agent 在途驱动 Task 集：会话关闭时取消，停掉在途 LLM 流 / 工具循环（见 `MAgentTaskBag`）。
     let agentTasks = MAgentTaskBag()
@@ -101,6 +103,28 @@ final class TermTab: Identifiable {
     }
 }
 
+/// 旧版 Code 在终端里跑着的会话，接回成了普通终端标签页：它没退出之前，Code 里不能再接着同一份记录。
+extension TermTab: AgentTerminalActivity {
+    /// 命令后面接着 `exit`：编码工具退出，会话跟着结束。App 不在时结束了的，接回来是一个空 shell，由 `trackAgent` 认出。
+    var agentHasExited: Bool { agentRun == nil || controller.state == .disconnected }
+
+    func trackAgent(_ run: CodeRunRecord) {
+        agentRun = run
+        if let key = run.key { AgentSessionWriters.server(host.id).noteTerminal(self, writing: .init(key)) }
+        Task { [weak self] in
+            for _ in 0..<480 {
+                guard let self, self.agentRun != nil else { return }
+                if self.controller.state == .connected {
+                    // 停在提示符上：那个程序已经不在了。判断不了的当它还在跑。
+                    if await self.controller.foregroundActivity() == .idle { self.agentRun = nil }
+                    return
+                }
+                try? await Task.sleep(for: .milliseconds(250))
+            }
+        }
+    }
+}
+
 // MARK: - 单个会话主体：终端 + 键盘条，或失败态
 
 struct TerminalSessionBody: View {
@@ -113,10 +137,9 @@ struct TerminalSessionBody: View {
     /// 用户点了这片终端（分屏时据此把焦点切到它所在的格）。
     var onInteract: (() -> Void)? = nil
     var onClose: () -> Void
-    /// 断开后给不给「重新连接」。直连的 Code 会话不给（断开就是程序退出了，重新连只会开一个空 shell）；
-    /// 镜像那台 Mac 的会话与普通远控终端在 Mac 上手动断开（或被别的设备接管）后，Mac 上的会话还在跑，可以重新连回去。
+    /// 断开后给不给「重新连接」。
     var offersReconnect = true
-    /// 失败页上的「重试」；nil = 同一个控制器重连。Code 里的会话还要重新打一遍命令。
+    /// 失败页上的「重试」；nil = 同一个控制器重连。
     var onRetry: (() -> Void)? = nil
     @Environment(\.colorScheme) private var colorScheme
     /// 终端区域的底色（头部 / 键盘条之外的留白随终端底色）。日间白底、暗夜卡面色 #1C1C1E（即 `M.surface`）：

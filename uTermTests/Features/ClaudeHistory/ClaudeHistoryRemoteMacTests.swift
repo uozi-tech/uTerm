@@ -124,7 +124,7 @@ final class ClaudeHistoryRemoteMacTests: XCTestCase {
         XCTAssertEqual(history.visibleFiles.map { history.metadata[$0.path]?.title },
                        (0..<60).reversed().map { "会话 \($0)" })
         XCTAssertEqual(history.hiddenCount, 2)
-        XCTAssertEqual(history.resumeCommand(for: history.visibleFiles[0])?.directory, directory)
+        XCTAssertEqual(history.resumeDirectory(for: history.visibleFiles[0]), directory)
 
         // 对话：从末尾往前读，标题行不算消息。
         history.select(history.visibleFiles[0])

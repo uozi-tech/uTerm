@@ -76,12 +76,11 @@ final class BotEnterCostTests: XCTestCase {
         CodeTabBots.catalog = CodeTabBots(store: store, runtime: runtime)
         let history = AgentHistoryModel(source: AgentHistoryFakeSource(tool: .claude, sessions: []), preferredDirectory: "/srv", followsCurrentProject: false)
         await history.start()
-        let code = CodeTabModel(hostName: "Mac", directory: "/srv") { _ in nil }
+        let code = CodeTabModel(hostName: "Mac", directory: "/srv")
         code.chatHost = CodeTabChatHost(isAvailable: { true }, host: host, isOpenInProcess: { _ in false }, defaults: UserDefaults(suiteName: suite)!)
         code.install(AgentHistoryConnection(history: history))
         let rect = NSRect(x: 0, y: 0, width: 1180, height: 780)
-        let view = NSHostingView(rootView: CodeTabView(code: code, makeConnection: { AgentHistoryConnection(history: history) },
-                                                       terminal: { _, _ in Color.black }, bots: .live))
+        let view = NSHostingView(rootView: CodeTabView(code: code, makeConnection: { AgentHistoryConnection(history: history) }, bots: .live))
         view.frame = rect
         let window = ProbeWindow.make(contentRect: rect, contentView: view, placement: .transparentOnScreen, keepsDrawing: true)
         self.window = window

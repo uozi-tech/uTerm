@@ -437,67 +437,6 @@ final class RemoteHostAgentTests: XCTestCase {
         client.disconnect()
     }
 
-    /// 设备请 Mac 在它的 Code 标签页里做一件事（64 号消息）：远控进程经 XPC 转给 App 办（App 的 `codeTabActions`），
-    /// 回复带回 App 那边的会话 id 或原因；App 走了回「正在重启」，手机的连接不断。
-    func test_code_tab_action_is_done_by_the_app_through_the_agent() async throws {
-        let rig = await Rig(grace: .seconds(30))
-        defer { rig.tearDown() }
-        let made = UUID()
-        let received = AgentCodeTabActions()
-        rig.appServer.codeTabActions = RemoteCodeTabActor { action in
-            received.actions.append(action)
-            return action.knownAction == .start ? .success(action, session: made)
-                : .failure(action, "这个会话已经不在 Mac 的 Code 标签页里了")
-        }
-        rig.startApp()
-        let listening = await waitUntil { rig.agentServer?.port != nil }
-        XCTAssertTrue(listening)
-        let port = try XCTUnwrap(rig.agentServer?.port)
-        let client = RemoteMacClient(macName: "测试 Mac",
-                                     endpoint: .hostPort(host: "127.0.0.1", port: NWEndpoint.Port(rawValue: port)!),
-                                     identity: RemoteIdentityStore(role: .hosts, storage: RemoteMemoryStorage()))
-        let connecting = Task { await client.connect() }
-        let asked = await waitUntil { !rig.appServer.pairingRequests.isEmpty }
-        XCTAssertTrue(asked)
-        rig.appServer.approvePairing(try XCTUnwrap(rig.appServer.pairingRequests.first?.id))
-        await connecting.value
-        XCTAssertEqual(client.state, .connected)
-        XCTAssertTrue(client.supportsCodeTabActions)
-
-        let start = RemoteCodeTabAction(action: .start, tool: AgentHistoryTool.claude.rawValue, directory: "/tmp")
-        let id = try await client.performCodeTabAction(start)
-        XCTAssertEqual(id, made)
-        XCTAssertEqual(received.actions, [start], "请求原样到了 App")
-
-        // SSH 主机的（带 `server`）：主机原样经远控进程到 App。
-        XCTAssertTrue(client.supportsCodeTabHosts, "远控进程也声明了这项能力")
-        let host = UUID()
-        let sshStart = RemoteCodeTabAction(action: .start, tool: AgentHistoryTool.claude.rawValue, directory: "/srv/shop",
-                                           server: host)
-        let sshID = try await client.performCodeTabAction(sshStart)
-        XCTAssertEqual(sshID, made)
-        XCTAssertEqual(received.actions.last, sshStart)
-        XCTAssertEqual(received.actions.last?.server, host)
-
-        do {
-            _ = try await client.performCodeTabAction(RemoteCodeTabAction(action: .moveToTab, session: UUID()))
-            XCTFail("应当失败")
-        } catch {
-            XCTAssertEqual(error.localizedDescription, "这个会话已经不在 Mac 的 Code 标签页里了")
-        }
-
-        rig.bridge?.simulateAppTermination()
-        do {
-            _ = try await client.performCodeTabAction(start)
-            XCTFail("应当失败")
-        } catch {
-            XCTAssertEqual(error.localizedDescription, RemoteHostAttachError.appUnavailable.message)
-        }
-        XCTAssertEqual(client.state, .connected, "App 不在时手机的远控连接不断")
-        XCTAssertEqual(received.actions.count, 3, "App 不在时没有转过去")
-        client.disconnect()
-    }
-
     /// 控制台的聊天经 App → 远控进程 → 设备（正式版走的就是这条）：一份留满 1000 条、约 1 MB 的聊天，设备上的聊天模型
     /// 取得到最近一页，不停在「正在加载」（2026-12-20 用户报）。
     func test_console_chat_reaches_the_phone_through_the_agent() async throws {
@@ -1017,64 +956,6 @@ final class RemoteHostAgentTests: XCTestCase {
         pad.disconnect()
     }
 
-    /// Mac 上的 Code（63 号消息）：App 注册表里的 → 桥 → 远控进程 → 手机；App 走了远控进程留着最后一份，
-    /// 回来之后照新的发。
-    func test_code_tabs_reach_the_phone_through_the_agent() async throws {
-        let rig = await Rig(grace: .seconds(30))
-        defer { rig.tearDown() }
-        let codeTab = AgentCodeTabsBox(RemoteCodeTabInfo(
-            id: UUID(), serverID: RemoteConstants.localShellServerID, serverName: "这台 Mac", directory: "/tmp",
-            slot: nil, runs: [.init(session: rig.sessionID, tool: AgentHistoryTool.claude.rawValue, directory: "/tmp",
-                                    startedAt: Date(timeIntervalSince1970: 1_800_000_000), sessionID: nil, path: nil,
-                                    title: "新会话", endedAt: nil)],
-            selectedRun: rig.sessionID, selectedRecord: nil))
-        // SSH 主机的 Code 窗口里的：主机与名字原样到手机，老的认法（本机的那个）不受影响。
-        let host = UUID(), sshRun = UUID()
-        let sshTab = RemoteCodeTabInfo(
-            id: UUID(), serverID: host, serverName: "prod-web", directory: "/srv/shop", slot: nil,
-            runs: [.init(session: sshRun, tool: AgentHistoryTool.claude.rawValue, directory: "/srv/shop",
-                         startedAt: Date(timeIntervalSince1970: 1_800_000_000), sessionID: nil, path: nil,
-                         title: "新会话", endedAt: nil)],
-            selectedRun: sshRun, selectedRecord: nil)
-        rig.registry.setCodeTabs(forWindow: UUID()) { [codeTab.info, sshTab] }
-        rig.startApp()
-        let listening = await waitUntil { rig.agentServer?.port != nil }
-        XCTAssertTrue(listening)
-        let port = try XCTUnwrap(rig.agentServer?.port)
-        let client = RemoteMacClient(macName: "测试 Mac",
-                                     endpoint: .hostPort(host: "127.0.0.1", port: NWEndpoint.Port(rawValue: port)!),
-                                     identity: RemoteIdentityStore(role: .hosts, storage: RemoteMemoryStorage()))
-        let connecting = Task { await client.connect() }
-        let asked = await waitUntil { !rig.appServer.pairingRequests.isEmpty }
-        XCTAssertTrue(asked)
-        rig.appServer.approvePairing(try XCTUnwrap(rig.appServer.pairingRequests.first?.id))
-        await connecting.value
-        XCTAssertEqual(client.state, .connected)
-        XCTAssertTrue(client.supportsCodeTabs, "远控进程也声明了这项能力")
-        let arrived = await waitUntil { client.codeTabs?.first?.runs.map(\.session) == [rig.sessionID] }
-        XCTAssertTrue(arrived, "Code 经 App → 远控进程 → 手机：\(String(describing: client.codeTabs))")
-        XCTAssertNil(client.codeTabs?.first?.slot, "Code 是独立窗口，不报位置")
-        XCTAssertEqual(client.codeRunSessionIDs, [rig.sessionID])
-        let ssh = client.codeTabs?.first { $0.serverID == host }
-        XCTAssertEqual(ssh?.serverName, "prod-web")
-        XCTAssertEqual(ssh?.runs.map(\.session), [sshRun])
-        XCTAssertEqual(client.codeTabs?.mirrored()?.serverID, RemoteConstants.localShellServerID)
-        XCTAssertEqual(client.codeRunSessionIDs(serverIDs: [host]), [sshRun])
-
-        // App 走了：手机上的那份不动（远控进程留着最后一份，没有新的可发）。
-        rig.bridge?.simulateAppTermination()
-        codeTab.info.runs[0].endedAt = Date(timeIntervalSince1970: 1_800_000_100)
-        try await Task.sleep(for: .milliseconds(300))
-        XCTAssertNil(client.codeTabs?.first?.runs.first?.endedAt)
-        XCTAssertEqual(client.codeRunSessionIDs, [rig.sessionID])
-
-        // App 回来：照它此刻的发。
-        rig.startApp()
-        let updated = await waitUntil(10) { client.codeTabs?.first?.runs.first?.endedAt != nil }
-        XCTAssertTrue(updated, "App 回来后照新的发")
-        client.disconnect()
-    }
-
     func test_mirrored_secret_storage_keeps_unflushed_writes_over_app_snapshot() throws {
         let storage = RemoteMirroredSecretStorage(values: ["trustedPeers": Data([1])])
         let saved = Recorder()
@@ -1085,13 +966,6 @@ final class RemoteHostAgentTests: XCTestCase {
         XCTAssertEqual(try storage.load("identity"), Data([9]))
         XCTAssertEqual(saved.items, ["trustedPeers"])
     }
-}
-
-@MainActor
-@Observable
-final class AgentCodeTabsBox {
-    var info: RemoteCodeTabInfo
-    init(_ info: RemoteCodeTabInfo) { self.info = info }
 }
 
 private final class Counter: @unchecked Sendable {
@@ -1175,8 +1049,3 @@ private final class AgentPermissionBox {
     var requests = 0
 }
 
-/// App 的落点收到的请求（测试里读）。
-@MainActor
-private final class AgentCodeTabActions {
-    var actions: [RemoteCodeTabAction] = []
-}

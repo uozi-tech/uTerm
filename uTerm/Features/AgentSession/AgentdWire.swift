@@ -371,7 +371,10 @@ nonisolated struct AgentdTurnOptions: Equatable, Sendable {
             parameters["reasoningEffort"] = effort ?? ""
             parameters["planMode"] = isPlanning
         } else if isPlanning {
-            throw AgentdWire.Failure.outdated // 不能当成普通的一轮跑：用户以为它不会动手。
+            // 不能当成普通的一轮跑：用户以为它不会动手。
+            throw AgentdWire.Failure.rejected(code: "outdated", message: String(
+                localized: "正在运行的执行程序是旧版本，还没有计划模式。退出 uTerm 约 10 分钟后它会自己结束，再打开就好。",
+                comment: "Code 会话：后台驻留的执行程序比 App 旧"))
         }
         return parameters
     }

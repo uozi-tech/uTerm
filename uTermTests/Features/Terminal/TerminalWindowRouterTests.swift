@@ -178,7 +178,6 @@ final class TerminalWindowRouterTests: XCTestCase {
         }
 
         try await Task.sleep(for: .milliseconds(250))
-        XCTAssertFalse(TerminalWindowRouter.shared.windowIDsByRecency.contains(cliWindowID.id))
         var newlyOpened: [TerminalWindowID] = []
         _ = TerminalWindowRouter.shared.openTab(serverID: profile.id) { newlyOpened.append($0) }
         XCTAssertEqual(newlyOpened.count, 1, "共享路由不应把标签送进 CLI 独立临时窗")

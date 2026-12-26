@@ -213,16 +213,13 @@ final class MobileStore {
 
     /// 所有「连接主机」入口都走这里：展开工作区，交给它开（或带出已有的）标签。
     /// 没有中间的「连接中」页：标签当场出来，连接中 / 失败由标签自己显示（终端顶上的状态条、失败页）。
-    /// `typing`：新开的终端连上、行编辑器起来之后打进这行命令（「继续这个会话」，配 `allowDuplicate`）。
-    func requestConnect(_ host: ServerProfile, kind: MConnectKind, allowDuplicate: Bool = false,
-                        typing command: String? = nil) {
+    func requestConnect(_ host: ServerProfile, kind: MConnectKind, allowDuplicate: Bool = false) {
         guard admits({ [weak self] in
-            self?.requestConnect(host, kind: kind, allowDuplicate: allowDuplicate, typing: command)
+            self?.requestConnect(host, kind: kind, allowDuplicate: allowDuplicate)
         }) else { return }
         // 仅 SFTP 主机无法开终端：自动改走文件浏览。
         let resolved: MConnectKind = (kind == .terminal && host.sftpOnly) ? .sftp : kind
-        openTarget = MOpenTarget(hostID: host.persistentModelID, kind: resolved, allowDuplicate: allowDuplicate,
-                                 command: resolved == .terminal ? command : nil)
+        openTarget = MOpenTarget(hostID: host.persistentModelID, kind: resolved, allowDuplicate: allowDuplicate)
         showWorkspace = true
     }
 
@@ -230,19 +227,15 @@ final class MobileStore {
 
     /// 接管一台 Mac：它上面的全部终端各开一个标签，`focus` 放到前台。`focus` 可以是列表还没推到的
     /// 新终端（刚在 Mac 上开的本机 shell）。
-    /// `typing`：`focus` 接上、行编辑器起来之后打进这行命令（「继续这个会话」）。
-    /// `revealingCode`：接管完切到 Code 页、看那台 Mac 上这台主机的 Code（`RemoteCodeTabInfo.serverID`；Mac 面板里点的是
-    /// Code 那一行，或者在 Code 页里请 Mac 开会话）。这时不展开工作区，由工作区屏接管完再切（找不到那台主机才展开工作区）。
-    func takeOver(_ client: RemoteMacClient, focus: UUID, typing command: String? = nil, revealingCode server: UUID? = nil) {
+    func takeOver(_ client: RemoteMacClient, focus: UUID) {
         guard admits({ [weak self] in
-            self?.takeOver(client, focus: focus, typing: command, revealingCode: server)
+            self?.takeOver(client, focus: focus)
         }) else { return }
         var sessionIDs = client.sessions.map(\.id)
         if !sessionIDs.contains(focus) { sessionIDs.append(focus) }
         remoteTakeover = MRemoteTakeover(client: client, sessionIDs: sessionIDs, focus: focus,
-                                         order: client.sessions.macTabOrder, focusCommand: command,
-                                         revealsCode: server)
-        if server == nil { showWorkspace = true }
+                                         order: client.sessions.macTabOrder)
+        showWorkspace = true
     }
     func openSFTP(_ host: ServerProfile) { requestConnect(host, kind: .sftp) }
 

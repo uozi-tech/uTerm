@@ -425,18 +425,6 @@ actor ClaudeHistorySource: AgentHistorySource {
         ClaudeTranscriptPager(provider: provider, path: subagent.path, includesSidechain: true)
     }
 
-    nonisolated func resumeCommand(sessionID: String, directory: String) -> String? {
-        ClaudeResumeCommand.make(sessionID: sessionID, directory: directory, settings: statusLine.settingsPath)
-    }
-
-    nonisolated func newSessionCommand(directory: String) -> String? {
-        ClaudeResumeCommand.makeNew(directory: directory, settings: statusLine.settingsPath)
-    }
-
-    nonisolated func newSessionCommand(directory: String, sessionID: String) -> String? {
-        ClaudeResumeCommand.makeNew(directory: directory, settings: statusLine.settingsPath, sessionID: sessionID)
-    }
-
     // MARK: - 状态栏转接（账号额度、上下文窗口）
 
     nonisolated let statusLine = AgentStatusLineState()
@@ -803,35 +791,8 @@ actor ClaudeTranscriptPager: AgentTranscriptPaging {
     }
 }
 
-/// 「继续这个会话」在终端里敲的命令：`cd -- '<目录>' && claude --resume <会话 ID>`。
-///
-/// 会话 ID 只收 UUID 的形状，目录按 POSIX shell 的单引号规则引起来；任何一样不合规矩就不给命令，
-/// 不会拼出能注入别的命令的东西。
-nonisolated enum ClaudeResumeCommand {
-    /// `settings`：状态栏转接装好了时传给 `--settings` 的文件（`AgentStatusLineBridge`）。
-    static func make(sessionID: String, directory: String, settings: String? = nil) -> String? {
-        guard isSessionID(sessionID), let quoted = quotedDirectory(directory) else { return nil }
-        return "cd -- \(quoted) && claude\(settingsArgument(settings)) --resume \(sessionID.lowercased())"
-    }
-
-    /// 在这个目录里新开一个会话：`cd -- '<目录>' && claude`。目录的规矩同上。给了 `sessionID` 就带上
-    /// `--session-id <ID>`：记录文件就叫这个名字，起的时候就知道是哪一份（同一个目录同时开好几个也分得清）。
-    static func makeNew(directory: String, settings: String? = nil, sessionID: String? = nil) -> String? {
-        guard let quoted = quotedDirectory(directory) else { return nil }
-        var preset = ""
-        if let sessionID {
-            guard isSessionID(sessionID) else { return nil }
-            preset = " --session-id \(sessionID.lowercased())"
-        }
-        return "cd -- \(quoted) && claude\(settingsArgument(settings))\(preset)"
-    }
-
-    /// ` --settings '<文件>'`；没装上为空。
-    static func settingsArgument(_ settings: String?) -> String {
-        guard let settings, let quoted = quotedDirectory(settings) else { return "" }
-        return " --settings \(quoted)"
-    }
-
+/// 会话 ID、目录合不合规矩（几种工具共用）。都要交给别的程序用，不合规矩的一律不收。
+nonisolated enum AgentSessionPlace {
     /// 8-4-4-4-12 的十六进制。
     static func isSessionID(_ value: String) -> Bool {
         let groups = value.split(separator: "-", omittingEmptySubsequences: false)
@@ -839,10 +800,8 @@ nonisolated enum ClaudeResumeCommand {
         return groups.allSatisfy { $0.unicodeScalars.allSatisfy { $0.properties.isASCIIHexDigit } }
     }
 
-    /// 绝对路径，没有控制字符（换行打进 shell 就是两条命令）。单引号里只有 `'` 本身要处理：`'\''`。
-    static func quotedDirectory(_ directory: String) -> String? {
-        guard directory.hasPrefix("/"),
-              !directory.unicodeScalars.contains(where: { $0.value < 0x20 || $0.value == 0x7F }) else { return nil }
-        return "'" + directory.replacingOccurrences(of: "'", with: "'\\''") + "'"
+    /// 绝对路径，没有控制字符。
+    static func isDirectory(_ directory: String) -> Bool {
+        directory.hasPrefix("/") && !directory.unicodeScalars.contains { $0.value < 0x20 || $0.value == 0x7F }
     }
 }

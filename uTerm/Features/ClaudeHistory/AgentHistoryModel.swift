@@ -184,7 +184,7 @@ final class AgentHistoryModel {
         }
     }
 
-    /// Code 标签页里跑着（含已结束留着画面）且已对上记录文件的路径：即使因活跃时间较早排在当前分页窗口（`displayLimit`）之后，
+    /// Code 里跑着、已对上记录文件的路径：即使因活跃时间较早排在当前分页窗口（`displayLimit`）之后，
     /// 也先于翻页读出元数据并在 `visibleFiles` 里按真实活跃时间保底保留，不让它掉进 `AgentHistoryRunPlacement.leading`
     /// 强行排到分组第一行。
     var activeRunPaths: Set<String> = [] {
@@ -229,11 +229,6 @@ final class AgentHistoryModel {
             grouping: grouping, pinKeys: pinKeys, hiddenSessionIDs: hidden,
             dayStart: dayStart, groups: groups)
         return groups
-    }
-
-    /// 这份记录后来接着在哪一份里往下聊（顺着走到最新那一份）；没有为 nil（$O(1)$）。
-    func latestPart(of file: AgentHistorySessionFile) -> AgentHistorySessionFile? {
-        listSnapshot.continuation.latest(of: file)
     }
 
     /// 记录顶上「看之前的 / 后来的那段」的入口（$O(1)$）。
@@ -607,146 +602,6 @@ final class AgentHistoryModel {
         // 范围跟着项目选择器走：有搜索就在新的范围里重搜（列完了，不用等上面的 `defer`）。
         isListing = false
         if let query = search?.query { startSearch(query) }
-    }
-
-    /// 只重列这几份记录所在的项目，别的项目照旧（Code 标签页里跑着的会话：记录一直在写，侧栏那一行与终端顶上的标题
-    /// 跟着 Claude Code 后来起的名字走）。已经显示着的行一行都不收（同后台重列）。正在列的时候不插一脚，下次再来。
-    ///
-    /// 其中有的已经不在列表里了（之前的一趟重列漏了它，比如辅助程序一时连不上、那种工具一份项目都没列出来）：
-    /// 从列表里找不到它在哪个项目，只重列项目就永远补不回来，改成整个重列一次（不闪「正在读取」）。只在列全部项目时这样：
-    /// 只列一个项目时，别的项目里的记录本来就不在列表里。
-    func refreshProjects(containing paths: Set<String>) async {
-        guard phase == .ready, !isListing, !paths.isEmpty else { return }
-        let listed = Set(listedFiles.map(\.path))
-        if scope == .all, !paths.isSubset(of: listed) {
-            await reload(showsLoading: false)
-            return
-        }
-        var projects: [AgentHistoryProjectKey: AgentHistoryProject] = [:]
-        for file in listedFiles where paths.contains(file.path) { projects[AgentHistoryProjectKey(file.project)] = file.project }
-        guard !projects.isEmpty else { return }
-        let generation = listGeneration
-        var fresh: [AgentHistorySessionFile] = []
-        var refreshed: Set<AgentHistoryProjectKey> = []
-        for (key, project) in projects {
-            guard let listed = try? await source.sessions(in: project) else { continue }
-            fresh += listed
-            refreshed.insert(key)
-        }
-        // 这期间整个重列过（或换了范围）：那一趟的结果更新，这一份作废。
-        guard generation == listGeneration, !isListing, !refreshed.isEmpty else { return }
-        let kept = listedFiles.filter { !refreshed.contains(AgentHistoryProjectKey($0.project)) }
-        let shownBefore = visibleFiles.count
-        adopt(kept + fresh, sameRange: true, refreshed: Set(fresh.map(\.path)))
-        if shownBefore > 0, visibleFiles.isEmpty {
-            let message = "历史会话：重读 \(refreshed.count) 个项目后一行都不显示了（留着 \(kept.count) 份、新列 \(fresh.count) 份，"
-                + "筛完 \(files.count) 份，已读 \(resolvedCount)）"
-            AppLogger.notice(message, category: AgentHistoryLog.category)
-        }
-    }
-
-    /// 针对指定工作目录与工具定向刷新项目（不截断为前 4 个最新项目），返回刚列出的会话并合并进当前列表。
-    /// 供 Code 标签页等待新会话认领记录时调用：即使目标目录不是最近 4 个项目、或是首次使用的新目录也能立刻发现。
-    @discardableResult
-    func refreshProjects(forDirectories directories: Set<String>,
-                         tools: Set<AgentHistoryTool>) async -> [AgentHistorySessionFile] {
-        guard !tools.isEmpty else { return [] }
-        let generation = listGeneration
-        let normalizedDirs = Set(directories.map { ClaudeProjectPath.normalized($0) ?? $0 })
-        var claudeEncoded: Set<String> = []
-        for dir in normalizedDirs {
-            claudeEncoded.insert(ClaudeProjectPath.encode(dir))
-            if dir.hasPrefix("/private/") {
-                claudeEncoded.insert(ClaudeProjectPath.encode(String(dir.dropFirst("/private".count))))
-            } else if dir.hasPrefix("/var/") || dir.hasPrefix("/tmp/") || dir.hasPrefix("/etc/") {
-                claudeEncoded.insert(ClaudeProjectPath.encode("/private" + dir))
-            }
-        }
-
-        func matchingProjects(for tool: AgentHistoryTool, in pool: [AgentHistoryProject]) async -> [AgentHistoryProject] {
-            let mine = pool.filter { $0.tool == tool }
-            guard !mine.isEmpty else { return [] }
-            var matched: [AgentHistoryProjectKey: AgentHistoryProject] = [:]
-            for project in mine {
-                if let dir = project.directory.flatMap(ClaudeProjectPath.normalized), normalizedDirs.contains(dir) {
-                    matched[AgentHistoryProjectKey(project)] = project
-                } else if tool == .claude, claudeEncoded.contains(project.id) {
-                    matched[AgentHistoryProjectKey(project)] = project
-                }
-            }
-            if let part = source(for: tool) {
-                for dir in normalizedDirs {
-                    if let hit = await part.project(containing: dir, among: mine) {
-                        matched[AgentHistoryProjectKey(hit)] = hit
-                    }
-                }
-            }
-            return Array(matched.values)
-        }
-
-        var targets: [AgentHistoryProjectKey: AgentHistoryProject] = [:]
-        var discoveredProjects: [AgentHistoryProject] = []
-        for tool in tools {
-            var pool = projects.filter { $0.tool == tool }
-            if let part = source(for: tool), let latest = try? await part.projects() {
-                discoveredProjects += latest
-                pool = latest
-            }
-            var hits = await matchingProjects(for: tool, in: pool)
-            // 如按目录对不上（例如 Codex 某些旧项目目录未知、或符号链目录换算不同），退回该工具最近改过的几个项目。
-            if hits.isEmpty {
-                hits = Array(pool.sorted(by: AgentHistoryProject.newestFirst).prefix(4))
-            }
-            for project in hits {
-                targets[AgentHistoryProjectKey(project)] = project
-            }
-        }
-
-        if !discoveredProjects.isEmpty, generation == listGeneration {
-            var merged = Dictionary(projects.map { (AgentHistoryProjectKey($0), $0) }, uniquingKeysWith: { first, _ in first })
-            for project in discoveredProjects { merged[AgentHistoryProjectKey(project)] = project }
-            projects = merged.values.sorted(by: AgentHistoryProject.newestFirst)
-        }
-
-        var fresh: [AgentHistorySessionFile] = []
-        var refreshed: Set<AgentHistoryProjectKey> = []
-        for (key, project) in targets {
-            guard let listed = try? await source.sessions(in: project) else { continue }
-            fresh += listed
-            refreshed.insert(key)
-        }
-        if generation == listGeneration, !isListing, !refreshed.isEmpty, phase == .ready, scope == .all {
-            let kept = listedFiles.filter { !refreshed.contains(AgentHistoryProjectKey($0.project)) }
-            adopt(kept + fresh, sameRange: true, refreshed: Set(fresh.map(\.path)))
-        }
-        return fresh
-    }
-
-    /// 将刚刚发现或认领到的单份会话记录立即写入列表与索引，无需等待整轮重列。
-    func upsertSession(_ file: AgentHistorySessionFile, metadata info: AgentHistorySessionMetadata? = nil) {
-        listedFiles.removeAll { $0.path == file.path }
-        listedFiles.append(file)
-        if !availableTools.contains(file.tool) {
-            let present = Set(availableTools).union([file.tool])
-            availableTools = AgentHistoryTool.allCases.filter { present.contains($0) }
-        }
-        if let info {
-            metadata[file.path] = info
-            metadataKeys[file.path] = file.cacheKey
-            pendingMetadata[file.path] = nil
-            failed.remove(file.path)
-            metadataRevision += 1
-        }
-        listedFiles.sort(by: effectiveNewestFirst)
-        setFiles(listedFiles.filter(passesToolFilter))
-        if phase == .empty { phase = .ready }
-        if info == nil, needsRead(file), !inFlight.contains(file.path) {
-            queued.removeAll { $0.path == file.path }
-            queued.insert(file, at: 0)
-            pump()
-        }
-        rebuildListSnapshot()
-        storeInCache()
     }
 
     /// 换上新列出来的记录。`sameRange`：是不是同一个范围的后台刷新（保留现有展示窗口行数）。

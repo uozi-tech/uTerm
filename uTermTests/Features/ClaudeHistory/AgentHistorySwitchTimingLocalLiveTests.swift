@@ -50,7 +50,7 @@ final class AgentHistorySwitchTimingLocalLiveTests: XCTestCase {
         XCTAssertEqual(model.phase, .ready)
 
         let rect = NSRect(x: 0, y: 0, width: 1100, height: 720)
-        let host = NSHostingView(rootView: AgentHistoryBrowser(history: model, onResume: { _ in }))
+        let host = NSHostingView(rootView: AgentHistoryBrowser(history: model))
         host.frame = rect
         let window = ProbeWindow.make(contentRect: rect, contentView: host, placement: .transparentOnScreen)
         defer { window.orderOut(nil) }

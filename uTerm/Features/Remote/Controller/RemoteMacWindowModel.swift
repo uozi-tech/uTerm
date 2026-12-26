@@ -54,19 +54,10 @@ final class RemoteTerminalPane: Identifiable {
     }
 }
 
-/// Code 里跑着会话的终端就是一个接着那台 Mac 上那个会话、不在标签树里的远控终端（`RemoteMacWindowModel+Code`）。
-/// 程序的起止由那台 Mac 报（`RemoteCodeTabInfo.Run.endedAt`），这边不认。
-extension RemoteTerminalPane: CodeTabTerminal {
-    func runCodeCommand(_ command: String) { session.typeWhenLineEditorReady(command) }
-    var codeCommandHasEnded: Bool { false }
-    var codeProgramStatus: ProgramStatusRecord? { client.programReport(for: id) }
-}
-
 /// 终端窗口里一台配对的 Mac 的标签（`TerminalWindowModel.remotes`）：整台接管它的终端，每个一个标签，之后跟着它增减
 ///（`RemoteSessionFollower`）。标签和 SSH、本机的标签混排在窗口的标签条上，标签里可以分屏（`TerminalTabsModel`）；
 /// 分屏 = 在那台 Mac 上新开一个终端放在旁边。
-/// 那台 Mac 报它的 Code、也认得文件请求时，Code 里跑着的会话不各开标签：它们在这台 Mac 的 Code 窗口里
-///（`isCodeWindow` 的那一个，`RemoteMacWindowModel+Code`）。屏幕、文件各开一扇窗口（`RemoteDesktopWindow`、
+/// 它的 Code 在这台 Mac 的 Code 窗口里（`isCodeWindow` 的那一个，`RemoteMacWindowModel+Code`）。屏幕、文件各开一扇窗口（`RemoteDesktopWindow`、
 /// `RemoteMacFilesWindow`）。
 @MainActor
 @Observable
@@ -86,14 +77,11 @@ final class RemoteMacWindowModel {
     let startTerminal: @MainActor (RemoteTerminalPane) -> Void
     /// 那台 Mac 的 Code 怎么镜像（测试换成假的）。
     let codeHooks: RemoteMacCodeTabHooks
-    /// 这是那台 Mac 的 Code 窗口（只镜像它的 Code，不接管终端）；false = 终端窗口里那台 Mac 的标签（接管终端，Code 里的
-    /// 会话不开标签）。
+    /// 这是那台 Mac 的 Code 窗口（不接管终端）；false = 终端窗口里那台 Mac 的标签（接管终端）。
     let isCodeWindow: Bool
-    /// 那台 Mac 的 id（`RemoteMacDirectory.Mac.id`）：Code 窗口里「移到终端窗口」「继续这个会话」要找到终端窗口里的它。
+    /// 那台 Mac 的 id（`RemoteMacDirectory.Mac.id`）：Code 窗口里「打开终端」要找到终端窗口里的它。
     @ObservationIgnored var macID: String?
-    /// 用户在这扇窗口里关掉的那台 Mac 的 Code（`RemoteCodeTabInfo.id`）：重新接管之前不再自动镜像。
-    var closedCodeTabs: Set<UUID> = []
-    /// 请那台 Mac 把 Code 里的会话「移到终端窗口」之后，等它作为终端标签页开出来时放到前台。
+    /// 等这个终端作为标签开出来时放到前台（Code 窗口里「打开终端」）。
     @ObservationIgnored var frontOnOpen: UUID?
 
     /// 「新建终端」的进行状态（标题栏「＋」、⌘T、⌘D、空态按钮共用）。
@@ -119,17 +107,15 @@ final class RemoteMacWindowModel {
 
     /// 连上了：接管它上面的全部终端，第一个放前台。重连后再调不重复开。
     /// 列表本来就按那台 Mac 上的标签顺序发来（老版本 Mac 是打开先后），照着开就是它的顺序。
-    /// 那台 Mac 的 Code 里的会话不开标签（它们在那台 Mac 的 Code 窗口里）。Code 窗口只镜像 Code（`followCode`）。
+    /// Code 窗口只开 Code（`followCode`）。
     func takeOver() {
-        if isCodeWindow { return followCode(client.listedSessionIDs) }
+        if isCodeWindow { return followCode() }
         guard takeover == nil else { return }
-        let all = client.listedSessionIDs ?? client.sessions.map(\.id)
-        let excluded = codeRunSessionIDs
-        let ids = all.filter { !excluded.contains($0) }
+        let ids = client.listedSessionIDs ?? client.sessions.map(\.id)
         takeover = RemoteTakeoverState(takingOver: ids, listReceived: client.listedSessionIDs != nil)
         for id in ids { open(id, activate: false) }
         if let first = ids.first { tabs.activatePane(first) }
-        if client.listedSessionIDs != nil { openFirstShellIfNone(all) }
+        if client.listedSessionIDs != nil { openFirstShellIfNone(ids) }
         recordLayout()
     }
 
@@ -150,15 +136,12 @@ final class RemoteMacWindowModel {
     /// 那台 Mac 的终端列表变了：新开的在后台加标签，关掉的摘标签，按它上面的顺序排（`order`，老版本 Mac 不发）。
     /// nil = 还没收到列表，什么也不动。
     /// 用户在这扇窗口里亲手拖过这台 Mac 的标签之后，不再跟着它的顺序排（同手机，直到重新接管）。
-    /// 那台 Mac 的 Code（`RemoteMacClient.codeTabs`）里的会话不开标签（在那台 Mac 的 Code 窗口里）；Mac 上「移到终端窗口」
-    /// 的会话之后算新的，开成终端标签。Code 窗口只镜像 Code（`followCode`）。
     func follow(_ sessionIDs: [UUID]?, order: [UUID]? = nil) {
-        if isCodeWindow { return followCode(sessionIDs) }
+        if isCodeWindow { return followCode() }
         guard let sessionIDs else { return }
         noticeHandReorder()
         guard var takeover else { return }
-        let excluded = codeRunSessionIDs
-        let update = takeover.update(sessionIDs.filter { !excluded.contains($0) })
+        let update = takeover.update(sessionIDs)
         self.takeover = takeover
         if update.firstListIsEmpty { openFirstShellIfNone(sessionIDs) }
         for id in update.gone { close(id) }
@@ -217,17 +200,8 @@ final class RemoteMacWindowModel {
         return id
     }
 
-    /// 「继续这个会话」（Claude 历史会话）：在那台 Mac 上新开本机终端，开在项目目录里，接上、行编辑器起来之后打进命令。
-    /// 命令照样带 `cd`：那台 Mac 开不进这个目录（被删了、没权限）时退回主目录，不能在别的目录里起 Claude Code。
-    func resumeAgentSession(directory: String, command: String) async throws {
-        let id = try await openNewShell(directory: directory)
-        tabs.pane(id)?.payload.session.typeWhenLineEditorReady(command)
-    }
-
     /// 打开（或带到前台）一个终端的标签。已有标签且还接着就不重开；接入已结束的换一个新的。
     func open(_ id: UUID, activate: Bool) {
-        // 已经镜像在 Code 里：再开一个就是同一个会话在同一条连接上接两次，两边互相顶掉。
-        if codePane?.codeTab?.runs.contains(where: { $0.id == id && $0.isMirrored }) == true { return }
         var activate = activate
         if frontOnOpen == id {
             frontOnOpen = nil
@@ -305,7 +279,6 @@ final class RemoteMacWindowModel {
     func close(_ id: UUID) -> Bool {
         guard let pane = tabs.pane(id) else { return false }
         if id == statusPaneID { statusPaneID = nil }
-        if let macTab = pane.payload.codeTab?.remote?.macTabID { closedCodeTabs.insert(macTab) }
         return tabs.closePane(id)
     }
 
@@ -327,7 +300,6 @@ final class RemoteMacWindowModel {
         statusPaneID = nil
         takeover = nil
         lastLayout = []
-        closedCodeTabs = []
         frontOnOpen = nil
     }
 }

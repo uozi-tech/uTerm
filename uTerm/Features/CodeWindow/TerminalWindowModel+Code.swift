@@ -3,14 +3,12 @@ import Foundation
 import UPaneGroups
 
 /// Code 窗口的模型：一个 `.code` 角色的 `TerminalWindowModel`，只用那台主机那一边（本机 `local`、SSH 主机 `ssh`、配对的 Mac
-/// 是 `remotes` 里那一台），里面只有一个 Code 窗格。标签树、文件格（`TerminalFilePaneOwners`）、保持进程里的布局、会话注册表
-/// 都和终端窗口同一套，只是没有标签条：
+/// 是 `remotes` 里那一台），里面只有一个 Code 窗格。标签树、文件格（`TerminalFilePaneOwners`）都和终端窗口同一套，
+/// 只是没有标签条、没有终端：
 ///
 /// - 文件预览照旧分在 Code 窗格旁边；
-/// - 不分屏、不开别的标签；里面的会话「移到终端窗口」时先在本窗口开成普通标签，马上交给终端窗口
-///  （`CodeWindowRouter.sendToTerminalWindow`）；
-/// - 写进保持进程的布局标着 `HeldSessionLayout.codeWindowRole`，重启后按它开回 Code 窗口；
-/// - ⌘W：右边显示着会话时结束那个会话，焦点在旁边的文件格上时关那一格，否则关窗口（红灯同样问还在跑的会话）。
+/// - 不分屏、不开别的标签；
+/// - ⌘W：焦点在旁边的文件格上时关那一格，否则关窗口。会话不跟着结束。
 extension TerminalWindowModel {
     /// 是哪台主机的 Code 窗口；终端窗口为 nil。
     var codeHost: CodeWindowHost? {
@@ -28,7 +26,7 @@ extension TerminalWindowModel {
         }
     }
 
-    /// Code 窗格的 id（本机、SSH 是它存进布局的那个 id；配对的 Mac 的是这边自己的）。
+    /// Code 窗格的 id。
     var codePaneID: UUID? {
         switch codeKind {
         case .local: local.tabs.panes.first { $0.payload.codeTab != nil }?.id
@@ -60,26 +58,6 @@ extension TerminalWindowModel {
         }
     }
 
-    /// 在 Code 里替远控做事的那一边（本机 / SSH 主机；配对的 Mac 这边不接 64 号消息）。
-    var codeActionHost: (any CodeTabActionHost)? {
-        switch codeKind {
-        case .local: local
-        case .ssh: ssh
-        case .remote, nil: nil
-        }
-    }
-
-    /// 跑着这个会话的 Code（只看 Code 窗口）。
-    func codeTabHolding(_ session: UUID) -> (tabID: UUID, code: CodeTabModel)? {
-        codeActionHost?.codeTabHolding(session)
-    }
-
-    /// Code 窗口里会话的 `TerminalSession`（⌘W、结束会话前问前台程序）。
-    func codeSession(of terminal: any CodeTabTerminal) -> TerminalSession? {
-        (terminal as? LocalShellPane)?.session ?? (terminal as? PaneModel)?.session
-            ?? (terminal as? RemoteTerminalPane)?.session
-    }
-
     // MARK: 打开
 
     /// 开出（已经有就切到）这扇窗口的 Code 窗格。`directory` 记成「新会话」的目录、列表定位过去（已经有的不改右边正看的
@@ -107,39 +85,10 @@ extension TerminalWindowModel {
         code.selectBot(botID)
     }
 
-    // MARK: 接线
-
-    /// 建 Code 窗口时接的线：保持进程的布局标成 Code 窗口；里面的会话「移到终端窗口」时交出去。
-    func configureCodeWindow() {
-        ssh.setHeldWindowRole(HeldSessionLayout.codeWindowRole)
-        local.setHeldWindowRole(HeldSessionLayout.codeWindowRole)
-        let moved: @MainActor (UUID) -> Void = { [weak self] tabID in
-            guard let self else { return }
-            if let send = self.sendTabToTerminalWindow {
-                send(tabID)
-            } else {
-                CodeWindowRouter.shared.sendToTerminalWindow(tabID, from: self)
-            }
-        }
-        ssh.onCodeRunMovedToTab = moved
-        local.onCodeRunMovedToTab = moved
-    }
-
-    /// 接回之后本窗口里有几处 Code（同一台主机重启前在几个窗口里各有一个，或者并进了另一扇的会话）：并成第一个，
-    /// 里面跑着的会话一个不少。
-    func consolidateCode() {
-        local.mergeCodeTabs()
-        ssh.mergeCodeTabs()
-    }
-
     // MARK: ⌘W
 
-    /// Code 窗口的 ⌘W：右边显示着会话时结束那个会话（同「结束会话」，先问前台程序）；焦点在旁边的文件格上时关那一格；
-    /// 否则关窗口（`closeWindow` 走 `performClose`，在那里问窗口里还在跑的会话）。
+    /// Code 窗口的 ⌘W：焦点在旁边的文件格上时关那一格；否则关窗口（`closeWindow` 走 `performClose`）。
     func handleCodeCloseShortcut(window: NSWindow?, closeWindow: @escaping () -> Void) {
-        if TerminalCloseGuard.endDisplayedSession(of: code, window: window, session: { [weak self] in
-            self?.codeSession(of: $0)
-        }) { return }
         switch codeKind {
         case .local:
             if let active = local.active, active.fileBuffer != nil { return local.requestClose(active.id, window: window) }

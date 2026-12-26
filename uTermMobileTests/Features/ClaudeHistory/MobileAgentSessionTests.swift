@@ -26,11 +26,10 @@ final class MobileAgentSessionTests: XCTestCase {
         return condition()
     }
 
-    /// 「继续」：在记录下面说一句就接上，不请 Mac 开终端。Mac 不让的，记录还在、说原因。
+    /// 「继续」：在记录下面说一句就接上。Mac 不让的，记录还在、说原因。
     func testContinuesARecordInPlace() async throws {
         let tab = try await makeTab()
-        let file = try XCTUnwrap(tab.connection.history?.files.first { tab.connection.history?.resumeCommand(for: $0) != nil })
-        tab.macCodeTabAction = { _ in XCTFail("不该请 Mac 开终端"); throw RemoteProtocolError.closed }
+        let file = try XCTUnwrap(tab.connection.history?.files.first { tab.connection.history?.resumeDirectory(for: $0) != nil })
         tab.select(file)
         XCTAssertTrue(tab.continuesInline(file))
 
@@ -61,7 +60,7 @@ final class MobileAgentSessionTests: XCTestCase {
 
     func testStartsANewSessionAndForgetsABlankOne() async throws {
         let tab = try await makeTab()
-        XCTAssertFalse(tab.startChat(tool: .antigravity, in: "/srv"), "照旧请 Mac 开终端")
+        XCTAssertFalse(tab.startChat(tool: .antigravity, in: "/srv"), "那台 Mac 的 `agentd` 不认得它")
         XCTAssertTrue(tab.startChat(tool: .codex, in: "/srv"))
         XCTAssertEqual(tab.chats.count, 1)
         tab.backToList()
@@ -97,8 +96,8 @@ final class MobileAgentSessionTests: XCTestCase {
         XCTAssertEqual((agentd.params("approval.respond")?["response"] as? [String: Any])?["decision"] as? String, "accept")
     }
 
-    /// 旧的 Mac、没带执行程序的 Mac：照旧请它开终端，新会话面板上说原因。
-    func testFallsBackToTheTerminal() async throws {
+    /// 旧的 Mac、没带执行程序的 Mac：跑不了，新会话面板上说原因。
+    func testSaysWhyAMacCannotRunSessions() async throws {
         let old = try await makeTab(isSupported: false)
         XCTAssertFalse(old.canChat(with: .claude))
         XCTAssertFalse(old.startChat(tool: .claude, in: "/srv"))

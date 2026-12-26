@@ -82,7 +82,7 @@ nonisolated enum AgentHistoryLiveRuns {
 }
 
 nonisolated extension CodeRunStatus {
-    /// 侧栏一行的状态，两路合起来：本设备 Code 标签页里跑着的那个（`local`，经 OSC 7501 报的）与主机上读到的
+    /// 侧栏一行的状态，两路合起来：本设备的 Code 里跑着的那个（`local`）与主机上读到的
     /// （`host`，`AgentLiveSession.runStatus`）。只有一路就用它；两路都有取更要紧的那个（`listRank` 高的；同一档两边都报了
     /// 状态时看 `ProgramState.priority`），一样要紧用本设备的（带着等的是什么、消息）。两路都没有 = 没在跑（`.unreported`，
     /// 行上不标；排序看 `listRank(local:host:)`）。
@@ -100,7 +100,7 @@ nonisolated extension CodeRunStatus {
     private var urgency: (Int, Int) {
         switch self {
         case .program(let record): (listRank, record.state.priority)
-        case .unreported, .ended: (listRank, -1)
+        case .unreported: (listRank, -1)
         }
     }
 }

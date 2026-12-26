@@ -437,9 +437,12 @@ nonisolated struct SSHSessionAttributes: Codable, Equatable, Sendable {
     var order: Double
     /// 写入时整个窗口的布局，位置以它为准（见 `HeldSessionLayout`）。
     var layout: HeldSessionLayout?
+    /// 旧版 Code 在这个终端里跑着的会话（`CodeRunRecord`），没有为 nil。
+    var agentRun: CodeRunRecord?
 
     init(windowID: UUID, windowKind: String, serverID: UUID, title: String, order: Double,
-         layout: HeldSessionLayout? = nil) {
+         layout: HeldSessionLayout? = nil, agentRun: CodeRunRecord? = nil) {
+        self.agentRun = agentRun
         self.windowID = windowID
         self.windowKind = windowKind
         self.serverID = serverID
@@ -459,5 +462,6 @@ nonisolated struct SSHSessionAttributes: Codable, Equatable, Sendable {
         order = try container.decodeIfPresent(Double.self, forKey: .order) ?? 0
         // 布局只是锦上添花：别的版本写的解不开就当没有，不连累整条归属（那样会话就接不回来了）。
         layout = try? container.decodeIfPresent(HeldSessionLayout.self, forKey: .layout)
+        agentRun = try? container.decodeIfPresent(CodeRunRecord.self, forKey: .agentRun)
     }
 }

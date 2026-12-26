@@ -31,8 +31,10 @@ struct CodeNewSessionPanel: View {
     let history: AgentHistoryModel
     let connection: AgentHistoryConnection
     let hostName: String
-    /// 会话为什么还是开在终端里（那台 Mac 版本旧之类）。
-    var note: String? = nil
+    /// 这里跑不了会话的原因（那台 Mac 版本旧、主机装不了执行程序之类）；能跑为 nil。
+    var blockedReason: String? = nil
+    /// 跑不了时的另一条路：打开一个普通终端。
+    var onOpenTerminal: (() -> Void)? = nil
     let onStart: (_ tool: AgentHistoryTool, _ directory: String) -> Void
 
     @AppStorage(DefaultsKey.codeNewSessionTool) private var storedTool = ""
@@ -61,19 +63,24 @@ struct CodeNewSessionPanel: View {
                                selection: $storedTool.resolved { AgentHistoryNewSessionPlaces.preferredTool(stored: $0, among: tools) ?? tool })
                         .padding(.top, 8)
                 }
-                MBtn(title: AgentHistoryText.newSessionStartTitle(tool: tool, toolCount: tools.count), icon: "term",
-                     full: true, height: 50, disabled: tool == nil || draft.directory == nil) {
+                MBtn(title: AgentHistoryText.newSessionStartTitle(tool: tool, toolCount: tools.count), icon: "plus",
+                     full: true, height: 50, disabled: tool == nil || draft.directory == nil || blockedReason != nil) {
                     guard let tool, let directory = draft.directory else { return }
                     storedTool = tool.rawValue
                     onStart(tool, directory)
                 }
                 .padding(.top, 20)
-                if let reason = AgentHistoryText.newSessionBlockedReason(directory: draft.directory, tools: tools) ?? note {
-                    Text(reason)
+                if let reason = AgentHistoryText.newSessionBlockedReason(directory: draft.directory, tools: tools)
+                    ?? blockedReason.map({ onOpenTerminal == nil ? $0 : $0 + "\n" + AgentSessionText.useTerminal }) {
+                    Text(verbatim: reason)
                         .font(M.sans(12.5)).foregroundStyle(M.text3)
                         .frame(maxWidth: .infinity)
                         .multilineTextAlignment(.center)
                         .padding(.top, 8)
+                }
+                if blockedReason != nil, let onOpenTerminal {
+                    MBtn(title: AgentSessionText.openTerminal, icon: "term", kind: .secondary, full: true, height: 46, action: onOpenTerminal)
+                        .padding(.top, 12)
                 }
             }
         }

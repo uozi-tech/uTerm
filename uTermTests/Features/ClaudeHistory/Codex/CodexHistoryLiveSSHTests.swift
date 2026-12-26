@@ -165,33 +165,6 @@ final class CodexHistoryLiveSSHTests: XCTestCase {
         XCTAssertEqual(zebra.sessions.count, coverage.unsearchable == 0 ? 1 : 0)
     }
 
-    func testResumeCommandRunsCodexInTheProjectDirectory() async throws {
-        let source = CodexHistorySource(provider: files)
-        let command = try XCTUnwrap(source.resumeCommand(sessionID: plainID, directory: workdir))
-        let record = scratch + "/bin/record.txt"
-        try await files.write(scratch + "/bin/codex", data: Data("""
-            #!/bin/sh
-            { pwd; printf '%s\\n' "$@"; } > \(Self.quoted(record))
-
-            """.utf8))
-        try await files.setPermissions(path: scratch + "/bin/codex", mode: 0o755)
-        let connection = SSHConnection(
-            profile: profile, auth: auth, jumpHostAuth: nil,
-            hostKeyVerifier: HostKeyVerifier(modelContainer: container), hostKeyApprover: { _ in true })
-        let session = TerminalSession()
-        await session.connect(using: connection)
-        XCTAssertEqual(session.connectionState, .connected)
-        defer { session.dispose() }
-        session.sendHostBytes(Data("PATH=\(Self.quoted(scratch + "/bin")):$PATH\n".utf8))
-        session.startTrackedRun(command, inSubshell: false)
-        await waitUntil("命令跑完") {
-            if case .finished = session.trackedRun?.phase { return true }
-            return false
-        }
-        XCTAssertEqual(session.trackedRun?.phase, .finished(0))
-        let recorded = String(decoding: try await files.download(remotePath: record), as: UTF8.self)
-        XCTAssertEqual(recorded.split(separator: "\n").map(String.init), [workdir, "resume", plainID])
-    }
 }
 
 private final class SessionsSink: @unchecked Sendable {

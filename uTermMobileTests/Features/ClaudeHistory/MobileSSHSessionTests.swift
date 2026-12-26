@@ -84,7 +84,7 @@ final class MobileSSHSessionTests: XCTestCase {
         XCTAssertEqual(asked, 1)
         XCTAssertEqual(connection.uploads, 0)
         XCTAssertNotNil(tab.chatFallbackReason)
-        XCTAssertTrue(tab.runsInPlace, "照旧在终端里")
+        XCTAssertTrue(tab.canOpenTerminal, "给「打开终端」")
         XCTAssertFalse(tab.offersInstall { XCTFail("拒绝过了，不再问") })
     }
 
@@ -119,7 +119,7 @@ final class MobileSSHSessionTests: XCTestCase {
         XCTAssertTrue(tab.macRoute === client)
         XCTAssertNotNil(tab.connection.failureMessage)
         XCTAssertTrue(tab.displayHostName.contains("Mac Studio"))
-        XCTAssertFalse(tab.runsInPlace, "经 Mac 连着的不在手机上开终端")
+        XCTAssertFalse(tab.canOpenTerminal, "手机自己连不上它，开不了终端")
 
         await tab.connectChats()
         XCTAssertTrue(tab.canChat(with: .claude))

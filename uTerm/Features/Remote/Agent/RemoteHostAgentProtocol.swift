@@ -138,7 +138,7 @@ nonisolated struct RemoteHostAgentSessions: Codable, Equatable, Sendable {
     var restored: Bool
     /// 手机新开本机终端时可选的目录（不允许打开本机终端时为空）。
     var workspaces: [String]?
-    /// Mac 上的 Code 标签页（63 号消息）。和会话目录同一包送达，两者对得上。老 App 不交（nil）：远控进程不发 63。
+    /// 不再用（格式只加不改）。
     var codeTabs: [RemoteCodeTabInfo]? = nil
     /// Mac 上的控制台（66 号消息）。老 App 不交（nil）：远控进程不发 66。
     var consoles: [RemoteConsoleInfo]? = nil
@@ -327,8 +327,7 @@ nonisolated enum RemoteHostAppRequest: Codable, Sendable {
     case restoreSessions
     /// 对端在设备上排过这台 Mac 的标签：App 的各窗口照这个顺序排（`TerminalSessionRegistry.arrangeTabs`）。
     case arrangeSessions([UUID])
-    /// 设备请 Mac 在它的 Code 标签页里做一件事（64 号消息）：App 办（`RemoteHostServer.codeTabActions`），回复的
-    /// `sessionID` 是做完之后的那个会话，失败时 `error`。不认这个请求的旧 App 解不开，远控进程当 App 不在。
+    /// 不再用（格式只加不改）。
     case codeTabAction(RemoteCodeTabAction)
     /// 设备对控制台的请求（67 号消息）：App 办（`RemoteHostServer.consoleActions`），回复放在 `console`。
     /// 不认这个请求的旧 App 解不开，远控进程当 App 不在。

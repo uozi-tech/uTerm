@@ -143,12 +143,12 @@ final class AgentHistoryRunPlacementTests: XCTestCase {
                        "取消置顶回到它那一组")
     }
 
-    /// 状态变了（运行中 → 空闲 → 已结束）不挪：位置只看有没有列出来的记录。
+    /// 状态变了（运行中 → 空闲）不挪：位置只看有没有列出来的记录。
     func testStatusChangeDoesNotMoveTheRow() {
         let groups = groups()
         let statuses: [CodeRunStatus] = [
             .unreported, .program(ProgramStatusRecord(state: .working, app: "claude-code")),
-            .program(ProgramStatusRecord(state: .idle, app: "claude-code")), .ended,
+            .program(ProgramStatusRecord(state: .idle, app: "claude-code")),
         ]
         for status in statuses {
             let run = Run(id: "r", path: path("s1"), status: status)

@@ -375,63 +375,6 @@ final class ClaudeHistoryLiveSSHTests: XCTestCase {
         print("[claude-history-live] follow: appended line shown in \(first), finished half line in \(second)")
     }
 
-    // MARK: - 继续这个会话
-
-    /// 真的登录 shell 里执行那条命令：落在项目目录里（路径带空格、单引号、中文），参数是 `--resume <ID>`。
-    func testResumeCommandRunsClaudeInTheProjectDirectory() async throws {
-        let source = ClaudeHistorySource(provider: files)
-        let model = AgentHistoryModel(source: source, preferredDirectory: workdir + "/sub dir")
-        await model.start()
-        await waitUntil("记录的信息") { !model.hasMore }
-        let moved = try file(Session.moved, among: model.files)
-        let plan = try XCTUnwrap(model.resumeCommand(for: moved))
-        XCTAssertEqual(plan.directory, workdir)
-
-        // 假的 `claude`：把所在目录和参数一行一个记下来。
-        let record = scratch + "/bin/record.txt"
-        try await files.write(scratch + "/bin/claude", data: Data("""
-            #!/bin/sh
-            { pwd; printf '%s\\n' "$@"; } > \(Self.quoted(record))
-
-            """.utf8))
-        try await files.setPermissions(path: scratch + "/bin/claude", mode: 0o755)
-
-        let connection = SSHConnection(
-            profile: profile, auth: auth, jumpHostAuth: nil,
-            hostKeyVerifier: HostKeyVerifier(modelContainer: container), hostKeyApprover: { _ in true })
-        let session = TerminalSession()
-        await session.connect(using: connection)
-        XCTAssertEqual(session.connectionState, .connected)
-        session.sendHostBytes(Data("PATH=\(Self.quoted(scratch + "/bin")):$PATH\n".utf8))
-
-        // 和窗口里一样不包子 shell：退出 Claude Code 之后 shell 要留在项目目录里。
-        let run = session.startTrackedRun(plan.command, inSubshell: false)
-        await waitUntil("命令跑完") {
-            if case .finished = session.trackedRun?.phase { return true }
-            return false
-        }
-        XCTAssertEqual(session.trackedRun?.id, run.id)
-        XCTAssertEqual(session.trackedRun?.phase, .finished(0),
-                       "屏幕：\n\(session.snapshotScreen(lines: 40, maxBytes: 8192).lines.joined(separator: "\n"))")
-
-        let recorded = String(decoding: try await files.download(remotePath: record), as: UTF8.self)
-        XCTAssertEqual(recorded.split(separator: "\n").map(String.init), [workdir, "--resume", Session.moved])
-
-        // 「退出」之后 shell 还在项目目录里（新标签是从主目录起的）。
-        let after = scratch + "/bin/after.txt"
-        session.sendHostBytes(Data(" pwd > \(Self.quoted(after))\n".utf8))
-        var where_ = ""
-        let deadline = ContinuousClock.now + .seconds(10)
-        while where_.isEmpty, ContinuousClock.now < deadline {
-            try await Task.sleep(for: .milliseconds(50))
-            where_ = (try? await files.download(remotePath: after)).map { String(decoding: $0, as: UTF8.self) } ?? ""
-        }
-        XCTAssertEqual(where_.trimmingCharacters(in: .newlines), workdir)
-
-        await connection.close()
-        session.dispose()
-    }
-
     // MARK: - 主机密钥
 
     /// 历史窗口不弹主机密钥的确认：指纹没确认过就连不上，确认过（终端连过）就直接通。

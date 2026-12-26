@@ -24,13 +24,6 @@ final class AgentHistoryTransientFailureTests: XCTestCase {
     private static let draft = "0b0e5f3a-1c2d-4e5f-8a9b-0c1d2e3f4a5b"
     private typealias Fake = AgentHistoryFakeSource.Session
 
-    private final class FakeTerminal: CodeTabTerminal {
-        let id = UUID()
-        var codeCommandHasEnded = false
-        func runCodeCommand(_ command: String) {}
-        func dispose() {}
-    }
-
     private var defaults: UserDefaults!
     private var suite = ""
 
@@ -169,8 +162,7 @@ final class AgentHistoryTransientFailureTests: XCTestCase {
 
     // MARK: Code 标签页：用户报的那一幕
 
-    /// Code 标签页里一个会话在跑，「＋」新开一个会话；新会话还没对上记录，标签页每隔一会儿整个重列一次，正赶上
-    /// 辅助程序一时连不上：侧栏的分组与置顶都留着，不是只剩顶上跑着的两行。连上之后照常。
+    /// 点「＋」时整个重列一次，正赶上辅助程序一时连不上：侧栏的分组与置顶都留着。连上之后照常。
     /// Claude Code 走真的数据源（读内存里的假主机），另外两种工具是假的、照常。
     func testStartingANewSessionWhileTheHelperHiccupsKeepsTheSidebar() async throws {
         let host = SQLiteTestHost(home: Self.home)
@@ -186,26 +178,22 @@ final class AgentHistoryTransientFailureTests: XCTestCase {
         history.pins?.toggle(try XCTUnwrap(history.files.first { $0.sessionID == Self.pinned }))
         await settle(history)
 
-        let code = CodeTabModel(hostName: "Mac", directory: Self.shop) { _ in FakeTerminal() }
-        code.timing = .init(check: .milliseconds(20), refresh: .milliseconds(60))
+        let code = CodeTabModel(hostName: "Mac", directory: Self.shop)
         defer { code.close() }
         code.install(AgentHistoryConnection(history: history))
-        _ = try XCTUnwrap(code.resume(try XCTUnwrap(history.files.first { $0.sessionID == Self.running })))
         let listed = Set(history.visibleFiles.map(\.sessionID))
         XCTAssertEqual(listed, [Self.running, Self.pinned, Self.draft, "x1", "g1"])
 
-        // 辅助程序断了一下的时候点了「＋」→ 开始：新会话还没对上记录，标签页整个重列。
+        // 辅助程序断了一下的时候点了「＋」，标签页整个重列。
         await host.setUnreachable([Self.home])
         code.showNewSessionPage()
         code.chooseNewSessionDirectory(Self.blog)
-        _ = try XCTUnwrap(code.startNewSession(tool: .claude, command: "claude", directory: Self.blog))
         await code.refreshList()
         await settle(history)
         XCTAssertNotNil(history.toolFailures[.claude], "这一趟 Claude Code 的记录列不出来：报错，不当成没用过")
         XCTAssertEqual(history.phase, .ready)
         XCTAssertEqual(Set(history.visibleFiles.map(\.sessionID)), listed, "分组里的会话都还在")
         XCTAssertEqual(history.pinnedFiles.map(\.sessionID), [Self.pinned], "置顶还在")
-        XCTAssertEqual(code.runs.count, 2)
 
         // 连上了：照常。
         await host.setUnreachable([])

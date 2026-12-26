@@ -56,7 +56,7 @@ final class AgentHistoryAllToolsLocalLiveTests: XCTestCase {
             let withDirectory = projects.filter { $0.tool == tool && $0.directory != nil }.count
             let resumable = ofTool.filter { file in
                 guard let directory = metadata[file.path]?.resumeDirectory else { return false }
-                return composite.source(for: tool)?.resumeCommand(sessionID: file.sessionID, directory: directory) != nil
+                return composite.source(for: tool)?.canResume(sessionID: file.sessionID, directory: directory) == true
             }.count
             print("""
                 [agent-history-local] \(tool.rawValue): projects=\(projects.filter { $0.tool == tool }.count) \

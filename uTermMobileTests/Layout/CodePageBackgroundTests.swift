@@ -4,7 +4,7 @@ import UIKit
 import XCTest
 @testable import uTermMobile
 
-/// Code 页从状态栏到内容是同一个底色，浅深各一遍：有页头的列表、窄屏上收起页头的记录和终端都算。
+/// Code 页从状态栏到内容是同一个底色，浅深各一遍：有页头的列表、窄屏上收起页头的记录都算。
 /// 挂在宿主 App 自己的主窗口上、真的标签页层里：系统的底、安全区、工具栏都和 App 里一样。
 @MainActor
 final class CodePageBackgroundTests: XCTestCase {
@@ -16,7 +16,6 @@ final class CodePageBackgroundTests: XCTestCase {
         defer { defaults.removePersistentDomain(forName: suite) }
         let relay = HostKeyChallengeRelay(), workspace = MobileWorkspace(), store = MobileStore()
         let tab = workspace.openHistory(MobileAgentHistoryFixture.tab(host: profile, source: MobileAgentHistoryFixture.source()))
-        tab.runTerminalFactory = { MobileFakeTerminal.tab(host: $0, MobileFakeTerminalScript.transcript("working\r\n")).0 }
         _ = await MobileFakeClaudeHistory.settle(tab)
         defer { tab.close() }
         let model = try XCTUnwrap(tab.connection.history)
@@ -49,17 +48,6 @@ final class CodePageBackgroundTests: XCTestCase {
             tab.select(file)
             _ = await MobileFakeTerminal.waitUntil { model.transcript?.reachedStart == true }
             try await check("record-" + mode, window)
-            if let run = tab.runs.runs.first {
-                tab.setShowsTerminal(run.id, true)
-            } else {
-                let plan = try XCTUnwrap(model.resumeCommand(for: file))
-                tab.resumeInPlace(file, command: plan.command, directory: plan.directory, container: container, relay: relay)
-                let run = try XCTUnwrap(tab.runs.focused)
-                _ = await MobileFakeTerminal.waitUntilConnected(run.terminal.controller)
-            }
-            // 终端自己的底跟着终端配色走，只比状态栏和它下面那条标题。
-            try await check("terminal-" + mode, window, includesContent: false)
-            if let run = tab.runs.runs.first { tab.setShowsTerminal(run.id, false) }
         }
     }
 

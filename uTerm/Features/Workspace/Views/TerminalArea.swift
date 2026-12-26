@@ -90,7 +90,7 @@ struct TerminalArea: View {
                  })
     }
 
-    /// Code（SSH 主机的 Code 窗口里）：右边的终端就是普通的终端面板（连接中 / 失败 / 主机密钥确认都照旧）。
+    /// Code（SSH 主机的 Code 窗口里）。
     private func codeTab(_ code: CodeTabModel, tabID: UUID, serverID: UUID, profiles: [UUID: ServerProfile],
                          profileCount: Int, background: Color) -> some View {
         let container = modelContext.container
@@ -104,30 +104,10 @@ struct TerminalArea: View {
                                        pinHost: { .server(serverID) },
                                        hostName: { profiles[serverID]?.installPromptName },
                                        connect: AgentHistoryAccess.server(id: serverID, container: container) { _ in })
-            },
-            terminal: { terminal, ended in
-                codeTabTerminal(terminal, ended: ended, profiles: profiles, profileCount: profileCount,
-                                background: background)
-            },
-            onMoveToTab: { runID in workspace.moveCodeRunToTab(runID, fromCodeTab: tabID) },
-            onEndRun: { runID in TerminalCloseGuard.requestEndSession(runID, in: code) { ($0 as? PaneModel)?.session } })
+            })
         // 终端旁边开着的文件跟着右边显示的会话换，不跨会话。
         .onChange(of: code.displayedSessionID, initial: true) { _, _ in
             workspace.codeTabShowsSession(code, codePane: tabID)
-        }
-    }
-
-    /// Code 右边的终端面板。
-    @ViewBuilder
-    private func codeTabTerminal(_ terminal: any CodeTabTerminal, ended: Bool, profiles: [UUID: ServerProfile],
-                                 profileCount: Int, background: Color) -> some View {
-        if let pane = terminal as? PaneModel {
-            if ended {
-                // 程序已经退出、留着最后的画面：只画终端本身（shell 也退出了的，面板会换成「连接已断开」那一页）。
-                RemoteControlledTerminal(session: pane.session).background(background)
-            } else {
-                paneView(pane, profiles: profiles, profileCount: profileCount, background: background)
-            }
         }
     }
 

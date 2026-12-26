@@ -53,7 +53,7 @@ enum TerminalCloseGuard {
         }
     }
 
-    /// 一个标签页里有好几个终端（Code 标签页里跑着的会话）：逐个探测，有前台程序在跑才问一次，确认后 `close`。
+    /// 一个标签里分了屏、有好几个终端：逐个探测，有前台程序在跑才问一次，确认后 `close`。
     /// 只有一个时同 `requestClose(_:tabName:)`；一个都没有时直接关。
     static func requestClose(
         _ sessions: [TerminalSession],
@@ -72,47 +72,6 @@ enum TerminalCloseGuard {
                await !confirm(prompt, action: String(localized: "关闭标签页"), in: window) { return }
             close()
         }
-    }
-
-    /// Code 标签页里「结束会话」（终端顶上「⋯」、侧栏那一行的右键菜单与悬停的 ×）：同关终端标签页，前台还有程序在跑才问，
-    /// 确认按钮是「结束会话」，确认后 `CodeTabModel.endSession`。已结束、留着画面的（程序已经退出）不问。
-    /// `session` 从会话的终端取出它的 `TerminalSession`（两种宿主的终端类型不同）。`confirm` 只给测试换掉弹框。
-    /// 返回探测那一趟（测试等它），不用问时为 nil。
-    @discardableResult
-    static func requestEndSession(
-        _ runID: UUID,
-        in code: CodeTabModel,
-        session: (any CodeTabTerminal) -> TerminalSession?,
-        window: NSWindow? = NSApp.keyWindow,
-        confirm: (@MainActor (TerminalClosePrompt) async -> Bool)? = nil
-    ) -> Task<Void, Never>? {
-        guard let run = code.runs.first(where: { $0.id == runID }) else { return nil }
-        guard !run.isEnded, let target = session(run.terminal) else {
-            code.endSession(runID)
-            return nil
-        }
-        let ask = confirm ?? { prompt in
-            await Self.confirm(prompt, action: AgentHistoryText.endSession, in: window)
-        }
-        return Task {
-            await probe.probe(ObjectIdentifier(target), activity: target.foregroundActivity) { prompt in
-                if let prompt, await !ask(prompt.endingSession) { return }
-                code.endSession(runID)
-            }
-        }
-    }
-
-    /// ⌘W 落在 Code 标签页上（`CodeTabModel.closeShortcut`）：右边显示着它里面的会话就结束那个会话（同「结束会话」，
-    /// 见 `requestEndSession`），返回 true。不是 Code 标签页、或者该关标签页时返回 false，调用方照旧关标签页 / 窗口。
-    @discardableResult
-    static func endDisplayedSession(
-        of code: CodeTabModel?,
-        window: NSWindow? = NSApp.keyWindow,
-        session: (any CodeTabTerminal) -> TerminalSession?
-    ) -> Bool {
-        guard let code, case .endSession(let runID) = code.closeShortcut else { return false }
-        requestEndSession(runID, in: code, session: session, window: window)
-        return true
     }
 
     /// 结束 Code 里一个经 `agentd` 跑的会话（派出的任务是取消、移除）：正忙着才问，问法同结束会话。
@@ -146,7 +105,7 @@ enum TerminalCloseGuard {
 }
 
 extension TerminalClosePrompt {
-    /// 关一个装着好几个终端的标签页（Code 标签页）时的确认。nil = 都停在提示符上，不用问。
+    /// 关一个装着好几个终端的标签页时的确认。nil = 都停在提示符上，不用问。
     /// 只有一个在跑时和普通标签页说的一样；好几个时说个数。
     static func forTab(_ activities: [TerminalActivity], tabName: String?) -> TerminalClosePrompt? {
         let busy = activities.filter { $0 != .idle }

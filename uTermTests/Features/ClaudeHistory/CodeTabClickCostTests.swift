@@ -32,7 +32,7 @@ final class CodeTabClickCostTests: XCTestCase {
         let history = AgentHistoryModel(source: AgentHistoryFakeSource(tool: .claude, sessions: sessions(count, projects: min(count, 60))),
                                         preferredDirectory: "/srv/project-0", followsCurrentProject: false)
         await history.start()
-        let code = CodeTabModel(hostName: "Mac", directory: "/srv/project-0") { _ in nil }
+        let code = CodeTabModel(hostName: "Mac", directory: "/srv/project-0")
         let host = AgentdHost(writers: AgentSessionWriters(), retryDelays: [], connect: { [agentd] in try agentd.connect() })
         code.chatHost = CodeTabChatHost(isAvailable: { true }, host: host, isOpenInProcess: { _ in false }, defaults: UserDefaults(suiteName: suite)!)
         agentd.states = (1...3).map { index in
@@ -44,8 +44,7 @@ final class CodeTabClickCostTests: XCTestCase {
         code.install(AgentHistoryConnection(history: history))
         for _ in 0..<300 where history.hasMore || history.isListing { try await Task.sleep(for: .milliseconds(10)) }
         let rect = NSRect(x: 0, y: 0, width: 1180, height: 780)
-        let view = NSHostingView(rootView: CodeTabView(code: code, makeConnection: { AgentHistoryConnection(history: history) },
-                                                       terminal: { _, _ in Color.black }))
+        let view = NSHostingView(rootView: CodeTabView(code: code, makeConnection: { AgentHistoryConnection(history: history) }))
         view.frame = rect
         window = ProbeWindow.make(contentRect: rect, contentView: view, placement: .transparentOnScreen, keepsDrawing: true)
         return (code, history, view)

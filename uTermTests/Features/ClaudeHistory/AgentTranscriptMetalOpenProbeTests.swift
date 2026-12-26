@@ -156,11 +156,10 @@ final class AgentTranscriptMetalOpenProbeTests: XCTestCase {
         await model.start()
         XCTAssertEqual(model.phase, .ready)
 
-        let code = CodeTabModel(hostName: "probe", directory: nil, makeTerminal: { _ in nil })
+        let code = CodeTabModel(hostName: "probe", directory: nil)
         code.install(AgentHistoryConnection(history: model))
         let rect = NSRect(x: 0, y: 0, width: 1400, height: 900)
-        let host = NSHostingView(rootView: CodeTabView(code: code, makeConnection: { AgentHistoryConnection(history: model) },
-                                                       terminal: { _, _ in EmptyView() })
+        let host = NSHostingView(rootView: CodeTabView(code: code, makeConnection: { AgentHistoryConnection(history: model) })
             .frame(width: rect.width, height: rect.height))
         host.frame = rect
         let window = ProbeWindow.make(contentRect: rect, contentView: host, key: true, placement: .transparentOnScreen)

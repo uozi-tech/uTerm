@@ -281,17 +281,12 @@ final class CodexHistorySourceTests: XCTestCase {
         }
     }
 
-    // MARK: 命令
-
-    func testResumeAndNewSessionCommands() {
+    func testWhatCanBeContinued() {
         let source = CodexHistorySource(provider: MockSFTP())
-        XCTAssertEqual(source.resumeCommand(sessionID: F.threadID.uppercased(), directory: "/home/u/it's 项目"),
-                       "cd -- '/home/u/it'\\''s 项目' && codex resume \(F.threadID)")
-        XCTAssertNil(source.resumeCommand(sessionID: "019a0000; rm -rf ~", directory: "/a"))
-        XCTAssertNil(source.resumeCommand(sessionID: F.threadID, directory: "relative"))
-        XCTAssertNil(source.resumeCommand(sessionID: F.threadID, directory: "/a\nb"))
-        XCTAssertEqual(source.newSessionCommand(directory: "/srv/app"), "cd -- '/srv/app' && codex")
-        XCTAssertNil(source.newSessionCommand(directory: "/a\u{7F}"))
+        XCTAssertTrue(source.canResume(sessionID: F.threadID.uppercased(), directory: "/home/u/it's 项目"))
+        XCTAssertFalse(source.canResume(sessionID: "019a0000; rm -rf ~", directory: "/a"))
+        XCTAssertFalse(source.canResume(sessionID: F.threadID, directory: "relative"))
+        XCTAssertTrue(source.canStartSession(in: "/srv/app"))
         XCTAssertEqual(source.tool, .codex)
         XCTAssertTrue(source.supportsSearch)
     }

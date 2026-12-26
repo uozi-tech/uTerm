@@ -247,16 +247,15 @@ final class AntigravityHistorySourceTests: XCTestCase {
         let sftp = await F.host([S(index: 1, data: F.file(F.conversation("桌面版"))),
                                  S(index: 2, data: F.file(F.conversation("命令行")), root: F.cliRoot)])
         let source = AntigravityHistorySource(provider: sftp, index: index)
-        XCTAssertNil(source.newSessionCommand(directory: F.workspace), "还没列过：不知道有没有命令行")
+        XCTAssertFalse(source.canStartSession(in: F.workspace), "还没列过：不知道有没有命令行")
         let projects = try await source.projects()
         XCTAssertEqual(Set(projects.map(\.id)), [F.workspace, AntigravityHistorySource.noWorkspaceProjectID])
-        XCTAssertNil(source.resumeCommand(sessionID: F.sessionID(1), directory: F.workspace), "桌面版的会话没法在终端里接上")
-        XCTAssertEqual(source.resumeCommand(sessionID: F.sessionID(2).uppercased(), directory: "/home/user/it's here"),
-                       "cd -- '/home/user/it'\\''s here' && agy --conversation \(F.sessionID(2))")
-        XCTAssertNil(source.resumeCommand(sessionID: F.sessionID(2), directory: "relative/dir"))
-        XCTAssertNil(source.resumeCommand(sessionID: "not-a-uuid; rm -rf /", directory: F.workspace))
-        XCTAssertEqual(source.newSessionCommand(directory: F.workspace), "cd -- '/home/user/projects/demo' && agy")
-        XCTAssertNil(source.newSessionCommand(directory: "/home/user/a\nb"))
+        XCTAssertFalse(source.canResume(sessionID: F.sessionID(1), directory: F.workspace), "桌面版的会话命令行接不上")
+        XCTAssertTrue(source.canResume(sessionID: F.sessionID(2).uppercased(), directory: "/home/user/it's here"))
+        XCTAssertFalse(source.canResume(sessionID: F.sessionID(2), directory: "relative/dir"))
+        XCTAssertFalse(source.canResume(sessionID: "not-a-uuid; rm -rf /", directory: F.workspace))
+        XCTAssertTrue(source.canStartSession(in: F.workspace))
+        XCTAssertFalse(source.canStartSession(in: "/home/user/a\nb"))
 
         let all = await source.allSessions(in: projects)
         let cliFile = try XCTUnwrap(all.first { $0.sessionID == F.sessionID(2) })
@@ -264,12 +263,12 @@ final class AntigravityHistorySourceTests: XCTestCase {
         XCTAssertEqual(cliInfo.resumeDirectory, F.workspace)
     }
 
-    func testAppOnlyHostHasNoCommands() async throws {
+    func testAppOnlyHostCannotRunSessions() async throws {
         let sftp = await F.host([S(index: 1, data: F.file(F.conversation("桌面版")))])
         let source = AntigravityHistorySource(provider: sftp)
         _ = try await source.projects()
-        XCTAssertNil(source.newSessionCommand(directory: F.workspace))
-        XCTAssertNil(source.resumeCommand(sessionID: F.sessionID(1), directory: F.workspace))
+        XCTAssertFalse(source.canStartSession(in: F.workspace))
+        XCTAssertFalse(source.canResume(sessionID: F.sessionID(1), directory: F.workspace))
         XCTAssertEqual(source.tool, .antigravity)
         XCTAssertTrue(source.supportsSearch)
     }

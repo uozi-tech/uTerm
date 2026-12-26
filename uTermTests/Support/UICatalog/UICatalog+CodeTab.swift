@@ -4,8 +4,8 @@ import UPaneGroups
 @testable import uTerm
 
 /// Code 窗口（每台主机一扇，`CodeWindowView`）：标题栏「Code · 主机」，下面左边一直在的会话侧栏（置顶、分组；一组里混着
-/// 几种工具时行上写工具名），右边看记录或者跑着的那个会话的终端，没有标签条。
-/// 数据是内存里的假数据源（`AgentHistoryFakeSource`），Claude Code 与 Codex 混排，内容全是手写的；终端接假后端，喂写好的输出。
+/// 几种工具时行上写工具名），右边看记录或者接着聊，没有标签条。
+/// 数据是内存里的假数据源（`AgentHistoryFakeSource`），Claude Code 与 Codex 混排，内容全是手写的；执行程序是假的。
 @MainActor
 extension UICatalog {
     static var codeTab: [UICatalogEntry] {
@@ -18,52 +18,13 @@ extension UICatalog {
         let minimum = CGSize(width: CodeWindowView.minimumWidth, height: CodeWindowView.minimumHeight)
         return [
             // 按项目分组：同一个目录下 Claude Code 与 Codex 的会话在一组里，行上第二行最前面写工具名；只有一种工具的组不写。
-            // 另一个会话在这里跑着：就在它那一组里自己那一行上，标着它此刻的状态（没报过状态就不写），
-            // 顶上没有单独一块。没有置顶：顶上不多出东西。
+            // 没有置顶：顶上不多出东西。记录下面就是输入框，直接说话就能续接。
             UICatalogEntry("Code 窗口/SSH 主机", source: window, symbol: "CodeWindowView", size: size) { stage in
-                try await codeTabRender(stage, .init(running: ["x-tests"], runStates: ["x-tests": "working"]))
-            },
-            // 选中的就是跑着的那个：右边是它的终端，顶上「终端 / 记录」。
-            UICatalogEntry("Code 窗口/SSH 主机_活终端", source: src, symbol: "CodeTabView", size: size,
-                           live: true) { stage in
-                try await codeTabRender(stage, .init(running: ["c-login", "x-tests"], showsRun: "c-login"))
-            },
-            // 鼠标悬在跑着的会话那几行上（各在自己那一组里）：右端一个 ×（结束会话，上下居中），盖在行上、不挤字。
-            UICatalogEntry("Code 窗口/SSH 主机_跑着的会话悬停", source: src, symbol: "AgentHistoryRowMoreButton", size: size,
-                           live: true) { stage in
-                try await codeTabRender(stage, .init(running: ["c-login", "x-tests"],
-                                                     runStates: ["c-login": "idle", "x-tests": "working"],
-                                                     showsRun: "c-login", hoversRuns: true))
-            },
-            // 看着一个仍在跑的会话的记录：记录标题行上「继续这个会话」换成「返回终端」。
-            UICatalogEntry("Code 窗口/SSH 主机_跑着的会话看记录", source: src, symbol: "AgentHistoryTranscriptStack",
-                           size: size) { stage in
-                try await codeTabRender(stage, .init(running: ["c-login"], showsRun: "c-login", showsRecord: true))
-            },
-            // 还没对上记录的新会话：列表最顶上一行「新会话」（带「运行中」），右边是它的终端。
-            UICatalogEntry("Code 窗口/SSH 主机_新会话", source: src, symbol: "CodeTabModel", size: size,
-                           live: true) { stage in
-                try await codeTabRender(stage, .init(selects: false, newSession: true))
-            },
-            // 新会话没说话就退出了（没有对话记录）：右边不跳走，终端留着最后的画面，顶上「会话已结束」与「重新开始」「关闭」；
-            // 侧栏顶上那一行写「已结束」（没有记录，没有组可放）。另一个会话在跑：它在自己那一组里那一行上，不在顶上。
-            UICatalogEntry("Code 窗口/SSH 主机_会话已结束", source: src, symbol: "CodeTabEndedBanner", size: size,
-                           live: true) { stage in
-                try await codeTabRender(stage, .init(selects: false, running: ["x-tests"], runStates: ["x-tests": "working"],
-                                                     newSession: true, newSessionEnded: true))
+                try await codeTabRender(stage, .init())
             },
             // 置顶了两个（一个 Codex、一个 Claude Code）：最上面一组「置顶」，原来那几组里不再出现；组里混着两种工具，写工具名。
             UICatalogEntry("Code 窗口/SSH 主机_置顶", source: src, symbol: "AgentHistorySessionList", size: size) { stage in
-                try await codeTabRender(stage, .init(fixtures: .init(pinned: ["x-502", "c-nginx"]), running: ["x-tests"]))
-            },
-            // 置顶了一个跑着的会话：它在「置顶」里（行上标着状态、右键 / 悬停是跑着的会话那几样），不在原来那一组、也不在顶上；
-            // 另一个跑着的（右边是它的终端）在它自己那一组里。
-            UICatalogEntry("Code 窗口/SSH 主机_跑着的会话置顶", source: src, symbol: "AgentHistorySessionList",
-                           size: size, live: true) { stage in
-                try await codeTabRender(stage, .init(fixtures: .init(pinned: ["x-tests", "c-nginx"]),
-                                                     running: ["x-tests", "c-login"],
-                                                     runStates: ["x-tests": "idle", "c-login": "working"],
-                                                     showsRun: "c-login"))
+                try await codeTabRender(stage, .init(fixtures: .init(pinned: ["x-502", "c-nginx"])))
             },
             // 拖动中（拍成静态）：还没有置顶的会话时，列表顶上出一条「拖到这里置顶」，悬在上面时高亮。
             UICatalogEntry("Code 窗口/SSH 主机_拖到置顶", source: src, symbol: "AgentHistoryPinDropStrip", size: size) { stage in
@@ -81,10 +42,6 @@ extension UICatalog {
             // 这台主机上只有 Claude Code：不出工具标记、「工具」分组和「显示」。
             UICatalogEntry("Code 窗口/SSH 主机_只有一种工具", source: src, symbol: "CodeTabView", size: size) { stage in
                 try await codeTabRender(stage, .init(fixtures: .init(tools: [.claude])))
-            },
-            // 本机的记录：下面就是输入框，直接说话就能续接；标题行上没有「继续这个会话」。
-            UICatalogEntry("Code 窗口/本机_记录_直接续接", source: chat, symbol: "AgentRecordComposer", size: localSize) { stage in
-                try await localCodeTabRender(stage, .init(chat: .offered))
             },
             // 主会话派出三个任务：侧栏里缩进在它下面，行尾是工具与状态；右边派活的地方是任务卡，最下面是一个任务的审批。
             UICatalogEntry("Code 窗口/本机_主会话_任务与审批", source: chat, symbol: "AgentdSessionView", size: localSize, live: true) { stage in
@@ -113,6 +70,11 @@ extension UICatalog {
             UICatalogEntry("Code 窗口/SSH 主机_新会话起始页", source: page, symbol: "CodeTabNewSessionPage",
                            size: size) { stage in
                 try await codeTabRender(stage, .init(selects: false))
+            },
+            // 这台主机上跑不了会话：写着原因，给一个「打开终端」。
+            UICatalogEntry("Code 窗口/SSH 主机_新会话起始页_跑不了", source: page, symbol: "CodeTabNewSessionPage",
+                           size: size) { stage in
+                try await codeTabRender(stage, .init(selects: false, chat: .unavailable))
             },
             // 只有一种工具：不出工具选择，开始按钮上写明是哪种。
             UICatalogEntry("Code 窗口/SSH 主机_新会话起始页_一种工具", source: page, symbol: "CodeTabNewSessionPage",
@@ -145,22 +107,18 @@ extension UICatalog {
             },
             // 窗口能缩到的最小：放得下侧栏加右边的对话。
             UICatalogEntry("Code 窗口/SSH 主机_最小窗口", source: window, symbol: "CodeWindowView", size: minimum) { stage in
-                try await codeTabRender(stage, .init(running: ["x-tests"]))
+                try await codeTabRender(stage, .init())
             },
             UICatalogEntry("Code 窗口/SSH 主机_侧栏收起", source: src, symbol: "CodeTabRail", size: size,
                            live: true) { stage in
-                try await codeTabRender(stage, .init(running: ["c-login"], showsRun: "c-login", sidebarHidden: true))
+                try await codeTabRender(stage, .init(sidebarHidden: true))
             },
-            // 这台 Mac 的 Code 窗口：列这台 Mac 上的记录，右边的终端是本机 shell；侧栏顶上是控制台（这里一个都没有）。
+            // 这台 Mac 的 Code 窗口：列这台 Mac 上的记录；侧栏顶上是控制台（这里一个都没有）。
             UICatalogEntry("Code 窗口/本机", source: window, symbol: "CodeWindowView", size: localSize) { stage in
-                try await localCodeTabRender(stage, .init(running: ["x-tests"]))
-            },
-            UICatalogEntry("Code 窗口/本机_活终端", source: window, symbol: "CodeWindowView", size: localSize,
-                           live: true) { stage in
-                try await localCodeTabRender(stage, .init(running: ["c-login"], showsRun: "c-login"))
+                try await localCodeTabRender(stage, .init())
             },
             UICatalogEntry("Code 窗口/本机_置顶", source: window, symbol: "CodeWindowView", size: localSize) { stage in
-                try await localCodeTabRender(stage, .init(fixtures: .init(pinned: ["c-login", "c-dots"]), running: ["x-tests"]))
+                try await localCodeTabRender(stage, .init(fixtures: .init(pinned: ["c-login", "c-dots"])))
             },
             UICatalogEntry("Code 窗口/本机_新会话起始页", source: page, symbol: "CodeTabNewSessionPage",
                            size: localSize) { stage in
@@ -171,15 +129,15 @@ extension UICatalog {
                            size: minimum) { stage in
                 try await localCodeTabRender(stage, .init(selects: false))
             },
-            // Code 窗口的最小尺寸：侧栏照常在左边，右边是跑着的那个会话。
+            // Code 窗口的最小尺寸：侧栏照常在左边。
             UICatalogEntry("Code 窗口/本机_最小窗口", source: window, symbol: "CodeWindowView",
                            size: minimum, live: true) { stage in
-                try await localCodeTabRender(stage, .init(running: ["c-login"], showsRun: "c-login"))
+                try await localCodeTabRender(stage, .init())
             },
-            // 最小尺寸下收起侧栏：一条窄轨（带着在跑的个数），点开盖在右边上面。
+            // 最小尺寸下收起侧栏：一条窄轨，点开盖在右边上面。
             UICatalogEntry("Code 窗口/本机_最小窗口_侧栏展开", source: src, symbol: "CodeTabBrowser",
                            size: minimum, live: true) { stage in
-                try await localCodeTabRender(stage, .init(running: ["c-login"], showsRun: "c-login", sidebarHidden: true,
+                try await localCodeTabRender(stage, .init(sidebarHidden: true,
                                                           overlay: true))
             },
             // 独立的历史会话窗口（只剩老版本配对的 Mac 还开它，它不报 Code）：同一套列表与对话。
@@ -199,23 +157,8 @@ extension UICatalog {
         var fixtures = UICatalogCodeMode.Setup()
         var grouping: AgentHistoryGrouping = .project
         var selects = true
-        /// 在 Code 里跑着的会话（会话 ID）。
-        var running: [String] = []
-        /// 跑着的会话里的程序经 OSC 7501 报的状态（会话 ID → `working` / `idle` / `blocked`…）：侧栏那一行上写它。
-        /// 不在这里的没报过，行上不写状态。
-        var runStates: [String: String] = [:]
-        /// 右边显示这个跑着的会话的终端。
-        var showsRun: String?
-        /// 起一个还没对上记录的新会话，右边显示它。
-        var newSession = false
-        /// 那个新会话里的程序退出了（没说话就退出、没有对话记录）：终端留着，顶上「会话已结束」。
-        var newSessionEnded = false
         var sidebarHidden = false
         var overlay = false
-        /// 跑着的那个会话切到「查看记录」。
-        var showsRecord = false
-        /// 顶上跑着的会话那几行摆成鼠标悬在上面的样子（右端的 ×）。
-        var hoversRuns = false
         /// 摆成「正拖着这个会话（会话 ID）、落在这里」的样子。
         var pinDrag: (session: String, target: AgentHistoryPinDrop)?
         /// Code「新会话」的目录；nil = 照默认（项目 shop-api），`.some(nil)` = 不知道。
@@ -224,11 +167,13 @@ extension UICatalog {
         var consoles: ConsoleCatalogFixture? = nil
         /// 右边显示这个控制台（`consoles` 里的 id）。
         var showsConsole: UUID?
-        /// 会话经 `agentd` 跑（只有本机的 Code 有），执行程序是假的。
-        var chat: ChatStage?
+        /// 会话经 `agentd` 跑，执行程序是假的。
+        var chat = ChatStage.offered
     }
 
     enum ChatStage {
+        /// 这台主机上跑不了。
+        case unavailable
         /// 还没说话：看着一份记录。
         case offered
         /// 主会话派出了任务，其中一个等审批。
@@ -247,6 +192,9 @@ extension UICatalog {
 
     /// 接着选中的那份记录说一句，照着协议演到 `stage` 那一步。
     private static func prepareChat(_ code: CodeTabModel, _ stage: ChatStage, defaults: UserDefaults) async {
+        code.openTerminal = { _ in }
+        code.chatHost = nil // 不碰真的执行程序。
+        guard stage != .unavailable else { return }
         let agentd = FakeAgentd()
         agentd.capabilities += [AgentdWire.queueCapability, AgentdWire.attachmentsCapability, AgentdWire.turnOptionsCapability]
         // 「断开」那一张：之后再连也连不上，不然标签页一出来就自己接上了。
@@ -341,14 +289,11 @@ extension UICatalog {
         guard let code = workspace.terminalTabs.pane(codeID)?.payload.codeTab else { throw CancellationError() }
         var fixtures = setup.fixtures
         fixtures.pinDefaults = s.defaults
-        let terminals = await prepare(code, setup, fixtures: fixtures, home: UICatalogCodeMode.sshRoot)
+        await prepare(code, setup, fixtures: fixtures, home: UICatalogCodeMode.sshRoot)
+        await prepareChat(code, setup.chat, defaults: s.defaults)
         let view = s.wrap(CodeWindowView(windowID: CodeWindowID(host: host), catalogModel: window))
-        return UICatalogRender(view, after: { _ in
-            await feed(terminals)
-            if setup.newSessionEnded { await endNewSession(code) }
-        }, cleanup: {
+        return UICatalogRender(view, cleanup: {
             AgentHistoryPinDragModel.catalogPreset = nil
-            AgentHistoryRowActionsCatalog.hover = .none
             window.dispose(registry: nil, windowID: nil)
         })
     }
@@ -368,88 +313,29 @@ extension UICatalog {
         fixtures.pinDefaults = s.defaults
         // 本机最近待过的目录换成假的（真的那份是这台 Mac 上的路径）。
         code.recentDirectories = { [UICatalogCodeMode.localHome + "/notes", UICatalogCodeMode.localHome + "/Downloads"] }
-        let terminals = await prepare(code, setup, fixtures: fixtures, home: UICatalogCodeMode.localHome)
+        await prepare(code, setup, fixtures: fixtures, home: UICatalogCodeMode.localHome)
         if let console = setup.showsConsole { code.selectBot(console) }
-        code.chatHost = nil // 不碰真的执行程序。
-        if let chat = setup.chat { await prepareChat(code, chat, defaults: s.defaults) }
+        await prepareChat(code, setup.chat, defaults: s.defaults)
         let view = s.wrap(CodeWindowView(windowID: CodeWindowID(host: .local), catalogModel: window))
-        return UICatalogRender(view, after: { _ in
-            await feed(terminals)
-        }, cleanup: {
+        return UICatalogRender(view, cleanup: {
             AgentHistoryPinDragModel.catalogPreset = nil
-            AgentHistoryRowActionsCatalog.hover = .none
             CodeTabBots.catalog = nil
             consoles.cleanup()
             window.dispose(registry: nil, windowID: nil)
         })
     }
 
-    /// 装上假数据的连接，起好跑着的会话（终端接假后端），选好右边显示什么。返回要喂输出的终端。
-    private static func prepare(_ code: CodeTabModel, _ setup: CodeTabSetup,
-                                fixtures: UICatalogCodeMode.Setup, home: String) async -> [(TerminalSession, String)] {
+    /// 装上假数据的连接，选好右边显示什么。
+    private static func prepare(_ code: CodeTabModel, _ setup: CodeTabSetup, fixtures: UICatalogCodeMode.Setup, home: String) async {
         var fixtures = fixtures
-        fixtures.selects = setup.selects && setup.showsRun == nil && !setup.newSession
+        fixtures.selects = setup.selects
         let history = await UICatalogCodeMode.model(fixtures)
         code.install(AgentHistoryConnection(history: history, home: home))
         AgentHistoryPinDragModel.catalogPreset = setup.pinDrag.flatMap { drag in
             history.files.first { $0.sessionID == drag.session }.map { (AgentHistoryPinKey($0), drag.target) }
         }
-        AgentHistoryRowActionsCatalog.hover = setup.hoversRuns ? .runs : .none
         code.sidebarHidden = setup.sidebarHidden
         code.sidebarOverlayShown = setup.overlay
-        var terminals: [(TerminalSession, String)] = []
-        let selected = history.selectedFile
-        for id in setup.running {
-            guard let file = history.files.first(where: { $0.sessionID == id }), let run = code.resume(file) else { continue }
-            let report = setup.runStates[id].map { "\u{1b}]7501;state=\($0):app=claude-code\u{1b}\\" } ?? ""
-            if let session = session(of: run.terminal) {
-                terminals.append((session, UICatalogTerminalScripts.claude + report))
-            }
-        }
-        if setup.newSession, let directory = code.newSessionDirectory,
-           let run = code.startNewSession(tool: .claude, command: "claude", directory: directory) {
-            if let session = session(of: run.terminal) { terminals.append((session, UICatalogTerminalScripts.claude)) }
-        }
-        // 继续会把右边换成那个会话：要看的不是它就选回去。
-        if let id = setup.showsRun, let file = history.files.first(where: { $0.sessionID == id }) {
-            history.select(file)
-            if setup.showsRecord, let run = code.run(for: file.path) {
-                code.showRecord(of: run.id)
-                for _ in 0..<100 where history.transcript?.reachedStart != true {
-                    try? await Task.sleep(for: .milliseconds(10))
-                }
-            }
-        } else if !setup.newSession {
-            history.select(selected)
-            for _ in 0..<100 where selected != nil && history.transcript?.reachedStart != true {
-                try? await Task.sleep(for: .milliseconds(10))
-            }
-        }
-        for (session, _) in terminals {
-            session.attentionSink = { _ in }
-            await session.connect(using: MockBackend())
-        }
-        return terminals
-    }
-
-    private static func session(of terminal: any CodeTabTerminal) -> TerminalSession? {
-        (terminal as? PaneModel)?.session ?? (terminal as? LocalShellPane)?.session
-    }
-
-    /// 尺寸停稳之后再喂：影子终端按真实列数排版。
-    private static func feed(_ terminals: [(TerminalSession, String)]) async {
-        try? await Task.sleep(for: .milliseconds(400))
-        for (session, script) in terminals { session.feedOutput(text: script) }
-        try? await Task.sleep(for: .milliseconds(300))
-    }
-
-    /// 新会话里的程序退出了：结束标记到（同 shell 里打出来的那样），Code 把它标成已结束。
-    private static func endNewSession(_ code: CodeTabModel) async {
-        guard let run = code.runs.last, let session = session(of: run.terminal) else { return }
-        session.feedOutput(text: "\r\n\u{1B}[2m（Claude Code 已退出）\u{1B}[0m\r\n$ ")
-        session.trackedRun?.phase = .finished(0)
-        code.checkRuns()
-        try? await Task.sleep(for: .milliseconds(300))
     }
 }
 

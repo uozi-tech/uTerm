@@ -27,7 +27,7 @@ final class CodeNewSessionPanelTests: XCTestCase {
         XCTAssertNil(tab.newSessionDraft)
         tab.presentNewSession()
         let draft = try XCTUnwrap(tab.newSessionDraft, "「＋」弹面板，不直接起")
-        XCTAssertTrue(tab.runs.runs.isEmpty)
+        XCTAssertTrue(tab.chats.isEmpty)
         XCTAssertEqual(draft.directory, MobileClaudeFixture.directory, "默认选着这个标签页的目录")
         XCTAssertEqual(draft.choices, [MobileClaudeFixture.directory, MobileClaudeFixture.home],
                        "当前目录（和记录的项目同一个，只出一次）、主目录")
@@ -49,8 +49,6 @@ final class CodeNewSessionPanelTests: XCTestCase {
 
         draft.directory = MobileClaudeFixture.home
         XCTAssertEqual(history.newSessionTools(directory: draft.directory), [.claude])
-        XCTAssertEqual(history.newSessionCommand(tool: .claude, directory: MobileClaudeFixture.home),
-                       "cd -- '\(MobileClaudeFixture.home)' && claude")
         tab.chooseNewSessionDirectory(MobileClaudeFixture.home + "/")
         XCTAssertEqual(tab.directory, MobileClaudeFixture.home, "写回标签页（规整过），下次「＋」默认它")
         tab.newSessionDraft = nil
@@ -83,11 +81,33 @@ final class CodeNewSessionPanelTests: XCTestCase {
         tab.close()
     }
 
-    func testPairedMacThatCannotOpenShellsHasNoPlus() {
+    /// 旧版 Mac：「＋」照样在，点「开始」之前就说明跑不了的原因；它开不了终端就不给「打开终端」。
+    func testOldPairedMacSaysWhy() {
         let mac = RemoteMacClient(macName: "老 Mac", endpoint: .hostPort(host: "127.0.0.1", port: 1),
                                   identity: RemoteIdentityStore(role: .hosts, storage: RemoteMemoryStorage()))
         let tab = ClaudeHistoryTab(pairedMac: mac)
-        XCTAssertFalse(tab.canResume, "还没握手（不知道能不能新建本机终端）：不出「＋」，照旧")
+        XCTAssertTrue(tab.canResume)
+        XCTAssertFalse(tab.canChat(with: .claude))
+        XCTAssertFalse(tab.canOpenTerminal)
         mac.disconnect()
+    }
+
+    /// 直连主机上跑不了会话：给「打开终端」，开的是一个普通终端，不带命令。只许 SFTP 的主机没有。
+    func testOpenTerminalInsteadOnAHost() async throws {
+        let tab = try await openTab()
+        XCTAssertFalse(tab.canChat(with: .claude), "没有执行程序")
+        XCTAssertTrue(tab.canOpenTerminal)
+        let store = MobileStore()
+        try await tab.openTerminal(directory: tab.directory, store: store)
+        XCTAssertEqual(store.openTarget?.kind, .terminal)
+        XCTAssertEqual(store.openTarget?.allowDuplicate, true, "总是新开一个终端标签页")
+        tab.close()
+
+        let files = host("files-only")
+        files.sftpOnly = true
+        let blocked = MobileFakeClaudeHistory.tab(host: files, tree: MobileClaudeFixture.standard())
+        XCTAssertFalse(blocked.canResume)
+        XCTAssertFalse(blocked.canOpenTerminal)
+        blocked.close()
     }
 }

@@ -210,9 +210,9 @@ final class HeldCheckpointOffsetTests: XCTestCase {
         return padded + park + show + end
     }
 
-    /// Code 标签页里起一个 Claude Code 会话（改写回显往泵里加字节），退出 App，这期间 Claude Code 画了一帧，再打开 App 接回：
+    /// 终端里起一个 Claude Code 会话（改写回显往泵里加字节），退出 App，这期间 Claude Code 画了一帧，再打开 App 接回：
     /// 画面要和「那一帧照常画上去」一样，输入框里不能多出字。
-    func testReattachAfterCodeTabSessionLeavesNoStrayBytesInTheInputBox() async throws {
+    func testReattachAfterATrackedRunLeavesNoStrayBytesInTheInputBox() async throws {
         for stray in Stray.allCases {
             let holder = FakeHolder()
             let backend = FakeHeldBackend(holder: holder)
@@ -229,7 +229,7 @@ final class HeldCheckpointOffsetTests: XCTestCase {
                 return Array((echo + "\r\n\u{1B}[?2004l\u{1B}]6973;S;\(id)\u{07}" + Self.claudeScreen).utf8)
             }
             await backend.emit("\r\n~/Workspace/app\r\n\u{1B}[?2004h❯ ")
-            first.startCodeCommand("cd -- '/Users/me/Workspace/app' && claude --resume 0b0e5f3a-1c2d-4e5f-8a9b-0c1d2e3f4a5b")
+            first.startTrackedRun("cd -- '/Users/me/Workspace/app' && claude --resume 0b0e5f3a-1c2d-4e5f-8a9b-0c1d2e3f4a5b", inSubshell: false)
             let started = await wait { first.trackedRun?.phase == .running && first.shadow.cursor == .init(x: 2, y: 2, pendingWrap: false, visible: true) }
             XCTAssertTrue(started, "Claude Code 没起来：\(first.shadow.viewportText())")
             XCTAssertFalse(first.shadow.viewportText().contains("6973"), "用例前提：回显改写过了")

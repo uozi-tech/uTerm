@@ -339,57 +339,7 @@ enum AgentHistoryText {
         return String(localized: "\(base)，\(groupRunsNote(runs))", comment: "组标题的读屏文字，后面接里面跑着的会话")
     }
 
-    /// 「＋」新会话菜单的标题：在哪个目录里新开。
-    static func newSessionTitle(directory: String) -> String {
-        String(localized: "在「\((directory as NSString).lastPathComponent)」里新开")
-    }
-
     static var newSession: String { String(localized: "新会话", comment: "历史会话列表顶上：新开一个编码会话") }
-
-    /// 跑着的会话里程序已经退出、终端留着最后的画面：侧栏那一行的状态。
-    static var sessionEnded: String {
-        String(localized: "已结束", comment: "Code 标签页：会话里的编码工具已经退出，终端还留着最后的画面")
-    }
-
-    /// 右边终端顶上那一条：程序退出了，没有对话记录可看。
-    static var sessionEndedBanner: String {
-        String(localized: "会话已结束", comment: "Code 标签页：会话里的编码工具已经退出，下面是终端最后的画面")
-    }
-
-    /// 那一条上的说明。
-    static var sessionEndedDetail: String {
-        String(localized: "这个会话没有留下对话记录。", comment: "Code 标签页「会话已结束」那一条上的说明")
-    }
-
-    /// 那一条上的按钮：同一种工具、同一个目录再开一次（继续的会话再继续同一份）。
-    static var restartSession: String {
-        String(localized: "重新开始", comment: "Code 标签页：会话结束后，同一个工具、同一个目录再开一次")
-    }
-
-    /// 那一条上的按钮：结束这个终端，右边回到起始页。
-    static var closeEndedSession: String {
-        String(localized: "关闭", comment: "Code 标签页：会话结束后，关掉留着的终端")
-    }
-
-    /// 看一个在 Code 标签页里跑着的会话的对话记录（Mac：侧栏那一行的右键菜单；iOS：终端标题行的「更多」）。
-    static var viewRecord: String {
-        String(localized: "查看记录", comment: "Code 标签页：看这个正在跑的会话的对话记录")
-    }
-
-    /// 看着一个跑着的会话的记录时回到它的终端（右键菜单项、记录标题行上的按钮）。
-    static var backToTerminal: String {
-        String(localized: "返回终端")
-    }
-
-    /// 把 Code 里跑着的会话的终端开成普通的终端标签页（iOS：工作区里的标签页）。
-    static var moveToTab: String {
-        String(localized: "移到新标签页", comment: "Code 标签页：把这个会话的终端开成普通的终端标签页")
-    }
-
-    /// Mac：把 Code 窗口里跑着的会话的终端挪到终端窗口里，成一个普通的终端标签页。
-    static var moveToTerminalWindow: String {
-        String(localized: "移到终端窗口", comment: "Code 窗口：把这个会话的终端挪到终端窗口里，成一个普通的终端标签页")
-    }
 
     /// 行的菜单：继续这个会话（同对话顶上的按钮）。
     static var resumeSession: String {
@@ -453,14 +403,9 @@ enum AgentHistoryText {
         String(localized: "没能删除这个会话", comment: "历史会话：删除失败的提示标题")
     }
 
-    /// 结束一个在 Code 标签页里跑着的会话（Mac：终端顶上「⋯」、侧栏那一行的右键菜单与悬停的 ×；iOS 同名菜单项）。
+    /// 结束一个在 Code 里跑着的会话（Mac：侧栏那一行的右键菜单与悬停的 ×；iOS 同名菜单项）。
     static var endSession: String {
         String(localized: "结束会话")
-    }
-
-    static func newSessionHelp(directory: String?) -> String {
-        guard let directory else { return String(localized: "不知道终端当前在哪个目录，无法新开会话") }
-        return String(localized: "在 \(directory) 里新开一个会话")
     }
 
     // MARK: 新会话（选目录、选工具）
@@ -488,7 +433,7 @@ enum AgentHistoryText {
     static func newSessionBlockedReason(directory: String?, tools: [AgentHistoryTool]) -> String? {
         guard directory != nil else { return String(localized: "先选一个目录", comment: "新会话：还没选目录时开始按钮下的说明") }
         guard tools.isEmpty else { return nil }
-        return String(localized: "这台主机上的编码工具都不能在终端里新开会话")
+        return String(localized: "这台主机上的编码工具都不能新开会话")
     }
 
     /// 目录菜单最后一项：本机是系统的文件夹面板，SSH 主机是输入路径。

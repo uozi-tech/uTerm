@@ -3,7 +3,7 @@ import CryptoKit
 @preconcurrency import Network
 @testable import uTerm
 
-/// Mac 上的 Code 经远控发给设备（63 号消息）：编解码、能力门禁、和会话列表的先后、标题节流；Code 是独立窗口之后不报位置。
+/// 旧版设备镜像 Code 的那几条消息（63–65）：线格式不变；这一版的 Mac 报空的，请它在终端里继续、新开一律回绝并说明要更新。
 @MainActor
 final class RemoteCodeTabsTests: XCTestCase {
 
@@ -46,74 +46,6 @@ final class RemoteCodeTabsTests: XCTestCase {
         XCTAssertTrue(RemoteConstants.localFeatures.contains(RemoteFeature.codeTabs))
     }
 
-    /// 只差标题、路径算同样的形状（并进节流）；会话增减、结束、选中、位置都不算。
-    func test_shape_ignores_only_titles_and_paths() {
-        let a = UUID(), b = UUID()
-        let base = [info(a, runs: [run(b, title: "一")])]
-        var renamed = base
-        renamed[0].runs[0].title = "二"
-        renamed[0].runs[0].path = "/x.jsonl"
-        XCTAssertTrue(renamed.sameShape(as: base))
-        var ended = base
-        ended[0].runs[0].endedAt = Date()
-        XCTAssertFalse(ended.sameShape(as: base))
-        var moved = base
-        moved[0].slot = 3
-        XCTAssertFalse(moved.sameShape(as: base))
-        var reselected = base
-        reselected[0].selectedRun = nil
-        XCTAssertFalse(reselected.sameShape(as: base))
-        XCTAssertFalse(base.sameShape(as: nil))
-    }
-
-    /// App 是老版本（XPC 里没有这个键）：解出来是 nil，远控进程据此一条 63 都不发。
-    func test_old_agent_payload_without_code_tabs_decodes_as_nil() throws {
-        let old = """
-        {"entries":[],"terminalEngine":"x","restored":true,"workspaces":["/tmp"]}
-        """
-        let decoded = try XCTUnwrap(RemoteHostAgentJSON.decode(RemoteHostAgentSessions.self, from: Data(old.utf8)))
-        XCTAssertNil(decoded.codeTabs)
-        XCTAssertEqual(decoded.workspaces, ["/tmp"])
-
-        let forwarded = RemoteForwardedSessions()
-        forwarded.apply(decoded)
-        XCTAssertNil(forwarded.codeTabs(), "老 App 没交过：不知道有没有 Code 标签页")
-
-        let tabs = [info(UUID(), runs: [])]
-        var fresh = decoded
-        fresh.codeTabs = tabs
-        let roundTripped = try XCTUnwrap(RemoteHostAgentJSON.decode(RemoteHostAgentSessions.self,
-                                                                     from: RemoteHostAgentJSON.encode(fresh)))
-        forwarded.apply(roundTripped)
-        XCTAssertEqual(forwarded.codeTabs(), tabs)
-        forwarded.appDisconnected()
-        XCTAssertEqual(forwarded.codeTabs(), tabs, "App 走了留着最后一份")
-    }
-
-    // MARK: - 位置
-
-    /// Code 是独立窗口：不在 Mac 的标签顺序里占位置，`slot` 一律不报（nil，老设备照「不排」认，排在最后）；哪怕窗口
-    /// 自己报了也抹掉。窗口按登记标签顺序的先后，没登记的排在最后；关掉的窗口一并撤掉。
-    func test_slot_is_never_reported_and_windows_keep_their_order() {
-        let registry = TerminalSessionRegistry()
-        let (a1, a2, b1, loose) = (UUID(), UUID(), UUID(), UUID())
-        for id in [a1, a2, b1, loose] { register(id, in: registry) }
-        let first = UUID(), second = UUID(), unordered = UUID()
-        registry.setTabOrder(forWindow: first) { [a1, a2] }
-        registry.setTabOrder(forWindow: second) { [b1] }
-        let codeID = UUID(), firstCode = UUID(), looseCode = UUID()
-        registry.setCodeTabs(forWindow: unordered) { [self.info(looseCode, runs: [])] }
-        registry.setCodeTabs(forWindow: second) { [self.info(codeID, runs: [], slot: 3)] }
-        XCTAssertEqual(registry.codeTabs().map(\.slot), [nil, nil], "窗口报了也不发")
-
-        registry.setCodeTabs(forWindow: first) { [self.info(firstCode, runs: [])] }
-        XCTAssertEqual(registry.codeTabs().map(\.id), [firstCode, codeID, looseCode], "窗口按标签顺序登记的先后")
-        XCTAssertTrue(registry.codeTabs().allSatisfy { $0.slot == nil })
-
-        registry.forgetWindow(first)
-        XCTAssertEqual(registry.codeTabs().map(\.id), [codeID, looseCode], "关掉的窗口一并撤掉")
-    }
-
     private func register(_ id: UUID, in registry: TerminalSessionRegistry) {
         registry.register(TerminalSessionEntry(id: id, serverID: RemoteConstants.localShellServerID,
                                                serverName: "这台 Mac", windowKind: TerminalWindowKind.terminal,
@@ -122,43 +54,16 @@ final class RemoteCodeTabsTests: XCTestCase {
 
     // MARK: - 端到端（原始手机）
 
-    /// 一个本机窗口：标签顺序与 Code 由测试摆。
-    @MainActor
-    @Observable
-    final class FakeWindow {
-        var order: [UUID]
-        var codeTab: RemoteCodeTabInfo
-
-        init(order: [UUID], codeTab: RemoteCodeTabInfo) {
-            self.order = order
-            self.codeTab = codeTab
-        }
-    }
-
-    private struct Rig {
-        let registry: TerminalSessionRegistry
-        let server: RemoteHostServer
-        let window: FakeWindow
-        let shell: UUID
-        let run: UUID
-    }
-
-    /// 一个 shell 标签、一个 Code，里面跑着一个会话。
-    private func makeRig(features: [String] = RemoteConstants.localFeatures) async throws -> Rig {
-        let registry = TerminalSessionRegistry()
-        let shell = UUID(), run = UUID()
-        register(shell, in: registry)
-        register(run, in: registry)
-        let window = FakeWindow(order: [shell], codeTab: info(UUID(), runs: [self.run(run)]))
-        let windowID = UUID()
-        registry.setTabOrder(forWindow: windowID) { window.order }
-        registry.setCodeTabs(forWindow: windowID) { [window.codeTab] }
+    /// 一个终端、一台被控的 Mac。
+    private func makeServer() async -> (server: RemoteHostServer, terminal: UUID) {
+        let registry = TerminalSessionRegistry(), terminal = UUID()
+        register(terminal, in: registry)
         let server = RemoteHostServer(registry: registry,
                                       identity: RemoteIdentityStore(role: .controllers, storage: RemoteMemoryStorage()),
-                                      localName: "测试 Mac", localID: UUID(), advertises: false, localFeatures: features)
+                                      localName: "测试 Mac", localID: UUID(), advertises: false, localFeatures: RemoteConstants.localFeatures)
         server.start()
         _ = await waitUntil { server.port != nil }
-        return Rig(registry: registry, server: server, window: window, shell: shell, run: run)
+        return (server, terminal)
     }
 
     private func rawPhone(_ server: RemoteHostServer, features: [String]) async throws -> (link: RemoteLink, inbox: CodeTabInbox) {
@@ -187,168 +92,40 @@ final class RemoteCodeTabsTests: XCTestCase {
 
     private static let base = [RemoteFeature.keyConfirmation, RemoteFeature.programStatus]
 
-    /// 老设备不声明 `code-tabs`：收到 63 会断开整条连接，一条都不能发。新设备订阅时 63 → 20 → 46。
-    func test_only_phones_declaring_the_feature_get_code_tabs_and_before_the_list() async throws {
-        let rig = try await makeRig()
-        defer { rig.server.stop() }
-
-        let old = try await rawPhone(rig.server, features: Self.base)
-        defer { old.link.close() }
-        try await Task.sleep(for: .milliseconds(200))
-        XCTAssertTrue(old.inbox.of(.codeTabs).isEmpty)
-
-        let new = try await rawPhone(rig.server, features: Self.base + [RemoteFeature.codeTabs])
-        defer { new.link.close() }
-        let arrived = await waitUntil { !new.inbox.of(.programStatus).isEmpty }
-        XCTAssertTrue(arrived)
-        let kinds = new.inbox.all.map(\.kind).filter { [.codeTabs, .sessions, .programStatus].contains($0) }
-        XCTAssertEqual(Array(kinds.prefix(3)), [.codeTabs, .sessions, .programStatus])
-        let tabs = try XCTUnwrap(new.inbox.codeTabs.first)
-        XCTAssertEqual(tabs.first?.runs.map(\.session), [rig.run])
-        XCTAssertNil(tabs.first?.slot, "Code 是独立窗口，不报位置")
-    }
-
-    /// Mac 关着 Code 这项能力（老版本 Mac）：对声明了的设备也不发。
-    func test_mac_without_the_feature_sends_nothing() async throws {
-        let rig = try await makeRig(features: RemoteConstants.localFeatures.filter { $0 != RemoteFeature.codeTabs })
-        defer { rig.server.stop() }
-        let phone = try await rawPhone(rig.server, features: Self.base + [RemoteFeature.codeTabs])
-        defer { phone.link.close() }
-        try await Task.sleep(for: .milliseconds(200))
-        XCTAssertTrue(phone.inbox.of(.codeTabs).isEmpty)
-    }
-
-    /// Code 里新起一个会话：设备先收到归属（63）、再收到列着它的会话列表（20），不会先给它开一个终端标签页。
-    func test_new_run_reaches_the_phone_in_code_tabs_before_the_list_names_it() async throws {
-        let rig = try await makeRig()
-        defer { rig.server.stop() }
-        let phone = try await rawPhone(rig.server, features: Self.base + [RemoteFeature.codeTabs])
-        defer { phone.link.close() }
-
-        let added = UUID()
-        rig.window.codeTab.runs.append(run(added))
-        register(added, in: rig.registry)
-        let listed = await waitUntil { phone.inbox.firstIndex(ofSessionsListing: added) != nil }
-        XCTAssertTrue(listed)
-        let list = try XCTUnwrap(phone.inbox.firstIndex(ofSessionsListing: added))
-        let owner = try XCTUnwrap(phone.inbox.firstIndex(ofCodeTabsWith: added), "列表之前先发归属")
-        XCTAssertLessThan(owner, list)
-    }
-
-    /// 会话挪出 Code（Mac 上「移到终端窗口」）：设备先知道它不归 Code 了，再收到它当标签排在哪的列表。
-    func test_detached_run_leaves_code_tabs_before_the_reordered_list() async throws {
-        let rig = try await makeRig()
-        defer { rig.server.stop() }
-        let phone = try await rawPhone(rig.server, features: Self.base + [RemoteFeature.codeTabs])
-        defer { phone.link.close() }
-        let before = phone.inbox.all.count
-
-        rig.window.codeTab.runs = []
-        rig.window.order = [rig.run, rig.shell]
-        let reordered = await waitUntil {
-            phone.inbox.index(after: before) { message in
-                message.kind == .sessions
-                    && (try? RemoteJSON.decode([RemoteSessionInfo].self, from: message.payload))?.macTabOrder == [rig.run, rig.shell]
-            } != nil
-        }
-        XCTAssertTrue(reordered)
-        let list = try XCTUnwrap(phone.inbox.index(after: before) { message in
-            message.kind == .sessions
-                && (try? RemoteJSON.decode([RemoteSessionInfo].self, from: message.payload))?.macTabOrder == [rig.run, rig.shell]
-        })
-        let released = try XCTUnwrap(phone.inbox.index(after: before) { message in
-            message.kind == .codeTabs
-                && (try? RemoteJSON.decode(RemoteCodeTabsUpdate.self, from: message.payload))?.tabs.first?.runs.isEmpty == true
-        })
-        XCTAssertLessThan(released, list)
-    }
-
-    /// 只是标题变了：同标签名一样节流（一秒合成一次）；会话结束马上发。
-    func test_title_changes_are_throttled_but_ending_is_immediate() async throws {
-        let rig = try await makeRig()
-        defer { rig.server.stop() }
-        let phone = try await rawPhone(rig.server, features: Self.base + [RemoteFeature.codeTabs])
-        defer { phone.link.close() }
-        let sent = phone.inbox.of(.codeTabs).count
-
-        let renamedAt = Date()
-        rig.window.codeTab.runs[0].title = "修登录页"
-        try await Task.sleep(for: .milliseconds(300))
-        rig.window.codeTab.runs[0].title = "修登录页的样式"
-        try await Task.sleep(for: .milliseconds(200))
-        XCTAssertEqual(phone.inbox.of(.codeTabs).count, sent, "标题变化不立刻推")
-        let renamed = await waitUntil(3) { phone.inbox.codeTabs.last?.first?.runs.first?.title == "修登录页的样式" }
-        XCTAssertTrue(renamed)
-        XCTAssertGreaterThan(Date().timeIntervalSince(renamedAt), 0.8)
-        XCTAssertEqual(phone.inbox.of(.codeTabs).count, sent + 1, "合成一次")
-
-        let endedAt = Date()
-        rig.window.codeTab.runs[0].endedAt = Date(timeIntervalSince1970: 1_800_000_900)
-        let ended = await waitUntil(3) { phone.inbox.codeTabs.last?.first?.runs.first?.endedAt != nil }
-        XCTAssertTrue(ended)
-        XCTAssertLessThan(Date().timeIntervalSince(endedAt), 0.5, "结束马上到")
-    }
-
-    // MARK: - SSH 主机的 Code（真的 Code 窗口模型）
-
-    /// SSH 主机的 Code 窗口里新起一个会话：同本机的一样，设备先收到它归哪个 Code（63，带着主机），
-    /// 再收到列着它的会话列表（20）；挪出去之后先收到它不归 Code 了，再收到它当标签排在哪的列表。
-    func test_ssh_host_run_reaches_the_phone_in_code_tabs_before_the_list() async throws {
-        let registry = TerminalSessionRegistry()
-        let ssh = SSHCodeTabWindowRig(registry: registry)
-        defer { ssh.dispose() }
-        let made1 = await ssh.openTerminal()
-        let terminal = try XCTUnwrap(made1)
-        let made2 = await ssh.openCodeTab(directory: "/srv/shop")
-        let (codeID, code) = try XCTUnwrap(made2)
-        let server = RemoteHostServer(registry: registry,
-                                      identity: RemoteIdentityStore(role: .controllers, storage: RemoteMemoryStorage()),
-                                      localName: "测试 Mac", localID: UUID(), advertises: false,
-                                      localFeatures: RemoteConstants.localFeatures)
-        server.start()
+    /// 旧版设备据空的 63 把会话都当普通终端；更老的不认得 63，一条都不能发。
+    func test_old_phones_get_an_empty_code_list_before_the_sessions() async throws {
+        let (server, terminal) = await makeServer()
         defer { server.stop() }
-        _ = await waitUntil { server.port != nil }
-        let phone = try await rawPhone(server, features: Self.base + [RemoteFeature.codeTabs])
+        let older = try await rawPhone(server, features: Self.base)
+        defer { older.link.close() }
+        let old = try await rawPhone(server, features: Self.base + [RemoteFeature.codeTabs])
+        defer { old.link.close() }
+        XCTAssertEqual(old.inbox.codeTabs, [[]])
+        let kinds = old.inbox.all.map(\.kind).filter { [.codeTabs, .sessions].contains($0) }
+        XCTAssertEqual(Array(kinds.prefix(2)), [.codeTabs, .sessions])
+        XCTAssertNotNil(old.inbox.firstIndex(ofSessionsListing: terminal))
+        XCTAssertTrue(older.inbox.of(.codeTabs).isEmpty)
+    }
+
+    /// 旧版设备请 Mac 继续、新开：回绝并说明，连接留着，什么都没开。
+    func test_old_phones_are_told_to_update() async throws {
+        let (server, terminal) = await makeServer()
+        defer { server.stop() }
+        let phone = try await rawPhone(server, features: Self.base + [RemoteFeature.codeTabs, RemoteFeature.codeTabActions])
         defer { phone.link.close() }
-        let first = try XCTUnwrap(phone.inbox.codeTabs.first?.first)
-        XCTAssertEqual(first.id, codeID)
-        XCTAssertEqual(first.serverID, ssh.host)
-        XCTAssertEqual(first.serverName, ssh.hostName)
-        XCTAssertNil(first.slot, "Code 是独立窗口，不报位置")
-
-        let run = try XCTUnwrap(code.startNewSession(tool: .claude, in: "/srv/shop"))
-        let listed = await waitUntil { phone.inbox.firstIndex(ofSessionsListing: run.id) != nil }
-        XCTAssertTrue(listed)
-        let list = try XCTUnwrap(phone.inbox.firstIndex(ofSessionsListing: run.id))
-        let owner = try XCTUnwrap(phone.inbox.firstIndex(ofCodeTabsWith: run.id), "列表之前先发归属")
-        XCTAssertLessThan(owner, list)
-        let sessions = try XCTUnwrap(phone.inbox.of(.sessions).last.flatMap {
-            try? RemoteJSON.decode([RemoteSessionInfo].self, from: $0.payload)
-        })
-        XCTAssertEqual(sessions.first { $0.id == run.id }?.serverID, ssh.host)
-
-        let before = phone.inbox.all.count
-        let codeTab = try XCTUnwrap(ssh.workspace.terminalTabs.panes.first { $0.payload.id == codeID }?.id)
-        ssh.workspace.moveCodeRunToTab(run.id, fromCodeTab: codeTab)
-        // 挪出去的标签排到最前（同 Mac 上拖过去）：列表顺序变了才重推。
-        let terminalTab = try XCTUnwrap(ssh.workspace.terminalTabs.panes.first { $0.payload.id == terminal }?.id)
-        ssh.workspace.terminalTabs.arrangeTabs(by: [run.id, codeTab, terminalTab]) { $0.id }
-        let reordered = await waitUntil {
-            phone.inbox.index(after: before) { message in
-                message.kind == .sessions
-                    && (try? RemoteJSON.decode([RemoteSessionInfo].self, from: message.payload))?.macTabOrder == [run.id, terminal]
-            } != nil
+        for action in [RemoteCodeTabAction.Action.resume, .start, .restart, .moveToTab] {
+            let request = RemoteCodeTabAction(action: action, session: terminal, tool: "claude", sessionID: "a", directory: "/tmp")
+            phone.link.send(RemoteMessage(.codeTabAction, payload: RemoteJSON.encode(request)))
+            func reply() -> RemoteCodeTabActionResult? {
+                phone.inbox.of(.codeTabActionResult).compactMap { try? RemoteJSON.decode(RemoteCodeTabActionResult.self, from: $0.payload) }
+                    .first { $0.requestID == request.requestID }
+            }
+            let answered = await waitUntil { reply() != nil }
+            XCTAssertTrue(answered)
+            XCTAssertNil(reply()?.session)
+            XCTAssertFalse(reply()?.error?.isEmpty ?? true)
         }
-        XCTAssertTrue(reordered)
-        let reorderedList = try XCTUnwrap(phone.inbox.index(after: before) { message in
-            message.kind == .sessions
-                && (try? RemoteJSON.decode([RemoteSessionInfo].self, from: message.payload))?.macTabOrder == [run.id, terminal]
-        })
-        let released = try XCTUnwrap(phone.inbox.index(after: before) { message in
-            message.kind == .codeTabs
-                && (try? RemoteJSON.decode(RemoteCodeTabsUpdate.self, from: message.payload))?.tabs.first?.runs.isEmpty == true
-        })
-        XCTAssertLessThan(released, reorderedList)
+        XCTAssertEqual(server.registry?.entries.map(\.id), [terminal])
     }
 }
 
@@ -374,14 +151,6 @@ private final class CodeTabInbox: @unchecked Sendable {
         index(after: 0) { message in
             message.kind == .sessions
                 && ((try? RemoteJSON.decode([RemoteSessionInfo].self, from: message.payload))?.contains { $0.id == id } ?? false)
-        }
-    }
-
-    func firstIndex(ofCodeTabsWith id: UUID) -> Int? {
-        index(after: 0) { message in
-            message.kind == .codeTabs
-                && ((try? RemoteJSON.decode(RemoteCodeTabsUpdate.self, from: message.payload))?
-                    .tabs.contains { $0.runs.contains { $0.session == id } } ?? false)
         }
     }
 }

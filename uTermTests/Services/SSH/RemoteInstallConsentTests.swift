@@ -238,7 +238,7 @@ final class RemoteInstallConsentTests: XCTestCase {
 
     // MARK: - 状态栏转接
 
-    /// 列完会话后：没同意就什么都不往主机上写，起会话的命令不带 --settings；同意了才装。
+    /// 列完会话后：没同意就什么都不往主机上写；同意了才装。
     func testStatusLineIsInstalledOnlyAfterConsent() async throws {
         for answer in [nil, false, true] as [Bool?] {
             let sftp = await Self.claudeHost()
@@ -256,15 +256,11 @@ final class RemoteInstallConsentTests: XCTestCase {
             await model.prepareStatusLines()
             let writes = await sftp.wholeWriteCount
             let dirs = await sftp.createdDirs
-            let file = try XCTUnwrap(model.visibleFiles.first)
-            let command = try XCTUnwrap(model.resumeCommand(for: file)?.command)
             if answer == true {
                 XCTAssertGreaterThan(writes, 0, "同意了才装")
-                XCTAssertTrue(command.contains("--settings"))
             } else {
                 XCTAssertEqual(writes, 0, "\(String(describing: answer))：没同意不写文件")
                 XCTAssertTrue(dirs.isEmpty, "\(String(describing: answer))：没同意不建目录 \(dirs)")
-                XCTAssertFalse(command.contains("--settings"))
             }
             XCTAssertEqual(asked.value, answer == nil ? 0 : 1, "一个列表只问一次")
         }

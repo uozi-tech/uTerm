@@ -270,18 +270,12 @@ actor AgentHistoryCompositeSource: AgentHistorySource {
         await source(for: subagent.tool)?.info(of: subagent)
     }
 
-    /// 协议里的这两个不带工具，只能按第一份答。要按会话的工具出命令用 `source(for:)`（`AgentHistoryModel` 就是这么做的）。
-    nonisolated func resumeCommand(sessionID: String, directory: String) -> String? {
-        sources[0].resumeCommand(sessionID: sessionID, directory: directory)
+    /// 协议里的这两个不带工具，只能按第一份答。要按会话的工具问用 `source(for:)`（`AgentHistoryModel` 就是这么做的）。
+    nonisolated func canResume(sessionID: String, directory: String) -> Bool {
+        sources[0].canResume(sessionID: sessionID, directory: directory)
     }
 
-    nonisolated func newSessionCommand(directory: String) -> String? {
-        sources[0].newSessionCommand(directory: directory)
-    }
-
-    nonisolated func newSessionCommand(directory: String, sessionID: String) -> String? {
-        sources[0].newSessionCommand(directory: directory, sessionID: sessionID)
-    }
+    nonisolated func canStartSession(in directory: String) -> Bool { sources[0].canStartSession(in: directory) }
 
     // MARK: 搜索
 

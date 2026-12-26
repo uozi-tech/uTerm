@@ -90,7 +90,7 @@ final class AgentdRelay {
     private func open(_ request: RemoteAgentRequest) async -> RemoteAgentReply {
         if let id = request.server { return await open(request, server: id) }
         guard environment.isAvailable() else {
-            return .failure(request, String(localized: "这台 Mac 上的 uTerm 没有带上执行程序，会话在终端里继续",
+            return .failure(request, String(localized: "这台 Mac 上的 uTerm 没有带上执行程序，不能在这里聊天",
                                             comment: "手机上：Mac 的构建里没有放进 agentd"), isUnavailable: true)
         }
         guard links.count < Self.maxLinks else { return .failure(request, String(localized: "连着的设备太多，稍后再试")) }
@@ -327,7 +327,7 @@ final class AgentdRelay {
 extension RemoteAgentActor {
     /// App 里接上 `agentd`。
     @MainActor
-    static func live(settings: RemoteControlSettings, container: ModelContainer, codeTabs: @escaping @MainActor () -> [RemoteCodeTabInfo]) -> RemoteAgentActor {
+    static func live(settings: RemoteControlSettings, container: ModelContainer) -> RemoteAgentActor {
         let chat = CodeTabChatHost.live
         let relay = AgentdRelay(environment: .init(
             isAllowed: { [weak settings] in settings?.isLocalShellEnabled ?? false },
@@ -335,9 +335,8 @@ extension RemoteAgentActor {
             connect: { AgentdSocket(try await LocalShellService.shared.client.openAgentd()) },
             isOpenElsewhere: { tool, sessionID in
                 if BotStore.shared.profiles.contains(where: { $0.sessionID?.lowercased() == sessionID.lowercased() }) { return true }
-                // Code 里跑着的终端：新开的 Codex 会话在进程参数里认不出来。
-                let runs = codeTabs().flatMap(\.runs)
-                if runs.contains(where: { $0.endedAt == nil && $0.sessionID?.lowercased() == sessionID.lowercased() }) { return true }
+                // 旧版 Code 留下来、现在是普通终端的：新开的 Codex 会话在进程参数里认不出来。
+                if chat.host.writers.isTerminalWriting(.init(tool: tool, sessionID: sessionID.lowercased())) { return true }
                 return await BotRuntime.Environment.live.isOpenElsewhere(tool, sessionID)
             },
             listedSessions: { chat.defaults.stringArray(forKey: DefaultsKey.codeChatSessions) ?? [] },

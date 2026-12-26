@@ -128,34 +128,11 @@ extension RemoteHostServer {
                     for connection in self.connections.values { connection.sendSessions() }
                 }
             },
-            // Code 标签页：会话增减、结束、选中、位置马上推；只是标题、记录路径变了同标签名一样节流。
-            codeTabsChanged: { [weak self] in
-                guard let self, self.isRunning, generation == self.observationGeneration else { return }
-                self.codeTabsChanged(generation: generation)
-            },
             // 控制台：状态、聊天的版本号变了马上推（设备据此取新的聊天记录）。
             consolesChanged: { [weak self] in
                 guard let self, self.isRunning, generation == self.observationGeneration else { return }
                 for connection in self.connections.values { connection.sendConsolesIfChanged() }
             }))
-    }
-
-    private func codeTabsChanged(generation: Int) {
-        let current = sessions.codeTabs()
-        let titlesOnly = current.map { $0.sameShape(as: observedCodeTabs) } ?? false
-        observedCodeTabs = current
-        guard titlesOnly else {
-            for connection in connections.values { connection.sendCodeTabsIfChanged() }
-            return
-        }
-        guard codeTabPush == nil else { return }
-        codeTabPush = Task { [weak self] in
-            try? await Task.sleep(for: RemoteConstants.tabTitlePushInterval)
-            guard let self, generation == self.observationGeneration else { return }
-            self.codeTabPush = nil
-            guard self.isRunning else { return }
-            for connection in self.connections.values { connection.sendCodeTabsIfChanged() }
-        }
     }
 
     func currentProgramReports() -> [UUID: ProgramStatusRecord] {

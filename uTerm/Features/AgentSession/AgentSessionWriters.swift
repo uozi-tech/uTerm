@@ -1,18 +1,28 @@
 import Foundation
 
 /// 同一个会话同一时刻只能有一边在写：经 `agentd` 跑的（`AgentdSession`），或者终端里的编码工具。两边各写各的会把同一份
-/// 记录写岔。App 里只有一份（只管这台 Mac 上的会话）。
+/// 记录写岔。App 里只有一份（每台机器一份）。
 @MainActor
 final class AgentSessionWriters {
     typealias Key = AgentLiveSession.Key
 
+    /// 这台 Mac 上的。
     static let shared = AgentSessionWriters()
+    private static var servers: [UUID: AgentSessionWriters] = [:]
+
+    /// 一台 SSH 主机上的。
+    static func server(_ id: UUID) -> AgentSessionWriters {
+        if let writers = servers[id] { return writers }
+        let writers = AgentSessionWriters()
+        servers[id] = writers
+        return writers
+    }
 
     private var chats: [Key: UUID] = [:]
-    /// 从 Code 挪去终端窗口、还在跑的会话：Code 不再管它，但它还在写。
+    /// 旧版 Code 在终端里跑着、升级后接回成普通终端的会话：Code 不再管它，但它还在写。
     private var terminals: [Key: WeakTerminal] = [:]
 
-    private struct WeakTerminal { weak var terminal: (any CodeTabTerminalActivity)? }
+    private struct WeakTerminal { weak var terminal: (any AgentTerminalActivity)? }
 
     /// 占住一个会话。已经被别的占着时为 false。
     func claim(_ key: Key, for chat: UUID) -> Bool {
@@ -27,14 +37,14 @@ final class AgentSessionWriters {
 
     func chat(holding key: Key) -> UUID? { chats[key] }
 
-    func noteTerminal(_ terminal: any CodeTabTerminalActivity, writing key: Key) {
+    func noteTerminal(_ terminal: any AgentTerminalActivity, writing key: Key) {
         terminals = terminals.filter { $0.value.terminal != nil }
         terminals[key] = WeakTerminal(terminal: terminal)
     }
 
     func isTerminalWriting(_ key: Key) -> Bool {
         guard let terminal = terminals[key]?.terminal else { return false }
-        return !terminal.codeCommandHasEnded
+        return !terminal.agentHasExited
     }
 
     /// 找这台 Mac 上命令行里带着这个会话 ID 的编码工具进程（`claude --resume <ID>`、`codex resume <ID>`、`agy --conversation <ID>`，不管在哪个终端里开的）。
@@ -46,10 +56,10 @@ final class AgentSessionWriters {
     }
 }
 
-/// 终端里的命令还在不在跑。`CodeTabTerminal` 只在 Mac 上有，这里只要这一样。
+/// 终端里的编码工具还在不在跑（Mac 的终端窗格）。
 @MainActor
-protocol CodeTabTerminalActivity: AnyObject {
-    var codeCommandHasEnded: Bool { get }
+protocol AgentTerminalActivity: AnyObject {
+    var agentHasExited: Bool { get }
 }
 
 /// 在 Code 里经 `agentd` 跑过的会话。编码工具把这样的会话记成「程序调用的」，历史列表本来不列；记下它们的 ID，列表照样列出来，

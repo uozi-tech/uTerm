@@ -75,7 +75,7 @@ final class CodexHistoryLocalLiveTests: XCTestCase {
             }
             if info.isListed { listed += 1 } else { hidden += 1 }
             if info.title == nil { untitled += 1 }
-            if let directory = info.resumeDirectory, source.resumeCommand(sessionID: file.sessionID, directory: directory) != nil {
+            if let directory = info.resumeDirectory, source.canResume(sessionID: file.sessionID, directory: directory) {
                 resumable += 1
             }
         }

@@ -2,8 +2,8 @@ import SwiftData
 import XCTest
 @testable import uTermMobile
 
-/// App 被系统结束后重新打开：Code 页上的主机照原样放回来（`MobileTerminalTabArchive.codeTabs`），里面的会话带着原来的会话 id
-/// 接回它里面；会话在 App 不在时已经结束的回到记录；旧版存的表（含 Code 还是工作区标签页时存的）照旧开、旧版读到新版的表不丢会话。
+/// App 被系统结束后重新打开：Code 页上的主机照原样放回来（`MobileTerminalTabArchive.codeTabs`），看着的还是那份记录；
+/// 旧版存的表里 Code 跑在终端里的会话开成普通终端标签页；旧版读到新版的表不丢会话。
 /// 终端接假传输，记录是手写的假数据源，不连任何真主机。
 @MainActor
 final class CodeTabArchiveTests: XCTestCase {
@@ -66,63 +66,41 @@ final class CodeTabArchiveTests: XCTestCase {
         MobileAgentHistoryFixture.tab(host: host, source: MobileAgentHistoryFixture.source(), directory: record.directory)
     }
 
-    /// 一个开着终端标签页、Code 页上开着一台主机（里面一个继续的会话、一个新会话）的工作区，Code 看着继续的那个。
-    private func liveWorkspace() async throws
-        -> (MobileWorkspace, TermTab, ClaudeHistoryTab, resumed: CodeRunBoard<TermTab>.Run, fresh: CodeRunBoard<TermTab>.Run) {
+    // MARK: 记下来
+
+    func testArchiveRecordsTheHostAndTheRecordInFront() async throws {
         let ws = MobileWorkspace()
         let (shell, _) = MobileFakeTerminal.tab(host: host, Self.prompt)
         start(shell)
         ws.open(.terminal(shell))
         let tab = MobileAgentHistoryFixture.tab(host: host, source: MobileAgentHistoryFixture.source())
-        tab.runTerminalFactory = { host in MobileFakeTerminal.tab(host: host, Self.prompt).0 }
         ws.openHistory(tab)
         let settled = await MobileFakeClaudeHistory.settle(tab)
         XCTAssertTrue(settled)
-        let model = try XCTUnwrap(tab.connection.history)
-        let file = try XCTUnwrap(model.visibleFiles.first { $0.sessionID == "x-tests" })
-        let plan = try XCTUnwrap(model.resumeCommand(for: file))
-        tab.resumeInPlace(file, command: plan.command, directory: plan.directory, container: container,
-                          relay: HostKeyChallengeRelay())
-        let resumed = try XCTUnwrap(tab.runs.focused)
-        let command = try XCTUnwrap(model.newSessionCommand(tool: .claude, directory: Self.shop))
-        tab.startNewInPlace(tool: .claude, command: command, directory: Self.shop, container: container,
-                            relay: HostKeyChallengeRelay())
-        let fresh = try XCTUnwrap(tab.runs.focused)
-        for run in [resumed, fresh] {
-            let connected = await MobileFakeTerminal.waitUntilConnected(run.terminal.controller)
-            XCTAssertTrue(connected)
-        }
-        tab.focusRun(resumed.id)
-        return (ws, shell, tab, resumed, fresh)
-    }
-
-    // MARK: 记下来
-
-    func testArchiveRecordsTheCodeTabAndKeepsItsRunsAsTerminalTabs() async throws {
-        let (ws, shell, tab, resumed, fresh) = try await liveWorkspace()
+        tab.select(try XCTUnwrap(tab.connection.history?.visibleFiles.first { $0.sessionID == "c-nginx" }))
         let archive = ws.terminalTabArchive(showsWorkspace: true)
-        let sessions = [shell, resumed.terminal, fresh.terminal].map(\.controller.hostSessionID)
-        XCTAssertEqual(archive.tabs.map(\.sessionID), sessions, "Code 里的会话仍按终端标签页记（旧版读得懂），排在后面")
-        XCTAssertEqual(archive.tabs.map(\.codeTab), [nil, tab.id, tab.id], "标明它们属于哪台主机的 Code")
+        XCTAssertEqual(archive.tabs.map(\.sessionID), [shell.controller.hostSessionID])
         let code = try XCTUnwrap(archive.codeTabs?.first)
-        XCTAssertEqual(code.position, 0, "Code 不在工作区里了：位置没有意义")
         XCTAssertEqual(code.record.host, host.id)
         XCTAssertEqual(code.record.directory, Self.shop)
-        XCTAssertEqual(code.record.runs.map(\.session), Array(sessions.dropFirst()))
-        XCTAssertEqual(code.record.runs.map(\.sessionID), ["x-tests", nil], "对上了的记工具 + 会话 ID，新会话没有")
-        XCTAssertEqual(code.record.runs.map(\.tool), ["codex", "claude"])
-        XCTAssertEqual(code.record.selectedRun, resumed.terminal.controller.hostSessionID)
+        XCTAssertEqual(code.record.selectedRecord, "claude:c-nginx")
+        XCTAssertTrue(code.record.runs.isEmpty)
         XCTAssertEqual(archive.activeCodeTab, tab.id, "Code 页的当前主机")
         XCTAssertEqual(archive.activeIndex, 0, "工作区前台的终端")
         let json = String(decoding: try JSONEncoder().encode(archive), as: UTF8.self)
         XCTAssertFalse(json.contains("订单服务") || json.contains(".jsonl"), "不存标题、记录文件的路径")
-
-        // 看一份没在跑的记录：记那份记录。
-        let model = try XCTUnwrap(tab.connection.history)
-        tab.select(try XCTUnwrap(model.visibleFiles.first { $0.sessionID == "c-nginx" }))
-        XCTAssertEqual(ws.terminalTabArchive(showsWorkspace: true).codeTabs?.first?.record.selectedRecord, "claude:c-nginx")
         shell.controller.close()
         tab.close()
+
+        let ws2 = MobileWorkspace()
+        archive.restore(into: ws2, hosts: [host], transportFactory: ProbeFactory(.unknown).transportFactory, makeCodeTab: makeCodeTab, start: start)
+        let back = try XCTUnwrap(ws2.codes.first)
+        XCTAssertEqual(ws2.terminalTabArchive(showsWorkspace: true).codeTabs?.first?.record.selectedRecord, "claude:c-nginx", "还没读出来也不丢")
+        back.start()
+        let selected = await MobileFakeTerminal.waitUntil(timeout: .seconds(5)) { back.connection.history?.selectedFile?.sessionID == "c-nginx" }
+        XCTAssertTrue(selected, "看着的还是那份记录")
+        ws2.terminalTabs.forEach { $0.controller.close() }
+        back.close()
     }
 
     func testEmptyCodeTabIsArchivedAndSaved() throws {
@@ -141,105 +119,51 @@ final class CodeTabArchiveTests: XCTestCase {
 
     // MARK: 开回来
 
-    func testRestoreReopensTheCodeTabWithItsRunsInside() async throws {
-        let shellSession = UUID(), resumedSession = UUID(), freshSession = UUID(), codeID = UUID()
+    /// 旧版存的表：Code 里跑在终端里的会话开成普通终端标签页，凭原来的会话 id 接回；没退出之前占着那份记录，再存一次也还记得。
+    func testOldCodeSessionsComeBackAsTerminalTabs() async throws {
+        let shell = UUID(), resumed = UUID(), fresh = UUID(), codeID = UUID(), id = UUID().uuidString.lowercased()
         var archive = MobileTerminalTabArchive()
-        archive.tabs = [.init(hostID: host.id, sessionID: shellSession),
-                        .init(hostID: host.id, sessionID: resumedSession, codeTab: codeID),
-                        .init(hostID: host.id, sessionID: freshSession, codeTab: codeID)]
+        archive.tabs = [.init(hostID: host.id, sessionID: shell),
+                        .init(hostID: host.id, sessionID: resumed, codeTab: codeID),
+                        .init(hostID: host.id, sessionID: fresh, codeTab: codeID)]
         archive.codeTabs = [.init(position: 1, record: CodeTabRecord(id: codeID, host: host.id, directory: Self.shop, runs: [
-            CodeRunRecord(session: resumedSession, tool: .codex, sessionID: "x-tests", directory: Self.shop,
-                          startedAt: Date().addingTimeInterval(-600)),
-            CodeRunRecord(session: freshSession, tool: .claude, sessionID: nil, directory: Self.shop,
-                          startedAt: Date().addingTimeInterval(-60)),
-        ], selectedRun: resumedSession))]
+            CodeRunRecord(session: resumed, tool: .codex, sessionID: id, directory: Self.shop, startedAt: Date()),
+            CodeRunRecord(session: fresh, tool: .claude, sessionID: nil, directory: Self.shop, startedAt: Date()),
+        ], selectedRun: resumed))]
         archive.activeIndex = 1
         archive.activeCodeTab = codeID
-        let defaults = try makeDefaults()
-        archive.save(to: defaults)
-        let loaded = MobileTerminalTabArchive.load(from: defaults)
-        XCTAssertEqual(loaded, archive)
+        let writers = AgentSessionWriters.server(host.id), key = AgentSessionWriters.Key(tool: .codex, sessionID: id)
 
-        let ws = MobileWorkspace()
-        let factory = ProbeFactory(.running("codex"))
-        let opened = loaded.restore(into: ws, hosts: [host], transportFactory: factory.transportFactory,
-                                    makeCodeTab: makeCodeTab, start: start)
-        XCTAssertEqual(ws.tabs.count, 1, "工作区里只有终端标签页，Code 里的会话不再各开一个")
-        XCTAssertEqual(ws.terminalTabs.map(\.controller.hostSessionID), [shellSession])
-        XCTAssertEqual(ws.codes.count, 1, "Code 标签页放进 Code 页")
-        let code = try XCTUnwrap(ws.codes.first)
-        XCTAssertTrue(ws.activeCode === code, "它原来在前台：做 Code 页的当前主机")
-        XCTAssertEqual(ws.activeTab?.terminal?.controller.hostSessionID, shellSession)
-        XCTAssertEqual(code.runs.runs.map(\.terminal.controller.hostSessionID), [resumedSession, freshSession])
-        XCTAssertEqual(code.runs.focused?.terminal.controller.hostSessionID, resumedSession, "看的还是继续的那个")
-        XCTAssertEqual(Set(opened.map(\.controller.hostSessionID)), [shellSession, resumedSession, freshSession])
-        XCTAssertEqual(ws.allTerminals.count, 3, "照终端标签页那样算（键盘、实时活动、归档）")
+        let ws = MobileWorkspace(), factory = ProbeFactory(.running("codex"))
+        let opened = archive.restore(into: ws, hosts: [host], transportFactory: factory.transportFactory, makeCodeTab: makeCodeTab, start: start)
+        XCTAssertEqual(ws.terminalTabs.map(\.controller.hostSessionID), [shell, resumed, fresh], "一个不少，都在工作区里")
+        XCTAssertEqual(ws.activeTab?.terminal?.controller.hostSessionID, resumed)
+        XCTAssertEqual(ws.codes.count, 1, "Code 页上那台主机照旧在")
         for term in opened {
             let connected = await MobileFakeTerminal.waitUntilConnected(term.controller)
             XCTAssertTrue(connected)
         }
-        XCTAssertEqual(Set(factory.requests.map(\.sessionID)), [shellSession, resumedSession, freshSession])
         XCTAssertTrue(factory.requests.allSatisfy(\.resumes), "走保持进程的接回路径")
-
-        let settled = await MobileFakeClaudeHistory.settle(code)
-        XCTAssertTrue(settled)
-        let model = try XCTUnwrap(code.connection.history)
-        let resolved = await MobileFakeTerminal.waitUntil { code.runs.runs.first?.sessionPath != nil }
-        XCTAssertTrue(resolved, "列表读出来后对回原来的记录")
-        XCTAssertEqual(code.runs.runs.first?.sessionPath, model.files.first { $0.sessionID == "x-tests" }?.path)
-        XCTAssertEqual(model.selectedFile?.sessionID, "x-tests")
-        XCTAssertTrue(code.runs.runs.last?.isNewSession == true, "新会话照旧等着对记录")
-        try await Task.sleep(for: .milliseconds(500))
-        XCTAssertEqual(code.runs.runs.count, 2, "前台还有程序：当它还在跑")
-
-        // 开回来之后的归档和之前对得上。
-        let again = ws.terminalTabArchive(showsWorkspace: false)
-        XCTAssertEqual(again.tabs.map(\.sessionID), archive.tabs.map(\.sessionID))
-        XCTAssertEqual(again.codeTabs?.first?.record.runs.map(\.session), [resumedSession, freshSession])
-        XCTAssertEqual(again.activeCodeTab, code.id)
-        opened.forEach { $0.controller.close() }
-        code.close()
-    }
-
-    /// App 不在时会话已经结束了：主机上用同一个 id 新开了一个 shell、停在提示符上，照程序退出处理，回到记录。
-    func testRestoredRunWhoseProgramIsGoneReturnsToTheRecord() async throws {
-        let session = UUID(), codeID = UUID()
-        var archive = MobileTerminalTabArchive()
-        archive.tabs = [.init(hostID: host.id, sessionID: session, codeTab: codeID)]
-        archive.codeTabs = [.init(position: 0, record: CodeTabRecord(id: codeID, host: host.id, directory: Self.shop, runs: [
-            CodeRunRecord(session: session, tool: .codex, sessionID: "x-tests", directory: Self.shop,
-                          startedAt: Date().addingTimeInterval(-600)),
-        ], selectedRun: session))]
-        let ws = MobileWorkspace()
-        let factory = ProbeFactory(.idle)
-        archive.restore(into: ws, hosts: [host], transportFactory: factory.transportFactory,
-                        makeCodeTab: makeCodeTab, start: start)
-        let code = try XCTUnwrap(ws.codes.first)
-        let ended = await MobileFakeTerminal.waitUntil(timeout: .seconds(5)) { code.runs.runs.isEmpty }
-        XCTAssertTrue(ended, "停在提示符上：程序已经不在了")
-        let back = await MobileFakeTerminal.waitUntil(timeout: .seconds(5)) {
-            code.connection.history?.selectedFile?.sessionID == "x-tests"
-        }
-        XCTAssertTrue(back, "回到它的记录")
-        XCTAssertNil(code.runs.focused)
-
-        // 判断不了（主机上没有 ps）：当它还在跑。
-        let unknownSession = UUID(), unknownCode = UUID()
-        var other = MobileTerminalTabArchive()
-        other.tabs = [.init(hostID: host.id, sessionID: unknownSession, codeTab: unknownCode)]
-        other.codeTabs = [.init(position: 0, record: CodeTabRecord(id: unknownCode, host: host.id, runs: [
-            CodeRunRecord(session: unknownSession, tool: .claude, sessionID: nil, directory: Self.shop,
-                          startedAt: Date().addingTimeInterval(-600)),
-        ]))]
-        let ws2 = MobileWorkspace()
-        let opened = other.restore(into: ws2, hosts: [host], transportFactory: ProbeFactory(.unknown).transportFactory,
-                                   makeCodeTab: makeCodeTab, start: start)
-        let code2 = try XCTUnwrap(ws2.codes.first)
-        _ = await MobileFakeTerminal.waitUntilConnected(try XCTUnwrap(opened.first).controller)
+        XCTAssertTrue(writers.isTerminalWriting(key), "它还在写")
         try await Task.sleep(for: .milliseconds(600))
-        XCTAssertEqual(code2.runs.runs.count, 1)
-        code.close()
-        code2.close()
+        XCTAssertTrue(writers.isTerminalWriting(key), "前台还有程序：当它还在跑")
+
+        let again = ws.terminalTabArchive(showsWorkspace: false)
+        XCTAssertEqual(again.tabs.map(\.agentRun?.sessionID), [nil, id, nil])
+        XCTAssertEqual(again.tabs.map(\.agentRun?.session), [nil, resumed, fresh])
+        opened.forEach { $0.controller.close() }
+        ws.codes.forEach { $0.close() }
+        let released = await MobileFakeTerminal.waitUntil { !writers.isTerminalWriting(key) }
+        XCTAssertTrue(released, "关了就不占着")
+
+        // App 不在时会话已经结束了：接回来停在提示符上，不占着。
+        let ws2 = MobileWorkspace()
+        again.restore(into: ws2, hosts: [host], transportFactory: ProbeFactory(.idle).transportFactory, start: start)
+        let free = await MobileFakeTerminal.waitUntil(timeout: .seconds(5)) {
+            ws2.terminalTabs.count == 3 && ws2.terminalTabs.allSatisfy { $0.agentRun == nil } && !writers.isTerminalWriting(key)
+        }
+        XCTAssertTrue(free)
+        ws2.terminalTabs.forEach { $0.controller.close() }
     }
 
     /// 里面没有会话在跑的 Code 也放回 Code 页（哪台主机即可）；旧表里它夹在两个终端标签页中间，工作区里只剩那两个。
@@ -254,7 +178,6 @@ final class CodeTabArchiveTests: XCTestCase {
         XCTAssertEqual(ws.tabs.compactMap(\.terminal?.controller.hostSessionID), [before, after])
         let code = try XCTUnwrap(ws.codes.first)
         XCTAssertEqual(ws.codes.count, 1)
-        XCTAssertTrue(code.runs.runs.isEmpty)
         XCTAssertTrue(ws.activeCode === code, "Code 页上只有它")
         opened.forEach { $0.controller.close() }
         code.close()
@@ -268,8 +191,7 @@ final class CodeTabArchiveTests: XCTestCase {
         XCTAssertTrue(gone.codes.isEmpty)
     }
 
-    /// Code 还是工作区标签页时存的表：几台主机的 Code 标签页按原来的先后放进 Code 页；前台是其中一个（旧字段 `activeIndex`
-    /// 指着它的会话、没写 `activeCodeTab` 也认）时它做 Code 页的当前主机，工作区的前台落在剩下的终端标签页上。
+    /// Code 还是工作区标签页时存的表：几台主机的 Code 标签页按原来的先后放进 Code 页；`activeCodeTab` 那台做 Code 页的当前主机。
     func testCodeTabEraArchiveOrdersHostsAndPicksTheFrontOne() async throws {
         let other = ServerProfile()
         other.name = "db-01"
@@ -284,16 +206,14 @@ final class CodeTabArchiveTests: XCTestCase {
             ], selectedRun: run)),
             .init(position: 0, record: CodeTabRecord(id: first, host: host.id)),
         ]
-        archive.activeIndex = 1
+        archive.activeCodeTab = second
         let ws = MobileWorkspace()
         let opened = archive.restore(into: ws, hosts: [host, other],
                                      transportFactory: ProbeFactory(.running("claude")).transportFactory,
                                      makeCodeTab: makeCodeTab, start: start)
         XCTAssertEqual(ws.codes.map(\.host.id), [host.id, other.id], "照原来标签页的先后")
         XCTAssertEqual(ws.activeCode?.host.id, other.id, "前台的那个 Code 标签页做当前主机")
-        XCTAssertEqual(ws.activeCode?.runs.runs.map(\.terminal.controller.hostSessionID), [run], "会话一个不少")
-        XCTAssertEqual(ws.terminalTabs.map(\.controller.hostSessionID), [shell])
-        XCTAssertEqual(ws.activeTab?.terminal?.controller.hostSessionID, shell)
+        XCTAssertEqual(ws.terminalTabs.map(\.controller.hostSessionID), [shell, run], "会话一个不少")
         XCTAssertEqual(Set(opened.map(\.controller.hostSessionID)), [shell, run])
         opened.forEach { $0.controller.close() }
         ws.codes.forEach { $0.close() }

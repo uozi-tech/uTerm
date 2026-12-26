@@ -23,7 +23,6 @@ extension ClaudeHistoryTab {
     /// 列表里点了一个控制台：详情换成它（不再看记录、跑着的会话）。
     func selectConsole(_ id: UUID) {
         restoredSelection = nil
-        runs.focus(nil)
         selectedChatID = nil
         connection.history?.select(nil)
         selectedConsoleID = id

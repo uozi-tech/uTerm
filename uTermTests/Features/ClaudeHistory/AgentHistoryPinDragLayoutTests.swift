@@ -196,7 +196,7 @@ final class AgentHistoryPinDragLayoutTests: XCTestCase {
                                      isSelected: selected, path: path, status: AgentHistoryRunStatus {
                                          .program(ProgramStatusRecord(state: .working, app: "claude-code"))
                                      })
-        let actions = AgentHistoryRunActions(end: { _ in }, showRecord: { _ in }, showTerminal: { _ in }, moveToTab: nil)
+        let actions = AgentHistoryRunActions(end: { _ in })
         let window = ProbeWindow.make(contentRect: NSRect(x: 0, y: 0, width: 300, height: 600),
                                       key: true, placement: .transparentOnScreen)
         let host = NSHostingView(rootView: AgentHistorySessionList(

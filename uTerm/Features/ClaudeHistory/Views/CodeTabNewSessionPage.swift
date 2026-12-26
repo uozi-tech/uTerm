@@ -2,8 +2,7 @@ import AppKit
 import SwiftUI
 import UDesignKit
 
-/// Code 标签页右边的「新会话」起始页：选目录、选工具（不止一种时）、开始。什么都没选时（刚打开、点了侧栏顶上的「＋」、
-/// 跑着的会话结束了）右边就是它。居中一小块，不铺成整页表单（同各家 Desktop 新会话那一页：一个文件夹选择器，选好再开始）。
+/// Code 标签页右边的「新会话」起始页：选目录、选工具（不止一种时）、开始。什么都没选时（刚打开、点了侧栏顶上的「＋」）右边就是它。居中一小块，不铺成整页表单（同各家 Desktop 新会话那一页：一个文件夹选择器，选好再开始）。
 ///
 /// 目录：候选现算（`CodeTabModel.newSessionDirectoryChoices`），选了写回 `newSessionDirectory`；最后一项「选择文件夹…」
 /// 本机用系统的文件夹面板，SSH 主机弹一个小面板输入路径（经这个标签页的文件通道核对）。
@@ -43,9 +42,8 @@ struct CodeTabNewSessionPage: View {
                      fillsWidth: true) {
                 start(tool, in: directory)
             }
-            // 不绑回车：这一页和终端同在一个窗口里（别的标签页、别的分屏、侧栏的搜索框），整窗的默认按钮会把
-            // 打给它们的回车截走。
-            .disabled(tool == nil || directory == nil)
+            // 不绑回车：旁边还有侧栏的搜索框、文件格，整窗的默认按钮会把打给它们的回车截走。
+            .disabled(tool == nil || directory == nil || blockedReason != nil)
             .frame(width: Self.formWidth)
             .padding(.top, 18)
             if let reason = AgentHistoryText.newSessionBlockedReason(directory: directory, tools: tools) {
@@ -56,13 +54,19 @@ struct CodeTabNewSessionPage: View {
                     .frame(width: Self.formWidth)
                     .padding(.top, 8)
             }
-            if let reason = code.chatFallbackReason {
-                Text(reason)
-                    .font(.caption)
-                    .foregroundStyle(UD.text3)
-                    .multilineTextAlignment(.center)
-                    .frame(width: Self.formWidth)
-                    .padding(.top, 8)
+            if let reason = blockedReason {
+                VStack(spacing: 10) {
+                    Text(verbatim: [reason, code.openTerminal == nil ? nil : AgentSessionText.useTerminal].compactMap { $0 }.joined(separator: "\n"))
+                        .font(.caption)
+                        .foregroundStyle(UD.text3)
+                        .multilineTextAlignment(.center)
+                    // 不替用户打命令：只开一个普通终端。
+                    if let openTerminal = code.openTerminal {
+                        UDButton(title: AgentSessionText.openTerminal, style: .secondary, systemImage: "terminal") { openTerminal(directory) }
+                    }
+                }
+                .frame(width: Self.formWidth)
+                .padding(.top, 8)
             }
             // 本机的 Code 标签页：也能在这里开一个控制台（常驻的 Claude，聊天与审批），和新会话同在「＋」后面。
             if code.allowsBots {
@@ -93,6 +97,9 @@ struct CodeTabNewSessionPage: View {
             }
         }
     }
+
+    /// 这台主机跑不了会话的原因。
+    private var blockedReason: String? { code.chatHost == nil ? AgentSessionText.cannotRun : code.chatFallbackReason }
 
     private func field(_ label: String, @ViewBuilder content: () -> some View) -> some View {
         VStack(alignment: .leading, spacing: 6) {

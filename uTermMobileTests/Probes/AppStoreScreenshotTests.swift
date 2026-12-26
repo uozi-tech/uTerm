@@ -223,7 +223,7 @@ final class AppStoreScreenshotTests: XCTestCase {
             controller.cancel()
         }
 
-        // Code 页：三种编码工具的会话按项目分组，Codex 那个会话正在 Code 里跑（行上标着状态），
+        // Code 页：三种编码工具的会话按项目分组，
         // 右边（窄屏是详情那一层）是 Claude Code 一次对话的记录。iPhone 另拍一张列表。
         do {
             defaults.set(AgentHistoryGrouping.project.rawValue, forKey: DefaultsKey.agentHistoryGrouping)
@@ -234,15 +234,8 @@ final class AppStoreScreenshotTests: XCTestCase {
             workspace.open(.terminal(term))
             let code = workspace.openHistory(MobileAgentHistoryFixture.tab(host: web, source: Self.codeSource(long: device == .ipad),
                                                                            directory: Self.shopDir))
-            code.runTerminalFactory = { MobileFakeTerminal.tab(host: $0, .transcript(Self.codexRunTranscript)).0 }
             _ = await MobileFakeClaudeHistory.settle(code)
             let model = try XCTUnwrap(code.connection.history)
-            let codex = try XCTUnwrap(model.visibleFiles.first { $0.sessionID == "x-tests" })
-            let plan = try XCTUnwrap(model.resumeCommand(for: codex))
-            code.resumeInPlace(codex, command: plan.command, directory: plan.directory, container: container, relay: relay)
-            for run in code.runs.runs {
-                _ = await MobileFakeTerminal.waitUntilConnected(run.terminal.controller)
-            }
             let login = try XCTUnwrap(model.visibleFiles.first { $0.sessionID == "c-login" })
             code.select(login)
             _ = await MobileFakeTerminal.waitUntil(timeout: .seconds(5)) { model.transcript?.reachedStart == true }
@@ -644,25 +637,6 @@ final class AppStoreScreenshotTests: XCTestCase {
                                                                        outputTokens: 1_284)), timestamp: date))
         return items
     }
-
-    /// Code 标签页里跑着的 Codex 会话：终端里的样子，程序经 OSC 7501 报「运行中」。
-    private static let codexRunTranscript: String = {
-        let e = "\u{1B}["
-        return [
-            "\(e)1m>_ Codex\(e)0m  \(e)2m(resumed · ~/shop-api)\(e)0m",
-            "",
-            "\(e)36m›\(e)0m " + text("给订单服务补上集成测试：下单、取消、退款各两条。",
-                                        en: "Add integration tests for orders: two each for create, cancel and refund.",
-                                        hant: "給訂單服務補上整合測試：下單、取消、退款各兩條。",
-                                        ja: "注文サービスに結合テストを追加：作成・取消・返金を 2 件ずつ。",
-                                        ko: "주문 서비스에 통합 테스트 추가: 생성, 취소, 환불 각각 두 개."),
-            "",
-            "\(e)32m•\(e)0m Ran \(e)1mgo test ./internal/order/...\(e)0m",
-            "  \(e)2m└ ok   shop-api/internal/order  1.42s\(e)0m",
-            "",
-            "\(e)33m•\(e)0m Working (12s • esc to interrupt)",
-        ].joined(separator: "\r\n") + "\u{1B}]7501;state=working:app=codex\u{1B}\\"
-    }()
 
     /// 一个小网站项目的目录（文件页用）。
     private static func siteFileSystem() -> DemoFileSystem {

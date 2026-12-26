@@ -69256,6 +69256,7 @@
       }
     },
     "Mac 上没能在这个目录里新开会话" : {
+      "extractionState" : "stale",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
@@ -69362,6 +69363,7 @@
       }
     },
     "Mac 上没能打开 Code，稍后再试" : {
+      "extractionState" : "stale",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
@@ -69575,6 +69577,7 @@
       }
     },
     "Mac 上没能把这个会话移到终端窗口" : {
+      "extractionState" : "stale",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
@@ -69681,6 +69684,7 @@
       }
     },
     "Mac 上没能继续这个会话" : {
+      "extractionState" : "stale",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
@@ -69787,6 +69791,7 @@
       }
     },
     "Mac 上没能重新开始这个会话" : {
+      "extractionState" : "stale",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
@@ -70213,6 +70218,7 @@
       }
     },
     "Mac 上的 Code 还没准备好，稍后再试" : {
+      "extractionState" : "stale",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
@@ -70637,6 +70643,7 @@
       }
     },
     "Mac 上的 uTerm 不支持这种编码工具" : {
+      "extractionState" : "stale",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
@@ -113349,6 +113356,113 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "也可以不選，讓 AI 先問你"
+          }
+        }
+      }
+    },
+    "也可以打开终端，自己运行编码工具。" : {
+      "comment" : "Code：这台主机跑不了会话时，原因下面的一句",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يمكنك أيضًا فتح طرفية وتشغيل أداة البرمجة بنفسك."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Du kannst auch ein Terminal öffnen und das Coding-Tool selbst ausführen."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "You can also open a terminal and run the coding tool yourself."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "También puedes abrir un terminal y ejecutar tú la herramienta de programación."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vous pouvez aussi ouvrir un terminal et lancer vous-même l’outil de codage."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Puoi anche aprire un terminale ed eseguire tu lo strumento di coding."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ターミナルを開いて、コーディングツールを自分で実行することもできます。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "터미널을 열어 코딩 도구를 직접 실행할 수도 있습니다."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Je kunt ook een terminal openen en de codeertool zelf uitvoeren."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Możesz też otworzyć terminal i samodzielnie uruchomić narzędzie programistyczne."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Você também pode abrir um terminal e executar a ferramenta de programação."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Можно также открыть терминал и запустить инструмент разработки самостоятельно."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Du kan också öppna en terminal och köra kodningsverktyget själv."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bir terminal açıp kodlama aracını kendiniz de çalıştırabilirsiniz."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Можна також відкрити термінал і запустити інструмент кодування самостійно."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bạn cũng có thể mở terminal và tự chạy công cụ lập trình."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "也可以打開終端機，自己執行程式碼工具。"
           }
         }
       }
@@ -203776,6 +203890,7 @@
       }
     },
     "安装后可以在 Code 里直接和这台主机上的 Claude Code、Codex 聊天、审批，断线后任务继续运行，重新连接后接回。程序（约 10 MB）将安装至该主机的 ~/.local/share/uterm/agentd/，仅当前用户可访问，无需 root 权限，空闲 10 分钟后自动退出，之后随 uTerm 更新。若不安装，会话在终端里打开。此选择将被保存。" : {
+      "extractionState" : "stale",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
@@ -203877,6 +203992,112 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "安裝後可以在 Code 裡直接和這台主機上的 Claude Code、Codex 聊天、審批，斷線後任務繼續執行，重新連線後接回。程式（約 10 MB）將安裝至該主機的 ~/.local/share/uterm/agentd/，僅目前使用者可存取，無需 root 權限，閒置 10 分鐘後自動結束，之後隨 uTerm 更新。若不安裝，工作階段會在終端機裡打開。此選擇將被儲存。"
+          }
+        }
+      }
+    },
+    "安装后可以在 Code 里直接和这台主机上的 Claude Code、Codex 聊天、审批，断线后任务继续运行，重新连接后接回。程序（约 10 MB）将安装至该主机的 ~/.local/share/uterm/agentd/，仅当前用户可访问，无需 root 权限，空闲 10 分钟后自动退出，之后随 uTerm 更新。若不安装，只能在 Code 里看记录。此选择将被保存。" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "بعد التثبيت يمكنك الدردشة مع Claude Code وCodex على هذا المضيف والموافقة على الإجراءات مباشرة في Code. تستمر المهام عند انقطاع الاتصال وتُستأنف متابعتها عند إعادة الاتصال. يُثبَّت البرنامج (نحو 10 MB) في ~/.local/share/uterm/agentd/ على المضيف، ولا يصل إليه إلا المستخدم الحالي ولا يتطلب صلاحيات root. يتوقف بعد 10 دقائق من الخمول ويُحدَّث مع uTerm. من دونه يمكنك عرض السجل فقط في Code. سيُحفظ اختيارك."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Damit kannst du direkt in Code mit Claude Code und Codex auf diesem Host chatten und Aktionen genehmigen. Aufgaben laufen bei einem Verbindungsabbruch weiter und werden nach dem erneuten Verbinden fortgeführt. Das Programm (ca. 10 MB) wird auf dem Host in ~/.local/share/uterm/agentd/ installiert, ist nur für den aktuellen Benutzer zugänglich und braucht keine Root-Rechte. Es beendet sich nach 10 Minuten Leerlauf und wird mit uTerm aktualisiert. Ohne Installation kannst du in Code nur den Verlauf ansehen. Deine Auswahl wird gespeichert."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "With it you can chat with Claude Code and Codex on this host and approve actions right in Code. Tasks keep running if the connection drops and are picked up again when you reconnect. The program (about 10 MB) is installed in ~/.local/share/uterm/agentd/ on the host, accessible only to the current user and without root access. It quits after 10 idle minutes and is updated together with uTerm. Without it, you can only view the history in Code. Your choice is saved."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Con él puedes chatear con Claude Code y Codex en este host y aprobar acciones directamente en Code. Las tareas siguen si se corta la conexión y se retoman al reconectar. El programa (unos 10 MB) se instala en ~/.local/share/uterm/agentd/ del host, solo accesible para el usuario actual y sin permisos de root. Se cierra tras 10 minutos inactivo y se actualiza con uTerm. Si no lo instalas, en Code solo podrás ver el historial. Tu elección se guarda."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vous pourrez discuter avec Claude Code et Codex sur cet hôte et approuver des actions directement dans Code. Les tâches continuent si la connexion est coupée et sont reprises à la reconnexion. Le programme (environ 10 Mo) est installé dans ~/.local/share/uterm/agentd/ sur l’hôte, accessible au seul utilisateur actuel et sans droits root. Il s’arrête après 10 minutes d’inactivité et est mis à jour avec uTerm. Sans lui, Code ne permet que de consulter l’historique. Votre choix est enregistré."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Potrai chattare con Claude Code e Codex su questo host e approvare le azioni direttamente in Code. Le attività continuano se la connessione cade e vengono riprese alla riconnessione. Il programma (circa 10 MB) viene installato in ~/.local/share/uterm/agentd/ sull’host, accessibile solo all’utente attuale e senza permessi di root. Si chiude dopo 10 minuti di inattività e si aggiorna con uTerm. Senza, in Code puoi solo consultare la cronologia. La scelta viene salvata."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "インストールすると、Code でこのホストの Claude Code や Codex と直接会話・承認できます。切断してもタスクは続行し、再接続時に引き継がれます。プログラム（約 10 MB）はホストの ~/.local/share/uterm/agentd/ にインストールされ、現在のユーザーだけがアクセスでき、root 権限は不要です。10 分間アイドルになると自動で終了し、以後は uTerm とともに更新されます。インストールしない場合、Code では履歴の閲覧のみできます。この選択は保存されます。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "설치하면 Code에서 이 호스트의 Claude Code, Codex와 바로 대화하고 승인할 수 있습니다. 연결이 끊겨도 작업은 계속되며 다시 연결하면 이어집니다. 프로그램(약 10 MB)은 호스트의 ~/.local/share/uterm/agentd/에 설치되고 현재 사용자만 접근할 수 있으며 root 권한이 필요 없습니다. 10분간 유휴 상태이면 자동으로 종료되고 이후 uTerm과 함께 업데이트됩니다. 설치하지 않으면 Code에서 기록만 볼 수 있습니다. 이 선택은 저장됩니다."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hiermee kun je direct in Code chatten met Claude Code en Codex op deze host en acties goedkeuren. Taken lopen door als de verbinding wegvalt en worden na opnieuw verbinden weer opgepakt. Het programma (ongeveer 10 MB) wordt op de host geïnstalleerd in ~/.local/share/uterm/agentd/, is alleen toegankelijk voor de huidige gebruiker en heeft geen rootrechten nodig. Het stopt na 10 minuten inactiviteit en wordt samen met uTerm bijgewerkt. Zonder dit programma kun je in Code alleen de geschiedenis bekijken. Je keuze wordt bewaard."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Umożliwia rozmowę z Claude Code i Codex na tym hoście oraz zatwierdzanie działań bezpośrednio w Code. Zadania działają dalej po zerwaniu połączenia i można do nich wrócić po ponownym połączeniu. Program (około 10 MB) zostanie zainstalowany na hoście w ~/.local/share/uterm/agentd/, dostępny tylko dla bieżącego użytkownika, bez uprawnień root. Kończy działanie po 10 minutach bezczynności i aktualizuje się razem z uTerm. Bez niego w Code można tylko przeglądać historię. Wybór zostanie zapisany."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Com ele você pode conversar com o Claude Code e o Codex neste host e aprovar ações direto no Code. As tarefas continuam se a conexão cair e são retomadas ao reconectar. O programa (cerca de 10 MB) é instalado em ~/.local/share/uterm/agentd/ no host, acessível só ao usuário atual e sem permissão de root. Ele se encerra após 10 minutos ocioso e é atualizado com o uTerm. Sem ele, só é possível ver o histórico no Code. Sua escolha fica salva."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Вы сможете общаться с Claude Code и Codex на этом хосте и подтверждать действия прямо в Code. При обрыве связи задачи продолжаются, а после переподключения вы вернётесь к ним. Программа (около 10 МБ) устанавливается на хосте в ~/.local/share/uterm/agentd/, доступна только текущему пользователю и не требует прав root. Она завершается через 10 минут простоя и обновляется вместе с uTerm. Без неё в Code можно только просматривать историю. Выбор будет сохранён."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Med det kan du chatta med Claude Code och Codex på den här värden och godkänna åtgärder direkt i Code. Uppgifter fortsätter om anslutningen bryts och tas upp igen när du återansluter. Programmet (cirka 10 MB) installeras i ~/.local/share/uterm/agentd/ på värden, är bara åtkomligt för den aktuella användaren och kräver inte root. Det avslutas efter 10 minuters inaktivitet och uppdateras tillsammans med uTerm. Utan det kan du bara läsa historiken i Code. Ditt val sparas."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Yüklediğinizde bu ana bilgisayardaki Claude Code ve Codex ile doğrudan Code’da sohbet edebilir ve işlemleri onaylayabilirsiniz. Bağlantı kopsa da görevler sürer ve yeniden bağlanınca kaldığı yerden izlenir. Program (yaklaşık 10 MB) ana bilgisayarda ~/.local/share/uterm/agentd/ dizinine yüklenir, yalnızca geçerli kullanıcı erişebilir ve root yetkisi gerekmez. 10 dakika boşta kalınca kapanır ve uTerm ile birlikte güncellenir. Yüklemezseniz Code’da yalnızca geçmişi görüntüleyebilirsiniz. Seçiminiz kaydedilir."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ви зможете спілкуватися з Claude Code і Codex на цьому хості та підтверджувати дії просто в Code. Після обриву зв’язку завдання тривають, а після повторного підключення ви повернетеся до них. Програма (близько 10 МБ) встановлюється на хості в ~/.local/share/uterm/agentd/, доступна лише поточному користувачу й не потребує прав root. Вона завершується після 10 хвилин простою та оновлюється разом з uTerm. Без неї в Code можна лише переглядати історію. Вибір буде збережено."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sau khi cài, bạn có thể trò chuyện với Claude Code và Codex trên máy chủ này và phê duyệt thao tác ngay trong Code. Tác vụ vẫn chạy khi mất kết nối và được nối lại khi kết nối lại. Chương trình (khoảng 10 MB) được cài vào ~/.local/share/uterm/agentd/ trên máy chủ, chỉ người dùng hiện tại truy cập được và không cần quyền root. Chương trình tự thoát sau 10 phút không hoạt động và được cập nhật cùng uTerm. Nếu không cài, bạn chỉ xem được lịch sử trong Code. Lựa chọn của bạn được lưu lại."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "安裝後可以在 Code 裡直接和這台主機上的 Claude Code、Codex 聊天、審批，斷線後任務繼續執行，重新連線後接回。程式（約 10 MB）將安裝至該主機的 ~/.local/share/uterm/agentd/，僅目前使用者可存取，無需 root 權限，閒置 10 分鐘後自動結束，之後隨 uTerm 更新。若不安裝，只能在 Code 裡看記錄。此選擇將被儲存。"
           }
         }
       }
@@ -260791,6 +261012,7 @@
       }
     },
     "执行程序在这台主机上运行不了（主目录可能不允许运行程序，或空间不足），会话在终端里打开。" : {
+      "extractionState" : "stale",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
@@ -260892,6 +261114,112 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "執行程式無法在這台主機上執行（主目錄可能不允許執行程式，或空間不足），工作階段會在終端機裡打開。"
+          }
+        }
+      }
+    },
+    "执行程序在这台主机上运行不了（主目录可能不允许运行程序，或空间不足）。" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "لا يمكن تشغيل برنامج التشغيل على هذا المضيف (قد لا يسمح المجلد الرئيسي بتشغيل البرامج أو المساحة غير كافية)."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Das Ausführungsprogramm läuft auf diesem Host nicht (im Home-Verzeichnis sind evtl. keine Programme erlaubt oder der Speicherplatz reicht nicht)."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The agent runner can’t run on this host (the home directory may not allow programs, or there is not enough space)."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "El programa de ejecución no puede funcionar en este host (puede que el directorio de inicio no permita programas o que falte espacio)."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Le programme d’exécution ne peut pas tourner sur cet hôte (le dossier personnel n’autorise peut-être pas les programmes, ou l’espace est insuffisant)."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Il programma di esecuzione non può funzionare su questo host (la cartella home potrebbe non consentire programmi o lo spazio non basta)."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このホストでは実行プログラムを実行できません（ホームディレクトリでプログラムの実行が許可されていないか、空き容量が不足している可能性があります）。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 호스트에서 실행 프로그램을 실행할 수 없습니다(홈 디렉터리에서 프로그램 실행이 허용되지 않거나 공간이 부족할 수 있습니다)."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Het uitvoerprogramma kan niet draaien op deze host (de thuismap staat mogelijk geen programma’s toe of er is te weinig ruimte)."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Program wykonawczy nie działa na tym hoście (katalog domowy może nie zezwalać na uruchamianie programów lub brakuje miejsca)."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O programa de execução não funciona neste host (o diretório pessoal talvez não permita programas ou falte espaço)."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Программа выполнения не может работать на этом хосте (возможно, в домашнем каталоге запрещён запуск программ или не хватает места)."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Körprogrammet kan inte köras på den här värden (hemkatalogen kanske inte tillåter program, eller så saknas utrymme)."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Çalıştırma programı bu ana bilgisayarda çalışamıyor (ana dizin programlara izin vermiyor olabilir ya da yeterli alan yok)."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Програма виконання не може працювати на цьому хості (можливо, у домашньому каталозі заборонено запуск програм або бракує місця)."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chương trình thực thi không chạy được trên máy chủ này (thư mục chính có thể không cho phép chạy chương trình hoặc không đủ dung lượng)."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "執行程式在這台主機上無法執行（主目錄可能不允許執行程式，或空間不足）。"
           }
         }
       }
@@ -296198,6 +296526,7 @@
       }
     },
     "无法新开会话" : {
+      "extractionState" : "stale",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
@@ -297046,6 +297375,7 @@
       }
     },
     "无法移到终端窗口" : {
+      "extractionState" : "stale",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
@@ -342220,6 +342550,113 @@
         }
       }
     },
+    "正在运行的执行程序是旧版本，还没有计划模式。退出 uTerm 约 10 分钟后它会自己结束，再打开就好。" : {
+      "comment" : "Code 会话：后台驻留的执行程序比 App 旧",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "لا يزال إصدار أقدم من برنامج التشغيل قيد التشغيل، لذا لا يتوفر وضع التخطيط بعد. أنهِ uTerm وسيتوقف من تلقاء نفسه بعد نحو 10 دقائق، ثم افتح uTerm مجددًا."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Es läuft noch eine ältere Version des Ausführungsprogramms, daher ist der Planmodus noch nicht verfügbar. Beende uTerm; nach etwa 10 Minuten beendet es sich von selbst. Öffne uTerm dann erneut."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "An older version of the agent runner is still running, so plan mode isn’t available yet. Quit uTerm and it will exit on its own in about 10 minutes; then open uTerm again."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Todavía se está ejecutando una versión anterior del programa de ejecución, así que el modo plan aún no está disponible. Cierra uTerm y se detendrá solo en unos 10 minutos; después vuelve a abrirlo."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Une ancienne version du programme d’exécution tourne encore : le mode plan n’est pas encore disponible. Quittez uTerm : il s’arrêtera de lui-même au bout d’environ 10 minutes, puis rouvrez uTerm."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "È ancora in esecuzione una versione precedente del programma di esecuzione, quindi la modalità piano non è ancora disponibile. Esci da uTerm: si chiuderà da solo dopo circa 10 minuti, poi riapri uTerm."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "古いバージョンの実行プログラムがまだ動作しているため、計画モードはまだ使えません。uTerm を終了すると約 10 分後に自動で終了するので、その後もう一度開いてください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이전 버전의 실행 프로그램이 아직 실행 중이라 계획 모드를 사용할 수 없습니다. uTerm을 종료하면 약 10분 뒤 자동으로 끝나니, 그 후 다시 열어 주세요."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Er draait nog een oudere versie van het uitvoerprogramma, dus de planmodus is nog niet beschikbaar. Sluit uTerm af; na ongeveer 10 minuten stopt het vanzelf. Open uTerm daarna opnieuw."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nadal działa starsza wersja programu wykonawczego, więc tryb planowania nie jest jeszcze dostępny. Zamknij uTerm, a po około 10 minutach sam się zakończy; potem otwórz uTerm ponownie."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Uma versão mais antiga do programa de execução ainda está em execução, então o modo de planejamento ainda não está disponível. Encerre o uTerm e ela será finalizada sozinha em cerca de 10 minutos; depois, abra o uTerm novamente."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ещё работает старая версия программы выполнения, поэтому режим планирования пока недоступен. Закройте uTerm: примерно через 10 минут она завершится сама, затем откройте uTerm снова."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "En äldre version av körprogrammet körs fortfarande, så planläget är inte tillgängligt än. Avsluta uTerm så stängs det av sig självt efter cirka 10 minuter; öppna sedan uTerm igen."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Çalıştırma programının eski bir sürümü hâlâ çalışıyor, bu yüzden plan modu henüz kullanılamıyor. uTerm’den çıkın; yaklaşık 10 dakika sonra kendiliğinden kapanır, ardından uTerm’i yeniden açın."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ще працює стара версія програми виконання, тому режим планування поки недоступний. Закрийте uTerm: приблизно за 10 хвилин вона завершиться сама, потім відкрийте uTerm знову."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Một phiên bản cũ của chương trình thực thi vẫn đang chạy nên chưa có chế độ lập kế hoạch. Hãy thoát uTerm, sau khoảng 10 phút chương trình sẽ tự kết thúc, rồi mở lại uTerm."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在執行的執行程式是舊版本，還沒有計畫模式。結束 uTerm 約 10 分鐘後它會自行結束，再打開即可。"
+          }
+        }
+      }
+    },
     "正在这台主机上准备执行程序…" : {
       "comment" : "SSH 主机的 Code：第一次用，正在传文件",
       "localizations" : {
@@ -350583,7 +351020,114 @@
         }
       }
     },
+    "没有在这台主机上安装执行程序，不能在 Code 里聊天。可以在这台主机的设置里改。" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "برنامج التشغيل غير مثبَّت على هذا المضيف، لذا لا يمكنك الدردشة في Code. يمكنك تغيير ذلك في إعدادات المضيف."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Das Ausführungsprogramm ist auf diesem Host nicht installiert, daher kannst du in Code nicht chatten. Das lässt sich in den Einstellungen des Hosts ändern."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The agent runner isn’t installed on this host, so you can’t chat with it in Code. You can change this in the host’s settings."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "El programa de ejecución no está instalado en este host, así que no puedes chatear en Code. Puedes cambiarlo en los ajustes del host."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Le programme d’exécution n’est pas installé sur cet hôte : impossible de discuter dans Code. Vous pouvez changer cela dans les réglages de l’hôte."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Il programma di esecuzione non è installato su questo host, quindi non puoi chattare in Code. Puoi cambiarlo nelle impostazioni dell’host."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このホストに実行プログラムがインストールされていないため、Code でチャットできません。ホストの設定で変更できます。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 호스트에 실행 프로그램이 설치되어 있지 않아 Code에서 대화할 수 없습니다. 호스트 설정에서 변경할 수 있습니다."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Het uitvoerprogramma is niet geïnstalleerd op deze host, dus je kunt niet chatten in Code. Je kunt dit wijzigen in de instellingen van de host."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Program wykonawczy nie jest zainstalowany na tym hoście, więc nie można czatować w Code. Możesz to zmienić w ustawieniach hosta."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O programa de execução não está instalado neste host, então não é possível conversar no Code. Você pode mudar isso nos ajustes do host."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Программа выполнения не установлена на этом хосте, поэтому общаться в Code нельзя. Это можно изменить в настройках хоста."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Körprogrammet är inte installerat på den här värden, så du kan inte chatta i Code. Du kan ändra det i värdens inställningar."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Çalıştırma programı bu ana bilgisayarda yüklü değil, bu yüzden Code’da sohbet edemezsiniz. Bunu ana bilgisayarın ayarlarından değiştirebilirsiniz."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Програму виконання не встановлено на цьому хості, тому спілкуватися в Code не можна. Це можна змінити в налаштуваннях хоста."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chưa cài chương trình thực thi trên máy chủ này nên không thể trò chuyện trong Code. Bạn có thể thay đổi trong cài đặt của máy chủ."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "沒有在這台主機上安裝執行程式，不能在 Code 裡聊天。可以在這台主機的設定裡更改。"
+          }
+        }
+      }
+    },
     "没有在这台主机上安装执行程序，会话在终端里打开。可以在这台主机的设置里改。" : {
+      "extractionState" : "stale",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
@@ -370733,6 +371277,7 @@
     },
     "目前只支持 x86-64 和 ARM64 的 Linux、macOS 主机（这台是 %@），会话在终端里打开。" : {
       "comment" : "SSH 主机的 Code；参数是 uname 的输出，比如 FreeBSD amd64",
+      "extractionState" : "stale",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
@@ -370834,6 +371379,113 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "目前只支援 x86-64 和 ARM64 的 Linux、macOS 主機（這台是 %@），工作階段在終端機裡打開。"
+          }
+        }
+      }
+    },
+    "目前只支持 x86-64 和 ARM64 的 Linux、macOS 主机（这台是 %@）。" : {
+      "comment" : "SSH 主机的 Code；参数是 uname 的输出，比如 FreeBSD amd64",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يُدعم حاليًا مضيفو Linux وmacOS بمعمارية x86-64 وARM64 فقط (هذا المضيف %@)."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Derzeit werden nur Linux- und macOS-Hosts mit x86-64 und ARM64 unterstützt (dieser ist %@)."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Only x86-64 and ARM64 Linux and macOS hosts are supported for now (this one is %@)."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Por ahora solo se admiten hosts Linux y macOS x86-64 y ARM64 (este es %@)."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Seuls les hôtes Linux et macOS x86-64 et ARM64 sont pris en charge pour l’instant (celui-ci : %@)."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Per ora sono supportati solo host Linux e macOS x86-64 e ARM64 (questo è %@)."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "現在対応しているのは x86-64 と ARM64 の Linux および macOS ホストのみです（このホストは %@）。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "현재 x86-64 및 ARM64 Linux, macOS 호스트만 지원합니다(이 호스트: %@)."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Voorlopig worden alleen Linux- en macOS-hosts met x86-64 en ARM64 ondersteund (deze is %@)."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Na razie obsługiwane są tylko hosty Linux i macOS x86-64 i ARM64 (ten to %@)."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Por enquanto, só há suporte a hosts Linux e macOS x86-64 e ARM64 (este é %@)."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Пока поддерживаются только хосты Linux и macOS на x86-64 и ARM64 (этот — %@)."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "För närvarande stöds bara Linux- och macOS-värdar med x86-64 och ARM64 (den här är %@)."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Şimdilik yalnızca x86-64 ve ARM64 Linux ile macOS ana makineleri destekleniyor (bu: %@)."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Наразі підтримуються лише хости Linux і macOS на x86-64 та ARM64 (цей — %@)."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hiện chỉ hỗ trợ máy chủ Linux và macOS x86-64 và ARM64 (máy này là %@)."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "目前只支援 x86-64 和 ARM64 的 Linux、macOS 主機（這台是 %@）。"
           }
         }
       }
@@ -405956,6 +406608,7 @@
       }
     },
     "要先选一个目录才能新开会话" : {
+      "extractionState" : "stale",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
@@ -437040,6 +437693,7 @@
       }
     },
     "这个会话已经不在 Mac 的 Code 里了" : {
+      "extractionState" : "stale",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
@@ -437253,6 +437907,7 @@
     },
     "这个会话正在 Mac 的 Code 里运行。把这台设备上的 uTerm 更新到最新版后，可以在这里接着聊。" : {
       "comment" : "旧版手机请 Mac 继续一个会话",
+      "extractionState" : "stale",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
@@ -437573,6 +438228,7 @@
     },
     "这个会话正在这个标签页里运行，回到它的终端" : {
       "comment" : "Code 标签页：看记录时回到正在跑的那个终端",
+      "extractionState" : "stale",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
@@ -437786,6 +438442,7 @@
       }
     },
     "这个会话还在运行，结束之后才能重新开始" : {
+      "extractionState" : "stale",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
@@ -440134,7 +440791,114 @@
         }
       }
     },
+    "这个版本没有带上主机用的执行程序，不能在 Code 里和这台主机聊天。" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "لا تتضمن هذه النسخة برنامج التشغيل الخاص بالمضيفين، لذا لا يمكنك الدردشة مع هذا المضيف في Code."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Diese Version enthält das Ausführungsprogramm für Hosts nicht, daher kannst du in Code nicht mit diesem Host chatten."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This build doesn’t include the agent runner for hosts, so you can’t chat with this host in Code."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Esta versión no incluye el programa de ejecución para hosts, así que no puedes chatear con este host en Code."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cette version n’inclut pas le programme d’exécution pour les hôtes : impossible de discuter avec cet hôte dans Code."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Questa versione non include il programma di esecuzione per gli host, quindi non puoi chattare con questo host in Code."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このビルドにはホスト用の実行プログラムが含まれていないため、Code でこのホストとチャットできません。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 빌드에는 호스트용 실행 프로그램이 없어 Code에서 이 호스트와 대화할 수 없습니다."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Deze versie bevat het uitvoerprogramma voor hosts niet, dus je kunt niet met deze host chatten in Code."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ta wersja nie zawiera programu wykonawczego dla hostów, więc nie można czatować z tym hostem w Code."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Esta versão não inclui o programa de execução para hosts, então não é possível conversar com este host no Code."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "В этой сборке нет программы выполнения для хостов, поэтому общаться с этим хостом в Code нельзя."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Den här versionen saknar körprogrammet för värdar, så du kan inte chatta med den här värden i Code."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bu sürüm ana bilgisayarlar için çalıştırma programını içermiyor, bu yüzden Code’da bu ana bilgisayarla sohbet edemezsiniz."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "У цій збірці немає програми виконання для хостів, тому спілкуватися з цим хостом у Code не можна."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bản này không kèm chương trình thực thi cho máy chủ nên không thể trò chuyện với máy chủ này trong Code."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "這個版本沒有帶上主機用的執行程式，不能在 Code 裡和這台主機聊天。"
+          }
+        }
+      }
+    },
     "这个版本没有带上主机用的执行程序，会话在终端里打开。" : {
+      "extractionState" : "stale",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
@@ -443850,8 +444614,116 @@
         }
       }
     },
+    "这台 Mac 上的 uTerm 没有带上执行程序，不能在这里聊天" : {
+      "comment" : "手机上：Mac 的构建里没有放进 agentd",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "لا يتضمن uTerm على جهاز Mac هذا برنامج التشغيل، لذا لا يمكنك الدردشة هنا"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "uTerm auf diesem Mac enthält das Ausführungsprogramm nicht, daher kannst du hier nicht chatten"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "uTerm on this Mac doesn’t include the agent runner, so you can’t chat here"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "uTerm en este Mac no incluye el programa de ejecución, así que no puedes chatear aquí"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "uTerm sur ce Mac n’inclut pas le programme d’exécution : impossible de discuter ici"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "uTerm su questo Mac non include il programma di esecuzione, quindi non puoi chattare qui"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "この Mac の uTerm には実行プログラムが含まれていないため、ここではチャットできません"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 Mac의 uTerm에는 실행 프로그램이 없어 여기서 대화할 수 없습니다"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "uTerm op deze Mac bevat het uitvoerprogramma niet, dus je kunt hier niet chatten"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "uTerm na tym Macu nie zawiera programu wykonawczego, więc nie można tu czatować"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O uTerm neste Mac não inclui o programa de execução, então não é possível conversar aqui"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "В uTerm на этом Mac нет программы выполнения, поэтому общаться здесь нельзя"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "uTerm på den här Mac-datorn saknar körprogrammet, så du kan inte chatta här"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bu Mac’teki uTerm çalıştırma programını içermiyor, bu yüzden burada sohbet edemezsiniz"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "В uTerm на цьому Mac немає програми виконання, тому спілкуватися тут не можна"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "uTerm trên máy Mac này không kèm chương trình thực thi nên không thể trò chuyện ở đây"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "這台 Mac 上的 uTerm 沒有帶上執行程式，不能在這裡聊天"
+          }
+        }
+      }
+    },
     "这台 Mac 上的 uTerm 没有带上执行程序，会话在终端里继续" : {
       "comment" : "手机上：Mac 的构建里没有放进 agentd",
+      "extractionState" : "stale",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
@@ -445135,6 +446007,7 @@
     },
     "这台 Mac 上的 uTerm 版本较旧，会话会在终端里打开。更新后可以直接在这里聊天、审批。" : {
       "comment" : "手机或另一台 Mac 上的 Code 新会话页",
+      "extractionState" : "stale",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
@@ -445236,6 +446109,220 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "這台 Mac 上的 uTerm 版本較舊，工作階段會在終端機裡打開。更新後可以直接在這裡聊天、審批。"
+          }
+        }
+      }
+    },
+    "这台 Mac 上的 uTerm 版本较旧，还不能在这里聊天。把它更新到最新版后再试。" : {
+      "comment" : "手机或另一台 Mac 上的 Code 新会话页",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "إصدار uTerm على جهاز Mac هذا قديم، لذا لا يمكنك الدردشة هنا بعد. حدّثه إلى أحدث إصدار ثم حاول مجددًا."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "uTerm auf diesem Mac ist eine ältere Version, daher kannst du hier noch nicht chatten. Aktualisiere es auf die neueste Version und versuche es erneut."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "uTerm on this Mac is an older version, so you can’t chat here yet. Update it to the latest version and try again."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "uTerm en este Mac es una versión anterior, así que aún no puedes chatear aquí. Actualízalo a la última versión e inténtalo de nuevo."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "uTerm sur ce Mac est une ancienne version : impossible de discuter ici pour l’instant. Mettez-le à jour vers la dernière version, puis réessayez."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "uTerm su questo Mac è una versione precedente, quindi non puoi ancora chattare qui. Aggiornalo all’ultima versione e riprova."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "この Mac の uTerm は古いバージョンのため、ここではまだチャットできません。最新バージョンに更新してからもう一度お試しください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 Mac의 uTerm이 이전 버전이라 아직 여기서 대화할 수 없습니다. 최신 버전으로 업데이트한 뒤 다시 시도하세요."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "uTerm op deze Mac is een oudere versie, dus je kunt hier nog niet chatten. Werk bij naar de nieuwste versie en probeer het opnieuw."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "uTerm na tym Macu to starsza wersja, więc nie można tu jeszcze czatować. Zaktualizuj go do najnowszej wersji i spróbuj ponownie."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O uTerm neste Mac é uma versão mais antiga, então ainda não é possível conversar aqui. Atualize-o para a versão mais recente e tente de novo."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "На этом Mac установлена старая версия uTerm, поэтому общаться здесь пока нельзя. Обновите её до последней версии и повторите попытку."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "uTerm på den här Mac-datorn är en äldre version, så du kan inte chatta här än. Uppdatera till den senaste versionen och försök igen."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bu Mac’teki uTerm eski bir sürüm, bu yüzden burada henüz sohbet edemezsiniz. En son sürüme güncelleyip yeniden deneyin."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "На цьому Mac встановлено стару версію uTerm, тому спілкуватися тут поки не можна. Оновіть її до останньої версії та спробуйте ще раз."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "uTerm trên máy Mac này là phiên bản cũ nên chưa thể trò chuyện ở đây. Hãy cập nhật lên phiên bản mới nhất rồi thử lại."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "這台 Mac 上的 uTerm 版本較舊，還不能在這裡聊天。把它更新到最新版後再試。"
+          }
+        }
+      }
+    },
+    "这台 Mac 上的会话不再在终端里运行。把这台设备上的 uTerm 更新到最新版，就可以在 Code 里接着聊。" : {
+      "comment" : "旧版手机请 Mac 继续或新开一个会话",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "لم تعد الجلسات على جهاز Mac هذا تعمل في الطرفية. حدّث uTerm على هذا الجهاز إلى أحدث إصدار لمتابعتها في Code."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sitzungen auf diesem Mac laufen nicht mehr in einem Terminal. Aktualisiere uTerm auf diesem Gerät auf die neueste Version, um sie in Code fortzusetzen."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sessions on this Mac no longer run in a terminal. Update uTerm on this device to the latest version to continue them in Code."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Las sesiones de este Mac ya no se ejecutan en un terminal. Actualiza uTerm en este dispositivo a la última versión para continuarlas en Code."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Les sessions de ce Mac ne s’exécutent plus dans un terminal. Mettez uTerm à jour sur cet appareil pour les poursuivre dans Code."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Le sessioni su questo Mac non vengono più eseguite in un terminale. Aggiorna uTerm su questo dispositivo all’ultima versione per continuarle in Code."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "この Mac のセッションはターミナルでは実行されなくなりました。このデバイスの uTerm を最新バージョンに更新すると、Code で続きのチャットができます。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 Mac의 세션은 더 이상 터미널에서 실행되지 않습니다. 이 기기의 uTerm을 최신 버전으로 업데이트하면 Code에서 이어서 대화할 수 있습니다."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sessies op deze Mac draaien niet meer in een terminal. Werk uTerm op dit apparaat bij naar de nieuwste versie om ze in Code voort te zetten."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sesje na tym Macu nie działają już w terminalu. Zaktualizuj uTerm na tym urządzeniu do najnowszej wersji, aby kontynuować je w Code."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "As sessões neste Mac não são mais executadas em um terminal. Atualize o uTerm neste dispositivo para a versão mais recente para continuá-las no Code."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Сеансы на этом Mac больше не выполняются в терминале. Обновите uTerm на этом устройстве до последней версии, чтобы продолжить их в Code."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sessioner på den här Mac-datorn körs inte längre i en terminal. Uppdatera uTerm på den här enheten till den senaste versionen för att fortsätta dem i Code."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bu Mac’teki oturumlar artık terminalde çalışmıyor. Code’da sürdürmek için bu cihazdaki uTerm’i en son sürüme güncelleyin."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Сеанси на цьому Mac більше не виконуються в терміналі. Оновіть uTerm на цьому пристрої до останньої версії, щоб продовжити їх у Code."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Các phiên trên máy Mac này không còn chạy trong terminal. Hãy cập nhật uTerm trên thiết bị này lên phiên bản mới nhất để tiếp tục trong Code."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "這台 Mac 上的工作階段不再在終端機裡執行。把這台裝置上的 uTerm 更新到最新版，就可以在 Code 裡接著聊。"
           }
         }
       }
@@ -445667,6 +446754,7 @@
       }
     },
     "这台 Mac 不能在 Code 里替设备开会话" : {
+      "extractionState" : "stale",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
@@ -447260,6 +448348,112 @@
         }
       }
     },
+    "这台主机上的编码工具都不能新开会话" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "لا يمكن لأي من أدوات البرمجة على هذا المضيف بدء جلسة"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Keines der Coding-Tools auf diesem Host kann eine Sitzung starten"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "None of the coding tools on this host can start a session"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ninguna herramienta de programación en este host puede iniciar una sesión"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aucun outil de codage sur cet hôte ne peut démarrer une session"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nessuno degli strumenti di coding su questo host può avviare una sessione"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このホストのコーディングツールはどれも新しいセッションを開始できません"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 호스트의 코딩 도구는 모두 새 세션을 시작할 수 없습니다"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Geen van de codeertools op deze host kan een sessie starten"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Żadne z narzędzi programistycznych na tym hoście nie może uruchomić sesji"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nenhuma das ferramentas de programação neste host pode iniciar uma sessão"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ни один из инструментов разработки на этом хосте не может запустить сеанс"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Inget av kodningsverktygen på den här värden kan starta en session"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bu ana bilgisayardaki kodlama araçlarının hiçbiri oturum başlatamıyor"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Жоден із інструментів кодування на цьому хості не може розпочати сеанс"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Không có công cụ lập trình nào trên máy chủ này có thể bắt đầu phiên mới"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "這台主機上的程式碼工具都無法新開工作階段"
+          }
+        }
+      }
+    },
     "这台主机上缺少搜索要用的命令（sh、grep 或 awk），无法搜索" : {
       "localizations" : {
         "ar" : {
@@ -447472,8 +448666,116 @@
         }
       }
     },
+    "这台主机在退出登录后会结束所有程序，断线时任务留不住，所以不能在 Code 里聊天。管理员可以运行 loginctl enable-linger 允许保留。" : {
+      "comment" : "SSH 主机的 Code：systemd 的 KillUserProcesses 打开着",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يُنهي هذا المضيف كل البرامج عند تسجيل الخروج، فلا تبقى المهام عند انقطاع الاتصال، لذا لا يمكنك الدردشة في Code. يمكن للمسؤول السماح بذلك عبر loginctl enable-linger."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dieser Host beendet beim Abmelden alle Programme, sodass Aufgaben einen Verbindungsabbruch nicht überstehen; daher kannst du in Code nicht chatten. Ein Administrator kann das mit loginctl enable-linger erlauben."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This host ends all programs at logout, so tasks can’t survive a dropped connection and you can’t chat with it in Code. An administrator can allow it with loginctl enable-linger."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Este host cierra todos los programas al cerrar sesión, así que las tareas no sobrevivirían a un corte y no puedes chatear en Code. Un administrador puede permitirlo con loginctl enable-linger."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cet hôte arrête tous les programmes à la déconnexion : les tâches ne survivraient pas à une coupure, il est donc impossible de discuter dans Code. Un administrateur peut l’autoriser avec loginctl enable-linger."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Questo host termina tutti i programmi alla disconnessione, quindi le attività non sopravviverebbero a un’interruzione e non puoi chattare in Code. Un amministratore può consentirlo con loginctl enable-linger."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このホストはログアウト時にすべてのプログラムを終了するため、切断するとタスクを維持できず、Code でチャットできません。管理者は loginctl enable-linger で維持を許可できます。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 호스트는 로그아웃하면 모든 프로그램을 종료하므로 연결이 끊기면 작업을 유지할 수 없어 Code에서 대화할 수 없습니다. 관리자가 loginctl enable-linger로 유지를 허용할 수 있습니다."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Deze host beëindigt alle programma’s bij het afmelden, dus taken overleven een verbroken verbinding niet en je kunt niet chatten in Code. Een beheerder kan dit toestaan met loginctl enable-linger."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ten host kończy wszystkie programy przy wylogowaniu, więc zadania nie przetrwałyby zerwania połączenia i nie można czatować w Code. Administrator może na to zezwolić poleceniem loginctl enable-linger."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Este host encerra todos os programas ao sair, então as tarefas não sobreviveriam a uma queda e não é possível conversar no Code. Um administrador pode permitir isso com loginctl enable-linger."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Этот хост завершает все программы при выходе, поэтому задачи не переживут обрыв связи и общаться в Code нельзя. Администратор может разрешить это командой loginctl enable-linger."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Den här värden avslutar alla program vid utloggning, så uppgifter överlever inte ett avbrott och du kan inte chatta i Code. En administratör kan tillåta det med loginctl enable-linger."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bu ana bilgisayar oturum kapatılınca tüm programları sonlandırıyor; görevler bağlantı kopmasında yaşayamayacağından Code’da sohbet edemezsiniz. Yönetici loginctl enable-linger ile izin verebilir."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Цей хост завершує всі програми під час виходу, тому завдання не переживуть обрив зв’язку й спілкуватися в Code не можна. Адміністратор може дозволити це командою loginctl enable-linger."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Máy chủ này kết thúc mọi chương trình khi đăng xuất nên tác vụ không giữ được khi mất kết nối, vì vậy không thể trò chuyện trong Code. Quản trị viên có thể cho phép bằng loginctl enable-linger."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "這台主機在登出後會結束所有程式，斷線時任務留不住，所以不能在 Code 裡聊天。管理員可以執行 loginctl enable-linger 允許保留。"
+          }
+        }
+      }
+    },
     "这台主机在退出登录后会结束所有程序，断线时任务留不住，所以会话在终端里打开。管理员可以运行 loginctl enable-linger 允许保留。" : {
       "comment" : "SSH 主机的 Code：systemd 的 KillUserProcesses 打开着",
+      "extractionState" : "stale",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
@@ -452795,6 +454097,113 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "這份文件沒有標題"
+          }
+        }
+      }
+    },
+    "这里不能接着聊，只能看记录。" : {
+      "comment" : "Code：这台主机跑不了会话",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "لا يمكنك متابعة الدردشة هنا، بل عرض السجل فقط."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hier kannst du nicht weiterchatten, sondern nur den Verlauf ansehen."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "You can’t continue the chat here; you can only view the history."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aquí no puedes seguir chateando; solo puedes ver el historial."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Impossible de poursuivre la discussion ici ; vous pouvez seulement consulter l’historique."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Qui non puoi continuare la chat, puoi solo consultare la cronologia."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ここでは続きのチャットはできません。履歴の閲覧のみできます。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "여기서는 이어서 대화할 수 없고 기록만 볼 수 있습니다."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Je kunt hier niet verder chatten, alleen de geschiedenis bekijken."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tutaj nie można kontynuować czatu, można tylko przeglądać historię."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Não é possível continuar a conversa aqui; só dá para ver o histórico."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Здесь нельзя продолжить чат, можно только просматривать историю."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Du kan inte fortsätta chatten här, bara läsa historiken."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Burada sohbete devam edemezsiniz, yalnızca geçmişi görüntüleyebilirsiniz."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Тут не можна продовжити чат, можна лише переглядати історію."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Không thể tiếp tục trò chuyện ở đây, chỉ xem được lịch sử."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "這裡不能接著聊，只能看記錄。"
           }
         }
       }

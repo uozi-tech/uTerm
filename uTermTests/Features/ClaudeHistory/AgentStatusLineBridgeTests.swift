@@ -55,20 +55,6 @@ final class AgentStatusLineBridgeTests: XCTestCase {
         XCTAssertEqual(line?.stacksWithDefault, true)
     }
 
-    // MARK: 命令
-
-    func testCommandsCarrySettingsOnlyWhenInstalled() {
-        let id = "0f1e2d3c-4b5a-6978-8a9b-0c1d2e3f4a5b"
-        XCTAssertEqual(ClaudeResumeCommand.make(sessionID: id, directory: "/srv/app"), "cd -- '/srv/app' && claude --resume \(id)")
-        XCTAssertEqual(ClaudeResumeCommand.make(sessionID: id, directory: "/srv/app", settings: "/home/u/.local/share/uterm/statusline/claude.settings.json"),
-                       "cd -- '/srv/app' && claude --settings '/home/u/.local/share/uterm/statusline/claude.settings.json' --resume \(id)")
-        XCTAssertEqual(ClaudeResumeCommand.makeNew(directory: "/srv/app", settings: "/h/s.json"),
-                       "cd -- '/srv/app' && claude --settings '/h/s.json'")
-        XCTAssertEqual(AntigravityResumeCommand.resume(sessionID: id, directory: "/srv/app", settings: "/h/a.json"),
-                       "cd -- '/srv/app' && agy --settings '/h/a.json' --conversation \(id)")
-        XCTAssertEqual(AntigravityResumeCommand.newSession(directory: "/srv/app", settings: nil), "cd -- '/srv/app' && agy")
-    }
-
     // MARK: 数据
 
     /// Claude Code 状态栏：5 小时与每周两个时间窗（用了几成、几时重置），上下文窗口多大。

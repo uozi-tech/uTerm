@@ -22,9 +22,6 @@ protocol RemoteHostSessions: AnyObject {
     func requestArrange(order: [UUID]) async
     /// Mac 刚重启、本机终端还没接回来时要等：手机不能看到一份缺了它们的列表，也不能把接入回成「已关闭」。
     func waitUntilRestored() async
-    /// Mac 上的 Code 标签页（63 号消息，`RemoteCodeTabInfo`）。nil = 没有这份信息（远控进程里 App 还没交来过、
-    /// App 是不报它的老版本）：那时一条 63 都不发，设备照旧把每个会话开成终端标签页。
-    func codeTabs() -> [RemoteCodeTabInfo]?
     /// Mac 上的控制台（66 号消息）。nil = 没有这份信息（远控进程里 App 还没交来过、App 是不报它的老版本）：那时不发 66。
     func consoles() -> [RemoteConsoleInfo]?
     /// Code 里不进终端的会话要用户注意的（随 66 号消息）。nil = 没有这份信息。
@@ -32,7 +29,6 @@ protocol RemoteHostSessions: AnyObject {
 }
 
 extension RemoteHostSessions {
-    func codeTabs() -> [RemoteCodeTabInfo]? { nil }
     func consoles() -> [RemoteConsoleInfo]? { nil }
     func chatAttentions() -> [RemoteChatAttention]? { nil }
 }
@@ -48,8 +44,6 @@ struct RemoteHostSessionObserver {
     var programStatusChanged: () -> Void
     /// 标签先后变了。
     var orderChanged: () -> Void
-    /// Code 标签页变了（`codeTabs()` 和上次报的不一样才报）。
-    var codeTabsChanged: () -> Void = {}
     /// 控制台变了（`consoles()`、`chatAttentions()` 和上次报的不一样才报）。
     var consolesChanged: () -> Void = {}
 }

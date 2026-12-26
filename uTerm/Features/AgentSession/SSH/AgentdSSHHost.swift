@@ -7,7 +7,7 @@ import USSHKit
 
 /// 一台 SSH 主机上的 `agentd`（`docs/agent-ssh.md`）。整个 App 每台主机一份，几个 Code 标签页看的是同一批会话。
 ///
-/// 往主机上放东西之前一定问过用户（`RemoteInstallConsentCenter`）；没同意、放不了的，会话照旧在终端里。连接断了会话接着跑，
+/// 往主机上放东西之前一定问过用户（`RemoteInstallConsentCenter`）；没同意、放不了的，只能看记录。连接断了会话接着跑，
 /// `AgentdHost` 自己重连接回。
 @MainActor
 @Observable
@@ -40,9 +40,9 @@ final class AgentdSSHHost {
     @ObservationIgnored private var users: Set<ObjectIdentifier> = []
     @ObservationIgnored private var preparing: Task<Void, Never>?
 
-    init(environment: Environment, retryDelays: [Duration] = [1, 3, 10, 30, 60, 120, 300].map { .seconds($0) }) {
+    init(environment: Environment, writers: AgentSessionWriters = AgentSessionWriters(), retryDelays: [Duration] = [1, 3, 10, 30, 60, 120, 300].map { .seconds($0) }) {
         self.environment = environment
-        host = AgentdHost(writers: AgentSessionWriters(), retryDelays: retryDelays, bundledBuild: environment.manifest?.build, connect: { [weak self] in
+        host = AgentdHost(writers: writers, retryDelays: retryDelays, bundledBuild: environment.manifest?.build, connect: { [weak self] in
             guard let self else { throw AgentdWire.Failure.disconnected }
             return try await self.open()
         })
@@ -52,12 +52,12 @@ final class AgentdSSHHost {
     /// 装了才能用，还没问过用户。
     var needsInstall: Bool { availability == .notInstalled }
 
-    /// 会话为什么还是开在终端里；能用、还不知道为 nil。
+    /// 为什么跑不了会话；能用、还不知道为 nil。
     var note: String? {
         switch availability {
         case .unknown, .available, .notInstalled: nil
         case .preparing: String(localized: "正在这台主机上准备执行程序…", comment: "SSH 主机的 Code：第一次用，正在传文件")
-        case .declined: String(localized: "没有在这台主机上安装执行程序，会话在终端里打开。可以在这台主机的设置里改。")
+        case .declined: String(localized: "没有在这台主机上安装执行程序，不能在 Code 里聊天。可以在这台主机的设置里改。")
         case .unsupported(let reason): reason
         }
     }
@@ -90,7 +90,7 @@ final class AgentdSSHHost {
     private func run(asking: Bool) async {
         guard !host.isConnected else { return }
         guard let manifest = environment.manifest else {
-            availability = .unsupported(String(localized: "这个版本没有带上主机用的执行程序，会话在终端里打开。"))
+            availability = .unsupported(String(localized: "这个版本没有带上主机用的执行程序，不能在 Code 里和这台主机聊天。"))
             return
         }
         let target = environment.host(), store = environment.consent.store
@@ -108,7 +108,7 @@ final class AgentdSSHHost {
                 return
             }
             guard let platform = AgentdHostPackage.platform(forUname: installed.system) else {
-                availability = .unsupported(String(localized: "目前只支持 x86-64 和 ARM64 的 Linux、macOS 主机（这台是 \(installed.system)），会话在终端里打开。",
+                availability = .unsupported(String(localized: "目前只支持 x86-64 和 ARM64 的 Linux、macOS 主机（这台是 \(installed.system)）。",
                                                    comment: "SSH 主机的 Code；参数是 uname 的输出，比如 FreeBSD amd64"))
                 return
             }
@@ -144,7 +144,7 @@ final class AgentdSSHHost {
                 return
             }
             guard survives != "no" else {
-                availability = .unsupported(String(localized: "这台主机在退出登录后会结束所有程序，断线时任务留不住，所以会话在终端里打开。管理员可以运行 loginctl enable-linger 允许保留。",
+                availability = .unsupported(String(localized: "这台主机在退出登录后会结束所有程序，断线时任务留不住，所以不能在 Code 里聊天。管理员可以运行 loginctl enable-linger 允许保留。",
                                                    comment: "SSH 主机的 Code：systemd 的 KillUserProcesses 打开着"))
                 return
             }
@@ -159,14 +159,14 @@ final class AgentdSSHHost {
     private struct Problem: Error { var message: String }
 
     private static var cannotRun: String {
-        String(localized: "执行程序在这台主机上运行不了（主目录可能不允许运行程序，或空间不足），会话在终端里打开。")
+        String(localized: "执行程序在这台主机上运行不了（主目录可能不允许运行程序，或空间不足）。")
     }
 
     private func install(_ platform: String, manifest: AgentdHostPackage.Manifest,
                          on connection: any AgentdSSHConnection) async -> Result<AgentdHostPackage.Probe, Problem> {
         let binary = environment.binary
         guard let file = manifest.files[platform], let data = await Task.detached(operation: { binary(platform) }).value else {
-            return .failure(Problem(message: String(localized: "这个版本没有带上主机用的执行程序，会话在终端里打开。")))
+            return .failure(Problem(message: String(localized: "这个版本没有带上主机用的执行程序，不能在 Code 里和这台主机聊天。")))
         }
         let command = AgentdHostPackage.installCommand(build: manifest.build, size: data.count, sha256: file.sha256)
         guard let output = try? await connection.upload(data, command: command), let probe = AgentdHostPackage.parseProbe(output),
@@ -197,7 +197,7 @@ extension AgentdSSHHost {
     /// 第一次用到一台主机时（App 启动时接上：它的会话有事要发通知）。
     static var didMake: (AgentdSSHHost, UUID) -> Void = { _, _ in }
 
-    /// 已保存的主机的那一份。包里没带主机用的执行程序、测试宿主里为 nil：照旧在终端里。
+    /// 已保存的主机的那一份。包里没带主机用的执行程序、测试宿主里为 nil。
     static func shared(serverID: UUID, container: ModelContainer) -> AgentdSSHHost? {
         if let existing = hosts[serverID] { return existing }
         guard !TestHostEnvironment.isActive, let manifest = AgentdHostPackage.manifest() else { return nil }
@@ -220,7 +220,7 @@ extension AgentdSSHHost {
             consent: .shared,
             host: { .server(serverID, name: (try? profile().installPromptName) ?? String(localized: "该主机")) },
             manifest: manifest,
-            binary: { AgentdHostPackage.binary($0, manifest: manifest) }))
+            binary: { AgentdHostPackage.binary($0, manifest: manifest) }), writers: .server(serverID))
         made.host.onNativeSession = { AgentChatLedger.record($0) }
         didMake(made, serverID)
         hosts[serverID] = made

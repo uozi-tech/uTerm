@@ -85,12 +85,10 @@ struct WorkspaceScreen: View {
         .onChange(of: store.remoteTakeover) { _, t in consume(t) }
         .onChange(of: store.remoteFiles) { _, r in consume(r) }
         .onChange(of: followedSessionIDs) { _, _ in followRemoteSessions() }
-        // Mac 上的 Code 窗口变了（会话进出、结束、标题）：它的镜像跟着变。只变了它、会话列表没变时也要跟。
-        .onChange(of: followedCodeTabs) { _, _ in followRemoteSessions() }
         .task(id: workspace.followedClients.map(ObjectIdentifier.init)) { await keepFollowedMacsConnected() }
         .onAppear {
             workspace.onFilePreviewRequest = { term, path in showPreview(path, beside: term) }
-            // 接管的 Mac 上 SSH 主机的 Code、远控终端的「历史会话」按 id 找手机上的那台主机（先于下面的接管请求）。
+            // 远控终端的「历史会话」按 id 找手机上的那台主机。
             let container = context.container
             workspace.savedHost = { id in
                 var descriptor = FetchDescriptor<ServerProfile>(predicate: #Predicate { $0.id == id })
@@ -158,21 +156,14 @@ struct WorkspaceScreen: View {
             files.controller.start(profile: host, container: context.container, relay: relay)
             tab = .files(files)
         }
-        workspace.open(tab, typing: target.command)
+        workspace.open(tab)
     }
 
-    /// 接管 Mac：把它上面的全部终端开成标签并建连，`focus` 那个放到前台。`focus` 在 Code 里（或者要的就是切到 Code 页）
-    /// 时切到 Code 页看它；要切 Code 页却找不到那台主机的 Code 时照常展开工作区。
+    /// 接管 Mac：把它上面的全部终端开成标签并建连，`focus` 那个放到前台。
     private func consume(_ takeover: MRemoteTakeover?) {
         guard let takeover else { return }
         store.remoteTakeover = nil
-        let changes = workspace.takeOver(takeover)
-        apply(changes)
-        if changes.revealedCode != nil {
-            store.showCodePage()
-        } else if takeover.revealsCode != nil, !workspace.isEmpty {
-            store.showWorkspace = true
-        }
+        apply(workspace.takeOver(takeover))
         syncKeyboard()
     }
 
@@ -242,11 +233,6 @@ struct WorkspaceScreen: View {
         workspace.followedClients.map(\.listedSessionIDs)
     }
 
-    /// 接管中的 Mac 的 Code 窗口（63 号消息）。nil = 老 Mac、还没收到。
-    private var followedCodeTabs: [[RemoteCodeTabInfo]?] {
-        workspace.followedClients.map(\.codeTabs)
-    }
-
     /// Mac 上开关、重排了终端：手机上的标签跟着开关、换顺序。
     private func followRemoteSessions() {
         for client in workspace.followedClients {
@@ -267,7 +253,6 @@ struct WorkspaceScreen: View {
 
     private func apply(_ changes: RemoteTabChanges) {
         changes.removed.forEach(finishClosing)
-        for code in changes.removedCodes { code.close() }
         for term in changes.opened {
             term.controller.start(profile: term.host, container: context.container, relay: relay)
         }

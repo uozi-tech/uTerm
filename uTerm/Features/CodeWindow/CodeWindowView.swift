@@ -170,7 +170,7 @@ struct CodeWindowView: View {
         return profiles.contains { $0.id == id }
     }
 
-    /// 仅首次：接进注册表，接回上次 Code 里的会话（恢复器交过来的，`HeldCodeWindowSplit`），开出 Code 窗格，登记进路由，
+    /// 仅首次：接进注册表，开出 Code 窗格，登记进路由，
     /// 做等着它的那些事。
     private func open() async {
         guard !didOpen else { return }
@@ -182,10 +182,8 @@ struct CodeWindowView: View {
         didOpen = true
         let container = modelContext.container
         model.ssh.makeFileProvider = WorkspaceModel.liveFileProvider(container: container)
-        model.ssh.connectCodeRun = WorkspaceModel.liveCodeRunConnector(container: container)
         model.ssh.makeChatHost = { AgentdSSHHost.shared(serverID: $0, container: container).map(CodeTabChatHost.server) }
         model.attach(registry: registry, windowID: windowID.id)
-        await adoptPending(windowID.id)
         switch windowID.host {
         case .local:
             model.openCode(directory: windowID.directory)
@@ -200,32 +198,8 @@ struct CodeWindowView: View {
             openPairedMac(macID)
         }
         let steps = CodeWindowRouter.shared.register(
-            windowID: windowID.id, host: windowID.host, window: model.hostWindow, model: model,
-            adoptPending: { [model, profiles, container] id in
-                Task { await Self.adoptPending(id, into: model, profiles: profiles, container: container) }
-            })
+            windowID: windowID.id, host: windowID.host, window: model.hostWindow, model: model)
         for step in steps { step(model) }
-    }
-
-    private func adoptPending(_ id: UUID) async {
-        await Self.adoptPending(id, into: model, profiles: profiles, container: modelContext.container)
-    }
-
-    /// 领走恢复器为窗口 id `id` 留下的 Code 会话（本机的、SSH 主机的），几处 Code 并成一个（`consolidateCode`）。
-    private static func adoptPending(_ id: UUID, into model: TerminalWindowModel, profiles: [ServerProfile],
-                                     container: ModelContainer) async {
-        switch model.codeHost {
-        case .local:
-            LocalShellRestorer.shared.adoptPendingCode(windowID: id, into: model.local)
-        case .server:
-            let held = await SSHSessionRestorer.shared.claimCode(windowID: id)
-            guard !held.isEmpty else { break }
-            model.ssh.adoptHeldSessions(held, knownServerIDs: Set(profiles.map(\.id)))
-            model.ssh.reattachHeldSessions(held, profiles: profiles, modelContainer: container)
-        case .pairedMac, nil:
-            break
-        }
-        model.consolidateCode()
     }
 
     /// 配对的 Mac：借它的连接（同终端窗口），连上、确认它认得 Code 之后开出 Code 窗格（`RemoteMacWindowModel.followCode`）。
@@ -258,9 +232,8 @@ private struct CodeWindowChromeBindings: ViewModifier {
             })
             .background(HeldWindowTrackerBinding(tracker: model.ssh.windowTracker))
             .background(HeldWindowTrackerBinding(tracker: model.local.windowTracker))
-            // 关窗前先存旁边文件格里改了没存的，再问还有程序在跑的会话。
+            // 关窗前先存旁边文件格里改了没存的。
             .background(EditorWindowCloseGuardInstaller(models: { [model.ssh.filePreviewModel, model.local.filePreviewModel] }))
-            .background(TerminalWindowCloseGuardInstaller(sessions: { model.sessions }))
             .background(HostWindowProbe { [weak model] window in
                 model?.hostWindow = window
                 if let windowID, !isCatalog { CodeWindowRouter.shared.update(windowID: windowID.id, window: window) }

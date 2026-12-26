@@ -48,9 +48,6 @@ final class TerminalWindowModel {
     /// 接回会话时见过的最新一份「整条标签条的先后」（`HeldSessionLayout.windowOrder`）。
     @ObservationIgnored private var heldWindowOrder: (revision: Double, order: [UUID])?
 
-    /// Code 窗口里的会话「移到终端窗口」：从 Code 里拿出来、在本窗口开成普通标签之后交给终端窗口（测试换掉）。
-    @ObservationIgnored var sendTabToTerminalWindow: (@MainActor (UUID) -> Void)?
-
     /// 两个参数至多给一个（界面画廊注入现成的模型）：另一个跟它共用标签条。
     init(ssh: WorkspaceModel? = nil, local: LocalShellWindowModel? = nil, role: Role = .terminal) {
         precondition(ssh == nil || local == nil, "只能注入一边，另一边要跟它共用标签条")
@@ -71,7 +68,6 @@ final class TerminalWindowModel {
         let order: @MainActor () -> [UUID]? = { [weak self] in self?.layoutOrder() }
         self.ssh.setHeldWindowOrder(order)
         self.local.setHeldWindowOrder(order)
-        if case .code = role { configureCodeWindow() }
     }
 
     // MARK: 查询
@@ -233,7 +229,7 @@ final class TerminalWindowModel {
 
     // MARK: 注册表
 
-    /// 两边都接进跨窗口注册表，再把窗口级的入口（关、切、排序、Code）换成两边合起来的。
+    /// 两边都接进跨窗口注册表，再把窗口级的入口（关、切、排序）换成两边合起来的。
     func attach(registry: TerminalSessionRegistry, windowID: UUID) {
         ssh.attachSessionRegistry(registry, windowID: windowID, windowKind: TerminalWindowKind.terminal)
         let local = self.local
@@ -244,7 +240,6 @@ final class TerminalWindowModel {
         registry.setRevealer(forWindow: windowID) { [weak self] id in self?.revealSession(id) ?? false }
         registry.setTabOrder(forWindow: windowID) { [weak self] in self?.sessionOrder() ?? [] }
         registry.setArranger(forWindow: windowID) { [weak self] order in self?.arrange(sessionOrder: order) }
-        registry.setCodeTabs(forWindow: windowID) { [weak self] in self?.remoteCodeTabs() ?? [] }
         syncFocus()
     }
 
@@ -269,7 +264,7 @@ final class TerminalWindowModel {
         strip.order.flatMap { ids(inTab: $0, ssh: WorkspaceModel.heldSessionID, local: LocalShellWindowModel.heldSessionID) }
     }
 
-    /// 写进保持进程布局的窗格先后（会话 + Code 窗格），两边混在一起。
+    /// 写进保持进程布局的窗格先后，两边混在一起。
     func layoutPaneOrder() -> [UUID] {
         strip.order.flatMap { ids(inTab: $0, ssh: WorkspaceModel.layoutTabID, local: LocalShellWindowModel.layoutTabID) }
     }
@@ -296,7 +291,6 @@ final class TerminalWindowModel {
     /// 两边接回会话后，按布局里记着的整条标签条的先后把 SSH 与本机标签排回去（取见过的最新一份）。Code 窗口里接回来
     /// 几处 Code（同一台主机重启前在几个窗口里各有一个）的并成一个。
     private func noteAdopted(_ layout: HeldSessionLayout?) {
-        if case .code = role { consolidateCode() }
         if let layout, let order = layout.windowOrder, layout.revision >= heldWindowOrder?.revision ?? -.infinity {
             heldWindowOrder = (layout.revision, order)
         }
@@ -304,12 +298,6 @@ final class TerminalWindowModel {
         rearrange(by: order) { ids(inTab: $0, ssh: WorkspaceModel.layoutTabID, local: LocalShellWindowModel.layoutTabID) }
     }
 
-    // MARK: Code
-
-    /// 手机远控镜像的 Code（63 号消息）：两边的都算。只有 Code 窗口里有。
-    func remoteCodeTabs() -> [RemoteCodeTabInfo] {
-        ssh.remoteCodeTabs() + local.remoteCodeTabs()
-    }
 }
 
 // MARK: 换窗口

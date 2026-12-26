@@ -13,7 +13,6 @@ import XCTest
 /// 这里挂和 App 一样的外壳（`MobileTabShell` + `WorkspaceLayer`）到宿主的主窗口上，做真的转向与外观切换，
 /// 量每一遍主线程用了多少 CPU、最长一次卡了多久。`UTERM_PASS_PARTS` 选挂哪几块（逗号分隔，默认全挂）：
 /// `tabs`（底下的三个标签页）、`workspace`（工作区）、`code`（Code 标签页 + 长记录）、`terminals`（两个终端标签）、
-/// `run`（配 `code`：继续选中的会话，右边换成终端、记录压在下面；默认不带）、
 /// `agent`（配了模型服务：终端标签页里藏着的 Agent 对话带输入区；默认不带）。`UTERM_PASS_TERMINALS`：终端标签页开几个（默认 2）。
 /// `UTERM_PASS_HOLD=0`：关掉「后台期间不跟着系统翻外观」当对照。
 /// `UTERM_PASS_BGHOLD=1`（`testScenePassCost`）：两层外壳按「刚进后台」定住，量转向那几遍还剩多少。
@@ -214,17 +213,6 @@ final class ScenePassProbeTests: XCTestCase {
             if let file = model.visibleFiles.first(where: { $0.sessionID == F.sessionID(1) }) {
                 model.select(file)
                 _ = await MobileFakeTerminal.waitUntil(timeout: .seconds(10)) { !(model.transcript?.items.isEmpty ?? true) }
-            }
-            // `run`：继续这个会话——右边换成终端，记录压在下面（Duo 上卡住时就是这个样子）。
-            if parts.contains("run"), let file = model.transcript?.file, let plan = model.resumeCommand(for: file) {
-                tab.runTerminalFactory = { MobileFakeTerminal.tab(host: $0, MobileFakeTerminalScript.transcript("working\r\n")).0 }
-                tab.resumeInPlace(file, command: plan.command, directory: plan.directory, container: container, relay: relay)
-                if let run = tab.runs.focused {
-                    _ = await MobileFakeTerminal.waitUntilConnected(run.terminal.controller)
-                }
-                print("[scene-pass] 记录压在终端下面：\(tab.runs.focused?.showsTerminal == true)")
-            } else if parts.contains("run") {
-                print("[scene-pass] 没法继续这个会话，记录没被盖住")
             }
             history = tab
         }

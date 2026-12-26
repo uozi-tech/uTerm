@@ -121,7 +121,7 @@ nonisolated struct RemoteInstallRequest: Identifiable, Equatable, Sendable {
         case .agentStatusLine:
             return String(localized: "用于在侧栏显示 Claude Code 与 Antigravity 的账号额度及上下文窗口。脚本与配置文件将部署至该主机的 ~/.local/share/uterm/statusline/，不会修改 settings.json。若不部署，将不显示账号额度。此选择将被保存。")
         case .agentRunner:
-            return String(localized: "安装后可以在 Code 里直接和这台主机上的 Claude Code、Codex 聊天、审批，断线后任务继续运行，重新连接后接回。程序（约 10 MB）将安装至该主机的 ~/.local/share/uterm/agentd/，仅当前用户可访问，无需 root 权限，空闲 10 分钟后自动退出，之后随 uTerm 更新。若不安装，会话在终端里打开。此选择将被保存。")
+            return String(localized: "安装后可以在 Code 里直接和这台主机上的 Claude Code、Codex 聊天、审批，断线后任务继续运行，重新连接后接回。程序（约 10 MB）将安装至该主机的 ~/.local/share/uterm/agentd/，仅当前用户可访问，无需 root 权限，空闲 10 分钟后自动退出，之后随 uTerm 更新。若不安装，只能在 Code 里看记录。此选择将被保存。")
         }
     }
 
