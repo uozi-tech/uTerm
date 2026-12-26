@@ -26,12 +26,19 @@ struct MobileAgentSessionView: View {
             conversation
                 .simultaneousGesture(TapGesture().onEnded { composerFocused = false }, isEnabled: composerFocused)
                 .safeAreaInset(edge: .bottom, spacing: 0) {
+                    VStack(spacing: 4) {
+                    if let count = session.auto?.background, count > 0, !session.isBusy {
+                        Label(AgentSessionText.waitingForBackground(count), systemImage: "clock")
+                            .font(M.sans(12.5)).foregroundStyle(M.text3)
+                    }
                     MobileAgentComposer(tab: tab, tool: session.tool, text: $session.draft, files: $session.draftFiles, options: $session.options, isTask: session.task != nil,
                                         canSend: session.canSend, canStop: session.phase == .running, problem: $session.problem, focused: $composerFocused,
+                                        onApproval: { tab.chatHost?.choseApproval($0, in: session) },
                                         onSend: { session.sendDraft() },
                                         onStop: { session.cancel() })
                         .padding(.horizontal, 10)
                         .modifier(MobileConsoleComposerDock(bottomSafeArea: bottomSafeArea))
+                    }
                 }
         }
         .background(M.surface)
@@ -137,15 +144,29 @@ struct MobileAgentRecordComposer: View {
     @State private var files: [AgentdDraftFile] = []
     @State private var options = AgentdTurnOptions()
     @State private var isSending = false
+    @State private var hasChosenApproval = false
     @State private var problem: String?
     @State private var focused = false
 
     var body: some View {
         MobileAgentComposer(tab: tab, tool: file.tool, text: $draft, files: $files, options: $options,
-                            canSend: !isSending, canStop: false, problem: $problem, focused: $focused, onSend: send, onStop: {})
+                            canSend: !isSending, canStop: false, problem: $problem, focused: $focused, onApproval: rememberApproval, onSend: send, onStop: {})
+            .task(id: file.path) {
+                hasChosenApproval = false
+                guard let host = tab.chatHost, let directory else { return }
+                let mode = await host.startingApproval(for: file.tool, in: directory)
+                if !Task.isCancelled, !hasChosenApproval { options.approvalMode = mode }
+            }
             .padding(.horizontal, 10)
             .padding(.bottom, 8)
             .confirmsSessionUse(tab.usePrompt)
+    }
+
+    private var directory: String? { tab.connection.history?.resumeDirectory(for: file) }
+
+    private func rememberApproval(_ mode: AgentdApprovalMode) {
+        hasChosenApproval = true
+        if let directory { tab.chatHost?.rememberApproval(mode, for: file.tool, in: directory) }
     }
 
     private func send() {
@@ -175,6 +196,8 @@ struct MobileAgentComposer: View {
     let canStop: Bool
     @Binding var problem: String?
     @Binding var focused: Bool
+    /// 用户换了审批方式。
+    var onApproval: (AgentdApprovalMode) -> Void = { _ in }
     let onSend: () -> Void
     let onStop: () -> Void
 
@@ -274,7 +297,7 @@ struct MobileAgentComposer: View {
     private var approvalMenu: some View {
         let name = options.isPlanning ? AgentSessionText.planMode : AgentSessionText.name(options.approvalMode)
         return MMenu {
-            Picker(selection: $options.approvalMode) {
+            Picker(selection: Binding { options.approvalMode } set: { options.approvalMode = $0; onApproval($0) }) {
                 ForEach(tool.approvalModes, id: \.self) { Text(AgentSessionText.name($0)).tag($0) }
             } label: { Text("审批方式", comment: "Code 会话输入框：哪些操作要先问") }
             .pickerStyle(.inline)

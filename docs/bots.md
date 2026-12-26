@@ -37,6 +37,24 @@ bot = 在某个目录里长期留着同一个会话（Claude Code 或 Codex）�
   连上以后先看那边有没有这一轮，有就不再交。
 - 「插进这一轮」走 `turn.steer`，「打断」走 `turn.cancel`。
 
+### 自动运行
+
+它自己定的时间、循环到点就开始，不用人说话（`agentd` 的 `autoRun`，见 `agent-session.md`「自己接着做」）。只有 Claude Code 有，别的写明「不会自动运行」。
+
+- `BotProfile.runsAlone`：新建的缺省开；从旧控制台迁来的、旧版建的是 nil = 用户还没决定，不自己开始，聊天顶上问一次。**不替用户打开**：会花额度。
+- 开着的 bot 一连上 `agentd` 就把会话接上（`BotDriver.keepReady`），不说话、不花额度；电脑重启、`agentd` 重启后靠它恢复。所以重启电脑后要打开过 uTerm。
+- 名字下面写着下次什么时候、在等几个后台任务，或者不会自动运行；手机的列表里也有（`RemoteConsoleInfo.nextRunAt`、`runsAlone`）。
+- 没人说话时最多连着 20 轮，到了停下，横幅上点「继续」或者说一句话就接着。
+- 错过的一次性定时不补跑，在聊天里说一声：过了时间再做可能已经不合适。
+
+### 审批方式
+
+旧控制台没有指定，用的是 Claude Code 自己的（在终端里默认是「AI 审核」）。
+
+- 现在迁来的照原来的（`BotDriver.settleApproval`，`approvalSource == .console`）；原来是「完全访问」的仍要用户点。
+- 更早迁来的已经写成了「每次询问」：横幅上给「恢复」和「保持每次询问」，**不自己改**。改过设置的不再问。
+- 换了从下一轮起生效，包括它自己开始的。正在等批准的那张卡片不受影响。
+
 ## 3. 会话 → 聊天
 
 `BotDriver.sync` 只看「现在是什么样」：会话的样子一变就整个对一遍，放过的按编号跳过（`ConsoleChatArchive.posted`）。断线重连、
@@ -69,8 +87,8 @@ App 重启、`agentd` 重启走同一条路。App 不在时任务的结果可能
 App 启动时 `BotMigration.run`：
 
 - 旧的列表（`DefaultsKey.consoleProfiles`）与 `Console/<id>/` **只读**，旧版 App 照样能打开。之后在两边各自聊的不会合并。
-- 编号不变，手机上还是同一个。名称、目录、开场白、模型、聊天记录（含附件）、最后那个会话的 ID 都带过来，工具是 Claude，审批方式是
-  「每次询问」。
+- 编号不变，手机上还是同一个。名称、目录、开场白、模型、聊天记录（含附件）、最后那个会话的 ID 都带过来，工具是 Claude，审批方式照原来的
+  （见 §2），要不要自动运行由用户点。
 - 每个控制台只迁一次（`DefaultsKey.botMigratedConsoles`）；中途退出下次接着迁；删掉的不再冒出来。
 - 没了结的事（`BotMigration.settled`）：没交出去的消息标「请重新发送」，没交出去的批准把按钮放回来，没答的权限收起。不替用户再交一遍。
 
@@ -91,7 +109,7 @@ App 启动时 `BotMigration.run`：
 
 ## 7. 已知限制
 
-- 会话在后台起的命令（Claude Code 的 `run_in_background`）随那一轮的进程走，不保证活到下一轮。
+- 会话在后台起的命令（Claude Code 的 `run_in_background`）和它的进程在一起：`agentd` 退出（例如电脑重启）就没了。
 - 上下文满了由编码工具自己压缩；没有手动压缩的入口。
 - 离开时手机收不到推送：iOS 被挂起后要重新连上 Mac 才补最近的一件。
 - Mac 控制另一台 Mac 的窗口里没有 bot 的界面（旧版也没有）；`ConsoleRemoteChat` 是共享的，加界面不用改协议。
@@ -116,7 +134,7 @@ Claude Code、Codex、Antigravity 都行，能用的一样：提醒、发文件�
 - 一打开只排最近一页，按分量算（`ConsoleChatFeed.weight`、`ChatTailWindow`）：卡片、附件是嵌进文档的 SwiftUI，要逐个量高，一张抵几十条字。
   只按条数算的话，最近四百条里有一百多张卡片，每次点进去主线程要卡四百多毫秒（2026-12-26 用户报）。
 - 往上翻：下一页的卡片趁空闲一张张先量好（`MarkdownDocumentSlots.measureAhead`），接的那一下不再量。快速翻到顶超过 33 毫秒的帧从 36 到 0。
-- 数字（侧栏、手机列表）是没批的计划项、没答的权限和提问（`ConsoleChatHub.waitingCount`），不是未读。
+- 数字（侧栏、手机列表）是没批的计划项、没答的权限和提问（`ConsoleChatHub.waitingCount`），不是未读。`AttentionBadge` 按数字本身居中，不按行高；两端各有一个量偏移的用例。
 - `BotEnterCostTests`：`TEST_RUNNER_BOT_ENTER_COST=1` 量首次进入、再次进入、bot 之间切换、往前接一页、普通会话和任务。停顿超过 0.2 秒时
   打印主线程当时在做什么（`MainThreadWatch`；`sample` 会把被量的拖慢好几倍）。
 - 2026-12-26 读数（Debug，1000 条，按真实记录的构成造）：再次进入 424–447 → 75–97 毫秒，首次 456 → 122 毫秒，往前接一页约 50 毫秒。

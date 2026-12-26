@@ -24,6 +24,9 @@ final class BotDriver {
     private var isOccupied = false
     private var failure: String?
     @ObservationIgnored private var isDelivering = false
+    @ObservationIgnored private var isOpening = false
+    /// 旧控制台原来的审批方式，和现在的不一样；一样、还不知道为 nil。画廊里直接给。
+    var originalApproval: AgentdApprovalMode?
     /// 正在办的工具调用。
     @ObservationIgnored private var answering: Set<String> = []
     @ObservationIgnored private var observation = 0
@@ -78,6 +81,8 @@ final class BotDriver {
             adopt()
             sync()
             await checkOccupied()
+            await settleApproval()
+            keepReady()
             pump()
         }
     }
@@ -109,8 +114,89 @@ final class BotDriver {
         guard session == nil, isActive else { return }
         let mine = host.sessions.filter { $0.botID == id && !$0.isEnded }
         session = mine.last
-        session?.configure(BotTools.session(for: id))
         for stray in mine.dropLast() { host.close(stray) }
+        guard let session, let profile = store.profile(id) else { return }
+        session.configure(BotTools.session(for: profile))
+        let runsAlone = profile.canRunAlone && profile.runsAlone == true
+        if let auto = session.auto, auto.isEnabled != runsAlone { setRunsAlone(runsAlone) }
+    }
+
+    // MARK: 自动运行
+
+    /// 开了自动运行的会话要在 `agentd` 里：定好的时间到了，它才能自己开始。不说话，不花额度。
+    private func keepReady() {
+        guard isActive, !isOccupied, !isDelivering, !isOpening, failure == nil, let profile = store.profile(id), profile.canRunAlone, profile.runsAlone == true,
+              profile.sessionID != nil, session?.remoteID == nil, session?.isEnded != true,
+              host.capabilities.contains(AgentdWire.autoRunCapability) else { return }
+        isOpening = true
+        Task {
+            defer { isOpening = false }
+            guard await !checkOccupied(), isActive, let current = ready(profile) else { return }
+            // 没接上就算了：下一句话会再试，那时候说原因。
+            try? await current.open()
+            sync()
+        }
+    }
+
+    /// 接着用的那个会话；还没有就建一个，说话时才真的开。
+    private func ready(_ profile: BotProfile) -> AgentdSession? {
+        if let session { return session }
+        let made = host.makeSession(tool: profile.tool, directory: profile.directory, title: profile.name,
+                                    resuming: profile.sessionID, bot: BotTools.session(for: profile))
+        made.options = options(of: profile)
+        if let sessionID = profile.sessionID {
+            _ = host.writers.claim(.init(tool: profile.tool, sessionID: sessionID.lowercased()), for: made.id)
+        }
+        session = made
+        observe()
+        return made
+    }
+
+    private func options(of profile: BotProfile) -> AgentdTurnOptions {
+        AgentdTurnOptions(model: profile.model, effort: profile.effort, approvalMode: profile.approvalMode)
+    }
+
+    /// 用户开、关了自动运行，或者到了上限之后让它接着。
+    func setRunsAlone(_ isOn: Bool) {
+        guard let session, let profile = store.profile(id) else { return keepReady() }
+        session.options = options(of: profile)
+        Task {
+            do { try await session.setRunsAlone(isOn) } catch { failure = AgentSessionText.message(for: error) }
+            keepReady()
+        }
+    }
+
+    // MARK: 审批方式
+
+    /// 旧控制台没有指定审批方式，用的是 Claude Code 自己的：照用户的设置，没设过照它的缺省。刚迁来的照着来；更早迁来、已经写成
+    /// 「每次询问」的不替用户改，只在顶上问一次（`originalApproval`）。
+    private func settleApproval() async {
+        guard let profile = store.profile(id), profile.approvalSource != .settled, profile.tool == .claude else { return }
+        guard profile.approvalMode == .ask else { return store.update(id) { $0.approvalSource = .settled } }
+        guard let original = await host.approvalDefault(for: .claude, in: profile.directory) else { return }
+        // 「完全访问」总要用户自己点。
+        if original == .ask {
+            store.update(id) { $0.approvalSource = .settled }
+        } else if profile.approvalSource == .console, original != .fullAccess {
+            store.update(id) { ($0.approvalMode, $0.approvalSource) = (original, .settled) }
+        } else {
+            originalApproval = original
+        }
+    }
+
+    /// 用户点了「恢复为原来的方式」，或者要保持现在的。从下一轮起生效，包括它自己开始的。
+    func decideApproval(restore: Bool) {
+        if restore, let originalApproval {
+            store.update(id) { $0.approvalMode = originalApproval }
+            approvalChanged()
+        }
+        store.update(id) { $0.approvalSource = .settled }
+        originalApproval = nil
+    }
+
+    /// 审批方式换了：用户说话时会带上，它自己开始的几轮要现在告诉那边。
+    func approvalChanged() {
+        if let profile = store.profile(id), profile.canRunAlone, profile.runsAlone == true { setRunsAlone(true) }
     }
 
     // MARK: 占着
@@ -155,13 +241,14 @@ final class BotDriver {
         withObservationTracking {
             guard let session else { return }
             _ = (session.phase, session.approvals, session.hostCalls, session.nativeSessionID, session.turns.count)
-            _ = (session.turns.last?.transcript, session.turns.last?.isFinished)
+            _ = (session.turns.last?.transcript, session.turns.last?.isFinished, session.auto, session.remoteID)
             for task in session.tasks { _ = (task.approvals, task.task) }
         } onChange: { [weak self] in
             Task { @MainActor in
                 guard let self, self.observation == current else { return }
                 self.sync()
                 self.pump()
+                self.keepReady()
             }
         }
     }
@@ -177,6 +264,9 @@ final class BotDriver {
             hub.opened(session: native)
         }
         for turn in session.turns { publish(turn) }
+        for date in session.auto?.missed ?? [] {
+            hub.note(BotCopy.missedRun(date), key: "missed-\(Int(date.timeIntervalSince1970))")
+        }
         session.trimTurns(keeping: Self.keptTurns)
         guard !session.isEnded else { return }
         syncApprovals(session)
@@ -187,7 +277,7 @@ final class BotDriver {
     /// 会话说的话：写完一段放一段（后面有了别的就算写完）。工具调用在「过程」里看，不进聊天。
     private func publish(_ turn: AgentdSession.Turn) {
         guard let turnID = turn.remoteID else { return }
-        if turn.isReport { hub.note(AgentdReport.noticeText, key: turnID + ".report") }
+        if let origin = turn.origin { hub.note(AgentSessionText.notice(origin), key: turnID + ".report") }
         let items = turn.transcript.items
         for (index, item) in items.enumerated() {
             guard case .assistantText(let text) = item.kind, turn.isFinished || index < items.count - 1 else { continue }
@@ -329,17 +419,12 @@ final class BotDriver {
                 if current.remoteID == nil, await checkOccupied() { return hub.release(batch) }
             } else {
                 if await checkOccupied() { return hub.release(batch) }
-                session = host.makeSession(tool: profile.tool, directory: profile.directory, title: profile.name,
-                                           resuming: profile.sessionID, bot: BotTools.session(for: id))
-                if let sessionID = profile.sessionID {
-                    _ = host.writers.claim(.init(tool: profile.tool, sessionID: sessionID.lowercased()), for: session.id)
-                }
-                self.session = session
-                observe()
+                guard let made = ready(profile) else { return hub.release(batch) }
+                session = made
             }
             guard isActive, self.session === session else { return hub.release(batch) }
             known = Set(session.turns.compactMap(\.remoteID))
-            session.options = AgentdTurnOptions(model: profile.model, effort: profile.effort, approvalMode: profile.approvalMode)
+            session.options = options(of: profile)
             try await session.submit(prompt)
             delivered(batch)
         } catch {

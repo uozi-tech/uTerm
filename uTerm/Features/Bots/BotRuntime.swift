@@ -124,6 +124,7 @@ final class BotRuntime {
         // 编辑面板开着的这会儿会话 ID、停没停可能变了，以现在的为准。
         saved.isStopped = old.isStopped
         (saved.sessionID, saved.parked, saved.carry, saved.joinedAt) = (old.sessionID, old.parked, old.carry, old.joinedAt)
+        saved.approvalSource = .settled // 编辑面板里看得到，存下去就是定了。
         // 编辑面板开着的这会儿忙起来了：别的照存，工具不换。
         if saved.tool != old.tool, !canChangeTool(of: saved.id) { (saved.tool, saved.model, saved.effort) = (old.tool, old.model, old.effort) }
         let continues = saved.continuesSession(of: old)
@@ -136,7 +137,14 @@ final class BotRuntime {
             driver.hub.note(BotCopy.changedTool(to: saved.tool, resumes: saved.sessionID != nil, carrying: count))
         }
         driver.hub.agentName = saved.tool.agentName
-        if !continues { driver.reset() }
+        if !continues { driver.reset() } else if saved.runsAlone != old.runsAlone { driver.setRunsAlone(saved.runsAlone == true) } else if saved.approvalMode != old.approvalMode { driver.approvalChanged() }
+        driver.decideApproval(restore: false)
+    }
+
+    /// 开、关自动运行；到了上限停下的，再开一次就接着。
+    func setRunsAlone(_ isOn: Bool, for id: UUID) {
+        store.update(id) { $0.runsAlone = isOn }
+        driver(for: id)?.setRunsAlone(isOn)
     }
 
     func start(_ id: UUID) {

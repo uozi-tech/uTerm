@@ -28,8 +28,19 @@ nonisolated struct BotProfile: Codable, Equatable, Hashable, Identifiable, Senda
     var parked: [String: Parked]?
     /// 换了工具、还没说过话：下一句带上之前的聊天。
     var carry: Carry?
+    /// 到了定好的时间自己开始。nil = 从旧控制台迁来、旧版建的，用户还没决定过：不自己开始，聊天顶上问一次。只有 Claude Code 有。
+    var runsAlone: Bool?
+    /// 审批方式是谁定的；nil = 迁移时一律写成「每次询问」的，可能和原来在终端里的不一样。
+    var approvalSource: ApprovalSource?
     /// 现在这个工具是什么时候接手的；一直没换过为 nil。
     var joinedAt: Date?
+
+    enum ApprovalSource: String, Codable, Hashable, Sendable {
+        /// 刚从旧控制台迁来：接上 `agentd` 之后照原来在终端里的来。
+        case console
+        /// 用户定的，或者已经照原来的来了。
+        case settled
+    }
 
     struct Parked: Codable, Equatable, Hashable, Sendable {
         var sessionID: String
@@ -54,7 +65,12 @@ nonisolated struct BotProfile: Codable, Equatable, Hashable, Identifiable, Senda
         approval = approvalMode.rawValue
         self.sessionID = sessionID
         self.isStopped = isStopped
+        runsAlone = true
+        approvalSource = .settled
     }
+
+    /// 这种工具有没有自动运行。
+    var canRunAlone: Bool { tool == .claude }
 
     var approvalMode: AgentdApprovalMode {
         get { AgentdApprovalMode(rawValue: approval) ?? .ask }

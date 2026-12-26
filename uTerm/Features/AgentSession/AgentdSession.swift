@@ -25,8 +25,10 @@ final class AgentdSession: Identifiable {
         var files: [AgentdAttachment] = []
         /// 做的过程中又插进来的话。
         var steered: [AgentdUserMessage] = []
-        /// 不是用户说的：派出的任务做完了，结果送回来。
-        var isReport = false
+        /// 没人说话，它自己开始的；用户说的为 nil。
+        var origin: AgentdAuto.Origin?
+        /// 派出的任务做完了，结果送回来。
+        var isReport: Bool { origin == .tasks }
         /// 从 `agentd` 接回来的：记录里多半已经有它的一部分。
         var isAttached = false
         /// 在 `agentd` 里的编号。
@@ -71,6 +73,10 @@ final class AgentdSession: Identifiable {
     /// 是哪个 bot 的会话；普通会话、任务为 nil。
     let botID: UUID?
     @ObservationIgnored private var bot: AgentdBotSession?
+    /// 没人说话时会不会自己接着做；这种工具没有、`agentd` 旧为 nil。
+    private(set) var auto: AgentdAuto?
+    /// 用户自己选过审批方式：不再拿缺省的盖掉。
+    @ObservationIgnored var hasChosenApproval = false
 
     @ObservationIgnored private weak var host: AgentdHost?
     @ObservationIgnored private var paging: (any AgentTranscriptPaging)?
@@ -118,7 +124,7 @@ final class AgentdSession: Identifiable {
     var tasks: [AgentdSession] { host?.tasks(of: self) ?? [] }
 
     /// 结束它之前要不要问（同终端：前台有程序在跑才问）。
-    var activity: TerminalActivity { isBusy ? .running(tool.displayName) : .idle }
+    var activity: TerminalActivity { isBusy || (auto?.background ?? 0) > 0 ? .running(tool.displayName) : .idle }
 
     // MARK: 说话
 
@@ -239,6 +245,37 @@ final class AgentdSession: Identifiable {
         if turns.count > limit { turns.removeFirst(turns.count - limit) }
     }
 
+    /// 在 `agentd` 里开这个会话（续接或新开），返回编号。不说话。
+    private func open(through client: AgentdClient) async throws -> String {
+        var params: [String: Any] = ["provider": tool.rawValue, "directory": directory,
+                                     "approvalMode": options.approvalMode.rawValue, "dispatch": tool.takesTools(client.capabilities)]
+        if let model = options.model { params["model"] = model }
+        if let nativeSessionID { params["nativeSessionId"] = nativeSessionID }
+        if ignoresSuspectedUse { params[AgentSessionUse.ignoresSuspicion] = true }
+        if let bot { params.merge(bot.parameters(for: tool, capabilities: client.capabilities)) { $1 } }
+        let session = try await client.request(nativeSessionID == nil ? "session.new" : "session.resume", params).sessionID
+        remoteID = session
+        return session
+    }
+
+    /// 接上之前的会话，不说话：定好的时间到了，它要在那边才能自己开始。
+    func open() async throws {
+        guard remoteID == nil, phase == .idle, nativeSessionID != nil, let host else { return }
+        let client = try await host.connected()
+        guard remoteID == nil else { return }
+        _ = try await open(through: client)
+        if phase == .ended(nil) { host.close(self) }
+    }
+
+    /// 开关自动运行；到了上限停下的，再开一次就接着。它自己开始的那几轮按 `options` 里的审批方式。
+    func setRunsAlone(_ isOn: Bool) async throws {
+        bot?.runsAlone = isOn
+        guard let host, let remoteID else { return }
+        let client = try await host.connected()
+        guard client.capabilities.contains(AgentdWire.autoRunCapability) else { return }
+        try await client.request("session.auto", ["sessionId": remoteID, "autoRun": isOn, "approvalMode": options.approvalMode.rawValue])
+    }
+
     /// 返回随它发出去的附件。
     @discardableResult
     private func deliver(_ prompt: String, files: [AgentdDraftFile], queues: Bool = false, through host: AgentdHost) async throws -> [AgentdAttachment] {
@@ -253,14 +290,7 @@ final class AgentdSession: Identifiable {
         if let remoteID {
             session = remoteID
         } else {
-            var params: [String: Any] = ["provider": tool.rawValue, "directory": directory,
-                                         "approvalMode": options.approvalMode.rawValue, "dispatch": tool.takesTools(client.capabilities)]
-            if let model = options.model { params["model"] = model }
-            if let nativeSessionID { params["nativeSessionId"] = nativeSessionID }
-            if ignoresSuspectedUse { params[AgentSessionUse.ignoresSuspicion] = true }
-            if let bot { params.merge(bot.parameters(for: tool)) { $1 } }
-            session = try await client.request(nativeSessionID == nil ? "session.new" : "session.resume", params).sessionID
-            remoteID = session
+            session = try await open(through: client)
             // 开的这一会儿里用户点了结束。
             guard phase != .ended(nil) else {
                 host.close(self)
@@ -341,6 +371,7 @@ final class AgentdSession: Identifiable {
         directory = state.directory
         options = state.options
         apply(state.task)
+        auto = state.auto
         if let native = state.nativeSessionID, nativeSessionID != native { nativeSessionID = native }
         if let nativeSessionID { _ = host?.writers.claim(.init(tool: tool, sessionID: nativeSessionID.lowercased()), for: id) }
         approvals = state.turn?.approvals ?? []
@@ -352,7 +383,7 @@ final class AgentdSession: Identifiable {
         if let turn = state.turn, let prompt = turn.prompt {
             place(turn)
             if turn.result == nil { phase = .running }
-            if title == nil, !turn.isReport { title = ClaudeSessionScan.singleLine(prompt, limit: 60) }
+            if title == nil, turn.origin == nil { title = ClaudeSessionScan.singleLine(prompt, limit: 60) }
         }
         // bot 说的话排在它自己的队里：那边没有的就是没收到，由它重新交。
         if botID != nil { turns.removeAll { $0.remoteID == nil && !$0.isFinished } }
@@ -363,7 +394,7 @@ final class AgentdSession: Identifiable {
         guard let prompt = turn.prompt else { return }
         let index = turns.lastIndex { $0.remoteID == turn.id }
             ?? turns.lastIndex { $0.remoteID == nil && !$0.isFinished && $0.prompt == prompt }
-        if index == nil { turns.append(Turn(id: turn.id, prompt: prompt, isReport: turn.isReport, isAttached: !hasReadRecord)) }
+        if index == nil { turns.append(Turn(id: turn.id, prompt: prompt, origin: turn.origin, isAttached: !hasReadRecord)) }
         let place = index ?? turns.count - 1
         turns[place].remoteID = turn.id
         turns[place].files = turn.files
@@ -384,12 +415,14 @@ final class AgentdSession: Identifiable {
         switch message.event {
         case .opened(let native):
             nativeSessionID = native
-        case .started(let prompt, let isReport, let files):
+        case .started(let prompt, let origin, let files):
             // 连上那一刻接回来的就是这一轮。
             guard turns.last?.remoteID != message.turnID else { return }
             if task != nil { queued = [] }
-            turns.append(Turn(id: message.turnID, prompt: prompt, files: files, isReport: isReport, remoteID: message.turnID))
+            turns.append(Turn(id: message.turnID, prompt: prompt, files: files, origin: origin, remoteID: message.turnID))
             phase = .running
+        case .autoChanged(let auto):
+            self.auto = auto
         case .queueChanged(let messages):
             queued = messages
         case .steered(let message):

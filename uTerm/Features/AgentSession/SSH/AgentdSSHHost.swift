@@ -62,6 +62,9 @@ final class AgentdSSHHost {
         }
     }
 
+    /// 哪台主机（同「往主机上放东西」记的那个）。
+    var key: String { environment.host().key }
+
     // MARK: 用着它的标签页
 
     /// 一个标签页开始用：装着就接上，没装只看一眼。

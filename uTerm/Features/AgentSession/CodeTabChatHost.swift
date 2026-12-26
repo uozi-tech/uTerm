@@ -10,6 +10,8 @@ struct CodeTabChatHost {
     var use: @MainActor (AgentSessionUse.Target) async -> AgentSessionUse
     /// 跑过的会话记在哪（测试换成一次性的）。
     var defaults: UserDefaults = .standard
+    /// 是哪台机器，记上次选的审批方式用。
+    var place = "local"
     /// 另一台 Mac 的：经远控链路。
     var remote: AgentdRemoteLink?
     /// 那台 Mac 此刻连着。连上（再连上）时接一次。
@@ -21,13 +23,13 @@ struct CodeTabChatHost {
     var ssh: AgentdSSHHost?
 
     static func server(_ ssh: AgentdSSHHost) -> CodeTabChatHost {
-        CodeTabChatHost(isAvailable: { ssh.isAvailable }, host: ssh.host, use: { await ssh.use(of: $0) }, ssh: ssh)
+        CodeTabChatHost(isAvailable: { ssh.isAvailable }, host: ssh.host, use: { await ssh.use(of: $0) }, place: ssh.key, ssh: ssh)
     }
 
     /// 经一台配对的 Mac 用它的 SSH 主机上的。
     static func server(_ id: UUID, through client: RemoteMacClient) -> CodeTabChatHost {
         let link = client.agentLink(server: id)
-        return CodeTabChatHost(isAvailable: { link.isAvailable }, host: link.host, use: { _ in .free },
+        return CodeTabChatHost(isAvailable: { link.isAvailable }, host: link.host, use: { _ in .free }, place: AgentHistoryPinHost.server(id).stored,
                                remote: link, isReachable: { client.state == .connected })
     }
 
@@ -42,9 +44,38 @@ struct CodeTabChatHost {
         let link = client.agentLink
         return CodeTabChatHost(isAvailable: { link.isAvailable }, host: link.host,
                                // 有没有别的程序开着，由那台 Mac 自己查（`AgentdRelay`）。
-                               use: { _ in .free },
+                               use: { _ in .free }, place: "mac:" + (client.knownDeviceID?.uuidString ?? ""),
                                remote: link, isReachable: { client.state == .connected },
                                botSessionIDs: { (client.consoles ?? []).sessionIDs })
+    }
+}
+
+extension CodeTabChatHost {
+    /// 新会话、接着一份记录时先用哪种审批方式：这个项目上次选的，没选过照用户自己在终端里的，都不知道就每次询问。
+    @MainActor
+    func startingApproval(for tool: AgentHistoryTool, in directory: String) async -> AgentdApprovalMode {
+        if let last = AgentApprovalChoices.last(tool, in: directory, on: place, defaults: defaults), tool.approvalModes.contains(last) { return last }
+        return await host.approvalDefault(for: tool, in: directory) ?? .ask
+    }
+
+    @MainActor
+    func rememberApproval(_ mode: AgentdApprovalMode, for tool: AgentHistoryTool, in directory: String) {
+        AgentApprovalChoices.remember(mode, for: tool, in: directory, on: place, defaults: defaults)
+    }
+
+    /// 新会话还没说话、用户也没选过时，换成该用的那种。
+    @MainActor
+    func applyStartingApproval(to session: AgentdSession) {
+        Task {
+            let mode = await startingApproval(for: session.tool, in: session.directory)
+            if session.remoteID == nil, session.turns.isEmpty, !session.hasChosenApproval { session.options.approvalMode = mode }
+        }
+    }
+
+    @MainActor
+    func choseApproval(_ mode: AgentdApprovalMode, in session: AgentdSession) {
+        session.hasChosenApproval = true
+        if session.task == nil { rememberApproval(mode, for: session.tool, in: session.directory) }
     }
 }
 

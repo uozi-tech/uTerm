@@ -130,12 +130,19 @@ private struct CodeConsoleRow: View {
     let info: RemoteConsoleInfo
     let selected: Bool
 
+    /// 待命时：下次什么时候自己开始，或者不会。旧版 Mac 没说的不写。
+    private func autoText(_ state: RemoteConsoleState) -> String? {
+        guard state == .running, info.working != true else { return nil }
+        return info.nextRunAt.map(AgentSessionText.nextRun) ?? (info.runsAlone == false ? AgentSessionText.neverRuns : nil)
+    }
+
     var body: some View {
         let style = AgentHistoryListStyle.platform
         let state = RemoteConsoleState(rawValue: info.state) ?? .stopped
         let isWaiting = state == .running && info.working != true && info.waiting > 0
         let stateText = isWaiting ? String(localized: "\(info.waiting) 项等你处理", comment: "Bot 一行：没批的计划、没答的权限和问题")
-            : ConsoleCopy.state(state, connected: info.connected, working: info.working == true)
+            : [ConsoleCopy.state(state, connected: info.connected, working: info.working == true), autoText(state)]
+                .compactMap { $0 }.joined(separator: " · ")
         HStack(spacing: 10) {
             Circle().fill(ConsoleCopy.stateTone(state, connected: info.connected).mColor)
                 .frame(width: 8, height: 8)
@@ -149,7 +156,7 @@ private struct CodeConsoleRow: View {
             }
             Spacer(minLength: 4)
             if info.waiting > 0 {
-                AttentionBadge(count: info.waiting, fill: M.warning, fontSize: 11.5)
+                AttentionBadge(count: info.waiting, fontSize: 11.5)
             }
         }
         .padding(style.rowPadding)

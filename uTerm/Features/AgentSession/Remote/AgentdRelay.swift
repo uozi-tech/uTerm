@@ -40,7 +40,7 @@ final class AgentdRelay {
         "session.list": [], "session.get": ["sessionId"], "session.close": ["sessionId"],
         "session.new": ["provider", "directory", "model", "approvalMode", "dispatch"],
         "session.resume": ["provider", "directory", "model", "approvalMode", "dispatch", "nativeSessionId", AgentSessionUse.ignoresSuspicion],
-        "models.list": ["provider"],
+        "models.list": ["provider"], "approval.defaults": ["provider", "directory"],
         "turn.send": ["sessionId", "prompt", "model", "approvalMode", "reasoningEffort", "planMode", "queue", "attachments"], "turn.cancel": ["sessionId", "clearQueue"],
         "turn.steer": ["sessionId", "prompt", "messageId", "attachments"], "queue.remove": ["sessionId", "messageId"],
         "attachment.add": ["attachmentId", "name", "size", "offset", "data"],

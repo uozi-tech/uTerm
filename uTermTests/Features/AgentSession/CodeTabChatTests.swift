@@ -116,6 +116,39 @@ final class CodeTabChatTests: XCTestCase {
         XCTAssertEqual(agentd.connections, 0, "没说话之前什么都不起")
     }
 
+    // MARK: 先用哪种审批方式
+
+    func testNewSessionsStartInTheModeOfTheTerminal() async throws {
+        agentd.capabilities.append(AgentdWire.approvalDefaultsCapability)
+        agentd.approvalDefault = "ai"
+        let (code, _) = await makeCode([])
+        await host.start()
+        let first = try XCTUnwrap(code.startChat(tool: .claude, in: Self.shop))
+        await waitFor("照终端里的") { first.options.approvalMode == .ai }
+
+        // 选过的记住，同一个项目的下一个会话沿用；别的项目、别的工具不受影响。
+        first.options.approvalMode = .auto
+        code.chatHost?.choseApproval(.auto, in: first)
+        let second = try XCTUnwrap(code.startChat(tool: .claude, in: Self.shop + "/"))
+        await waitFor("沿用") { second.options.approvalMode == .auto }
+        let other = try XCTUnwrap(code.startChat(tool: .claude, in: "/srv/other"))
+        await waitFor("别的项目") { other.options.approvalMode == .ai }
+
+        // 完全访问每次都要自己选。
+        code.chatHost?.choseApproval(.fullAccess, in: first)
+        let third = try XCTUnwrap(code.startChat(tool: .claude, in: Self.shop))
+        await waitFor("不沿用完全访问") { third.options.approvalMode == .ai }
+    }
+
+    /// 说不出来的（旧的 `agentd`、没连上）每次询问，也不为了问这个去连。
+    func testUnknownModeAsks() async throws {
+        let (code, _) = await makeCode([])
+        let chat = try XCTUnwrap(code.startChat(tool: .claude, in: Self.shop))
+        try await Task.sleep(for: .milliseconds(50))
+        XCTAssertEqual(chat.options.approvalMode, .ask)
+        XCTAssertEqual(agentd.connections, 0)
+    }
+
     /// 关掉标签页，会话照旧跑着；别的标签页看到的是同一批。
     func testSessionsOutliveTheTab() async throws {
         let (code, _) = await makeCode([])

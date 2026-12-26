@@ -21,9 +21,9 @@ nonisolated enum AgentdReport {
 
     static var noticeText: String { String(localized: "任务结果已送回", comment: "Code 会话：派出的任务做完了，结果交回给主会话") }
 
-    static func notice(id: String, timestamp: Date? = nil) -> AgentTranscriptItem {
+    static func notice(id: String, text: String = noticeText, timestamp: Date? = nil) -> AgentTranscriptItem {
         AgentTranscriptItem(id: id, kind: .status(.init(
-            text: noticeText,
+            text: text,
             symbol: "arrow.turn.down.left")), timestamp: timestamp)
     }
 

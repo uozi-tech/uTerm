@@ -108,7 +108,7 @@ private struct BotSidebarRow: View {
             Spacer(minLength: 0)
             // 等着你处理的：没批的计划、没答的权限和问题。
             if let waiting = hub?.waitingCount, waiting > 0 {
-                AttentionBadge(count: waiting, fill: UD.warning)
+                AttentionBadge(count: waiting)
                     .help(BotCopy.waiting(waiting))
                     .accessibilityLabel(Text(BotCopy.waiting(waiting)))
             }
@@ -255,8 +255,30 @@ struct BotDetailView: View {
         case .failed(let message):
             ConsoleBanner(systemImage: "exclamationmark.triangle", tint: UD.danger, text: message,
                           actionTitle: String(localized: "重试")) { runtime.start(profile.id) }
-        case .stopped, .starting, .running:
+        case .stopped, .starting:
             EmptyView()
+        case .running:
+            if let original = driver.originalApproval {
+                let name = AgentSessionText.name(original)
+                ConsoleBanner(systemImage: "hand.raised", tint: UD.warning,
+                              text: String(localized: "原来在终端里是「\(name)」，迁移后变成了「每次询问」，所以每一步都要你批准。", comment: "Bot：从旧控制台迁来的；参数是审批方式"),
+                              actionTitle: String(localized: "恢复为「\(name)」", comment: "Bot：恢复原来的审批方式；参数是审批方式"),
+                              action: { driver.decideApproval(restore: true) },
+                              otherTitle: String(localized: "保持每次询问", comment: "Bot：不恢复原来的审批方式"),
+                              other: { driver.decideApproval(restore: false) })
+            }
+            if profile.canRunAlone, profile.runsAlone == nil {
+                ConsoleBanner(systemImage: "clock", tint: UD.text3,
+                              text: String(localized: "自动运行未开启。它定好的时间到了也不会自己开始，要你说话才做。", comment: "Bot：从旧控制台迁来的"),
+                              actionTitle: String(localized: "开始", comment: "Bot：开启自动运行"),
+                              action: { runtime.setRunsAlone(true, for: profile.id) },
+                              otherTitle: String(localized: "不用", comment: "Bot：不开启自动运行"),
+                              other: { runtime.setRunsAlone(false, for: profile.id) })
+            }
+            if let auto = driver.session?.auto, auto.isPaused {
+                ConsoleBanner(systemImage: "pause.circle", tint: UD.warning, text: AgentSessionText.paused(auto.limit),
+                              actionTitle: String(localized: "继续")) { runtime.setRunsAlone(true, for: profile.id) }
+            }
         }
     }
 
@@ -273,6 +295,10 @@ struct BotDetailView: View {
                 HStack(spacing: 6) {
                     Text(BotCopy.title(state, isWorking: driver.isWorking)).fixedSize()
                     Text(verbatim: "·")
+                    if state == .running {
+                        Text(BotCopy.auto(profile, driver.session?.auto)).lineLimit(1).layoutPriority(1)
+                        Text(verbatim: "·")
+                    }
                     Text(verbatim: RemoteLocalWorkspaces.displayPath(profile.directory, home: LocalShellWorkspaces.home))
                         .lineLimit(1).truncationMode(.middle)
                 }
@@ -308,6 +334,12 @@ struct BotDetailView: View {
 
     private func menu(_ driver: BotDriver) -> [UDMenuItem] {
         var items = [UDMenuItem(label: String(localized: "编辑 bot…")) { editing = profile }]
+        if profile.canRunAlone {
+            let isOn = profile.runsAlone == true
+            items.append(UDMenuItem(label: isOn ? String(localized: "关闭自动运行", comment: "Bot 菜单") : String(localized: "开启自动运行", comment: "Bot 菜单")) {
+                runtime.setRunsAlone(!isOn, for: profile.id)
+            })
+        }
         if state != .stopped { items.append(UDMenuItem(label: String(localized: "停止")) { runtime.stop(profile.id) }) }
         items += [
             UDMenuItem(label: String(localized: "开始新会话…", comment: "Bot 菜单：放下现在的上下文重新开始")) { isAskingNewSession = true },
@@ -340,6 +372,7 @@ struct BotEditor: View {
     private let original: BotProfile
     @State private var profile: BotProfile
     @State private var model: String
+    @State private var hasChosenApproval = false
     @Environment(\.dismiss) private var dismiss
 
     init(profile: BotProfile, isNew: Bool, code: CodeTabModel, canChangeTool: Bool = true, onSave: @escaping (BotProfile) -> Void) {
@@ -408,6 +441,12 @@ struct BotEditor: View {
         .frame(width: 480)
         .background(UD.bg)
         .task(id: profile.tool) { await code.loadModels(for: profile.tool) }
+        // 新建的先照用户自己在终端里的来。
+        .task(id: [profile.tool.rawValue, profile.directory]) {
+            guard isNew, !hasChosenApproval, profile.directory.hasPrefix("/"), let host = code.chatHost?.host,
+                  let mode = await host.approvalDefault(for: profile.tool, in: profile.directory), !Task.isCancelled, !hasChosenApproval else { return }
+            profile.approvalMode = mode == .fullAccess ? .ask : mode
+        }
     }
 
     private func fields(problem: BotProfile.Problem?) -> some View {
@@ -446,6 +485,7 @@ struct BotEditor: View {
                     picker(selected: AgentSessionText.name(profile.approvalMode), items: profile.tool.approvalModes.map { mode in
                         UDMenuItem(key: mode.rawValue, label: AgentSessionText.name(mode), active: mode == profile.approvalMode) {
                             profile.approvalMode = mode
+                            hasChosenApproval = true
                         }
                     })
                 }
@@ -456,6 +496,18 @@ struct BotEditor: View {
                                    + efforts.map { effort in
                                        UDMenuItem(key: effort, label: effort, active: profile.effort == effort) { profile.effort = effort }
                                    })
+                    }
+                }
+            }
+            FormField(label: String(localized: "自动运行", comment: "Bot 编辑面板：没人说话时，到了定好的时间自己开始")) {
+                HStack(alignment: .top, spacing: 10) {
+                    Text(profile.canRunAlone ? BotCopy.runsAloneHint : BotCopy.cannotRunAlone)
+                        .font(.system(size: 11)).foregroundStyle(UD.text3)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 8)
+                    if profile.canRunAlone {
+                        UDToggle(Binding { profile.runsAlone == true } set: { profile.runsAlone = $0 })
+                            .accessibilityLabel(Text("自动运行", comment: "Bot 编辑面板：没人说话时，到了定好的时间自己开始"))
                     }
                 }
             }

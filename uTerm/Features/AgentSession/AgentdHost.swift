@@ -152,6 +152,24 @@ final class AgentdHost {
         models[tool] = reply.models
     }
 
+    // MARK: 审批方式的缺省
+
+    @ObservationIgnored private var approvalDefaults: [String: (mode: AgentdApprovalMode, at: ContinuousClock.Instant)] = [:]
+
+    /// 用户在终端里跑这个工具时，它默认用哪种审批方式：照用户自己的设置，没设过照工具自己的。说不出来为 nil。
+    func approvalDefault(for tool: AgentHistoryTool, in directory: String) async -> AgentdApprovalMode? {
+        let key = tool.rawValue + "\t" + directory
+        if let known = approvalDefaults[key], known.at.duration(to: .now) < .seconds(300) { return known.mode }
+        // 只问连着的、正在连的：看一眼记录、点开新会话不该让 SSH 主机上多出东西来。
+        var current = client
+        if current == nil, let connecting { current = try? await connecting.value }
+        guard let client = current, client.capabilities.contains(AgentdWire.approvalDefaultsCapability),
+              let mode = try? await client.request("approval.defaults", ["provider": tool.rawValue, "directory": directory]).approvalMode,
+              tool.approvalModes.contains(mode) else { return nil }
+        approvalDefaults[key] = (mode, .now)
+        return mode
+    }
+
     // MARK: 连接
 
     /// 连上（没连着的话），把 `agentd` 里已有的会话接回来。打开 Code 标签页时调。

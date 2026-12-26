@@ -44,6 +44,16 @@ extension UICatalog {
                 if let selected = fixture.selected { fixture.runtime.catalogStates[selected] = .occupied }
                 return try await localCodeTabRender(stage, .init(selects: false, consoles: fixture, showsConsole: fixture.selected))
             },
+            // 从旧控制台迁来的：审批方式变了、自动运行没开，各问一次。
+            UICatalogEntry("Code 窗口/bot_迁移后的两个提示", source: src, symbol: "BotDetailView", size: size) { stage in
+                let fixture = try ConsoleCatalogFixture()
+                fixture.markRunning()
+                if let selected = fixture.selected {
+                    fixture.store.update(selected) { ($0.runsAlone, $0.approvalSource) = (nil, nil) }
+                    fixture.runtime.driver(for: selected)?.originalApproval = .ai
+                }
+                return try await localCodeTabRender(stage, .init(selects: false, consoles: fixture, showsConsole: fixture.selected))
+            },
             // 新建：只有工作目录必填，空着时「创建」灰着，不先报错。
             UICatalogEntry("Bot/新建", source: src, symbol: "BotEditor",
                            size: CGSize(width: 480, height: 600)) { stage in

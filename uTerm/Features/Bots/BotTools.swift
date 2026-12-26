@@ -148,8 +148,8 @@ nonisolated enum BotTools {
         init(_ message: String) { errorDescription = message }
     }
 
-    static func session(for bot: UUID) -> AgentdBotSession {
-        AgentdBotSession(botID: bot, instructions: instructions, tools: Data(declaration.utf8))
+    static func session(for bot: BotProfile) -> AgentdBotSession {
+        AgentdBotSession(botID: bot.id, instructions: instructions, tools: Data(declaration.utf8), runsAlone: bot.canRunAlone && bot.runsAlone == true)
     }
 
     static func parse(_ call: AgentdHostCall) throws -> Call {

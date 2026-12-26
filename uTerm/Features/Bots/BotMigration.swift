@@ -28,8 +28,11 @@ enum BotMigration {
             do {
                 let sessionID = try copyChat(of: console.id, base: base)
                 if store.profile(console.id) == nil {
-                    store.upsert(BotProfile(id: console.id, name: console.name, directory: console.directory,
-                                            startPrompt: console.startPrompt, model: console.model, sessionID: sessionID))
+                    var profile = BotProfile(id: console.id, name: console.name, directory: console.directory,
+                                             startPrompt: console.startPrompt, model: console.model, sessionID: sessionID)
+                    // 要不要自己开始由用户点一次；审批方式照旧控制台的（`BotDriver.settleApproval`）。
+                    (profile.runsAlone, profile.approvalSource) = (nil, .console)
+                    store.upsert(profile)
                 }
                 migrated.insert(console.id.uuidString)
                 store.defaults.set(migrated.sorted(), forKey: DefaultsKey.botMigratedConsoles)

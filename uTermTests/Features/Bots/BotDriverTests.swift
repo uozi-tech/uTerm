@@ -317,6 +317,103 @@ final class BotDriverTests: XCTestCase {
         }
     }
 
+    // MARK: 自动运行
+
+    private func canRunAlone(approval: String? = nil) {
+        agentd.capabilities += [AgentdWire.autoRunCapability, AgentdWire.approvalDefaultsCapability]
+        agentd.approvalDefault = approval
+    }
+
+    private func auto(_ more: [String: Any] = [:]) -> [String: Any] {
+        ["enabled": true, "turns": 0, "limit": 20].merging(more) { $1 }
+    }
+
+    /// 打开 uTerm、重启电脑之后：不用谁说话就把会话接上，定好的时间才到得了。
+    func testRunningAloneOpensTheSessionWithoutSayingAnything() async throws {
+        canRunAlone()
+        let (driver, hub) = try await addBot { $0.sessionID = "native-1" }
+        await waitFor("接上") { driver.session?.remoteID != nil }
+        XCTAssertEqual(agentd.params("session.resume")?["autoRun"] as? Bool, true)
+        XCTAssertEqual(turns, 0, "不花额度")
+        XCTAssertEqual(BotCopy.auto(try XCTUnwrap(store.profile(driver.id)), driver.session?.auto), "自动运行已开启，还没有定好的时间")
+
+        let next = Date(timeIntervalSince1970: 1_800_000_000)
+        agentd.send("session.auto", data: auto(["nextRunAt": "2027-01-15T08:00:00Z", "missed": ["2026-12-24T01:02:03.4567Z"]]))
+        await waitFor("下次") { driver.session?.auto?.nextRunAt == next }
+        XCTAssertEqual(ConsoleRemote.catalog(store: store, runtime: runtime, allowed: true).first?.nextRunAt, next, "手机上也看得到")
+        XCTAssertEqual(hub.items.filter { $0.text.hasPrefix("错过了") }.count, 1)
+
+        agentd.send("turn.started", turn: "t1", data: ["prompt": "", "origin": "schedule"])
+        finish("巡检好了")
+        await waitFor("放进聊天") { self.texts(hub) == ["巡检好了"] }
+        XCTAssertTrue(hub.items.contains { $0.text == AgentSessionText.notice(.schedule) })
+        XCTAssertEqual(hub.items.filter { $0.text.hasPrefix("错过了") }.count, 1, "只说一次")
+
+        agentd.send("session.auto", data: auto(["paused": true]))
+        await waitFor("到上限") { driver.session?.auto?.isPaused == true }
+        XCTAssertEqual(BotCopy.auto(try XCTUnwrap(store.profile(driver.id)), driver.session?.auto), AgentSessionText.neverRuns)
+        runtime.setRunsAlone(true, for: driver.id)
+        await waitFor("接着") { self.agentd.params("session.auto")?["autoRun"] as? Bool == true }
+    }
+
+    /// 迁来的没点「开始」之前什么都不做；点了才接上，不补跑。
+    func testMigratedBotWaitsForTheUserToStart() async throws {
+        canRunAlone()
+        let (driver, _) = try await addBot { ($0.sessionID, $0.runsAlone) = ("native-1", nil) }
+        try await Task.sleep(for: .milliseconds(80))
+        XCTAssertFalse(agentd.methods.contains("session.resume"))
+        XCTAssertEqual(BotCopy.auto(try XCTUnwrap(store.profile(driver.id)), nil), AgentSessionText.neverRuns)
+        runtime.setRunsAlone(true, for: driver.id)
+        await waitFor("接上") { driver.session?.remoteID != nil }
+        XCTAssertEqual(turns, 0)
+        runtime.setRunsAlone(false, for: driver.id)
+        await waitFor("关掉") { self.agentd.params("session.auto")?["autoRun"] as? Bool == false }
+    }
+
+    /// 只有 Claude Code 有；`agentd` 旧的一份没有。
+    func testDoesNotClaimToRunAlone() async throws {
+        let (_, _) = try await addBot { $0.sessionID = "native-1" }
+        canRunAlone()
+        let (codex, _) = try await addBot { ($0.tool, $0.sessionID) = (.codex, "native-2") }
+        try await Task.sleep(for: .milliseconds(80))
+        XCTAssertFalse(agentd.methods.contains("session.resume"))
+        XCTAssertEqual(BotCopy.auto(try XCTUnwrap(store.profile(codex.id)), nil), AgentSessionText.neverRuns)
+        XCTAssertEqual(ConsoleRemote.catalog(store: store, runtime: runtime, allowed: true).last?.runsAlone, false)
+    }
+
+    // MARK: 迁移来的审批方式
+
+    /// 刚迁来：照原来在终端里的。
+    func testFreshMigrationKeepsTheOriginalApproval() async throws {
+        canRunAlone(approval: "ai")
+        let (driver, _) = try await addBot { ($0.runsAlone, $0.approvalSource) = (nil, .console) }
+        await waitFor("照原来的") { self.store.profile(driver.id)?.approvalMode == .ai }
+        XCTAssertNil(driver.originalApproval, "不用问")
+    }
+
+    /// 更早迁来的：不替用户改，点了才恢复。
+    func testEarlierMigrationAsksBeforeRestoring() async throws {
+        canRunAlone(approval: "ai")
+        for restores in [true, false] {
+            let (driver, _) = try await addBot { ($0.runsAlone, $0.approvalSource) = (nil, nil) }
+            await waitFor("提示") { driver.originalApproval == .ai }
+            XCTAssertEqual(store.profile(driver.id)?.approvalMode, .ask)
+            driver.decideApproval(restore: restores)
+            XCTAssertEqual(store.profile(driver.id)?.approvalMode, restores ? .ai : .ask)
+            XCTAssertEqual(store.profile(driver.id)?.approvalSource, .settled)
+            XCTAssertNil(driver.originalApproval)
+            runtime.remove(driver.id)
+        }
+    }
+
+    /// 原来就不问任何事：迁移时也不自己放开。
+    func testFullAccessIsNeverRestoredByItself() async throws {
+        canRunAlone(approval: "full-access")
+        let (driver, _) = try await addBot { ($0.runsAlone, $0.approvalSource) = (nil, .console) }
+        await waitFor("提示") { driver.originalApproval == .fullAccess }
+        XCTAssertEqual(store.profile(driver.id)?.approvalMode, .ask)
+    }
+
     // MARK: 旧控制台还在跑
 
     func testWaitsWhileTheSessionIsOpenElsewhere() async throws {

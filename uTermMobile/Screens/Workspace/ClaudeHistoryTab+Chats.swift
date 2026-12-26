@@ -103,7 +103,9 @@ extension ClaudeHistoryTab {
     /// 新开一个。说第一句话时才真的起。跑不了的为 false。
     func startChat(tool: AgentHistoryTool, in directory: String) -> Bool {
         guard canChat(with: tool), let chatHost else { return false }
-        selectChat(chatHost.host.makeSession(tool: tool, directory: directory).id)
+        let chat = chatHost.host.makeSession(tool: tool, directory: directory)
+        chatHost.applyStartingApproval(to: chat)
+        selectChat(chat.id)
         return true
     }
 

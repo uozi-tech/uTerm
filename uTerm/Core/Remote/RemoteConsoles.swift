@@ -38,6 +38,10 @@ nonisolated struct RemoteConsoleInfo: Codable, Equatable, Sendable {
     var agent: String?
     /// 正在做一轮。旧版 Mac 不发。
     var working: Bool?
+    /// 下次自动运行的时间；没有定好的、旧版 Mac 为 nil。
+    var nextRunAt: Date? = nil
+    /// 没人说话时会不会自己开始；旧版 Mac 为 nil。
+    var runsAlone: Bool? = nil
     /// 旧版 Mac 才有：控制台那个 shell 在远控里的会话 id：设备拿它像接管普通终端一样接入（`RemoteRegistrySessions.consoleTerminal`），
     /// 在控制台里看终端（第一次启动要在终端里确认加载开发中的 channel）。它不在会话列表里，接管全部终端时不会被带走。
     /// 没在跑、shell 没连上时为 nil；这之前的 Mac 不发，设备上就没有「终端」开关。

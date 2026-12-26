@@ -379,12 +379,16 @@ struct ConsoleBanner: View {
     let text: String
     var actionTitle: String? = nil
     var action: () -> Void = {}
+    /// 第二个按钮：不要。
+    var otherTitle: String? = nil
+    var other: () -> Void = {}
 
     var body: some View {
         HStack(spacing: 8) {
             Image(systemName: systemImage).foregroundStyle(tint)
             Text(text).font(UD.caption).foregroundStyle(UD.text2).fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 8)
+            if let otherTitle { UDButton(title: otherTitle, style: .secondary, height: 24, action: other) }
             if let actionTitle {
                 UDButton(title: actionTitle, style: .secondary, height: 24, action: action)
             }

@@ -21,12 +21,31 @@ Code 不再把会话跑在终端里，也没有退路和开关：跑不了的写
 - 打开一份记录，下面就是输入框，说一句就续接。说第一句话时才真的起，没说过话的新会话离开就不留。
 - 右边：派活的地方是任务卡，等用户处理的审批与提问在最下面，任务的也在主会话里显示，写明是哪个任务。
   任务的结果送回来时只写一句「任务结果已送回」（`AgentdReport` 按 `agentd` 写的开头认）。
-- 输入框里选模型、推理强度和审批方式（`AgentdTurnOptions`），从下一句起生效。新会话一律从「每次询问」开始，不记上一次选的。
+- 输入框里选模型、推理强度和审批方式（`AgentdTurnOptions`），从下一句起生效。审批方式见下面「先用哪种审批方式」。
   能选哪几档强度由模型定；用默认模型、编码工具又没说默认是哪个时不能选。
 - 计划模式：只查看、写计划，用户同意了才动手，同意之后自动关掉，照原来的审批方式做。期间只能派只读的任务。Codex 写完计划就停下，
   下面给一个「照计划做」。旧的 `agentd`（没有 `turnOptions`）不给选；已经选了的不发出去，免得当成普通的一轮动手。
 - 正忙时说的话排着，这一轮结束后一条一轮接着发，说法和按钮同 bot：「插进这一轮」（停在审批上时不能按）、「打断」（停下这一轮，马上发
   第一条）、「撤回」（放回输入框）。停止等于打断：有排着的会接着发。任务的队由 `agentd` 自己管，没有这几个按钮。
+
+### 先用哪种审批方式
+
+`CodeTabChatHost.startingApproval`，新会话、从记录续接都走它：
+
+1. 这个项目上次选的（`AgentApprovalChoices`，按机器、工具、目录记，只存本机）。「完全访问」不记，每次都要用户自己选。
+2. 用户在终端里运行这个工具时的缺省：`approval.defaults`，先读用户自己的设置，没设过用工具的缺省。
+3. 都不知道就「每次询问」。
+
+只问连着的 `agentd`，不为了问这个去连：在 SSH 主机上连接意味着放一份执行程序上去。所以第一次在一台主机上聊天时是「每次询问」。
+换好的显示在输入框里，用户看得到；任务沿用主会话的。
+
+### 自己接着做
+
+Claude Code 在后台任务做完、定好的时间到了时会自己开始一轮（`AgentdAuto`，能力名 `autoRun`）。Codex、Antigravity 没有。
+
+- 后台任务：所有 Claude 会话都等，输入框上面写着在等几个。它在跑时结束会话要先问。
+- 定时、循环：只有开了自动运行的 bot 有，见 [`bots.md`](bots.md)。普通会话里没有这些工具，不会答应了却不做。
+- 自己开始的一轮前面有一句说明（`AgentSessionText.notice`）。审批照常等用户。
 
 ## 附件
 
@@ -56,6 +75,7 @@ Code 不再把会话跑在终端里，也没有退路和开关：跑不了的写
 | 文件 | 职责 | 平台 |
 |---|---|---|
 | `uTerm/Features/AgentSession/AgentdWire.swift` | 线格式：请求、事件、会话与任务的样子、审批的答复；核对协议版本与序号 | 共享 |
+| `AgentdAuto.swift` | 自己接着做的样子与说法；每个项目上次选的审批方式 | 共享 |
 | `AgentdTranscript.swift` | 一轮的快照 → `AgentTranscriptItem` | 共享 |
 | `AgentdConnection.swift` | socket 读写、切行、请求与答复配对（`AgentdClient`） | 共享 |
 | `AgentdHost.swift` | 整个 App 一份：一条连接、全部会话、断线重连、模型列表 | 共享 |
@@ -113,6 +133,8 @@ make build UTERM_AGENTD_SOURCE=<agent-core 源码目录>     # 每次构建前�
 |---|---|
 | `session.new` / `session.resume` | `provider`、`directory`、`model?`、`approvalMode`、`dispatch`；续接另带 `nativeSessionId`；bot 另带 `tag`、`instructions`、`hostTools`、`onlyHostMcpServers`（见 [`bots.md`](bots.md)） |
 | `session.list` / `session.get` / `session.close` | 后两个带 `sessionId` |
+| `approval.defaults` | `provider`、`directory` |
+| `session.auto` | `sessionId`、`autoRun`、`approvalMode` |
 | `models.list` | `provider` |
 | `turn.send` | `sessionId`、`prompt`、`model`、`approvalMode`（任务不带）、`attachments?`（编号）、`queue?`（正忙就排着，不带则拒绝） |
 | `turn.cancel` | `sessionId`、`clearQueue?`（结束会话时带，不然接着发排着的） |

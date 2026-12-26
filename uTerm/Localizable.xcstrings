@@ -98041,6 +98041,113 @@
         }
       }
     },
+    "下次自动运行：%@" : {
+      "comment" : "bot 的状态；参数是时间",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "التشغيل التلقائي التالي: %@"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nächster automatischer Lauf: %@"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Next automatic run: %@"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Próxima ejecución automática: %@"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Prochaine exécution automatique : %@"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Prossima esecuzione automatica: %@"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "次の自動実行：%@"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "다음 자동 실행: %@"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Volgende automatische uitvoering: %@"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Następne automatyczne uruchomienie: %@"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Próxima execução automática: %@"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Следующий автозапуск: %@"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nästa automatiska körning: %@"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sonraki otomatik çalışma: %@"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Наступний автозапуск: %@"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lần tự chạy tiếp theo: %@"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "下次自動執行：%@"
+          }
+        }
+      }
+    },
     "下次连接这台主机时会重新要求确认指纹。经 iCloud 同步的设备上也会删除。" : {
       "localizations" : {
         "ar" : {
@@ -99102,6 +99209,113 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "下載失敗：%@"
+          }
+        }
+      }
+    },
+    "不会自动运行" : {
+      "comment" : "bot 的状态：只在有人说话时做事",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "لن يعمل تلقائيًا"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Läuft nicht automatisch"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Won’t run automatically"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se ejecuta automáticamente"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pas d’exécution automatique"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Non si avvia automaticamente"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "自動では実行されません"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "자동으로 실행되지 않음"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wordt niet automatisch uitgevoerd"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nie działa automatycznie"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Não é executado automaticamente"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Не запускается автоматически"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Körs inte automatiskt"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Otomatik çalışmaz"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Не запускається автоматично"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Không tự chạy"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "不會自動執行"
           }
         }
       }
@@ -101551,6 +101765,113 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "不清除"
+          }
+        }
+      }
+    },
+    "不用" : {
+      "comment" : "Bot：不开启自动运行",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "لا، شكرًا"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nein danke"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No Thanks"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No, gracias"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Non merci"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No, grazie"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "不要"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "필요 없음"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nee, bedankt"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nie, dziękuję"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Não, obrigado"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Не нужно"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nej tack"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hayır"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Не потрібно"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Không cần"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "不用"
           }
         }
       }
@@ -127104,6 +127425,113 @@
         }
       }
     },
+    "保持每次询问" : {
+      "comment" : "Bot：不恢复原来的审批方式",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "الاستمرار في السؤال"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Weiter jedes Mal fragen"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Keep Asking"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Seguir preguntando"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Continuer à demander"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Continua a chiedere"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "毎回確認のまま"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "계속 매번 묻기"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Blijf vragen"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nadal pytaj"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Continuar perguntando"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Спрашивать дальше"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fortsätt fråga"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sormaya devam et"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Питати й надалі"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vẫn hỏi mỗi lần"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "繼續每次詢問"
+          }
+        }
+      }
+    },
     "保持连接 · 随 uTerm 启动自动建立" : {
       "localizations" : {
         "ar" : {
@@ -143954,6 +144382,113 @@
         }
       }
     },
+    "关闭自动运行" : {
+      "comment" : "Bot 菜单",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "إيقاف التشغيل التلقائي"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Automatische Läufe ausschalten"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Turn Off Automatic Runs"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Desactivar ejecución automática"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Désactiver l’exécution automatique"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Disattiva esecuzione automatica"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "自動実行をオフにする"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "자동 실행 끄기"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Automatisch uitvoeren uitzetten"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wyłącz automatyczne działanie"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Desativar execução automática"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Выключить автозапуск"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Stäng av automatisk körning"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Otomatik çalışmayı kapat"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Вимкнути автозапуск"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tắt tự chạy"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "關閉自動執行"
+          }
+        }
+      }
+    },
     "关闭这个标签页？" : {
       "localizations" : {
         "ar" : {
@@ -156522,6 +157057,113 @@
         }
       }
     },
+    "到了定好的时间，自动运行" : {
+      "comment" : "Code 会话：没人说话，它自己开始的一轮",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "حان الوقت المحدد، يعمل تلقائيًا"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Geplante Zeit erreicht, läuft automatisch"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Scheduled time reached, running automatically"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Llegó la hora programada: ejecución automática"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Heure prévue atteinte, exécution automatique"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ora pianificata raggiunta: esecuzione automatica"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "予定の時刻になったため自動実行しています"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "예약된 시간이 되어 자동 실행"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Geplande tijd bereikt, wordt automatisch uitgevoerd"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nadeszła zaplanowana pora, działa automatycznie"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chegou o horário agendado: execução automática"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Наступило назначенное время: автозапуск"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Schemalagd tid nådd, körs automatiskt"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Planlanan zaman geldi, otomatik çalışıyor"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Настав запланований час: автозапуск"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Đã đến giờ hẹn, đang tự chạy"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "到了排定的時間，自動執行"
+          }
+        }
+      }
+    },
     "到时限也没有变化" : {
       "localizations" : {
         "ar" : {
@@ -163212,6 +163854,113 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "原始輸出"
+          }
+        }
+      }
+    },
+    "原来在终端里是「%@」，迁移后变成了「每次询问」，所以每一步都要你批准。" : {
+      "comment" : "Bot：从旧控制台迁来的；参数是审批方式",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "كان الوضع في الطرفية «%@»، وتغيّر عند النقل إلى «السؤال كل مرة»، لذلك تحتاج كل خطوة إلى موافقتك."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Im Terminal galt „%@“. Beim Umzug wurde daraus „Jedes Mal fragen“, deshalb braucht jeder Schritt deine Zustimmung."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "In the terminal this used “%@”. Moving it here changed that to “Ask every time”, so every step needs your approval."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "En el terminal usaba «%@». Al traerlo aquí pasó a «Preguntar siempre», así que cada paso necesita tu aprobación."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dans le terminal, le mode était « %@ ». Le transfert l’a changé en « Toujours demander » : chaque étape attend donc votre accord."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nel terminale era “%@”. Con il trasferimento è diventato “Chiedi ogni volta”, quindi ogni passaggio richiede la tua approvazione."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ターミナルでは「%@」でしたが、移行時に「毎回確認」に変わったため、すべての操作で承認が必要になっています。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "터미널에서는 ‘%@’였지만 옮기면서 ‘매번 묻기’로 바뀌어 모든 단계에 승인이 필요합니다."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "In de terminal was dit “%@”. Bij het overzetten werd het “Vraag elke keer”, dus elke stap vraagt je goedkeuring."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "W terminalu obowiązywał tryb „%@”. Po przeniesieniu zmienił się na „Pytaj za każdym razem”, więc każdy krok wymaga twojej zgody."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No terminal, o modo era “%@”. Na migração, passou para “Perguntar sempre”, por isso cada etapa precisa da sua aprovação."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "В терминале был режим «%@». При переносе он сменился на «Спрашивать каждый раз», поэтому каждый шаг ждёт вашего одобрения."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "I terminalen gällde ”%@”. Vid flytten blev det ”Fråga varje gång”, så varje steg behöver ditt godkännande."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Terminalde “%@” kullanılıyordu. Taşınınca “Her seferinde sor” oldu, bu yüzden her adım onayınızı gerektiriyor."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "У терміналі був режим «%@». Під час перенесення він змінився на «Питати щоразу», тому кожен крок чекає на ваше схвалення."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Trong terminal, chế độ là “%@”. Khi chuyển sang đây, nó thành “Hỏi mỗi lần”, nên mọi bước đều cần bạn phê duyệt."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "原本在終端機裡是「%@」，遷移後變成了「每次詢問」，所以每一步都要你批准。"
           }
         }
       }
@@ -175476,6 +176225,113 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "背景任務"
+          }
+        }
+      }
+    },
+    "后台任务做完了，接着做" : {
+      "comment" : "Code 会话：没人说话，它自己开始的一轮",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "انتهت المهمة في الخلفية، تتم المتابعة"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hintergrundaufgabe fertig, es geht weiter"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Background task finished, continuing"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tarea en segundo plano terminada, continúa"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tâche en arrière-plan terminée, on continue"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Attività in background terminata, si continua"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "バックグラウンドタスクが完了したため続行します"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "백그라운드 작업이 끝나 계속 진행"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Achtergrondtaak klaar, gaat verder"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zadanie w tle zakończone, praca trwa dalej"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tarefa em segundo plano concluída, continuando"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Фоновая задача завершена, работа продолжается"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bakgrundsuppgiften är klar, fortsätter"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Arka plan görevi bitti, devam ediliyor"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Фонове завдання завершено, робота триває"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tác vụ nền đã xong, đang tiếp tục"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "背景任務完成了，繼續進行"
           }
         }
       }
@@ -193195,6 +194051,113 @@
         }
       }
     },
+    "在等 %lld 个后台任务，做完会接着做" : {
+      "comment" : "Code 会话、bot 的状态",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يتابع عند انتهاء المهام في الخلفية: %lld"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Geht weiter nach Hintergrundaufgaben: %lld"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Continues when background tasks finish: %lld"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Continúa al terminar las tareas en segundo plano: %lld"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Reprend après les tâches en arrière-plan : %lld"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Continua al termine delle attività in background: %lld"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "バックグラウンドタスク %lld 件の完了後に続行します"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "백그라운드 작업 %lld개가 끝나면 계속 진행"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gaat verder na achtergrondtaken: %lld"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ruszy dalej po zadaniach w tle: %lld"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Continua após as tarefas em segundo plano: %lld"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Продолжит после фоновых задач: %lld"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fortsätter efter bakgrundsuppgifter: %lld"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Arka plan görevleri bitince devam eder: %lld"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Продовжить після фонових завдань: %lld"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sẽ tiếp tục khi xong tác vụ nền: %lld"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在等 %lld 個背景任務，完成後會繼續"
+          }
+        }
+      }
+    },
     "在系统设置里打开「uTerm 远程控制」，再回到这里。" : {
       "localizations" : {
         "ar" : {
@@ -203459,6 +204422,113 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "它的密鑰和憑證會一併從鑰匙圈中刪除。"
+          }
+        }
+      }
+    },
+    "它自己定了时间或循环时，到点就开始，不用你说话，会用掉额度。没人说话时最多连着运行 20 轮。退出 uTerm 后也会运行；重启电脑后要打开 uTerm。" : {
+      "comment" : "Bot 编辑面板：自动运行的说明",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "عندما يحدد لنفسه وقتًا أو تكرارًا، يبدأ في موعده دون رسالة منك، ويستهلك ذلك من حصتك. يتوقف بعد 20 جولة متتالية دون رسالة. يعمل أيضًا بعد إنهاء uTerm؛ وبعد إعادة تشغيل الكمبيوتر، افتح uTerm."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wenn er sich eine Zeit oder Schleife einplant, startet er pünktlich ohne Nachricht von dir und verbraucht dabei dein Kontingent. Ohne Nachricht ist nach 20 Runden in Folge Schluss. Er läuft auch nach dem Beenden von uTerm; nach einem Neustart des Computers musst du uTerm öffnen."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "When it schedules a time or a loop, it starts on time without a message from you, and this uses your quota. It stops after 20 turns in a row without a message. It also runs after you quit uTerm; after restarting the computer, open uTerm."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Si programa una hora o un bucle, empieza a tiempo sin que escribas nada, y eso consume tu cuota. Sin mensajes, se detiene tras 20 turnos seguidos. También se ejecuta al salir de uTerm; tras reiniciar el ordenador, abre uTerm."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "S’il se programme une heure ou une boucle, il démarre à l’heure sans message de votre part, ce qui consomme votre quota. Sans message, il s’arrête après 20 tours d’affilée. Il continue après la fermeture de uTerm ; après un redémarrage de l’ordinateur, ouvrez uTerm."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Se pianifica un orario o un ciclo, parte all’ora stabilita senza un tuo messaggio e consuma la tua quota. Senza messaggi si ferma dopo 20 turni di fila. Funziona anche dopo aver chiuso uTerm; dopo il riavvio del computer, apri uTerm."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "自分で時刻や繰り返しを設定した場合、メッセージがなくても時間になると始まり、利用枠を消費します。メッセージなしで続けて実行するのは最大 20 回です。uTerm を終了しても実行されますが、コンピュータの再起動後は uTerm を開いてください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "스스로 시간이나 반복을 정하면 메시지 없이도 제시간에 시작하며 한도를 사용합니다. 메시지가 없으면 최대 20번까지만 연속 실행합니다. uTerm을 종료해도 실행되며, 컴퓨터를 재시동한 뒤에는 uTerm을 열어야 합니다."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Als hij zelf een tijd of herhaling plant, begint hij op tijd zonder bericht van jou. Dat kost quotum. Zonder bericht stopt hij na 20 beurten achter elkaar. Hij werkt ook nadat je uTerm afsluit; open uTerm na een herstart van de computer."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gdy sam zaplanuje porę lub pętlę, zaczyna na czas bez twojej wiadomości i zużywa twój limit. Bez wiadomości zatrzymuje się po 20 turach z rzędu. Działa też po zamknięciu uTerm; po ponownym uruchomieniu komputera otwórz uTerm."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Quando agenda um horário ou um ciclo, ele começa na hora sem mensagem sua, e isso consome sua cota. Sem mensagens, para após 20 rodadas seguidas. Também funciona depois de encerrar o uTerm; após reiniciar o computador, abra o uTerm."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Если он сам назначил время или цикл, то начнёт вовремя без вашего сообщения и израсходует часть лимита. Без сообщений остановится после 20 ходов подряд. Работает и после выхода из uTerm; после перезагрузки компьютера откройте uTerm."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "När den själv har planerat en tid eller en loop börjar den i tid utan meddelande från dig, och det förbrukar din kvot. Utan meddelanden stannar den efter 20 omgångar i rad. Den körs även efter att du avslutat uTerm; öppna uTerm när datorn har startats om."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kendine bir saat veya döngü planladığında siz yazmadan zamanında başlar ve kotanızı kullanır. Mesaj gelmezse art arda 20 turdan sonra durur. uTerm’den çıktıktan sonra da çalışır; bilgisayarı yeniden başlattıktan sonra uTerm’i açın."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Якщо він сам призначив час або цикл, то почне вчасно без вашого повідомлення й витратить частину ліміту. Без повідомлень зупиниться після 20 ходів поспіль. Працює і після виходу з uTerm; після перезавантаження комп’ютера відкрийте uTerm."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Khi tự hẹn giờ hoặc lặp lại, nó sẽ bắt đầu đúng giờ mà không cần bạn nhắn, và việc này tốn hạn mức. Nếu không có tin nhắn, nó dừng sau 20 lượt liên tiếp. Nó vẫn chạy sau khi bạn thoát uTerm; sau khi khởi động lại máy tính, hãy mở uTerm."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "它自己排定時間或循環時，到點就開始，不用你說話，會用掉額度。沒人說話時最多連續執行 20 輪。結束 uTerm 後也會執行；重新啟動電腦後要打開 uTerm。"
           }
         }
       }
@@ -244103,6 +245173,113 @@
         }
       }
     },
+    "开启自动运行" : {
+      "comment" : "Bot 菜单",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تفعيل التشغيل التلقائي"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Automatische Läufe einschalten"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Turn On Automatic Runs"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Activar ejecución automática"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Activer l’exécution automatique"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Attiva esecuzione automatica"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "自動実行をオンにする"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "자동 실행 켜기"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Automatisch uitvoeren aanzetten"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Włącz automatyczne działanie"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ativar execução automática"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Включить автозапуск"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Slå på automatisk körning"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Otomatik çalışmayı aç"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Увімкнути автозапуск"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bật tự chạy"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "開啟自動執行"
+          }
+        }
+      }
+    },
     "开场白" : {
       "localizations" : {
         "ar" : {
@@ -251535,6 +252712,113 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "恢復上次的分頁與分割畫面版面"
+          }
+        }
+      }
+    },
+    "恢复为「%@」" : {
+      "comment" : "Bot：恢复原来的审批方式；参数是审批方式",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "استعادة «%@»"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "„%@“ wiederherstellen"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Restore “%@”"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Restaurar «%@»"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Rétablir « %@ »"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ripristina “%@”"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "「%@」に戻す"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "‘%@’(으)로 복원"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%@” herstellen"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Przywróć „%@”"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Restaurar “%@”"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Вернуть «%@»"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Återställ ”%@”"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%@” ayarına dön"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Повернути «%@»"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Khôi phục “%@”"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "恢復為「%@」"
           }
         }
       }
@@ -347944,6 +349228,113 @@
         }
       }
     },
+    "没人说话时已经连着自动运行了 %lld 轮，先停下了。" : {
+      "comment" : "bot：到了自动运行的上限",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "توقف مؤقتًا لعدم وصول أي رسالة. الجولات التلقائية المتتالية: %lld."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pausiert, weil niemand geschrieben hat. Automatische Runden in Folge: %lld."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Paused because nobody has written for a while. Automatic turns in a row: %lld."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "En pausa porque nadie ha escrito. Turnos automáticos seguidos: %lld."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "En pause, faute de message. Tours automatiques d’affilée : %lld."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "In pausa perché nessuno ha scritto. Turni automatici di fila: %lld."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "メッセージがないまま %lld 回続けて自動実行したため、一時停止しました。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "메시지 없이 %lld번 연속 자동 실행되어 일시 정지했습니다."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gepauzeerd omdat niemand iets schreef. Automatische beurten achter elkaar: %lld."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wstrzymano, bo nikt nie pisał. Automatyczne tury z rzędu: %lld."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pausado porque ninguém escreveu. Rodadas automáticas seguidas: %lld."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Пауза: сообщений не было. Автоматических ходов подряд: %lld."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pausad eftersom ingen har skrivit. Automatiska omgångar i rad: %lld."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kimse yazmadığı için duraklatıldı. Art arda otomatik tur: %lld."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Пауза: повідомлень не було. Автоматичних ходів поспіль: %lld."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Đã tạm dừng vì không ai nhắn. Số lượt tự chạy liên tiếp: %lld."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "沒人說話時已經連續自動執行了 %lld 輪，先停下了。"
+          }
+        }
+      }
+    },
     "没在运行。消息会排着，启动后再交。" : {
       "comment" : "iOS：bot 停着时的提示",
       "localizations" : {
@@ -403842,6 +405233,327 @@
         }
       }
     },
+    "自动运行" : {
+      "comment" : "Bot 编辑面板：没人说话时，到了定好的时间自己开始",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "التشغيل التلقائي"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Automatische Läufe"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Automatic Runs"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ejecución automática"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Exécution automatique"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Esecuzione automatica"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "自動実行"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "자동 실행"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Automatisch uitvoeren"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Automatyczne działanie"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Execução automática"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Автозапуск"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Automatisk körning"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Otomatik çalışma"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Автозапуск"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tự chạy"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "自動執行"
+          }
+        }
+      }
+    },
+    "自动运行已开启，还没有定好的时间" : {
+      "comment" : "Bot 的状态：它自己没有安排定时",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "التشغيل التلقائي مفعّل، لا مواعيد"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Automatische Läufe an, nichts geplant"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Automatic runs on, nothing scheduled"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ejecución automática activada, nada programado"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Exécution automatique activée, rien de prévu"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Esecuzione automatica attiva, nulla in programma"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "自動実行オン、予定なし"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "자동 실행 켜짐, 예약 없음"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Automatisch uitvoeren aan, niets gepland"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Automatyczne działanie włączone, nic nie zaplanowano"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Execução automática ativada, nada agendado"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Автозапуск включён, ничего не назначено"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Automatisk körning på, inget planerat"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Otomatik çalışma açık, plan yok"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Автозапуск увімкнено, нічого не заплановано"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tự chạy đang bật, chưa có lịch"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "自動執行已開啟，還沒有排定時間"
+          }
+        }
+      }
+    },
+    "自动运行未开启。它定好的时间到了也不会自己开始，要你说话才做。" : {
+      "comment" : "Bot：从旧控制台迁来的",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "التشغيل التلقائي متوقف. حتى عند حلول الوقت المحدد لن يبدأ إلا إذا أرسلت رسالة."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Automatische Läufe sind aus. Auch zur geplanten Zeit startet er erst, wenn du schreibst."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Automatic runs are off. Even at a scheduled time, it won’t start until you send a message."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La ejecución automática está desactivada. Aunque llegue la hora programada, no empieza hasta que escribas."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "L’exécution automatique est désactivée. Même à l’heure prévue, il ne démarre que si vous écrivez."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "L’esecuzione automatica è disattivata. Anche all’ora pianificata non parte finché non scrivi."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "自動実行はオフです。予定の時刻になっても、メッセージを送るまで始まりません。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "자동 실행이 꺼져 있습니다. 예약된 시간이 되어도 메시지를 보내야 시작합니다."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Automatisch uitvoeren staat uit. Ook op de geplande tijd begint hij pas als je iets schrijft."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Automatyczne działanie jest wyłączone. Nawet o zaplanowanej porze nie zacznie, dopóki nie napiszesz."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A execução automática está desativada. Mesmo no horário agendado, ele só começa quando você escreve."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Автозапуск выключен. Даже в назначенное время он не начнёт, пока вы не напишете."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Automatisk körning är av. Inte ens på planerad tid börjar den förrän du skriver."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Otomatik çalışma kapalı. Planlanan zaman gelse de siz yazmadan başlamaz."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Автозапуск вимкнено. Навіть у запланований час він не почне, доки ви не напишете."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tự chạy đang tắt. Dù đến giờ hẹn, nó chỉ bắt đầu khi bạn nhắn."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "自動執行未開啟。排定的時間到了也不會自己開始，要你說話才會做。"
+          }
+        }
+      }
+    },
     "自定义地址不可用（%@），已改用%@" : {
       "localizations" : {
         "ar" : {
@@ -439718,6 +441430,113 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "此地區的 uTerm 不提供 VPN 功能"
+          }
+        }
+      }
+    },
+    "这个工具没有定时和循环，不会自动运行。" : {
+      "comment" : "Bot 编辑面板：Codex、Antigravity",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "لا تدعم هذه الأداة المواعيد أو التكرار، لذلك لن تعمل تلقائيًا."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dieses Tool kennt keine Zeitpläne oder Schleifen und läuft daher nicht automatisch."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This tool has no schedules or loops, so it won’t run automatically."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Esta herramienta no tiene programación ni bucles, así que no se ejecuta automáticamente."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cet outil n’a ni programmation ni boucle : il ne s’exécute pas automatiquement."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Questo strumento non ha pianificazioni né cicli, quindi non si avvia automaticamente."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このツールには予定や繰り返しの機能がないため、自動では実行されません。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 도구에는 예약이나 반복 기능이 없어 자동으로 실행되지 않습니다."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Deze tool heeft geen planning of herhaling en wordt dus niet automatisch uitgevoerd."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "To narzędzie nie ma harmonogramów ani pętli, więc nie działa automatycznie."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Esta ferramenta não tem agendamento nem ciclos, por isso não é executada automaticamente."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "У этого инструмента нет расписаний и циклов, поэтому автозапуска не будет."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Verktyget har inga scheman eller loopar och körs därför inte automatiskt."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bu araçta zamanlama veya döngü yok, bu yüzden otomatik çalışmaz."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Цей інструмент не має розкладів і циклів, тому автозапуску не буде."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Công cụ này không có hẹn giờ hay lặp lại nên sẽ không tự chạy."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "這個工具沒有定時和循環，不會自動執行。"
           }
         }
       }
@@ -485279,6 +487098,113 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "錯誤輸出"
+          }
+        }
+      }
+    },
+    "错过了定在 %@ 的自动运行，那时它没有在运行。需要的话跟它说一声。" : {
+      "comment" : "Bot 聊天里的系统提示；参数是时间",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "فات موعد التشغيل التلقائي المحدد في %@ لأنه لم يكن يعمل وقتها. إن كنت لا تزال بحاجة إليه، أرسل رسالة."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Der für %@ geplante automatische Lauf ist ausgefallen, weil er da nicht aktiv war. Schreib ihm, falls du ihn noch brauchst."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Missed the automatic run scheduled for %@ because it wasn’t running then. If you still need it, send a message."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Se perdió la ejecución automática programada para %@ porque no estaba activo. Si aún la necesitas, escríbele."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "L’exécution automatique prévue le %@ n’a pas eu lieu, car il n’était pas actif. Si besoin, envoyez-lui un message."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "L’esecuzione automatica prevista per %@ è saltata perché non era attivo. Se serve ancora, scrivigli."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ に予定していた自動実行は、その時点で動作していなかったため行われませんでした。必要ならメッセージを送ってください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@에 예약된 자동 실행을 놓쳤습니다. 그때 실행 중이 아니었습니다. 필요하면 메시지를 보내세요."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "De automatische uitvoering van %@ is gemist, omdat hij toen niet actief was. Stuur een bericht als je die nog nodig hebt."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Automatyczne uruchomienie zaplanowane na %@ nie odbyło się, bo bot wtedy nie działał. Jeśli nadal jest potrzebne, napisz do niego."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A execução automática agendada para %@ não ocorreu porque ele não estava ativo. Se ainda precisar, envie uma mensagem."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Автозапуск, назначенный на %@, пропущен: в это время он не работал. Если он ещё нужен, напишите ему."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Den automatiska körningen %@ missades eftersom den inte var igång då. Skriv till den om du fortfarande behöver den."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ için planlanan otomatik çalışma kaçırıldı, çünkü o sırada çalışmıyordu. Hâlâ gerekiyorsa mesaj gönderin."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Автозапуск, запланований на %@, пропущено: у цей час він не працював. Якщо він ще потрібен, напишіть йому."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Đã lỡ lần tự chạy hẹn lúc %@ vì khi đó nó không hoạt động. Nếu vẫn cần, hãy nhắn cho nó."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "錯過了排在 %@ 的自動執行，那時它沒有在執行。需要的話跟它說一聲。"
           }
         }
       }

@@ -133,4 +133,40 @@ final class BotLiveTests: XCTestCase {
         try await Task.sleep(for: .seconds(1))
         try? FileManager.default.removeItem(at: BotRuntime.Environment.live.attachments(id).deletingLastPathComponent())
     }
+
+    /// 后台任务做完了自己接着；定的时间写得出来；`agentd` 重启后不说话就恢复。
+    func testGoesOnAlone() async throws {
+        let shell = RemoteMacFileProvider.localShellAgent()
+        let directory = try await shell.exec("cd \"$(mktemp -d /tmp/uterm-bot-live.XXXXXX)\" && pwd -P").trimmingCharacters(in: .whitespacesAndNewlines)
+        let runtime = try await launch()
+        let bot = BotProfile(name: "自己跑", directory: directory, model: "haiku", approvalMode: .auto)
+        runtime.store.upsert(bot)
+        runtime.startAll()
+        let driver = try XCTUnwrap(runtime.driver(for: bot.id))
+        _ = try await ask(driver, "用 Bash 工具（run_in_background: true）运行 sleep 8，然后立刻结束这一轮，不要等它，只回复：等着。它做完之后只回复：醒了")
+        await waitFor("在等后台任务") { (driver.session?.auto?.background ?? 0) > 0 || driver.session?.turns.last?.origin == .background }
+        await waitFor("自己接着", within: 60) { driver.session?.turns.last?.origin == .background && !driver.isWorking }
+        XCTAssertTrue(driver.hub.items.contains { $0.text == AgentSessionText.notice(.background) })
+
+        _ = try await ask(driver, "用 CronCreate 定一个每天 03:17 的任务，提示词是「只回复：早」。定好只回复：好")
+        await waitFor("下次") { driver.session?.auto?.nextRunAt != nil }
+        let next = try XCTUnwrap(driver.session?.auto?.nextRunAt)
+        XCTAssertEqual(Calendar.current.component(.hour, from: next), 3)
+        print("BOT-LIVE \(BotCopy.auto(try XCTUnwrap(runtime.store.profile(bot.id)), driver.session?.auto))")
+
+        // 像重启过电脑：`agentd` 没了，App 也从头来。
+        driver.hub.saveNow()
+        await agentd.stop()
+        agentd = try await IsolatedAgentd.start()
+        let again = try await launch()
+        let restored = try XCTUnwrap(again.driver(for: bot.id))
+        await waitFor("不说话就恢复", within: 30) { restored.session?.auto?.nextRunAt == next }
+        XCTAssertEqual(restored.session?.turns.count, 0, "没有花额度")
+        again.setRunsAlone(false, for: bot.id)
+        await waitFor("关掉", within: 10) { restored.session?.auto?.isEnabled == false }
+        XCTAssertNil(restored.session?.auto?.nextRunAt)
+        again.remove(bot.id)
+        try await Task.sleep(for: .seconds(1))
+        try? FileManager.default.removeItem(at: BotRuntime.Environment.live.attachments(bot.id).deletingLastPathComponent())
+    }
 }

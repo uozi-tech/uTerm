@@ -46,6 +46,8 @@ final class FakeAgentd {
     /// 它手上已有的会话（`session.list` / `session.get` 答的）。
     var states: [[String: Any]] = []
     var models: [[String: Any]] = []
+    /// `approval.defaults` 怎么答；nil = 说不出来。
+    var approvalDefault: String?
     private var opened = 0
     /// 收到的附件：编号 → 内容、名字。
     private(set) var files: [String: Data] = [:]
@@ -70,6 +72,8 @@ final class FakeAgentd {
             onRetire(self)
         case "models.list":
             send("response", requestID: id, data: ["models": models])
+        case "approval.defaults":
+            send("response", requestID: id, data: ["approvalMode": approvalDefault ?? "", "source": approvalDefault == nil ? "unknown" : "builtin"])
         case "session.new", "session.resume":
             opened += 1
             send("response", session: "s\(opened)", requestID: id)

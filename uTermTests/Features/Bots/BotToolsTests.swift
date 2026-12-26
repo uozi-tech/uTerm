@@ -18,10 +18,13 @@ final class BotToolsTests: XCTestCase {
                 XCTAssertFalse(failure.localizedDescription.contains("unknown tool"), name)
             }
         }
-        let session = BotTools.session(for: UUID())
-        XCTAssertEqual(session.parameters(for: .claude)["onlyHostMcpServers"] as? Bool, true)
-        XCTAssertNil(session.parameters(for: .codex)["onlyHostMcpServers"], "Codex 没有这个开关")
-        XCTAssertEqual(AgentdBotSession.botID(ofTag: session.parameters(for: .codex)["tag"] as? String), session.botID)
+        let session = BotTools.session(for: BotProfile(name: "a", directory: "/a"))
+        XCTAssertEqual(session.parameters(for: .claude, capabilities: ["autoRun"])["onlyHostMcpServers"] as? Bool, true)
+        XCTAssertNil(session.parameters(for: .codex, capabilities: ["autoRun"])["onlyHostMcpServers"], "Codex 没有这个开关")
+        XCTAssertEqual(session.parameters(for: .claude, capabilities: ["autoRun"])["autoRun"] as? Bool, true)
+        XCTAssertNil(session.parameters(for: .codex, capabilities: ["autoRun"])["autoRun"], "只有 Claude Code 有")
+        XCTAssertNil(session.parameters(for: .claude, capabilities: [])["autoRun"], "旧的 agentd 不认")
+        XCTAssertEqual(AgentdBotSession.botID(ofTag: session.parameters(for: .codex, capabilities: ["autoRun"])["tag"] as? String), session.botID)
         XCTAssertNil(AgentdBotSession.botID(ofTag: "other:1"))
     }
 

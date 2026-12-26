@@ -16,6 +16,10 @@ nonisolated enum AgentdWire {
     /// Antigravity 也能用 App 的工具、派任务、接任务。
     static let turnOptionsCapability = "turnOptions"
     static let antigravityToolsCapability = "antigravityTools"
+    /// Claude 会话能自己接着做（`AgentdAuto`）。
+    static let autoRunCapability = "autoRun"
+    /// 说得出编码工具在终端里默认用哪种审批方式。
+    static let approvalDefaultsCapability = "approvalDefaults"
     /// 一行最多多大。快照带着整轮的工具输出。
     static let maxLineBytes = 64 * 1024 * 1024
 
@@ -53,8 +57,9 @@ nonisolated enum AgentdWire {
         case rejected(requestID: String, code: String, message: String)
         /// 编码工具自己的会话 ID（用来续接）。
         case opened(nativeSessionID: String)
-        /// 开始了一轮：别的连接发的，或者 `agentd` 自己开的（`isReport`：任务的结果送回来）。
-        case started(prompt: String, isReport: Bool, files: [AgentdAttachment] = [])
+        case autoChanged(AgentdAuto)
+        /// 开始了一轮：别的连接发的，或者没人说话自己开始的（`origin`）。
+        case started(prompt: String, origin: AgentdAuto.Origin? = nil, files: [AgentdAttachment] = [])
         /// 排着的消息，总是完整的一份。
         case queueChanged([AgentdUserMessage])
         /// 一句话加进了正在做的这一轮。
@@ -85,6 +90,8 @@ nonisolated enum AgentdWire {
         var startedSessions: [String] = []
         /// `attachment.add`。
         var attachment: AgentdAttachment?
+        /// `approval.defaults`。
+        var approvalMode: AgentdApprovalMode?
     }
 
     /// 一条请求（不带换行）。
@@ -127,6 +134,7 @@ nonisolated enum AgentdWire {
                 reply.models = (data["models"] as? [[String: Any]] ?? []).compactMap(AgentdModel.init(json:))
                 reply.startedSessions = data["startedSessions"] as? [String] ?? []
                 reply.attachment = AgentdAttachment(json: data)
+                reply.approvalMode = (data["approvalMode"] as? String).flatMap(AgentdApprovalMode.init(rawValue:))
                 return .response(requestID: requestID, reply)
             case "error":
                 return .rejected(requestID: requestID, code: data["code"] as? String ?? "",
@@ -134,6 +142,8 @@ nonisolated enum AgentdWire {
             case "session.opened":
                 guard let native = data["nativeSessionId"] as? String, !native.isEmpty else { return nil }
                 return .opened(nativeSessionID: native)
+            case "session.auto":
+                return AgentdAuto(json: data).map(Event.autoChanged)
             case "session.added":
                 return AgentdSessionState(json: data).map(Event.sessionAdded)
             case "session.closed":
@@ -141,7 +151,7 @@ nonisolated enum AgentdWire {
             case "task.updated":
                 return AgentdTask(json: data).map(Event.taskUpdated)
             case "turn.started":
-                return .started(prompt: data["prompt"] as? String ?? "", isReport: data["origin"] as? String == "tasks",
+                return .started(prompt: data["prompt"] as? String ?? "", origin: (data["origin"] as? String).flatMap(AgentdAuto.Origin.init(rawValue:)),
                                 files: AgentdAttachment.list(data["attachments"]))
             case "queue.updated":
                 return .queueChanged(AgentdUserMessage.list(data["queue"]))
@@ -172,7 +182,7 @@ nonisolated struct AgentdSessionState: Equatable, Sendable {
         var id: String
         /// nil = 还在跑。
         var result: AgentdTurnResult?
-        var isReport: Bool
+        var origin: AgentdAuto.Origin?
         var approvals: [AgentdApproval]
         var hostCalls: [AgentdHostCall]
         /// 只有 `session.get` 给。
@@ -194,6 +204,7 @@ nonisolated struct AgentdSessionState: Equatable, Sendable {
     /// 开会话时起的名字，原样带回（bot 的会话，见 `AgentdBotSession`）。
     var tag: String?
     var queue: [AgentdUserMessage] = []
+    var auto: AgentdAuto?
 
     init?(json: [String: Any]) {
         guard let id = json["sessionId"] as? String, let directory = json["directory"] as? String,
@@ -209,6 +220,7 @@ nonisolated struct AgentdSessionState: Equatable, Sendable {
         task = (json["task"] as? [String: Any]).flatMap(AgentdTask.init(json:))
         tag = json["tag"] as? String
         queue = AgentdUserMessage.list(json["queue"])
+        auto = AgentdAuto(json: json["auto"] as? [String: Any])
         turn = (json["turn"] as? [String: Any]).flatMap(Turn.init(json:))
         earlierTurns = (json["earlierTurns"] as? [[String: Any]] ?? []).compactMap(Turn.init(json:))
     }
@@ -217,7 +229,7 @@ nonisolated struct AgentdSessionState: Equatable, Sendable {
 nonisolated extension AgentdSessionState.Turn {
     init?(json: [String: Any]) {
         guard let id = json["turnId"] as? String else { return nil }
-        self.init(id: id, result: AgentdTurnResult(json: json), isReport: json["origin"] as? String == "tasks",
+        self.init(id: id, result: AgentdTurnResult(json: json), origin: (json["origin"] as? String).flatMap(AgentdAuto.Origin.init(rawValue:)),
                   approvals: (json["approvals"] as? [[String: Any]] ?? []).compactMap(AgentdApproval.init(json:)),
                   hostCalls: (json["hostCalls"] as? [[String: Any]] ?? []).compactMap(AgentdHostCall.init(json:)),
                   prompt: json["prompt"] as? String,
@@ -248,6 +260,8 @@ nonisolated struct AgentdBotSession: Equatable, Sendable {
     var instructions: String
     /// `hostTools` 那一段（JSON 对象）。
     var tools: Data
+    /// 到了定好的时间自己开始（`AgentdAuto`）。
+    var runsAlone = false
 
     private static let tagPrefix = "uterm-bot:"
 
@@ -257,10 +271,11 @@ nonisolated struct AgentdBotSession: Equatable, Sendable {
     }
 
     /// 开会话的请求里多出来的几个参数。Claude 不加载用户自己的 MCP 服务器：长期驻留的会话每一轮都背着它们的全部定义。
-    func parameters(for tool: AgentHistoryTool) -> [String: Any] {
+    func parameters(for tool: AgentHistoryTool, capabilities: Set<String>) -> [String: Any] {
         var parameters: [String: Any] = ["tag": Self.tagPrefix + botID.uuidString.lowercased(), "instructions": instructions,
                                          "hostTools": (try? JSONSerialization.jsonObject(with: tools)) ?? [:]]
         if tool == .claude { parameters["onlyHostMcpServers"] = true }
+        if runsAlone, tool == .claude, capabilities.contains(AgentdWire.autoRunCapability) { parameters["autoRun"] = true }
         return parameters
     }
 }

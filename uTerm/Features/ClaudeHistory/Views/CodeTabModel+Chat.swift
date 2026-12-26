@@ -155,6 +155,7 @@ extension CodeTabModel {
         guard canChat(with: tool), let agentd else { return nil }
         chooseNewSessionDirectory(directory)
         let chat = agentd.makeSession(tool: tool, directory: directory)
+        chatHost?.applyStartingApproval(to: chat)
         selectChat(chat.id)
         return chat
     }

@@ -30,6 +30,27 @@ enum BotCopy {
         }
     }
 
+    static func missedRun(_ date: Date) -> String {
+        String(localized: "错过了定在 \(date.formatted(date: .abbreviated, time: .shortened)) 的自动运行，那时它没有在运行。需要的话跟它说一声。", comment: "Bot 聊天里的系统提示；参数是时间")
+    }
+
+    /// 没人说话时会怎样，写在名字下面。
+    static func auto(_ profile: BotProfile, _ auto: AgentdAuto?) -> String {
+        if let auto, auto.background > 0 { return AgentSessionText.waitingForBackground(auto.background) }
+        guard profile.canRunAlone, profile.runsAlone == true, auto?.isPaused != true else { return AgentSessionText.neverRuns }
+        return auto?.nextRunAt.map(AgentSessionText.nextRun)
+            ?? String(localized: "自动运行已开启，还没有定好的时间", comment: "Bot 的状态：它自己没有安排定时")
+    }
+
+    static var runsAloneHint: String {
+        String(localized: "它自己定了时间或循环时，到点就开始，不用你说话，会用掉额度。没人说话时最多连着运行 20 轮。退出 uTerm 后也会运行；重启电脑后要打开 uTerm。",
+               comment: "Bot 编辑面板：自动运行的说明")
+    }
+
+    static var cannotRunAlone: String {
+        String(localized: "这个工具没有定时和循环，不会自动运行。", comment: "Bot 编辑面板：Codex、Antigravity")
+    }
+
     static var cannotChangeTool: String {
         String(localized: "正在做事或等你批准时不能换工具", comment: "Bot 编辑面板")
     }

@@ -68,7 +68,7 @@ final class AgentdSessionFeed: AgentTranscriptChatFeed {
         }
         var items = placing(session.earlier)
         for turn in session.turns {
-            items.append(turn.isReport ? AgentdReport.notice(id: turn.id) : AgentTranscriptItem(id: turn.id, kind: .userText(turn.prompt)))
+            items.append(turn.origin.map { AgentdReport.notice(id: turn.id, text: AgentSessionText.notice($0)) } ?? AgentTranscriptItem(id: turn.id, kind: .userText(turn.prompt)))
             if !turn.files.isEmpty { items.append(Self.item(.files(turn.id))) }
             items += Self.adding(turn.steered, to: turn.transcript, placing(turn.transcript.items))
             if let note = turn.note { items.append(AgentTranscriptItem(id: turn.id + ".note", kind: .status(note))) }
@@ -138,7 +138,7 @@ final class AgentdSessionFeed: AgentTranscriptChatFeed {
     func itemsWillChange() {
         guard let last = session.turns.last, last.id != lastTurnID else { return }
         lastTurnID = last.id
-        guard !last.isReport else { return }
+        guard last.origin == nil else { return }
         followsTail = true
         guard hasNewBelow else { return }
         Task { @MainActor [weak self] in

@@ -77,6 +77,8 @@ nonisolated enum DefaultsKey {
     static let codeNewSessionTool = "code.newSessionTool"
     /// macOS：在 Code 里经 `agentd` 跑过的会话 ID（`AgentChatLedger`）。只存本机，不存标题与内容。
     static let codeChatSessions = "code.chatSessions"
+    /// Code 里各个项目上次选的审批方式（`AgentApprovalChoices`）。只存本机。
+    static let codeApprovalChoices = "code.approvalChoices"
     /// iOS 键盘条面板里的启动命令 / 提示词 / 斜杠命令（`TerminalPhrases` 的 JSON，空串 = 默认值）。
     static let terminalKeyBarPhrases = "terminalKeyBar.phrases"
 

@@ -66,8 +66,10 @@ final class BotMigrationTests: XCTestCase {
         BotMigration.run(store: store, base: base)
 
         let bot = try XCTUnwrap(store.profiles.first)
-        XCTAssertEqual(bot, BotProfile(id: id, name: "triage", directory: "/srv/shop", startPrompt: "/triage", tool: .claude, model: "opus",
-                                       approvalMode: .ask, sessionID: "current"), "编号不变：手机上还是同一个；接着最后那个会话")
+        var expected = BotProfile(id: id, name: "triage", directory: "/srv/shop", startPrompt: "/triage", tool: .claude, model: "opus",
+                                  approvalMode: .ask, sessionID: "current")
+        (expected.runsAlone, expected.approvalSource) = (nil, .console)
+        XCTAssertEqual(bot, expected, "编号不变：手机上还是同一个；接着最后那个会话；要不要自动运行还没决定，审批方式照原来的")
         let archive = migrated.load()
         XCTAssertEqual(archive.items.map(\.text), ["看看这张图", "两项", "x", "还没交"])
         XCTAssertEqual(try Data(contentsOf: migrated.url(for: try XCTUnwrap(archive.items[0].attachments.first))), Data([1, 2, 3]))

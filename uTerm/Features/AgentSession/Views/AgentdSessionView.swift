@@ -21,7 +21,10 @@ struct AgentdSessionView: View {
                 if case .ended(let reason?) = session.phase { disconnectedBanner(reason) }
             }
             conversation
-            if !isReadOnly { composer }
+            if !isReadOnly {
+                backgroundNote
+                composer
+            }
         }
         .modifier(AgentdVisibility(id: session.id, isReadOnly: isReadOnly))
     }
@@ -109,11 +112,21 @@ struct AgentdSessionView: View {
         .overlay(alignment: .bottom) { Rectangle().fill(UD.border).frame(height: 1) }
     }
 
+    /// 停下来了，但它自己起的后台任务还在跑。
+    @ViewBuilder private var backgroundNote: some View {
+        if let count = session.auto?.background, count > 0, !session.isBusy {
+            Label(AgentSessionText.waitingForBackground(count), systemImage: "clock")
+                .font(.system(size: 11.5)).foregroundStyle(UD.text3)
+                .padding(.bottom, 6)
+        }
+    }
+
     private var composer: some View {
         @Bindable var session = session
         return AgentdComposer(tool: session.tool, code: code, text: $session.draft, files: $session.draftFiles, problem: $session.problem, options: $session.options,
                               isTask: session.task != nil,
                               canSend: session.canSend, canStop: session.phase == .running,
+                              onApproval: { code.chatHost?.choseApproval($0, in: session) },
                               onSend: { session.sendDraft() },
                               onStop: { session.cancel() })
     }
@@ -127,6 +140,7 @@ struct AgentRecordComposer: View {
 
     @State private var draft = ""
     @State private var files: [AgentdDraftFile] = []
+    @State private var hasChosenApproval = false
     @State private var problem: String?
     @State private var options = AgentdTurnOptions()
     /// 正在发的那一句是哪份记录的；换了记录就不等它了。
@@ -134,7 +148,13 @@ struct AgentRecordComposer: View {
 
     var body: some View {
         AgentdComposer(tool: file.tool, code: code, text: $draft, files: $files, problem: $problem, options: $options,
-                       canSend: sendingPath == nil, canStop: false, onSend: send, onStop: {})
+                       canSend: sendingPath == nil, canStop: false, onApproval: rememberApproval, onSend: send, onStop: {})
+            .task(id: file.path) {
+                hasChosenApproval = false
+                guard let host = code.chatHost, let directory = code.history?.resumeDirectory(for: file) else { return }
+                let mode = await host.startingApproval(for: file.tool, in: directory)
+                if !Task.isCancelled, !hasChosenApproval { options.approvalMode = mode }
+            }
             .onChange(of: file.path) {
                 draft = ""
                 files = []
@@ -142,6 +162,12 @@ struct AgentRecordComposer: View {
                 options = AgentdTurnOptions()
                 sendingPath = nil
             }
+    }
+
+    private func rememberApproval(_ mode: AgentdApprovalMode) {
+        hasChosenApproval = true
+        guard let directory = code.history?.resumeDirectory(for: file) else { return }
+        code.chatHost?.rememberApproval(mode, for: file.tool, in: directory)
     }
 
     private func send() {
@@ -169,6 +195,8 @@ struct AgentdComposer: View {
     var isTask = false
     let canSend: Bool
     let canStop: Bool
+    /// 用户换了审批方式。
+    var onApproval: (AgentdApprovalMode) -> Void = { _ in }
     let onSend: () -> Void
     let onStop: () -> Void
     @FocusState private var isFocused: Bool
@@ -294,6 +322,7 @@ struct AgentdComposer: View {
             UDMenu(width: 200, items: tool.approvalModes.map { item in
                 UDMenuItem(key: item.rawValue, label: AgentSessionText.name(item), active: options.approvalMode == item) {
                     options.approvalMode = item
+                    onApproval(item)
                 }
             } + planItems)
         }
