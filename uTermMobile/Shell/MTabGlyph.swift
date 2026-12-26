@@ -1,10 +1,12 @@
 import SwiftUI
 import UIKit
 
-/// 底部标签栏的图标（侧栏用实心的，见 `MSidebarGlyph`）：整排同样粗细的线条，画成定了大小的模板图。
+/// 底部标签栏的图标：首页、命令、设置是实心的，Code 是线条的 `>_`（2026-12-26 用户定），选没选中只靠颜色和底色区分。
+/// 画成定了大小的模板图。
 ///
-/// 不直接给系统符号图：系统会按标签栏自己的字号重画（写在符号上的字号不管用）、再换成实心的那一款，放在底部显得太大
-///（2026-12-22 用户报），竖在 Duo 状态栏那一列里更挤（2026-12-20）。首页和 Code 是自己画的；命令、设置用系统符号的线条款。
+/// 不直接给系统符号图：系统会按标签栏自己的字号重画（写在符号上的字号不管用），放在底部显得太大
+///（2026-12-22 用户报），竖在 Duo 状态栏那一列里更挤（2026-12-20）。命令、设置用系统符号的实心款；首页（里面的横线镂空）
+/// 和 Code 自己画。
 @MainActor
 enum MTabGlyph {
     /// 系统符号那两个的字号，和状态栏里的时间差不多。
@@ -14,22 +16,46 @@ enum MTabGlyph {
 
     static func image(for tab: MTab) -> UIImage {
         if let cached = cache[tab] { return cached }
-        let image = UIGraphicsImageRenderer(size: canvas).image { context in
-            UIColor.black.set()
+        let image = render { context in
             switch tab {
-            case .home:
-                stroke(home, width: 1.9, side: 20, in: context.cgContext)
-                stroke(homeLine, width: 1.9, side: 20, in: context.cgContext)
-            case .code: stroke(prompt, width: 2.6, side: 20.5, in: context.cgContext)
-            case .commands: draw(symbol: "bolt")
-            case .settings: draw(symbol: "gearshape")
+            case .home: drawHome(in: context)
+            case .code: drawPrompt(in: context)
+            case .commands: draw(symbol: "bolt.fill")
+            case .settings: draw(symbol: "gearshape.fill")
             }
-        }.withRenderingMode(.alwaysTemplate)
+        }
         cache[tab] = image
         return image
     }
 
     private static var cache: [MTab: UIImage] = [:]
+
+    /// 在画布上画一张模板图。
+    fileprivate static func render(_ draw: (CGContext) -> Void) -> UIImage {
+        UIGraphicsImageRenderer(size: canvas).image { context in
+            UIColor.black.set()
+            draw(context.cgContext)
+        }.withRenderingMode(.alwaysTemplate)
+    }
+
+    private static func drawHome(in context: CGContext) {
+        inGrid(side: 20, context) {
+            context.setLineWidth(1.9)
+            context.addPath(home)
+            context.drawPath(using: .fillStroke)
+            context.setBlendMode(.clear)
+            context.addPath(homeLine)
+            context.strokePath()
+        }
+    }
+
+    private static func drawPrompt(in context: CGContext) {
+        inGrid(side: 20.5, context) {
+            context.setLineWidth(2.6)
+            context.addPath(prompt)
+            context.strokePath()
+        }
+    }
 
     /// 系统符号居中画在画布上。`solid`：符号里半透明的那几层（笔记本、显示器的屏幕）也涂实。
     fileprivate static func draw(symbol name: String, pointSize: CGFloat = symbolPointSize, solid: Bool = false) {
@@ -39,15 +65,6 @@ enum MTabGlyph {
         let origin = CGPoint(x: (canvas.width - symbol.size.width) / 2, y: (canvas.height - symbol.size.height) / 2)
         // 屏幕和边框是两层，边缘都带抗锯齿，拼起来留一圈淡缝：叠画几遍盖住。
         for _ in 0..<(solid ? 4 : 1) { symbol.draw(at: origin) }
-    }
-
-    /// `path` 画在 24×24 的格子里，缩成 `side` 见方放到画布正中；`width` 是格子里的线宽。
-    private static func stroke(_ path: CGPath, width: CGFloat, side: CGFloat, in context: CGContext) {
-        inGrid(side: side, context) {
-            context.setLineWidth(width)
-            context.addPath(path)
-            context.strokePath()
-        }
     }
 
     /// 在 24×24 的格子里画，缩成 `side` 见方放到画布正中；线头、拐角都是圆的。
@@ -62,7 +79,7 @@ enum MTabGlyph {
     }
 
     /// 圆角小房子的轮廓。
-    fileprivate static let home: CGPath = {
+    private static let home: CGPath = {
         let path = CGMutablePath()
         path.move(to: CGPoint(x: 4, y: 11))
         path.addQuadCurve(to: CGPoint(x: 5.1, y: 8.9), control: CGPoint(x: 4, y: 9.8))
@@ -79,7 +96,7 @@ enum MTabGlyph {
     }()
 
     /// 房子里面那道横线。
-    fileprivate static let homeLine: CGPath = {
+    private static let homeLine: CGPath = {
         let path = CGMutablePath()
         path.move(to: CGPoint(x: 9.4, y: 15.9))
         path.addLine(to: CGPoint(x: 14.6, y: 15.9))
@@ -95,27 +112,17 @@ enum MTabGlyph {
     }()
 }
 
-/// iPad 侧栏的图标：全部实心（2026-12-24 用户定；底部标签栏仍是线条款）。画布同 `MTabGlyph`，也是模板图。
+/// iPad 侧栏的图标：全部实心（2026-12-24 用户定），画布同 `MTabGlyph`，也是模板图。页面那几行除了 Code 都和底部标签栏同一张。
 ///
-/// 系统没有实心款的：笔记本、显示器把屏幕那一层涂实，首页、Code、服务器自己画，里面的横线、`>_`、指示灯镂空。
+/// 系统没有实心款的：笔记本、显示器把屏幕那一层涂实，Code、服务器自己画，里面的 `>_`、指示灯镂空。
 @MainActor
 enum MSidebarGlyph {
     /// 设备那几行比页面那几行小一号。
     private static let devicePointSize: CGFloat = 15
 
     static func image(for tab: MTab) -> UIImage {
-        switch tab {
-        case .home: image("home") { context in
-            MTabGlyph.inGrid(side: 20, context) {
-                context.setLineWidth(1.9)
-                context.addPath(MTabGlyph.home)
-                context.drawPath(using: .fillStroke)
-                context.setBlendMode(.clear)
-                context.addPath(MTabGlyph.homeLine)
-                context.strokePath()
-            }
-        }
-        case .code: image("code") { context in
+        guard tab == .code else { return MTabGlyph.image(for: tab) }
+        return image("code") { context in
             MTabGlyph.inGrid(side: 20, context) {
                 context.addPath(CGPath(roundedRect: CGRect(x: 2, y: 3.4, width: 20, height: 17.2), cornerWidth: 4.6, cornerHeight: 4.6, transform: nil))
                 context.fillPath()
@@ -127,9 +134,6 @@ enum MSidebarGlyph {
                 context.addPath(MTabGlyph.prompt)
                 context.strokePath()
             }
-        }
-        case .commands: symbol("bolt.fill", pointSize: MTabGlyph.symbolPointSize)
-        case .settings: symbol("gearshape.fill", pointSize: MTabGlyph.symbolPointSize)
         }
     }
 
@@ -162,10 +166,7 @@ enum MSidebarGlyph {
 
     private static func image(_ key: String, draw: (CGContext) -> Void) -> UIImage {
         if let cached = cache[key] { return cached }
-        let image = UIGraphicsImageRenderer(size: MTabGlyph.canvas).image { context in
-            UIColor.black.set()
-            draw(context.cgContext)
-        }.withRenderingMode(.alwaysTemplate)
+        let image = MTabGlyph.render(draw)
         cache[key] = image
         return image
     }
