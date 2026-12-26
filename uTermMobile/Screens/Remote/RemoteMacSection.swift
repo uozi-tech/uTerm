@@ -656,20 +656,26 @@ extension RemoteMacClient {
     }
 }
 
-/// 新建终端抽屉里的「这台 Mac 的本机终端」：每台配对过的 Mac 一行，点一下在 Mac 上开一个新的登录 shell。
-/// Mac 面板里的「窗口模式」页：进来时向 Mac 要一次窗口列表（下拉再要一次），点一行直接只看那个窗口。
+/// Mac 面板里的「窗口模式」页：点一行直接只看那个窗口。列表和搜索见 `RemoteWindowPickerList`。
 struct MacWindowListPage: View {
     let client: RemoteMacClient
     let onOpen: (UInt32) -> Void
 
-    @State private var windows: [RemoteDesktopWindowSummary] = []
-    @State private var note: String?
-    @State private var loading = true
-    @State private var query = ""
-    @State private var icons = RemoteDesktopWindowIcons()
+    @State private var model: RemoteWindowPickerModel
+
+    init(client: RemoteMacClient, onOpen: @escaping (UInt32) -> Void) {
+        self.init(model: RemoteWindowPickerModel(client: client, offersApps: { client.supportsDesktopApps }),
+                  client: client, onOpen: onOpen)
+    }
+
+    init(model: RemoteWindowPickerModel, client: RemoteMacClient, onOpen: @escaping (UInt32) -> Void) {
+        self.client = client
+        self.onOpen = onOpen
+        _model = State(initialValue: model)
+    }
 
     var body: some View {
-        List {
+        RemoteWindowPickerList(model: model, selectedID: nil, onPick: onOpen) {
             Section {
                 NavigationLink {
                     RemoteWindowOptionsPage(supportsInput: client.supportsDesktopWindowInput)
@@ -685,32 +691,13 @@ struct MacWindowListPage: View {
                 }
             }
             .listRowBackground(M.card)
-            RemoteWindowGroupSections(windows: windows, query: query, selectedID: nil,
-                                      loading: loading, note: note, icons: icons, onPick: onOpen)
         }
-        .remoteWindowSearch($query, enabled: RemoteDesktopWindowGrouping.needsSearch(windows))
-        .scrollContentBackground(.hidden)
-        .background(M.canvas)
         .navigationTitle("窗口模式")
         .navigationBarTitleDisplayMode(.inline)
-        .refreshable { await load() }
-        .task { await load() }
-    }
-
-    private func load() async {
-        loading = true
-        defer { loading = false }
-        do {
-            let list = try await client.desktopWindows()
-            windows = list.windows
-            note = list.message
-            icons = RemoteDesktopWindowIcons(list)
-        } catch {
-            note = error.localizedDescription
-        }
     }
 }
 
+/// 新建终端抽屉里的「这台 Mac 的本机终端」：每台配对过的 Mac 一行，点一下在 Mac 上开一个新的登录 shell。
 struct MacTerminalRows: View {
     let directory: RemoteMacDirectory
     var minColumnWidth: CGFloat = M.cardMinColumnWidth
