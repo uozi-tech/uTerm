@@ -125,14 +125,18 @@ actor RemoteMacFileProvider: SFTPProviding {
     private let send: Send
     private let bulkDownload: BulkDownload?
     private let bulkUpload: BulkUpload?
+    /// 那头其实是 Mac 上的一台 SSH 主机：名字的写法、命令输出的上限都按 SSH 的。
+    private let isServer: Bool
 
-    init(send: @escaping Send, bulkDownload: BulkDownload? = nil, bulkUpload: BulkUpload? = nil) {
+    init(send: @escaping Send, bulkDownload: BulkDownload? = nil, bulkUpload: BulkUpload? = nil, isServer: Bool = false) {
+        self.isServer = isServer
         self.send = send
         self.bulkDownload = bulkDownload
         self.bulkUpload = bulkUpload
     }
 
     init(client: RemoteMacClient) {
+        isServer = false
         self.send = { request, body, timeout in try await client.performFile(request, body: body, timeout: timeout) }
         #if os(macOS)
         self.bulkDownload = { remotePath, localFD, offset, length in
@@ -331,7 +335,8 @@ actor RemoteMacFileProvider: SFTPProviding {
     }
 
     /// 辅助程序一次最多回这么多输出（见 `exec`）。
-    nonisolated var execOutputLimit: Int { RemoteFileLimits.maxChunkBytes }
+    nonisolated var execOutputLimit: Int { isServer ? 64_000 : RemoteFileLimits.maxChunkBytes }
+    nonisolated var escapesRawNames: Bool { isServer }
 
     func exec(_ command: String) async throws -> String {
         var request = RemoteFileRequest(op: .exec)

@@ -24,6 +24,7 @@ struct ClaudeHistorySessionBody: View {
     @Environment(MobileWorkspace.self) private var workspace: MobileWorkspace?
     @Environment(MobileStore.self) private var store: MobileStore?
     @Environment(\.codeHostSwitcher) private var hostSwitcher
+    @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
         Group {
@@ -31,9 +32,12 @@ struct ClaudeHistorySessionBody: View {
             case .connecting:
                 ClaudeHistoryProgress(text: String(localized: "正在连接…"))
             case .failed(let message):
-                ClaudeHistoryState(icon: "warn", title: String(localized: "无法读取历史会话"), message: message,
-                                   actionTitle: String(localized: "重试")) {
-                    Task { await tab.connection.open() }
+                VStack(spacing: 0) {
+                    ClaudeHistoryState(icon: "warn", title: String(localized: "无法读取历史会话"), message: message,
+                                       actionTitle: String(localized: "重试")) {
+                        Task { await tab.connection.open() }
+                    }
+                    if tab.remoteMac == nil { CodeMacRoutes(tab: tab) }
                 }
             case .ready(let history):
                 ClaudeHistoryBrowser(
@@ -53,9 +57,15 @@ struct ClaudeHistorySessionBody: View {
             if let hostSwitcher, tab.connection.history == nil { CodeHostRow(tab: tab, switcher: hostSwitcher) }
         }
         .background(M.surface, ignoresSafeAreaEdges: .mSessionBody)
-        // 配对的 Mac 连上（再连上）：接上它的 `agentd`。露着才接，收事件要一直挂着请求。
-        .task(id: isActive && tab.canReachChats) { if isActive, tab.canReachChats { await tab.connectChats() } }
-        .onChange(of: tab.agentLink?.host.recordRevision ?? 0) { _, _ in Task { await tab.chatRecordsChanged() } }
+        // 连上（再连上）：接上那边的 `agentd`。露着才接，收事件要一直挂着请求。
+        .task(id: isActive && tab.canReachChats && tab.connection.history != nil) {
+            if isActive, tab.canReachChats, tab.connection.history != nil { await tab.connectChats() }
+        }
+        // 在后台待久了 SSH 会断：回到前台马上接回来。
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active, isActive, tab.connection.history != nil, tab.canReachChats { Task { await tab.connectChats() } }
+        }
+        .onChange(of: tab.chatHost?.host.recordRevision ?? 0) { _, _ in Task { await tab.chatRecordsChanged() } }
         // 接管时在后台开出来的直连主机标签页：第一次露出来才连那台主机。
         .onChange(of: isActive, initial: true) { _, active in if active { tab.startIfDeferred() } }
         .mBottomPanel(item: Bindable(tab).newSessionDraft) { draft in
@@ -101,6 +111,11 @@ struct ClaudeHistorySessionBody: View {
         guard let launch = history.newSessionLaunch(tool: tool, directory: directory) else { return }
         tab.chooseNewSessionDirectory(directory)
         tab.newSessionDraft = nil
+        if tab.offersInstall(then: { begin(tool, launch: launch, directory: directory) }) { return }
+        begin(tool, launch: launch, directory: directory)
+    }
+
+    private func begin(_ tool: AgentHistoryTool, launch: (command: String, sessionID: String?), directory: String) {
         if tab.startChat(tool: tool, in: directory) { return }
         startNew(tool, command: launch.command, directory: directory, presetSessionID: launch.sessionID)
     }
@@ -112,6 +127,7 @@ struct ClaudeHistorySessionBody: View {
         if tab.focusRunningMirror(for: file) { return }
         // 不用开终端的：打开它，在下面的输入框里直接说。
         if tab.canChat(with: file.tool) { return tab.select(file) }
+        if tab.offersInstall(then: { resume(file, in: history) }) { return }
         guard let plan = history.resumeCommand(for: file) else { return }
         if tab.runsOnMacCodeTab {
             let (workspace, store) = (workspace, store)
@@ -139,6 +155,32 @@ struct ClaudeHistorySessionBody: View {
         } else {
             onRun(command, directory)
         }
+    }
+}
+
+/// 手机自己连不上这台主机时：经在线的一台 Mac 去连，记录和会话由它转。
+private struct CodeMacRoutes: View {
+    let tab: ClaudeHistoryTab
+    @Environment(RemoteMacDirectory.self) private var directory: RemoteMacDirectory?
+
+    var body: some View {
+        let macs = (directory?.macs ?? []).filter(\.isOnline)
+        VStack(spacing: 10) {
+            ForEach(macs) { mac in
+                MBtn(title: String(localized: "经「\(mac.name)」连接", comment: "手机连不上这台主机时：由一台在线的 Mac 转"), icon: "mac", kind: .tinted, height: 40) {
+                    guard let client = directory?.client(for: mac) else { return }
+                    Task { await tab.connect(through: client) }
+                }
+                .fixedSize()
+            }
+            if tab.macRoute != nil {
+                MBtn(title: String(localized: "直接连接", comment: "手机：不再经 Mac 连这台主机"), icon: "server", kind: .tinted, height: 40) {
+                    Task { await tab.connectDirectly() }
+                }
+                .fixedSize()
+            }
+        }
+        .padding(.bottom, macs.isEmpty ? 0 : 40)
     }
 }
 

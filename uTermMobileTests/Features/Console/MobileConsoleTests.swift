@@ -105,6 +105,22 @@ final class MobileConsoleTests: XCTestCase {
         XCTAssertEqual(posted.count, 2, "App 在后台：照发，只发一次")
     }
 
+    /// 直连的 SSH 主机上的会话：点了打开那台主机上的它。
+    func test_server_chat_attention_opens_the_host() {
+        let notifier = MobileConsoleNotifier()
+        var posted: [UNNotificationRequest] = []
+        notifier.deliver = { posted.append($0) }
+        notifier.isAppActive = { true }
+        let server = UUID()
+        notifier.receive(.init(session: "s1", item: "a", kind: .finished, name: "修登录", agent: "Codex", text: "好了"), server: server)
+        XCTAssertEqual(posted.map(\.content.body), ["好了"])
+        XCTAssertTrue(notifier.handleClick(posted[0].content.userInfo))
+        XCTAssertEqual(notifier.pendingOpen?.target, .serverChat("s1", server: server))
+        notifier.setVisible(chat: "s1", true)
+        notifier.receive(.init(session: "s1", item: "b", kind: .finished, name: "修登录", agent: "Codex", text: "好了"), server: server)
+        XCTAssertEqual(posted.count, 1)
+    }
+
     /// 控制台的终端：Mac 报了 shell 才开得出来，像接管普通终端一样接它；露着时键盘归它。换控制台、回到列表都收掉，
     /// Mac 换了 shell（重新启动）旧的不再露。
     func test_console_terminal_follows_the_selected_console() throws {

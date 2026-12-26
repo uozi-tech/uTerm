@@ -28,7 +28,9 @@ final class ClaudeHistoryTab: Identifiable {
     /// 显示的主机名：主机已被删除（等着被 `MobileWorkspace.closeSessions(ofHost:)` 关掉）、或者是不入库的临时主机时
     /// 用开的时候的快照，不去读已删除模型的属性。
     var displayHostName: String {
-        host.isDeleted || host.modelContext == nil ? hostName : host.name
+        let name = host.isDeleted || host.modelContext == nil ? hostName : host.name
+        guard let macRoute else { return name }
+        return String(localized: "\(name)（经 \(macRoute.macName)）", comment: "手机 Code 的标题：经一台 Mac 连着的 SSH 主机；参数是主机名、Mac 的名字")
     }
     /// 读的是这台配对过的 Mac（远控链路），不是 SSH 主机。
     let remoteMac: RemoteMacClient?
@@ -40,6 +42,16 @@ final class ClaudeHistoryTab: Identifiable {
         return remoteMac.knownDeviceID.map(AgentHistoryPinHost.pairedMac)
     }
     let connection: AgentHistoryConnection
+    /// 直连主机上的 `agentd`（`docs/agent-ssh.md`）。包里没带主机用的执行程序、仅 SFTP 的主机为 nil。
+    @ObservationIgnored var serverChatHost: CodeTabChatHost?
+    /// 手机自己连不上这台主机，改经这台 Mac（`connect(through:)`）；nil = 直连。
+    private(set) var macRoute: RemoteMacClient?
+    @ObservationIgnored private let route: Route
+    /// 正在问要不要在主机上安装执行程序。
+    @ObservationIgnored var isOfferingInstall = false
+
+    /// 建连接时还没有标签页：走哪条路放在这里，每次去连时现看。
+    final class Route { weak var mac: RemoteMacClient? }
     /// 打开它的那个终端当时所在的目录（终端标签长按打开的）；「+」菜单开的没有终端，为 nil。
     /// 「＋」新会话开在这里；没有就说明原因（同 Mac 的独立历史窗口）。
     private(set) var directory: String?
@@ -105,7 +117,7 @@ final class ClaudeHistoryTab: Identifiable {
     }
     /// 详情看着的那个不进终端的会话（`ClaudeHistoryTab+Chats`）；nil = 没在看。离开一个什么都没说过的新会话就不留它。
     var selectedChatID: UUID? {
-        didSet { if let oldValue, oldValue != selectedChatID, let chat = chat(oldValue), chat.isBlank { agentLink?.host.close(chat) } }
+        didSet { if let oldValue, oldValue != selectedChatID, let chat = chat(oldValue), chat.isBlank { chatHost?.host.close(chat) } }
     }
     /// 看过的控制台的聊天（同步状态留着，切回来不用重取）。
     @ObservationIgnored var consoleChats: [UUID: ConsoleRemoteChat] = [:]
@@ -116,7 +128,8 @@ final class ClaudeHistoryTab: Identifiable {
     /// 用户自己开的终端不记，不替用户收掉。
     @ObservationIgnored var consoleTerminalOpenedForStartup: UUID?
 
-    init(host: ServerProfile, connection: AgentHistoryConnection, remoteMac: RemoteMacClient? = nil) {
+    init(host: ServerProfile, connection: AgentHistoryConnection, remoteMac: RemoteMacClient? = nil, route: Route = Route()) {
+        self.route = route
         self.host = host
         self.hostName = host.name
         self.serverID = host.id
@@ -128,11 +141,32 @@ final class ClaudeHistoryTab: Identifiable {
     /// 已保存的主机（经 SFTP，与同主机的终端共用一条 SSH 连接）。`directory` 是终端当前目录：列表按项目分组，定位到它那一组。
     /// 几种工具都读、一直列全部项目（同 Mac 的 Code 模式）。
     convenience init(server host: ServerProfile, directory: String?, container: ModelContainer) {
+        let route = Route(), id = host.id
+        let direct = AgentHistoryAccess.server(host, container: container)
         self.init(host: host, connection: AgentHistoryConnection(
             preferredDirectory: directory, allowsCommands: { !host.sftpOnly }, tools: AgentHistoryTool.allCases,
             followsCurrentProject: false, pinHost: { [id = host.id] in .server(id) },
             hostName: { [name = host.installPromptName] in name },
-            connect: AgentHistoryAccess.server(host, container: container)))
+            connect: { gate in
+                if let mac = route.mac { return try await AgentHistoryAccess.server(id, through: mac)(gate) }
+                return try await direct(gate)
+            }), route: route)
+        if !host.sftpOnly { serverChatHost = AgentdSSHHost.shared(serverID: id, container: container).map(CodeTabChatHost.server) }
+    }
+
+    /// 改经 `client` 连这台主机：记录、会话都由那台 Mac 转。它要认得这样用、也有这台主机，不然照旧是连不上的原因。
+    func connect(through client: RemoteMacClient) async {
+        guard remoteMac == nil, connection.history == nil else { return }
+        route.mac = client
+        macRoute = client
+        await connection.open()
+    }
+
+    /// 回到直连。
+    func connectDirectly() async {
+        route.mac = nil
+        macRoute = nil
+        await connection.open()
     }
 
     /// 配对过的 Mac：读它上面的记录。远控协议里没有终端的当前目录，不定位。
@@ -169,6 +203,8 @@ final class ClaudeHistoryTab: Identifiable {
     /// 能不能「继续这个会话」「＋新会话」：要在那台主机上开终端。仅 SFTP 的主机开不了；配对的 Mac 要认得「新建本机终端」。
     var canResume: Bool {
         if let remoteMac { return remoteMac.supportsLocalShell || runsOnMacCodeTab }
+        // 经 Mac 连着的开不了终端，只有不进终端的会话。
+        if macRoute != nil { return chatHost?.isAvailable() == true }
         return !host.sftpOnly
     }
 
@@ -238,6 +274,8 @@ final class ClaudeHistoryTab: Identifiable {
         closeAllRuns()
         closeConsoleTerminal()
         consoleChats.removeAll()
+        serverChatHost?.ssh?.stop(for: self)
+        if macRoute != nil { chatHost?.host.disconnect() }
         connection.close()
     }
 }

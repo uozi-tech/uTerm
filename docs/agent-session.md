@@ -42,7 +42,7 @@ iPhone 和控制着这台 Mac 的另一台 Mac 用的也是这台 Mac 上的
   bot 的在它自己的聊天里报。同一件只说一次，第一次连上时已经在的不说，断开期间错过的连上时补。
 - Mac：`AgentChatNotifier`，本机和连着的 SSH 主机的都有。App 在前台、右边正是它时不发。点通知打开那台主机的 Code，切到它。
 - iPhone：随 66 号消息（`RemoteConsolesUpdate.chats`）推来，和 bot 一样由 `MobileConsoleNotifier` 发本地通知。只在和 Mac 连着时
-  收得到，没有推送；不用先打开 Code 页。Mac 上的 SSH 主机的不推。
+  收得到，没有推送；不用先打开 Code 页。Mac 上的 SSH 主机的不推；手机直连的主机由手机自己发（`AgentdSSHHost.didMake`），同样只在连着时有。
 - uTerm 退出后会话照跑，但没有谁发通知。
 
 ## 组成
@@ -146,7 +146,7 @@ iPhone（配对的 Mac 的 Code 页）和另一台 Mac 的 Code 窗口：看项�
   设备 60 秒没来就收掉那条线，会话照旧跑。
 - **新旧混用**：设备先看能力再发。旧的 Mac、没带执行程序的 Mac：照旧请它开终端，新会话页上写明原因。旧的设备请 Mac 继续，照旧开
   终端；会话正在 `agentd` 里跑着的给不了终端，回一句「更新这台设备」。
-- 手机直连主机（SSH）的 Code 页不变。App 不在时没有推送；手机不在 Code 页时不连。
+- 手机上 SSH 主机的 Code（直连或经 Mac）见 [`agent-ssh.md`](agent-ssh.md) 的「手机」。App 不在时没有推送；手机不在 Code 页时不连。
 
 ## 历史列表
 

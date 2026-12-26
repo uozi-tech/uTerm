@@ -263,8 +263,6 @@
 				DesignKitExtras/UDCommandPalette.swift,
 				DesignKitExtras/UDMenubarPanel.swift,
 				Features/AgentSession/Remote/AgentdRelay.swift,
-				Features/AgentSession/SSH/AgentdSSHHost.swift,
-				Features/AgentSession/SSH/AgentdHostPackage.swift,
 				Features/AgentSession/Views/AgentdSessionView.swift,
 				Features/Agent/Views/AgentSidebar.swift,
 				Features/Agent/Views/AssistantView.swift,
@@ -1272,6 +1270,7 @@
 				4C495645414354000000000F /* Embed Foundation Extensions */,
 				4D44434F52450000000000B1 /* Copy Markdown Core Licenses */,
 				CFCFCFCF000000000000F0F3 /* Set Build Number */,
+				4147454E54440000000000B1 /* Embed Agent Runner for Hosts */,
 			);
 			buildRules = (
 			);
@@ -1759,6 +1758,25 @@
 /* End PBXResourcesBuildPhase section */
 
 /* Begin PBXShellScriptBuildPhase section */
+		4147454E54440000000000B1 /* Embed Agent Runner for Hosts */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+			);
+			inputPaths = (
+			);
+			name = "Embed Agent Runner for Hosts";
+			outputFileListPaths = (
+			);
+			outputPaths = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "set -eu\n# 放到 SSH 主机上用的执行程序（Linux，见 docs/agent-ssh.md）：手机直连主机时由手机传过去。它不在手机上运行。\nagentd=\"${UTERM_AGENTD:-${SRCROOT}/build/agentd/uterm-agentd}\"\nresources=\"${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}/agentd\"\n/bin/rm -rf \"$resources\"\nif [ -f \"$(dirname \"$agentd\")/host/agentd.json\" ]; then\n  /usr/bin/ditto \"$(dirname \"$agentd\")/host\" \"$resources\"\nfi\n";
+		};
 		484F4C44455200000000000E /* Copy Icon and Names */ = {
 			isa = PBXShellScriptBuildPhase;
 			buildActionMask = 2147483647;

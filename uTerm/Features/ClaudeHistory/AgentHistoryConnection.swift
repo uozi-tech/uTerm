@@ -64,16 +64,7 @@ enum AgentHistoryAccess {
     static func pairedMac(_ client: RemoteMacClient) -> Connect {
         { _ in
             await client.connect()
-            switch client.state {
-            case .connected:
-                break
-            case .failed(let message):
-                throw Failure(message: message)
-            case .awaitingApproval:
-                throw Failure(message: String(localized: "还在等那台 Mac 上确认配对。在 Mac 上点「允许」后重试。"))
-            case .idle, .connecting:
-                throw Failure(message: String(localized: "连不上这台 Mac"))
-            }
+            guard client.state == .connected else { throw Failure(message: client.connectionProblem) }
             guard client.supportsFiles else { throw Failure(message: unsupportedMacMessage) }
             return RemoteMacFileProvider(client: client)
         }
@@ -82,6 +73,17 @@ enum AgentHistoryAccess {
     /// 那台 Mac 的 uTerm 太旧、不认文件请求（同 `RemoteMacClient` 发文件请求前的拦截）。
     static var unsupportedMacMessage: String {
         String(localized: "这台 Mac 上的 uTerm 版本太旧，不支持远程访问文件。把 Mac 上的 uTerm 更新到最新版后再试")
+    }
+}
+
+extension RemoteMacClient {
+    /// 没连上时给人看的原因。
+    var connectionProblem: String {
+        switch state {
+        case .failed(let message): message
+        case .awaitingApproval: String(localized: "还在等那台 Mac 上确认配对。在 Mac 上点「允许」后重试。")
+        case .idle, .connecting, .connected: String(localized: "连不上这台 Mac")
+        }
     }
 }
 

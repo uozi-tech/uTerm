@@ -34,7 +34,7 @@ final class RemoteAgentSessionTests: XCTestCase {
         relay = AgentdRelay(environment: .init(
             isAllowed: { [unowned self] in isAllowed }, isAvailable: { [unowned self] in isAvailable }, host: macHost,
             connect: { [agentd] in try agentd.connect() }, isOpenElsewhere: { [unowned self] _, _ in isOpenElsewhere },
-            listedSessions: { ["seen-1"] }, pollWait: .milliseconds(300), idleLimit: idleLimit))
+            listedSessions: { ["seen-1"] }, server: { [unowned self] id in id == serverID ? sshServer : nil }, pollWait: .milliseconds(300), idleLimit: idleLimit))
         server = RemoteHostServer(registry: TerminalSessionRegistry(),
                                   identity: RemoteIdentityStore(role: .controllers, storage: RemoteMemoryStorage()),
                                   localName: "测试 Mac", localID: UUID(), advertises: false, localFeatures: macFeatures)
@@ -63,6 +63,94 @@ final class RemoteAgentSessionTests: XCTestCase {
     }
 
     private var link: AgentdRemoteLink { client.agentLink }
+
+    // MARK: Mac 上的 SSH 主机
+
+    private let serverID = UUID()
+    private let sshAgentd = FakeAgentd(), sshOwn = FakeAgentd()
+    private let files = MockSFTP(tree: [:])
+    private var serverProblem: String?
+    private var serverUsers = 0
+    private lazy var sshHost = AgentdHost(writers: AgentSessionWriters(), retryDelays: [], connect: { [sshOwn] in try sshOwn.connect() })
+
+    private var sshServer: AgentdRelay.Server {
+        AgentdRelay.Server(prepare: { [unowned self] _ in
+            serverUsers += 1
+            return serverProblem
+        }, release: { [unowned self] _ in serverUsers -= 1 }, host: sshHost, connect: { [sshAgentd] in try sshAgentd.connect() },
+           isOpenElsewhere: { _, _ in false }, files: { [files] in files })
+    }
+
+    /// 设备指明了哪台主机：连的是那台主机上的 `agentd`，不是 Mac 自己的；用完放掉。
+    func testUsesAServerThroughTheMac() async throws {
+        sshAgentd.states = [state("r1", native: "remote-1")]
+        try await connect()
+        let link = client.agentLink(server: serverID)
+        XCTAssertTrue(client.agentLink(server: serverID) === link)
+        await link.start()
+        XCTAssertEqual(link.availability, .available)
+        XCTAssertEqual(link.host.sessions.map(\.nativeSessionID), ["remote-1"])
+        XCTAssertEqual(agentd.connections, 0, "没碰 Mac 自己的")
+        let chat = link.host.makeSession(tool: .codex, directory: "/srv/app")
+        XCTAssertTrue(chat.send("看一下"))
+        let arrived = await reached { self.sshAgentd.params("turn.send")?["prompt"] as? String == "看一下" }
+        XCTAssertTrue(arrived)
+        XCTAssertEqual(serverUsers, 1)
+        link.host.disconnect()
+        let released = await reached { self.serverUsers == 0 && self.relay.linkCount == 0 }
+        XCTAssertTrue(released, "设备走了就放掉那台主机")
+    }
+
+    func testSaysWhyAServerCannotBeUsed() async throws {
+        try await connect()
+        serverProblem = "还没装"
+        let link = client.agentLink(server: serverID)
+        await link.start()
+        XCTAssertEqual(link.availability, .unavailable("还没装"))
+        XCTAssertEqual(serverUsers, 0)
+        let unknown = client.agentLink(server: UUID())
+        await unknown.start()
+        guard case .unavailable = unknown.availability else { return XCTFail("\(unknown.availability)") }
+    }
+
+    /// 历史记录经 Mac 读：看得到文件、跑得了命令，改不了。
+    func testReadsAServersFilesThroughTheMac() async throws {
+        try await connect()
+        try await files.write("/home/dev/.claude/a.jsonl", data: Data("一二三四".utf8))
+        await files.setExecHandler { "ran: " + $0 }
+        let provider = try await AgentHistoryAccess.server(serverID, through: client)(ClaudeHistoryHostKeyGate())
+        XCTAssertEqual(provider.execOutputLimit, 64_000, "按 SSH 的上限分批")
+        let stat = try await provider.stat("/home/dev/.claude/a.jsonl")
+        XCTAssertEqual(stat.size, 12)
+        let tail = try await provider.readRange("/home/dev/.claude/a.jsonl", offset: 6, length: 100)
+        XCTAssertEqual(String(decoding: tail, as: UTF8.self), "三四")
+        let said = try await provider.exec("ls")
+        XCTAssertEqual(said, "ran: ls")
+        do {
+            try await provider.removeFile("/home/dev/.claude/a.jsonl")
+            XCTFail("不该放行")
+        } catch {}
+        let left = try await provider.stat("/home/dev/.claude/a.jsonl")
+        XCTAssertEqual(left.size, 12)
+        do {
+            _ = try await AgentHistoryAccess.server(UUID(), through: client)(ClaudeHistoryHostKeyGate())
+            XCTFail("没有这台主机")
+        } catch {}
+    }
+
+    /// 旧的 Mac 不读 `server`，会当成自己的做：一个请求也不发给它。
+    func testAnOlderMacIsNeverAskedForAServer() async throws {
+        try await connect(macFeatures: RemoteConstants.localFeatures.filter { $0 != RemoteFeature.agentServers })
+        let link = client.agentLink(server: serverID)
+        await link.start()
+        XCTAssertEqual(link.availability, .outdated)
+        do {
+            _ = try await AgentHistoryAccess.server(serverID, through: client)(ClaudeHistoryHostKeyGate())
+            XCTFail("该说版本旧")
+        } catch {}
+        XCTAssertEqual(agentd.connections, 0)
+        XCTAssertEqual(client.state, .connected)
+    }
 
     func testNewSessionApprovalQuestionStopAndTask() async throws {
         try await connect()

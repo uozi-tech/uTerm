@@ -44,7 +44,7 @@ final class FakeRemoteAgentd {
             for _ in 0..<100 where outbox.isEmpty && isOpen { try await Task.sleep(for: .milliseconds(5)) }
             guard isOpen else { return .closed(request) }
             reply.stream = outbox.take().flatMap { try? ($0 as NSData).compressed(using: .zlib) as Data }
-        case .close, nil:
+        case .close, .file, nil:
             isOpen = false
         }
         return reply

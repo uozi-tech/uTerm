@@ -215,7 +215,8 @@ final class AgentdHost {
             self.retryLater()
         }
         try await client.waitUntilReady()
-        let list = try await client.request("session.list").sessions
+        let listing = try await client.request("session.list"), list = listing.sessions
+        for native in listing.startedSessions { onNativeSession(native) }
         var states: [AgentdSessionState] = []
         for state in list {
             // 有过一轮的再取一次完整的：列表里不带对话内容。取的这一会儿里被关掉了就算了。

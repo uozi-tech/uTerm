@@ -14,7 +14,7 @@ import SwiftData
 extension ClaudeHistoryTab {
     /// 这台主机能不能在标签页里跑：直连的主机可以；配对的 Mac 由 Mac 起（在它的 Code 窗口里，见 `ClaudeHistoryTab+MacActions`）
     /// 或者开终端标签页（见类型注释）。
-    var runsInPlace: Bool { remoteMac == nil && canResume }
+    var runsInPlace: Bool { remoteMac == nil && macRoute == nil && canResume }
 
     /// 正在跑的终端（工作区算键盘、实时活动、归档、关前确认时要看）。
     var runTerminals: [TermTab] { runs.runs.map(\.terminal) }

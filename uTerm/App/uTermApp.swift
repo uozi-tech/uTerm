@@ -208,7 +208,7 @@ struct uTermApp: App {
             remoteServer.localShellOpener = .live(settings: remoteSettings, registry: terminalRegistry)
             remoteServer.codeTabActions = .live(settings: remoteSettings)
             remoteServer.consoleActions = .live(settings: remoteSettings)
-            remoteServer.agentActions = .live(settings: remoteSettings, codeTabs: { [terminalRegistry] in terminalRegistry.codeTabs() })
+            remoteServer.agentActions = .live(settings: remoteSettings, container: modelContainer, codeTabs: { [terminalRegistry] in terminalRegistry.codeTabs() })
             RemoteRegistrySessions.consoleCatalog = { [weak remoteSettings] in
                 ConsoleRemote.catalog(allowed: remoteSettings?.isLocalShellEnabled ?? false)
             }
@@ -389,6 +389,7 @@ struct uTermApp: App {
             UTermLifecycleDelegate.revealForNewWindow()
             CodeWindowRouter.shared.showBot(id)
         }
+        AgentdSSHHost.didMake = { AgentChatNotifier.shared.watch($0.host, on: $1.uuidString) }
         AgentChatNotifier.openChat = { session, server in
             UTermLifecycleDelegate.revealForNewWindow()
             CodeWindowRouter.shared.showChat(session, on: server.map(CodeWindowHost.server) ?? .local)

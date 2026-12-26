@@ -17,6 +17,8 @@ nonisolated struct RemoteAgentRequest: Codable, Equatable, Sendable {
         /// 等 `agentd` 那边的消息。
         case poll
         case close
+        /// 读 Mac 上一台 SSH 主机的文件、跑命令（历史记录用，`file`），一问一答，不用先开线。
+        case file
     }
 
     var requestID: UUID
@@ -24,12 +26,18 @@ nonisolated struct RemoteAgentRequest: Codable, Equatable, Sendable {
     var action: String
     var link: UUID
     var lines: [Data]?
+    /// `open` / `file`：Mac 上的哪台 SSH 主机（`ServerProfile.id`）；nil = 那台 Mac 自己。
+    var server: UUID?
+    /// `file`：一条 `RemoteFileRequest`（JSON）。
+    var file: Data?
 
-    init(requestID: UUID = UUID(), action: Action, link: UUID, lines: [Data]? = nil) {
+    init(requestID: UUID = UUID(), action: Action, link: UUID, lines: [Data]? = nil, server: UUID? = nil, file: Data? = nil) {
         self.requestID = requestID
         self.action = action.rawValue
         self.link = link
         self.lines = lines
+        self.server = server
+        self.file = file
     }
 
     var knownAction: Action? { Action(rawValue: action) }
@@ -43,6 +51,8 @@ nonisolated struct RemoteAgentReply: Codable, Equatable, Sendable {
     var isUnavailable: Bool?
     /// `poll`：接着上一次的一段字节流（zlib），内容见 `AgentdRelayOutbox`。没有新的为 nil。
     var stream: Data?
+    /// `file`：`RemoteFileReply`（JSON），正文在 `stream` 里，不压缩。
+    var file: Data?
     /// 线断了（`agentd` 退出、线过期）：设备重新开一条。
     var isClosed: Bool?
     /// `open`：在 Code 里跑过的会话，历史列表照样列出来（`AgentChatLedger`）。

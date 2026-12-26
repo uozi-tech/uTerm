@@ -1,4 +1,5 @@
 import Observation
+import SwiftData
 import SwiftUI
 import UIKit
 import UserNotifications
@@ -20,6 +21,8 @@ final class MobileConsoleNotifier {
     nonisolated static let macKey = "uterm.console.mac"
     /// Code 里不进终端的会话（在 `agentd` 里的编号）。
     nonisolated static let chatKey = "uterm.chat"
+    /// 直连的 SSH 主机（`ServerProfile.id`）；和 `macKey` 二选一。
+    nonisolated static let serverKey = "uterm.chat.server"
 
     /// 点了通知、还没打开的那一个（根视图上的 `MobileConsoleLinkHandler` 消费）。
     var pendingOpen: OpenRequest?
@@ -35,6 +38,8 @@ final class MobileConsoleNotifier {
         enum Target: Equatable {
             case console(UUID)
             case chat(String)
+            /// 直连主机上的会话。
+            case serverChat(String, server: UUID)
         }
 
         static func == (lhs: OpenRequest, rhs: OpenRequest) -> Bool { lhs.id == rhs.id }
@@ -59,6 +64,26 @@ final class MobileConsoleNotifier {
         started = true
         RemoteMacClient.consolesChanged = { [weak self] client in self?.receive(client) }
         RemoteMacClient.chatAttentionsChanged = { [weak self] client, chats in self?.receive(chats, from: client) }
+        AgentdSSHHost.didMake = { [weak self] ssh, id in
+            ssh.host.onAttention = { attention, _ in self?.receive(attention, server: id) }
+        }
+    }
+
+    /// 直连的主机上一个会话的事：同一件只来一次（`AgentdHost.attentions`）。只在 App 开着、连着时有。
+    func receive(_ chat: RemoteChatAttention, server: UUID) {
+        guard !(isAppActive() && visibleChats.contains(chat.session)) else { return }
+        post(chat, place: nil, userInfo: [Self.chatKey: chat.session, Self.serverKey: server.uuidString])
+    }
+
+    private func post(_ chat: RemoteChatAttention, place: String?, userInfo: [String: String]) {
+        let content = UNMutableNotificationContent()
+        content.title = chat.name
+        content.subtitle = [chat.kindLabel, place].compactMap { $0 }.joined(separator: " · ")
+        content.body = chat.text
+        content.sound = .default
+        content.threadIdentifier = "chat-\(chat.session)"
+        content.userInfo = userInfo
+        deliver(UNNotificationRequest(identifier: "chat-\(chat.session)", content: content, trigger: nil))
     }
 
     func setVisible(chat: String, _ isVisible: Bool) {
@@ -73,14 +98,7 @@ final class MobileConsoleNotifier {
         seenChats[mac, default: []].formUnion(chats.map(\.item))
         guard let previous else { return }
         for chat in chats where !previous.contains(chat.item) && !(isAppActive() && visibleChats.contains(chat.session)) {
-            let content = UNMutableNotificationContent()
-            content.title = chat.name
-            content.subtitle = "\(chat.kindLabel) · \(client.macName)"
-            content.body = chat.text
-            content.sound = .default
-            content.threadIdentifier = "chat-\(chat.session)"
-            content.userInfo = [Self.chatKey: chat.session, Self.macKey: mac]
-            deliver(UNNotificationRequest(identifier: "chat-\(chat.session)", content: content, trigger: nil))
+            post(chat, place: client.macName, userInfo: [Self.chatKey: chat.session, Self.macKey: mac])
         }
     }
 
@@ -136,6 +154,10 @@ final class MobileConsoleNotifier {
     /// 点了通知：打开它。不是控制台的通知返回 false。
     @discardableResult
     func handleClick(_ userInfo: [AnyHashable: Any]) -> Bool {
+        if let chat = userInfo[Self.chatKey] as? String, let server = (userInfo[Self.serverKey] as? String).flatMap(UUID.init(uuidString:)) {
+            pendingOpen = OpenRequest(client: nil, mac: "", target: .serverChat(chat, server: server))
+            return true
+        }
         guard let mac = userInfo[Self.macKey] as? String else { return false }
         let console = (userInfo[Self.consoleKey] as? String).flatMap(UUID.init(uuidString:))
         guard let target = console.map(OpenRequest.Target.console) ?? (userInfo[Self.chatKey] as? String).map(OpenRequest.Target.chat) else {
@@ -152,6 +174,7 @@ struct MobileConsoleLinkHandler: ViewModifier {
     @Environment(MobileStore.self) private var store
     @Environment(MobileWorkspace.self) private var workspace
     @Environment(RemoteMacDirectory.self) private var directory
+    @Environment(\.modelContext) private var context
     @State private var waiting: MobileConsoleNotifier.OpenRequest?
     private let notifier = MobileConsoleNotifier.shared
 
@@ -175,6 +198,13 @@ struct MobileConsoleLinkHandler: ViewModifier {
     }
 
     private func open(_ request: MobileConsoleNotifier.OpenRequest) {
+        if case .serverChat(let id, let server) = request.target {
+            guard let host = (try? context.fetch(FetchDescriptor<ServerProfile>(predicate: #Predicate { $0.id == server })))?.first else { return }
+            let code = workspace.openHistory(ClaudeHistoryTab(server: host, directory: nil, container: context.container))
+            store.showCodePage()
+            Task { await code.showChat(remoteID: id) }
+            return
+        }
         let client = request.client
             ?? directory.macs.first { $0.id == request.mac && $0.isOnline }.map { directory.client(for: $0) }
         guard let client else {
@@ -186,6 +216,7 @@ struct MobileConsoleLinkHandler: ViewModifier {
         switch request.target {
         case .console(let id): code.selectConsole(id)
         case .chat(let id): Task { await code.showChat(remoteID: id) }
+        case .serverChat: break
         }
         store.showCodePage()
     }

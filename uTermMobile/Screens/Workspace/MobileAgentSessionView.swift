@@ -21,7 +21,7 @@ struct MobileAgentSessionView: View {
             header
             if case .ended(let reason?) = session.phase {
                 MobileConsoleBanner(icon: "exclamationmark.triangle", tint: M.warning, text: reason,
-                                    actionTitle: String(localized: "重新连接")) { Task { await tab.agentLink?.host.reconnect() } }
+                                    actionTitle: String(localized: "重新连接")) { Task { await tab.chatHost?.host.reconnect() } }
             }
             conversation
                 .simultaneousGesture(TapGesture().onEnded { composerFocused = false }, isEnabled: composerFocused)
@@ -182,7 +182,7 @@ struct MobileAgentComposer: View {
     @State private var picker = MobileAttachmentPicker()
 
     private var isReady: Bool { canSend && (!files.isEmpty || !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) }
-    private var models: [AgentdModel] { tab.agentLink?.host.models[tool] ?? [] }
+    private var models: [AgentdModel] { tab.chatHost?.host.models[tool] ?? [] }
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: MRadius.concentric(34 / 2, inset: 8), style: .continuous)
@@ -234,11 +234,11 @@ struct MobileAgentComposer: View {
             .onTapGesture { if !focused { focused = true } }
         }
         .modifier(MobileAttachmentPicking(picker: picker, onFile: add, onProblem: { problem = $0 }))
-        .task(id: tool) { await tab.agentLink?.host.loadModels(for: tool) }
+        .task(id: tool) { await tab.chatHost?.host.loadModels(for: tool) }
     }
 
     private func add(_ file: RemoteConsoleRequest.File) {
-        if tab.agentLink?.host.takesAttachments == false {
+        if tab.chatHost?.host.takesAttachments == false {
             problem = AgentSessionText.message(for: AgentdWire.Failure.lacksAttachments)
         } else if files.count >= AgentdDraftFile.maxFiles {
             problem = AgentdAttachmentError(name: file.name, refusal: .tooMany).errorDescription

@@ -62,7 +62,17 @@ SSH 主机的 Code 窗口里，Claude Code、Codex、Antigravity 的会话由**�
 - 登录 shell 的启动文件可能打印欢迎语：输出从 `agentd` 的第一行开始要（`AgentdPreamble`），版本信息按行认。
 - 用的是主机上各工具自己的登录状态，uTerm 不传凭据。
 
-## 7. 测试
+## 7. 手机
+
+两条路，会话都在主机上，两边看到的是同一个：
+
+- **直连**：和 Mac 同一套代码（`AgentdSSHHost`），两份 Linux 程序也在 iPhone 包里（多约 6 MB，构建阶段「Embed Agent Runner for Hosts」）。
+  一样先问再装、核对 SHA-256。App 开着、连着时有通知。
+- **经 Mac**：手机连不上主机时，出错页上可以选一台在线的 Mac 转（`ClaudeHistoryTab.connect(through:)`）。请求带上主机
+  （`AgentdRelay.Server`，能力 `agent-servers`），Mac 用自己存着的同一台主机去连；会话记录经 `AgentdServerFiles` 只读地取。
+  手机上没有的主机不列；主机上还没装的，要先在 Mac 上同意安装，手机不能替它同意。Mac 没有这台主机、连不上、版本旧，都说明原因。
+
+## 8. 测试
 
 - `AgentdSSHHostTests`：假连接，什么时候问、装、说用不了、让位。
 - `AgentdSSHLiveTests`：真的 SSH 主机（容器，只听 127.0.0.1），编码工具是假的：
@@ -73,9 +83,10 @@ SSH 主机的 Code 窗口里，Claude Code、Codex、Antigravity 的会话由**�
   scripts/agentd-ssh-host.sh stop
   ```
 
-## 8. 还没做
+- `MobileSSHSessionTests`：手机直连，同一个容器，端口同样用 `TEST_RUNNER_UTERM_AGENTD_SSH_PORT` 传。经 Mac 的在 `RemoteAgentSessionTests`。
+
+## 9. 还没做
 
 - **macOS 主机**：Claude Code 的登录状态在钥匙串里，SSH 会话多半读不到，要先验证。
-- **iPhone 直连的 SSH 主机**：传输层是共享的写法，但要把两份 Linux 程序放进 iPhone 包（约 6 MB）并接上界面。
-- 手机经 Mac 镜像 SSH 主机的 Code 时，看不到这类会话。
+- 手机经 Mac 用的 SSH 主机没有通知。
 - BusyBox 的 `ps` 不支持 `-o command=`：那样的主机上查不出别的终端里正开着同一个 Codex 会话。

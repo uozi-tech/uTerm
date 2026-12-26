@@ -138,14 +138,15 @@ final class StyleGalleryTests: XCTestCase {
     /// 两条栏都让开。
     private func codeShell(_ workspace: MobileWorkspace, container c: ModelContainer, relay: HostKeyChallengeRelay,
                            defaults: UserDefaults) -> some View {
-        MobileTabShell()
+        let directory = RemoteMacDirectory(identity: RemoteIdentityStore(role: .hosts, storage: RemoteMemoryStorage()), defaults: defaults)
+        if defaults.string(forKey: "RemoteDebugEndpoint") != nil { directory.activate() }
+        return MobileTabShell()
             .environment(store(tab: .code))
             .environment(workspace)
             .environment(relay)
             .environment(TerminalActivityCenter())
             .environment(lanSync(c))
-            .environment(RemoteMacDirectory(identity: RemoteIdentityStore(role: .hosts, storage: RemoteMemoryStorage()),
-                                            defaults: defaults))
+            .environment(directory)
             .environment(CloudKitSyncMonitor())
             .modelContainer(c)
             .defaultAppStorage(defaults)
@@ -964,6 +965,29 @@ final class StyleGalleryTests: XCTestCase {
             }
             tab.close()
         }
+    }
+
+    /// 手机连不上一台 SSH 主机：可以经在线的 Mac 去连。
+    func testServerOutOfReach() async throws {
+        defer { MobileProbeWindow.closeAll() }
+        let c = try MobileFixtures.modelContainer(seed: .smoke)
+        let suite = "StyleGalleryTests.serverOutOfReach"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { UserDefaults().removePersistentDomain(forName: suite) }
+        defaults.set("127.0.0.1:1", forKey: "RemoteDebugEndpoint")
+        let host = ServerProfile()
+        host.name = "web-1"
+        c.mainContext.insert(host)
+        let tab = ClaudeHistoryTab(host: host, connection: AgentHistoryConnection(preferredDirectory: nil) { _ in
+            throw AgentHistoryAccess.Failure(message: "连接超时")
+        })
+        await tab.connection.open()
+        let workspace = MobileWorkspace()
+        workspace.openHistory(tab)
+        try await shoot("server-unreachable", on: Self.devices.first { $0.name == "iphone" }!, settle: .milliseconds(900)) {
+            codeShell(workspace, container: c, relay: HostKeyChallengeRelay(), defaults: defaults)
+        }
+        tab.close()
     }
 
     func testAgentComposerAndProviders() async throws {

@@ -1,17 +1,40 @@
 import SwiftUI
 
-/// 配对的 Mac 上不进终端的会话（`docs/agent-session.md`「远程」）：由那台 Mac 的 `agentd` 跑着，这里看、接着聊、审批、
-/// 停止、新开，不再请它开终端。做不了的（那台 Mac 版本旧、没带执行程序、Antigravity、直连主机）照旧。
+/// 不进终端的会话（`docs/agent-session.md`「远程」、`docs/agent-ssh.md`）：由那台 Mac 或主机的 `agentd` 跑着，这里看、接着聊、
+/// 审批、停止、新开。做不了的（版本旧、没带执行程序、没同意安装）照旧开终端。
 extension ClaudeHistoryTab {
-    var agentLink: AgentdRemoteLink? { remoteMac?.agentLink }
+    /// 会话在哪台机器的 `agentd` 里：配对的 Mac 的、直连的 SSH 主机的，或者经一台 Mac 转的那台主机的。
+    var chatHost: CodeTabChatHost? {
+        if let remoteMac { return .pairedMac(remoteMac) }
+        if let macRoute { return .server(host.id, through: macRoute) }
+        return serverChatHost
+    }
 
-    func canChat(with tool: AgentHistoryTool) -> Bool { agentLink?.isAvailable == true && agentLink?.host.runs(tool) == true }
+    func canChat(with tool: AgentHistoryTool) -> Bool {
+        guard let chatHost, chatHost.isAvailable() else { return false }
+        return chatHost.host.runs(tool)
+    }
 
-    /// 那台 Mac 连着。
-    var canReachChats: Bool { remoteMac?.state == .connected }
-    var chatFallbackReason: String? { agentLink.flatMap { AgentSessionText.fallback($0.availability) } }
+    /// 那台 Mac 连着；直连的主机一直算，连不连得上由它自己试。
+    var canReachChats: Bool { chatHost?.isReachable() ?? false }
+    var chatFallbackReason: String? { chatHost?.fallbackReason }
 
-    var chats: [AgentdSession] { agentLink?.isAvailable == true ? agentLink?.host.sessions ?? [] : [] }
+    var chats: [AgentdSession] {
+        guard let chatHost, chatHost.isAvailable() else { return [] }
+        return chatHost.host.sessions
+    }
+
+    /// 主机上还没装执行程序：先问用户、装好，再做 `action`（没装成的照旧）。不用问的为 false。
+    func offersInstall(then action: @escaping @MainActor () -> Void) -> Bool {
+        guard let ssh = chatHost?.ssh, ssh.needsInstall, !isOfferingInstall else { return false }
+        isOfferingInstall = true
+        Task {
+            await ssh.offerInstall()
+            action()
+            isOfferingInstall = false
+        }
+        return true
+    }
     func chat(_ id: UUID) -> AgentdSession? { chats.first { $0.id == id } }
     var selectedChat: AgentdSession? { selectedChatID.flatMap(chat) }
 
@@ -36,17 +59,17 @@ extension ClaudeHistoryTab {
     // MARK: 连接
 
     func connectChats() async {
-        guard let agentLink else { return }
-        await agentLink.start()
-        if agentLink.isAvailable { await chatRecordsChanged() }
+        guard let chatHost else { return }
+        if let ssh = chatHost.ssh { await ssh.start(for: self) } else { await chatHost.remote?.start() }
+        if chatHost.isAvailable() { await chatRecordsChanged() }
     }
 
     /// 那台 Mac 上有会话写了新记录：重列。
     func chatRecordsChanged() async {
-        guard let agentLink else { return }
-        connection.listedSessionIDs = agentLink.listedSessions
+        guard let chatHost else { return }
+        connection.listedSessionIDs = chatHost.listedSessions
         guard let history = connection.history else { return }
-        history.listedSessionIDs = agentLink.listedSessions
+        history.listedSessionIDs = chatHost.listedSessions
         await history.reload(showsLoading: false)
     }
 
@@ -55,8 +78,8 @@ extension ClaudeHistoryTab {
     /// 点了通知：等连上再切到那个会话。它已经结束了的停在列表。
     func showChat(remoteID: String) async {
         // 从通知冷启动时那台 Mac 还在连。
-        for _ in 0..<100 where !canReachChats { try? await Task.sleep(for: .milliseconds(200)) }
-        await agentLink?.start()
+        for _ in 0..<100 where !canReachChats || connection.history == nil { try? await Task.sleep(for: .milliseconds(200)) }
+        await connectChats()
         if let chat = chats.first(where: { $0.remoteID == remoteID }) { selectChat(chat.id) }
     }
 
@@ -80,8 +103,8 @@ extension ClaudeHistoryTab {
 
     /// 新开一个。说第一句话时才真的起。不能这样开的为 false，调用方照旧请 Mac 开终端。
     func startChat(tool: AgentHistoryTool, in directory: String) -> Bool {
-        guard canChat(with: tool), let agentLink else { return false }
-        selectChat(agentLink.host.makeSession(tool: tool, directory: directory).id)
+        guard canChat(with: tool), let chatHost else { return false }
+        selectChat(chatHost.host.makeSession(tool: tool, directory: directory).id)
         return true
     }
 
@@ -92,17 +115,17 @@ extension ClaudeHistoryTab {
 
     /// 接着一份记录说一句。做不成抛出原因，什么都不留下。
     func continueRecord(_ file: AgentHistorySessionFile, prompt: String, files: [AgentdDraftFile] = [], model: String?, approvalMode: AgentdApprovalMode) async throws {
-        guard let agentLink, let history = connection.history, let directory = history.resumeCommand(for: file)?.directory else {
+        guard let chatHost, let history = connection.history, let directory = history.resumeCommand(for: file)?.directory else {
             throw AgentdWire.Failure.disconnected
         }
-        let host = agentLink.host!
-        let chat: AgentdSession
+        let host = chatHost.host, chat: AgentdSession
         if let running = host.writers.chat(holding: .init(AgentHistoryPinKey(file))).flatMap(host.session) {
             guard running.send(prompt, files: files) else { throw AgentdWire.Failure.rejected(code: "busy", message: AgentSessionText.busyElsewhere) }
             chat = running
         } else {
-            chat = try await host.resumeRemotely(file, in: directory, title: AgentHistoryText.sessionTitle(file, metadata: history.metadata[file.path]),
-                                                 paging: history.source.transcript(for: file), prompt: prompt, files: files, model: model, approvalMode: approvalMode)
+            chat = try await chatHost.resume(file, in: directory, title: AgentHistoryText.sessionTitle(file, metadata: history.metadata[file.path]),
+                                             history: history, isInTerminal: runs.run(forSession: file.path) != nil,
+                                             prompt: prompt, files: files, model: model, approvalMode: approvalMode)
         }
         // 等的这一会儿看别的去了：不抢过来。
         if history.selectedFile?.path == file.path { selectChat(chat.id) }
@@ -110,7 +133,7 @@ extension ClaudeHistoryTab {
 
     /// 结束一个会话（派出的任务是取消、移除）。有记录的回到它的记录。
     func endChat(_ id: UUID) {
-        guard let host = agentLink?.host, let chat = chat(id) else { return }
+        guard let host = chatHost?.host, let chat = chat(id) else { return }
         let wasSelected = selectedChatID == id
         let record = chat.task == nil ? record(of: chat) : nil
         host.close(chat)

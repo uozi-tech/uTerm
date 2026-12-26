@@ -80,6 +80,8 @@ nonisolated enum AgentdWire {
         var sessions: [AgentdSessionState] = []
         /// `models.list`。
         var models: [AgentdModel] = []
+        /// `session.list`：在那边跑过的普通会话（编码工具的会话 ID）。旧的一份不报。
+        var startedSessions: [String] = []
         /// `attachment.add`。
         var attachment: AgentdAttachment?
     }
@@ -122,6 +124,7 @@ nonisolated enum AgentdWire {
                 let states = data["sessions"] as? [[String: Any]] ?? (data["sessionId"] == nil ? [] : [data])
                 reply.sessions = states.compactMap(AgentdSessionState.init(json:))
                 reply.models = (data["models"] as? [[String: Any]] ?? []).compactMap(AgentdModel.init(json:))
+                reply.startedSessions = data["startedSessions"] as? [String] ?? []
                 reply.attachment = AgentdAttachment(json: data)
                 return .response(requestID: requestID, reply)
             case "error":

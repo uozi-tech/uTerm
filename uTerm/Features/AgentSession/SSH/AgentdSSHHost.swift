@@ -174,8 +174,8 @@ final class AgentdSSHHost {
         return .success(probe)
     }
 
-    /// 给 `AgentdHost` 的一条：exec 通道里跑 `attach`，两头对接。
-    private func open() async throws -> AgentdSocket {
+    /// 给 `AgentdHost` 的一条，也给经这台 Mac 用它的设备（`AgentdRelay`）：exec 通道里跑 `attach`，两头对接。
+    func open() async throws -> AgentdSocket {
         let connection = try await environment.connect()
         do { return try await connection.attach(AgentdHostPackage.attachCommand) } catch {
             await connection.close()
@@ -194,6 +194,8 @@ final class AgentdSSHHost {
 
 extension AgentdSSHHost {
     private static var hosts: [UUID: AgentdSSHHost] = [:]
+    /// 第一次用到一台主机时（App 启动时接上：它的会话有事要发通知）。
+    static var didMake: (AgentdSSHHost, UUID) -> Void = { _, _ in }
 
     /// 已保存的主机的那一份。包里没带主机用的执行程序、测试宿主里为 nil：照旧在终端里。
     static func shared(serverID: UUID, container: ModelContainer) -> AgentdSSHHost? {
@@ -220,7 +222,7 @@ extension AgentdSSHHost {
             manifest: manifest,
             binary: { AgentdHostPackage.binary($0, manifest: manifest) }))
         made.host.onNativeSession = { AgentChatLedger.record($0) }
-        AgentChatNotifier.shared.watch(made.host, on: serverID.uuidString)
+        didMake(made, serverID)
         hosts[serverID] = made
         return made
     }

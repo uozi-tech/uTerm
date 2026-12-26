@@ -422,13 +422,12 @@ final class TerminalNotificationRouter: NSObject, UNUserNotificationCenterDelega
     ) {
         let userInfo = response.notification.request.content.userInfo
         let text = userInfo[Self.urlKey] as? String
-        let targets = [MobileConsoleNotifier.consoleKey, MobileConsoleNotifier.chatKey].reduce(into: [String: String]()) {
+        let targets = [MobileConsoleNotifier.consoleKey, MobileConsoleNotifier.chatKey, MobileConsoleNotifier.serverKey, MobileConsoleNotifier.macKey].reduce(into: [String: String]()) {
             $0[$1] = userInfo[$1] as? String
         }
-        let mac = userInfo[MobileConsoleNotifier.macKey] as? String
         Task { @MainActor in
-            if !targets.isEmpty, let mac {
-                MobileConsoleNotifier.shared.handleClick(targets.merging([MobileConsoleNotifier.macKey: mac]) { $1 })
+            if !targets.isEmpty {
+                MobileConsoleNotifier.shared.handleClick(targets)
             } else if let text, let url = URL(string: text) {
                 self.onOpen(url)
             }

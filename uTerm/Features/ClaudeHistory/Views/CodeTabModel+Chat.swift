@@ -1,39 +1,6 @@
 import Foundation
 
-/// Code 标签页里不进终端的会话怎么跑：由常驻的 `agentd` 跑着（`AgentdHost`），几个标签页看的是同一批。
-/// 本机的、控制着的另一台 Mac 的（`remote`）、SSH 主机的（`ssh`）：各用那台机器上的 `agentd`。
-struct CodeTabChatHost {
-    /// 包里带着执行程序。
-    var isAvailable: @MainActor () -> Bool
-    var host: AgentdHost
-    /// 这台 Mac 上有没有别的编码工具进程正开着这个会话。
-    var isOpenInProcess: @MainActor (_ sessionID: String) async -> Bool
-    /// 跑过的会话记在哪（测试换成一次性的）。
-    var defaults: UserDefaults = .standard
-    /// 另一台 Mac 的：经远控链路。
-    var remote: AgentdRemoteLink?
-    /// 那台 Mac 此刻连着。连上（再连上）时接一次。
-    var isReachable: @MainActor () -> Bool = { true }
-    /// 那台 Mac 上 bot 的会话：不在历史里列出来，也不能从这里续接。本机的由 `CodeTabBots` 给。
-    var botSessionIDs: @MainActor () -> Set<String> = { [] }
-
-    /// SSH 主机的。
-    var ssh: AgentdSSHHost?
-
-    static func server(_ ssh: AgentdSSHHost) -> CodeTabChatHost {
-        CodeTabChatHost(isAvailable: { ssh.isAvailable }, host: ssh.host, isOpenInProcess: { await ssh.isOpenInProcess($0) }, ssh: ssh)
-    }
-
-    /// 控制着的另一台 Mac 的。
-    static func pairedMac(_ client: RemoteMacClient) -> CodeTabChatHost {
-        let link = client.agentLink
-        return CodeTabChatHost(isAvailable: { link.isAvailable }, host: link.host,
-                               // 有没有别的程序开着，由那台 Mac 自己查（`AgentdRelay`）。
-                               isOpenInProcess: { _ in false },
-                               remote: link, isReachable: { client.state == .connected },
-                               botSessionIDs: { (client.consoles ?? []).sessionIDs })
-    }
-
+extension CodeTabChatHost {
     @MainActor private static let sharedHost: AgentdHost = {
         let host = AgentdHost(writers: .shared, bundledBuild: AgentdHostPackage.manifest()?.build, connect: { AgentdSocket(try await LocalShellService.shared.client.openAgentd()) })
         host.onNativeSession = { AgentChatLedger.record($0) }
@@ -140,7 +107,7 @@ extension CodeTabModel {
     /// 经 `agentd` 跑过的会话在历史列表里照样列出来（见 `AgentChatLedger`）。
     func syncChatListing() {
         guard let chatHost else { return }
-        let ids = chatHost.remote?.listedSessions ?? AgentChatLedger.sessionIDs(in: chatHost.defaults)
+        let ids = chatHost.listedSessions
         connection?.listedSessionIDs = ids
         history?.listedSessionIDs = ids
     }
@@ -159,7 +126,7 @@ extension CodeTabModel {
     var canReachChats: Bool { chatHost?.isReachable() ?? true }
 
     /// 控制着的那台 Mac 不能这样跑会话的原因（版本旧、没带执行程序）：会话在终端里开。能跑、还不知道为 nil。
-    var chatFallbackReason: String? { chatHost?.ssh?.note ?? chatHost?.remote.flatMap { AgentSessionText.fallback($0.availability) } }
+    var chatFallbackReason: String? { chatHost?.fallbackReason }
 
     /// SSH 主机上还没装执行程序：先问用户、装好，再做 `action`（没装成的照旧在终端里做）。不用问的为 false。
     func offersInstall(for tool: AgentHistoryTool, then action: @escaping @MainActor () -> Void) -> Bool {
@@ -213,47 +180,16 @@ extension CodeTabModel {
         guard preparingChats.insert(key).inserted else { return false }
         defer { preparingChats.remove(key) }
         let title = AgentHistoryText.sessionTitle(file, metadata: history.metadata[file.path])
-        if chatHost.remote != nil {
-            do {
-                let chat = try await agentd.resumeRemotely(file, in: directory, title: title, paging: history.source.transcript(for: file),
-                                                           prompt: prompt, files: files, model: model, approvalMode: approvalMode)
-                if history.selectedFile?.path == file.path { selectChat(chat.id) }
-                return true
-            } catch {
-                notice = AgentSessionText.message(for: error)
-                return false
-            }
-        }
-        // 先占住再核对：核对的这一会儿里，终端那边也开不了它。
-        let holder = UUID()
-        guard agentd.writers.claim(key, for: holder) else { return false }
-        let isBusy = await isWrittenElsewhere(key, file: file, host: chatHost, history: history)
-        agentd.writers.release(chat: holder)
-        guard !isBusy else {
-            notice = AgentSessionText.busyInTerminal
+        do {
+            let isInTerminal = runs.contains { !$0.isEnded && ($0.path == file.path || $0.key.map(AgentSessionWriters.Key.init) == key) }
+            let chat = try await chatHost.resume(file, in: directory, title: title, history: history, isInTerminal: isInTerminal,
+                                                 prompt: prompt, files: files, model: model, approvalMode: approvalMode)
+            if history.selectedFile?.path == file.path { selectChat(chat.id) }
+            return true
+        } catch {
+            notice = AgentSessionText.message(for: error)
             return false
         }
-        let chat = agentd.makeSession(tool: file.tool, directory: directory,
-                                      title: title,
-                                      resuming: file.sessionID, paging: history.source.transcript(for: file))
-        _ = agentd.writers.claim(key, for: chat.id)
-        chat.model = model
-        chat.approvalMode = approvalMode
-        // 先把之前的记录读出来再换过去：不闪一下空白。
-        await chat.readRecord()
-        chat.send(prompt, files: files)
-        if history.selectedFile?.path == file.path { selectChat(chat.id) }
-        return true
-    }
-
-    private func isWrittenElsewhere(_ key: AgentSessionWriters.Key, file: AgentHistorySessionFile, host: CodeTabChatHost,
-                                    history: AgentHistoryModel) async -> Bool {
-        if runs.contains(where: { !$0.isEnded && ($0.path == file.path || $0.key.map(AgentSessionWriters.Key.init) == key) })
-            || host.host.writers.isTerminalWriting(key) { return true }
-        // Claude Code 自己登记着在跑的会话（控制台、别的终端 App 里的也在）；Codex 没有，看进程的参数。
-        await history.refreshLiveSessions()
-        if history.liveSessions.contains(where: { $0.key == key }) { return true }
-        return await host.isOpenInProcess(file.sessionID)
     }
 
     func isRunningAsChat(_ key: AgentHistoryPinKey) -> Bool { agentd?.writers.chat(holding: .init(key)) != nil }

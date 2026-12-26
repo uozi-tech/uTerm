@@ -70,7 +70,7 @@ nonisolated enum RemoteConstants {
                                   RemoteFeature.desktopAuthPrompt, RemoteFeature.desktopApps,
                                   RemoteFeature.arrangeSessions, RemoteFeature.terminalReplay,
                                   RemoteFeature.codeTabs, RemoteFeature.codeTabActions,
-                                  RemoteFeature.codeTabHosts, RemoteFeature.consoles, RemoteFeature.agentSessions,
+                                  RemoteFeature.codeTabHosts, RemoteFeature.consoles, RemoteFeature.agentSessions, RemoteFeature.agentServers,
                                   RemoteFeature.lanMediaDatagrams, RemoteFeature.computerUse,
                                   RemoteFeature.systemStats]
         #if os(macOS)
@@ -269,6 +269,9 @@ nonisolated enum RemoteFeature {
     /// Mac 上 Code 里不进终端的会话（`docs/agent-session.md`「远程」）：Mac 认得设备的请求（97）、回 98。
     /// 设备只对声明了的 Mac 发：老 Mac 收到 97 会断开整条连接；对老 Mac 照旧请它在终端里开。
     static let agentSessions = "agent-sessions"
+    /// 97 号还能指明是 Mac 上的哪台 SSH 主机（`RemoteAgentRequest.server`）。之前的 Mac 不读它，会当成自己的做，
+    /// 所以只对声明了的 Mac 发。
+    static let agentServers = "agent-servers"
     /// 局域网 TCP 控制连接旁边的伴随 UDP 媒体通道：两端都声明时，`RemoteLink` 在握手完成后交换本机临时 UDP 端口（69）、
     /// 跑双向带认证探测，通了就把桌面视频与声音切到 UDP 数据报（启用长期参考帧 LTR、选择性重传与 ECN），不通静默退回 TCP。
     static let lanMediaDatagrams = "lan-media-datagrams"

@@ -1,4 +1,5 @@
 import Foundation
+import SwiftData
 
 /// Mac 这头：替远控设备接上 `agentd`，一台设备一条线、一个连接（97 / 98 号消息，`RemoteAgentLink.swift`）。
 ///
@@ -16,8 +17,22 @@ final class AgentdRelay {
         /// 这个会话是不是正在终端里、别的程序里开着，或者是哪个 bot 的。
         var isOpenElsewhere: @MainActor (AgentHistoryTool, String) async -> Bool
         var listedSessions: @MainActor () -> [String]
+        /// 设备指明了一台 SSH 主机时：换成那台主机上的；没有这台主机为 nil。
+        var server: @MainActor (UUID) -> Server? = { _ in nil }
         var pollWait: Duration = RemoteAgentLimits.pollWait
         var idleLimit: Duration = RemoteAgentLimits.idleLimit
+    }
+
+    /// Mac 上的一台 SSH 主机，给设备用。
+    struct Server {
+        /// 连上它、看能不能用；不能用时返回给人看的原因。不在这里问要不要安装：用户在手机边上。
+        var prepare: @MainActor (_ user: AnyObject) async -> String?
+        var release: @MainActor (_ user: AnyObject) -> Void
+        var host: AgentdHost
+        var connect: AgentdHost.Connect
+        var isOpenElsewhere: @MainActor (AgentHistoryTool, String) async -> Bool
+        /// 读它的文件、跑命令。
+        var files: @MainActor () async throws -> any SFTPProviding
     }
 
     /// 每个请求能带的参数。
@@ -49,10 +64,11 @@ final class AgentdRelay {
             return .failure(request, String(localized: "Mac 上的 uTerm 不认识这个操作。把 Mac 上的 uTerm 更新到最新版后再试"))
         }
         if action == .open { return await open(request) }
+        if action == .file { return await file(request) }
         guard let link = links[request.link] else { return .closed(request) }
         link.touch()
         switch action {
-        case .open: break
+        case .open, .file: break
         case .send:
             guard let lines = request.lines, lines.reduce(0, { $0 + $1.count }) <= RemoteAgentLimits.requestBytes else {
                 return .failure(request, String(localized: "内容太长，在 Mac 上发", comment: "手机上给 Code 会话发的一句话太长"))
@@ -72,6 +88,7 @@ final class AgentdRelay {
     }
 
     private func open(_ request: RemoteAgentRequest) async -> RemoteAgentReply {
+        if let id = request.server { return await open(request, server: id) }
         guard environment.isAvailable() else {
             return .failure(request, String(localized: "这台 Mac 上的 uTerm 没有带上执行程序，会话在终端里继续",
                                             comment: "手机上：Mac 的构建里没有放进 agentd"), isUnavailable: true)
@@ -81,13 +98,60 @@ final class AgentdRelay {
         await environment.host.start()
         do {
             let socket = try await environment.connect()
-            links.updateValue(Link(socket: socket, idleLimit: environment.idleLimit), forKey: request.link)?.close()
+            add(Link(socket: socket, idleLimit: environment.idleLimit, host: environment.host, isOpenElsewhere: environment.isOpenElsewhere),
+                for: request.link)
         } catch {
             return .failure(request, AgentSessionText.message(for: error))
         }
-        let link = request.link
-        links[link]?.onIdle = { [weak self] in self?.links.removeValue(forKey: link)?.close() }
         return RemoteAgentReply(requestID: request.requestID, listedSessions: environment.listedSessions())
+    }
+
+    private func add(_ link: Link, for id: UUID) {
+        links.updateValue(link, forKey: id)?.close()
+        link.onIdle = { [weak self] in self?.links.removeValue(forKey: id)?.close() }
+    }
+
+    // MARK: SSH 主机
+
+    private func open(_ request: RemoteAgentRequest, server id: UUID) async -> RemoteAgentReply {
+        guard let server = environment.server(id) else {
+            return .failure(request, String(localized: "这台 Mac 上没有这台主机", comment: "手机经 Mac 用 SSH 主机上的 Code"), isUnavailable: true)
+        }
+        guard links.count < Self.maxLinks else { return .failure(request, String(localized: "连着的设备太多，稍后再试")) }
+        let user = LinkUser()
+        if let reason = await server.prepare(user) {
+            server.release(user)
+            return .failure(request, reason, isUnavailable: true)
+        }
+        do {
+            let link = Link(socket: try await server.connect(), idleLimit: environment.idleLimit, host: server.host,
+                            isOpenElsewhere: server.isOpenElsewhere)
+            link.onClose = { server.release(user) }
+            add(link, for: request.link)
+        } catch {
+            server.release(user)
+            return .failure(request, AgentSessionText.message(for: error))
+        }
+        return RemoteAgentReply(requestID: request.requestID, listedSessions: environment.listedSessions())
+    }
+
+    /// 一条线占着那台主机的连接。
+    private final class LinkUser {}
+
+    /// 历史记录要读的：只看、跑命令，不改文件。
+    private func file(_ request: RemoteAgentRequest) async -> RemoteAgentReply {
+        guard let id = request.server, let server = environment.server(id) else {
+            return .failure(request, String(localized: "这台 Mac 上没有这台主机", comment: "手机经 Mac 用 SSH 主机上的 Code"))
+        }
+        guard let data = request.file, let wanted = try? JSONDecoder().decode(RemoteFileRequest.self, from: data) else {
+            return .failure(request, AgentSessionText.message(for: AgentdWire.Failure.malformed))
+        }
+        do {
+            let (reply, body) = try await AgentdServerFiles.perform(wanted, with: try await server.files())
+            return RemoteAgentReply(requestID: request.requestID, stream: body, file: try JSONEncoder().encode(reply))
+        } catch {
+            return .failure(request, FriendlyError.describe(error))
+        }
     }
 
     // MARK: 设备的请求
@@ -100,7 +164,7 @@ final class AgentdRelay {
         }
         let params = (object["params"] as? [String: Any] ?? [:]).filter { allowed.contains($0.key) }
         if method != "session.get", let session = params["sessionId"] as? String,
-           environment.host.sessions.contains(where: { $0.remoteID == session && $0.botID != nil }) {
+           link.host.sessions.contains(where: { $0.remoteID == session && $0.botID != nil }) {
             return link.reject(id, String(localized: "这是 bot 的会话，到 bot 的聊天里说", comment: "手机上：普通会话的入口不能操作 bot 的会话"))
         }
         guard let request = try? AgentdWire.request(id: id, method: method, params: params) else { return }
@@ -108,17 +172,17 @@ final class AgentdRelay {
         guard let tool = (params["provider"] as? String).flatMap(AgentHistoryTool.init(rawValue:)),
               let native = params["nativeSessionId"] as? String else { return link.reject(id, AgentSessionText.failed) }
         let key = AgentSessionWriters.Key(tool: tool, sessionID: native.lowercased())
-        let writers = environment.host.writers, holder = UUID()
+        let writers = link.host.writers, holder = UUID()
         // 先占住再查，同在 Mac 上续接（`CodeTabModel.continueRecord`）。
         guard writers.claim(key, for: holder) else { return link.reject(id, AgentSessionText.busyElsewhere) }
         var isBusy = writers.isTerminalWriting(key)
-        if !isBusy { isBusy = await environment.isOpenElsewhere(tool, native) }
+        if !isBusy { isBusy = await link.isOpenElsewhere(tool, native) }
         guard !isBusy else {
             writers.release(chat: holder)
             return link.reject(id, AgentSessionText.busyInTerminal)
         }
         // 开成了就由 App 自己那份接着占。
-        link.onReply(to: id) { [weak host = environment.host] session in
+        link.onReply(to: id) { [weak host = link.host] session in
             writers.release(chat: holder)
             if let session, let mine = host?.sessions.first(where: { $0.remoteID == session }) { _ = writers.claim(key, for: mine.id) }
         }
@@ -147,9 +211,15 @@ final class AgentdRelay {
         private var lastBatch: ContinuousClock.Instant?
         private let idleLimit: Duration
         private(set) var isClosed = false
+        let host: AgentdHost
+        let isOpenElsewhere: @MainActor (AgentHistoryTool, String) async -> Bool
+        var onClose: () -> Void = {}
         var onIdle: () -> Void = {}
 
-        init(socket: AgentdSocket, idleLimit: Duration) {
+        init(socket: AgentdSocket, idleLimit: Duration, host: AgentdHost,
+             isOpenElsewhere: @escaping @MainActor (AgentHistoryTool, String) async -> Bool) {
+            self.host = host
+            self.isOpenElsewhere = isOpenElsewhere
             self.socket = socket
             self.idleLimit = idleLimit
             // 解析在主线程外；处理完一条再读下一条。
@@ -249,6 +319,7 @@ final class AgentdRelay {
             for reply in replies.values { reply(nil) }
             replies = [:]
             wake()
+            onClose()
         }
     }
 }
@@ -256,7 +327,7 @@ final class AgentdRelay {
 extension RemoteAgentActor {
     /// App 里接上 `agentd`。
     @MainActor
-    static func live(settings: RemoteControlSettings, codeTabs: @escaping @MainActor () -> [RemoteCodeTabInfo]) -> RemoteAgentActor {
+    static func live(settings: RemoteControlSettings, container: ModelContainer, codeTabs: @escaping @MainActor () -> [RemoteCodeTabInfo]) -> RemoteAgentActor {
         let chat = CodeTabChatHost.live
         let relay = AgentdRelay(environment: .init(
             isAllowed: { [weak settings] in settings?.isLocalShellEnabled ?? false },
@@ -269,7 +340,85 @@ extension RemoteAgentActor {
                 if runs.contains(where: { $0.endedAt == nil && $0.sessionID?.lowercased() == sessionID.lowercased() }) { return true }
                 return await BotRuntime.Environment.live.isOpenElsewhere(tool, sessionID)
             },
-            listedSessions: { chat.defaults.stringArray(forKey: DefaultsKey.codeChatSessions) ?? [] }))
+            listedSessions: { chat.defaults.stringArray(forKey: DefaultsKey.codeChatSessions) ?? [] },
+            server: { AgentdRelay.Server.live($0, container: container) }))
         return RemoteAgentActor { await relay.perform($0) }
+    }
+}
+
+extension AgentdRelay.Server {
+    private static var files: [UUID: AgentdServerFiles] = [:]
+
+    /// 已保存的主机。包里没带主机用的执行程序时没有。
+    static func live(_ id: UUID, container: ModelContainer) -> AgentdRelay.Server? {
+        guard let ssh = AgentdSSHHost.shared(serverID: id, container: container) else { return nil }
+        let files = files[id] ?? AgentdServerFiles(connect: { try await AgentHistoryAccess.server(id: id, container: container) { _ in }(ClaudeHistoryHostKeyGate()) })
+        Self.files[id] = files
+        return AgentdRelay.Server(prepare: { user in
+            await ssh.start(for: user)
+            if ssh.isAvailable { return nil }
+            return ssh.needsInstall
+                ? String(localized: "这台主机还没有安装执行程序。先在 Mac 上打开它的 Code，新开一个会话并同意安装。", comment: "手机经 Mac 用 SSH 主机上的 Code")
+                : ssh.note ?? String(localized: "Mac 连不上这台主机", comment: "手机经 Mac 用 SSH 主机上的 Code")
+        }, release: { ssh.stop(for: $0) }, host: ssh.host, connect: { try await ssh.open() },
+           isOpenElsewhere: { await ssh.isOpenInProcess($1) }, files: { try await files.provider() })
+    }
+}
+
+/// 设备经这台 Mac 读一台 SSH 主机的记录：文件通道用过之后留一会儿，不用每次重开。
+@MainActor
+final class AgentdServerFiles {
+    private let connect: @MainActor () async throws -> any SFTPProviding
+    private let idleLimit: Duration
+    private var opening: Task<any SFTPProviding, any Error>?
+    private var idle: Task<Void, Never>?
+
+    init(idleLimit: Duration = .seconds(60), connect: @escaping @MainActor () async throws -> any SFTPProviding) {
+        self.connect = connect
+        self.idleLimit = idleLimit
+    }
+
+    func provider() async throws -> any SFTPProviding {
+        idle?.cancel()
+        idle = Task { [weak self, idleLimit] in
+            guard (try? await Task.sleep(for: idleLimit)) != nil, let self else { return }
+            let opened = self.opening
+            self.opening = nil
+            await (try? opened?.value)?.close()
+        }
+        if let opening, let provider = try? await opening.value, await provider.verifyConnectionAlive() { return provider }
+        let task = Task { try await connect() }
+        opening = task
+        return try await task.value
+    }
+
+    /// 一条请求在 SSH 主机上怎么做。只认读记录用得到的几样。
+    nonisolated static func perform(_ request: RemoteFileRequest, with provider: any SFTPProviding) async throws -> (RemoteFileReply, Data) {
+        var reply = RemoteFileReply(id: request.id)
+        let path = request.path ?? "."
+        switch request.op {
+        case .realpath:
+            reply.path = try await provider.realPath(path == "~" ? "." : path)
+        case .stat:
+            let stat = try await provider.stat(path)
+            reply.entry = RemoteFileEntry(name: (path as NSString).lastPathComponent, path: path,
+                                          isDirectory: (stat.permissions ?? 0) & 0o170000 == 0o040000, size: stat.size,
+                                          mtime: stat.mtime.timeIntervalSince1970, mode: stat.permissions ?? 0, uid: 0, gid: 0)
+        case .list:
+            reply.entries = try await provider.list(path: path).map {
+                RemoteFileEntry(name: $0.name, isDirectory: $0.isDirectory, size: Int64($0.size ?? 0),
+                                mtime: $0.modifiedAt?.timeIntervalSince1970 ?? 0, mode: $0.permissions ?? 0, uid: $0.uid ?? 0, gid: $0.gid ?? 0)
+            }
+        case .read:
+            let length = min(max(request.length ?? 0, 0), RemoteFileLimits.maxChunkBytes)
+            let data = try await provider.readRange(path, offset: request.offset ?? 0, length: length)
+            reply.eof = data.count < length
+            return (reply, data)
+        case .exec:
+            return (reply, Data(try await provider.exec(request.command ?? "").utf8))
+        default:
+            throw RemoteFileError(.failed, String(localized: "Mac 上的 uTerm 不认识这个操作。把 Mac 上的 uTerm 更新到最新版后再试"))
+        }
+        return (reply, Data())
     }
 }
