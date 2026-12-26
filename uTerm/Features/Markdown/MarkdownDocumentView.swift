@@ -98,7 +98,8 @@ class MarkdownDocumentView: NSView {
     /// 指针下面那一张可展开的行内图的地址（露出箭头）。
     private var hoveredArt: String?
     /// 指针下面的代码块的「拷贝」按钮（核心不画）。
-    private let codeCopy = DocumentCodeCopyButton()
+    /// 指针第一次停在代码块上才建：聊天里一张卡片就有几份文档，绝大多数用不到它。
+    private var codeCopy: DocumentCodeCopyButton?
     /// 嵌入槽（文档里摆的 SwiftUI 视图）。
     let slots = MarkdownDocumentSlots()
     /// 槽里放什么；nil = 文档里的槽都答 0 高、不摆视图。
@@ -218,11 +219,9 @@ class MarkdownDocumentView: NSView {
         scrollView.documentView = page
         page.addSubview(mark)
         page.addSubview(canvas)
-        page.addSubview(codeCopy)
         page.addSubview(accessoryIcon)
         slots.container = page
         slots.above = canvas
-        codeCopy.onCopy = { [weak self] id in self?.copyCode(id) }
         addSubview(scrollView)
         placeCanvas()
         DocumentWheelRouter.install()
@@ -590,23 +589,32 @@ class MarkdownDocumentView: NSView {
     /// 指针在代码块上：卡片右上角露出「拷贝」；离开代码块就收起来。核心正忙（-1）时照旧。
     fileprivate func hoverCode(at point: NSPoint?) {
         guard let point, hasDocument else {
-            codeCopy.hide()
+            codeCopy?.hide()
             return
         }
         var block = mdcore_code_block()
         switch mdcore_code_block_at(ctx, point.x, point.y, &block) {
         case 1:
+            let codeCopy = codeCopy ?? makeCodeCopy()
             let size = codeCopy.fittingSize
             codeCopy.show(id: block.id, frame: NSRect(x: block.x + block.width - size.width - 8, y: block.y + 6,
                                                       width: size.width, height: size.height))
         case 0:
-            if !codeCopy.frame.contains(point) { codeCopy.hide() }
+            if let codeCopy, !codeCopy.frame.contains(point) { codeCopy.hide() }
         default:
             break
         }
     }
 
-    func hideCodeCopy() { codeCopy.hide() }
+    func hideCodeCopy() { codeCopy?.hide() }
+
+    private func makeCodeCopy() -> DocumentCodeCopyButton {
+        let button = DocumentCodeCopyButton()
+        button.onCopy = { [weak self] id in self?.copyCode(id) }
+        page.addSubview(button)
+        codeCopy = button
+        return button
+    }
 
     private func copyCode(_ id: Int) {
         guard let text = core.codeText(id) else { return }
@@ -617,8 +625,8 @@ class MarkdownDocumentView: NSView {
     }
 
     /// 测试用：代码块的拷贝按钮露着没有、在哪；按一下。
-    var codeCopyFrameForTesting: NSRect? { codeCopy.isHidden ? nil : codeCopy.frame }
-    func pressCodeCopyForTesting() { codeCopy.press() }
+    var codeCopyFrameForTesting: NSRect? { codeCopy.flatMap { $0.isHidden ? nil : $0.frame } }
+    func pressCodeCopyForTesting() { codeCopy?.press() }
     func hoverForTesting(at point: NSPoint?) {
         if let point { updatePointerShape(at: point) } else { pointerLeft() }
     }
