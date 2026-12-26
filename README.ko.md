@@ -31,6 +31,8 @@ make build      # 또는 open uTerm.xcodeproj
   iCloud 컨테이너를 등록하게 하거나, 명령줄에 `-allowProvisioningUpdates`를 추가하세요.
 - **엔진**: `vendor/libghostty-spm`은 패치를 적용한 libghostty-spm입니다(패치 내용은 해당 디렉터리의 `UTERM-PATCHES.md` 참고). 두 xcframework는 버전 관리에 포함되지 않으며,
   `make engine`이 `ENGINE.lock`에 따라 가져오거나 직접 빌드합니다.
+- **실행 프로그램 agentd**: Code의 세션을 실행합니다. 소스는 현재 이 저장소에 없고 공개 다운로드도 없으며, 없으면 빌드가 멈춥니다. 소스나 빌드된 묶음이 있으면
+  `scripts/build-agentd.sh`로 배치하세요([`docs/agent-session.md`](docs/agent-session.md)의 “构建”, 중국어).
 - **앱 내 업데이트와 릴레이 원클릭 배포**: 소스 빌드에는 기본적으로 포함되지 않습니다(진입점이 자동으로 숨겨집니다). 필요하면 `Config/Local.xcconfig`에 자신의 업데이트 소스와 릴레이
   배포 주소를 설정하세요. `Config/Local.xcconfig.example`을 참고하세요.
 - **수정한 버전 배포**: 앱 이름(`INFOPLIST_KEY_CFBundleDisplayName`)과 아이콘(`AppIcon`)을 바꿔야 하며, uTerm이라는 이름으로 배포할 수 없습니다.

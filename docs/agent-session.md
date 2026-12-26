@@ -3,7 +3,7 @@
 这台 Mac 上的 Claude Code、Codex 会话不经终端：由常驻的执行程序 `agentd` 跑着，uTerm 收结构化的消息，用和历史记录同一套画法显示，
 审批用和 bot 同一张卡片。会话还能把活派给别的会话（另一种工具、另一个模型）。
 
-包里要带着 `agentd`。没带的构建照旧在终端里跑。
+包里一定带着 `agentd`：没有它构建失败，见「构建」。
 SSH 主机的会话由主机上的 `agentd` 跑，见 [`agent-ssh.md`](agent-ssh.md)。
 Antigravity 要 `agentd` 有 `antigravity` 这项能力（`AgentdHost.runs`），没有就照旧在终端里；派任务、当 bot、接任务要 `antigravityTools`。它没有只读的审批方式。
 iPhone 和控制着这台 Mac 的另一台 Mac 用的也是这台 Mac 上的
@@ -18,7 +18,10 @@ iPhone 和控制着这台 Mac 的另一台 Mac 用的也是这台 Mac 上的
 - 打开一份记录，下面就是输入框，说一句就续接。说第一句话时才真的起，没说过话的新会话离开就不留。
 - 右边：派活的地方是任务卡，等用户处理的审批与提问在最下面，任务的也在主会话里显示，写明是哪个任务。
   任务的结果送回来时只写一句「任务结果已送回」（`AgentdReport` 按 `agentd` 写的开头认）。
-- 输入框里选模型和审批方式，从下一句起生效。新会话一律从「每次询问」开始，不记上一次选的。
+- 输入框里选模型、推理强度和审批方式（`AgentdTurnOptions`），从下一句起生效。新会话一律从「每次询问」开始，不记上一次选的。
+  能选哪几档强度由模型定；用默认模型、编码工具又没说默认是哪个时不能选。
+- 计划模式：只查看、写计划，用户同意了才动手，同意之后自动关掉，照原来的审批方式做。期间只能派只读的任务。Codex 写完计划就停下，
+  下面给一个「照计划做」。旧的 `agentd`（没有 `turnOptions`）不给选；已经选了的不发出去，免得当成普通的一轮动手。
 - 正忙时说的话排着，这一轮结束后一条一轮接着发，说法和按钮同 bot：「插进这一轮」（停在审批上时不能按）、「打断」（停下这一轮，马上发
   第一条）、「撤回」（放回输入框）。停止等于打断：有排着的会接着发。任务的队由 `agentd` 自己管，没有这几个按钮。
 
@@ -69,15 +72,20 @@ iPhone 和控制着这台 Mac 的另一台 Mac 用的也是这台 Mac 上的
 
 ## 构建
 
-`agentd` 的源码不在本仓库，二进制也不进版本库。要带上它：
+`agentd` 的源码不在本仓库，二进制也不进版本库，构建前要先放好（`build/agentd/`）。三种办法：
 
 ```sh
-scripts/build-agentd.sh --source <agent-core 源码目录>   # 或 --binary <编好的 agentd>
-make build
+scripts/build-agentd.sh --source <agent-core 源码目录>   # 有源码：现编，需要 Go
+scripts/build-agentd.sh --from <目录>                    # 没有源码：用别人编好的一整套（对方的 build/agentd）
+make build UTERM_AGENTD_SOURCE=<agent-core 源码目录>     # 每次构建前自己核对，源码变了才重编
 ```
 
+自己写一个也行：说同一套协议（标准输入输出上逐行 JSON，版本 1，能力见 `AgentdWire`），按同样的文件名放成一套，用 `--from`。
+脚本会核对它起得来、协议和版本对得上。
+
 「Embed Shell Agent」构建阶段把 `build/agentd/uterm-agentd`（或构建设置 `UTERM_AGENTD` 指的文件）放进 `Contents/Helpers/`，
-用和 App 同一个身份签名。没有这个文件时照常构建，会话在终端里跑（`AgentdHelper.isBundled`）。`make clean` 会清掉它。
+用和 App 同一个身份签名，SSH 主机用的几份放进资源目录；iPhone 包只带后者。缺了任何一样都在这里报错停下，不出没有它的包。
+`make clean` 会清掉它，要重新放。
 
 ## 进程
 

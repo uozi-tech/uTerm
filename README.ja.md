@@ -32,6 +32,8 @@ make build      # または open uTerm.xcodeproj
   Xcode でプロジェクトを開き、Signing & Capabilities で App ID と iCloud コンテナを登録させるか、コマンドラインに `-allowProvisioningUpdates` を付けてください。
 - **エンジン**：`vendor/libghostty-spm` はパッチを当てた libghostty-spm です（パッチの内容は同ディレクトリの `UTERM-PATCHES.md` を参照）。2 つの xcframework はリポジトリに含まれず、
   `make engine` が `ENGINE.lock` に従って取得するか、その場でビルドします。
+- **実行プログラム agentd**：Code のセッションを動かします。ソースは現在このリポジトリになく、公開ダウンロードもありません。ないとビルドは止まります。ソースまたはビルド済み一式がある場合は
+  `scripts/build-agentd.sh` で配置してください（[`docs/agent-session.md`](docs/agent-session.md) の「构建」、中国語）。
 - **App 内アップデートとリレーのワンクリック設置**：ソースからのビルドでは既定で無効です（入口は自動的に非表示になります）。必要な場合は `Config/Local.xcconfig` に
   自分のアップデート配信元とリレーの公開先を設定してください。`Config/Local.xcconfig.example` を参照してください。
 - **改変版の配布**：App 名（`INFOPLIST_KEY_CFBundleDisplayName`）とアイコン（`AppIcon`）を差し替えてください。uTerm の名前で配布することはできません。

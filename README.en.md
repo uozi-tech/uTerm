@@ -33,6 +33,9 @@ make build      # or: open uTerm.xcodeproj
   container under Signing & Capabilities, or add `-allowProvisioningUpdates` on the command line.
 - **Engine**: `vendor/libghostty-spm` is a patched libghostty-spm (patches are listed in its `UTERM-PATCHES.md`). The two xcframeworks
   are not checked in; `make engine` fetches or builds them according to `ENGINE.lock`.
+- **Agent runner (agentd)**: runs the sessions in Code. Its source is not in this repository and there is no public download yet, and the build
+  stops without it. If you have the source or a prebuilt set, install it with `scripts/build-agentd.sh`; see “构建” in
+  [`docs/agent-session.md`](docs/agent-session.md) (in Chinese).
 - **In-app updates and one-click relay deployment**: not included in source builds by default (their entry points are hidden automatically).
   If you want them, configure your own update feed and relay release URL in `Config/Local.xcconfig`; see `Config/Local.xcconfig.example`.
 - **Distributing a modified version**: replace the app name (`INFOPLIST_KEY_CFBundleDisplayName`) and icon (`AppIcon`). You may not

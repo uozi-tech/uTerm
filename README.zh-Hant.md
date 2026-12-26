@@ -31,6 +31,8 @@ make build      # 或是 open uTerm.xcodeproj
   與 iCloud 容器，或在命令列加上 `-allowProvisioningUpdates`。
 - **引擎**：`vendor/libghostty-spm` 是含補丁的 libghostty-spm（補丁見其中的 `UTERM-PATCHES.md`），兩個 xcframework 不納入版本控制，
   由 `make engine` 依照 `ENGINE.lock` 取得或現場編譯。
+- **執行程式 agentd**：Code 裡的工作階段靠它執行，原始碼目前不在本儲存庫、也沒有公開下載，沒有它建置會停下。有原始碼或別人編好的一套時用
+  `scripts/build-agentd.sh` 放好，見 [`docs/agent-session.md`](docs/agent-session.md) 的「构建」。
 - **App 內更新與中繼一鍵部署**：從原始碼建置的版本預設沒有這兩項（入口會自動隱藏）。如果需要，請在 `Config/Local.xcconfig` 中設定你自己的更新來源與中繼
   發布位址，詳見 `Config/Local.xcconfig.example`。
 - **散布修改過的版本**：請更換 App 名稱（`INFOPLIST_KEY_CFBundleDisplayName`）與圖像（`AppIcon`），不得以 uTerm 的名義發布，

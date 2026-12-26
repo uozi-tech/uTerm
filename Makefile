@@ -88,7 +88,7 @@ export TEST_RUNNER_UTERM_REPO_ROOT ?= $(WORKTREE_ROOT)
 
 .PHONY: help gallery gallery-diff test-fast test-unit test-probes test-dock test-relay-e2e test-provider-server test-provider-e2e test-weak-network test-network-lab relay-dist test-mobile-fast test-mobile-unit test-mobile-probes list print-version print-build set-version bump-patch bump-minor bump-major \
 	print-version-mobile set-version-mobile bump-patch-mobile bump-minor-mobile bump-major-mobile tag-mobile \
-	engine engine-build check-engine mdcore mdcore-build check-mdcore holder test-holder test-holder-e2e test-rdma-core build offload-build test test-mobile shard-test build-utermctl check-cli check-scripts check-skills check-cloudkit-schema clean install \
+	engine engine-build check-engine mdcore mdcore-build check-mdcore holder agentd test-holder test-holder-e2e test-rdma-core build offload-build test test-mobile shard-test build-utermctl check-cli check-scripts check-skills check-cloudkit-schema clean install \
 	sync-strings sync-strings-build check-strings check-translations tag
 
 help::
@@ -227,6 +227,11 @@ check-mdcore:
 holder:
 	@scripts/build-host-holder.sh
 
+# Code 会话用的执行程序（build/agentd/）。源码不在本仓库里：设 UTERM_AGENTD_SOURCE=<agent-core 源码目录> 就现编，没变不重编；
+# 没设就核对放好了没有，缺了构建失败（怎么补见 docs/agent-session.md）。
+agentd:
+	@UTERM_AGENTD_SOURCE="$(UTERM_AGENTD_SOURCE)" scripts/build-agentd.sh --ensure
+
 # 保持进程自己的测试（单元 + 真 PTY，本机）。
 test-holder:
 	cd holder && GOWORK=off go vet ./... && GOWORK=off go test -race -count=1 ./...
@@ -239,7 +244,7 @@ test-holder-e2e:
 test-rdma-core:
 	scripts/rdma-core-test/run.sh
 
-build: engine mdcore holder
+build: engine mdcore holder agentd
 	xcodebuild \
 		-project "$(PROJECT)" \
 		-scheme "$(SCHEME)" \
@@ -251,7 +256,7 @@ build: engine mdcore holder
 		build
 
 # 雷电算力母舰卸载构建（母舰在线时自动增量热镜像并复用共享 LLVM CAS 缓存，拔线离线时 0 报错退回本机执行）。
-offload-build: engine mdcore holder
+offload-build: engine mdcore holder agentd
 	python3 -B scripts/utermctl offload -- xcodebuild \
 		-project "$(PROJECT)" \
 		-scheme "$(SCHEME)" \
@@ -262,14 +267,14 @@ offload-build: engine mdcore holder
 		build
 
 # 双机算力叠加分片并行跑 XCTest（默认按历史耗时 65% 母舰 + 35% 本机切分，离线自动退回本机）。
-shard-test: engine mdcore holder
+shard-test: engine mdcore holder agentd
 	$(BUILD_NUMBER_ARG) python3 -B scripts/utermctl shard-test \
 		--project "$(PROJECT)" \
 		--scheme "$(SCHEME)" \
 		--configuration "$(TEST_CONFIGURATION)" \
 		--destination "$(DESTINATION)"
 
-test: engine mdcore holder
+test: engine mdcore holder agentd
 	xcodebuild \
 		-project "$(PROJECT)" \
 		-scheme "$(SCHEME)" \
@@ -280,7 +285,7 @@ test: engine mdcore holder
 		test
 
 # 并行全量，失败用例再串行复核一遍，见 scripts/test-parallel.sh。
-test-fast: engine mdcore holder
+test-fast: engine mdcore holder agentd
 	scripts/test-parallel.sh "$(SCHEME)" "$(DESTINATION)" "$(TEST_WORKERS)" \
 		-project "$(PROJECT)" \
 		-configuration "$(TEST_CONFIGURATION)" \
@@ -290,7 +295,7 @@ test-fast: engine mdcore holder
 		$(XCODE_CACHE_ARGS)
 
 # 仅跑 macOS 常规单测（uTermUnit.xctestplan：跳过依赖 UTERM_* 环境变量的探针/真机/截图套件）。
-test-unit: engine mdcore holder
+test-unit: engine mdcore holder agentd
 	scripts/test-parallel.sh "$(SCHEME)" "$(DESTINATION)" "$(TEST_WORKERS)" \
 		-project "$(PROJECT)" \
 		-testPlan uTermUnit \
@@ -301,7 +306,7 @@ test-unit: engine mdcore holder
 		$(XCODE_CACHE_ARGS)
 
 # 按需跑 macOS 探针/压测/截图/真机套件（uTermProbes.xctestplan，配合对应 TEST_RUNNER_UTERM_* 环境变量）。
-test-probes: engine mdcore holder
+test-probes: engine mdcore holder agentd
 	xcodebuild \
 		-project "$(PROJECT)" \
 		-scheme "$(SCHEME)" \
@@ -315,7 +320,7 @@ test-probes: engine mdcore holder
 		test
 
 # 全量放到配对的算力 Mac 上跑，失败的回本机串行复核；本机可以同时打包（另开一个终端 make export-app）。
-test-dock: engine mdcore holder
+test-dock: engine mdcore holder agentd
 	scripts/test-dock.sh "$(SCHEME)" "$(DESTINATION)" "$(DOCK_TEST_WORKERS)" \
 		-project "$(PROJECT)" \
 		-configuration "$(TEST_CONFIGURATION)" \
@@ -355,7 +360,7 @@ test-provider-e2e: engine mdcore holder
 		$(PACKAGE_ARGS) \
 		$(XCODE_CACHE_ARGS)
 
-test-weak-network: engine mdcore holder
+test-weak-network: engine mdcore holder agentd
 	scripts/test-weak-network.sh \
 		-project "$(PROJECT)" \
 		-scheme "$(SCHEME)" \
@@ -366,7 +371,7 @@ test-weak-network: engine mdcore holder
 		$(PACKAGE_ARGS) \
 		$(XCODE_CACHE_ARGS)
 
-test-network-lab: engine mdcore holder
+test-network-lab: engine mdcore holder agentd
 	scripts/test-network-lab.sh \
 		-project "$(PROJECT)" \
 		-scheme "$(SCHEME)" \
@@ -397,7 +402,7 @@ relay-dist:
 	@[ -n "$(UTERM_RELAY_BASE_URL)" ] || printf '%s\n' "note: UTERM_RELAY_BASE_URL is empty; install.sh will ask for it at run time."
 	@printf '%s\n' "Built uterm-relay $(RELAY_VERSION) in $(RELAY_DIST)"
 
-test-mobile-fast: engine mdcore holder
+test-mobile-fast: engine mdcore holder agentd
 	scripts/test-parallel.sh "$(MOBILE_SCHEME)" "$(MOBILE_DESTINATION)" "$(MOBILE_TEST_WORKERS)" \
 		-project "$(PROJECT)" \
 		-configuration "$(TEST_CONFIGURATION)" \
@@ -407,7 +412,7 @@ test-mobile-fast: engine mdcore holder
 		$(XCODE_CACHE_ARGS)
 
 # 仅跑 iOS 常规单测（uTermMobileUnit.xctestplan：跳过 uTermMobileTests/Probes/ 下的 46 个探针/截图套件）。
-test-mobile-unit: engine mdcore holder
+test-mobile-unit: engine mdcore holder agentd
 	scripts/test-parallel.sh "$(MOBILE_SCHEME)" "$(MOBILE_DESTINATION)" "$(MOBILE_TEST_WORKERS)" \
 		-project "$(PROJECT)" \
 		-testPlan uTermMobileUnit \
@@ -418,7 +423,7 @@ test-mobile-unit: engine mdcore holder
 		$(XCODE_CACHE_ARGS)
 
 # 按需跑 iOS 探针与截图套件（uTermMobileProbes.xctestplan）。
-test-mobile-probes: engine mdcore holder
+test-mobile-probes: engine mdcore holder agentd
 	xcodebuild \
 		-project "$(PROJECT)" \
 		-scheme "$(MOBILE_SCHEME)" \
@@ -434,7 +439,7 @@ test-mobile-probes: engine mdcore holder
 # iOS/iPadOS：宿主是 uTermMobile.app，跑在模拟器上。测试 bundle 靠 TEST_HOST 取符号，
 # Frameworks 阶段是空的（见 uTermMobileTests/README.md）。
 # 不要加 CODE_SIGNING_ALLOWED=NO —— 模拟器走 ad-hoc 签名，entitlements 不挡路。
-test-mobile: engine mdcore holder
+test-mobile: engine mdcore holder agentd
 	xcodebuild \
 		-project "$(PROJECT)" \
 		-scheme "$(MOBILE_SCHEME)" \
@@ -463,7 +468,7 @@ $(SYNC_STRINGS_TOOL): scripts/sync-strings.swift
 	mkdir -p "$(dir $@)"
 	swiftc -O -o "$@" "$<"
 
-sync-strings-build: engine mdcore holder
+sync-strings-build: engine mdcore holder agentd
 	xcodebuild build -quiet \
 		-project "$(PROJECT)" \
 		-scheme "$(SCHEME)" \
@@ -521,7 +526,7 @@ check-scripts:
 # 技能构建产物闸：app 包内 Resources/Skills/ 下的文档（SKILL.md 与 references）与两份 utermctl 必须与仓库文件
 # 逐字节一致（构建阶段「Copy utermctl CLI and Skills」没漏、没坏），外加安装 / 自动对齐的
 # 行为测试 —— 只有这两个测试类挡着。发版前跑一次（release skill 已接进去）。
-check-skills: check-cli engine mdcore holder
+check-skills: check-cli engine mdcore holder agentd
 	xcodebuild build-for-testing \
 		-project "$(PROJECT)" \
 		-scheme "$(SCHEME)" \
@@ -550,7 +555,7 @@ GALLERY_DIR ?= $(BUILD_DIR)/ui-gallery/latest
 GALLERY_RESULT := $(BUILD_DIR)/ui-gallery/run.xcresult
 GALLERY_FILTER ?=
 GALLERY_ARTIFACT ?=
-gallery: engine mdcore holder
+gallery: engine mdcore holder agentd
 	rm -rf "$(GALLERY_DIR)" "$(GALLERY_RESULT)" && mkdir -p "$(GALLERY_DIR)"
 	xcodebuild build-for-testing \
 		-project "$(PROJECT)" \
