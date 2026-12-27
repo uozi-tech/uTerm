@@ -16526,16 +16526,40 @@
     },
     "%@ 出示的主机密钥与已信任的不同。这可能是主机重装过系统，也可能是中间人攻击。" : {
       "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "مفتاح المضيف الذي يقدّمه %@ يختلف عن المفتاح الموثوق به. ربما أُعيد تثبيت نظام المضيف، أو قد يكون هجوم وسيط."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Der von %@ präsentierte Host-Schlüssel weicht vom vertrauenswürdigen ab. Der Host wurde möglicherweise neu installiert oder es liegt ein Man-in-the-Middle-Angriff vor."
+          }
+        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "The host key presented by %@ is different from the trusted one. The host may have been reinstalled, or this could be a man-in-the-middle attack."
           }
         },
-        "zh-Hant" : {
+        "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%@ 出示的主機金鑰與已信任的不同。這可能是主機重新安裝過系統，也可能是中間人攻擊。"
+            "value" : "La clave de host presentada por %@ es diferente de la clave de confianza. Puede que se haya reinstalado el sistema en el host o que sea un ataque de intermediario."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La clé d'hôte présentée par %@ diffère de la clé approuvée. L'hôte a peut-être été réinstallé, ou il peut s'agir d'une attaque de l'homme du milieu."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La chiave host presentata da %@ è diversa da quella attendibile. L'host potrebbe essere stato reinstallato o potrebbe trattarsi di un attacco man-in-the-middle."
           }
         },
         "ja" : {
@@ -16550,52 +16574,10 @@
             "value" : "%@이(가) 제시한 호스트 키가 신뢰된 키와 다릅니다. 호스트의 시스템을 다시 설치했거나 중간자 공격일 수 있습니다."
           }
         },
-        "ar" : {
+        "nl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "مفتاح المضيف الذي يقدّمه %@ يختلف عن المفتاح الموثوق به. ربما أُعيد تثبيت نظام المضيف، أو قد يكون هجوم وسيط."
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Der von %@ präsentierte Host-Schlüssel weicht vom vertrauenswürdigen ab. Der Host wurde möglicherweise neu installiert oder es liegt ein Man-in-the-Middle-Angriff vor."
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "La clé d'hôte présentée par %@ diffère de la clé approuvée. L'hôte a peut-être été réinstallé, ou il peut s'agir d'une attaque de l'homme du milieu."
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "La clave de host presentada por %@ es diferente de la clave de confianza. Puede que se haya reinstalado el sistema en el host o que sea un ataque de intermediario."
-          }
-        },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "A chave do host apresentada por %@ é diferente da confiável. O host pode ter sido reinstalado ou pode ser um ataque man-in-the-middle."
-          }
-        },
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "La chiave host presentata da %@ è diversa da quella attendibile. L'host potrebbe essere stato reinstallato o potrebbe trattarsi di un attacco man-in-the-middle."
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Ключ хоста %@ отличается от доверенного. Возможно, хост был переустановлен или происходит атака «человек посередине»."
-          }
-        },
-        "uk" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Ключ хоста, наданий %@, відрізняється від довіреного. Можливо, систему хоста перевстановлено, або це атака «людина посередині»."
+            "value" : "De hostsleutel van %@ verschilt van de vertrouwde sleutel. De host is mogelijk opnieuw geïnstalleerd, of dit is een man-in-the-middle-aanval."
           }
         },
         "pl" : {
@@ -16604,10 +16586,16 @@
             "value" : "Klucz hosta przedstawiony przez %@ różni się od zaufanego klucza. Host mógł mieć przeinstalowany system lub może to być atak typu man-in-the-middle."
           }
         },
-        "nl" : {
+        "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "De hostsleutel van %@ verschilt van de vertrouwde sleutel. De host is mogelijk opnieuw geïnstalleerd, of dit is een man-in-the-middle-aanval."
+            "value" : "A chave do host apresentada por %@ é diferente da confiável. O host pode ter sido reinstalado ou pode ser um ataque man-in-the-middle."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ключ хоста %@ отличается от доверенного. Возможно, хост был переустановлен или происходит атака «человек посередине»."
           }
         },
         "sv" : {
@@ -16622,10 +16610,22 @@
             "value" : "%@ tarafından sunulan ana bilgisayar anahtarı güvenilenden farklı. Ana bilgisayar yeniden kurulmuş olabilir veya bu bir ortadaki adam saldırısı olabilir."
           }
         },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ключ хоста, наданий %@, відрізняється від довіреного. Можливо, систему хоста перевстановлено, або це атака «людина посередині»."
+          }
+        },
         "vi" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Khóa máy chủ do %@ cung cấp khác với khóa đã tin cậy. Máy chủ có thể đã được cài đặt lại, hoặc đây là tấn công xen giữa."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 出示的主機金鑰與已信任的不同。這可能是主機重新安裝過系統，也可能是中間人攻擊。"
           }
         }
       }
@@ -21316,16 +21316,40 @@
     },
     "%@ 的主机密钥尚未被信任。" : {
       "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "مفتاح المضيف لـ %@ غير موثوق به بعد."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Der Host-Schlüssel für %@ ist noch nicht vertrauenswürdig."
+          }
+        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "The host key for %@ isn't trusted yet."
           }
         },
-        "zh-Hant" : {
+        "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%@ 的主機金鑰尚未被信任。"
+            "value" : "La clave de host de %@ aún no es de confianza."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La clé d'hôte de %@ n'est pas encore approuvée."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La chiave host di %@ non è ancora attendibile."
           }
         },
         "ja" : {
@@ -21340,52 +21364,10 @@
             "value" : "%@의 호스트 키가 아직 신뢰되지 않았습니다."
           }
         },
-        "ar" : {
+        "nl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "مفتاح المضيف لـ %@ غير موثوق به بعد."
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Der Host-Schlüssel für %@ ist noch nicht vertrauenswürdig."
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "La clé d'hôte de %@ n'est pas encore approuvée."
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "La clave de host de %@ aún no es de confianza."
-          }
-        },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "A chave do host para %@ ainda não é confiável."
-          }
-        },
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "La chiave host di %@ non è ancora attendibile."
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Ключ хоста %@ ещё не добавлен в доверенные."
-          }
-        },
-        "uk" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Ключ хоста для %@ ще не є довіреним."
+            "value" : "De hostsleutel voor %@ is nog niet vertrouwd."
           }
         },
         "pl" : {
@@ -21394,10 +21376,16 @@
             "value" : "Klucz hosta dla %@ nie jest jeszcze zaufany."
           }
         },
-        "nl" : {
+        "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "De hostsleutel voor %@ is nog niet vertrouwd."
+            "value" : "A chave do host para %@ ainda não é confiável."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ключ хоста %@ ещё не добавлен в доверенные."
           }
         },
         "sv" : {
@@ -21412,10 +21400,22 @@
             "value" : "%@ ana bilgisayar anahtarına henüz güvenilmiyor."
           }
         },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ключ хоста для %@ ще не є довіреним."
+          }
+        },
         "vi" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Khóa máy chủ của %@ chưa được tin cậy."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 的主機金鑰尚未被信任。"
           }
         }
       }
@@ -46768,16 +46768,40 @@
     },
     "%lld 条失败" : {
       "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "فشل %lld"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld fehlgeschlagen"
+          }
+        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "%lld failed"
           }
         },
-        "zh-Hant" : {
+        "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%lld 條失敗"
+            "value" : "%lld con error"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld en échec"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld non riusciti"
           }
         },
         "ja" : {
@@ -46792,52 +46816,10 @@
             "value" : "%lld개 실패"
           }
         },
-        "ar" : {
+        "nl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "فشل %lld"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%lld fehlgeschlagen"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%lld en échec"
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%lld con error"
-          }
-        },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%lld com falha"
-          }
-        },
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%lld non riusciti"
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "не удалось: %lld"
-          }
-        },
-        "uk" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Не вдалося: %lld"
+            "value" : "%lld mislukt"
           }
         },
         "pl" : {
@@ -46846,10 +46828,16 @@
             "value" : "nieudanych: %lld"
           }
         },
-        "nl" : {
+        "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%lld mislukt"
+            "value" : "%lld com falha"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "не удалось: %lld"
           }
         },
         "sv" : {
@@ -46864,10 +46852,22 @@
             "value" : "%lld başarısız"
           }
         },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Не вдалося: %lld"
+          }
+        },
         "vi" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "%lld thất bại"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld 條失敗"
           }
         }
       }
@@ -104100,16 +104100,40 @@
     },
     "两块屏幕的摆放" : {
       "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ترتيب الشاشتين"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Anordnung der beiden Bildschirme"
+          }
+        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Arrangement of the Two Displays"
           }
         },
-        "zh-Hant" : {
+        "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "兩個螢幕的排列方式"
+            "value" : "Disposición de las dos pantallas"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Disposition des deux écrans"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Disposizione dei due schermi"
           }
         },
         "ja" : {
@@ -104124,52 +104148,10 @@
             "value" : "두 디스플레이의 배치"
           }
         },
-        "ar" : {
+        "nl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "ترتيب الشاشتين"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Anordnung der beiden Bildschirme"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Disposition des deux écrans"
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Disposición de las dos pantallas"
-          }
-        },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Disposição das duas telas"
-          }
-        },
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Disposizione dei due schermi"
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Расположение двух экранов"
-          }
-        },
-        "uk" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Розташування двох екранів"
+            "value" : "Opstelling van de twee beeldschermen"
           }
         },
         "pl" : {
@@ -104178,10 +104160,16 @@
             "value" : "Układ dwóch ekranów"
           }
         },
-        "nl" : {
+        "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Opstelling van de twee beeldschermen"
+            "value" : "Disposição das duas telas"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Расположение двух экранов"
           }
         },
         "sv" : {
@@ -104196,10 +104184,22 @@
             "value" : "İki ekranın yerleşimi"
           }
         },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Розташування двох екранів"
+          }
+        },
         "vi" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Cách sắp xếp hai màn hình"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "兩個螢幕的排列方式"
           }
         }
       }
@@ -143735,16 +143735,40 @@
     },
     "内存 %@" : {
       "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "الذاكرة %@"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Speicher %@"
+          }
+        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Memory %@"
           }
         },
-        "zh-Hant" : {
+        "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "記憶體 %@"
+            "value" : "Memoria %@"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mémoire %@"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Memoria %@"
           }
         },
         "ja" : {
@@ -143759,52 +143783,10 @@
             "value" : "메모리 %@"
           }
         },
-        "ar" : {
+        "nl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "الذاكرة %@"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Speicher %@"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Mémoire %@"
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Memoria %@"
-          }
-        },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Memória %@"
-          }
-        },
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Memoria %@"
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Память %@"
-          }
-        },
-        "uk" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Пам'ять %@"
+            "value" : "Geheugen %@"
           }
         },
         "pl" : {
@@ -143813,10 +143795,16 @@
             "value" : "Pamięć %@"
           }
         },
-        "nl" : {
+        "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Geheugen %@"
+            "value" : "Memória %@"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Память %@"
           }
         },
         "sv" : {
@@ -143831,10 +143819,22 @@
             "value" : "Bellek %@"
           }
         },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Пам'ять %@"
+          }
+        },
         "vi" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Bộ nhớ %@"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "記憶體 %@"
           }
         }
       }
@@ -210494,16 +210494,40 @@
     },
     "将删除这条%@规则 %@。" : {
       "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ستُحذف قاعدة %1$@ هذه %2$@."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Diese %@-Regel %@ wird gelöscht."
+          }
+        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "This %1$@ rule %2$@ will be deleted."
           }
         },
-        "zh-Hant" : {
+        "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "將刪除這條%1$@規則 %2$@。"
+            "value" : "Se eliminará esta regla de %@ %@."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cette règle %1$@ %2$@ sera supprimée."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Questa regola %1$@ %2$@ verrà eliminata."
           }
         },
         "ja" : {
@@ -210518,52 +210542,10 @@
             "value" : "이 %1$@ 규칙 %2$@을(를) 삭제합니다."
           }
         },
-        "ar" : {
+        "nl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "ستُحذف قاعدة %1$@ هذه %2$@."
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Diese %@-Regel %@ wird gelöscht."
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Cette règle %1$@ %2$@ sera supprimée."
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Se eliminará esta regla de %@ %@."
-          }
-        },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Esta regra %@ %@ será apagada."
-          }
-        },
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Questa regola %1$@ %2$@ verrà eliminata."
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Это правило %1$@ %2$@ будет удалено."
-          }
-        },
-        "uk" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Буде видалено це правило %@ %@."
+            "value" : "Deze %1$@-regel %2$@ wordt verwijderd."
           }
         },
         "pl" : {
@@ -210572,10 +210554,16 @@
             "value" : "Ta reguła %1$@ %2$@ zostanie usunięta."
           }
         },
-        "nl" : {
+        "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Deze %1$@-regel %2$@ wordt verwijderd."
+            "value" : "Esta regra %@ %@ será apagada."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Это правило %1$@ %2$@ будет удалено."
           }
         },
         "sv" : {
@@ -210590,10 +210578,22 @@
             "value" : "Bu %1$@ kuralı %2$@ silinecek."
           }
         },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Буде видалено це правило %@ %@."
+          }
+        },
         "vi" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Quy tắc %1$@ này %2$@ sẽ bị xóa."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "將刪除這條%1$@規則 %2$@。"
           }
         }
       }
@@ -275318,16 +275318,40 @@
     },
     "搜索结果" : {
       "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "نتائج البحث"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Suchergebnisse"
+          }
+        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Search Results"
           }
         },
-        "zh-Hant" : {
+        "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "搜尋結果"
+            "value" : "Resultados de búsqueda"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Résultats de recherche"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Risultati della ricerca"
           }
         },
         "ja" : {
@@ -275342,52 +275366,10 @@
             "value" : "검색 결과"
           }
         },
-        "ar" : {
+        "nl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "نتائج البحث"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Suchergebnisse"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Résultats de recherche"
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Resultados de búsqueda"
-          }
-        },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Resultados da busca"
-          }
-        },
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Risultati della ricerca"
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Результаты поиска"
-          }
-        },
-        "uk" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Результати пошуку"
+            "value" : "Zoekresultaten"
           }
         },
         "pl" : {
@@ -275396,10 +275378,16 @@
             "value" : "Wyniki wyszukiwania"
           }
         },
-        "nl" : {
+        "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Zoekresultaten"
+            "value" : "Resultados da busca"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Результаты поиска"
           }
         },
         "sv" : {
@@ -275414,10 +275402,22 @@
             "value" : "Arama Sonuçları"
           }
         },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Результати пошуку"
+          }
+        },
         "vi" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Kết quả tìm kiếm"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "搜尋結果"
           }
         }
       }
@@ -288252,16 +288252,40 @@
     },
     "新建终端标签页（⌘T）" : {
       "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تبويب طرفية جديد (⌘T)"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Neuer Terminal-Tab (⌘T)"
+          }
+        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "New Terminal Tab (⌘T)"
           }
         },
-        "zh-Hant" : {
+        "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "新增終端機分頁（⌘T）"
+            "value" : "Nueva pestaña de terminal (⌘T)"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nouvel onglet de terminal (⌘T)"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nuova scheda terminale (⌘T)"
           }
         },
         "ja" : {
@@ -288276,52 +288300,10 @@
             "value" : "새 터미널 탭(⌘T)"
           }
         },
-        "ar" : {
+        "nl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "تبويب طرفية جديد (⌘T)"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Neuer Terminal-Tab (⌘T)"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Nouvel onglet de terminal (⌘T)"
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Nueva pestaña de terminal (⌘T)"
-          }
-        },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Nova aba de terminal (⌘T)"
-          }
-        },
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Nuova scheda terminale (⌘T)"
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Новая вкладка терминала (⌘T)"
-          }
-        },
-        "uk" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Нова вкладка термінала (⌘T)"
+            "value" : "Nieuw terminaltabblad (⌘T)"
           }
         },
         "pl" : {
@@ -288330,10 +288312,16 @@
             "value" : "Nowa karta terminala (⌘T)"
           }
         },
-        "nl" : {
+        "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Nieuw terminaltabblad (⌘T)"
+            "value" : "Nova aba de terminal (⌘T)"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Новая вкладка терминала (⌘T)"
           }
         },
         "sv" : {
@@ -288348,10 +288336,22 @@
             "value" : "Yeni Terminal Sekmesi (⌘T)"
           }
         },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Нова вкладка термінала (⌘T)"
+          }
+        },
         "vi" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Thẻ terminal mới (⌘T)"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "新增終端機分頁（⌘T）"
           }
         }
       }
@@ -377913,16 +377913,40 @@
     "端口转发 · %@" : {
       "comment" : "窗口标题：参数是主机名",
       "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "إعادة توجيه المنافذ · %@"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Portweiterleitung · %@"
+          }
+        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Port Forwarding · %@"
           }
         },
-        "zh-Hant" : {
+        "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "連接埠轉送 · %@"
+            "value" : "Reenvío de puertos · %@"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Redirection de port · %@"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Inoltro porte · %@"
           }
         },
         "ja" : {
@@ -377937,52 +377961,10 @@
             "value" : "포트 포워딩 · %@"
           }
         },
-        "ar" : {
+        "nl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "إعادة توجيه المنافذ · %@"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Portweiterleitung · %@"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Redirection de port · %@"
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Reenvío de puertos · %@"
-          }
-        },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Encaminhamento de porta · %@"
-          }
-        },
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Inoltro porte · %@"
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Проброс портов · %@"
-          }
-        },
-        "uk" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Переадресація портів · %@"
+            "value" : "Poortdoorschakeling · %@"
           }
         },
         "pl" : {
@@ -377991,10 +377973,16 @@
             "value" : "Przekierowanie portów · %@"
           }
         },
-        "nl" : {
+        "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Poortdoorschakeling · %@"
+            "value" : "Encaminhamento de porta · %@"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Проброс портов · %@"
           }
         },
         "sv" : {
@@ -378009,10 +377997,22 @@
             "value" : "Port Yönlendirme · %@"
           }
         },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Переадресація портів · %@"
+          }
+        },
         "vi" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Chuyển tiếp cổng · %@"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "連接埠轉送 · %@"
           }
         }
       }
@@ -477400,16 +477400,40 @@
     },
     "降序" : {
       "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تنازلي"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Absteigend"
+          }
+        },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Descending"
           }
         },
-        "zh-Hant" : {
+        "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "遞減"
+            "value" : "Descendente"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Décroissant"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Decrescente"
           }
         },
         "ja" : {
@@ -477424,37 +477448,19 @@
             "value" : "내림차순"
           }
         },
-        "ar" : {
+        "nl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "تنازلي"
+            "value" : "Aflopend"
           }
         },
-        "de" : {
+        "pl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Absteigend"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Décroissant"
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Descendente"
+            "value" : "Malejąco"
           }
         },
         "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Decrescente"
-          }
-        },
-        "it" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Decrescente"
@@ -477464,24 +477470,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "По убыванию"
-          }
-        },
-        "uk" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "За спаданням"
-          }
-        },
-        "pl" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Malejąco"
-          }
-        },
-        "nl" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Aflopend"
           }
         },
         "sv" : {
@@ -477496,10 +477484,22 @@
             "value" : "Azalan"
           }
         },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "За спаданням"
+          }
+        },
         "vi" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Giảm dần"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "遞減"
           }
         }
       }
