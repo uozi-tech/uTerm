@@ -16,8 +16,14 @@ import os
 
 let work = CommandLine.arguments[1], executable = CommandLine.arguments[2]
 let data = work + "/data"
+var isClean = false
 func check(_ condition: Bool, _ what: String) {
-    guard condition else { print("FAIL \(what)"); exit(1) }
+    guard condition else {
+        print("FAIL \(what)")
+        // 开始前确认过没有别的在跑，留下的都是这次起的。
+        if isClean { processes().forEach { kill($0, SIGKILL) } }
+        exit(1)
+    }
     print("ok   \(what)")
 }
 func launcher(_ executable: String = executable) -> ToloLauncher {
@@ -54,6 +60,7 @@ func isFree(_ lock: String) -> Bool {
 signal(SIGCHLD, SIG_IGN) // 和辅助程序一样。
 let one = launcher(), two = launcher()
 check(processes().isEmpty, "开始前没有在跑的")
+isClean = true
 let first = open(one)
 check(answers(first.address, first.key), "起得来，密钥能登录 \(first.problem ?? "")")
 check(!isFree("app.lock"), "uTerm 用着的时候锁着")
