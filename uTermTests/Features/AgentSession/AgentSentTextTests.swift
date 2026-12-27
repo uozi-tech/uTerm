@@ -95,6 +95,13 @@ final class AgentSentTextTests: XCTestCase {
         XCTAssertEqual(AgentHistorySearchMatcher.searchableText(try XCTUnwrap(items.first)), "已批准：PR #1")
     }
 
+    func testInterruptionsAreAStatus() {
+        for (text, isStatus) in [("[Request interrupted by user]", true), ("[Request interrupted by user for tool use]", true), ("[Request interrupted by user] 为什么？", false)] {
+            let kind = AgentTranscriptAssembler.attachResults([AgentTranscriptItem(id: "1", kind: .userText(text))]).first?.kind
+            if case .status = kind { XCTAssertTrue(isStatus, text) } else { XCTAssertFalse(isStatus, text) }
+        }
+    }
+
     func testOneRowPerPressAndTheCardOpens() throws {
         var note = AgentSentNote(rows: [.init(verb: .approve, key: "a", plan: "p"), .init(verb: .skip, key: "b", plan: "p")], original: "原文")
         note.rows[0].card = .init(summary: "合并 #1", itemID: "m1")

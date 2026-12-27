@@ -14,6 +14,10 @@ nonisolated enum AgentdReport {
         if text.hasPrefix(continuePrefix) {
             return [notice(id: item.id, text: continueText, timestamp: item.timestamp)]
         }
+        // 用户停下一轮时编码工具自己记的一句。
+        if text == "[Request interrupted by user]" || text == "[Request interrupted by user for tool use]" {
+            return [AgentTranscriptItem(id: item.id, kind: .status(.init(text: String(localized: "已停止"), symbol: "stop.circle")), timestamp: item.timestamp)]
+        }
         guard text.hasPrefix(prefix) else { return nil }
         var items = [notice(id: item.id + ".report", timestamp: item.timestamp)]
         // 结果里可能正好有同样的一行：用户的话总在最后。
