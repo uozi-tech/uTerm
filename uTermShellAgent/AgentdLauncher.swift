@@ -52,6 +52,8 @@ nonisolated final class AgentdLauncher: @unchecked Sendable {
         var stage = Stage.waiting
         /// 看任务要起一个 `launchctl`，不必每次都看。
         var nextLook = Date.distantPast
+        /// 登记之后多久还没有就不等了。launchd 可能推迟一会儿才起，没看到不等于起不来。
+        var patience = Date.distantPast
 
         enum Stage { case waiting, job, child }
     }
@@ -67,7 +69,7 @@ nonisolated final class AgentdLauncher: @unchecked Sendable {
         if start.stage != .child, Date() >= start.nextLook {
             start.nextLook = Date().addingTimeInterval(0.2)
             // 在跑（正在起、正在退），或者锁还被占着（没登记的那种正在退）：都等着，不起第二个。
-            if job.pid == nil, !isLocked {
+            if job.pid == nil, !isLocked, start.stage == .waiting || Date() >= start.patience {
                 do { try launch(&start) } catch {
                     log.error("起 agentd 失败：\(error.localizedDescription, privacy: .public)")
                     return reply(nil, error.localizedDescription)
@@ -82,12 +84,13 @@ nonisolated final class AgentdLauncher: @unchecked Sendable {
             do {
                 try job.start(executable, ["login", shell] + options, environment: fixedEnvironment, logPath: resetLog())
                 start.stage = .job
+                start.patience = Date().addingTimeInterval(4)
                 return log.info("agentd 作为后台项目启动")
             } catch {
                 log.error("agentd 没能作为后台项目启动（可能在「登录项与扩展」里关掉了），改用随 uTerm 的方式启动，强制退出 uTerm 会连它一起结束：\(error.localizedDescription, privacy: .public)")
             }
         } else {
-            log.error("后台项目 agentd 起来就退出了，改用随 uTerm 的方式启动，强制退出 uTerm 会连它一起结束")
+            log.error("后台项目 agentd 没有起来，改用随 uTerm 的方式启动，强制退出 uTerm 会连它一起结束")
         }
         // 会话要打得开，哪怕没有分开。
         start.stage = .child

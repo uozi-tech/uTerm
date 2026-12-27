@@ -36,6 +36,8 @@ nonisolated struct DetachedJob {
             // 它自己正常退出时，用户让它留下的程序（比如开发服务器）照旧留着；要一起结束的走 `ProcessTree`。
             "AbandonProcessGroup": true,
             "ExitTimeOut": 10,
+            // 缺省要隔 10 秒才肯再起：刚起来就崩溃、刚换新时会一直等着。
+            "ThrottleInterval": 1,
         ]
         let data = try PropertyListSerialization.data(fromPropertyList: description, format: .xml, options: 0)
         // 没变就不动它：每改一次，系统都可能再通知用户一次。

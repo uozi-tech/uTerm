@@ -107,6 +107,11 @@ func checkLaunchd() {
     kill(running.pid, SIGKILL)
     usleep(300_000)
     check(open(one).0 != nil && status(one)?.isDetached == true && status(one)?.pid != running.pid, "崩溃之后能重新拉起来，还是独立的")
+    for round in 1...3 {
+        let pid = status(one)!.pid
+        kill(pid, SIGKILL)
+        check(openSuccessor(of: pid, one), "连着崩溃第 \(round) 次，马上重起，仍然独立")
+    }
     // 换包：旧的正在退，新的马上来接。
     let old = status(one)!.pid
     kill(old, SIGTERM)
