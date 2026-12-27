@@ -63,6 +63,7 @@ extension CodeTabModel {
         switch target {
         case .chat(let id): chat(id).map(openBeside)
         case .record(let path): history?.file(at: path).map(openBeside)
+        case .run(let id, let run): if let chat = chat(id), let run = chat.anyRun(run) { openBeside(run, of: chat) }
         }
     }
 
@@ -143,7 +144,7 @@ extension AgentdSession {
         for turn in turns.reversed() {
             for case .toolCall(let call) in turn.transcript.items.map(\.kind) { if let run = call.run, run.id == id { return run } }
         }
-        return nil
+        return endedRuns.first { $0.id == id }
     }
 }
 

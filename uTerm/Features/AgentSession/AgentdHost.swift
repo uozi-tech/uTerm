@@ -33,6 +33,8 @@ final class AgentdHost {
     @ObservationIgnored private var hasConnected = false
     @ObservationIgnored private var isAdopting = false
     @ObservationIgnored let writers: AgentSessionWriters
+    /// 结束了的子代理、后台命令记在哪；没有就只看 `agentd` 还留着的。
+    @ObservationIgnored var runLedger: AgentRunLedger?
     @ObservationIgnored private let connect: Connect
     /// 断开后隔多久自己重连，一次比一次久；都不行就等用户点。
     @ObservationIgnored private let retryDelays: [Duration]

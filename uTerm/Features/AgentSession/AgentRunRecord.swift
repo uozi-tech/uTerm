@@ -33,7 +33,7 @@ final class AgentRunRecord {
                 return { select(child) }
             case .subagent where session.tool == .claude && history != nil && session.nativeSessionID != nil:
                 return { self?.open(run, of: session, in: history) }
-            case .subagent, .command:
+            case .subagent, .command, .workflow:
                 return nil
             }
         }, reveal: { [weak control] slot in control?.reveal(itemID: slot) })

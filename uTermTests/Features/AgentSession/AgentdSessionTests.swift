@@ -452,7 +452,7 @@ final class AgentdSessionTests: XCTestCase {
         XCTAssertEqual(sent.map(\.approval), [nil, "q"])
         XCTAssertEqual(sent.map(\.agentRun.status), [.running, .waiting])
         XCTAssertEqual(sent.map { AgentProcessText.state($0.agentRun) }, runs.map(AgentProcessText.state))
-        XCTAssertNil(ConsoleRemote.runs(of: session), "手机上也不出")
+        XCTAssertEqual(ConsoleRemote.runs(of: session)?.count, 2, "bot 的聊天里没有过程：任务条、标题和右侧列表都数得到")
 
         session.answer("q", allow: true)
         finish("completed", parts: [read] + calls + [FakeAgentd.text("都派出去了", id: "t")])
@@ -537,9 +537,10 @@ final class AgentdSessionTests: XCTestCase {
         XCTAssertEqual(bar, ["c", "d"], "做完的拿掉，失败、停了的看得到结果")
         XCTAssertEqual(feed.backgroundRuns.map(AgentProcessText.state), ["exit 1", "已停止"])
         XCTAssertEqual(AgentProcessText.background(feed.backgroundRuns), "2 个后台任务没有完成")
-        // 手机上看到的是同一份。
+        // bot 的任务条、手机上看到的：没有过程可看，这一轮里在跑的也在。
+        XCTAssertEqual(session.chatRuns.map(\.id), ["b", "c", "d", "e"])
         let sent = try? JSONDecoder().decode([RemoteConsoleInfo.Run].self, from: JSONEncoder().encode(ConsoleRemote.runs(of: session)))
-        XCTAssertEqual(sent?.map(\.agentRun.status), [.failed, .interrupted])
+        XCTAssertEqual(sent?.map(\.agentRun.status), [.running, .failed, .interrupted, .running])
         finish("completed", turn: "t4", parts: [call])
         await waitFor("都归过来") { bar == ["b", "c", "d", "e"] }
         XCTAssertEqual(AgentProcessText.background(feed.backgroundRuns), "后台还有 2 个任务，2 个没有完成")

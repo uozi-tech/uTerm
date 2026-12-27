@@ -37,7 +37,7 @@ enum ConsoleRemote {
 
     /// 还在后台的，同 Mac 上输入框上面那一块。
     static func runs(of session: AgentdSession?) -> [RemoteConsoleInfo.Run]? {
-        let runs = session?.backgroundRuns ?? []
+        let runs = session?.chatRuns ?? []
         return runs.isEmpty ? nil : runs.map(RemoteConsoleInfo.Run.init)
     }
 

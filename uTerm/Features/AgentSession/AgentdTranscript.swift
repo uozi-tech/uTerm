@@ -252,9 +252,10 @@ nonisolated extension AgentRun {
             }
             return AgentTranscriptItem(id: id, kind: .toolCall(call), timestamp: date(step, "startedAt"), endedAt: date(step, "completedAt"))
         }
-        self.init(id: id, toolCallID: text("toolCallId"), kind: text("kind") == "subagent" ? .subagent : .command,
+        self.init(id: id, toolCallID: text("toolCallId"), kind: text("kind") == "subagent" ? .subagent : text("kind") == "command" ? .command : .workflow,
                   name: [text("description"), text("agentName"), id].first { !$0.isEmpty } ?? id, prompt: text("prompt"), status: status,
                   step: status == .running ? text("step") : status == .failed ? text("summary") : json["stopped"] as? Bool == true ? AgentdReport.stoppedText : "",
-                  startedAt: date(json, "startedAt"), completedAt: date(json, "completedAt"), steps: steps, failedSteps: json["failedSteps"] as? Int ?? 0, summary: text("summary"))
+                  startedAt: date(json, "startedAt"), completedAt: date(json, "completedAt"), steps: steps, failedSteps: json["failedSteps"] as? Int ?? 0, summary: text("summary"),
+                  parentID: text("parentId").isEmpty ? nil : text("parentId"))
     }
 }

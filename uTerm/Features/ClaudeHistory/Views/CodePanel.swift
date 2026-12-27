@@ -111,7 +111,7 @@ private struct CodePanelContent: View {
     var body: some View {
         let entries = code.overviewEntries(in: scope), item = panel.current(in: scope)
         VStack(spacing: 0) {
-            CodePanelTabStrip(code: code, scope: scope, waiting: entries.count { AgentOverviewListing.kind(of: $0) == .waiting }, fileHost: fileHost)
+            CodePanelTabStrip(code: code, scope: scope, waiting: AgentOverviewListing.waiting(entries), fileHost: fileHost)
             Rectangle().fill(UD.border).frame(height: 1)
             page(item, entries)
         }
@@ -153,6 +153,7 @@ private struct CodePanelContent: View {
             case .chat(let id):
                 code.selectChat(id)
                 panel.dismissOverlay()
+            case .run: code.openBeside(target)
             case .record(let path):
                 code.history?.file(at: path).map { code.history?.select($0) }
                 panel.dismissOverlay()

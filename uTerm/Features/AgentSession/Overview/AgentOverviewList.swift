@@ -19,6 +19,9 @@ final class AgentOverviewModel {
     @ObservationIgnored private let delay: Duration
 
     static let page = 20
+    /// 「最近结束」先出几行：别把下面的会话挤没了。
+    private(set) var recentLimit = AgentOverviewModel.recentPage
+    static let recentPage = 6
     /// 滚到哪：面板切到别的标签再回来还在原处。
     var position = ScrollPosition()
 
@@ -26,7 +29,7 @@ final class AgentOverviewModel {
 
     func update(_ groups: [AgentOverviewGroup], scope: String) {
         guard scope == scopeID, !movesAtOnce else {
-            if scope != scopeID { (limit, position) = (Self.page, ScrollPosition()) }
+            if scope != scopeID { (limit, recentLimit, position) = (Self.page, Self.recentPage, ScrollPosition()) }
             scopeID = scope
             next = groups
             return settle()
@@ -52,7 +55,7 @@ final class AgentOverviewModel {
     }
 
     func toggle(_ kind: AgentOverviewGroup.Kind) { collapsed.formSymmetricDifference([kind]) }
-    func showMore() { limit += Self.page * 2 }
+    func showMore(_ kind: AgentOverviewGroup.Kind) { if kind == .recent { recentLimit += Self.page } else { limit += Self.page * 2 } }
 
     private func settle() {
         movesAtOnce = false
@@ -83,7 +86,7 @@ nonisolated struct AgentOverviewStyle: Sendable {
 
 private let style = AgentOverviewStyle.platform
 
-/// 一个项目的会话，或者一个 bot 派出的任务，按「等你处理 / 运行中 / 空闲 / 已解决」分组。Mac 右侧面板、手机上的抽屉都是它。
+/// 一个项目的会话，或者一个 bot 派出的任务，按「等你处理 / 运行中 / 最近结束 / 空闲 / 已解决」分组。Mac 右侧面板、手机上的抽屉都是它。
 struct AgentOverviewList: View {
     let source: any AgentOverviewSource
     let scope: AgentOverviewScope
@@ -101,7 +104,7 @@ struct AgentOverviewList: View {
         let latest = AgentOverviewListing.groups(entries)
         let shown = model.scopeID == scope.id ? model.groups : latest
         let byTarget = Dictionary(entries.map { ($0.target, $0) }, uniquingKeysWith: { first, _ in first })
-        let unread = source.unreadRecords(in: scope)
+        let unread = source.unreadRecords(in: scope), depths = shown.reduce(into: [:]) { $0.merge($1.depths) { first, _ in first } }
         VStack(spacing: 0) {
             caption
             if entries.isEmpty, unread.isEmpty {
@@ -115,8 +118,8 @@ struct AgentOverviewList: View {
                             switch row {
                             case .header(let group, let isCollapsed): header(group, isCollapsed: isCollapsed)
                             case .entry(let target):
-                                if let entry = byTarget[target] { self.row(entry) }
-                            case .more: more(unread)
+                                if let entry = byTarget[target] { self.row(entry, depth: depths[target] ?? 0) }
+                            case .more(let kind): more(kind, unread)
                             }
                         }
                     }
@@ -144,6 +147,7 @@ struct AgentOverviewList: View {
             case .header(let group, _): "group:" + group.kind.rawValue
             case .entry(.chat(let id)): "chat:" + id.uuidString
             case .entry(.record(let path)): path
+            case .entry(.run(let session, let id)): "run:\(session.uuidString):\(id)"
             case .more(let kind): "more:" + kind.rawValue
             }
         }
@@ -154,8 +158,8 @@ struct AgentOverviewList: View {
             let isCollapsed = model.collapsed.contains(group.kind)
             guard !isCollapsed else { return [.header(group, isCollapsed: true)] }
             // 要处理的、在跑的一个都不能少。
-            let isLong = group.kind == .idle || group.kind == .resolved
-            let ids = isLong ? Array(group.ids.prefix(model.limit)) : group.ids
+            let limit: Int? = switch group.kind { case .idle, .resolved: model.limit; case .recent: model.recentLimit; default: nil }
+            let ids = limit.map { Array(group.ids.prefix($0)) } ?? group.ids
             let hasMore = ids.count < group.ids.count || group.kind == .idle && hasUnread
             return [.header(group, isCollapsed: false)] + ids.map(Row.entry) + (hasMore ? [.more(group.kind)] : [])
         }
@@ -202,10 +206,11 @@ struct AgentOverviewList: View {
         .accessibilityAddTraits(.isHeader)
     }
 
-    private func row(_ entry: AgentOverviewEntry) -> some View {
+    private func row(_ entry: AgentOverviewEntry, depth: Int) -> some View {
         AgentOverviewRow(entry: entry, digest: digest(of: entry.target), isSelected: entry.target == selection, onSelect: { onSelect(entry.target) },
                          onResolve: entry.canResolve ? { resolve(entry) } : nil, onOpenBeside: onOpenBeside.map { open in { open(entry.target) } })
             .equatable()
+            .padding(.leading, CGFloat(depth) * 18)
     }
 
     private func digest(of target: AgentOverviewEntry.Target) -> AgentSessionDigest? {
@@ -218,10 +223,10 @@ struct AgentOverviewList: View {
         model.moveAtOnce { marks.setResolved(key, !entry.isResolved, activity: entry.activity) }
     }
 
-    private func more(_ unread: [AgentHistorySessionFile]) -> some View {
+    private func more(_ kind: AgentOverviewGroup.Kind, _ unread: [AgentHistorySessionFile]) -> some View {
         Button {
-            model.showMore()
-            source.overviewHistory?.readMetadata(of: Array(unread.prefix(AgentOverviewModel.page * 2)))
+            model.showMore(kind)
+            if kind == .idle { source.overviewHistory?.readMetadata(of: Array(unread.prefix(AgentOverviewModel.page * 2))) }
         } label: {
             Text(verbatim: AgentOverviewText.more)
                 .font(.scaledSystem(size: style.progressSize)).foregroundStyle(UD.text3)
@@ -253,7 +258,7 @@ private struct AgentOverviewRow: View, @MainActor Equatable {
     private var resolveTitle: String { entry.isResolved ? AgentOverviewText.unresolve : AgentOverviewText.resolve }
 
     var body: some View {
-        let progress = digest?.progress ?? "", files = digest?.changedFiles ?? 0
+        let progress = entry.run?.detail ?? digest?.progress ?? "", files = digest?.changedFiles ?? 0
         Button(action: onSelect) {
             HStack(alignment: .top, spacing: 8) {
                 mark.frame(width: 14, height: style.titleSize + 5)
@@ -262,15 +267,24 @@ private struct AgentOverviewRow: View, @MainActor Equatable {
                         Text(verbatim: entry.title)
                             .font(.scaledSystem(size: style.titleSize, weight: entry.isUnread ? .semibold : .regular)).foregroundStyle(UD.text)
                             .frame(maxWidth: .infinity, alignment: .leading)
-                        if let activity = entry.activity {
+                        if let run = entry.run, run.status.isActive {
+                            AgentElapsed(start: run.startedAt, end: nil, size: style.detailSize).layoutPriority(1)
+                        } else if let activity = entry.activity {
                             AgentOverviewTime(date: activity).opacity(showsResolve ? 0 : 1).layoutPriority(1)
                         }
                     }
                     if !progress.isEmpty {
                         Text(verbatim: progress).font(.scaledSystem(size: style.progressSize)).foregroundStyle(UD.text2)
                     }
-                    HStack(spacing: 8) {
-                        Text(verbatim: entry.parent.map(AgentOverviewText.dispatched) ?? entry.place).truncationMode(.middle)
+                    HStack(spacing: entry.run == nil ? 8 : 4) {
+                        if let run = entry.run {
+                            Image(systemName: AgentOverviewText.symbol(run.kind)).font(.scaledSystem(size: style.detailSize - 1))
+                            Text(verbatim: entry.place).layoutPriority(1)
+                            if let used = run.startedAt.flatMap({ start in run.completedAt.map { $0.timeIntervalSince(start) } }), used >= 1 {
+                                Text(verbatim: "· " + AgentProcessText.spoken(used)).layoutPriority(1)
+                            }
+                        }
+                        Text(verbatim: entry.run == nil ? entry.parent.map(AgentOverviewText.dispatched) ?? entry.place : entry.parent.map { "· " + AgentOverviewText.dispatched(by: $0) } ?? "").truncationMode(.middle)
                         if files > 0 {
                             HStack(spacing: 3) {
                                 Image(systemName: "doc")
@@ -316,10 +330,14 @@ private struct AgentOverviewRow: View, @MainActor Equatable {
     }
 
     @ViewBuilder private var mark: some View {
+        if let run = entry.run { AgentStatusIcon(status: run.status) } else { sessionMark }
+    }
+
+    @ViewBuilder private var sessionMark: some View {
         switch entry.kind {
         case .waiting: Circle().fill(UD.warning).frame(width: 8, height: 8)
         case .failed: Image(systemName: "exclamationmark.triangle").font(.scaledSystem(size: style.titleSize - 1)).foregroundStyle(UD.danger)
-        case .running: UDBreathingDot(color: UD.text3, size: 8, dimOpacity: 0.25, duration: 1.1)
+        case .running: AgentStatusIcon(status: .running)
         case .idle where entry.isUnread: Circle().fill(UD.accentInk).frame(width: 8, height: 8)
         case .idle: Color.clear
         }
@@ -327,7 +345,7 @@ private struct AgentOverviewRow: View, @MainActor Equatable {
 
     private func spoken(_ progress: String, _ files: Int) -> String {
         let state = entry.isUnread ? AgentOverviewText.unread : AgentOverviewText.group(AgentOverviewListing.kind(of: entry))
-        return [entry.title, state, progress, entry.activity.map(AgentOverviewTime.text), entry.parent.map(AgentOverviewText.dispatched) ?? entry.place,
+        return [entry.title, state, progress, entry.activity.map(AgentOverviewTime.text), entry.run == nil ? entry.parent.map(AgentOverviewText.dispatched) ?? entry.place : entry.place,
                 files > 0 ? AgentOverviewText.files(files) : nil]
             .compactMap(\.self).filter { !$0.isEmpty }.joined(separator: String(localized: "，", comment: "对话：做完的几步并成一句，几件事之间"))
     }

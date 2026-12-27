@@ -4,6 +4,7 @@ extension CodeTabChatHost {
     @MainActor private static let sharedHost: AgentdHost = {
         let host = AgentdHost(writers: .shared, bundledBuild: AgentdHostPackage.manifest()?.build, watchesExits: true, connect: { AgentdSocket(try await LocalShellService.shared.client.openAgentd()) })
         host.onNativeSession = { AgentChatLedger.record($0) }
+        if !TestHostEnvironment.isActive { host.runLedger = .live }
         #if os(macOS)
         AgentChatNotifier.shared.watch(host, on: AgentChatNotifier.localHost)
         #endif

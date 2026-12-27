@@ -202,8 +202,8 @@ private struct CodePanelAddMenu: View {
         let entries = code.overviewEntries(in: scope).sorted { ($0.activity ?? .distantPast) > ($1.activity ?? .distantPast) }.prefix(Self.limit)
         if !entries.isEmpty, !items.isEmpty { items.append(UDMenuItem(label: "", isDivider: true)) }
         items += entries.map { entry in
-            let key = switch entry.target { case .chat(let id): id.uuidString case .record(let path): path }
-            return UDMenuItem(key: key, label: entry.title, systemImage: "bubble.left") { code.openBeside(entry.target) }
+            let key = switch entry.target { case .chat(let id): id.uuidString case .record(let path): path case .run(_, let id): "run:" + id }
+            return UDMenuItem(key: key, label: entry.title, systemImage: entry.run.map { AgentOverviewText.symbol($0.kind) } ?? "bubble.left") { code.openBeside(entry.target) }
         }
         return items
     }

@@ -178,6 +178,11 @@ final class CodePanelTests: XCTestCase {
         XCTAssertEqual(code.panel.stack(in: Self.scope).items.count, 5)
         XCTAssertEqual(code.panelTitle(CodePanelItem(kind: .chat, ref: "task:gone", name: "旧名字")), "旧名字")
         let ready = CodeTabModel(hostName: "mac", directory: Self.shop)
+        // 不给就读这台 Mac 上真 App 的设置：用户开着面板时会对不上。
+        let other = try XCTUnwrap(UserDefaults(suiteName: suite + "-ready"))
+        defer { other.removePersistentDomain(forName: suite + "-ready") }
+        ready.chatHost = CodeTabChatHost(isAvailable: { false }, host: AgentdHost(writers: AgentSessionWriters(), retryDelays: [], connect: { throw AgentdWire.Failure.notReady }),
+                                         use: { _ in .free }, defaults: other)
         ready.prunePanel(in: Self.scope)
         XCTAssertEqual(ready.panel.isShown, false)
         code.prunePanel(in: Self.scope)

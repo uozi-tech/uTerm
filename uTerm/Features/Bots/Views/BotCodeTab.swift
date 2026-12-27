@@ -220,7 +220,7 @@ struct BotDetailView: View {
             AgentTurnMenus(place: driver.modelPlace, code: code, options: Binding { driver.options } set: { driver.choose($0) },
                            offersPlan: false, isBusy: driver.isWorking, originalApproval: driver.originalApproval,
                            onApproval: { _ in driver.settledApproval() })),
-                               background: feed?.backgroundRuns ?? [], backgroundState: feed?.process ?? AgentProcessState(), updateWaits: code.updateWaits,
+                               background: driver.session?.chatRuns ?? [], backgroundState: feed?.process ?? AgentProcessState(), updateWaits: code.updateWaits,
                                runActions: driver.session.map { code.runActions(for: $0, control: nil) } ?? AgentRunActions())
     }
 

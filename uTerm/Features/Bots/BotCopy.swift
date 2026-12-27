@@ -41,7 +41,9 @@ enum BotCopy {
     /// 空着的时候会怎样，写在名字下面；从最全的到最短的。正在做事时不说。
     static func idle(_ driver: BotDriver) -> [String] {
         let auto = driver.session?.auto
-        if let auto, auto.background > 0 { return [AgentSessionText.waitingForBackground(auto.background)] }
+        // 和任务条、右侧列表数同一份；旧的 `agentd` 列不全时才用它自己报的数。
+        let running = driver.session?.chatRuns.count(where: \.status.isActive) ?? 0
+        if running > 0 || (auto?.background ?? 0) > 0 { return [AgentSessionText.waitingForBackground(running > 0 ? running : auto?.background ?? 0)] }
         guard driver.runsAlone, auto?.isPaused != true else {
             let ready = ConsoleCopy.state(.running, connected: true)
             return [ready + " · " + AgentSessionText.neverRuns, AgentSessionText.neverRuns]

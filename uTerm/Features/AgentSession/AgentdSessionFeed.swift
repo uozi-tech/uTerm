@@ -151,7 +151,7 @@ final class AgentdSessionFeed: AgentTranscriptChatFeed {
         // 这一轮放到后台的命令、又唤起的子代理：派它们的调用已经算做完了。更早留下的在常驻条里。
         let listed = Set(work.runs.map(\.id))
         work.runs += session.turnRuns.filter { !listed.contains($0.id) }
-        if work.steps.isEmpty, !work.runs.contains(where: { $0.status == .running && $0.kind != .command }), session.approvals.isEmpty {
+        if work.steps.isEmpty, !work.runs.contains(where: { $0.status == .running && $0.kind != .command && $0.kind != .workflow }), session.approvals.isEmpty {
             work.thinkingSince = made.compactMap { $0.endedAt ?? $0.timestamp }.max() ?? turn.startedAt ?? Date()
         }
         return work

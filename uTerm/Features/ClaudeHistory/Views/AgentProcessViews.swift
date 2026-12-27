@@ -64,7 +64,7 @@ final class AgentProcessSlots: MarkdownDocumentSlotSource {
 
 private let style = AgentTranscriptStyle.platform
 
-private extension AgentRun.Status {
+extension AgentRun.Status {
     var tint: Color {
         switch self {
         case .running, .waiting: UD.accentInk
@@ -112,9 +112,10 @@ struct AgentStatusIcon: View {
 }
 
 /// 行尾的用时：在跑的每秒走一下，做完的是总共用了多久。
-private struct AgentElapsed: View {
+struct AgentElapsed: View {
     let start: Date?
     let end: Date?
+    var size: CGFloat = 10
 
     var body: some View {
         if let start {
@@ -128,7 +129,7 @@ private struct AgentElapsed: View {
 
     private func text(_ duration: TimeInterval) -> some View {
         Text(verbatim: AgentProcessText.clock(max(duration, 0)))
-            .font(style.font(10).monospacedDigit()).foregroundStyle(UD.text3).fixedSize()
+            .font(style.font(size).monospacedDigit()).foregroundStyle(UD.text3).fixedSize()
     }
 }
 
@@ -420,7 +421,7 @@ struct AgentLiveRows: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            let commands = work.runs.filter { $0.kind == .command }, agents = work.runs.filter { $0.kind != .command }
+            let commands = work.runs.filter { $0.kind == .command || $0.kind == .workflow }, agents = work.runs.filter { $0.kind != .command && $0.kind != .workflow }
             if agents.count > 1 {
                 let isClosed = state.isClosed("runs")
                 Button { state.toggleClosed("runs") } label: {

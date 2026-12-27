@@ -419,6 +419,7 @@ final class AgentdSession: Identifiable {
             carriedRuns = Set(state.background.map(\.id))
         }
         if let native = state.nativeSessionID, nativeSessionID != native { nativeSessionID = native }
+        noteEndedRuns()
         if let nativeSessionID { _ = host?.writers.claim(.init(tool: tool, sessionID: nativeSessionID.lowercased()), for: id) }
         approvals = state.turn?.approvals ?? []
         hostCalls = state.turn?.hostCalls ?? []
@@ -465,6 +466,7 @@ final class AgentdSession: Identifiable {
             if let index = background.firstIndex(where: { $0.id == run.id }) { background[index] = run } else { background.append(run) }
         }
         if background.count > 200 { background.removeSubrange(..<(background.count - 200)) }
+        noteEndedRuns()
         refreshDigest()
     }
 
@@ -562,6 +564,7 @@ final class AgentdSession: Identifiable {
         carryRuns(isUserTurn: false)
         // 后台的活和它一起没了：留在常驻条里写明中断，不当成还在跑。
         for index in background.indices where background[index].status.isActive { background[index].status = .interrupted }
+        noteEndedRuns()
         if let last = turns.indices.last, !turns[last].isFinished {
             turns[last].isFinished = true
             turns[last].retry = nil
@@ -600,6 +603,29 @@ final class AgentdSession: Identifiable {
     /// （`AgentdSessionFeed.liveWork`），结束后再归过来，同一个只出现在一处。做完的拿掉，停了、失败的留到用户再说话，好看到结果。
     var backgroundRuns: [AgentRun] { runs(inTurn: false).filter { $0.status.isActive || $0.status != .completed && carriedRuns.contains($0.id) } }
 
+    /// 正在跑的全部，和之前停了、失败还没看过的：bot 的聊天里没有过程，任务条、标题、右侧列表数的都是这一份。
+    var chatRuns: [AgentRun] {
+        let ended = Set(backgroundRuns.map(\.id))
+        return allRuns.filter { $0.status.isActive || ended.contains($0.id) }
+    }
+
+    /// 子代理、工作流、后台命令和派出的任务，每个一次。
+    private var allRuns: [AgentRun] { background.map(waiting) + tasks.compactMap(AgentRun.init) }
+
+    /// 右侧列表用：在跑的，和结束了的（`agentd` 忘了的从记下来的里补）。不含派出的任务，它们自己各是一行。
+    var listedRuns: [AgentRun] {
+        let known = background.map(waiting), ids = Set(known.map(\.id))
+        return known + endedRuns.filter { !ids.contains($0.id) }
+    }
+
+    /// 记下来的那些。
+    var endedRuns: [AgentRun] { nativeSessionID.flatMap { host?.runLedger?.runs(of: $0) } ?? [] }
+
+    private func noteEndedRuns() {
+        guard let nativeSessionID, task == nil || !background.isEmpty else { return }
+        host?.runLedger?.note(background, of: nativeSessionID)
+    }
+
     /// 这一轮里新开的、还在跑的。
     var turnRuns: [AgentRun] { isBusy ? runs(inTurn: true).filter(\.status.isActive) : [] }
 
@@ -607,7 +633,7 @@ final class AgentdSession: Identifiable {
         // 又被唤起的子代理编号不变，派它的调用是这一轮的。
         let calls = isBusy ? turns.last?.transcript.callIDs ?? [] : []
         func isInTurn(_ run: AgentRun) -> Bool { isBusy && (!carriedRuns.contains(run.id) || run.toolCallID.map(calls.contains) == true) }
-        return (background.map(waiting) + tasks.compactMap(AgentRun.init)).filter { isInTurn($0) == inTurn }
+        return allRuns.filter { isInTurn($0) == inTurn }
     }
 
     /// 用户说话：之前停了、失败的看过了，不再列。它自己开始的一轮、一轮结束：都接着留。

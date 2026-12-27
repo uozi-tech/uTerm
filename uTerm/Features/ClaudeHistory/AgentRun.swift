@@ -2,7 +2,7 @@ import Foundation
 
 /// 主对话之外做着的一件事：编码工具自己开的子代理、后台命令，或者派给别的会话的任务。实时会话、历史记录、常驻条用同一个样子。
 nonisolated struct AgentRun: Equatable, Sendable, Identifiable {
-    nonisolated enum Kind: Equatable, Sendable { case subagent, command, task }
+    nonisolated enum Kind: Equatable, Sendable { case subagent, command, workflow, task }
 
     nonisolated enum Status: Equatable, Sendable {
         case running
@@ -36,6 +36,8 @@ nonisolated struct AgentRun: Equatable, Sendable, Identifiable {
     var summary = ""
     /// 等的是哪张审批卡（`AgentdSessionFeed.Slot.approval`），点一下跳过去。
     var approvalSlot: String?
+    /// 是哪一个派出它的（工作流里的子代理、子代理的子代理）。
+    var parentID: String?
 
     var duration: TimeInterval? {
         guard let startedAt, let completedAt else { return nil }
