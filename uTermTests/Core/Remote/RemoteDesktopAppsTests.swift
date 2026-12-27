@@ -218,6 +218,24 @@ final class RemoteDesktopAppsTests: XCTestCase {
         }
     }
 
+    /// 四周的留白画自己的淡阴影，点在上面等于点在墙外面。
+    func test_wall_draws_its_own_shadow_and_closes_on_a_click_there() async throws {
+        let (server, _, client) = try await makeRig()
+        defer { server.stop() }
+        let wall = try makeWall(client)
+        defer { wall.panel.dismiss() }
+        XCTAssertFalse(wall.panel.hasShadow, "系统的窗口阴影自带一圈深色的线，边框会显得很重")
+        func click(_ point: NSPoint) throws {
+            wall.panel.sendEvent(try XCTUnwrap(NSEvent.mouseEvent(
+                with: .rightMouseDown, location: point, modifierFlags: [], timestamp: 0, windowNumber: wall.panel.windowNumber,
+                context: nil, eventNumber: 0, clickCount: 1, pressure: 1)))
+        }
+        try click(NSPoint(x: RemoteOverlayShadow.insets.left + 30, y: RemoteOverlayShadow.insets.bottom + 5))
+        XCTAssertTrue(wall.panel.isVisible)
+        try click(NSPoint(x: 5, y: wall.panel.frame.height / 2))
+        XCTAssertFalse(wall.panel.isVisible)
+    }
+
     private let calculatorWindow = (id: UInt32(77), app: "计算器", title: "", bounds: CGRect(x: 10, y: 40, width: 400, height: 500))
 
     private func makeWall(_ client: RemoteMacClient) throws -> (panel: RemoteWindowWallPanel, model: RemoteWindowWallModel, picked: () -> [UInt32]) {

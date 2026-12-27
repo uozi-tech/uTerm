@@ -223,9 +223,11 @@ struct RemoteWindowWall: View {
         .frame(width: width)
         .background {
             RoundedRectangle(cornerRadius: 28, style: .continuous).fill(.regularMaterial)
-            RoundedRectangle(cornerRadius: 28, style: .continuous).strokeBorder(Color.primary.opacity(0.12), lineWidth: 1)
+            RoundedRectangle(cornerRadius: 28, style: .continuous).strokeBorder(UD.border, lineWidth: 1)
         }
         .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
+        .background { RemoteWindowWallShadow() }
+        .padding(ControlScreenGrantIndicatorView.shadowInsets)
         .task {
             // 等墙进了窗口再要焦点：建的时候就要会丢。
             await Task.yield()
@@ -423,7 +425,22 @@ struct RemoteWindowWall: View {
     }
 }
 
-/// 装窗口墙的浮动面板。
+/// 墙的阴影，和提示框同一档。材质是半透明的：阴影只留在外面，不垫在底下把它压暗。
+private struct RemoteWindowWallShadow: View {
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 28, style: .continuous)
+        // 投影的那块缩 1，挖空时圆角的抗锯齿边上才不留黑线。
+        shape.inset(by: 1).fill(.black)
+            .shadow(color: .black.opacity(RemoteOverlayShadow.opacity), radius: RemoteOverlayShadow.radius, y: RemoteOverlayShadow.offset)
+            .overlay { shape.fill(.black).blendMode(.destinationOut) }
+            .padding(ControlScreenGrantIndicatorView.shadowInsets)
+            .compositingGroup()
+            .padding(ControlScreenGrantIndicatorView.shadowInsets.negated)
+            .allowsHitTesting(false)
+    }
+}
+
+/// 装窗口墙的浮动面板。四周有一圈画阴影的留白，`frame` 比看得见的墙大一圈。
 final class RemoteWindowWallPanel: NSPanel {
     private static var current: RemoteWindowWallPanel?
     private let model: RemoteWindowWallModel
@@ -452,11 +469,12 @@ final class RemoteWindowWallPanel: NSPanel {
         let visible = screen.visibleFrame
         wallWidth = min(1560, visible.width - 96)
         let start = NSRect(x: visible.midX - wallWidth / 2, y: visible.midY - 80, width: wallWidth, height: 160)
-        super.init(contentRect: start, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        super.init(contentRect: Self.frame(around: start), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         isReleasedWhenClosed = false
         isOpaque = false
         backgroundColor = .clear
-        hasShadow = true
+        // 系统的窗口阴影沿轮廓自带一圈深色的线，边框显得很重：阴影在墙里自己画。
+        hasShadow = false
         level = .floating
         animationBehavior = .utilityWindow
         contentView = NSHostingView(rootView: RemoteWindowWall(
@@ -486,9 +504,23 @@ final class RemoteWindowWallPanel: NSPanel {
         let centered = visible.midY + height / 2 + visible.height * 0.04
         if top == nil, !model.loading { top = centered }
         let y = max(visible.minY + 12, (top ?? centered) - height).rounded()
-        let frame = NSRect(x: visible.midX - wallWidth / 2, y: y, width: wallWidth, height: height)
+        let frame = Self.frame(around: NSRect(x: visible.midX - wallWidth / 2, y: y, width: wallWidth, height: height))
         if frame != self.frame { setFrame(frame, display: true) }
-        invalidateShadow()
+    }
+
+    private static func frame(around wall: NSRect) -> NSRect {
+        let insets = RemoteOverlayShadow.insets
+        return NSRect(x: wall.minX - insets.left, y: wall.minY - insets.bottom,
+                      width: wall.width + insets.left + insets.right, height: wall.height + insets.top + insets.bottom)
+    }
+
+    /// 点在阴影上等于点在墙外面。
+    override func sendEvent(_ event: NSEvent) {
+        let insets = RemoteOverlayShadow.insets
+        let wall = NSRect(x: insets.left, y: insets.bottom, width: frame.width - insets.left - insets.right,
+                          height: frame.height - insets.top - insets.bottom)
+        if event.type == .leftMouseDown || event.type == .rightMouseDown, !wall.contains(event.locationInWindow) { return dismiss() }
+        super.sendEvent(event)
     }
 
     /// 方向键、↩、Esc。搜索框里正在组字（输入法）时不拦；带 ⌘ / ⌥ 的方向键留给它挪光标。
@@ -553,4 +585,8 @@ final class RemoteWindowWallPanel: NSPanel {
         orderOut(nil)
         actions.onDismiss()
     }
+}
+
+private extension EdgeInsets {
+    var negated: EdgeInsets { EdgeInsets(top: -top, leading: -leading, bottom: -bottom, trailing: -trailing) }
 }
