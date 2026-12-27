@@ -130,7 +130,7 @@ struct BlinkingBar: View {
 
 // MARK: - 图元 3：旋转弧
 
-/// 「连接中」转圈：一段描边圆弧绕中心匀速旋转。
+/// 「连接中」转圈：一段描边圆弧绕中心匀速旋转。用时一样的都同步转。
 ///
 /// Reduce Motion 时静置（弧还在，只是不转），与原 SwiftUI 实现一致。
 struct SpinningArc: View {
@@ -333,6 +333,12 @@ final class CAMotionView: CAMotionBaseView {
         }
     }
 
+    /// 不晚于 `now` 的上一个整圈。不会是 0：CA 把 0 当成「现在」。
+    nonisolated static func turnStart(before now: CFTimeInterval, duration: TimeInterval) -> CFTimeInterval {
+        let start = (now / duration).rounded(.down) * duration
+        return start > 0 ? start : now - duration
+    }
+
     private func restartAnimation() {
         shape.removeAnimation(forKey: Self.animationKey)
         guard let motion = motion ?? nil else { return }
@@ -367,6 +373,11 @@ final class CAMotionView: CAMotionBaseView {
         // 无限循环本来跑不完；写上是防 CA 在某些时机（窗口重建等）提前收尾后
         // 把属性弹回 model 值。
         group.isRemovedOnCompletion = false
+        if motion.spins {
+            // 一屏里几个转圈不能各转各的：起点都对齐到同一个时钟的整圈，什么时候出现、滚走再回来，角度都一样。
+            let turn = Self.turnStart(before: CACurrentMediaTime(), duration: motion.duration)
+            group.beginTime = platformLayer.convertTime(turn, from: nil)
+        }
         shape.add(group, forKey: Self.animationKey)
     }
 }
