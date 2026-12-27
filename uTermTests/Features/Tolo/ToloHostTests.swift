@@ -30,7 +30,7 @@ final class ToloHostTests: XCTestCase {
     func testAttentionIsReportedOnceAndSurvivesAGap() throws {
         var events: [String] = []
         let login = ToloLogin(cookies: WKWebsiteDataStore.nonPersistent().httpCookieStore) { throw CancellationError() }
-        let feed = ToloAttentionFeed(login: login, isNeeded: { false }) { events.append("\($0.session) \($0.kind)") }
+        let feed = ToloAttentionFeed(login: login, reconnect: { .giveUp }) { events.append("\($0.session) \($0.kind)") }
         func send(_ data: Data) -> [String] { events = []; feed.apply(data); return events }
 
         XCTAssertEqual(send(try tasks([("a", "completed"), ("b", "approval"), ("c", "running")], reset: true)), ["b approval"], "刚打开时只报还等着的")
@@ -46,10 +46,10 @@ final class ToloHostTests: XCTestCase {
 
     func testFailureIsShownAndRetried() async throws {
         var calls = 0
-        let host = ToloHost(environment: .init(connect: { calls += 1; throw LocalShellError.openFailed("端口被占") }, leave: {}, stopBeforeQuit: { XCTFail("没用过它就不用停") },
+        let host = ToloHost(environment: .init(connect: { calls += 1; throw ToloFailure(what: "端口被占") }, isRunning: { false }, leave: {}, stopBeforeQuit: { XCTFail("没用过它就不用停") },
                                                deliver: { _ in }, store: .nonPersistent()))
         host.page.setShown(true)
-        try await wait("说明原因") { if case .failed(let text) = host.phase { text.contains("端口被占") } else { false } }
+        try await wait("说明原因") { if case .failed(let text) = host.phase { text == "端口被占" } else { false } }
         XCTAssertEqual(calls, 1, "不自己反复试")
         host.retry()
         try await wait("再试一次") { calls == 2 }
@@ -63,7 +63,7 @@ final class ToloHostTests: XCTestCase {
             calls += 1
             // 每次都是新的一份（密钥不同），但连不上。
             return ToloLogin.Server(origin: URL(string: "http://127.0.0.1:1")!, key: "\(calls)")
-        }, leave: {}, stopBeforeQuit: {}, deliver: { _ in }, store: .nonPersistent()))
+        }, isRunning: { false }, leave: {}, stopBeforeQuit: {}, deliver: { _ in }, store: .nonPersistent()))
         for _ in 0..<ToloHost.startLimit + 2 {
             let done = calls
             host.page.reload()
@@ -77,7 +77,7 @@ final class ToloHostTests: XCTestCase {
 
     func testClosingTheWindowLetsItEndByItself() {
         var left = 0
-        let host = ToloHost(environment: .init(connect: { throw CancellationError() }, leave: { left += 1 }, stopBeforeQuit: {}, deliver: { _ in }, store: .nonPersistent()))
+        let host = ToloHost(environment: .init(connect: { throw CancellationError() }, isRunning: { false }, leave: { left += 1 }, stopBeforeQuit: {}, deliver: { _ in }, store: .nonPersistent()))
         host.windowOpened()
         XCTAssertEqual(left, 0)
         host.windowClosed()

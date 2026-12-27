@@ -91293,6 +91293,536 @@
         }
       }
     },
+    "正在运行，暂时问不到在做什么" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "قيد التشغيل، ولا يمكن معرفة ما يفعله الآن"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Läuft; aktuelle Aufgaben lassen sich gerade nicht abfragen"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Running; can’t tell what it’s doing right now"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "En ejecución; no se puede saber qué está haciendo"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "En cours d’exécution ; activité actuelle inconnue"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "In esecuzione; al momento non si sa cosa stia facendo"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "実行中です。現在の作業内容は確認できません"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "실행 중이지만 지금 무엇을 하고 있는지 확인할 수 없습니다"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Actief; kan nu niet zien waar het mee bezig is"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Działa; nie można teraz sprawdzić, co robi"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Em execução; não é possível saber o que está fazendo"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Работает; сейчас не удаётся узнать, чем занят"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Körs; det går inte att se vad den gör just nu"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Çalışıyor; şu anda ne yaptığı öğrenilemiyor"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Працює; зараз не вдається дізнатися, чим зайнято"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Đang chạy; hiện không biết đang làm gì"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在執行，暫時問不到在做什麼"
+          }
+        }
+      }
+    },
+    "有定时任务或聊天渠道开着，空闲时不会退出，约占 170 MB 内存。" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "المهام المجدولة أو قنوات الدردشة مفعّلة، لذا يستمر في العمل عند الخمول ويستخدم نحو 170 MB من الذاكرة."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Geplante Aufgaben oder Chatkanäle sind aktiv, daher läuft es auch im Leerlauf weiter und belegt etwa 170 MB Speicher."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Automations or chat channels are on, so it keeps running when idle and uses about 170 MB of memory."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hay tareas programadas o canales de chat activos, así que sigue abierto en reposo y usa unos 170 MB de memoria."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Des tâches planifiées ou des canaux de chat sont actifs : il reste ouvert au repos et utilise environ 170 MB de mémoire."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sono attive attività pianificate o canali di chat: resta aperto anche a riposo e usa circa 170 MB di memoria."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "スケジュールタスクまたはチャット連携が有効なため、待機中も終了しません。メモリ使用量は約 170 MB です。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "예약 작업이나 채팅 채널이 켜져 있어 유휴 상태에서도 종료되지 않으며, 메모리를 약 170 MB 사용합니다."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Er zijn geplande taken of chatkanalen actief, dus het blijft ook inactief draaien en gebruikt ongeveer 170 MB geheugen."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Włączone są zaplanowane zadania lub kanały czatu, więc działa także bezczynnie i zajmuje około 170 MB pamięci."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Há tarefas agendadas ou canais de chat ativos, então ele continua aberto quando ocioso e usa cerca de 170 MB de memória."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Включены задания по расписанию или каналы чата, поэтому он не завершается при простое и занимает около 170 MB памяти."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Schemalagda uppgifter eller chattkanaler är på, så det fortsätter köras i vila och använder cirka 170 MB minne."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zamanlanmış görevler veya sohbet kanalları açık olduğundan boştayken kapanmaz ve yaklaşık 170 MB bellek kullanır."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Увімкнено завдання за розкладом або канали чату, тому він не завершується під час простою й займає близько 170 MB пам’яті."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Đang bật tác vụ theo lịch hoặc kênh trò chuyện nên không tự thoát khi rảnh, dùng khoảng 170 MB bộ nhớ."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "有定時任務或聊天頻道開著，閒置時不會結束，約佔 170 MB 記憶體。"
+          }
+        }
+      }
+    },
+    "会话记录都留着，下次打开 Tolo 时接着用。" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يُحتفظ بسجل الجلسات ويمكنك المتابعة عند فتح Tolo في المرة القادمة."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Der Sitzungsverlauf bleibt erhalten; beim nächsten Öffnen von Tolo geht es weiter."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Session history is kept, and you can continue next time you open Tolo."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "El historial de las sesiones se conserva y podrás continuar la próxima vez que abras Tolo."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "L’historique des sessions est conservé ; vous pourrez continuer à la prochaine ouverture de Tolo."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La cronologia delle sessioni resta e potrai continuare alla prossima apertura di Tolo."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "セッションの履歴は残り、次に Tolo を開いたときに続けられます。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "세션 기록은 그대로 남으며, 다음에 Tolo를 열 때 이어서 사용할 수 있습니다."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "De sessiegeschiedenis blijft bewaard en je kunt verder als je Tolo weer opent."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Historia sesji zostaje zachowana i można kontynuować po ponownym otwarciu Tolo."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O histórico das sessões é mantido e você pode continuar na próxima vez que abrir o Tolo."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "История сеансов сохранится, и вы сможете продолжить при следующем открытии Tolo."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sessionshistoriken sparas och du kan fortsätta nästa gång du öppnar Tolo."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Oturum geçmişi saklanır; Tolo’yu bir sonraki açışınızda devam edebilirsiniz."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Історія сеансів збережеться, і ви зможете продовжити під час наступного відкриття Tolo."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lịch sử phiên được giữ lại và bạn có thể tiếp tục khi mở Tolo lần sau."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "工作階段記錄都留著，下次開啟 Tolo 時接著用。"
+          }
+        }
+      }
+    },
+    "现在问不到它在做什么，正在进行的会话会中断。" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "لا يمكن معرفة ما يفعله الآن. ستتوقف أي جلسة جارية."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aktuelle Aufgaben lassen sich gerade nicht abfragen. Laufende Sitzungen werden unterbrochen."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "It can’t report what it’s doing right now. Any session at work will be interrupted."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se puede saber qué está haciendo. Las sesiones en curso se interrumpirán."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Son activité actuelle est inconnue. Les sessions en cours seront interrompues."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Al momento non si sa cosa stia facendo. Le sessioni in corso verranno interrotte."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "現在の作業内容を確認できません。進行中のセッションは中断されます。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "지금 무엇을 하고 있는지 확인할 수 없습니다. 진행 중인 세션은 중단됩니다."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kan nu niet zien waar het mee bezig is. Lopende sessies worden onderbroken."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nie można teraz sprawdzić, co robi. Trwające sesje zostaną przerwane."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Não é possível saber o que está fazendo. As sessões em andamento serão interrompidas."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Сейчас не удаётся узнать, чем он занят. Выполняющиеся сеансы будут прерваны."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Det går inte att se vad den gör just nu. Pågående sessioner avbryts."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Şu anda ne yaptığı öğrenilemiyor. Devam eden oturumlar kesilecek."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Зараз не вдається дізнатися, чим він зайнятий. Поточні сеанси буде перервано."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hiện không biết đang làm gì. Các phiên đang chạy sẽ bị gián đoạn."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "現在問不到它在做什麼，正在進行的工作階段會中斷。"
+          }
+        }
+      }
+    },
+    "停下后，定时任务不会触发，聊天渠道不会回复，直到再打开 Tolo。" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "بعد الإيقاف لن تعمل المهام المجدولة ولن ترد قنوات الدردشة حتى تفتح Tolo مجددًا."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Danach laufen keine geplanten Aufgaben und Chatkanäle antworten nicht, bis du Tolo wieder öffnest."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Once stopped, automations won’t run and chat channels won’t reply until you open Tolo again."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Al detenerlo, las tareas programadas no se ejecutarán y los canales de chat no responderán hasta que vuelvas a abrir Tolo."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Une fois arrêté, les tâches planifiées ne s’exécutent plus et les canaux de chat ne répondent plus jusqu’à la réouverture de Tolo."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Una volta interrotto, le attività pianificate non partono e i canali di chat non rispondono finché non riapri Tolo."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "停止すると、もう一度 Tolo を開くまでスケジュールタスクは実行されず、チャットにも返信しません。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "중지하면 Tolo를 다시 열 때까지 예약 작업이 실행되지 않고 채팅 채널도 응답하지 않습니다."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Na het stoppen worden geplande taken niet uitgevoerd en antwoorden chatkanalen niet totdat je Tolo weer opent."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Po zatrzymaniu zaplanowane zadania nie działają, a kanały czatu nie odpowiadają, dopóki nie otworzysz ponownie Tolo."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Depois de parar, as tarefas agendadas não são executadas e os canais de chat não respondem até você abrir o Tolo de novo."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "После остановки задания по расписанию не запускаются, а каналы чата не отвечают, пока вы снова не откроете Tolo."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "När det stoppats körs inga schemalagda uppgifter och chattkanaler svarar inte förrän du öppnar Tolo igen."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Durdurulduktan sonra Tolo’yu yeniden açana kadar zamanlanmış görevler çalışmaz ve sohbet kanalları yanıt vermez."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Після зупинки завдання за розкладом не запускаються, а канали чату не відповідають, доки ви знову не відкриєте Tolo."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sau khi dừng, tác vụ theo lịch không chạy và kênh trò chuyện không trả lời cho đến khi bạn mở lại Tolo."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "停下後，定時任務不會觸發，聊天頻道不會回覆，直到再開啟 Tolo。"
+          }
+        }
+      }
+    },
     "Tolo 反复退出" : {
       "localizations" : {
         "ar" : {

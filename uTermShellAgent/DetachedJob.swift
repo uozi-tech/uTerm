@@ -137,6 +137,14 @@ nonisolated enum ProcessTree {
         info(pid).map { Date(timeIntervalSince1970: TimeInterval($0.pbi_start_tvsec)) }
     }
 
+    /// 正在跑 `executable` 的那一个。
+    static func running(_ executable: String) -> pid_t? {
+        guard let resolved = realpath(executable, nil) else { return nil }
+        defer { free(resolved) }
+        let path = String(cString: resolved)
+        return all().first { self.path(of: $0) == path }
+    }
+
     static func path(of pid: pid_t) -> String? {
         var buffer = [UInt8](repeating: 0, count: 4 * Int(MAXPATHLEN))
         let count = proc_pidpath(pid, &buffer, UInt32(buffer.count))

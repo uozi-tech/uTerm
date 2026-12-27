@@ -152,6 +152,8 @@ nonisolated enum LocalShellAgent {
     func openTolo(reply: @escaping @Sendable (String?, String?, String?) -> Void)
     /// 不用它了：手上的事照做，闲下来一会儿它自己退出。
     func leaveTolo()
+    /// 它在不在跑，不会拉起它：（进程号，单独起的，是不是更新前的旧一份，网页地址，登录密钥，「登录项与扩展」里有没有它）；没在跑时进程号为 0。
+    func toloStatus(reply: @escaping @Sendable (Int32, Bool, Bool, String?, String?, Bool) -> Void)
     /// 停下它，连同数据库、后端、连接器和它跑的编码工具。`uninstalls`：再从「登录项与扩展」里去掉。
     func stopTolo(uninstalls: Bool, reply: @escaping @Sendable (String?) -> Void)
 }

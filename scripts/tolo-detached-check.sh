@@ -60,6 +60,9 @@ check(!isFree("app.lock"), "uTerm 用着的时候锁着")
 let running = Set(processes())
 let again = open(two)
 check(again.address == first.address && again.key == first.key && Set(processes()).isSuperset(of: running), "再接上还是同一个")
+func status(_ launcher: ToloLauncher) -> ToloLauncher.Status? { wait { done in launcher.status { running, _ in done(running) } } }
+let now = status(two)
+check(now?.isDetached == false && now?.isOutdated == false && now?.address == first.address && now?.key == first.key, "看得到状态")
 one.leave(); two.leave(); usleep(200_000)
 check(isFree("app.lock"), "不用了就松开")
 
@@ -72,6 +75,10 @@ check(recovered.address == first.address && recovered.key != first.key, "地址�
 
 let problem: String? = wait { done in one.stop(uninstalls: false) { done($0) } }
 check(problem == nil && processes().isEmpty, "停得干净 \(problem ?? "")")
+check(status(one) == nil && processes().isEmpty, "没在跑时看状态不会拉起它")
+_ = open(one)
+let last: String? = wait { done in launcher().stop(uninstalls: false) { done($0) } }
+check(last == nil && processes().isEmpty, "uTerm 重开之后也停得下来")
 let broken = open(launcher("/usr/bin/false"))
 check(broken.address == nil && broken.problem?.contains("uterm-tolo.log") == true, "起不来时说明原因，不一直等")
 SWIFT

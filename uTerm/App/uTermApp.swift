@@ -421,6 +421,7 @@ struct uTermApp: App {
         // bot：旧控制台迁过来，把还在 `agentd` 里跑着的接回来（不开窗口）。
         BotRuntime.shared.startIfNeeded()
         Task { await AgentdDaemon.shared.resumeIfRunning() }
+        if ToloHost.isBundled, !BackgroundLaunchMode.isRunningInTestHost { Task { await ToloHost.shared.resumeIfRunning() } }
         ConsoleNotifier.shared.start()
         let context = modelContainer.mainContext
         // 不走 showGUI：它在没有窗口时会多开一个欢迎窗口。

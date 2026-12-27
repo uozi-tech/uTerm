@@ -3,15 +3,22 @@ import Observation
 import UserNotifications
 import WebKit
 
+/// 起不来的原因，已经是给用户看的整句。
+nonisolated struct ToloFailure: LocalizedError {
+    let what: String
+    var errorDescription: String? { what }
+}
+
 /// 这台 Mac 上内嵌的 Tolo（docs/tolo-embed.md）：网页、登录、通知。后台程序的起停在辅助程序里（`ToloLauncher`）。
 @MainActor
 @Observable
 final class ToloHost: NSObject {
-    enum Phase: Equatable { case opening, ready, failed(String) }
+    enum Phase: Equatable { case opening, ready, stopped, failed(String) }
 
     /// 和外面打交道的几样；测试换成假的。
     struct Environment {
         var connect: @MainActor () async throws -> ToloLogin.Server
+        var isRunning: @MainActor () async -> Bool
         var leave: @MainActor () -> Void
         var stopBeforeQuit: @MainActor () -> Void
         var deliver: @MainActor (UNNotificationRequest) -> Void
@@ -19,7 +26,7 @@ final class ToloHost: NSObject {
 
         static var live: Environment {
             let client = LocalShellService.shared.client
-            return Environment(connect: { try await client.openTolo() }, leave: { client.leaveTolo() }, stopBeforeQuit: { client.stopToloBeforeQuit() },
+            return Environment(connect: { try await client.openTolo() }, isRunning: { (try? await client.toloStatus())?.running != nil }, leave: { client.leaveTolo() }, stopBeforeQuit: { client.stopToloBeforeQuit() },
                                deliver: AgentChatNotifier.shared.deliver, store: .default())
         }
     }
@@ -55,13 +62,14 @@ final class ToloHost: NSObject {
         page = ToloPage(make: { host?.makeWebView() ?? WKWebView() }, load: { await host?.load($0) })
         super.init()
         host = self
-        feed = ToloAttentionFeed(login: login, isNeeded: { host?.isWindowOpen == true }) { host?.notify($0) }
+        feed = ToloAttentionFeed(login: login, reconnect: { await host?.reconnect() ?? .giveUp }) { host?.notify($0) }
     }
 
     // MARK: 窗口
 
     func windowOpened() {
         isWindowOpen = true
+        if phase == .stopped { phase = .opening }
         if page.web != nil { retry() }
     }
 
@@ -74,6 +82,7 @@ final class ToloHost: NSObject {
     /// 再接一次。网页还在就不重新加载，没写完的留着；释放了的由 `ToloPage` 在露出来时加载。
     func retry() {
         starts = []
+        if phase == .stopped { phase = .opening }
         guard let web = page.web, let shown = web.url else { return page.reload() }
         Task {
             guard let origin = try? await login.signIn(), page.web === web else { return }
@@ -101,10 +110,32 @@ final class ToloHost: NSObject {
 
     // MARK: 连接
 
+    /// uTerm 启动时：上次留下的还在跑（会话没做完、开着定时任务）就接着听，它要批准、做完了才有人知道。没在跑不去起。
+    func resumeIfRunning() async {
+        if await reconnect() == .connected { feed?.start() }
+    }
+
+    private func reconnect() async -> ToloAttentionFeed.Reconnection {
+        guard phase != .stopped else { return .giveUp }
+        // 窗口开着：没在跑就拉起来，登录失效就再登；起不来时窗口里说明，不接着试。
+        if isWindowOpen { return (try? await login.signIn()) == nil ? .giveUp : .connected }
+        guard await environment.isRunning() else { return .missing }
+        let signedIn = (try? await login.signIn()) != nil
+        if !isWindowOpen { environment.leave() } // 只是听着，不让它因此留下。
+        return signedIn ? .connected : .missing
+    }
+
+    /// 用户要停下后台。之后谁都不再把它拉起来，直到点「启动」。
+    func willStop() {
+        phase = .stopped
+        feed?.stop()
+    }
+
     private func connect() async throws -> ToloLogin.Server {
+        guard phase != .stopped else { throw CancellationError() }
         starts.removeAll { $0.timeIntervalSinceNow < -300 }
         do {
-            guard starts.count < Self.startLimit else { throw LocalShellError.openFailed(String(localized: "Tolo 反复退出")) }
+            guard starts.count < Self.startLimit else { throw ToloFailure(what: String(localized: "Tolo 反复退出")) }
             let server = try await environment.connect()
             if server.key != key {
                 key = server.key
@@ -112,12 +143,17 @@ final class ToloHost: NSObject {
             }
             return server
         } catch {
-            phase = .failed(error.localizedDescription)
+            fail(error)
             throw error
         }
     }
 
+    private func fail(_ error: Error) {
+        if phase != .stopped { phase = .failed(error.localizedDescription) }
+    }
+
     private func load(_ web: WKWebView) async {
+        guard phase != .stopped else { return }
         // 释放之后再来的那次不改：盖着的图还露在外面。
         if phase != .ready { phase = .opening }
         do {
@@ -126,9 +162,7 @@ final class ToloHost: NSObject {
             web.load(URLRequest(url: address(origin)))
             phase = .ready
             feed?.start()
-        } catch {
-            phase = .failed(error.localizedDescription)
-        }
+        } catch { fail(error) }
     }
 
     private func address(_ origin: URL) -> URL {

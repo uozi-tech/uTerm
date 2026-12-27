@@ -362,6 +362,8 @@
 				Features/LocalShell/LocalShellRestorer.swift,
 				Features/LocalShell/LocalShellService.swift,
 				Features/Tolo/ToloAttentionFeed.swift,
+				Features/Tolo/ToloDaemon.swift,
+				Features/Tolo/ToloDaemonGroup.swift,
 				Features/Tolo/ToloHost.swift,
 				Features/Tolo/ToloLogin.swift,
 				Features/Tolo/ToloPage.swift,

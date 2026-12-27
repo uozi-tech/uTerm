@@ -805,6 +805,11 @@ nonisolated final class ShellAgentServer: NSObject, NSXPCListenerDelegate, Local
 
     func leaveTolo() { try? tolo().leave() }
 
+    func toloStatus(reply: @escaping @Sendable (Int32, Bool, Bool, String?, String?, Bool) -> Void) {
+        guard let tolo = try? tolo() else { return reply(0, false, false, nil, nil, false) }
+        tolo.status { reply($0?.pid ?? 0, $0?.isDetached ?? false, $0?.isOutdated ?? false, $0?.address, $0?.key, $1) }
+    }
+
     func stopTolo(uninstalls: Bool, reply: @escaping @Sendable (String?) -> Void) {
         do { try tolo().stop(uninstalls: uninstalls, reply: reply) } catch { reply(error.localizedDescription) }
     }

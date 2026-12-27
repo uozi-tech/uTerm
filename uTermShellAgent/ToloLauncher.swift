@@ -21,8 +21,6 @@ nonisolated final class ToloLauncher: @unchecked Sendable {
     private let log: Logger
     private let queue = DispatchQueue(label: "tolo.launcher")
     private var appLock: Int32 = -1
-    /// 没登记成后台项目时自己起的那一个。
-    private var child: pid_t?
 
     init(executable: String, directory: String, ports: ClosedRange<UInt16>, job: DetachedJob, environment: [String: String], log: Logger) {
         (self.executable, self.directory, self.ports) = (executable, directory, ports)
@@ -84,7 +82,7 @@ nonisolated final class ToloLauncher: @unchecked Sendable {
             }
         }
         start.stage = .child
-        child = try AgentdLauncher.spawn(executable, ["uterm-tolo"] + options, environment: environment.map { "\($0.key)=\($0.value)" }, logPath: resetLog())
+        _ = try AgentdLauncher.spawn(executable, ["uterm-tolo"] + options, environment: environment.map { "\($0.key)=\($0.value)" }, logPath: resetLog())
     }
 
     private var options: [String] {
@@ -127,13 +125,38 @@ nonisolated final class ToloLauncher: @unchecked Sendable {
         }
     }
 
+    struct Status {
+        var pid: pid_t
+        /// 作为后台项目单独起的；登记不成退回来的不是，强制退出 uTerm 会连它一起结束。
+        var isDetached: Bool
+        /// uTerm 更新过，它还是旧的那一份，手上没事时自己换。
+        var isOutdated: Bool
+        /// 可用之后才有。
+        var address: String?
+        var key: String?
+    }
+
+    /// 没在跑是 nil。不会把它拉起来。
+    func status(reply: @escaping @Sendable (_ running: Status?, _ isInstalled: Bool) -> Void) {
+        queue.async {
+            var found: Status?
+            if self.isRunning, let pid = self.pid {
+                let bundled = try? String(contentsOfFile: (self.executable as NSString).deletingLastPathComponent + "/version", encoding: .utf8)
+                let current = self.read("version")
+                found = Status(pid: pid, isDetached: self.job.pid == pid, isOutdated: bundled != nil && current != nil && bundled != current,
+                               address: self.read("address"), key: self.read("data/standalone.key"))
+            }
+            reply(found, self.job.isInstalled)
+        }
+    }
+
+    private var pid: pid_t? { job.pid ?? ProcessTree.running(executable) }
+
     /// 停下它和它起的全部进程。回还有没有剩下的说明；nil = 都停了。
     func stop(uninstalls: Bool, reply: @escaping @Sendable (String?) -> Void) {
         queue.async {
-            // `child` 的进程号可能已经给了别人，要是它才动。
-            let pid = self.job.pid ?? self.child.flatMap { ProcessTree.path(of: $0) == self.executable ? $0 : nil }
             // 先等它自己依次停下连接器、后端、数据库。
-            let ended = pid.map { ProcessTree.end($0, outsider: getpid(), grace: 20) } ?? true
+            let ended = self.pid.map { ProcessTree.end($0, outsider: getpid(), grace: 20) } ?? true
             if uninstalls { self.job.remove() }
             reply(ended ? nil : String(localized: "有进程没能结束，可以在「活动监视器」里搜索 uterm-tolo 处理"))
         }

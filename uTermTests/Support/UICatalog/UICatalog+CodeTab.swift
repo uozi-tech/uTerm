@@ -119,6 +119,8 @@ extension UICatalog {
                            size: CGSize(width: 420, height: 760)) { stage in UICatalogRender(try stage.session().wrap(RunOutputSample().padding(16).background(UD.card))) },
             UICatalogEntry("设置/终端/后台程序", source: "uTerm/Features/Settings/Views/AgentdDaemonGroup.swift", symbol: "AgentdDaemonGroup",
                            size: CGSize(width: 640, height: 290)) { stage in UICatalogRender(try stage.session().wrap(DaemonGroupSample().padding(16).background(UD.card))) },
+            UICatalogEntry("设置/终端/内嵌 Tolo 的后台", source: "uTerm/Features/Tolo/ToloDaemonGroup.swift", symbol: "ToloDaemonGroup",
+                           size: CGSize(width: 640, height: 420)) { stage in UICatalogRender(try stage.session().wrap(ToloDaemonGroupSample().padding(16).background(UD.card))) },
             UICatalogEntry("Code 窗口/点过的卡片", source: "uTerm/Features/AgentSession/AgentSentText.swift", symbol: "AgentSentNote",
                            size: CGSize(width: 460, height: 900), live: true) { stage in
                 let s = try stage.session()
@@ -893,6 +895,20 @@ private struct RunOutputSample: View {
                                model: AgentRunOutputModel(command: "gh run watch 123", output: .unavailable("输出文件已经不在了")), state: AgentProcessState())
             Spacer(minLength: 0)
         }
+    }
+}
+
+/// 内嵌 Tolo 的后台：忙着、有定时任务、等着换新；没在跑但登记着。
+private struct ToloDaemonGroupSample: View {
+    private static func daemon(_ running: ToloDaemon.Status?, _ work: ToloDaemon.Work = .init()) -> ToloDaemon {
+        ToloDaemon(environment: .init(status: { (running, true) }, work: { _ in work }, willStop: {}, stop: { _ in }))
+    }
+    private static let server = ToloLogin.Server(origin: URL(string: "http://127.0.0.1:1")!, key: "")
+    @State private var busy = daemon(.init(pid: 9, isDetached: true, isOutdated: true, server: server), .init(active: ["修登录", "跑测试"], background: .init(schedules: 1)))
+    @State private var stopped = daemon(nil)
+
+    var body: some View {
+        VStack { ToloDaemonGroup(daemon: busy); ToloDaemonGroup(daemon: stopped); Spacer(minLength: 0) }.task { await busy.refresh(); await stopped.refresh() }
     }
 }
 

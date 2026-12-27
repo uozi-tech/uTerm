@@ -16,29 +16,36 @@ final class ToloAttentionFeed {
         let removed: [String]?
     }
 
+    /// 连不上之后怎么办。
+    enum Reconnection { case connected, missing, giveUp }
+
     private let login: ToloLogin
-    /// 连不上时还要不要：不要了就停（窗口关着，后台那边闲下来自己退出了）。
-    private let isNeeded: () -> Bool
+    private let reconnect: () async -> Reconnection
     private let onEvent: (Event) -> Void
     private var known: [String: String]?
     private var following: Task<Void, Never>?
 
-    init(login: ToloLogin, isNeeded: @escaping () -> Bool, onEvent: @escaping (Event) -> Void) {
-        (self.login, self.isNeeded, self.onEvent) = (login, isNeeded, onEvent)
+    init(login: ToloLogin, reconnect: @escaping () async -> Reconnection, onEvent: @escaping (Event) -> Void) {
+        (self.login, self.reconnect, self.onEvent) = (login, reconnect, onEvent)
     }
 
     func start() {
         guard following == nil else { return }
         following = Task { [weak self] in
+            var misses = 0
             while !Task.isCancelled, let self {
-                if await !self.follow() {
-                    guard self.isNeeded() else { break }
-                    // 没在跑就拉起来，登录失效就再登；起不来时由 `ToloHost` 说明，不接着试。
-                    guard (try? await self.login.signIn()) != nil else { break }
+                if await self.follow() { misses = 0 } else {
+                    switch await self.reconnect() {
+                    case .connected: misses = 0
+                    // 可能正在换成新的一份，多看几次再当它退出了。
+                    case .missing: misses += 1
+                    case .giveUp: misses = .max
+                    }
+                    if misses > 5 { break }
                 }
                 try? await Task.sleep(for: .seconds(1))
             }
-            self?.following = nil
+            if !Task.isCancelled { self?.following = nil }
         }
     }
 

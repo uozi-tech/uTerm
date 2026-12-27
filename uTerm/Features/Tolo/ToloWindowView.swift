@@ -14,6 +14,10 @@ struct ToloWindowView: View {
                 switch host.phase {
                 case .ready: EmptyView()
                 case .opening: UDIndeterminateBar().frame(width: 140)
+                case .stopped:
+                    RemoteMacStateView(systemImage: "stop.circle", title: String(localized: "没有在运行", comment: "后台程序的状态"), detail: "") {
+                        UDButton(title: String(localized: "启动")) { host.retry() }
+                    }
                 case .failed(let message):
                     RemoteMacStateView(systemImage: "exclamationmark.triangle", title: String(localized: "Tolo 没有启动"), detail: message) {
                         UDButton(title: String(localized: "重试")) { host.retry() }

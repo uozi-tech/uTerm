@@ -141,10 +141,27 @@ nonisolated final class LocalShellAgentClient: LocalShellAgentXPCClient, @unchec
                 if let address = address.flatMap(URL.init(string:)), let key {
                     once.resume(returning: ToloLogin.Server(origin: address, key: key))
                 } else {
-                    once.resume(throwing: LocalShellError.openFailed(problem ?? String(localized: "未知原因")))
+                    once.resume(throwing: ToloFailure(what: problem ?? String(localized: "未知原因")))
                 }
             }
         }
+    }
+
+    /// 内嵌的 Tolo 在不在跑；不会拉起它。
+    func toloStatus() async throws -> (running: ToloDaemon.Status?, isInstalled: Bool) {
+        try await callAgent { agent, once in
+            agent.toloStatus { pid, isDetached, isOutdated, address, key, isInstalled in
+                var running = pid == 0 ? nil : ToloDaemon.Status(pid: pid, isDetached: isDetached, isOutdated: isOutdated)
+                if let address = address.flatMap(URL.init(string:)), let key { running?.server = ToloLogin.Server(origin: address, key: key) }
+                once.resume(returning: (running, isInstalled))
+            }
+        }
+    }
+
+    /// 停下它，连同它跑的编码工具。`uninstalls`：再从「登录项与扩展」里去掉。
+    func stopTolo(uninstalls: Bool) async throws {
+        let problem: String? = try await callAgent { agent, once in agent.stopTolo(uninstalls: uninstalls) { once.resume(returning: $0) } }
+        if let problem { throw LocalShellError.stopFailed(problem) }
     }
 
     /// 不用它了：手上的事照做，闲下来它自己退出。

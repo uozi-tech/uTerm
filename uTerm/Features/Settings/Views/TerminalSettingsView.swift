@@ -75,6 +75,7 @@ struct TerminalSettingsView: View {
                 HeldTerminalsRow()
             }
             AgentdDaemonGroup()
+            if ToloHost.isBundled { ToloDaemonGroup() }
         }
     }
 }
