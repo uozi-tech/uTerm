@@ -263,6 +263,7 @@
 				DesignKitExtras/UDCommandPalette.swift,
 				DesignKitExtras/UDMenubarPanel.swift,
 				Features/AgentSession/Remote/AgentdRelay.swift,
+				Features/AgentSession/Views/AgentTurnMenus.swift,
 				Features/AgentSession/Views/AgentdSessionView.swift,
 				Features/Agent/Views/AgentSidebar.swift,
 				Features/Agent/Views/AssistantView.swift,

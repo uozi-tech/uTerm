@@ -25,7 +25,11 @@ enum ConsoleRemote {
                                      sessionIDs: hub?.sessionIDs, agent: hub?.agentName,
                                      working: hub?.isWorking == true ? true : nil,
                                      nextRunAt: runtime.driver(for: profile.id)?.session?.auto?.nextRunAt,
-                                     runsAlone: runtime.driver(for: profile.id)?.runsAlone)
+                                     runsAlone: runtime.driver(for: profile.id)?.runsAlone,
+                                     background: runtime.driver(for: profile.id)?.session?.auto?.background,
+                                     tool: profile.tool.rawValue,
+                                     options: .init(approvalMode: profile.approvalMode.rawValue, model: profile.model, effort: profile.effort),
+                                     originalApproval: runtime.driver(for: profile.id)?.originalApproval?.rawValue)
         }
     }
 
@@ -138,6 +142,22 @@ enum ConsoleRemote {
             return .done(request)
         case .restart:
             runtime.restart(request.console)
+            return .done(request)
+        case .configure:
+            guard let driver = runtime.driver(for: request.console), let tool = store.profile(request.console)?.tool, let wanted = request.options else {
+                return .failure(request, String(localized: "这个按钮的信息不全"))
+            }
+            var options = driver.options
+            if let raw = wanted.approvalMode {
+                guard let mode = AgentdApprovalMode(rawValue: raw), tool.approvalModes.contains(mode) else {
+                    return .failure(request, String(localized: "Mac 上的 uTerm 不认识这个操作。把 Mac 上的 uTerm 更新到最新版后再试"))
+                }
+                options.approvalMode = mode
+            } else {
+                (options.model, options.effort) = (wanted.model, wanted.effort)
+            }
+            driver.choose(options)
+            if wanted.approvalMode != nil { driver.settledApproval() }
             return .done(request)
         case .attachment:
             guard let id = request.attachment, let found = try? hub.attachmentData(id) else {

@@ -5,10 +5,15 @@ import Foundation
 nonisolated enum AgentdReport {
     /// `agentd` 写在最前面的那几个字，和它接上用户的话的那一行（协议的一部分，见 `docs/agent-session.md`）。
     static let prefix = "[agentd task report:"
+    /// `agentd` 让它接着做没做完的事时说的那句的开头。
+    static let continuePrefix = "[agentd continue:"
     static let userMarker = "\n\n[Message from the user]\n"
 
     /// 记录里的一句用户的话换成什么；不是任务的结果为 nil。
     static func items(for item: AgentTranscriptItem, text: String) -> [AgentTranscriptItem]? {
+        if text.hasPrefix(continuePrefix) {
+            return [notice(id: item.id, text: continueText, timestamp: item.timestamp)]
+        }
         guard text.hasPrefix(prefix) else { return nil }
         var items = [notice(id: item.id + ".report", timestamp: item.timestamp)]
         // 结果里可能正好有同样的一行：用户的话总在最后。
@@ -20,6 +25,8 @@ nonisolated enum AgentdReport {
     }
 
     static var noticeText: String { String(localized: "任务结果已送回", comment: "Code 会话：派出的任务做完了，结果交回给主会话") }
+
+    static var continueText: String { String(localized: "接着做没做完的事", comment: "Code 会话：没人说话，它自己开始的一轮") }
 
     static func notice(id: String, text: String = noticeText, timestamp: Date? = nil) -> AgentTranscriptItem {
         AgentTranscriptItem(id: id, kind: .status(.init(

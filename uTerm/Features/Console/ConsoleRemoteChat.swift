@@ -163,6 +163,10 @@ final class ConsoleRemoteChat {
         item.role == .user && item.kind == .message && item.recalled != true
     }
 
+    func configure(_ options: RemoteConsoleInfo.Options) async -> Bool {
+        await run(RemoteConsoleRequest(action: .configure, console: consoleID, options: options))
+    }
+
     func start() async { await run(RemoteConsoleRequest(action: .start, console: consoleID)) }
     func stop() async { await run(RemoteConsoleRequest(action: .stop, console: consoleID)) }
     func restart() async { await run(RemoteConsoleRequest(action: .restart, console: consoleID)) }

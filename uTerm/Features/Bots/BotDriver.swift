@@ -130,7 +130,8 @@ final class BotDriver {
     }
 
     /// 开了自动运行的会话要在 `agentd` 里：定好的时间到了，它才能自己开始。不说话，不花额度。
-    private func keepReady() {
+    /// `start`：用户要它现在就开工。
+    private func keepReady(start: Bool = false) {
         guard isActive, !isOccupied, !isDelivering, !isOpening, failure == nil, let profile = store.profile(id), profile.canRunAlone, profile.runsAlone == true,
               profile.sessionID != nil, session?.remoteID == nil, session?.isEnded != true,
               host.capabilities.contains(AgentdWire.autoRunCapability) else { return }
@@ -140,6 +141,7 @@ final class BotDriver {
             guard await !checkOccupied(), isActive, let current = ready(profile) else { return }
             // 没接上就算了：下一句话会再试，那时候说原因。
             try? await current.open()
+            if start { try? await current.setRunsAlone(true, start: true) }
             sync()
         }
     }
@@ -163,11 +165,11 @@ final class BotDriver {
     }
 
     /// 用户开、关了自动运行，或者到了上限之后让它接着。
-    func setRunsAlone(_ isOn: Bool) {
-        guard let session, let profile = store.profile(id) else { return keepReady() }
+    func setRunsAlone(_ isOn: Bool, start: Bool = false) {
+        guard let session, session.remoteID != nil, let profile = store.profile(id) else { return keepReady(start: start) }
         session.options = options(of: profile)
         Task {
-            do { try await session.setRunsAlone(isOn) } catch { failure = AgentSessionText.message(for: error) }
+            do { try await session.setRunsAlone(isOn, start: start) } catch { failure = AgentSessionText.message(for: error) }
             keepReady()
         }
     }
@@ -190,18 +192,23 @@ final class BotDriver {
         }
     }
 
-    /// 用户点了「恢复为原来的方式」，或者要保持现在的。从下一轮起生效，包括它自己开始的。
-    func decideApproval(restore: Bool) {
-        if restore, let originalApproval {
-            store.update(id) { $0.approvalMode = originalApproval }
-            approvalChanged()
-        }
+    /// 模型、推理强度、审批方式，和「编辑 bot…」里是同一份。
+    var options: AgentdTurnOptions { store.profile(id).map(options(of:)) ?? .init() }
+
+    /// 在输入框里换了。从下一轮起生效，包括它自己开始的。
+    func choose(_ options: AgentdTurnOptions) {
+        store.update(id) { ($0.model, $0.effort, $0.approvalMode) = (options.model, options.effort, options.approvalMode) }
+        optionsChanged()
+    }
+
+    /// 用户点过审批方式（点现在这一种 = 保持）：迁移的那句不再提。
+    func settledApproval() {
         store.update(id) { $0.approvalSource = .settled }
         originalApproval = nil
     }
 
-    /// 审批方式换了：用户说话时会带上，它自己开始的几轮要现在告诉那边。
-    func approvalChanged() {
+    /// 用户说话时会带上；它自己开始的几轮要现在告诉那边。
+    func optionsChanged() {
         if let profile = store.profile(id), profile.canRunAlone, profile.runsAlone == true { setRunsAlone(true) }
     }
 

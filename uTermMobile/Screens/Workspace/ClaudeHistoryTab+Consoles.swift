@@ -126,23 +126,31 @@ struct CodeConsoleListSection: View {
     }
 }
 
+extension RemoteConsoleInfo {
+    /// 状态怎么说，从最全的到最短的（同 Mac 的 `BotCopy.idle`）。旧版 Mac 没说会不会自己运行的只写状态。
+    var statusLines: [String] {
+        let state = RemoteConsoleState(rawValue: state) ?? .stopped
+        let plain = ConsoleCopy.state(state, connected: connected, working: working == true)
+        guard state == .running, working != true else { return [plain] }
+        if let background, background > 0 { return [AgentSessionText.waitingForBackground(background), plain] }
+        return switch runsAlone {
+        case true?: AgentSessionText.runsAlone(next: nextRunAt)
+        case false?: [plain + " · " + AgentSessionText.neverRuns, plain]
+        case nil: [plain]
+        }
+    }
+}
+
 private struct CodeConsoleRow: View {
     let info: RemoteConsoleInfo
     let selected: Bool
-
-    /// 待命时：下次什么时候自己开始，或者不会。旧版 Mac 没说的不写。
-    private func autoText(_ state: RemoteConsoleState) -> String? {
-        guard state == .running, info.working != true else { return nil }
-        return info.nextRunAt.map(AgentSessionText.nextRun) ?? (info.runsAlone == false ? AgentSessionText.neverRuns : nil)
-    }
 
     var body: some View {
         let style = AgentHistoryListStyle.platform
         let state = RemoteConsoleState(rawValue: info.state) ?? .stopped
         let isWaiting = state == .running && info.working != true && info.waiting > 0
-        let stateText = isWaiting ? String(localized: "\(info.waiting) 项等你处理", comment: "Bot 一行：没批的计划、没答的权限和问题")
-            : [ConsoleCopy.state(state, connected: info.connected, working: info.working == true), autoText(state)]
-                .compactMap { $0 }.joined(separator: " · ")
+        let waiting = String(localized: "\(info.waiting) 项等你处理", comment: "Bot 一行：没批的计划、没答的权限和问题")
+        let lines = isWaiting ? [waiting] : info.statusLines
         HStack(spacing: 10) {
             Circle().fill(ConsoleCopy.stateTone(state, connected: info.connected).mColor)
                 .frame(width: 8, height: 8)
@@ -150,9 +158,8 @@ private struct CodeConsoleRow: View {
                 Text(verbatim: info.name)
                     .font(M.sans(15, weight: .medium)).foregroundStyle(M.text)
                     .lineLimit(1)
-                Text(stateText)
+                ViewThatFits(in: .horizontal) { ForEach(lines, id: \.self) { Text(verbatim: $0).lineLimit(1) } }
                     .font(M.sans(12.5)).foregroundStyle(M.text3)
-                    .lineLimit(1)
             }
             Spacer(minLength: 4)
             if info.waiting > 0 {
@@ -165,8 +172,8 @@ private struct CodeConsoleRow: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text(verbatim: info.name))
         .accessibilityValue(Text(info.waiting > 0 && !isWaiting
-            ? String(localized: "\(stateText)，\(info.waiting) 项等你处理", comment: "控制台列表一行的读屏：状态与待处理个数")
-            : stateText))
+            ? String(localized: "\(lines[0])，\(info.waiting) 项等你处理", comment: "控制台列表一行的读屏：状态与待处理个数")
+            : lines[0]))
         .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
     }
 }

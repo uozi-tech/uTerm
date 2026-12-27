@@ -42,6 +42,21 @@ nonisolated struct RemoteConsoleInfo: Codable, Equatable, Sendable {
     var nextRunAt: Date? = nil
     /// 没人说话时会不会自己开始；旧版 Mac 为 nil。
     var runsAlone: Bool? = nil
+    /// 在等几个后台任务。
+    var background: Int? = nil
+    /// 哪种编码工具（`AgentHistoryTool` 的原始值）、用什么模型和审批方式，设备上能换（`configure`）。旧版 Mac 不发，设备上就没有菜单。
+    var tool: String? = nil
+    var options: Options? = nil
+    /// 从旧控制台迁来、审批方式和原来不一样时，原来的那种。
+    var originalApproval: String? = nil
+
+    nonisolated struct Options: Codable, Equatable, Sendable {
+        /// `AgentdApprovalMode` 的原始值。
+        var approvalMode: String?
+        /// nil = 编码工具自己的缺省。
+        var model: String?
+        var effort: String?
+    }
     /// 旧版 Mac 才有：控制台那个 shell 在远控里的会话 id：设备拿它像接管普通终端一样接入（`RemoteRegistrySessions.consoleTerminal`），
     /// 在控制台里看终端（第一次启动要在终端里确认加载开发中的 channel）。它不在会话列表里，接管全部终端时不会被带走。
     /// 没在跑、shell 没连上时为 nil；这之前的 Mac 不发，设备上就没有「终端」开关。
@@ -166,6 +181,8 @@ nonisolated struct RemoteConsoleRequest: Codable, Equatable, Sendable {
         case steer
         /// 停下 Claude 正在做的这一轮，排着的一条（`item`）马上交给它。旧版 Mac 不认，回「更新 Mac」。
         case interrupt
+        /// 换审批方式（`options` 里有它时只换它），或者模型与推理强度。旧版 Mac 不认，也不会发 `RemoteConsoleInfo.options`。
+        case configure
     }
 
     var requestID: UUID
@@ -183,6 +200,7 @@ nonisolated struct RemoteConsoleRequest: Codable, Equatable, Sendable {
     var option: String?
     var allow: Bool?
     var attachment: String?
+    var options: RemoteConsoleInfo.Options?
 
     /// 设备发出去的附件。
     nonisolated struct File: Codable, Equatable, Sendable {
@@ -192,7 +210,8 @@ nonisolated struct RemoteConsoleRequest: Codable, Equatable, Sendable {
 
     init(requestID: UUID = UUID(), action: Action, console: UUID, since: Int64? = nil, text: String? = nil,
          files: [File]? = nil, item: String? = nil, key: String? = nil, planAction: String? = nil,
-         draft: String? = nil, option: String? = nil, allow: Bool? = nil, attachment: String? = nil) {
+         draft: String? = nil, option: String? = nil, allow: Bool? = nil, attachment: String? = nil,
+         options: RemoteConsoleInfo.Options? = nil) {
         self.requestID = requestID
         self.action = action.rawValue
         self.console = console
@@ -206,6 +225,7 @@ nonisolated struct RemoteConsoleRequest: Codable, Equatable, Sendable {
         self.option = option
         self.allow = allow
         self.attachment = attachment
+        self.options = options
     }
 
     var knownAction: Action? { Action(rawValue: action) }

@@ -36,6 +36,8 @@ final class AgentdHost {
     @ObservationIgnored private var connecting: Task<AgentdClient, any Error>?
     @ObservationIgnored private var retry: Task<Void, Never>?
     @ObservationIgnored private var loadingModels: Set<AgentHistoryTool> = []
+    @ObservationIgnored private var replacing: Task<Void, Never>?
+    @ObservationIgnored var replaceDelay = Duration.seconds(3)
 
     /// 包里带着的那一份的版本：连上的更旧、又空闲时请它让位。nil = 不管。
     @ObservationIgnored private let bundledBuild: Int?
@@ -221,6 +223,19 @@ final class AgentdHost {
         return try await adopt(client)
     }
 
+    /// 刚连上时旧的一份还在忙，就先用着；空下来了请它让位，换成包里的。没连着的那一会儿由 `retryLater` 接回来。
+    private func replaceOldOne() {
+        guard let bundledBuild, let client, client.build < bundledBuild, client.capabilities.contains(AgentdWire.retireCapability),
+              replacing == nil, !sessions.contains(where: { $0.isBusy || ($0.auto?.background ?? 0) > 0 || !$0.queued.isEmpty }) else { return }
+        replacing = Task {
+            defer { replacing = nil }
+            // 一轮刚完，下一句可能正要交过去。还有活在跑的它自己会拒绝。
+            try? await Task.sleep(for: replaceDelay)
+            guard self.client === client, (try? await client.request("daemon.retire")) != nil else { return }
+            client.close()
+        }
+    }
+
     private func adopt(_ client: AgentdClient) async throws -> AgentdClient {
         // 列表的答复之后，事件一条不漏地接着来；接回来之前到的先攒着。
         var early: [AgentdWire.Message]? = []
@@ -305,6 +320,9 @@ final class AgentdHost {
         switch message.event {
         // 排着的拿走一条之后马上开始下一轮：这中间不算做完了。
         case .updated, .queueChanged: break
+        case .finished, .autoChanged:
+            refreshAttention()
+            replaceOldOne()
         default: refreshAttention()
         }
     }

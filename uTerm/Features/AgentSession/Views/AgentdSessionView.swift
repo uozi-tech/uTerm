@@ -272,69 +272,10 @@ struct AgentdComposer: View {
                 Button(action: pickFiles) { Image(systemName: "paperclip") }
                     .buttonStyle(UDComposerGhostIconStyle())
                     .udHelp(String(localized: "添加附件", comment: "控制台聊天：附件按钮"))
-                modelMenu
-                if !isTask { approvalMenu }
+                AgentTurnMenus(tool: tool, code: code, options: $options, isTask: isTask, isBusy: canStop, onApproval: onApproval)
             })
             .attachmentTray(files.isEmpty ? nil : tray)
             .modifier(ConsolePasteAttachments(isActive: isFocused) { add($0) })
-    }
-
-    private var models: [AgentdModel] { code.models(for: tool) }
-
-    private var modelMenu: some View {
-        UDDropdown(anchor: .leading) { open in
-            UDComposerGhostLabel(open: open) {
-                Text(verbatim: AgentSessionText.model(options, among: models))
-                    .lineLimit(1).truncationMode(.middle).frame(maxWidth: 190)
-            }
-        } content: {
-            UDMenu(width: 240, items: [modelItem(nil, AgentSessionText.model(.init(), among: []))]
-                + models.map { modelItem($0.id, $0.name) } + effortItems)
-                .task { await code.loadModels(for: tool) }
-        }
-        .fixedSize()
-        .help(String(localized: "模型"))
-        .accessibilityLabel(Text("模型"))
-    }
-
-    private func modelItem(_ id: String?, _ name: String) -> UDMenuItem {
-        UDMenuItem(key: id ?? "default", label: name, active: options.model == id) { options.choose(id, from: models) }
-    }
-
-    /// 推理强度接在模型下面：能选哪几档由模型定。
-    private var effortItems: [UDMenuItem] {
-        let efforts = models.efforts(of: options.model)
-        guard !isTask, code.takesTurnOptions, !efforts.isEmpty else { return [] }
-        return [UDMenuItem(label: "", isDivider: true),
-                UDMenuItem(key: "effort:", label: AgentSessionText.defaultEffort, checked: options.effort == nil) { options.effort = nil }]
-            + efforts.map { effort in
-                UDMenuItem(key: "effort:" + effort, label: effort, checked: options.effort == effort) { options.effort = effort }
-            }
-    }
-
-    private var approvalMenu: some View {
-        UDDropdown(anchor: .leading) { open in
-            UDComposerGhostLabel(open: open) {
-                Text(options.isPlanning ? AgentSessionText.planMode : AgentSessionText.name(options.approvalMode))
-                    .foregroundStyle(options.isPlanning ? UD.accent : options.approvalMode == .fullAccess ? UD.warning : UD.text2)
-            }
-        } content: {
-            UDMenu(width: 200, items: tool.approvalModes.map { item in
-                UDMenuItem(key: item.rawValue, label: AgentSessionText.name(item), active: options.approvalMode == item) {
-                    options.approvalMode = item
-                    onApproval(item)
-                }
-            } + planItems)
-        }
-        .fixedSize()
-        .help(options.isPlanning ? AgentSessionText.planModeHint : String(localized: "审批方式", comment: "Code 会话输入框：哪些操作要先问"))
-        .accessibilityLabel(Text("审批方式", comment: "Code 会话输入框：哪些操作要先问"))
-    }
-
-    private var planItems: [UDMenuItem] {
-        guard code.takesTurnOptions || options.isPlanning else { return [] }
-        return [UDMenuItem(label: "", isDivider: true),
-                UDMenuItem(key: "plan", label: AgentSessionText.planMode, checked: options.isPlanning) { options.isPlanning.toggle() }]
     }
 }
 

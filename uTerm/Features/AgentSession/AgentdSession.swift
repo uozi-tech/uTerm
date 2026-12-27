@@ -267,13 +267,16 @@ final class AgentdSession: Identifiable {
         if phase == .ended(nil) { host.close(self) }
     }
 
-    /// 开关自动运行；到了上限停下的，再开一次就接着。它自己开始的那几轮按 `options` 里的审批方式。
-    func setRunsAlone(_ isOn: Bool) async throws {
+    /// 开关自动运行；到了上限停下的，再开一次就接着。它自己开始的那几轮按 `options` 里的模型和审批方式。
+    /// `start`：用户要它现在就开工，不等定时。
+    func setRunsAlone(_ isOn: Bool, start: Bool = false) async throws {
         bot?.runsAlone = isOn
         guard let host, let remoteID else { return }
         let client = try await host.connected()
         guard client.capabilities.contains(AgentdWire.autoRunCapability) else { return }
-        try await client.request("session.auto", ["sessionId": remoteID, "autoRun": isOn, "approvalMode": options.approvalMode.rawValue])
+        try await client.request("session.auto", ["sessionId": remoteID, "autoRun": isOn, "start": start,
+                                                    "approvalMode": options.approvalMode.rawValue, "model": options.model ?? "",
+                                                    "reasoningEffort": options.effort ?? ""])
     }
 
     /// 返回随它发出去的附件。

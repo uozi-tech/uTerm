@@ -335,12 +335,16 @@ final class BotDriverTests: XCTestCase {
         await waitFor("接上") { driver.session?.remoteID != nil }
         XCTAssertEqual(agentd.params("session.resume")?["autoRun"] as? Bool, true)
         XCTAssertEqual(turns, 0, "不花额度")
-        XCTAssertEqual(BotCopy.auto(driver), "自动运行已开启，还没有定好的时间")
+        XCTAssertEqual(BotCopy.idle(driver), ["自动运行已开启 · 有事会接着做", "自动运行已开启"])
 
         let next = Date(timeIntervalSince1970: 1_800_000_000)
         agentd.send("session.auto", data: auto(["nextRunAt": "2027-01-15T08:00:00Z", "missed": ["2026-12-24T01:02:03.4567Z"]]))
         await waitFor("下次") { driver.session?.auto?.nextRunAt == next }
         XCTAssertEqual(ConsoleRemote.catalog(store: store, runtime: runtime, allowed: true).first?.nextRunAt, next, "手机上也看得到")
+        let lines = BotCopy.idle(driver)
+        XCTAssertEqual(lines.count, 3)
+        XCTAssertTrue(lines[0].hasPrefix("自动运行已开启 · 有事会接着做 · 下一个定时 "), lines[0])
+        XCTAssertFalse(lines.contains { $0.contains("待命") }, "像是要到下一个定时才动")
         XCTAssertEqual(hub.items.filter { $0.text.hasPrefix("错过了") }.count, 1)
 
         agentd.send("turn.started", turn: "t1", data: ["prompt": "", "origin": "schedule"])
@@ -351,21 +355,25 @@ final class BotDriverTests: XCTestCase {
 
         agentd.send("session.auto", data: auto(["paused": true]))
         await waitFor("到上限") { driver.session?.auto?.isPaused == true }
-        XCTAssertEqual(BotCopy.auto(driver), AgentSessionText.neverRuns)
+        XCTAssertEqual(BotCopy.idle(driver).last, AgentSessionText.neverRuns)
         runtime.setRunsAlone(true, for: driver.id)
         await waitFor("接着") { self.agentd.params("session.auto")?["autoRun"] as? Bool == true }
+        XCTAssertEqual(agentd.params("session.auto")?["start"] as? Bool, true)
     }
 
-    /// 迁来的没点「开始」之前什么都不做；点了才接上，不补跑。
+    /// 迁来的没点「开始」之前什么都不做；点了就接上、马上开工，不等定时。
     func testMigratedBotWaitsForTheUserToStart() async throws {
         canRunAlone()
         let (driver, _) = try await addBot { ($0.sessionID, $0.runsAlone) = ("native-1", nil) }
         try await Task.sleep(for: .milliseconds(80))
         XCTAssertFalse(agentd.methods.contains("session.resume"))
-        XCTAssertEqual(BotCopy.auto(driver), AgentSessionText.neverRuns)
+        XCTAssertEqual(BotCopy.idle(driver).last, AgentSessionText.neverRuns)
         runtime.setRunsAlone(true, for: driver.id)
-        await waitFor("接上") { driver.session?.remoteID != nil }
-        XCTAssertEqual(turns, 0)
+        await waitFor("马上开工") { self.agentd.params("session.auto")?["start"] as? Bool == true }
+        XCTAssertEqual(turns, 0, "话由 agentd 说")
+        agentd.send("turn.started", turn: "t1", data: ["prompt": "[agentd continue: x]", "origin": "continue"])
+        finish("都做完了")
+        await waitFor("放进聊天") { driver.hub.items.contains { $0.text == AgentSessionText.notice(.resume) } && !driver.isWorking }
         runtime.setRunsAlone(false, for: driver.id)
         await waitFor("关掉") { self.agentd.params("session.auto")?["autoRun"] as? Bool == false }
     }
@@ -373,7 +381,7 @@ final class BotDriverTests: XCTestCase {
     /// 只有 Claude Code 有；`agentd` 旧的一份没有。
     func testDoesNotClaimToRunAlone() async throws {
         let (old, _) = try await addBot { $0.sessionID = "native-1" }
-        XCTAssertEqual(BotCopy.auto(old), AgentSessionText.neverRuns, "旧的一份还没退：不说已经开启")
+        XCTAssertEqual(BotCopy.idle(old).last, AgentSessionText.neverRuns, "旧的一份还没退：不说已经开启")
         try await Task.sleep(for: .milliseconds(80))
         XCTAssertFalse(agentd.methods.contains("session.resume"))
     }
@@ -383,7 +391,7 @@ final class BotDriverTests: XCTestCase {
         let (codex, _) = try await addBot { ($0.tool, $0.sessionID) = (.codex, "native-2") }
         try await Task.sleep(for: .milliseconds(80))
         XCTAssertFalse(agentd.methods.contains("session.resume"))
-        XCTAssertEqual(BotCopy.auto(codex), AgentSessionText.neverRuns)
+        XCTAssertEqual(BotCopy.idle(codex).last, AgentSessionText.neverRuns)
         XCTAssertEqual(ConsoleRemote.catalog(store: store, runtime: runtime, allowed: true).last?.runsAlone, false)
     }
 
@@ -397,19 +405,53 @@ final class BotDriverTests: XCTestCase {
         XCTAssertNil(driver.originalApproval, "不用问")
     }
 
-    /// 更早迁来的：不替用户改，点了才恢复。
+    /// 更早迁来的：不替用户改，点了才恢复；点现在这一种 = 保持。
     func testEarlierMigrationAsksBeforeRestoring() async throws {
         canRunAlone(approval: "ai")
-        for restores in [true, false] {
+        for chosen in [AgentdApprovalMode.ai, .ask] {
             let (driver, _) = try await addBot { ($0.runsAlone, $0.approvalSource) = (nil, nil) }
-            await waitFor("提示") { driver.originalApproval == .ai }
+            await waitFor("标记") { driver.originalApproval == .ai }
             XCTAssertEqual(store.profile(driver.id)?.approvalMode, .ask)
-            driver.decideApproval(restore: restores)
-            XCTAssertEqual(store.profile(driver.id)?.approvalMode, restores ? .ai : .ask)
+            XCTAssertEqual(ConsoleRemote.catalog(store: store, runtime: runtime, allowed: true).first?.originalApproval, "ai")
+            // 从手机上选也一样。
+            let reply = await ConsoleRemote.perform(.init(action: .configure, console: driver.id, options: .init(approvalMode: chosen.rawValue)),
+                                                    store: store, runtime: runtime, allowed: true)
+            XCTAssertNil(reply.error)
+            XCTAssertEqual(store.profile(driver.id)?.approvalMode, chosen)
             XCTAssertEqual(store.profile(driver.id)?.approvalSource, .settled)
             XCTAssertNil(driver.originalApproval)
             runtime.remove(driver.id)
         }
+    }
+
+    /// 输入框里换的和「编辑 bot…」是同一份；正在跑的一轮不动，下一条起生效；它自己开始的几轮现在就告诉 `agentd`。
+    func testComposerOptionsAreTheProfile() async throws {
+        canRunAlone()
+        let (driver, hub) = try await addBot { ($0.sessionID, $0.model) = ("native-1", "opus") }
+        await waitFor("接上") { driver.session?.remoteID != nil }
+        var options = driver.options
+        XCTAssertEqual(options.model, "opus")
+        options.approvalMode = .auto
+        driver.choose(options)
+        XCTAssertEqual(store.profile(driver.id)?.approvalMode, .auto)
+        await waitFor("告诉那边") { self.agentd.params("session.auto")?["approvalMode"] as? String == "auto" }
+        XCTAssertEqual(agentd.params("session.auto")?["start"] as? Bool, false, "只是换设置，不开工")
+
+        // 手机上换模型：审批方式不动。
+        let reply = await ConsoleRemote.perform(.init(action: .configure, console: driver.id, options: .init(model: "haiku", effort: "low")),
+                                                store: store, runtime: runtime, allowed: true)
+        XCTAssertNil(reply.error)
+        XCTAssertEqual(driver.options, .init(model: "haiku", effort: "low", approvalMode: .auto))
+        try await say(hub, "接着")
+        XCTAssertEqual(agentd.params("turn.send")?["model"] as? String, "haiku")
+        XCTAssertEqual(agentd.params("turn.send")?["approvalMode"] as? String, "auto")
+
+        // 这种工具没有的方式不收。
+        let (agy, _) = try await addBot { $0.tool = .antigravity }
+        let refused = await ConsoleRemote.perform(.init(action: .configure, console: agy.id, options: .init(approvalMode: "readonly")),
+                                                  store: store, runtime: runtime, allowed: true)
+        XCTAssertNotNil(refused.error)
+        XCTAssertEqual(store.profile(agy.id)?.approvalMode, .ask)
     }
 
     /// 原来就不问任何事：迁移时也不自己放开。

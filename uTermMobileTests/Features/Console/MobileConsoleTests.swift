@@ -16,6 +16,20 @@ final class MobileConsoleTests: XCTestCase {
                           attention: .init(seq: seq, kind: kind, text: "2 项待批准", item: item))
     }
 
+    /// 状态怎么说：开着自动运行的不写「待命」；旧版 Mac 没说的只写状态。
+    func test_status_says_whether_it_runs_alone() {
+        var info = RemoteConsoleInfo(id: UUID(), name: "b", directory: "/", state: "running", connected: true, revision: 1, waiting: 0)
+        XCTAssertEqual(info.statusLines, ["待命"])
+        info.runsAlone = false
+        XCTAssertEqual(info.statusLines, ["待命 · 不会自动运行", "待命"])
+        info.runsAlone = true
+        XCTAssertEqual(info.statusLines, ["自动运行已开启 · 有事会接着做", "自动运行已开启"])
+        info.nextRunAt = Date()
+        XCTAssertTrue(info.statusLines[0].contains("下一个定时"))
+        info.working = true
+        XCTAssertEqual(info.statusLines, ["正在处理…"])
+    }
+
     func test_notifies_only_new_attention_while_not_looking() {
         let notifier = MobileConsoleNotifier()
         var posted: [UNNotificationRequest] = []

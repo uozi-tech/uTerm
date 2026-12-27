@@ -62,7 +62,7 @@ struct MobileConsoleView: View {
                 MobileConsoleTranscript(chat: chat)
                     .simultaneousGesture(TapGesture().onEnded { composerFocused = false }, isEnabled: composerFocused)
                     .safeAreaInset(edge: .bottom, spacing: 0) {
-                        MobileConsoleComposer(chat: chat, focused: $composerFocused)
+                        MobileConsoleComposer(chat: chat, focused: $composerFocused, menus: AnyView(MobileBotTurnMenus(tab: tab, chat: chat, info: info)))
                             .padding(.horizontal, 10)
                             .modifier(MobileConsoleComposerDock(bottomSafeArea: bottomSafeArea))
                     }
@@ -144,7 +144,10 @@ struct MobileConsoleView: View {
                 HStack(spacing: 5) {
                     Circle().fill(ConsoleCopy.stateTone(state, connected: info?.connected == true).mColor)
                         .frame(width: 7, height: 7)
-                    Text(ConsoleCopy.state(state, connected: info?.connected == true, working: info?.working == true))
+                    if let info {
+                        ViewThatFits(in: .horizontal) { ForEach(info.statusLines, id: \.self) { Text(verbatim: $0).lineLimit(1) } }
+                            .layoutPriority(1)
+                    }
                     if let directory = info?.directory {
                         Text(verbatim: "·")
                         Text(verbatim: (directory as NSString).abbreviatingWithTildeInPath)

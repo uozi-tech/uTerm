@@ -26,6 +26,18 @@ final class MobileAgentSessionTests: XCTestCase {
         return condition()
     }
 
+    /// 输入框里的模型、审批方式：最窄的手机上也放得下，不挤掉发送键；迁移后变了的有个点。
+    func testTurnMenusFitNarrowPhones() async throws {
+        let tab = try await makeTab()
+        for (width, original) in [(375, nil), (320, AgentdApprovalMode.ai)] as [(CGFloat, AgentdApprovalMode?)] {
+            let room = width - 20 - 5 - 44 - 44 - 8 // 外边距、内边距、附件、发送。
+            let menus = MobileAgentTurnMenus(tab: tab, tool: .claude, options: .constant(.init(model: "claude-opus-5-5-very-long", effort: "high", approvalMode: .auto)),
+                                             originalApproval: original)
+            let host = UIHostingController(rootView: menus)
+            XCTAssertLessThanOrEqual(host.sizeThatFits(in: CGSize(width: room, height: 60)).width, room + 0.5, "\(width)")
+        }
+    }
+
     /// 「继续」：在记录下面说一句就接上。Mac 不让的，记录还在、说原因。
     func testContinuesARecordInPlace() async throws {
         let tab = try await makeTab()

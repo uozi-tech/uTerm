@@ -44,8 +44,23 @@ extension UICatalog {
                 if let selected = fixture.selected { fixture.runtime.catalogStates[selected] = .occupied }
                 return try await localCodeTabRender(stage, .init(selects: false, consoles: fixture, showsConsole: fixture.selected))
             },
-            // 从旧控制台迁来的：审批方式变了、自动运行没开，各问一次。
-            UICatalogEntry("Code 窗口/bot_迁移后的两个提示", source: src, symbol: "BotDetailView", size: size) { stage in
+            // 输入框里的审批方式菜单打开的样子：迁移后和原来不一样 + 正在跑；三种工具能选的。
+            UICatalogEntry("Bot/审批方式菜单", source: "uTerm/Features/AgentSession/Views/AgentTurnMenus.swift", symbol: "AgentApprovalNote",
+                           size: CGSize(width: 780, height: 420)) { stage in
+                let s = try stage.session()
+                return UICatalogRender(s.wrap(HStack(alignment: .top, spacing: 16) {
+                    ForEach([AgentHistoryTool.claude, .codex, .antigravity], id: \.self) { tool in
+                        VStack(alignment: .leading, spacing: 4) {
+                            AgentApprovalNote(original: tool == .claude ? .ai : nil, isBusy: tool != .antigravity) { _ in }
+                            UDMenu(width: AgentApprovalNote.width, items: tool.approvalModes.map {
+                                UDMenuItem(key: $0.rawValue, label: AgentSessionText.name($0), active: $0 == .ask) {}
+                            })
+                        }
+                    }
+                }.padding(20)))
+            },
+            // 从旧控制台迁来的：审批方式变了（菜单按钮上有个点）、自动运行没开（顶上问一次）。
+            UICatalogEntry("Code 窗口/bot_迁移后的提示", source: src, symbol: "BotDetailView", size: size) { stage in
                 let fixture = try ConsoleCatalogFixture()
                 fixture.markRunning()
                 if let selected = fixture.selected {
@@ -53,6 +68,16 @@ extension UICatalog {
                     fixture.runtime.driver(for: selected)?.originalApproval = .ai
                 }
                 return try await localCodeTabRender(stage, .init(selects: false, consoles: fixture, showsConsole: fixture.selected))
+            },
+            // 窄窗口：模型名截短，不挤压。
+            UICatalogEntry("Bot/输入框_窄", source: "uTerm/Features/AgentSession/Views/AgentTurnMenus.swift", symbol: "AgentTurnMenus",
+                           size: CGSize(width: 330, height: 460)) { stage in
+                let s = try stage.session()
+                let fixture = try ConsoleCatalogFixture()
+                let hub = try XCTUnwrap(fixture.selected.flatMap { fixture.runtime.hub(for: $0) })
+                let menus = AgentTurnMenus(tool: .claude, code: editorCode(), options: .constant(.init(model: "claude-opus-5-5[1m]", effort: "high")),
+                                           offersPlan: false, isBusy: true, originalApproval: .ai)
+                return UICatalogRender(s.wrap(ConsoleChatView(hub: hub, menus: AnyView(menus)).background(UD.bg)), cleanup: { fixture.cleanup() })
             },
             // 新建：只有工作目录必填，空着时「创建」灰着，不先报错。
             UICatalogEntry("Bot/新建", source: src, symbol: "BotEditor",

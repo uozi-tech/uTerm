@@ -137,14 +137,14 @@ final class BotRuntime {
             driver.hub.note(BotCopy.changedTool(to: saved.tool, resumes: saved.sessionID != nil, carrying: count))
         }
         driver.hub.agentName = saved.tool.agentName
-        if !continues { driver.reset() } else if saved.runsAlone != old.runsAlone { driver.setRunsAlone(saved.runsAlone == true) } else if saved.approvalMode != old.approvalMode { driver.approvalChanged() }
-        driver.decideApproval(restore: false)
+        if !continues { driver.reset() } else if saved.runsAlone != old.runsAlone { driver.setRunsAlone(saved.runsAlone == true, start: saved.runsAlone == true) } else if saved.approvalMode != old.approvalMode || saved.model != old.model || saved.effort != old.effort { driver.optionsChanged() }
+        driver.settledApproval()
     }
 
-    /// 开、关自动运行；到了上限停下的，再开一次就接着。
+    /// 用户开、关自动运行。打开就是要它现在开工；到了上限停下的，再开一次就接着。
     func setRunsAlone(_ isOn: Bool, for id: UUID) {
         store.update(id) { $0.runsAlone = isOn }
-        driver(for: id)?.setRunsAlone(isOn)
+        driver(for: id)?.setRunsAlone(isOn, start: isOn)
     }
 
     func start(_ id: UUID) {

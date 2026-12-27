@@ -11,6 +11,8 @@ struct ConsoleChatView: View {
     var isStopped = false
     /// 工作目录：消息里的相对路径按它解析（`ConsoleLinkOpener`）。
     var directory: String? = nil
+    /// 回形针右边的模型、审批方式（`AgentTurnMenus`）。
+    var menus: AnyView? = nil
     /// 画廊 / 测试用：一出来输入框里就带着这些待发的附件。App 里恒为空。
     var catalogPendingFiles: [URL] = []
     /// 测试注入的那一份聊天文档；App 里由视图自己建。
@@ -82,6 +84,7 @@ struct ConsoleChatView: View {
                     }
                     .buttonStyle(UDComposerGhostIconStyle())
                     .udHelp(String(localized: "添加附件", comment: "控制台聊天：附件按钮"))
+                    menus
                 })
             // 待发的附件是卡片里、文字上面的一排缩略图（同 Claude / Codex 的桌面版）。原来是文字同一行的前缀，
             // 一个附件就把文字挤到右边半截（2026-11-29 用户报）。

@@ -152,7 +152,7 @@ final class BotLiveTests: XCTestCase {
         await waitFor("下次") { driver.session?.auto?.nextRunAt != nil }
         let next = try XCTUnwrap(driver.session?.auto?.nextRunAt)
         XCTAssertEqual(Calendar.current.component(.hour, from: next), 3)
-        print("BOT-LIVE \(BotCopy.auto(driver))")
+        print("BOT-LIVE \(BotCopy.idle(driver)[0])")
 
         // 像重启过电脑：`agentd` 没了，App 也从头来。
         driver.hub.saveNow()
@@ -166,6 +166,43 @@ final class BotLiveTests: XCTestCase {
         await waitFor("关掉", within: 10) { restored.session?.auto?.isEnabled == false }
         XCTAssertNil(restored.session?.auto?.nextRunAt)
         again.remove(bot.id)
+        try await Task.sleep(for: .seconds(1))
+        try? FileManager.default.removeItem(at: BotRuntime.Environment.live.attachments(bot.id).deletingLastPathComponent())
+    }
+
+    /// 后台的活跑到一半 `agentd` 没了：重新打开后自己接着做，不用等人说话。用户点「开始」马上开工，没有事就待命。
+    func testGoesOnWithWorkThatWasCutOff() async throws {
+        let shell = RemoteMacFileProvider.localShellAgent()
+        let directory = try await shell.exec("cd \"$(mktemp -d /tmp/uterm-bot-live.XXXXXX)\" && pwd -P").trimmingCharacters(in: .whitespacesAndNewlines)
+        let runtime = try await launch()
+        let bot = BotProfile(name: "断了接着", directory: directory, model: "haiku", approvalMode: .auto)
+        runtime.store.upsert(bot)
+        runtime.startAll()
+        let driver = try XCTUnwrap(runtime.driver(for: bot.id))
+        _ = try await ask(driver, "用 Agent 工具（run_in_background: true，model haiku）派一个子代理，提示词是「运行 sleep 60，然后回复：好」。派完立刻结束这一轮，只回复：派了。如果以后发现它中断了，不要重新派，只回复：知道它断了")
+        await waitFor("子代理在跑") { (driver.session?.auto?.background ?? 0) > 0 }
+        driver.hub.saveNow()
+        await agentd.stop()
+        agentd = try await IsolatedAgentd.start()
+        let again = try await launch()
+        let restored = try XCTUnwrap(again.driver(for: bot.id))
+        await waitFor("自己接着", within: 90) { restored.session?.turns.last?.origin == .resume && !restored.isWorking }
+        print("BOT-LIVE 接着：\(restored.hub.items.suffix(2).map(\.text))")
+
+        // 都了结了：再开一次不花额度。
+        restored.hub.saveNow()
+        await agentd.stop()
+        agentd = try await IsolatedAgentd.start()
+        let third = try await launch()
+        let quiet = try XCTUnwrap(third.driver(for: bot.id))
+        await waitFor("接上", within: 20) { quiet.session?.remoteID != nil }
+        try await Task.sleep(for: .seconds(12))
+        XCTAssertEqual(quiet.session?.turns.count, 0, "没有断掉的就不开工")
+
+        third.setRunsAlone(true, for: bot.id)
+        await waitFor("点了就开工", within: 60) { quiet.session?.turns.last?.origin == .resume && !quiet.isWorking }
+        print("BOT-LIVE 开始：\(quiet.hub.items.suffix(1).map(\.text))")
+        third.remove(bot.id)
         try await Task.sleep(for: .seconds(1))
         try? FileManager.default.removeItem(at: BotRuntime.Environment.live.attachments(bot.id).deletingLastPathComponent())
     }

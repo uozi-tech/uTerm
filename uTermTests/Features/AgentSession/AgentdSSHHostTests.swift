@@ -225,4 +225,22 @@ final class AgentdSSHHostTests: XCTestCase {
         XCTAssertEqual(preamble.append(Data("colVersion\":1}\n".utf8)), Data("{\"protocolVersion\":1}\n".utf8))
         XCTAssertEqual(preamble.append(Data("接着".utf8)), Data("接着".utf8))
     }
+
+    /// 刚连上时旧的一份在忙：不打断，空下来了自己换。
+    func testOldAgentdIsReplacedOnceIdle() async throws {
+        agentd.build = 2
+        agentd.capabilities += [AgentdWire.retireCapability, AgentdWire.autoRunCapability]
+        agentd.states = [FakeAgentd.state("s1", ["turn": ["turnId": "t1", "prompt": "一", "status": "running"], "auto": ["enabled": true, "background": 1]])]
+        let host = AgentdHost(writers: AgentSessionWriters(), retryDelays: [.milliseconds(10)], bundledBuild: 3, connect: { [agentd] in try agentd.connect() })
+        host.replaceDelay = .milliseconds(20)
+        await host.start()
+        let asked = { self.agentd.methods.filter { $0 == "daemon.retire" }.count }
+        XCTAssertEqual(asked(), 1, "连上时问过一次，它说还在忙")
+        agentd.onRetire = { $0.build = 3; $0.states = [] }
+        agentd.send("turn.finished", data: ["status": "completed"])
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertEqual(asked(), 1, "子代理、后台任务还在跑：不打断")
+        agentd.send("session.auto", data: ["enabled": true, "background": 0])
+        await waitFor("换掉") { asked() == 2 && self.agentd.connections >= 2 && host.isConnected }
+    }
 }

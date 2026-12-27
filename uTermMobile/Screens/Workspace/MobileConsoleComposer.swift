@@ -40,6 +40,8 @@ struct MobileConsoleComposerDock: ViewModifier {
 struct MobileConsoleComposer: View {
     let chat: ConsoleRemoteChat
     @Binding var focused: Bool
+    /// 附件右边的模型、审批方式（`MobileBotTurnMenus`）。
+    var menus: AnyView? = nil
     /// 测试用：每变一次就走一遍和按发送键一样的 `send()`（合成触摸点不动 SwiftUI 的按钮）。App 里不传。
     var sendSignal = 0
     @State private var text = ""
@@ -84,6 +86,7 @@ struct MobileConsoleComposer: View {
                     .padding(.horizontal, 16).padding(.top, 13).padding(.bottom, 4)
                 HStack(spacing: 2) {
                     MobileAttachmentMenu(picker: picker) { text += $0; focused = true }
+                    menus
                     Spacer(minLength: 4)
                     Button(action: send) {
                         // 画出来 34pt 的圆，能点的是 44pt（frame 要在 label 里面才算进点击区）。

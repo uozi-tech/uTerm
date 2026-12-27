@@ -204,7 +204,6 @@ struct MobileAgentComposer: View {
     @State private var picker = MobileAttachmentPicker()
 
     private var isReady: Bool { canSend && (!files.isEmpty || !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) }
-    private var models: [AgentdModel] { tab.chatHost?.host.models[tool] ?? [] }
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: MRadius.concentric(34 / 2, inset: 8), style: .continuous)
@@ -232,8 +231,7 @@ struct MobileAgentComposer: View {
                     .padding(.horizontal, 16).padding(.top, 13).padding(.bottom, 4)
                 HStack(spacing: 2) {
                     MobileAttachmentMenu(picker: picker) { text += $0; focused = true }
-                    modelMenu
-                    if !isTask { approvalMenu }
+                    MobileAgentTurnMenus(tab: tab, tool: tool, options: $options, isTask: isTask, isBusy: canStop, onApproval: onApproval)
                     Spacer(minLength: 4)
                     // 没字可发、正在跑：停止。写了字的任务照样能发（排在这一轮后面）。
                     let stops = canStop && !isReady
@@ -256,7 +254,6 @@ struct MobileAgentComposer: View {
             .onTapGesture { if !focused { focused = true } }
         }
         .modifier(MobileAttachmentPicking(picker: picker, onFile: add, onProblem: { problem = $0 }))
-        .task(id: tool) { await tab.chatHost?.host.loadModels(for: tool) }
     }
 
     private func add(_ file: RemoteConsoleRequest.File) {
@@ -268,60 +265,6 @@ struct MobileAgentComposer: View {
             problem = nil
             files.append(.init(name: file.name, content: .data(file.data)))
         }
-    }
-
-    private var takesTurnOptions: Bool { tab.chatHost?.host.takesTurnOptions == true }
-
-    private var modelMenu: some View {
-        let name = AgentSessionText.model(options, among: models)
-        let efforts = isTask || !takesTurnOptions ? [] : models.efforts(of: options.model)
-        return MMenu {
-            Picker(selection: Binding { options.model } set: { options.choose($0, from: models) }) {
-                Text("默认模型", comment: "模型选择器：用编码工具自己的设置").tag(String?.none)
-                ForEach(models) { Text(verbatim: $0.name).tag(String?.some($0.id)) }
-            } label: { Text("模型") }
-            .pickerStyle(.inline)
-            // 能选哪几档由模型定。
-            if !efforts.isEmpty {
-                Picker(selection: $options.effort) {
-                    Text(AgentSessionText.defaultEffort).tag(String?.none)
-                    ForEach(efforts, id: \.self) { Text(verbatim: $0).tag(String?.some($0)) }
-                } label: { Text("推理强度", comment: "Code 会话：模型想多久") }
-                .pickerStyle(.menu)
-            }
-        } label: { menuLabel(name, color: M.text2) }
-            .accessibilityLabel(Text("模型"))
-            .accessibilityValue(Text(verbatim: name))
-    }
-
-    private var approvalMenu: some View {
-        let name = options.isPlanning ? AgentSessionText.planMode : AgentSessionText.name(options.approvalMode)
-        return MMenu {
-            Picker(selection: Binding { options.approvalMode } set: { options.approvalMode = $0; onApproval($0) }) {
-                ForEach(tool.approvalModes, id: \.self) { Text(AgentSessionText.name($0)).tag($0) }
-            } label: { Text("审批方式", comment: "Code 会话输入框：哪些操作要先问") }
-            .pickerStyle(.inline)
-            if takesTurnOptions || options.isPlanning {
-                Toggle(isOn: $options.isPlanning) {
-                    Text(AgentSessionText.planMode)
-                    Text(AgentSessionText.planModeHint)
-                }
-            }
-        } label: { menuLabel(name, color: options.isPlanning ? M.accent : options.approvalMode == .fullAccess ? M.warning : M.text2) }
-            .accessibilityLabel(Text("审批方式", comment: "Code 会话输入框：哪些操作要先问"))
-            .accessibilityValue(Text(name))
-    }
-
-    private func menuLabel(_ text: String, color: Color) -> some View {
-        HStack(spacing: 4) {
-            Text(verbatim: text).font(M.sans(13.5, weight: .medium)).lineLimit(1).truncationMode(.middle)
-            Image(systemName: "chevron.down").font(.system(size: 9, weight: .semibold))
-        }
-        .foregroundStyle(color)
-        .padding(.horizontal, 10)
-        .frame(maxWidth: 150, minHeight: M.minTarget)
-        .fixedSize(horizontal: true, vertical: false)
-        .contentShape(Rectangle())
     }
 }
 

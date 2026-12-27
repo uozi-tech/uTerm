@@ -38,7 +38,7 @@ struct BotSidebarSection: View {
                 let driver = bots.runtime.driver(for: profile.id)
                 // 按钮而不是点按手势：读屏、全键盘操作才按得到。
                 Button { code.selectBot(profile.id) } label: {
-                    BotSidebarRow(profile: profile, state: bots.runtime.state(for: profile.id), hub: driver?.hub, isSelected: isSelected)
+                    BotSidebarRow(profile: profile, state: bots.runtime.state(for: profile.id), hub: driver?.hub, runsAlone: driver?.runsAlone == true, isSelected: isSelected)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.udPlain)
@@ -94,15 +94,22 @@ private struct BotSidebarRow: View {
     let profile: BotProfile
     let state: BotRuntime.State
     let hub: ConsoleChatHub?
+    let runsAlone: Bool
     let isSelected: Bool
     @State private var isHovered = false
+
+    private var status: String {
+        let isWorking = hub?.isWorking == true, waiting = hub?.waitingCount ?? 0
+        if state == .running, !isWorking, waiting == 0, runsAlone { return AgentSessionText.runsAlone(next: nil).last ?? "" }
+        return BotCopy.title(state, isWorking: isWorking, waiting: waiting)
+    }
 
     var body: some View {
         HStack(spacing: 8) {
             AgentHistoryToolBadge(tool: profile.tool, size: 15)
             VStack(alignment: .leading, spacing: 1) {
                 Text(verbatim: profile.name).font(UD.body).foregroundStyle(UD.text).lineLimit(1)
-                Text(BotCopy.title(state, isWorking: hub?.isWorking == true, waiting: hub?.waitingCount ?? 0))
+                Text(status)
                     .font(UD.caption).foregroundStyle(BotCopy.tone(state) == .danger ? UD.danger : UD.text3).lineLimit(1)
             }
             Spacer(minLength: 0)
@@ -187,10 +194,10 @@ struct BotDetailView: View {
                 GeometryReader { proxy in
                     // 摆不下两边就只显示一个：不硬塞，两头会被裁掉。
                     if !showsProcess {
-                        chat(driver.hub)
+                        chat(driver)
                     } else if proxy.size.width >= Self.chatMinWidth + 1 + Self.processMinWidth {
                         HSplitView {
-                            chat(driver.hub).frame(minWidth: Self.chatMinWidth)
+                            chat(driver).frame(minWidth: Self.chatMinWidth)
                             process(driver).frame(minWidth: Self.processMinWidth)
                         }
                     } else {
@@ -223,8 +230,11 @@ struct BotDetailView: View {
         }
     }
 
-    private func chat(_ hub: ConsoleChatHub) -> some View {
-        ConsoleChatView(hub: hub, isStopped: state == .stopped, directory: profile.directory)
+    private func chat(_ driver: BotDriver) -> some View {
+        ConsoleChatView(hub: driver.hub, isStopped: state == .stopped, directory: profile.directory, menus: AnyView(
+            AgentTurnMenus(tool: profile.tool, code: code, options: Binding { driver.options } set: { driver.choose($0) },
+                           offersPlan: false, isBusy: driver.isWorking, originalApproval: driver.originalApproval,
+                           onApproval: { _ in driver.settledApproval() })))
     }
 
     @ViewBuilder private func process(_ driver: BotDriver) -> some View {
@@ -258,18 +268,9 @@ struct BotDetailView: View {
         case .stopped, .starting:
             EmptyView()
         case .running:
-            if let original = driver.originalApproval {
-                let name = AgentSessionText.name(original)
-                ConsoleBanner(systemImage: "hand.raised", tint: UD.warning,
-                              text: String(localized: "原来在终端里是「\(name)」，迁移后变成了「每次询问」，所以每一步都要你批准。", comment: "Bot：从旧控制台迁来的；参数是审批方式"),
-                              actionTitle: String(localized: "恢复为「\(name)」", comment: "Bot：恢复原来的审批方式；参数是审批方式"),
-                              action: { driver.decideApproval(restore: true) },
-                              otherTitle: String(localized: "保持每次询问", comment: "Bot：不恢复原来的审批方式"),
-                              other: { driver.decideApproval(restore: false) })
-            }
             if profile.canRunAlone, profile.runsAlone == nil {
                 ConsoleBanner(systemImage: "clock", tint: UD.text3,
-                              text: String(localized: "自动运行未开启。它定好的时间到了也不会自己开始，要你说话才做。", comment: "Bot：从旧控制台迁来的"),
+                              text: String(localized: "自动运行未开启，要你说话才做。点「开始」会马上接着做没做完的事，之后也会自己运行。", comment: "Bot：从旧控制台迁来的"),
                               actionTitle: String(localized: "开始", comment: "Bot：开启自动运行"),
                               action: { runtime.setRunsAlone(true, for: profile.id) },
                               otherTitle: String(localized: "不用", comment: "Bot：不开启自动运行"),
@@ -293,12 +294,14 @@ struct BotDetailView: View {
                     .foregroundStyle(UD.text)
                     .lineLimit(1)
                 HStack(spacing: 6) {
-                    Text(BotCopy.title(state, isWorking: driver.isWorking)).fixedSize()
-                    Text(verbatim: "·")
-                    if state == .running {
-                        Text(BotCopy.auto(driver)).lineLimit(1).layoutPriority(1)
-                        Text(verbatim: "·")
+                    let lines = state == .running && !driver.isWorking ? BotCopy.idle(driver) : [BotCopy.title(state, isWorking: driver.isWorking)]
+                    ViewThatFits(in: .horizontal) {
+                        ForEach(lines, id: \.self) { Text(verbatim: $0).lineLimit(1) }
+                        Text(verbatim: lines.last ?? "").lineLimit(1).truncationMode(.tail).frame(minWidth: 0)
                     }
+                    .layoutPriority(1)
+                    .help(lines.first ?? "")
+                    Text(verbatim: "·")
                     Text(verbatim: RemoteLocalWorkspaces.displayPath(profile.directory, home: LocalShellWorkspaces.home))
                         .lineLimit(1).truncationMode(.middle)
                 }
