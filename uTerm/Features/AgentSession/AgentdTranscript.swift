@@ -16,7 +16,15 @@ nonisolated struct AgentdTranscript: Equatable, Sendable {
     }
 
     init(json: [String: Any]) {
-        for part in json["parts"] as? [[String: Any]] ?? [] {
+        let parts = json["parts"] as? [[String: Any]] ?? []
+        // 子代理自己的调用不摊在主对话里：收在派出它的那次调用下面（`AgentRun.steps`）。
+        var children: [String: [AgentTranscriptItem]] = [:]
+        for part in parts {
+            guard let call = part["toolCall"] as? [String: Any], let parent = call["parentId"] as? String, !parent.isEmpty,
+                  let id = part["id"] as? String, let kind = Self.item(for: call, id: id, target: Self.target(of: call), run: nil) else { continue }
+            children[parent, default: []].append(Self.timed(AgentTranscriptItem(id: id, kind: kind), by: call))
+        }
+        for part in parts {
             guard let id = part["id"] as? String, let type = part["type"] as? String else { continue }
             defer { ends[id] = items.count }
             let text = part["text"] as? String ?? ""
@@ -29,8 +37,8 @@ nonisolated struct AgentdTranscript: Equatable, Sendable {
             case "reasoning":
                 let thinking = text.isEmpty ? call?["output"] as? String ?? "" : text
                 guard !thinking.isEmpty else { continue }
-                items.append(AgentTranscriptItem(id: id, kind: .thinking(
-                    AgentClippedText(thinking, limit: AgentTranscriptLimits.thinkingCharacters))))
+                items.append(Self.timed(AgentTranscriptItem(id: id, kind: .thinking(
+                    AgentClippedText(thinking, limit: AgentTranscriptLimits.thinkingCharacters))), by: call ?? [:]))
             default:
                 guard let call else { continue }
                 // Codex 的计划：是写给用户看的正文，不折成一次工具调用。
@@ -40,24 +48,45 @@ nonisolated struct AgentdTranscript: Equatable, Sendable {
                         AgentClippedText(plan, limit: AgentTranscriptLimits.textCharacters).text)))
                     continue
                 }
+                if call["itemType"] as? String == "notice", call["name"] as? String == "Context compaction" {
+                    items.append(AgentTranscriptItem(id: id, kind: .compactSummary(AgentClippedText("", limit: 0))))
+                    continue
+                }
+                if call["itemType"] as? String == "reasoning" {
+                    guard let thinking = call["output"] as? String, !thinking.isEmpty else { continue }
+                    items.append(Self.timed(AgentTranscriptItem(id: id, kind: .thinking(
+                        AgentClippedText(thinking, limit: AgentTranscriptLimits.thinkingCharacters))), by: call))
+                    continue
+                }
+                if let parent = call["parentId"] as? String, !parent.isEmpty { continue }
                 let target = Self.target(of: call)
                 if let callID = call["id"] as? String, !target.isEmpty { toolTargets[callID] = target }
-                if let kind = Self.item(for: call, id: id, target: target) {
-                    items.append(AgentTranscriptItem(id: id, kind: kind))
+                let run = AgentRun(call: call, steps: (call["id"] as? String).flatMap { children[$0] } ?? [])
+                if run == nil, call["itemType"] as? String == "subagent", call["input"] as? [String: Any] == nil,
+                   (call["subagent"] as? [String: Any])?["background"] as? Bool == true {
+                    continue // 更早的一轮派出的子代理报进度：它在派出它的那次调用上。
+                }
+                if let kind = Self.item(for: call, id: id, target: target, run: run) {
+                    items.append(Self.timed(AgentTranscriptItem(id: id, kind: kind), by: call))
                 }
             }
         }
     }
 
-    private static func item(for call: [String: Any], id: String, target: String) -> AgentTranscriptItem.Kind? {
-        // 子代理自己的调用不摊在主对话里（同历史记录）。
-        if let parent = call["parentId"] as? String, !parent.isEmpty { return nil }
+    private static func timed(_ item: AgentTranscriptItem, by call: [String: Any]) -> AgentTranscriptItem {
+        var item = item
+        item.timestamp = (call["startedAt"] as? String).flatMap(AgentdAuto.date)
+        item.endedAt = (call["completedAt"] as? String).flatMap(AgentdAuto.date)
+        return item
+    }
+
+    private static func item(for call: [String: Any], id: String, target: String, run: AgentRun?) -> AgentTranscriptItem.Kind? {
         let status = call["status"] as? String ?? ""
         let output = call["output"] as? String ?? ""
         let exitCode = call["exitCode"] as? Int
         let failed = status == "failed" || call["outputIndicatesFailure"] as? Bool == true || (exitCode ?? 0) != 0
         // 工具自己的提示（缺省配置的警告之类）：出错的才说。
-        if call["visibility"] as? String == "system" {
+        if ["system", "internal"].contains(call["visibility"] as? String) {
             guard failed, !output.isEmpty else { return nil }
             return .status(.init(text: ClaudeSessionScan.singleLine(output), symbol: "exclamationmark.triangle", isError: true))
         }
@@ -73,8 +102,23 @@ nonisolated struct AgentdTranscript: Equatable, Sendable {
                                          isError: failed, imageCount: 0)
             }
         }
+        let name = name(of: call)
+        let toolUseID = call["id"] as? String ?? id
+        // 待办清单、计划：内核归好的几步，不是参数。
+        if let steps = AgentPlanSteps.steps((call["plan"] as? [String: Any])?["steps"], titleKeys: ["title"]) {
+            return .toolCall(AgentToolCall(toolUseID: toolUseID, name: "update_plan", summary: AgentPlanSteps.headline(steps), result: result,
+                                           input: AgentPlanSteps.checklist(steps)))
+        }
+        if let input, let message = ClaudeToolSummary.message(name: name, input: input) {
+            var tool = AgentToolCall(toolUseID: toolUseID, name: name, summary: message, result: result)
+            tool.input = AgentToolCall.fullInput(input["message"] as? String, summary: message)
+            tool.isRunning = status == "running"
+            return .toolCall(tool)
+        }
         let summary = ClaudeSessionScan.singleLine(target, limit: AgentTranscriptLimits.summaryCharacters)
-        var tool = AgentToolCall(toolUseID: id, name: name(of: call), summary: summary, result: result)
+        var tool = AgentToolCall(toolUseID: toolUseID, name: name, summary: summary, result: result)
+        tool.run = run
+        tool.isRunning = status == "running"
         tool.caption = AgentToolCall.caption(input?["description"])
         tool.input = AgentToolCall.fullInput(target, summary: summary)
         tool.isSkipped = status == "denied" || status == "interrupted"
@@ -107,10 +151,78 @@ nonisolated struct AgentdTranscript: Equatable, Sendable {
         let paths = (call["fileChanges"] as? [[String: Any]] ?? []).compactMap { $0["path"] as? String }
         if !paths.isEmpty { return paths.joined(separator: ", ") }
         let input = call["input"] as? [String: Any] ?? [:]
-        for key in ["file_path", "path", "pattern", "query", "url", "prompt"] {
+        for key in ["file_path", "path", "pattern", "query", "url", "prompt", "skill", "subject", "cron", "description", "caption"] {
             if let value = input[key] as? String, !value.isEmpty { return value }
         }
         guard !input.isEmpty, let data = try? JSONSerialization.data(withJSONObject: input, options: [.sortedKeys]) else { return "" }
         return String(decoding: data, as: UTF8.self)
+    }
+}
+
+nonisolated extension AgentRun {
+    /// 这次调用派出的子代理；不是派子代理的（包括 Codex 的等待、关闭）为 nil。
+    init?(call: [String: Any], steps: [AgentTranscriptItem]) {
+        guard call["itemType"] as? String == "subagent" || call["category"] as? String == "agent" else { return nil }
+        let subagent = call["subagent"] as? [String: Any] ?? [:], input = call["input"] as? [String: Any] ?? [:]
+        func text(_ key: String) -> String { subagent[key] as? String ?? "" }
+        let action = text("action")
+        guard !input.isEmpty || !text("prompt").isEmpty, ["", "spawn", "spawnAgent", "spawn_agent"].contains(action),
+              let callID = call["id"] as? String else { return nil }
+        let output = call["output"] as? String ?? ""
+        var status: Status = switch call["status"] as? String {
+        case "completed": .completed
+        case "failed": .failed
+        case "interrupted", "denied", "cancelled": .interrupted
+        default: .running
+        }
+        var step = text("summary"), id = text("taskId")
+        // Codex：这次调用做完只是派出去了，它自己怎样在 `agentsStates` 里。
+        if let states = (try? JSONSerialization.jsonObject(with: Data(output.utf8))) as? [String: [String: Any]], let state = states[text("threadId")] ?? states.values.first {
+            step = state["message"] as? String ?? step
+            status = switch state["status"] as? String {
+            case "completed", "shutdown": .completed
+            case "errored", "notFound": .failed
+            case "interrupted": .interrupted
+            default: .running
+            }
+        }
+        if id.isEmpty { id = text("threadId").isEmpty ? callID : text("threadId") }
+        let name = [text("description"), input["description"] as? String ?? "", text("agentName")].first { !$0.isEmpty } ?? ""
+        self.init(id: id, toolCallID: callID, name: ClaudeSessionScan.singleLine(name.isEmpty ? text("prompt") : name, limit: AgentTranscriptLimits.summaryCharacters),
+                  prompt: [text("prompt"), input["prompt"] as? String ?? ""].first { !$0.isEmpty } ?? "", status: status,
+                  step: status == .completed ? "" : ClaudeSessionScan.singleLine(status == .failed && step.isEmpty ? output : step, limit: AgentTranscriptLimits.summaryCharacters),
+                  startedAt: (call["startedAt"] as? String).flatMap(AgentdAuto.date), completedAt: (call["completedAt"] as? String).flatMap(AgentdAuto.date),
+                  steps: steps, failedSteps: steps.count(where: \.hasFailed))
+    }
+
+    /// `background.updated` 里的一个（`protocol.BackgroundTask`）。
+    init?(background json: [String: Any]) {
+        guard let id = json["id"] as? String, let state = json["status"] as? String else { return nil }
+        func text(_ key: String) -> String { json[key] as? String ?? "" }
+        func date(_ json: [String: Any], _ key: String) -> Date? { (json[key] as? String).flatMap(AgentdAuto.date) }
+        let status: Status = switch state {
+        case "completed": .completed
+        case "failed": .failed
+        case "interrupted": .interrupted
+        default: .running
+        }
+        let steps = (json["steps"] as? [[String: Any]] ?? []).compactMap { step -> AgentTranscriptItem? in
+            guard let id = step["id"] as? String, let name = step["name"] as? String else { return nil }
+            let state = step["status"] as? String, target = step["target"] as? String ?? ""
+            let summary = ClaudeSessionScan.singleLine(target, limit: AgentTranscriptLimits.summaryCharacters)
+            var call = AgentToolCall(toolUseID: id, name: name, summary: summary, caption: AgentToolCall.caption(step["description"]),
+                                     input: AgentToolCall.fullInput(target, summary: summary))
+            call.isRunning = state == "running"
+            call.isSkipped = state == "interrupted"
+            if !call.isRunning {
+                call.result = AgentToolResult(toolUseID: id, content: AgentClippedText(step["error"] as? String ?? "", limit: AgentTranscriptLimits.toolResultCharacters),
+                                              isError: state == "failed", imageCount: 0)
+            }
+            return AgentTranscriptItem(id: id, kind: .toolCall(call), timestamp: date(step, "startedAt"), endedAt: date(step, "completedAt"))
+        }
+        self.init(id: id, toolCallID: text("toolCallId"), kind: text("kind") == "subagent" ? .subagent : .command,
+                  name: [text("description"), text("agentName"), id].first { !$0.isEmpty } ?? id, prompt: text("prompt"), status: status,
+                  step: status == .running ? text("step") : status == .failed ? text("summary") : json["stopped"] as? Bool == true ? AgentdReport.stoppedText : "",
+                  startedAt: date(json, "startedAt"), completedAt: date(json, "completedAt"), steps: steps, failedSteps: json["failedSteps"] as? Int ?? 0)
     }
 }

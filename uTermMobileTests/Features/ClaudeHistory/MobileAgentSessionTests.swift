@@ -38,6 +38,47 @@ final class MobileAgentSessionTests: XCTestCase {
         }
     }
 
+    /// 收起来的过程、子代理、常驻条在手机上：两种外观、大字号都摆得下，行够高好点。截图附在结果里。
+    func testProcessRowsOnThePhone() throws {
+        let start = Date(timeIntervalSinceNow: -83)
+        func step(_ id: String, _ name: String, _ summary: String, error: String? = nil) -> AgentTranscriptItem {
+            var call = AgentToolCall(toolUseID: id, name: name, summary: summary)
+            call.result = AgentToolResult(toolUseID: id, content: AgentClippedText("vet: undefined: Token", limit: 100), isError: error != nil, imageCount: 0)
+            call.errorLabel = error
+            return AgentTranscriptItem(id: id, kind: .toolCall(call), timestamp: start, endedAt: start.addingTimeInterval(12))
+        }
+        let runs = [
+            AgentRun(id: "g0", name: "查登录接口的 500", prompt: "找出原因，给出改法，不要改表结构。", status: .running, step: "运行测试 internal/auth", startedAt: start,
+                     steps: [step("s1", "Read", "internal/auth/login.go"), step("s2", "Bash", "go test ./internal/auth", error: "退出码 1")], failedSteps: 1),
+            AgentRun(id: "g1", name: "给证书签发加测试", status: .waiting, step: "运行命令 git push", startedAt: start, approvalSlot: "x"),
+            AgentRun(id: "g2", name: "核对数据库迁移", status: .completed, startedAt: start, completedAt: start.addingTimeInterval(59)),
+            AgentRun(id: "g3", name: "更新部署脚本", status: .failed, step: "没有权限写 deploy/", startedAt: start, completedAt: start.addingTimeInterval(40)),
+            AgentRun(id: "g4", name: "整理发布说明", status: .interrupted, startedAt: start, completedAt: start.addingTimeInterval(50)),
+        ]
+        let items = [step("a", "Read", "internal/auth/login.go"), step("b", "Bash", "go vet ./...", error: "退出码 1"), step("c", "SendMessage", "reviewer: 先看登录接口")] + runs.map { run in
+            var call = AgentToolCall(toolUseID: run.id, name: "Agent", summary: run.name)
+            call.run = run
+            return AgentTranscriptItem(id: "c" + run.id, kind: .toolCall(call))
+        }
+        let state = AgentProcessState()
+        for id in ["b", "run:g0"] { state.toggle(id) }
+        for (scheme, size) in [(ColorScheme.light, DynamicTypeSize.large), (.dark, .large), (.light, .xxxLarge)] {
+            let view = VStack(alignment: .leading, spacing: 16) {
+                AgentProcessSteps(items: items, state: state)
+                AgentBackgroundBar(runs: Array(runs.prefix(2)), state: AgentProcessState())
+            }
+            .padding(16).frame(width: 390).background(M.surface).environment(\.colorScheme, scheme).dynamicTypeSize(size)
+            let renderer = ImageRenderer(content: view)
+            renderer.scale = 2
+            let image = try XCTUnwrap(renderer.uiImage)
+            XCTAssertGreaterThan(image.size.height, CGFloat(items.count) * AgentTranscriptStyle.platform.stepHeight)
+            let attachment = XCTAttachment(image: image)
+            attachment.name = "过程-\(scheme)-\(size)"
+            attachment.lifetime = .keepAlways
+            add(attachment)
+        }
+    }
+
     /// 「继续」：在记录下面说一句就接上。Mac 不让的，记录还在、说原因。
     func testContinuesARecordInPlace() async throws {
         let tab = try await makeTab()

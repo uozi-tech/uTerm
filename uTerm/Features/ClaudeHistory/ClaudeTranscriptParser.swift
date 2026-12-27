@@ -203,12 +203,15 @@ nonisolated enum ClaudeToolSummary {
         "Grep": ["pattern"], "Glob": ["pattern"],
         "WebFetch": ["url"], "WebSearch": ["query"],
         "Agent": ["description", "prompt"], "Task": ["description", "prompt"],
+        "Skill": ["skill"], "TaskCreate": ["subject"], "CronCreate": ["cron"], "ScheduleWakeup": ["reason"], "Monitor": ["description"],
+        "SendUserFile": ["caption"], "PushNotification": ["message"],
     ]
     /// 不认识的工具按这个顺序找一个字符串参数。
     private static let fallbackKeys = ["command", "file_path", "path", "pattern", "query", "url", "description", "prompt", "name"]
 
     static func summary(name: String, input: [String: Any]) -> String {
         if name == "TodoWrite", let steps = planSteps(input) { return AgentPlanSteps.headline(steps) }
+        if let message = message(name: name, input: input) { return message }
         let keys = (preferredKeys[name] ?? []) + fallbackKeys
         for key in keys {
             if let value = input[key] as? String, !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -221,10 +224,18 @@ nonisolated enum ClaudeToolSummary {
         return ClaudeSessionScan.singleLine(json, limit: AgentTranscriptLimits.summaryCharacters)
     }
 
+    /// 发消息：「收件人：说了什么」。
+    static func message(name: String, input: [String: Any]) -> String? {
+        guard AgentToolPresentation.kind(of: name) == .message, let to = input["to"] as? String, !to.isEmpty else { return nil }
+        let said = [input["summary"], input["message"]].lazy.compactMap { $0 as? String }.first { !$0.isEmpty } ?? ""
+        return ClaudeSessionScan.singleLine(said.isEmpty ? to : to + ": " + said, limit: AgentTranscriptLimits.summaryCharacters)
+    }
+
     /// 展开后给的全文：多行的命令原样，计划给清单。
     static func fullInput(name: String, input: [String: Any], summary: String) -> String? {
         if name == "TodoWrite", let steps = planSteps(input) { return AgentPlanSteps.checklist(steps) }
         if name == "Bash" { return AgentToolCall.fullInput(input["command"] as? String, summary: summary) }
+        if message(name: name, input: input) != nil { return AgentToolCall.fullInput(input["message"] as? String, summary: summary) }
         return nil
     }
 

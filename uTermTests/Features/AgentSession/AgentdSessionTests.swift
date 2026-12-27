@@ -29,16 +29,19 @@ final class AgentdSessionTests: XCTestCase {
     }
 
     private func texts(_ session: AgentdSession) -> [String] {
-        AgentdSessionFeed(session: session).items.map { item in
-            guard case .slot(let id) = item.kind else { return item.plainText }
+        let feed = AgentdSessionFeed(session: session)
+        return feed.items.filter(\.isDisplayed).flatMap { item -> [String] in
+            if case .toolCall(let call) = item.kind, let run = call.run { return ["[任务 \(run.id)]"] }
+            guard case .slot(let id) = item.kind else { return [item.plainText] }
             switch AgentdSessionFeed.Slot(id: id) {
-            case .approval(let owner, let id): return "[审批 \(owner == session.id ? "" : "任务 ")\(id)]"
-            case .task(let id): return "[任务 \(id)]"
-            case .thinking: return "[思考中]"
-            case .files(let id): return "[附件 \(AgentdSessionFeed.files(id, in: session).map(\.name).joined(separator: ","))]"
-            case .queued: return "[排队]"
-            case .plan: return "[照计划做]"
-            case nil: return "?"
+            case .approval(let owner, let id): return ["[审批 \(owner == session.id ? "" : "任务 ")\(id)]"]
+            case .live:
+                let work = feed.liveWork
+                return work.runs.map { "[任务 \($0.id)]" } + work.steps.map { "[在跑 \($0.item.plainText)]" } + (work.thinkingSince == nil ? [] : ["[思考中]"])
+            case .files(let id): return ["[附件 \(AgentdSessionFeed.files(id, in: session).map(\.name).joined(separator: ","))]"]
+            case .queued: return ["[排队]"]
+            case .plan: return ["[照计划做]"]
+            case nil: return ["?"]
             }
         }
     }
@@ -286,7 +289,7 @@ final class AgentdSessionTests: XCTestCase {
         XCTAssertEqual(host.sessions.map(\.tool), [.claude, .codex])
         let main = host.sessions[0]
         XCTAssertEqual(main.options.model, "opus")
-        XCTAssertEqual(texts(main), ["查一下", "查完了", "[任务 x1]"])
+        XCTAssertEqual(texts(main), ["查一下", "查完了"])
         XCTAssertEqual(host.tasks(of: main).map(\.title), ["任务 x1"])
         XCTAssertNotNil(writers.chat(holding: .init(tool: .claude, sessionID: "abc")))
     }
@@ -344,7 +347,7 @@ final class AgentdSessionTests: XCTestCase {
         let dispatched = [FakeAgentd.text("派出去"), FakeAgentd.tool([
             "id": "c1", "name": "mcp__agentd_tasks__dispatch_task", "status": "completed", "output": #"{"taskId":"68a6"}"#], id: "p3")]
         agentd.send("turn.updated", data: ["parts": dispatched])
-        await waitFor("任务卡在派活的地方") { self.texts(main) == ["分头查", "派出去", "[任务 68a6]", "[思考中]"] }
+        await waitFor("任务卡在派活的地方") { self.texts(main) == ["分头查", "派出去", "[任务 68a6]"] }
         let task = try XCTUnwrap(host.tasks(of: main).first)
         XCTAssertEqual(task.tool, .codex)
 
@@ -371,7 +374,51 @@ final class AgentdSessionTests: XCTestCase {
         finish("completed", parts: dispatched)
         agentd.send("turn.started", turn: "t4", data: ["prompt": "[agentd task report: …]", "origin": "tasks"])
         agentd.send("turn.updated", turn: "t4", data: ["parts": [FakeAgentd.text("加个索引就好")]])
-        await waitFor("主会话接着答") { self.texts(main).suffix(3) == [self.report, "加个索引就好", "[思考中]"] }
+        await waitFor("主会话接着答") { self.texts(main).contains("加个索引就好") && self.texts(main).contains(self.report) }
+    }
+
+    /// 子代理：一轮里和一轮结束后都看得到走到哪一步；等审批的写明在等什么；之后那一轮还在跑的也在。
+    func testFollowsSubagents() async throws {
+        let session = makeHost().makeSession(tool: .claude, directory: "/tmp")
+        await startTurn(session, "分头看")
+        func agent(_ id: String, _ status: String, _ more: [String: Any] = [:]) -> [String: Any] {
+            ["id": id, "toolCallId": "c-" + id, "kind": "subagent", "status": status, "description": "查 " + id, "prompt": "看看 " + id,
+             "startedAt": "2026-12-27T03:00:00Z"].merging(more) { $1 }
+        }
+        let calls = ["a", "b"].map { id in FakeAgentd.tool(["id": "c-" + id, "name": "Agent", "category": "agent", "itemType": "subagent", "status": "completed",
+            "input": ["description": "查 " + id, "prompt": "看看 " + id], "subagent": ["taskId": id, "background": true]], id: "p-" + id) }
+        let read = FakeAgentd.tool(["id": "r", "name": "Read", "status": "completed", "input": ["file_path": "/a.txt"], "output": "x"], id: "p-r")
+        agentd.send("turn.updated", data: ["parts": [read] + calls])
+        agentd.send("background.updated", data: ["tasks": [agent("a", "running", ["step": "跑测试", "steps": [["id": "s1", "name": "Bash", "target": "go test", "status": "failed", "error": "exit 1"]], "failedSteps": 1]), agent("b", "running")]])
+        agentd.send("approval.requested", data: ["approvalId": "q", "request": ["kind": "approval", "params": ["tool": "Bash", "details": "git push", "subagentId": "b"]]])
+        let feed = AgentdSessionFeed(session: session)
+        await waitFor("两个都在") { feed.liveWork.runs.count == 2 && feed.liveWork.runs.last?.status == .waiting }
+        let runs = feed.liveWork.runs
+        XCTAssertEqual(runs[0].step, "跑测试")
+        XCTAssertEqual(runs[0].failedSteps, 1)
+        XCTAssertTrue(try XCTUnwrap(runs[0].steps.first).hasFailed)
+        XCTAssertEqual(AgentProcessText.state(runs[1]), "等审批：运行命令 git push")
+        XCTAssertEqual(runs[1].approvalSlot, "chat-approval:\(session.id.uuidString):q")
+        XCTAssertEqual(AgentProcessText.overview(runs), "2 个子代理：1 个运行中，1 个等你审批")
+        XCTAssertEqual(texts(session).first { $0.contains("Read") }.map { _ in 1 }, 1, "做完的在上面")
+        XCTAssertEqual(feed.backgroundRuns, [], "一轮没结束：不出常驻条")
+
+        session.answer("q", allow: true)
+        finish("completed", parts: [read] + calls + [FakeAgentd.text("都派出去了", id: "t")])
+        await waitFor("结束") { session.phase == .idle }
+        XCTAssertEqual(feed.backgroundRuns.map(\.id), ["a", "b"])
+        agentd.send("background.updated", data: ["tasks": [agent("a", "completed", ["completedAt": "2026-12-27T03:01:42Z"])]])
+        await waitFor("一个做完") { feed.backgroundRuns.map(\.id) == ["b"] }
+        XCTAssertEqual(session.background.first?.duration, 102)
+
+        // 用户接着说：做完的 `agentd` 不再列，这里还留着给上一轮看；没做完的在新的一轮里照样看得到。
+        await startTurn(session, "接着")
+        agentd.send("background.updated", data: ["reset": true, "tasks": [agent("b", "running")]])
+        await waitFor("还在") { feed.liveWork.runs.map(\.id) == ["b"] }
+        XCTAssertEqual(session.run(ofCall: "c-a")?.status, .completed)
+        // `agentd` 重启过，没有它了。
+        agentd.send("background.updated", data: ["reset": true, "tasks": []])
+        await waitFor("中断") { session.run(ofCall: "c-b")?.status == .interrupted }
     }
 
     func testEndingSessionsAndTasks() async {

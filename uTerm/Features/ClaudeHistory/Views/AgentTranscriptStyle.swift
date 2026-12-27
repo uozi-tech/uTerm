@@ -15,6 +15,8 @@ nonisolated struct AgentTranscriptStyle: Sendable {
     var iconWidth: CGFloat
     var lineSpacing: CGFloat
     var cardRadius: CGFloat
+    /// 过程：收起来的一行、展开后的一步、子代理里面的一步、常驻条的标题和一行各多高。
+    var foldHeight: CGFloat, stepHeight: CGFloat, innerStepHeight: CGFloat, barHeight: CGFloat, barRowHeight: CGFloat
     /// 横条的底色。
     var surface: Color
 
@@ -31,9 +33,11 @@ nonisolated struct AgentTranscriptStyle: Sendable {
 
     #if os(macOS)
     static let platform = AgentTranscriptStyle(textBump: 1, titleSize: 13, bannerShowsIcon: true, columnPadding: 28,
-                                               iconWidth: 16, lineSpacing: 8, cardRadius: 12, surface: UD.fillSoft)
+                                               iconWidth: 16, lineSpacing: 8, cardRadius: 12, foldHeight: 28, stepHeight: 26, innerStepHeight: 24,
+                                               barHeight: 32, barRowHeight: 30, surface: UD.fillSoft)
     #else
     static let platform = AgentTranscriptStyle(textBump: 1, titleSize: 14.5, bannerShowsIcon: false, columnPadding: 16,
-                                               iconWidth: 15, lineSpacing: 8, cardRadius: 10, surface: UD.fillFaint)
+                                               iconWidth: 15, lineSpacing: 8, cardRadius: 10, foldHeight: 36, stepHeight: 34, innerStepHeight: 32,
+                                               barHeight: 40, barRowHeight: 38, surface: UD.fillFaint)
     #endif
 }

@@ -206,4 +206,35 @@ final class BotLiveTests: XCTestCase {
         try await Task.sleep(for: .seconds(1))
         try? FileManager.default.removeItem(at: BotRuntime.Environment.live.attachments(bot.id).deletingLastPathComponent())
     }
+
+    /// 两个子代理：一个等批准，另一个照常做；一轮结束后还看得到走到哪一步。
+    func testSubagentsKeepReporting() async throws {
+        let shell = RemoteMacFileProvider.localShellAgent()
+        let directory = try await shell.exec("cd \"$(mktemp -d /tmp/uterm-bot-live.XXXXXX)\" && echo 1 > one.txt && echo 2 > two.txt && pwd -P").trimmingCharacters(in: .whitespacesAndNewlines)
+        let runtime = try await launch()
+        let bot = BotProfile(name: "两个子代理", directory: directory, model: "haiku", approvalMode: .ask)
+        runtime.store.upsert(bot)
+        runtime.startAll()
+        let driver = try XCTUnwrap(runtime.driver(for: bot.id))
+        try driver.hub.send(text: "用 Agent 工具（run_in_background: true，model haiku）同时派两个子代理，派完立刻结束这一轮。甲的提示词：「用 Bash 运行 touch made.txt，然后回复：好」。乙的提示词：「用 Read 读当前目录的 one.txt，再用 Read 读 two.txt，然后回复：好」。", files: [])
+        await waitFor("甲等批准", within: 90) { driver.session?.approvals.contains { $0.subagentID != nil } == true }
+        let session = try XCTUnwrap(driver.session)
+        let asking = try XCTUnwrap(session.approvals.first { $0.subagentID != nil }?.subagentID)
+        print("BOT-LIVE \(AgentSessionText.title(of: session.approvals[0], owner: session, in: session))")
+        await waitFor("乙照常做完", within: 60) { session.background.contains { $0.id != asking && $0.status == .completed } }
+        let other = try XCTUnwrap(session.background.first { $0.id != asking })
+        print("BOT-LIVE 乙：\(other.steps.map { AgentToolPresentation($0.toolCallForTesting).target }) 用时 \(other.duration ?? 0)")
+        XCTAssertGreaterThanOrEqual(other.steps.count, 1)
+        for item in driver.hub.items where item.kind == .permission && item.verdict == nil { driver.hub.answerPermission(itemID: item.id, allow: true) }
+        await waitFor("甲做完", within: 60) { session.background.first { $0.id == asking }?.status == .completed }
+        let made = try await shell.exec("ls \"\(directory)\"")
+        XCTAssertTrue(made.contains("made.txt"))
+        runtime.remove(bot.id)
+        try await Task.sleep(for: .seconds(1))
+        try? FileManager.default.removeItem(at: BotRuntime.Environment.live.attachments(bot.id).deletingLastPathComponent())
+    }
+}
+
+private extension AgentTranscriptItem {
+    var toolCallForTesting: AgentToolCall { if case .toolCall(let call) = kind { call } else { AgentToolCall(toolUseID: nil, name: "", summary: "") } }
 }

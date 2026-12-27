@@ -227,6 +227,10 @@ enum AgentTranscriptArtDrawing {
         if art.kind == .divider {
             return CGSize(width: max(maxWidth, 1), height: ceil(pieces.lineHeight + verticalPadding * 2))
         }
+        if art.kind == .fold {
+            // 一行至少 28 高，好点。
+            return CGSize(width: max(ceil(min(pieces.naturalWidth, maxWidth)), 1), height: max(ceil(pieces.lineHeight + verticalPadding * 2), style.foldHeight))
+        }
         let width = ceil(min(pieces.naturalWidth, maxWidth))
         let height = ceil(pieces.height(width: width) + verticalPadding * 2)
         return CGSize(width: max(width, 1), height: height)
@@ -330,6 +334,20 @@ enum AgentTranscriptArtDrawing {
             }
             let title = pieces.title
             title.draw(at: CGPoint(x: side + 7, y: middle - title.size().height / 2))
+        case .fold:
+            var x: CGFloat = 0
+            let tail = pieces.badge.map { $0.size().width } ?? 0, chevron = pieces.chevronWidth(spacing: 6)
+            let titleWidth = min(pieces.title.size().width, max(rect.width - tail - chevron, 0)), height = pieces.title.size().height
+            pieces.title.draw(with: CGRect(x: 0, y: middle - height / 2, width: titleWidth, height: height),
+                              options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], context: nil)
+            x += titleWidth
+            if let badge = pieces.badge {
+                badge.draw(at: CGPoint(x: x, y: middle - badge.size().height / 2))
+                x += tail
+            }
+            if let icon = pieces.chevron {
+                icon.draw(in: CGRect(x: x + 6, y: middle - icon.size.height / 2, width: icon.size.width, height: icon.size.height).integral)
+            }
         case .line, .action:
             drawLine(pieces, art: art, from: 0, in: rect, spacing: style.lineSpacing)
         }
@@ -518,6 +536,11 @@ enum AgentTranscriptArtDrawing {
                 }
             case .divider:
                 title = Self.text(art.title, TranscriptPlatform.systemFont(size: 11 + bump, weight: .medium), UD.text3)
+            case .fold:
+                title = Self.text(art.title, TranscriptPlatform.readingFont(size: 12 + bump), UD.text2, truncates: true)
+                if art.isError { badge = Self.text(" · " + art.failedLabel, TranscriptPlatform.readingFont(size: 12 + bump), UD.danger) }
+                chevron = Self.symbol(art.isOpen ? "chevron.down" : "chevron.forward", size: 8.5 + bump, weight: .semibold,
+                                      color: TranscriptPlatform.color(UD.text3))
             case .action:
                 title = Self.text(art.title, TranscriptPlatform.readingFont(size: 11 + bump), UD.accentInk)
             case .entry:
@@ -645,6 +668,8 @@ enum AgentTranscriptArtDrawing {
                 var width = AgentTranscriptArtDrawing.detailIndent + 8 + (icon?.size.width ?? 0) + 6 + title.size().width
                 if let subtitle { width += 6 + subtitle.size().width }
                 return width + chevronWidth(spacing: 6) + 8
+            case .fold:
+                return ceil(title.size().width) + 1 + (badge.map { $0.size().width } ?? 0) + chevronWidth(spacing: 6)
             case .speaker:
                 return Self.speakerAvatar + 7 + title.size().width
             default:

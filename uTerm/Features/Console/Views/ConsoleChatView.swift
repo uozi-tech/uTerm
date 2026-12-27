@@ -13,6 +13,10 @@ struct ConsoleChatView: View {
     var directory: String? = nil
     /// 回形针右边的模型、审批方式（`AgentTurnMenus`）。
     var menus: AnyView? = nil
+    /// 一轮结束了还在后台的（`AgentBackgroundBar`），在输入框上面。
+    var background: [AgentRun] = []
+    var backgroundState = AgentProcessState()
+    var runActions = AgentRunActions()
     /// 画廊 / 测试用：一出来输入框里就带着这些待发的附件。App 里恒为空。
     var catalogPendingFiles: [URL] = []
     /// 测试注入的那一份聊天文档；App 里由视图自己建。
@@ -20,6 +24,8 @@ struct ConsoleChatView: View {
     /// 测试注入的文档控制（跳到某一条）；App 里由视图自己建。
     var chatControl: AgentTranscriptMetalControl? = nil
 
+    /// 要跳到的那张权限卡（请求的编号）。
+    @State private var jumpsTo: String?
     @State private var draft = ""
     @State private var pendingFiles: [URL] = []
     @State private var sendError: String?
@@ -31,7 +37,14 @@ struct ConsoleChatView: View {
     var body: some View {
         VStack(spacing: 0) {
             banner
-            ConsoleTranscript(hub: hub, directory: directory, chatFeed: chatFeed, chatControl: chatControl)
+            ConsoleTranscript(hub: hub, directory: directory, chatFeed: chatFeed, chatControl: chatControl, jumpsTo: $jumpsTo)
+            AgentBackgroundBar(runs: background, state: backgroundState)
+                .environment(\.agentRunActions, AgentRunActions(record: runActions.record) { slot in
+                    if case .approval(_, let id) = AgentdSessionFeed.Slot(id: slot) { jumpsTo = id }
+                })
+                .frame(maxWidth: Self.columnWidth + 8)
+                .padding(.horizontal, 14)
+                .padding(.top, 4)
             composer
         }
         .appKitDrop(of: [.fileURL], isTargeted: $isDropTargeted) { providers in
@@ -280,6 +293,7 @@ private struct ConsoleTranscript: View {
     let directory: String?
     let chatFeed: ConsoleChatFeed?
     let chatControl: AgentTranscriptMetalControl?
+    @Binding var jumpsTo: String?
 
     @State private var feeds = ChatFeedCache { (hub: ConsoleChatHub) in
         ConsoleChatFeed(items: { [weak hub] in hub?.items ?? [] }, agent: { [weak hub] in hub?.agentName ?? ConsoleCopy.defaultAgent })
@@ -302,6 +316,11 @@ private struct ConsoleTranscript: View {
 
     var body: some View {
         content
+        .onChange(of: jumpsTo) { _, request in
+            guard let request, let item = hub.items.last(where: { $0.permission?.requestID == request }) else { return }
+            jumpsTo = nil
+            feed.jump(toCard: item.id) { (chatControl ?? control).reveal(itemID: $0) }
+        }
         // 消息里的网址、文件路径都能点（`MarkdownAutolink` 写成链接）：路径按控制台的目录解析，交给本机打开（`ConsoleLinkOpener`）。
         .environment(\.openURL, OpenURLAction { url in ConsoleLinkOpener.open(url, directory: directory, inApp: openFile) })
         .sheet(item: $editing) { item in

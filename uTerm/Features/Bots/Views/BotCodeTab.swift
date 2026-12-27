@@ -173,6 +173,8 @@ struct BotDetailView: View {
     /// 画廊、测试里一出来就开着过程。
     var catalogShowsProcess = false
 
+    @State private var feeds = ChatFeedCache { (session: AgentdSession) in AgentdSessionFeed(session: session) }
+    @State private var record = AgentRunRecord()
     @State private var showsProcess = false
     @State private var editing: BotProfile?
     @State private var deleting: BotProfile?
@@ -218,6 +220,7 @@ struct BotDetailView: View {
             .sheet(item: $editing) { profile in
                 BotEditor(profile: profile, isNew: false, code: code, canChangeTool: runtime.canChangeTool(of: profile.id)) { runtime.save($0) }
             }
+            .modifier(AgentRunRecordSheet(record: record))
             .botDeleteConfirmation(profile: $deleting) { profile in
                 runtime.remove(profile.id)
                 code.botRemoved(profile.id)
@@ -231,10 +234,15 @@ struct BotDetailView: View {
     }
 
     private func chat(_ driver: BotDriver) -> some View {
-        ConsoleChatView(hub: driver.hub, isStopped: state == .stopped, directory: profile.directory, menus: AnyView(
+        let feed = driver.session.map { feeds.feed(for: $0) }
+        return ConsoleChatView(hub: driver.hub, isStopped: state == .stopped, directory: profile.directory, menus: AnyView(
             AgentTurnMenus(tool: profile.tool, code: code, options: Binding { driver.options } set: { driver.choose($0) },
                            offersPlan: false, isBusy: driver.isWorking, originalApproval: driver.originalApproval,
-                           onApproval: { _ in driver.settledApproval() })))
+                           onApproval: { _ in driver.settledApproval() })),
+                               background: feed?.backgroundRuns ?? [], backgroundState: feed?.process ?? AgentProcessState(),
+                               runActions: driver.session.map { session in
+                                   record.actions(for: session, history: code.history, control: nil) { [weak code] in code?.selectChat($0.id) }
+                               } ?? AgentRunActions())
     }
 
     @ViewBuilder private func process(_ driver: BotDriver) -> some View {

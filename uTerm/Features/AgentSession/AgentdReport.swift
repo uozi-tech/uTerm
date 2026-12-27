@@ -26,6 +26,8 @@ nonisolated enum AgentdReport {
 
     static var noticeText: String { String(localized: "任务结果已送回", comment: "Code 会话：派出的任务做完了，结果交回给主会话") }
 
+    /// 子代理是被停掉的，不是和会话一起断了。
+    static var stoppedText: String { String(localized: "已停止", comment: "对话：一个子代理被停掉了") }
     static var continueText: String { String(localized: "接着做没做完的事", comment: "Code 会话：没人说话，它自己开始的一轮") }
 
     static func notice(id: String, text: String = noticeText, timestamp: Date? = nil) -> AgentTranscriptItem {

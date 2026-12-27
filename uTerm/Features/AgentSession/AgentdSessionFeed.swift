@@ -10,8 +10,8 @@ final class AgentdSessionFeed: AgentTranscriptChatFeed {
     nonisolated enum Slot: Hashable, Sendable {
         /// `session`：这张审批是谁的（主会话自己，或者它派出的任务）。
         case approval(session: UUID, id: String)
-        case task(String)
-        case thinking
+        /// 正在做的：在跑的子代理、命令，思考中（`AgentLiveWork`）。
+        case live
         /// 用户那句话带的附件；参数是轮次或那条消息的编号。
         case files(String)
         /// 排着的一条下面那一行：插进这一轮、打断、撤回。
@@ -22,8 +22,7 @@ final class AgentdSessionFeed: AgentTranscriptChatFeed {
         var id: String {
             switch self {
             case .approval(let session, let id): "chat-approval:\(session.uuidString):\(id)"
-            case .task(let id): "chat-task:" + id
-            case .thinking: "chat-thinking"
+            case .live: "chat-live"
             case .files(let id): "chat-files:" + id
             case .queued(let id): "chat-queued:" + id
             case .plan: "chat-plan"
@@ -33,11 +32,10 @@ final class AgentdSessionFeed: AgentTranscriptChatFeed {
         init?(id: String) {
             let parts = id.split(separator: ":", maxSplits: 2).map(String.init)
             switch parts.first {
-            case "chat-thinking": self = .thinking
+            case "chat-live": self = .live
             case "chat-plan": self = .plan
             case "chat-files" where parts.count == 2: self = .files(parts[1])
             case "chat-queued" where parts.count == 2: self = .queued(parts[1])
-            case "chat-task" where parts.count == 2: self = .task(parts[1])
             case "chat-approval" where parts.count == 3:
                 guard let session = UUID(uuidString: parts[1]) else { return nil }
                 self = .approval(session: session, id: parts[2])
@@ -47,6 +45,9 @@ final class AgentdSessionFeed: AgentTranscriptChatFeed {
     }
 
     let session: AgentdSession
+    /// 展开了哪些。
+    let process = AgentProcessState()
+    @ObservationIgnored var runActions = AgentRunActions()
     @ObservationIgnored var slotView: ((Slot, AgentdSession) -> AnyView)?
     private(set) var hasNewBelow = false
     @ObservationIgnored private(set) var followsTail = true
@@ -54,40 +55,81 @@ final class AgentdSessionFeed: AgentTranscriptChatFeed {
 
     init(session: AgentdSession) { self.session = session }
 
+    /// 一轮结束后整个过程收成一行，进行中做完的几步并成一句。
+    var foldsProcess: Bool { true }
+
     var items: [AgentTranscriptItem] {
-        let tasks = session.tasks
-        var unplaced = Set(tasks.compactMap { $0.task?.id })
-        // 「派任务」的那次调用换成任务的卡片；一个任务只放一处。
-        func placing(_ items: [AgentTranscriptItem]) -> [AgentTranscriptItem] {
-            guard !unplaced.isEmpty else { return items }
-            return items.map { item in
-                guard case .toolCall(let call) = item.kind, let id = AgentdReport.dispatchedTask(by: call),
-                      unplaced.remove(id) != nil else { return item }
-                return Self.item(.task(id))
-            }
-        }
         var items = placing(session.earlier)
         for turn in session.turns {
+            let isRunning = !turn.isFinished
+            items.append(AgentTranscriptItem(id: turn.id + ".turn", kind: .turn(AgentTurnMark(isRunning: isRunning, duration: turn.duration))))
             items.append(turn.origin.map { AgentdReport.notice(id: turn.id, text: AgentSessionText.notice($0)) } ?? AgentTranscriptItem(id: turn.id, kind: .userText(turn.prompt)))
             if !turn.files.isEmpty { items.append(Self.item(.files(turn.id))) }
-            items += Self.adding(turn.steered, to: turn.transcript, placing(turn.transcript.items))
+            let made = Self.adding(turn.steered, to: turn.transcript, placing(turn.transcript.items))
+            items += isRunning ? made.filter { !AgentLiveWork.isLive($0, in: made) } : made
             if let note = turn.note { items.append(AgentTranscriptItem(id: turn.id + ".note", kind: .status(note))) }
         }
         for message in session.queued + session.queueing {
             items += Self.items(of: message)
             items.append(Self.item(.queued(message.id)))
         }
-        // 找不到是哪次调用派出的（还没翻到那么早的记录）：没了结的放在最后，不漏掉。
-        for case let task? in tasks.map(\.task) where unplaced.contains(task.id) && !(task.status.isFinished && task.isReported) {
-            items.append(Self.item(.task(task.id)))
-        }
-        let waiting = ([session] + tasks).flatMap { owner in
+        let waiting = ([session] + session.tasks).flatMap { owner in
             owner.approvals.map { Self.item(.approval(session: owner.id, id: $0.id)) }
         }
+        if session.isBusy, !liveWork.isEmpty { items.append(Self.item(.live)) }
         items += waiting
         if session.hasPlanReady { items.append(Self.item(.plan)) }
-        if session.isBusy, session.approvals.isEmpty { items.append(Self.item(.thinking)) }
         return items
+    }
+
+    /// 派出去的那几次调用带上它们此刻怎样。
+    private func placing(_ items: [AgentTranscriptItem]) -> [AgentTranscriptItem] {
+        let tasks = session.tasks
+        guard !tasks.isEmpty || !session.background.isEmpty else { return items }
+        return items.map { item in
+            guard case .toolCall(var call) = item.kind else { return item }
+            if let id = AgentdReport.dispatchedTask(by: call), let child = tasks.first(where: { $0.task?.id == id }) {
+                call.run = AgentRun(child)
+            } else if let callID = call.toolUseID, var run = session.run(ofCall: callID), run.kind == .subagent {
+                if run.steps.isEmpty { run.steps = call.run?.steps ?? [] }
+                if run.prompt.isEmpty { run.prompt = call.run?.prompt ?? "" }
+                call.run = session.waiting(run)
+            } else {
+                return item
+            }
+            var item = item
+            item.kind = .toolCall(call)
+            return item
+        }
+    }
+
+    /// 此刻正在做的。
+    var liveWork: AgentLiveWork {
+        guard let turn = session.turns.last, !turn.isFinished else { return AgentLiveWork() }
+        let made = placing(turn.transcript.items)
+        var work = AgentLiveWork()
+        for item in made where AgentLiveWork.isLive(item, in: made) {
+            guard case .toolCall(let call) = item.kind else { continue }
+            if let run = call.run { work.runs.append(run) } else {
+                let approval = session.approvals.first { $0.toolItemID == call.toolUseID }
+                work.steps.append(.init(item: item, approvalSlot: approval.map { Slot.approval(session: session.id, id: $0.id).id }))
+            }
+        }
+        // 更早的一轮派出、还没做完的。
+        let listed = Set(work.runs.map(\.id))
+        work.runs += (session.background.filter { $0.kind == .subagent && $0.status.isActive }.map(session.waiting)
+            + session.tasks.filter { $0.task?.status.isFinished == false }.compactMap(AgentRun.init)).filter { !listed.contains($0.id) }
+        if work.steps.isEmpty, !work.runs.contains(where: { $0.status == .running }), session.approvals.isEmpty {
+            work.thinkingSince = made.compactMap { $0.endedAt ?? $0.timestamp }.max() ?? turn.startedAt ?? Date()
+        }
+        return work
+    }
+
+    /// 一轮结束了还在后台的：子代理、后台命令、派出的任务。
+    var backgroundRuns: [AgentRun] {
+        guard !session.isBusy else { return [] }
+        return session.background.filter(\.status.isActive).map(session.waiting)
+            + session.tasks.filter { $0.task?.status.isFinished == false }.compactMap(AgentRun.init)
     }
 
     private static func items(of message: AgentdUserMessage) -> [AgentTranscriptItem] {
@@ -162,20 +204,84 @@ final class AgentdSessionFeed: AgentTranscriptChatFeed {
             guard let owner = Self.owner(owner, in: session),
                   let approval = owner.approvals.first(where: { $0.id == approvalID }) else { return 0 }
             hasher.combine(owner.detail(of: approval))
-        case .task(let id)?:
-            guard let task = session.tasks.compactMap(\.task).first(where: { $0.id == id }) else { return 0 }
-            hasher.combine(task.status)
-            hasher.combine(task.errorMessage)
-            hasher.combine(task.branch)
         case .queued(let id)?:
             hasher.combine(session.queueing.contains { $0.id == id })
             hasher.combine(session.steering.contains(id))
             hasher.combine(session.canSteer)
         case .files(let id)?:
             hasher.combine(Self.files(id, in: session).map(\.name))
-        case .thinking?, .plan?, nil:
+        case .live?, .plan?, nil:
             return 0
         }
         return hasher.finalize()
+    }
+}
+
+/// 进行中的那一轮此刻在做的几件：各占一行，在做完的那几句后面。
+nonisolated struct AgentLiveWork: Equatable, Sendable {
+    nonisolated struct Step: Equatable, Sendable, Identifiable {
+        var item: AgentTranscriptItem
+        /// 等用户批准：是哪张卡。
+        var approvalSlot: String?
+        var id: String { item.id }
+    }
+
+    var runs: [AgentRun] = []
+    var steps: [Step] = []
+    /// 没有别的在跑：在想。
+    var thinkingSince: Date?
+
+    var isEmpty: Bool { runs.isEmpty && steps.isEmpty && thinkingSince == nil }
+
+    /// 在跑的，和同一轮里的子代理（有一个还没完就都留着：几个一起看才知道进度）。
+    static func isLive(_ item: AgentTranscriptItem, in turn: [AgentTranscriptItem]) -> Bool {
+        guard case .toolCall(let call) = item.kind else { return false }
+        guard call.run != nil else { return call.isRunning }
+        return turn.contains { if case .toolCall(let other) = $0.kind { other.run?.status.isActive == true } else { false } }
+    }
+}
+
+extension AgentdSession.Turn {
+    var duration: TimeInterval? {
+        guard let startedAt, let finishedAt else { return nil }
+        return max(0, finishedAt.timeIntervalSince(startedAt))
+    }
+}
+
+extension AgentdSession {
+    /// 子代理停下来等批准了，就写它在等什么。
+    fileprivate func waiting(_ run: AgentRun) -> AgentRun {
+        guard run.status.isActive, let approval = approvals.first(where: { $0.subagentID == run.id }) else { return run }
+        var run = run
+        run.status = .waiting
+        run.step = AgentSessionText.request(approval, detail: detail(of: approval))
+        run.approvalSlot = AgentdSessionFeed.Slot.approval(session: id, id: approval.id).id
+        return run
+    }
+}
+
+extension AgentRun {
+    /// 派给别的会话的任务。
+    @MainActor init?(_ child: AgentdSession) {
+        guard let task = child.task else { return nil }
+        let steps = child.turns.last?.transcript.items.filter(\.isStep) ?? []
+        self.init(id: task.id, kind: .task, name: task.title, prompt: task.prompt, status: .running, startedAt: task.createdAt,
+                  completedAt: task.finishedAt, steps: steps, failedSteps: steps.count(where: \.hasFailed))
+        switch task.status {
+        case .completed: status = .completed
+        case .failed: (status, step) = (.failed, task.errorMessage ?? "")
+        case .cancelled: (status, step) = (.interrupted, AgentSessionText.status(.cancelled))
+        case .interrupted: status = .interrupted
+        case .queued: step = AgentSessionText.status(.queued)
+        case .running:
+            if let approval = child.approvals.first {
+                status = .waiting
+                step = AgentSessionText.request(approval, detail: child.detail(of: approval))
+                approvalSlot = AgentdSessionFeed.Slot.approval(session: child.id, id: approval.id).id
+            } else if case .toolCall(let call)? = steps.last?.kind {
+                let shown = AgentToolPresentation(call)
+                step = [shown.label, shown.target].filter { !$0.isEmpty }.joined(separator: " ")
+            }
+        }
     }
 }

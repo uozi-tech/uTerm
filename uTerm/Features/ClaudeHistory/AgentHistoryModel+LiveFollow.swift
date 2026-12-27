@@ -156,3 +156,15 @@ extension AgentHistoryModel {
         return candidates.filter { source(for: $0)?.canStartSession(in: directory) == true }
     }
 }
+
+extension AgentHistoryModel {
+    /// 正在聊着的会话里一个子代理的完整记录。找不到（列表里还没有这个会话、记录还没写出来）为 nil。
+    func subagentRecord(of sessionID: String, agentID: String) async -> AgentTranscriptModel? {
+        guard let file = files.first(where: { $0.sessionID.lowercased() == sessionID.lowercased() }),
+              let record = try? await source.subagents(of: .session(file)).first(where: { $0.agentID == agentID }) else { return nil }
+        let model = AgentTranscriptModel(file: file, pager: source.subagentTranscript(for: record), source: source, target: .subagent(record),
+                                         subagent: AgentSubagentLink(file: record), followTiming: followTiming)
+        await model.loadEarlier()
+        return model
+    }
+}

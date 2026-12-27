@@ -86,7 +86,7 @@ nonisolated struct AgentTranscriptDocument: Sendable {
         init(art: AgentTranscriptArt, item: String?) {
             let role: AccessibilityEntry.Role
             if art.key != nil {
-                if case .line = art.kind { role = .disclosure(isOpen: art.isOpen) } else { role = .button }
+                if art.kind == .line || art.kind == .fold { role = .disclosure(isOpen: art.isOpen) } else { role = .button }
             } else if art.isNote || art.kind == .divider {
                 role = .note
             } else {
@@ -291,6 +291,7 @@ nonisolated struct AgentTranscriptDocument: Sendable {
                 itemSpans[item.id] = nil
                 bubbleWidths[item.id] = nil
             case .tools(let group): for item in group.items { itemSpans[item.id] = nil }
+            case .process(let process): for item in process.items { itemSpans[item.id] = nil }
             }
         }
         rows.removeSubrange(first...)
@@ -349,6 +350,8 @@ nonisolated struct AgentTranscriptDocument: Sendable {
             if writer.bubbleWidth > 0 { bubbleWidths[item.id] = writer.bubbleWidth }
         case .tools(let group):
             for item in group.items { itemSpans[item.id] = (index, writer.itemRanges[item.id]) }
+        case .process(let process):
+            for item in process.items { itemSpans[item.id] = (index, nil) }
         }
     }
 
@@ -364,6 +367,8 @@ nonisolated struct AgentTranscriptDocument: Sendable {
             bubbleWidths[item.id] = old.bubbleWidths[item.id]
         case .tools(let group):
             for item in group.items { itemSpans[item.id] = (index, old.itemSpans[item.id]?.range) }
+        case .process(let process):
+            for item in process.items { itemSpans[item.id] = (index, nil) }
         }
     }
 
@@ -438,6 +443,8 @@ nonisolated struct AgentTranscriptDocument: Sendable {
             return item.plainText
         case .tools(let group):
             return group.items.map(\.plainText).filter { !$0.isEmpty }.joined(separator: "\n\n")
+        case .process(let process):
+            return process.items.map(\.plainText).filter { !$0.isEmpty }.joined(separator: "\n\n")
         }
     }
 
@@ -558,6 +565,8 @@ private nonisolated struct Writer {
             write(item)
         case .tools(let group):
             writeGroup(group)
+        case .process(let process):
+            writeProcess(process)
         }
     }
 
@@ -606,13 +615,17 @@ private nonisolated struct Writer {
             text = picture(AgentTranscriptArt(symbol: "photo", title: labels.image, isNote: true))
         case .compactSummary(let summary):
             let key = AgentTranscriptDocument.openKey(item.id)
+            guard !summary.text.isEmpty else {
+                text = picture(AgentTranscriptArt(kind: .divider, symbol: "", title: labels.contextCompacted))
+                break
+            }
             text = picture(AgentTranscriptArt(kind: .divider, symbol: "", title: labels.contextCompacted)) + "\n\n"
                 + disclosure(key: key, symbol: "rectangle.compress.vertical", title: labels.compactSummary,
                              subtitle: summary.firstLine, subtitleIsCode: false)
             if expanded.contains(key) { text += "\n\n" + clipped(summary, id: item.id) }
         case .oversized(let bytes):
             text = picture(AgentTranscriptArt(symbol: "exclamationmark.circle", title: labels.oversized(bytes), isNote: true))
-        case .usage:
+        case .usage, .turn:
             text = ""
         case .slot(let id):
             text = MarkdownDocumentSlot.markdown(id: id)
@@ -657,6 +670,15 @@ private nonisolated struct Writer {
         default:
             return ""
         }
+    }
+
+    /// 收起来的过程：一行；展开的内容是嵌进来的一块（`AgentProcessSteps`），几百步也只占文档里的一个槽。
+    private mutating func writeProcess(_ process: AgentProcess) {
+        keys.append(process.key)
+        let isOpen = isOpen(process.key)
+        text = picture(AgentTranscriptArt(kind: .fold, symbol: "", title: AgentProcessText.title(process), isError: process.failed > 0,
+                                          key: process.key, isOpen: isOpen, failedLabel: AgentProcessText.failed(process.failed)))
+        if isOpen { text += "\n\n" + MarkdownDocumentSlot.markdown(id: process.slotID) }
     }
 
     /// 连续几次工具调用：一行，展开是列表，每次调用一项（各自还能展开）。
@@ -738,6 +760,8 @@ nonisolated struct AgentTranscriptArt: Hashable, Sendable {
     nonisolated enum Kind: Hashable, Sendable {
         /// 一行：图标、标题、摘要。
         case line
+        /// 收起来的过程：一句灰字，出错的接一句红字，后面是箭头。
+        case fold
         /// 横贯一栏的分隔线，中间一句字（「上下文已压缩」）。
         case divider
         /// 强调色的一句可点的字（「显示全部（N 字）」）。
@@ -831,6 +855,7 @@ nonisolated struct AgentTranscriptArt: Hashable, Sendable {
         }
         switch kind {
         case .line: mix("l")
+        case .fold: mix("f")
         case .divider: mix("d")
         case .action: mix("a")
         case .entry: mix("e")

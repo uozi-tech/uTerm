@@ -34,6 +34,8 @@ final class AgentdSession: Identifiable {
         /// 在 `agentd` 里的编号。
         var remoteID: String?
         var isFinished = false
+        var startedAt: Date?
+        var finishedAt: Date?
         var transcript = AgentdTranscript()
         /// 末尾的一句状态（停止、出错）。
         var note: AgentTranscriptStatusLine?
@@ -73,6 +75,10 @@ final class AgentdSession: Identifiable {
     /// 是哪个 bot 的会话；普通会话、任务为 nil。
     let botID: UUID?
     @ObservationIgnored private var bot: AgentdBotSession?
+    /// 子代理、后台命令，按出现的先后：一轮结束后还在跑的也在。做完的留着，之前那几轮还要看。
+    private(set) var background: [AgentRun] = []
+    /// 派出它的那次调用 → 是哪个。重新唤起的子代理有好几次。
+    private var runIDs: [String: String] = [:]
     /// 没人说话时会不会自己接着做；这种工具没有、`agentd` 旧为 nil。
     private(set) var auto: AgentdAuto?
     /// 用户自己选过审批方式：不再拿缺省的盖掉。
@@ -375,6 +381,7 @@ final class AgentdSession: Identifiable {
         options = state.options
         apply(state.task)
         auto = state.auto
+        note(state.background, isComplete: true)
         if let native = state.nativeSessionID, nativeSessionID != native { nativeSessionID = native }
         if let nativeSessionID { _ = host?.writers.claim(.init(tool: tool, sessionID: nativeSessionID.lowercased()), for: id) }
         approvals = state.turn?.approvals ?? []
@@ -401,11 +408,30 @@ final class AgentdSession: Identifiable {
         let place = index ?? turns.count - 1
         turns[place].remoteID = turn.id
         turns[place].files = turn.files
+        turns[place].startedAt = turn.startedAt ?? turns[place].startedAt
+        turns[place].finishedAt = turn.finishedAt
         turns[place].steered = turn.steered
         turns[place].outcome = turn.result?.status
         turns[place].transcript = turn.transcript ?? AgentdTranscript()
         turns[place].note = turn.result.flatMap(note(for:))
         turns[place].isFinished = turn.result != nil
+    }
+
+    private func note(_ runs: [AgentRun], isComplete: Bool) {
+        let listed = Set(runs.map(\.id))
+        for index in background.indices where isComplete && background[index].status.isActive && !listed.contains(background[index].id) {
+            background[index].status = .interrupted // `agentd` 重启过。
+        }
+        for run in runs {
+            if let call = run.toolCallID, !call.isEmpty { runIDs[call] = run.id }
+            if let index = background.firstIndex(where: { $0.id == run.id }) { background[index] = run } else { background.append(run) }
+        }
+        if background.count > 200 { background.removeSubrange(..<(background.count - 200)) }
+    }
+
+    /// 这次调用派出的子代理现在怎样；只有 Claude Code 报。
+    func run(ofCall id: String) -> AgentRun? {
+        runIDs[id].flatMap { id in background.first { $0.id == id } }
     }
 
     func receive(_ message: AgentdWire.Message) {
@@ -418,14 +444,16 @@ final class AgentdSession: Identifiable {
         switch message.event {
         case .opened(let native):
             nativeSessionID = native
-        case .started(let prompt, let origin, let files):
+        case .started(let prompt, let origin, let files, let startedAt):
             // 连上那一刻接回来的就是这一轮。
             guard turns.last?.remoteID != message.turnID else { return }
             if task != nil { queued = [] }
-            turns.append(Turn(id: message.turnID, prompt: prompt, files: files, origin: origin, remoteID: message.turnID))
+            turns.append(Turn(id: message.turnID, prompt: prompt, files: files, origin: origin, remoteID: message.turnID, startedAt: startedAt ?? Date()))
             phase = .running
         case .autoChanged(let auto):
             self.auto = auto
+        case .backgroundChanged(let runs, let isComplete):
+            note(runs, isComplete: isComplete)
         case .queueChanged(let messages):
             queued = messages
         case .steered(let message):
@@ -452,6 +480,8 @@ final class AgentdSession: Identifiable {
             if result.status == .completed || !result.transcript.items.isEmpty {
                 turns[turns.count - 1].transcript = result.transcript
             }
+            if let startedAt = result.startedAt { turns[turns.count - 1].startedAt = startedAt }
+            turns[turns.count - 1].finishedAt = result.finishedAt
             finishTurn(note: note(for: result), outcome: result.status)
         case .ready, .response, .rejected, .sessionAdded, .sessionClosed, .unknown:
             break
@@ -495,7 +525,7 @@ final class AgentdSession: Identifiable {
 
     private func appendTurn(_ prompt: String) {
         nextTurn += 1
-        turns.append(Turn(id: "turn-\(nextTurn)", prompt: prompt))
+        turns.append(Turn(id: "turn-\(nextTurn)", prompt: prompt, startedAt: Date()))
     }
 
     private func finishTurn(note: AgentTranscriptStatusLine?, outcome: AgentdTurnResult.Status = .failed) {
@@ -503,6 +533,7 @@ final class AgentdSession: Identifiable {
         turns[last].note = note
         turns[last].outcome = outcome
         turns[last].isFinished = true
+        turns[last].finishedAt = turns[last].finishedAt ?? Date()
         approvals = []
         hostCalls = []
         phase = .idle

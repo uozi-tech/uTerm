@@ -75,7 +75,7 @@ struct AgentTurnMenus: View {
                 HStack(spacing: 5) {
                     if originalApproval != nil { Circle().fill(UD.warning).frame(width: 6, height: 6) }
                     Text(options.isPlanning ? AgentSessionText.planMode : AgentSessionText.name(options.approvalMode))
-                        .foregroundStyle(options.isPlanning ? UD.accent : options.approvalMode == .fullAccess ? UD.warning : UD.text2)
+                        .foregroundStyle(options.isPlanning ? UD.accentInk : options.approvalMode == .fullAccess ? UD.warning : UD.text2)
                         .lineLimit(1).frame(maxWidth: width)
                 }
             }

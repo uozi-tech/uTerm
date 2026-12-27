@@ -12,6 +12,8 @@ struct AgentdSessionView: View {
     var isReadOnly = false
     let onEnd: () -> Void
 
+    @State private var control = AgentTranscriptMetalControl()
+    @State private var record = AgentRunRecord()
     @State private var feeds = ChatFeedCache { (session: AgentdSession) in AgentdSessionFeed(session: session) }
 
     var body: some View {
@@ -22,17 +24,25 @@ struct AgentdSessionView: View {
             }
             conversation
             if !isReadOnly {
-                backgroundNote
+                backgroundBar
                 composer
             }
         }
         .modifier(AgentdVisibility(id: session.id, isReadOnly: isReadOnly))
+        .modifier(AgentRunRecordSheet(record: record))
+    }
+
+    private var actions: AgentRunActions {
+        record.actions(for: session, history: code.history, control: control) { [weak code] in code?.selectChat($0.id) }
     }
 
     private var feed: AgentdSessionFeed {
         let feed = feeds.feed(for: session)
-        feed.slotView = { [weak code] slot, session in
-            AnyView(AgentdSessionSlot(slot: slot, session: session, onOpenTask: { code?.selectChat($0) }).padding(.vertical, 2))
+        feed.runActions = actions
+        feed.slotView = { [weak feed] slot, session in
+            guard let feed else { return AnyView(EmptyView()) }
+            return AnyView(AgentdSessionSlot(slot: slot, session: session, feed: feed).padding(.vertical, 2)
+                .environment(\.agentRunActions, feed.runActions))
         }
         return feed
     }
@@ -47,7 +57,7 @@ struct AgentdSessionView: View {
             .padding()
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
-            AgentTranscriptMetalMessages(transcript: feed, style: .console, behavior: .chat())
+            AgentTranscriptMetalMessages(transcript: feed, style: .console, behavior: .chat(), control: control)
                 .frame(maxHeight: .infinity)
         }
     }
@@ -112,13 +122,13 @@ struct AgentdSessionView: View {
         .overlay(alignment: .bottom) { Rectangle().fill(UD.border).frame(height: 1) }
     }
 
-    /// 停下来了，但它自己起的后台任务还在跑。
-    @ViewBuilder private var backgroundNote: some View {
-        if let count = session.auto?.background, count > 0, !session.isBusy {
-            Label(AgentSessionText.waitingForBackground(count), systemImage: "clock")
-                .font(.system(size: 11.5)).foregroundStyle(UD.text3)
-                .padding(.bottom, 6)
-        }
+    /// 一轮结束了，后台还有活在跑（`AgentBackgroundBar`）。
+    private var backgroundBar: some View {
+        AgentBackgroundBar(runs: feed.backgroundRuns, state: feed.process)
+            .environment(\.agentRunActions, actions)
+            .frame(maxWidth: ConsoleChatView.columnWidth + 8)
+            .padding(.horizontal, 14)
+            .padding(.top, 4)
     }
 
     private var composer: some View {
@@ -357,20 +367,16 @@ private struct AgentdQueuedActions: View {
 struct AgentdSessionSlot: View {
     let slot: AgentdSessionFeed.Slot
     let session: AgentdSession
-    let onOpenTask: (UUID) -> Void
+    let feed: AgentdSessionFeed
 
     var body: some View {
         switch slot {
-        case .thinking:
-            AgentThinkingIndicator().frame(maxWidth: .infinity, alignment: .leading)
+        case .live:
+            AgentLiveRows(work: feed.liveWork, state: feed.process)
         case .files(let id):
             AgentdFileChips(files: AgentdSessionFeed.files(id, in: session))
         case .queued(let id):
             AgentdQueuedActions(id: id, session: session)
-        case .task(let id):
-            if let child = session.tasks.first(where: { $0.task?.id == id }), let task = child.task {
-                AgentdTaskCard(task: task, isWaiting: !child.approvals.isEmpty) { onOpenTask(child.id) }
-            }
         case .plan:
             HStack(spacing: 10) {
                 UDButton(title: AgentSessionText.startPlan, systemImage: "play") { session.startPlan() }
@@ -402,55 +408,6 @@ struct AgentdSessionSlot: View {
             onAllow: { owner.answer(approval.id, allow: true) })
     }
 
-}
-
-/// 主会话里一个派出的任务：标题、用什么跑的、到哪一步了。点开看它的过程。
-struct AgentdTaskCard: View {
-    let task: AgentdTask
-    let isWaiting: Bool
-    let onOpen: () -> Void
-    @State private var isHovered = false
-
-    var body: some View {
-        Button(action: onOpen) {
-            HStack(spacing: 10) {
-                AgentHistoryToolBadge(tool: task.tool, size: 18)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(verbatim: task.title).font(.system(size: 13, weight: .medium)).foregroundStyle(UD.text).lineLimit(1)
-                    Text(verbatim: [task.tool.displayName, task.model, task.branch].compactMap { $0 }.joined(separator: " · "))
-                        .font(UD.caption).foregroundStyle(UD.text3).lineLimit(1).truncationMode(.middle)
-                    if let message = task.errorMessage, task.status == .failed {
-                        Text(verbatim: message).font(UD.caption).foregroundStyle(UD.danger).lineLimit(2)
-                    }
-                }
-                Spacer(minLength: 8)
-                if task.status == .running, !isWaiting { ProgressView().controlSize(.small) }
-                Text(isWaiting ? String(localized: "等待审批", comment: "Code 任务：有操作等用户批准") : AgentSessionText.status(task.status))
-                    .font(UD.caption).foregroundStyle(statusColor).fixedSize()
-                Image(systemName: "chevron.forward").font(.system(size: 10, weight: .semibold)).foregroundStyle(UD.text4)
-            }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 9)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(isHovered ? UD.rowHover : Color.clear, in: shape)
-            .overlay { shape.strokeBorder(UD.border) }
-            .contentShape(shape)
-        }
-        .buttonStyle(.udPlain)
-        .onHover { isHovered = $0 }
-        .help(task.worktree ?? task.directory)
-    }
-
-    private var shape: RoundedRectangle { RoundedRectangle(cornerRadius: 10, style: .continuous) }
-
-    private var statusColor: Color {
-        if isWaiting { return UD.warning }
-        switch task.status {
-        case .completed: return UD.success
-        case .failed, .interrupted: return UD.danger
-        case .queued, .running, .cancelled: return UD.text3
-        }
-    }
 }
 
 /// Agent 问的问题：每个选一个或几个答案，也可以自己写。
@@ -506,5 +463,18 @@ struct AgentdQuestionCard: View {
         }
         .buttonStyle(.udPlain)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+}
+
+/// 盖在上面看一个子代理的完整记录。
+struct AgentRunRecordSheet: ViewModifier {
+    let record: AgentRunRecord
+
+    func body(content: Content) -> some View {
+        content.sheet(isPresented: Binding { record.shown != nil } set: { if !$0 { record.close() } }) {
+            if let shown = record.shown {
+                AgentTranscriptPane(transcript: shown, metadata: nil, canResume: false, onBack: { record.close() }).frame(width: 760, height: 620)
+            }
+        }
     }
 }

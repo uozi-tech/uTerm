@@ -41,6 +41,8 @@ nonisolated struct AgentTranscriptItem: Identifiable, Equatable, Sendable {
         /// 嵌在文档里的一个原生视图（嵌入槽，`MarkdownDocumentSlot`）：聊天里还要人处理的东西（待审批、运行中的工具卡、
         /// 思考中、正在编辑的一条）。值是槽的编号；里面放什么由用处给。会话记录不用。
         case slot(String)
+        /// 一轮从这里开始（`AgentTurnMark`），不画。
+        case turn(AgentTurnMark)
     }
 
     nonisolated enum Role: Equatable, Sendable {
@@ -51,18 +53,21 @@ nonisolated struct AgentTranscriptItem: Identifiable, Equatable, Sendable {
     let id: String
     var kind: Kind
     var timestamp: Date?
+    /// 这一步做完的时刻（实时会话才有）。
+    var endedAt: Date?
 
-    init(id: String, kind: Kind, timestamp: Date? = nil) {
+    init(id: String, kind: Kind, timestamp: Date? = nil, endedAt: Date? = nil) {
         self.id = id
         self.kind = kind
         self.timestamp = timestamp
+        self.endedAt = endedAt
     }
 
     var role: Role {
         switch kind {
         case .userText, .command, .commandOutput, .image, .toolResult: return .user
         case .assistantText, .thinking, .toolCall, .speaker: return .assistant
-        case .notice, .status, .compactSummary, .oversized, .usage, .slot: return .system
+        case .notice, .status, .compactSummary, .oversized, .usage, .slot, .turn: return .system
         }
     }
 
@@ -81,7 +86,7 @@ nonisolated struct AgentTranscriptItem: Identifiable, Equatable, Sendable {
             return head + "\n" + result.content.text
         case .toolResult(let result):
             return result.content.text
-        case .image, .oversized, .usage, .slot, .speaker:
+        case .image, .oversized, .usage, .slot, .speaker, .turn:
             return ""
         }
     }
@@ -90,8 +95,10 @@ nonisolated struct AgentTranscriptItem: Identifiable, Equatable, Sendable {
 nonisolated extension AgentTranscriptItem {
     /// 会画成一行（用量只是记账，不画）。分页凑够一页、「有新消息」都只数这些。
     var isDisplayed: Bool {
-        if case .usage = kind { return false }
-        return true
+        switch kind {
+        case .usage, .turn: false
+        default: true
+        }
     }
 }
 
@@ -284,6 +291,10 @@ nonisolated struct AgentToolCall: Equatable, Sendable {
     var result: AgentToolResult?
     /// 这次调用派出了一个子代理（Claude：`Agent`，旧版本叫 `Task`）。
     var spawn: AgentSpawnRequest? = nil
+    /// 派出去的那件事此刻怎样了（实时会话才有）。
+    var run: AgentRun? = nil
+    /// 还在跑（实时会话才有）。
+    var isRunning = false
     /// Agent 自己写的这一步在做什么（Claude 的 Bash `description`、Antigravity 的 `toolSummary`）：折起来那一行优先给它，
     /// 比一长串命令好读。
     var caption: String? = nil

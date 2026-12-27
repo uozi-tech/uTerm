@@ -187,7 +187,7 @@ final class AgentTranscriptFirstFrameTests: XCTestCase {
             let last = try await settled(view)
             print(String(format: "[transcript-first-frame] 第 %d 次进入：选中→第一帧 %.1f ms，主线程上换文档加画这一帧 %.1f ms", visit + 1,
                          (opened.at - start) * 1000, view.updateDurations.max() ?? 0))
-            XCTAssertGreaterThan(last.inkFraction(), 0.005, "得画出了字")
+            XCTAssertGreaterThan(last.inkFraction(), 0.001, "得画出了字（过程收成了一行，字不多）")
             XCTAssertTrue(opened.shot.looksSame(as: last), "第 \(visit + 1) 次进入时第一帧没画全")
         }
     }

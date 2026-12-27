@@ -1,5 +1,6 @@
 import Foundation
 import SwiftUI
+import UDesignKit
 import UPaneGroups
 @testable import uTerm
 
@@ -13,6 +14,7 @@ extension UICatalog {
         let page = "uTerm/Features/ClaudeHistory/Views/CodeTabNewSessionPage.swift"
         let window = "uTerm/Features/CodeWindow/CodeWindowView.swift"
         let chat = "uTerm/Features/AgentSession/Views/AgentdSessionView.swift"
+        let process = "uTerm/Features/ClaudeHistory/Views/AgentProcessViews.swift"
         let size = CGSize(width: 1180, height: 760)
         let localSize = CGSize(width: 1100, height: 700)
         let minimum = CGSize(width: CodeWindowView.minimumWidth, height: CodeWindowView.minimumHeight)
@@ -48,6 +50,21 @@ extension UICatalog {
                 try await localCodeTabRender(stage, .init(chat: .tasks))
             },
             // 点开一个任务：看得到过程，能说话；顶上能回主会话。
+            // 过程：进行中（做完的并成一句，五种状态的子代理）；一轮结束后收成一行，后台还有活时输入框上面有一条。
+            UICatalogEntry("Code 窗口/本机_会话_过程_进行中", source: process, symbol: "AgentLiveRows", size: localSize, live: true) { stage in
+                try await localCodeTabRender(stage, .init(chat: .working))
+            },
+            UICatalogEntry("Code 窗口/本机_会话_过程_结束", source: process, symbol: "AgentBackgroundBar", size: localSize, live: true) { stage in
+                try await localCodeTabRender(stage, .init(chat: .finished))
+            },
+            UICatalogEntry("Code 窗口/本机_会话_过程_展开", source: process, symbol: "AgentProcessSteps", size: CGSize(width: 620, height: 760)) { stage in
+                let s = try stage.session()
+                return UICatalogRender(s.wrap(ProcessSample().padding(20).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top).background(UD.bg)))
+            },
+            UICatalogEntry("Code 窗口/本机_会话_过程_展开_窄", source: process, symbol: "AgentProcessSteps", size: CGSize(width: 330, height: 760)) { stage in
+                let s = try stage.session()
+                return UICatalogRender(s.wrap(ProcessSample().padding(12).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top).background(UD.bg)))
+            },
             UICatalogEntry("Code 窗口/本机_任务", source: chat, symbol: "AgentdSessionView", size: localSize, live: true) { stage in
                 try await localCodeTabRender(stage, .init(chat: .task))
             },
@@ -188,6 +205,10 @@ extension UICatalog {
         case plan
         /// 和执行程序断开。
         case disconnected
+        /// 正在做：几个子代理各种状态。
+        case working
+        /// 做完了，后台还有两个在跑。
+        case finished
     }
 
     /// 接着选中的那份记录说一句，照着协议演到 `stage` 那一步。
@@ -222,6 +243,40 @@ extension UICatalog {
             chat.draftFiles = [.init(name: "schema.sql", content: .file(URL(fileURLWithPath: "/tmp/schema.sql"))),
                                .init(name: "录屏.mov", content: .file(URL(fileURLWithPath: "/tmp/录屏.mov")))]
             return await settle { chat.queued.count == 2 }
+        }
+        if stage == .working || stage == .finished {
+            let now = Date()
+            func ago(_ seconds: Double) -> String { now.addingTimeInterval(-seconds).formatted(.iso8601) }
+            func tool(_ id: String, _ name: String, _ status: String, _ more: [String: Any]) -> [String: Any] {
+                FakeAgentd.tool(["id": id, "name": name, "status": status, "startedAt": ago(100), "completedAt": ago(97)].merging(more) { $1 }, id: id)
+            }
+            let agents: [(String, String, [String: Any])] = [
+                ("查登录接口的 500", "running", ["step": "运行测试 internal/auth", "startedAt": ago(83)]),
+                ("给证书签发加测试", "running", ["step": "", "startedAt": ago(64)]),
+                ("核对数据库迁移", "completed", ["startedAt": ago(90), "completedAt": ago(31)]),
+                ("更新部署脚本", "failed", ["summary": "没有权限写 deploy/", "startedAt": ago(80), "completedAt": ago(40)]),
+                ("整理发布说明", "interrupted", ["startedAt": ago(70), "completedAt": ago(20)]),
+            ]
+            var parts = [FakeAgentd.text("先看现状，再分头做。", id: "a"), tool("r1", "Read", "completed", ["input": ["file_path": "internal/auth/login.go"]]),
+                         tool("r2", "Bash", "completed", ["command": "go vet ./...", "exitCode": 1, "output": "vet: undefined: Token"]),
+                         tool("r3", "SendMessage", "completed", ["input": ["to": "reviewer", "summary": "先看登录接口", "message": "先看登录接口"]])]
+            parts += agents.indices.map { index in
+                FakeAgentd.tool(["id": "c\(index)", "name": "Agent", "category": "agent", "itemType": "subagent", "status": "completed",
+                                 "input": ["description": agents[index].0, "prompt": "找出原因，给出改法，不要改表结构。"]], id: "c\(index)")
+            }
+            agentd.send("background.updated", data: ["tasks": agents.indices.map { index in
+                ["id": "g\(index)", "toolCallId": "c\(index)", "kind": "subagent", "description": agents[index].0, "status": agents[index].1,
+                 "prompt": "找出原因，给出改法，不要改表结构。"].merging(agents[index].2) { $1 }
+            }])
+            if stage == .working {
+                parts.append(tool("run", "Bash", "running", ["command": "go test ./internal/auth -run TestLogin", "startedAt": ago(12), "completedAt": NSNull()]))
+                agentd.send("turn.updated", data: ["parts": parts])
+                agentd.send("approval.requested", data: ["approvalId": "p", "request": ["kind": "approval", "params": ["tool": "Bash", "details": "git push origin fix/login", "subagentId": "g1"]]])
+                return await settle { !chat.approvals.isEmpty && chat.background.count == 5 }
+            }
+            parts.append(FakeAgentd.text("登录接口的 500 是令牌过期后没有判空，已经改好。证书签发的测试和部署脚本还在后台做，做完我会接着说。", id: "z"))
+            agentd.send("turn.finished", data: ["status": "completed", "startedAt": ago(102), "finishedAt": ago(0), "transcript": ["parts": parts]])
+            return await settle { !chat.isBusy && chat.background.count == 5 }
         }
         if stage == .plan {
             chat.options = .init(model: "opus", effort: "high", approvalMode: .ask, isPlanning: true)
@@ -488,5 +543,56 @@ enum UICatalogCodeMode {
                                                                                outputTokens: 1_208)),
                                 timestamp: date),
         ]
+    }
+}
+
+/// 展开着的过程：成功、出错、跳过的步骤，待办清单，五种状态的子代理，常驻条。
+private struct ProcessSample: View {
+    @State private var state: AgentProcessState = {
+        let state = AgentProcessState()
+        for id in ["fail", "plan", "run:g0"] { state.toggle(id) }
+        return state
+    }()
+
+    private static let start = Date(timeIntervalSinceNow: -83)
+
+    private static func step(_ id: String, _ name: String, _ summary: String, caption: String? = nil, output: String = "", error: String? = nil,
+                             seconds: Double = 3) -> AgentTranscriptItem {
+        var call = AgentToolCall(toolUseID: id, name: name, summary: summary, caption: caption)
+        call.result = AgentToolResult(toolUseID: id, content: AgentClippedText(output, limit: 1000), isError: error != nil, imageCount: 0)
+        call.errorLabel = error
+        return AgentTranscriptItem(id: id, kind: .toolCall(call), timestamp: start, endedAt: start.addingTimeInterval(seconds))
+    }
+
+    private static let runs: [AgentRun] = [
+        AgentRun(id: "g0", name: "查登录接口的 500", prompt: "找出登录接口偶发 500 的原因，给出改法，不要改表结构。", status: .running, step: "运行测试 internal/auth", startedAt: start,
+                 steps: [step("s1", "Read", "internal/auth/login.go", seconds: 1), step("s2", "Bash", "go test ./internal/auth", error: "退出码 1", seconds: 14)], failedSteps: 1),
+        AgentRun(id: "g1", name: "给证书签发加测试", status: .waiting, step: "运行命令 git push", startedAt: start, approvalSlot: "x"),
+        AgentRun(id: "g2", name: "核对数据库迁移", status: .completed, startedAt: start, completedAt: start.addingTimeInterval(59)),
+        AgentRun(id: "g3", name: "更新部署脚本", status: .failed, step: "没有权限写 deploy/", startedAt: start, completedAt: start.addingTimeInterval(40)),
+        AgentRun(id: "g4", name: "整理发布说明", status: .interrupted, startedAt: start, completedAt: start.addingTimeInterval(50)),
+    ]
+
+    private static let items: [AgentTranscriptItem] = {
+        var plan = AgentToolCall(toolUseID: "plan", name: "TodoWrite", summary: "1/3 · 改登录接口")
+        plan.input = "✓ 看现状\n▸ 改登录接口\n○ 跑测试"
+        let items = [step("read", "Read", "internal/auth/login.go", seconds: 1),
+                     step("fail", "Bash", "go vet ./...", output: "vet: undefined: Token", error: "退出码 1", seconds: 12),
+                     step("msg", "SendMessage", "reviewer: 先看登录接口", seconds: 0),
+                     AgentTranscriptItem(id: "plan", kind: .toolCall(plan)),
+                     AgentTranscriptItem(id: "said", kind: .assistantText("原因找到了，分头改。"))] + runs.map { run in
+            var call = AgentToolCall(toolUseID: run.id, name: "Agent", summary: run.name)
+            call.run = run
+            return AgentTranscriptItem(id: "c" + run.id, kind: .toolCall(call))
+        }
+        return items
+    }()
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            AgentProcessSteps(items: Self.items, state: state)
+            AgentBackgroundBar(runs: Array(Self.runs.prefix(2)), state: AgentProcessState())
+        }
+        .environment(\.agentRunActions, AgentRunActions(record: { $0.id == "g0" ? {} : nil }))
     }
 }

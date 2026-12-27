@@ -36,7 +36,7 @@ final class AgentdParityTests: XCTestCase {
     }
 
     private func items(_ session: AgentdSession) -> [String] {
-        AgentdSessionFeed(session: session).items.map { if case .slot(let id) = $0.kind { "[\(id)]" } else { $0.plainText } }
+        AgentdSessionFeed(session: session).items.filter(\.isDisplayed).map { if case .slot(let id) = $0.kind { "[\(id)]" } else { $0.plainText } }
     }
 
     // MARK: 排队、插话
@@ -54,7 +54,7 @@ final class AgentdParityTests: XCTestCase {
         XCTAssertEqual(session.turns.count, 1, "没有另开一轮")
         agentd.send("queue.updated", data: ["queue": [message("m1", "再加个测试"), message("m2", "别的设备说的")]])
         await waitFor("排着的") { session.queued.count == 2 }
-        XCTAssertEqual(items(session), ["写个文件", "第一段", "再加个测试", "[chat-queued:m1]", "别的设备说的", "[chat-queued:m2]", "[chat-thinking]"])
+        XCTAssertEqual(items(session), ["写个文件", "第一段", "再加个测试", "[chat-queued:m1]", "别的设备说的", "[chat-queued:m2]", "[chat-live]"])
 
         finish()
         agentd.send("queue.updated", data: ["queue": [message("m2", "别的设备说的")]])
@@ -132,7 +132,7 @@ final class AgentdParityTests: XCTestCase {
             "transcript": ["parts": [FakeAgentd.text("一"), FakeAgentd.text("二", id: "p2")]]]])]
         await host.start()
         let session = host.sessions[0]
-        XCTAssertEqual(items(session), ["做事", "一", "插过的", "二", "排着", "[chat-queued:m1]", "[chat-thinking]"])
+        XCTAssertEqual(items(session), ["做事", "一", "插过的", "二", "排着", "[chat-queued:m1]", "[chat-live]"])
 
         // 那边重启过：队没了，字放回输入框，不自己发。
         agentd.states = []

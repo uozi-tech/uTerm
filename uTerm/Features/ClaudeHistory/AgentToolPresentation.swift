@@ -10,6 +10,7 @@ nonisolated struct AgentToolPresentation: Equatable, Sendable {
     nonisolated enum Kind: Equatable, Sendable {
         case shell, read, edit, write, delete, search, findFiles, listDirectory, webSearch, webFetch
         case subagent, message, plan, progress, question, schedule, backgroundTask, browser, finish
+        case skill, findTools, workflow, worktree, sendFile
         case other(String)
     }
 
@@ -58,7 +59,7 @@ nonisolated struct AgentToolPresentation: Equatable, Sendable {
         case .plan:
             (target, targetIsCode) = (summary, false)
             (detail, detailIsCode) = (call.input ?? (summary.isEmpty ? full : ""), call.input == nil)
-        case .webSearch, .message, .progress, .question, .schedule, .backgroundTask, .browser, .finish:
+        case .webSearch, .message, .progress, .question, .schedule, .backgroundTask, .browser, .finish, .skill, .findTools, .workflow, .worktree, .sendFile:
             (target, targetIsCode) = (call.caption ?? summary, false)
             (detail, detailIsCode) = (full == target ? "" : full, Self.looksLikeJSON(full))
         case .other:
@@ -113,7 +114,7 @@ nonisolated struct AgentToolPresentation: Equatable, Sendable {
         var table: [String: Kind] = [:]
         func add(_ kind: Kind, _ names: String...) { for name in names { table[name] = kind } }
         add(.shell, "bash", "shell", "exec_command", "local_shell", "run_command", "run_terminal_cmd", "container.exec")
-        add(.read, "read", "read_file", "view_file", "notebookread", "view_image", "view_file_outline")
+        add(.read, "read", "read_file", "view_file", "notebookread", "view_image", "view_file_outline", "view image")
         add(.edit, "edit", "multiedit", "edit_file", "notebookedit", "apply_patch", "replace_file_content",
             "multi_replace_file_content")
         add(.write, "write", "write_file", "write_to_file")
@@ -121,15 +122,22 @@ nonisolated struct AgentToolPresentation: Equatable, Sendable {
         add(.search, "grep", "grep_search", "search", "codebase_search")
         add(.findFiles, "glob", "file_search", "find_by_name")
         add(.listDirectory, "ls", "list_dir")
-        add(.webSearch, "websearch", "web_search", "search_web")
+        add(.webSearch, "websearch", "web_search", "search_web", "web search")
         add(.webFetch, "webfetch", "fetch", "read_url_content")
-        add(.subagent, "agent", "task", "invoke_subagent", "spawn_agent")
-        add(.message, "send_message", "followup_task")
-        add(.plan, "todowrite", "update_plan", "update_steps")
+        add(.subagent, "agent", "task", "invoke_subagent", "spawn_agent", "collaboration task", "subagent activity")
+        add(.message, "send_message", "followup_task", "sendmessage", "sendtoproject")
+        add(.plan, "todowrite", "update_plan", "update_steps", "taskcreate", "taskupdate", "tasklist", "taskget",
+            "enterplanmode", "exitplanmode", "plan progress", "plan")
         add(.progress, "update_focus")
         add(.question, "ask_question", "askuserquestion", "request_user_input")
-        add(.schedule, "schedule")
-        add(.backgroundTask, "manage_task", "bashoutput", "killshell", "write_stdin")
+        add(.schedule, "schedule", "croncreate", "cronlist", "crondelete", "schedulewakeup", "remotetrigger", "waiting")
+        add(.backgroundTask, "manage_task", "bashoutput", "killshell", "write_stdin", "taskoutput", "taskstop", "monitor",
+            "listagents", "mcptaskcheck", "readnotifications")
+        add(.skill, "skill")
+        add(.findTools, "toolsearch")
+        add(.workflow, "workflow")
+        add(.worktree, "enterworktree", "exitworktree")
+        add(.sendFile, "senduserfile", "pushnotification")
         add(.browser, "webview_browser")
         add(.finish, "finish")
         return table
@@ -160,7 +168,23 @@ nonisolated struct AgentToolPresentation: Equatable, Sendable {
         case .backgroundTask: return String(localized: "后台任务", comment: "对话记录：工具调用——查看或管理后台任务")
         case .browser: return String(localized: "浏览器", comment: "对话记录：工具调用——操作浏览器")
         case .finish: return String(localized: "完成", comment: "对话记录：工具调用——子代理交回结果")
+        case .skill: return String(localized: "使用技能", comment: "对话记录：工具调用——按一份技能说明做")
+        case .findTools: return String(localized: "查找工具", comment: "对话记录：工具调用——找可用的工具")
+        case .workflow: return String(localized: "运行工作流", comment: "对话记录：工具调用——按脚本派几个子代理")
+        case .worktree: return String(localized: "切换工作树", comment: "对话记录：工具调用——进出一个 git worktree")
+        case .sendFile: return String(localized: "发给你", comment: "对话记录：工具调用——把文件或通知发给用户")
         case .other(let name): return name
+        }
+    }
+
+    /// 过程里一步的动作词，后面接具体的文件、命令、收件人。
+    var verb: String {
+        switch kind {
+        case .shell: String(localized: "运行", comment: "对话的过程：动作词，后面是命令")
+        case .message: String(localized: "发给", comment: "对话的过程：动作词，后面是「收件人：内容」")
+        case .plan: String(localized: "计划", comment: "对话的过程：更新了待办清单，后面是「2/5 · 正在做的一步」")
+        case .backgroundTask: String(localized: "查看", comment: "对话的过程：动作词，看后台任务")
+        default: label
         }
     }
 

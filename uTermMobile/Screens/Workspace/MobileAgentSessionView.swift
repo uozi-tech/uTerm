@@ -10,6 +10,8 @@ struct MobileAgentSessionView: View {
     let isActive: Bool
 
     @Environment(\.codeExpandList) private var expandList
+    @State private var control = AgentTranscriptMetalControl()
+    @State private var record = AgentRunRecord()
     @State private var feeds = ChatFeedCache { (session: AgentdSession) in AgentdSessionFeed(session: session) }
     @State private var composerFocused = false
     @State private var bottomSafeArea: CGFloat = 0
@@ -27,10 +29,10 @@ struct MobileAgentSessionView: View {
                 .simultaneousGesture(TapGesture().onEnded { composerFocused = false }, isEnabled: composerFocused)
                 .safeAreaInset(edge: .bottom, spacing: 0) {
                     VStack(spacing: 4) {
-                    if let count = session.auto?.background, count > 0, !session.isBusy {
-                        Label(AgentSessionText.waitingForBackground(count), systemImage: "clock")
-                            .font(M.sans(12.5)).foregroundStyle(M.text3)
-                    }
+                    AgentBackgroundBar(runs: feed.backgroundRuns, state: feed.process)
+                        .environment(\.agentRunActions, actions)
+                        .background(M.surface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .padding(.horizontal, 10)
                     MobileAgentComposer(tab: tab, tool: session.tool, text: $session.draft, files: $session.draftFiles, options: $session.options, isTask: session.task != nil,
                                         canSend: session.canSend, canStop: session.phase == .running, problem: $session.problem, focused: $composerFocused,
                                         onApproval: { tab.chatHost?.choseApproval($0, in: session) },
@@ -51,6 +53,9 @@ struct MobileAgentSessionView: View {
         }
         .onDisappear { if let id = session.remoteID { MobileConsoleNotifier.shared.setVisible(chat: id, false) } }
         .task { await tab.prepareRecord(of: session) }
+        .sheet(isPresented: Binding { record.shown != nil } set: { if !$0 { record.close() } }) {
+            if let shown = record.shown { AgentTranscriptMetalMessages(transcript: shown).background(M.surface) }
+        }
         .confirmationDialog(endTitle, isPresented: $isConfirmingEnd) {
             Button(endTitle, role: .destructive) { tab.endChat(session.id) }
         } message: {
@@ -58,10 +63,17 @@ struct MobileAgentSessionView: View {
         }
     }
 
+    private var actions: AgentRunActions {
+        record.actions(for: session, history: tab.connection.history, control: control) { [weak tab] in tab?.selectChat($0.id) }
+    }
+
     private var feed: AgentdSessionFeed {
         let feed = feeds.feed(for: session)
-        feed.slotView = { [weak tab] slot, session in
-            AnyView(MobileAgentSessionSlot(slot: slot, session: session) { tab?.selectChat($0) }.padding(.vertical, 2))
+        feed.runActions = actions
+        feed.slotView = { [weak feed] slot, session in
+            guard let feed else { return AnyView(EmptyView()) }
+            return AnyView(MobileAgentSessionSlot(slot: slot, session: session, feed: feed).padding(.vertical, 2)
+                .environment(\.agentRunActions, feed.runActions))
         }
         return feed
     }
@@ -76,7 +88,7 @@ struct MobileAgentSessionView: View {
             .padding()
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
-            AgentTranscriptMetalMessages(transcript: feed, style: .transcript, behavior: MobileConsoleTranscript.behavior)
+            AgentTranscriptMetalMessages(transcript: feed, style: .transcript, behavior: MobileConsoleTranscript.behavior, control: control)
         }
     }
 
@@ -272,7 +284,7 @@ struct MobileAgentComposer: View {
 private struct MobileAgentSessionSlot: View {
     let slot: AgentdSessionFeed.Slot
     let session: AgentdSession
-    let onOpenTask: (UUID) -> Void
+    let feed: AgentdSessionFeed
 
     var body: some View {
         switch slot {
@@ -280,8 +292,8 @@ private struct MobileAgentSessionSlot: View {
             MBtn(title: AgentSessionText.startPlan, icon: "play", kind: .tinted, height: 40) { session.startPlan() }
                 .fixedSize()
                 .frame(maxWidth: .infinity, alignment: .leading)
-        case .thinking:
-            MAgentThinkingIndicator().frame(maxWidth: .infinity, alignment: .leading)
+        case .live:
+            AgentLiveRows(work: feed.liveWork, state: feed.process)
         case .files(let id):
             VStack(alignment: .trailing, spacing: 6) {
                 ForEach(AgentdSessionFeed.files(id, in: session)) { file in
@@ -297,10 +309,6 @@ private struct MobileAgentSessionSlot: View {
             .frame(maxWidth: .infinity, alignment: .trailing)
         case .queued(let id):
             MobileAgentQueuedActions(id: id, session: session)
-        case .task(let id):
-            if let child = session.tasks.first(where: { $0.task?.id == id }), let task = child.task {
-                MobileAgentTaskCard(task: task, isWaiting: !child.approvals.isEmpty) { onOpenTask(child.id) }
-            }
         case .approval(let ownerID, let id):
             if let owner = AgentdSessionFeed.owner(ownerID, in: session), let approval = owner.approvals.first(where: { $0.id == id }) {
                 if case .question(let questions) = approval.kind {
@@ -315,48 +323,6 @@ private struct MobileAgentSessionSlot: View {
                     }
                 }
             }
-        }
-    }
-}
-
-private struct MobileAgentTaskCard: View {
-    let task: AgentdTask
-    let isWaiting: Bool
-    let onOpen: () -> Void
-
-    var body: some View {
-        Button(action: onOpen) {
-            HStack(spacing: 10) {
-                AgentHistoryToolBadge(tool: task.tool, size: 20)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(verbatim: task.title).font(M.sans(15, weight: .medium)).foregroundStyle(M.text).lineLimit(1)
-                    Text(verbatim: [task.tool.displayName, task.model].compactMap { $0 }.joined(separator: " · "))
-                        .font(M.sans(12.5)).foregroundStyle(M.text3).lineLimit(1).truncationMode(.middle)
-                    if let message = task.errorMessage, task.status == .failed {
-                        Text(verbatim: message).font(M.sans(12.5)).foregroundStyle(M.danger).lineLimit(2)
-                    }
-                }
-                Spacer(minLength: 8)
-                if task.status == .running, !isWaiting { ProgressView() }
-                Text(isWaiting ? String(localized: "等待审批", comment: "Code 任务：有操作等用户批准") : AgentSessionText.status(task.status))
-                    .font(M.sans(12.5)).foregroundStyle(statusColor).fixedSize()
-                Image(systemName: "chevron.forward").font(.system(size: 11, weight: .semibold)).foregroundStyle(M.text4)
-            }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 11)
-            .frame(maxWidth: .infinity, minHeight: M.minTarget, alignment: .leading)
-            .overlay { RoundedRectangle(cornerRadius: MRadius.card, style: .continuous).strokeBorder(M.border) }
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(MPressStyle())
-    }
-
-    private var statusColor: Color {
-        if isWaiting { return M.warning }
-        switch task.status {
-        case .completed: return M.success
-        case .failed, .interrupted: return M.danger
-        case .queued, .running, .cancelled: return M.text3
         }
     }
 }

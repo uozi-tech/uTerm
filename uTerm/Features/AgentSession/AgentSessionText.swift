@@ -72,6 +72,9 @@ enum AgentSessionText {
             return isPlan ? String(localized: "任务「\(task.title)」写好了计划", comment: "Code 会话：派出的任务等用户批准计划")
                 : String(localized: "任务「\(task.title)」请求权限", comment: "Code 会话：派出的任务等用户批准一次操作")
         }
+        if let id = approval.subagentID, let run = owner.background.first(where: { $0.id == id }) {
+            return String(localized: "子代理「\(run.name)」请求权限", comment: "Code 会话：子代理等用户批准一次操作")
+        }
         return isPlan ? String(localized: "\(owner.tool.displayName) 写好了计划", comment: "Code 会话：等用户批准计划；参数是 Claude Code / Codex")
             : String(localized: "\(owner.tool.displayName) 请求权限", comment: "Code 会话：等用户批准一次操作；参数是 Claude Code / Codex")
     }
@@ -79,6 +82,11 @@ enum AgentSessionText {
     static func toolName(of approval: AgentdApproval) -> String {
         approval.toolName.isEmpty || approval.toolName == AgentdApproval.outsideDirectoryTool ? ""
             : AgentToolPresentation.label(AgentToolPresentation.kind(of: approval.toolName))
+    }
+
+    /// 「运行命令 git push」：等审批的是什么，写在子代理那一行里。
+    static func request(_ approval: AgentdApproval, detail: String) -> String {
+        [toolName(of: approval), ClaudeSessionScan.singleLine(detail, limit: 80)].filter { !$0.isEmpty }.joined(separator: " ")
     }
 
     static func reason(of approval: AgentdApproval) -> String? {

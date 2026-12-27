@@ -223,4 +223,66 @@ final class AgentdWireTests: XCTestCase {
         }
         XCTAssertTrue(line.isError)
     }
+
+    /// 待办清单：内核归好的几步，不在参数里。
+    func testPlanProgressShowsItsSteps() throws {
+        let plan = try call(transcript([FakeAgentd.tool(["id": "1", "name": "Plan progress", "itemType": "plan", "status": "completed",
+            "plan": ["kind": "progress", "steps": [["title": "看代码", "status": "completed"], ["title": "改接口", "status": "in_progress"], ["title": "跑测试", "status": "pending"]]]])]))
+        let shown = AgentToolPresentation(plan)
+        XCTAssertEqual(shown.kind, .plan)
+        XCTAssertEqual(shown.target, "1/3 · 改接口")
+        XCTAssertEqual(shown.checklist?.map(\.mark), [.done, .active, .pending])
+    }
+
+    /// 内部的钩子不显示，出错的要说；压缩上下文是一条分隔线；用时读得出来。
+    func testInternalNoticesCompactionAndTiming() throws {
+        let hook: [String: Any] = ["id": "h", "name": "Lifecycle hook", "visibility": "internal", "output": "ran"]
+        XCTAssertEqual(transcript([FakeAgentd.tool(hook.merging(["status": "completed"]) { $1 })]).items, [])
+        XCTAssertEqual(transcript([FakeAgentd.tool(hook.merging(["status": "failed"]) { $1 })]).items.count, 1)
+        let items = transcript([
+            FakeAgentd.tool(["id": "c", "name": "Context compaction", "itemType": "notice", "status": "completed"], id: "c"),
+            FakeAgentd.tool(["id": "b", "name": "Bash", "status": "completed", "command": "make", "output": "ok",
+                             "startedAt": "2026-12-27T03:00:00.5Z", "completedAt": "2026-12-27T03:00:03Z"], id: "b"),
+        ]).items
+        guard case .compactSummary? = items.first?.kind else { return XCTFail("分隔线") }
+        XCTAssertEqual(items[1].duration, 2.5)
+        XCTAssertEqual(AgentProcessText.clock(2.5), "2s")
+        XCTAssertEqual(AgentProcessText.clock(102), "1:42")
+    }
+
+    /// Codex 的子代理：调用做完只是派出去了，怎样在 `agentsStates` 里；内部的步骤没有。
+    func testCodexSubagentStates() throws {
+        let spawned = try call(transcript([FakeAgentd.tool(["id": "1", "name": "Collaboration task", "category": "agent", "itemType": "subagent", "status": "completed",
+            "output": #"{"th1":{"status":"running","message":"看日志"}}"#, "subagent": ["action": "spawnAgent", "prompt": "查 500", "threadId": "th1", "description": "查 500"]])]))
+        XCTAssertEqual(spawned.run?.status, .running)
+        XCTAssertEqual(spawned.run?.step, "看日志")
+        XCTAssertEqual(spawned.run?.steps, [])
+        let wait = try call(transcript([FakeAgentd.tool(["id": "2", "name": "Collaboration task", "category": "agent", "itemType": "subagent", "status": "completed",
+            "subagent": ["action": "wait", "threadId": "th1"]])]))
+        XCTAssertNil(wait.run, "等它做完不是又派了一个")
+    }
+
+    /// 子代理自己的调用收在它下面；更早那一轮的子代理报进度不另出一行。
+    func testSubagentStepsSitUnderIt() throws {
+        let result = transcript([
+            FakeAgentd.tool(["id": "a", "name": "Agent", "category": "agent", "itemType": "subagent", "status": "running", "input": ["description": "查日志", "prompt": "看看"]], id: "a"),
+            FakeAgentd.tool(["id": "x", "name": "Bash", "status": "failed", "command": "false", "parentId": "a"], id: "x"),
+            FakeAgentd.tool(["id": "old", "name": "Agent", "category": "agent", "itemType": "subagent", "status": "running", "subagent": ["taskId": "t", "background": true, "summary": "还在跑"]], id: "old"),
+        ])
+        XCTAssertEqual(result.items.map(\.id), ["a"])
+        guard case .toolCall(let call)? = result.items.first?.kind, let run = call.run else { return XCTFail("子代理") }
+        XCTAssertEqual(run.name, "查日志")
+        XCTAssertEqual(run.steps.map(\.id), ["x"])
+        XCTAssertEqual(run.failedSteps, 1)
+    }
+
+    func testMessagesSayToWhomAndWhat() throws {
+        let sent = try call(transcript([FakeAgentd.tool(["id": "1", "name": "SendMessage", "status": "completed",
+            "input": ["to": "reviewer", "summary": "先看接口", "message": "先看接口，再看数据库"]])]))
+        XCTAssertEqual(AgentToolPresentation(sent).verb, "发给")
+        XCTAssertEqual(AgentToolPresentation(sent).target, "reviewer: 先看接口")
+        for name in ["SendMessage", "CronList", "ListAgents", "TaskStop", "Skill", "ToolSearch", "Monitor", "Workflow", "ScheduleWakeup", "EnterWorktree", "TaskCreate", "SendUserFile"] {
+            if case .other(let raw) = AgentToolPresentation.kind(of: name) { XCTFail("\(name) 露出英文：\(raw)") }
+        }
+    }
 }

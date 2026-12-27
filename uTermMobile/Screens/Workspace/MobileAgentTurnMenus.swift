@@ -60,7 +60,7 @@ struct MobileAgentTurnMenus: View {
 
     private func approvalMenu(width: CGFloat) -> some View {
         let name = options.isPlanning ? AgentSessionText.planMode : AgentSessionText.name(options.approvalMode)
-        let color = options.isPlanning ? M.accent : options.approvalMode == .fullAccess ? M.warning : M.text2
+        let color = options.isPlanning ? M.accentInk : options.approvalMode == .fullAccess ? M.warning : M.text2
         return MMenu {
             if let originalApproval {
                 Section {

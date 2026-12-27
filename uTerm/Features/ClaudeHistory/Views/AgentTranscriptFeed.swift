@@ -38,6 +38,10 @@ protocol AgentTranscriptFeed: AnyObject {
     func subagentLink(for call: AgentToolCall) -> AgentSubagentLink?
     /// 这次工具调用能不能和相邻的并成一组（会话记录：派了子代理、对上了记录的单独一行；聊天：每次一行）。
     func isGroupable(_ call: AgentToolCall) -> Bool
+    /// 过程收不收起来（`AgentTranscriptLayout.buildFolded`）：Code 的会话和历史记录收，侧栏的 Agent、控制台的聊天不收。
+    var foldsProcess: Bool { get }
+    /// 点一个子代理能做什么。
+    var runActions: AgentRunActions { get }
 
     /// 拼文档用的几句字。气泡多宽由协调器按文档的字号量，不在这里给。
     func documentLabels() -> AgentTranscriptDocument.Labels
@@ -70,6 +74,8 @@ protocol AgentTranscriptFeed: AnyObject {
 }
 
 extension AgentTranscriptFeed {
+    var foldsProcess: Bool { false }
+    var runActions: AgentRunActions { AgentRunActions() }
     var reportsVisibleRows: Bool { false }
     func visibleRowsChanged(_ rowIDs: [String]) {}
     func slotsInEarlierPage() -> [String] { [] }
@@ -89,6 +95,7 @@ extension AgentTranscriptFeed {
 }
 
 extension AgentTranscriptModel: AgentTranscriptFeed {
+    var foldsProcess: Bool { true }
     var subagentCount: Int { subagentLinks.count }
 }
 

@@ -202,7 +202,16 @@ private struct AgentTranscriptMetalRepresentable: TranscriptViewRepresentable {
             // 这一次换上的内容让页面变高时跟不跟到底：按换之前读没读到末尾（读完最后一页的那一次不跟，不跳过那一页）。
             view.keepsEndOnGrowth = isNew ? transcript.reachedEnd : reachedEnd
             if isNew {
-                view.slotSource = transcript.slotSource
+                if transcript.foldsProcess {
+                    processSlots.others = transcript.slotSource
+                    processSlots.state = AgentProcessState()
+                    processSlots.process = { [weak self] in self?.layout?.process(slotID: $0) }
+                    processSlots.actions = { [weak transcript] in transcript?.runActions ?? AgentRunActions() }
+                    processSlots.record = { [weak self] in self?.record(of: $0) }
+                    view.slotSource = processSlots
+                } else {
+                    view.slotSource = transcript.slotSource
+                }
                 slotVersions = [:]
             }
             let changedFrom = isNew ? 0 : Self.firstDifference(self.items, items)
@@ -224,7 +233,7 @@ private struct AgentTranscriptMetalRepresentable: TranscriptViewRepresentable {
                    let firstRow = self.layout?.update(items: items, changedFrom: changedFrom, isGroupable: { transcript.isGroupable($0) }) {
                     unchangedRows = firstRow
                 } else {
-                    self.layout = AgentTranscriptLayout(items: items) { transcript.isGroupable($0) }
+                    self.layout = AgentTranscriptLayout(items: items, folds: transcript.foldsProcess) { transcript.isGroupable($0) }
                 }
                 guard let layout = self.layout else { return }
                 // 从命中处打开的：命中那一条在折起来的组里就先展开。
@@ -355,9 +364,17 @@ private struct AgentTranscriptMetalRepresentable: TranscriptViewRepresentable {
 
         /// 每个槽上一次的内容版本：变了的叫宿主换上新内容、重量高度（审批卡变成运行中……）。
         private var slotVersions: [String: Int] = [:]
+        private let processSlots = AgentProcessSlots()
+
+        /// 派子代理的调用对上了记录：怎么打开它。
+        private func record(of call: AgentToolCall) -> (() -> Void)? {
+            guard let link = transcript?.subagentLink(for: call) else { return nil }
+            return { [weak self] in self?.onOpenSubagent(link) }
+        }
 
         private func refreshSlots(_ items: [AgentTranscriptItem], transcript: any AgentTranscriptFeed) {
-            guard let source = transcript.slotSource, let view else {
+            let open = openProcesses
+            guard let source = transcript.slotSource ?? (open.isEmpty ? nil : processSlots), let view else {
                 if !slotVersions.isEmpty { slotVersions = [:] }
                 return
             }
@@ -369,8 +386,21 @@ private struct AgentTranscriptMetalRepresentable: TranscriptViewRepresentable {
                 versions[id] = version
                 if let old = slotVersions[id], old != version { changed.append(id) }
             }
+            for process in open {
+                let version = processSlots.version(of: process)
+                versions[process.slotID] = version
+                if let old = slotVersions[process.slotID], old != version { changed.append(process.slotID) }
+            }
             slotVersions = versions
             if !changed.isEmpty { view.refreshSlots(changed) }
+        }
+
+        private var openProcesses: [AgentProcess] {
+            guard let document, !document.expanded.isEmpty, let layout else { return [] }
+            return layout.rows.compactMap { row in
+                guard case .process(let process) = row.entry, document.expanded.contains(process.key) else { return nil }
+                return process
+            }
         }
 
         /// 派子代理的调用（对上了它的记录的）→ 入口上的第二句（类型 · 大小）。

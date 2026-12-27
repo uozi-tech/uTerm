@@ -58,8 +58,10 @@ nonisolated enum AgentdWire {
         /// 编码工具自己的会话 ID（用来续接）。
         case opened(nativeSessionID: String)
         case autoChanged(AgentdAuto)
+        /// 子代理、后台命令变了的那几个；`isComplete` = 这就是全部。
+        case backgroundChanged([AgentRun], isComplete: Bool)
         /// 开始了一轮：别的连接发的，或者没人说话自己开始的（`origin`）。
-        case started(prompt: String, origin: AgentdAuto.Origin? = nil, files: [AgentdAttachment] = [])
+        case started(prompt: String, origin: AgentdAuto.Origin? = nil, files: [AgentdAttachment] = [], at: Date? = nil)
         /// 排着的消息，总是完整的一份。
         case queueChanged([AgentdUserMessage])
         /// 一句话加进了正在做的这一轮。
@@ -144,6 +146,9 @@ nonisolated enum AgentdWire {
                 return .opened(nativeSessionID: native)
             case "session.auto":
                 return AgentdAuto(json: data).map(Event.autoChanged)
+            case "background.updated":
+                return .backgroundChanged((data["tasks"] as? [[String: Any]] ?? []).compactMap(AgentRun.init(background:)),
+                                          isComplete: data["reset"] as? Bool ?? false)
             case "session.added":
                 return AgentdSessionState(json: data).map(Event.sessionAdded)
             case "session.closed":
@@ -152,7 +157,7 @@ nonisolated enum AgentdWire {
                 return AgentdTask(json: data).map(Event.taskUpdated)
             case "turn.started":
                 return .started(prompt: data["prompt"] as? String ?? "", origin: (data["origin"] as? String).flatMap(AgentdAuto.Origin.init(rawValue:)),
-                                files: AgentdAttachment.list(data["attachments"]))
+                                files: AgentdAttachment.list(data["attachments"]), at: (data["startedAt"] as? String).flatMap(AgentdAuto.date))
             case "queue.updated":
                 return .queueChanged(AgentdUserMessage.list(data["queue"]))
             case "turn.steered":
@@ -190,6 +195,8 @@ nonisolated struct AgentdSessionState: Equatable, Sendable {
         var transcript: AgentdTranscript?
         var files: [AgentdAttachment] = []
         var steered: [AgentdUserMessage] = []
+        var startedAt: Date?
+        var finishedAt: Date?
     }
 
     var id: String
@@ -205,6 +212,8 @@ nonisolated struct AgentdSessionState: Equatable, Sendable {
     var tag: String?
     var queue: [AgentdUserMessage] = []
     var auto: AgentdAuto?
+    /// 子代理、后台命令。
+    var background: [AgentRun] = []
 
     init?(json: [String: Any]) {
         guard let id = json["sessionId"] as? String, let directory = json["directory"] as? String,
@@ -221,6 +230,7 @@ nonisolated struct AgentdSessionState: Equatable, Sendable {
         tag = json["tag"] as? String
         queue = AgentdUserMessage.list(json["queue"])
         auto = AgentdAuto(json: json["auto"] as? [String: Any])
+        background = (json["background"] as? [[String: Any]] ?? []).compactMap(AgentRun.init(background:))
         turn = (json["turn"] as? [String: Any]).flatMap(Turn.init(json:))
         earlierTurns = (json["earlierTurns"] as? [[String: Any]] ?? []).compactMap(Turn.init(json:))
     }
@@ -234,7 +244,8 @@ nonisolated extension AgentdSessionState.Turn {
                   hostCalls: (json["hostCalls"] as? [[String: Any]] ?? []).compactMap(AgentdHostCall.init(json:)),
                   prompt: json["prompt"] as? String,
                   transcript: (json["transcript"] as? [String: Any]).map(AgentdTranscript.init(json:)),
-                  files: AgentdAttachment.list(json["attachments"]), steered: AgentdUserMessage.list(json["steered"]))
+                  files: AgentdAttachment.list(json["attachments"]), steered: AgentdUserMessage.list(json["steered"]),
+                  startedAt: (json["startedAt"] as? String).flatMap(AgentdAuto.date), finishedAt: (json["finishedAt"] as? String).flatMap(AgentdAuto.date))
     }
 }
 
@@ -317,6 +328,11 @@ nonisolated struct AgentdTask: Equatable, Sendable, Identifiable {
     var errorMessage: String?
     /// 结果已经送回主会话。
     var isReported: Bool
+    var createdAt: Date?
+    var finishedAt: Date?
+    var prompt = ""
+    /// 做完了交回来的话。
+    var result = ""
 
     init?(json: [String: Any]) {
         guard let id = json["taskId"] as? String, let sessionID = json["sessionId"] as? String,
@@ -337,6 +353,10 @@ nonisolated struct AgentdTask: Equatable, Sendable, Identifiable {
         parentTool = (json["parentProvider"] as? String).flatMap(AgentHistoryTool.init(rawValue:))
         errorMessage = json["error"] as? String
         isReported = json["reported"] as? Bool ?? false
+        createdAt = (json["createdAt"] as? String).flatMap(AgentdAuto.date)
+        finishedAt = (json["finishedAt"] as? String).flatMap(AgentdAuto.date)
+        prompt = json["prompt"] as? String ?? ""
+        result = json["result"] as? String ?? ""
     }
 }
 
@@ -417,6 +437,8 @@ nonisolated struct AgentdTurnResult: Equatable, Sendable {
     var isSignedOut = false
     /// 没有登录，又是经 SSH 在 Mac 上：登录状态可能在钥匙串里，那边读不到。
     var isKeychainOutOfReach = false
+    var startedAt: Date?
+    var finishedAt: Date?
 
     init(status: Status, transcript: AgentdTranscript = AgentdTranscript(), errorMessage: String? = nil) {
         self.status = status
@@ -428,6 +450,8 @@ nonisolated struct AgentdTurnResult: Equatable, Sendable {
         guard let status = (json["status"] as? String).flatMap(Status.init(rawValue:)) else { return nil }
         self.init(status: status, transcript: AgentdTranscript(json: json["transcript"] as? [String: Any] ?? [:]),
                   errorMessage: (json["error"] as? [String: Any])?["message"] as? String)
+        startedAt = (json["startedAt"] as? String).flatMap(AgentdAuto.date)
+        finishedAt = (json["finishedAt"] as? String).flatMap(AgentdAuto.date)
         let error = json["error"] as? [String: Any]
         isSignedOut = error?["code"] as? String == "run.provider_not_signed_in"
         isKeychainOutOfReach = isSignedOut && error?["sshKeychain"] as? Bool == true
@@ -480,6 +504,8 @@ nonisolated struct AgentdApproval: Equatable, Sendable, Identifiable {
     let detail: String
     /// 对应这一轮里的哪次工具调用（Codex 改文件的请求只给这个）。
     let toolItemID: String?
+    /// 是哪个子代理要的（`AgentRun.id`）。
+    var subagentID: String?
 
     init(id: String, kind: Kind, toolName: String, reason: String? = nil, detail: String, toolItemID: String? = nil) {
         self.id = id
@@ -517,6 +543,7 @@ nonisolated struct AgentdApproval: Equatable, Sendable, Identifiable {
             let name = params["tool"] as? String
                 ?? (method.contains("commandExecution") ? "Bash" : method.contains("fileChange") ? "Edit" : method)
             self.init(id: id, kind: .tool, toolName: name, reason: reason, detail: detail, toolItemID: item)
+            subagentID = params["subagentId"] as? String
         }
     }
 
