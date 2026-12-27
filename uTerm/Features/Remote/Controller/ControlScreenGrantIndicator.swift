@@ -57,7 +57,7 @@ final class ControlScreenGrantIndicator {
         panel.setContentSize(size)
         if let screen = NSScreen.main {
             let visible = screen.visibleFrame
-            let top = ControlScreenGrantIndicatorView.shadowInset
+            let top = RemoteOverlayShadow.insets.top
             panel.setFrameOrigin(NSPoint(x: visible.midX - size.width / 2, y: visible.maxY - size.height + top - 8))
         }
         panel.orderFrontRegardless()
@@ -91,9 +91,6 @@ final class ControlScreenGrantIndicatorView: NSView {
         let callerName: String
     }
 
-    /// 四周留给阴影淡完的地方：面板按内容大小定，不留够，阴影会在窗口边上被截成一个矩形。
-    static let shadowInset: CGFloat = 30
-
     init(items: [Item], onStop: @escaping (String) -> Void) {
         super.init(frame: .zero)
         let rows = NSStackView(views: items.map { item in
@@ -106,8 +103,7 @@ final class ControlScreenGrantIndicatorView: NSView {
         })
         rows.orientation = .vertical
         rows.spacing = 8
-        let inset = Self.shadowInset
-        fill(with: rows, insets: NSEdgeInsets(top: inset, left: inset, bottom: inset, right: inset))
+        fill(with: rows, insets: RemoteOverlayShadow.insets)
     }
 
     @available(*, unavailable)

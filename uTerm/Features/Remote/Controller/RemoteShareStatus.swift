@@ -93,7 +93,7 @@ final class RemoteShareStatus {
         panel.setContentSize(size)
         if let visible = (NSScreen.main ?? NSScreen.screens.first)?.visibleFrame {
             panel.setFrameOrigin(NSPoint(x: visible.midX - size.width / 2,
-                                         y: visible.maxY - size.height + RemoteShareStatusView.shadowInset - 8))
+                                         y: visible.maxY - size.height + RemoteOverlayShadow.insets.top - 8))
         }
         panel.orderFrontRegardless()
         self.panel = panel
@@ -114,21 +114,19 @@ final class RemoteShareStatus {
 
 /// 几条叠起来的浮条。
 final class RemoteShareStatusView: SettingsSectionView {
-    /// 四周留给阴影淡完的地方。
-    static let shadowInset: CGFloat = 30
-
     init(status: RemoteShareStatus) {
         super.init()
         let rows = NSStackView(views: status.rows.filter(\.visible).map { row($0, status) })
         rows.orientation = .vertical
         rows.spacing = 8
-        let inset = Self.shadowInset
-        fill(with: rows, insets: NSEdgeInsets(top: inset, left: inset, bottom: inset, right: inset))
+        fill(with: rows, insets: RemoteOverlayShadow.insets)
     }
 
     private func row(_ row: RemoteShareStatus.Row, _ status: RemoteShareStatus) -> NSView {
         let title = UDLabel(row.title, style: .emphasis, lines: 2, yieldsWidth: true)
         title.widthAnchor.constraint(lessThanOrEqualToConstant: 330).isActive = true
+        // 面板按量出来的大小定：不给换行的宽度就按一行量，长句换成两行后上沿的阴影会被切掉。
+        title.preferredMaxLayoutWidth = 330
         var lines: [NSView] = [title]
         if let progress = row.progress {
             let bar = UDLinearBarView(height: 4).pinned(width: 260), size = UDLabel(style: .metric, color: UDNSColor.text2, lines: 1)

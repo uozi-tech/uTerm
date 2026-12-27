@@ -383,6 +383,7 @@ final class TintBox: NSView {
 }
 
 /// 浮在内容上面的小卡片（提示、浮条）：淡边框加淡阴影，自己画，不用系统的窗口阴影（会沿轮廓多描一圈深色线）。
+/// 单独占一扇窗口时四周留 `RemoteOverlayShadow.insets`，阴影才淡得完。
 class FloatingCard: NSView {
     private let radius: CGFloat
 
@@ -393,9 +394,9 @@ class FloatingCard: NSView {
         clipsToBounds = false
         fill(with: content, insets: insets)
         let shadow = NSShadow()
-        shadow.shadowColor = .black.withAlphaComponent(0.10)
-        shadow.shadowBlurRadius = 12
-        shadow.shadowOffset = NSSize(width: 0, height: -3)
+        shadow.shadowColor = .black.withAlphaComponent(RemoteOverlayShadow.opacity)
+        shadow.shadowBlurRadius = RemoteOverlayShadow.radius
+        shadow.shadowOffset = NSSize(width: 0, height: -RemoteOverlayShadow.offset)
         self.shadow = shadow
     }
 

@@ -463,11 +463,11 @@ final class AgentHistoryPinDragMotionTests: XCTestCase {
         XCTAssertEqual(panel.frame.width, frame.width, accuracy: 0.5)
         XCTAssertEqual(panel.frame.minX, frame.minX, accuracy: 0.5)
         XCTAssertEqual(panel.frame.minY, frame.minY, accuracy: 0.5)
-        // 盖在被拖的那一行上、往鼠标走的方向挪了那一段（卡片四周留了 10 的阴影边）。
+        // 盖在被拖的那一行上、往鼠标走的方向挪了那一段（卡片四周留了 12 的阴影边）。
         let row = rig.window.convertToScreen(layer.convert(hit.rowRect, to: nil))
         XCTAssertEqual(frame.midX - row.midX, 4, accuracy: 0.5)
         XCTAssertEqual(frame.midY - row.midY, -16, accuracy: 0.5)
-        XCTAssertEqual(frame.height, row.height + 20, accuracy: 1)
+        XCTAssertEqual(frame.height, row.height + 24, accuracy: 1)
         // 画出来的卡片里面（字的右边）是不透明的底。
         let content = try XCTUnwrap(panel.contentView)
         let rep = try XCTUnwrap(content.bitmapImageRepForCachingDisplay(in: content.bounds))

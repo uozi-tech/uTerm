@@ -545,11 +545,11 @@ final class AgentHistoryListTable: NSView {
 
     // MARK: - 跟手的卡片
 
-    /// 拖起来的那一行：不透明、细描边、淡阴影，和列表里一样宽，四周留 10 给阴影。
+    /// 拖起来的那一行：不透明、细描边、淡阴影，和列表里一样宽，四周留够阴影淡完的地方，不然图的边上会切出一条直边。
     func card(for hit: AgentHistoryRowDragLayerView.DragHit, scale: CGFloat) -> NSImage? {
         let cell = AgentHistoryRowView(frame: NSRect(origin: .zero, size: hit.rowRect.size))
         cell.show(.init(title: AgentHistoryText.sessionTitle(hit.file, metadata: history.metadata[hit.file.path]), tool: hit.showsTool ? hit.file.tool : nil))
-        let size = NSSize(width: hit.rowRect.width + 20, height: hit.rowRect.height + 20)
+        let margin: CGFloat = 12, size = NSSize(width: hit.rowRect.width + margin * 2, height: hit.rowRect.height + margin * 2)
         guard hit.rowRect.width > 0, let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(size.width * scale), pixelsHigh: Int(size.height * scale), bitsPerSample: 8,
                                                                    samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0) else { return nil }
         bitmap.size = size
@@ -561,7 +561,7 @@ final class AgentHistoryListTable: NSView {
             flipped.cgContext.translateBy(x: 0, y: size.height)
             flipped.cgContext.scaleBy(x: 1, y: -1)
             NSGraphicsContext.current = flipped
-            let shape = NSBezierPath(roundedRect: NSRect(x: 10, y: 10, width: hit.rowRect.width, height: hit.rowRect.height), xRadius: 8, yRadius: 8)
+            let shape = NSBezierPath(roundedRect: NSRect(x: margin, y: margin, width: hit.rowRect.width, height: hit.rowRect.height), xRadius: 8, yRadius: 8)
             NSGraphicsContext.saveGraphicsState()
             let shadow = NSShadow()
             shadow.shadowColor = .black.withAlphaComponent(0.10)
@@ -572,8 +572,8 @@ final class AgentHistoryListTable: NSView {
             shape.fill()
             NSGraphicsContext.restoreGraphicsState()
             UDNSColor.border.setStroke()
-            NSBezierPath(roundedRect: NSRect(x: 10.5, y: 10.5, width: hit.rowRect.width - 1, height: hit.rowRect.height - 1), xRadius: 7.5, yRadius: 7.5).stroke()
-            flipped.cgContext.translateBy(x: 10, y: 10)
+            NSBezierPath(roundedRect: NSRect(x: margin + 0.5, y: margin + 0.5, width: hit.rowRect.width - 1, height: hit.rowRect.height - 1), xRadius: 7.5, yRadius: 7.5).stroke()
+            flipped.cgContext.translateBy(x: margin, y: margin)
             cell.draw(cell.bounds)
         }
         let image = NSImage(size: size)

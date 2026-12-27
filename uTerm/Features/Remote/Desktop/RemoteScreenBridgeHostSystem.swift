@@ -216,16 +216,13 @@ final class RemoteScreenBridgeNoticePanel: NSPanel {
         level = .statusBar
         backgroundColor = .clear
         isOpaque = false
-        hasShadow = true
+        // 系统的窗口阴影沿轮廓自带一圈深色的线，边框显得很重：阴影和边框都在 `RemoteScreenBridgeNoticeSurface` 里自己画。
+        hasShadow = false
         ignoresMouseEvents = true
         collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle, .fullScreenAuxiliary]
         isReleasedWhenClosed = false
-        let background = NSVisualEffectView()
-        background.material = .hudWindow
-        background.state = .active
-        background.wantsLayer = true
-        background.layer?.cornerRadius = 12
-        background.layer?.masksToBounds = true
+        let surface = RemoteScreenBridgeNoticeSurface()
+        let background = surface.background
         label.font = .systemFont(ofSize: 13)
         label.isSelectable = false
         label.preferredMaxLayoutWidth = Self.maxTextWidth
@@ -237,7 +234,7 @@ final class RemoteScreenBridgeNoticePanel: NSPanel {
             label.topAnchor.constraint(equalTo: background.topAnchor, constant: 12),
             label.bottomAnchor.constraint(equalTo: background.bottomAnchor, constant: -12),
         ])
-        contentView = background
+        contentView = surface
     }
 
     /// `screen`：要显示在哪块屏上（全局 CG 坐标）。
@@ -245,7 +242,9 @@ final class RemoteScreenBridgeNoticePanel: NSPanel {
         label.stringValue = message
         guard let contentView, let primaryHeight = NSScreen.screens.first?.frame.height else { return }
         let size = contentView.fittingSize
-        setFrame(NSRect(x: screen.midX - size.width / 2, y: primaryHeight - screen.minY - 80 - size.height,
+        // 看得见的那块离屏幕顶边 80：面板四周还有一圈画阴影的留白。
+        let top = RemoteScreenBridgeNoticeSurface.insets.top
+        setFrame(NSRect(x: screen.midX - size.width / 2, y: primaryHeight - screen.minY - 80 - size.height + top,
                         width: size.width, height: size.height), display: true)
         orderFrontRegardless()
         hiding?.cancel()
@@ -253,6 +252,109 @@ final class RemoteScreenBridgeNoticePanel: NSPanel {
             guard (try? await Task.sleep(for: Self.duration)) != nil else { return }
             self?.orderOut(nil)
         }
+    }
+}
+
+/// 屏幕顶部这几种浮层（提示框、互传进度、操作指示条）共用的阴影，浓淡同 uAppKit 下拉面板的浅色档。
+/// 放在这里是因为远程控制进程也编这个文件，它不链设计库。
+enum RemoteOverlayShadow {
+    nonisolated static let opacity = 0.12
+    nonisolated static let radius: CGFloat = 12
+    nonisolated static let offset: CGFloat = 4
+    /// 阴影要在面板里淡完，四周不留够会在窗口边上被截成一个矩形。留 2.5 倍半径、再按偏移往下挪，
+    /// 最外一圈的不透明度才降到 1/255 以下（2 倍时还看得出来）。
+    nonisolated static let spread = radius * 2.5
+    nonisolated static let insets = NSEdgeInsets(top: spread - offset, left: spread, bottom: spread + offset, right: spread)
+}
+
+/// 提示框的底：圆角的材质、一圈淡边框，四周留白里画阴影。
+final class RemoteScreenBridgeNoticeSurface: NSView {
+    static let cornerRadius: CGFloat = 12
+    static let insets = RemoteOverlayShadow.insets
+
+    let background = NSVisualEffectView()
+    private let border = BorderView()
+    private let shadowLayer = CALayer()
+    private let shadowMask = CAShapeLayer()
+
+    init() {
+        super.init(frame: .zero)
+        wantsLayer = true
+        shadowLayer.shadowColor = .black
+        shadowLayer.shadowOpacity = Float(RemoteOverlayShadow.opacity)
+        shadowLayer.shadowRadius = RemoteOverlayShadow.radius
+        shadowLayer.shadowOffset = CGSize(width: 0, height: -RemoteOverlayShadow.offset)
+        // 材质是半透明的：阴影只留在外面，不垫在底下把它压暗。
+        shadowMask.fillRule = .evenOdd
+        shadowLayer.mask = shadowMask
+        layer?.addSublayer(shadowLayer)
+
+        background.material = .hudWindow
+        background.state = .active
+        // 透出窗口后面的材质由窗口服务器画，图层的圆角裁不到它，四角会露出直角的底：只能用 `maskImage` 裁。
+        background.maskImage = Self.roundedMask(radius: Self.cornerRadius)
+        for view in [background, border] {
+            view.translatesAutoresizingMaskIntoConstraints = false
+            addSubview(view)
+            NSLayoutConstraint.activate([
+                view.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Self.insets.left),
+                view.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -Self.insets.right),
+                view.topAnchor.constraint(equalTo: topAnchor, constant: Self.insets.top),
+                view.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -Self.insets.bottom),
+            ])
+        }
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func layout() {
+        super.layout()
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        shadowLayer.frame = bounds
+        let shape = CGPath(roundedRect: background.frame, cornerWidth: Self.cornerRadius, cornerHeight: Self.cornerRadius, transform: nil)
+        shadowLayer.shadowPath = shape
+        let outside = CGMutablePath()
+        outside.addRect(bounds)
+        outside.addPath(shape)
+        shadowMask.frame = bounds
+        shadowMask.path = outside
+        CATransaction.commit()
+    }
+
+    /// 四角固定、中间拉伸的圆角矩形：面板多大都能用同一张。
+    private static func roundedMask(radius: CGFloat) -> NSImage {
+        let side = radius * 2 + 1
+        let image = NSImage(size: NSSize(width: side, height: side), flipped: false) { rect in
+            NSColor.black.setFill()
+            NSBezierPath(roundedRect: rect, xRadius: radius, yRadius: radius).fill()
+            return true
+        }
+        image.capInsets = NSEdgeInsets(top: radius, left: radius, bottom: radius, right: radius)
+        image.resizingMode = .stretch
+        return image
+    }
+
+    /// 叠在材质上面的边框，颜色随深浅色变。
+    private final class BorderView: NSView {
+        /// 同设计库的 `UD.border`。
+        private static let color = NSColor(name: nil) {
+            $0.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? NSColor(white: 1, alpha: 0.09) : NSColor(white: 0, alpha: 0.065)
+        }
+
+        override init(frame: NSRect) {
+            super.init(frame: frame)
+            wantsLayer = true
+            layer?.cornerRadius = RemoteScreenBridgeNoticeSurface.cornerRadius
+            layer?.borderWidth = 1
+        }
+
+        @available(*, unavailable)
+        required init?(coder: NSCoder) { fatalError() }
+
+        override var wantsUpdateLayer: Bool { true }
+        override func updateLayer() { layer?.borderColor = Self.color.cgColor }
     }
 }
 #endif

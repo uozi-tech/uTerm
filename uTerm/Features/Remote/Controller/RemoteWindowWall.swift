@@ -150,8 +150,6 @@ final class RemoteWindowWall: SettingsSectionView {
     static let sectionGap: CGFloat = 8
     static let appTile = CGSize(width: 108, height: 116)
     private static let noteHeight: CGFloat = 30
-    /// 四周留给阴影淡完的地方。
-    static let shadowInset: CGFloat = 30
 
     /// 每格多宽、怎么分行。窗口在前、App 在后，下标接着数：方向键在两段之间直接走过去。
     struct Metrics {
@@ -226,7 +224,7 @@ final class RemoteWindowWall: SettingsSectionView {
         note.pinned(height: Self.noteHeight).alignment = .center
         stack.translatesAutoresizingMaskIntoConstraints = false
         let card = FloatingCard(NSView(), radius: 24, insets: NSEdgeInsetsZero)
-        fill(with: card, insets: NSEdgeInsets(top: Self.shadowInset, left: Self.shadowInset, bottom: Self.shadowInset, right: Self.shadowInset))
+        fill(with: card, insets: RemoteOverlayShadow.insets)
         card.addSubview(stack)
         NSLayoutConstraint.activate([stack.topAnchor.constraint(equalTo: card.topAnchor, constant: padding), stack.centerXAnchor.constraint(equalTo: card.centerXAnchor),
                                      stack.widthAnchor.constraint(equalToConstant: width - padding * 2)])
@@ -553,7 +551,7 @@ private final class RemoteWindowWallGrid: NSView {
     }
 }
 
-/// 装窗口墙的浮动面板。
+/// 装窗口墙的浮动面板。四周有一圈画阴影的留白，`frame` 比看得见的墙大一圈。
 final class RemoteWindowWallPanel: NSPanel {
     private static var current: RemoteWindowWallPanel?
     private let model: RemoteWindowWallModel
@@ -582,7 +580,7 @@ final class RemoteWindowWallPanel: NSPanel {
         let visible = screen.visibleFrame
         wallWidth = min(1560, visible.width - 96)
         let start = NSRect(x: visible.midX - wallWidth / 2, y: visible.midY - 80, width: wallWidth, height: 160)
-        super.init(contentRect: start, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        super.init(contentRect: Self.frame(around: start), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         isReleasedWhenClosed = false
         isOpaque = false
         backgroundColor = .clear
@@ -616,8 +614,21 @@ final class RemoteWindowWallPanel: NSPanel {
         let centered = visible.midY + height / 2 + visible.height * 0.04
         if top == nil, !model.loading { top = centered }
         let y = max(visible.minY + 12, (top ?? centered) - height).rounded()
-        let frame = NSRect(x: visible.midX - wallWidth / 2, y: y, width: wallWidth, height: height).insetBy(dx: -RemoteWindowWall.shadowInset, dy: -RemoteWindowWall.shadowInset)
+        let frame = Self.frame(around: NSRect(x: visible.midX - wallWidth / 2, y: y, width: wallWidth, height: height))
         if frame != self.frame { setFrame(frame, display: true) }
+    }
+
+    private static func frame(around wall: NSRect) -> NSRect {
+        let insets = RemoteOverlayShadow.insets
+        return NSRect(x: wall.minX - insets.left, y: wall.minY - insets.bottom, width: wall.width + insets.left + insets.right, height: wall.height + insets.top + insets.bottom)
+    }
+
+    /// 点在阴影上等于点在墙外面。
+    override func sendEvent(_ event: NSEvent) {
+        let insets = RemoteOverlayShadow.insets
+        let wall = NSRect(x: insets.left, y: insets.bottom, width: frame.width - insets.left - insets.right, height: frame.height - insets.top - insets.bottom)
+        if event.type == .leftMouseDown || event.type == .rightMouseDown, !wall.contains(event.locationInWindow) { return dismiss() }
+        super.sendEvent(event)
     }
 
     /// 方向键、↩、Esc。搜索框里正在组字（输入法）时不拦；带 ⌘ / ⌥ 的方向键留给它挪光标。
