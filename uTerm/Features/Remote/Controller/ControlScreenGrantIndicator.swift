@@ -96,13 +96,9 @@ struct ControlScreenGrantIndicatorView: View {
     let items: [Item]
     let onStop: (String) -> Void
 
-    static let shadowRadius: CGFloat = 12
-    static let shadowOffset: CGFloat = 4
-    /// 阴影要在面板里淡完：面板按内容大小定，四周不留够，阴影会在窗口边上被截成一个矩形。
-    /// 留 2.5 倍半径、再按偏移往下挪，最外一圈的不透明度才降到 1/255 以下（2 倍时还剩约 3/255，看得出来）。
-    static let shadowSpread = shadowRadius * 2.5
-    static let shadowInsets = EdgeInsets(top: shadowSpread - shadowOffset, leading: shadowSpread,
-                                         bottom: shadowSpread + shadowOffset, trailing: shadowSpread)
+    /// 四周留给阴影淡完的地方。
+    static let shadowInsets = EdgeInsets(top: RemoteOverlayShadow.insets.top, leading: RemoteOverlayShadow.insets.left,
+                                         bottom: RemoteOverlayShadow.insets.bottom, trailing: RemoteOverlayShadow.insets.right)
 
     var body: some View {
         VStack(spacing: 8) {
@@ -128,8 +124,8 @@ struct ControlScreenGrantIndicatorView: View {
                 .padding(.horizontal, 8)
                 .padding(.vertical, 6)
                 .background { Capsule().fill(UD.panel)
-                    .shadow(color: .black.opacity(0.16), radius: Self.shadowRadius,
-                            y: Self.shadowOffset) }
+                    .shadow(color: .black.opacity(RemoteOverlayShadow.opacity), radius: RemoteOverlayShadow.radius,
+                            y: RemoteOverlayShadow.offset) }
                 .fixedSize()
                 .help("本机的程序正在操作那台 Mac。点「停止」立即结束。")
             }

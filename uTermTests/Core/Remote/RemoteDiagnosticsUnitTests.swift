@@ -63,14 +63,22 @@ final class RemoteScreenBridgeNoticePanelTests: XCTestCase {
         let panel = RemoteScreenBridgeNoticePanel.shared
         defer { panel.orderOut(nil) }
         let screen = CGRect(origin: .zero, size: try XCTUnwrap(NSScreen.screens.first).frame.size)
-        let background = try XCTUnwrap(panel.contentView as? NSVisualEffectView)
+        let surface = try XCTUnwrap(panel.contentView as? RemoteScreenBridgeNoticeSurface)
+        let background = surface.background
+        XCTAssertFalse(panel.hasShadow, "系统的窗口阴影自带一圈深色的线，边框会显得很重")
         let mask = try XCTUnwrap(background.maskImage, "没有 maskImage，四角会露出直角的底")
         XCTAssertEqual(mask.resizingMode, .stretch)
 
         var heights: [CGFloat] = []
         for text in ["对方不接受键鼠", String(repeating: "uTerm 没有授权，不能用这台 Mac 的键鼠操作「工作室」。", count: 4)] {
             panel.show(text, on: screen)
-            let size = panel.frame.size
+            surface.layoutSubtreeIfNeeded()
+            let size = background.frame.size
+            XCTAssertEqual(panel.frame.maxY - RemoteScreenBridgeNoticeSurface.insets.top, screen.height - 80, accuracy: 1, "看得见的那块离屏幕顶边 80")
+            let shadow = try XCTUnwrap(surface.layer?.sublayers?.first { $0.shadowOpacity > 0 })
+            let fade = shadow.shadowRadius * 2.5
+            let reach = background.frame.insetBy(dx: -fade, dy: -fade).offsetBy(dx: shadow.shadowOffset.width, dy: shadow.shadowOffset.height)
+            XCTAssertTrue(surface.bounds.insetBy(dx: -0.5, dy: -0.5).contains(reach), "阴影 \(reach) 伸出了面板 \(surface.bounds)")
             heights.append(size.height)
             XCTAssertGreaterThanOrEqual(size.height, mask.capInsets.top + mask.capInsets.bottom, "比两个圆角还矮，圆角会被压扁")
             XCTAssertLessThanOrEqual(size.width, 392 + 1)

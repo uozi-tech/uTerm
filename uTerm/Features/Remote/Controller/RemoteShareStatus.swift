@@ -155,8 +155,8 @@ struct RemoteShareStatusView: View {
                 .frame(maxWidth: 420)
                 .background {
                     RoundedRectangle(cornerRadius: 12).fill(UD.panel)
-                        .shadow(color: .black.opacity(0.16), radius: ControlScreenGrantIndicatorView.shadowRadius,
-                                y: ControlScreenGrantIndicatorView.shadowOffset)
+                        .shadow(color: .black.opacity(RemoteOverlayShadow.opacity), radius: RemoteOverlayShadow.radius,
+                                y: RemoteOverlayShadow.offset)
                 }
             }
         }
