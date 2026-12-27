@@ -126,9 +126,9 @@ struct AgentdSessionView: View {
         .overlay(alignment: .bottom) { Rectangle().fill(UD.border).frame(height: 1) }
     }
 
-    /// 一轮结束了，后台还有活在跑（`AgentBackgroundBar`）。
+    /// 后台还有活在跑（`AgentBackgroundBar`）。
     private var backgroundBar: some View {
-        AgentBackgroundBar(runs: feed.backgroundRuns, state: feed.process)
+        AgentBackgroundBar(runs: feed.backgroundRuns, state: feed.process, updateWaits: code.updateWaits)
             .environment(\.agentRunActions, actions)
             .frame(maxWidth: ConsoleChatView.columnWidth + 8)
             .padding(.horizontal, 14)
@@ -137,7 +137,7 @@ struct AgentdSessionView: View {
 
     private var composer: some View {
         @Bindable var session = session
-        return AgentdComposer(tool: session.tool, code: code, text: $session.draft, files: $session.draftFiles, problem: $session.problem, options: $session.options,
+        return AgentdComposer(place: session.modelPlace, code: code, text: $session.draft, files: $session.draftFiles, problem: $session.problem, options: $session.options,
                               isTask: session.task != nil,
                               canSend: session.canSend, canStop: session.phase == .running,
                               onApproval: { code.chatHost?.choseApproval($0, in: session) },
@@ -161,7 +161,7 @@ struct AgentRecordComposer: View {
     @State private var sendingPath: String?
 
     var body: some View {
-        AgentdComposer(tool: file.tool, code: code, text: $draft, files: $files, problem: $problem, options: $options,
+        AgentdComposer(place: place, code: code, text: $draft, files: $files, problem: $problem, options: $options,
                        canSend: sendingPath == nil, canStop: false, onApproval: rememberApproval, onSend: send, onStop: {})
             .task(id: file.path) {
                 hasChosenApproval = false
@@ -176,6 +176,11 @@ struct AgentRecordComposer: View {
                 options = AgentdTurnOptions()
                 sendingPath = nil
             }
+    }
+
+    /// 接着聊会用哪个：编码工具沿用这个会话自己的模型。
+    private var place: AgentModelPlace {
+        AgentModelPlace(tool: file.tool, directory: code.history?.resumeDirectory(for: file) ?? "", keptSession: file.sessionID)
     }
 
     private func rememberApproval(_ mode: AgentdApprovalMode) {
@@ -199,7 +204,7 @@ struct AgentRecordComposer: View {
 
 /// 输入框，工具栏里选模型和审批方式。
 struct AgentdComposer: View {
-    let tool: AgentHistoryTool
+    let place: AgentModelPlace
     let code: CodeTabModel
     @Binding var text: String
     @Binding var files: [AgentdDraftFile]
@@ -215,6 +220,7 @@ struct AgentdComposer: View {
     let onStop: () -> Void
     @FocusState private var isFocused: Bool
     @State private var isDropTargeted = false
+    private var tool: AgentHistoryTool { place.tool }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -292,7 +298,7 @@ struct AgentdComposer: View {
                 Button(action: pickFiles) { Image(systemName: "paperclip") }
                     .buttonStyle(UDComposerGhostIconStyle())
                     .udHelp(String(localized: "添加附件", comment: "控制台聊天：附件按钮"))
-                AgentTurnMenus(tool: tool, code: code, options: $options, isTask: isTask, isBusy: canStop, onApproval: onApproval)
+                AgentTurnMenus(place: place, code: code, options: $options, isTask: isTask, isBusy: canStop, onApproval: onApproval)
             })
             .attachmentTray(files.isEmpty ? nil : tray)
             .modifier(ConsolePasteAttachments(isActive: isFocused) { add($0) })

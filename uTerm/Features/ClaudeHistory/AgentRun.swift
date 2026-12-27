@@ -185,11 +185,13 @@ nonisolated enum AgentProcessText {
         return String(localized: "\(runs.count) 个子代理：\(parts)", comment: "对话：子代理的汇总；参数是个数、「1 个运行中，1 个等你审批」")
     }
 
-    /// 常驻条的标题：「后台还有 3 个任务，1 个等你审批」。
+    /// 常驻条的标题：「后台还有 3 个任务，1 个等你审批」。停了、失败的也说一声。
     static func background(_ runs: [AgentRun]) -> String {
-        let waiting = runs.count { $0.status == .waiting }
-        return waiting == 0 ? String(localized: "后台还有 \(runs.count) 个任务", comment: "输入框上方：一轮结束了，后台还有活在跑")
-            : String(localized: "后台还有 \(runs.count) 个任务，\(waiting) 个等你审批", comment: "输入框上方：一轮结束了，后台还有活在跑")
+        let active = runs.count(where: \.status.isActive), waiting = runs.count { $0.status == .waiting }, ended = runs.count - active
+        if active == 0 { return String(localized: "\(ended) 个后台任务没有完成", comment: "输入框上方：后台的活停了或失败了，都不在跑了") }
+        if waiting > 0 { return String(localized: "后台还有 \(active) 个任务，\(waiting) 个等你审批", comment: "输入框上方：后台还有活在跑") }
+        if ended > 0 { return String(localized: "后台还有 \(active) 个任务，\(ended) 个没有完成", comment: "输入框上方：后台还有活在跑，另有几个停了或失败了") }
+        return String(localized: "后台还有 \(active) 个任务", comment: "输入框上方：后台还有活在跑")
     }
 
     /// 一行里名字后面的那句。

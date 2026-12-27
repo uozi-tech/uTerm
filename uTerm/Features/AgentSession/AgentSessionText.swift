@@ -165,22 +165,59 @@ enum AgentSessionText {
     static var planMode: String { String(localized: "计划模式", comment: "Code 会话：只查看、写计划，用户同意了才动手") }
     static var planModeHint: String { String(localized: "先看代码、写计划，你同意后才动手", comment: "Code 会话：计划模式的说明") }
     static var startPlan: String { String(localized: "照计划做", comment: "Code 会话：计划写好了，开始做的按钮，也是发给 Agent 的话") }
-    static var defaultEffort: String { String(localized: "默认强度", comment: "Code 会话：推理强度用编码工具自己的设置") }
+    static var readingModel: String { String(localized: "正在读取模型…", comment: "模型按钮：正在问编码工具实际用哪个模型") }
+    static var noModel: String { String(localized: "未取得模型", comment: "模型按钮：问不到编码工具用哪个模型，点一下可以自己选") }
 
-    /// 模型和强度并成一个标签：「Opus · high」。
-    static func model(_ options: AgentdTurnOptions, among models: [AgentdModel]) -> String {
-        let name = options.model.map { id in models.first { $0.id == id }?.name ?? id }
-            ?? String(localized: "默认模型", comment: "模型选择器：用编码工具自己的设置")
-        return [name, options.effort].compactMap { $0 }.joined(separator: " · ")
+    /// 取消手动选择的那一项，写明会用哪个。`keeps`：从记录接着聊的，编码工具沿用那个会话自己的模型。
+    static func following(_ shown: AgentModelShown, keeps: Bool = false) -> String {
+        keeps ? String(localized: "沿用这个会话的模型（\(shown.text)）", comment: "模型菜单第一项：不选模型，编码工具接着用这个会话原来的；参数是「Opus · 高」")
+            : String(localized: "跟随 CLI 设置（\(shown.text)）", comment: "模型菜单第一项：不选模型，用编码工具自己设置里的；参数是「Opus · 高」")
+    }
+
+    static func followingEffort(_ effort: String?) -> String {
+        guard let effort else { return String(localized: "跟随 CLI 设置", comment: "推理强度菜单第一项：不选，用编码工具自己设置里的") }
+        return String(localized: "跟随 CLI 设置（\(self.effort(effort))）", comment: "推理强度菜单第一项：不选，用编码工具自己设置里的；参数是「高」")
+    }
+
+    /// 实际用的和要的不一样。
+    static func modelReplaced(asked: String, by shown: AgentModelShown, tool: AgentHistoryTool) -> String {
+        String(localized: "应该用 \(asked)，但 \(tool.displayName) 报告实际用的是 \(shown.text)。可能是它自己换了，比如用量到了上限或模型不可用。",
+               comment: "模型按钮的悬停说明；参数是要的模型、工具名、实际用的模型")
+    }
+
+    /// 模型按钮的悬停说明、读屏的值。
+    static func help(_ shown: AgentModelShown, tool: AgentHistoryTool) -> String {
+        if let asked = shown.asked { return modelReplaced(asked: asked, by: shown, tool: tool) }
+        if shown.state == .unavailable { return String(localized: "没问到 \(tool.displayName) 会用哪个模型，点一下自己选", comment: "模型按钮的悬停说明；参数是工具名") }
+        return shown.text
+    }
+
+    /// 推理强度。编码工具的叫法里常见的几个有译名，别的照它写。
+    static func effort(_ id: String) -> String {
+        switch id {
+        case "none": String(localized: "不思考", comment: "推理强度 none")
+        case "minimal": String(localized: "极低", comment: "推理强度 minimal")
+        case "low": String(localized: "低", comment: "推理强度 low")
+        case "medium": String(localized: "中", comment: "推理强度 medium")
+        case "high": String(localized: "高", comment: "推理强度 high")
+        case "xhigh": String(localized: "超高", comment: "推理强度 xhigh，比 high 高一档")
+        case "max": String(localized: "最高", comment: "推理强度 max")
+        default: id.prefix(1).uppercased() + id.dropFirst()
+        }
     }
 
     static func name(_ mode: AgentdApprovalMode) -> String {
         switch mode {
         case .ask: String(localized: "每次询问", comment: "审批方式：每个操作都先问")
         case .auto: String(localized: "自动接受编辑", comment: "审批方式：改文件不问，其他操作先问")
-        case .ai: String(localized: "AI 审核", comment: "审批方式：由模型判断要不要问")
+        case .ai: "Auto" // 名称，各语言一样。
         case .readOnly: String(localized: "只读")
         case .fullAccess: String(localized: "完全访问", comment: "审批方式：什么都不问")
         }
+    }
+
+    /// 菜单里的一项。Auto 说明一句：不是什么都不问。
+    static func menuTitle(_ mode: AgentdApprovalMode) -> String {
+        mode == .ai ? String(localized: "Auto · 由 AI 判断哪些可以直接执行", comment: "审批方式菜单：Auto 是名称，不翻译") : name(mode)
     }
 }

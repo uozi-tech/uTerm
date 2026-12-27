@@ -51,6 +51,8 @@ nonisolated struct RemoteConsoleInfo: Codable, Equatable, Sendable {
     var options: Options? = nil
     /// 从旧控制台迁来、审批方式和原来不一样时，原来的那种。
     var originalApproval: String? = nil
+    /// 上一轮实际用的模型和强度，编码工具自己报的。旧版 Mac 不发，设备上按目录去问。
+    var inUse: AgentdModelInUse? = nil
 
     /// 一件后台的事（`AgentRun` 里设备用得到的几项）。
     nonisolated struct Run: Codable, Equatable, Sendable {
@@ -62,6 +64,9 @@ nonisolated struct RemoteConsoleInfo: Codable, Equatable, Sendable {
         var startedAt: Date?
         /// 等的是哪张权限卡（那条记录里请求的编号）。
         var approval: String?
+        /// 已经不在跑了：`failed`、`stopped`。还在跑为 nil；旧版 Mac 不发这样的。
+        var ended: String? = nil
+        var endedAt: Date? = nil
     }
 
     nonisolated struct Options: Codable, Equatable, Sendable {

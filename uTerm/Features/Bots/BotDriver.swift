@@ -195,6 +195,11 @@ final class BotDriver {
     /// 模型、推理强度、审批方式，和「编辑 bot…」里是同一份。
     var options: AgentdTurnOptions { store.profile(id).map(options(of:)) ?? .init() }
 
+    var modelPlace: AgentModelPlace {
+        let profile = store.profile(id)
+        return AgentModelPlace(tool: profile?.tool ?? .claude, directory: profile?.directory ?? "", inUse: session?.modelPlace.inUse)
+    }
+
     /// 在输入框里换了。从下一轮起生效，包括它自己开始的。
     func choose(_ options: AgentdTurnOptions) {
         store.update(id) { ($0.model, $0.effort, $0.approvalMode) = (options.model, options.effort, options.approvalMode) }
@@ -300,7 +305,7 @@ final class BotDriver {
     }
 
     private func publish(_ task: AgentdTask) {
-        let model = [task.tool.displayName, task.model].compactMap { $0 }.joined(separator: " · ")
+        let model = [task.tool.displayName, task.model.map { host.modelName($0, of: task.tool) }].compactMap { $0 }.joined(separator: " · ")
         hub.note(String(localized: "派出任务「\(task.title)」：\(model)", comment: "Bot 聊天里的系统提示；参数是任务标题、用的工具与模型"),
                  key: "task-\(task.id)")
         guard task.status.isFinished else { return }

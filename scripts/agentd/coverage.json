@@ -53,16 +53,24 @@
       "in": ["AgentdTranscript.swift"],
       "wired": ["id", "text", "toolCall", "type"]
     },
+    "modelDefaultsParams": {
+      "in": ["AgentModelShown.swift"],
+      "wired": ["directory", "model", "nativeSessionId", "provider", "reasoningEffort"]
+    },
+    "modelInUse": {
+      "in": ["AgentdModelInUse.swift"],
+      "wired": ["askedModel", "askedReasoningEffort", "model", "name", "reasoningEffort"]
+    },
     "Model": {
       "in": ["AgentdWire.swift"],
-      "wired": ["id", "isDefault", "name", "reasoningLevels"],
+      "wired": ["id", "name", "reasoningLevels", "resolvedModel"],
       "todo": {
         "description": "选模型时没有说明",
         "serviceTiers": "Codex 的快速档，agentd 也还不收"
       },
       "skip": {
         "contextWindow": "用量里另有",
-        "resolvedModel": "列表里显示名称就够",
+        "isDefault": "实际会用哪个由 model.defaults 说，它看得到用户的设置",
         "minCliVersion": "版本不够时编码工具自己会报错"
       }
     },
@@ -275,7 +283,7 @@
     },
     "sessionParams": {
       "in": ["AgentdSession.swift", "AgentdWire.swift"],
-      "wired": ["approvalMode", "autoRun", "directory", "dispatch", "hostTools", "instructions", "model", "nativeSessionId", "onlyHostMcpServers", "provider", "tag"],
+      "wired": ["approvalMode", "autoRun", "directory", "dispatch", "followSettings", "hostTools", "instructions", "model", "nativeSessionId", "onlyHostMcpServers", "provider", "tag"],
       "skip": {
         "mcpServers": "能在本机起任意进程，不开放",
         "reasoningEffort": "随 turn.send 给",
@@ -284,7 +292,7 @@
     },
     "sessionState": {
       "in": ["AgentdWire.swift"],
-      "wired": ["approvalMode", "auto", "background", "directory", "earlierTurns", "model", "nativeSessionId", "planMode", "provider", "queue", "reasoningEffort", "sessionId", "tag", "task", "turn"],
+      "wired": ["approvalMode", "auto", "background", "directory", "earlierTurns", "followSettings", "inUse", "model", "nativeSessionId", "planMode", "provider", "queue", "reasoningEffort", "sessionId", "tag", "task", "turn"],
       "skip": {
         "mcpServers": "uTerm 不给会话加外部 MCP 服务器",
         "dispatch": "能不能派任务由 App 决定"
@@ -348,13 +356,13 @@
     }
   },
   "events": {
-    "wired": ["approval.expired", "approval.requested", "approval.resolved", "background.updated", "error", "hostTool.expired", "hostTool.requested", "queue.updated", "ready", "session.added", "session.auto", "session.closed", "session.opened", "task.updated", "turn.finished", "turn.retrying", "turn.started", "turn.steered", "turn.updated"]
+    "wired": ["approval.expired", "approval.requested", "approval.resolved", "background.updated", "error", "hostTool.expired", "hostTool.requested", "queue.updated", "ready", "session.added", "session.auto", "session.closed", "session.opened", "task.updated", "turn.finished", "turn.model", "turn.retrying", "turn.started", "turn.steered", "turn.updated"]
   },
   "methods": {
-    "wired": ["approval.defaults", "approval.respond", "attachment.add", "daemon.retire", "hostTool.respond", "models.list", "queue.remove", "session.auto", "session.close", "session.get", "session.list", "session.new", "session.resume", "turn.cancel", "turn.send", "turn.steer"]
+    "wired": ["approval.defaults", "approval.respond", "attachment.add", "daemon.retire", "hostTool.respond", "model.defaults", "models.list", "queue.remove", "session.auto", "session.close", "session.get", "session.list", "session.new", "session.resume", "turn.cancel", "turn.send", "turn.steer"]
   },
   "capabilities": {
-    "wired": ["antigravity", "antigravityTools", "approvalDefaults", "attachments", "autoRun", "hostTools", "queue", "retire", "turnOptions"],
+    "wired": ["antigravity", "antigravityTools", "approvalDefaults", "attachments", "autoRun", "hostTools", "modelInUse", "queue", "retire", "turnOptions"],
     "skip": {
       "background": "没有这项的旧进程不发事件，界面照常，不用先问"
     }

@@ -120,9 +120,9 @@ final class AgentdSessionTests: XCTestCase {
         agentd.send("approval.resolved", data: ["approvalId": "a3", "planMode": false])
         await waitFor("关掉") { !session.options.isPlanning }
 
-        let models = [AgentdModel(json: ["id": "opus", "isDefault": true, "reasoningLevels": [["id": "low"], ["id": "max"]]])!,
+        let models = [AgentdModel(json: ["id": "opus", "resolvedModel": "opus-5", "reasoningLevels": [["id": "low"], ["id": "max"]]])!,
                       AgentdModel(json: ["id": "haiku", "reasoningLevels": [["id": "low"]]])!]
-        XCTAssertEqual(models.efforts(of: nil), ["low", "max"])
+        XCTAssertEqual(models.efforts(of: "opus-5"), ["low", "max"])
         var options = AgentdTurnOptions(model: "opus", effort: "max")
         options.choose("haiku", from: models)
         XCTAssertEqual(options, AgentdTurnOptions(model: "haiku"), "新的模型没有这一档")
@@ -446,13 +446,13 @@ final class AgentdSessionTests: XCTestCase {
         XCTAssertEqual(runs[1].approvalSlot, "chat-approval:\(session.id.uuidString):q")
         XCTAssertEqual(AgentProcessText.overview(runs), "2 个子代理：1 个运行中，1 个等你审批")
         XCTAssertEqual(texts(session).first { $0.contains("Read") }.map { _ in 1 }, 1, "做完的在上面")
-        XCTAssertEqual(feed.backgroundRuns, [], "一轮没结束：不出常驻条")
+        XCTAssertEqual(feed.backgroundRuns, [], "这一轮新开的在过程里，不出常驻条")
         // 给手机看的那一份：等的是哪张卡用请求的编号认。
         let sent = try JSONDecoder().decode([RemoteConsoleInfo.Run].self, from: JSONEncoder().encode(runs.map(RemoteConsoleInfo.Run.init)))
         XCTAssertEqual(sent.map(\.approval), [nil, "q"])
         XCTAssertEqual(sent.map(\.agentRun.status), [.running, .waiting])
         XCTAssertEqual(sent.map { AgentProcessText.state($0.agentRun) }, runs.map(AgentProcessText.state))
-        XCTAssertNil(ConsoleRemote.runs(of: session), "一轮没结束：手机上也不出")
+        XCTAssertNil(ConsoleRemote.runs(of: session), "手机上也不出")
 
         session.answer("q", allow: true)
         finish("completed", parts: [read] + calls + [FakeAgentd.text("都派出去了", id: "t")])
@@ -463,10 +463,12 @@ final class AgentdSessionTests: XCTestCase {
         await waitFor("一个做完") { feed.backgroundRuns.map(\.id) == ["b"] }
         XCTAssertEqual(session.background.first?.duration, 102)
 
-        // 用户接着说：做完的 `agentd` 不再列，这里还留着给上一轮看；没做完的在新的一轮里照样看得到。
+        // 用户接着说：做完的 `agentd` 不再列，这里还留着给上一轮看；没做完的照样在常驻条里。
         await startTurn(session, "接着")
         agentd.send("background.updated", data: ["reset": true, "tasks": [agent("b", "running")]])
-        await waitFor("还在") { feed.liveWork.runs.map(\.id) == ["b"] }
+        await waitFor("开始了") { session.background.count == 2 && session.isBusy }
+        XCTAssertEqual(feed.backgroundRuns.map(\.id), ["b"])
+        XCTAssertEqual(feed.liveWork.runs, [], "同一个只出现在一处")
         XCTAssertEqual(session.run(ofCall: "c-a")?.status, .completed)
         // `agentd` 重启过，没有它了。
         agentd.send("background.updated", data: ["reset": true, "tasks": []])
@@ -490,6 +492,84 @@ final class AgentdSessionTests: XCTestCase {
         host.close(main)
         XCTAssertEqual(host.sessions.map(\.id), [queued.id])
         XCTAssertNil(writers.chat(holding: .init(tool: .claude, sessionID: "abc")))
+    }
+
+    /// 上一轮留下的几个任务：点批准、答问题、发消息都开始新的一轮，常驻条一直在、数量对得上，任务没停过；新开的先在过程里，结束后归过来。
+    func testBackgroundBarStaysThroughNewTurns() async {
+        let session = makeHost().makeSession(tool: .claude, directory: "/tmp")
+        let feed = AgentdSessionFeed(session: session)
+        func run(_ id: String, _ status: String = "running", kind: String = "command", call: String? = nil, _ more: [String: Any] = [:]) -> [String: Any] {
+            ["id": id, "toolCallId": call ?? "c-" + id, "kind": kind, "status": status, "description": "跑 " + id, "startedAt": "2026-12-27T03:00:00Z"].merging(more) { $1 }
+        }
+        func update(_ tasks: [String: Any]...) { agentd.send("background.updated", data: ["tasks": tasks]) }
+        var bar: [String] { feed.backgroundRuns.map(\.id) }
+        var live: [String] { feed.liveWork.runs.map(\.id) }
+        await startTurn(session, "都跑起来")
+        update(run("a"), run("b", kind: "subagent"), run("c"), run("d"))
+        await waitFor("在过程里") { live == ["a", "b", "c", "d"] }
+        XCTAssertEqual(bar, [])
+        finish("completed", parts: [FakeAgentd.text("好")])
+        await waitFor("归到常驻条") { bar == ["a", "b", "c", "d"] }
+        XCTAssertEqual(AgentProcessText.background(feed.backgroundRuns), "后台还有 4 个任务")
+
+        // 一次点批准、一次答问题、一次发消息：交过去的那一刻、那边报开始、结束，条都在。
+        for (turn, prompt) in [("t2", "批准"), ("t3", "选第一个"), ("t4", "接着做")] {
+            XCTAssertTrue(session.send(prompt))
+            XCTAssertEqual(bar, ["a", "b", "c", "d"], "刚交过去就在")
+            await waitFor("收下") { (self.agentd.params("turn.send")?["prompt"] as? String) == prompt }
+            agentd.send("background.updated", turn: turn, data: ["reset": true, "tasks": [run("a"), run("b", kind: "subagent"), run("c"), run("d")]])
+            agentd.send("turn.updated", turn: turn, data: ["parts": [FakeAgentd.text("在做")]])
+            await waitFor("有输出") { session.turns.last?.transcript.items.isEmpty == false }
+            XCTAssertEqual(bar, ["a", "b", "c", "d"])
+            XCTAssertEqual(live, [])
+            XCTAssertNotNil(feed.liveWork.thinkingSince, "留在后台的不算这一轮在做的")
+            if turn != "t4" {
+                finish("completed", turn: turn, parts: [FakeAgentd.text("好")])
+                await waitFor("结束") { session.phase == .idle }
+                XCTAssertEqual(bar, ["a", "b", "c", "d"])
+            }
+        }
+        // 第三轮中间：一个做完、一个失败、一个停了，又新开一个，还唤起了留着的子代理。
+        let call = FakeAgentd.tool(["id": "again", "name": "SendMessage", "status": "completed", "input": ["message": "再看看"]], id: "p-again")
+        agentd.send("turn.updated", turn: "t4", data: ["parts": [call]])
+        update(run("a", "completed"), run("c", "failed", ["summary": "exit 1"]), run("d", "interrupted", ["stopped": true]), run("e"), run("b", kind: "subagent", call: "again"))
+        await waitFor("各归各处") { live == ["b", "e"] }
+        XCTAssertEqual(bar, ["c", "d"], "做完的拿掉，失败、停了的看得到结果")
+        XCTAssertEqual(feed.backgroundRuns.map(AgentProcessText.state), ["exit 1", "已停止"])
+        XCTAssertEqual(AgentProcessText.background(feed.backgroundRuns), "2 个后台任务没有完成")
+        // 手机上看到的是同一份。
+        let sent = try? JSONDecoder().decode([RemoteConsoleInfo.Run].self, from: JSONEncoder().encode(ConsoleRemote.runs(of: session)))
+        XCTAssertEqual(sent?.map(\.agentRun.status), [.failed, .interrupted])
+        finish("completed", turn: "t4", parts: [call])
+        await waitFor("都归过来") { bar == ["b", "c", "d", "e"] }
+        XCTAssertEqual(AgentProcessText.background(feed.backgroundRuns), "后台还有 2 个任务，2 个没有完成")
+
+        // 它自己接着做的一轮（后台的做完了）：失败的还留着；用户再说话才算看过。
+        agentd.send("turn.started", turn: "t5", data: ["prompt": "", "origin": "background"])
+        await waitFor("自己开始") { session.isBusy }
+        XCTAssertEqual(bar, ["b", "c", "d", "e"])
+        finish("completed", turn: "t5")
+        await waitFor("结束") { session.phase == .idle }
+        await startTurn(session, "知道了")
+        XCTAssertEqual(bar, ["b", "e"])
+    }
+
+    /// App 重开、`agentd` 没了：分得清哪些是这一轮的，断了的写明中断，不当成还在跑。
+    func testBackgroundBarAfterReconnecting() async {
+        func run(_ id: String, _ at: String) -> [String: Any] { ["id": id, "toolCallId": "c-" + id, "kind": "command", "status": "running", "startedAt": at] }
+        agentd.states = [FakeAgentd.state("s1", ["nativeSessionId": "n", "background": [run("old", "2026-12-27T03:00:00Z"), run("new", "2026-12-27T03:02:00Z")],
+                                                "turn": ["turnId": "t1", "prompt": "做", "status": "running", "startedAt": "2026-12-27T03:01:00Z"]])]
+        let host = makeHost()
+        await host.start()
+        let session = host.sessions[0], feed = AgentdSessionFeed(session: session)
+        XCTAssertEqual(feed.backgroundRuns.map(\.id), ["old"])
+        XCTAssertEqual(feed.liveWork.runs.map(\.id), ["new"])
+        agentd.states = []
+        agentd.disconnect()
+        await waitFor("断开") { !host.isConnected }
+        await host.reconnect()
+        XCTAssertEqual(feed.backgroundRuns.map(\.status), [.interrupted, .interrupted])
+        XCTAssertEqual(AgentProcessText.background(feed.backgroundRuns), "2 个后台任务没有完成")
     }
 
     func testModelsAreReadOnce() async {

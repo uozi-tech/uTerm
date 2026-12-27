@@ -13,9 +13,10 @@ struct ConsoleChatView: View {
     var directory: String? = nil
     /// 回形针右边的模型、审批方式（`AgentTurnMenus`）。
     var menus: AnyView? = nil
-    /// 一轮结束了还在后台的（`AgentBackgroundBar`），在输入框上面。
+    /// 还在后台的（`AgentBackgroundBar`），在输入框上面。
     var background: [AgentRun] = []
     var backgroundState = AgentProcessState()
+    var updateWaits = false
     var runActions = AgentRunActions()
     /// 画廊 / 测试用：一出来输入框里就带着这些待发的附件。App 里恒为空。
     var catalogPendingFiles: [URL] = []
@@ -38,7 +39,7 @@ struct ConsoleChatView: View {
         VStack(spacing: 0) {
             banner
             ConsoleTranscript(hub: hub, directory: directory, chatFeed: chatFeed, chatControl: chatControl, jumpsTo: $jumpsTo)
-            AgentBackgroundBar(runs: background, state: backgroundState)
+            AgentBackgroundBar(runs: background, state: backgroundState, updateWaits: updateWaits)
                 .environment(\.agentRunActions, AgentRunActions(record: runActions.record) { slot in
                     if case .approval(_, let id) = AgentdSessionFeed.Slot(id: slot) { jumpsTo = id }
                 })

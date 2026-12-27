@@ -778,6 +778,7 @@
 				Core/Remote/RemoteVouch.swift,
 				Core/Remote/WorkActivity.swift,
 				Core/TestHostEnvironment.swift,
+				Features/AgentSession/AgentdModelInUse.swift,
 				Features/Console/ConsoleChatLog.swift,
 				Features/Console/ConsoleWire.swift,
 				Features/Remote/Agent/RemoteForwardedSessions.swift,

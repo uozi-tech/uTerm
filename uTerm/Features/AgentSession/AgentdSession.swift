@@ -79,12 +79,18 @@ final class AgentdSession: Identifiable {
     @ObservationIgnored private var bot: AgentdBotSession?
     /// 子代理、后台命令，按出现的先后：一轮结束后还在跑的也在。做完的留着，之前那几轮还要看。
     private(set) var background: [AgentRun] = []
+    /// 归常驻条管的：现在这一轮开始之前就在跑的、一轮结束时还在跑的，直到用户再说话（`backgroundRuns`）。
+    private var carriedRuns: Set<String> = []
     /// 总览里的那一行。
     let digest = AgentSessionDigest()
     /// 派出它的那次调用 → 是哪个。重新唤起的子代理有好几次。
     private var runIDs: [String: String] = [:]
     /// 没人说话时会不会自己接着做；这种工具没有、`agentd` 旧为 nil。
     private(set) var auto: AgentdAuto?
+    /// 上一轮实际用的模型和强度，编码工具自己报的；没跑过、`agentd` 旧为 nil。
+    private(set) var modelInUse: AgentdModelInUse?
+    /// 没选模型时跟着编码工具的设置走。从记录接着聊的先沿用那个会话自己的，选过又取消了才跟着设置。
+    private(set) var followsSettings = true
     /// 用户自己选过审批方式：不再拿缺省的盖掉。
     @ObservationIgnored var hasChosenApproval = false
 
@@ -107,6 +113,7 @@ final class AgentdSession: Identifiable {
         self.paging = paging
         self.bot = bot
         botID = bot?.botID
+        followsSettings = resuming == nil || bot != nil
         reachedStart = paging == nil
     }
 
@@ -272,6 +279,7 @@ final class AgentdSession: Identifiable {
                                      "approvalMode": options.approvalMode.rawValue, "dispatch": tool.takesTools(client.capabilities)]
         if let model = options.model { params["model"] = model }
         if let nativeSessionID { params["nativeSessionId"] = nativeSessionID }
+        if nativeSessionID != nil, followsSettings, client.capabilities.contains(AgentdWire.modelInUseCapability) { params["followSettings"] = true }
         if ignoresSuspectedUse { params[AgentSessionUse.ignoresSuspicion] = true }
         if let bot { params.merge(bot.parameters(for: tool, capabilities: client.capabilities)) { $1 } }
         let session = try await client.request(nativeSessionID == nil ? "session.new" : "session.resume", params).sessionID
@@ -329,6 +337,7 @@ final class AgentdSession: Identifiable {
         if queues, task == nil { params["queue"] = true }
         if !sent.isEmpty { params["attachments"] = sent.map(\.id) }
         try await client.request("turn.send", params)
+        if options.model != nil { followsSettings = true }
         return sent
     }
 
@@ -399,7 +408,16 @@ final class AgentdSession: Identifiable {
         options = state.options
         apply(state.task)
         auto = state.auto
+        modelInUse = state.modelInUse
+        followsSettings = state.followsSettings || state.options.model != nil || botID != nil
         note(state.background, isComplete: true)
+        if let started = state.turn?.startedAt, state.turn?.result == nil {
+            // 两个时间都是那边的，能直接比。
+            carriedRuns = Set(state.background.filter { ($0.startedAt ?? .distantPast) < started }.map(\.id)
+                + tasks.compactMap(\.task).filter { ($0.createdAt ?? .distantPast) < started }.map(\.id))
+        } else {
+            carriedRuns = Set(state.background.map(\.id))
+        }
         if let native = state.nativeSessionID, nativeSessionID != native { nativeSessionID = native }
         if let nativeSessionID { _ = host?.writers.claim(.init(tool: tool, sessionID: nativeSessionID.lowercased()), for: id) }
         approvals = state.turn?.approvals ?? []
@@ -469,12 +487,15 @@ final class AgentdSession: Identifiable {
             // 连上那一刻接回来的就是这一轮。
             guard turns.last?.remoteID != message.turnID else { return }
             if task != nil { queued = [] }
+            carryRuns(isUserTurn: origin == nil)
             turns.append(Turn(id: message.turnID, prompt: prompt, files: files, origin: origin, remoteID: message.turnID, startedAt: startedAt ?? Date()))
             phase = .running
         case .autoChanged(let auto):
             self.auto = auto
         case .backgroundChanged(let runs, let isComplete):
             note(runs, isComplete: isComplete)
+        case .modelChanged(let model):
+            modelInUse = model
         case .queueChanged(let messages):
             queued = messages
         case .steered(let message):
@@ -538,6 +559,9 @@ final class AgentdSession: Identifiable {
         // 排着的只在它的内存里：放回输入框，不自己发。附件也没了，写着文件名。
         if !queued.isEmpty { draft = ([draft] + queued.map(\.prompt)).filter { !$0.isEmpty }.joined(separator: "\n\n") }
         queued = []
+        carryRuns(isUserTurn: false)
+        // 后台的活和它一起没了：留在常驻条里写明中断，不当成还在跑。
+        for index in background.indices where background[index].status.isActive { background[index].status = .interrupted }
         if let last = turns.indices.last, !turns[last].isFinished {
             turns[last].isFinished = true
             turns[last].retry = nil
@@ -553,6 +577,7 @@ final class AgentdSession: Identifiable {
 
     private func appendTurn(_ prompt: String) {
         nextTurn += 1
+        carryRuns(isUserTurn: true)
         turns.append(Turn(id: "turn-\(nextTurn)", prompt: prompt, startedAt: Date()))
     }
 
@@ -565,7 +590,30 @@ final class AgentdSession: Identifiable {
         turns[last].finishedAt = turns[last].finishedAt ?? Date()
         approvals = []
         hostCalls = []
+        carryRuns(isUserTurn: false)
         phase = .idle
+    }
+
+    // MARK: 常驻条
+
+    /// 还在后台的子代理、后台命令、派出的任务。一直都在：开始了新的一轮，之前留下的也还在这里，这一轮新开的在过程里
+    /// （`AgentdSessionFeed.liveWork`），结束后再归过来，同一个只出现在一处。做完的拿掉，停了、失败的留到用户再说话，好看到结果。
+    var backgroundRuns: [AgentRun] { runs(inTurn: false).filter { $0.status.isActive || $0.status != .completed && carriedRuns.contains($0.id) } }
+
+    /// 这一轮里新开的、还在跑的。
+    var turnRuns: [AgentRun] { isBusy ? runs(inTurn: true).filter(\.status.isActive) : [] }
+
+    private func runs(inTurn: Bool) -> [AgentRun] {
+        // 又被唤起的子代理编号不变，派它的调用是这一轮的。
+        let calls = isBusy ? turns.last?.transcript.callIDs ?? [] : []
+        func isInTurn(_ run: AgentRun) -> Bool { isBusy && (!carriedRuns.contains(run.id) || run.toolCallID.map(calls.contains) == true) }
+        return (background.map(waiting) + tasks.compactMap(AgentRun.init)).filter { isInTurn($0) == inTurn }
+    }
+
+    /// 用户说话：之前停了、失败的看过了，不再列。它自己开始的一轮、一轮结束：都接着留。
+    private func carryRuns(isUserTurn: Bool) {
+        let active = Set(background.filter(\.status.isActive).map(\.id) + tasks.compactMap(\.task).filter { !$0.status.isFinished }.map(\.id))
+        carriedRuns = isUserTurn ? active : carriedRuns.union(active)
     }
 
     private func note(for result: AgentdTurnResult) -> AgentTranscriptStatusLine? {

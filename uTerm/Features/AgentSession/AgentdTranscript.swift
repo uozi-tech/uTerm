@@ -7,6 +7,8 @@ nonisolated struct AgentdTranscript: Equatable, Sendable {
     var toolTargets: [String: String] = [:]
     /// 每一段写完时已经有几个条目：不是每一段都画出来，插进来的话靠它找位置。
     var ends: [String: Int] = [:]
+    /// 主对话里每一次工具调用的编号。
+    var callIDs: Set<String> = []
     /// 有一份写好的计划（Codex 的计划模式）。
     var hasPlan = false
     /// 上下文用了多少、窗口多大；还不知道窗口为 nil。
@@ -75,6 +77,7 @@ nonisolated struct AgentdTranscript: Equatable, Sendable {
                    (call["subagent"] as? [String: Any])?["background"] as? Bool == true {
                     continue // 更早的一轮派出的子代理报进度：它在派出它的那次调用上。
                 }
+                if let callID = call["id"] as? String { callIDs.insert(callID) }
                 if let kind = Self.item(for: call, id: id, target: target, run: run) {
                     items.append(Self.timed(AgentTranscriptItem(id: id, kind: kind), by: call))
                 }

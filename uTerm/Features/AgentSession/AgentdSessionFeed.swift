@@ -115,11 +115,10 @@ final class AgentdSessionFeed: AgentTranscriptChatFeed {
                 work.steps.append(.init(item: item, approvalSlot: approval.map { Slot.approval(session: session.id, id: $0.id).id }))
             }
         }
-        // 更早的一轮派出、还没做完的。
+        // 这一轮放到后台的命令、又唤起的子代理：派它们的调用已经算做完了。更早留下的在常驻条里。
         let listed = Set(work.runs.map(\.id))
-        work.runs += (session.background.filter { $0.kind == .subagent && $0.status.isActive }.map(session.waiting)
-            + session.tasks.filter { $0.task?.status.isFinished == false }.compactMap(AgentRun.init)).filter { !listed.contains($0.id) }
-        if work.steps.isEmpty, !work.runs.contains(where: { $0.status == .running }), session.approvals.isEmpty {
+        work.runs += session.turnRuns.filter { !listed.contains($0.id) }
+        if work.steps.isEmpty, !work.runs.contains(where: { $0.status == .running && $0.kind != .command }), session.approvals.isEmpty {
             work.thinkingSince = made.compactMap { $0.endedAt ?? $0.timestamp }.max() ?? turn.startedAt ?? Date()
         }
         return work
@@ -256,14 +255,8 @@ extension AgentdSession.Turn {
 }
 
 extension AgentdSession {
-    /// 一轮结束了还在后台的：子代理、后台命令、派出的任务。
-    var backgroundRuns: [AgentRun] {
-        guard !isBusy else { return [] }
-        return background.filter(\.status.isActive).map(waiting) + tasks.filter { $0.task?.status.isFinished == false }.compactMap(AgentRun.init)
-    }
-
     /// 子代理停下来等批准了，就写它在等什么。
-    fileprivate func waiting(_ run: AgentRun) -> AgentRun {
+    func waiting(_ run: AgentRun) -> AgentRun {
         guard run.status.isActive, let approval = approvals.first(where: { $0.subagentID == run.id }) else { return run }
         var run = run
         run.status = .waiting
@@ -305,10 +298,12 @@ extension RemoteConsoleInfo.Run {
         var approval: String?
         if case .approval(_, let id)? = run.approvalSlot.flatMap(AgentdSessionFeed.Slot.init(id:)) { approval = id }
         self.init(id: run.id, name: String(run.name.prefix(200)), step: String(run.step.prefix(200)), isWaiting: run.status == .waiting,
-                  startedAt: run.startedAt, approval: approval)
+                  startedAt: run.startedAt, approval: approval, ended: run.status == .failed ? "failed" : run.status == .interrupted ? "stopped" : nil,
+                  endedAt: run.status.isActive ? nil : run.completedAt)
     }
 
     var agentRun: AgentRun {
-        AgentRun(id: id, name: name, status: isWaiting ? .waiting : .running, step: step, startedAt: startedAt, approvalSlot: approval)
+        AgentRun(id: id, name: name, status: ended == "failed" ? .failed : ended != nil ? .interrupted : isWaiting ? .waiting : .running,
+                 step: step, startedAt: startedAt, completedAt: endedAt, approvalSlot: approval)
     }
 }

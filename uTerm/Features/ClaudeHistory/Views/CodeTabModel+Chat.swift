@@ -145,6 +145,19 @@ extension CodeTabModel {
 
     func models(for tool: AgentHistoryTool) -> [AgentdModel] { agentd?.models[tool] ?? [] }
 
+    var updateWaits: Bool { agentd?.isUpdateWaiting ?? false }
+
+    /// 模型按钮写什么（`AgentModelShown`）。
+    func shownModel(_ options: AgentdTurnOptions, at place: AgentModelPlace) -> AgentModelShown {
+        agentd?.shownModel(options, at: place) ?? AgentModelShown(options, at: place, models: [], answers: [place.query(options): .unavailable])
+    }
+
+    func askModel(_ options: AgentdTurnOptions, at place: AgentModelPlace, connects: Bool = false) async {
+        await agentd?.askModel(options, at: place, connects: connects)
+    }
+
+    var canAskModel: Bool { agentd?.canAskModel == true }
+
     var takesTurnOptions: Bool { agentd?.takesTurnOptions == true }
 
     func loadModels(for tool: AgentHistoryTool) async { await agentd?.loadModels(for: tool) }

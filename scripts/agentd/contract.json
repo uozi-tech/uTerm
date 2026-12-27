@@ -1,6 +1,6 @@
 {
   "protocolVersion": 1,
-  "build": 10,
+  "build": 11,
   "capabilities": [
     "antigravity",
     "antigravityTools",
@@ -9,6 +9,7 @@
     "autoRun",
     "background",
     "hostTools",
+    "modelInUse",
     "queue",
     "retire",
     "turnOptions"
@@ -19,6 +20,7 @@
     "attachment.add": "attachmentParams",
     "daemon.retire": "",
     "hostTool.respond": "hostAnswer",
+    "model.defaults": "modelDefaultsParams",
     "models.list": "sessionParams",
     "queue.remove": "turnParams",
     "session.auto": "autoParams",
@@ -34,6 +36,7 @@
   "replies": {
     "approval.defaults": "approvalDefault",
     "attachment.add": "attachment",
+    "model.defaults": "modelInUse",
     "models.list": "modelsReply",
     "session.get": "sessionState",
     "session.list": "sessionsReply",
@@ -55,6 +58,7 @@
     "session.opened": "sessionOpened",
     "task.updated": "task",
     "turn.finished": "turnResult",
+    "turn.model": "modelInUse",
     "turn.retrying": "turnRetry",
     "turn.started": "turnStarted",
     "turn.steered": "userMessage",
@@ -366,6 +370,20 @@
       "turnId": "string",
       "type": "string"
     },
+    "modelDefaultsParams": {
+      "directory": "string",
+      "model": "string",
+      "nativeSessionId": "string",
+      "provider": "string",
+      "reasoningEffort": "string"
+    },
+    "modelInUse": {
+      "askedModel": "string",
+      "askedReasoningEffort": "string",
+      "model": "string",
+      "name": "string",
+      "reasoningEffort": "string"
+    },
     "modelsReply": {
       "models": "[]Model"
     },
@@ -388,6 +406,7 @@
       "autoRun": "bool",
       "directory": "string",
       "dispatch": "bool",
+      "followSettings": "bool",
       "hostTools": "hostTools",
       "instructions": "string",
       "mcpServers": "[]BotMCPServerConfig",
@@ -406,6 +425,8 @@
       "directory": "string",
       "dispatch": "bool",
       "earlierTurns": "[]turnState",
+      "followSettings": "bool",
+      "inUse": "modelInUse",
       "mcpServers": "[]string",
       "model": "string",
       "nativeSessionId": "string",

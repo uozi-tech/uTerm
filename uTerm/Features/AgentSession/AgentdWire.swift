@@ -20,6 +20,8 @@ nonisolated enum AgentdWire {
     static let autoRunCapability = "autoRun"
     /// 说得出编码工具在终端里默认用哪种审批方式。
     static let approvalDefaultsCapability = "approvalDefaults"
+    /// 说得出实际用哪个模型、什么强度（`model.defaults`、`turn.model`、`inUse`、`followSettings`）。
+    static let modelInUseCapability = "modelInUse"
     /// 一行最多多大。快照带着整轮的工具输出。
     static let maxLineBytes = 64 * 1024 * 1024
 
@@ -72,6 +74,8 @@ nonisolated enum AgentdWire {
         case updated(AgentdTranscript)
         /// 编码工具出错了，自己会再试；下一次 `updated` 或这一轮结束就算过去了。
         case retrying(AgentdRetry)
+        /// 编码工具报了这一轮实际用的模型，或者中途换了。
+        case modelChanged(AgentdModelInUse)
         case approvalRequested(AgentdApproval)
         /// 审批没了：失效，或者别的连接答了。
         case approvalGone(id: String, endsPlan: Bool)
@@ -98,6 +102,8 @@ nonisolated enum AgentdWire {
         var attachment: AgentdAttachment?
         /// `approval.defaults`。
         var approvalMode: AgentdApprovalMode?
+        /// `model.defaults`。
+        var model: AgentdModelInUse?
     }
 
     /// 一条请求（不带换行）。
@@ -141,6 +147,7 @@ nonisolated enum AgentdWire {
                 reply.startedSessions = data["startedSessions"] as? [String] ?? []
                 reply.attachment = AgentdAttachment(json: data)
                 reply.approvalMode = (data["approvalMode"] as? String).flatMap(AgentdApprovalMode.init(rawValue:))
+                reply.model = AgentdModelInUse(json: data)
                 return .response(requestID: requestID, reply)
             case "error":
                 return .rejected(requestID: requestID, code: data["code"] as? String ?? "",
@@ -170,6 +177,8 @@ nonisolated enum AgentdWire {
                 return .updated(AgentdTranscript(json: data))
             case "turn.retrying":
                 return .retrying(AgentdRetry(json: data))
+            case "turn.model":
+                return AgentdModelInUse(json: data).map(Event.modelChanged)
             case "approval.requested":
                 return AgentdApproval(json: data).map(Event.approvalRequested)
             case "approval.expired", "approval.resolved":
@@ -221,6 +230,8 @@ nonisolated struct AgentdSessionState: Equatable, Sendable {
     var auto: AgentdAuto?
     /// 子代理、后台命令。
     var background: [AgentRun] = []
+    var modelInUse: AgentdModelInUse?
+    var followsSettings: Bool
 
     init?(json: [String: Any]) {
         guard let id = json["sessionId"] as? String, let directory = json["directory"] as? String,
@@ -238,6 +249,8 @@ nonisolated struct AgentdSessionState: Equatable, Sendable {
         queue = AgentdUserMessage.list(json["queue"])
         auto = AgentdAuto(json: json["auto"] as? [String: Any])
         background = (json["background"] as? [[String: Any]] ?? []).compactMap(AgentRun.init(background:))
+        modelInUse = (json["inUse"] as? [String: Any]).flatMap(AgentdModelInUse.init(json:))
+        followsSettings = json["followSettings"] as? Bool ?? false
         turn = (json["turn"] as? [String: Any]).flatMap(Turn.init(json:))
         earlierTurns = (json["earlierTurns"] as? [[String: Any]] ?? []).compactMap(Turn.init(json:))
     }
@@ -406,38 +419,42 @@ nonisolated struct AgentdModel: Equatable, Sendable, Identifiable {
     var name: String
     /// 能选的推理强度，由低到高。空 = 这个模型不能选。
     var efforts: [String] = []
-    /// 编码工具说这是它的默认模型。
-    var isDefault = false
+    /// 别名（`opus`）此刻指的是哪个。
+    var resolvedID: String?
 
     init?(json: [String: Any]) {
         guard let id = json["id"] as? String, !id.isEmpty else { return nil }
         self.id = id
         efforts = (json["reasoningLevels"] as? [[String: Any]] ?? []).compactMap { $0["id"] as? String }
-        isDefault = json["isDefault"] as? Bool ?? false
+        resolvedID = (json["resolvedModel"] as? String).flatMap { $0.isEmpty ? nil : $0 }
         name = (json["name"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? id
     }
 }
 
 extension [AgentdModel] {
-    /// 选了这个模型时能选的推理强度；nil = 默认模型，编码工具没说是哪个就不能选。
-    nonisolated func efforts(of model: String?) -> [String] {
-        first { model == nil ? $0.isDefault : $0.id == model }?.efforts ?? []
+    /// 列表里的哪一个：先按编号，再按别名指的那个。
+    nonisolated func model(_ id: String?) -> AgentdModel? {
+        guard let id else { return nil }
+        return first { $0.id == id } ?? first { $0.resolvedID == id }
     }
+
+    /// 用这个模型时能选的推理强度；不知道是哪个就不能选。
+    nonisolated func efforts(of model: String?) -> [String] { self.model(model)?.efforts ?? [] }
 }
 
 /// 一轮怎么跑，在输入框下面选；改了从下一句起生效。
 nonisolated struct AgentdTurnOptions: Equatable, Sendable {
-    /// nil = 编码工具自己的缺省。
+    /// nil = 没选，由编码工具定（`AgentModelShown` 写出实际是哪个）。
     var model: String?
     var effort: String?
     var approvalMode = AgentdApprovalMode.ask
     /// 计划模式：只查看、写计划，用户同意了才动手。
     var isPlanning = false
 
-    /// 换模型：新的那个没有的强度回到默认。
-    mutating func choose(_ model: String?, from models: [AgentdModel]) {
+    /// 换模型：新的那个没有的强度不再留着。`following`：取消选择之后实际用的那个。
+    mutating func choose(_ model: String?, from models: [AgentdModel], following: String? = nil) {
         self.model = model
-        if let effort, !models.efforts(of: model).contains(effort) { self.effort = nil }
+        if let effort, !models.efforts(of: model ?? following).contains(effort) { self.effort = nil }
     }
 
     /// `turn.send` 的参数。旧的一份不认强度和计划模式（`turnOptionsCapability`）。

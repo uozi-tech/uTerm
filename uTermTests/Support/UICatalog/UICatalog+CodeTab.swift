@@ -66,6 +66,12 @@ extension UICatalog {
                 let s = try stage.session()
                 return UICatalogRender(s.wrap(ProcessSample().padding(12).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top).background(UD.bg)))
             },
+            // 模型按钮：没选、选了、实际用的不一样、不分强度、问不到，和两份菜单；窄的时候强度还看得到。
+            UICatalogEntry("Code 窗口/模型和强度", source: "uTerm/Features/AgentSession/Views/AgentTurnMenus.swift", symbol: "AgentTurnModelMenu", size: CGSize(width: 620, height: 760)) { stage in
+                let s = try stage.session()
+                let sample = await ModelSample.make()
+                return UICatalogRender(s.wrap(sample.padding(20).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top).background(UD.bg)))
+            },
             // 审批卡：能放行一个会话的、规则很长的、能写意见退回的计划；在重试的那一行。
             UICatalogEntry("Code 窗口/本机_会话_审批", source: chat, symbol: "AgentApprovalCard", size: CGSize(width: 620, height: 860)) { stage in
                 let s = try stage.session()
@@ -652,6 +658,61 @@ private struct OverviewSample: View {
     }
 }
 
+private struct ModelSample: View {
+    let code: CodeTabModel
+    let host: AgentdHost
+    let agentd: FakeAgentd
+
+    static func make() async -> ModelSample {
+        let agentd = FakeAgentd()
+        agentd.capabilities += [AgentdWire.modelInUseCapability, AgentdWire.turnOptionsCapability]
+        let efforts = ["low", "medium", "high", "xhigh", "max"].map { ["id": $0] }
+        agentd.models = [["id": "claude-opus-5-6", "name": "Opus 5.6", "reasoningLevels": efforts], ["id": "claude-sonnet-5-6", "name": "Sonnet 5.6", "reasoningLevels": efforts],
+                         ["id": "claude-haiku-4-5", "name": "Haiku 4.5"]]
+        agentd.modelDefault = { params in
+            if params["directory"] as? String == "/unknown" { return nil }
+            if params["model"] as? String == "claude-haiku-4-5" { return ["model": "claude-haiku-4-5"] }
+            return ["model": params["model"] ?? "claude-opus-5-6", "reasoningEffort": params["reasoningEffort"] ?? "high"]
+        }
+        let host = AgentdHost(writers: AgentSessionWriters(), retryDelays: [], connect: { try agentd.connect() })
+        let code = CodeTabModel(hostName: "Mac", directory: nil)
+        code.chatHost = CodeTabChatHost(isAvailable: { true }, host: host, use: { _ in .free })
+        await host.start()
+        await host.loadModels(for: .claude)
+        for place in [Self.place(), Self.place("/unknown")] {
+            for options in Self.options { await host.askModel(options, at: place) }
+        }
+        return ModelSample(code: code, host: host, agentd: agentd)
+    }
+
+    private static let options = [AgentdTurnOptions(approvalMode: .ai), AgentdTurnOptions(model: "claude-sonnet-5-6", effort: "max"), AgentdTurnOptions(model: "claude-haiku-4-5", approvalMode: .fullAccess)]
+    private static func place(_ directory: String = "/srv/shop", inUse: AgentdModelInUse? = nil) -> AgentModelPlace {
+        AgentModelPlace(tool: .claude, directory: directory, inUse: inUse)
+    }
+
+    var body: some View {
+        let replaced = AgentdModelInUse(model: "claude-sonnet-5-6", effort: "medium", askedModel: "claude-opus-5-6", askedEffort: "high")
+        HStack(alignment: .top, spacing: 20) {
+            VStack(alignment: .leading, spacing: 10) {
+                ForEach(0..<3, id: \.self) { menus(Self.place(), Self.options[$0]) }
+                menus(Self.place(inUse: replaced), Self.options[0])
+                menus(Self.place("/unknown"), Self.options[0])
+                Divider()
+                ForEach([230, 170, 130] as [CGFloat], id: \.self) { menus(Self.place(), Self.options[1]).frame(width: $0, alignment: .leading).border(UD.border) }
+            }
+            .frame(width: 290, alignment: .leading)
+            VStack(alignment: .leading, spacing: 12) {
+                AgentTurnModelMenu(place: Self.place(), code: code, options: .constant(Self.options[0]))
+                AgentTurnModelMenu(place: Self.place(), code: code, options: .constant(Self.options[1]))
+            }
+        }
+    }
+
+    private func menus(_ place: AgentModelPlace, _ options: AgentdTurnOptions) -> some View {
+        AgentTurnMenus(place: place, code: code, options: .constant(options))
+    }
+}
+
 private struct ApprovalSample: View {
     private static let command = "docker compose -f deploy/compose.staging.yml run --rm api go test ./internal/... -run TestLogin -count=1 -v 2>&1 | tail -n 200"
 
@@ -718,6 +779,7 @@ private struct ProcessSample: View {
         VStack(alignment: .leading, spacing: 16) {
             AgentProcessSteps(items: Self.items, state: state)
             AgentBackgroundBar(runs: Array(Self.runs.prefix(2)), state: AgentProcessState())
+            AgentBackgroundBar(runs: [0, 3, 4].map { Self.runs[$0] }, state: AgentProcessState(), updateWaits: true)
         }
         .environment(\.agentRunActions, AgentRunActions(record: { $0.id == "g0" ? {} : nil }))
     }

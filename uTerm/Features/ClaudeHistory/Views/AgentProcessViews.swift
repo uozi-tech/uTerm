@@ -392,11 +392,12 @@ struct AgentLiveRows: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            if work.runs.count > 1 {
+            let commands = work.runs.filter { $0.kind == .command }, agents = work.runs.filter { $0.kind != .command }
+            if agents.count > 1 {
                 let isClosed = state.isClosed("runs")
                 Button { state.toggleClosed("runs") } label: {
                     HStack(spacing: 6) {
-                        Text(verbatim: AgentProcessText.overview(work.runs)).foregroundStyle(UD.text2).lineLimit(1)
+                        Text(verbatim: AgentProcessText.overview(agents)).foregroundStyle(UD.text2).lineLimit(1)
                         Image(systemName: isClosed ? "chevron.forward" : "chevron.down").font(.system(size: 8.5, weight: .semibold)).foregroundStyle(UD.text3)
                         Spacer(minLength: 0)
                     }
@@ -404,10 +405,11 @@ struct AgentLiveRows: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityValue(Text(isClosed ? "已收起" : "已展开"))
-                if !isClosed { AgentIndented { rows } }
+                if !isClosed { AgentIndented { rows(agents) } }
             } else {
-                rows
+                rows(agents)
             }
+            rows(commands)
             ForEach(work.steps) { step in
                 if case .toolCall(let call) = step.item.kind {
                     let shown = AgentToolPresentation(call)
@@ -425,16 +427,18 @@ struct AgentLiveRows: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    private var rows: some View {
-        ForEach(work.runs) { AgentRunRow(run: $0, height: style.stepHeight, state: state) }
+    private func rows(_ runs: [AgentRun]) -> some View {
+        ForEach(runs) { AgentRunRow(run: $0, height: style.stepHeight, state: state) }
     }
 }
 
-/// 贴在输入框上面：一轮结束了，后台还有子代理、命令或任务在跑。只列出来、带过去，审批仍在审批卡上。
+/// 贴在输入框上面：后台还有子代理、命令或任务在跑，新的一轮进行时也在（`AgentdSession.backgroundRuns`）。只列出来、带过去，审批仍在审批卡上。
 /// 独立的一块：不要它时去掉用它的那一行就行。
 struct AgentBackgroundBar: View {
     let runs: [AgentRun]
     let state: AgentProcessState
+    /// 新版的执行程序等着这些做完（`AgentdHost.isUpdateWaiting`）。
+    var updateWaits = false
 
     var body: some View {
         if !runs.isEmpty {
@@ -442,7 +446,8 @@ struct AgentBackgroundBar: View {
             VStack(alignment: .leading, spacing: 0) {
                 Button { state.toggleClosed("bar") } label: {
                     HStack(spacing: 7) {
-                        AgentStatusIcon(status: runs.contains { $0.status == .running } ? .running : .waiting)
+                        AgentStatusIcon(status: ([.running, .waiting] as [AgentRun.Status]).first { status in runs.contains { $0.status == status } }
+                            ?? runs.last?.status ?? .running)
                         Text(verbatim: AgentProcessText.background(runs)).foregroundStyle(UD.text).lineLimit(1)
                         Spacer(minLength: 8)
                         Image(systemName: isClosed ? "chevron.up" : "chevron.down").font(.system(size: 9, weight: .semibold)).foregroundStyle(UD.text3)
@@ -460,6 +465,11 @@ struct AgentBackgroundBar: View {
                     .frame(maxHeight: 220)
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.bottom, 4)
+                }
+                if updateWaits, runs.contains(where: \.status.isActive) {
+                    Text("等后台任务完成后更新", comment: "后台任务条下面：App 更新过，执行程序等这些任务做完再换成新版本")
+                        .font(style.font(11)).foregroundStyle(UD.text3)
+                        .padding(.bottom, 8)
                 }
             }
             .padding(.horizontal, 12)

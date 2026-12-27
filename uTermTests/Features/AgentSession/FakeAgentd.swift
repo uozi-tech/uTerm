@@ -48,6 +48,8 @@ final class FakeAgentd {
     var models: [[String: Any]] = []
     /// `approval.defaults` 怎么答；nil = 说不出来。
     var approvalDefault: String?
+    /// `model.defaults` 怎么答；nil = 问不到。
+    var modelDefault: (([String: Any]) -> [String: Any]?)?
     private var opened = 0
     /// 收到的附件：编号 → 内容、名字。
     private(set) var files: [String: Data] = [:]
@@ -74,6 +76,10 @@ final class FakeAgentd {
             send("response", requestID: id, data: ["models": models])
         case "approval.defaults":
             send("response", requestID: id, data: ["approvalMode": approvalDefault ?? "", "source": approvalDefault == nil ? "unknown" : "builtin"])
+        case "model.defaults":
+            if let answer = modelDefault?(params) { send("response", requestID: id, data: answer) } else {
+                send("error", requestID: id, data: ["code": "model_unavailable", "message": "no answer"])
+            }
         case "session.new", "session.resume":
             opened += 1
             send("response", session: "s\(opened)", requestID: id)

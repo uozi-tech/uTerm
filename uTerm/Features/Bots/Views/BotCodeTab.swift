@@ -220,10 +220,10 @@ struct BotDetailView: View {
     private func chat(_ driver: BotDriver) -> some View {
         let feed = driver.session.map { feeds.feed(for: $0) }
         return ConsoleChatView(hub: driver.hub, isStopped: state == .stopped, directory: profile.directory, menus: AnyView(
-            AgentTurnMenus(tool: profile.tool, code: code, options: Binding { driver.options } set: { driver.choose($0) },
+            AgentTurnMenus(place: driver.modelPlace, code: code, options: Binding { driver.options } set: { driver.choose($0) },
                            offersPlan: false, isBusy: driver.isWorking, originalApproval: driver.originalApproval,
                            onApproval: { _ in driver.settledApproval() })),
-                               background: feed?.backgroundRuns ?? [], backgroundState: feed?.process ?? AgentProcessState(),
+                               background: feed?.backgroundRuns ?? [], backgroundState: feed?.process ?? AgentProcessState(), updateWaits: code.updateWaits,
                                runActions: driver.session.map { session in
                                    record.actions(for: session, history: code.history, control: nil) { [weak code] in code?.selectChat($0.id) }
                                } ?? AgentRunActions())
@@ -463,27 +463,22 @@ struct BotEditor: View {
                     .opacity(canChangeTool ? 1 : 0.5)
                     .help(canChangeTool ? "" : BotCopy.cannotChangeTool)
                 }
-                FormField(label: String(localized: "默认模型", comment: "模型选择器：用编码工具自己的设置")) {
-                    picker(selected: modelName, items: modelItems)
+                FormField(label: String(localized: "模型和强度", comment: "Bot 编辑面板：用哪个模型、想多久")) {
+                    UDDropdown(anchor: .leading) { _ in field(code.shownModel(options, at: place).text) } content: {
+                        AgentTurnModelMenu(place: place, code: code, options: chosen)
+                    }
+                    .help(AgentSessionText.help(code.shownModel(options, at: place), tool: profile.tool))
+                    .task(id: place.query(options)) { await code.askModel(options, at: place) }
                 }
             }
             HStack(alignment: .top, spacing: 14) {
                 FormField(label: String(localized: "审批方式", comment: "Code 会话输入框：哪些操作要先问")) {
                     picker(selected: AgentSessionText.name(profile.approvalMode), items: profile.tool.approvalModes.map { mode in
-                        UDMenuItem(key: mode.rawValue, label: AgentSessionText.name(mode), active: mode == profile.approvalMode) {
+                        UDMenuItem(key: mode.rawValue, label: AgentSessionText.menuTitle(mode), active: mode == profile.approvalMode) {
                             profile.approvalMode = mode
                             hasChosenApproval = true
                         }
                     })
-                }
-                if !efforts.isEmpty {
-                    FormField(label: String(localized: "推理强度", comment: "Code 会话：模型想多久")) {
-                        picker(selected: profile.effort ?? AgentSessionText.defaultEffort,
-                               items: [UDMenuItem(key: "default", label: AgentSessionText.defaultEffort, active: profile.effort == nil) { profile.effort = nil }]
-                                   + efforts.map { effort in
-                                       UDMenuItem(key: effort, label: effort, active: profile.effort == effort) { profile.effort = effort }
-                                   })
-                    }
                 }
             }
             FormField(label: String(localized: "自动运行", comment: "Bot 编辑面板：没人说话时，到了定好的时间自己开始")) {
@@ -511,45 +506,28 @@ struct BotEditor: View {
         .padding(.vertical, 20)
     }
 
-    private var defaultModel: String { String(localized: "默认", comment: "新建控制台：模型留空时用 Claude Code 自己的缺省") }
-    /// 能选的强度由模型定；存着的那一档在模型列表读到之前也列着。
-    private var efforts: [String] {
-        let known = code.takesTurnOptions ? code.models(for: profile.tool).efforts(of: model.isEmpty ? nil : model) : []
-        return known.isEmpty ? [profile.effort].compactMap { $0 } : known
-    }
-
-    private func choose(_ id: String) {
-        model = id
-        if let effort = profile.effort, !code.models(for: profile.tool).efforts(of: id.isEmpty ? nil : id).contains(effort) { profile.effort = nil }
-    }
-
-    private var modelName: String {
-        model.isEmpty ? defaultModel : code.models(for: profile.tool).first { $0.id == model }?.name ?? model
-    }
-
-    /// 读得到的模型；从旧版迁来的、列表里没有的那个也留着选。
-    private var modelItems: [UDMenuItem] {
-        var known = code.models(for: profile.tool).map { ($0.id, $0.name) }
-        if !model.isEmpty, !known.contains(where: { $0.0 == model }) { known.insert((model, model), at: 0) }
-        return [UDMenuItem(key: "default", label: defaultModel, active: model.isEmpty) { choose("") }]
-            + known.map { id, name in UDMenuItem(key: id, label: name, active: model == id) { choose(id) } }
-    }
+    /// 没有选目录之前不知道会用哪个。
+    private var place: AgentModelPlace { AgentModelPlace(tool: profile.tool, directory: profile.directory) }
+    private var options: AgentdTurnOptions { AgentdTurnOptions(model: model.isEmpty ? nil : model, effort: profile.effort) }
+    private var chosen: Binding<AgentdTurnOptions> { Binding { options } set: { (model, profile.effort) = ($0.model ?? "", $0.effort) } }
 
     private func picker(selected: String, items: [UDMenuItem]) -> some View {
-        UDDropdown(anchor: .leading) { _ in
-            HStack(spacing: 6) {
-                Text(verbatim: selected).font(UD.body).foregroundStyle(UD.text).lineLimit(1).truncationMode(.middle)
-                Spacer(minLength: 4)
-                Image(systemName: "chevron.up.chevron.down").font(.system(size: 9, weight: .semibold)).foregroundStyle(UD.text3)
-            }
-            .padding(.horizontal, 10)
-            .frame(height: 30)
-            .frame(maxWidth: .infinity)
-            .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(UD.border))
-            .contentShape(Rectangle())
-        } content: {
-            UDMenu(width: 210, items: items)
+        UDDropdown(anchor: .leading) { _ in field(selected) } content: {
+            UDMenu(width: 250, items: items)
         }
+    }
+
+    private func field(_ selected: String) -> some View {
+        HStack(spacing: 6) {
+            Text(verbatim: selected).font(UD.body).foregroundStyle(UD.text).lineLimit(1).truncationMode(.middle)
+            Spacer(minLength: 4)
+            Image(systemName: "chevron.up.chevron.down").font(.system(size: 9, weight: .semibold)).foregroundStyle(UD.text3)
+        }
+        .padding(.horizontal, 10)
+        .frame(height: 30)
+        .frame(maxWidth: .infinity)
+        .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(UD.border))
+        .contentShape(Rectangle())
     }
 
     private func chooseDirectory() {

@@ -14,6 +14,10 @@ final class AgentdHost {
     private(set) var sessions: [AgentdSession] = []
     /// 连着的（断开了是最近连过的）那一份 `agentd` 有哪些后加的能力。
     private(set) var capabilities: Set<String> = []
+    /// 此刻连着。界面要跟着变的用这个（`isConnected` 不通知）。
+    private(set) var isLinked = false
+    /// 连着的是旧的一份：有活没做完，等空下来再换成包里的。
+    private(set) var isUpdateWaiting = false
     private(set) var models: [AgentHistoryTool: [AgentdModel]] = [:]
     /// 有会话写了新记录（知道了会话 ID、一轮结束）就加一：历史列表据此重列。
     private(set) var recordRevision = 0
@@ -32,7 +36,7 @@ final class AgentdHost {
     @ObservationIgnored private let connect: Connect
     /// 断开后隔多久自己重连，一次比一次久；都不行就等用户点。
     @ObservationIgnored private let retryDelays: [Duration]
-    @ObservationIgnored private var client: AgentdClient?
+    @ObservationIgnored private var client: AgentdClient? { didSet { if isLinked != (client != nil) { isLinked = client != nil } } }
     @ObservationIgnored private var connecting: Task<AgentdClient, any Error>?
     @ObservationIgnored private var retry: Task<Void, Never>?
     @ObservationIgnored private var loadingModels: Set<AgentHistoryTool> = []
@@ -146,13 +150,51 @@ final class AgentdHost {
 
     // MARK: 模型
 
-    /// 读一种工具能用的模型。读过就不再读；读不到不报错，选择器里只有「默认」。
+    /// 读一种工具能用的模型。读过就不再读；读不到不报错，选择器里只有「跟随 CLI 设置」。
     func loadModels(for tool: AgentHistoryTool) async {
         guard models[tool] == nil, loadingModels.insert(tool).inserted else { return }
         defer { loadingModels.remove(tool) }
         guard let reply = try? await connected().request("models.list", ["provider": tool.rawValue]) else { return }
         models[tool] = reply.models
     }
+
+    /// 问过的（`AgentModelQuery`）。在这台 `agentd` 所在的机器上问，SSH 主机、另一台 Mac 的是那边的。
+    private(set) var modelAnswers: [AgentModelQuery: AgentModelAnswer] = [:]
+
+    /// 问编码工具实际会用哪个模型，不调用模型。答案由 `agentd` 记着，设置文件变了它才再问，所以可以常问；
+    /// 再问的时候留着上次的答案，界面不闪。`connects`：没连着也去连（用户点开了菜单）。
+    func askModel(_ query: AgentModelQuery, connects: Bool = false) async {
+        let known = modelAnswers[query]
+        func settle(_ answer: AgentModelAnswer) { if modelAnswers[query] != answer { modelAnswers[query] = answer } }
+        // 看一眼记录不该让 SSH 主机上多出东西来：只问连着的、正在连的。
+        if client == nil, connecting == nil, !connects { return settle(.unavailable) }
+        if known?.model == nil { settle(.loading) }
+        do {
+            let client = try await connected()
+            guard client.capabilities.contains(AgentdWire.modelInUseCapability), query.directory.hasPrefix("/"),
+                  let model = try await client.request("model.defaults", query.parameters).model else { return settle(.unavailable) }
+            settle(.found(model))
+        } catch {
+            // 问不到了：设置可能已经变了，不拿旧的充数。
+            settle(.unavailable)
+        }
+    }
+
+    /// 连上、换了一份 `agentd` 就变：再问一遍。
+    var canAskModel: Bool { capabilities.contains(AgentdWire.modelInUseCapability) && isLinked }
+
+    func shownModel(_ options: AgentdTurnOptions, at place: AgentModelPlace) -> AgentModelShown {
+        AgentModelShown(options, at: place, models: models[place.tool] ?? [], answers: modelAnswers)
+    }
+
+    /// 界面上用得到的几个都问：现在选的、只选了模型的（强度那一项写明会用哪档）、什么都不选的。
+    func askModel(_ options: AgentdTurnOptions, at place: AgentModelPlace, connects: Bool = false) async {
+        var queries = [place.query(options)]
+        for query in [place.query(AgentdTurnOptions(model: options.model)), place.following] where !queries.contains(query) { queries.append(query) }
+        for query in queries { await askModel(query, connects: connects) }
+    }
+
+    func modelName(_ id: String, of tool: AgentHistoryTool) -> String { models[tool]?.model(id)?.name ?? id }
 
     // MARK: 审批方式的缺省
 
@@ -207,8 +249,9 @@ final class AgentdHost {
     private func open() async throws -> AgentdClient {
         var client = AgentdClient(socket: try await connect())
         try await client.waitUntilReady()
-        // App 更新过、旧的一份还驻留着。有轮次在跑它会拒绝，那就先用着，下次连上再说。
+        // App 更新过、旧的一份还驻留着。它自己也会查，但早先的几版查得不全：先看一遍，有没做完的、问不到的都先用着，空下来再说。
         if let bundledBuild, client.build < bundledBuild, client.capabilities.contains(AgentdWire.retireCapability),
+           let sessions = try? await client.request("session.list").sessions, !sessions.contains(where: { $0.isUnfinished() }),
            (try? await client.request("daemon.retire")) != nil {
             client.close()
             for _ in 0..<20 {
@@ -226,12 +269,12 @@ final class AgentdHost {
     /// 刚连上时旧的一份还在忙，就先用着；空下来了请它让位，换成包里的。没连着的那一会儿由 `retryLater` 接回来。
     private func replaceOldOne() {
         guard let bundledBuild, let client, client.build < bundledBuild, client.capabilities.contains(AgentdWire.retireCapability),
-              replacing == nil, !sessions.contains(where: { $0.isBusy || ($0.auto?.background ?? 0) > 0 || !$0.queued.isEmpty }) else { return }
+              replacing == nil, !sessions.contains(where: { $0.isUnfinished() }) else { return }
         replacing = Task {
             defer { replacing = nil }
             // 一轮刚完，下一句可能正要交过去。还有活在跑的它自己会拒绝。
             try? await Task.sleep(for: replaceDelay)
-            guard self.client === client, (try? await client.request("daemon.retire")) != nil else { return }
+            guard self.client === client, !sessions.contains(where: { $0.isUnfinished() }), (try? await client.request("daemon.retire")) != nil else { return }
             client.close()
         }
     }
@@ -260,6 +303,7 @@ final class AgentdHost {
             } catch AgentdWire.Failure.rejected {}
         }
         self.client = client
+        isUpdateWaiting = bundledBuild.map { client.build < $0 } ?? false
         isAdopting = true
         defer { isAdopting = false }
         capabilities = client.capabilities
@@ -358,6 +402,30 @@ final class AgentdHost {
         default:
             session.receive(message)
         }
+    }
+}
+
+/// 换掉 `agentd` 会打断的：在跑的一轮、排着的话、后台的活、马上要到的定时。
+nonisolated enum AgentdUnfinished {
+    /// 定时离现在多近就先不换。
+    static let notice: TimeInterval = 120
+
+    static func check(isRunning: Bool, isQueued: Bool, background: [AgentRun], auto: AgentdAuto?, now: Date) -> Bool {
+        isRunning || isQueued || background.contains(where: \.status.isActive) || (auto?.background ?? 0) > 0
+            || auto?.nextRunAt.map { $0 < now.addingTimeInterval(notice) } == true
+    }
+}
+
+extension AgentdSessionState {
+    nonisolated func isUnfinished(now: Date = Date()) -> Bool {
+        AgentdUnfinished.check(isRunning: turn.map { $0.result == nil } ?? false || task?.status.isFinished == false, isQueued: !queue.isEmpty,
+                               background: background, auto: auto, now: now)
+    }
+}
+
+extension AgentdSession {
+    func isUnfinished(now: Date = Date()) -> Bool {
+        AgentdUnfinished.check(isRunning: isBusy || task?.status.isFinished == false, isQueued: !queued.isEmpty, background: background, auto: auto, now: now)
     }
 }
 

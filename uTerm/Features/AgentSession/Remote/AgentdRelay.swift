@@ -39,8 +39,9 @@ final class AgentdRelay {
     private static let methods: [String: Set<String>] = [
         "session.list": [], "session.get": ["sessionId"], "session.close": ["sessionId"],
         "session.new": ["provider", "directory", "model", "approvalMode", "dispatch"],
-        "session.resume": ["provider", "directory", "model", "approvalMode", "dispatch", "nativeSessionId", AgentSessionUse.ignoresSuspicion],
+        "session.resume": ["provider", "directory", "model", "approvalMode", "dispatch", "nativeSessionId", "followSettings", AgentSessionUse.ignoresSuspicion],
         "models.list": ["provider"], "approval.defaults": ["provider", "directory"],
+        "model.defaults": ["provider", "directory", "model", "reasoningEffort", "nativeSessionId"],
         "turn.send": ["sessionId", "prompt", "model", "approvalMode", "reasoningEffort", "planMode", "queue", "attachments"], "turn.cancel": ["sessionId", "clearQueue"],
         "turn.steer": ["sessionId", "prompt", "messageId", "attachments"], "queue.remove": ["sessionId", "messageId"],
         "attachment.add": ["attachmentId", "name", "size", "offset", "data"],

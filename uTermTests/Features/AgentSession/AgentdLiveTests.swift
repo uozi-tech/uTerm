@@ -127,6 +127,36 @@ final class AgentdLiveTests: XCTestCase {
     }
 
     /// 本会话都允许：下一轮（换了进程）同一条命令不再问，别的照问；用户规则写明要问的、别的会话都照问。退回计划的意见真的到了模型那里。
+    /// 按钮上写的就是真的在用的：没选（照项目设置）、选了强度、换成不分强度的、取消选择。四句 haiku。
+    func testShownModelIsTheOneInUse() async throws {
+        guard Self.environment["UTERM_AGENTD_LIVE"] == "claude" else { throw XCTSkip("要花额度，默认不跑") }
+        let agentd = try await IsolatedAgentd.start()
+        addTeardownBlock { await agentd.stop() }
+        let shell = RemoteMacFileProvider.localShellAgent()
+        let directory = try await shell.exec("""
+            cd "$(mktemp -d /tmp/uterm-agentd-live.XXXXXX)" && mkdir .claude && echo '{"model":"haiku","effortLevel":"low"}' > .claude/settings.json && pwd -P
+            """).trimmingCharacters(in: .whitespacesAndNewlines)
+        let host = AgentdHost(writers: AgentSessionWriters(), connect: { try agentd.connect() })
+        await host.start()
+        await host.loadModels(for: .claude)
+        let chat = host.makeSession(tool: .claude, directory: directory)
+        for (model, effort) in [(nil, nil), (nil, "high"), ("claude-haiku-4-5-20251001", nil), (nil, nil)] as [(String?, String?)] {
+            (chat.options.model, chat.options.effort) = (model, effort)
+            await host.askModel(chat.options, at: chat.modelPlace)
+            let before = host.shownModel(chat.options, at: chat.modelPlace)
+            let turns = chat.turns.count
+            XCTAssertTrue(chat.send("只回复一个字：好"))
+            await waitFor("答完", within: 90) { chat.turns.count == turns + 1 && !chat.isBusy }
+            XCTAssertNil(chat.turns.last?.note, chat.turns.last?.note?.text ?? "")
+            let used = try XCTUnwrap(chat.modelInUse), after = host.shownModel(chat.options, at: chat.modelPlace)
+            print("选了 \(model ?? "-") \(effort ?? "-")：发之前写 \(before.text)，报的是 \(used.model) \(used.effort ?? "-")，之后写 \(after.text)")
+            XCTAssertEqual(before, after)
+            XCTAssertEqual(after.id, used.model)
+            XCTAssertEqual(after.effort, used.effort)
+            XCTAssertNil(after.asked)
+        }
+    }
+
     func testAllowForSessionAndPlanFeedback() async throws {
         try XCTSkipUnless(Self.environment["UTERM_AGENTD_LIVE"] == "claude", "要花额度，默认不跑")
         let agentd = try await IsolatedAgentd.start()

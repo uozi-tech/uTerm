@@ -30,11 +30,11 @@ struct MobileAgentSessionView: View {
                 .simultaneousGesture(TapGesture().onEnded { composerFocused = false }, isEnabled: composerFocused)
                 .safeAreaInset(edge: .bottom, spacing: 0) {
                     VStack(spacing: 4) {
-                    AgentBackgroundBar(runs: feed.backgroundRuns, state: feed.process)
+                    AgentBackgroundBar(runs: feed.backgroundRuns, state: feed.process, updateWaits: tab.chatHost?.host.isUpdateWaiting == true)
                         .environment(\.agentRunActions, actions)
                         .background(M.surface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                         .padding(.horizontal, 10)
-                    MobileAgentComposer(tab: tab, tool: session.tool, text: $session.draft, files: $session.draftFiles, options: $session.options, isTask: session.task != nil,
+                    MobileAgentComposer(tab: tab, place: session.modelPlace, text: $session.draft, files: $session.draftFiles, options: $session.options, isTask: session.task != nil,
                                         canSend: session.canSend, canStop: session.phase == .running, problem: $session.problem, focused: $composerFocused,
                                         onApproval: { tab.chatHost?.choseApproval($0, in: session) },
                                         onSend: { session.sendDraft() },
@@ -165,7 +165,7 @@ struct MobileAgentRecordComposer: View {
     @State private var focused = false
 
     var body: some View {
-        MobileAgentComposer(tab: tab, tool: file.tool, text: $draft, files: $files, options: $options,
+        MobileAgentComposer(tab: tab, place: place, text: $draft, files: $files, options: $options,
                             canSend: !isSending, canStop: false, problem: $problem, focused: $focused, onApproval: rememberApproval, onSend: send, onStop: {})
             .task(id: file.path) {
                 hasChosenApproval = false
@@ -178,6 +178,8 @@ struct MobileAgentRecordComposer: View {
             .confirmsSessionUse(tab.usePrompt)
     }
 
+    /// 接着聊会用哪个：编码工具沿用这个会话自己的模型。
+    private var place: AgentModelPlace { AgentModelPlace(tool: file.tool, directory: directory ?? "", keptSession: file.sessionID) }
     private var directory: String? { tab.connection.history?.resumeDirectory(for: file) }
 
     private func rememberApproval(_ mode: AgentdApprovalMode) {
@@ -202,7 +204,7 @@ struct MobileAgentRecordComposer: View {
 /// 输入区：一格字，下面选模型、审批方式，右边发送或停止。
 struct MobileAgentComposer: View {
     let tab: ClaudeHistoryTab
-    let tool: AgentHistoryTool
+    let place: AgentModelPlace
     @Binding var text: String
     @Binding var files: [AgentdDraftFile]
     @Binding var options: AgentdTurnOptions
@@ -218,6 +220,7 @@ struct MobileAgentComposer: View {
     let onStop: () -> Void
 
     @State private var picker = MobileAttachmentPicker()
+    private var tool: AgentHistoryTool { place.tool }
 
     private var isReady: Bool { canSend && (!files.isEmpty || !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) }
 
@@ -255,7 +258,7 @@ struct MobileAgentComposer: View {
                     .padding(.horizontal, 16).padding(.top, 13).padding(.bottom, 4)
                 HStack(spacing: 2) {
                     MobileAttachmentMenu(picker: picker) { text += $0; focused = true }
-                    MobileAgentTurnMenus(tab: tab, tool: tool, options: $options, isTask: isTask, isBusy: canStop, onApproval: onApproval)
+                    MobileAgentTurnMenus(tab: tab, place: place, options: $options, isTask: isTask, isBusy: canStop, onApproval: onApproval)
                     Spacer(minLength: 4)
                     // 没字可发、正在跑：停止。写了字的任务照样能发（排在这一轮后面）。
                     let stops = canStop && !isReady

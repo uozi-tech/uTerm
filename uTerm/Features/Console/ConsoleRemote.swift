@@ -30,11 +30,12 @@ enum ConsoleRemote {
                                      runs: runs(of: runtime.driver(for: profile.id)?.session),
                                      tool: profile.tool.rawValue,
                                      options: .init(approvalMode: profile.approvalMode.rawValue, model: profile.model, effort: profile.effort),
-                                     originalApproval: runtime.driver(for: profile.id)?.originalApproval?.rawValue)
+                                     originalApproval: runtime.driver(for: profile.id)?.originalApproval?.rawValue,
+                                     inUse: runtime.driver(for: profile.id)?.modelPlace.inUse)
         }
     }
 
-    /// 一轮结束了还在后台的，同 Mac 上输入框上面那一块。
+    /// 还在后台的，同 Mac 上输入框上面那一块。
     static func runs(of session: AgentdSession?) -> [RemoteConsoleInfo.Run]? {
         let runs = session?.backgroundRuns ?? []
         return runs.isEmpty ? nil : runs.map(RemoteConsoleInfo.Run.init)

@@ -75,7 +75,7 @@ extension UICatalog {
                 let s = try stage.session()
                 let fixture = try ConsoleCatalogFixture()
                 let hub = try XCTUnwrap(fixture.selected.flatMap { fixture.runtime.hub(for: $0) })
-                let menus = AgentTurnMenus(tool: .claude, code: editorCode(), options: .constant(.init(model: "claude-opus-5-5[1m]", effort: "high")),
+                let menus = AgentTurnMenus(place: AgentModelPlace(tool: .claude, directory: "/tmp"), code: editorCode(), options: .constant(.init(model: "claude-opus-5-5[1m]", effort: "high")),
                                            offersPlan: false, isBusy: true, originalApproval: .ai)
                 return UICatalogRender(s.wrap(ConsoleChatView(hub: hub, menus: AnyView(menus)).background(UD.bg)), cleanup: { fixture.cleanup() })
             },

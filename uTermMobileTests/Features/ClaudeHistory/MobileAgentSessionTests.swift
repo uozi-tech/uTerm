@@ -31,10 +31,37 @@ final class MobileAgentSessionTests: XCTestCase {
         let tab = try await makeTab()
         for (width, original) in [(375, nil), (320, AgentdApprovalMode.ai)] as [(CGFloat, AgentdApprovalMode?)] {
             let room = width - 20 - 5 - 44 - 44 - 8 // 外边距、内边距、附件、发送。
-            let menus = MobileAgentTurnMenus(tab: tab, tool: .claude, options: .constant(.init(model: "claude-opus-5-5-very-long", effort: "high", approvalMode: .auto)),
+            let menus = MobileAgentTurnMenus(tab: tab, place: AgentModelPlace(tool: .claude, directory: "/tmp"), options: .constant(.init(model: "claude-opus-5-5-very-long", effort: "high", approvalMode: .auto)),
                                              originalApproval: original)
             let host = UIHostingController(rootView: menus)
             XCTAssertLessThanOrEqual(host.sizeThatFits(in: CGSize(width: room, height: 60)).width, room + 0.5, "\(width)")
+        }
+    }
+
+    /// 模型按钮在手机上：没选的写实际会用的，窄的时候强度还看得到，问不到就说问不到；失败的后台任务。`UTERM_STYLE_SHOTS_DIR` 存图。
+    func testModelLabelsOnThePhone() async throws {
+        let tab = try await makeTab()
+        let place = AgentModelPlace(tool: .claude, directory: "/tmp", inUse: AgentdModelInUse(model: "claude-opus-5-6", name: "Opus 5.6", effort: "high"))
+        let runs = [AgentRun(id: "a", name: "跑测试", status: .running, step: "go test", startedAt: Date(timeIntervalSinceNow: -83)),
+                    AgentRun(id: "b", name: "部署", status: .failed, step: "退出码 1", startedAt: Date(timeIntervalSinceNow: -83), completedAt: Date())]
+        for (scheme, size) in [(ColorScheme.light, DynamicTypeSize.large), (.dark, .large), (.light, .xxxLarge)] {
+            let view = VStack(alignment: .leading, spacing: 12) {
+                ForEach([340, 250, 190] as [CGFloat], id: \.self) { width in
+                    MobileAgentTurnMenus(tab: tab, place: place, options: .constant(.init(approvalMode: .ai))).frame(width: width, alignment: .leading).border(M.border)
+                }
+                MobileAgentTurnMenus(tab: tab, place: AgentModelPlace(tool: .claude, directory: "/tmp"), options: .constant(.init(approvalMode: .ask)))
+                AgentBackgroundBar(runs: runs, state: AgentProcessState(), updateWaits: true)
+            }
+            .padding(16).frame(width: 390, height: 560, alignment: .top).background(M.surface)
+            let (window, _) = MobileProbeWindow.make(size: CGSize(width: 390, height: 560), placement: .visibleOnScreen,
+                                                     rootView: view.environment(\.colorScheme, scheme).dynamicTypeSize(size))
+            defer { window.isHidden = true }
+            window.overrideUserInterfaceStyle = scheme == .dark ? .dark : .light
+            try await Task.sleep(for: .milliseconds(600))
+            let image = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in window.drawHierarchy(in: window.bounds, afterScreenUpdates: true) }
+            if let shots = ProcessInfo.processInfo.environment["UTERM_STYLE_SHOTS_DIR"] {
+                try image.pngData()?.write(to: URL(fileURLWithPath: shots).appendingPathComponent("model-\(scheme)-\(size).png"))
+            }
         }
     }
 

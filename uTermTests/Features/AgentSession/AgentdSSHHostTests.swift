@@ -226,6 +226,33 @@ final class AgentdSSHHostTests: XCTestCase {
         XCTAssertEqual(preamble.append(Data("接着".utf8)), Data("接着".utf8))
     }
 
+    /// 有一样没做完就不换；问不到的也不换。
+    func testUnfinishedWorkHoldsTheUpdateBack() async {
+        let soon = ISO8601DateFormatter().string(from: Date().addingTimeInterval(60)), later = ISO8601DateFormatter().string(from: Date().addingTimeInterval(3600))
+        let command: [String: Any] = ["id": "b", "kind": "command", "status": "running"]
+        let cases: [(String, [String: Any], Bool)] = [
+            ("空着", [:], false),
+            ("后台命令，旧内核的计数没跟上", ["background": [command], "auto": ["enabled": true, "background": 0]], true),
+            ("后台命令，旧内核只有计数", ["auto": ["enabled": true, "background": 1]], true),
+            ("做完了的", ["background": [command.merging(["status": "completed"]) { $1 }]], false),
+            ("排着一句", ["queue": [["messageId": "m", "prompt": "接着"]]], true),
+            ("一分钟后要自己开始", ["auto": ["enabled": true, "nextRunAt": soon]], true),
+            ("一小时后", ["auto": ["enabled": true, "nextRunAt": later]], false),
+            ("派出的任务在排队", ["task": FakeAgentd.task("k", session: "s1", status: "queued")], true),
+        ]
+        for (name, more, waits) in cases {
+            let agentd = FakeAgentd()
+            agentd.build = 2
+            agentd.capabilities += [AgentdWire.retireCapability]
+            agentd.states = [FakeAgentd.state("s1", more)]
+            agentd.onRetire = { $0.build = 3; $0.states = [] }
+            let host = AgentdHost(writers: AgentSessionWriters(), retryDelays: [], bundledBuild: 3, connect: { try agentd.connect() })
+            await host.start()
+            XCTAssertEqual(agentd.methods.contains("daemon.retire"), !waits, name)
+            XCTAssertEqual(host.isUpdateWaiting, waits, name)
+        }
+    }
+
     /// 刚连上时旧的一份在忙：不打断，空下来了自己换。
     func testOldAgentdIsReplacedOnceIdle() async throws {
         agentd.build = 2
@@ -235,12 +262,14 @@ final class AgentdSSHHostTests: XCTestCase {
         host.replaceDelay = .milliseconds(20)
         await host.start()
         let asked = { self.agentd.methods.filter { $0 == "daemon.retire" }.count }
-        XCTAssertEqual(asked(), 1, "连上时问过一次，它说还在忙")
+        XCTAssertEqual(asked(), 0, "看得出它在忙：不去问，早先的几版自己查得不全")
+        XCTAssertTrue(host.isUpdateWaiting)
         agentd.onRetire = { $0.build = 3; $0.states = [] }
         agentd.send("turn.finished", data: ["status": "completed"])
         try await Task.sleep(for: .milliseconds(100))
-        XCTAssertEqual(asked(), 1, "子代理、后台任务还在跑：不打断")
+        XCTAssertEqual(asked(), 0, "子代理、后台任务还在跑：不打断")
         agentd.send("session.auto", data: ["enabled": true, "background": 0])
-        await waitFor("换掉") { asked() == 2 && self.agentd.connections >= 2 && host.isConnected }
+        await waitFor("换掉") { asked() == 1 && self.agentd.connections >= 2 && host.isConnected }
+        XCTAssertFalse(host.isUpdateWaiting)
     }
 }

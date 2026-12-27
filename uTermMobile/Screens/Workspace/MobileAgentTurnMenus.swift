@@ -4,7 +4,7 @@ import UDesignKit
 /// 输入框工具栏里的模型、审批方式：Code 会话和 bot 用同一套（Mac 上是 `AgentTurnMenus`）。放不下时先截短。
 struct MobileAgentTurnMenus: View {
     let tab: ClaudeHistoryTab
-    let tool: AgentHistoryTool
+    let place: AgentModelPlace
     @Binding var options: AgentdTurnOptions
     /// 派出的任务沿用派活时定的，只能换模型。
     var isTask = false
@@ -16,46 +16,90 @@ struct MobileAgentTurnMenus: View {
     /// 用户点了一种审批方式，点现在这一种也算。
     var onApproval: (AgentdApprovalMode) -> Void = { _ in }
 
-    private var models: [AgentdModel] { tab.chatHost?.host.models[tool] ?? [] }
-    private var takesTurnOptions: Bool { tab.chatHost?.host.takesTurnOptions == true }
+    @Environment(\.scenePhase) private var scenePhase
+    private var tool: AgentHistoryTool { place.tool }
+    private var host: AgentdHost? { tab.chatHost?.host }
+    private var models: [AgentdModel] { host?.models[tool] ?? [] }
+    private var takesTurnOptions: Bool { host?.takesTurnOptions == true }
 
-    var body: some View {
-        ViewThatFits(in: .horizontal) {
-            menus(width: 150)
-            menus(width: 116)
-            menus(width: 92)
-        }
-        .task(id: tool) { await tab.chatHost?.host.loadModels(for: tool) }
+    private func shown(_ options: AgentdTurnOptions, at place: AgentModelPlace) -> AgentModelShown {
+        host?.shownModel(options, at: place) ?? AgentModelShown(options, at: place, models: [], answers: [place.query(options): .unavailable])
     }
 
-    private func menus(width: CGFloat) -> some View {
+    /// 哪样变了要再问一遍：换了会话、选了别的、连上了、回到 App（设置可能改过）、一轮结束。
+    private struct Refresh: Equatable {
+        var query: AgentModelQuery
+        var canAsk, isActive, isBusy: Bool
+    }
+
+    var body: some View {
+        let shown = shown(options, at: place)
+        // 放不下时先收审批方式，模型名和强度留到最后。
+        ViewThatFits(in: .horizontal) {
+            menus(shown, width: 210, approvalWidth: 150)
+            menus(shown, width: 210, approvalWidth: 96)
+            menus(shown, width: 210, approvalWidth: 0)
+            menus(shown, width: 160, approvalWidth: 0)
+            menus(shown, width: 130, approvalWidth: 0)
+        }
+        .task(id: Refresh(query: place.query(options), canAsk: host?.canAskModel == true, isActive: scenePhase == .active, isBusy: isBusy)) {
+            await host?.loadModels(for: tool)
+            await host?.askModel(options, at: place)
+        }
+    }
+
+    private func menus(_ shown: AgentModelShown, width: CGFloat, approvalWidth: CGFloat) -> some View {
         HStack(spacing: 2) {
-            modelMenu(width: width)
-            if !isTask { approvalMenu(width: width) }
+            modelMenu(shown, width: width)
+            if !isTask { approvalMenu(width: approvalWidth) }
         }
         .fixedSize()
     }
 
-    private func modelMenu(width: CGFloat) -> some View {
-        let name = AgentSessionText.model(options, among: models)
-        let efforts = isTask || !takesTurnOptions ? [] : models.efforts(of: options.model)
+    /// 没选时第一项打勾，写明会用哪个；点了哪个就固定用哪个，点第一项是取消。
+    private func modelMenu(_ shown: AgentModelShown, width: CGFloat) -> some View {
+        var unused = place
+        unused.inUse = nil
+        let standard = self.shown(AgentdTurnOptions(), at: unused)
+        let current = models.model(options.model ?? shown.id)
+        let efforts = isTask || !takesTurnOptions ? [] : current?.efforts ?? []
+        let isUnlisted = options.model != nil && current == nil
         return MMenu {
-            Picker(selection: Binding { options.model } set: { options.choose($0, from: models) }) {
-                Text("默认模型", comment: "模型选择器：用编码工具自己的设置").tag(String?.none)
+            Picker(selection: Binding { options.model } set: { options.choose($0, from: models, following: standard.id) }) {
+                Text(verbatim: AgentSessionText.following(standard, keeps: place.keptSession != nil)).tag(String?.none)
+                if isUnlisted, let id = options.model { Text(verbatim: id).tag(String?.some(id)) }
                 ForEach(models) { Text(verbatim: $0.name).tag(String?.some($0.id)) }
             } label: { Text("模型") }
             .pickerStyle(.inline)
             // 能选哪几档由模型定。
             if !efforts.isEmpty {
                 Picker(selection: $options.effort) {
-                    Text(AgentSessionText.defaultEffort).tag(String?.none)
-                    ForEach(efforts, id: \.self) { Text(verbatim: $0).tag(String?.some($0)) }
+                    Text(verbatim: AgentSessionText.followingEffort(self.shown(AgentdTurnOptions(model: options.model), at: unused).effort)).tag(String?.none)
+                    ForEach(efforts, id: \.self) { Text(verbatim: AgentSessionText.effort($0)).tag(String?.some($0)) }
                 } label: { Text("推理强度", comment: "Code 会话：模型想多久") }
                 .pickerStyle(.menu)
             }
-        } label: { label(name, color: M.text2, width: width) }
-            .accessibilityLabel(Text("模型"))
-            .accessibilityValue(Text(verbatim: name))
+            // 手机上没有悬停：为什么不是选的那个写在菜单里。
+            if shown.asked != nil { Section { Text(verbatim: AgentSessionText.help(shown, tool: tool)) } }
+        } label: {
+            // 强度总看得到，名字不够宽时截短。
+            HStack(spacing: 4) {
+                if shown.asked != nil { Circle().fill(M.warning).frame(width: 7, height: 7) }
+                HStack(spacing: 0) {
+                    Text(verbatim: shown.state == .known ? shown.name : shown.text).truncationMode(.tail)
+                    if shown.state == .known, let effort = shown.effortText { Text(verbatim: " · " + effort).fixedSize() }
+                }
+                .font(M.sans(13.5, weight: .medium)).lineLimit(1)
+                Image(systemName: "chevron.down").font(.system(size: 9, weight: .semibold))
+            }
+            .foregroundStyle(shown.state == .known ? M.text2 : M.text3)
+            .padding(.horizontal, 10)
+            .frame(maxWidth: width, minHeight: M.minTarget)
+            .fixedSize(horizontal: true, vertical: false)
+            .contentShape(Rectangle())
+        }
+        .accessibilityLabel(Text("模型"))
+        .accessibilityValue(Text(verbatim: AgentSessionText.help(shown, tool: tool)))
     }
 
     private func approvalMenu(width: CGFloat) -> some View {
@@ -70,7 +114,7 @@ struct MobileAgentTurnMenus: View {
             }
             Section {
                 Picker(selection: Binding { options.approvalMode } set: { choose($0) }) {
-                    ForEach(tool.approvalModes, id: \.self) { Text(AgentSessionText.name($0)).tag($0) }
+                    ForEach(tool.approvalModes, id: \.self) { Text(verbatim: AgentSessionText.menuTitle($0)).tag($0) }
                 } label: { Text("审批方式", comment: "Code 会话输入框：哪些操作要先问") }
                 .pickerStyle(.inline)
             } header: { if isBusy { Text(AgentSessionText.fromNextTurn) } }
@@ -93,12 +137,14 @@ struct MobileAgentTurnMenus: View {
     private func label(_ text: String, color: Color, width: CGFloat, isMarked: Bool = false) -> some View {
         HStack(spacing: 4) {
             if isMarked { Circle().fill(M.warning).frame(width: 7, height: 7) }
-            Text(verbatim: text).font(M.sans(13.5, weight: .medium)).lineLimit(1).truncationMode(.middle)
+            if width == 0 { Image(systemName: "checkmark.shield").font(.system(size: 15)) } else {
+                Text(verbatim: text).font(M.sans(13.5, weight: .medium)).lineLimit(1).truncationMode(.middle)
+            }
             Image(systemName: "chevron.down").font(.system(size: 9, weight: .semibold))
         }
         .foregroundStyle(color)
         .padding(.horizontal, 10)
-        .frame(maxWidth: width, minHeight: M.minTarget)
+        .frame(minWidth: M.minTarget, maxWidth: width == 0 ? nil : width, minHeight: M.minTarget)
         .fixedSize(horizontal: true, vertical: false)
         .contentShape(Rectangle())
     }
@@ -118,7 +164,7 @@ struct MobileBotTurnMenus: View {
 
     var body: some View {
         if let tool = info.tool.flatMap(AgentHistoryTool.init(rawValue:)), info.options != nil {
-            MobileAgentTurnMenus(tab: tab, tool: tool, options: Binding { chosen ?? current } set: { choose($0) },
+            MobileAgentTurnMenus(tab: tab, place: AgentModelPlace(tool: tool, directory: info.directory, inUse: info.inUse), options: Binding { chosen ?? current } set: { choose($0) },
                                  offersPlan: false, isBusy: info.working == true,
                                  originalApproval: info.originalApproval.flatMap(AgentdApprovalMode.init(rawValue:)),
                                  onApproval: { mode in send(.init(approvalMode: mode.rawValue)) })
