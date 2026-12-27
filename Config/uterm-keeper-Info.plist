@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!-- uterm-keeper：裸可执行文件，这份嵌在程序里（CREATE_INFOPLIST_SECTION_IN_BINARY）。做成裸的而不是 App 包：它是默认终端的责任进程，
+	     系统要按外层的 uTerm.app 算权限，见 docs/terminal-detach-plan.md。 -->
+	<key>CFBundleIdentifier</key>
+	<string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
+	<key>CFBundleName</key>
+	<string>uterm-keeper</string>
+	<key>CFBundleShortVersionString</key>
+	<string>$(MARKETING_VERSION)</string>
+	<key>CFBundleVersion</key>
+	<string>$(CURRENT_PROJECT_VERSION)</string>
+	<key>UTermBundleIDBase</key>
+	<string>$(UTERM_BUNDLE_ID)</string>
+</dict>
+</plist>

@@ -7,7 +7,7 @@ import XCTest
 @MainActor
 final class LocalShellHolderIntegrationTests: XCTestCase {
     /// 测试的会话单独一个命名空间，不和开发时跑的 Debug 版混。
-    private static let namespace = "integration-test"
+    private static let namespace = ProcessInfo.processInfo.environment["UTERM_HOLDER_NAMESPACE"] ?? "integration-test"
     private let client = LocalShellAgentClient()
     private var sessionIDs: [UUID] = []
 
@@ -88,12 +88,16 @@ final class LocalShellHolderIntegrationTests: XCTestCase {
         XCTAssertEqual(Self.responsiblePID(for: holder), holder)
     }
 
-    /// 默认：本机 shell 的 holder 责任进程还是 App，shell 访问 ~/Documents 这类授权记在 uTerm 名下。
+    /// 默认：本机 shell 的 holder 责任进程还是 App（经终端管家起的是管家，它在 uTerm 的包里），shell 访问 ~/Documents 这类授权记在 uTerm 名下。
     func test_shell_holder_stays_under_the_app_for_responsibility() async throws {
         let id = makeSession()
         let handle = try await client.openSession(namespace: Self.namespace, id: id, columns: 80, rows: 24)
         let holder = try Self.peerPID(of: handle)
-        XCTAssertEqual(Self.responsiblePID(for: holder), getpid())
+        let responsible = Self.responsiblePID(for: holder)
+        guard Self.namespace.hasPrefix("keeper-") else { return XCTAssertEqual(responsible, getpid()) }
+        var path = [UInt8](repeating: 0, count: 4096)
+        let count = proc_pidpath(try XCTUnwrap(responsible), &path, UInt32(path.count))
+        XCTAssertTrue(String(decoding: path.prefix(Int(count)), as: UTF8.self).hasSuffix("uTerm.app/Contents/Helpers/uterm-keeper"))
     }
 
     /// holder 刚起来还没顾上 accept 时，发完就关的连接会被它当成身份不明拒掉，结束请求就丢了。
@@ -841,7 +845,7 @@ final class TerminalHeldReplayTests: XCTestCase {
 /// App 重启后的接回：读 holder 里存的归属，放回原来的窗口；已退出的 shell 不开窗口。
 @MainActor
 final class LocalShellRestorerTests: XCTestCase {
-    private static let namespace = "integration-test"
+    private static let namespace = ProcessInfo.processInfo.environment["UTERM_HOLDER_NAMESPACE"] ?? "integration-test"
     private let client = LocalShellAgentClient()
 
     override func tearDown() async throws {

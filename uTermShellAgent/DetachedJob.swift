@@ -109,7 +109,7 @@ nonisolated enum ProcessTree {
         }
         func rest() -> Set<Member> {
             var found = children.filter(isAlive)
-            if let group { found.formUnion(all().filter { coalition(of: $0) == group }.compactMap(member)) }
+            if let group { found.formUnion(members(of: group).compactMap(member)) }
             return found
         }
         for signal in [SIGTERM, SIGKILL] {
@@ -149,6 +149,9 @@ nonisolated enum ProcessTree {
         let size = Int32(ids.count * MemoryLayout<UInt64>.size)
         return proc_pidinfo(pid, 20 /* PROC_PIDCOALITIONINFO */, 0, &ids, size) == size && ids[0] != 0 ? ids[0] : nil
     }
+
+    /// 归在这一组里的全部进程。
+    static func members(of group: UInt64) -> [pid_t] { all().filter { coalition(of: $0) == group } }
 
     private static func all() -> [pid_t] {
         var pids = [pid_t](repeating: 0, count: Int(proc_listallpids(nil, 0)) + 256)

@@ -142,5 +142,5 @@ if CommandLine.arguments.contains("--launchd") {
     checkHandOver()
 }
 SWIFT
-swiftc -swift-version 5 -o "$work/check" "$work/main.swift" uTermShellAgent/DetachedJob.swift uTermShellAgent/AgentdLauncher.swift uTermFiles/*.swift 2>&1 | { grep error: || true; }
+swiftc -swift-version 5 -o "$work/check" "$work/main.swift" uTermShellAgent/DetachedJob.swift uTermShellAgent/AgentdLauncher.swift uTermKeeper/HolderSpawn.swift uTermKeeper/KeeperWire.swift uTermFiles/*.swift 2>&1 | { grep error: || true; }
 "$work/check" "$work" "$label" "$@"

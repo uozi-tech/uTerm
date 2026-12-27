@@ -192,6 +192,13 @@ nonisolated final class LocalShellAgentClient: LocalShellAgentXPCClient, @unchec
         return done.wait(timeout: .now() + 3) == .success && shared.withLock { $0 }
     }
 
+    /// 活着的终端一共几个，其中几个强制退出 uTerm 时会一起结束。
+    func terminalsStatus(namespaces: [String]) async throws -> (total: Int, attached: Int) {
+        try await callAgent { agent, once in
+            agent.terminalsStatus(namespaces: namespaces) { once.resume(returning: (total: $0, attached: $1)) }
+        }
+    }
+
     func listSessions(namespace: String) async throws -> [UUID] {
         try await callAgent { agent, once in
             agent.listSessions(namespace: namespace) { ids in

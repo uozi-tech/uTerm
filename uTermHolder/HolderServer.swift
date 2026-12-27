@@ -1,7 +1,6 @@
 import Darwin
 import Dispatch
 import Foundation
-import Security
 
 /// 一个会话的全部状态。只在主队列上读写（进程里只跑 `dispatchMain`）。
 ///
@@ -118,7 +117,7 @@ final class HolderServer: @unchecked Sendable {
         let fd = accept(listener, nil, nil)
         guard fd >= 0 else { return }
         _ = fcntl(fd, F_SETFD, FD_CLOEXEC)
-        guard peerIsAllowed(fd) else {
+        guard CodeSigningTeam.peer(of: fd, satisfies: Self.peerRequirement) else {
             close(fd)
             return
         }
@@ -140,29 +139,6 @@ final class HolderServer: @unchecked Sendable {
         }
         clients[ObjectIdentifier(client)] = client
         client.start()
-    }
-
-    private func peerIsAllowed(_ fd: Int32) -> Bool {
-        var token = audit_token_t()
-        var length = socklen_t(MemoryLayout<audit_token_t>.size)
-        guard getsockopt(fd, SOL_LOCAL, LOCAL_PEERTOKEN, &token, &length) == 0 else { return false }
-        let tokenData = withUnsafeBytes(of: &token) { Data($0) }
-        var code: SecCode?
-        let guest = [kSecGuestAttributeAudit: tokenData] as CFDictionary
-        var status = SecCodeCopyGuestWithAttributes(nil, guest, [], &code)
-        guard status == errSecSuccess, let code else {
-            fputs("uterm-holder: 取不到对端的代码身份：\(status)\n", stderr)
-            return false
-        }
-        var requirement: SecRequirement?
-        status = SecRequirementCreateWithString(Self.peerRequirement as CFString, [], &requirement)
-        guard status == errSecSuccess, let requirement else {
-            fputs("uterm-holder: 签名要求无效：\(status)\n", stderr)
-            return false
-        }
-        status = SecCodeCheckValidity(code, [], requirement)
-        if status != errSecSuccess { fputs("uterm-holder: 对端签名不符：\(status)\n", stderr) }
-        return status == errSecSuccess
     }
 
     // MARK: - 帧

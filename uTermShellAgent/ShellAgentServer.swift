@@ -615,7 +615,7 @@ nonisolated final class ShellAgentServer: NSObject, NSXPCListenerDelegate, Local
                 posix_spawnattr_setflags(&attributes, Int16(POSIX_SPAWN_CLOEXEC_DEFAULT))
                 // 代理进程只画画面、转发键鼠给主程序：不装事件钩子、不用辅助功能、不录屏、不连网，用不到 uTerm 的任何
                 // 隐私授权。不放弃责任的话它（以及从用户可写的缓存目录里执行的东西）会继承 uTerm 的屏幕录制等授权。
-                Self.disclaimResponsibility(&attributes)
+                HolderSpawn.disclaimResponsibility(&attributes)
                 // 给代理一个发送权，它启动后把自己收画面表面的端口交回来。
                 let rendezvous = WindowProxySurfacePort.makePort()
                 let canShareSurfaces = rendezvous.map { WindowProxySurfacePort.setInheritedPort($0, on: &attributes) } ?? false
@@ -686,14 +686,14 @@ nonisolated final class ShellAgentServer: NSObject, NSXPCListenerDelegate, Local
                     reply(existing, nil)
                     return
                 }
-                let shell = Self.loginShell()
-                let pid = try self.spawnHolder(
-                    directory: directory, name: name, columns: columns, rows: rows,
+                let shell = HolderSpawn.loginShell()
+                let started = try self.startHolder(
+                    namespace: namespace, directory: directory, name: name, columns: columns, rows: rows,
                     workingDirectory: shellDirectory ?? NSHomeDirectory(), executable: shell,
                     argv0: "-" + (shell as NSString).lastPathComponent,
                     environment: Self.environment(shell: shell, sessionID: id), controlFD: nil,
                     ownsResponsibility: ownsResponsibility)
-                reply(try self.waitForHolder(pid: pid, directory: directory, name: name), nil)
+                reply(started, nil)
             } catch {
                 self.log.error("起会话失败：\(error.localizedDescription, privacy: .public)")
                 reply(nil, error.localizedDescription)
@@ -718,12 +718,12 @@ nonisolated final class ShellAgentServer: NSObject, NSXPCListenerDelegate, Local
                 // 这一头 XPC 编码回复时会 dup 一份。另一头传给 holder 之后这边就不留了。
                 let appEnd = FileHandle(fileDescriptor: pair[0], closeOnDealloc: true)
                 defer { close(pair[1]) }
-                let pid = try self.spawnHolder(
-                    directory: directory, name: name, columns: columns, rows: rows,
+                let started = try self.startHolder(
+                    namespace: namespace, directory: directory, name: name, columns: columns, rows: rows,
                     workingDirectory: NSHomeDirectory(), executable: try self.helper("uterm-ssh"),
-                    argv0: "uterm-ssh", environment: Self.environment(shell: Self.loginShell()) + ["UTERM_SSH_CONTROL_FD=\(Self.childControlFD)"],
+                    argv0: "uterm-ssh", environment: Self.environment(shell: HolderSpawn.loginShell()) + ["UTERM_SSH_CONTROL_FD=\(Self.childControlFD)"],
                     controlFD: pair[1], ownsResponsibility: true)
-                reply(try self.waitForHolder(pid: pid, directory: directory, name: name), appEnd, nil)
+                reply(started, appEnd, nil)
             } catch {
                 self.log.error("起 SSH 会话失败：\(error.localizedDescription, privacy: .public)")
                 reply(nil, nil, error.localizedDescription)
@@ -747,7 +747,7 @@ nonisolated final class ShellAgentServer: NSObject, NSXPCListenerDelegate, Local
             let directory = NSHomeDirectory() + "/Library/Application Support/\(owner)/agentd"
             try FileManager.default.createDirectory(atPath: directory, withIntermediateDirectories: true,
                                                     attributes: [.posixPermissions: 0o700])
-            let shell = Self.loginShell()
+            let shell = HolderSpawn.loginShell()
             let made = AgentdLauncher(executable: try helper("uterm-agentd"), directory: directory,
                                       job: DetachedJob(label: AppIdentity.base + ".agentd", app: AppIdentity.app),
                                       shell: shell, environment: Self.environment(shell: shell), log: log) { [self] in
@@ -775,14 +775,15 @@ nonisolated final class ShellAgentServer: NSObject, NSXPCListenerDelegate, Local
     }
 
     /// 等 holder 开始监听（它先监听再起子进程，连得上就说明子进程已经起来了）。
-    private func waitForHolder(pid: pid_t, directory: String, name: String) throws -> FileHandle {
-        let deadline = Date().addingTimeInterval(Self.spawnWaitSeconds)
+    /// 不知道进程号（管家没答复）时只看连不连得上，等得短一些。
+    private func waitForHolder(pid: pid_t?, directory: String, name: String) throws -> FileHandle {
+        let deadline = Date().addingTimeInterval(pid == nil ? 1 : Self.spawnWaitSeconds)
         while Date() < deadline {
             if let connected = connect(directory: directory, name: name) { return connected }
-            guard kill(pid, 0) == 0 else { throw AgentError(String(localized: "holder 启动后立刻退出了，详情见 \(directory)/holder.log")) }
+            guard pid.map({ kill($0, 0) == 0 }) ?? true else { throw AgentError(String(localized: "holder 启动后立刻退出了，详情见 \(directory)/holder.log")) }
             usleep(5_000)
         }
-        kill(pid, SIGKILL)
+        if let pid { kill(pid, SIGKILL) }
         throw AgentError(String(localized: "等 holder 就绪超时"))
     }
 
@@ -809,7 +810,7 @@ nonisolated final class ShellAgentServer: NSObject, NSXPCListenerDelegate, Local
                 return
             }
             var live: [String] = []
-            for name in names where name.hasSuffix(".sock") {
+            for name in names where name.hasSuffix(".sock") && name != KeeperProtocol.socketName {
                 if let connection = self.connect(directory: directory, name: name) {
                     try? connection.close()
                     live.append(String(name.dropLast(".sock".count)))
@@ -818,6 +819,26 @@ nonisolated final class ShellAgentServer: NSObject, NSXPCListenerDelegate, Local
                 }
             }
             reply(live)
+        }
+    }
+
+    func terminalsStatus(namespaces: [String], reply: @escaping @Sendable (Int, Int) -> Void) {
+        queue.async {
+            // 辅助程序自己和 uTerm 同组。
+            let own = ProcessTree.coalition(of: getpid())
+            var total = 0, attached = 0
+            for namespace in namespaces {
+                guard let directory = try? self.directory(namespace: namespace), let names = try? FileManager.default.contentsOfDirectory(atPath: directory) else { continue }
+                for name in names where name.hasSuffix(".sock") && name != KeeperProtocol.socketName {
+                    guard let connection = self.connect(directory: directory, name: name) else { continue }
+                    defer { try? connection.close() }
+                    total += 1
+                    var pid: pid_t = 0, size = socklen_t(MemoryLayout<pid_t>.size)
+                    guard getsockopt(connection.fileDescriptor, SOL_LOCAL, LOCAL_PEERPID, &pid, &size) == 0 else { continue }
+                    if own != nil, ProcessTree.coalition(of: pid) == own { attached += 1 }
+                }
+            }
+            reply(total, attached)
         }
     }
 
@@ -882,59 +903,50 @@ nonisolated final class ShellAgentServer: NSObject, NSXPCListenerDelegate, Local
         return path
     }
 
-    private func spawnHolder(directory: String, name: String, columns: Int, rows: Int, workingDirectory: String,
+    /// 起一个终端，等它开始监听。先交给终端管家（起出来的不算在 uTerm 名下），它用不了就自己起，终端总能开。
+    private func startHolder(namespace: String, directory: String, name: String, columns: Int, rows: Int, workingDirectory: String,
                              executable: String, argv0: String,
-                             environment: [String], controlFD: Int32?, ownsResponsibility: Bool = false) throws -> pid_t {
-        let holder = try helper(Self.holderExecutable)
-        let arguments = [holder, directory, name, String(max(1, columns)), String(max(1, rows)), workingDirectory, executable, argv0]
-
-        var attributes: posix_spawnattr_t?
-        posix_spawnattr_init(&attributes)
-        defer { posix_spawnattr_destroy(&attributes) }
-        ShellSpawn.setDetachedFlags(&attributes)
-        if ownsResponsibility { Self.disclaimResponsibility(&attributes) }
-        var actions: posix_spawn_file_actions_t?
-        posix_spawn_file_actions_init(&actions)
-        defer { posix_spawn_file_actions_destroy(&actions) }
-        let logPath = "\(directory)/holder.log"
-        posix_spawn_file_actions_addopen(&actions, 0, "/dev/null", O_RDONLY, 0)
-        posix_spawn_file_actions_addopen(&actions, 1, logPath, O_WRONLY | O_CREAT | O_APPEND, 0o600)
-        posix_spawn_file_actions_addopen(&actions, 2, logPath, O_WRONLY | O_CREAT | O_APPEND, 0o600)
-        if let controlFD { posix_spawn_file_actions_adddup2(&actions, controlFD, Self.childControlFD) }
-
-        let cArguments = arguments.map { strdup($0) } + [nil]
-        let cEnvironment = environment.map { strdup($0) } + [nil]
-        defer {
-            cArguments.forEach { free($0) }
-            cEnvironment.forEach { free($0) }
+                             environment: [String], controlFD: Int32?, ownsResponsibility: Bool = false) throws -> FileHandle {
+        let arguments = [directory, name, String(max(1, columns)), String(max(1, rows)), workingDirectory, executable, argv0]
+        let logPath = "\(directory)/holder.log", control = controlFD.map { ($0, Self.childControlFD) }
+        let spawn = KeeperRequest.Spawn(arguments: arguments, environment: environment, logPath: logPath, ownsResponsibility: ownsResponsibility,
+                                        controlFD: controlFD == nil ? nil : Self.childControlFD)
+        switch (try? keeper(for: namespace))?.spawn(spawn, control: controlFD) ?? .unavailable {
+        case .started(let pid): return try waitForHolder(pid: pid, directory: directory, name: name)
+        case .unknown:
+            // 交过去了，没等到答复：可能已经起了，再起一个会把它的 socket 顶掉，留下没人管的。
+            if let started = try? waitForHolder(pid: nil, directory: directory, name: name) { return started }
+        case .unavailable: break
         }
-        var pid: pid_t = 0
-        let result = posix_spawn(&pid, holder, &actions, &attributes, cArguments, cEnvironment)
-        guard result == 0 else { throw AgentError(String(localized: "起 holder 失败：\(String(cString: strerror(result)))")) }
-        log.info("起 holder \(name, privacy: .public) pid=\(pid) \(executable, privacy: .public) \(columns)×\(rows)")
-        return pid
+        do {
+            let pid = try HolderSpawn.start(try helper(Self.holderExecutable), arguments: arguments, environment: environment, logPath: logPath,
+                                            control: control, ownsResponsibility: ownsResponsibility)
+            log.info("起 holder \(name, privacy: .public) pid=\(pid) \(executable, privacy: .public) \(columns)×\(rows)")
+            return try waitForHolder(pid: pid, directory: directory, name: name)
+        } catch let problem as KeeperWire.Failure { throw AgentError(String(localized: "起 holder 失败：\(problem.what)")) }
     }
 
-    /// 让新进程自己当责任进程（Terminal、iTerm、lldb 都这么起子进程）。
-    ///
-    /// 本地网络权限按责任进程放行。默认责任进程是 App：App 一死，系统立刻丢弃这个进程树上局域网连接的包，
-    /// App 重开也恢复不了，写一次就 EHOSTUNREACH。holder 自己当责任进程后，权限归它（它是 App 包 `uterm-holder.app`，说明文字在包的 Info.plist 里），
-    /// 跟 App 活不活无关。文稿等隐私授权也跟着归它，所以本机 shell 要用户选，SSH 用不到这些授权，总是这样起。SPI 没有头文件，SDK 也不保证有符号，所以按名字找；找不到就退回默认行为。
-    private static func disclaimResponsibility(_ attributes: inout posix_spawnattr_t?) {
-        typealias Disclaim = @convention(c) (UnsafeMutablePointer<posix_spawnattr_t?>, Int32) -> Int32
-        let defaultHandle = UnsafeMutableRawPointer(bitPattern: -2)
-        guard let symbol = dlsym(defaultHandle, "responsibility_spawnattrs_setdisclaim") else { return }
-        _ = unsafeBitCast(symbol, to: Disclaim.self)(&attributes, 1)
-    }
+    /// 只在 `queue` 上用。
+    private var keepers: [String: TerminalKeeper] = [:]
 
-    /// 用户的登录 shell（目录服务里的 `UserShell`），取不到就用 zsh。
-    static func loginShell() -> String {
-        if let entry = getpwuid(getuid()), let shell = entry.pointee.pw_shell {
-            let path = String(cString: shell)
-            if !path.isEmpty, FileManager.default.isExecutableFile(atPath: path) { return path }
+    /// 正式用的命名空间才登记成后台项目。测试的（`keeper-` 开头）任务文件放在会话目录里，不进「登录项与扩展」；别的测试不用管家。
+    private func keeper(for namespace: String) throws -> TerminalKeeper? {
+        if let made = keepers[namespace] { return made }
+        let isTemporary = namespace.hasPrefix(Self.temporaryKeeperPrefix)
+        guard isTemporary || Self.registeredNamespaces.contains(namespace) else { return nil }
+        let owner = AppIdentity.base == AppIdentity.officialBase ? "uTerm" : AppIdentity.base
+        let directory = isTemporary ? try self.directory(namespace: namespace) : NSHomeDirectory() + "/Library/Application Support/\(owner)/terminals"
+        try FileManager.default.createDirectory(atPath: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        let job = isTemporary ? DetachedJob(label: AppIdentity.keeper + "." + namespace, app: AppIdentity.app, directory: directory) : DetachedJob(label: AppIdentity.keeper, app: AppIdentity.app)
+        let made = TerminalKeeper(executable: try helper("uterm-keeper"), directory: directory, job: job, idleSeconds: isTemporary ? 10 : 600, log: log) { [self] in
+            connect(directory: directory, name: KeeperProtocol.socketName)
         }
-        return "/bin/zsh"
+        keepers[namespace] = made
+        return made
     }
+    private static let temporaryKeeperPrefix = "keeper-"
+    /// 正式版，和独立试验包。开发构建照原来的方式起，不往「登录项与扩展」里加东西。
+    private static let registeredNamespaces: Set = ["release", "release-ssh", "release-console", "trial"]
 
     /// 在 launchd 给的环境上补终端相关的几项；PATH 等由登录 shell 自己读 `/etc/zprofile`（path_helper）补全。
     ///

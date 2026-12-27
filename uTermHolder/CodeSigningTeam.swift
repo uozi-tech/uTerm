@@ -17,6 +17,8 @@ nonisolated enum AppIdentity {
     static var remoteHost: String { base + ".RemoteHost" }
     static var shellAgent: String { base + ".ShellAgent" }
     static var backgroundLauncher: String { base + ".BackgroundLauncher" }
+    /// 终端管家，也是它在「登录项与扩展」里的任务名。
+    static var keeper: String { base + ".terminals" }
 
     static func resolve(_ value: Any?) -> String {
         guard let text = (value as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
@@ -44,6 +46,28 @@ nonisolated enum CodeSigningTeam {
         let ids = identifiers.map { "identifier \"\($0)\"" }
         let idClause = ids.count == 1 ? ids[0] : "(" + ids.joined(separator: " or ") + ")"
         return "anchor apple generic and \(idClause) and certificate leaf[subject.OU] = \"\(team ?? "")\""
+    }
+
+    /// socket 对面的进程满不满足 `requirement`。
+    static func peer(of fd: Int32, satisfies requirement: String) -> Bool {
+        var token = audit_token_t()
+        var length = socklen_t(MemoryLayout<audit_token_t>.size)
+        guard getsockopt(fd, SOL_LOCAL, LOCAL_PEERTOKEN, &token, &length) == 0 else { return false }
+        let guest = [kSecGuestAttributeAudit: withUnsafeBytes(of: &token) { Data($0) }] as CFDictionary
+        var code: SecCode?, needed: SecRequirement?
+        var status = SecCodeCopyGuestWithAttributes(nil, guest, [], &code)
+        if status == errSecSuccess { status = SecRequirementCreateWithString(requirement as CFString, [], &needed) }
+        if status == errSecSuccess, let code, let needed { status = SecCodeCheckValidity(code, [], needed) }
+        if status != errSecSuccess { fputs("对端签名不符：\(status)\n", stderr) }
+        return status == errSecSuccess
+    }
+
+    /// 一个程序文件满不满足 `requirement`，内容有没有被改过。
+    static func file(at path: String, satisfies requirement: String) -> Bool {
+        var code: SecStaticCode?, needed: SecRequirement?
+        guard SecStaticCodeCreateWithPath(URL(filePath: path) as CFURL, [], &code) == errSecSuccess, let code,
+              SecRequirementCreateWithString(requirement as CFString, [], &needed) == errSecSuccess, let needed else { return false }
+        return SecStaticCodeCheckValidity(code, SecCSFlags(rawValue: kSecCSStrictValidate), needed) == errSecSuccess
     }
 
     private static func readCurrent() -> String? {

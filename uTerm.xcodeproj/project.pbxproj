@@ -132,6 +132,13 @@
 			remoteGlobalIDString = 555445524D53534800000006;
 			remoteInfo = "uterm-ssh";
 		};
+		4B454550455200000000000C /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 85D6BEE72FBC4E7E00FC90D8 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 4B4545504552000000000006;
+			remoteInfo = "uterm-keeper";
+		};
 		B0000000000000000000000A /* PBXContainerItemProxy */ = {
 			isa = PBXContainerItemProxy;
 			containerPortal = 85D6BEE72FBC4E7E00FC90D8 /* Project object */;
@@ -183,6 +190,7 @@
 		52484F535400000000000001 /* uTermRemoteHost.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = uTermRemoteHost.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		5348454C4C00000000000003 /* uTermShellAgent.xpc */ = {isa = PBXFileReference; explicitFileType = "wrapper.xpc-service"; includeInIndex = 0; path = uTermShellAgent.xpc; sourceTree = BUILT_PRODUCTS_DIR; };
 		555445524D53534800000005 /* uterm-ssh */ = {isa = PBXFileReference; explicitFileType = "compiled.mach-o.executable"; includeInIndex = 0; path = "uterm-ssh"; sourceTree = BUILT_PRODUCTS_DIR; };
+		4B4545504552000000000005 /* uterm-keeper */ = {isa = PBXFileReference; explicitFileType = "compiled.mach-o.executable"; includeInIndex = 0; path = "uterm-keeper"; sourceTree = BUILT_PRODUCTS_DIR; };
 		85D6BEEF2FBC4E7E00FC90D8 /* uTerm.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = uTerm.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		B0000000000000000000000C /* uTermTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = uTermTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		B1000000000000000000000C /* uTermMobileTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = uTermMobileTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -196,6 +204,8 @@
 		10C0DE0000000000000000C0 /* Exceptions for "uTerm" folder in "uTermMobile" target */ = {
 			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
 			membershipExceptions = (
+				Features/Terminal/HeldTerminalsStatus.swift,
+				Features/Settings/Views/HeldTerminalsRow.swift,
 				Features/Remote/RemoteClipboardInbox.swift,
 				Features/Remote/Controller/RemoteClipboardSync.swift,
 				Features/Remote/Controller/RemoteBridgeFileDrop.swift,
@@ -876,6 +886,7 @@
 			membershipExceptions = (
 				main.swift,
 				AgentdLauncher.swift,
+				TerminalKeeper.swift,
 				DetachedJob.swift,
 				ShellAgentServer.swift,
 				RDMABridgeCore.h,
@@ -892,6 +903,7 @@
 			membershipExceptions = (
 				main.swift,
 				AgentdLauncher.swift,
+				TerminalKeeper.swift,
 				DetachedJob.swift,
 				ShellAgentServer.swift,
 				RDMABridgeCore.h,
@@ -936,6 +948,33 @@
 			);
 			target = 555445524D53534800000006 /* uterm-ssh */;
 		};
+		4B4545504552000000000002 /* Exceptions for "uTermKeeper" folder in "uTerm" target */ = {
+			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
+			membershipExceptions = (
+				HolderSpawn.swift,
+				KeeperServer.swift,
+				main.swift,
+			);
+			target = 85D6BEEE2FBC4E7E00FC90D8 /* uTerm */;
+		};
+		4B4545504552000000000003 /* Exceptions for "uTermKeeper" folder in "uTermShellAgent" target */ = {
+			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
+			membershipExceptions = (
+				HolderSpawn.swift,
+				KeeperWire.swift,
+			);
+			target = 5348454C4C00000000000004 /* uTermShellAgent */;
+		};
+		4B4545504552000000000004 /* Exceptions for "uTermHolder" folder in "uterm-keeper" target */ = {
+			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
+			membershipExceptions = (
+				HolderOutputLog.swift,
+				HolderServer.swift,
+				HolderWire.swift,
+				main.swift,
+			);
+			target = 4B4545504552000000000006 /* uterm-keeper */;
+		};
 /* End PBXFileSystemSynchronizedBuildFileExceptionSet section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
@@ -961,6 +1000,7 @@
 				484F4C4445520000000000D1 /* Exceptions for "uTermHolder" folder in "uTermMobile" target */,
 				484F4C4445520000000000E1 /* Exceptions for "uTermHolder" folder in "uTermShellAgent" target */,
 				555445524D53534800000004 /* Exceptions for "uTermHolder" folder in "uterm-ssh" target */,
+				4B4545504552000000000004 /* Exceptions for "uTermHolder" folder in "uterm-keeper" target */,
 				484F4C4445520000000000E2 /* Exceptions for "uTermHolder" folder in "uTermRemoteHost" target */,
 			);
 			path = uTermHolder;
@@ -1015,6 +1055,15 @@
 				555445524D53534800000003 /* Exceptions for "uTermSSH" folder in "uTermMobile" target */,
 			);
 			path = uTermSSH;
+			sourceTree = "<group>";
+		};
+		4B4545504552000000000001 /* uTermKeeper */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			exceptions = (
+				4B4545504552000000000002 /* Exceptions for "uTermKeeper" folder in "uTerm" target */,
+				4B4545504552000000000003 /* Exceptions for "uTermKeeper" folder in "uTermShellAgent" target */,
+			);
+			path = uTermKeeper;
 			sourceTree = "<group>";
 		};
 		85D6BEF12FBC4E7E00FC90D8 /* uTerm */ = {
@@ -1136,6 +1185,13 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		4B4545504552000000000009 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		85D6BEEC2FBC4E7E00FC90D8 /* Frameworks */ = {
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
@@ -1213,6 +1269,7 @@
 				5750524F5859000000000001 /* uTermWindowProxy */,
 				4C4F434B554E000000000001 /* uTermLockUnlock */,
 				555445524D53534800000001 /* uTermSSH */,
+				4B4545504552000000000001 /* uTermKeeper */,
 				46494C455300000000000001 /* uTermFiles */,
 				52484F535400000000000002 /* uTermRemoteHost */,
 				4C4956454143540000000002 /* uTermLiveActivity */,
@@ -1233,6 +1290,7 @@
 				5750524F5859000000000003 /* uTermWindowProxy.app */,
 				4C4F434B554E000000000003 /* uTermLockUnlock.bundle */,
 				555445524D53534800000005 /* uterm-ssh */,
+				4B4545504552000000000005 /* uterm-keeper */,
 				52484F535400000000000001 /* uTermRemoteHost.app */,
 				4C4956454143540000000001 /* uTermLiveActivity.appex */,
 			);
@@ -1496,6 +1554,26 @@
 			productReference = 555445524D53534800000005 /* uterm-ssh */;
 			productType = "com.apple.product-type.tool";
 		};
+		4B4545504552000000000006 /* uterm-keeper */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 4B4545504552000000000007 /* Build configuration list for PBXNativeTarget "uterm-keeper" */;
+			buildPhases = (
+				4B4545504552000000000008 /* Sources */,
+				4B4545504552000000000009 /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				484F4C444552000000000001 /* uTermHolder */,
+				4B4545504552000000000001 /* uTermKeeper */,
+			);
+			name = "uterm-keeper";
+			productName = "uterm-keeper";
+			productReference = 4B4545504552000000000005 /* uterm-keeper */;
+			productType = "com.apple.product-type.tool";
+		};
 		85D6BEEE2FBC4E7E00FC90D8 /* uTerm */ = {
 			isa = PBXNativeTarget;
 			buildConfigurationList = 85D6BEFA2FBC4E7E00FC90D8 /* Build configuration list for PBXNativeTarget "uTerm" */;
@@ -1519,6 +1597,7 @@
 				5750524F585900000000000B /* PBXTargetDependency */,
 				4C4F434B554E00000000000B /* PBXTargetDependency */,
 				555445524D5353480000000D /* PBXTargetDependency */,
+				4B454550455200000000000D /* PBXTargetDependency */,
 				52484F535400000000000019 /* PBXTargetDependency */,
 			);
 			fileSystemSynchronizedGroups = (
@@ -1527,6 +1606,7 @@
 				5750524F5859000000000001 /* uTermWindowProxy */,
 				5348454C4C00000000000001 /* uTermShellAgent */,
 				555445524D53534800000001 /* uTermSSH */,
+				4B4545504552000000000001 /* uTermKeeper */,
 				85D6BEF12FBC4E7E00FC90D8 /* uTerm */,
 			);
 			name = uTerm;
@@ -1699,6 +1779,7 @@
 				5750524F5859000000000004 /* uTermWindowProxy */,
 				4C4F434B554E000000000004 /* uTermLockUnlock */,
 				555445524D53534800000006 /* uterm-ssh */,
+				4B4545504552000000000006 /* uterm-keeper */,
 				52484F53540000000000000E /* uTermRemoteHost */,
 				4C4956454143540000000004 /* uTermLiveActivity */,
 			);
@@ -1942,7 +2023,7 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/sh;
-			shellScript = "set -eu\nservices=\"${TARGET_BUILD_DIR}/${CONTENTS_FOLDER_PATH}/XPCServices\"\n/bin/mkdir -p \"$services\"\n/bin/rm -rf \"$services/uTermShellAgent.xpc\"\n/usr/bin/ditto \"${BUILT_PRODUCTS_DIR}/uTermShellAgent.xpc\" \"$services/uTermShellAgent.xpc\"\nhelpers=\"${TARGET_BUILD_DIR}/${CONTENTS_FOLDER_PATH}/Helpers\"\n/bin/mkdir -p \"$helpers\"\n# 先删后拷：运行中的 holder 还映射着旧文件，不能原地覆盖。\n# holder 是 App 包（uterm-holder.app）；旧版本的裸可执行文件 Helpers/uterm-holder 一并删掉。\n/bin/rm -rf \"$helpers/uterm-holder\" \"$helpers/uterm-holder.app\"\n/usr/bin/ditto \"${BUILT_PRODUCTS_DIR}/uterm-holder.app\" \"$helpers/uterm-holder.app\"\n/bin/rm -rf \"$helpers/uTermWindowProxy.app\"\n/usr/bin/ditto \"${BUILT_PRODUCTS_DIR}/uTermWindowProxy.app\" \"$helpers/uTermWindowProxy.app\"\n/bin/rm -f \"$helpers/uterm-ssh\"\n/usr/bin/ditto \"${BUILT_PRODUCTS_DIR}/uterm-ssh\" \"$helpers/uterm-ssh\"\n# Agent 执行程序（见 docs/agent-session.md）：Code 里的会话靠它跑，没有就不出包。\nagentd=\"${UTERM_AGENTD:-${SRCROOT}/build/agentd/uterm-agentd}\"\nhosts=\"$(dirname \"$agentd\")/host\"\nif [ ! -x \"$agentd\" ] || [ ! -f \"$hosts/agentd.json\" ]; then\n  echo \"error: 缺少 Code 会话用的执行程序 agentd（$agentd）。先运行 scripts/build-agentd.sh，见 docs/agent-session.md 的「构建」。 / The agent runner is missing: run scripts/build-agentd.sh first (docs/agent-session.md).\" >&2\n  exit 1\nfi\n/bin/rm -f \"$helpers/uterm-agentd\"\n/usr/bin/ditto \"$agentd\" \"$helpers/uterm-agentd\"\nif [ -n \"${EXPANDED_CODE_SIGN_IDENTITY:-}\" ]; then\n  /usr/bin/codesign --force --options runtime ${OTHER_CODE_SIGN_FLAGS:-} --identifier \"${UTERM_BUNDLE_ID}.agentd\" --sign \"$EXPANDED_CODE_SIGN_IDENTITY\" \"$helpers/uterm-agentd\"\nfi\n# 放到 SSH 主机上用的几份，和上面那一份同一次编出来。\nresources=\"${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}/agentd\"\n/bin/rm -rf \"$resources\"\n/usr/bin/ditto \"$hosts\" \"$resources\"\n# 远控进程（SMAppService.agent）：先删后拷，运行中的旧版本映射着旧文件。plist 由 launchd 在注册时读取。\n/bin/rm -rf \"$helpers/uTermRemoteHost.app\"\n/usr/bin/ditto \"${BUILT_PRODUCTS_DIR}/uTermRemoteHost.app\" \"$helpers/uTermRemoteHost.app\"\n# 远控进程见到 App 的 build 号和自己不同，就当自己是更新前的旧进程、退出不服务（远控与中继整个不可用），所以包里两份必须一致。\nappBuild=$(/usr/libexec/PlistBuddy -c \"Print :CFBundleVersion\" \"${TARGET_BUILD_DIR}/${INFOPLIST_PATH}\")\nhostBuild=$(/usr/libexec/PlistBuddy -c \"Print :CFBundleVersion\" \"$helpers/uTermRemoteHost.app/Contents/Info.plist\")\nif [ \"$appBuild\" != \"$hostBuild\" ]; then\n  echo \"error: uTermRemoteHost build $hostBuild != uTerm build $appBuild (HEAD moved mid-build). Rebuild; make passes UTERM_BUILD_NUMBER to pin one number.\" >&2\n  exit 1\nfi\nagents=\"${TARGET_BUILD_DIR}/${CONTENTS_FOLDER_PATH}/Library/LaunchAgents\"\n/bin/mkdir -p \"$agents\"\n# 任务名随 bundle id 前缀（UTERM_BUNDLE_ID）走；正式前缀下替换前后逐字节相同，App 按内容摘要判断不会重新注册。\n/usr/bin/sed \"s/com\\\\.uozi\\\\.uTerm/${UTERM_BUNDLE_ID}/g\" \"${SRCROOT}/Config/com.uozi.uTerm.RemoteHost.plist\" > \"$agents/${UTERM_BUNDLE_ID}.RemoteHost.plist\"\nsecurity_plugins=\"${TARGET_BUILD_DIR}/${CONTENTS_FOLDER_PATH}/Library/Security\"\n/bin/mkdir -p \"$security_plugins\"\n/bin/rm -rf \"$security_plugins/uTermLockUnlock.bundle\"\n/usr/bin/ditto \"${BUILT_PRODUCTS_DIR}/uTermLockUnlock.bundle\" \"$security_plugins/uTermLockUnlock.bundle\"\n";
+			shellScript = "set -eu\nservices=\"${TARGET_BUILD_DIR}/${CONTENTS_FOLDER_PATH}/XPCServices\"\n/bin/mkdir -p \"$services\"\n/bin/rm -rf \"$services/uTermShellAgent.xpc\"\n/usr/bin/ditto \"${BUILT_PRODUCTS_DIR}/uTermShellAgent.xpc\" \"$services/uTermShellAgent.xpc\"\nhelpers=\"${TARGET_BUILD_DIR}/${CONTENTS_FOLDER_PATH}/Helpers\"\n/bin/mkdir -p \"$helpers\"\n# 先删后拷：运行中的 holder 还映射着旧文件，不能原地覆盖。\n# holder 是 App 包（uterm-holder.app）；旧版本的裸可执行文件 Helpers/uterm-holder 一并删掉。\n/bin/rm -rf \"$helpers/uterm-holder\" \"$helpers/uterm-holder.app\"\n/usr/bin/ditto \"${BUILT_PRODUCTS_DIR}/uterm-holder.app\" \"$helpers/uterm-holder.app\"\n/bin/rm -rf \"$helpers/uTermWindowProxy.app\"\n/usr/bin/ditto \"${BUILT_PRODUCTS_DIR}/uTermWindowProxy.app\" \"$helpers/uTermWindowProxy.app\"\n/bin/rm -f \"$helpers/uterm-ssh\"\n/usr/bin/ditto \"${BUILT_PRODUCTS_DIR}/uterm-ssh\" \"$helpers/uterm-ssh\"\n# 终端管家：先删后拷，正在跑的映射着旧文件；它看到文件换过了就原地换成新的。\n/bin/rm -f \"$helpers/uterm-keeper\"\n/usr/bin/ditto \"${BUILT_PRODUCTS_DIR}/uterm-keeper\" \"$helpers/uterm-keeper\"\n# Agent 执行程序（见 docs/agent-session.md）：Code 里的会话靠它跑，没有就不出包。\nagentd=\"${UTERM_AGENTD:-${SRCROOT}/build/agentd/uterm-agentd}\"\nhosts=\"$(dirname \"$agentd\")/host\"\nif [ ! -x \"$agentd\" ] || [ ! -f \"$hosts/agentd.json\" ]; then\n  echo \"error: 缺少 Code 会话用的执行程序 agentd（$agentd）。先运行 scripts/build-agentd.sh，见 docs/agent-session.md 的「构建」。 / The agent runner is missing: run scripts/build-agentd.sh first (docs/agent-session.md).\" >&2\n  exit 1\nfi\n/bin/rm -f \"$helpers/uterm-agentd\"\n/usr/bin/ditto \"$agentd\" \"$helpers/uterm-agentd\"\nif [ -n \"${EXPANDED_CODE_SIGN_IDENTITY:-}\" ]; then\n  /usr/bin/codesign --force --options runtime ${OTHER_CODE_SIGN_FLAGS:-} --identifier \"${UTERM_BUNDLE_ID}.agentd\" --sign \"$EXPANDED_CODE_SIGN_IDENTITY\" \"$helpers/uterm-agentd\"\nfi\n# 放到 SSH 主机上用的几份，和上面那一份同一次编出来。\nresources=\"${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}/agentd\"\n/bin/rm -rf \"$resources\"\n/usr/bin/ditto \"$hosts\" \"$resources\"\n# 远控进程（SMAppService.agent）：先删后拷，运行中的旧版本映射着旧文件。plist 由 launchd 在注册时读取。\n/bin/rm -rf \"$helpers/uTermRemoteHost.app\"\n/usr/bin/ditto \"${BUILT_PRODUCTS_DIR}/uTermRemoteHost.app\" \"$helpers/uTermRemoteHost.app\"\n# 远控进程见到 App 的 build 号和自己不同，就当自己是更新前的旧进程、退出不服务（远控与中继整个不可用），所以包里两份必须一致。\nappBuild=$(/usr/libexec/PlistBuddy -c \"Print :CFBundleVersion\" \"${TARGET_BUILD_DIR}/${INFOPLIST_PATH}\")\nhostBuild=$(/usr/libexec/PlistBuddy -c \"Print :CFBundleVersion\" \"$helpers/uTermRemoteHost.app/Contents/Info.plist\")\nif [ \"$appBuild\" != \"$hostBuild\" ]; then\n  echo \"error: uTermRemoteHost build $hostBuild != uTerm build $appBuild (HEAD moved mid-build). Rebuild; make passes UTERM_BUILD_NUMBER to pin one number.\" >&2\n  exit 1\nfi\nagents=\"${TARGET_BUILD_DIR}/${CONTENTS_FOLDER_PATH}/Library/LaunchAgents\"\n/bin/mkdir -p \"$agents\"\n# 任务名随 bundle id 前缀（UTERM_BUNDLE_ID）走；正式前缀下替换前后逐字节相同，App 按内容摘要判断不会重新注册。\n/usr/bin/sed \"s/com\\\\.uozi\\\\.uTerm/${UTERM_BUNDLE_ID}/g\" \"${SRCROOT}/Config/com.uozi.uTerm.RemoteHost.plist\" > \"$agents/${UTERM_BUNDLE_ID}.RemoteHost.plist\"\nsecurity_plugins=\"${TARGET_BUILD_DIR}/${CONTENTS_FOLDER_PATH}/Library/Security\"\n/bin/mkdir -p \"$security_plugins\"\n/bin/rm -rf \"$security_plugins/uTermLockUnlock.bundle\"\n/usr/bin/ditto \"${BUILT_PRODUCTS_DIR}/uTermLockUnlock.bundle\" \"$security_plugins/uTermLockUnlock.bundle\"\n";
 		};
 		5348454C4C000000000000E3 /* Subset Strings */ = {
 			isa = PBXShellScriptBuildPhase;
@@ -2138,6 +2219,13 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		4B4545504552000000000008 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		5E09067B168B0D2AE630D18D /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
@@ -2216,6 +2304,12 @@
 			name = "uterm-ssh";
 			target = 555445524D53534800000006 /* uterm-ssh */;
 			targetProxy = 555445524D5353480000000C /* PBXContainerItemProxy */;
+		};
+		4B454550455200000000000D /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			name = "uterm-keeper";
+			target = 4B4545504552000000000006 /* uterm-keeper */;
+			targetProxy = 4B454550455200000000000C /* PBXContainerItemProxy */;
 		};
 		75CD47CBD2BFF61B882B9D38 /* PBXTargetDependency */ = {
 			isa = PBXTargetDependency;
@@ -2638,6 +2732,23 @@
 			};
 			name = Debug;
 		};
+		4B454550455200000000000A /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				CREATE_INFOPLIST_SECTION_IN_BINARY = YES;
+				ENABLE_HARDENED_RUNTIME = YES;
+				INFOPLIST_FILE = "Config/uterm-keeper-Info.plist";
+				MACOSX_DEPLOYMENT_TARGET = 15.0;
+				PRODUCT_BUNDLE_IDENTIFIER = "$(UTERM_BUNDLE_ID).terminals";
+				PRODUCT_NAME = "uterm-keeper";
+				SDKROOT = macosx;
+				SKIP_INSTALL = YES;
+				SWIFT_DEFAULT_ACTOR_ISOLATION = nonisolated;
+				SWIFT_VERSION = 6.0;
+			};
+			name = Debug;
+		};
 		555445524D5353480000000B /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
@@ -2647,6 +2758,23 @@
 				MACOSX_DEPLOYMENT_TARGET = 15.0;
 				PRODUCT_BUNDLE_IDENTIFIER = "$(UTERM_BUNDLE_ID).SSH";
 				PRODUCT_NAME = "uterm-ssh";
+				SDKROOT = macosx;
+				SKIP_INSTALL = YES;
+				SWIFT_DEFAULT_ACTOR_ISOLATION = nonisolated;
+				SWIFT_VERSION = 6.0;
+			};
+			name = Release;
+		};
+		4B454550455200000000000B /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				CREATE_INFOPLIST_SECTION_IN_BINARY = YES;
+				ENABLE_HARDENED_RUNTIME = YES;
+				INFOPLIST_FILE = "Config/uterm-keeper-Info.plist";
+				MACOSX_DEPLOYMENT_TARGET = 15.0;
+				PRODUCT_BUNDLE_IDENTIFIER = "$(UTERM_BUNDLE_ID).terminals";
+				PRODUCT_NAME = "uterm-keeper";
 				SDKROOT = macosx;
 				SKIP_INSTALL = YES;
 				SWIFT_DEFAULT_ACTOR_ISOLATION = nonisolated;
@@ -3094,6 +3222,15 @@
 			buildConfigurations = (
 				555445524D5353480000000A /* Debug */,
 				555445524D5353480000000B /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		4B4545504552000000000007 /* Build configuration list for PBXNativeTarget "uterm-keeper" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				4B454550455200000000000A /* Debug */,
+				4B454550455200000000000B /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;

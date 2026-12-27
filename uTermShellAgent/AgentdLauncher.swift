@@ -166,7 +166,7 @@ nonisolated final class AgentdLauncher: @unchecked Sendable {
         var attributes: posix_spawnattr_t?
         posix_spawnattr_init(&attributes)
         defer { posix_spawnattr_destroy(&attributes) }
-        ShellSpawn.setDetachedFlags(&attributes)
+        HolderSpawn.setDetachedFlags(&attributes)
         var actions: posix_spawn_file_actions_t?
         posix_spawn_file_actions_init(&actions)
         defer { posix_spawn_file_actions_destroy(&actions) }
@@ -183,19 +183,5 @@ nonisolated final class AgentdLauncher: @unchecked Sendable {
         let result = posix_spawn(&pid, executable, &actions, &attributes, cArguments, cEnvironment)
         guard result == 0 else { throw POSIXError(POSIXErrorCode(rawValue: result) ?? .EIO) }
         return pid
-    }
-}
-
-nonisolated enum ShellSpawn {
-    /// 自己一个会话，不带走任何 fd，信号回到默认：起它的服务结束时它照常跑。
-    static func setDetachedFlags(_ attributes: inout posix_spawnattr_t?) {
-        var noSignals = sigset_t()
-        sigemptyset(&noSignals)
-        var allSignals = sigset_t()
-        sigfillset(&allSignals)
-        posix_spawnattr_setsigmask(&attributes, &noSignals)
-        posix_spawnattr_setsigdefault(&attributes, &allSignals)
-        posix_spawnattr_setflags(&attributes, Int16(POSIX_SPAWN_SETSID | POSIX_SPAWN_CLOEXEC_DEFAULT
-            | POSIX_SPAWN_SETSIGMASK | POSIX_SPAWN_SETSIGDEF))
     }
 }

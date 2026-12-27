@@ -72,6 +72,7 @@ struct TerminalSettingsView: View {
                             hint: String(localized: "需要系统再授权一次，对新开的本机终端生效。")) {
                     UDToggle($keepsLANConnections)
                 }
+                HeldTerminalsRow()
             }
             AgentdDaemonGroup()
         }

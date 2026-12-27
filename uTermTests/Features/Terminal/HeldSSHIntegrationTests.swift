@@ -10,7 +10,8 @@ import XCTest
 /// App 没了用断开连接代替（对 holder 来说没有区别）。
 @MainActor
 final class HeldSSHIntegrationTests: XCTestCase {
-    private static let namespace = "integration-test-ssh"
+    /// `TEST_RUNNER_UTERM_HOLDER_NAMESPACE=keeper-ssh`：经终端管家起，见 `ShellAgentServer.keeper(for:)`。
+    private static let namespace = ProcessInfo.processInfo.environment["UTERM_HOLDER_NAMESPACE"] ?? "integration-test-ssh"
     private static let host = "127.0.0.1"
     private static let port = 2277
     private let client = LocalShellAgentClient()

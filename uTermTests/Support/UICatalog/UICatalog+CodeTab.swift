@@ -118,7 +118,7 @@ extension UICatalog {
             UICatalogEntry("Code 窗口/后台命令的输出", source: "uTerm/Features/ClaudeHistory/Views/AgentRunOutputView.swift", symbol: "AgentRunOutputView",
                            size: CGSize(width: 420, height: 760)) { stage in UICatalogRender(try stage.session().wrap(RunOutputSample().padding(16).background(UD.card))) },
             UICatalogEntry("设置/终端/后台程序", source: "uTerm/Features/Settings/Views/AgentdDaemonGroup.swift", symbol: "AgentdDaemonGroup",
-                           size: CGSize(width: 640, height: 220)) { stage in UICatalogRender(try stage.session().wrap(DaemonGroupSample().padding(16).background(UD.card))) },
+                           size: CGSize(width: 640, height: 290)) { stage in UICatalogRender(try stage.session().wrap(DaemonGroupSample().padding(16).background(UD.card))) },
             UICatalogEntry("Code 窗口/点过的卡片", source: "uTerm/Features/AgentSession/AgentSentText.swift", symbol: "AgentSentNote",
                            size: CGSize(width: 460, height: 900), live: true) { stage in
                 let s = try stage.session()
@@ -906,6 +906,6 @@ private struct DaemonGroupSample: View {
     }()
 
     var body: some View {
-        VStack { AgentdDaemonGroup(daemon: daemon); Spacer(minLength: 0) }.task { await daemon.host.start() }
+        VStack { SettingsGroup(title: "退出与重启") { HeldTerminalsRow(terminals: HeldTerminalsStatus(environment: .init(status: { (5, 2) }, endAll: {}, names: { ["npm run dev", "web-1"] }))) }; AgentdDaemonGroup(daemon: daemon); Spacer(minLength: 0) }.task { await daemon.host.start() }
     }
 }
