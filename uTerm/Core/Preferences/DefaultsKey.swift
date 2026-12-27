@@ -73,6 +73,15 @@ nonisolated enum DefaultsKey {
     static let agentHistoryPinnedSessions = "agentHistory.pinnedSessions"
     /// 上面每台主机的置顶最后一次改动的时间：主机 → 时间，JSON。同步按它逐台主机挑新的那份；全取消了也留着（别的设备据此删掉）。
     static let agentHistoryPinnedSessionsModified = "agentHistory.pinnedSessionsModified"
+    /// 会话总览里看过哪些结果、标了哪些已解决：主机 → （工具 + 会话 ID → 时间），JSON（`AgentOverviewMarks`）。只存本机。
+    static let agentOverviewMarks = "agentOverview.marks"
+    /// 从什么时候开始记「看过」：在这之前的结果都算看过。只存本机。
+    static let agentOverviewSince = "agentOverview.since"
+    /// macOS：Code 右侧面板开没开、各个标签多宽（`CodePanelModel`）。只存本机。
+    static let codePanelOpen = "codePanel.open"
+    static let codePanelSessionsWidth = "codePanel.width.sessions"
+    static let codePanelProcessWidth = "codePanel.width.process"
+    static let codePanelFilesWidth = "codePanel.width.files"
     /// Code 标签页新开会话上一次用的编码工具（`AgentHistoryTool` 的原始值）。只存本机，不进同步。
     static let codeNewSessionTool = "code.newSessionTool"
     /// macOS：在 Code 里经 `agentd` 跑过的会话 ID（`AgentChatLedger`）。只存本机，不存标题与内容。

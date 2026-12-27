@@ -79,6 +79,37 @@ final class MobileAgentSessionTests: XCTestCase {
         }
     }
 
+    /// 会话总览的抽屉：和 Mac 同一份列表；行够高好点，点了切过去；任务回到主会话。`UTERM_STYLE_SHOTS_DIR` 存图。
+    func testOverviewSheet() async throws {
+        agentd.states = FakeRemoteAgentd.busy(directory: MobileClaudeFixture.directory)
+        let tab = try await makeTab()
+        XCTAssertNil(tab.overviewScope, "停在列表：没有")
+        let main = try XCTUnwrap(tab.chats.first { $0.task == nil }), task = try XCTUnwrap(tab.chats.first { $0.task != nil })
+        tab.selectChat(main.id)
+        let scope = try XCTUnwrap(tab.overviewScope)
+        XCTAssertEqual(scope.id, "project:" + MobileClaudeFixture.directory)
+        XCTAssertEqual(tab.overviewSelection, .chat(main.id))
+        let entries = tab.overviewEntries(in: scope)
+        XCTAssertEqual(entries.first { $0.target == .chat(main.id) }?.kind, .waiting)
+        XCTAssertEqual(entries.first { $0.target == .chat(task.id) }?.kind, .running)
+        XCTAssertNotNil(entries.first { $0.target == .chat(task.id) }?.parent)
+        XCTAssertGreaterThanOrEqual(AgentOverviewStyle.platform.rowHeight, M.minTarget)
+        XCTAssertGreaterThanOrEqual(AgentOverviewStyle.platform.headerHeight, M.minTarget)
+
+        for (scheme, size) in [(ColorScheme.light, DynamicTypeSize.large), (.dark, .large), (.light, .xxxLarge)] {
+            let sheet = MobileAgentOverviewSheet(tab: tab, scope: scope, model: AgentOverviewModel()) {}
+            let (window, _) = MobileProbeWindow.make(size: CGSize(width: 390, height: 700), placement: .visibleOnScreen,
+                                                     rootView: sheet.environment(\.colorScheme, scheme).dynamicTypeSize(size))
+            defer { window.isHidden = true }
+            window.overrideUserInterfaceStyle = scheme == .dark ? .dark : .light
+            try await Task.sleep(for: .milliseconds(800))
+            let image = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in window.drawHierarchy(in: window.bounds, afterScreenUpdates: true) }
+            if let shots = ProcessInfo.processInfo.environment["UTERM_STYLE_SHOTS_DIR"] {
+                try image.pngData()?.write(to: URL(fileURLWithPath: shots).appendingPathComponent("overview-\(scheme)-\(size).png"))
+            }
+        }
+    }
+
     /// 审批卡：能放行一个会话的写着范围，计划能写意见；长命令、大字号都不挤出屏幕。
     func testApprovalCardsFit() async throws {
         let command = "docker compose -f deploy/compose.staging.yml run --rm api go test ./internal/... -run TestLogin -count=1 -v 2>&1 | tail -n 200"

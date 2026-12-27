@@ -15,6 +15,7 @@ extension UICatalog {
         let window = "uTerm/Features/CodeWindow/CodeWindowView.swift"
         let chat = "uTerm/Features/AgentSession/Views/AgentdSessionView.swift"
         let process = "uTerm/Features/ClaudeHistory/Views/AgentProcessViews.swift"
+        let panel = "uTerm/Features/ClaudeHistory/Views/CodePanel.swift"
         let size = CGSize(width: 1180, height: 760)
         let localSize = CGSize(width: 1100, height: 700)
         let minimum = CGSize(width: CodeWindowView.minimumWidth, height: CodeWindowView.minimumHeight)
@@ -73,6 +74,31 @@ extension UICatalog {
             UICatalogEntry("Code 窗口/本机_会话_审批_窄", source: chat, symbol: "AgentApprovalCard", size: CGSize(width: 330, height: 1000)) { stage in
                 let s = try stage.session()
                 return UICatalogRender(s.wrap(ApprovalSample().padding(12).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top).background(UD.bg)))
+            },
+            // 右侧面板：这个项目的会话和派出的任务；窄窗口里浮在对话上；bot 没派过任务、打开的文件。
+            UICatalogEntry("Code 窗口/本机_面板_会话", source: panel, symbol: "CodePanelContainer", size: CGSize(width: 1240, height: 800), live: true) { stage in
+                try await localCodeTabRender(stage, .init(panel: .sessions, chat: .tasks))
+            },
+            UICatalogEntry("Code 窗口/本机_面板_浮层", source: panel, symbol: "CodePanelContainer", size: CGSize(width: 860, height: 720)) { stage in
+                // 对话是 Metal 画的，截图时最后贴上去，会盖住浮层：右边用一个空会话。
+                try await localCodeTabRender(stage, .init(panel: .sessions, startsBlank: true, chat: .tasks))
+            },
+            UICatalogEntry("Code 窗口/bot_面板_没有任务", source: panel, symbol: "CodePanelContainer", size: CGSize(width: 1240, height: 800)) { stage in
+                let fixture = try ConsoleCatalogFixture()
+                fixture.markRunning()
+                return try await localCodeTabRender(stage, .init(panel: .sessions, selects: false, consoles: fixture, showsConsole: fixture.selected))
+            },
+            UICatalogEntry("Code 窗口/bot_面板_文件", source: panel, symbol: "CodePanelContainer", size: CGSize(width: 1240, height: 800), live: true) { stage in
+                let fixture = try ConsoleCatalogFixture()
+                fixture.markRunning()
+                return try await localCodeTabRender(stage, .init(panelFile: ("/Users/demo/code/shop-api/plan.md", "# 上线计划\n\n1. 先在测试环境跑一遍迁移\n2. 观察十分钟\n3. 再上生产\n\n| 步骤 | 谁 |\n|---|---|\n| 迁移 | 甲 |\n"),
+                                                                 selects: false, consoles: fixture, showsConsole: fixture.selected))
+            },
+            UICatalogEntry("Code 窗口/会话总览_各种行", source: "uTerm/Features/AgentSession/Overview/AgentOverviewList.swift", symbol: "AgentOverviewList",
+                           size: CGSize(width: 330, height: 900)) { stage in
+                let s = try stage.session()
+                let sample = try await OverviewSample.make(defaults: s.defaults)
+                return UICatalogRender(s.wrap(sample.background(UD.card)))
             },
             UICatalogEntry("Code 窗口/本机_任务", source: chat, symbol: "AgentdSessionView", size: localSize, live: true) { stage in
                 try await localCodeTabRender(stage, .init(chat: .task))
@@ -180,6 +206,12 @@ extension UICatalog {
     }
 
     struct CodeTabSetup {
+        /// 右侧面板打开着哪个标签。
+        var panel: CodePanelModel.Tab?
+        /// 右边是一个还没说话的新会话。
+        var startsBlank = false
+        /// 「文件」标签里开着这个（路径 → 内容）。
+        var panelFile: (path: String, text: String)?
         var fixtures = UICatalogCodeMode.Setup()
         var grouping: AgentHistoryGrouping = .project
         var selects = true
@@ -366,7 +398,8 @@ extension UICatalog {
     static func localCodeTabRender(_ stage: UICatalogStage, _ setup: CodeTabSetup) async throws -> UICatalogRender {
         let s = try stage.session()
         s.defaults.set(setup.grouping.rawValue, forKey: DefaultsKey.agentHistoryGrouping)
-        let window = TerminalWindowModel(local: LocalShellWindowModel(startShell: { _ in }), role: .code(.local))
+        let files = MockSFTP()
+        let window = TerminalWindowModel(local: LocalShellWindowModel(fileProvider: { files }, startShell: { _ in }), role: .code(.local))
         let model = window.local
         let consoles = try setup.consoles ?? ConsoleCatalogFixture(empty: true)
         CodeTabBots.catalog = consoles.bots
@@ -380,6 +413,12 @@ extension UICatalog {
         await prepare(code, setup, fixtures: fixtures, home: UICatalogCodeMode.localHome)
         if let console = setup.showsConsole { code.selectBot(console) }
         await prepareChat(code, setup.chat, defaults: s.defaults)
+        if let file = setup.panelFile {
+            await files.setFile(file.path, data: Data(file.text.utf8), mtime: Date(timeIntervalSince1970: 1_000))
+            await model.openFile(file.path, besidePane: codeID)
+        }
+        if setup.startsBlank { code.startChat(tool: .claude, in: UICatalogCodeMode.localShop) }
+        if let tab = setup.panel { code.panel.catalogOpen(tab) }
         let view = s.wrap(CodeWindowView(windowID: CodeWindowID(host: .local), catalogModel: window))
         return UICatalogRender(view, cleanup: {
             AgentHistoryPinDragModel.catalogPreset = nil
@@ -556,6 +595,63 @@ enum UICatalogCodeMode {
 }
 
 /// 展开着的过程：成功、出错、跳过的步骤，待办清单，五种状态的子代理，常驻条。
+/// bot 派出的任务，每种状态一行，长标题的也有；「已解决」展开着。
+private struct OverviewSample: View {
+    let code: CodeTabModel
+    let host: AgentdHost
+    let agentd: FakeAgentd
+    @State private var model: AgentOverviewModel = {
+        let model = AgentOverviewModel()
+        model.collapsed = []
+        return model
+    }()
+
+    private static let scope = AgentOverviewScope.bot(id: UUID(), name: "发布助手", sessionIDs: ["bot"])
+
+    static func make(defaults: UserDefaults) async throws -> OverviewSample {
+        let formatter = ISO8601DateFormatter()
+        func at(_ minutes: Double) -> String { formatter.string(from: Date().addingTimeInterval(-minutes * 60)) }
+        func state(_ id: String, _ title: String, _ status: String, minutes: Double, turn: [String: Any], files: Int = 0) -> [String: Any] {
+            let edit = FakeAgentd.tool(["id": "e", "name": "Edit", "status": "completed", "fileChanges": (0..<files).map { ["path": "f\($0)"] }], id: "e")
+            var turn = turn
+            var transcript = turn["transcript"] as? [String: Any] ?? [:]
+            transcript["parts"] = (files > 0 ? [edit] : []) + (transcript["parts"] as? [[String: Any]] ?? [])
+            turn["transcript"] = transcript
+            let base: [String: Any] = ["turnId": id, "prompt": title, "status": status, "startedAt": at(minutes), "finishedAt": at(minutes)]
+            let task = FakeAgentd.task(id, session: id, status: status == "running" ? "running" : status, parent: "gone",
+                                       ["title": title, "parentNativeSessionId": "bot", "directory": "/srv/shop-api", "branch": "agent/" + id])
+            return FakeAgentd.state(id, provider: "codex", ["nativeSessionId": "n-" + id, "task": task, "turn": base.merging(turn) { $1 }])
+        }
+        func said(_ text: String) -> [String: Any] { ["transcript": ["parts": [FakeAgentd.text(text)]]] }
+        let agentd = FakeAgentd()
+        agentd.states = [
+            state("t1", "更新有安全问题的依赖，并确认每个平台都还能编译", "running", minutes: 3, turn: ["approvals": [
+                ["approvalId": "q", "request": ["kind": "approval", "params": ["tool": "Bash", "details": "npm install --save-exact"]]]]], files: 2),
+            state("t2", "排查夜间备份失败", "failed", minutes: 20, turn: ["error": ["code": "x", "message": "连不上备份主机"]]),
+            state("t3", "修启动时崩溃", "running", minutes: 1, turn: ["transcript": ["parts": [
+                FakeAgentd.tool(["id": "r", "name": "Bash", "status": "running", "command": "go test ./..."])]]], files: 1),
+            state("t4", "写更新说明", "completed", minutes: 12, turn: said("初稿写好了，等另外两项完成后再补上。"), files: 1),
+            state("t5", "整理部署说明", "completed", minutes: 60 * 26, turn: said("补上了回滚步骤")),
+            state("t6", "清理旧样式", "completed", minutes: 60 * 80, turn: said("删掉了没用到的样式"), files: 14),
+        ]
+        let history = await UICatalogCodeMode.model(.init())
+        let marks = AgentOverviewMarks(host: .local, defaults: defaults, now: { Date().addingTimeInterval(-3600) })
+        history.overviewMarks = marks
+        let code = CodeTabModel(hostName: "Mac", directory: nil)
+        let host = AgentdHost(writers: AgentSessionWriters(), retryDelays: [], connect: { try agentd.connect() })
+        code.chatHost = CodeTabChatHost(isAvailable: { true }, host: host, use: { _ in .free }, defaults: defaults)
+        code.install(AgentHistoryConnection(history: history))
+        await host.start()
+        marks.setResolved("codex:n-t6", true, activity: nil)
+        return OverviewSample(code: code, host: host, agentd: agentd)
+    }
+
+    var body: some View {
+        AgentOverviewList(source: code, scope: Self.scope, entries: code.overviewEntries(in: Self.scope), model: model,
+                          selection: code.chats.first { $0.remoteID == "t3" }.map { .chat($0.id) }, onBack: {}) { _ in }
+    }
+}
+
 private struct ApprovalSample: View {
     private static let command = "docker compose -f deploy/compose.staging.yml run --rm api go test ./internal/... -run TestLogin -count=1 -v 2>&1 | tail -n 200"
 

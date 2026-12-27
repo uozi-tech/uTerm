@@ -165,7 +165,7 @@ extension ConsoleCopy.Tone {
     }
 }
 
-/// 一个 bot：顶栏、聊天，右侧可以打开它干活的过程（工具调用、派出的任务）。
+/// 一个 bot：顶栏、聊天。它干活的过程、派出的任务在右侧面板里（`CodePanelContainer`）。
 struct BotDetailView: View {
     let profile: BotProfile
     let bots: CodeTabBots
@@ -175,14 +175,10 @@ struct BotDetailView: View {
 
     @State private var feeds = ChatFeedCache { (session: AgentdSession) in AgentdSessionFeed(session: session) }
     @State private var record = AgentRunRecord()
-    @State private var showsProcess = false
     @State private var editing: BotProfile?
     @State private var deleting: BotProfile?
     @State private var isAskingNewSession = false
     @State private var hasLegacyShell = false
-
-    static let chatMinWidth: CGFloat = 300
-    static let processMinWidth: CGFloat = 300
 
     private var runtime: BotRuntime { bots.runtime }
     private var state: BotRuntime.State { runtime.state(for: profile.id) }
@@ -193,24 +189,12 @@ struct BotDetailView: View {
                 header(driver)
                 Rectangle().fill(UD.border).frame(height: 1)
                 banner(driver)
-                GeometryReader { proxy in
-                    // 摆不下两边就只显示一个：不硬塞，两头会被裁掉。
-                    if !showsProcess {
-                        chat(driver)
-                    } else if proxy.size.width >= Self.chatMinWidth + 1 + Self.processMinWidth {
-                        HSplitView {
-                            chat(driver).frame(minWidth: Self.chatMinWidth)
-                            process(driver).frame(minWidth: Self.processMinWidth)
-                        }
-                    } else {
-                        process(driver)
-                    }
-                }
+                chat(driver)
             }
             // 正看着它：它的新消息不发系统通知（`ConsoleNotifier`）。
             .onAppear {
                 ConsoleNotifier.shared.setVisible(profile.id, true)
-                if catalogShowsProcess { showsProcess = true }
+                if catalogShowsProcess { code.panel.open(.process) }
             }
             .onDisappear { ConsoleNotifier.shared.setVisible(profile.id, false) }
             .task(id: state) {
@@ -243,18 +227,6 @@ struct BotDetailView: View {
                                runActions: driver.session.map { session in
                                    record.actions(for: session, history: code.history, control: nil) { [weak code] in code?.selectChat($0.id) }
                                } ?? AgentRunActions())
-    }
-
-    @ViewBuilder private func process(_ driver: BotDriver) -> some View {
-        if let session = driver.session {
-            AgentdSessionView(session: session, code: code, isReadOnly: true, onEnd: {}).id(session.id)
-        } else {
-            VStack(spacing: 8) {
-                Image(systemName: "list.bullet.indent").font(.system(size: 26)).foregroundStyle(UD.text4)
-                Text("它干活时，过程显示在这里", comment: "Bot：右侧「过程」空着时").font(UD.body).foregroundStyle(UD.text3)
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-        }
     }
 
     // MARK: 提示
@@ -323,8 +295,11 @@ struct BotDetailView: View {
                     driver.session?.cancel()
                 }
             }
-            iconButton("sidebar.right", help: showsProcess ? String(localized: "隐藏过程", comment: "Bot 顶栏：收起右侧的工具调用与任务")
-                        : String(localized: "显示过程", comment: "Bot 顶栏：在右侧看它的工具调用与任务")) { showsProcess.toggle() }
+            iconButton("list.bullet.indent", help: code.panel.isShown && code.panel.tab == .process
+                        ? String(localized: "隐藏过程", comment: "Bot 顶栏：收起右侧的工具调用与任务")
+                        : String(localized: "显示过程", comment: "Bot 顶栏：在右侧看它的工具调用与任务")) {
+                code.panel.toggle(.process, among: CodePanelModel.Tab.allCases)
+            }
             UDDropdown(anchor: .trailing) { _ in
                 Image(systemName: "ellipsis")
                     .frame(width: 26, height: 26)
@@ -336,6 +311,7 @@ struct BotDetailView: View {
             .fixedSize()
             .help(String(localized: "更多"))
             .accessibilityLabel(Text("更多"))
+            CodePanelToggle()
         }
         .padding(.leading, 12)
         .padding(.trailing, 8)

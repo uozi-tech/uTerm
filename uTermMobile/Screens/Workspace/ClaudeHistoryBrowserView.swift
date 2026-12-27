@@ -274,6 +274,7 @@ struct ClaudeHistoryBrowser: View {
                                          metadata: history.metadata[level.file.path],
                                          canResume: canResume && history.resumeDirectory(for: level.file) != nil,
                                          composerTab: level.subagent == nil && code?.tab.continuesInline(level.file) == true ? code?.tab : nil,
+                                         overviewTab: level.subagent == nil ? code?.tab : nil,
                                          onBack: back(for: level, showsBack: showsBack),
                                          onResume: { onResume(level.file) },
                                          onOpenSubagent: { history.openSubagent($0) },
@@ -336,6 +337,8 @@ private struct ClaudeTranscriptView: View {
     let canResume: Bool
     /// 直接输入就能续接（那台 Mac 上不用开终端）：下面放输入框，顶上不出「继续」。
     var composerTab: ClaudeHistoryTab? = nil
+    /// 顶上的「会话总览」列哪里的；子代理的记录没有。
+    var overviewTab: ClaudeHistoryTab? = nil
     /// 窄屏：回到列表；子代理的记录：回上一层。宽屏的主对话没有（列表一直在左边）。
     let onBack: (() -> Void)?
     let onResume: () -> Void
@@ -415,6 +418,7 @@ private struct ClaudeTranscriptView: View {
 
     private var actions: some View {
         HStack(spacing: 6) {
+            if let overviewTab { MobileAgentOverviewButton(tab: overviewTab) }
             MMenu {
                 AgentTranscriptCopyItems(transcript: transcript)
             } label: {

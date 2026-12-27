@@ -211,6 +211,7 @@ final class AgentHistoryConnection {
                                             cacheKey: cacheKey ?? host.map { Self.cacheKey(host: $0, tools: tools, home: home) })
             history.listedSessionIDs = listedSessionIDs
             history.pins = host.map { AgentHistoryPins(host: $0, defaults: pinDefaults) }
+            history.overviewMarks = host.map { AgentOverviewMarks.shared($0, defaults: pinDefaults) }
             history.statusLineInstallApproval = Self.statusLineInstallApproval(
                 host: host, name: hostName() ?? String(localized: "该主机"), consent: installConsent)
             // 配对的 Mac 连上才知道是哪台（`pinHost`），上面预读不了：这里等盘上的读完（读过就在内存里，不等）再换上。

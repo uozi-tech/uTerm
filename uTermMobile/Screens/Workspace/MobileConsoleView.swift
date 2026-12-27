@@ -170,6 +170,7 @@ struct MobileConsoleView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             if chat.pending > 0 { ProgressView().padding(.trailing, 4) }
             if info?.terminal != nil { terminalToggle }
+            MobileAgentOverviewButton(tab: tab)
             if info != nil { controls }
         }
         .codeDetailHeader()

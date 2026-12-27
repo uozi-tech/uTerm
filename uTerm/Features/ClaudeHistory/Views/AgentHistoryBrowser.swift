@@ -256,6 +256,7 @@ struct AgentTranscriptPane: View {
                         .help(AgentHistoryText.resumeHelp(transcript.file.tool, canResume: canResume))
                 }
             }
+            CodePanelToggle()
         }
         .padding(.horizontal, 14)
         .frame(height: 52)

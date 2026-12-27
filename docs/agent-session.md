@@ -90,6 +90,24 @@ Claude Code 的计划卡下面能写要改哪里，随拒绝一起交过去（`f
 
 `AgentProcessCostTests` 量它有多贵：长会话里多做一步的开销不跟着整篇走。
 
+### 右侧面板与会话总览
+
+会话、bot、记录的顶栏右上角有个开关，打开右侧面板（2026-12-27 用户选的样式）。面板同一时间只有一块，标签是「会话」「过程」（只有 bot）「文件」（只有本机窗口）。
+规则在 `CodePanelModel`、`CodePanelLayout`，界面在 `CodePanel.swift`：
+
+- 对话至少留 380；放不下最窄的面板（280）时浮在对话上面，Esc、点外面收起，对话和输入框不动。浮层的开关不记，窗口一窄不会自己盖上来。
+- 开没开、各个标签多宽只存本机。会话打开的文件归它自己（`CodePanelFiles`），换会话时跟着换；改过没存的不会被顶掉。
+
+「会话」列同一个项目的会话和它们派出的任务；看着 bot 或它派出的任务时列这个 bot 派出的（`AgentOverviewScope`）。手机上是同一份列表（`MobileAgentOverviewButton`）。
+
+- **分组**：等你处理（等批准、等回答、计划写好了、出错）、运行中、空闲、已解决。出错的也能标已解决，不然会一直占着「等你处理」。
+- **一句话进展、改了几个文件**只有 `agentd` 里的会话有；历史记录没有就不写，行高不变。不为它读完整的记录。
+- **未读**：`agentd` 里的会话有新结果、还没打开看过。起点是第一次用到这个功能的时候，之前的都算看过。
+- **已解决**：标的时候记下时间，之后又有动静就不算了。两样都按「工具:会话 ID」存在这台设备（`AgentOverviewMarks`），不同步，不动会话本身。
+- **不跟着出字重算**：列表只看 `AgentSessionDigest.status`，换了状态才变；进展至多每秒换一次，只有那一行在看。分组变了等 0.4 秒再挪，鼠标停在列表上时不挪。
+
+面板和对话并排时宽度要写死（`CodePanelContainer`）：交给 `HStack` 分的话，每次布局要把整个对话多量几遍，切换会话慢约 20 毫秒。
+
 ## 附件
 
 拖入、粘贴、选文件（手机上是照片、文件、剪贴板），规则在 `AgentdAttachments.swift`。
@@ -132,6 +150,7 @@ Claude Code 的计划卡下面能写要改哪里，随拒绝一起交过去（`f
 | `uTerm/Features/AgentSession/Views/AgentdSessionView.swift` | 界面 | mac |
 | `uTermShellAgent/ShellAgentServer.swift`（`openAgentd`） | 在沙盒外连上或拉起 `agentd` | mac |
 | `Remote/AgentdRelay.swift` / `Remote/AgentdRemoteLink.swift` / `Remote/AgentdRelayCodec.swift` | 远程：Mac 这头 / 设备这头 / 流的格式 | mac / 共享 / 共享 |
+| `Overview/` | 会话总览：每个会话的摘要、分组、看过和已解决、列表 | 共享 |
 | `AgentChatPlacement.swift` | 会话与任务在列表里放哪、提问选了什么 | 共享 |
 | `uTermMobile/Screens/Workspace/MobileAgentSessionView.swift`、`ClaudeHistoryTab+Chats.swift` | 手机上的界面 | iOS |
 | `scripts/build-agentd.sh` | 准备要嵌进包里的 `agentd` | — |

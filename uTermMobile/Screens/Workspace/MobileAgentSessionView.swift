@@ -10,6 +10,7 @@ struct MobileAgentSessionView: View {
     let isActive: Bool
 
     @Environment(\.codeExpandList) private var expandList
+    @Environment(\.scenePhase) private var scenePhase
     @State private var control = AgentTranscriptMetalControl()
     @State private var record = AgentRunRecord()
     @State private var feeds = ChatFeedCache { (session: AgentdSession) in AgentdSessionFeed(session: session) }
@@ -51,6 +52,7 @@ struct MobileAgentSessionView: View {
             if let old { MobileConsoleNotifier.shared.setVisible(chat: old, false) }
             if let new { MobileConsoleNotifier.shared.setVisible(chat: new, true) }
         }
+        .modifier(AgentOverviewSeen(source: tab, session: session, isVisible: isActive && scenePhase == .active))
         .onDisappear { if let id = session.remoteID { MobileConsoleNotifier.shared.setVisible(chat: id, false) } }
         .task { await tab.prepareRecord(of: session) }
         .sheet(isPresented: Binding { record.shown != nil } set: { if !$0 { record.close() } }) {
@@ -97,7 +99,8 @@ struct MobileAgentSessionView: View {
     private var header: some View {
         HStack(spacing: 6) {
             if let parent = tab.chatPlacement.parent(of: session) {
-                backButton(AgentHistoryText.backToParent) { tab.selectChat(parent.id) }
+                // bot 派出的回到 bot 的聊天，不进它底下那个会话。
+                backButton(AgentHistoryText.backToParent) { if let bot = parent.botID { tab.selectConsole(bot) } else { tab.selectChat(parent.id) } }
             } else if let expandList {
                 CodeExpandListButton(action: expandList)
             } else if showsBack {
@@ -110,6 +113,7 @@ struct MobileAgentSessionView: View {
                 Text(verbatim: subtitle).font(M.sans(12.5)).foregroundStyle(M.text3).lineLimit(1).truncationMode(.middle)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
+            MobileAgentOverviewButton(tab: tab)
             MMenu {
                 Button(role: .destructive) {
                     if session.isBusy { isConfirmingEnd = true } else { tab.endChat(session.id) }

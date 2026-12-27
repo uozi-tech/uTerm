@@ -6,7 +6,7 @@ import UPaneGroups
 /// 是 `remotes` 里那一台），里面只有一个 Code 窗格。标签树、文件格（`TerminalFilePaneOwners`）都和终端窗口同一套，
 /// 只是没有标签条、没有终端：
 ///
-/// - 文件预览照旧分在 Code 窗格旁边；
+/// - 会话打开的文件在 Code 右侧面板里（`CodePanelModel`）；
 /// - 不分屏、不开别的标签；
 /// - ⌘W：焦点在旁边的文件格上时关那一格，否则关窗口。会话不跟着结束。
 extension TerminalWindowModel {
@@ -91,6 +91,7 @@ extension TerminalWindowModel {
     func handleCodeCloseShortcut(window: NSWindow?, closeWindow: @escaping () -> Void) {
         switch codeKind {
         case .local:
+            if let file = local.panelFile(focusedOnly: true) { return local.closePanelFile(file.buffer, in: file.code) }
             if let active = local.active, active.fileBuffer != nil { return local.requestClose(active.id, window: window) }
         case .ssh:
             if let active = ssh.terminalTabs.activePane, active.payload.fileBuffer != nil {

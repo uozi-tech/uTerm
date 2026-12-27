@@ -3,11 +3,11 @@ import SwiftUI
 import XCTest
 @testable import uTerm
 
-/// 控制台里「聊天 | 过程」的分隔条拖着要跟手（2026-12-20 用户报：拖拽的时候非常卡顿）。
+/// bot 的聊天和右侧面板之间的分隔条拖着要跟手（2026-12-20 用户报：拖拽的时候非常卡顿）。
 ///
 /// 聊天整段是一个 Metal 文档，宽一变要按新宽重排；计划卡片、你的消息下面那一行是嵌在文档里的 SwiftUI 视图（槽），
 /// 高度跟着宽走。拖动时每个鼠标事件都换一次宽，这些活都在主线程上：一步超过一帧，分隔条就跟不上指针。
-/// 用例挂真的 `BotDetailView`（真的 `HSplitView`），一步步挪分隔条，量每一步主线程忙多久。
+/// 用例挂真的 `CodeTabView`，面板开着，一步步改它的宽（拖动时分隔条做的就是这个），量每一步主线程忙多久。
 @MainActor
 final class ConsoleSplitDragTests: XCTestCase {
     private var fixture: ConsoleCatalogFixture!
@@ -53,12 +53,6 @@ final class ConsoleSplitDragTests: XCTestCase {
         }
     }
 
-    private func firstSplitView(in view: NSView) -> NSSplitView? {
-        if let split = view as? NSSplitView { return split }
-        for sub in view.subviews { if let found = firstSplitView(in: sub) { return found } }
-        return nil
-    }
-
     private func firstDocument(in view: NSView) -> AgentTranscriptMetalView? {
         if let document = view as? AgentTranscriptMetalView { return document }
         for sub in view.subviews { if let found = firstDocument(in: sub) { return found } }
@@ -72,21 +66,23 @@ final class ConsoleSplitDragTests: XCTestCase {
         try fill(hub, turns: 120)
         // 右侧开着「过程」：并排的样子。
         fixture.markRunning()
-        let profile = try XCTUnwrap(fixture.store.profiles.first { $0.id == id })
+        let code = CodeTabModel(hostName: "Mac", directory: "/")
+        code.install(AgentHistoryConnection(history: await UICatalogCodeMode.model(.init(selects: false))))
+        code.selectBot(id)
+        code.panel.open(.process)
 
         let rect = NSRect(x: 0, y: 0, width: 1500, height: 1000)
-        let host = NSHostingView(rootView: BotDetailView(
-            profile: profile, bots: fixture.bots, code: CodeTabModel(hostName: "Mac", directory: "/"), catalogShowsProcess: true))
+        let host = NSHostingView(rootView: CodeTabView(code: code, makeConnection: { fatalError() }, bots: fixture.bots))
         host.frame = rect
         let window = ProbeWindow.make(contentRect: rect, contentView: host, placement: .transparentOnScreen, keepsDrawing: true)
         defer { window.orderOut(nil) }
-        await waitUntil(.seconds(10)) { self.firstSplitView(in: host).flatMap(self.firstDocument(in:)) != nil }
-        let split = try XCTUnwrap(firstSplitView(in: host), "过程没打开，没有分隔条")
-        let document = try XCTUnwrap(firstDocument(in: split))
+        await waitUntil(.seconds(10)) { self.firstDocument(in: host) != nil }
+        let document = try XCTUnwrap(firstDocument(in: host))
+        XCTAssertTrue(code.panel.isShown)
         // 打开时每张卡片量高、两栏分好：等它们都停下来。
         await waitUntil(.seconds(10)) { !document.liveSlotIDsForTesting.isEmpty }
         try await Task.sleep(for: .seconds(1.5))
-        let start = split.arrangedSubviews[0].frame.width
+        let start = code.panel.width(of: .process)
         var busy: [Double] = []
         var widths: [CGFloat] = []
         let framesBefore = document.mainThreadFrames
@@ -94,8 +90,7 @@ final class ConsoleSplitDragTests: XCTestCase {
         let path = Array(stride(from: CGFloat(5), through: 250, by: 5)) + Array(stride(from: CGFloat(245), through: 0, by: -5))
         for offset in path {
             let before = ProbeMetrics.threadCPUSeconds()
-            split.setPosition(start - offset, ofDividerAt: 0)
-            // 只走窗口自己的排版（同真的拖动）：直接叫 contentView 排，`HSplitView` 会先按最小宽排一遍再排回来。
+            code.panel.setWidth(start + offset, of: .process)
             window.displayIfNeeded()
             CATransaction.flush()
             try await Task.sleep(for: .milliseconds(16))

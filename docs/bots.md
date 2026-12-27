@@ -64,7 +64,7 @@ bot = 在某个目录里长期留着同一个会话（Claude Code 或 Codex）�
 `BotDriver.sync` 只看「现在是什么样」：会话的样子一变就整个对一遍，放过的按编号跳过（`ConsoleChatArchive.posted`）。断线重连、
 App 重启、`agentd` 重启走同一条路。App 不在时任务的结果可能让会话自己跑了好几轮，`session.get` 的 `earlierTurns` 补得回来。
 
-- **回复**：会话说的话写完一段放一段。工具调用不进聊天，在右侧「过程」里看（`AgentdSessionView(isReadOnly:)`）。
+- **回复**：会话说的话写完一段放一段。工具调用不进聊天，在右侧面板的「过程」里看（`AgentdSessionView(isReadOnly:)`）。
 - **工具**（`agentd` 的 `hostTools`，由 App 答复，没有另外的进程）：`notify`、`send_files`、`send_plan_card`、`update_plan_item`。
   要发的文件经辅助程序读（App 在沙盒里）。对不上的报错，让会话自己改。
 - **审批**是聊天里的权限卡（「本会话都允许」、退回计划时写意见同 Code 会话）；派出的任务要的也在这里，写明是哪个任务。读用户自己发的附件不问。

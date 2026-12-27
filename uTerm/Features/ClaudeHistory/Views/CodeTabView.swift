@@ -4,7 +4,7 @@ import UDesignKit
 /// Code 标签页的尺寸。
 enum CodeTabLayout {
     /// 右边至少留这么宽：终端排得下一行像样的命令，对话也不至于一行几个字。
-    static let minimumDetailWidth = 380.0
+    nonisolated static let minimumDetailWidth = 380.0
     /// 窄过这个宽度侧栏就不和右边并排：收成一条窄轨，点开时占满整个标签页（右边先让开，选了会话再回来）。
     static let compactWidth = AgentHistoryBrowser.sidebarRange.lowerBound + minimumDetailWidth
     /// 收起时左边那条窄轨的宽度。
@@ -100,7 +100,7 @@ private struct CodeTabBrowser: View {
                     Rectangle().fill(UD.border).frame(width: 1)
                 }
                 if !(compact && code.sidebarOverlayShown) {
-                    detail
+                    CodePanelContainer(code: code, bots: bots) { detail }
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
             }

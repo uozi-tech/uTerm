@@ -236,6 +236,19 @@ final class AgentHistoryModel {
         listSnapshot.continuation.link(of: file)
     }
 
+    /// 会话总览的「看过」「已解决」；没有主机身份的列表（预览、测试）没有。
+    var overviewMarks: AgentOverviewMarks?
+
+    /// 先把这几份的标题读出来，不等列表翻到（会话总览列一个项目时用）。
+    func readMetadata(of wanted: [AgentHistorySessionFile]) {
+        let missing = wanted.filter { needsRead($0) && !inFlight.contains($0.path) }
+        guard !missing.isEmpty else { return }
+        let paths = Set(missing.map(\.path))
+        queued.removeAll { paths.contains($0.path) }
+        queued.insert(contentsOf: missing, at: 0)
+        pump()
+    }
+
     /// 置顶的会话可能排在很后面（很久没动过）：不等列表翻到它，先把它们的信息读出来，「置顶」一组一打开就是齐的。
     /// 范围换了、筛选换了、置顶变了（别的窗口改的）时调。
     func readPinnedMetadata() {

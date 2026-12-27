@@ -12,6 +12,7 @@ struct AgentdSessionView: View {
     var isReadOnly = false
     let onEnd: () -> Void
 
+    @Environment(\.controlActiveState) private var controlActiveState
     @State private var control = AgentTranscriptMetalControl()
     @State private var record = AgentRunRecord()
     @State private var feeds = ChatFeedCache { (session: AgentdSession) in AgentdSessionFeed(session: session) }
@@ -30,6 +31,7 @@ struct AgentdSessionView: View {
         }
         .modifier(AgentdVisibility(id: session.id, isReadOnly: isReadOnly))
         .modifier(AgentRunRecordSheet(record: record))
+        .modifier(AgentOverviewSeen(source: code, session: session, isVisible: !isReadOnly && controlActiveState != .inactive))
     }
 
     private var actions: AgentRunActions {
@@ -65,7 +67,8 @@ struct AgentdSessionView: View {
     private var header: some View {
         HStack(spacing: 8) {
             if let parent = code.chats.first(where: { $0.task == nil && session.task != nil && $0.tasks.contains { $0 === session } }) {
-                Button { code.selectChat(parent.id) } label: {
+                // bot 派出的回到 bot 的聊天，不进它底下那个会话。
+                Button { if let bot = parent.botID { code.selectBot(bot) } else { code.selectChat(parent.id) } } label: {
                     Image(systemName: "chevron.backward")
                         .font(.system(size: 12, weight: .semibold))
                         .frame(width: 26, height: 26)
@@ -98,6 +101,7 @@ struct AgentdSessionView: View {
             .fixedSize()
             .help(String(localized: "更多"))
             .accessibilityLabel(Text("更多"))
+            CodePanelToggle()
         }
         .padding(.leading, 12)
         .padding(.trailing, 8)

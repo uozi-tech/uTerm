@@ -11,6 +11,8 @@ nonisolated struct AgentdTranscript: Equatable, Sendable {
     var hasPlan = false
     /// 上下文用了多少、窗口多大；还不知道窗口为 nil。
     var context: AgentTurnUsage?
+    /// 改了哪些文件，子代理改的也算。
+    var changedFiles: Set<String> = []
 
     init(items: [AgentTranscriptItem] = [], toolTargets: [String: String] = [:]) {
         self.items = items
@@ -20,6 +22,10 @@ nonisolated struct AgentdTranscript: Equatable, Sendable {
     init(json: [String: Any]) {
         context = AgentTurnUsage(contextWindow: (json["tokenUsage"] as? [String: Any])?["contextWindow"] as? [String: Any])
         let parts = json["parts"] as? [[String: Any]] ?? []
+        for part in parts {
+            guard let call = part["toolCall"] as? [String: Any], call["status"] as? String == "completed" else { continue }
+            changedFiles.formUnion((call["fileChanges"] as? [[String: Any]] ?? []).compactMap { $0["path"] as? String })
+        }
         // 子代理自己的调用不摊在主对话里：收在派出它的那次调用下面（`AgentRun.steps`）。
         var children: [String: [AgentTranscriptItem]] = [:]
         for part in parts {

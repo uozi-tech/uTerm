@@ -54,7 +54,7 @@ final class AgentdSession: Identifiable {
     /// 刚才那一下没做成的原因，显示在输入框上面；下次发就清掉。
     var problem: String?
     var options = AgentdTurnOptions()
-    private(set) var phase = Phase.idle
+    private(set) var phase = Phase.idle { didSet { refreshDigest() } }
     /// 之前的记录（只读），往上翻再往前读。
     private(set) var earlier: [AgentTranscriptItem] = []
     private(set) var reachedStart = true
@@ -65,13 +65,13 @@ final class AgentdSession: Identifiable {
     private(set) var queueing: [AgentdUserMessage] = []
     /// 正插进这一轮的那几条：等结果，按钮先不能按。
     private(set) var steering: Set<String> = []
-    private(set) var approvals: [AgentdApproval] = []
+    private(set) var approvals: [AgentdApproval] = [] { didSet { refreshDigest() } }
     /// 等 App 答复的工具调用（只有 bot 的会话有）。
     private(set) var hostCalls: [AgentdHostCall] = []
     /// 编码工具自己的会话 ID。新会话说了第一句话之后才有。
     private(set) var nativeSessionID: String?
     /// 是主会话派出的任务；主会话、普通会话为 nil。
-    private(set) var task: AgentdTask?
+    private(set) var task: AgentdTask? { didSet { refreshDigest() } }
     /// 在 `agentd` 里的编号；还没开为 nil。
     private(set) var remoteID: String?
     /// 是哪个 bot 的会话；普通会话、任务为 nil。
@@ -79,6 +79,8 @@ final class AgentdSession: Identifiable {
     @ObservationIgnored private var bot: AgentdBotSession?
     /// 子代理、后台命令，按出现的先后：一轮结束后还在跑的也在。做完的留着，之前那几轮还要看。
     private(set) var background: [AgentRun] = []
+    /// 总览里的那一行。
+    let digest = AgentSessionDigest()
     /// 派出它的那次调用 → 是哪个。重新唤起的子代理有好几次。
     private var runIDs: [String: String] = [:]
     /// 没人说话时会不会自己接着做；这种工具没有、`agentd` 旧为 nil。
@@ -413,6 +415,7 @@ final class AgentdSession: Identifiable {
         }
         // bot 说的话排在它自己的队里：那边没有的就是没收到，由它重新交。
         if botID != nil { turns.removeAll { $0.remoteID == nil && !$0.isFinished } }
+        refreshDigest()
     }
 
     /// 那边的一轮放到该在的位置：断开之前就在看的接着用它的位置，别的都当成新的一轮。
@@ -444,6 +447,7 @@ final class AgentdSession: Identifiable {
             if let index = background.firstIndex(where: { $0.id == run.id }) { background[index] = run } else { background.append(run) }
         }
         if background.count > 200 { background.removeSubrange(..<(background.count - 200)) }
+        refreshDigest()
     }
 
     /// 这次调用派出的子代理现在怎样；只有 Claude Code 报。
@@ -481,9 +485,11 @@ final class AgentdSession: Identifiable {
             guard isBusy, !turns.isEmpty else { return }
             turns[turns.count - 1].transcript = transcript
             turns[turns.count - 1].retry = nil
+            noteDigestOutput()
         case .retrying(let retry):
             guard isBusy, !turns.isEmpty else { return }
             turns[turns.count - 1].retry = retry
+            noteDigestOutput()
         case .approvalRequested(let approval):
             if !approvals.contains(where: { $0.id == approval.id }) { approvals.append(approval) }
         case .hostCallRequested(let call):

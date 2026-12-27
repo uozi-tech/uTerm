@@ -281,6 +281,8 @@
 				Features/ClaudeHistory/Views/AgentHistoryRowDrag.swift,
 				Features/ClaudeHistory/Views/AgentHistorySessionList.swift,
 				Features/ClaudeHistory/Views/ClaudeHistoryWindow.swift,
+				Features/ClaudeHistory/Views/CodePanel.swift,
+				Features/ClaudeHistory/Views/CodePanelModel.swift,
 				Features/ClaudeHistory/Views/CodeTabModel.swift,
 				"Features/ClaudeHistory/Views/CodeTabModel+Chat.swift",
 				Features/ClaudeHistory/Views/CodeTabNewSessionPage.swift,
