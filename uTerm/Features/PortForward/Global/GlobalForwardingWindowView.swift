@@ -490,7 +490,7 @@ struct StartupAutomationBanner: View {
 
             if model.phase == .running {
                 HStack(spacing: 6) {
-                    ProgressView().controlSize(.small).tint(UD.accentInk)
+                    ProgressView().controlSize(.small).tint(UD.text2)
                     Text("运行中").font(.system(size: 11.5)).foregroundStyle(UD.accentInk)
                 }
             } else if model.phase == .done, failCount > 0, model.autoStartEnabled {

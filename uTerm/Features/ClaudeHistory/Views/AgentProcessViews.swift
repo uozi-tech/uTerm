@@ -67,7 +67,9 @@ private let style = AgentTranscriptStyle.platform
 extension AgentRun.Status {
     var tint: Color {
         switch self {
-        case .running, .waiting: UD.accentInk
+        // 在跑的不抢眼；等用户的才用强调色。
+        case .running: UD.text2
+        case .waiting: UD.accentInk
         case .completed: UD.text3
         case .failed: UD.danger
         case .interrupted: AgentProcessColors.interrupted
@@ -197,7 +199,7 @@ private struct AgentIndented<Content: View>: View {
 }
 
 /// 参数、输出：先给几行，长的点了才给全部。
-private struct AgentStepText: View {
+struct AgentStepText: View {
     let id: String
     let text: AgentClippedText
     var isCode = true

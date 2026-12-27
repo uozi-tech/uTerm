@@ -43,6 +43,9 @@ nonisolated struct AgentRun: Equatable, Sendable, Identifiable {
         guard let startedAt, let completedAt else { return nil }
         return max(0, completedAt.timeIntervalSince(startedAt))
     }
+
+    /// 看它的命令和输出（`AgentRunOutputView`）；子代理、任务看记录。
+    var hasOutput: Bool { kind == .command || kind == .workflow }
 }
 
 /// 一轮从哪开始、跑没跑完。实时会话由数据源给（历史记录里没有，按提问和时间算），不画出来。

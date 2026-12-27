@@ -34,6 +34,9 @@ struct MobileAgentOverviewSheet: View {
     let onClose: () -> Void
     /// 正在看的那个子代理、后台命令。
     @State private var run: AgentRun?
+    /// 它属于哪个会话（`AgentOverviewEntry.Target.run`）。
+    @State private var runSession: UUID?
+    @State private var output = AgentRunOutputModel()
     @State private var process = AgentProcessState()
 
     var body: some View {
@@ -42,6 +45,7 @@ struct MobileAgentOverviewSheet: View {
             case .chat(let id): tab.selectChat(id)
             case .record(let path): tab.connection.history?.file(at: path).map(tab.select)
             case .run(let session, let id):
+                runSession = session
                 run = tab.chats.first { $0.id == session }?.listedRuns.first { $0.id == id } ?? tab.overviewRuns(ofBot: session).first { $0.id == id }
                 return
             }
@@ -57,13 +61,26 @@ struct MobileAgentOverviewSheet: View {
                         Text(verbatim: run.name).font(M.sans(16)).fontWeight(.semibold)
                     }
                     Text(verbatim: AgentProcessText.state(run)).font(M.sans(13)).foregroundStyle(M.text3)
-                    AgentRunDetail(run: run, state: process)
+                    if run.hasOutput {
+                        AgentRunOutputView(run: run, model: output, state: process)
+                    } else {
+                        AgentRunDetail(run: run, state: process)
+                    }
                 }
                 .padding(20)
             }
+            .task { await follow(run) }
             .presentationDetents([.medium, .large])
             .presentationDragIndicator(.visible)
         }
+    }
+
+    private func follow(_ run: AgentRun) async {
+        guard run.hasOutput else { return }
+        let chat = tab.chats.first { $0.id == runSession }, bot = tab.consoles.first { $0.id == runSession }
+        let ids = chat?.nativeSessionID.map { [$0] } ?? bot?.sessionIDs ?? []
+        let tool = chat?.tool ?? AgentHistoryTool.allCases.first { $0.displayName == bot?.agent } ?? .claude
+        await tab.connection.history?.follow(output, run: run, sessionIDs: Set(ids), tool: tool)
     }
 
     private var back: (() -> Void)? {

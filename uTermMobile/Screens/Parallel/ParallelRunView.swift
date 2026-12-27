@@ -937,7 +937,7 @@ struct ParAILane: View {
     private var statusIcon: some View {
         switch state.tone {
         case .running:
-            ProgressView().controlSize(.small).tint(M.aiAccent)
+            ProgressView().controlSize(.small).tint(M.text2)
         case .ok:
             Image(systemName: "checkmark.circle.fill").font(.system(size: 19)).foregroundStyle(M.success)
         case .failed:

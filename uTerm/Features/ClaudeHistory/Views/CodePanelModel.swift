@@ -189,6 +189,8 @@ final class CodePanelItemState {
     @ObservationIgnored let process = AgentProcessState()
     /// 历史记录、子代理的完整记录。
     var transcript: AgentTranscriptModel?
+    /// 后台命令、工作流的命令和输出。
+    @ObservationIgnored let output = AgentRunOutputModel()
 
     func stop() { transcript?.setFollowing(false) }
 }

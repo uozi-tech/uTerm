@@ -71,7 +71,14 @@ struct CodePanelAgentPage: View {
             if let transcript = state.transcript {
                 AgentTranscriptMetalMessages(transcript: transcript, control: state.control).frame(maxHeight: .infinity)
             } else if let run {
-                ScrollView { AgentRunDetail(run: run, state: state.process).padding(16) }.frame(maxHeight: .infinity)
+                ScrollView {
+                    Group {
+                        if run.hasOutput { AgentRunOutputView(run: run, model: state.output, state: state.process) } else { AgentRunDetail(run: run, state: state.process) }
+                    }
+                    .padding(16)
+                }
+                .defaultScrollAnchor(run.hasOutput ? .bottom : .top, for: .sizeChanges)
+                .frame(maxHeight: .infinity)
             } else {
                 CodePanelEmpty(symbol: "person.2", text: String(localized: "正在读取…"))
             }
@@ -83,7 +90,9 @@ struct CodePanelAgentPage: View {
                 }
             }
         }
-        .task(id: run?.status.isActive) { await load(state, session: session, run: run) }
+        .task(id: run?.status.isActive) {
+            if let run, run.hasOutput, let session { await code.history?.follow(state.output, run: run, sessionIDs: session.nativeSessionID.map { [$0] } ?? [], tool: session.tool) } else { await load(state, session: session, run: run) }
+        }
         .onDisappear { state.stop() }
     }
 

@@ -238,7 +238,7 @@ struct TunnelStatusBadge: View {
                 dotLabel(String(localized: "未连接"), dot: UD.text4, text: UD.text4)
             case .starting:
                 HStack(spacing: 5) {
-                    ProgressView().controlSize(.small).tint(UD.accentInk)
+                    ProgressView().controlSize(.small).tint(UD.text2)
                     Text("连接中").font(.system(size: 11)).foregroundStyle(UD.accentInk)
                 }
             case .active:

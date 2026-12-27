@@ -350,7 +350,7 @@ private struct AgentToolCallCard: View {
 
     private var runningRow: some View {
         HStack(spacing: 8) {
-            SpinningArc(color: UD.accentInk, size: 11, lineWidth: 1.5, trim: 0.3, duration: 0.9)
+            SpinningArc(color: UD.text2, size: 11, lineWidth: 1.5, trim: 0.3, duration: 0.9)
                 .frame(width: 14, height: 14)
             Text(call.command.isEmpty ? displayTitle : call.command)
                 .font(UD.mono(11))
@@ -468,7 +468,7 @@ private struct AgentToolCallCard: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
                 if isReviewing {
-                    SpinningArc(color: UD.accentInk, size: 9, lineWidth: 1.5, trim: 0.3, duration: 0.9)
+                    SpinningArc(color: UD.text2, size: 9, lineWidth: 1.5, trim: 0.3, duration: 0.9)
                         .alignmentGuide(.firstTextBaseline) { $0[.bottom] - 1 }
                 } else {
                     Image(systemName: approvalNote.isWarning ? "exclamationmark.shield.fill" : "hand.raised.fill")

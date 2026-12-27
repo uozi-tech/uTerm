@@ -115,6 +115,10 @@ extension UICatalog {
                 return UICatalogRender(s.wrap(sample.background(UD.card)))
             },
             // 在卡片上点的几下、自己写的答复、改过的话：过程里写成人话；最上面一条是找不到卡片的，展开看原文。
+            UICatalogEntry("Code 窗口/后台命令的输出", source: "uTerm/Features/ClaudeHistory/Views/AgentRunOutputView.swift", symbol: "AgentRunOutputView",
+                           size: CGSize(width: 420, height: 760)) { stage in UICatalogRender(try stage.session().wrap(RunOutputSample().padding(16).background(UD.card))) },
+            UICatalogEntry("设置/终端/后台程序", source: "uTerm/Features/Settings/Views/AgentdDaemonGroup.swift", symbol: "AgentdDaemonGroup",
+                           size: CGSize(width: 640, height: 220)) { stage in UICatalogRender(try stage.session().wrap(DaemonGroupSample().padding(16).background(UD.card))) },
             UICatalogEntry("Code 窗口/点过的卡片", source: "uTerm/Features/AgentSession/AgentSentText.swift", symbol: "AgentSentNote",
                            size: CGSize(width: 460, height: 900), live: true) { stage in
                 let s = try stage.session()
@@ -872,5 +876,36 @@ private struct ProcessSample: View {
             AgentBackgroundBar(runs: [0, 3, 4].map { Self.runs[$0] }, state: AgentProcessState(), updateWaits: true)
         }
         .environment(\.agentRunActions, AgentRunActions(record: { $0.id == "g0" ? {} : nil }))
+    }
+}
+
+/// 有输出、还没有输出、拿不到。
+private struct RunOutputSample: View {
+    var body: some View {
+        VStack(alignment: .leading, spacing: 28) {
+            AgentRunOutputView(run: AgentRun(id: "b1", kind: .command, name: "跑一遍测试", status: .running, startedAt: Date().addingTimeInterval(-3422)),
+                               model: AgentRunOutputModel(command: "cd backend && go test ./... -count=1 2>&1 | tee /tmp/test.log\nexport API_TOKEN=\(AgentSecretMask.mask)\nfor i in 1 2 3; do\n  ./scripts/wait-ready.sh --timeout 60\ndone",
+                                                          output: .text("ok  \tshop/auth\t0.412s\nok  \tshop/orders\t1.870s\n--- FAIL: TestRefund (0.02s)\n    refund_test.go:41: got 402, want 200", isClipped: true)),
+                               state: AgentProcessState())
+            AgentRunOutputView(run: AgentRun(id: "b2", kind: .command, name: "Sentinel", status: .running, startedAt: Date().addingTimeInterval(-75)),
+                               model: AgentRunOutputModel(command: "scripts/sentinel.sh", output: .empty), state: AgentProcessState())
+            AgentRunOutputView(run: AgentRun(id: "b3", kind: .command, name: "旧的", status: .interrupted, startedAt: Date().addingTimeInterval(-9000), completedAt: Date().addingTimeInterval(-8000)),
+                               model: AgentRunOutputModel(command: "gh run watch 123", output: .unavailable("输出文件已经不在了")), state: AgentProcessState())
+            Spacer(minLength: 0)
+        }
+    }
+}
+
+/// App 更新过，旧的后台程序还在忙。
+private struct DaemonGroupSample: View {
+    @State private var daemon: AgentdDaemon = {
+        let agentd = FakeAgentd()
+        agentd.states = [FakeAgentd.state("s1", ["turn": ["turnId": "t1", "prompt": "一", "status": "running"]])]
+        let host = AgentdHost(writers: AgentSessionWriters(), retryDelays: [], bundledBuild: 99, connect: { try agentd.connect() })
+        return AgentdDaemon(host: host, environment: .init(isAvailable: { true }, status: { (.init(pid: 9, isDetached: true, startedAt: Date()), true) }, stop: { _ in }, stopBeforeQuit: {}))
+    }()
+
+    var body: some View {
+        VStack { AgentdDaemonGroup(daemon: daemon); Spacer(minLength: 0) }.task { await daemon.host.start() }
     }
 }
