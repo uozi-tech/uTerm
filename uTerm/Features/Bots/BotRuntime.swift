@@ -30,6 +30,8 @@ final class BotRuntime {
         var readFile: @MainActor (String) async throws -> Data
         /// 用户发的附件拷到哪，会话在沙盒外读得到。
         var attachments: @MainActor (UUID) -> URL
+        /// 这个 uTerm 管不管 bot（`BotOwnership`）：同时开着两个时只有一个管。
+        var isOwner: @MainActor () -> Bool = { true }
         /// 占着会话时隔多久再看一次。
         var occupiedPoll: Duration = .seconds(5)
 
@@ -53,8 +55,11 @@ final class BotRuntime {
                 attachments: { id in
                     SkillTarget.realHomeDirectoryURL
                         .appending(path: ".claude/channels/uterm/\(id.uuidString.lowercased())/inbox", directoryHint: .isDirectory)
-                })
+                },
+                isOwner: { ownership.isHeld })
         }
+
+        static let ownership = BotOwnership(path: URL.applicationSupportDirectory.appending(path: "uTerm/bots.lock").path)
     }
 
     @ObservationIgnored let store: BotStore
@@ -96,8 +101,14 @@ final class BotRuntime {
     func startIfNeeded() {
         guard !didStart, !BackgroundLaunchMode.isRunningInTestHost else { return }
         didStart = true
-        BotMigration.run(store: store)
-        startAll()
+        Environment.ownership.take { [self] isMine in
+            guard isMine else {
+                AppLogger.notice("另一个 uTerm 正在管 bot，等它退出", category: "bots")
+                return startAll() // 只写上原因，不去连。
+            }
+            BotMigration.run(store: store)
+            startAll()
+        }
     }
 
     func startAll() {

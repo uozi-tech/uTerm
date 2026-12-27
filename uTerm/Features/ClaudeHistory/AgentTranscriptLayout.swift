@@ -155,7 +155,7 @@ nonisolated struct AgentTranscriptLayout: Sendable {
 
     private static func startsTurn(_ item: AgentTranscriptItem) -> Bool {
         switch item.kind {
-        case .userText, .command: true
+        case .userText, .sent, .command: true
         default: false
         }
     }

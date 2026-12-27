@@ -100,7 +100,7 @@ nonisolated struct CodexSessionScan: Equatable, Sendable {
         for item in CodexTranscriptParser.items(fromJSON: line.bytes, idPrefix: "") {
             switch item.kind {
             case .userText(let text):
-                let title = ClaudeSessionScan.singleLine(text)
+                let title = ClaudeSessionScan.singleLine(AgentSentText.headline(text))
                 guard !title.isEmpty else { continue }
                 if firstUserText == nil { firstUserText = title }
                 lastUserText = title

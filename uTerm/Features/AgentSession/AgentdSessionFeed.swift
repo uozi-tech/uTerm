@@ -49,6 +49,10 @@ final class AgentdSessionFeed: AgentTranscriptChatFeed {
     let process = AgentProcessState()
     @ObservationIgnored var runActions = AgentRunActions()
     @ObservationIgnored var slotView: ((Slot, AgentdSession) -> AnyView)?
+    /// 聊天里还在的卡片：计划编号 → 哪一条、什么内容（bot 的会话才有）。
+    @ObservationIgnored var cards: (() -> [String: (itemID: String, plan: ConsolePlanCard)])?
+    /// 到聊天里看那张卡片。
+    @ObservationIgnored var openCard: ((_ itemID: String) -> Void)?
     private(set) var hasNewBelow = false
     @ObservationIgnored private(set) var followsTail = true
     @ObservationIgnored private var lastTurnID: String?
@@ -63,7 +67,7 @@ final class AgentdSessionFeed: AgentTranscriptChatFeed {
         for turn in session.turns {
             let isRunning = !turn.isFinished
             items.append(AgentTranscriptItem(id: turn.id + ".turn", kind: .turn(AgentTurnMark(isRunning: isRunning, duration: turn.duration))))
-            items.append(turn.origin.map { AgentdReport.notice(id: turn.id, text: AgentSessionText.notice($0)) } ?? AgentTranscriptItem(id: turn.id, kind: .userText(turn.prompt)))
+            if let origin = turn.origin { items.append(AgentdReport.notice(id: turn.id, text: AgentSessionText.notice(origin))) } else { items += Self.said(turn.prompt, id: turn.id) }
             if !turn.files.isEmpty { items.append(Self.item(.files(turn.id))) }
             let made = Self.adding(turn.steered, to: turn.transcript, placing(turn.transcript.items))
             items += isRunning ? made.filter { !AgentLiveWork.isLive($0, in: made) } : made
@@ -79,7 +83,36 @@ final class AgentdSessionFeed: AgentTranscriptChatFeed {
         if session.isBusy, !liveWork.isEmpty { items.append(Self.item(.live)) }
         items += waiting
         if session.hasPlanReady { items.append(Self.item(.plan)) }
-        return items
+        return naming(items)
+    }
+
+    /// 用户的一句话：给模型看的那几种换成看得懂的。
+    private static func said(_ text: String, id: String) -> [AgentTranscriptItem] {
+        let item = AgentTranscriptItem(id: id, kind: .userText(text))
+        return AgentSentText.items(for: item, text: text) ?? [item]
+    }
+
+    /// 在卡片上点的几下，写上卡片原来的标题和按钮。
+    private func naming(_ items: [AgentTranscriptItem]) -> [AgentTranscriptItem] {
+        guard let cards, items.contains(where: { if case .sent = $0.kind { true } else { false } }) else { return items }
+        let known = cards()
+        return items.map { item in
+            guard case .sent(var note) = item.kind else { return item }
+            for index in note.rows.indices {
+                let row = note.rows[index]
+                guard let card = known[row.plan], let found = card.plan.items.first(where: { $0.key == row.key }) else { continue }
+                note.rows[index].card = .init(summary: found.summary, label: found.option(row.option)?.label, itemID: card.itemID)
+            }
+            var item = item
+            item.kind = .sent(note)
+            return item
+        }
+    }
+
+    func keyPressed(_ key: String) -> Bool {
+        guard key.hasPrefix(AgentSentText.cardKeyPrefix), let openCard else { return false }
+        openCard(String(key.dropFirst(AgentSentText.cardKeyPrefix.count)))
+        return true
     }
 
     /// 派出去的那几次调用带上它们此刻怎样。
@@ -127,7 +160,7 @@ final class AgentdSessionFeed: AgentTranscriptChatFeed {
     var backgroundRuns: [AgentRun] { session.backgroundRuns }
 
     private static func items(of message: AgentdUserMessage) -> [AgentTranscriptItem] {
-        [AgentTranscriptItem(id: message.id, kind: .userText(message.prompt))] + (message.files.isEmpty ? [] : [item(.files(message.id))])
+        said(message.prompt, id: message.id) + (message.files.isEmpty ? [] : [item(.files(message.id))])
     }
 
     /// 插进来的话放在它来的那一刻。`items` 和 `transcript.items` 一一对应。

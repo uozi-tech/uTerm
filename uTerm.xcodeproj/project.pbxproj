@@ -270,6 +270,7 @@
 				Features/Bots/BotCopy.swift,
 				Features/Bots/BotDriver.swift,
 				Features/Bots/BotMigration.swift,
+				Features/Bots/BotOwnership.swift,
 				Features/Bots/BotProfile.swift,
 				Features/Bots/BotRuntime.swift,
 				Features/Bots/BotTools.swift,

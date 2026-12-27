@@ -45,6 +45,12 @@ protocol MarkdownDocumentInlineArt: AnyObject {
     /// Mac：指针在上面时换成露出箭头的那张。
     func revealsOnHover(_ address: String) -> Bool
     func press(_ address: String)
+    /// Mac：指针在上面停一会儿时的说明；没有为 nil。
+    func hint(_ address: String) -> String?
+}
+
+extension MarkdownDocumentInlineArt {
+    func hint(_ address: String) -> String? { nil }
 }
 
 /// 读屏（VoiceOver）的一项。Metal 画出来的页面读屏看不见，由用处给出各项（会话记录：`AgentTranscriptDocument.accessibilityEntries`），

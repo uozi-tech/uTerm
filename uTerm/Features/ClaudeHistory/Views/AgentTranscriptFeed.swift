@@ -84,7 +84,11 @@ extension AgentTranscriptFeed {
     func isGroupable(_ call: AgentToolCall) -> Bool { subagentLink(for: call) == nil }
     var slotSource: (any MarkdownDocumentSlotSource)? { nil }
     func clicked(itemID: String) {}
-    func menuItems(itemID: String) -> [MarkdownMenuItem] { [] }
+    /// 在卡片上点的一下：显示的是一句人话，实际发给它的原文在这里拷。
+    func menuItems(itemID: String) -> [MarkdownMenuItem] {
+        guard let item = items.first(where: { $0.id == itemID }), case .sent(let note) = item.kind else { return [] }
+        return [MarkdownMenuItem(title: String(localized: "拷贝原文", comment: "右键菜单：拷贝点卡片时实际发出去的文字")) { AgentHistoryPasteboard.copy(note.original) }]
+    }
     func clickableItems() -> (itemIDs: [String], symbol: String, help: String)? { nil }
     func accessibilityEntry(_ entry: MarkdownAccessibilityEntry, itemID: String) -> MarkdownAccessibilityEntry? { nil }
     func keyPressed(_ key: String) -> Bool { false }

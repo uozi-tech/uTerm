@@ -93,7 +93,7 @@ final class AntigravityHistoryLocalLiveTests: XCTestCase {
             for item in assembled {
                 let key: String
                 switch item.kind {
-                case .userText: key = "user"
+                case .userText, .sent: key = "user"
                 case .assistantText: key = "answer"
                 case .thinking: key = "thinking"
                 case .toolCall(let call): key = call.result == nil ? "call-open" : "call"

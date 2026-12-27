@@ -46,6 +46,13 @@ struct AgentdSessionView: View {
     private var feed: AgentdSessionFeed {
         let feed = (panel?.state.feeds ?? feeds).feed(for: session)
         feed.runActions = actions
+        if let id = session.botID, let hub = code.bots?.runtime.hub(for: id) {
+            feed.cards = { [weak hub] in hub?.planCards ?? [:] }
+            feed.openCard = { [weak hub, weak code] in
+                code?.selectBot(id)
+                hub?.revealedCard = $0
+            }
+        }
         feed.slotView = { [weak feed] slot, session in
             guard let feed else { return AnyView(EmptyView()) }
             return AnyView(AgentdSessionSlot(slot: slot, session: session, feed: feed).padding(.vertical, 2)

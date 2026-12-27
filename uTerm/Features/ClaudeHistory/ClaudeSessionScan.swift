@@ -163,7 +163,7 @@ nonisolated struct ClaudeSessionScan: Equatable, Sendable {
 
     /// 标题：用户改过的名字 → Claude 起的名字 → 最后一次提问 → 读到的最后一句用户的话。
     var title: String? {
-        (customTitle ?? aiTitle ?? lastPrompt ?? lastUserText).map { Self.singleLine($0) }.flatMap { $0.isEmpty ? nil : $0 }
+        (customTitle ?? aiTitle ?? (lastPrompt ?? lastUserText).map(AgentSentText.headline)).map { Self.singleLine($0) }.flatMap { $0.isEmpty ? nil : $0 }
     }
 
     var origin: ClaudeSessionOrigin {

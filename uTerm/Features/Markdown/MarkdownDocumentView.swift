@@ -656,6 +656,7 @@ class MarkdownDocumentView: NSView {
         hoverAccessory(at: point)
         let address = inlineArt.flatMap { art in core.imageAddress(at: point).flatMap { art.owns($0) ? $0 : nil } }
         hoverArt(address.flatMap { inlineArt?.revealsOnHover($0) == true ? $0 : nil })
+        if let hint = address.flatMap({ inlineArt?.hint($0) }), page.toolTip != hint { page.toolTip = hint }
         if let address, inlineArt?.isPressable(address) == true {
             NSCursor.pointingHand.set()
             return

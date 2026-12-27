@@ -323,6 +323,11 @@ private struct ConsoleTranscript: View {
             guard let item = hub.items.last(where: { $0.permission?.requestID == request }) else { return }
             feed.jump(toCard: item.id) { (chatControl ?? control).reveal(itemID: $0) }
         }
+        .onChange(of: hub.revealedCard) { _, card in
+            guard let card else { return }
+            hub.revealedCard = nil
+            feed.jump(toCard: card) { (chatControl ?? control).reveal(itemID: $0) }
+        }
         // 消息里的网址、文件路径都能点（`MarkdownAutolink` 写成链接）：路径按控制台的目录解析，交给本机打开（`ConsoleLinkOpener`）。
         .environment(\.openURL, OpenURLAction { url in ConsoleLinkOpener.open(url, directory: directory, inApp: openFile) })
         .sheet(item: $editing) { item in

@@ -499,7 +499,7 @@ nonisolated struct AntigravitySessionScan: Equatable, Sendable {
                 }
                 for item in AntigravityTranscriptParser.items(fromJSON: line, idPrefix: "") {
                     if case .userText(let text) = item.kind {
-                        scan.firstUserText = text
+                        scan.firstUserText = AgentSentText.headline(text)
                         scan.hasConversation = true
                         break
                     }

@@ -678,10 +678,11 @@ final class AgentdSession: Identifiable {
     }
 }
 
-private extension AgentTranscriptItem {
+extension AgentTranscriptItem {
     /// 用户说的就是这一句。任务的结果会附在用户的话前面一起发，所以比末尾。
     /// 不能当图片给的附件在末尾，一行一个路径。
     func isPrompt(_ prompt: String, files: [AgentdAttachment]) -> Bool {
+        if case .sent(let note) = kind { return note.original.hasSuffix(prompt) }
         guard case .userText(let text) = kind else { return false }
         var lines = text.trimmingCharacters(in: .whitespacesAndNewlines).components(separatedBy: "\n")
         while let last = lines.last, files.contains(where: { $0.path == last }) { lines.removeLast() }

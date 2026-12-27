@@ -114,6 +114,8 @@ nonisolated enum AgentHistorySearchMatcher {
         switch item.kind {
         case .userText(let text), .command(let text), .assistantText(let text):
             return text
+        case .sent(let note):
+            return note.text
         case .toolCall(let call):
             return call.summary.isEmpty ? call.name : call.name + " " + call.summary
         case .commandOutput, .notice, .status, .speaker, .thinking, .toolResult, .image, .compactSummary, .oversized, .usage, .slot, .turn:

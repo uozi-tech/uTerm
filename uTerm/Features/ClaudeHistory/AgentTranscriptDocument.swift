@@ -600,6 +600,16 @@ private nonisolated struct Writer {
         case .status(let line):
             text = picture(AgentTranscriptArt(symbol: line.symbol, title: Markup.oneLine(line.text), isError: line.isError,
                                               isNote: true))
+        case .sent(let note):
+            // 一次点击一行，连着的几次紧挨着排。有卡片的点了跳过去，没有的展开看原文。
+            let key = AgentTranscriptDocument.openKey(item.id), isOpen = expanded.contains(key)
+            text = note.rows.map { row in
+                let card = row.card?.itemID.map { AgentSentText.cardKeyPrefix + $0 }
+                if card == nil { keys.append(key) }
+                return picture(AgentTranscriptArt(symbol: row.symbol, title: Markup.oneLine(row.text), key: card ?? key, isOpen: card == nil && isOpen,
+                                                  isNote: true, hint: note.original))
+            }.joined(separator: "\n")
+            if isOpen { text += "\n\n" + Markup.fence(note.original) }
         case .thinking(let thinking):
             let key = AgentTranscriptDocument.openKey(item.id)
             text = disclosure(key: key, symbol: "brain", title: labels.thinking, subtitle: thinking.firstLine,
@@ -799,6 +809,8 @@ nonisolated struct AgentTranscriptArt: Hashable, Sendable {
     var failedLabel: String = ""
     /// 行尾的一句淡字（聊天：「AI 已批准」「已跳过」）。
     var note: String = ""
+    /// 指针停在上面时的说明（Mac）。
+    var hint: String = ""
     /// 跳过了的：字淡一档、摘要划掉。
     var isMuted = false
 
@@ -806,7 +818,8 @@ nonisolated struct AgentTranscriptArt: Hashable, Sendable {
 
     init(kind: Kind = .line, symbol: String, title: String, subtitle: String = "", subtitleIsCode: Bool = false,
          isError: Bool = false, key: String? = nil, isOpen: Bool = false, mirrorsIcon: Bool = false, isNote: Bool = false,
-         failedLabel: String = "", note: String = "", isMuted: Bool = false) {
+         failedLabel: String = "", note: String = "", isMuted: Bool = false, hint: String = "") {
+        self.hint = hint
         self.kind = kind
         self.symbol = symbol
         self.title = title
@@ -869,6 +882,7 @@ nonisolated struct AgentTranscriptArt: Hashable, Sendable {
         mix(failedLabel)
         // 只有聊天用的两样，空着时不搅（会话记录的编号不变）。
         if !note.isEmpty || isMuted { mix(note); mix(isMuted ? "m" : "") }
+        if !hint.isEmpty { mix(hint) }
         return String(hash, radix: 16)
     }
 }

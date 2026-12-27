@@ -31,6 +31,9 @@ final class ConsoleChatHub {
     /// 跑的是什么（Claude / Codex），界面上的称呼。
     var agentName = ConsoleCopy.defaultAgent
 
+    /// 要滚到的那张卡片（在过程里点了「已批准：…」）；聊天滚过去就清掉。
+    var revealedCard: String?
+
     @ObservationIgnored private var inbox: ConsoleInbox
     /// 这个 bot 用过的会话 ID。Code 标签页的历史列表藏掉这些。
     private(set) var sessionIDs: [String] = []
@@ -174,6 +177,11 @@ final class ConsoleChatHub {
                          attachments: stored.map(\.info), sentAt: sentAt)
         }
         changed()
+    }
+
+    /// 还在聊天里的计划卡片，按计划编号；同一个编号发过几次的取最近那张。
+    var planCards: [String: (itemID: String, plan: ConsolePlanCard)] {
+        items.reduce(into: [:]) { found, item in if let plan = item.plan { found[plan.planID] = (item.id, plan) } }
     }
 
     /// 某张卡片上的某一项。

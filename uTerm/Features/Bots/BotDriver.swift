@@ -65,6 +65,10 @@ final class BotDriver {
     func activate() {
         guard let profile = store.profile(id), !profile.isStopped, !isStarting else { return }
         failure = nil
+        guard environment.isOwner() else {
+            failure = String(localized: "另一个打开着的 uTerm 正在运行这个 bot。退出那一个，这里会自动接上。", comment: "Bot 的状态：同时开着两个 uTerm")
+            return
+        }
         guard environment.isAvailable() else {
             failure = String(localized: "这个版本没有带上执行程序，bot 不能运行", comment: "Bot 的状态：构建时没有放进 agentd")
             return

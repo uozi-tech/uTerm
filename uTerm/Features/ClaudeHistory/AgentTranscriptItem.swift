@@ -14,6 +14,8 @@ nonisolated struct AgentTranscriptItem: Identifiable, Equatable, Sendable {
     nonisolated enum Kind: Equatable, Sendable {
         /// 用户输入的文字（已经去掉系统注入的部分）。按 Markdown 显示。
         case userText(String)
+        /// 用户在卡片上点的一下、改的一句：给模型看的原话换成看得懂的（`AgentSentText`）。
+        case sent(AgentSentNote)
         /// 用户敲的斜杠命令（`/compact 保留接口`）或 `!` 开头的 shell 命令。
         case command(String)
         /// 上面那种命令的输出。
@@ -65,7 +67,7 @@ nonisolated struct AgentTranscriptItem: Identifiable, Equatable, Sendable {
 
     var role: Role {
         switch kind {
-        case .userText, .command, .commandOutput, .image, .toolResult: return .user
+        case .userText, .sent, .command, .commandOutput, .image, .toolResult: return .user
         case .assistantText, .thinking, .toolCall, .speaker: return .assistant
         case .notice, .status, .compactSummary, .oversized, .usage, .slot, .turn: return .system
         }
@@ -78,6 +80,8 @@ nonisolated struct AgentTranscriptItem: Identifiable, Equatable, Sendable {
             return text
         case .status(let line):
             return line.text
+        case .sent(let note):
+            return note.text
         case .commandOutput(let text), .thinking(let text), .compactSummary(let text):
             return text.text
         case .toolCall(let call):
@@ -440,7 +444,7 @@ nonisolated enum AgentTranscriptAssembler {
                     output.append(item)
                 }
             case .userText(let text):
-                output += AgentdReport.items(for: item, text: text) ?? [item]
+                output += AgentdReport.items(for: item, text: text) ?? AgentSentText.items(for: item, text: text) ?? [item]
             default:
                 output.append(item)
             }

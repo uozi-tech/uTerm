@@ -55,8 +55,10 @@ final class AgentTranscriptMetalView: MarkdownDocumentView, MarkdownDocumentInli
     /// 可展开的一行：指针移上去露出箭头（Mac）。
     func revealsOnHover(_ address: String) -> Bool {
         guard let art = artLookup?(address) else { return false }
-        return art.isExpandable && art.kind == .line
+        return art.isExpandable && art.kind == .line && !art.isNote
     }
+
+    func hint(_ address: String) -> String? { artLookup?(address).flatMap { $0.hint.isEmpty ? nil : $0.hint } }
 
     func press(_ address: String) {
         guard let art = artLookup?(address) else { return }
