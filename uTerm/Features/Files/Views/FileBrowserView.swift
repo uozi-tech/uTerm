@@ -30,12 +30,12 @@ final class FileSidebarPage: FileBrowserPage {
         for view in [empty, loading, status] { content.fill(with: view) }
         observe { [weak self] in empty.show(self?.emptyReason) }
         observe { loading.isHidden = !model.isNavigating }
-        observe({ model.state }, apply: { state in
+        observe({ model.state }, apply: { [list] state in
             status.subviews.forEach { $0.removeFromSuperview() }
             let message = Self.statusView(state) { Task { await model.refresh() } }
             if let message { status.fill(with: message) }
             status.isHidden = message == nil
-            for view in [self.list, empty] as [NSView] { view.alphaValue = message == nil ? 1 : 0 }
+            for view in [list, empty] as [NSView] { view.alphaValue = message == nil ? 1 : 0 }
         })
         fill(with: UDDialogStack.group([header(), FillView.hairline(), deletion, content], spacing: 0))
         start()

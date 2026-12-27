@@ -37,6 +37,23 @@ final class WindowPageTests: XCTestCase {
         XCTAssertTrue(window.delegate is WindowCloseProxy)
     }
 
+    /// 观察里直接抓住页面自己，页面就永远放不掉：每关一扇窗口漏一整份文件列表。
+    func testFilePagesAreReleased() async throws {
+        weak var sidebar: NSView?
+        weak var browser: NSView?
+        do {
+            let content = NSView(), window = window(content), first = FileSidebarPage(model: FileBrowserModel())
+            let second = SFTPBrowserPage(model: FileBrowserModel(), externalOpen: nil, openWorkspace: nil, openTerminal: nil)
+            for page in [first, second] as [NSView] { content.fill(with: page) }
+            content.layoutSubtreeIfNeeded()
+            (sidebar, browser) = (first, second)
+            window.contentView = NSView()
+        }
+        for _ in 0..<50 where sidebar != nil || browser != nil { try await Task.sleep(for: .milliseconds(20)) }
+        XCTAssertNil(sidebar)
+        XCTAssertNil(browser)
+    }
+
     func testCommandKTogglesThePaletteAndOnlyThenTakesTheMouse() async throws {
         let model = CommandPaletteModel(), layer = CommandPaletteLayer(model: model) { [CommandPaletteItem(id: "a", kind: .command, title: "甲", detail: "", hint: "", group: nil) {}] }
         let content = NSView(), window = window(content)
