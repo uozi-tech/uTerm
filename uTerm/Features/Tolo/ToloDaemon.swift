@@ -5,16 +5,6 @@ import Observation
 @MainActor
 @Observable
 final class ToloDaemon {
-    nonisolated struct Status: Equatable, Sendable {
-        var pid: Int32
-        /// 登记成后台项目单独起的；不是的话，强制退出 uTerm 会连它一起结束。
-        var isDetached: Bool
-        /// uTerm 更新过，它还是旧的，等手上没有会话在做时自己换。
-        var isOutdated = false
-        /// 可用之后才有。
-        var server: ToloLogin.Server?
-    }
-
     /// 手上有什么。
     nonisolated struct Work: Equatable, Sendable, Decodable {
         nonisolated struct Background: Equatable, Sendable, Decodable { var schedules = 0, channels = 0 }
@@ -27,7 +17,7 @@ final class ToloDaemon {
     }
 
     struct Environment {
-        var status: @MainActor () async throws -> (running: Status?, isInstalled: Bool)
+        var status: @MainActor () async throws -> ToloReport
         var work: @MainActor (ToloLogin.Server) async throws -> Work
         var willStop: @MainActor () -> Void
         var stop: @MainActor (_ uninstalls: Bool) async throws -> Void
@@ -39,12 +29,15 @@ final class ToloDaemon {
         }
     }
 
+    /// uTerm 启动时要不要为定时任务、聊天渠道拉起它。
+    static var startsByItself: Bool { UserDefaults.standard.object(forKey: DefaultsKey.toloStartsByItself) as? Bool ?? true }
+
     static let shared = ToloDaemon(environment: .live)
 
-    private(set) var status: Status?
+    private(set) var report = ToloReport()
     /// nil = 在跑，但问不到。
     private(set) var work: Work?
-    private(set) var isInstalled = false
+    var isRunning: Bool { report.pid != nil }
     private(set) var isStopping = false
     private(set) var failure: String?
     @ObservationIgnored private let environment: Environment
@@ -52,18 +45,17 @@ final class ToloDaemon {
     init(environment: Environment) { self.environment = environment }
 
     func refresh() async {
-        let current = try? await environment.status()
+        let report = (try? await environment.status()) ?? ToloReport()
         var work: Work?
-        if let server = current?.running?.server { work = try? await environment.work(server) }
-        if status != current?.running { status = current?.running }
+        if let server = ToloLogin.Server(report) { work = try? await environment.work(server) }
+        if self.report != report { self.report = report }
         if self.work != work { self.work = work }
-        if isInstalled != current?.isInstalled ?? false { isInstalled = current?.isInstalled ?? false }
     }
 
     /// 要停之前重新看一眼：有会话在做、有定时任务或聊天渠道、问不到时都要先问用户。
     func needsConfirmation() async -> Bool {
         await refresh()
-        guard status != nil else { return false }
+        guard isRunning else { return false }
         guard let work else { return true }
         return !work.active.isEmpty || work.startsByItself
     }
@@ -80,13 +72,13 @@ final class ToloDaemon {
 
     /// 设置里那一行说明。
     var detail: String {
-        guard let status else { return String(localized: "没有在运行", comment: "后台程序的状态") }
+        guard isRunning else { return String(localized: "没有在运行", comment: "后台程序的状态") }
         let count = work?.active.count ?? 0
         var lines = [count == 0 ? String(localized: "正在运行，空闲", comment: "后台程序的状态") : String(localized: "正在运行，\(count) 个会话在工作", comment: "后台程序的状态")]
         if work == nil { lines = [String(localized: "正在运行，暂时问不到在做什么", comment: "内嵌 Tolo 后台的状态")] }
         if work?.startsByItself == true { lines.append(String(localized: "有定时任务或聊天渠道开着，空闲时不会退出，约占 170 MB 内存。", comment: "内嵌 Tolo 后台的状态")) }
-        if status.isOutdated { lines.append(String(localized: "有新版本，等手上的事做完后自动换上。", comment: "后台程序的状态：App 更新过，旧的后台程序还在忙")) }
-        if !status.isDetached { lines.append(String(localized: "强制退出 uTerm 会连它一起结束。请确认「登录项与扩展」里没有关掉 uTerm。")) }
+        if report.isOutdated { lines.append(String(localized: "有新版本，等手上的事做完后自动换上。", comment: "后台程序的状态：App 更新过，旧的后台程序还在忙")) }
+        if !report.isDetached { lines.append(String(localized: "强制退出 uTerm 会连它一起结束。请确认「登录项与扩展」里没有关掉 uTerm。")) }
         return lines.joined(separator: "\n")
     }
 

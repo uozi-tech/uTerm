@@ -136,31 +136,24 @@ nonisolated final class LocalShellAgentClient: LocalShellAgentXPCClient, @unchec
 
     /// 接上内嵌的 Tolo，没在跑就拉起来。
     func openTolo() async throws -> ToloLogin.Server {
-        try await callAgent { agent, once in
-            agent.openTolo { address, key, problem in
-                if let address = address.flatMap(URL.init(string:)), let key {
-                    once.resume(returning: ToloLogin.Server(origin: address, key: key))
-                } else {
-                    once.resume(throwing: ToloFailure(what: problem ?? String(localized: "未知原因")))
-                }
+        let data: Data = try await callAgent { agent, once in
+            agent.openTolo { data, problem in
+                if let data { once.resume(returning: data) } else { once.resume(throwing: ToloFailure(what: problem ?? String(localized: "未知原因"))) }
             }
         }
+        guard let server = ToloLogin.Server(try JSONDecoder().decode(ToloReport.self, from: data)) else { throw ToloFailure(what: String(localized: "未知原因")) }
+        return server
     }
 
-    /// 内嵌的 Tolo 在不在跑；不会拉起它。
-    func toloStatus() async throws -> (running: ToloDaemon.Status?, isInstalled: Bool) {
-        try await callAgent { agent, once in
-            agent.toloStatus { pid, isDetached, isOutdated, address, key, isInstalled in
-                var running = pid == 0 ? nil : ToloDaemon.Status(pid: pid, isDetached: isDetached, isOutdated: isOutdated)
-                if let address = address.flatMap(URL.init(string:)), let key { running?.server = ToloLogin.Server(origin: address, key: key) }
-                once.resume(returning: (running, isInstalled))
-            }
-        }
+    /// 内嵌的 Tolo 现在怎么样；不会拉起它。
+    func toloStatus() async throws -> ToloReport {
+        let data: Data? = try await callAgent { agent, once in agent.toloStatus { once.resume(returning: $0) } }
+        return try data.map { try JSONDecoder().decode(ToloReport.self, from: $0) } ?? ToloReport()
     }
 
     /// 停下它，连同它跑的编码工具。`uninstalls`：再从「登录项与扩展」里去掉。
     func stopTolo(uninstalls: Bool) async throws {
-        let problem: String? = try await callAgent { agent, once in agent.stopTolo(uninstalls: uninstalls) { once.resume(returning: $0) } }
+        let problem: String? = try await callAgent { agent, once in agent.stopTolo(uninstalls: uninstalls, byUser: true) { once.resume(returning: $0) } }
         if let problem { throw LocalShellError.stopFailed(problem) }
     }
 
@@ -171,7 +164,7 @@ nonisolated final class LocalShellAgentClient: LocalShellAgentXPCClient, @unchec
     func stopToloBeforeQuit(timeout: TimeInterval = 15) {
         let done = DispatchSemaphore(value: 0)
         guard let agent = agentConnection.proxy(onError: { _ in done.signal() }) else { return }
-        agent.stopTolo(uninstalls: false) { _ in done.signal() }
+        agent.stopTolo(uninstalls: false, byUser: false) { _ in done.signal() }
         _ = done.wait(timeout: .now() + timeout)
     }
 

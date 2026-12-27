@@ -91293,6 +91293,218 @@
         }
       }
     },
+    "打开 uTerm 时恢复定时任务" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "استئناف المهام المجدولة عند فتح uTerm"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Geplante Aufgaben beim Öffnen von uTerm fortsetzen"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Resume automations when uTerm opens"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Reanudar las tareas programadas al abrir uTerm"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Reprendre les tâches planifiées à l’ouverture de uTerm"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Riprendi le attività pianificate all’apertura di uTerm"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "uTerm を開いたときにスケジュールタスクを再開"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "uTerm을 열 때 예약 작업 재개"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Geplande taken hervatten als uTerm wordt geopend"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wznawiaj zaplanowane zadania po otwarciu uTerm"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Retomar tarefas agendadas ao abrir o uTerm"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Возобновлять задания по расписанию при открытии uTerm"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Återuppta schemalagda uppgifter när uTerm öppnas"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "uTerm açıldığında zamanlanmış görevleri sürdür"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Відновлювати завдання за розкладом під час відкриття uTerm"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tiếp tục tác vụ theo lịch khi mở uTerm"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "開啟 uTerm 時恢復定時任務"
+          }
+        }
+      }
+    },
+    "只在 Tolo 里有启用的定时任务或连着聊天渠道时才启动后台，约占 170 MB 内存。在这里停止之后，要再打开 Tolo 才会恢复。" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يبدأ برنامج الخلفية فقط إذا كانت في Tolo مهام مجدولة مفعّلة أو قنوات دردشة متصلة، ويستخدم نحو 170 MB من الذاكرة. إذا أوقفته هنا فسيُستأنف عند فتح Tolo مجددًا."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Startet das Hintergrundprogramm nur, wenn in Tolo geplante Aufgaben aktiv oder Chatkanäle verbunden sind (etwa 170 MB Speicher). Wenn du es hier stoppst, läuft es erst nach erneutem Öffnen von Tolo weiter."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Starts the background program only if Tolo has automations on or chat channels connected; it uses about 170 MB of memory. After you stop it here, it resumes once you open Tolo again."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Solo inicia el programa en segundo plano si Tolo tiene tareas programadas activas o canales de chat conectados; usa unos 170 MB de memoria. Si lo detienes aquí, se reanuda cuando vuelvas a abrir Tolo."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ne lance le programme en arrière-plan que si Tolo a des tâches planifiées actives ou des canaux de chat connectés (environ 170 MB de mémoire). S’il est arrêté ici, il reprend à la réouverture de Tolo."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Avvia il programma in background solo se Tolo ha attività pianificate attive o canali di chat collegati; usa circa 170 MB di memoria. Se lo interrompi qui, riprende quando riapri Tolo."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tolo に有効なスケジュールタスクまたは接続済みのチャットがある場合だけ、バックグラウンドプログラムを起動します（メモリ約 170 MB）。ここで停止した場合は、もう一度 Tolo を開くと再開します。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tolo에 켜진 예약 작업이나 연결된 채팅 채널이 있을 때만 백그라운드 프로그램을 시작하며, 메모리를 약 170 MB 사용합니다. 여기에서 중지하면 Tolo를 다시 열어야 재개됩니다."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Start het achtergrondprogramma alleen als Tolo geplande taken of verbonden chatkanalen heeft; het gebruikt ongeveer 170 MB geheugen. Als je het hier stopt, gaat het pas verder wanneer je Tolo weer opent."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Uruchamia program w tle tylko wtedy, gdy w Tolo są włączone zaplanowane zadania lub połączone kanały czatu; zajmuje około 170 MB pamięci. Po zatrzymaniu tutaj wznowi się po ponownym otwarciu Tolo."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Só inicia o programa em segundo plano se o Tolo tiver tarefas agendadas ativas ou canais de chat conectados; usa cerca de 170 MB de memória. Se você parar aqui, ele volta quando abrir o Tolo de novo."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Фоновая программа запускается, только если в Tolo включены задания по расписанию или подключены каналы чата; она занимает около 170 MB памяти. После остановки здесь она возобновится, когда вы снова откроете Tolo."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Startar bakgrundsprogrammet bara om Tolo har schemalagda uppgifter på eller anslutna chattkanaler; det använder cirka 170 MB minne. Om du stoppar det här återupptas det när du öppnar Tolo igen."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Arka plan programını yalnızca Tolo’da açık zamanlanmış görev veya bağlı sohbet kanalı varsa başlatır; yaklaşık 170 MB bellek kullanır. Buradan durdurursanız Tolo’yu yeniden açtığınızda sürer."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Фонова програма запускається, лише якщо в Tolo увімкнено завдання за розкладом або під’єднано канали чату; вона займає близько 170 MB пам’яті. Після зупинки тут вона відновиться, коли ви знову відкриєте Tolo."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chỉ khởi động chương trình nền khi Tolo có tác vụ theo lịch đang bật hoặc kênh trò chuyện đã kết nối; dùng khoảng 170 MB bộ nhớ. Nếu bạn dừng ở đây, nó sẽ tiếp tục khi bạn mở lại Tolo."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "只在 Tolo 裡有啟用的定時任務或連著聊天頻道時才啟動背景程式，約佔 170 MB 記憶體。在這裡停止之後，要再開啟 Tolo 才會恢復。"
+          }
+        }
+      }
+    },
     "正在运行，暂时问不到在做什么" : {
       "localizations" : {
         "ar" : {

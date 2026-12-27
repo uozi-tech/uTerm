@@ -69,15 +69,17 @@ final class ToloPage: NSView {
         }
     }
 
+    func reloadIfShown() { if isShown, web == nil { reload() } }
+
     /// 请网页存好再丢掉它；它说不行（正在组字、上传、有没保存的内容……）就留着。
-    func release() async -> Release {
+    func release(evenIfShown: Bool = false) async -> Release {
         guard let web else { return .notShown }
         let answer = await ask(web, "return JSON.stringify(window.toloPage ? await window.toloPage.release() : { ready: false, reason: 'loading' })")
         let reply = answer.flatMap { try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any] }
         guard reply?["ready"] as? Bool == true else { return .kept(reply?["reason"] as? String ?? "no answer") }
         let picture = try? await web.takeSnapshot(configuration: nil)
         // 这会儿可能又露出来了。
-        guard !isShown, self.web === web else { return .kept("shown") }
+        guard evenIfShown || !isShown, self.web === web else { return .kept("shown") }
         if let picture { setCover(Self.compressed(picture)) }
         web.stopLoading()
         web.removeFromSuperview()

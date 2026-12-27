@@ -7,6 +7,15 @@ final class ToloLogin: NSObject, WKScriptMessageHandlerWithReply {
     nonisolated struct Server: Equatable, Sendable {
         var origin: URL
         var key: String
+        /// 哪一份程序；换新之后网页也要跟着换。
+        var version: String?
+
+        init(origin: URL, key: String, version: String? = nil) { (self.origin, self.key, self.version) = (origin, key, version) }
+
+        init?(_ report: ToloReport) {
+            guard let origin = report.address.flatMap(URL.init(string:)), let key = report.key else { return nil }
+            self.init(origin: origin, key: key, version: report.version)
+        }
     }
 
     static let cookieName = "tolo_session"

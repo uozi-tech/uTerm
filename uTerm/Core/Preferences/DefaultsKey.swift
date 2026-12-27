@@ -52,6 +52,8 @@ nonisolated enum DefaultsKey {
     /// 「启动时要求验证身份」。缺键默认值**两端有意相反**：mac 开、iOS 关，见 `AppLockPreference.defaultValue`。
     static let requireAuthAtLaunch = "requireAuthAtLaunch"
     static let terminalQuitBehavior = "terminalQuitBehavior"
+    /// uTerm 启动时，有定时任务或聊天渠道开着就拉起内嵌的 Tolo。没有这个键 = 开。
+    static let toloStartsByItself = "toloStartsByItself"
     static let settingsTabSelection = "settingsTabSelection"
     static let trueColorOfferDismissedHosts = "trueColorOfferDismissedHosts"
     /// 同意过用 SHA-1 时代的旧算法连的主机（`host:port` 的字符串数组，`LegacyAlgorithmConsent`）。只存本机。

@@ -900,12 +900,11 @@ private struct RunOutputSample: View {
 
 /// 内嵌 Tolo 的后台：忙着、有定时任务、等着换新；没在跑但登记着。
 private struct ToloDaemonGroupSample: View {
-    private static func daemon(_ running: ToloDaemon.Status?, _ work: ToloDaemon.Work = .init()) -> ToloDaemon {
-        ToloDaemon(environment: .init(status: { (running, true) }, work: { _ in work }, willStop: {}, stop: { _ in }))
+    private static func daemon(_ report: ToloReport, _ work: ToloDaemon.Work = .init()) -> ToloDaemon {
+        ToloDaemon(environment: .init(status: { report }, work: { _ in work }, willStop: {}, stop: { _ in }))
     }
-    private static let server = ToloLogin.Server(origin: URL(string: "http://127.0.0.1:1")!, key: "")
-    @State private var busy = daemon(.init(pid: 9, isDetached: true, isOutdated: true, server: server), .init(active: ["修登录", "跑测试"], background: .init(schedules: 1)))
-    @State private var stopped = daemon(nil)
+    @State private var busy = daemon(.init(pid: 9, isDetached: true, isOutdated: true, address: "http://127.0.0.1:1", key: "", isInstalled: true), .init(active: ["修登录", "跑测试"], background: .init(schedules: 1)))
+    @State private var stopped = daemon(.init(isInstalled: true))
 
     var body: some View {
         VStack { ToloDaemonGroup(daemon: busy); ToloDaemonGroup(daemon: stopped); Spacer(minLength: 0) }.task { await busy.refresh(); await stopped.refresh() }

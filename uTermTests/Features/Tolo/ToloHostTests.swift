@@ -46,7 +46,7 @@ final class ToloHostTests: XCTestCase {
 
     func testFailureIsShownAndRetried() async throws {
         var calls = 0
-        let host = ToloHost(environment: .init(connect: { calls += 1; throw ToloFailure(what: "端口被占") }, isRunning: { false }, leave: {}, stopBeforeQuit: { XCTFail("没用过它就不用停") },
+        let host = ToloHost(environment: .init(connect: { calls += 1; throw ToloFailure(what: "端口被占") }, presence: { .absent }, leave: {}, stopBeforeQuit: { XCTFail("没用过它就不用停") },
                                                deliver: { _ in }, store: .nonPersistent()))
         host.page.setShown(true)
         try await wait("说明原因") { if case .failed(let text) = host.phase { text == "端口被占" } else { false } }
@@ -63,7 +63,7 @@ final class ToloHostTests: XCTestCase {
             calls += 1
             // 每次都是新的一份（密钥不同），但连不上。
             return ToloLogin.Server(origin: URL(string: "http://127.0.0.1:1")!, key: "\(calls)")
-        }, isRunning: { false }, leave: {}, stopBeforeQuit: {}, deliver: { _ in }, store: .nonPersistent()))
+        }, presence: { .absent }, leave: {}, stopBeforeQuit: {}, deliver: { _ in }, store: .nonPersistent()))
         for _ in 0..<ToloHost.startLimit + 2 {
             let done = calls
             host.page.reload()
@@ -77,7 +77,7 @@ final class ToloHostTests: XCTestCase {
 
     func testClosingTheWindowLetsItEndByItself() {
         var left = 0
-        let host = ToloHost(environment: .init(connect: { throw CancellationError() }, isRunning: { false }, leave: { left += 1 }, stopBeforeQuit: {}, deliver: { _ in }, store: .nonPersistent()))
+        let host = ToloHost(environment: .init(connect: { throw CancellationError() }, presence: { .absent }, leave: { left += 1 }, stopBeforeQuit: {}, deliver: { _ in }, store: .nonPersistent()))
         host.windowOpened()
         XCTAssertEqual(left, 0)
         host.windowClosed()

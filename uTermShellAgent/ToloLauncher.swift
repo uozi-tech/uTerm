@@ -8,8 +8,8 @@ import os
 /// - `launcher.lock` 被它锁着 = 在跑；`address` 是它可用之后写的地址，要在锁着时才算数。
 /// - `app.lock` 由这边锁着 = uTerm 还要用它；松开后它手上没事 10 分钟就自己退出。
 nonisolated final class ToloLauncher: @unchecked Sendable {
-    /// 网页地址和这一次运行的登录密钥。密钥每次启动都换，所以每次登录都重新问。
-    typealias Reply = @Sendable (_ address: String?, _ key: String?, _ problem: String?) -> Void
+    /// 接上了是地址、密钥这些，没接上是出错说明。密钥每次启动都换，所以每次登录都重新问。
+    typealias Reply = @Sendable (_ running: ToloReport?, _ problem: String?) -> Void
 
     /// 第一次要建数据库；用户的 shell 启动文件也可能很慢。
     var waitSeconds: TimeInterval = 60
@@ -33,7 +33,9 @@ nonisolated final class ToloLauncher: @unchecked Sendable {
 
     func open(reply: @escaping Reply) {
         queue.async {
-            do { try self.keepRunning() } catch { return reply(nil, nil, error.localizedDescription) }
+            do { try self.keepRunning() } catch { return reply(nil, error.localizedDescription) }
+            // 用户又要用它了。
+            try? FileManager.default.removeItem(atPath: self.path("stopped"))
             self.step(Start(deadline: Date().addingTimeInterval(self.waitSeconds)), reply)
         }
     }
@@ -54,12 +56,13 @@ nonisolated final class ToloLauncher: @unchecked Sendable {
         var start = start
         if isRunning {
             start.hasRun = start.stage != .waiting
-            if let address = read("address"), let key = read("data/standalone.key") { return reply(address, key, nil) }
+            let report = report()
+            if report.address != nil, report.key != nil { return reply(report, nil) }
         } else if start.hasRun {
             return fail(reply)
-        } else if Date() >= start.patience, job.pid == nil {
+        } else if Date() >= start.patience, pid == nil {
             if start.stage == .child { return fail(reply) }
-            do { try launch(&start) } catch { return reply(nil, nil, error.localizedDescription) }
+            do { try launch(&start) } catch { return reply(nil, error.localizedDescription) }
         }
         guard Date() < start.deadline else { return fail(reply) }
         queue.asyncAfter(deadline: .now() + 0.1) { [start] in self.step(start, reply) }
@@ -67,7 +70,7 @@ nonisolated final class ToloLauncher: @unchecked Sendable {
 
     private func fail(_ reply: Reply) {
         log.error("内嵌的 Tolo 没有起来：\(self.read("uterm-tolo.log") ?? "", privacy: .public)")
-        reply(nil, nil, String(localized: "Tolo 没有启动，详情见 \(directory)/uterm-tolo.log"))
+        reply(nil, String(localized: "Tolo 没有启动，详情见 \(directory)/uterm-tolo.log"))
     }
 
     private func launch(_ start: inout Start) throws {
@@ -95,7 +98,8 @@ nonisolated final class ToloLauncher: @unchecked Sendable {
         return path
     }
 
-    private func read(_ name: String) -> String? { try? String(contentsOfFile: directory + "/" + name, encoding: .utf8) }
+    private func path(_ name: String) -> String { directory + "/" + name }
+    private func read(_ name: String) -> String? { try? String(contentsOfFile: path(name), encoding: .utf8) }
 
     private var isRunning: Bool {
         let lock = Darwin.open(directory + "/launcher.lock", O_RDWR | O_CLOEXEC)
@@ -125,36 +129,31 @@ nonisolated final class ToloLauncher: @unchecked Sendable {
         }
     }
 
-    struct Status {
-        var pid: pid_t
-        /// 作为后台项目单独起的；登记不成退回来的不是，强制退出 uTerm 会连它一起结束。
-        var isDetached: Bool
-        /// uTerm 更新过，它还是旧的那一份，手上没事时自己换。
-        var isOutdated: Bool
-        /// 可用之后才有。
-        var address: String?
-        var key: String?
-    }
+    /// 不会把它拉起来。
+    func status(reply: @escaping @Sendable (ToloReport) -> Void) { queue.async { reply(self.report()) } }
 
-    /// 没在跑是 nil。不会把它拉起来。
-    func status(reply: @escaping @Sendable (_ running: Status?, _ isInstalled: Bool) -> Void) {
-        queue.async {
-            var found: Status?
-            if self.isRunning, let pid = self.pid {
-                let bundled = try? String(contentsOfFile: (self.executable as NSString).deletingLastPathComponent + "/version", encoding: .utf8)
-                let current = self.read("version")
-                found = Status(pid: pid, isDetached: self.job.pid == pid, isOutdated: bundled != nil && current != nil && bundled != current,
-                               address: self.read("address"), key: self.read("data/standalone.key"))
-            }
-            reply(found, self.job.isInstalled)
+    private func report() -> ToloReport {
+        var report = ToloReport(isInstalled: job.isInstalled)
+        let files = FileManager.default
+        guard isRunning, let pid else {
+            // 有定时任务、聊天渠道开着（它自己记的），用户也没有停过它。
+            report.startsByItself = files.fileExists(atPath: path("starts-by-itself")) && !files.fileExists(atPath: path("stopped"))
+            return report
         }
+        let bundled = try? String(contentsOfFile: (executable as NSString).deletingLastPathComponent + "/version", encoding: .utf8)
+        (report.pid, report.isDetached) = (pid, job.pid == pid)
+        (report.address, report.key, report.version) = (read("address"), read("data/standalone.key"), read("version"))
+        report.isOutdated = bundled != nil && report.version != nil && bundled != report.version
+        return report
     }
 
     private var pid: pid_t? { job.pid ?? ProcessTree.running(executable) }
 
     /// 停下它和它起的全部进程。回还有没有剩下的说明；nil = 都停了。
-    func stop(uninstalls: Bool, reply: @escaping @Sendable (String?) -> Void) {
+    /// `byUser`：在设置里停的，之后不自动拉起，直到用户再打开；退出 uTerm 时一起结束的不算。
+    func stop(uninstalls: Bool, byUser: Bool, reply: @escaping @Sendable (String?) -> Void) {
         queue.async {
+            if byUser, FileManager.default.fileExists(atPath: self.directory) { FileManager.default.createFile(atPath: self.path("stopped"), contents: nil) }
             // 先等它自己依次停下连接器、后端、数据库。
             let ended = self.pid.map { ProcessTree.end($0, outsider: getpid(), grace: 20) } ?? true
             if uninstalls { self.job.remove() }

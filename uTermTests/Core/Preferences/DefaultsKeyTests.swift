@@ -37,6 +37,7 @@ final class DefaultsKeyTests: XCTestCase {
         // 本机设置
         (DefaultsKey.requireAuthAtLaunch, "requireAuthAtLaunch"),
         (DefaultsKey.terminalQuitBehavior, "terminalQuitBehavior"),
+        (DefaultsKey.toloStartsByItself, "toloStartsByItself"),
         (DefaultsKey.settingsTabSelection, "settingsTabSelection"),
         (DefaultsKey.trueColorOfferDismissedHosts, "trueColorOfferDismissedHosts"),
         (DefaultsKey.sshLegacyAlgorithmHosts, "ssh.legacyAlgorithmHosts"),

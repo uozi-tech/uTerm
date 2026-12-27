@@ -799,19 +799,19 @@ nonisolated final class ShellAgentServer: NSObject, NSXPCListenerDelegate, Local
         }
     }
 
-    func openTolo(reply: @escaping @Sendable (String?, String?, String?) -> Void) {
-        do { try tolo().open(reply: reply) } catch { reply(nil, nil, error.localizedDescription) }
+    func openTolo(reply: @escaping @Sendable (Data?, String?) -> Void) {
+        do { try tolo().open { reply($0.flatMap { try? JSONEncoder().encode($0) }, $1) } } catch { reply(nil, error.localizedDescription) }
     }
 
     func leaveTolo() { try? tolo().leave() }
 
-    func toloStatus(reply: @escaping @Sendable (Int32, Bool, Bool, String?, String?, Bool) -> Void) {
-        guard let tolo = try? tolo() else { return reply(0, false, false, nil, nil, false) }
-        tolo.status { reply($0?.pid ?? 0, $0?.isDetached ?? false, $0?.isOutdated ?? false, $0?.address, $0?.key, $1) }
+    func toloStatus(reply: @escaping @Sendable (Data?) -> Void) {
+        guard let tolo = try? tolo() else { return reply(nil) }
+        tolo.status { reply(try? JSONEncoder().encode($0)) }
     }
 
-    func stopTolo(uninstalls: Bool, reply: @escaping @Sendable (String?) -> Void) {
-        do { try tolo().stop(uninstalls: uninstalls, reply: reply) } catch { reply(error.localizedDescription) }
+    func stopTolo(uninstalls: Bool, byUser: Bool, reply: @escaping @Sendable (String?) -> Void) {
+        do { try tolo().stop(uninstalls: uninstalls, byUser: byUser, reply: reply) } catch { reply(error.localizedDescription) }
     }
 
     /// 等 holder 开始监听（它先监听再起子进程，连得上就说明子进程已经起来了）。

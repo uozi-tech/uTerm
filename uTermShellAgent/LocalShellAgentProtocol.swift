@@ -148,14 +148,14 @@ nonisolated enum LocalShellAgent {
     /// 停下 `agentd`，连同它跑的编码工具和后台命令。回没停干净的说明；nil = 都停了。
     /// `uninstalls`：再从「登录项与扩展」里去掉，下次用到会重新登记。
     func stopAgentd(uninstalls: Bool, reply: @escaping @Sendable (String?) -> Void)
-    /// 仅主程序可调用：接上内嵌的 Tolo（docs/tolo-embed.md），没在跑就拉起来。回（网页地址，这一次运行的登录密钥，出错说明）。
-    func openTolo(reply: @escaping @Sendable (String?, String?, String?) -> Void)
+    /// 仅主程序可调用：接上内嵌的 Tolo（docs/tolo-embed.md），没在跑就拉起来。回（JSON 编码的 `ToloReport`，出错说明）。
+    func openTolo(reply: @escaping @Sendable (Data?, String?) -> Void)
     /// 不用它了：手上的事照做，闲下来一会儿它自己退出。
     func leaveTolo()
-    /// 它在不在跑，不会拉起它：（进程号，单独起的，是不是更新前的旧一份，网页地址，登录密钥，「登录项与扩展」里有没有它）；没在跑时进程号为 0。
-    func toloStatus(reply: @escaping @Sendable (Int32, Bool, Bool, String?, String?, Bool) -> Void)
-    /// 停下它，连同数据库、后端、连接器和它跑的编码工具。`uninstalls`：再从「登录项与扩展」里去掉。
-    func stopTolo(uninstalls: Bool, reply: @escaping @Sendable (String?) -> Void)
+    /// 它在不在跑，不会拉起它（JSON 编码的 `ToloReport`）。
+    func toloStatus(reply: @escaping @Sendable (Data?) -> Void)
+    /// 停下它，连同数据库、后端、连接器和它跑的编码工具。`uninstalls`：再从「登录项与扩展」里去掉。`byUser`：用户在设置里停的，之后不自动拉起。
+    func stopTolo(uninstalls: Bool, byUser: Bool, reply: @escaping @Sendable (String?) -> Void)
 }
 
 /// XPC 与 `uTermShellAgent` 之间交换的本地/对端 2-QP RDMA 会话端点描述。

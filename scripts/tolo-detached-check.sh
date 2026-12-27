@@ -32,7 +32,7 @@ func wait<T>(_ start: (@escaping @Sendable (T) -> Void) -> Void) -> T {
     guard done.wait(timeout: .now() + 90) == .success else { check(false, "没有等到答复"); fatalError() }
     return value!
 }
-func open(_ launcher: ToloLauncher) -> (address: String?, key: String?, problem: String?) { wait { done in launcher.open { done(($0, $1, $2)) } } }
+func open(_ launcher: ToloLauncher) -> (address: String?, key: String?, problem: String?) { wait { done in launcher.open { done(($0?.address, $0?.key, $1)) } } }
 func processes() -> [pid_t] {
     var pids = [pid_t](repeating: 0, count: 8192)
     let count = proc_listallpids(&pids, Int32(pids.count * MemoryLayout<pid_t>.size))
@@ -60,9 +60,10 @@ check(!isFree("app.lock"), "uTerm 用着的时候锁着")
 let running = Set(processes())
 let again = open(two)
 check(again.address == first.address && again.key == first.key && Set(processes()).isSuperset(of: running), "再接上还是同一个")
-func status(_ launcher: ToloLauncher) -> ToloLauncher.Status? { wait { done in launcher.status { running, _ in done(running) } } }
+func status(_ launcher: ToloLauncher) -> ToloReport { wait { done in launcher.status { done($0) } } }
+func stop(_ launcher: ToloLauncher, byUser: Bool = false) -> String? { wait { done in launcher.stop(uninstalls: false, byUser: byUser) { done($0) } } }
 let now = status(two)
-check(now?.isDetached == false && now?.isOutdated == false && now?.address == first.address && now?.key == first.key, "看得到状态")
+check(now.pid != nil && !now.isDetached && !now.isOutdated && now.address == first.address && now.key == first.key, "看得到状态")
 one.leave(); two.leave(); usleep(200_000)
 check(isFree("app.lock"), "不用了就松开")
 
@@ -73,14 +74,25 @@ let recovered = open(one)
 check(answers(recovered.address, recovered.key), "被强制结束后能恢复 \(recovered.problem ?? "")")
 check(recovered.address == first.address && recovered.key != first.key, "地址不变，密钥换了")
 
-let problem: String? = wait { done in one.stop(uninstalls: false) { done($0) } }
+let problem = stop(one)
 check(problem == nil && processes().isEmpty, "停得干净 \(problem ?? "")")
-check(status(one) == nil && processes().isEmpty, "没在跑时看状态不会拉起它")
+check(status(one).pid == nil && processes().isEmpty, "没在跑时看状态不会拉起它")
 _ = open(one)
-let last: String? = wait { done in launcher().stop(uninstalls: false) { done($0) } }
+let last = stop(launcher())
 check(last == nil && processes().isEmpty, "uTerm 重开之后也停得下来")
+
+// 有定时任务时要不要自动拉起。这个文件平时由后台自己写。
+check(!status(one).startsByItself, "没有定时任务的不拉起")
+FileManager.default.createFile(atPath: data + "/starts-by-itself", contents: nil)
+check(status(one).startsByItself, "有定时任务的要拉起")
+_ = stop(one, byUser: true)
+check(!status(one).startsByItself, "用户停过的不拉起")
+_ = open(one)
+_ = stop(one)
+FileManager.default.createFile(atPath: data + "/starts-by-itself", contents: nil)
+check(status(one).startsByItself, "再打开过就恢复，退出时一起结束的不算停过")
 let broken = open(launcher("/usr/bin/false"))
 check(broken.address == nil && broken.problem?.contains("uterm-tolo.log") == true, "起不来时说明原因，不一直等")
 SWIFT
-swiftc -swift-version 5 -o "$work/check" "$work/main.swift" uTermShellAgent/DetachedJob.swift uTermShellAgent/AgentdLauncher.swift uTermShellAgent/ToloLauncher.swift uTermKeeper/HolderSpawn.swift uTermKeeper/KeeperWire.swift uTermFiles/*.swift 2>&1 | { grep error: || true; }
+swiftc -swift-version 5 -o "$work/check" "$work/main.swift" uTermShellAgent/DetachedJob.swift uTermShellAgent/AgentdLauncher.swift uTermShellAgent/ToloLauncher.swift uTermShellAgent/ToloReport.swift uTermKeeper/HolderSpawn.swift uTermKeeper/KeeperWire.swift uTermFiles/*.swift 2>&1 | { grep error: || true; }
 "$work/check" "$work" "$tolo/uterm-tolo"

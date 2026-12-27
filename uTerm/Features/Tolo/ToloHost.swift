@@ -15,18 +15,33 @@ nonisolated struct ToloFailure: LocalizedError {
 final class ToloHost: NSObject {
     enum Phase: Equatable { case opening, ready, stopped, failed(String) }
 
+    /// 窗口关着时，后台那边怎么样。
+    enum Presence {
+        case running
+        /// 没在跑，但有定时任务或聊天渠道开着：该拉起来。
+        case wanted
+        case absent
+
+        init(_ report: ToloReport?, startsByItself: Bool) {
+            self = report?.pid != nil ? .running : report?.startsByItself == true && startsByItself ? .wanted : .absent
+        }
+    }
+
     /// 和外面打交道的几样；测试换成假的。
     struct Environment {
         var connect: @MainActor () async throws -> ToloLogin.Server
-        var isRunning: @MainActor () async -> Bool
+        var presence: @MainActor () async -> Presence
         var leave: @MainActor () -> Void
         var stopBeforeQuit: @MainActor () -> Void
         var deliver: @MainActor (UNNotificationRequest) -> Void
         var store: WKWebsiteDataStore
+        var isInUse: @MainActor (NSWindow?) -> Bool = { NSApp.isActive && $0?.isKeyWindow == true }
+        var refreshDelay: Duration = .seconds(30)
 
         static var live: Environment {
             let client = LocalShellService.shared.client
-            return Environment(connect: { try await client.openTolo() }, isRunning: { (try? await client.toloStatus())?.running != nil }, leave: { client.leaveTolo() }, stopBeforeQuit: { client.stopToloBeforeQuit() },
+            return Environment(connect: { try await client.openTolo() }, presence: { Presence(try? await client.toloStatus(), startsByItself: ToloDaemon.startsByItself) },
+                               leave: { client.leaveTolo() }, stopBeforeQuit: { client.stopToloBeforeQuit() },
                                deliver: AgentChatNotifier.shared.deliver, store: .default())
         }
     }
@@ -46,6 +61,10 @@ final class ToloHost: NSObject {
     /// 最近几次启动，按密钥换没换认。
     @ObservationIgnored private var starts: [Date] = []
     @ObservationIgnored private var key = ""
+    /// 后台、网页各是哪一份。
+    @ObservationIgnored private var version: String?
+    @ObservationIgnored private var pageVersion: String?
+    @ObservationIgnored private var refreshing: Task<Void, Never>?
     /// 点了某个会话的通知，网页加载时直接到那里。
     @ObservationIgnored private var target: String?
 
@@ -110,8 +129,8 @@ final class ToloHost: NSObject {
 
     // MARK: 连接
 
-    /// uTerm 启动时：上次留下的还在跑（会话没做完、开着定时任务）就接着听，它要批准、做完了才有人知道。没在跑不去起。
-    func resumeIfRunning() async {
+    /// uTerm 启动时：上次留下的还在跑就接着听，它要批准、做完了才有人知道；没在跑，但有定时任务或聊天渠道开着，就拉起来。
+    func resume() async {
         if await reconnect() == .connected { feed?.start() }
     }
 
@@ -119,10 +138,11 @@ final class ToloHost: NSObject {
         guard phase != .stopped else { return .giveUp }
         // 窗口开着：没在跑就拉起来，登录失效就再登；起不来时窗口里说明，不接着试。
         if isWindowOpen { return (try? await login.signIn()) == nil ? .giveUp : .connected }
-        guard await environment.isRunning() else { return .missing }
+        let presence = await environment.presence()
+        guard presence != .absent else { return .missing }
         let signedIn = (try? await login.signIn()) != nil
         if !isWindowOpen { environment.leave() } // 只是听着，不让它因此留下。
-        return signedIn ? .connected : .missing
+        return signedIn ? .connected : presence == .wanted ? .giveUp : .missing
     }
 
     /// 用户要停下后台。之后谁都不再把它拉起来，直到点「启动」。
@@ -141,10 +161,24 @@ final class ToloHost: NSObject {
                 key = server.key
                 starts.append(Date())
             }
+            if let shown = pageVersion, shown != server.version { refreshPage() }
+            version = server.version
             return server
         } catch {
             fail(error)
             throw error
+        }
+    }
+
+    /// 后台换成了新的一份，开着的网页还是旧的那一份：存好之后重新加载。用户正用着这扇窗口就等他离开。
+    private func refreshPage() {
+        guard refreshing == nil else { return }
+        refreshing = Task {
+            defer { refreshing = nil }
+            while page.web != nil, pageVersion != version {
+                if !environment.isInUse(page.window), case .released = await page.release(evenIfShown: true) { return page.reloadIfShown() }
+                try? await Task.sleep(for: environment.refreshDelay)
+            }
         }
     }
 
@@ -160,6 +194,7 @@ final class ToloHost: NSObject {
             let origin = try await login.signIn()
             guard page.web === web else { return }
             web.load(URLRequest(url: address(origin)))
+            pageVersion = version
             phase = .ready
             feed?.start()
         } catch { fail(error) }

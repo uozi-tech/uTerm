@@ -117,7 +117,7 @@ Task { @MainActor in
 app.run()
 SWIFT
 swiftc -swift-version 5 -default-isolation MainActor -enable-upcoming-feature NonisolatedNonsendingByDefault -o "$work/check" "$work/main.swift" \
-    uTerm/Features/Tolo/Tolo{Login,Page,AttentionFeed}.swift 2>&1 | { grep error: || true; }
+    uTerm/Features/Tolo/Tolo{Login,Page,AttentionFeed}.swift uTermShellAgent/ToloReport.swift 2>&1 | { grep error: || true; }
 CFFIXED_USER_HOME="$work/home" build/tolo/uterm-tolo --data "$work/data" --ports 28380-28389 --computer check > "$work/log" 2>&1 &
 for _ in $(seq 300); do [ -f "$work/data/address" ] && break; sleep 0.1; done
 "$work/check" "$work/data"
