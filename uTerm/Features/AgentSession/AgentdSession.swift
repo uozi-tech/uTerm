@@ -40,6 +40,8 @@ final class AgentdSession: Identifiable {
         /// 末尾的一句状态（停止、出错）。
         var note: AgentTranscriptStatusLine?
         var outcome: AgentdTurnResult.Status?
+        /// 编码工具出错了，正自己再试。
+        var retry: AgentdRetry?
     }
 
     let id = UUID()
@@ -124,10 +126,21 @@ final class AgentdSession: Identifiable {
     var canSend: Bool { phase == .idle || !isEnded && (task != nil || remoteID != nil && host?.canQueue == true) }
     /// 排着的能插进这一轮。停在审批上的不行：要等审批答完它才看得到。
     var canSteer: Bool { phase == .running && approvals.isEmpty && task == nil }
+
+    /// 命令（`/compact`）要等轮到它：插进去只会被当成一句话。
+    func canSteer(queued id: String) -> Bool {
+        canSteer && !queued.contains { $0.id == id && AgentdCommand.isCommand($0.prompt, tool: tool) }
+    }
     /// 什么都没说过、也没有要说的：离开时可以直接丢掉。
     var isBlank: Bool { remoteID == nil && nativeSessionID == nil && turns.isEmpty && draft.isEmpty && draftFiles.isEmpty }
     /// 派出的任务。
     var tasks: [AgentdSession] { host?.tasks(of: self) ?? [] }
+
+    /// 最后一次知道的上下文用量，和是不是这一轮的（Claude Code 做完一轮才说窗口多大）；没跑过为 nil。
+    var contextUsage: AgentLiveContext? {
+        guard let index = turns.lastIndex(where: { $0.transcript.context != nil }), let usage = turns[index].transcript.context else { return nil }
+        return AgentLiveContext(usage: usage, isCurrent: index == turns.count - 1)
+    }
 
     /// 结束它之前要不要问（同终端：前台有程序在跑才问）。
     var activity: TerminalActivity { isBusy || (auto?.background ?? 0) > 0 ? .running(tool.displayName) : .idle }
@@ -184,7 +197,7 @@ final class AgentdSession: Identifiable {
 
     /// 不等这一轮做完，现在就交给它。
     func steer(queued id: String) {
-        guard canSteer, let host, let remoteID, steering.insert(id).inserted else { return }
+        guard canSteer(queued: id), let host, let remoteID, steering.insert(id).inserted else { return }
         problem = nil
         Task {
             defer { steering.remove(id) }
@@ -288,6 +301,7 @@ final class AgentdSession: Identifiable {
     /// 返回随它发出去的附件。
     @discardableResult
     private func deliver(_ prompt: String, files: [AgentdDraftFile], queues: Bool = false, through host: AgentdHost) async throws -> [AgentdAttachment] {
+        if !files.isEmpty, AgentdCommand.isCommand(prompt, tool: tool) { throw AgentdWire.Failure.commandTakesNoFiles }
         // 先读之前的记录：发了话记录就变长了，那时候再从末尾读会和这里的重复。
         await readRecord()
         let client = try await host.connected()
@@ -341,11 +355,13 @@ final class AgentdSession: Identifiable {
     // MARK: 审批
 
     /// 答一张审批卡。
-    func answer(_ approvalID: String, allow: Bool) {
+    func answer(_ approvalID: String, allow: Bool) { answer(approvalID, allow ? .allow : .deny()) }
+
+    func answer(_ approvalID: String, _ answer: AgentdApproval.Answer) {
         guard let approval = approvals.first(where: { $0.id == approvalID }) else { return }
         // 同意了计划就开始做：之后是普通的会话。
-        if approval.kind == .plan, allow { options.isPlanning = false }
-        respond(approvalID, approval.response(allow: allow))
+        if approval.kind == .plan, answer == .allow { options.isPlanning = false }
+        respond(approvalID, approval.response(answer))
     }
 
     /// 答提问。空的 = 跳过。
@@ -415,6 +431,7 @@ final class AgentdSession: Identifiable {
         turns[place].transcript = turn.transcript ?? AgentdTranscript()
         turns[place].note = turn.result.flatMap(note(for:))
         turns[place].isFinished = turn.result != nil
+        turns[place].retry = turn.result == nil ? turn.retry : nil
     }
 
     private func note(_ runs: [AgentRun], isComplete: Bool) {
@@ -463,6 +480,10 @@ final class AgentdSession: Identifiable {
         case .updated(let transcript):
             guard isBusy, !turns.isEmpty else { return }
             turns[turns.count - 1].transcript = transcript
+            turns[turns.count - 1].retry = nil
+        case .retrying(let retry):
+            guard isBusy, !turns.isEmpty else { return }
+            turns[turns.count - 1].retry = retry
         case .approvalRequested(let approval):
             if !approvals.contains(where: { $0.id == approval.id }) { approvals.append(approval) }
         case .hostCallRequested(let call):
@@ -513,6 +534,7 @@ final class AgentdSession: Identifiable {
         queued = []
         if let last = turns.indices.last, !turns[last].isFinished {
             turns[last].isFinished = true
+            turns[last].retry = nil
             turns[last].note = .init(text: AgentSessionText.interrupted, symbol: "exclamationmark.triangle", isError: true)
         }
         phase = .idle
@@ -533,6 +555,7 @@ final class AgentdSession: Identifiable {
         turns[last].note = note
         turns[last].outcome = outcome
         turns[last].isFinished = true
+        turns[last].retry = nil
         turns[last].finishedAt = turns[last].finishedAt ?? Date()
         approvals = []
         hostCalls = []

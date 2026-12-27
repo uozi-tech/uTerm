@@ -415,7 +415,9 @@ struct AgentLiveRows: View {
                                      start: step.item.timestamp, height: style.foldHeight, action: step.approvalSlot.map { slot in { actions.reveal(slot) } })
                 }
             }
-            if let since = work.thinkingSince {
+            if let retry = work.retry {
+                AgentProcessLine(status: .running, title: AgentSessionText.retrying, detail: retry.text, detailTint: UD.warning, height: style.foldHeight)
+            } else if let since = work.thinkingSince {
                 AgentProcessLine(status: .running, title: String(localized: "思考"), start: since, height: style.foldHeight)
                     .accessibilityLabel(Text("Agent 正在思考"))
             }

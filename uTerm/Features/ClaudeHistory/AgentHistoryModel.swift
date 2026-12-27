@@ -293,6 +293,8 @@ final class AgentHistoryModel {
             Task { await refreshContextUsage() }
         }
     }
+    /// 此刻看着的会话正在 Code 里跑时，它自己报的上下文（`AgentdSession.contextUsage`）。
+    var liveContext: AgentLiveContext?
     /// `contextSessionPath` 那个会话最后一次的用量和它的时间（记录没开着时自己读末尾一页得到）。
     var contextUsage: (path: String, usage: AgentTurnUsage, at: Date?)?
 

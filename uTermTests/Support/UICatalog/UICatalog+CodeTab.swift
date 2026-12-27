@@ -65,6 +65,15 @@ extension UICatalog {
                 let s = try stage.session()
                 return UICatalogRender(s.wrap(ProcessSample().padding(12).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top).background(UD.bg)))
             },
+            // 审批卡：能放行一个会话的、规则很长的、能写意见退回的计划；在重试的那一行。
+            UICatalogEntry("Code 窗口/本机_会话_审批", source: chat, symbol: "AgentApprovalCard", size: CGSize(width: 620, height: 860)) { stage in
+                let s = try stage.session()
+                return UICatalogRender(s.wrap(ApprovalSample().padding(20).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top).background(UD.bg)))
+            },
+            UICatalogEntry("Code 窗口/本机_会话_审批_窄", source: chat, symbol: "AgentApprovalCard", size: CGSize(width: 330, height: 1000)) { stage in
+                let s = try stage.session()
+                return UICatalogRender(s.wrap(ApprovalSample().padding(12).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top).background(UD.bg)))
+            },
             UICatalogEntry("Code 窗口/本机_任务", source: chat, symbol: "AgentdSessionView", size: localSize, live: true) { stage in
                 try await localCodeTabRender(stage, .init(chat: .task))
             },
@@ -547,6 +556,27 @@ enum UICatalogCodeMode {
 }
 
 /// 展开着的过程：成功、出错、跳过的步骤，待办清单，五种状态的子代理，常驻条。
+private struct ApprovalSample: View {
+    private static let command = "docker compose -f deploy/compose.staging.yml run --rm api go test ./internal/... -run TestLogin -count=1 -v 2>&1 | tail -n 200"
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            AgentLiveRows(work: AgentLiveWork(retry: AgentdRetry(json: ["attempt": 2, "maxAttempts": 10, "reason": "overloaded"])), state: AgentProcessState())
+            card("Bash", "npm run build", ["Bash(npm run *)"])
+            card("Bash", Self.command, ["Bash(\(Self.command))"])
+            card("Edit", "internal/auth/login.go", ["Edit(./**)"])
+            AgentApprovalCard(title: "Claude Code 请求权限", toolName: "执行计划", reason: nil, detail: "1. 看现状\n2. 改登录接口\n3. 跑测试", takesFeedback: true) { _ in }
+        }
+    }
+
+    private func card(_ tool: String, _ detail: String, _ rules: [String]) -> some View {
+        var approval = AgentdApproval(id: detail, kind: .tool, toolName: tool, detail: detail)
+        approval.session = rules
+        return AgentApprovalCard(title: "Claude Code 请求权限", toolName: AgentSessionText.toolName(of: approval), reason: nil, detail: detail,
+                                 sessionScope: AgentSessionText.sessionScope(of: approval, tool: .claude, directory: "/Users/dev/shop-api")) { _ in }
+    }
+}
+
 private struct ProcessSample: View {
     @State private var state: AgentProcessState = {
         let state = AgentProcessState()

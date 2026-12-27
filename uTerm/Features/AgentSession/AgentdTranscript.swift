@@ -9,6 +9,8 @@ nonisolated struct AgentdTranscript: Equatable, Sendable {
     var ends: [String: Int] = [:]
     /// 有一份写好的计划（Codex 的计划模式）。
     var hasPlan = false
+    /// 上下文用了多少、窗口多大；还不知道窗口为 nil。
+    var context: AgentTurnUsage?
 
     init(items: [AgentTranscriptItem] = [], toolTargets: [String: String] = [:]) {
         self.items = items
@@ -16,6 +18,7 @@ nonisolated struct AgentdTranscript: Equatable, Sendable {
     }
 
     init(json: [String: Any]) {
+        context = AgentTurnUsage(contextWindow: (json["tokenUsage"] as? [String: Any])?["contextWindow"] as? [String: Any])
         let parts = json["parts"] as? [[String: Any]] ?? []
         // 子代理自己的调用不摊在主对话里：收在派出它的那次调用下面（`AgentRun.steps`）。
         var children: [String: [AgentTranscriptItem]] = [:]
@@ -129,6 +132,8 @@ nonisolated struct AgentdTranscript: Equatable, Sendable {
     /// 各家的工具名 `AgentToolPresentation` 大多认得；认不出的按归好的类给一个它认得的。
     private static func name(of call: [String: Any]) -> String {
         let name = call["name"] as? String ?? ""
+        // MCP 工具按归好的服务和名称显示；放在按类认的前面：叫 `search` 的不是在代码里搜。
+        if let tool = mcpName(of: call, name: name) { return tool }
         guard case .other = AgentToolPresentation.kind(of: name) else { return name }
         switch call["category"] as? String {
         case "terminal": return "bash"
@@ -145,6 +150,16 @@ nonisolated struct AgentdTranscript: Equatable, Sendable {
         }
     }
 
+    /// 写成 `mcp__服务__工具`，和 Claude Code 记录里的一样；不是 MCP 工具为 nil。
+    private static func mcpName(of call: [String: Any], name: String) -> String? {
+        guard let shown = call["presentation"] as? [String: Any], let source = shown["source"] as? [String: Any],
+              source["kind"] as? String == "mcp", let server = source["name"] as? String, !server.isEmpty else { return nil }
+        let title = shown["title"] as? String ?? ""
+        if title.isEmpty, name.hasPrefix("mcp__") { return name }
+        let own = name.lowercased().hasPrefix("mcp.") ? shown["subtitle"] as? String ?? "" : name
+        return ["mcp", server, title.isEmpty ? own : title].filter { !$0.isEmpty }.joined(separator: "__")
+    }
+
     /// 这次调用对着什么：命令、路径、搜索词；都没有就是整个参数表（折起来那一行不显示 JSON，展开里有）。
     private static func target(of call: [String: Any]) -> String {
         if let command = call["command"] as? String, !command.isEmpty { return command }
@@ -156,6 +171,14 @@ nonisolated struct AgentdTranscript: Equatable, Sendable {
         }
         guard !input.isEmpty, let data = try? JSONSerialization.data(withJSONObject: input, options: [.sortedKeys]) else { return "" }
         return String(decoding: data, as: UTF8.self)
+    }
+}
+
+nonisolated extension AgentTurnUsage {
+    /// `transcript.tokenUsage.contextWindow`。
+    init?(contextWindow json: [String: Any]?) {
+        guard let used = json?["usedTokens"] as? Int, let limit = json?["maxTokens"] as? Int, used > 0, limit > 0 else { return nil }
+        self.init(model: json?["model"] as? String, contextTokens: used, outputTokens: 0, contextWindow: limit)
     }
 }
 

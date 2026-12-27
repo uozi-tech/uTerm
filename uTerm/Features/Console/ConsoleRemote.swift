@@ -111,7 +111,7 @@ enum ConsoleRemote {
             guard let item = request.item, let allow = request.allow else {
                 return .failure(request, String(localized: "这个确认的信息不全"))
             }
-            hub.answerPermission(itemID: item, allow: allow)
+            hub.answerPermission(itemID: item, !allow ? .deny(feedback: request.text) : request.option == RemoteConsoleRequest.forSession ? .allowForSession : .allow)
             return .done(request)
         case .edit, .recall:
             guard let item = request.item else {

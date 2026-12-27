@@ -136,8 +136,11 @@ extension AgentHistoryModel {
         return turnModel.map { [$0] } ?? []
     }
 
-    /// 侧栏底部、Duo 那一列显示的上下文：看着的会话的记录开着就用它的，否则用单独读到的。
-    var currentContextUsage: AgentTurnUsage? {
+    /// 侧栏底部、Duo 那一列显示的上下文：正在 Code 里跑的用它自己报的，其余的从记录里读。
+    var currentContextUsage: AgentTurnUsage? { liveContext?.merged(with: recordedContextUsage) ?? recordedContextUsage }
+
+    /// 看着的会话的记录开着就用它的，否则用单独读到的。
+    private var recordedContextUsage: AgentTurnUsage? {
         if let transcript, contextSessionPath == nil || transcript.file.path == contextSessionPath {
             return transcript.latestUsage?.usage
         }
@@ -159,7 +162,7 @@ extension AgentHistoryModel {
     /// 正看着一个会话、它的记录没开着、上下文还没读到（读失败了、会话刚开还没有回应、列表还没列到它）：要尽快再读。
     var contextUsageMissing: Bool {
         guard let path = contextSessionPath, transcript?.file.path != path else { return false }
-        return currentContextUsage == nil
+        return recordedContextUsage == nil
     }
 
     /// 读 `contextSessionPath` 那个会话记录末尾的一页，取最后一次用量（窗口按状态栏记下的补上）。

@@ -297,6 +297,15 @@ private struct CodeContextSync: ViewModifier {
         content
             .onChange(of: path, initial: true) { _, path in history.contextSessionPath = path }
             .onChange(of: tool, initial: true) { _, tool in history.contextSessionTool = tool }
+            .modifier(AgentLiveContextSync(history: history, session: session))
+    }
+
+    private var session: AgentdSession? {
+        switch code.detail {
+        case .bot(let id): bots?.runtime.driver(for: id)?.session
+        case .chat(let id): code.chats.first { $0.id == id }
+        case .empty, .transcript: nil
+        }
     }
 
     private var path: String? {

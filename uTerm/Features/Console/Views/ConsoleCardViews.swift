@@ -371,14 +371,13 @@ struct ConsolePermissionView: View {
                 }
                 .foregroundStyle(UD.text3)
             } else {
-                UDAgentApprovalCard(
+                AgentApprovalCard(
                     title: String(localized: "\(hub.agentName) 请求权限", comment: "Code 会话：等用户批准一次操作；参数是 Claude Code / Codex"),
                     toolName: request.toolName,
                     reason: request.description,
                     detail: request.inputPreview?.isEmpty == false ? request.inputPreview! : request.description,
-                    allowForSessionTitle: nil,
-                    onDeny: { hub.answerPermission(itemID: item.id, allow: false) },
-                    onAllow: { hub.answerPermission(itemID: item.id, allow: true) })
+                    sessionScope: request.sessionScope,
+                    takesFeedback: request.takesFeedback == true) { hub.answerPermission(itemID: item.id, $0) }
             }
         }
     }

@@ -131,8 +131,14 @@ final class ConsoleRemoteChat {
         await run(RemoteConsoleRequest(action: .answer, console: consoleID, text: text, item: item.id, key: key))
     }
 
-    func answerPermission(item: ConsoleChatItem, allow: Bool) async {
-        await run(RemoteConsoleRequest(action: .permission, console: consoleID, item: item.id, allow: allow))
+    func answerPermission(item: ConsoleChatItem, _ answer: AgentdApproval.Answer) async {
+        var request = RemoteConsoleRequest(action: .permission, console: consoleID, item: item.id, allow: true)
+        switch answer {
+        case .allow: break
+        case .allowForSession: request.option = RemoteConsoleRequest.forSession
+        case .deny(let feedback): (request.allow, request.text) = (false, feedback)
+        }
+        await run(request)
     }
 
     /// 改自己发过的一条消息。Mac 那边做不成（旧版桥接、旧版 Mac）时 `error` 说原因。

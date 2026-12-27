@@ -2,7 +2,7 @@
   "types": {
     "ApprovalRequest": {
       "in": ["AgentdWire.swift"],
-      "wired": ["kind", "method", "params"],
+      "wired": ["kind", "method", "params", "session"],
       "skip": {
         "id": "用 approvalId"
       }
@@ -28,7 +28,11 @@
       "skip": "会话不加外部 MCP 服务器（sessionParams.mcpServers）"
     },
     "ContextWindowUsage": {
-      "skip": "跟着 transcript.tokenUsage 一起接"
+      "in": ["AgentdTranscript.swift"],
+      "wired": ["maxTokens", "model", "usedTokens"],
+      "skip": {
+        "autoCompactTokens": "到多少自动压缩，不显示"
+      }
     },
     "FileChange": {
       "in": ["AgentdTranscript.swift"],
@@ -71,16 +75,25 @@
       }
     },
     "TokenUsage": {
-      "skip": "跟着 transcript.tokenUsage 一起接"
+      "in": ["AgentdTranscript.swift"],
+      "wired": ["contextWindow"],
+      "skip": {
+        "cacheCreationInputTokens": "累计用量，侧栏只显示上下文",
+        "cachedInputTokens": "累计用量，侧栏只显示上下文",
+        "inputTokens": "累计用量，侧栏只显示上下文",
+        "model": "累计用量，侧栏只显示上下文",
+        "outputTokens": "累计用量，侧栏只显示上下文",
+        "reasoningTokens": "累计用量，侧栏只显示上下文",
+        "totalTokens": "累计用量，侧栏只显示上下文"
+      }
     },
     "ToolCall": {
       "in": ["AgentdTranscript.swift"],
-      "wired": ["category", "command", "completedAt", "exitCode", "fileChanges", "id", "input", "itemType", "name", "output", "outputIndicatesFailure", "parentId", "plan", "startedAt", "status", "subagent", "visibility"],
+      "wired": ["category", "command", "completedAt", "exitCode", "fileChanges", "id", "input", "itemType", "name", "output", "outputIndicatesFailure", "parentId", "plan", "presentation", "startedAt", "status", "subagent", "visibility"],
       "todo": {
         "search": "搜索命中的文件和行",
         "read": "读了哪几行",
         "locations": "涉及的文件位置，点开跳转",
-        "presentation": "MCP 工具显示内部名称，没有标题和来源",
         "skill": "用了哪个技能",
         "image": "看了哪张图片",
         "cwd": "命令在哪个目录跑"
@@ -97,7 +110,7 @@
       "skip": "跟着 ToolCall.read 一起接"
     },
     "ToolIcon": {
-      "skip": "跟着 ToolCall.presentation 一起接"
+      "skip": "图标按工具名给"
     },
     "ToolImageView": {
       "skip": "跟着 ToolCall.image 一起接"
@@ -125,7 +138,12 @@
       }
     },
     "ToolPresentation": {
-      "skip": "跟着 ToolCall.presentation 一起接"
+      "in": ["AgentdTranscript.swift"],
+      "wired": ["source", "subtitle", "title"],
+      "skip": {
+        "surface": "画法一样",
+        "icon": "图标按工具名给"
+      }
     },
     "ToolSearch": {
       "skip": "跟着 ToolCall.search 一起接"
@@ -137,7 +155,12 @@
       "skip": "跟着 ToolCall.skill 一起接"
     },
     "ToolSource": {
-      "skip": "跟着 ToolCall.presentation 一起接"
+      "in": ["AgentdTranscript.swift"],
+      "wired": ["kind", "name"],
+      "skip": {
+        "key": "用 name",
+        "icon": "同 presentation.icon"
+      }
     },
     "ToolSubagent": {
       "in": ["AgentdTranscript.swift"],
@@ -288,10 +311,9 @@
     },
     "transcript": {
       "in": ["AgentdTranscript.swift"],
-      "wired": ["parts"],
+      "wired": ["parts", "tokenUsage"],
       "todo": {
-        "diff": "Codex 整轮的文件改动汇总，现在只能逐条展开看",
-        "tokenUsage": "实时会话看不到上下文用量，历史记录里有"
+        "diff": "Codex 整轮的文件改动汇总，现在只能逐条展开看"
       }
     },
     "turnParams": {
@@ -305,13 +327,20 @@
         "nativeSessionId": "session.opened 已经给过"
       }
     },
+    "turnRetry": {
+      "in": ["AgentdWire.swift"],
+      "wired": ["attempt", "maxAttempts", "reason"],
+      "skip": {
+        "delayMs": "多久后再试一般只有几秒，不写"
+      }
+    },
     "turnStarted": {
       "in": ["AgentdWire.swift"],
       "wired": ["attachments", "origin", "prompt", "startedAt"]
     },
     "turnState": {
       "in": ["AgentdWire.swift"],
-      "wired": ["approvals", "attachments", "error", "finishedAt", "hostCalls", "origin", "prompt", "startedAt", "status", "steered", "transcript", "turnId"]
+      "wired": ["approvals", "attachments", "error", "finishedAt", "hostCalls", "origin", "prompt", "retry", "startedAt", "status", "steered", "transcript", "turnId"]
     },
     "userMessage": {
       "in": ["AgentdAttachments.swift"],
@@ -319,7 +348,7 @@
     }
   },
   "events": {
-    "wired": ["approval.expired", "approval.requested", "approval.resolved", "background.updated", "error", "hostTool.expired", "hostTool.requested", "queue.updated", "ready", "session.added", "session.auto", "session.closed", "session.opened", "task.updated", "turn.finished", "turn.started", "turn.steered", "turn.updated"]
+    "wired": ["approval.expired", "approval.requested", "approval.resolved", "background.updated", "error", "hostTool.expired", "hostTool.requested", "queue.updated", "ready", "session.added", "session.auto", "session.closed", "session.opened", "task.updated", "turn.finished", "turn.retrying", "turn.started", "turn.steered", "turn.updated"]
   },
   "methods": {
     "wired": ["approval.defaults", "approval.respond", "attachment.add", "daemon.retire", "hostTool.respond", "models.list", "queue.remove", "session.auto", "session.close", "session.get", "session.list", "session.new", "session.resume", "turn.cancel", "turn.send", "turn.steer"]

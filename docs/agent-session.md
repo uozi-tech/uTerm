@@ -47,6 +47,32 @@ Claude Code 在后台任务做完、定好的时间到了时会自己开始一�
 - 定时、循环：只有开了自动运行的 bot 有，见 [`bots.md`](bots.md)。普通会话里没有这些工具，不会答应了却不做。
 - 自己开始的一轮前面有一句说明（`AgentSessionText.notice`）。审批照常等用户。
 
+### 本会话都允许
+
+审批卡上多一个按钮，写着会放行什么。只有 `agentd` 说了（`request.session` 不空）才有：Claude Code 是它自己建议的规则（`Bash(npm run *)`，
+可能比眼前这一条宽，所以要写出来；长得写不全的不给选），Codex 是同一目录下一模一样的命令，或者同几个文件。
+
+记在 `agentd` 的内存里，会话关掉就没了，不写进用户的设置文件。它自己的子代理也算在内，派出的任务不算。用户规则写明要问的、安全检查拦下的，`agentd` 不给这个选项，照样每次问。答 `acceptForSession`；没说会放行什么时只答 `accept`。
+bot 的聊天里同一张卡（`AgentApprovalCard`、`MobilePermissionCard`），手机上经 `RemoteConsoleRequest.option` 交给 Mac；旧版 Mac 不给 `sessionScope`，就没有按钮。
+
+### 退回计划
+
+Claude Code 的计划卡下面能写要改哪里，随拒绝一起交过去（`feedback`）。Codex 写完计划就停下，直接接着说就行。
+
+### 自动重试
+
+编码工具连不上模型时会自己再试，期间没有内容。`turn.retrying` 到了就把「思考」那一行换成「正在重试 2/10 · 原因」，有了新内容或者这一轮结束就收掉。
+原因是编码工具的原话。
+
+### Codex 的命令
+
+`/review`（后面可以写要看什么）、`/compact` 由 `agentd` 认，当成一轮；不能带附件，正忙时排着、不能插进这一轮。打了 `/` 时输入框上面列出来（`AgentdCommand`）。Claude Code 的命令它自己认，照原样发。
+
+### 上下文
+
+侧栏底部的上下文，正在 Code 里跑的会话用 `agentd` 报的（`transcript.tokenUsage.contextWindow` → `AgentdSession.contextUsage`），其余从记录里读。
+记录还没列出来时也有，Claude Code 的记录不写窗口多大时借它的来算百分比。Claude Code 做完一轮才说窗口多大，做到一半时数取记录里的（`AgentLiveContext`）。
+
 ### 过程收起来
 
 一轮的思考、工具调用不逐行摊开（2026-12-27 用户定「收起式」）。会话、bot 右边的过程、派出的任务、历史记录同一套；侧栏的 Agent、控制台的聊天不收（`AgentTranscriptFeed.foldsProcess`）。
@@ -55,7 +81,7 @@ Claude Code 在后台任务做完、定好的时间到了时会自己开始一�
 - **进行中**：话照常显示，做完的几步并成一句；正在跑的命令、子代理、思考各占一行，在最后那个槽里（`AgentLiveWork` / `AgentLiveRows`）。
 - 历史记录没有「一轮」的记号，按提问分，用时按记录里的时间算；最后停在一步上的不说「处理了」。
 - 收着的一行是文档里的行内图，几千轮也便宜；展开的内容是嵌进来的一个槽（`AgentProcessSteps`），先给最后 80 步。展开了哪些存在 `AgentProcessState` 和文档里，不在视图里：滚远了、刷新了都不收回去。
-- 行首只有状态图标，用时靠右。工具名经 `AgentToolPresentation` 换成动作词，新工具要加进对照表，不然露英文。
+- 行首只有状态图标，用时靠右。工具名经 `AgentToolPresentation` 换成动作词，新工具要加进对照表，不然露英文。MCP 工具按 `presentation` 写成「服务 · 工具」，不按名字猜它是搜索还是读取。
 
 **子代理**（`AgentRun`）：Claude Code 的由 `agentd` 的 `background.updated` 报，一轮结束后也收得到；Antigravity 的从这一轮的内容里认；Codex 只有状态，没有内部步骤；派给别的会话的任务也画成同一个样子。
 五种状态：运行、等审批、完成、失败、中断。等审批的点一下跳到那张卡（审批只在卡上答）。没有的数据不显示，不猜。
@@ -183,7 +209,7 @@ scripts/check-agentd-coverage.py --update build/agentd-contract.json   # 换清�
 | `hostTool.respond` | `sessionId`、`callId`、`content`、`isError` |
 | `approval.respond` | `sessionId`、`approvalId`、`response` |
 
-消息：`ready`、`response`、`error`、`session.added`、`session.opened`、`session.closed`、`task.updated`、`turn.started`、`turn.updated`、
+消息：`ready`、`response`、`error`、`session.added`、`session.opened`、`session.closed`、`task.updated`、`turn.started`、`turn.updated`、`turn.retrying`、
 `turn.finished`、`queue.updated`（总是完整的队）、`turn.steered`、`approval.requested`、`approval.expired`、`approval.resolved`、`hostTool.requested`、`hostTool.expired`。
 
 - 版本不是 1、`seq` 不连续、不是合法 JSON：断开重连。少了一行，后面的状态就不可信。不认识的 `type` 跳过，留一条日志。

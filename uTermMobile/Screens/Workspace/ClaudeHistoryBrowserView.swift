@@ -139,11 +139,14 @@ private struct CodeContextSync: ViewModifier {
     /// 看着的会话是哪种工具的：记录还没写出来（新会话还没发过话）时
     /// 底部的额度靠它放对工具。
     let tool: AgentHistoryTool?
+    /// 看着的会话；看着控制台为 nil。
+    let session: AgentdSession?
 
     func body(content: Content) -> some View {
         content
             .onChange(of: path, initial: true) { _, path in history.contextSessionPath = path }
             .onChange(of: tool, initial: true) { _, tool in history.contextSessionTool = tool }
+            .modifier(AgentLiveContextSync(history: history, session: session))
     }
 
     private var path: String? {
@@ -193,7 +196,8 @@ struct ClaudeHistoryBrowser: View {
         .modifier(CodeContextSync(history: history, chatPath: code?.tab.selectedChat.flatMap { code?.tab.record(of: $0)?.path },
                                   consoleSession: code?.tab.selectedConsole?.sessionIDs?.last,
                                   tool: code?.tab.selectedConsoleID != nil ? .claude
-                                      : code?.tab.selectedChat?.tool))
+                                      : code?.tab.selectedChat?.tool,
+                                  session: code?.tab.selectedConsoleID != nil ? nil : code?.tab.selectedChat))
         // 控制台自己的会话（跑 Workflow 的那个）不在历史列表里重复出现：控制台在列表最顶上单独一组。
         // 派出的任务在主会话下面，也不另占一行。
         .onChange(of: (code?.tab.consoleSessionIDs ?? []).union(code?.tab.chatPlacement.taskSessionIDs ?? []), initial: true) { _, ids in

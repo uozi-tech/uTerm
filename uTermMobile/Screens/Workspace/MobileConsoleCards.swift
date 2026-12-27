@@ -318,8 +318,9 @@ struct MobileConsolePermission: View {
                 .font(M.sans(13)).foregroundStyle(M.text3)
             } else {
                 MobilePermissionCard(title: String(localized: "\(chat.agentName) 请求权限", comment: "Code 会话：等用户批准一次操作；参数是 Claude Code / Codex"),
-                                     toolName: request.toolName, reason: request.description, detail: request.inputPreview ?? "") { allow in
-                    Task { await chat.answerPermission(item: item, allow: allow) }
+                                     toolName: request.toolName, reason: request.description, detail: request.inputPreview ?? "",
+                                     sessionScope: request.sessionScope, takesFeedback: request.takesFeedback == true) { answer in
+                    Task { await chat.answerPermission(item: item, answer) }
                 }
             }
         }
@@ -332,7 +333,12 @@ struct MobilePermissionCard: View {
     let toolName: String
     let reason: String
     let detail: String
-    let onAnswer: (Bool) -> Void
+    /// 「本会话都允许」会放行什么；nil = 没有这个按钮。
+    var sessionScope: String?
+    /// 拒绝时可以写意见（计划）。
+    var takesFeedback = false
+    let onAnswer: (AgentdApproval.Answer) -> Void
+    @State private var feedback = ""
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -354,14 +360,31 @@ struct MobilePermissionCard: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(M.border))
             }
+            if takesFeedback {
+                TextField(AgentSessionText.feedbackPlaceholder, text: $feedback, axis: .vertical)
+                    .font(M.sans(16)).lineLimit(1...4)
+                    .padding(.horizontal, 12)
+                    .frame(minHeight: M.minTarget)
+                    .background(M.inputBg, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            }
+            if let sessionScope {
+                Text(verbatim: sessionScope).font(M.sans(12.5)).foregroundStyle(M.text3).fixedSize(horizontal: false, vertical: true)
+                MBtn(title: AgentSessionText.allowForSession, kind: .secondary, full: true, height: M.minTarget) { onAnswer(.allowForSession) }
+            }
             HStack(spacing: 8) {
                 Spacer(minLength: 0)
-                MBtn(title: String(localized: "拒绝"), kind: .secondary, height: M.minTarget) { onAnswer(false) }.fixedSize()
-                MBtn(title: String(localized: "允许"), height: M.minTarget) { onAnswer(true) }.fixedSize()
+                MBtn(title: written == nil ? String(localized: "拒绝") : AgentSessionText.sendBack, kind: .secondary,
+                     height: M.minTarget) { onAnswer(.deny(feedback: written)) }.fixedSize()
+                MBtn(title: String(localized: "允许"), height: M.minTarget) { onAnswer(.allow) }.fixedSize()
             }
         }
         .padding(14)
         .background(M.card, in: RoundedRectangle(cornerRadius: MRadius.card, style: .continuous))
         .overlay { RoundedRectangle(cornerRadius: MRadius.card, style: .continuous).strokeBorder(M.warning.opacity(0.5)) }
+    }
+
+    private var written: String? {
+        let text = feedback.trimmingCharacters(in: .whitespacesAndNewlines)
+        return text.isEmpty ? nil : text
     }
 }

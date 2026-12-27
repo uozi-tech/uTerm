@@ -224,6 +224,14 @@ struct MobileAgentComposer: View {
             if let line = problem ?? AgentSessionText.mediaNote(files, tool: tool) {
                 Label(line, systemImage: "exclamationmark.triangle").font(M.sans(12.5)).foregroundStyle(M.warning).padding(.leading, 10)
             }
+            let commands = AgentdCommand.suggestions(for: text, tool: tool)
+            if !commands.isEmpty {
+                HStack(spacing: 8) {
+                    ForEach(commands, id: \.self) { command in
+                        MBtn(title: command, kind: .secondary, height: M.minTarget) { text = command }.fixedSize()
+                    }
+                }
+            }
             VStack(alignment: .leading, spacing: 2) {
                 if !files.isEmpty {
                     ScrollView(.horizontal) {
@@ -318,8 +326,10 @@ private struct MobileAgentSessionSlot: View {
                 } else {
                     MobilePermissionCard(title: AgentSessionText.title(of: approval, owner: owner, in: session),
                                          toolName: AgentSessionText.toolName(of: approval),
-                                         reason: AgentSessionText.reason(of: approval) ?? "", detail: owner.detail(of: approval)) {
-                        owner.answer(id, allow: $0)
+                                         reason: AgentSessionText.reason(of: approval) ?? "", detail: owner.detail(of: approval),
+                                         sessionScope: AgentSessionText.sessionScope(of: approval, owner: owner),
+                                         takesFeedback: AgentSessionText.takesFeedback(approval, tool: owner.tool)) {
+                        owner.answer(id, $0)
                     }
                 }
             }
@@ -446,8 +456,8 @@ private struct MobileAgentQueuedActions: View {
             if isManaged {
                 Button(ConsoleCopy.steerMessage) { session.steer(queued: id) }
                     .accessibilityHint(ConsoleCopy.steerHelp(agent: session.tool.displayName))
-                    .disabled(!session.canSteer || !isIdle)
-                    .opacity(session.canSteer && isIdle ? 1 : 0.4)
+                    .disabled(!session.canSteer(queued: id) || !isIdle)
+                    .opacity(session.canSteer(queued: id) && isIdle ? 1 : 0.4)
                 Button(ConsoleCopy.interruptMessage) { session.cancel() }
                     .accessibilityHint(AgentSessionText.interruptHelp)
                     .disabled(session.phase != .running || !isIdle)

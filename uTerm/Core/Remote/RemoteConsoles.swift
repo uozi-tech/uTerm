@@ -177,7 +177,8 @@ nonisolated struct RemoteConsoleRequest: Codable, Equatable, Sendable {
         /// 按计划卡片上的按钮（`item` 卡片那条记录的 id、`key` 哪一项、`planAction` approve / skip / edit / choose、
         /// `draft` 改的措辞、`option` 选的选项）。
         case planAction
-        /// 答工具权限确认（`item` 那条记录的 id、`allow`）。
+        /// 答工具权限确认（`item` 那条记录的 id、`allow`；`option` 为 `forSession` = 本会话都允许，拒绝时 `text` 是写的意见）。
+        /// 旧版 Mac 不看后两样，也不会发 `ConsolePermissionRequest.sessionScope`、`takesFeedback`。
         case permission
         case start
         case stop
@@ -241,6 +242,8 @@ nonisolated struct RemoteConsoleRequest: Codable, Equatable, Sendable {
         self.attachment = attachment
         self.options = options
     }
+
+    static let forSession = "session"
 
     var knownAction: Action? { Action(rawValue: action) }
 }

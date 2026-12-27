@@ -256,13 +256,20 @@ final class ConsoleChatHub {
     }
 
     /// 权限确认的回答。已经答过或作废的不再发。
-    func answerPermission(itemID: String, allow: Bool) {
+    func answerPermission(itemID: String, allow: Bool) { answerPermission(itemID: itemID, allow ? .allow : .deny()) }
+
+    func answerPermission(itemID: String, _ answer: AgentdApproval.Answer) {
         guard let index = items.firstIndex(where: { $0.id == itemID }), items[index].verdict == nil,
               let request = items[index].permission else { return }
-        let behavior = allow ? "allow" : "deny"
-        items[index].verdict = behavior
+        let behavior: String, feedback: String?
+        switch answer {
+        case .allow: (behavior, feedback) = ("allow", nil)
+        case .allowForSession: (behavior, feedback) = ("allow_session", nil)
+        case .deny(let text): (behavior, feedback) = ("deny", text)
+        }
+        items[index].verdict = behavior == "deny" ? "deny" : "allow"
         inbox.enqueue { seq in
-            ConsoleEvent(seq: seq, kind: ConsoleWire.EventKind.permissionVerdict, requestID: request.requestID,
+            ConsoleEvent(seq: seq, kind: ConsoleWire.EventKind.permissionVerdict, text: feedback, requestID: request.requestID,
                          behavior: behavior)
         }
         changed()

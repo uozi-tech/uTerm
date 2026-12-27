@@ -176,6 +176,14 @@ final class BotDriverTests: XCTestCase {
         await waitFor("答过去") { self.agentd.params("approval.respond") != nil }
         XCTAssertEqual((agentd.params("approval.respond")?["response"] as? [String: String])?["decision"], "accept")
 
+        agentd.send("approval.requested", data: ["approvalId": "s1", "request": [
+            "kind": "approval", "params": ["tool": "Bash", "details": "npm run a"], "session": ["Bash(npm run *)"]]])
+        await waitFor("能放行一个会话的") { hub.items.last?.permission?.sessionScope?.contains("npm run *") == true }
+        hub.answerPermission(itemID: try XCTUnwrap(hub.items.last).id, .allowForSession)
+        await waitFor("放行") { self.agentd.params("approval.respond")?["approvalId"] as? String == "s1" }
+        XCTAssertEqual((agentd.params("approval.respond")?["response"] as? [String: String])?["decision"], "acceptForSession")
+        XCTAssertEqual(hub.items.last?.verdict, "allow")
+
         agentd.send("approval.requested", data: ["approvalId": "a2", "request": ["kind": "question", "params": ["questions": [
             ["question": "哪个", "options": [["label": "甲"], ["label": "乙"]]], ["question": "几个", "options": [["label": "1"], ["label": "2"]]]]]]])
         await waitFor("提问卡") { hub.items.last?.kind == .plan }
@@ -183,7 +191,7 @@ final class BotDriverTests: XCTestCase {
         XCTAssertEqual(hub.waitingCount, 2)
         hub.planAction(itemID: question.id, key: "q1", action: .choose, option: "o1")
         try await Task.sleep(for: .milliseconds(50))
-        XCTAssertEqual(agentd.params("approval.respond")?["approvalId"] as? String, "a1", "答完全部才交")
+        XCTAssertEqual(agentd.params("approval.respond")?["approvalId"] as? String, "s1", "答完全部才交")
         XCTAssertTrue(hub.planAnswer(itemID: question.id, key: "q2", text: "三个"))
         await waitFor("答过去") { self.agentd.params("approval.respond")?["approvalId"] as? String == "a2" }
         let answers = (agentd.params("approval.respond")?["response"] as? [String: Any])?["answers"] as? [String: [String: [String]]]

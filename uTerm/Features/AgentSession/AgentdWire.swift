@@ -39,6 +39,8 @@ nonisolated enum AgentdWire {
         case outdated
         /// 同上，缺的是收附件。
         case lacksAttachments
+        /// `/review`、`/compact` 是命令，不能带附件（`AgentdCommand`）。
+        case commandTakesNoFiles
         /// 它拒绝了一个请求。
         case rejected(code: String, message: String)
     }
@@ -68,6 +70,8 @@ nonisolated enum AgentdWire {
         case steered(AgentdUserMessage)
         /// 这一轮此刻的完整样子，替换前一份。
         case updated(AgentdTranscript)
+        /// 编码工具出错了，自己会再试；下一次 `updated` 或这一轮结束就算过去了。
+        case retrying(AgentdRetry)
         case approvalRequested(AgentdApproval)
         /// 审批没了：失效，或者别的连接答了。
         case approvalGone(id: String, endsPlan: Bool)
@@ -164,6 +168,8 @@ nonisolated enum AgentdWire {
                 return AgentdUserMessage(json: data).map(Event.steered)
             case "turn.updated":
                 return .updated(AgentdTranscript(json: data))
+            case "turn.retrying":
+                return .retrying(AgentdRetry(json: data))
             case "approval.requested":
                 return AgentdApproval(json: data).map(Event.approvalRequested)
             case "approval.expired", "approval.resolved":
@@ -197,6 +203,7 @@ nonisolated struct AgentdSessionState: Equatable, Sendable {
         var steered: [AgentdUserMessage] = []
         var startedAt: Date?
         var finishedAt: Date?
+        var retry: AgentdRetry?
     }
 
     var id: String
@@ -245,7 +252,41 @@ nonisolated extension AgentdSessionState.Turn {
                   prompt: json["prompt"] as? String,
                   transcript: (json["transcript"] as? [String: Any]).map(AgentdTranscript.init(json:)),
                   files: AgentdAttachment.list(json["attachments"]), steered: AgentdUserMessage.list(json["steered"]),
-                  startedAt: (json["startedAt"] as? String).flatMap(AgentdAuto.date), finishedAt: (json["finishedAt"] as? String).flatMap(AgentdAuto.date))
+                  startedAt: (json["startedAt"] as? String).flatMap(AgentdAuto.date), finishedAt: (json["finishedAt"] as? String).flatMap(AgentdAuto.date),
+                  retry: (json["retry"] as? [String: Any]).map(AgentdRetry.init(json:)))
+    }
+}
+
+/// 编码工具出错后自己再试。
+nonisolated struct AgentdRetry: Equatable, Sendable {
+    /// 「第几次/共几次」；它没说共几次为空。
+    var progress: String
+    /// 编码工具给的原因，原样。
+    var reason: String
+
+    init(json: [String: Any]) {
+        let attempt = json["attempt"] as? Int ?? 0, limit = json["maxAttempts"] as? Int ?? 0
+        progress = attempt > 0 && limit > 0 ? "\(attempt)/\(limit)" : ""
+        reason = ClaudeSessionScan.singleLine((json["reason"] as? String ?? "").replacingOccurrences(of: "_", with: " "),
+                                              limit: AgentTranscriptLimits.summaryCharacters)
+    }
+
+    var text: String { [progress, reason].filter { !$0.isEmpty }.joined(separator: " · ") }
+}
+
+/// 由 `agentd` 认出来、不当成一句话的（Codex；Claude Code 自己认）。
+nonisolated enum AgentdCommand {
+    static let all = ["/review", "/compact"]
+
+    /// 刚打了 `/` 时能补成哪几个。
+    static func suggestions(for text: String, tool: AgentHistoryTool) -> [String] {
+        guard tool == .codex, text.hasPrefix("/") else { return [] }
+        return all.filter { $0.hasPrefix(text) && $0 != text }
+    }
+
+    static func isCommand(_ prompt: String, tool: AgentHistoryTool) -> Bool {
+        guard tool == .codex else { return false }
+        return prompt == "/compact" || prompt.split(maxSplits: 1, whereSeparator: \.isWhitespace).first == "/review"
     }
 }
 
@@ -496,6 +537,14 @@ nonisolated struct AgentdApproval: Equatable, Sendable, Identifiable {
         }
     }
 
+    nonisolated enum Answer: Equatable, Sendable {
+        case allow
+        /// 这个会话里同样的都不再问（`session`）。只在 `agentd` 的内存里，会话结束就没了，不写进用户的设置。
+        case allowForSession
+        /// `feedback`：退回计划时写的意见。
+        case deny(feedback: String? = nil)
+    }
+
     let id: String
     let kind: Kind
     let toolName: String
@@ -506,6 +555,8 @@ nonisolated struct AgentdApproval: Equatable, Sendable, Identifiable {
     let toolItemID: String?
     /// 是哪个子代理要的（`AgentRun.id`）。
     var subagentID: String?
+    /// 「本会话都允许」会放行什么：Claude Code 的规则（`Bash(npm run *)`），或者 Codex 的命令、文件。空 = 只能放行这一次。
+    var session: [String] = []
 
     init(id: String, kind: Kind, toolName: String, reason: String? = nil, detail: String, toolItemID: String? = nil) {
         self.id = id
@@ -544,13 +595,17 @@ nonisolated struct AgentdApproval: Equatable, Sendable, Identifiable {
                 ?? (method.contains("commandExecution") ? "Bash" : method.contains("fileChange") ? "Edit" : method)
             self.init(id: id, kind: .tool, toolName: name, reason: reason, detail: detail, toolItemID: item)
             subagentID = params["subagentId"] as? String
+            session = request["session"] as? [String] ?? []
         }
     }
 
     /// 答复里 `response` 那一段。没点允许的一律是拒绝，不留空。
-    func response(allow: Bool) -> [String: Any] {
+    func response(_ answer: Answer) -> [String: Any] {
+        let allow = answer == .allow || answer == .allowForSession
         switch kind {
         case .tool, .plan:
+            if answer == .allowForSession, !session.isEmpty { return ["decision": "acceptForSession"] }
+            if case .deny(let feedback?) = answer, kind == .plan { return ["decision": "decline", "feedback": feedback] }
             return ["decision": allow ? "accept" : "decline"]
         case .permissions(let requested):
             let granted = allow ? (try? JSONSerialization.jsonObject(with: requested)) : nil

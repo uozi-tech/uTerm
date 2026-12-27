@@ -122,6 +122,69 @@ final class AgentdLiveTests: XCTestCase {
         try await Task.sleep(for: .seconds(1))
     }
 
+    /// 本会话都允许：下一轮（换了进程）同一条命令不再问，别的照问；用户规则写明要问的、别的会话都照问。退回计划的意见真的到了模型那里。
+    func testAllowForSessionAndPlanFeedback() async throws {
+        try XCTSkipUnless(Self.environment["UTERM_AGENTD_LIVE"] == "claude", "要花额度，默认不跑")
+        let agentd = try await IsolatedAgentd.start()
+        addTeardownBlock { await agentd.stop() }
+        let shell = RemoteMacFileProvider.localShellAgent()
+        let directory = try await shell.exec("""
+            cd "$(mktemp -d /tmp/uterm-agentd-live.XXXXXX)" && mkdir .claude && echo '{"permissions":{"ask":["Bash(touch ask.txt)"]}}' > .claude/settings.json && pwd -P
+            """).trimmingCharacters(in: .whitespacesAndNewlines)
+        let settings = try await shell.exec("cat ~/.claude/settings.json | shasum; cat \"\(directory)/.claude/\"* | shasum")
+        let host = AgentdHost(writers: AgentSessionWriters(), connect: { try agentd.connect() })
+        /// 跑一轮，返回来问过的命令。
+        func turn(_ chat: AgentdSession, _ prompt: String, _ reply: AgentdApproval.Answer) async throws -> [String] {
+            var asked: [String] = []
+            XCTAssertTrue(chat.send(prompt))
+            let deadline = Date().addingTimeInterval(90)
+            while chat.isBusy, Date() < deadline {
+                for approval in chat.approvals {
+                    asked.append(approval.detail)
+                    chat.answer(approval.id, AgentSessionText.sessionScope(of: approval, owner: chat) == nil && reply == .allowForSession ? .allow : reply)
+                }
+                try await Task.sleep(for: .milliseconds(100))
+            }
+            XCTAssertFalse(chat.isBusy)
+            return asked
+        }
+        func run(_ command: String) -> String { "用 Bash 工具运行一次：\(command)。不要做别的，只回复：好" }
+        let chat = host.makeSession(tool: .claude, directory: directory)
+        chat.options.model = "haiku"
+        var asked = try await turn(chat, run("touch a.txt"), .allowForSession)
+        XCTAssertEqual(asked.count, 1, "\(asked)")
+        asked = try await turn(chat, run("touch a.txt"), .deny())
+        XCTAssertEqual(asked, [], "放行过的不再问")
+        asked = try await turn(chat, run("touch b.txt"), .deny())
+        XCTAssertEqual(asked.count, 1, "别的照问")
+        for _ in 0 ..< 2 {
+            asked = try await turn(chat, run("touch ask.txt"), .allowForSession)
+            XCTAssertEqual(asked.count, 1, "用户规则写明要问的，每次都问")
+        }
+        print("AGENTD-LIVE 上下文 \(chat.contextUsage.map { "\($0.usage.contextTokens)/\($0.usage.contextWindow ?? 0) \($0.isCurrent)" } ?? "没有")")
+        XCTAssertNotNil(chat.contextUsage)
+
+        let other = host.makeSession(tool: .claude, directory: directory)
+        other.options.model = "haiku"
+        asked = try await turn(other, run("touch a.txt"), .deny())
+        XCTAssertEqual(asked.count, 1, "别的会话不沿用")
+        let after = try await shell.exec("cat ~/.claude/settings.json | shasum; cat \"\(directory)/.claude/\"* | shasum")
+        XCTAssertEqual(after, settings, "没有写进设置文件")
+
+        let planner = host.makeSession(tool: .claude, directory: directory)
+        planner.options.model = "haiku"
+        planner.options.isPlanning = true
+        XCTAssertTrue(planner.send("计划：新建 x.txt，内容是 1。不用调查，直接用 ExitPlanMode 交一句话的计划。"))
+        await waitFor("计划", within: 120) { planner.approvals.first?.kind == .plan || !planner.isBusy }
+        let first = try XCTUnwrap(planner.approvals.first, summary(planner))
+        planner.answer(first.id, .deny(feedback: "文件名改成 zebra-42.txt，再交一次计划"))
+        await waitFor("改过的计划", within: 120) { planner.approvals.contains { $0.id != first.id && $0.kind == .plan } || !planner.isBusy }
+        let told = (planner.approvals.map(\.detail) + [summary(planner)]).joined()
+        XCTAssertTrue(told.contains("zebra-42"), told)
+        planner.cancel()
+        await waitFor("停下", within: 30) { !planner.isBusy }
+    }
+
     private func answer(_ chat: AgentdSession) -> String {
         (chat.turns.last?.transcript.items ?? []).compactMap {
             if case .assistantText(let text) = $0.kind { text } else { nil }

@@ -120,6 +120,20 @@ nonisolated struct AgentTurnUsage: Equatable, Sendable {
     }
 }
 
+/// 正跑着的会话自己报的上下文，不等它写进记录。
+nonisolated struct AgentLiveContext: Equatable, Sendable {
+    var usage: AgentTurnUsage
+    /// 就是最后一轮的；不是的话记录里的更新，只借它的窗口大小。
+    var isCurrent: Bool
+
+    /// 和从记录里读到的合成一份。记录里常常没写窗口多大（Claude Code），也可能还没列出来。
+    func merged(with recorded: AgentTurnUsage?) -> AgentTurnUsage {
+        guard !isCurrent, var recorded else { return usage }
+        if recorded.contextWindow == nil, let window = usage.contextWindow, recorded.contextTokens <= window { recorded.contextWindow = window }
+        return recorded
+    }
+}
+
 /// 账号额度：几个时间窗（Codex 的 primary / secondary；Claude 的 5 小时与每周；Antigravity 的各个 bucket），
 /// 各自用了几成、什么时候重置。
 nonisolated struct AgentRateLimits: Equatable, Sendable, Codable {

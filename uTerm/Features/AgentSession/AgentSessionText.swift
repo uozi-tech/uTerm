@@ -58,6 +58,8 @@ enum AgentSessionText {
         case .lacksAttachments?:
             return String(localized: "正在运行的执行程序是旧版本，还不能发图片和文件。退出 uTerm 约 10 分钟后它会自己结束，再打开就好。",
                           comment: "Code 会话：后台驻留的执行程序比 App 旧，不会收附件")
+        case .commandTakesNoFiles?:
+            return String(localized: "这个命令不能带附件。去掉附件再发。", comment: "Code 会话：给 Codex 的 /review、/compact 带了图片或文件")
         case .rejected(_, let message)?:
             return message
         case nil:
@@ -93,6 +95,42 @@ enum AgentSessionText {
         approval.toolName == AgentdApproval.outsideDirectoryTool
             ? String(localized: "这个任务要在主会话的目录之外工作。", comment: "Code 会话：派出的任务开始前请用户确认目录") : approval.reason
     }
+
+    static var allowForSession: String { String(localized: "本会话都允许", comment: "审批卡的按钮：这个会话里同样的操作都不再问") }
+
+    /// 「本会话都允许」会放行什么；只能放行这一次的、长得写不全的为 nil：看不全就不给选。
+    static func sessionScope(of approval: AgentdApproval, owner: AgentdSession) -> String? {
+        sessionScope(of: approval, tool: owner.tool, directory: owner.directory)
+    }
+
+    static func sessionScope(of approval: AgentdApproval, tool: AgentHistoryTool, directory: String) -> String? {
+        guard !approval.session.isEmpty else { return nil }
+        let allowed = approval.session.map { rule -> String in
+            guard tool == .claude else { return rule }
+            // Claude Code 的规则：`Bash(npm run *)`、`WebSearch`。
+            let parts = rule.split(separator: "(", maxSplits: 1)
+            let label = AgentToolPresentation.label(AgentToolPresentation.kind(of: String(parts[0])))
+            guard parts.count == 2, parts[1].hasSuffix(")") else { return label }
+            var content = String(parts[1].dropLast()).replacingOccurrences(of: #"\("#, with: "(").replacingOccurrences(of: #"\)"#, with: ")")
+                .replacingOccurrences(of: #"\\"#, with: #"\"#)
+            // 改文件的规则管整个目录，写成用户认得的路径：`./**` 是会话的目录，`//srv/**` 是 /srv。
+            if parts[0] == "Edit", content.hasSuffix("/**") {
+                content.removeLast(3)
+                content = content == "." ? directory : content.hasPrefix("//") ? String(content.dropFirst()) : content
+            }
+            return label + " " + content
+        }
+        let limit = 400
+        let list = ClaudeSessionScan.singleLine(allowed.joined(separator: String(localized: "、", comment: "并列项之间的分隔符")), limit: limit)
+        guard list.count <= limit else { return nil }
+        return String(localized: "选「本会话都允许」后，这些不再问：\(list)", comment: "审批卡：按钮会放行什么；参数是操作的列表，如「运行命令 npm run *」")
+    }
+
+    /// 退回计划时能写意见；只有 Claude Code 收得到。
+    static func takesFeedback(_ approval: AgentdApproval, tool: AgentHistoryTool) -> Bool { approval.kind == .plan && tool == .claude }
+    static var feedbackPlaceholder: String { String(localized: "要改哪里？", comment: "计划的审批卡：退回之前写意见的输入框") }
+    static var sendBack: String { String(localized: "退回修改", comment: "计划的审批卡：把写的意见交给 Agent，让它改计划") }
+    static var retrying: String { String(localized: "正在重试", comment: "Code 会话：编码工具出错了，自己再试；后面是「2/10 · 原因」") }
 
     static func questionTitle(_ owner: AgentdSession, in session: AgentdSession) -> String {
         if owner !== session, let task = owner.task {

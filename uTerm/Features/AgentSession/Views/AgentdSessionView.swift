@@ -219,6 +219,12 @@ struct AgentdComposer: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.horizontal, 6)
             }
+            let commands = AgentdCommand.suggestions(for: text, tool: tool)
+            if !commands.isEmpty {
+                HStack(spacing: 8) {
+                    ForEach(commands, id: \.self) { command in UDButton(title: command, style: .secondary) { text = command } }
+                }
+            }
             field
         }
         .frame(maxWidth: ConsoleChatView.columnWidth + 8)
@@ -345,8 +351,8 @@ private struct AgentdQueuedActions: View {
             if isManaged {
                 Button(ConsoleCopy.steerMessage) { session.steer(queued: id) }
                     .help(ConsoleCopy.steerHelp(agent: session.tool.displayName))
-                    .disabled(!session.canSteer || !isIdle)
-                    .opacity(session.canSteer && isIdle ? 1 : 0.4)
+                    .disabled(!session.canSteer(queued: id) || !isIdle)
+                    .opacity(session.canSteer(queued: id) && isIdle ? 1 : 0.4)
                 Button(ConsoleCopy.interruptMessage) { session.cancel() }
                     .help(AgentSessionText.interruptHelp)
                     .disabled(session.phase != .running || !isIdle)
@@ -398,16 +404,52 @@ struct AgentdSessionSlot: View {
     /// 在主会话里显示任务的审批时，说清楚是哪个任务要的。
     private func card(_ approval: AgentdApproval, owner: AgentdSession) -> some View {
         let title = AgentSessionText.title(of: approval, owner: owner, in: session)
-        return UDAgentApprovalCard(
+        return AgentApprovalCard(
             title: title,
             toolName: AgentSessionText.toolName(of: approval),
             reason: AgentSessionText.reason(of: approval),
             detail: owner.detail(of: approval),
-            allowForSessionTitle: nil,
-            onDeny: { owner.answer(approval.id, allow: false) },
-            onAllow: { owner.answer(approval.id, allow: true) })
+            sessionScope: AgentSessionText.sessionScope(of: approval, owner: owner),
+            takesFeedback: AgentSessionText.takesFeedback(approval, tool: owner.tool)) { owner.answer(approval.id, $0) }
     }
 
+}
+
+/// 等用户批准的一张卡，Code 的会话和 bot 的聊天同一张。能放行一个会话的多一个按钮，计划能写了意见退回去。
+struct AgentApprovalCard: View {
+    let title: String
+    let toolName: String
+    let reason: String?
+    let detail: String
+    /// 「本会话都允许」会放行什么；nil = 没有这个按钮。
+    var sessionScope: String?
+    var takesFeedback = false
+    let onAnswer: (AgentdApproval.Answer) -> Void
+
+    @State private var feedback = ""
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            UDAgentApprovalCard(
+                title: title, toolName: toolName, reason: reason, note: sessionScope, detail: detail,
+                allowForSessionTitle: AgentSessionText.allowForSession,
+                onDeny: { onAnswer(.deny(feedback: written)) },
+                onAllow: { onAnswer(.allow) },
+                onAllowForSession: sessionScope == nil ? nil : { onAnswer(.allowForSession) })
+            if takesFeedback {
+                HStack(spacing: 8) {
+                    UDTextField(placeholder: AgentSessionText.feedbackPlaceholder, text: $feedback)
+                    UDButton(title: AgentSessionText.sendBack, style: .secondary) { onAnswer(.deny(feedback: written)) }
+                        .disabled(written == nil)
+                }
+            }
+        }
+    }
+
+    private var written: String? {
+        let text = feedback.trimmingCharacters(in: .whitespacesAndNewlines)
+        return text.isEmpty ? nil : text
+    }
 }
 
 /// Agent 问的问题：每个选一个或几个答案，也可以自己写。

@@ -169,6 +169,39 @@ final class AgentdSessionTests: XCTestCase {
         XCTAssertEqual(agentd.methods.filter { $0 == "approval.respond" }.count, 1, "连点只答一次")
     }
 
+    /// 编码工具出错后自己再试：说明在重试，有了新内容或者做完就收掉。
+    func testRetryIsShownUntilItMovesOn() async throws {
+        let session = makeHost().makeSession(tool: .claude, directory: "/tmp")
+        let feed = AgentdSessionFeed(session: session)
+        await startTurn(session)
+        agentd.send("turn.retrying", data: ["attempt": 1, "maxAttempts": 10, "delayMs": 500, "reason": "overloaded"])
+        await waitFor("在重试") { feed.liveWork.retry?.text == "1/10 · overloaded" }
+        agentd.send("turn.updated", data: ["parts": [FakeAgentd.text("好")]])
+        await waitFor("好了") { feed.liveWork.retry == nil }
+        agentd.send("turn.retrying", data: ["attempt": 2, "maxAttempts": 10])
+        await waitFor("又在重试") { feed.liveWork.retry != nil }
+        finish("failed", error: "x")
+        await waitFor("结束") { session.phase == .idle }
+        XCTAssertNil(session.turns.last?.retry)
+    }
+
+    /// 本会话都允许、退回计划时的意见，照样子交过去。
+    func testAllowForSessionAndPlanFeedback() async {
+        let session = makeHost().makeSession(tool: .claude, directory: "/tmp")
+        await startTurn(session)
+        agentd.send("approval.requested", data: ["approvalId": "a1", "request": [
+            "kind": "approval", "params": ["tool": "Bash", "details": "npm run a"], "session": ["Bash(npm run *)"]]])
+        await waitFor("审批卡") { session.approvals.count == 1 }
+        session.answer("a1", .allowForSession)
+        await waitFor("答复") { self.agentd.params("approval.respond")?["approvalId"] as? String == "a1" }
+        XCTAssertEqual(agentd.params("approval.respond")?["response"] as? [String: String], ["decision": "acceptForSession"])
+        agentd.send("approval.requested", data: ["approvalId": "a2", "request": ["kind": "plan_confirmation", "params": ["plan": "先改 A"]]])
+        await waitFor("计划") { session.approvals.count == 1 }
+        session.answer("a2", .deny(feedback: "先写测试"))
+        await waitFor("退回") { self.agentd.params("approval.respond")?["approvalId"] as? String == "a2" }
+        XCTAssertEqual(agentd.params("approval.respond")?["response"] as? [String: String], ["decision": "decline", "feedback": "先写测试"])
+    }
+
     /// 输出到一半停下：已经出来的字留着，审批收掉，能接着说。
     func testCancelKeepsPartialOutput() async {
         let session = makeHost().makeSession(tool: .claude, directory: "/tmp")

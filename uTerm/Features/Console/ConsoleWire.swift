@@ -41,7 +41,7 @@ nonisolated public struct ConsoleEvent: Codable, Sendable, Equatable {
     /// `choose`：按的是哪个选项（`ConsolePlanOption.id`）。
     public var option: String?
     public var actionID: String?
-    /// `permission_verdict`：Claude Code 给的请求号，`allow` / `deny`。
+    /// `permission_verdict`：Claude Code 给的请求号，`allow` / `allow_session` / `deny`（退回计划时 `text` 是写的意见）。
     public var requestID: String?
     public var behavior: String?
     /// ISO 8601。
@@ -224,12 +224,19 @@ nonisolated public struct ConsolePermissionRequest: Codable, Sendable, Equatable
     public var toolName: String
     public var description: String
     public var inputPreview: String?
+    /// 「本会话都允许」会放行什么（给人看的一句）；nil = 只能放行这一次，或者 Mac 是旧版。
+    public var sessionScope: String?
+    /// 拒绝时可以写意见（计划）。
+    public var takesFeedback: Bool?
 
-    public init(requestID: String, toolName: String, description: String, inputPreview: String? = nil) {
+    public init(requestID: String, toolName: String, description: String, inputPreview: String? = nil,
+                sessionScope: String? = nil, takesFeedback: Bool? = nil) {
         self.requestID = requestID
         self.toolName = toolName
         self.description = description
         self.inputPreview = inputPreview
+        self.sessionScope = sessionScope
+        self.takesFeedback = takesFeedback
     }
 }
 

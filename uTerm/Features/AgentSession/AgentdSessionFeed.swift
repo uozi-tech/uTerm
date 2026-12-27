@@ -107,7 +107,7 @@ final class AgentdSessionFeed: AgentTranscriptChatFeed {
     var liveWork: AgentLiveWork {
         guard let turn = session.turns.last, !turn.isFinished else { return AgentLiveWork() }
         let made = placing(turn.transcript.items)
-        var work = AgentLiveWork()
+        var work = AgentLiveWork(retry: turn.retry)
         for item in made where AgentLiveWork.isLive(item, in: made) {
             guard case .toolCall(let call) = item.kind else { continue }
             if let run = call.run { work.runs.append(run) } else {
@@ -212,6 +212,16 @@ final class AgentdSessionFeed: AgentTranscriptChatFeed {
     }
 }
 
+/// 把看着的会话自己报的上下文交给侧栏底部。单独一层：出字时一直在变，不连带别的重算。
+struct AgentLiveContextSync: ViewModifier {
+    let history: AgentHistoryModel
+    let session: AgentdSession?
+
+    func body(content: Content) -> some View {
+        content.onChange(of: session?.contextUsage, initial: true) { _, context in history.liveContext = context }
+    }
+}
+
 /// 进行中的那一轮此刻在做的几件：各占一行，在做完的那几句后面。
 nonisolated struct AgentLiveWork: Equatable, Sendable {
     nonisolated struct Step: Equatable, Sendable, Identifiable {
@@ -225,8 +235,10 @@ nonisolated struct AgentLiveWork: Equatable, Sendable {
     var steps: [Step] = []
     /// 没有别的在跑：在想。
     var thinkingSince: Date?
+    /// 出错了，正自己再试。
+    var retry: AgentdRetry?
 
-    var isEmpty: Bool { runs.isEmpty && steps.isEmpty && thinkingSince == nil }
+    var isEmpty: Bool { runs.isEmpty && steps.isEmpty && thinkingSince == nil && retry == nil }
 
     /// 在跑的，和同一轮里的子代理（有一个还没完就都留着：几个一起看才知道进度）。
     static func isLive(_ item: AgentTranscriptItem, in turn: [AgentTranscriptItem]) -> Bool {

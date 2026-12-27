@@ -1,6 +1,6 @@
 {
   "protocolVersion": 1,
-  "build": 9,
+  "build": 10,
   "capabilities": [
     "antigravity",
     "antigravityTools",
@@ -55,6 +55,7 @@
     "session.opened": "sessionOpened",
     "task.updated": "task",
     "turn.finished": "turnResult",
+    "turn.retrying": "turnRetry",
     "turn.started": "turnStarted",
     "turn.steered": "userMessage",
     "turn.updated": "transcript"
@@ -64,7 +65,8 @@
       "id": "string",
       "kind": "string",
       "method": "string",
-      "params": "json"
+      "params": "json",
+      "session": "[]string"
     },
     "BackgroundStep": {
       "completedAt": "time",
@@ -473,6 +475,12 @@
       "status": "string",
       "transcript": "transcript"
     },
+    "turnRetry": {
+      "attempt": "int",
+      "delayMs": "int",
+      "maxAttempts": "int",
+      "reason": "string"
+    },
     "turnStarted": {
       "attachments": "[]attachment",
       "origin": "string",
@@ -487,6 +495,7 @@
       "hostCalls": "[]hostCall",
       "origin": "string",
       "prompt": "string",
+      "retry": "turnRetry",
       "startedAt": "time",
       "status": "string",
       "steered": "[]userMessage",

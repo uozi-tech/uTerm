@@ -97,8 +97,17 @@ final class ConsoleRemoteChatTests: XCTestCase {
         XCTAssertNil(requests.first?.planAction)
 
         requests = []
-        await chat.answerPermission(item: card, allow: true)
+        await chat.answerPermission(item: card, .allow)
         XCTAssertEqual(requests.first?.allow, true)
+        XCTAssertNil(requests.first?.option, "只放行这一次")
+        requests = []
+        await chat.answerPermission(item: card, .allowForSession)
+        XCTAssertEqual(requests.first?.allow, true)
+        XCTAssertEqual(requests.first?.option, RemoteConsoleRequest.forSession)
+        requests = []
+        await chat.answerPermission(item: card, .deny(feedback: "先写测试"))
+        XCTAssertEqual(requests.first?.allow, false)
+        XCTAssertEqual(requests.first?.text, "先写测试")
 
         fails = true
         let failed = await chat.send(text: "x")

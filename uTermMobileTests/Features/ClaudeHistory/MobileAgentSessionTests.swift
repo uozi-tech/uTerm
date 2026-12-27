@@ -79,6 +79,32 @@ final class MobileAgentSessionTests: XCTestCase {
         }
     }
 
+    /// 审批卡：能放行一个会话的写着范围，计划能写意见；长命令、大字号都不挤出屏幕。
+    func testApprovalCardsFit() async throws {
+        let command = "docker compose -f deploy/compose.staging.yml run --rm api go test ./internal/... -run TestLogin -count=1 -v 2>&1 | tail -n 200"
+        var approval = AgentdApproval(id: "a", kind: .tool, toolName: "Bash", detail: command)
+        approval.session = ["Bash(\(command))"]
+        let scope = try XCTUnwrap(AgentSessionText.sessionScope(of: approval, tool: .claude, directory: "/tmp"))
+        for (scheme, size) in [(ColorScheme.light, DynamicTypeSize.large), (.dark, .large), (.light, .xxxLarge)] {
+            let view = VStack(spacing: 16) {
+                MobilePermissionCard(title: "Claude Code 请求权限", toolName: AgentSessionText.toolName(of: approval), reason: "", detail: command, sessionScope: scope) { _ in }
+                MobilePermissionCard(title: "Claude Code 请求权限", toolName: "执行计划", reason: "", detail: "1. 看现状\n2. 改登录接口", takesFeedback: true) { _ in }
+            }
+            .padding(16).frame(width: 390)
+            let fitted = UIHostingController(rootView: view.dynamicTypeSize(size)).sizeThatFits(in: CGSize(width: 390, height: 5000))
+            XCTAssertLessThanOrEqual(fitted.width, 390)
+            let (window, _) = MobileProbeWindow.make(size: CGSize(width: 390, height: 844), placement: .visibleOnScreen,
+                                                     rootView: view.frame(maxHeight: .infinity, alignment: .top).background(M.surface).environment(\.colorScheme, scheme).dynamicTypeSize(size))
+            defer { window.isHidden = true }
+            window.overrideUserInterfaceStyle = scheme == .dark ? .dark : .light
+            try await Task.sleep(for: .milliseconds(800))
+            let image = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in window.drawHierarchy(in: window.bounds, afterScreenUpdates: true) }
+            if let shots = ProcessInfo.processInfo.environment["UTERM_STYLE_SHOTS_DIR"] {
+                try image.pngData()?.write(to: URL(fileURLWithPath: shots).appendingPathComponent("approval-\(scheme)-\(size).png"))
+            }
+        }
+    }
+
     /// 「继续」：在记录下面说一句就接上。Mac 不让的，记录还在、说原因。
     func testContinuesARecordInPlace() async throws {
         let tab = try await makeTab()

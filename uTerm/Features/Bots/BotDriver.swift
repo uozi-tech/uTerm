@@ -327,10 +327,13 @@ final class BotDriver {
                     let name = approval.kind == .plan
                         ? String(localized: "执行计划", comment: "Bot 聊天：审批卡上的操作名，会话写好了计划等批准")
                         : approval.toolName == AgentdApproval.outsideDirectoryTool || approval.toolName.isEmpty
-                            ? String(localized: "派出任务", comment: "Bot 聊天：审批卡上的操作名，任务要在别的目录工作") : approval.toolName
+                            ? String(localized: "派出任务", comment: "Bot 聊天：审批卡上的操作名，任务要在别的目录工作")
+                            : approval.toolName.hasPrefix("mcp__") ? AgentSessionText.toolName(of: approval) : approval.toolName
                     let reason = [title, approval.reason].compactMap { $0 }.joined(separator: " · ")
                     hub.postPermission(ConsolePermissionRequest(requestID: approval.id, toolName: name, description: reason,
-                                                                inputPreview: owner.detail(of: approval)))
+                                                                inputPreview: owner.detail(of: approval),
+                                                                sessionScope: AgentSessionText.sessionScope(of: approval, owner: owner),
+                                                                takesFeedback: AgentSessionText.takesFeedback(approval, tool: owner.tool) ? true : nil))
                 }
             }
         }
@@ -406,7 +409,11 @@ final class BotDriver {
         let owners = [session] + session.tasks
         for event in hub.pendingEvents where event.kind == ConsoleWire.EventKind.permissionVerdict {
             if let id = event.requestID, let owner = owners.first(where: { $0.approvals.contains { $0.id == id } }) {
-                owner.answer(id, allow: event.behavior == "allow")
+                switch event.behavior {
+                case "allow": owner.answer(id, .allow)
+                case "allow_session": owner.answer(id, .allowForSession)
+                default: owner.answer(id, .deny(feedback: event.text))
+                }
             }
             // 不在等着的：已经失效了。
             hub.complete([event])
