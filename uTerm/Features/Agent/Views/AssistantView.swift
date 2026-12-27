@@ -64,7 +64,8 @@ class AgentPage: SettingsSectionView {
 
     /// 整个界面的 ⌘↵：有待确认的命令先运行它，否则发送。命令卡上只写「⌘↵」提示。
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
-        guard !model.providers.isEmpty, WelcomeKeymap.returnKeys.contains(event.keyCode), event.modifierFlags.intersection([.command, .option, .control, .shift]) == .command else {
+        // 工作区右栏收起时这一页还挂着，不能替它发出去。
+        guard !isHiddenOrHasHiddenAncestor, !model.providers.isEmpty, WelcomeKeymap.returnKeys.contains(event.keyCode), event.modifierFlags.intersection([.command, .option, .control, .shift]) == .command else {
             return super.performKeyEquivalent(with: event)
         }
         feed.commandReturn(serverContext: input.serverContext, delivery: .nextStep)

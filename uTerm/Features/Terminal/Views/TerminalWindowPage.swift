@@ -40,6 +40,7 @@ final class TerminalWindowPage: WindowPage {
     private let panes: TerminalPaneContext
     private let palette = CommandPaletteModel()
     private let openWindow = AppWindowOpener()
+    /// 第一次切到 Agent 时才接：它一接上就去各服务拉模型列表。
     private lazy var agent = AgentPanelLink(model: workspace.assistantModel, context: services.context, store: services.store, serverContext: { [weak self] in
         self?.currentServer.map { String(localized: "主机：\($0.name)（\($0.displayEndpoint)）", comment: "附给 Agent 的上下文：当前主机名与地址") } ?? ""
     }, serverName: { [weak self] in self?.currentServer?.displayEndpoint ?? "" })
@@ -252,7 +253,6 @@ final class TerminalWindowPage: WindowPage {
         })
         // 等开窗口带来的那台主机查得到再开：打开 store / CloudKit 导入的瞬间主机可能短暂查不到，这时开不出标签。
         observe(distinct: { [weak self] in self?.canOpen ?? false }, apply: { [weak self] in if $0 { self?.openIfReady() } })
-        _ = agent
         // Agent run_command 真实执行器：每台主机解析一次认证材料并注入。失败（缺密码 / 私钥等）时执行器留 nil，Agent 退化为纯文本对话。
         if !isCatalog {
             observe(distinct: { [weak self] in self?.currentServer?.id }, apply: { [weak self] _ in

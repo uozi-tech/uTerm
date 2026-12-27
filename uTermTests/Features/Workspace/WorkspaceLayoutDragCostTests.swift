@@ -91,6 +91,27 @@ final class WorkspaceLayoutDragCostTests: XCTestCase {
         XCTAssertTrue(Self.views(TerminalAreaPage.self, in: rig.host).first === terminal)
     }
 
+    /// 收起文件树：中间那块占满；再打开还是原来的宽、从顶到底。
+    func testCollapsingTheSidebarGivesItsRoomToTheCenter() async throws {
+        let rig = try await makeRig(), ws = rig.workspace
+        let sidebar = try XCTUnwrap(Self.views(FileSidebarPage.self, in: rig.host).first), center = try XCTUnwrap(Self.views(WorkspaceCenter.self, in: rig.host).first)
+        let width = sidebar.frame.width, height = sidebar.frame.height, centerWidth = center.frame.width
+
+        ws.toggleLeftSidebar()
+        try await Task.sleep(for: .milliseconds(400))
+        await pump(rig.host)
+        XCTAssertTrue(sidebar.isHiddenOrHasHiddenAncestor)
+        XCTAssertEqual(center.frame.width, centerWidth + width + 1, accuracy: 1)
+
+        ws.toggleLeftSidebar()
+        try await Task.sleep(for: .milliseconds(400))
+        await pump(rig.host)
+        XCTAssertFalse(sidebar.isHiddenOrHasHiddenAncestor)
+        XCTAssertEqual(sidebar.frame.width, width, accuracy: 0.5)
+        XCTAssertEqual(sidebar.frame.height, height, accuracy: 0.5)
+        XCTAssertEqual(center.frame.width, centerWidth, accuracy: 1)
+    }
+
     func testDraggingPreviewSplitOnlyMovesIt() async throws {
         let rig = try await makeRig(), ws = rig.workspace
         let preview = try XCTUnwrap(Self.views(PreviewArea.self, in: rig.host).first), before = preview.frame.height

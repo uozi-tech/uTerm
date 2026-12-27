@@ -276,14 +276,13 @@ final class WorkspaceWindowPage: WindowPage {
 
 /// 工作区窗口里绑定着主机时的内容：标题栏、三栏、状态栏。
 private final class WorkspaceContent: SettingsSectionView {
-    private let agent: AgentPanelLink
+    /// Agent 第一次露出时才接：它一接上就去各服务拉模型列表。
+    private var agent: AgentPanelLink?
 
     init(workspace: WorkspaceModel, server: @escaping () -> ServerProfile?, serverID: UUID, title: @escaping () -> String, profiles: ModelQuery<ServerProfile>, services: WindowServices,
          onRequestCloseTab: @escaping (UUID) -> Void) {
         let context = services.context
-        agent = AgentPanelLink(model: workspace.assistantModel, context: context, store: services.store, serverContext: { server().map(workspace.assistantContext) ?? "" }, serverName: { server()?.name ?? "" })
         super.init()
-        let input = agent.input
         let titleBar = WorkspaceTitleBar(workspace: workspace, title: title, forwardCount: { services.forwarding.activeCount(forServer: serverID) }) {
             AppWindowOpener()(value: PortForwardWindowID(id: UUID(), serverID: serverID))
         }
@@ -295,8 +294,10 @@ private final class WorkspaceContent: SettingsSectionView {
             // 文件树第一次露出时才连。
             if let server = server() { Task { await workspace.fileBrowserModel.connect(profile: server, modelContainer: context.container) } }
             return FileSidebarPage(model: workspace.fileBrowserModel)
-        }, center: WorkspaceCenter(workspace: workspace, preview: preview, terminal: terminal), inspector: {
-            AssistantPage(model: workspace.assistantModel, input: input, feed: AgentChatFeed(model: workspace.assistantModel), context: context)
+        }, center: WorkspaceCenter(workspace: workspace, preview: preview, terminal: terminal), inspector: { [weak self] in
+            let link = AgentPanelLink(model: workspace.assistantModel, context: context, store: services.store, serverContext: { server().map(workspace.assistantContext) ?? "" }, serverName: { server()?.name ?? "" })
+            self?.agent = link
+            return AssistantPage(model: workspace.assistantModel, input: link.input, feed: AgentChatFeed(model: workspace.assistantModel), context: context)
         })
         let box = NSView()
         box.setContentHuggingPriority(.init(1), for: .vertical)
