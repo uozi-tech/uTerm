@@ -9,6 +9,8 @@ import SwiftData
 final class ModelQuery<Model: PersistentModel> {
     private(set) var items: [Model] = []
     @ObservationIgnored private let context: ModelContext
+    /// 库没了还去取会直接崩，留住它。
+    @ObservationIgnored private let container: ModelContainer
     @ObservationIgnored private let descriptor: FetchDescriptor<Model>
     @ObservationIgnored nonisolated(unsafe) private var observer: NSObjectProtocol?
 
@@ -18,10 +20,16 @@ final class ModelQuery<Model: PersistentModel> {
 
     init(_ context: ModelContext, _ descriptor: FetchDescriptor<Model>) {
         self.context = context
+        container = context.container
         self.descriptor = descriptor
         reload()
-        observer = NotificationCenter.default.addObserver(forName: ModelContext.didSave, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.reload() }
+        observer = NotificationCenter.default.addObserver(forName: ModelContext.didSave, object: nil, queue: .main) { [weak self] note in
+            // 只认自己这个库的保存。
+            let saved = (note.object as? ModelContext)?.container
+            MainActor.assumeIsolated {
+                guard let self, saved == nil || saved === self.container else { return }
+                self.reload()
+            }
         }
     }
 

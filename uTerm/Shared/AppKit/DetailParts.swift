@@ -94,6 +94,7 @@ final class DetailButtonPair: NSView {
         super.init(frame: .zero)
         buttons.forEach {
             $0.translatesAutoresizingMaskIntoConstraints = true
+            $0.frame = NSRect(x: 0, y: 0, width: 160, height: Self.rowHeight)
             addSubview($0)
         }
         height = heightAnchor.constraint(equalToConstant: Self.rowHeight)
