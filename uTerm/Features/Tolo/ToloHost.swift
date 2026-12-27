@@ -118,7 +118,8 @@ final class ToloHost: NSObject {
     }
 
     private func load(_ web: WKWebView) async {
-        phase = .opening
+        // 释放之后再来的那次不改：盖着的图还露在外面。
+        if phase != .ready { phase = .opening }
         do {
             let origin = try await login.signIn()
             guard page.web === web else { return }

@@ -56,6 +56,25 @@ final class ToloHostTests: XCTestCase {
         host.stopBeforeQuit()
     }
 
+    /// 真的登录一遍要有后端；这里只看起了又退、退了又起时会停下来。
+    func testItStopsStartingWhenItKeepsQuitting() async throws {
+        var calls = 0
+        let host = ToloHost(environment: .init(connect: {
+            calls += 1
+            // 每次都是新的一份（密钥不同），但连不上。
+            return ToloLogin.Server(origin: URL(string: "http://127.0.0.1:1")!, key: "\(calls)")
+        }, leave: {}, stopBeforeQuit: {}, deliver: { _ in }, store: .nonPersistent()))
+        for _ in 0..<ToloHost.startLimit + 2 {
+            let done = calls
+            host.page.reload()
+            try await wait("有结果") { if case .failed = host.phase { calls > done || calls == ToloHost.startLimit } else { false } }
+        }
+        try await wait("不再起") { if case .failed(let text) = host.phase { text.contains(String(localized: "Tolo 反复退出")) } else { false } }
+        XCTAssertEqual(calls, ToloHost.startLimit)
+        host.retry()
+        try await wait("用户点了重试才再起") { calls == ToloHost.startLimit + 1 }
+    }
+
     func testClosingTheWindowLetsItEndByItself() {
         var left = 0
         let host = ToloHost(environment: .init(connect: { throw CancellationError() }, leave: { left += 1 }, stopBeforeQuit: {}, deliver: { _ in }, store: .nonPersistent()))

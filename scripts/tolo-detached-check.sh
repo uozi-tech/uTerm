@@ -4,7 +4,8 @@
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
-[ -x build/tolo/uterm-tolo ] || { echo "先跑 scripts/build-tolo.sh" >&2; exit 1; }
+tolo="$(cd "${UTERM_TOLO:-build/tolo}" && pwd)" # 要查签好名的，指到 App 包里的 Contents/Resources/tolo。
+[ -x "$tolo/uterm-tolo" ] || { echo "先跑 scripts/build-tolo.sh" >&2; exit 1; }
 work="$(mktemp -d /tmp/uterm-tolo.XXXXXX)" # 数据库 socket 的路径有长度限制，要短。
 trap 'pkill -f -- "--data $work/" 2>/dev/null && sleep 3; rm -rf "$work"' EXIT
 mkdir "$work/home"
@@ -75,4 +76,4 @@ let broken = open(launcher("/usr/bin/false"))
 check(broken.address == nil && broken.problem?.contains("uterm-tolo.log") == true, "起不来时说明原因，不一直等")
 SWIFT
 swiftc -swift-version 5 -o "$work/check" "$work/main.swift" uTermShellAgent/DetachedJob.swift uTermShellAgent/AgentdLauncher.swift uTermShellAgent/ToloLauncher.swift uTermKeeper/HolderSpawn.swift uTermKeeper/KeeperWire.swift uTermFiles/*.swift 2>&1 | { grep error: || true; }
-"$work/check" "$work" "$PWD/build/tolo/uterm-tolo"
+"$work/check" "$work" "$tolo/uterm-tolo"
