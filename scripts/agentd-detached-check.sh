@@ -128,6 +128,8 @@ func checkHandOver() {
     check(problem == nil, "停下并移除")
 }
 
+// 和辅助程序一样忽略 SIGCHLD：这种进程里 waitpid 拿不到退出码，用错了会把失败当成功。
+signal(SIGCHLD, SIG_IGN)
 checkTree()
 checkFallback()
 if CommandLine.arguments.contains("--launchd") {
@@ -135,5 +137,5 @@ if CommandLine.arguments.contains("--launchd") {
     checkHandOver()
 }
 SWIFT
-swiftc -swift-version 5 -o "$work/check" "$work/main.swift" uTermShellAgent/DetachedJob.swift uTermShellAgent/AgentdLauncher.swift 2>&1 | { grep error: || true; }
+swiftc -swift-version 5 -o "$work/check" "$work/main.swift" uTermShellAgent/DetachedJob.swift uTermShellAgent/AgentdLauncher.swift uTermFiles/*.swift 2>&1 | { grep error: || true; }
 "$work/check" "$work" "$label" "$@"

@@ -76,17 +76,13 @@ nonisolated struct DetachedJob {
         var errorDescription: String? { "launchctl \(status) \(text.trimmingCharacters(in: .whitespacesAndNewlines))" }
     }
 
+    /// 不能用 `Process`：辅助程序忽略 `SIGCHLD`，它拿到的退出码永远是 0，没登记上也会当成登记了（见 `ExitWatch`）。
     private static func run(_ arguments: [String]) -> (status: Int32, output: String) {
-        let process = Process(), pipe = Pipe()
-        process.executableURL = URL(filePath: launchctl)
-        process.arguments = arguments
-        process.standardInput = FileHandle.nullDevice
-        process.standardOutput = pipe
-        process.standardError = pipe
-        do { try process.run() } catch { return (-1, error.localizedDescription) }
-        let data = pipe.fileHandleForReading.readDataToEndOfFile()
-        process.waitUntilExit()
-        return (process.terminationStatus, String(decoding: data, as: UTF8.self))
+        do {
+            let done = try RemoteFileService.spawn(executable: launchctl, arguments: [launchctl] + arguments, directory: nil,
+                                                   idleSeconds: 10, maxDuration: 10, maxBytes: 64 * 1024, terminateGraceSeconds: 0)
+            return (done.result.exitCode ?? -1, String(decoding: done.output, as: UTF8.self))
+        } catch { return (-1, error.localizedDescription) }
     }
 }
 
