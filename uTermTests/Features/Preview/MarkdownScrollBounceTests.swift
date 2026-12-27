@@ -53,7 +53,7 @@ final class MarkdownScrollBounceTests: XCTestCase {
             path: path, size: 0, modifiedAt: Date())
         let transcript = AgentTranscriptModel(file: file, pager: ClaudeTranscriptPager(provider: sftp, path: path))
         await transcript.loadEarlier()
-        let scroll = try await outerScroll(AgentTranscriptPane(transcript: transcript, metadata: nil, canResume: false, onResume: {}))
+        let scroll = try await outerScroll(TranscriptPaneForTests(transcript: transcript))
         XCTAssertGreaterThan(scroll.documentView?.frame.height ?? 0, size.height, "内容比视口高")
         XCTAssertEqual(scroll.verticalScrollElasticity, .none)
         XCTAssertEqual(scroll.horizontalScrollElasticity, .none)

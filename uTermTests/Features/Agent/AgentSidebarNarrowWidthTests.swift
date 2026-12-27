@@ -49,8 +49,8 @@ final class AgentSidebarNarrowWidthTests: XCTestCase {
             XCTAssertNotNil(model.effortChoice, "没有思考深度那枚按钮，工具栏少一个控件，量不出最宽的情形")
 
             let box = WidthBox()
-            let host = NSHostingView(rootView: AgentSidebar(
-                model: model, serverContext: "probe", serverName: "probe",
+            let host = NSHostingView(rootView: AssistantView(
+                serverContext: "probe", serverName: "probe", model: model,
                 activeProviderIDString: .constant(provider.id.uuidString))
                 .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { box.width = $0 }
                 .frame(width: column, height: 700)

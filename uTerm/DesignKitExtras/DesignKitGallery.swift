@@ -413,10 +413,9 @@ private extension DesignKitGallery {
 }
 
 private struct CommandPaletteGalleryDemo: View {
-    @State private var query = ""
-
-    private var sections: [CommandPaletteSection] {
-        groupCommandPalette([
+    @State private var model: CommandPaletteModel = {
+        let model = CommandPaletteModel()
+        model.open(items: [
             CommandPaletteItem(id: "h1", kind: .host, title: "demo-server",
                                detail: "root@203.0.113.10", hint: "连接") {},
             CommandPaletteItem(id: "h2", kind: .host, title: "api-prod-01",
@@ -428,11 +427,11 @@ private struct CommandPaletteGalleryDemo: View {
             CommandPaletteItem(id: "s1", kind: .setting, title: "设置 · 终端",
                                detail: "字体、颜色、行距", hint: "↵") {},
         ])
-    }
+        return model
+    }()
 
     var body: some View {
-        UDCommandPalette(query: $query, sections: sections,
-                         selectedID: sections.first?.items.first?.id)
+        AppKitHost { CommandPaletteCard(model: model) }.frame(width: 560, height: 84)
     }
 }
 

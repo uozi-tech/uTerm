@@ -9,127 +9,27 @@ import UDesignKit
 /// - 整个控件是一个输入焦点，不逐格切：打字接在后面，退格删最后一位，⌘V 粘贴整串（带空格、横线也行）；
 /// - 只收数字，全角数字换成半角；
 /// - 输满即回调 `onComplete`，不用再点按钮；回车在输满时也回调；
-/// - 当前位描强调色边并画一道光标（不闪：常驻动画会让整窗每帧重画）；`isError` 时描红，`shakes` 每加一就左右晃一下；
+/// - 当前位描强调色边并画一道光标（不闪：常驻动画会让整窗每帧重画）；`isError` 时描红，`shake()` 左右晃一下；
 /// - 读屏当成一个文本框，值一位一位念。
 ///
-/// 收键的是一个盖在格子上的 `NSView`（`UCodeKeyCatcher`），不是藏起来的 `NSTextField`：文本框一拿到焦点就全选，
-/// 接着打的第一位会把已经输的冲掉；浮动面板（`.nonactivatingPanel`）成为 key 窗口而 App 不在前台时，⌘V 也到不了
-/// 「编辑 › 粘贴」那条菜单，要自己在 `performKeyEquivalent` 里接。
-struct UCodeField: View {
-    @Binding var code: String
-    var length: Int = 6
-    var groupSize: Int = 3
-    var isError: Bool = false
-    /// 每加一晃一下（码不对时）。
-    var shakes: Int = 0
-    var onComplete: (String) -> Void = { _ in }
-
-    @State private var focused = false
-
-    static let cellSize = CGSize(width: 40, height: 48)
-    static let cellSpacing: CGFloat = 8
-    static let groupSpacing: CGFloat = 18
-
-    var body: some View {
-        HStack(spacing: 0) {
-            ForEach(0..<length, id: \.self) { index in
-                cell(index)
-                    .padding(.leading, leading(before: index))
-            }
-        }
-        .modifier(UCodeShake(animatableData: CGFloat(shakes)))
-        .animation(.linear(duration: 0.36), value: shakes)
-        .overlay {
-            UCodeKeyCatcher(code: $code, length: length, focused: $focused,
-                            onSubmit: { if code.count == length { onComplete(code) } })
-        }
-        .frame(maxWidth: .infinity)
-        .onChange(of: code) { _, value in
-            let normalized = CodeFieldInput.normalize(value, length: length)
-            if normalized != value { code = normalized; return }
-            if normalized.count == length { onComplete(normalized) }
-        }
-    }
-
-    private func leading(before index: Int) -> CGFloat {
-        guard index > 0 else { return 0 }
-        return groupSize > 0 && index % groupSize == 0 ? Self.groupSpacing : Self.cellSpacing
-    }
-
-    private func cell(_ index: Int) -> some View {
-        let digits = Array(code)
-        let digit = index < digits.count ? String(digits[index]) : ""
-        // 当前位 = 下一个要输入的位；输满后是最后一位。
-        let isCurrent = focused && index == min(digits.count, length - 1)
-        let border: Color = isError ? UD.danger : (isCurrent ? UD.accentLine : .clear)
-        let ring: Color = isError ? UD.danger.opacity(0.12) : (isCurrent ? UD.accentInk.opacity(0.13) : .clear)
-        return ZStack {
-            Text(digit)
-                .font(UD.mono(22, weight: .semibold))
-                .foregroundStyle(UD.text)
-            if isCurrent, digit.isEmpty {
-                RoundedRectangle(cornerRadius: 1)
-                    .fill(UD.accentInk)
-                    .frame(width: 2, height: 22)
-            }
-        }
-        .frame(width: Self.cellSize.width, height: Self.cellSize.height)
-        .background { RoundedRectangle(cornerRadius: UD.Radius.md).fill(UD.inputBg) }
-        .overlay { RoundedRectangle(cornerRadius: UD.Radius.md).strokeBorder(border, lineWidth: 1) }
-        .overlay { RoundedRectangle(cornerRadius: UD.Radius.md).stroke(ring, lineWidth: 3) }
-        .animation(.easeOut(duration: 0.12), value: isCurrent)
-    }
-}
-
-/// 左右晃：`animatableData` 每加一晃三个来回。
-private struct UCodeShake: GeometryEffect {
-    var animatableData: CGFloat
-
-    func effectValue(size: CGSize) -> ProjectionTransform {
-        ProjectionTransform(CGAffineTransform(translationX: 6 * sin(animatableData * .pi * 6), y: 0))
-    }
-}
-
-/// 盖在格子上收键、收点击的视图。
-private struct UCodeKeyCatcher: NSViewRepresentable {
-    @Binding var code: String
-    let length: Int
-    @Binding var focused: Bool
-    let onSubmit: () -> Void
-
-    func makeNSView(context: Context) -> UCodeKeyView {
-        let view = UCodeKeyView()
-        update(view)
-        return view
-    }
-
-    func updateNSView(_ view: UCodeKeyView, context: Context) {
-        update(view)
-    }
-
-    private func update(_ view: UCodeKeyView) {
-        view.length = length
-        view.code = code
-        view.onChange = { code = $0 }
-        view.onFocus = { value in
-            if focused != value { focused = value }
-        }
-        view.onSubmit = onSubmit
-        view.setAccessibilityValue(CodeFieldInput.spoken(code))
-    }
-}
-
+/// 收键的是视图自己，不是 `NSTextField`：文本框一拿到焦点就全选，接着打的第一位会把已经输的冲掉；浮动面板
+///（`.nonactivatingPanel`）成为 key 窗口而 App 不在前台时，⌘V 也到不了「编辑 › 粘贴」那条菜单，
+/// 要自己在 `performKeyEquivalent` 里接。
 final class UCodeKeyView: NSView {
-    var length = 6
-    var code = ""
+    private let length: Int
+    private(set) var code = ""
+    var isError = false { didSet { needsDisplay = true } }
     var onChange: (String) -> Void = { _ in }
-    var onFocus: (Bool) -> Void = { _ in }
-    var onSubmit: () -> Void = {}
+    var onComplete: (String) -> Void = { _ in }
+    private var isFocused = false { didSet { if isFocused != oldValue { needsDisplay = true } } }
     /// ⌘V 读的剪贴板（测试里换成自己的一块，不碰系统那块）。
     var pasteboard: NSPasteboard = .general
 
-    override init(frame frameRect: NSRect) {
-        super.init(frame: frameRect)
+    private static let cell = NSSize(width: 40, height: 48), spacing: CGFloat = 8, groupSpacing: CGFloat = 18, groupSize = 3
+
+    init(length: Int = 6) {
+        self.length = length
+        super.init(frame: .zero)
         setAccessibilityElement(true)
         setAccessibilityRole(.textField)
         setAccessibilityLabel(String(localized: "数字码"))
@@ -174,7 +74,7 @@ final class UCodeKeyView: NSView {
 
     private func reportFocus(isFirstResponder: Bool? = nil) {
         let first = isFirstResponder ?? (window?.firstResponder === self)
-        onFocus(first && window?.isKeyWindow == true)
+        isFocused = first && window?.isKeyWindow == true
     }
 
     override func mouseDown(with event: NSEvent) {
@@ -199,7 +99,7 @@ final class UCodeKeyView: NSView {
     }
 
     override func insertNewline(_ sender: Any?) {
-        onSubmit()
+        if code.count == length { onComplete(code) }
     }
 
     /// 别的编辑命令（方向键、Esc……）不处理也不响铃；Tab 照常走焦点链。
@@ -230,10 +130,78 @@ final class UCodeKeyView: NSView {
         set(CodeFieldInput.pasting(text, over: code, length: length))
     }
 
+    /// 清掉输入（核对没过），不回调。
+    func clear() { show("") }
+
     private func set(_ value: String) {
         guard value != code else { return }
-        code = value
+        show(value)
         onChange(value)
+        if value.count == length { onComplete(value) }
+    }
+
+    private func show(_ value: String) {
+        code = value
+        setAccessibilityValue(CodeFieldInput.spoken(value))
+        needsDisplay = true
+    }
+
+    // MARK: - 画
+
+    override var isFlipped: Bool { true }
+    override var intrinsicContentSize: NSSize { NSSize(width: NSView.noIntrinsicMetric, height: Self.cell.height + 6) }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        needsDisplay = true
+    }
+
+    /// 码不对时左右晃三个来回。
+    func shake() {
+        wantsLayer = true
+        let animation = CAKeyframeAnimation(keyPath: "transform.translation.x")
+        animation.values = (0...24).map { 6 * sin(Double($0) / 24 * .pi * 6) }
+        animation.duration = 0.36
+        layer?.add(animation, forKey: "shake")
+    }
+
+    /// 各格从左到右排，整组居中。
+    private var cells: [NSRect] {
+        var x: CGFloat = 0
+        let frames = (0..<length).map { index in
+            if index > 0 { x += index % Self.groupSize == 0 ? Self.groupSpacing : Self.spacing }
+            defer { x += Self.cell.width }
+            return NSRect(origin: NSPoint(x: x, y: 3), size: Self.cell)
+        }
+        return frames.map { $0.offsetBy(dx: ((bounds.width - x) / 2).rounded(), dy: 0) }
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let digits = Array(code)
+        for (index, frame) in cells.enumerated() {
+            // 当前位 = 下一个要输入的位；输满后是最后一位。
+            let isCurrent = isFocused && index == min(digits.count, length - 1), radius = UD.Radius.md
+            if isError || isCurrent {
+                let ring = NSBezierPath(roundedRect: frame.insetBy(dx: -1.5, dy: -1.5), xRadius: radius + 1.5, yRadius: radius + 1.5)
+                ring.lineWidth = 3
+                (isError ? UDNSColor.danger.withAlphaComponent(0.12) : UDNSColor.accentInk.withAlphaComponent(0.13)).setStroke()
+                ring.stroke()
+            }
+            NSColor(UD.inputBg).setFill()
+            NSBezierPath(roundedRect: frame, xRadius: radius, yRadius: radius).fill()
+            (isError ? UDNSColor.danger : isCurrent ? UDNSColor.accentLine : UDNSColor.border).setStroke()
+            NSBezierPath(roundedRect: frame.insetBy(dx: 0.5, dy: 0.5), xRadius: radius - 0.5, yRadius: radius - 0.5).stroke()
+            if index < digits.count {
+                let text = NSAttributedString(string: String(digits[index]), attributes: [
+                    .font: NSFont.monospacedSystemFont(ofSize: 22, weight: .semibold), .foregroundColor: UDNSColor.text,
+                ])
+                let size = text.size()
+                text.draw(at: NSPoint(x: frame.midX - size.width / 2, y: frame.midY - size.height / 2))
+            } else if isCurrent {
+                UDNSColor.accentInk.setFill()
+                NSBezierPath(roundedRect: NSRect(x: frame.midX - 1, y: frame.midY - 11, width: 2, height: 22), xRadius: 1, yRadius: 1).fill()
+            }
+        }
     }
 }
 #endif

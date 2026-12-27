@@ -1,5 +1,4 @@
 import AppKit
-import SwiftUI
 import UDesignKit
 
 /// 看一台 Mac 的系统指标：没连着就连上（和窗口共用一条连接），断了接着重连，任务取消就放手。
@@ -43,140 +42,125 @@ final class RemoteSystemMonitor {
 }
 
 /// 「我的 Mac」详情里的系统监控。窗口看得见才连着收；最小化、被完全盖住、锁屏时放手。
-struct RemoteSystemStatsSection: View {
-    let mac: RemoteMacDirectory.Mac
+final class RemoteSystemStatsSection: SettingsSectionView {
+    private let mac: RemoteMacDirectory.Mac
+    private let directory: RemoteMacDirectory
+    private let monitor = RemoteSystemMonitor()
+    private var running: Task<Void, Never>?
 
-    @Environment(RemoteMacDirectory.self) private var directory
-    @State private var monitor = RemoteSystemMonitor()
-    @State private var windowVisible = true
-
-    private struct Session: Hashable {
-        /// 重新配对后公钥变了，目录会换一个客户端：跟着换。
-        let key: Data?
-        let visible: Bool
-    }
-
-    var body: some View {
+    init(mac: RemoteMacDirectory.Mac, directory: RemoteMacDirectory) {
+        self.mac = mac
+        self.directory = directory
+        super.init()
         // 刚打开、还没接上时先用这台 Mac 上次的数。
-        RemoteSystemStatsView(feed: monitor.feed ?? directory.existingClient(macID: mac.id)?.systemStats,
-                              failure: monitor.failure, macNeedsUpdate: monitor.macNeedsUpdate)
-            .background(WindowVisibilityReader { windowVisible = $0 })
-            .task(id: Session(key: mac.publicKey, visible: windowVisible)) {
-                if windowVisible { await monitor.run(mac, directory: directory) }
-            }
+        fill(with: RemoteSystemStatsView(feed: { [monitor] in monitor.feed ?? directory.existingClient(macID: mac.id)?.systemStats },
+                                         problem: { [monitor] in
+                                             monitor.macNeedsUpdate ? String(localized: "请将那台 Mac 上的 uTerm 更新到最新版。") : monitor.failure
+                                         }))
     }
-}
 
-/// 所在窗口看不看得见变了就回调。
-private struct WindowVisibilityReader: NSViewRepresentable {
-    let onChange: @MainActor (Bool) -> Void
+    deinit { running?.cancel() }
 
-    func makeNSView(context: Context) -> Probe { Probe() }
-    func updateNSView(_ view: Probe, context: Context) { view.onChange = onChange }
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        super.viewWillMove(toWindow: newWindow)
+        let center = NotificationCenter.default
+        center.removeObserver(self, name: NSWindow.didChangeOcclusionStateNotification, object: nil)
+        if let newWindow { center.addObserver(self, selector: #selector(visibilityChanged), name: NSWindow.didChangeOcclusionStateNotification, object: newWindow) }
+    }
 
-    final class Probe: NSView {
-        var onChange: (@MainActor (Bool) -> Void)?
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        run(window != nil)
+    }
 
-        override func viewWillMove(toWindow newWindow: NSWindow?) {
-            super.viewWillMove(toWindow: newWindow)
-            let center = NotificationCenter.default
-            center.removeObserver(self)
-            guard let newWindow else { return }
-            center.addObserver(self, selector: #selector(occlusionChanged),
-                               name: NSWindow.didChangeOcclusionStateNotification, object: newWindow)
-        }
+    @objc private func visibilityChanged() { run(window?.occlusionState.contains(.visible) == true) }
 
-        @objc private func occlusionChanged() {
-            onChange?(window?.occlusionState.contains(.visible) == true)
-        }
+    private func run(_ isVisible: Bool) {
+        guard isVisible != (running != nil) else { return }
+        running?.cancel()
+        running = isVisible ? Task { [monitor, mac, directory] in await monitor.run(mac, directory: directory) } : nil
     }
 }
 
 /// CPU、内存、磁盘、网络四行。
-struct RemoteSystemStatsView: View {
-    let feed: RemoteSystemStatsFeed?
-    var failure: String?
-    var macNeedsUpdate = false
+final class RemoteSystemStatsView: SettingsSectionView {
+    /// - Parameter problem: 收不到时的原因，有它就不摆数字。
+    init(feed: @escaping () -> RemoteSystemStatsFeed?, problem: @escaping () -> String? = { nil }) {
+        super.init()
+        let title = UDLabel(String(localized: "系统监控"), style: .label, color: UDNSColor.text3, lines: 1, yieldsWidth: true)
+        title.markAsHeading()
+        let uptime = UDLabel(style: .label, color: UDNSColor.text3, lines: 1)
+        let note = UDLabel(style: .note, color: UDNSColor.text2, yieldsWidth: true)
+        let history = SparklineView(color: UDNSColor.accentInk, capacity: RemoteSystemStats.historyLimit).pinned(height: 32)
+        let memoryBar = UDLinearBarView(height: 4), diskBar = UDLinearBarView(height: 4)
+        for bar in [memoryBar, diskBar] { bar.setAccessibilityElement(false) }
+        let cpu = Metric("CPU", UDDialogStack.group([history, FillView.hairline()], spacing: 0))
+        let memory = Metric(String(localized: "内存", comment: "系统监控"), memoryBar), disk = Metric(String(localized: "磁盘", comment: "系统监控"), diskBar)
+        let received = Rate("arrow.down", String(localized: "下载")), sent = Rate("arrow.up", String(localized: "上传"))
+        let network = UDDialogStack.row([UDLabel(String(localized: "网络"), style: .note, color: UDNSColor.text2, lines: 1), UDDialogStack.spacer(), received, sent], spacing: 12)
+        let metrics = UDDialogStack.group([cpu, memory, disk, network], spacing: 12)
+        fill(with: UDDialogStack.group([UDDialogStack.row([title, uptime], spacing: 6), note, metrics], spacing: 12))
 
-    var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 6) {
-                Text("系统监控").tracking(0.5).accessibilityAddTraits(.isHeader)
-                Spacer(minLength: 0)
-                if let stats = feed?.latest {
-                    Text("已运行 \(UTermFormat.uptime(seconds: stats.uptime))", comment: "系统监控：开机到现在多久，如「2d 22h」")
-                }
-            }
-            .font(.system(size: 10.5))
-            .foregroundStyle(UD.text3)
-            if macNeedsUpdate {
-                note(String(localized: "请将那台 Mac 上的 uTerm 更新到最新版。"))
-            } else if let failure {
-                note(failure)
-            } else {
-                metrics(feed?.latest)
-            }
+        // 还没收到时照样摆出各行、值写「—」，数据来了不跳版。
+        observe {
+            let feed = feed(), stats = feed?.latest, problem = problem()
+            uptime.text = stats.map { String(localized: "已运行 \(UTermFormat.uptime(seconds: $0.uptime))", comment: "系统监控：开机到现在多久，如「2d 22h」") } ?? ""
+            FormParts.show(problem, in: note)
+            metrics.isHidden = problem != nil
+            history.samples = feed?.cpuHistory ?? []
+            cpu.show(stats.map(Self.cpuDetail), stats?.cpu)
+            memory.show(stats.flatMap(Self.memoryDetail), stats?.memoryFraction)
+            disk.show(stats.flatMap(Self.diskDetail), stats?.diskUsedFraction)
+            memoryBar.progress = stats?.memoryFraction ?? 0
+            diskBar.progress = stats?.diskUsedFraction ?? 0
+            received.show(stats?.received)
+            sent.show(stats?.sent)
         }
     }
 
-    private func note(_ text: String) -> some View {
-        Text(text)
-            .font(.system(size: 12))
-            .foregroundStyle(UD.text3)
-            .lineSpacing(3)
-            .fixedSize(horizontal: false, vertical: true)
-    }
+    private final class Metric: NSView {
+        private let title: String
+        private let detail = UDLabel(style: .metric, color: UDNSColor.text3, lines: 1, yieldsWidth: true)
+        private let value = UDLabel(style: .metric, lines: 1)
 
-    /// 还没收到时照样摆出各行、值写「—」，数据来了不跳版。
-    @ViewBuilder
-    private func metrics(_ stats: RemoteSystemStats?) -> some View {
-        row("CPU", detail: stats.map(Self.cpuDetail), fraction: stats?.cpu) {
-            Sparkline(samples: feed?.cpuHistory ?? [], color: UD.accentInk, capacity: RemoteSystemStats.historyLimit)
-                .frame(height: 32)
-                .overlay(alignment: .bottom) { Rectangle().fill(UD.border).frame(height: 1) }
-                .accessibilityHidden(true)
+        init(_ title: String, _ mark: NSView) {
+            self.title = title
+            super.init(frame: .zero)
+            let label = UDLabel(title, style: .note, color: UDNSColor.text2, lines: 1)
+            label.setContentHuggingPriority(.required, for: .horizontal)
+            fill(with: UDDialogStack.group([UDDialogStack.row([label, detail, value], spacing: 8), mark], spacing: 6))
+            setAccessibilityElement(true)
+            setAccessibilityRole(.staticText)
         }
-        row(String(localized: "内存", comment: "系统监控"), detail: stats.flatMap(Self.memoryDetail),
-            fraction: stats?.memoryFraction) { bar(stats?.memoryFraction) }
-        row(String(localized: "磁盘", comment: "系统监控"), detail: stats.flatMap(Self.diskDetail),
-            fraction: stats?.diskUsedFraction) { bar(stats?.diskUsedFraction) }
-        HStack(spacing: 12) {
-            Text("网络").foregroundStyle(UD.text2)
-            Spacer(minLength: 0)
-            rate("arrow.down", String(localized: "下载"), stats?.received)
-            rate("arrow.up", String(localized: "上传"), stats?.sent)
-        }
-        .font(.system(size: 12))
-    }
 
-    private func row(_ label: String, detail: String?, fraction: Double?, @ViewBuilder mark: () -> some View) -> some View {
-        VStack(spacing: 6) {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text(label).foregroundStyle(UD.text2)
-                Text(detail ?? "").font(.system(size: 11)).foregroundStyle(UD.text3).lineLimit(1)
-                Spacer(minLength: 0)
-                Text(fraction.map { UFormat.percent($0) } ?? UFormat.placeholder).foregroundStyle(UD.text)
-            }
-            .font(.system(size: 12))
-            .monospacedDigit()
-            .accessibilityElement(children: .combine)
-            mark()
+        @available(*, unavailable)
+        required init?(coder: NSCoder) { fatalError() }
+
+        func show(_ detail: String?, _ fraction: Double?) {
+            self.detail.text = detail ?? ""
+            value.text = fraction.map { UFormat.percent($0) } ?? UFormat.placeholder
+            setAccessibilityLabel([title, detail ?? "", value.text].filter { !$0.isEmpty }.joined(separator: " "))
         }
     }
 
-    private func bar(_ fraction: Double?) -> some View {
-        UDLinearBar(progress: fraction ?? 0, color: UD.accentInk, height: 4).accessibilityHidden(true)
-    }
+    private final class Rate: NSView {
+        private let value = UDLabel(style: .metric, lines: 1)
 
-    private func rate(_ symbol: String, _ label: String, _ bytesPerSecond: Double?) -> some View {
-        let value = bytesPerSecond.map { UFormat.bytes(Int64(min(max($0, 0), 1e15))) + "/s" } ?? UFormat.placeholder
-        return HStack(spacing: 4) {
-            Image(systemName: symbol).font(.system(size: 9, weight: .semibold)).foregroundStyle(UD.text3)
-            Text(value).monospacedDigit().foregroundStyle(UD.text)
+        init(_ symbol: String, _ title: String) {
+            super.init(frame: .zero)
+            fill(with: UDDialogStack.row([UDSymbolView(symbol, size: 9, weight: .semibold, color: UDNSColor.text3), value], spacing: 4))
+            setAccessibilityElement(true)
+            setAccessibilityRole(.staticText)
+            setAccessibilityLabel(title)
         }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(label)
-        .accessibilityValue(value)
+
+        @available(*, unavailable)
+        required init?(coder: NSCoder) { fatalError() }
+
+        func show(_ bytesPerSecond: Double?) {
+            value.text = bytesPerSecond.map { UFormat.bytes(Int64(min(max($0, 0), 1e15))) + "/s" } ?? UFormat.placeholder
+            setAccessibilityValue(value.text)
+        }
     }
 
     private static func cpuDetail(_ stats: RemoteSystemStats) -> String {

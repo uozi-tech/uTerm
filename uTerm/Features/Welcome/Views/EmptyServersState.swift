@@ -1,103 +1,91 @@
-import UDesignKit
-// uTerm/Views/EmptyServersState.swift
+import AppKit
 import SwiftUI
+import UDesignKit
 
-/// 还没有任何服务器时的空态（设计稿 Variant A · EmptyA）。
-///
-/// 居中构图：朦胧径向点阵 + 品牌微光打底 → ULogo（84）→「uTerm」字标（细体，
-/// 「Term」用品牌蓝）→ 等宽提示 `~ ssh user@host` + 静态光标 → 品牌蓝「新建主机」
-/// 主按钮（⌘N 提示）→ 拖拽导入软提示。
-struct EmptyServersState: View {
-    let onNewServer: () -> Void
-    @Environment(\.openWindow) private var openWindow
-
-    var body: some View {
-        ZStack {
-            WelcomeDotGrid()
-
-            VStack(spacing: 0) {
-                ULogo(size: 84)
-
-                wordmark.padding(.top, 18)
-                tagline.padding(.top, 10)
-
-                UDButton(title: String(localized: "新建主机"), systemImage: "plus", action: onNewServer)
-                    .padding(.top, 36)
-
-                importHint.padding(.top, 18)
-            }
-            // 放 background 里不参与布局：直接放进 ZStack 时，460 高的光晕会把空态撑得比窗口还高，
-            // 整个窗口的内容上下溢出，标题栏被顶出窗口上沿。
-            .background {
-                Circle()
-                    .fill(RadialGradient(
-                        colors: [UD.accentInk.opacity(0.10), .clear],
-                        center: .center, startRadius: 0, endRadius: 230))
-                    .frame(width: 460, height: 460)
-                    .blur(radius: 20)
-                    .allowsHitTesting(false)
-            }
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .clipped()
-        .background(UD.panel)
+/// 还没有任何主机时的空态：点阵与微光打底，标志、字标、提示符、「新建主机」和导入入口居中。
+final class EmptyServersState: NSView {
+    init(onNewServer: @escaping () -> Void) {
+        super.init(frame: .zero)
+        fill(with: Backdrop())
+        let logo = NSHostingView(rootView: ULogo(size: 84))
+        let newHost = UDButtonView(String(localized: "新建主机"), systemImage: "plus", onPress: onNewServer)
+        let hint = ImportHint()
+        let stack = NSStackView(views: [logo, Self.wordmark(), Self.prompt(), newHost, hint])
+        stack.orientation = .vertical
+        stack.spacing = 18
+        stack.setCustomSpacing(10, after: stack.arrangedSubviews[1])
+        stack.setCustomSpacing(36, after: stack.arrangedSubviews[2])
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.centerXAnchor.constraint(equalTo: centerXAnchor), stack.centerYAnchor.constraint(equalTo: centerYAnchor),
+            stack.widthAnchor.constraint(lessThanOrEqualTo: widthAnchor, constant: -48),
+            stack.heightAnchor.constraint(lessThanOrEqualTo: heightAnchor),
+        ])
     }
 
-    // MARK: pieces
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
 
-    private var wordmark: some View {
-        Text("u\(Text("Term").foregroundStyle(UD.accentInk))")
-            .font(.system(size: 36, weight: .thin))
-            .foregroundStyle(UD.text)
-            .tracking(-1.2)
+    private static func wordmark() -> NSView {
+        let font = NSFont.systemFont(ofSize: 36, weight: .thin)
+        let text = NSMutableAttributedString(string: "u", attributes: [.font: font, .foregroundColor: UDNSColor.text, .kern: -1.2])
+        text.append(NSAttributedString(string: "Term", attributes: [.font: font, .foregroundColor: UDNSColor.accentInk, .kern: -1.2]))
+        return NSTextField(labelWithAttributedString: text)
     }
 
-    private var tagline: some View {
-        HStack(spacing: 4) {
-            Text("~ \(Text("ssh").foregroundStyle(UD.text2)) user@host")
-                .font(.system(size: 13, design: .monospaced))
-                .foregroundStyle(UD.text3)
-            Rectangle()
-                .fill(UD.accentInk)
-                .frame(width: 6, height: 13)
+    /// `~ ssh user@host` 加一个静止的光标。
+    private static func prompt() -> NSView {
+        let font = NSFont.monospacedSystemFont(ofSize: 13, weight: .regular)
+        let text = NSMutableAttributedString(string: "~ ssh user@host", attributes: [.font: font, .foregroundColor: UDNSColor.text3])
+        text.addAttribute(.foregroundColor, value: UDNSColor.text2, range: NSRange(location: 2, length: 3))
+        let row = UDDialogStack.row([NSTextField(labelWithAttributedString: text), FillView(UDNSColor.accentInk).pinned(width: 6, height: 13)], spacing: 4)
+        // 终端里的一行，从右到左的界面语言下也从左往右排。
+        row.userInterfaceLayoutDirection = .leftToRight
+        return row
+    }
+
+    private final class ImportHint: HoverRow {
+        init() {
+            let path = "~/.ssh/config"
+            let sentence = String(localized: "或拖拽 \(path) 到此处导入")
+            super.init(sentence) { AppWindowOpener()(id: "import") }
+            let text = NSMutableAttributedString(string: sentence, attributes: UDTextStyle.note.attributes(color: UDNSColor.text3))
+            text.addAttribute(.font, value: NSFont.monospacedSystemFont(ofSize: 12, weight: .regular), range: (sentence as NSString).range(of: path))
+            let label = NSTextField(labelWithAttributedString: text)
+            label.setAccessibilityElement(false)
+            fill(with: label, insets: NSEdgeInsets(top: 3, left: 8, bottom: 3, right: 8))
         }
     }
 
-    private var importHint: some View {
-        Button {
-            openWindow(id: "import")
-        } label: {
-            Text("或拖拽 \(Text("~/.ssh/config").font(.system(size: 11.5, design: .monospaced)).foregroundStyle(UD.text3)) 到此处导入")
-                .font(.system(size: 11.5))
-                .foregroundStyle(UD.text3.opacity(0.8))
-        }
-        .buttonStyle(.udPlain)
-    }
-}
+    /// 点阵按 22pt 一格铺、向外淡出，中间一团强调色微光。
+    private final class Backdrop: NSView {
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
-/// 朦胧径向点阵背景：1.5pt 圆点按 22pt 网格平铺，向边缘径向淡出。
-/// 用 `Color.primary` 透明叠加，浅深自适应（深色下白点、浅色下黑点）。
-private struct WelcomeDotGrid: View {
-    var body: some View {
-        Canvas { context, size in
-            let spacing: CGFloat = 22
-            let diameter: CGFloat = 1.5
-            var y: CGFloat = spacing / 2
-            while y < size.height {
-                var x: CGFloat = spacing / 2
-                while x < size.width {
-                    let rect = CGRect(x: x, y: y, width: diameter, height: diameter)
-                    context.fill(Path(ellipseIn: rect), with: .color(Color.primary.opacity(0.045)))
-                    x += spacing
+        override func viewDidChangeEffectiveAppearance() {
+            super.viewDidChangeEffectiveAppearance()
+            needsDisplay = true
+        }
+
+        override func setFrameSize(_ size: NSSize) {
+            super.setFrameSize(size)
+            needsDisplay = true
+        }
+
+        override func draw(_ dirtyRect: NSRect) {
+            let center = NSPoint(x: bounds.midX, y: bounds.midY)
+            NSGradient(starting: UDNSColor.accentInk.withAlphaComponent(0.10), ending: UDNSColor.accentInk.withAlphaComponent(0))?
+                .draw(fromCenter: center, radius: 0, toCenter: center, radius: 240, options: [])
+            let step: CGFloat = 22, side: CGFloat = 1.5, reach: CGFloat = 320
+            for y in stride(from: step / 2, to: bounds.height, by: step) where abs(y - center.y) < reach {
+                for x in stride(from: step / 2, to: bounds.width, by: step) {
+                    let distance = hypot(x - center.x, y - center.y)
+                    guard distance < reach else { continue }
+                    let fade = distance < reach / 2 ? 1 : 2 - distance / (reach / 2)
+                    NSColor.labelColor.withAlphaComponent(0.05 * fade).setFill()
+                    NSBezierPath(ovalIn: NSRect(x: x, y: y, width: side, height: side)).fill()
                 }
-                y += spacing
             }
         }
-        .mask(
-            RadialGradient(
-                colors: [.black, .black.opacity(0.85), .clear],
-                center: .center, startRadius: 20, endRadius: 320)
-        )
-        .allowsHitTesting(false)
     }
 }

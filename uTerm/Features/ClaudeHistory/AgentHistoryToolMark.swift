@@ -66,6 +66,16 @@ private enum AgentHistoryToolBadgeCache {
     }
 }
 
+#if os(macOS)
+extension AgentHistoryToolMark {
+    /// AppKit 里直接画的那一份。
+    @MainActor
+    static func image(_ tool: AgentHistoryTool, size: CGFloat) -> NSImage? {
+        AgentHistoryToolBadgeCache.image(for: tool, size: size).map { NSImage(cgImage: $0, size: NSSize(width: size, height: size)) }
+    }
+}
+#endif
+
 /// 工具标记画出来的样子（`AgentHistoryToolMark`）。
 struct AgentHistoryToolBadge: View {
     let tool: AgentHistoryTool

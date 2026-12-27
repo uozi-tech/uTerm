@@ -1,8 +1,7 @@
-import UAppKitBridge
-import UDesignKit
-// uTerm/Views/WelcomeSidebar.swift
-import SwiftUI
+import AppKit
 import SwiftData
+import SwiftUI
+import UDesignKit
 import UniformTypeIdentifiers
 
 nonisolated struct WelcomeSidebarBuiltInRow: Equatable {
@@ -35,151 +34,6 @@ nonisolated enum WelcomeSidebarLayout {
     }
 }
 
-private struct SidebarProfileDropModifier: ViewModifier {
-    let target: WelcomeSidebarProfileDropTarget?
-    @Binding var draggingProfileID: UUID?
-    let onDropProfileToGroup: (_ profileID: UUID, _ groupName: String?) -> Void
-
-    @State private var isTargeted = false
-
-    @ViewBuilder
-    func body(content: Content) -> some View {
-        if let target {
-            content
-                .appKitDrop(of: [.utermWelcomeHost], isTargeted: $isTargeted) { providers in
-                    guard let profileID = draggingProfileID else { return false }
-                    draggingProfileID = nil
-                    // 载荷里的主机是此刻在拖的那台才移（上一次取消的拖动留下的 ID 不算）。
-                    WelcomeDragPayload.confirmHost(profileID, in: providers) {
-                        onDropProfileToGroup(profileID, target.groupName)
-                    }
-                    return true
-                }
-                .overlay {
-                    if isTargeted {
-                        RoundedRectangle(cornerRadius: 6)
-                            .strokeBorder(UD.accentLine, lineWidth: 1)
-                            .padding(.horizontal, 8)
-                            .allowsHitTesting(false)
-                    }
-                }
-        } else {
-            content
-        }
-    }
-}
-
-private struct WelcomeSidebarGroupDragModifier: ViewModifier {
-    let enabled: Bool
-    let groupID: PersistentIdentifier
-    let profileDropTarget: WelcomeSidebarProfileDropTarget?
-    @Binding var draggingGroupID: PersistentIdentifier?
-    @Binding var draggingProfileID: UUID?
-    let onMoveGroup: (PersistentIdentifier, PersistentIdentifier) -> Void
-    let onDropProfileToGroup: (_ profileID: UUID, _ groupName: String?) -> Void
-
-    @State private var isProfileTargeted = false
-
-    @ViewBuilder
-    func body(content: Content) -> some View {
-        let dropTarget = content
-            .appKitDrop(of: [.utermWelcomeHost, .utermWelcomeGroup], delegate: WelcomeSidebarGroupDropDelegate(
-                targetID: groupID,
-                profileDropTarget: profileDropTarget,
-                draggingGroupID: $draggingGroupID,
-                draggingProfileID: $draggingProfileID,
-                isProfileTargeted: $isProfileTargeted,
-                onMoveGroup: onMoveGroup,
-                onDropProfileToGroup: onDropProfileToGroup
-            ))
-            .overlay {
-                if isProfileTargeted {
-                    RoundedRectangle(cornerRadius: 6)
-                        .strokeBorder(UD.accentLine, lineWidth: 1)
-                        .padding(.horizontal, 8)
-                        .allowsHitTesting(false)
-                }
-            }
-
-        // 不能排序时不挂拖拽：挂着的话拖得起来（只是交空数据），看着像能拖。
-        if enabled {
-            dropTarget.onDrag {
-                draggingGroupID = groupID
-                // 上一次拖主机若被取消，它的 ID 还留着（见 `WelcomeSidebar` 里的说明）。
-                draggingProfileID = nil
-                return WelcomeDragPayload.groupProvider()
-            }
-        } else {
-            dropTarget
-        }
-    }
-}
-
-private struct WelcomeSidebarGroupDropDelegate: AppKitDropDelegate {
-    let targetID: PersistentIdentifier
-    let profileDropTarget: WelcomeSidebarProfileDropTarget?
-    @Binding var draggingGroupID: PersistentIdentifier?
-    @Binding var draggingProfileID: UUID?
-    @Binding var isProfileTargeted: Bool
-    let onMoveGroup: (PersistentIdentifier, PersistentIdentifier) -> Void
-    let onDropProfileToGroup: (_ profileID: UUID, _ groupName: String?) -> Void
-
-    /// 按载荷类型分拖主机 / 拖分组，类型和留着的 ID 对不上不接（见 `WelcomeDragPayload.kind`）。
-    private func kind(_ info: AppKitDropInfo) -> WelcomeDragPayload.Kind? {
-        WelcomeDragPayload.kind(conforms: info.hasItemsConforming(to:),
-                                draggingHost: draggingProfileID != nil, draggingGroup: draggingGroupID != nil)
-    }
-
-    func validateDrop(info: AppKitDropInfo) -> Bool {
-        switch kind(info) {
-        case .host: profileDropTarget != nil
-        case .group: true
-        case nil: false
-        }
-    }
-
-    func dropEntered(info: AppKitDropInfo) {
-        switch kind(info) {
-        case .host:
-            if profileDropTarget != nil { isProfileTargeted = true }
-        case .group:
-            guard let from = draggingGroupID, from != targetID else { return }
-            onMoveGroup(from, targetID)
-        case nil:
-            break
-        }
-    }
-
-    func dropExited(info: AppKitDropInfo) {
-        isProfileTargeted = false
-    }
-
-    func dropUpdated(info: AppKitDropInfo) -> NSDragOperation? {
-        .move
-    }
-
-    func performDrop(info: AppKitDropInfo) -> Bool {
-        let kind = kind(info)
-        let profileID = draggingProfileID
-        draggingGroupID = nil
-        draggingProfileID = nil
-        isProfileTargeted = false
-        switch kind {
-        case .host:
-            guard let profileID, let profileDropTarget else { return false }
-            // 载荷里的主机是此刻在拖的那台才移。
-            WelcomeDragPayload.confirmHost(profileID, in: info.itemProviders(for: [.utermWelcomeHost])) {
-                onDropProfileToGroup(profileID, profileDropTarget.groupName)
-            }
-            return true
-        case .group:
-            return true
-        case nil:
-            return false
-        }
-    }
-}
-
 nonisolated struct WelcomeSidebarProfileDropTarget: Equatable {
     let section: NavSection
     let groupName: String?
@@ -198,305 +52,243 @@ nonisolated struct WelcomeSidebarProfileDropTarget: Equatable {
     }
 }
 
-struct WelcomeSidebar: View {
-    let profiles: [ServerProfile]
-    /// 计数要读的主机字段。欢迎页和主机列表共用同一份；单独挂侧栏时自己建一份。
-    var index = HostSearchIndex()
-    @Binding var filter: ServerFilter
-    @Binding var pane: WelcomePane
-    @Binding var draggingProfileID: UUID?
-    /// 命令面板是否打开。开着时停用侧栏 ⌘1…9 / ⌥↑↓，与 WelcomeView 的列表监听一致——
-    /// 面板打开期间由它独占键盘导航（见 `WelcomeView.handleListKey` 的 palette 守卫）。
-    var paletteActive = false
-    let onDropProfileToGroup: (_ profileID: UUID, _ groupName: String?) -> Void
-    @Query private var groups: [ServerGroup]
-    @Query private var quickCommands: [QuickCommand]
-    @Query private var vpnProfiles: [VPNProfile]
-    private var vpnCount: Int { vpnProfiles.count }
-    /// 有 VPN 才在侧栏出现；正开着 VPN 页（刚删光）时留着，免得当场消失。
-    private var showsVPNs: Bool { vpnCount > 0 || pane == .vpns }
-    @Environment(\.modelContext) private var modelContext
-    @Environment(\.openWindow) private var openWindow
-    /// 预览与截图用例里没有注入时不显示数量。
-    @Environment(ProviderDirectory.self) private var providers: ProviderDirectory?
-    private var providerTargetCount: Int? {
-        let count = providers?.sections.reduce(0) { $0 + $1.rows.count } ?? 0
-        return count > 0 ? count : nil
-    }
-    @State private var draggingGroupID: PersistentIdentifier?
-
-    private var sortedGroups: [ServerGroup] {
-        GroupStore.sortedForSidebar(groups)
+/// 欢迎窗口的侧栏：主机的几种视图与分组，快捷命令、「我的 Mac」、Provider、VPN。
+///
+/// 主机可以拖到分组或「未分组」上；分组之间拖着排序，经过哪行就立刻换到哪行。⌘1…⌘9、⌥↑↓ 在 `WelcomeModel.handleKey`。
+final class WelcomeSidebar: SettingsSectionView, NSDraggingSource {
+    enum Item: Equatable {
+        case header(String, managesGroups: Bool)
+        case row(Row)
     }
 
-    private var store: GroupStore {
-        GroupStore(context: modelContext)
+    struct Row: Equatable {
+        let target: WelcomeNavTarget
+        let symbol: String
+        let title: String
+        var color: NSColor?
+        var count: Int?
+        var hint: String?
+        var isSelected = false
+        /// 搜索时没有命中的一项：半透明，点不动。
+        var isDimmed = false
+        var group: PersistentIdentifier?
+
+        var dropTarget: WelcomeSidebarProfileDropTarget? {
+            if case .section(let section) = target { WelcomeSidebarProfileDropTarget(section: section) } else { nil }
+        }
     }
 
-    var body: some View {
-        // `sortedGroups` 一次 body 只求一次值（改前 `navEntries` 与下面的
-        // `ForEach` 各求一次，等于每次击键 / 每按一次 ↑↓ 都多排一遍序）。
-        let sortedGroups = self.sortedGroups
-        // 这一行的成本模型见 `ServerFilter.counts` 的注释：改前它一行就要 50ms
-        // （2000 台 / 60 组），而 body 每次击键与每按一次 ↑↓ 都重跑。
-        let counts = ServerFilter.counts(in: index.entries(for: profiles), query: filter.query)
-        let pinnedCount = counts[.pinned] ?? 0
-        let recentCount = counts[.recent] ?? 0
-        let totalCount = counts[.allHosts] ?? 0
-        let ungroupedCount = counts[.ungrouped] ?? 0
-        let showViewSection = WelcomeSidebarLayout.showsViewSection(
-            pinnedCount: pinnedCount,
-            recentCount: recentCount
-        )
-        let showGroupSection = WelcomeSidebarLayout.showsGroupSection(
-            totalCount: totalCount,
-            groupCount: groups.count,
-            ungroupedCount: ungroupedCount
-        )
-        let groupBuiltIns = WelcomeSidebarLayout.groupBuiltInRows(ungroupedCount: ungroupedCount)
-        // ⌘1…⌘9 / ⌥↑↓ 的条目顺序，必须与下面的渲染顺序逐项对齐。
-        let navEntries = WelcomeSidebarNav.entries(
-            pinnedCount: pinnedCount,
-            recentCount: recentCount,
-            showsGroupSection: showGroupSection,
-            groupNames: sortedGroups.map(\.name),
-            ungroupedCount: ungroupedCount,
-            showsVPNs: showsVPNs
-        )
-        ScrollView {
-            VStack(alignment: .leading, spacing: 1) {
-                if showViewSection {
-                    UDSidebarSectionHeader(String(localized: "视图", comment: "侧栏分区标题"))
-                        .accessibilityAddTraits(.isHeader)
-                }
-                if pinnedCount > 0 {
-                    navRow(.pinned, icon: "star.fill", title: String(localized: "sidebar.pinned", defaultValue: "置顶", comment: "侧栏：置顶的主机（列表名，不是动作）"), counts: counts, entries: navEntries)
-                }
-                if recentCount > 0 {
-                    navRow(.recent, icon: "clock", title: String(localized: "最近", comment: "侧栏：最近连接的主机"), counts: counts, entries: navEntries)
-                }
-                if showGroupSection {
-                    HStack(spacing: 0) {
-                        UDSidebarSectionHeader(String(localized: "分组"))
-                            .accessibilityAddTraits(.isHeader)
-                        Spacer()
-                        Button { openWindow(id: "groups") } label: {
-                            // 图标色交给 iconButtonHover（静息 text2、悬停 text + 灰底），这里不设。
-                            Image(systemName: "slider.horizontal.3")
-                                .font(.system(size: 11))
-                                .frame(width: 20, height: 20)
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.udPlain)
-                        .iconButtonHover(cornerRadius: 5)
-                        // 20pt 命中框比图标宽约 4pt：外边距相应减 4，图标位置不变。
-                        .padding(.trailing, 10)
-                        .accessibilityLabel("管理分组")
-                        .help("管理分组")
-                    }
-                    .padding(.top, showViewSection ? Self.sectionGap : 0)
-                    if let allRow = groupBuiltIns.first(where: { $0.section == .allHosts }) {
-                        navRow(allRow.section, icon: allRow.icon, title: allRow.title,
-                               counts: counts, entries: navEntries)
-                    }
-                }
-                ForEach(sortedGroups, id: \.persistentModelID) { g in
-                    navRow(.group(g.name), icon: "circle.fill", title: g.name,
-                           counts: counts, entries: navEntries, iconColor: g.color)
-                    .modifier(WelcomeSidebarGroupDragModifier(
-                        enabled: !isDimmedGroup(g, counts: counts),
-                        groupID: g.persistentModelID,
-                        profileDropTarget: WelcomeSidebarProfileDropTarget(section: .group(g.name)),
-                        draggingGroupID: $draggingGroupID,
-                        draggingProfileID: $draggingProfileID,
-                        onMoveGroup: moveGroup,
-                        onDropProfileToGroup: onDropProfileToGroup
-                    ))
-                }
-                if let ungroupedRow = groupBuiltIns.first(where: { $0.section == .ungrouped }) {
-                    navRow(ungroupedRow.section,
-                           icon: ungroupedRow.icon,
-                           title: ungroupedRow.title,
-                           counts: counts,
-                           entries: navEntries)
-                        .modifier(SidebarProfileDropModifier(
-                            target: WelcomeSidebarProfileDropTarget(section: .ungrouped),
-                            draggingProfileID: $draggingProfileID,
-                            onDropProfileToGroup: onDropProfileToGroup
-                        ))
-                }
+    private let model: WelcomeModel
+    private let column = UDDialogStack.group([], spacing: 1)
+    private var items: [Item] = []
+    private var draggingGroup: PersistentIdentifier?
 
-                // 动作分组：快捷命令库入口（功能文档 §1 入口；闪电图标 + 数量徽标，始终可见）。
-                UDSidebarSectionHeader(String(localized: "动作", comment: "侧栏分区标题"))
-                    .accessibilityAddTraits(.isHeader)
-                    .padding(.top, (showViewSection || showGroupSection) ? Self.sectionGap : 0)
-                UDSidebarRow(
-                    systemImage: "bolt.fill",
-                    label: String(localized: "快捷命令"),
-                    count: quickCommands.count,
-                    selected: pane == .quickCommands,
-                    action: { pane = .quickCommands },
-                    shortcutHint: WelcomeSidebarNav.shortcutHint(for: .quickCommands, in: navEntries)
-                )
-                .padding(.horizontal, 8)
-                // 去控制别的 Mac：与快捷命令一样在本窗口右侧换成「我的 Mac」面板。
-                // 它是设备入口而不是「动作」，单独一组。
-                UDSidebarSectionHeader(String(localized: "远程控制"))
-                    .accessibilityAddTraits(.isHeader)
-                    .padding(.top, Self.sectionGap)
-                UDSidebarRow(
-                    systemImage: "desktopcomputer",
-                    label: String(localized: "我的 Mac"),
-                    selected: pane == .remoteMacs,
-                    action: { pane = .remoteMacs },
-                    shortcutHint: WelcomeSidebarNav.shortcutHint(for: .remoteMacs, in: navEntries)
-                )
-                .padding(.horizontal, 8)
-                // Provider 给的远程目标：和「我的 Mac」同属远程控制，各占一页。
-                UDSidebarRow(
-                    systemImage: "server.rack",
-                    label: String(localized: "Provider", comment: "设置分组：提供远程目标的服务"),
-                    count: providerTargetCount,
-                    selected: pane == .providers,
-                    action: { pane = .providers },
-                    shortcutHint: WelcomeSidebarNav.shortcutHint(for: .providers, in: navEntries)
-                )
-                .padding(.horizontal, 8)
-                // 前置 VPN：主机经它连（主机表单里选），自己一组，排在最后；还没有 VPN 时不出现。
-                if showsVPNs {
-                    UDSidebarSectionHeader(String(localized: "网络", comment: "侧栏分区标题：前置 VPN"))
-                        .accessibilityAddTraits(.isHeader)
-                        .padding(.top, Self.sectionGap)
-                    UDSidebarRow(
-                        systemImage: "lock.shield",
-                        label: String(localized: "VPN"),
-                        count: vpnCount,
-                        selected: pane == .vpns,
-                        action: { pane = .vpns },
-                        shortcutHint: WelcomeSidebarNav.shortcutHint(for: .vpns, in: navEntries)
-                    )
-                    .padding(.horizontal, 8)
+    init(model: WelcomeModel, providers: ProviderDirectory?) {
+        self.model = model
+        super.init()
+        fill(with: ScrollColumn(column, insets: NSEdgeInsets(top: 6, left: 0, bottom: 14, right: 0)))
+        observe({ Self.items(model, providers: providers) }, apply: { [weak self] in self?.show($0) })
+    }
+
+    // MARK: - 内容
+
+    static func items(_ model: WelcomeModel, providers: ProviderDirectory?) -> [Item] {
+        let counts = ServerFilter.counts(in: model.entries, query: model.filter.query)
+        let targets = model.navTargets(counts: counts)
+        let current = model.currentTarget
+        let groups = Dictionary(model.sortedGroups.map { ($0.name, $0) }, uniquingKeysWith: { first, _ in first })
+
+        func row(_ target: WelcomeNavTarget, _ symbol: String, _ title: String, count: Int? = nil) -> Item {
+            .row(Row(target: target, symbol: symbol, title: title, count: count,
+                     hint: WelcomeSidebarNav.shortcutHint(for: target, in: targets), isSelected: target == current))
+        }
+        func hosts(_ section: NavSection, _ symbol: String, _ title: String, group: ServerGroup? = nil) -> Item {
+            let count = counts[section] ?? 0, target = WelcomeNavTarget.section(section)
+            return .row(Row(target: target, symbol: symbol, title: title, color: group.map { NSColor($0.color) }, count: count,
+                            hint: WelcomeSidebarNav.shortcutHint(for: target, in: targets), isSelected: target == current,
+                            isDimmed: !model.filter.query.isEmpty && count == 0 && section != .allHosts, group: group?.persistentModelID))
+        }
+        /// 每一组的小标题写在它的第一行前面。
+        func header(before target: WelcomeNavTarget) -> Item? {
+            switch target {
+            case .section(.pinned): return .header(String(localized: "视图", comment: "侧栏分区标题"), managesGroups: false)
+            case .section(.recent) where !targets.contains(.section(.pinned)):
+                return .header(String(localized: "视图", comment: "侧栏分区标题"), managesGroups: false)
+            case .section(.allHosts): return .header(String(localized: "分组"), managesGroups: true)
+            case .quickCommands: return .header(String(localized: "动作", comment: "侧栏分区标题"), managesGroups: false)
+            case .remoteMacs: return .header(String(localized: "远程控制"), managesGroups: false)
+            case .vpns: return .header(String(localized: "网络", comment: "侧栏分区标题：前置 VPN"), managesGroups: false)
+            default: return nil
+            }
+        }
+
+        return targets.flatMap { target -> [Item] in
+            let item = switch target {
+            case .section(.pinned):
+                hosts(.pinned, "star.fill", String(localized: "sidebar.pinned", defaultValue: "置顶", comment: "侧栏：置顶的主机（列表名，不是动作）"))
+            case .section(.recent): hosts(.recent, "clock", String(localized: "最近", comment: "侧栏：最近连接的主机"))
+            case .section(.allHosts): hosts(.allHosts, "square.grid.2x2", String(localized: "全部", comment: "侧栏：全部主机"))
+            case .section(.ungrouped): hosts(.ungrouped, "minus.circle", String(localized: "未分组"))
+            case .section(.group(let name)): hosts(.group(name), "circle.fill", name, group: groups[name])
+            case .quickCommands: row(target, "bolt.fill", String(localized: "快捷命令"), count: model.commands.items.count)
+            case .remoteMacs: row(target, "desktopcomputer", String(localized: "我的 Mac"))
+            case .providers:
+                row(target, "server.rack", String(localized: "Provider", comment: "设置分组：提供远程目标的服务"),
+                    count: providers.map { $0.sections.reduce(0) { $0 + $1.rows.count } }.flatMap { $0 > 0 ? $0 : nil })
+            case .vpns: row(target, "lock.shield", String(localized: "VPN"), count: model.vpns.items.count)
+            }
+            return [header(before: target), item].compactMap { $0 }
+        }
+    }
+
+    /// 行数和小标题没变就只改行上的值：拖着分组换位时，正被拖的那一行不能拆掉。
+    private func show(_ items: [Item]) {
+        func shape(_ item: Item) -> String? { if case .header(let title, _) = item { title } else { nil } }
+        if items.map(shape) != self.items.map(shape) {
+            column.arrangedSubviews.forEach { $0.removeFromSuperview() }
+            for item in items {
+                switch item {
+                case .header(let title, let managesGroups): column.addArrangedSubview(header(title, managesGroups: managesGroups, isFirst: column.arrangedSubviews.isEmpty))
+                case .row: column.addArrangedSubview(RowView(self))
                 }
             }
-            // 设计稿 Sidebar：padding 6 0 14 —— 顶部紧贴工具栏，分组靠 16pt 间距 + 小标题。
-            .padding(.top, 6)
-            .padding(.bottom, 14)
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        // 侧栏不铺底色（与整窗同为卡面色），右侧竖线由 WelcomeView 画。
-        // 侧栏快捷键：⌘1…⌘9 直达第 N 项、⌥↑/⌥↓ 顺序切换。隐藏的零尺寸按钮承载 key
-        // equivalent（与命令面板 escHotkey 同款），故输入框聚焦时也能触发、不会被吃成文本。
-        .background {
-            WelcomeSidebarShortcuts(entries: navEntries, current: currentTarget, onSelect: select)
-                .disabled(paletteActive)
-        }
-        // `.onDrag` 没有「拖拽结束」回调：拖到别处或按 Esc 取消的那次只会留下它的 ID。新的一次拖拽开始时
-        // 清掉另一种的残留，否则之后拖分组排序会被当成拖主机，把上次那台主机悄悄移进目标分组。
-        .onChange(of: draggingProfileID) { _, profile in
-            if profile != nil { draggingGroupID = nil }
-        }
+        self.items = items
+        for case (.row(let row), let view as RowView) in zip(items, column.arrangedSubviews) { view.show(row) }
     }
 
-    /// 侧栏分组之间的间距（设计稿 `SidebarSection` marginBottom 16）。
-    private static let sectionGap: CGFloat = 16
-
-    /// 当前侧栏选中的目标（用于 ⌥↑↓ 计算相邻项）。
-    private var currentTarget: WelcomeNavTarget {
-        switch pane {
-        case .hosts: .section(filter.section)
-        case .quickCommands: .quickCommands
-        case .remoteMacs: .remoteMacs
-        case .providers: .providers
-        case .vpns: .vpns
-        }
-    }
-
-    /// 应用一次侧栏跳转：主机分区切回主机面板并设 section；「快捷命令」切到命令面板。
-    private func select(_ target: WelcomeNavTarget) {
-        switch target {
-        case .section(let s):
-            pane = .hosts
-            filter.section = s
-        case .quickCommands:
-            pane = .quickCommands
-        case .remoteMacs:
-            pane = .remoteMacs
-        case .providers:
-            pane = .providers
-        case .vpns:
-            pane = .vpns
-        }
-    }
-
-    @ViewBuilder
-    private func navRow(_ section: NavSection, icon: String, title: String,
-                        counts: [NavSection: Int], entries: [WelcomeNavTarget],
-                        iconColor: Color? = nil) -> some View {
-        let count = counts[section] ?? 0
-        // 仅当处于主机面板时高亮主机 section；切到快捷命令面板时主机行全不选中。
-        let isActive = pane == .hosts && filter.section == section
-        // 搜索时不命中的 section（除 allHosts 之外）半透明 + 禁点击
-        let isDimmed = !filter.query.isEmpty && count == 0 && section != .allHosts
-
-        // 复用 DesignKit `UDSidebarRow`：高 28、圆角 6、选中 `rowSelected` / hover
-        // `rowHover`。外缩 8pt（设计稿 `margin: 0 8px`）让选中底两侧留白，不再贴边。
-        UDSidebarRow(
-            systemImage: icon,
-            label: title,
-            count: count,
-            selected: isActive,
-            action: { pane = .hosts; filter.section = section },
-            iconColor: iconColor,
-            shortcutHint: WelcomeSidebarNav.shortcutHint(for: .section(section), in: entries)
-        )
-        .padding(.horizontal, 8)
-        .opacity(isDimmed ? 0.4 : 1.0)
-        .allowsHitTesting(!isDimmed)
-    }
-
-    private func isDimmedGroup(_ group: ServerGroup, counts: [NavSection: Int]) -> Bool {
-        !filter.query.isEmpty && (counts[.group(group.name)] ?? 0) == 0
-    }
-
-    private func moveGroup(_ from: PersistentIdentifier, _ to: PersistentIdentifier) {
-        var order = sortedGroups
-        guard let fromIdx = order.firstIndex(where: { $0.persistentModelID == from }),
-              let toIdx = order.firstIndex(where: { $0.persistentModelID == to }),
-              fromIdx != toIdx else { return }
-        let moved = order.remove(at: fromIdx)
-        order.insert(moved, at: min(toIdx, order.count))
-        withAnimation(.easeInOut(duration: 0.18)) {
-            store.reorder(order)
-        }
-    }
-}
-
-/// 侧栏键盘快捷键载体：一组零尺寸隐藏按钮承载 ⌘1…⌘9（直达第 N 项）与 ⌥↑/⌥↓（顺序切换）。
-/// 不渲染任何可见内容；只在 Welcome 窗口为 key 时由 `.keyboardShortcut` 触发。
-private struct WelcomeSidebarShortcuts: View {
-    let entries: [WelcomeNavTarget]
-    let current: WelcomeNavTarget
-    let onSelect: (WelcomeNavTarget) -> Void
-
-    var body: some View {
-        ZStack {
-            ForEach(Array(entries.prefix(9).enumerated()), id: \.offset) { index, target in
-                Button("") { onSelect(target) }
-                    .keyboardShortcut(KeyEquivalent(Character("\(index + 1)")), modifiers: .command)
+    private func header(_ title: String, managesGroups: Bool, isFirst: Bool) -> NSView {
+        let label = UDLabel(title.localizedUppercase, style: FormParts.sectionTitle, color: UDNSColor.text3, lines: 1, yieldsWidth: true)
+        label.setAccessibilityLabel(title)
+        label.markAsHeading()
+        var line: [NSView] = [label]
+        if managesGroups {
+            let manage = UDIconButtonView(systemImage: "slider.horizontal.3", side: 20, accessibilityName: String(localized: "管理分组")) {
+                AppWindowOpener()(id: "groups")
             }
-            Button("") { move(-1) }.keyboardShortcut(.upArrow, modifiers: .option)
-            Button("") { move(1) }.keyboardShortcut(.downArrow, modifiers: .option)
+            manage.toolTip = String(localized: "管理分组")
+            line.append(manage)
         }
-        .opacity(0)
-        .frame(width: 0, height: 0)
-        .accessibilityHidden(true)
+        let view = NSView().pinned(height: isFirst ? 22 : 38)
+        let row = UDDialogStack.row(line)
+        row.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(row)
+        NSLayoutConstraint.activate([
+            row.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 12), row.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -10),
+            row.centerYAnchor.constraint(equalTo: view.bottomAnchor, constant: -13),
+        ])
+        return view
     }
 
-    /// ⌥↑/⌥↓：在 `entries` 里把选中项移动一格（钳制两端，不回绕）。
-    private func move(_ delta: Int) {
-        guard !entries.isEmpty else { return }
-        let idx = entries.firstIndex(of: current) ?? 0
-        let new = max(0, min(entries.count - 1, idx + delta))
-        onSelect(entries[new])
+    // MARK: - 拖放
+
+    private func beginDragging(_ row: RowView, _ group: PersistentIdentifier, _ event: NSEvent) {
+        draggingGroup = group
+        let item = NSDraggingItem(pasteboardWriter: WelcomeDragPayload.groupItem())
+        item.setDraggingFrame(row.convert(row.bounds, to: self), contents: row.dragImage())
+        beginDraggingSession(with: [item], event: event, source: self)
+    }
+
+    func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation {
+        context == .withinApplication ? .move : []
+    }
+
+    func draggingSession(_ session: NSDraggingSession, endedAt screenPoint: NSPoint, operation: NSDragOperation) { draggingGroup = nil }
+
+    #if DEBUG
+    var draggingGroupForTests: PersistentIdentifier? { get { draggingGroup } set { draggingGroup = newValue } }
+    #endif
+
+    /// 一行：点按切换，分组行可以拖着排序，分组和「未分组」接住拖来的主机。
+    final class RowView: NSView {
+        private unowned let sidebar: WelcomeSidebar
+        private let button = UDSidebarRowView("")
+        private let ring = BorderedBox(NSView(), radius: 6, border: UDNSColor.accentLine)
+        private(set) var row: Row?
+
+        fileprivate init(_ sidebar: WelcomeSidebar) {
+            self.sidebar = sidebar
+            super.init(frame: .zero)
+            let insets = NSEdgeInsets(top: 0, left: 8, bottom: 0, right: 8)
+            fill(with: button, insets: insets)
+            fill(with: ring, insets: insets)
+            ring.isHidden = true
+            button.onPress = { [weak self] in
+                if let self, let row { self.sidebar.model.select(row.target) }
+            }
+        }
+
+        @available(*, unavailable)
+        required init?(coder: NSCoder) { fatalError() }
+
+        fileprivate func show(_ row: Row) {
+            guard row != self.row else { return }
+            self.row = row
+            button.title = row.title
+            button.systemImage = row.symbol
+            button.iconColor = row.color
+            button.count = row.count
+            button.shortcutHint = row.hint
+            button.isSelected = row.isSelected
+            button.isEnabled = !row.isDimmed
+            alphaValue = row.isDimmed ? 0.4 : 1
+            unregisterDraggedTypes()
+            if row.dropTarget != nil {
+                registerForDraggedTypes([.welcomeHost] + (row.group == nil ? [] : [.welcomeGroup]))
+            }
+        }
+
+        /// 按住拖出几个点才算拖，没拖开就是点按。能拖的行自己接鼠标，其余交给按钮。
+        override func hitTest(_ point: NSPoint) -> NSView? {
+            guard super.hitTest(point) != nil else { return nil }
+            return row?.isDimmed == true ? nil : row?.group == nil ? button : self
+        }
+
+        override func mouseDown(with event: NSEvent) {
+            guard let window, let group = row?.group else { return }
+            button.isHighlighted = true
+            defer { button.isHighlighted = false }
+            while let next = window.nextEvent(matching: [.leftMouseUp, .leftMouseDragged]) {
+                if next.type == .leftMouseUp {
+                    if bounds.contains(convert(next.locationInWindow, from: nil)) { button.onPress?() }
+                    return
+                }
+                let start = event.locationInWindow, now = next.locationInWindow
+                if hypot(now.x - start.x, now.y - start.y) > 4 { return sidebar.beginDragging(self, group, event) }
+            }
+        }
+
+        private enum Payload { case host(UUID), group(PersistentIdentifier, onto: PersistentIdentifier) }
+
+        /// 别处起的、或对不上在拖的那一组的都不接。
+        private func payload(_ info: any NSDraggingInfo) -> Payload? {
+            if row?.dropTarget != nil, let host = WelcomeDragPayload.hostID(in: info.draggingPasteboard) { return .host(host) }
+            guard info.draggingPasteboard.types?.contains(.welcomeGroup) == true, let dragged = sidebar.draggingGroup, let group = row?.group else { return nil }
+            return .group(dragged, onto: group)
+        }
+
+        override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation {
+            switch payload(sender) {
+            case .host: ring.isHidden = false
+            case .group(let dragged, let target): sidebar.model.moveGroup(dragged, to: target)
+            case nil: return []
+            }
+            return .move
+        }
+
+        override func draggingUpdated(_ sender: any NSDraggingInfo) -> NSDragOperation { payload(sender) == nil ? [] : .move }
+        override func draggingExited(_ sender: (any NSDraggingInfo)?) { ring.isHidden = true }
+        override func draggingEnded(_ sender: any NSDraggingInfo) { ring.isHidden = true }
+
+        override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
+            switch payload(sender) {
+            case .host(let host):
+                guard let target = row?.dropTarget else { return false }
+                sidebar.model.moveHost(host, toGroup: target.groupName)
+                return true
+            case .group: return true
+            case nil: return false
+            }
+        }
     }
 }

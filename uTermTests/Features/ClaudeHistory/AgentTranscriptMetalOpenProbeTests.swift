@@ -93,21 +93,13 @@ final class AgentTranscriptMetalOpenProbeTests: XCTestCase {
         let point: NSPoint
     }
 
-    private func targets(in host: NSView, limit: Int) -> [Target] {
-        guard let layer = views(AgentHistoryRowDragLayerView.self, in: host).first else { return [] }
-        var found: [Target] = []
-        var y: CGFloat = 4
-        let visible = layer.visibleRect
-        while y < layer.bounds.height, found.count < limit {
-            if let hit = layer.hitTestRow?(y, layer.bounds.width), !found.contains(where: { $0.file.path == hit.file.path }) {
-                let local = NSPoint(x: min(90, layer.bounds.width / 2), y: hit.rowRect.midY)
-                if visible.contains(local) {
-                    found.append(Target(file: hit.file, point: layer.convert(local, to: nil)))
-                }
-            }
-            y += 8
-        }
-        return found
+    /// 看得见的会话行，从上到下（行的 ID 就是记录的路径）。
+    private func targets(in host: NSView, history: AgentHistoryModel, limit: Int) -> [Target] {
+        let rows = views(AgentHistoryRowView.self, in: host).filter { !$0.visibleRect.isEmpty }
+            .sorted { $0.convert($0.bounds, to: nil).maxY > $1.convert($1.bounds, to: nil).maxY }
+        return Array(rows.compactMap { row in
+            history.files.first { $0.path == row.id }.map { Target(file: $0, point: row.convert(NSPoint(x: min(90, row.bounds.midX), y: row.bounds.midY), to: nil)) }
+        }.prefix(limit))
     }
 
     private func textStats(_ transcript: AgentTranscriptModel) -> String {
@@ -160,13 +152,13 @@ final class AgentTranscriptMetalOpenProbeTests: XCTestCase {
         code.install(AgentHistoryConnection(history: model))
         let rect = NSRect(x: 0, y: 0, width: 1400, height: 900)
         let host = NSHostingView(rootView: CodeTabView(code: code, makeConnection: { AgentHistoryConnection(history: model) },
-                                                       terminal: { _, _ in EmptyView() })
+                                                       actions: CodeTabActions(terminal: { _, _ in NSView() }, moveToTab: { _ in }, end: { _ in }, consoles: nil))
             .frame(width: rect.width, height: rect.height))
         host.frame = rect
         let window = ProbeWindow.make(contentRect: rect, contentView: host, key: true, placement: .transparentOnScreen)
         defer { window.orderOut(nil) }
         try await waitForStableList(model)
-        let found = targets(in: host, limit: limit)
+        let found = targets(in: host, history: model, limit: limit)
         print("[click-probe:\(rendererName)] 列表 \(model.visibleFiles.count) 行，点 \(found.count) 份")
         try XCTSkipIf(found.count < 2, "侧栏里找不到两行会话")
         try await Task.sleep(for: .seconds(1))
@@ -176,7 +168,7 @@ final class AgentTranscriptMetalOpenProbeTests: XCTestCase {
         var results: [(label: String, ms: Double?)] = []
 
         func click(_ target: Target, label: String) async throws {
-            let now = targets(in: host, limit: 60).first { $0.file.path == target.file.path } ?? target
+            let now = targets(in: host, history: model, limit: 60).first { $0.file.path == target.file.path } ?? target
             var firstVisible: Double?
             let down = CACurrentMediaTime()
             let watch = TextWatch(host: host, since: down, finder: textViews)

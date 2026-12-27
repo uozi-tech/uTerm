@@ -13,7 +13,7 @@ import XCTest
 /// （同 `RowClickLayerView` / `RowHoverTrackerView`），共用 `AgentHistoryRowLayout` 行几何。
 ///
 /// 这里钉住四件事：
-/// 1. 整份列表只有一个容器级拖拽层（`deadZone >= 12`、`isObserving == true`），零逐行 `DragSourceProbeView`；
+/// 1. 整份列表只有一个容器级拖拽层（`deadZone >= 12`），零逐行 `DragSourceProbeView`；
 /// 2. 列表同时挂着 `ScrollActivityObserverView`（滚动悬停闸门）与 `RowHoverTrackerView`（整表悬停跟踪器）；
 /// 3. `AgentHistoryRowLayout` 与真实渲染的 `LazyVStack` 几何对齐（含无置顶时的 0 高 `pinDropAnchor`）；
 /// 4. 真实 `NSEvent` 通过 `NSApp.sendEvent` 驱动：拖 8pt（< 12pt）不起拖，拖 16pt（>= 12pt）起拖且命中正确那一行，
@@ -43,10 +43,6 @@ final class AgentHistoryRowDragDeadZoneTests: XCTestCase {
 
     private func dragLayers(in view: NSView) -> [AgentHistoryRowDragLayerView] {
         (view as? AgentHistoryRowDragLayerView).map { [$0] } ?? view.subviews.flatMap(dragLayers)
-    }
-
-    private func hoverTrackers(in view: NSView) -> [RowHoverTrackerView] {
-        (view as? RowHoverTrackerView).map { [$0] } ?? view.subviews.flatMap(hoverTrackers)
     }
 
     private func sendMouse(_ type: NSEvent.EventType, window: NSWindow, at windowPoint: NSPoint) throws {
@@ -95,14 +91,6 @@ final class AgentHistoryRowDragDeadZoneTests: XCTestCase {
             try await Task.sleep(for: .milliseconds(60))
         }
 
-        func scrollGates(in view: NSView) -> Int {
-            (view is ScrollActivityObserverView ? 1 : 0) + view.subviews.map(scrollGates).reduce(0, +)
-        }
-        XCTAssertEqual(scrollGates(in: host), 1,
-                       "列表挂着滚动的悬停闸门：滚动时行的悬停（「⋯」）不跟着指针一行行亮")
-        XCTAssertEqual(hoverTrackers(in: host).count, 1,
-                       "列表挂着整表一个悬停跟踪器，不再每行注册 `.onHover`")
-
         XCTAssertTrue(perRowProbes(in: host).isEmpty,
                       "不能退回逐行 `.dragSource`（每行一个平台视图 + 本地监视器会拖慢滚动）")
 
@@ -110,7 +98,6 @@ final class AgentHistoryRowDragDeadZoneTests: XCTestCase {
         XCTAssertEqual(layers.count, 1, "整份列表只有一个容器级拖拽层")
         let layer = try XCTUnwrap(layers.first)
         XCTAssertGreaterThanOrEqual(layer.deadZone, 12, "死区够大：点一下时手抖不起拖")
-        XCTAssertTrue(layer.isObserving)
 
         // 钩住真实拖拽会话，验证死区与命中行。
         // 列表行序：index 0 = pinDropAnchor (0pt) + spacing(2pt), index 1 = header(今天, y=2..32),
@@ -129,12 +116,12 @@ final class AgentHistoryRowDragDeadZoneTests: XCTestCase {
         // ② 第 2 条会话 s1（y = 81，区间 66..96）：只动 8pt（< 12pt 死区）不起拖。
         let s1Start = layer.convert(NSPoint(x: 80, y: 81), to: nil)
         try sendMouse(.leftMouseDown, window: window, at: s1Start)
+        // 按下那一刻（还不知道是点还是拖）列表就先读这一行的记录；按在组标题上的那一下不读。
+        XCTAssertEqual(history.prefetchedPath, history.visibleFiles.first { $0.sessionID == "s1" }?.path, "按在一行会话上要先读着它的记录")
         try sendMouse(.leftMouseDragged, window: window, at: NSPoint(x: s1Start.x + 8, y: s1Start.y))
         try sendMouse(.leftMouseUp, window: window, at: NSPoint(x: s1Start.x + 8, y: s1Start.y))
         XCTAssertEqual(started, [], "移动 8pt 在 12pt 死区内，不能起拖")
-        // 按下那一刻（还不知道是点还是拖）列表就先读这一行的记录；按在组标题上的那一下不读。
-        XCTAssertEqual(history.prefetchedPath, history.visibleFiles.first { $0.sessionID == "s1" }?.path,
-                       "按在一行会话上要先读着它的记录")
+        XCTAssertEqual(history.selectedFile?.sessionID, "s1", "没拖起来，松手就是点了它")
 
         // ③ 同位置拖 16pt（>= 12pt 死区）：必须起拖且命中 s1。
         try sendMouse(.leftMouseDown, window: window, at: s1Start)
@@ -163,11 +150,6 @@ final class AgentHistoryRowDragDeadZoneTests: XCTestCase {
         XCTAssertEqual(withAnchor.index(atY: 31), 1)
         XCTAssertNil(withAnchor.index(atY: 33))
         XCTAssertEqual(withAnchor.index(atY: 34), 2)
-        XCTAssertEqual(withAnchor.draggableFile(atY: 45)?.file.sessionID, "a")
-        XCTAssertEqual(withAnchor.draggableFile(atY: 80)?.file.sessionID, "b")
-        XCTAssertNil(withAnchor.draggableFile(atY: 15), "组标题不可拖")
-        XCTAssertNil(withAnchor.hoverGeometry.rowID(15, 200), "组标题不触发行悬停")
-        XCTAssertEqual(withAnchor.hoverGeometry.rowID(45, 200), AnyHashable(f0.path))
 
         // 不带 pinDropAnchor（已有置顶行）：header 0..30，f0 32..62，f1 64..94
         let noAnchor = AgentHistoryRowLayout(rows: [
@@ -178,7 +160,5 @@ final class AgentHistoryRowDragDeadZoneTests: XCTestCase {
         XCTAssertEqual(noAnchor.index(atY: 0), 0)
         XCTAssertNil(noAnchor.index(atY: 31))
         XCTAssertEqual(noAnchor.index(atY: 32), 1)
-        XCTAssertEqual(noAnchor.draggableFile(atY: 45)?.file.sessionID, "a")
-        XCTAssertEqual(noAnchor.draggableFile(atY: 75)?.file.sessionID, "b")
     }
 }

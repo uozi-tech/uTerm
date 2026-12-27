@@ -22,7 +22,7 @@ struct CodeEditorView: View {
                 FindReplaceBar(controller: fc) {
                     findController = nil
                 }
-                .padding(.top, 8).padding(.trailing, 14)
+                .padding(.top, 6).padding(.trailing, 12)
                 .transition(.opacity)
             }
         }

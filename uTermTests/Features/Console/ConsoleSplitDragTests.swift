@@ -88,6 +88,7 @@ final class ConsoleSplitDragTests: XCTestCase {
         await waitUntil(.seconds(10)) { !document.liveSlotIDsForTesting.isEmpty }
         try await Task.sleep(for: .seconds(1.5))
         let start = split.arrangedSubviews[0].frame.width
+        XCTAssertEqual(start, split.bounds.width / 2, accuracy: 2, "刚并排时对半分")
         var busy: [Double] = []
         var widths: [CGFloat] = []
         let framesBefore = document.mainThreadFrames

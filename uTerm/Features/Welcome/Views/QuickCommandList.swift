@@ -1,352 +1,244 @@
-import UDesignKit
-import SwiftUI
+import AppKit
 import SwiftData
+import SwiftUI
+import UDesignKit
 
-/// 快捷命令面板：左列表 + 右详情/表单（复刻原型 `pages/quick-commands.jsx`）。
-/// 沿用欢迎页「左列表 + 右详情」隐喻，全部走 DesignKit `UD` token。
-struct QuickCommandList: View {
-    /// 已有服务器（多选 + 目标解析用）。由 WelcomeView 传入。
-    let hosts: [ServerProfile]
-    /// 运行态由 WelcomeView 持有：本视图随窗格切换销毁，自己持有会丢掉在跑的命令。
-    let runner: QuickCommandRunner
+/// 快捷命令页：左边命令列表，右边是选中那条的详情，新建和编辑也在右边。
+final class QuickCommandList: SettingsSectionView {
+    enum Mode: Equatable {
+        case view
+        case create
+        case edit
+    }
 
-    @Environment(\.modelContext) private var modelContext
-    @Environment(\.openWindow) private var openWindow
+    @MainActor @Observable
+    fileprivate final class State {
+        var selectedID: UUID?
+        var mode = Mode.view
+    }
 
-    @Query(sort: \QuickCommand.sortOrder) private var commands: [QuickCommand]
+    private struct Row {
+        let command: QuickCommand
+        let firstHost: String?
+        let isSelected: Bool
+    }
 
-    @State private var selectedID: UUID?
-    @State private var mode: Mode = .view
-    /// 待确认删除的命令。删命令会连带删掉它的全部执行日志（经 iCloud 同步到别的设备），先问一句。
-    @State private var pendingDelete: QuickCommand?
+    private let model: WelcomeModel
+    private let state = State()
+    private let panel = NSView()
+    private var panelWidth: NSLayoutConstraint!
+    private var store: QuickCommandStore { QuickCommandStore(context: model.context) }
+    private var commands: [QuickCommand] { model.commands.items }
+    private var selected: QuickCommand? { commands.first { $0.id == state.selectedID } }
 
-    enum Mode: Equatable { case view, create, edit }
-
-    private var store: QuickCommandStore { QuickCommandStore(context: modelContext) }
-
-    /// 表单可选服务器：剔除「仅 SFTP」主机（禁命令执行，不能作为快捷命令目标）。
-    private var hostRefs: [QuickCommandHostRef] {
-        hosts.filter { !$0.sftpOnly }.map {
-            QuickCommandHostRef(id: $0.id,
-                                name: QuickCommandTargets.displayName($0),
-                                group: $0.group,
-                                username: $0.username,
-                                host: $0.host,
-                                port: $0.port)
+    init(model: WelcomeModel) {
+        self.model = model
+        super.init()
+        let list = makeList()
+        list.setContentHuggingPriority(.init(1), for: .horizontal)
+        let columns = UDDialogStack.row([list, FillView.hairline(vertical: true), panel], spacing: 0)
+        for view in columns.arrangedSubviews { view.heightAnchor.constraint(equalTo: columns.heightAnchor).isActive = true }
+        panelWidth = panel.widthAnchor.constraint(equalToConstant: Self.panelWidth(available: 1000))
+        panelWidth.isActive = true
+        let empty = emptyState()
+        fill(with: columns)
+        fill(with: empty)
+        observe { [state] in
+            let isEmpty = model.commands.items.isEmpty && state.mode == .view
+            columns.isHidden = isEmpty
+            empty.isHidden = !isEmpty
         }
+        observe({ [state] in (model.commands.items.map(\.id), state.selectedID, state.mode) }, apply: { [weak self] ids, selected, mode in
+            guard let self else { return }
+            if selected.map(ids.contains) != true, selected != ids.first { state.selectedID = ids.first } else { showPanel(mode) }
+        })
     }
 
-    private var selected: QuickCommand? {
-        guard let selectedID else { return nil }
-        return commands.first { $0.id == selectedID }
+    /// 窗口窄时右边让到 280，保住列表里的命令名。
+    static func panelWidth(available: CGFloat) -> CGFloat { min(360, max(280, available - 300)) }
+
+    override func layout() {
+        let width = Self.panelWidth(available: bounds.width)
+        if panelWidth.constant != width { panelWidth.constant = width }
+        super.layout()
     }
 
-    var body: some View {
-        Group {
-            if commands.isEmpty && mode == .view {
-                QuickCommandEmptyState { mode = .create }
-            } else {
-                HStack(spacing: 0) {
-                    listColumn
-                    rightPanel
-                }
+    // MARK: - 左边
+
+    private func makeList() -> NSView {
+        let title = UDLabel(style: .note, color: UDNSColor.text3, lines: 1, yieldsWidth: true)
+        let add = UDButtonView(String(localized: "新建命令"), systemImage: "plus", height: 28) { [state] in state.mode = .create }
+        let header = NSView().pinned(height: 44)
+        header.fill(with: UDDialogStack.row([title, add]), insets: NSEdgeInsets(top: 0, left: 16, bottom: 0, right: 16))
+        let table = ListTable<Row, QuickCommandRow>(rowHeight: 60, make: { [weak self] in
+            QuickCommandRow { id in
+                self?.state.mode = .view
+                self?.state.selectedID = id
             }
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(UD.panel)
-        .onAppear { selectFirstIfNeeded() }
-        .onChange(of: commands.map(\.id)) { _, _ in selectFirstIfNeeded() }
-        .confirmationDialog("删除命令「\(pendingDelete?.name ?? "")」？",
-                            item: $pendingDelete, titleVisibility: .visible) { cmd in
-            Button("删除", role: .destructive) {
-                // 先清掉待删项再删：对话框退场时不再读已删除的模型。
-                pendingDelete = nil
-                delete(cmd)
-            }
-            Button("取消", role: .cancel) { pendingDelete = nil }
-        } message: { _ in
-            Text("这条命令和它的全部执行日志都会删除，此操作无法撤销。")
-        }
+        }, configure: { $0.show($1.command, firstHost: $1.firstHost, isSelected: $1.isSelected) })
+        observe({ [weak self] () -> [Row] in
+            guard let self else { return [] }
+            return commands.map { Row(command: $0, firstHost: self.firstHost(of: $0), isSelected: $0.id == self.state.selectedID && self.state.mode == .view) }
+        }, apply: { rows in
+            table.show(rows)
+            title.text = "\(String(localized: "快捷命令")) · \(rows.count)"
+        })
+        return UDDialogStack.group([header, table], spacing: 0)
     }
 
-    // MARK: 左列表
-
-    private var listColumn: some View {
-        VStack(spacing: 0) {
-            HStack(spacing: 8) {
-                HStack(spacing: 5) {
-                    Text("快捷命令")
-                        .font(.system(size: 12))
-                        .foregroundStyle(UD.text3)
-                        .tracking(0.3)
-                    Text("· \(commands.count)")
-                        .font(.system(size: 12, design: .monospaced))
-                        .foregroundStyle(UD.text4)
-                }
-                Spacer()
-                UDButton(title: String(localized: "新建命令"), style: .primary, systemImage: "plus") {
-                    startCreate()
-                }
-                .controlSize(.small)
-            }
-            .padding(.horizontal, 16)
-            // 分区方案 v3：列表头并入卡顶，无底线。
-            .frame(height: 44)
-
-            ScrollView {
-                LazyVStack(spacing: 0) {
-                    ForEach(commands) { cmd in
-                        QuickCommandRow(command: cmd,
-                                        serverCount: cmd.serverIDs.count,
-                                        firstServerName: firstServerName(for: cmd),
-                                        selected: selectedID == cmd.id && mode == .view) {
-                            selectedID = cmd.id
-                            mode = .view
-                        }
-                    }
-                }
-            }
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    private func firstHost(of command: QuickCommand) -> String? {
+        guard let first = command.serverIDs.first else { return nil }
+        return QuickCommandTargets.resolve([first], in: model.hosts).first?.name
     }
 
-    // MARK: 右栏（详情 / 表单）
-
-    @ViewBuilder
-    private var rightPanel: some View {
-        switch mode {
-        case .create:
-            QuickCommandForm(hostRefs: hostRefs, initial: nil,
-                             onCancel: { mode = .view },
-                             onSave: { saveCreate($0) })
-            .id("create")
-            .transition(.move(edge: .trailing).combined(with: .opacity))
-        case .edit:
-            if let selected {
-                QuickCommandForm(hostRefs: hostRefs, initial: selected,
-                                 onCancel: { mode = .view },
-                                 onSave: { saveEdit(selected, $0) })
-                .id("edit-\(selected.id)")
-                .transition(.move(edge: .trailing).combined(with: .opacity))
-            }
-        case .view:
-            if let selected {
-                QuickCommandDetail(command: selected,
-                                   hosts: hosts,
-                                   runner: runner,
-                                   onEdit: { mode = .edit },
-                                   onToggleAI: { store.setAIAssisted(selected, $0) },
-                                   onRun: { run(selected) },
-                                   onDelete: { pendingDelete = selected })
-                .id(selected.id)
-                .transition(.move(edge: .trailing).combined(with: .opacity))
-            }
-        }
-    }
-
-    // MARK: 派生
-
-    private func firstServerName(for cmd: QuickCommand) -> String? {
-        guard let first = cmd.serverIDs.first else { return nil }
-        return QuickCommandTargets.resolve([first], in: hosts).first?.name
-    }
-
-    private func selectFirstIfNeeded() {
-        if let selectedID, commands.contains(where: { $0.id == selectedID }) { return }
-        selectedID = commands.first?.id
-    }
-
-    // MARK: 动作
-
-    private func startCreate() {
-        withAnimation(.easeOut(duration: 0.18)) { mode = .create }
-    }
-
-    private func saveCreate(_ data: QuickCommandForm.FormData) {
-        let cmd = store.create(name: data.name, serverIDs: data.serverIDs,
-                               command: data.command, intent: data.intent,
-                               aiAssisted: data.aiAssisted)
-        selectedID = cmd.id
-        withAnimation(.easeOut(duration: 0.18)) { mode = .view }
-    }
-
-    private func saveEdit(_ cmd: QuickCommand, _ data: QuickCommandForm.FormData) {
-        store.update(cmd, name: data.name, serverIDs: data.serverIDs,
-                     command: data.command, intent: data.intent,
-                     aiAssisted: data.aiAssisted)
-        withAnimation(.easeOut(duration: 0.18)) { mode = .view }
-    }
-
-    private func delete(_ cmd: QuickCommand) {
-        // 选中相邻项（优先后一条，否则前一条），对齐「删除后自动选中下一条」。
-        // 删除前按当前顺序算好，不依赖 @Query 的异步刷新。
-        let idx = commands.firstIndex(where: { $0.id == cmd.id })
-        let remaining = commands.filter { $0.id != cmd.id }
-        store.delete(cmd)
-        if let idx, !remaining.isEmpty {
-            selectedID = remaining[min(idx, remaining.count - 1)].id
-        } else {
-            selectedID = remaining.first?.id
-        }
-        mode = .view
-    }
-
-    /// 运行：多台 → 独立并行执行窗口（广播）；单台 + AI → 工作区 Agent；单台 → 真实执行。
-    /// 三路均剔除「仅 SFTP」主机 —— 它们禁命令执行，不能作为目标。
-    private func run(_ cmd: QuickCommand) {
-        let targets = QuickCommandTargets.runnable(cmd.serverIDs, in: hosts)
-        guard !targets.isEmpty else { return }
-
-        // 多台 → 独立并行执行窗口（广播 + 逐台结果 / AI 自愈）。运行计数与日志由该窗口
-        // 在执行落定后经 QuickCommandStore.recordRun 写入，故此处不再 recordInvocation。
-        if targets.count > 1 {
-            openWindow(value: ParallelRunWindowID(commandID: cmd.id))
-            return
-        }
-
-        if cmd.aiAssisted {
-            let primary = targets[0]
-            // AI 命令以自然语言意图为主预填给 Agent（缺失则退回等效命令）。
-            let prefill = QuickCommandLogic.agentPrefill(name: cmd.name, intent: cmd.intent, command: cmd.command)
-            QuickCommandInbox.shared.enqueue(serverID: primary.id, command: prefill)
-            primary.lastConnectedAt = Date()
-            // AI 命令在 Agent 会话里交互执行，无逐台退出码可记 —— 只更新 上次运行/运行次数。
-            store.recordInvocation(cmd)
-            openWindow(value: WorkspaceWindowID(serverID: primary.id))
-        } else {
-            // 真实并行执行（结果落库于 runner 内）。Task 继承 MainActor 隔离，
-            // 显式丢弃返回值 —— QuickCommandRun 是 @Model，不能作 Task.Success（非 Sendable）。
-            let container = modelContext.container
-            let store = store
-            Task { _ = await runner.run(cmd, targets: targets, store: store, container: container) }
-        }
-    }
-}
-
-// MARK: - 列表行
-
-/// 单条快捷命令行：`>_` 字形图标 + 名称 + `$ 命令` 等宽预览 + 右侧右对齐徽标簇。
-struct QuickCommandRow: View {
-    let command: QuickCommand
-    let serverCount: Int
-    let firstServerName: String?
-    let selected: Bool
-    let onTap: () -> Void
-
-    @State private var hover = false
-
-    var body: some View {
-        Button(action: onTap) {
-            HStack(spacing: 12) {
-                QCPromptGlyph(size: 30, ai: command.aiAssisted)
-
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(command.name)
-                        .font(.system(size: 13.5, weight: .medium))
-                        .foregroundStyle(UD.text)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                    subtitle
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-
-                HStack(spacing: 8) {
-                    if command.aiAssisted { QCAiBadge(compact: true) }
-                    QCServersBadge(count: serverCount, firstName: firstServerName)
-                }
-
-                Image(systemName: "chevron.forward")
-                    .font(.system(size: 9, weight: .semibold))
-                    .foregroundStyle(UD.text3)
-                    .opacity(hover || selected ? 0.9 : 0)
-                    .offset(x: hover || selected ? 0 : -3)
-            }
-            .padding(.horizontal, 18)
-            .padding(.vertical, 11)
-            .frame(minHeight: 60)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.udPlain)
-        .background(rowBackground)
-        .onHover { hover = $0 }
-        .animation(.easeOut(duration: 0.14), value: hover)
-    }
-
-    /// 副标题：AI 命令显示自然语言意图（前置紫色火花、无 `$`）；非 AI 显示 `$ 命令` 等宽预览。
-    @ViewBuilder
-    private var subtitle: some View {
-        if command.aiAssisted {
-            HStack(spacing: 5) {
-                Image(systemName: "sparkles")
-                    .font(.system(size: 10))
-                    .foregroundStyle(UD.aiAccent)
-                Text(QuickCommandLogic.aiIntentText(name: command.name, intent: command.intent))
-                    .font(.system(size: 12))
-                    .foregroundStyle(UD.text3)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-            }
-        } else {
-            Text(commandPreview)
-                .font(.system(size: 12, design: .monospaced))
-                .lineLimit(1)
-                .truncationMode(.tail)
-        }
-    }
-
-    private var commandPreview: AttributedString {
-        var dollar = AttributedString("$ ")
-        dollar.foregroundColor = UD.text4
-        var rest = AttributedString(command.command)
-        rest.foregroundColor = UD.text3
-        return dollar + rest
-    }
-
-    private var rowBackground: Color {
-        if selected { return Color.primary.opacity(0.06) }
-        if hover { return Color.primary.opacity(0.028) }
-        return .clear
-    }
-}
-
-// MARK: - 空态
-
-/// 无快捷命令时的大空态（区别于「无搜索结果」）。
-struct QuickCommandEmptyState: View {
-    let onNew: () -> Void
-
-    /// 「AI 介入」染紫，其余继承 text3。用 AttributedString 避免 Text `+` 拼接（macOS 26 已弃用）。
-    private var blurb: AttributedString {
+    private func emptyState() -> NSView {
         // 整句一个键（译者能调语序），再把其中的「AI 介入」那段找出来染色。
         let ai = String(localized: "AI 介入")
         let sentence = String(localized: "把常用运维操作存成一条命令，绑定一台或多台主机并行执行，也可以让 \(ai)，自动诊断并续接。",
                               comment: "参数是染色显示的「AI 介入」")
-        var text = AttributedString(sentence)
-        if let range = text.range(of: ai) {
-            text[range].foregroundColor = UD.aiAccent
-        }
-        return text
+        let blurb = UDLabel(sentence, style: UDTextStyle(size: 13, line: 20), color: UDNSColor.text3)
+        blurb.alignment = .center
+        blurb.tint(ai, QuickCommandTint.ai)
+        let title = UDLabel(String(localized: "还没有快捷命令"), style: .section)
+        title.alignment = .center
+        let stack = NSStackView(views: [PromptGlyph(size: 48), title, blurb,
+                                        UDButtonView(String(localized: "新建命令"), systemImage: "plus") { [state] in state.mode = .create }])
+        stack.orientation = .vertical
+        stack.spacing = 8
+        stack.setCustomSpacing(16, after: stack.arrangedSubviews[0])
+        stack.setCustomSpacing(22, after: blurb)
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        let view = NSView()
+        view.addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.centerXAnchor.constraint(equalTo: view.centerXAnchor), stack.centerYAnchor.constraint(equalTo: view.centerYAnchor),
+            stack.widthAnchor.constraint(lessThanOrEqualTo: view.widthAnchor, constant: -48), stack.widthAnchor.constraint(lessThanOrEqualToConstant: 380),
+        ])
+        return view
     }
 
-    var body: some View {
-        VStack(spacing: 0) {
-            QCPromptGlyph(size: 48, ai: false)
-            Text("还没有快捷命令")
-                .font(.system(size: 16, weight: .medium))
-                .foregroundStyle(UD.text)
-                .padding(.top, 16)
-            Text(blurb)
-                .font(.system(size: 12.5))
-                .foregroundStyle(UD.text3)
-                .multilineTextAlignment(.center)
-                .lineSpacing(3)
-                .frame(maxWidth: 360)
-                .padding(.top, 8)
+    // MARK: - 右边
 
-            UDButton(title: String(localized: "新建命令"), style: .primary, systemImage: "plus", action: onNew)
-                .padding(.top, 22)
+    private func showPanel(_ mode: Mode) {
+        panel.subviews.forEach { $0.removeFromSuperview() }
+        switch mode {
+        case .create: panel.fill(with: form(editing: nil))
+        case .edit: if let selected { panel.fill(with: form(editing: selected)) }
+        case .view:
+            guard let selected else { return }
+            panel.fill(with: QuickCommandDetail(command: selected, model: model, onEdit: { [state] in state.mode = .edit },
+                                                onRun: { [weak self] in self?.run(selected) },
+                                                onDelete: { [weak self] in self?.confirmDelete(selected) }))
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .padding(24)
+    }
+
+    private func form(editing command: QuickCommand?) -> NSView {
+        // 「仅 SFTP」的主机不能执行命令，不列。
+        let hosts = model.hosts.filter { !$0.sftpOnly }.map {
+            QuickCommandHostRef(id: $0.id, name: QuickCommandTargets.displayName($0), group: $0.group, username: $0.username, host: $0.host, port: $0.port)
+        }
+        return QuickCommandForm(hosts: hosts, editing: command, onCancel: { [state] in state.mode = .view }, onSave: { [weak self] in self?.save($0, to: command) })
+    }
+
+    private func save(_ draft: QuickCommandForm.Draft, to command: QuickCommand?) {
+        if let command {
+            store.update(command, name: draft.name, serverIDs: draft.serverIDs, command: draft.command, intent: draft.intent, aiAssisted: draft.aiAssisted)
+        } else {
+            let created = store.create(name: draft.name, serverIDs: draft.serverIDs, command: draft.command, intent: draft.intent, aiAssisted: draft.aiAssisted)
+            model.commands.reload()
+            state.selectedID = created.id
+        }
+        state.mode = .view
+    }
+
+    /// 删命令会连带删掉它的全部执行日志（经 iCloud 同步到别的设备），先问一句。
+    private func confirmDelete(_ command: QuickCommand) {
+        confirm(String(localized: "删除命令「\(command.name)」？"), String(localized: "这条命令和它的全部执行日志都会删除，此操作无法撤销。"),
+                action: String(localized: "删除"), destructive: true) { [weak self] in
+            guard let self else { return }
+            // 选中后一条，没有后一条就前一条。
+            let rest = commands.filter { $0.id != command.id }
+            let position = commands.firstIndex { $0.id == command.id } ?? 0
+            state.selectedID = rest.isEmpty ? nil : rest[min(position, rest.count - 1)].id
+            state.mode = .view
+            store.delete(command)
+            model.commands.reload()
+        }
+    }
+
+    /// 多台开并行执行窗口（计数和日志由它写）；单台加 AI 交给工作区里的助手；单台直接在后台执行。
+    private func run(_ command: QuickCommand) {
+        let targets = QuickCommandTargets.runnable(command.serverIDs, in: model.hosts)
+        guard let primary = targets.first else { return }
+        let openWindow = AppWindowOpener()
+        if targets.count > 1 {
+            openWindow(value: ParallelRunWindowID(commandID: command.id))
+        } else if command.aiAssisted {
+            let prefill = QuickCommandLogic.agentPrefill(name: command.name, intent: command.intent, command: command.command)
+            QuickCommandInbox.shared.enqueue(serverID: primary.id, command: prefill)
+            primary.lastConnectedAt = Date()
+            // 在对话里交互执行，没有逐台退出码可记，只更新上次运行和次数。
+            store.recordInvocation(command)
+            openWindow(value: WorkspaceWindowID(serverID: primary.id))
+        } else {
+            // `QuickCommandRun` 是模型对象，不能当 Task 的结果，丢掉返回值。
+            Task { [store, model] in _ = await model.runner.run(command, targets: targets, store: store, container: model.context.container) }
+        }
+    }
+}
+
+extension UDLabel {
+    /// 把其中一段换个颜色；之后再改 `text` 就没了。
+    func tint(_ part: String, _ color: NSColor) {
+        let text = NSMutableAttributedString(attributedString: attributedStringValue)
+        text.addAttribute(.foregroundColor, value: color, range: (text.string as NSString).range(of: part))
+        attributedStringValue = text
+    }
+}
+
+/// 一条命令：图标、名称、命令预览（AI 命令是那句自然语言），行尾是主机。列窄时行尾不显示。
+final class QuickCommandRow: HoverRow {
+    private let glyph = PromptGlyph(size: 30)
+    private let name = UDLabel(style: UDTextStyle(size: 13, line: 18, weight: .medium), lines: 1, yieldsWidth: true)
+    private let sparkle = UDSymbolView("sparkles", size: 10, color: QuickCommandTint.ai)
+    private let preview = UDLabel(style: .note, color: UDNSColor.text3, lines: 1, yieldsWidth: true)
+    private let badges = SlotView()
+    private var id: UUID?
+
+    init(onSelect: @escaping (UUID) -> Void) {
+        super.init("")
+        radius = 0
+        selectedFill = { Self.neutralFill }
+        onPress = { [weak self] in if let id = self?.id { onSelect(id) } }
+        for view in [name, preview] { view.setAccessibilityElement(false) }
+        badges.setHuggingPriority(.required, for: .horizontal)
+        let texts = UDDialogStack.group([name, UDDialogStack.row([sparkle, preview], spacing: 5)], spacing: 2)
+        let row = UDDialogStack.row([glyph, texts, badges], spacing: 12)
+        fill(with: row, insets: NSEdgeInsets(top: 0, left: 16, bottom: 0, right: 16))
+    }
+
+    func show(_ command: QuickCommand, firstHost: String?, isSelected: Bool) {
+        id = command.id
+        glyph.isAI = command.aiAssisted
+        name.text = command.name
+        sparkle.isHidden = !command.aiAssisted
+        preview.style = command.aiAssisted ? .note : UDTextStyle(size: 12, line: 17, isMonospaced: true)
+        preview.text = command.aiAssisted ? QuickCommandLogic.aiIntentText(name: command.name, intent: command.intent) : "$ \(command.command)"
+        let views = [command.aiAssisted ? QuickCommandTint.aiBadge() : nil, QuickCommandTint.hostsBadge(count: command.serverIDs.count, firstName: firstHost)]
+        badges.show(UDDialogStack.row(views.compactMap { $0 }, spacing: 8))
+        self.isSelected = isSelected
+        setAccessibilityLabel(command.name)
+        setAccessibilityValue(preview.text)
+        showBadges()
+    }
+
+    override func setFrameSize(_ size: NSSize) {
+        super.setFrameSize(size)
+        showBadges()
+    }
+
+    private func showBadges() {
+        let hidden = bounds.width < 380
+        if badges.isHidden != hidden { badges.isHidden = hidden }
     }
 }

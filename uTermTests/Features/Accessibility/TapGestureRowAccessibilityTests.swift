@@ -364,20 +364,34 @@ final class TapGestureRowAccessibilityTests: XCTestCase {
 
     private func axLabel(_ element: Any) -> String {
         ((element as AnyObject).accessibilityLabel?() as String?)
-            ?? ((element as AnyObject).value(forKey: "accessibilityLabel") as? String)
+            ?? (kvc(element, "accessibilityLabel") as? String)
             ?? ""
+    }
+
+    /// AppKit 表格的行、列在 AX 树里是代理对象，不认 KVC：没有这个方法就当没有值。
+    private func kvc(_ element: Any, _ key: String) -> Any? {
+        guard let object = element as? NSObject, object.responds(to: NSSelectorFromString(key)) else { return nil }
+        return object.perform(NSSelectorFromString(key))?.takeUnretainedValue()
     }
 
     private func axValueString(_ element: Any) -> String {
         // `accessibilityValue()` 在 NSObject 上有多个重载，直接调会歧义 —— 走 KVC。
-        guard let raw = (element as AnyObject).value(forKey: "accessibilityValue") else { return "" }
+        guard let raw = kvc(element, "accessibilityValue") else { return "" }
         return (raw as? String) ?? String(describing: raw)
     }
 
     private func axRole(_ element: Any) -> String {
         ((element as AnyObject).accessibilityRole?()?.rawValue)
-            ?? ((element as AnyObject).value(forKey: "accessibilityRole") as? String)
+            ?? (kvc(element, "accessibilityRole") as? String)
             ?? ""
+    }
+
+    /// 表格的行代理只认老式 AX 接口，协议版方法问不出下级：直接取露出来的单元格。
+    private func axChildren(_ element: Any) -> [Any] {
+        if let table = element as? NSTableView {
+            return (0..<table.numberOfRows).compactMap { table.view(atColumn: 0, row: $0, makeIfNecessary: false) }
+        }
+        return ((element as AnyObject).accessibilityChildren?() as [Any]?) ?? []
     }
 
     private func axPress(_ element: Any) -> Bool {
@@ -393,7 +407,7 @@ final class TapGestureRowAccessibilityTests: XCTestCase {
             guard visited < 5000 else { return }
             visited += 1
             if match(axLabel(node), axRole(node)) { out.append(node) }
-            let children = ((node as AnyObject).accessibilityChildren?() as [Any]?) ?? []
+            let children = axChildren(node)
             for child in children { walk(child) }
         }
         walk(root)
@@ -410,7 +424,7 @@ final class TapGestureRowAccessibilityTests: XCTestCase {
             visited += 1
             if axLabel(node).contains(needle) { n += 1 }
             if axValueString(node).contains(needle) { n += 1 }
-            let children = ((node as AnyObject).accessibilityChildren?() as [Any]?) ?? []
+            let children = axChildren(node)
             for child in children { walk(child) }
         }
         walk(root)

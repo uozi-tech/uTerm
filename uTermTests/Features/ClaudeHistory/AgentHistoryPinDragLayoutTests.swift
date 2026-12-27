@@ -231,33 +231,21 @@ final class AgentHistoryPinDragLayoutTests: XCTestCase {
         return CGRect(x: minX, y: minY, width: maxX - minX + 1, height: maxY - minY + 1)
     }
 
-    /// 跟手的卡片：拍成图，看中间偏右（字的右边、没有字的地方）是不是不透明的底。
-    func testDragPreviewIsAnOpaqueCard() async throws {
+    /// 跟手的卡片：看中间偏右（字的右边、没有字的地方）是不是不透明的底；和列表里那一行一样宽（用户报的：拖动置顶时
+    /// ghost 缩小了），四周各留 10 的阴影边。
+    func testDragPreviewIsAnOpaqueCardAsWideAsTheRow() async throws {
         let history = await history()
         let file = try XCTUnwrap(history.files.first)
-        let card = AgentHistorySessionRowPreview(history: history, file: file)
-        let renderer = ImageRenderer(content: card)
-        renderer.scale = 2
-        let image = try XCTUnwrap(renderer.cgImage)
-        let bitmap = NSBitmapImageRep(cgImage: image)
-        // 卡片四周留了 10 的阴影边，取卡片里靠右的一个点。
-        let x = Int(Double(bitmap.pixelsWide) * 0.85), y = bitmap.pixelsHigh / 2
-        let alpha = try XCTUnwrap(bitmap.colorAt(x: x, y: y)).alphaComponent
-        XCTAssertEqual(alpha, 1, accuracy: 0.01, "卡片的底不透明：拖着走时不和别的行的字叠在一起")
-    }
-
-    /// 拖起来的卡片和列表里那一行一样宽（用户报的：拖动置顶时 ghost 缩小了）：卡片宽 = 行宽 + 两边各 10 的阴影边。
-    func testDragPreviewKeepsTheRowWidth() async throws {
-        let history = await history()
-        let file = try XCTUnwrap(history.files.first)
+        let table = AgentHistoryListTable(history: history, running: nil, grouping: { .project }, reveal: { nil }, renaming: AgentHistoryRenaming(), onResume: nil, onDelete: { _ in })
         for width in [CGFloat(320), 410] {
-            let renderer = ImageRenderer(content: AgentHistorySessionRowPreview(history: history, file: file, width: width))
-            renderer.scale = 1
-            let image = try XCTUnwrap(renderer.cgImage)
-            XCTAssertEqual(CGFloat(image.width), width + 20, accuracy: 1, "行宽 \(width) 时卡片不缩小")
+            let hit = AgentHistoryRowDragLayerView.DragHit(file: file, showsTool: false, rowRect: CGRect(x: 0, y: 0, width: width, height: AgentHistoryRowLayout.rowHeight))
+            let image = try XCTUnwrap(table.card(for: hit, scale: 2))
+            XCTAssertEqual(image.size.width, width + 20, accuracy: 1, "行宽 \(width) 时卡片不缩小")
+            let bitmap = try XCTUnwrap(image.representations.first as? NSBitmapImageRep)
+            let alpha = try XCTUnwrap(bitmap.colorAt(x: Int(Double(bitmap.pixelsWide) * 0.85), y: bitmap.pixelsHigh / 2)).alphaComponent
+            XCTAssertEqual(alpha, 1, accuracy: 0.01, "卡片的底不透明：拖着走时不和别的行的字叠在一起")
         }
     }
-
 
     /// 悬停时右端是「⋯」（同 Claude Code Desktop），没在跑的会话那一行也有（用户报的：以前只有跑着的会话悬停才出东西，
     /// 而且出的是 ×）。和没悬停时比，变了的像素只在右端那一小块里、行里的字不挪。

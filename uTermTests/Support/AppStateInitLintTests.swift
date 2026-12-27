@@ -7,7 +7,7 @@ import XCTest
 ///
 /// SwiftUI 对 `@Observable` 类型的 `@State private var x = Foo()` 存的是 `@autoclosure` 闭包。
 /// 视图树尚未安装 `@State` 存储时（即 `App.init()` 期间），每次读 `x` 都会重新求值闭包、新建一个独立实例；
-/// 等 `Scene` 挂载 `.environment(x)` 时又会再建一份。2026-12-20 实测 `uTermApp.remoteMacs` 因此在 CLI
+/// 等 `Scene` 挂载 `.environment(x)` 时又会再建一份。2026-12-20 实测 Mac 版（当时还用 SwiftUI 的 `App`）的 `remoteMacs` 因此在 CLI
 /// （`ControlMacSessions`）与主界面（`WelcomeView` / 系统监控）之间裂成两份，导致两条连接互抢唯一一路雷电 RDMA。
 ///
 /// 凡是 `init()` 内要引用或配置的 `@State` 服务，必须在声明处省略初值，在 `init()` 里用局部 `let` 构造一次，
@@ -16,7 +16,7 @@ final class AppStateInitLintTests: XCTestCase {
 
     func testNoInlineInitializedStateReadInsideAppInit() throws {
         let appFiles = try Self.appStructFiles()
-        XCTAssertGreaterThanOrEqual(appFiles.count, 2, "夹具失效：应当至少扫到 macOS 与 iOS 两个 App 入口文件")
+        XCTAssertGreaterThanOrEqual(appFiles.count, 1, "夹具失效：应当至少扫到 iOS 的 App 入口文件")
 
         let rootPath = DefaultsKeyLintTests.repoRoot.path + "/"
         var offenders: [String] = []
@@ -33,10 +33,9 @@ final class AppStateInitLintTests: XCTestCase {
             """)
     }
 
-    /// 夹具自检：确认扫描器既能认出两个 App 入口，也能抓出故意构造的违规写法。
+    /// 夹具自检：确认扫描器既能认出 iOS 的 App 入口（Mac 版不用 SwiftUI 的 `App`），也能抓出故意构造的违规写法。
     func testScannerCatchesSyntheticViolation() throws {
         let appPaths = try Self.appStructFiles().map(\.path)
-        XCTAssertTrue(appPaths.contains { $0.hasSuffix("/uTerm/App/uTermApp.swift") })
         XCTAssertTrue(appPaths.contains { $0.hasSuffix("/uTermMobile/App/MobileApp.swift") })
 
         let badSample = """

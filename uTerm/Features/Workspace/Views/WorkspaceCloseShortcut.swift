@@ -25,65 +25,39 @@ enum WorkspaceCloseShortcut {
     }
 }
 
-/// 在工作区窗口装一个 ⌘W 的本地 keyDown monitor：命中即消费（`return nil`），把关闭决策交给上层闭包。
-/// 与编辑器 find monitor / 终端 scroll monitor 同套路（`NSEvent.addLocalMonitorForEvents`）。
-struct WorkspaceCloseShortcutInstaller: NSViewRepresentable {
-    var shouldIntercept: @MainActor (NSWindow) -> Bool = { _ in true }
-    let onCloseShortcut: @MainActor (NSWindow) -> Void
+/// 在窗口里装一个 ⌘W 的本地 keyDown monitor：命中即消费，把关闭决策交给上层闭包。纯 ⌘W；⇧⌘W 等放行。
+final class CloseShortcutMonitor: NSView {
+    private let shouldIntercept: @MainActor (NSWindow) -> Bool
+    private let onCloseShortcut: @MainActor (NSWindow) -> Void
+    private nonisolated(unsafe) var monitor: Any?
 
-    func makeNSView(context: Context) -> NSView { MonitorView(shouldIntercept: shouldIntercept, onCloseShortcut: onCloseShortcut) }
-
-    func updateNSView(_ nsView: NSView, context: Context) {
-        guard let view = nsView as? MonitorView else { return }
-        view.shouldIntercept = shouldIntercept
-        view.onCloseShortcut = onCloseShortcut
+    init(shouldIntercept: @escaping @MainActor (NSWindow) -> Bool = { _ in true }, onCloseShortcut: @escaping @MainActor (NSWindow) -> Void) {
+        self.shouldIntercept = shouldIntercept
+        self.onCloseShortcut = onCloseShortcut
+        super.init(frame: .zero)
     }
 
-    final class MonitorView: NSView {
-        var shouldIntercept: @MainActor (NSWindow) -> Bool
-        var onCloseShortcut: @MainActor (NSWindow) -> Void
-        // `nonisolated(unsafe)`：只在主线程读写；让 deinit / viewDidMoveToWindow 都能安全 removeMonitor
-        private nonisolated(unsafe) var monitor: Any?
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
 
-        init(shouldIntercept: @escaping @MainActor (NSWindow) -> Bool,
-             onCloseShortcut: @escaping @MainActor (NSWindow) -> Void) {
-            self.shouldIntercept = shouldIntercept
-            self.onCloseShortcut = onCloseShortcut
-            super.init(frame: .zero)
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        removeMonitor()
+        guard window != nil else { return }
+        monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            guard let self, let window, event.window === window, event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command,
+                  event.charactersIgnoringModifiers == "w", shouldIntercept(window) else { return event }
+            let close = onCloseShortcut
+            // 不在事件分发栈内弹模态 / performClose：下一拍执行（避免重入）。
+            Task { @MainActor in close(window) }
+            return nil
         }
-        required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
-
-        override func viewDidMoveToWindow() {
-            super.viewDidMoveToWindow()
-            if window != nil {
-                guard monitor == nil else { return }
-                monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-                    // 直接在 handler 内访问 NSView 状态（与 CodeEditorView find monitor 同款，handler 即主线程上下文）。
-                    // 不用 MainActor.assumeIsolated 包裹——那会把非 Sendable 的 NSEvent 捕获进
-                    // @MainActor 嵌套闭包，Swift 6 严格并发下报 “conformance of 'NSEvent' to 'Sendable' is unavailable”。
-                    guard let self, let win = self.window,
-                          event.window === win,                                     // 只让本窗口（key window）响应
-                          event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command,
-                          event.charactersIgnoringModifiers == "w",                 // 纯 ⌘W；⇧⌘W 等放行
-                          self.shouldIntercept(win)
-                    else { return event }
-                    let cb = self.onCloseShortcut
-                    // 不在事件分发栈内弹模态 / performClose —— 下一拍执行（避免重入）。
-                    Task { @MainActor in cb(win) }
-                    return nil                                                      // 消费：工作区窗口完全接管 ⌘W
-                }
-            } else {
-                removeMonitor()
-            }
-        }
-
-        private nonisolated func removeMonitor() {
-            if let monitor {
-                NSEvent.removeMonitor(monitor)
-                self.monitor = nil
-            }
-        }
-
-        deinit { removeMonitor() }   // 与 add 配对，防 monitor 泄漏
     }
+
+    private nonisolated func removeMonitor() {
+        if let monitor { NSEvent.removeMonitor(monitor) }
+        monitor = nil
+    }
+
+    deinit { removeMonitor() }
 }

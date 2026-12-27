@@ -1,40 +1,53 @@
-import UDesignKit
-// uTerm/Views/WelcomeToolbar.swift
-import SwiftUI
 import AppKit
+import SwiftUI
+import UDesignKit
 
-/// Welcome 顶部 toolbar：左搜索框（设计稿 boxed 输入 + ⌘K 芯片）+ 右「密钥」/「Code」/「本机终端」/「新建」按钮。
+/// 欢迎窗口顶上两条：自绘标题栏（名字、全局转发入口，空白处拖动窗口）和工具栏（搜索、密钥、Code、本机终端、新建）。
 ///
-/// 几何对齐设计稿 `Toolbar`（分区方案 v3）：高 48、左 12 / 右 8 内边距、子项间距 10；
-/// 坐在窗口画布上，无底色、无底部分隔线。
-/// 搜索框直接复用 DesignKit 的 `UDSearchField`（带描边底框与 ⌘K 提示），不再裸放
-/// 放大镜 + 纯文本输入。
-struct WelcomeToolbar: View {
-    @Environment(\.openWindow) private var openWindow
-    @Binding var query: String
-    let onOpenCode: () -> Void
-    let onNewLocalShell: () -> Void
-    let onNewServer: () -> Void
+/// 和整窗同底，只在最下面画一条线。
+final class WelcomeHeader: SettingsSectionView {
+    static let height = WindowTitleBarView.height + 40
 
-    var body: some View {
-        HStack(spacing: 10) {
-            UDSearchField(text: $query)
-            UDButton(title: String(localized: "密钥", comment: "工具栏按钮：打开密钥管理"), style: .secondary, systemImage: "key") {
-                openWindow(id: "keys")
-            }
-            // 「Code」是名字，各语言都不翻译。
-            UDButton(title: "Code", style: .secondary, systemImage: CodeTabButton.icon, action: onOpenCode)
-                .help("打开这台 Mac 的 Code")
-            UDButton(title: String(localized: "本机终端"), style: .secondary, systemImage: "terminal", action: onNewLocalShell)
-                .help("新建本机终端（⇧⌘N）")
-            UDButton(title: String(localized: "新建", comment: "工具栏按钮：新建主机"), style: .primary, systemImage: "plus", action: onNewServer)
+    init(model: WelcomeModel) {
+        super.init()
+        let openWindow = AppWindowOpener()
+        let forwarding = UDIconButtonView(systemImage: "arrow.left.arrow.right", accessibilityName: String(localized: "全局端口转发")) {
+            openWindow(id: "global-forwarding")
         }
-        .padding(.leading, 12)
-        .padding(.trailing, 8)
-        // 紧贴 38pt 标题栏：32pt 控件只在下方留 8pt 到分隔线。原先 48 高上下各 8，
-        // 与同为卡面色的标题栏叠在一起显得间隔过大（实机反馈）。
-        .padding(.bottom, 8)
-        .frame(height: 40)
+        forwarding.toolTip = String(localized: "全局端口转发")
+        // 纯展示，不接鼠标：否则会截走标题栏上的双击（缩放）和拖动。
+        let name = PassthroughView()
+        name.fill(with: UDLabel("uTerm", style: UDTextStyle(size: 13, line: 18, weight: .medium), color: UDNSColor.text2, lines: 1))
+        let titleBar = NSView().pinned(height: WindowTitleBarView.height)
+        titleBar.fill(with: WindowDragHandle.DragView(fill: WS.panelNSColor))
+        for view in [name, forwarding] as [NSView] {
+            view.translatesAutoresizingMaskIntoConstraints = false
+            titleBar.addSubview(view)
+            view.centerYAnchor.constraint(equalTo: titleBar.centerYAnchor).isActive = true
+        }
+        NSLayoutConstraint.activate([
+            // 左边让给红绿灯。
+            name.leadingAnchor.constraint(equalTo: titleBar.leadingAnchor, constant: 84),
+            forwarding.trailingAnchor.constraint(equalTo: titleBar.trailingAnchor, constant: -8),
+        ])
+
+        let search = UDSearchFieldView(text: model.filter.query) { model.filter.query = $0 }
+        observe { [weak search] in
+            if search?.text != model.filter.query { search?.text = model.filter.query }
+        }
+        let keys = UDButtonView(String(localized: "密钥", comment: "工具栏按钮：打开密钥管理"), style: .secondary, systemImage: "key") {
+            openWindow(id: "keys")
+        }
+        // 「Code」是名字，各语言都不翻译。
+        let code = UDButtonView("Code", style: .secondary, systemImage: CodeTabButton.icon) { CodeWindowRouter.shared.showCode(.local) }
+        code.toolTip = String(localized: "打开这台 Mac 的 Code")
+        let shell = UDButtonView(String(localized: "本机终端"), style: .secondary, systemImage: "terminal") { openWindow.newLocalShellAskingFirst() }
+        shell.toolTip = String(localized: "新建本机终端（⇧⌘N）")
+        let add = UDButtonView(String(localized: "新建", comment: "工具栏按钮：新建主机"), systemImage: "plus") { model.formRoute = .new }
+        search.setContentHuggingPriority(.init(1), for: .horizontal)
+        let toolbar = NSView()
+        toolbar.fill(with: UDDialogStack.row([search, keys, code, shell, add], spacing: 10), insets: NSEdgeInsets(top: 0, left: 12, bottom: 7, right: 8))
+        fill(with: UDDialogStack.group([titleBar, toolbar.pinned(height: 39), FillView.hairline()], spacing: 0))
     }
 }
 

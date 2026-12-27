@@ -1,6 +1,5 @@
 import AppKit
 import Observation
-import SwiftUI
 import UDesignKit
 
 /// 互传时的进度与提示。远程桌面窗口、独立远程窗口（另一个进程）、粘贴到别的 App 时都用同一处，所以是一条浮在屏幕上方的
@@ -88,9 +87,9 @@ final class RemoteShareStatus {
             return
         }
         let panel = self.panel ?? Self.makePanel()
-        let hosting = NSHostingView(rootView: RemoteShareStatusView(status: self))
-        let size = hosting.fittingSize
-        panel.contentView = hosting
+        let content = RemoteShareStatusView(status: self)
+        let size = content.fittingSize
+        panel.contentView = content
         panel.setContentSize(size)
         if let visible = (NSScreen.main ?? NSScreen.screens.first)?.visibleFrame {
             panel.setFrameOrigin(NSPoint(x: visible.midX - size.width / 2,
@@ -113,68 +112,42 @@ final class RemoteShareStatus {
     }
 }
 
-struct RemoteShareStatusView: View {
-    let status: RemoteShareStatus
-
+/// 几条叠起来的浮条。
+final class RemoteShareStatusView: SettingsSectionView {
     /// 四周留给阴影淡完的地方。
     static let shadowInset: CGFloat = 30
 
-    var body: some View {
-        VStack(spacing: 8) {
-            ForEach(status.rows.filter(\.visible)) { row in
-                HStack(spacing: 10) {
-                    Image(systemName: row.progress == nil ? "info.circle" : "arrow.left.arrow.right")
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(UD.text2)
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(verbatim: row.title)
-                            .font(.system(size: 12.5, weight: .medium))
-                            .foregroundStyle(UD.text)
-                            .lineLimit(2)
-                        if let progress = row.progress {
-                            RemoteShareProgressLine(progress: progress, tick: status.tick)
-                        }
-                    }
-                    if let cancel = row.cancel {
-                        Button("取消") { cancel() }
-                            .buttonStyle(.udPlain)
-                            .font(.system(size: 12.5, weight: .semibold))
-                            .foregroundStyle(UD.danger)
-                    }
-                }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 9)
-                .frame(maxWidth: 420)
-                .background {
-                    RoundedRectangle(cornerRadius: 12).fill(UD.panel)
-                        .shadow(color: .black.opacity(0.16), radius: 12, y: 4)
-                }
-            }
-        }
-        .fixedSize(horizontal: false, vertical: true)
-        .padding(Self.shadowInset)
-    }
-}
-
-private struct RemoteShareProgressLine: View {
-    let progress: RemoteShareProgress
-    let tick: Int
-
-    var body: some View {
-        let now = progress.snapshot
-        VStack(alignment: .leading, spacing: 3) {
-            GeometryReader { proxy in
-                ZStack(alignment: .leading) {
-                    Capsule().fill(UD.border)
-                    Capsule().fill(UD.accent).frame(width: max(4, proxy.size.width * now.fraction))
-                }
-            }
-            .frame(width: 260, height: 4)
-            Text(verbatim: "\(size(now.doneBytes)) / \(size(now.totalBytes))")
-                .font(.system(size: 11).monospacedDigit())
-                .foregroundStyle(UD.text2)
-        }
+    init(status: RemoteShareStatus) {
+        super.init()
+        let rows = NSStackView(views: status.rows.filter(\.visible).map { row($0, status) })
+        rows.orientation = .vertical
+        rows.spacing = 8
+        let inset = Self.shadowInset
+        fill(with: rows, insets: NSEdgeInsets(top: inset, left: inset, bottom: inset, right: inset))
     }
 
-    private func size(_ bytes: Int64) -> String { ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file) }
+    private func row(_ row: RemoteShareStatus.Row, _ status: RemoteShareStatus) -> NSView {
+        let title = UDLabel(row.title, style: .emphasis, lines: 2, yieldsWidth: true)
+        title.widthAnchor.constraint(lessThanOrEqualToConstant: 330).isActive = true
+        var lines: [NSView] = [title]
+        if let progress = row.progress {
+            let bar = UDLinearBarView(height: 4).pinned(width: 260), size = UDLabel(style: .metric, color: UDNSColor.text2, lines: 1)
+            observe {
+                _ = status.tick
+                let now = progress.snapshot
+                bar.progress = now.fraction
+                size.text = "\(Self.size(now.doneBytes)) / \(Self.size(now.totalBytes))"
+            }
+            lines += [bar, size]
+        }
+        let text = NSStackView(views: lines)
+        text.orientation = .vertical
+        text.alignment = .leading
+        text.spacing = 4
+        var parts: [NSView] = [UDSymbolView(row.progress == nil ? "info.circle" : "arrow.left.arrow.right", size: 12, weight: .semibold, color: UDNSColor.text2), text]
+        if let cancel = row.cancel { parts.append(UDButtonView(String(localized: "取消"), style: .ghost, height: 24, onPress: cancel)) }
+        return FloatingCard(UDDialogStack.row(parts, spacing: 10), radius: 12, insets: NSEdgeInsets(top: 9, left: 14, bottom: 9, right: 14))
+    }
+
+    private static func size(_ bytes: Int64) -> String { ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file) }
 }

@@ -1,286 +1,167 @@
-import UAppKitBridge
-import UDesignKit
-import SwiftUI
+import AppKit
 import SwiftData
+import UDesignKit
 
-/// 端口转发列表主体（设计稿 `pages/port-forwarding.jsx` 的工具栏 + 列表区）。
-///
-/// 工具栏：`UDSegmented` 类型过滤（全部 / 本地 / 远程 / 动态 + 各类型计数）+
-/// 「N 活跃」/「N 异常」汇总点（读 `coordinator`）+「新建」按钮。列表：边框圆角
-/// 容器内一列 `TunnelRow`；为空时显 `PFEmptyState`。
-///
-/// CRUD 走 `modelContext` + `ForwardingRuleStore`（仿 `GroupsManagerView`）；行开关
-/// 触发 `coordinator.start/stop`，状态由 `coordinator.status(rule.id)` 驱动行外观。
-struct PortForwardListView: View {
-    let server: ServerProfile
-    let rules: [ForwardingRule]
-    /// 单一共享的 host-key relay —— 由 `PortForwardWindowView` 拥有并绑定到
-    /// `.hostKeySheet`，下传到此处，使 toggle/retry 触发的连接（若需主机密钥审批）
-    /// 也能弹出同一张 sheet。**不要**在本视图里另起一个 relay（否则审批挂起、不可见）。
-    let hostKeyRelay: HostKeyChallengeRelay
+/// 转发规则的增改和弹出的编辑卡片，单台主机和全局两个窗口共用。
+class ForwardingPage: SettingsSectionView {
+    let context: ModelContext
+    let coordinator: ForwardingCoordinator
+    /// 首连未知主机时的确认框绑在窗口的这一个上，不能另起一个。
+    let relay: HostKeyChallengeRelay
+    private var modal: UDModalView?
 
-    @Environment(\.modelContext) private var modelContext
-    @Environment(ForwardingCoordinator.self) private var coordinator
+    init(context: ModelContext, coordinator: ForwardingCoordinator, relay: HostKeyChallengeRelay) {
+        self.context = context
+        self.coordinator = coordinator
+        self.relay = relay
+        super.init()
+    }
 
-    /// 编辑器目标：nil = 关闭；.new = 新建；.rule(r) = 编辑既有规则。
-    enum EditTarget: Identifiable {
-        case new
-        case rule(ForwardingRule)
-        var id: String {
-            switch self {
-            case .new: return "new"
-            case .rule(let rule): return rule.id.uuidString
+    final func start(_ rule: ForwardingRule, on server: ServerProfile) {
+        coordinator.start(rule.snapshot, on: server, relay: relay, modelContainer: context.container)
+    }
+
+    final func retry(_ rule: ForwardingRule, on server: ServerProfile) {
+        coordinator.retry(rule.snapshot, on: server, relay: relay, modelContainer: context.container)
+    }
+
+    /// - Parameter rules: 查端口冲突用，只看同一台主机的。
+    final func edit(_ rule: ForwardingRule?, on server: ServerProfile, rules: [ForwardingRule]) {
+        guard modal == nil else { return }
+        let editor = ForwardEditor(server: server, existing: rule, allRules: rules.map(\.snapshot), onCancel: { [weak self] in self?.closeEditor() },
+                                   onSave: { [weak self] in
+                                       self?.save($0, to: rule, on: server)
+                                       self?.closeEditor()
+                                   })
+        let modal = UDModalView(content: editor, width: ForwardEditor.width) { [weak self] in self?.closeEditor() }
+        self.modal = modal
+        fill(with: modal)
+    }
+
+    private func closeEditor() {
+        modal?.removeFromSuperview()
+        modal = nil
+    }
+
+    private func save(_ draft: ForwardEditorDraft, to rule: ForwardingRule?, on server: ServerProfile) {
+        if let rule {
+            // 只改名称或「连接时自动启动」不动隧道；地址、端口变了，旧隧道按旧配置建的，停掉。
+            if draft.commit(to: rule, in: context) {
+                coordinator.stop(rule.id)
+                tunnelRewired(rule, on: server)
             }
+        } else {
+            let store = ForwardingRuleStore(context: context)
+            store.add(ForwardingRule(serverID: server.id, name: draft.name, kind: draft.kind, listenHost: draft.listenHost, listenPort: draft.listenPort,
+                                     destHost: draft.destHost, destPort: draft.destPort, destLabel: nil, autostart: draft.autostart,
+                                     sortOrder: store.nextSortOrder(forServer: server.id)))
         }
+        rulesChanged()
     }
 
-    @State private var filter: ForwardKind?   // nil = 全部
-    @State private var editing: EditTarget?
-    @State private var confirmDelete: ForwardingRule?
-    // host-key relay 由 PortForwardWindowView 通过 init 传入（见上 `let hostKeyRelay`），
-    // 不在此处用 @State 新建 —— 必须与绑定到 .hostKeySheet 的那一个是同一实例。
+    /// 规则的地址变了、旧隧道已经停掉之后。
+    func tunnelRewired(_ rule: ForwardingRule, on server: ServerProfile) {}
+    /// 规则增删之后。
+    func rulesChanged() {}
+}
 
-    private var store: ForwardingRuleStore { ForwardingRuleStore(context: modelContext) }
+/// 一台主机的转发：按类型筛选、起停、新建、编辑、删除。
+final class PortForwardPage: ForwardingPage {
+    @MainActor @Observable
+    fileprivate final class State { var filter: ForwardKind? }
 
-    private var visible: [ForwardingRule] {
-        guard let filter else { return rules }
-        return rules.filter { $0.kind == filter }
+    private let server: ServerProfile
+    private let rules: ModelQuery<ForwardingRule>
+    private let state = State()
+
+    init(server: ServerProfile, context: ModelContext, coordinator: ForwardingCoordinator, relay: HostKeyChallengeRelay) {
+        self.server = server
+        let id = server.id
+        rules = ModelQuery(context, sortBy: [SortDescriptor(\.sortOrder)], filter: #Predicate { $0.serverID == id })
+        super.init(context: context, coordinator: coordinator, relay: relay)
+        let name = server.name.isEmpty ? server.host : server.name
+        fill(with: UDDialogStack.group([
+            WindowTitleBarView(title: String(localized: "端口转发 · \(name)", comment: "窗口标题：参数是主机名"), fill: UDNSColor.panel).pinned(height: WindowTitleBarView.height),
+            toolbar(), FillView.hairline(), listArea(),
+        ], spacing: 0))
     }
 
-    /// 整表一个 tracking area 的悬停跟踪器状态（见 `UAppKitBridge/RowHoverTracker.swift`）。
-    @State private var rowHover = RowHoverState()
-
-    /// 有 error 行时**整表几何算不准** —— error 行下面还会长出一条内容撑高的
-    /// 原因条（`TunnelRow.errorStrip`，`lineLimit(2)`，一行还是两行看文案），
-    /// 行不再等高，落点换算就会从第一条异常规则起整体错位。
-    ///
-    /// 正确性优先：那时几何返回 nil、行也拿不到跟踪器状态，两边一起退回逐行
-    /// `.hoverGated`（也就是改前的形态）。常态（一条异常都没有）走整表一块追踪区。
-    private func hasErrorRow(_ visible: [ForwardingRule]) -> Bool {
-        visible.contains { if case .error = coordinator.status($0.id) { return true }
-                           else { return false } }
-    }
-
-    /// 工具栏要的全部计数，**一遍扫完**。
-    ///
-    /// 改前是五次独立的 `rules.filter`：活跃数、异常数、以及三个类型各一次；活跃 / 异常
-    /// 那两次还各自把每条规则的状态查一遍。合并后每条规则只查一次状态、只走一遍数组。
-    private struct ToolbarCounts {
-        var active = 0
-        var error = 0
-        var byKind: [ForwardKind: Int] = [:]
-    }
-
-    private var toolbarCounts: ToolbarCounts {
-        var counts = ToolbarCounts()
-        for rule in rules {
-            counts.byKind[rule.kind, default: 0] += 1
-            switch coordinator.status(rule.id) {
-            case .active: counts.active += 1
-            case .error:  counts.error += 1
-            case .inactive, .starting: break
-            }
+    private func toolbar() -> NSView {
+        let filter = SlotView()
+        filter.setHuggingPriority(.required, for: .horizontal)
+        let activeDot = UDStatusDotView(color: UDNSColor.success, diameter: 6), errorDot = UDStatusDotView(color: UDNSColor.danger, diameter: 6)
+        let active = UDLabel(style: .note, color: UDNSColor.text3, lines: 1), errors = UDLabel(style: .note, color: UDNSColor.danger, lines: 1)
+        let add = UDButtonView(String(localized: "新建", comment: "新建端口转发规则"), systemImage: "plus") { [weak self] in self?.beginEdit(nil) }
+        observe({ [rules, state] in
+            var counts: [ForwardKind: Int] = [:]
+            for rule in rules.items { counts[rule.kind, default: 0] += 1 }
+            return (rules.items.count, counts, state.filter)
+        }, apply: { [state] total, counts, selected in
+            filter.show(UDSegmentedView(selection: selected, options: [
+                (value: nil, label: String(localized: "全部 \(total)", comment: "端口转发筛选：全部规则及数量")),
+                (value: .local, label: String(localized: "本地 \(counts[.local] ?? 0)", comment: "端口转发筛选：本地转发及数量")),
+                (value: .remote, label: String(localized: "远程 \(counts[.remote] ?? 0)", comment: "端口转发筛选：远程转发及数量")),
+                (value: .dynamic, label: String(localized: "动态 \(counts[.dynamic] ?? 0)", comment: "端口转发筛选：动态转发及数量")),
+            ] as [(value: ForwardKind?, label: String)]) { state.filter = $0 })
+        })
+        let errorRow = UDDialogStack.row([errorDot, errors], spacing: 6)
+        observe { [rules, coordinator] in
+            let statuses = rules.items.map { coordinator.status($0.id) }
+            let up = statuses.count { $0 == .active }, failed = statuses.count { if case .error = $0 { true } else { false } }
+            activeDot.color = up > 0 ? UDNSColor.success : UDNSColor.text4
+            active.text = String(localized: "\(up) 活跃", comment: "活跃的端口转发规则数")
+            errors.text = String(localized: "\(failed) 异常", comment: "出错的端口转发规则数")
+            errorRow.isHidden = failed == 0
         }
-        return counts
+        let bar = NSView()
+        bar.fill(with: UDDialogStack.row([filter, UDDialogStack.spacer(), UDDialogStack.row([activeDot, active], spacing: 6), errorRow, add], spacing: 12),
+                 insets: NSEdgeInsets(top: 12, left: 16, bottom: 12, right: 16))
+        return bar
     }
 
-    var body: some View {
-        VStack(spacing: 0) {
-            toolbar(toolbarCounts)
-            Rectangle().fill(UD.border).frame(height: 1)
-            list
+    private func listArea() -> NSView {
+        let table = VariedListTable<ForwardRow.Content, ForwardRow>(
+            insets: NSEdgeInsets(top: 12, left: 0, bottom: 16, right: 0), height: { $0.showsReason ? ForwardRow.errorHeight : ForwardRow.height },
+            make: { [weak self] in
+                ForwardRow(actions: .init(onToggle: { rule, isOn in
+                    guard let self else { return }
+                    isOn ? self.start(rule, on: self.server) : self.coordinator.stop(rule.id)
+                }, onRetry: { if let self { self.retry($0, on: self.server) } }, onEdit: { self?.beginEdit($0) }, onDelete: { self?.requestDelete($0) }))
+            }, configure: { $0.show($1) })
+        let empty = SlotView()
+        let area = NSView()
+        area.setContentHuggingPriority(.init(1), for: .vertical)
+        area.fill(with: table, insets: NSEdgeInsets(top: 0, left: 16, bottom: 0, right: 16))
+        area.fill(with: empty)
+        observe { [weak self, rules, state, coordinator] in
+            let visible = state.filter.map { kind in rules.items.filter { $0.kind == kind } } ?? rules.items
+            table.show(visible.enumerated().map { index, rule in
+                .init(rule: rule, status: coordinator.status(rule.id), issue: coordinator.connectionIssue(rule.id)?.reason,
+                      position: .init(isFirst: index == 0, isLast: index == visible.count - 1))
+            })
+            table.isHidden = visible.isEmpty
+            empty.show(visible.isEmpty ? self?.emptyState(state.filter) : nil)
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .overlay { editorOverlay }
-        .overlay { deleteOverlay }
+        return area
     }
 
-    // MARK: - 工具栏
-
-    private func toolbar(_ counts: ToolbarCounts) -> some View {
-        HStack(spacing: 12) {
-            UDSegmented(selection: $filter, options: [
-                (value: ForwardKind?.none,
-                 label: String(localized: "全部 \(rules.count)", comment: "端口转发筛选：全部规则及数量")),
-                (value: ForwardKind?.some(.local),
-                 label: String(localized: "本地 \(counts.byKind[.local] ?? 0)", comment: "端口转发筛选：本地转发及数量")),
-                (value: ForwardKind?.some(.remote),
-                 label: String(localized: "远程 \(counts.byKind[.remote] ?? 0)", comment: "端口转发筛选：远程转发及数量")),
-                (value: ForwardKind?.some(.dynamic),
-                 label: String(localized: "动态 \(counts.byKind[.dynamic] ?? 0)", comment: "端口转发筛选：动态转发及数量"))
-            ])
-
-            Spacer(minLength: 0)
-
-            summaryDot(color: counts.active > 0 ? UD.success : UD.text4,
-                       text: String(localized: "\(counts.active) 活跃", comment: "活跃的端口转发规则数"),
-                       tint: UD.text3)
-            if counts.error > 0 {
-                summaryDot(color: UD.danger,
-                           text: String(localized: "\(counts.error) 异常", comment: "出错的端口转发规则数"),
-                           tint: UD.danger)
-            }
-
-            UDButton(title: String(localized: "新建", comment: "新建端口转发规则"), style: .primary, systemImage: "plus") {
-                beginEdit(.new)
-            }
-        }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 12)
+    private func emptyState(_ kind: ForwardKind?) -> NSView {
+        EmptyStateView(symbol: "arrow.left.arrow.right", title: kind == nil ? String(localized: "还没有端口转发规则") : String(localized: "该类型暂无转发规则"),
+                       message: kind?.desc ?? String(localized: "把端口经 SSH 隧道在本机与远端之间打通，或开一个 SOCKS5 代理。"),
+                       action: UDButtonView(String(localized: "新建转发")) { [weak self] in self?.beginEdit(nil) })
     }
 
-    private func summaryDot(color: Color, text: String, tint: Color) -> some View {
-        HStack(spacing: 6) {
-            Circle().fill(color).frame(width: 6, height: 6)
-            Text(text)
-        }
-        .font(.system(size: 11.5))
-        .foregroundStyle(tint)
-    }
+    private func beginEdit(_ rule: ForwardingRule?) { edit(rule, on: server, rules: rules.items) }
 
-    // MARK: - 列表
-
-    @ViewBuilder
-    private var list: some View {
-        let visible = self.visible
-        ScrollView {
-            if visible.isEmpty {
-                PFEmptyState(kind: filter) { beginEdit(.new) }
-                    .padding(.top, 8)
-            } else if visible.count > PortForwardListLayout.lazyRowThreshold {
-                // 规则多到几屏以上才走懒栈（小规模档换懒栈反而更慢，见
-                // `PortForwardListLayout.lazyRowThreshold` 的实测数字）。
-                LazyVStack(spacing: 0) { rows(visible) }
-                    .background(UD.bg)
-                    .clipShape(RoundedRectangle(cornerRadius: 9))
-                    .overlay { RoundedRectangle(cornerRadius: 9).strokeBorder(UD.border, lineWidth: 1) }
-                    // 整表一个 tracking area 的悬停跟踪器 + 滚动期间停更。
-                    // 见 `UAppKitBridge/RowHoverTracker.swift` / `ScrollHoverGate.swift`。
-                    .rowHoverTracker(rowHover, geometry: hoverGeometry(visible))
-                    .scrollHoverGate()
-            } else {
-                VStack(spacing: 0) { rows(visible) }
-                    .background(UD.bg)
-                    .clipShape(RoundedRectangle(cornerRadius: 9))
-                    .overlay { RoundedRectangle(cornerRadius: 9).strokeBorder(UD.border, lineWidth: 1) }
-                    .rowHoverTracker(rowHover, geometry: hoverGeometry(visible))
-                    .scrollHoverGate()
-            }
-        }
-        .padding(.horizontal, 16)
-        .padding(.top, 8)
-        .padding(.bottom, 16)
-    }
-
-    /// 落点 → 行 id。等高行（`TunnelRow.rowHeight`），算术与点击层 / 拖放层同源。
-    private func hoverGeometry(_ visible: [ForwardingRule]) -> RowGeometry {
-        guard !hasErrorRow(visible) else { return RowGeometry { _, _ in nil } }
-        return .fixedHeight(rowHeight: TunnelRow.rowHeight, rowCount: visible.count) { index in
-            guard let index, index < visible.count else { return nil }
-            return AnyHashable(visible[index].id)
-        }
-    }
-
-    private func rows(_ visible: [ForwardingRule]) -> some View {
-        let rowHover = hasErrorRow(visible) ? nil : self.rowHover
-        return ForEach(Array(visible.enumerated()), id: \.element.id) { idx, rule in
-            TunnelRow(
-                rule: rule,
-                status: coordinator.status(rule.id),
-                recentIssue: coordinator.connectionIssue(rule.id)?.reason,
-                isLast: idx == visible.count - 1,
-                onToggle: { toggle(rule) },
-                onRetry: { retry(rule) },
-                onChangePort: { beginEdit(.rule(rule)) },
-                onEdit: { beginEdit(.rule(rule)) },
-                onDelete: { requestDelete(rule) },
-                rowHover: rowHover
-            )
-        }
-    }
-
-    // MARK: - 弹层
-
-    @ViewBuilder
-    private var editorOverlay: some View {
-        if let editing {
-            ForwardEditorSheet(
-                server: server,
-                existing: { if case .rule(let rule) = editing { return rule } else { return nil } }(),
-                allRules: rules.map { $0.snapshot },
-                onCancel: { self.editing = nil },
-                onSave: { draft in save(draft); self.editing = nil }
-            )
-        }
-    }
-
-    @ViewBuilder
-    private var deleteOverlay: some View {
-        if let rule = confirmDelete {
-            PortForwardDeleteConfirm(
-                rule: rule.snapshot,
-                onCancel: { confirmDelete = nil },
-                onConfirm: {
-                    coordinator.stop(rule.id)
-                    store.delete(rule)
-                    confirmDelete = nil
-                }
-            )
-        }
-    }
-
-    // MARK: - 动作
-
-    /// 打开编辑器（新建 / 编辑）。已有任一弹层时忽略——保证连点 / 双击不会让
-    /// `editing` 在一拍内反复横跳（见 TunnelRow 双击手势的根因注释）。
-    private func beginEdit(_ target: EditTarget) {
-        guard editing == nil, confirmDelete == nil else { return }
-        editing = target
-    }
-
-    /// 请求删除确认。同样的幂等守卫：弹层已开则忽略。
     private func requestDelete(_ rule: ForwardingRule) {
-        guard editing == nil, confirmDelete == nil else { return }
-        confirmDelete = rule
-    }
-
-    private func toggle(_ rule: ForwardingRule) {
-        // error 行的开关被红「异常」chip 取代，不会走到这里（防御性再判一次）。
-        if case .error = coordinator.status(rule.id) { return }
-        if coordinator.status(rule.id) == .active {
+        let address = "\(rule.kind.flag) \(rule.listenHost):\(String(rule.listenPort))"
+        confirmDeletion(String(localized: "删除「\(rule.name)」？"), String(localized: "将删除这条\(rule.kind.label)规则 \(address)。")) { [weak self] in
+            guard let self else { return }
             coordinator.stop(rule.id)
-        } else {
-            coordinator.start(rule.snapshot, on: server,
-                              relay: hostKeyRelay, modelContainer: modelContext.container)
+            ForwardingRuleStore(context: context).delete(rule)
+            rulesChanged()
         }
     }
 
-    private func retry(_ rule: ForwardingRule) {
-        coordinator.retry(rule.snapshot, on: server,
-                          relay: hostKeyRelay, modelContainer: modelContext.container)
-    }
-
-    /// 保存草稿：编辑既有规则就地改字段；新建则插入并分配 sortOrder。
-    private func save(_ draft: ForwardEditorDraft) {
-        if let existing = draft.editingID.flatMap({ id in rules.first { $0.id == id } }) {
-            // 类型 / 地址 / 端口变了才停旧隧道，让用户重新开启（避免旧端口残留）。
-            // 只改名称或「连接时自动启动」时隧道不动，行上的开关保持原样。
-            if draft.commit(to: existing, in: modelContext) {
-                coordinator.stop(existing.id)
-            }
-        } else {
-            let rule = ForwardingRule(
-                serverID: server.id,
-                name: draft.name,
-                kind: draft.kind,
-                listenHost: draft.listenHost,
-                listenPort: draft.listenPort,
-                destHost: draft.destHost,
-                destPort: draft.destPort,
-                destLabel: nil,
-                autostart: draft.autostart,
-                sortOrder: store.nextSortOrder(forServer: server.id))
-            store.add(rule)
-        }
-    }
+    override func rulesChanged() { rules.reload() }
 }

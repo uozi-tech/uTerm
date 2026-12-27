@@ -18,24 +18,18 @@ struct ImageBody: View {
                     .accessibilityLabel(Text("图片预览"))
                     .accessibilityValue(zoom.isAtFit ? Text("适应窗口") : Text(verbatim: "\(zoom.percent)%"))
                     .overlay(alignment: .bottom) {
-                        ImageZoomBar(zoom: zoom)
-                            .padding(.bottom, 12)
+                        AppKitInlineHost { ImageZoomBar(zoom: zoom) }
                     }
             case .pending:
                 // 解码前不显示错误，避免有效图片出现一帧「无法解码」闪烁。
                 Color.clear
             case .failed:
-                VStack(spacing: 8) {
-                    Image(systemName: "exclamationmark.triangle")
-                        .font(.system(size: 28))
-                        .foregroundStyle(UD.text3)
-                    Text("无法解码图片")
-                        .foregroundStyle(UD.text2)
-                    Text(buffer.remotePath)
-                        .font(.caption)
-                        .foregroundStyle(UD.text3)
+                AppKitHost {
+                    let path = UDLabel(buffer.remotePath, style: .metric, color: UDNSColor.text3, yieldsWidth: true)
+                    path.alignment = .center
+                    return PreviewMessage([UDSymbolView("exclamationmark.triangle", size: 28, color: UDNSColor.text3),
+                                           UDLabel(String(localized: "无法解码图片"), color: UDNSColor.text2), path], spacing: 8)
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
         .background(Color(nsColor: EditorTheme.background))
@@ -66,103 +60,57 @@ struct ImageBody: View {
     }
 }
 
-/// 底部浮动的缩放控制胶囊：`−`、当前百分比（点击切 1:1 / 适应窗口）、`+`、以及 `1:1` / 适应按钮。
-private struct ImageZoomBar: View {
-    let zoom: ImageZoomController
-
-    var body: some View {
-        HStack(spacing: 2) {
-            stepButton(systemImage: "minus",
-                       enabled: zoom.canZoomOut,
-                       help: String(localized: "缩小", comment: "图片预览：缩小画面"),
-                       action: zoom.zoomOut)
-
-            percentButton
-
-            stepButton(systemImage: "plus",
-                       enabled: zoom.canZoomIn,
-                       help: String(localized: "放大", comment: "图片预览：放大画面"),
-                       action: zoom.zoomIn)
-
-            if !zoom.isAtFit || zoom.fitDiffersFromActual {
-                Rectangle()
-                    .fill(UD.border)
-                    .frame(width: 1, height: 14)
-                    .padding(.horizontal, 2)
-                modeToggleButton
-            }
+/// 底部浮动的缩放条：缩小、百分比（点一下在原始尺寸和适应窗口之间切）、放大，和直达另一种的按钮。
+final class ImageZoomBar: SettingsSectionView {
+    init(zoom: ImageZoomController) {
+        super.init()
+        func button(_ symbol: String, _ help: String, _ run: @escaping () -> Void) -> UDIconButtonView {
+            let button = UDIconButtonView(systemImage: symbol, side: 24, accessibilityName: help, onPress: run)
+            button.toolTip = help
+            return button
         }
-        .padding(.horizontal, 5)
-        .padding(.vertical, 3)
-        .background(Capsule().fill(UD.overlay))
-        .overlay { Capsule().strokeBorder(UD.border) }
-        .shadow(color: .black.opacity(0.12), radius: 8, y: 2)
-        .pointerStyle(.default)
+        let smaller = button("minus", String(localized: "缩小", comment: "图片预览：缩小画面")) { zoom.zoomOut() }
+        let larger = button("plus", String(localized: "放大", comment: "图片预览：放大画面")) { zoom.zoomIn() }
+        let percent = TextChip(minWidth: 50) { zoom.toggleActualSizeOrFit() }
+        let actual = TextChip(minWidth: 32) { zoom.zoomToActualSize() }
+        actual.show("1:1", help: String(localized: "点击查看原始尺寸"), name: String(localized: "原始尺寸"))
+        let fit = button("arrow.down.right.and.arrow.up.left", String(localized: "适应窗口")) { zoom.zoomToFit() }
+        fit.toolTip = String(localized: "点击适应窗口")
+        let line = FillView.hairline(vertical: true).pinned(height: 14)
+        observe {
+            smaller.isEnabled = zoom.canZoomOut
+            larger.isEnabled = zoom.canZoomIn
+            let differs = zoom.fitDiffersFromActual
+            percent.show("\(zoom.percent)%", help: !zoom.isActualSize ? String(localized: "点击查看原始尺寸") : differs ? String(localized: "点击适应窗口") : String(localized: "原始尺寸"),
+                         name: "\(zoom.percent)%")
+            percent.isEnabled = !zoom.isActualSize || differs
+            line.isHidden = zoom.isAtFit && !differs
+            actual.isHidden = !zoom.isAtFit || !differs
+            fit.isHidden = zoom.isAtFit
+        }
+        // 四周留出阴影的位置，不然会被裁掉。
+        fill(with: FloatingCard(UDDialogStack.row([smaller, percent, larger, line, actual, fit], spacing: 2), radius: 15,
+                                insets: NSEdgeInsets(top: 3, left: 5, bottom: 3, right: 5)), insets: NSEdgeInsets(top: 12, left: 16, bottom: 16, right: 16))
     }
 
-    private var percentButton: some View {
-        let canToggle = !zoom.isActualSize || zoom.fitDiffersFromActual
-        let helpText: String = if zoom.isActualSize {
-            zoom.fitDiffersFromActual ? String(localized: "点击适应窗口") : String(localized: "原始尺寸")
-        } else {
-            String(localized: "点击查看原始尺寸")
-        }
-        return Button(action: zoom.toggleActualSizeOrFit) {
-            Text(verbatim: "\(zoom.percent)%")
-                .font(UD.mono(11))
-                .monospacedDigit()
-                .frame(minWidth: 44, minHeight: 22)
-                .padding(.horizontal, 3)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.udPlain)
-        .iconButtonHover(cornerRadius: 11)
-        .disabled(!canToggle)
-        .help(helpText)
-        .accessibilityLabel(Text(verbatim: "\(zoom.percent)%"))
-        .accessibilityHint(Text(helpText))
-    }
+    private final class TextChip: HoverRow {
+        private let label = UDLabel(style: .metric, color: UDNSColor.text2, lines: 1)
 
-    @ViewBuilder
-    private var modeToggleButton: some View {
-        if zoom.isAtFit {
-            Button(action: zoom.zoomToActualSize) {
-                Text(verbatim: "1:1")
-                    .font(UD.mono(10.5).weight(.semibold))
-                    .frame(minWidth: 26, minHeight: 22)
-                    .padding(.horizontal, 3)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.udPlain)
-            .iconButtonHover(cornerRadius: 11)
-            .help(String(localized: "点击查看原始尺寸"))
-            .accessibilityLabel(Text("原始尺寸"))
-        } else {
-            Button(action: zoom.zoomToFit) {
-                Image(systemName: "arrow.down.right.and.arrow.up.left")
-                    .font(.system(size: 10.5, weight: .medium))
-                    .frame(width: 24, height: 22)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.udPlain)
-            .iconButtonHover(cornerRadius: 11)
-            .help(String(localized: "点击适应窗口"))
-            .accessibilityLabel(Text("适应窗口"))
+        init(minWidth: CGFloat, onPress: @escaping () -> Void) {
+            super.init("", onPress: onPress)
+            radius = 11
+            label.alignment = .center
+            label.setAccessibilityElement(false)
+            fill(with: label, insets: NSEdgeInsets(top: 4, left: 4, bottom: 4, right: 4))
+            widthAnchor.constraint(greaterThanOrEqualToConstant: minWidth).isActive = true
+            setContentHuggingPriority(.required, for: .horizontal)
         }
-    }
 
-    private func stepButton(systemImage: String, enabled: Bool, help: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Image(systemName: systemImage)
-                .font(.system(size: 11, weight: .medium))
-                .frame(width: 24, height: 22)
-                .contentShape(Rectangle())
+        func show(_ text: String, help: String, name: String) {
+            label.text = text
+            toolTip = help
+            setAccessibilityLabel(name)
+            setAccessibilityHelp(help)
         }
-        .buttonStyle(.udPlain)
-        .iconButtonHover(cornerRadius: 11)
-        .opacity(enabled ? 1 : 0.35)
-        .disabled(!enabled)
-        .help(help)
-        .accessibilityLabel(Text(help))
     }
 }

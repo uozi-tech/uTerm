@@ -1,199 +1,127 @@
-import UDesignKit
-import SwiftUI
+import AppKit
 import SwiftData
+import SwiftUI
+import UDesignKit
 
 /// 已知主机指纹窗口（设置 · 安全 → 「已知主机指纹」）。列出 TOFU 信任过的主机密钥，
 /// 可按地址 / 指纹搜索，逐条删除（二次确认）。删掉后下次连接该主机会重新要求确认指纹。
 ///
 /// 展示规则、文案与删除都和 iOS `FingerprintsView` 共用（`KnownHostDisplay` / `KnownHostCopy` /
-/// `KnownHostLibrary`）；这里只画 mac 的单栏列表。独立 `Window`，外观随全局主题。
+/// `KnownHostLibrary`）；这里只画 mac 的单栏列表。
 struct KnownHostsManagerView: View {
-    @Environment(\.modelContext) private var modelContext
-    @Query(sort: [SortDescriptor(\KnownHost.firstTrustedAt, order: .reverse)]) private var hosts: [KnownHost]
-
-    @State private var query = ""
-    @State private var pendingDelete: KnownHost?
-
-    private var filtered: [KnownHost] { hosts.filter { $0.matches(query) } }
+    @Environment(\.modelContext) private var context
 
     var body: some View {
-        VStack(spacing: 0) {
-            KnownHostsTitleBar()
-            if hosts.isEmpty {
-                emptyState
-            } else {
-                searchBar
-                list
-                Rectangle().fill(UD.border).frame(height: 1)
-                footer
-            }
-        }
-        .frame(minWidth: 640, minHeight: 440)
-        // 自绘扁平 chrome（同密钥 / 分组管理窗口）：透明系统标题栏 + 让位红绿灯的自绘标题栏。
-        // 内容区与设置窗同一套：窗底上一张描边卡片列表（见 SettingsPrimitives）。
-        .ignoresSafeArea(.container, edges: .top)
-        .background(UD.bg)
-        .background { WorkspaceWindowChrome(serverName: String(localized: "已知主机指纹")) }
-        .overlay { deleteConfirmOverlay }
-    }
-
-    // MARK: - 搜索 / 列表
-
-    private var searchBar: some View {
-        UDSearchField(text: $query, placeholder: String(localized: "按地址或指纹搜索"), showsHotkeyChip: false)
-            .padding(.horizontal, 20)
-            .padding(.vertical, 10)
-            // 搜索条与列表同底色，底部 1pt 线分隔。
+        AppKitHost { KnownHostsPage(context: context) }
+            .frame(minWidth: 640, minHeight: 440)
+            .ignoresSafeArea(.container, edges: .top)
             .background(UD.bg)
-            .overlay(alignment: .bottom) { Rectangle().fill(UD.border).frame(height: 1) }
+            .background { WorkspaceWindowChrome(serverName: String(localized: "已知主机指纹")) }
+    }
+}
+
+private final class KnownHostsPage: SettingsSectionView {
+    @MainActor @Observable
+    final class State {
+        var query = ""
     }
 
-    @ViewBuilder
-    private var list: some View {
-        let rows = filtered
-        if rows.isEmpty {
-            VStack {
-                SettingsEmptyRow(symbol: "magnifyingglass", text: String(localized: "没有匹配「\(query)」的主机"))
-                    .settingsCard()
-                Spacer()
-            }
-            .padding(.horizontal, 20)
-            .padding(.vertical, 12)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-        } else {
-            ScrollView {
-                // 懒加载：连过几百台机器的库里 KnownHost 有上千行。`SettingsGroup` 要先拆子视图、不懒，
-                // 所以这里自己排，卡片底照旧。
-                LazyVStack(spacing: 0) {
-                    ForEach(rows) { host in
-                        KnownHostRow(host: host, onDelete: { pendingDelete = host })
-                    }
-                }
-                .padding(.vertical, SettingsMetrics.cardPadding)
-                .settingsCard()
-                .padding(.horizontal, 20)
-                .padding(.vertical, 12)
-            }
+    private let context: ModelContext
+    private let hosts: ModelQuery<KnownHost>
+    private let state = State()
+
+    init(context: ModelContext) {
+        self.context = context
+        hosts = ModelQuery(context, sortBy: [SortDescriptor(\.firstTrustedAt, order: .reverse)])
+        super.init()
+        let hosts = self.hosts, state = self.state
+
+        let search = UDSearchFieldView(placeholder: String(localized: "按地址或指纹搜索"), showsHotkeyChip: false) { state.query = $0 }
+        let searchBar = NSView()
+        searchBar.fill(with: search, insets: NSEdgeInsets(top: 10, left: 20, bottom: 10, right: 20))
+
+        // 连过几百台机器的库里有上千行，只建露出来的。
+        let table = ListTable<KnownHost, KnownHostCell>(
+            rowHeight: 54, insets: NSEdgeInsets(top: UDSettingsMetrics.cardPadding, left: 0, bottom: UDSettingsMetrics.cardPadding, right: 0),
+            make: { [weak self] in KnownHostCell { self?.confirmDelete($0) } }, configure: { $0.show($1) })
+        let box = NSView()
+        let list = BoxedList(table, rowHeight: 54, padding: UDSettingsMetrics.cardPadding, radius: UDSettingsMetrics.cardRadius)
+        box.fill(with: list, insets: NSEdgeInsets(top: 12, left: 20, bottom: 12, right: 20))
+        let noMatch = SlotView()
+
+        let count = UDLabel(style: .note, color: UDNSColor.text3, lines: 1)
+        let hint = UDLabel(String(localized: "首次连接或主机密钥变化时，uTerm 会要求你确认指纹后才信任。"), style: .note, color: UDNSColor.text3,
+                           lines: 1, yieldsWidth: true)
+        hint.alignment = .right
+        let footer = NSView()
+        footer.fill(with: UDDialogStack.row([count, hint], spacing: 16), insets: NSEdgeInsets(top: 9, left: 20, bottom: 9, right: 20))
+
+        let content = UDDialogStack.group([searchBar, FillView.hairline(), box, noMatch, FillView.hairline(), footer], spacing: 0)
+        let empty = EmptyStateView(symbol: "shield", title: KnownHostCopy.emptyTitle, message: KnownHostCopy.emptyMessage)
+        fill(with: UDDialogStack.group([
+            WindowTitleBarView(title: String(localized: "已知主机指纹"), symbol: "shield").pinned(height: WindowTitleBarView.height),
+            content, empty,
+        ], spacing: 0))
+
+        observe {
+            count.text = String(localized: "\(hosts.items.count) 台已知主机")
+            content.isHidden = hosts.items.isEmpty
+            empty.isHidden = !hosts.items.isEmpty
         }
+        observe({ (hosts.items.filter { $0.matches(state.query) }, state.query) }, apply: { rows, query in
+            table.show(rows)
+            list.fit(rows: rows.count)
+            box.isHidden = rows.isEmpty
+            noMatch.show(rows.isEmpty ? EmptyStateView(symbol: "magnifyingglass", title: String(localized: "没有匹配「\(query)」的主机")) : nil)
+        })
     }
 
-    private var footer: some View {
-        HStack(spacing: 6) {
-            Text("\(hosts.count) 台已知主机")
-            Spacer()
-            Text("首次连接或主机密钥变化时，uTerm 会要求你确认指纹后才信任。")
-        }
-        .font(.system(size: 11.5))
-        .foregroundStyle(UD.text3)
-        .padding(.horizontal, 20)
-        .padding(.vertical, 9)
-        .background(UD.bg)
-    }
-
-    private var emptyState: some View {
-        VStack(spacing: 8) {
-            Image(systemName: "shield")
-                .font(.system(size: 28, weight: .light))
-                .foregroundStyle(UD.text4)
-            Text(KnownHostCopy.emptyTitle)
-                .font(.system(size: 13, weight: .medium))
-                .foregroundStyle(UD.text2)
-            Text(KnownHostCopy.emptyMessage)
-                .font(.system(size: 12))
-                .foregroundStyle(UD.text3)
-                .multilineTextAlignment(.center)
-        }
-        .padding(24)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-    }
-
-    // MARK: - 删除确认
-
-    @ViewBuilder
-    private var deleteConfirmOverlay: some View {
-        if let host = pendingDelete {
-            KnownHostDeleteConfirm(
-                address: host.displayAddress,
-                onCancel: { pendingDelete = nil },
-                onConfirm: {
-                    KnownHostLibrary.delete(host, in: modelContext)
-                    pendingDelete = nil
-                })
+    private func confirmDelete(_ host: KnownHost) {
+        confirmDeletion(KnownHostCopy.deleteTitle(address: host.displayAddress), KnownHostCopy.deleteMessage) { [weak self] in
+            guard let self else { return }
+            KnownHostLibrary.delete(host, in: context)
+            hosts.reload()
         }
     }
 }
 
-// MARK: - 行
+/// 一条已知主机：地址 / 指纹（等宽，可选中复制）、密钥类型、信任日期、删除钮。
+private final class KnownHostCell: NSView {
+    private let address = UDLabel(lines: 1, yieldsWidth: true)
+    private let fingerprint = UDLabel(style: .code, color: UDNSColor.text3, lines: 1, truncation: .byTruncatingMiddle, yieldsWidth: true)
+    private let keyType = UDBadgeView(chip: "")
+    private let date = UDLabel(style: .metric, color: UDNSColor.text3, lines: 1)
+    private let remove: UDIconButtonView
+    private var host: KnownHost?
 
-/// 一条已知主机（设置页的列表行样式）：地址 / 指纹（等宽，可选中复制）、密钥类型、信任日期、删除钮。
-private struct KnownHostRow: View {
-    let host: KnownHost
-    let onDelete: () -> Void
-
-    var body: some View {
-        SettingsListRow(icon: "checkmark.shield.fill", tint: UD.success,
-                        title: host.displayAddress,
-                        subtitle: host.fingerprint, subtitleStyle: .monospaced) {
-            HStack(spacing: 10) {
-                Text(host.keyTypeLabel)
-                    .font(UD.mono(10.5))
-                    .foregroundStyle(UD.text2)
-                    .padding(.horizontal, 6)
-                    .frame(height: 18)
-                    .background { RoundedRectangle(cornerRadius: 4).fill(UD.fillFaint) }
-                    .fixedSize()
-                Text(host.trustedDateText)
-                    .font(UD.monoMetric)
-                    .foregroundStyle(UD.text3)
-                    .fixedSize()
-                UDIconButton(systemImage: "trash", size: 26, style: .danger, action: onDelete)
-                    .help("删除")
-                    .accessibilityLabel("删除 \(host.displayAddress) 的指纹")
-            }
-        }
+    init(onDelete: @escaping (KnownHost) -> Void) {
+        remove = UDIconButtonView(systemImage: "trash", side: 26, style: .danger)
+        super.init(frame: .zero)
+        remove.toolTip = String(localized: "删除")
+        remove.onPress = { [weak self] in if let host = self?.host { onDelete(host) } }
+        fingerprint.isSelectable = true
+        let icon = SymbolTile("checkmark.shield.fill", side: UDSettingsMetrics.listIcon, tint: UDNSColor.success)
+        let text = UDDialogStack.group([address, fingerprint], spacing: UDSettingsMetrics.textGap)
+        text.setContentHuggingPriority(.init(1), for: .horizontal)
+        let row = UDDialogStack.row([icon, text, keyType, date, remove], spacing: 12)
+        row.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(row)
+        NSLayoutConstraint.activate([
+            row.leadingAnchor.constraint(equalTo: leadingAnchor, constant: UDSettingsMetrics.rowInset),
+            row.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -UDSettingsMetrics.rowInset),
+            row.centerYAnchor.constraint(equalTo: centerYAnchor),
+        ])
     }
-}
 
-// MARK: - 删除确认弹层
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
 
-/// 删除已知主机指纹的确认弹层。
-private struct KnownHostDeleteConfirm: View {
-    let address: String
-    let onCancel: () -> Void
-    let onConfirm: () -> Void
-
-    var body: some View {
-        UDConfirmModal(title: KnownHostCopy.deleteTitle(address: address), width: 400,
-                       onCancel: onCancel, onConfirm: onConfirm) {
-            Text(KnownHostCopy.deleteMessage)
-        }
-    }
-}
-
-/// 自绘扁平标题栏（同 `KeysTitleBar`）：左侧让位红绿灯，居中图标 + 标题。
-private struct KnownHostsTitleBar: View {
-    var body: some View {
-        ZStack {
-            HStack(spacing: 9) {
-                Image(systemName: "shield")
-                    .font(.system(size: 12))
-                    .foregroundStyle(UD.accentInk)
-                Text("已知主机指纹")
-                    .font(.system(size: 13, weight: .medium))
-                    .foregroundStyle(UD.text)
-            }
-            // 纯展示，不参与命中测试：否则会截走标题栏空白处的双击（缩放）/ 拖动（见 WindowDragHandle）。
-            .allowsHitTesting(false)
-            HStack(spacing: 0) {
-                Color.clear.frame(width: 68)   // 让位窗口红绿灯
-                Spacer()
-            }
-        }
-        .frame(height: 38)
-        .frame(maxWidth: .infinity)
-        .background { WindowDragHandle() }
-        .overlay(alignment: .bottom) {
-            Rectangle().fill(UD.border).frame(height: 1)
-        }
+    func show(_ host: KnownHost) {
+        self.host = host
+        address.text = host.displayAddress
+        fingerprint.text = host.fingerprint
+        keyType.text = host.keyTypeLabel
+        date.text = host.trustedDateText
+        remove.accessibilityName = String(localized: "删除 \(host.displayAddress) 的指纹")
     }
 }

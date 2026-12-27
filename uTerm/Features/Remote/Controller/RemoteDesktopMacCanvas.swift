@@ -3,73 +3,6 @@ import AVFoundation
 import SwiftUI
 
 /// Mac 上看 / 控另一台 Mac 的画布。
-struct RemoteDesktopMacCanvas: NSViewRepresentable {
-    let session: RemoteDesktopSession
-    /// 那台 Mac 的显示器点尺寸（开流后才有）。作为参数传进来，SwiftUI 才会在它变化时调 `updateNSView`。
-    let displaySize: CGSize?
-    /// 内容占视频帧的比例（只看一个窗口时可能小于 1，见 `RemoteDesktopSession.contentFraction`）。
-    var contentFraction = CGSize(width: 1, height: 1)
-    /// 内容在视频帧内的左上角起点比例（0…1）。
-    var contentOrigin = CGPoint.zero
-    /// ⌘V 时本机剪贴板里的内容粘过去了（或读不出来）：外面显示一句提示。
-    var onPasteNote: (String) -> Void = { _ in }
-    /// 把 ⌘Tab、⌘空格、⌘W 这些系统 / 本机快捷键也发过去（要「辅助功能」授权）。
-    var sendSystemShortcuts = true
-    /// 截取系统快捷键挂不上（没有「辅助功能」授权）。
-    var onShortcutCaptureFailed: () -> Void = {}
-    /// 命中本机保留的逃生热键（`⌃⌥⌘F` 切换全屏 / `⌃⌥⌘Esc` 紧急释放捕获）。
-    var onEscapeAction: (RemoteDesktopKeyboardCapture.EscapeAction) -> Void = { _ in }
-    /// 递增一次 = 放大镜换下一档（1 → 2 → 3 → 1 倍）。触控板上双指捏合也能放大。
-    var zoomStepToken = 0
-    /// 加一下就把键盘焦点拿回画布（盖在画面上的面板收起时）。
-    var focusToken = 0
-    /// 放大倍数变了（外面的按钮据此高亮）。
-    var onZoomChanged: (CGFloat) -> Void = { _ in }
-    /// 原生无边框单窗口模式：开窗 1:1 真实点数对齐、拖顶栏空白区或 ⌥+拖移本地窗、双边拖拽实时 refit。
-    var nativeWindowMode = false
-    /// 独占全屏模式（隐藏本机菜单栏与程序坞、铺满整屏物理像素）：与系统全屏同等对待（直角 + Direct-to-Display）。
-    var isExclusiveFullScreen = false
-    /// 原生模式下本地窗口拖拽改尺寸结束/节流后触发，请远端不断流改大小。
-    var onNativeWindowResize: (CGSize) -> Void = { _ in }
-
-    func makeNSView(context: Context) -> RemoteDesktopCanvasNSView {
-        RemoteDesktopCanvasNSView(session: session)
-    }
-
-    func updateNSView(_ view: RemoteDesktopCanvasNSView, context: Context) {
-        view.onPasteNote = onPasteNote
-        view.onShortcutCaptureFailed = onShortcutCaptureFailed
-        view.onEscapeAction = onEscapeAction
-        view.sendSystemShortcuts = sendSystemShortcuts
-        view.onZoomChanged = onZoomChanged
-        view.onNativeWindowResize = onNativeWindowResize
-        view.update(nativeWindowMode: nativeWindowMode)
-        view.update(isExclusiveFullScreen: isExclusiveFullScreen)
-        if view.zoomStepToken != zoomStepToken {
-            view.zoomStepToken = zoomStepToken
-            view.stepZoom()
-        }
-        if view.focusToken != focusToken {
-            view.focusToken = focusToken
-            // 等面板里的输入框先撤掉：同一轮里它还在，撤掉时会把焦点带回窗口。
-            DispatchQueue.main.async { [weak view] in
-                guard let view else { return }
-                view.window?.makeFirstResponder(view)
-            }
-        }
-        view.update(displaySize: displaySize)
-        view.update(contentFraction: contentFraction, origin: contentOrigin)
-        view.update(transitionToken: session.transitionToken)
-        view.update(cursorImage: session.cursorImage)
-        view.update(canControl: session.canControl)
-    }
-
-    static func dismantleNSView(_ view: RemoteDesktopCanvasNSView, coordinator: ()) {
-        view.teardown()
-    }
-}
-
-/// 画布本体。
 ///
 /// - 画面：`AVSampleBufferDisplayLayer`，帧在解码队列上直接 enqueue，不经主线程（与手机端同一条路）。
 ///   视图是「图层宿主」（自己建根图层再 `wantsLayer`）：AppKit 不再管这棵图层树，不会在重绘 / 改透明度时
@@ -106,8 +39,6 @@ final class RemoteDesktopCanvasNSView: NSView {
     /// 放大倍数（1 = 整块适配进窗口）与指针最近的位置：放大时画面绕着指针走（`RemoteDesktopEventMapper.lensFrame`）。
     private var zoom: CGFloat = 1
     private var pointerLocation = CGPoint.zero
-    var zoomStepToken = 0
-    var focusToken = 0
     var onZoomChanged: (CGFloat) -> Void = { _ in }
     var onNativeWindowResize: (CGSize) -> Void = { _ in }
     private var nativeWindowMode = false
@@ -572,7 +503,7 @@ final class RemoteDesktopCanvasNSView: NSView {
 
     private var shownCanControl: Bool?
 
-    /// 能控制时，⌘W 是否也透传给被控端（见 `WorkspaceCloseShortcutInstaller`）。
+    /// 能控制时，⌘W 是否也透传给被控端（见 `CloseShortcutMonitor`）。
     var interceptsCloseShortcut: Bool {
         sendSystemShortcuts && session.canControl && !captureSuppressedUntilReenter
     }

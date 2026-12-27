@@ -1,157 +1,126 @@
 import AppKit
-import SwiftUI
 import UDesignKit
 
 /// Code 标签页右边的「新会话」起始页：选目录、选工具（不止一种时）、开始。什么都没选时（刚打开、点了侧栏顶上的「＋」、
-/// 跑着的会话结束了）右边就是它。居中一小块，不铺成整页表单（同各家 Desktop 新会话那一页：一个文件夹选择器，选好再开始）。
+/// 跑着的会话结束了）右边就是它。居中一小块，不铺成整页表单。
 ///
 /// 目录：候选现算（`CodeTabModel.newSessionDirectoryChoices`），选了写回 `newSessionDirectory`；最后一项「选择文件夹…」
 /// 本机用系统的文件夹面板，SSH 主机弹一个小面板输入路径（经这个标签页的文件通道核对）。
 /// 工具：`newSessionTools`（依赖目录），默认上一次用的那种（`DefaultsKey.codeNewSessionTool`，只存本机）。
-struct CodeTabNewSessionPage: View {
-    let code: CodeTabModel
-    let history: AgentHistoryModel
-
-    @AppStorage(DefaultsKey.codeNewSessionTool) private var storedTool = ""
-    /// 输入路径的小面板（SSH 主机）。开着时不为 nil。
-    @State private var pathEntry: CodeTabPathEntryRequest?
+final class CodeTabNewSessionPage: SettingsSectionView {
+    private let code: CodeTabModel
+    private let history: AgentHistoryModel
+    private let storedTool: Preference<String>
 
     /// 表单那一块的宽度。
     static let formWidth: CGFloat = 360
 
-    var body: some View {
-        let directory = code.newSessionDirectory
-        let tools = history.newSessionTools(directory: directory)
-        let tool = AgentHistoryNewSessionPlaces.preferredTool(stored: storedTool, among: tools)
-        VStack(spacing: 0) {
-            Image(systemName: "plus.bubble")
-                .font(.largeTitle)
-                .foregroundStyle(UD.text3)
-            Text(AgentHistoryText.newSession)
-                .font(.headline)
-                .foregroundStyle(UD.text)
-                .padding(.top, 12)
-            VStack(alignment: .leading, spacing: 12) {
-                field(AgentHistoryText.newSessionDirectoryLabel) { directoryPicker(directory) }
-                if tools.count > 1, let tool {
-                    field(AgentHistoryText.newSessionToolLabel) { toolPicker(tools, selected: tool) }
-                }
-            }
-            .frame(width: Self.formWidth)
-            .padding(.top, 20)
-            UDButton(title: AgentHistoryText.newSessionStartTitle(tool: tool, toolCount: tools.count),
-                     fillsWidth: true) {
-                start(tool, in: directory)
-            }
-            // 不绑回车：这一页和终端同在一个窗口里（别的标签页、别的分屏、侧栏的搜索框），整窗的默认按钮会把
-            // 打给它们的回车截走。
-            .disabled(tool == nil || directory == nil)
-            .frame(width: Self.formWidth)
-            .padding(.top, 18)
-            if let reason = AgentHistoryText.newSessionBlockedReason(directory: directory, tools: tools) {
-                Text(reason)
-                    .font(.caption)
-                    .foregroundStyle(UD.text3)
-                    .multilineTextAlignment(.center)
-                    .frame(width: Self.formWidth)
-                    .padding(.top, 8)
-            }
-            // 本机的 Code 标签页：也能在这里开一个控制台（常驻的 Claude，聊天与审批），和新会话同在「＋」后面。
-            if code.allowsConsoles {
-                Button { code.newConsole() } label: {
-                    VStack(spacing: 2) {
-                        Text("新建控制台…")
-                            .font(.system(size: 12, weight: .medium))
-                            .foregroundStyle(UD.accentInk)
-                        Text("常驻一个 Claude Code，在这里聊天、批准它的计划")
-                            .font(.caption)
-                            .foregroundStyle(UD.text3)
-                    }
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .frame(width: Self.formWidth)
-                .padding(.top, 22)
-            }
+    private var home: String? { code.connection?.homeDirectory }
+    private var tools: [AgentHistoryTool] { history.newSessionTools(directory: code.newSessionDirectory) }
+    private var tool: AgentHistoryTool? { AgentHistoryNewSessionPlaces.preferredTool(stored: storedTool.value, among: tools) }
+
+    init(code: CodeTabModel, history: AgentHistoryModel, store: UserDefaults) {
+        self.code = code
+        self.history = history
+        storedTool = Preference(DefaultsKey.codeNewSessionTool, default: "", store: store)
+        super.init()
+
+        let heading = UDLabel(AgentHistoryText.newSession, style: .section, lines: 1)
+        heading.markAsHeading()
+        let toolSlot = SlotView()
+        // 不绑回车：这一页和终端同在一个窗口里（别的标签页、别的分屏、侧栏的搜索框），整窗的默认按钮会把
+        // 打给它们的回车截走。
+        let start = UDButtonView("", height: 34) { [weak self] in self?.start() }
+        let reason = UDLabel(style: .label, color: UDNSColor.text3, yieldsWidth: true)
+        reason.alignment = .center
+        // 本机的 Code 标签页：也能在这里开一个控制台（常驻的 Claude，聊天与审批），和新会话同在「＋」后面。
+        let console = UDButtonView(String(localized: "新建控制台…"), style: .link) { code.newConsole() }
+        let consoleHint = UDLabel(String(localized: "常驻一个 Claude Code，在这里聊天、批准它的计划"), style: .label, color: UDNSColor.text3, yieldsWidth: true)
+        consoleHint.alignment = .center
+        let consoles = NSStackView(views: [console, consoleHint])
+        let form = UDDialogStack.group([Self.field(AgentHistoryText.newSessionDirectoryLabel, directoryPicker()), toolSlot, start, reason], spacing: 12)
+        form.setCustomSpacing(18, after: toolSlot)
+        form.setCustomSpacing(8, after: start)
+        let column = NSStackView(views: [UDSymbolView("plus.bubble", size: 28, weight: .light, color: UDNSColor.text3), heading, form, consoles])
+        for stack in [consoles, column] { stack.orientation = .vertical }
+        consoles.spacing = 2
+        column.spacing = 12
+        column.setCustomSpacing(20, after: heading)
+        column.setCustomSpacing(22, after: form)
+        // 按钮、分段控件平时贴着文字，在这里要撑满这一列。
+        for view in [start, form, toolSlot] as [NSView] { view.setContentHuggingPriority(.init(1), for: .horizontal) }
+        let width = form.widthAnchor.constraint(equalToConstant: Self.formWidth)
+        width.priority = .defaultHigh
+        width.isActive = true
+        fill(with: CenteredView(column, maxWidth: Self.formWidth))
+
+        observe { [weak self] in
+            guard let self else { return }
+            let directory = code.newSessionDirectory, tools = tools, tool = tool
+            start.title = AgentHistoryText.newSessionStartTitle(tool: tool, toolCount: tools.count)
+            start.isEnabled = tool != nil && directory != nil
+            FormParts.show(AgentHistoryText.newSessionBlockedReason(directory: directory, tools: tools), in: reason)
+            consoles.isHidden = !code.allowsConsoles
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .padding()
-        .sheet(item: $pathEntry) { request in
-            CodeTabPathSheet(entry: request.entry, connection: code.connection) { path in
-                code.chooseNewSessionDirectory(path)
-                pathEntry = nil
-            } onCancel: {
-                pathEntry = nil
-            }
-        }
+        observe(distinct: { [weak self] in self?.tools ?? [] }, apply: { [weak self] tools in toolSlot.show(self?.toolPicker(tools)) })
     }
 
-    private func field(_ label: String, @ViewBuilder content: () -> some View) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text(label)
-                .font(.system(size: 11, weight: .medium))
-                .foregroundStyle(UD.text4)
-                .accessibilityAddTraits(.isHeader)
-            content()
-        }
+    private static func field(_ label: String, _ content: NSView) -> NSView {
+        let title = UDLabel(label, style: FormParts.sectionTitle, color: UDNSColor.text3, lines: 1)
+        title.markAsHeading()
+        return UDDialogStack.group([title, content], spacing: 6)
     }
 
-    // MARK: 目录
+    private func toolPicker(_ tools: [AgentHistoryTool]) -> NSView? {
+        guard tools.count > 1, let tool else { return nil }
+        let picker = UDSegmentedView(selection: tool, options: tools.map { (value: $0, label: $0.displayName) }, fillsWidth: true) { [storedTool] in storedTool.value = $0.rawValue }
+        picker.setAccessibilityLabel(AgentHistoryText.newSessionToolLabel)
+        picker.setContentHuggingPriority(.init(1), for: .horizontal)
+        observe { [weak self, weak picker] in if let tool = self?.tool { picker?.selection = tool } }
+        return Self.field(AgentHistoryText.newSessionToolLabel, picker)
+    }
 
-    private func directoryPicker(_ directory: String?) -> some View {
-        let home = code.connection?.homeDirectory
-        let label = directory.map { AgentHistoryNewSessionPlaces.displayPath($0, home: home) }
-            ?? AgentHistoryText.newSessionNoDirectory
-        return UDDropdown(anchor: .leading) { open in
-            HStack(spacing: 8) {
-                Image(systemName: "folder")
-                    .font(.system(size: 12))
-                    .foregroundStyle(UD.text3)
-                Text(label)
-                    .font(.system(size: 12.5))
-                    .foregroundStyle(directory == nil ? UD.text3 : UD.text)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                Image(systemName: "chevron.up.chevron.down")
-                    .font(.system(size: 9, weight: .semibold))
-                    .foregroundStyle(UD.text3)
-            }
-            .padding(.horizontal, 10)
-            .frame(height: 32)
-            .background {
-                RoundedRectangle(cornerRadius: UD.Radius.md, style: .continuous)
-                    .fill(open ? UD.button2Hover : UD.button2)
-            }
-            .contentShape(RoundedRectangle(cornerRadius: UD.Radius.md, style: .continuous))
-        } content: {
+    private func start() {
+        guard let tool, let directory = code.newSessionDirectory else { return }
+        storedTool.value = tool.rawValue
+        code.startNewSession(tool: tool, in: directory)
+    }
+
+    // MARK: - 目录
+
+    private func directoryPicker() -> NSView {
+        let field = SelectField("") { [weak self] () -> [UDMenuItem] in
             // 点开时才算候选（本机那一份要逐个看目录还在不在）。
-            UDMenu(width: Self.formWidth, items: code.newSessionDirectoryChoices.map { choice in
-                UDMenuItem(label: AgentHistoryNewSessionPlaces.displayPath(choice, home: home),
-                           active: choice == directory) {
-                    code.chooseNewSessionDirectory(choice)
-                }
-            } + [.divider(), UDMenuItem(label: AgentHistoryText.chooseFolder, systemImage: "folder.badge.plus") {
-                chooseFolder(current: directory, home: home)
-            }])
+            guard let self else { return [] }
+            return code.newSessionDirectoryChoices.map { choice in
+                UDMenuItem(label: AgentHistoryNewSessionPlaces.displayPath(choice, home: self.home), active: choice == self.code.newSessionDirectory) { [code = self.code] in code.chooseNewSessionDirectory(choice) }
+            } + [.divider(), UDMenuItem(label: AgentHistoryText.chooseFolder, systemImage: "folder.badge.plus") { [weak self] in self?.chooseFolder() }]
         }
-        // 悬停看全路径（显示的可能被中间截断、主目录缩成了 `~`）。
-        .help(directory ?? AgentHistoryText.newSessionNoDirectory)
-        .accessibilityLabel(Text(AgentHistoryText.newSessionDirectoryLabel))
-        .accessibilityValue(Text(label))
+        observe { [weak self] in
+            guard let self else { return }
+            let directory = code.newSessionDirectory
+            field.show(directory.map { AgentHistoryNewSessionPlaces.displayPath($0, home: home) } ?? AgentHistoryText.newSessionNoDirectory, symbol: "folder", tint: UDNSColor.text3,
+                       color: directory == nil ? UDNSColor.text3 : UDNSColor.text)
+            // 悬停看全路径（显示的可能被中间截断、主目录缩成了 `~`）。
+            field.toolTip = directory ?? AgentHistoryText.newSessionNoDirectory
+            field.setAccessibilityLabel(AgentHistoryText.newSessionDirectoryLabel)
+        }
+        return field
     }
 
     /// 「选择文件夹…」：本机是系统的文件夹面板，SSH 主机是输入路径的小面板。
-    private func chooseFolder(current: String?, home: String?) {
+    private func chooseFolder() {
+        let current = code.newSessionDirectory
         switch code.directoryChooser {
         case .localFolder:
             // 下一拍再弹：菜单浮层还在收起。
-            DispatchQueue.main.async {
-                if let path = Self.runFolderPanel(startingAt: current ?? home) { code.chooseNewSessionDirectory(path) }
+            DispatchQueue.main.async { [weak self] in
+                guard let self, let path = Self.runFolderPanel(startingAt: current ?? home) else { return }
+                code.chooseNewSessionDirectory(path)
             }
         case .typedPath:
-            pathEntry = CodeTabPathEntryRequest(entry: AgentHistoryPathEntry(
-                text: current.map { AgentHistoryNewSessionPlaces.displayPath($0, home: home) } ?? ""))
+            let entry = AgentHistoryPathEntry(text: current.map { AgentHistoryNewSessionPlaces.displayPath($0, home: home) } ?? "")
+            CodeTabPathSheet(entry: entry, connection: code.connection) { [code] in code.chooseNewSessionDirectory($0) }.present(on: window)
         }
     }
 
@@ -168,68 +137,28 @@ struct CodeTabNewSessionPage: View {
         guard panel.runModal() == .OK, let url = panel.url else { return nil }
         return url.standardizedFileURL.path
     }
-
-    // MARK: 工具
-
-    private func toolPicker(_ tools: [AgentHistoryTool], selected: AgentHistoryTool) -> some View {
-        UDSegmented(selection: $storedTool.resolved { AgentHistoryNewSessionPlaces.preferredTool(stored: $0, among: tools) ?? selected },
-                    options: tools.map { (value: $0, label: $0.displayName) }, fillsWidth: true)
-            .accessibilityLabel(Text(AgentHistoryText.newSessionToolLabel))
-    }
-
-    private func start(_ tool: AgentHistoryTool?, in directory: String?) {
-        guard let tool, let directory else { return }
-        storedTool = tool.rawValue
-        code.startNewSession(tool: tool, in: directory)
-    }
-}
-
-/// 输入路径小面板的一次请求（`.sheet(item:)` 要 `Identifiable`）。
-struct CodeTabPathEntryRequest: Identifiable {
-    let id = UUID()
-    let entry: AgentHistoryPathEntry
 }
 
 /// SSH 主机上「选择文件夹…」：输入一个路径（`~` 照主机上的主目录展开），确认前经文件通道核对存在、是目录；
 /// 核对不过给一句说明，面板不关。
-struct CodeTabPathSheet: View {
-    @Bindable var entry: AgentHistoryPathEntry
-    let connection: AgentHistoryConnection?
-    let onChoose: (String) -> Void
-    let onCancel: () -> Void
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Text(AgentHistoryText.enterPathTitle)
-                .font(.system(size: 15, weight: .semibold))
-                .foregroundStyle(UD.text)
-            VStack(alignment: .leading, spacing: 6) {
-                UDTextField(placeholder: AgentHistoryText.enterPathPlaceholder, text: $entry.text,
-                            errorMessage: entry.message, autoFocus: true, monospaced: true)
-                if entry.message == nil {
-                    Text(AgentHistoryText.enterPathHint)
-                        .font(.system(size: 12))
-                        .foregroundStyle(UD.text3)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            }
-            HStack {
-                Spacer()
-                UDButton(title: String(localized: "取消"), style: .secondary, action: onCancel)
-                    .keyboardShortcut(.cancelAction)
-                UDButton(title: AgentHistoryText.chooseFolderPrompt, isLoading: entry.isChecking) { submit() }
-                    .keyboardShortcut(.defaultAction)
-                    .disabled(entry.text.trimmingCharacters(in: .whitespaces).isEmpty)
+final class CodeTabPathSheet: SheetPage {
+    init(entry: AgentHistoryPathEntry, connection: AgentHistoryConnection?, onChoose: @escaping (String) -> Void) {
+        super.init(width: 420)
+        let field = UDTextFieldView(placeholder: AgentHistoryText.enterPathPlaceholder, text: entry.text, monospaced: true) { entry.text = $0 }
+        let hint = UDLabel(AgentHistoryText.enterPathHint, style: .note, color: UDNSColor.text2, yieldsWidth: true)
+        let choose = defaultButton(AgentHistoryText.chooseFolderPrompt) { [weak self] in
+            Task {
+                guard let path = await entry.submit(using: connection) else { return }
+                onChoose(path)
+                self?.dismiss()
             }
         }
-        .padding(20)
-        .frame(width: 420)
-        .background(UD.bg)
-    }
-
-    private func submit() {
-        Task {
-            if let path = await entry.submit(using: connection) { onChoose(path) }
+        setContent([Self.title(AgentHistoryText.enterPathTitle), UDDialogStack.group([field, hint], spacing: 6), Self.buttons([cancelButton(), choose])])
+        observe {
+            field.errorMessage = entry.message
+            hint.isHidden = entry.message != nil
+            choose.isLoading = entry.isChecking
+            choose.isEnabled = !entry.text.trimmingCharacters(in: .whitespaces).isEmpty
         }
     }
 }

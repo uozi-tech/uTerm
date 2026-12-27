@@ -8,7 +8,7 @@ final class PreviewBufferBodyWiringTests: XCTestCase {
         // content 闭包里；剩下的 PreviewBufferBody 定义搬去了同名文件。
         let files = [
             "uTerm/Features/Preview/Views/PreviewArea.swift",
-            "uTerm/Features/Workspace/Views/PaneView.swift",
+            "uTerm/Features/Terminal/Views/TerminalPanes.swift",
         ]
 
         for file in files {

@@ -1,106 +1,95 @@
 import AppKit
-import SwiftUI
 import UDesignKit
 
 /// 设置 › 远程控制 › 已配对的设备：已信任设备列表（可撤销）。配对入口是页面第一组的「连接手机」。
-struct RemotePairedDevicesGroup: View {
-    @Environment(RemoteHostServer.self) private var server
-    /// 正在改名的设备与输入框里的字。
-    @State private var renaming: RemotePeer?
-    @State private var renameText = ""
-    /// 改名没存上（钥匙串写入失败等）时的原因。
-    @State private var renameError: String?
-    /// 等确认的撤销：撤销会拉黑设备，要回到这台 Mac 上重新配对，菜单点一下不能直接生效。
-    @State private var revoking: PendingRevoke?
-    /// 单独的开关：对话框收起时 `revoking` 留着，标题不会在退场动画里变成空的。
-    @State private var confirmingRevoke = false
+final class RemotePairedDevicesGroup: SettingsSectionView {
+    private let server: RemoteHostServer
 
-    private struct PendingRevoke {
+    init(server: RemoteHostServer) {
+        self.server = server
+        super.init()
+        let group = UDSettingsGroupView(title: String(localized: "已配对的设备"), rows: [])
+        install([group])
+        observe({ [weak self] in self?.devices ?? [] }, apply: { [weak self, weak group] devices in
+            guard let self else { return }
+            group?.setRows(devices.isEmpty
+                ? [UDSettingsEmptyRowView(symbol: "iphone.slash", text: String(localized: "还没有配对的设备"))]
+                : devices.map(self.row))
+        })
+    }
+
+    private struct Device {
         let peer: RemotePeer
-        /// 连同一组一起撤（经担保添加的几台）时是那一组的台数；只撤这一台为 nil。
-        let familyCount: Int?
+        let online: Bool
+        let subtitle: String
     }
 
-    var body: some View {
-        SettingsGroup(title: String(localized: "已配对的设备")) {
-            if server.trustedPeers.isEmpty {
-                SettingsEmptyRow(symbol: "iphone.slash", text: String(localized: "还没有配对的设备"))
-            } else {
-                ForEach(server.trustedPeers) { peer in
-                    let online = server.connectedPeerIDs.contains(peer.id)
-                    SettingsListRow(icon: settingsDeviceSymbol(for: peer),
-                                    tint: online ? UD.success : UD.accentInk,
-                                    title: peer.displayName,
-                                    subtitle: subtitle(for: peer, online: online)) {
-                        SettingsMoreMenu(items: menuItems(for: peer), help: String(localized: "撤销后这台设备要重新配对才能连接"))
-                    }
-                }
-            }
-        }
-        .alert("重命名设备", item: $renaming) { peer in
-            TextField(peer.name, text: $renameText)
-            Button("取消", role: .cancel) { renaming = nil }
-            Button("保存") {
-                do {
-                    try server.rename(peer.id, to: renameText)
-                } catch {
-                    renameError = error.localizedDescription
-                }
-                renaming = nil
-            }
-        } message: { _ in
-            Text("仅更改这台 Mac 上显示的名称。留空恢复原名。")
-        }
-        .alert("无法重命名设备", item: $renameError) { _ in
-            Button("好", role: .cancel) { renameError = nil }
-        } message: { error in
-            Text(error)
-        }
-        .confirmationDialog(revokeTitle, isPresented: $confirmingRevoke, presenting: revoking) { pending in
-            Button(String(localized: "撤销配对", comment: "确认撤销已配对设备的按钮"), role: .destructive) {
-                if pending.familyCount != nil {
-                    server.revokeFamily(of: pending.peer.id)
-                } else {
-                    server.revoke(pending.peer.id)
-                }
-            }
-            Button("取消", role: .cancel) {}
-        } message: { pending in
-            Text(pending.familyCount == nil
-                 ? String(localized: "撤销后，这台设备需重新配对才能连接。", comment: "撤销配对的确认说明")
-                 : String(localized: "撤销后，这些设备需重新配对才能连接。", comment: "撤销同一组设备的确认说明"))
+    private var devices: [Device] {
+        server.trustedPeers.map { peer in
+            let online = server.connectedPeerIDs.contains(peer.id)
+            return Device(peer: peer, online: online, subtitle: subtitle(for: peer, online: online))
         }
     }
 
-    private var revokeTitle: String {
-        guard let revoking else { return "" }
-        if let count = revoking.familyCount {
-            return String(localized: "撤销同一组的 \(count) 台设备？", comment: "撤销同一组设备的确认标题")
+    private func row(_ device: Device) -> NSView {
+        let more = UDMoreButtonView(help: String(localized: "撤销后这台设备要重新配对才能连接")) { [weak self] in
+            self?.menuItems(for: device.peer) ?? []
         }
-        return String(localized: "撤销「\(revoking.peer.displayName)」的配对？", comment: "撤销配对的确认标题")
+        return UDSettingsListRowView(icon: .symbol(settingsDeviceSymbol(for: device.peer)),
+                                     tint: device.online ? UDNSColor.success : UDNSColor.accentInk,
+                                     title: device.peer.displayName, subtitle: device.subtitle, trailing: [more])
     }
 
     private func menuItems(for peer: RemotePeer) -> [UDMenuItem] {
         var items = [
-            UDMenuItem(label: String(localized: "重命名…"), systemImage: "pencil") {
-                renameText = peer.displayName
-                renaming = peer
-            },
-            UDMenuItem(label: String(localized: "撤销配对…"), systemImage: "xmark.circle", danger: true) {
-                revoking = PendingRevoke(peer: peer, familyCount: nil)
-                confirmingRevoke = true
+            UDMenuItem(label: String(localized: "重命名…"), systemImage: "pencil") { [weak self] in self?.askNewName(peer) },
+            UDMenuItem(label: String(localized: "撤销配对…"), systemImage: "xmark.circle", danger: true) { [weak self] in
+                self?.confirmRevoke(peer, familyCount: nil)
             },
         ]
         // 同一个人的几台设备（经担保添加的）可以一起撤掉。
         let family = server.familyMembers(of: peer.id)
         if family.count > 1 {
             items.append(UDMenuItem(label: String(localized: "撤销同一组的 \(family.count) 台设备…"),
-                                    systemImage: "xmark.circle.fill", danger: true) {
-                revoking = PendingRevoke(peer: peer, familyCount: family.count)
-                confirmingRevoke = true
+                                    systemImage: "xmark.circle.fill", danger: true) { [weak self] in
+                self?.confirmRevoke(peer, familyCount: family.count)
             })
         }
         return items
+    }
+
+    private func askNewName(_ peer: RemotePeer) {
+        let field = NSTextField(string: peer.displayName)
+        field.placeholderString = peer.name
+        field.frame = NSRect(x: 0, y: 0, width: 240, height: 24)
+        let alert = NSAlert()
+        alert.messageText = String(localized: "重命名设备")
+        alert.informativeText = String(localized: "仅更改这台 Mac 上显示的名称。留空恢复原名。")
+        alert.accessoryView = field
+        alert.addButton(withTitle: String(localized: "保存"))
+        alert.addButton(withTitle: String(localized: "取消"))
+        alert.window.initialFirstResponder = field
+        present(alert) { [weak self] response in
+            guard response == .alertFirstButtonReturn, let self else { return }
+            do {
+                try self.server.rename(peer.id, to: field.stringValue)
+            } catch {
+                self.explain(String(localized: "无法重命名设备"), error.localizedDescription)
+            }
+        }
+    }
+
+    /// 撤销会拉黑设备，要回到这台 Mac 上重新配对，菜单点一下不能直接生效。
+    /// - Parameter familyCount: 连同一组一起撤（经担保添加的几台）时是那一组的台数；只撤这一台为 nil。
+    private func confirmRevoke(_ peer: RemotePeer, familyCount: Int?) {
+        let title = familyCount.map { String(localized: "撤销同一组的 \($0) 台设备？", comment: "撤销同一组设备的确认标题") }
+            ?? String(localized: "撤销「\(peer.displayName)」的配对？", comment: "撤销配对的确认标题")
+        let detail = familyCount == nil
+            ? String(localized: "撤销后，这台设备需重新配对才能连接。", comment: "撤销配对的确认说明")
+            : String(localized: "撤销后，这些设备需重新配对才能连接。", comment: "撤销同一组设备的确认说明")
+        confirm(title, detail, action: String(localized: "撤销配对", comment: "确认撤销已配对设备的按钮"), destructive: true) { [server] in
+            if familyCount != nil { server.revokeFamily(of: peer.id) } else { server.revoke(peer.id) }
+        }
     }
 
     /// 手机只在真的用着（远控面板 / 终端 / 桌面）时才和 Mac 保持连接，没连接不等于「离线」，

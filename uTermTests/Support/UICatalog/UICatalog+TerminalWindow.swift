@@ -6,19 +6,19 @@ import UPaneTree
 /// 终端窗口（标签条在标题栏里，SSH 与本机标签混排，标签里套分屏）。
 extension UICatalog {
     static var terminalWindow: [UICatalogEntry] {
-        let source = "uTerm/Features/Terminal/Window/TerminalWindowTitleBar.swift"
+        let source = "uTerm/Features/Workspace/Views/TerminalWindowTabs.swift"
         return [
             // 两台主机 + 两个本机 shell 混在一条标签条上；当前是分了屏的 SSH 标签。
-            UICatalogEntry("终端窗口/混排主机与本机", source: source, symbol: "TerminalWindowTitleBar", live: true) { stage in
+            UICatalogEntry("终端窗口/混排主机与本机", source: source, symbol: "TerminalTabBar", live: true) { stage in
                 try await mixedRender(stage, active: .ssh)
             },
             // 同一个窗口，当前切到本机 shell：标题栏右端没有端口转发和 Agent，底下没有状态栏。
-            UICatalogEntry("终端窗口/混排_本机标签在前台", source: source, symbol: "TerminalWindowTitleBar",
+            UICatalogEntry("终端窗口/混排_本机标签在前台", source: source, symbol: "TerminalTabBar",
                            live: true) { stage in
                 try await mixedRender(stage, active: .local)
             },
             // 标签很多、窗口又窄：标签条横向滚动，当前标签滚进可见区，「＋」紧跟在后面。
-            UICatalogEntry("终端窗口/标签很多_窄窗口", source: source, symbol: "TerminalWindowTitleBar",
+            UICatalogEntry("终端窗口/标签很多_窄窗口", source: source, symbol: "TerminalTabBar",
                            size: CGSize(width: 760, height: 480), live: true) { stage in
                 try await manyTabsRender(stage)
             },

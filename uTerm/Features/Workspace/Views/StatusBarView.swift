@@ -1,203 +1,164 @@
+import AppKit
+import SwiftUI
 import UDesignKit
 import UPaneGroups
-import SwiftUI
-import SwiftData
 
-/// 底部状态栏：设计稿 Telemetry 风格的密集语义色指标行。
-/// 左：连接状态点 · 平台 · endpoint；右：uptime · load+CPU* · 内存* · 磁盘 · 时间
-/// （`*` 可点，弹出滚动 sparkline）。遥测取不到时回退到「窗格 · 标签」计数。
-struct StatusBarView: View {
-    let workspace: WorkspaceModel
+/// 底部状态栏，直接画在窗口画布上，不铺底色、不画线，26 高。
+/// 左：连接状态点 · 平台 · 地址 · 传输；右：在线时长 · 负载与 CPU（可点）· 内存（可点）· 磁盘 · 时间。
+/// 取不到遥测时右边写标签页、窗格的个数。
+final class StatusBarView: SettingsSectionView {
+    private let workspace: WorkspaceModel
+    private let profiles: ModelQuery<ServerProfile>
 
-    @Query private var profiles: [ServerProfile]
-    @State private var cpuPopover = false
-    @State private var memPopover = false
-
-    var body: some View {
-        let t = workspace.telemetryModel.display
-        HStack(spacing: 10) {
-            // 连接状态点（活动组的前台标签）
-            // Code 标签页取右边正显示的那个终端（看着记录时没有点）。
-            if let session = workspace.focusedTerminalSession() {
-                let display = ConnectionStatusDisplay(state: session.connectionState)
-                Circle()
-                    .fill(display.tint.color)
-                    .frame(width: 6, height: 6)
-                    // 纯色状态点：给 VoiceOver 念读「已连接 / 连接中…」等文案。
-                    .accessibilityLabel(Text(display.label))
-                    .help(display.label)
-            }
-            // 左：平台 + endpoint
-            if let platform = t.platform {
-                metric(icon: "shippingbox", color: UD.mPlatform, text: platform)
-            }
-            if let endpoint = endpointText {
-                metric(icon: "server.rack", color: UD.mEndpoint, text: endpoint)
-            }
-
-            // 文件传输 —— 复用独立 SFTP 窗口的传输 Dock。
-            // 喂同一个 workspace.fileBrowserModel —— 与左侧 SFTPSidebar 的上传共享
-            // 队列、进度与取消/重试，单文件内联进度、多文件点击展开上传列表。
-            SFTPTransfersDock(
-                transfers: workspace.fileBrowserModel.transfers,
-                onCancel: { workspace.fileBrowserModel.cancelTransfer($0) },
-                onCancelAll: { workspace.fileBrowserModel.cancelAllActiveTransfers() },
-                onClearFinished: { workspace.fileBrowserModel.clearFinishedTransfers() },
-                onRetry: { workspace.fileBrowserModel.retryTransfer($0) })
-            // 「打开」出去、保存后自动回传的文件（有才显示）。
-            ExternalSyncChip(coordinator: workspace.externalOpen)
-
-            Spacer(minLength: 8)
-
-            // 右：实时指标（仅在取到时显示）
-            if t.reachable {
-                if let up = t.uptime {
-                    metric(icon: "clock", color: UD.mUptime, text: up)
-                }
-                if let cpu = t.cpuPercent {
-                    cpuLoadItem(load: t.load, cpu: cpu, cores: t.cores)
-                } else if let load = t.load {
-                    metric(icon: "waveform.path.ecg", color: UD.mLoad, text: load)
-                }
-                if let mem = t.memUsedText, let pct = t.memPercent {
-                    memItem(mem, pct: pct)
-                }
-                if let disk = t.diskUsedText {
-                    metric(icon: "internaldrive", color: UD.mDisk, text: diskLabel(disk, pct: t.diskPercent))
-                }
-                if let ts = t.timestamp {
-                    metric(icon: "calendar", color: UD.mEndpoint, text: ts)
-                }
-            } else if !workspace.terminalTabs.isEmpty {
-                // 未连接 / 无遥测：回退到标签 · 窗格计数。
-                Text("\(workspace.terminalTabs.tabs.count) 个标签页 · \(workspace.terminalTabs.paneCount) 个窗格")
-                    .foregroundStyle(UD.text3)
-            }
+    init(workspace: WorkspaceModel, profiles: ModelQuery<ServerProfile>) {
+        self.workspace = workspace
+        self.profiles = profiles
+        super.init()
+        let dot = UDStatusDotView(color: .clear, diameter: 6)
+        dot.setAccessibilityElement(true)
+        dot.setAccessibilityRole(.image)
+        let platform = Metric("shippingbox", NSColor(UD.mPlatform)), endpoint = Metric("server.rack", NSColor(UD.mEndpoint)), uptime = Metric("clock", NSColor(UD.mUptime)),
+            load = Metric("waveform.path.ecg", NSColor(UD.mLoad)), cpu = Metric("cpu", NSColor(UD.mCPU)), memory = Metric("memorychip", NSColor(UD.mMem)),
+            disk = Metric("internaldrive", NSColor(UD.mDisk)), time = Metric("calendar", NSColor(UD.mEndpoint))
+        let counts = UDLabel(style: .metric, color: UDNSColor.text3, lines: 1)
+        // 窗口窄时先截地址。
+        endpoint.yields()
+        let telemetry = workspace.telemetryModel
+        let cpuButton = Self.chart(UDDialogStack.row([load, cpu], spacing: 8), help: String(localized: "查看 CPU 与负载历史")) {
+            let t = telemetry.display
+            return HistoryPanel(title: String(localized: "CPU 与负载"), color: NSColor(UD.mCPU), summary: { Self.cpuLoadSummary(load: t.load, cpuPercent: t.cpuPercent ?? 0, cores: t.cores) }, history: { telemetry.cpuHistory })
         }
-        .font(UD.mono(10.5))
-        .lineLimit(1)
-        // 分区方案 v3：状态栏直接画在窗口画布上 —— 不铺底色、不画上分隔线，26 高。
-        .padding(.horizontal, 10)
-        .frame(height: 26)
+        let memoryButton = Self.chart(memory, help: String(localized: "查看内存占用历史")) {
+            HistoryPanel(title: String(localized: "内存占用"), color: NSColor(UD.mMem), summary: { Self.memoryText(telemetry.display) ?? "" }, history: { telemetry.memHistory })
+        }
+        fill(with: UDDialogStack.row([dot, platform, endpoint, TransfersDock(model: workspace.fileBrowserModel), Self.syncChip(workspace.externalOpen, in: self), UDDialogStack.spacer(),
+                                      uptime, cpuButton, memoryButton, disk, time, counts], spacing: 10), insets: NSEdgeInsets(top: 0, left: 10, bottom: 0, right: 10))
+        _ = pinned(height: 26)
+
+        observe { [weak self] in
+            guard let self else { return }
+            // 活动组的前台标签；Code 标签页取右边正显示的那个终端（看着记录时没有点）。
+            let status = workspace.focusedTerminalSession().map { ConnectionStatusDisplay(state: $0.connectionState) }
+            dot.isHidden = status == nil
+            if let status {
+                dot.color = NSColor(status.tint.color)
+                dot.toolTip = status.label
+                dot.setAccessibilityLabel(status.label)
+            }
+            endpoint.text = self.endpoint
+        }
+        observe {
+            let t = telemetry.display, isLive = t.reachable
+            platform.text = t.platform
+            uptime.text = isLive ? t.uptime : nil
+            load.text = isLive ? t.load : nil
+            cpu.text = isLive ? t.cpuPercent.map(Self.percent) : nil
+            cpuButton.isHidden = load.isHidden && cpu.isHidden
+            cpuButton.isEnabled = !cpu.isHidden
+            cpuButton.setAccessibilityLabel(Self.cpuLoadSummary(load: t.load, cpuPercent: t.cpuPercent ?? 0, cores: t.cores))
+            memory.text = isLive ? Self.memoryText(t) : nil
+            memoryButton.isHidden = memory.isHidden
+            memoryButton.setAccessibilityLabel(String(localized: "内存 \(Self.memoryText(t) ?? "")"))
+            disk.text = isLive ? t.diskUsedText.map { text in t.diskPercent.map { "\(text) · \(Self.percent($0))" } ?? text } : nil
+            time.text = isLive ? t.timestamp : nil
+            // 没连上、没有遥测。
+            counts.isHidden = isLive || workspace.terminalTabs.isEmpty
+            counts.text = String(localized: "\(workspace.terminalTabs.tabs.count) 个标签页 · \(workspace.terminalTabs.paneCount) 个窗格")
+        }
     }
 
-    // MARK: - 指标单元
-
-    private func metric(icon: String, color: Color, text: String) -> some View {
-        UDFooterItem(systemImage: icon, color: color, label: text, iconSize: 11)
+    private var endpoint: String? {
+        guard let pane = workspace.terminalTabs.activePane?.payload else { return nil }
+        return profiles.items.first { $0.id == pane.serverProfileID }?.displayEndpoint
     }
 
     static func cpuLoadSummary(load: String?, cpuPercent: Double, cores: Int?) -> String {
         var parts: [String] = []
-        if let load {
-            parts.append(String(localized: "负载 \(load)", comment: "状态栏：主机平均负载"))
-        }
-        if let cores {
-            parts.append(String(localized: "\(cores) 核", comment: "状态栏：CPU 核数"))
-        }
-        parts.append("CPU \(Self.percent(cpuPercent))")
+        if let load { parts.append(String(localized: "负载 \(load)", comment: "状态栏：主机平均负载")) }
+        if let cores { parts.append(String(localized: "\(cores) 核", comment: "状态栏：CPU 核数")) }
+        parts.append("CPU \(percent(cpuPercent))")
         return parts.joined(separator: " · ")
     }
 
-    /// 遥测百分比是 0…100 刻度，`UFormat.percent` 吃 0…1。
+    /// 遥测百分比是 0…100，`UFormat.percent` 吃 0…1。
     static func percent(_ value: Double) -> String { UFormat.percent(value / 100) }
 
-    private func cpuLoadItem(load: String?, cpu: Double, cores: Int?) -> some View {
-        Button { cpuPopover.toggle() } label: {
-            HStack(spacing: 8) {
-                if let load {
-                    UDFooterItem(systemImage: "waveform.path.ecg", color: UD.mLoad,
-                                 label: load, iconSize: 11)
-                }
-                UDFooterItem(systemImage: "cpu", color: UD.mCPU,
-                             label: Self.percent(cpu), iconSize: 11)
+    private static func memoryText(_ t: TelemetryModel.Display) -> String? {
+        guard let text = t.memUsedText, let percent = t.memPercent else { return nil }
+        return "\(text) · \(Self.percent(percent))"
+    }
+
+    /// 「打开」出去、保存后自动回传的文件，有才显示。
+    private static func syncChip(_ coordinator: ExternalOpenCoordinator, in page: SettingsSectionView) -> NSView {
+        let slot = SlotView()
+        page.observe(distinct: { coordinator.sessions.isEmpty }, apply: { slot.show($0 ? nil : ExternalSyncChipView(coordinator: coordinator)) })
+        return slot
+    }
+
+    /// 点了弹最近两分钟的曲线。
+    private static func chart(_ content: NSView, help: String, panel make: @escaping () -> NSView) -> HoverRow {
+        let button = HoverRow("")
+        button.radius = 5
+        button.toolTip = help
+        button.fill(with: UDDialogStack.row([content]), insets: NSEdgeInsets(top: 0, left: 4, bottom: 0, right: 4))
+        button.setContentHuggingPriority(.required, for: .horizontal)
+        let panel = UDDropdownPanel(width: 304, alignment: .trailing) { _ in make() }
+        button.onPress = { [weak button] in button.map(panel.toggle(from:)) }
+        return button.pinned(height: 20) as! HoverRow
+    }
+
+    /// 图标加数字，语义色。没有值时不占位。
+    private final class Metric: NSStackView {
+        private let label: UDLabel
+
+        init(_ symbol: String, _ color: NSColor) {
+            label = UDLabel(style: .metric, color: color, lines: 1, truncation: .byTruncatingMiddle)
+            super.init(frame: .zero)
+            spacing = 3
+            for view in [UDSymbolView(symbol, size: 11, color: color), label] as [NSView] { addArrangedSubview(view) }
+            setHuggingPriority(.required, for: .horizontal)
+            isHidden = true
+        }
+
+        @available(*, unavailable)
+        required init?(coder: NSCoder) { fatalError() }
+
+        func yields() { label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal) }
+
+        var text: String? {
+            get { isHidden ? nil : label.text }
+            set {
+                if isHidden != (newValue == nil) { isHidden = newValue == nil }
+                if let newValue, label.text != newValue { label.text = newValue }
             }
         }
-        .buttonStyle(.udPlain)
-        .accessibilityLabel(Text(Self.cpuLoadSummary(load: load, cpuPercent: cpu, cores: cores)))
-        .help("查看 CPU 与负载历史")
-        .popover(isPresented: $cpuPopover, arrowEdge: .bottom) {
-            SparklinePopover(
-                title: String(localized: "CPU 与负载"),
-                summary: Self.cpuLoadSummary(load: load, cpuPercent: cpu, cores: cores),
-                color: UD.mCPU,
-                history: workspace.telemetryModel.cpuHistory)
-        }
     }
 
-    private func memItem(_ text: String, pct: Double) -> some View {
-        Button { memPopover.toggle() } label: {
-            UDFooterItem(systemImage: "memorychip", color: UD.mMem,
-                         label: "\(text) · \(Self.percent(pct))", iconSize: 11)
-        }
-        .buttonStyle(.udPlain)
-        .accessibilityLabel(Text("内存 \(text) · \(Self.percent(pct))"))
-        .help("查看内存占用历史")
-        .popover(isPresented: $memPopover, arrowEdge: .bottom) {
-            SparklinePopover(
-                title: String(localized: "内存占用"),
-                summary: "\(text) · \(Self.percent(pct))",
-                color: UD.mMem,
-                history: workspace.telemetryModel.memHistory)
-        }
-    }
-
-    private func diskLabel(_ text: String, pct: Double?) -> String {
-        guard let pct else { return text }
-        return "\(text) · \(Self.percent(pct))"
-    }
-
-    private var endpointText: String? {
-        guard let pane = workspace.terminalTabs.activePane?.payload,
-              let profile = profiles.first(where: { $0.id == pane.serverProfileID })
-        else { return nil }
-        return profile.displayEndpoint
-    }
-}
-
-/// CPU / 内存指标点击弹出的 sparkline 卡片（最近 ~2 分钟）。
-private struct SparklinePopover: View {
-    let title: String
-    let summary: String
-    let color: Color
-    let history: [Double]   // 0...100
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Text(title).font(.system(size: 12, weight: .medium)).foregroundStyle(UD.text)
-                Spacer()
-                Text(summary).font(UD.mono(11)).foregroundStyle(color)
+    private final class HistoryPanel: SettingsSectionView {
+        init(title: String, color: NSColor, summary: @escaping () -> String, history: @escaping () -> [Double]) {
+            super.init()
+            let value = UDLabel(style: .metric, color: color, lines: 1), chart = SparklineView(color: color), grid = Grid()
+            let waiting = UDLabel(String(localized: "采集中…"), style: .label, color: UDNSColor.text3, lines: 1)
+            grid.fill(with: chart)
+            grid.fill(with: CenteredView(waiting))
+            func end(_ text: String) -> NSView { UDLabel(text, style: .label, color: UDNSColor.text3, lines: 1) }
+            fill(with: UDDialogStack.group([
+                UDDialogStack.row([UDLabel(title, style: UDTextStyle(size: 12, line: 17, weight: .medium), lines: 1), UDDialogStack.spacer(), value], spacing: 8), grid.pinned(height: 80),
+                UDDialogStack.row([end(String(localized: "2 分钟前")), UDDialogStack.spacer(), end(String(localized: "现在"))]),
+            ], spacing: 8), insets: NSEdgeInsets(top: 12, left: 12, bottom: 12, right: 12))
+            observe {
+                let samples = history()
+                value.text = summary()
+                chart.samples = samples.map { $0 / 100 }
+                waiting.isHidden = samples.count >= 2
             }
-            sparkline.frame(width: 280, height: 80)
-            HStack {
-                Text("2 分钟前"); Spacer(); Text("现在")
-            }
-            .font(UD.mono(9)).foregroundStyle(UD.text4)
         }
-        .padding(12)
-        .frame(width: 304)
-        .background(UD.panelHi)
-    }
 
-    private var sparkline: some View {
-        GeometryReader { geo in
-            ZStack {
-                ForEach([25.0, 50.0, 75.0], id: \.self) { pct in
-                    let y = geo.size.height * (1 - pct / 100)
-                    Path { p in
-                        p.move(to: CGPoint(x: 0, y: y))
-                        p.addLine(to: CGPoint(x: geo.size.width, y: y))
-                    }
-                    .stroke(UD.border, lineWidth: 1)
-                }
-                if history.count >= 2 {
-                    Sparkline(samples: history.map { $0 / 100 }, color: color)
-                } else {
-                    Text("采集中…")
-                        .font(UD.mono(10)).foregroundStyle(UD.text4)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                }
+        /// 25 / 50 / 75 三条线。
+        private final class Grid: NSView {
+            override func draw(_ dirtyRect: NSRect) {
+                UDNSColor.border.setFill()
+                for fraction in [0.25, 0.5, 0.75] { NSRect(x: 0, y: (bounds.height * fraction).rounded(), width: bounds.width, height: 1).fill() }
             }
         }
     }

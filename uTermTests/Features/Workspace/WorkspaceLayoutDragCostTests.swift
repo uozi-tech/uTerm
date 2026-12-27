@@ -3,14 +3,9 @@ import SwiftUI
 import XCTest
 @testable import uTerm
 
-/// 拖分栏（左右列宽、预览 | 终端分隔条）时工作区窗口根视图重不重算。
+/// 拖分栏（左右列宽、预览 | 终端分隔条）时只挪位置，不重建里面的界面。
 ///
-/// 拖动的手势每个指针事件写一次值。以前写的是 `WorkspaceModel.uiState`（一个结构体属性），窗口根视图读过它的
-/// 显隐两项，于是每帧整个根视图（标题栏、三栏、状态栏、一串 modifier）重算一遍，快照自动保存还每帧重拼一份快照。
-/// 现在拖动中写 `WorkspaceLayoutDrag`，只有分栏容器与中央列读，松手才写回 `uiState`。
-///
-/// 两臂同一轮对照：A 臂按旧路径写 `uiState`，B 臂按新路径写 `layoutDrag`，各 N 次、每次等 SwiftUI 处理完更新，
-/// 数根视图求值次数（`WorkspaceWindowView.rootBodyEvaluations`）与主线程 CPU 时间。
+/// 拖动的每个指针事件写一次 `WorkspaceLayoutDrag`，松手才写回 `uiState`：快照自动保存盯着 `uiState`，每帧写它就每帧重拼一份快照。
 @MainActor
 final class WorkspaceLayoutDragCostTests: XCTestCase {
 
@@ -54,81 +49,60 @@ final class WorkspaceLayoutDragCostTests: XCTestCase {
         return Rig(window: window, host: host, workspace: ws)
     }
 
-    /// 写一次、让 SwiftUI 把更新做完（观察失效在下一轮 run loop 处理），再布局一遍。
-    private func pump(_ host: NSView) {
-        RunLoop.current.run(until: Date().addingTimeInterval(0.002))
+    /// 观察在主队列的下一轮才重跑：让出去等它做完，再布局一遍。
+    private func pump(_ host: NSView) async {
+        try? await Task.sleep(for: .milliseconds(2))
         host.layoutSubtreeIfNeeded()
     }
 
-    private struct Reading {
-        var rootEvaluations = 0
-        var cpuMillis = 0.0
-    }
-
-    private func measure(_ rig: Rig, _ write: (Int) -> Void) -> Reading {
-        pump(rig.host)
-        let before = WorkspaceWindowView.rootBodyEvaluations
-        let cpu0 = ProbeMetrics.threadCPUSeconds()
+    /// 写 `steps` 次，每次布局一遍；返回主线程 CPU 毫秒数。
+    private func measure(_ rig: Rig, _ write: (Int) -> Void) async -> Double {
+        await pump(rig.host)
+        let start = ProbeMetrics.threadCPUSeconds()
         for i in 0..<Self.steps {
             write(i)
-            pump(rig.host)
+            await pump(rig.host)
         }
-        return Reading(rootEvaluations: WorkspaceWindowView.rootBodyEvaluations - before,
-                       cpuMillis: (ProbeMetrics.threadCPUSeconds() - cpu0) * 1000)
+        return (ProbeMetrics.threadCPUSeconds() - start) * 1000
+    }
+
+    private static func views<V: NSView>(_ type: V.Type, in view: NSView) -> [V] {
+        ((view as? V).map { [$0] } ?? []) + view.subviews.flatMap { views(type, in: $0) }
     }
 
     private static func width(_ i: Int) -> Double { 200 + Double(i % 40) * 2 }
     private static func ratio(_ i: Int) -> Double { 0.4 + Double(i % 20) * 0.01 }
 
-    func testDraggingColumnWidthDoesNotReevaluateWindowRoot() async throws {
-        let rig = try await makeRig()
-        let ws = rig.workspace
-        XCTAssertGreaterThan(WorkspaceWindowView.rootBodyEvaluations, 0, "根视图没挂上，读数无效")
+    func testDraggingColumnsOnlyMovesThem() async throws {
+        let rig = try await makeRig(), ws = rig.workspace
+        let sidebar = try XCTUnwrap(Self.views(FileSidebarPage.self, in: rig.host).first), terminal = try XCTUnwrap(Self.views(TerminalAreaPage.self, in: rig.host).first)
 
-        // ABBA：旧路径 → 新路径 → 新路径 → 旧路径。
-        let a1 = measure(rig) { ws.uiState.sidebarWidth = Self.width($0) }
-        let b1 = measure(rig) { ws.layoutDrag.sidebarWidth = Self.width($0) }
+        let left = await measure(rig) { ws.layoutDrag.sidebarWidth = Self.width($0) }
+        XCTAssertEqual(sidebar.frame.width, Self.width(Self.steps - 1), accuracy: 0.5)
+        XCTAssertNotEqual(ws.uiState.sidebarWidth, Self.width(Self.steps - 1), "拖动中不该写存档")
         ws.commitLayoutDrag()
-        let b2 = measure(rig) { ws.layoutDrag.inspectorWidth = Self.width($0) + 60 }
-        ws.commitLayoutDrag()
-        let a2 = measure(rig) { ws.uiState.inspectorWidth = Self.width($0) + 60 }
-        print(String(format: """
-            [workspace-column-drag] steps=%d root-evals uiState=%d/%d layoutDrag=%d/%d \
-            cpu uiState=%.1f/%.1fms layoutDrag=%.1f/%.1fms
-            """, Self.steps, a1.rootEvaluations, a2.rootEvaluations, b1.rootEvaluations, b2.rootEvaluations,
-                  a1.cpuMillis, a2.cpuMillis, b1.cpuMillis, b2.cpuMillis))
-
-        // 探针自证：旧路径确实每步都让根视图重算（量不到就说明尺子坏了，下面的 0 没有意义）。
-        XCTAssertGreaterThanOrEqual(a1.rootEvaluations, Self.steps / 2)
-        XCTAssertGreaterThanOrEqual(a2.rootEvaluations, Self.steps / 2)
-        // 新路径：拖动中根视图一次都不重算。
-        XCTAssertEqual(b1.rootEvaluations, 0)
-        XCTAssertEqual(b2.rootEvaluations, 0)
-        // 松手写回了存档。
         XCTAssertEqual(ws.uiState.sidebarWidth, Self.width(Self.steps - 1))
         XCTAssertNil(ws.layoutDrag.sidebarWidth)
+
+        let right = await measure(rig) { ws.layoutDrag.inspectorWidth = Self.width($0) + 60 }
+        ws.commitLayoutDrag()
+        print(String(format: "[workspace-column-drag] steps=%d cpu left=%.1fms right=%.1fms", Self.steps, left, right))
+        XCTAssertTrue(Self.views(FileSidebarPage.self, in: rig.host).first === sidebar)
+        XCTAssertTrue(Self.views(TerminalAreaPage.self, in: rig.host).first === terminal)
     }
 
-    func testDraggingPreviewSplitDoesNotReevaluateWindowRoot() async throws {
-        let rig = try await makeRig()
-        let ws = rig.workspace
+    func testDraggingPreviewSplitOnlyMovesIt() async throws {
+        let rig = try await makeRig(), ws = rig.workspace
+        let preview = try XCTUnwrap(Self.views(PreviewArea.self, in: rig.host).first), before = preview.frame.height
 
-        let a1 = measure(rig) { ws.uiState.previewTerminalRatio = Self.ratio($0) }
-        let b1 = measure(rig) { ws.layoutDrag.previewRatio = Self.ratio($0) }
-        let b2 = measure(rig) { ws.layoutDrag.previewRatio = Self.ratio($0 + 7) }
-        let a2 = measure(rig) { ws.uiState.previewTerminalRatio = Self.ratio($0 + 7) }
+        let cpu = await measure(rig) { ws.layoutDrag.previewRatio = Self.ratio($0) }
         ws.layoutDrag.previewRatio = 0.55
-        ws.commitLayoutDrag()
-        print(String(format: """
-            [workspace-preview-drag] steps=%d root-evals uiState=%d/%d layoutDrag=%d/%d \
-            cpu uiState=%.1f/%.1fms layoutDrag=%.1f/%.1fms
-            """, Self.steps, a1.rootEvaluations, a2.rootEvaluations, b1.rootEvaluations, b2.rootEvaluations,
-                  a1.cpuMillis, a2.cpuMillis, b1.cpuMillis, b2.cpuMillis))
-
-        XCTAssertGreaterThanOrEqual(a1.rootEvaluations, Self.steps / 2)
-        XCTAssertGreaterThanOrEqual(a2.rootEvaluations, Self.steps / 2)
-        XCTAssertEqual(b1.rootEvaluations, 0)
-        XCTAssertEqual(b2.rootEvaluations, 0)
+        await pump(rig.host)
+        print(String(format: "[workspace-preview-drag] steps=%d cpu=%.1fms", Self.steps, cpu))
+        XCTAssertNotEqual(preview.frame.height, before)
+        XCTAssertTrue(Self.views(PreviewArea.self, in: rig.host).first === preview)
+        // 没有按着鼠标：马上写回。
+        for _ in 0..<50 where ws.layoutDrag.previewRatio != nil { try await Task.sleep(for: .milliseconds(20)) }
         XCTAssertEqual(ws.uiState.previewTerminalRatio, 0.55, accuracy: 0.0001)
     }
 

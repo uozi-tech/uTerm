@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import UDesignKit
 import UPaneGroups
 import XCTest
 @testable import uTerm
@@ -28,12 +29,12 @@ final class TerminalTabBarWindowDragTests: XCTestCase {
             strip.activeID = ids[0]
             var onClose: (UUID) -> Void = { _ in }
             // 同终端窗口：内容铺到顶，`TitlebarDragRegion` 挂在最外层。
-            let root = VStack(spacing: 0) {
-                TerminalWindowTabBar(windowID: UUID(), strip: strip,
-                                     descriptor: { _ in UPaneTabDescriptor(title: "zsh tab title") },
-                                     onRequestCloseTab: { onClose($0) },
-                                     newTab: { Text("+") }, trailing: { EmptyView() }, tabMenu: { _ in EmptyView() })
-                Color.white
+            let root = AppKitHost {
+                let bar = TerminalTabBar(windowID: UUID(), strip: strip, descriptor: { _ in UPaneTabDescriptor(title: "zsh tab title") }, onRequestCloseTab: { onClose($0) },
+                                         newTab: NewTabButton.make("+"), trailing: NSView(), tabMenu: { _ in nil })
+                let content = FillView(.white)
+                content.setContentHuggingPriority(.init(1), for: .vertical)
+                return UDDialogStack.group([bar, content], spacing: 0)
             }
             .ignoresSafeArea(.container, edges: .top)
             .modifier(TitlebarDragRegion())

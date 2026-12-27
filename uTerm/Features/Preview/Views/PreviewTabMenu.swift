@@ -1,6 +1,4 @@
 import AppKit
-import SwiftUI
-import UDesignKit
 
 nonisolated enum PreviewTabCloseScope {
     case selected
@@ -33,85 +31,29 @@ nonisolated enum PreviewTabMenuPlanner {
     }
 }
 
-/// 预览标签 chip 的右键菜单。标签条本体现在由共享组件 `UPaneGroupArea` 画，
-/// 这里只提供它的 `tabMenu` 闭包内容。
-///
-/// **这里的 id 全部是标签 id，不是 buffer id** —— 同一个文件可以在两个组里各有一个
-/// 标签，关的是标签而不是文档。
-struct PreviewTabContextMenu: View {
-    let buffer: FileBuffer
-    let isTransient: Bool
-    let targetTabID: UUID
-    /// 本组的标签顺序（「关闭其他 / 关闭右侧」的作用域）。
-    let orderedTabIDs: [UUID]
-    let onKeepOpen: () -> Void
-    let onRequestClose: (UUID) -> Void
-
-    var body: some View {
-        if isTransient {
-            Button(action: onKeepOpen) {
-                Label("保留标签页", systemImage: "pin")
-            }
-            Divider()
+/// 预览标签的右键菜单。**这里的 id 全部是标签 id，不是文档 id**：同一个文件可以在两个组里各有一个标签，关的是标签。
+@MainActor
+enum PreviewTabMenu {
+    /// - Parameter orderedTabIDs: 本组的标签顺序（「关闭其他 / 关闭右侧」的作用域）。
+    static func make(buffer: FileBuffer, isTransient: Bool, targetTabID: UUID, orderedTabIDs: [UUID], onKeepOpen: @escaping () -> Void, onRequestClose: @escaping (UUID) -> Void) -> NSMenu {
+        func close(_ title: String, _ symbol: String, _ scope: PreviewTabCloseScope) -> NSMenuItem {
+            let targets = PreviewTabMenuPlanner.closeTargets(for: scope, targetID: targetTabID, orderedIDs: orderedTabIDs)
+            return .run(title, symbol: symbol, isEnabled: !targets.isEmpty) { targets.forEach(onRequestClose) }
         }
-
-        Button { close(.selected) } label: {
-            Label("关闭", systemImage: "xmark")
-        }
-        Button { close(.others) } label: {
-            Label("关闭其他标签页", systemImage: "xmark.square")
-        }
-        .disabled(targets(for: .others).isEmpty)
-        Button { close(.tabsToRight) } label: {
-            Label("关闭右侧标签页", systemImage: "arrow.right.to.line")
-        }
-        .disabled(targets(for: .tabsToRight).isEmpty)
-        Button { close(.all) } label: {
-            Label("关闭所有标签页", systemImage: "xmark.rectangle")
-        }
-
-        Divider()
-
-        // 与文件右键同一套叫法（`RemoteFileAction`）；标签本身就是「预览」，这里不再重复。
-        Button {
-            RemoteFileCommand.open(path: buffer.remotePath, route: .preferred).post()
-        } label: {
-            Label(RemoteFileAction.open.title, systemImage: RemoteFileAction.open.systemImage)
-        }
-        OpenWithMenu(path: buffer.remotePath) { route in
-            RemoteFileCommand.open(path: buffer.remotePath, route: route).post()
-        }
-        Button {
-            RemoteFileCommand.download(path: buffer.remotePath, size: buffer.byteSize).post()
-        } label: {
-            Label(RemoteFileAction.download.title, systemImage: RemoteFileAction.download.systemImage)
-        }
-
-        Divider()
-
-        Button { Self.copy(buffer.displayName) } label: {
-            Label("拷贝文件名", systemImage: "doc.on.clipboard")
-        }
-        Button { Self.copy(buffer.remotePath) } label: {
-            Label("拷贝路径", systemImage: "doc.on.doc")
-        }
-    }
-
-    private func targets(for scope: PreviewTabCloseScope) -> [UUID] {
-        PreviewTabMenuPlanner.closeTargets(
-            for: scope,
-            targetID: targetTabID,
-            orderedIDs: orderedTabIDs)
-    }
-
-    private func close(_ scope: PreviewTabCloseScope) {
-        for id in targets(for: scope) {
-            onRequestClose(id)
-        }
-    }
-
-    private static func copy(_ text: String) {
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(text, forType: .string)
+        let path = buffer.remotePath, size = buffer.byteSize, name = buffer.displayName, menu = NSMenu()
+        if isTransient { menu.items += [.run(String(localized: "保留标签页"), symbol: "pin", { onKeepOpen() }), .separator()] }
+        menu.items += [
+            close(String(localized: "关闭"), "xmark", .selected), close(String(localized: "关闭其他标签页"), "xmark.square", .others),
+            close(String(localized: "关闭右侧标签页"), "arrow.right.to.line", .tabsToRight), close(String(localized: "关闭所有标签页"), "xmark.rectangle", .all),
+            .separator(),
+            // 与文件右键同一套叫法（`RemoteFileAction`）；标签本身就是「预览」，这里不再重复。
+            .run(RemoteFileAction.open.title, symbol: RemoteFileAction.open.systemImage) { RemoteFileCommand.open(path: path, route: .preferred).post() },
+            FileMenus.openWith(path: path) { RemoteFileCommand.open(path: path, route: $0).post() },
+            .run(RemoteFileAction.download.title, symbol: RemoteFileAction.download.systemImage) { RemoteFileCommand.download(path: path, size: size).post() },
+            .separator(),
+            .run(String(localized: "拷贝文件名"), symbol: "doc.on.clipboard") { Pasteboard.copy(name) },
+            .run(String(localized: "拷贝路径"), symbol: "doc.on.doc") { Pasteboard.copy(path) },
+        ]
+        return menu
     }
 }

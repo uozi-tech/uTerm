@@ -200,8 +200,7 @@ final class RemoteDesktopAppsTests: XCTestCase {
             let model = RemoteWindowWallModel(client: client)
             var height: CGFloat = 0
             let actions = RemoteWindowWallActions(current: .window(43), onPick: { _ in }, onOpenScreen: {}, onOpenInNewWindow: { _ in })
-            let host = NSHostingView(rootView: RemoteWindowWall(model: model, width: 1400, maxHeight: 900, actions: actions,
-                                                                onChoose: { _, _ in }, onOpenScreen: {}, onHeight: { height = $0 }))
+            let host = RemoteWindowWall(model: model, width: 1400, maxHeight: 900, actions: actions, onChoose: { _, _ in }, onOpenScreen: {}, onHeight: { height = $0 })
             let window = ProbeWindow.make(contentRect: NSRect(x: 0, y: 0, width: 1400, height: 900),
                                           styleMask: [.titled], contentView: host, placement: .offScreen)
             defer { window.orderOut(nil) }

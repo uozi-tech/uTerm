@@ -527,7 +527,7 @@ final class CodeTabRunExitTests: XCTestCase {
             with: .keyDown, location: .zero, modifierFlags: [.command], timestamp: ProcessInfo.processInfo.systemUptime,
             windowNumber: window.windowNumber, context: nil, characters: "w", charactersIgnoringModifiers: "w",
             isARepeat: false, keyCode: UInt16(kVK_ANSI_W)))
-        // ⌘W 由窗口里的本地事件监听接（`WorkspaceCloseShortcutInstaller`），要经 `NSApp` 分发才看得到。
+        // ⌘W 由窗口里的本地事件监听接（`CloseShortcutMonitor`），要经 `NSApp` 分发才看得到。
         NSApp.sendEvent(event)
     }
 

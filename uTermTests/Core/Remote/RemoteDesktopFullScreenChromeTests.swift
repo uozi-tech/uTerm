@@ -6,14 +6,13 @@ import XCTest
 /// 远程桌面独占全屏时，本机窗口的红绿灯不能露在那台 Mac 的菜单栏上面（2026-12-20 user 截图：一排「灰、灰、绿」
 /// 压在远端的苹果菜单上）。
 ///
-/// **必须用 SwiftUI 自己管的场景窗口测**：把藏好的标题栏放出来、把 `.resizable` 写回 `styleMask`（AppKit 随之新建三颗按钮）
-/// 的都是 SwiftUI 给场景窗口配的窗口控制器。普通 `NSWindow` + `NSHostingView` 里没有它，缺陷不出现，用例会假绿。
+/// 窗口用 App 自己的外壳（`AppWindowController`）开，外形和尺寸约束都照真的来。
 @MainActor
 final class RemoteDesktopFullScreenChromeTests: XCTestCase {
     private static let buttons: [NSWindow.ButtonType] = [.closeButton, .miniaturizeButton, .zoomButton]
 
     func testExclusiveFullScreenKeepsTrafficLightsHidden() async throws {
-        let window = try await openSceneWindow(nativeWindowMode: false)
+        let window = try await openWindow(nativeWindowMode: false)
         defer { window.close() }
         XCTAssertEqual(visibleButtons(in: window), 3, "平时红绿灯照常露着")
         let frame = window.frame
@@ -21,7 +20,7 @@ final class RemoteDesktopFullScreenChromeTests: XCTestCase {
         try enterFullScreen(window)
         try await assertChromeStaysHidden(in: window)
 
-        // SwiftUI 重算窗口配置时最容易把标题栏放出来：换标题、失去再得到焦点各来一次。
+        // 换标题、失去再得到焦点时标题栏最容易被放出来，各来一次。
         window.title = "after-enter"
         NotificationCenter.default.post(name: NSWindow.didResignKeyNotification, object: window)
         NotificationCenter.default.post(name: NSWindow.didBecomeKeyNotification, object: window)
@@ -40,7 +39,7 @@ final class RemoteDesktopFullScreenChromeTests: XCTestCase {
 
     /// 无边框的单窗口模式平时就藏着本机红绿灯（露的是远端窗口自己那三颗），进出全屏前后都不能露出来。
     func testNativeWindowModeKeepsTrafficLightsHiddenAcrossFullScreen() async throws {
-        let window = try await openSceneWindow(nativeWindowMode: true)
+        let window = try await openWindow(nativeWindowMode: true)
         defer { window.close() }
         try await waitUntil("无边框模式下红绿灯没藏") { self.visibleButtons(in: window) == 0 }
 
@@ -55,35 +54,12 @@ final class RemoteDesktopFullScreenChromeTests: XCTestCase {
         XCTAssertEqual(visibleButtons(in: window), 0, "退出全屏后本机红绿灯不能露出来")
     }
 
-    /// SwiftUI 按场景名把窗口位置记进设置，测试宿主和正式版共用那一份：关窗之后删掉，别留给正式版，
-    /// 也别让下一次跑从上一次的全屏大小起步。
-    override func tearDown() async throws {
-        try await settle()
-        let defaults = UserDefaults.standard
-        for key in defaults.dictionaryRepresentation().keys where key.hasPrefix("NSWindow Frame \(Self.sceneID)") {
-            defaults.removeObject(forKey: key)
-        }
-        try await super.tearDown()
-    }
-
     // MARK: - 工具
 
-    /// 用例自己的场景：每扇窗口一个 `RemoteDesktopContent`，外框修饰和 App 里一样。
-    private static let sceneID = "remote-desktop-fullscreen-tests"
-    private static let openScene: (Bool) -> Void = {
-        let scene = NSHostingSceneRepresentation {
-            WindowGroup(sceneID, id: sceneID, for: Bool.self) { $native in
-                SceneRoot(nativeWindowMode: native ?? false)
-            }
-            .windowStyle(.hiddenTitleBar)
-            .defaultSize(width: 800, height: 500)
-            .restorationBehavior(.disabled)
-        }
-        NSApplication.shared.addSceneRepresentation(scene)
-        return { scene.environment.openWindow(id: sceneID, value: $0) }
-    }()
+    /// 和 App 里一样的窗口外壳（`AppWindowController`），不可恢复：不记位置，别留给正式版。
+    private var controllers: [AppWindowController] = []
 
-    private struct SceneRoot: View {
+    private struct WindowRoot: View {
         let nativeWindowMode: Bool
         @State private var model: RemoteDesktopWindowModel
 
@@ -104,19 +80,16 @@ final class RemoteDesktopFullScreenChromeTests: XCTestCase {
         }
     }
 
-    private func openSceneWindow(nativeWindowMode: Bool) async throws -> NSWindow {
-        let before = Set(NSApp.windows.map(ObjectIdentifier.init))
-        func opened() -> NSWindow? {
-            NSApp.windows.first { !before.contains(ObjectIdentifier($0)) && $0.styleMask.contains(.titled) }
-        }
-        Self.openScene(nativeWindowMode)
-        try await waitUntil("场景窗口没开出来") {
-            // 全屏会铺满整块屏：看不见、不接鼠标，不打扰正在用这台 Mac 的人。
-            opened()?.alphaValue = 0
-            opened()?.ignoresMouseEvents = true
-            return opened()?.isVisible == true
-        }
-        let window = try XCTUnwrap(opened())
+    private func openWindow(nativeWindowMode: Bool) async throws -> NSWindow {
+        let kind = AppWindowKind(id: "remote-desktop-fullscreen-tests", title: "desk", size: CGSize(width: 800, height: 500), isRestorable: false)
+        let controller = AppWindowController(kind: kind, slot: 1, neighbor: nil, restoration: nil) { _ in AnyView(WindowRoot(nativeWindowMode: nativeWindowMode)) }
+        controllers.append(controller)
+        let window = try XCTUnwrap(controller.window)
+        // 全屏会铺满整块屏：看不见、不接鼠标，不打扰正在用这台 Mac 的人。
+        window.alphaValue = 0
+        window.ignoresMouseEvents = true
+        controller.showWindow(nil)
+        try await waitUntil("窗口没开出来") { window.isVisible }
         try await settle()
         return window
     }
@@ -138,7 +111,7 @@ final class RemoteDesktopFullScreenChromeTests: XCTestCase {
         NSApp.sendEvent(event)
     }
 
-    /// 进全屏、等 SwiftUI 那几轮回写都跑完之后：三颗都不可见，窗口也没有变回可缩放。
+    /// 进全屏、窗口的约束都落定之后：三颗都不可见，窗口也没有变回可缩放。
     private func assertChromeStaysHidden(in window: NSWindow, file: StaticString = #filePath, line: UInt = #line) async throws {
         // 只比大小：测试宿主不在前台、藏不了菜单栏，系统会把窗口往下挪一个菜单栏的高度。
         try await waitUntil("没进独占全屏", file: file, line: line) { window.frame.size == window.screen?.frame.size }

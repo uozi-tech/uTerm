@@ -58,7 +58,8 @@ final class GhosttyPinnedScrollJitterTests: XCTestCase {
 
         /// 标签切走：SwiftUI 拆掉容器（视图离开窗口）。
         func hide() {
-            GhosttyHostView.dismantleNSView(container, coordinator: ())
+            container.detachSurface()
+            container.removeFromSuperview()
         }
 
         /// 切回：SwiftUI 新建一个容器把视图挂回来。

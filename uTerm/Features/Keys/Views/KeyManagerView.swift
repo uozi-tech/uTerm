@@ -1,298 +1,198 @@
-import UDesignKit
-import SwiftUI
-import SwiftData
 import AppKit
+import SwiftData
+import SwiftUI
+import UDesignKit
 import USSHKit
 
-/// 密钥管理窗口（设计稿 `keys.jsx`）。集中式 SSH 密钥库：左列表 + 右详情，
-/// 顶部可生成 / 导入。独立 `Window`，外观随全局主题。
+/// 密钥管理窗口（设计稿 `keys.jsx`）。集中式 SSH 密钥库：左列表 + 右详情，顶部可生成 / 导入。
 ///
-/// 私钥正文走 `KeyStore`（钟匙串）；模型 `SSHKey` 只存可公开元数据。「使用此
+/// 私钥正文走 `KeyStore`（钥匙串）；模型 `SSHKey` 只存可公开元数据。「使用此
 /// 密钥的主机」从 `ServerProfile.keyID == key.id` 实时派生。
 struct KeyManagerView: View {
-    @Environment(\.modelContext) private var modelContext
-    @Query(sort: \SSHKey.createdAt, order: .reverse) private var keys: [SSHKey]
-    @Query private var profiles: [ServerProfile]
-
-    @State private var selectedID: UUID?
-    @State private var generating = false
-    @State private var importing = false
-    @State private var pendingDelete: SSHKey?
-
-    private let keyStore = KeyStore()
-
-    private var selected: SSHKey? { keys.first { $0.id == selectedID } }
+    @Environment(\.modelContext) private var context
 
     var body: some View {
-        VStack(spacing: 0) {
-            KeysTitleBar()
-            HStack(spacing: 0) {
-                sidebar.frame(width: 260)
-                Rectangle().fill(UD.border).frame(width: 1)
-                detailPane.frame(maxWidth: .infinity, maxHeight: .infinity)
-            }
-        }
-        .frame(minWidth: 820, minHeight: 560)
-        // 自绘扁平 chrome：透明系统标题栏 + full-size content + 不透明 UD.bg 底，
-        // 让位红绿灯由 KeysTitleBar 顶部预留。取代 WorkspaceWindowAppearance（保留系统
-        // 暗夜标题栏）——后者正是「chrome 还是系统默认暗夜配色」的来源。
-        .ignoresSafeArea(.container, edges: .top)
-        .background(UD.bg)
-        .background { WorkspaceWindowChrome(serverName: String(localized: "密钥管理")) }
-        .overlay { deleteConfirmOverlay }
-        .onAppear { if selectedID == nil { selectedID = keys.first?.id } }
+        AppKitHost { KeyManagerPage(context: context) }
+            .frame(minWidth: 820, minHeight: 560)
+            .ignoresSafeArea(.container, edges: .top)
+            .background(UD.bg)
+            .background { WorkspaceWindowChrome(serverName: String(localized: "密钥管理")) }
+    }
+}
+
+private final class KeyManagerPage: SettingsSectionView {
+    enum Pane: Equatable {
+        case key(UUID?)
+        case generating
+        case importing
+    }
+
+    @MainActor @Observable
+    final class State {
+        var pane: Pane = .key(nil)
+        var selectedID: UUID? { if case .key(let id) = pane { id } else { nil } }
+    }
+
+    private struct Row {
+        let key: SSHKey
+        let hostCount: Int
+        let isSelected: Bool
+    }
+
+    private let context: ModelContext
+    private let keys: ModelQuery<SSHKey>
+    private let profiles: ModelQuery<ServerProfile>
+    private let state = State()
+    private let detail = NSView()
+
+    init(context: ModelContext) {
+        self.context = context
+        keys = ModelQuery(context, sortBy: [SortDescriptor(\.createdAt, order: .reverse)])
+        profiles = ModelQuery(context)
+        state.pane = .key(keys.items.first?.id)
+        super.init()
+        let columns = UDDialogStack.row([makeSidebar().pinned(width: 260), FillView.hairline(vertical: true), detail], spacing: 0)
+        for view in columns.arrangedSubviews { view.heightAnchor.constraint(equalTo: columns.heightAnchor).isActive = true }
+        detail.setContentHuggingPriority(.init(1), for: .horizontal)
+        let titleBar = WindowTitleBarView(title: String(localized: "密钥管理"), symbol: "key.fill")
+        fill(with: UDDialogStack.group([titleBar.pinned(height: WindowTitleBarView.height), columns], spacing: 0))
+        // 生成、导入途中列表变了（iCloud 同步）不重建：填到一半的表单要留着。
+        observe({ [state, keys] in
+            let id = state.selectedID
+            return (state.pane, keys.items.contains { $0.id == id })
+        }, apply: { [weak self] pane, _ in self?.showDetail(pane) })
     }
 
     // MARK: - 左列表
 
-    private var sidebar: some View {
-        VStack(spacing: 0) {
-            HStack(spacing: 6) {
-                UDButton(title: String(localized: "生成", comment: "生成新的 SSH 密钥"), systemImage: "plus",
-                         action: startGenerating)
-                UDButton(
-                    title: String(localized: "导入", comment: "导入已有的 SSH 私钥"),
-                    style: .secondary,
-                    systemImage: "square.and.arrow.down",
-                    action: startImporting
-                )
+    private func makeSidebar() -> NSView {
+        let generate = UDButtonView(String(localized: "生成", comment: "生成新的 SSH 密钥"), systemImage: "plus") { [state] in state.pane = .generating }
+        let importKey = UDButtonView(String(localized: "导入", comment: "导入已有的 SSH 私钥"), style: .secondary,
+                                     systemImage: "square.and.arrow.down") { [state] in state.pane = .importing }
+        let actions = NSView()
+        actions.fill(with: UDDialogStack.row([generate, importKey, UDDialogStack.spacer()], spacing: 6),
+                     insets: NSEdgeInsets(top: 10, left: 10, bottom: 10, right: 10))
+
+        let table = ListTable<Row, KeyRow>(rowHeight: 54, insets: NSEdgeInsets(top: 6, left: 0, bottom: 6, right: 0),
+                                           make: { [state] in KeyRow { state.pane = .key($0) } },
+                                           configure: { $0.show($1.key, hostCount: $1.hostCount, isSelected: $1.isSelected) })
+        let empty = EmptyStateView(symbol: "key", title: String(localized: "还没有密钥"), message: String(localized: "点击「生成」或「导入」添加第一把密钥"))
+        observe({ [keys, profiles, state] in
+            // 一趟聚合成 [keyID: 台数]，不按行去扫全部主机。
+            let counts = SSHKeyLibrary.usageCounts(profiles.items)
+            return keys.items.map { Row(key: $0, hostCount: counts[$0.id] ?? 0, isSelected: $0.id == state.selectedID) }
+        }, apply: { rows in
+            table.show(rows)
+            table.isHidden = rows.isEmpty
+            empty.isHidden = !rows.isEmpty
+        })
+
+        let count = UDLabel(style: .label, color: UDNSColor.text3, lines: 1, yieldsWidth: true)
+        observe { [keys] in count.text = String(localized: "\(keys.items.count) 把密钥") }
+        let keychain = UDDialogStack.row([UDSymbolView("lock.fill", size: 10, color: UDNSColor.text3),
+                                          UDLabel(String(localized: "钥匙串"), style: .label, color: UDNSColor.text3, lines: 1)], spacing: 4)
+        let footer = NSView()
+        footer.fill(with: UDDialogStack.row([count, keychain]), insets: NSEdgeInsets(top: 8, left: 12, bottom: 8, right: 12))
+        return UDDialogStack.group([actions, FillView.hairline(), table, empty, FillView.hairline(), footer], spacing: 0)
+    }
+
+    // MARK: - 右详情
+
+    private func showDetail(_ pane: Pane) {
+        detail.subviews.forEach { $0.removeFromSuperview() }
+        switch pane {
+        case .generating:
+            detail.fill(with: KeyGeneratorPage(onCancel: { [weak self] in self?.showFirst() }, onCreate: { [weak self] in
+                self?.insert($0, String("新生成的密钥"))
+            }))
+        case .importing:
+            detail.fill(with: KeyImportPage(existingKeys: { [keys] in keys.items }, onCancel: { [weak self] in self?.showFirst() },
+                                            onCreate: { [weak self] in self?.insert($0, String("导入的密钥")) }))
+        case .key(let id):
+            guard let key = keys.items.first(where: { $0.id == id }) else {
+                detail.fill(with: EmptyStateView(symbol: "key", title: String(localized: "选择一把密钥")))
+                return
             }
-            .padding(10)
-            .overlay(alignment: .bottom) { Rectangle().fill(UD.border).frame(height: 1) }
-
-            if keys.isEmpty {
-                emptyList
-            } else {
-                ScrollView {
-                    LazyVStack(spacing: 0) {
-                        // 一趟聚合成 [keyID: 台数]。原来每行 `hostCount(for:)` 扫一遍
-                        // 全部 profile，而且行里调了**两次**（行文案 + AX 标签）：
-                        // 50 把密钥 × 2000 台 = 每次 body 最多 20 万次比较。
-                        let counts = hostCounts
-                        ForEach(keys) { key in
-                            let n = counts[key.id] ?? 0
-                            KeyRow(key: key, hostCount: n, selected: key.id == selectedID)
-                                .contentShape(Rectangle())
-                                .onTapGesture { select(key) }
-                                .accessibilityElement(children: .combine)
-                                .accessibilityAddTraits(.isButton)
-                                .accessibilityAddTraits(key.id == selectedID ? .isSelected : [])
-                                .accessibilityLabel("\(key.name)，\(key.typeLabel)，\(n) 台主机")
-                                // `onTapGesture` 不带 AX 默认动作，只标 `.isButton`
-                                // 的话读屏 / 全键盘控制按下去是空转。显式补上。
-                                .accessibilityAction { select(key) }
-                        }
-                    }
-                    .padding(.vertical, 6)
-                }
-            }
-
-            Spacer(minLength: 0)
-            HStack(spacing: 6) {
-                Text("\(keys.count) 把密钥").foregroundStyle(UD.text4)
-                Spacer()
-                Label("钥匙串", systemImage: "lock.fill").foregroundStyle(UD.text4)
-            }
-            .font(.system(size: 11))
-            .padding(.horizontal, 12).padding(.vertical, 8)
-            .overlay(alignment: .top) { Rectangle().fill(UD.border).frame(height: 1) }
+            detail.fill(with: KeyDetailPage(key: key, profiles: profiles, onRename: { [weak self] in
+                key.name = $0
+                self?.save(String("密钥改名"))
+            }, onDelete: { [weak self] in self?.confirmDelete(key) }))
         }
     }
 
-    private var emptyList: some View {
-        VStack(spacing: 6) {
-            Text("还没有密钥").font(.system(size: 12)).foregroundStyle(UD.text4)
-            Text("点击「生成」或「导入」添加第一把密钥").font(.system(size: 11)).foregroundStyle(UD.text4)
-        }
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, 20).padding(.horizontal, 12)
-        .overlay { RoundedRectangle(cornerRadius: 8)
-            .strokeBorder(style: StrokeStyle(lineWidth: 1, dash: [4]))
-            .foregroundStyle(UD.border) }
-        .padding(12)
-    }
+    private func showFirst() { state.pane = .key(nil) }
 
-    // MARK: - 右详情 / 生成
-
-    @ViewBuilder
-    private var detailPane: some View {
-        if generating {
-            KeyGeneratorView(
-                onCancel: { generating = false },
-                onCreate: { created in
-                    modelContext.insert(created)
-                    save("新生成的密钥")
-                    selectedID = created.id
-                    generating = false
-                })
-        } else if importing {
-            KeyImportView(
-                existingKeys: keys,
-                onCancel: { importing = false },
-                onCreate: { created in
-                    modelContext.insert(created)
-                    save("导入的密钥")
-                    selectedID = created.id
-                    importing = false
-                })
-        } else if let key = selected {
-            KeyDetailView(
-                key: key,
-                usedBy: hostsUsing(key),
-                onRename: { newName in key.name = newName; save("密钥改名") },
-                onDelete: { pendingDelete = key })
-            .id(key.id)
-        } else {
-            Text("选择一把密钥")
-                .font(.system(size: 13)).foregroundStyle(UD.text4)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-        }
-    }
-
-    // MARK: - 删除确认覆盖层
-
-    @ViewBuilder
-    private var deleteConfirmOverlay: some View {
-        if let key = pendingDelete {
-            KeyDeleteConfirm(
-                key: key,
-                hostCount: hostCount(for: key),
-                onCancel: { pendingDelete = nil },
-                onConfirm: {
-                    deleteKey(key)
-                    pendingDelete = nil
-                })
-        }
-    }
-
-    // MARK: - 派生
-
-    private func profilesUsing(_ key: SSHKey) -> [ServerProfile] {
-        SSHKeyLibrary.users(of: key, in: profiles)
-    }
-    private func hostCount(for key: SSHKey) -> Int { profilesUsing(key).count }
-
-    /// `keyID → 使用该密钥的主机数`，一趟建好给列表查表用。
-    private var hostCounts: [UUID: Int] { SSHKeyLibrary.usageCounts(profiles) }
-    private func hostsUsing(_ key: SSHKey) -> [ServerProfile] {
-        profilesUsing(key).sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
-    }
-
-    // MARK: - 动作
-
-    private func startGenerating() {
-        generating = true
-        importing = false
-        selectedID = nil
-    }
-
-    private func startImporting() {
-        importing = true
-        generating = false
-        selectedID = nil
+    private func insert(_ key: SSHKey, _ what: String) {
+        context.insert(key)
+        save(what)
+        keys.reload()
+        state.pane = .key(key.id)
     }
 
     /// 存盘失败不静默吞掉：记一笔，iCloud 同步出问题时查得到（数据仍在内存里，下次存盘会带上）。
     private func save(_ what: String) {
         do {
-            try modelContext.save()
+            try context.save()
         } catch {
             AppLogger.error("保存\(what)失败：\(error.localizedDescription)", category: "keys")
         }
     }
 
-    private func select(_ key: SSHKey) {
-        selectedID = key.id
-        generating = false
-        importing = false
-    }
-
-    private func deleteKey(_ key: SSHKey) {
-        // 清钥匙串 + 解绑引用此密钥的服务器（连接时会回退/报缺密钥）+ 删行。
-        let deletedID = key.id
-        if selectedID == deletedID { selectedID = nil }
-        SSHKeyLibrary(context: modelContext, keyStore: keyStore).delete(key)
-        selectedID = keys.first(where: { $0.id != deletedID })?.id
+    private func confirmDelete(_ key: SSHKey) {
+        let count = SSHKeyLibrary.users(of: key, in: profiles.items).count
+        confirmDeletion(String(localized: "删除密钥「\(key.name)」？"), KeyDeleteCopy.message(hostCount: count)) { [weak self] in
+            guard let self else { return }
+            // 清钥匙串 + 解绑引用此密钥的服务器（连接时会回退/报缺密钥）+ 删行。
+            let next = keys.items.first { $0.id != key.id }?.id
+            state.pane = .key(next)
+            SSHKeyLibrary(context: context, keyStore: KeyStore()).delete(key)
+            keys.reload()
+        }
     }
 }
 
 // MARK: - 列表行
 
-private struct KeyRow: View {
-    let key: SSHKey
-    let hostCount: Int
-    let selected: Bool
+private final class KeyRow: NSView {
+    private let button: HoverRow
+    private let avatar = SymbolTile("key.fill", side: 32)
+    private let name = UDLabel(style: UDTextStyle(size: 13, line: 18, weight: .medium), lines: 1, yieldsWidth: true)
+    private let lock = UDSymbolView("lock.fill", size: 8, color: UDNSColor.text3)
+    private let detail = UDLabel(style: .metric, color: UDNSColor.text3, lines: 1, yieldsWidth: true)
+    private var keyID: UUID?
 
-    var body: some View {
-        HStack(spacing: 10) {
-            KeyAvatar(type: key.type, size: 32)
-            VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 6) {
-                    Text(key.name)
-                        .font(.system(size: 12.5, weight: .medium))
-                        .foregroundStyle(selected ? UD.text : UD.text2)
-                        .lineLimit(1)
-                    if key.hasPassphrase {
-                        Image(systemName: "lock.fill").font(.system(size: 8)).foregroundStyle(UD.text4)
-                    }
-                }
-                Text("\(key.typeLabel) · \(hostCount) 台主机")
-                    .font(UD.mono(11)).foregroundStyle(UD.text4).lineLimit(1)
-            }
-            Spacer(minLength: 0)
-        }
-        .padding(.horizontal, 10).padding(.vertical, 10)
-        .background { RoundedRectangle(cornerRadius: 6)
-            .fill(selected ? UD.rowSelected : Color.clear) }
-        .padding(.horizontal, 6)
+    init(onSelect: @escaping (UUID) -> Void) {
+        button = HoverRow("")
+        super.init(frame: .zero)
+        button.onPress = { [weak self] in if let id = self?.keyID { onSelect(id) } }
+        name.setContentHuggingPriority(.defaultHigh, for: .horizontal)
+        let title = UDDialogStack.row([name, lock, UDDialogStack.spacer()], spacing: 6)
+        button.fill(with: UDDialogStack.row([avatar, UDDialogStack.group([title, detail], spacing: 2)], spacing: 10),
+                    insets: NSEdgeInsets(top: 0, left: 10, bottom: 0, right: 10))
+        fill(with: button, insets: NSEdgeInsets(top: 0, left: 6, bottom: 0, right: 6))
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    func show(_ key: SSHKey, hostCount: Int, isSelected: Bool) {
+        keyID = key.id
+        name.text = key.name
+        name.color = isSelected ? UDNSColor.text : UDNSColor.text2
+        lock.isHidden = !key.hasPassphrase
+        detail.text = String(localized: "\(key.typeLabel) · \(hostCount) 台主机")
+        avatar.tint = key.type.tint
+        button.isSelected = isSelected
+        button.setAccessibilityLabel(String(localized: "\(key.name)，\(key.typeLabel)，\(hostCount) 台主机"))
     }
 }
 
-private struct KeyAvatar: View {
-    let type: SSHKeyKind
-    let size: CGFloat
-
-    var body: some View {
-        let tint: Color = switch type {
-        case .ed25519: UD.accentInk
-        case .rsa: Color(hex: 0xFBBF24)
-        case .ecdsaP256, .ecdsaP384, .ecdsaP521: Color(hex: 0x34D399)
-        }
-        RoundedRectangle(cornerRadius: size * 0.25)
-            .fill(tint.opacity(0.14))
-            .frame(width: size, height: size)
-            .overlay { Image(systemName: "key.fill")
-                .font(.system(size: size * 0.45)).foregroundStyle(tint) }
-    }
-}
-
-/// 密钥管理窗口自绘扁平标题栏（对齐工作区 / SFTP 的自绘 chrome）：左侧让位窗口红绿灯
-/// （~68pt），居中钥匙图标 + "密钥管理"。40px 扁平 UD.panel 条 + 底部 1px 描边。
-/// 替代 macOS 系统标题栏 —— 后者在暗夜下是更浅的系统灰，盖在设计稿底色 UD.bg 之上。
-private struct KeysTitleBar: View {
-    var body: some View {
-        ZStack {
-            HStack(spacing: 9) {
-                Image(systemName: "key.fill")
-                    .font(.system(size: 12))
-                    .foregroundStyle(UD.accentInk)
-                Text("密钥管理")
-                    .font(.system(size: 13, weight: .medium))
-                    .foregroundStyle(UD.text)
-            }
-            // 纯展示，不参与命中测试：否则会截走标题栏空白处的双击（缩放）/ 拖动（见 WindowDragHandle）。
-            .allowsHitTesting(false)
-            HStack(spacing: 0) {
-                Color.clear.frame(width: 68)   // 让位窗口红绿灯
-                Spacer()
-            }
-            .padding(.horizontal, 8)
-        }
-        .frame(height: 38)
-        .frame(maxWidth: .infinity)
-        .background { WindowDragHandle() }
-        .overlay(alignment: .bottom) {
-            Rectangle().fill(UD.border).frame(height: 1)
+extension SSHKeyKind {
+    var tint: NSColor {
+        switch self {
+        case .ed25519: UDNSColor.accentInk
+        case .rsa: NSColor(Color(hex: 0xFBBF24))
+        case .ecdsaP256, .ecdsaP384, .ecdsaP521: NSColor(Color(hex: 0x34D399))
         }
     }
 }

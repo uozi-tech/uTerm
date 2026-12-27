@@ -39,155 +39,147 @@ enum ServerChromeTitle {
     }
 }
 
-/// 自绘标题栏里标题文字的颜色，跟系统标题一致：窗口在前台（key 或 main）用主文字色，退到后台变灰。
-/// 不用强调色：强调色只给选中态和可点的控件。
-private struct WindowTitleForeground: ViewModifier {
-    @Environment(\.controlActiveState) private var controlActiveState
+/// 自绘标题栏里居中的标题，跟系统标题一致：窗口在前台（key 或 main）用主文字色，退到后台变灰。不用强调色：强调色只给
+/// 选中态和可点的控件。纯展示，鼠标穿过去，否则会截走标题栏上的双击（缩放）和拖动。
+final class WindowTitleLabel: NSView {
+    private let label: UDLabel
+    nonisolated(unsafe) private var observers: [NSObjectProtocol] = []
 
-    func body(content: Content) -> some View {
-        content.foregroundStyle(controlActiveState == .inactive ? UD.text3 : UD.text)
+    /// - Parameter accessory: 标题右边的（连接状态）。
+    init(monospaced: Bool = false, accessory: NSView? = nil) {
+        label = UDLabel(style: UDTextStyle(size: 13, line: 18, weight: monospaced ? .regular : .medium, isMonospaced: monospaced), lines: 1, truncation: monospaced ? .byTruncatingMiddle : .byTruncatingTail)
+        super.init(frame: .zero)
+        label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        let row = UDDialogStack.row([label] + [accessory].compactMap { $0 }, spacing: 10)
+        row.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(row)
+        NSLayoutConstraint.activate([row.centerXAnchor.constraint(equalTo: centerXAnchor), row.centerYAnchor.constraint(equalTo: centerYAnchor), row.widthAnchor.constraint(lessThanOrEqualTo: widthAnchor)])
+        for name in [NSWindow.didBecomeKeyNotification, NSWindow.didResignKeyNotification, NSWindow.didBecomeMainNotification, NSWindow.didResignMainNotification] {
+            observers.append(NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in MainActor.assumeIsolated { self?.recolor() } })
+        }
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    deinit { observers.forEach(NotificationCenter.default.removeObserver) }
+
+    var text: String {
+        get { label.text }
+        set { label.text = newValue }
+    }
+
+    private func recolor() { label.color = window?.isKeyWindow == true || window?.isMainWindow == true ? UDNSColor.text : UDNSColor.text3 }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        recolor()
+    }
+
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+}
+
+/// 只写窗口标题，给会随内容变化的标题用。不走 `ChromeView`：它每次更新都要重排红绿灯、遍历视图树去玻璃，
+/// 跟不上 shell 标题的变化频率。
+final class WindowTitleView: NSView {
+    var title = "" { didSet { apply() } }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        apply()
+    }
+
+    private func apply() {
+        guard let window, !title.isEmpty, window.title != title else { return }
+        window.title = title
     }
 }
 
-extension View {
-    func windowTitleForeground() -> some View { modifier(WindowTitleForeground()) }
-}
-
-/// 只写窗口标题，给会随内容变化的标题用。不走 `WorkspaceWindowChrome`：它每次更新都要
-/// 重排红绿灯、遍历视图树去玻璃，跟不上 shell 标题的变化频率。
 struct WindowTitleBinding: NSViewRepresentable {
     let title: String
 
-    func makeNSView(context: Context) -> NSView { TitleView() }
+    func makeNSView(context: Context) -> WindowTitleView { WindowTitleView() }
+    func updateNSView(_ nsView: WindowTitleView, context: Context) { nsView.title = title }
+}
 
-    func updateNSView(_ nsView: NSView, context: Context) {
-        guard let view = nsView as? TitleView else { return }
-        view.title = title
-        view.apply()
+/// 自绘标题栏里的连接状态：圆点（连着、连接中会呼吸，动画在 Core Animation 里，不占主线程）加文字，外裹胶囊。
+final class StatusPill: NSView {
+    private let dot = UDStatusDotView(color: .clear, diameter: 7)
+    private let label = UDLabel(style: .label, lines: 1)
+    private var capsule = NSColor.clear
+
+    init() {
+        super.init(frame: .zero)
+        wantsLayer = true
+        fill(with: UDDialogStack.row([dot, label], spacing: 5), insets: NSEdgeInsets(top: 2, left: 7, bottom: 2, right: 8))
+        for axis in [NSLayoutConstraint.Orientation.horizontal, .vertical] { setContentHuggingPriority(.required, for: axis) }
+        setAccessibilityElement(true)
+        setAccessibilityRole(.staticText)
+        setAccessibilityLabel(String(localized: "连接状态"))
+        for view in [dot, label] as [NSView] { view.setAccessibilityElement(false) }
     }
 
-    final class TitleView: NSView {
-        var title = ""
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
 
-        override func viewDidMoveToWindow() {
-            super.viewDidMoveToWindow()
-            apply()
-        }
+    func show(_ text: String, dot color: NSColor, text textColor: NSColor, fill: NSColor, pulses: Bool) {
+        label.text = text
+        label.color = textColor
+        dot.color = color
+        dot.pulses = pulses
+        capsule = fill
+        setAccessibilityValue(text)
+        needsDisplay = true
+    }
 
-        func apply() {
-            guard let window, !title.isEmpty, window.title != title else { return }
-            window.title = title
-        }
+    func show(_ state: TerminalSession.ConnectionState) {
+        let display = ConnectionStatusDisplay(state: state), color = NSColor(display.tint.color), isIdle = state == .idle
+        show(display.label, dot: color, text: isIdle ? UDNSColor.text2 : color, fill: isIdle ? NSColor(UD.uw03) : color.withAlphaComponent(0.14), pulses: state == .connected || state == .connecting)
+    }
+
+    override var wantsUpdateLayer: Bool { true }
+
+    override func updateLayer() {
+        effectiveAppearance.performAsCurrentDrawingAppearance { layer?.backgroundColor = capsule.cgColor }
+        layer?.cornerRadius = bounds.height / 2
+    }
+
+    override func layout() {
+        super.layout()
+        layer?.cornerRadius = bounds.height / 2
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        needsDisplay = true
     }
 }
 
-/// 自绘工作区标题栏（替代系统 toolbar）——彻底脱离系统 Liquid Glass。
-/// 38px 高，分区方案 v3：直接画在窗口画布（`UD.pageBg`）上，无底色、无分隔线。
-/// 左侧让位窗口红绿灯后放「文件」开关，居中服务器名 + 连接状态胶囊，右侧 Agent 开关。
-struct WorkspaceTitleBar: View {
-    let serverName: String
-    let session: TerminalSession?
-    /// 当前服务器活跃隧道数（>0 时在端口转发按钮右上角叠计数徽章）。
-    let activeForwardCount: Int
-    /// Agent inspector 是否已展开；用于让标题栏开关呈现选中态。
-    let inspectorPresented: Bool
-    let onToggleSidebar: () -> Void
-    let onToggleInspector: () -> Void
-    /// 打开本服务器的端口转发管理窗口。
-    let onOpenForwarding: () -> Void
-    let onOpenSettings: () -> Void
-
-    var body: some View {
-        ZStack {
-            // 居中：服务器名 + 状态胶囊
-            HStack(spacing: 10) {
-                Text(serverName)
-                    .font(.system(size: 13, weight: .medium))
-                    .windowTitleForeground()
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                if let session {
-                    WSStatusPill(state: session.connectionState)
-                }
-            }
-            // 纯展示，不参与命中测试：否则会截走标题栏空白处的双击（缩放）/ 拖动（见 WindowDragHandle）。
-            .allowsHitTesting(false)
-
-            // 两侧图标簇（Cursor 式，叠在居中内容之上，各自靠边）。
-            HStack(spacing: 2) {
-                // 让位窗口红绿灯（标准位 ~x13–68）。
-                Color.clear.frame(width: 68)
-                WSIconButton(systemName: "sidebar.leading",
-                             help: String(localized: "显示/隐藏文件（⌥⌘1）"),
-                             action: onToggleSidebar)
-                Spacer()
-                // 右侧图标簇：Agent 聊天气泡 + 端口转发 + 设置齿轮（对齐 Cursor 右上）。
-                WSIconButton(systemName: inspectorPresented ? "bubble.left.fill" : "bubble.left",
-                             help: inspectorPresented ? String(localized: "隐藏 Agent（⌥⌘2）")
-                                                      : String(localized: "显示 Agent（⌥⌘2）"),
-                             selected: inspectorPresented,
-                             action: onToggleInspector)
-                // 端口转发：有活跃隧道时右上角叠计数徽章（ZStack .topTrailing + 小偏移，
-                // 避免徽章溢出 38px 栏；clipping 关掉让徽章可探出按钮命中框外）。
-                ZStack(alignment: .topTrailing) {
-                    WSIconButton(systemName: "arrow.left.arrow.right",
-                                 help: String(localized: "端口转发"),
-                                 action: onOpenForwarding)
-                    if activeForwardCount > 0 {
-                        UDCountBadge(activeForwardCount, accent: true)
-                            .scaleEffect(0.72)
-                            .offset(x: 6, y: -5)
-                            .allowsHitTesting(false)
-                    }
-                }
-                WSIconButton(systemName: "gearshape",
-                             help: String(localized: "设置（⌘,）"),
-                             action: onOpenSettings)
-            }
-            .padding(.horizontal, 8)
+/// 工作区窗口自绘的标题栏，直接画在窗口画布上，38 高：让开红绿灯后是「文件」开关，居中主机名和连接状态，右端 Agent、
+/// 端口转发、设置。空白处拖动窗口。
+final class WorkspaceTitleBar: SettingsSectionView {
+    init(workspace: WorkspaceModel, title: @escaping () -> String, forwardCount: @escaping () -> Int, onOpenForwarding: @escaping () -> Void) {
+        super.init()
+        fill(with: WindowDragHandle.DragView(fill: WS.canvasNSColor))
+        let status = StatusPill(), name = WindowTitleLabel(accessory: status)
+        fill(with: name, insets: NSEdgeInsets(top: 0, left: 110, bottom: 0, right: 110))
+        let files = WindowIconButton("sidebar.leading", String(localized: "显示/隐藏文件（⌥⌘1）")) { workspace.toggleLeftSidebar() }
+        let agent = WindowIconButton("bubble.left", "") { workspace.toggleRightInspector() }
+        let forwarding = WindowIconButton("arrow.left.arrow.right", String(localized: "端口转发"), onPress: onOpenForwarding)
+        let settings = WindowIconButton("gearshape", String(localized: "设置（⌘,）")) { AppWindowOpener()(id: SettingsWindow.id) }
+        fill(with: PassthroughRow(filling: [NSView().pinned(width: 68), files, UDDialogStack.spacer(), agent, forwarding, settings], spacing: 4), insets: NSEdgeInsets(top: 0, left: 8, bottom: 0, right: 8))
+        _ = pinned(height: TerminalTabBar.height)
+        observe {
+            name.text = title()
+            let state = workspace.focusedTerminalSession()?.connectionState
+            status.isHidden = state == nil
+            if let state { status.show(state) }
+            let isShown = workspace.uiState.rightInspectorPresented
+            agent.button.systemImage = isShown ? "bubble.left.fill" : "bubble.left"
+            agent.help = isShown ? String(localized: "隐藏 Agent（⌥⌘2）") : String(localized: "显示 Agent（⌥⌘2）")
+            agent.isSelected = isShown
+            forwarding.badgeCount = forwardCount()
         }
-        .frame(height: 38)
-        .frame(maxWidth: .infinity)
-        // WindowDragHandle 既画画布色实底，又充当窗口拖动手柄：标题栏空白处
-        // 按下拖动 = 移动窗口（取代整窗 isMovableByWindowBackground）。其上的按钮 /
-        // 红绿灯是更靠前的控件，点击/拖拽会被它们自身消费，不会落到手柄。
-        .background { WindowDragHandle(fill: WS.canvasNSColor) }
-    }
-}
-
-/// 标题栏 / 列头用的小图标按钮（WS 配色，hover 提亮 + 圆角底）。
-struct WSIconButton: View {
-    let systemName: String
-    let help: String
-    var selected = false
-    let action: () -> Void
-    @State private var hover = false
-
-    var body: some View {
-        Button(action: action) {
-            Image(systemName: systemName)
-                .font(.system(size: 13))
-                .foregroundStyle(selected ? UD.accentInk : (hover ? UD.text : UD.text3))
-                .frame(width: 28, height: 26)
-                .background {
-                    RoundedRectangle(cornerRadius: 6)
-                        .fill(selected ? UD.accentTint : (hover ? UD.rowHover : .clear))
-                }
-        }
-        .buttonStyle(.udPlain)
-        .onHover { hover = $0 }
-        .help(help)
-        // 纯图标按钮：用 help 文案兜底无障碍标签（去掉「（⌘…）」快捷键后缀更干净）。
-        .accessibilityLabel(Text(accessibilityLabel))
-        .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
-    }
-
-    /// help 文案去掉括号内快捷键提示，作为 VoiceOver 念读的用途标签。
-    private var accessibilityLabel: String {
-        if let range = help.range(of: "（") {
-            return String(help[..<range.lowerBound])
-        }
-        return help
     }
 }
 
@@ -239,7 +231,7 @@ struct TitlebarDragRegion: ViewModifier {
 
 /// 让自绘标题栏的空白处充当**窗口拖动手柄**：仅在本 NSView 命中区按下并拖动才移动
 /// 窗口。取代窗口级 `isMovableByWindowBackground`——后者把整窗背景都变成拖动区，连
-/// `WorkspaceColumns` 的列分隔条、`SplitterHandle` 的终端分屏手柄都被 AppKit 抢成
+/// `WorkspaceColumns` 的列分隔条、`UPaneSplitterView` 的终端分屏手柄都被 AppKit 抢成
 /// 「拖窗口」，导致无法调宽。标题栏上的按钮 / 红绿灯是更靠前的控件，点击会被它们
 /// 自身消费，不会落到手柄；故只有标题栏空白处拖动才移窗。顺带画上 `UD.panel` 实色
 /// 底（取代原 `.background(UD.panel)`）——若再叠一层 SwiftUI 色块会遮挡命中、夺走拖动。
@@ -254,17 +246,30 @@ struct WindowDragHandle: NSViewRepresentable {
     var fill: NSColor = WS.panelNSColor
 
     func makeNSView(context: Context) -> NSView {
-        let view = DragView()
-        view.fill = fill
-        view.wantsLayer = true
-        view.layer?.backgroundColor = fill.cgColor
-        return view
+        DragView(fill: fill)
     }
 
     func updateNSView(_ nsView: NSView, context: Context) {}
 
     final class DragView: NSView {
-        var fill: NSColor = WS.panelNSColor
+        private let fill: NSColor
+
+        init(fill: NSColor) {
+            self.fill = fill
+            super.init(frame: .zero)
+            wantsLayer = true
+        }
+
+        @available(*, unavailable)
+        required init?(coder: NSCoder) { fatalError() }
+
+        /// 拖动由 `performDrag` 发起，不交给 WindowServer（见 `TitlebarDragRegion`）。
+        override var mouseDownCanMoveWindow: Bool { false }
+        override var wantsUpdateLayer: Bool { true }
+        override func updateLayer() {
+            effectiveAppearance.performAsCurrentDrawingAppearance { layer?.backgroundColor = fill.cgColor }
+        }
+
         override func mouseDown(with event: NSEvent) {
             guard let window else { return }
             // 双击标题栏遵循系统「双击标题栏时」偏好（最小化 / 缩放 / 不操作）。
@@ -281,9 +286,7 @@ struct WindowDragHandle: NSViewRepresentable {
 
         override func viewDidChangeEffectiveAppearance() {
             super.viewDidChangeEffectiveAppearance()
-            effectiveAppearance.performAsCurrentDrawingAppearance {
-                layer?.backgroundColor = fill.cgColor
-            }
+            needsDisplay = true
         }
     }
 }
@@ -314,8 +317,18 @@ struct WorkspaceWindowChrome: NSViewRepresentable {
     }
 
     final class ChromeView: NSView {
-        var serverName = ""
-        var background: NSColor = WS.bgNSColor
+        var serverName: String
+        var background: NSColor
+
+        /// - Parameter serverName: 写进窗口标题；空的表示标题另有来源。
+        init(serverName: String = "", background: NSColor = WS.bgNSColor) {
+            self.serverName = serverName
+            self.background = background
+            super.init(frame: .zero)
+        }
+
+        @available(*, unavailable)
+        required init?(coder: NSCoder) { fatalError() }
 
         /// 当前窗口和它三个红绿灯上的通知观察者（换窗口时摘掉重挂，视图释放时摘掉）。
         /// 关窗时视图常常不经 `viewDidMoveToWindow(nil)` 就随窗口释放，不在 deinit 里摘，
@@ -408,7 +421,7 @@ struct WorkspaceWindowChrome: NSViewRepresentable {
             if !window.styleMask.contains(.fullSizeContentView) {
                 window.styleMask.insert(.fullSizeContentView)
             }
-            // 不让整窗背景可拖：否则 WorkspaceColumns 的列分隔条 / SplitterHandle 的
+            // 不让整窗背景可拖：否则 WorkspaceColumns 的列分隔条 / 分屏手柄的
             // 终端分屏手柄被 AppKit 抢成「拖窗口」，导致无法调宽。改由标题栏里的
             // WindowDragHandle 单独承担拖窗（见下）。
             window.isMovableByWindowBackground = false

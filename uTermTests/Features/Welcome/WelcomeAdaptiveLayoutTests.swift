@@ -1,5 +1,4 @@
 import AppKit
-import SwiftUI
 import UDesignKit
 import XCTest
 @testable import uTerm
@@ -68,18 +67,6 @@ final class WelcomeAdaptiveLayoutTests: XCTestCase {
         XCTAssertFalse(ServerRowDensity.nameOnly.showsLastConnected)
     }
 
-    /// 密度是行判等的一部分：列宽跨过一档，行要重画。
-    func testDensityIsPartOfRowEquality() {
-        let profile = makeProfile(group: "阿里")
-        func row(_ density: ServerRowDensity) -> ServerRow {
-            ServerRow(profile: profile, query: "", isSelected: false, groupColor: nil, density: density,
-                      onTap: {}, onDoubleTap: {})
-        }
-        XCTAssertEqual(row(.full), row(.full))
-        XCTAssertNotEqual(row(.full), row(.noGroup))
-        XCTAssertNotEqual(row(.noGroup), row(.nameOnly))
-    }
-
     // MARK: - 行高
 
     private func makeProfile(group: String?) -> ServerProfile {
@@ -92,74 +79,82 @@ final class WelcomeAdaptiveLayoutTests: XCTestCase {
         return profile
     }
 
-    private func height(of view: some View, width: CGFloat) -> CGFloat {
-        let host = NSHostingView(rootView: view.frame(width: width))
-        host.layoutSubtreeIfNeeded()
-        return host.fittingSize.height
-    }
-
-    /// 截图里的那个问题：列一窄，带分组标签的行就比别的行高。不管列多宽、组名多长、行尾放几项，行高都一样。
-    func testRowHeightIsTheSameAtEveryWidthGroupAndDensity() {
-        let groups: [String?] = [nil, "阿里", "hintay", "a-very-long-group-name-that-never-fits-anywhere"]
-        let reference = height(of: ServerRow(profile: makeProfile(group: "vps"), query: "", isSelected: false,
-                                             groupColor: nil, onTap: {}, onDoubleTap: {}),
-                               width: 600)
-        XCTAssertGreaterThan(reference, 40, "参照行高得是个像样的数：\(reference)")
-
-        for width in [150, 176, 232, 280, 330, 456] as [CGFloat] {
-            for group in groups {
-                // `.full` 在 176 宽下就是改之前的情形：该截断的是名称，标签不许折行。
-                for density in [ServerRowDensity.fitting(listWidth: width), .full] {
-                    let row = ServerRow(profile: makeProfile(group: group), query: "", isSelected: false,
-                                        groupColor: .orange, density: density, onTap: {}, onDoubleTap: {})
-                    XCTAssertEqual(height(of: row, width: width), reference, accuracy: 0.5,
-                                   "width=\(width) group=\(group ?? "nil") density=\(density)")
+    /// 不管列多宽、组名多长，行里的东西都不出界、不互相压住，标签和时间不折行也不被压窄。
+    func testRowContentsNeverOverlapOrWrap() throws {
+        for group in [nil, "阿里", "a-very-long-group-name-that-never-fits-anywhere"] as [String?] {
+            for width in [150, 176, 232, 280, 330, 456, 900] as [CGFloat] {
+                let row = ServerRow()
+                row.show(.init(profile: makeProfile(group: group), tint: .systemOrange))
+                _ = WelcomeFixture.mount(row, size: NSSize(width: width, height: ServerRowLayout.height), self)
+                let density = ServerRowDensity.fitting(listWidth: width), context = "width=\(width) group=\(group ?? "nil")"
+                let chip = WelcomeFixture.views(UDBadgeView.self, in: row).first { !$0.isHiddenOrHasHiddenAncestor }
+                XCTAssertEqual(chip != nil, density.showsGroup, context)
+                let visible = (WelcomeFixture.views(NSTextField.self, in: row) as [NSView] + [chip].compactMap { $0 }).filter { !$0.isHiddenOrHasHiddenAncestor }
+                XCTAssertEqual(visible.count, 2 + (density.showsLastConnected ? 1 : 0) + (density.showsGroup ? 1 : 0), context)
+                for view in visible {
+                    let frame = view.convert(view.bounds, to: row)
+                    XCTAssertGreaterThanOrEqual(frame.minX, 0, context)
+                    XCTAssertLessThanOrEqual(frame.maxX, width - ServerRowLayout.contentPadding + 2, context)
+                    XCTAssertLessThan(frame.height, 24, "不许折行：\(context)")
+                }
+                if let chip {
+                    XCTAssertLessThanOrEqual(chip.frame.width, ServerRowLayout.groupChipMaxWidth + 0.5, context)
+                    let time = try XCTUnwrap(visible.compactMap { $0 as? UDLabel }.first)
+                    XCTAssertGreaterThanOrEqual(time.frame.width, time.intrinsicContentSize.width - 1, "时间不被压窄：\(context)")
                 }
             }
         }
     }
 
-    /// 分组标签单行、按自己的宽度占位，组名再长也只到上限。
-    func testGroupChipStaysOnOneLineAndIsCapped() {
-        func size(_ label: String) -> CGSize {
-            let host = NSHostingView(rootView: UDGroupChip(label, tint: nil).singleLine())
-            host.layoutSubtreeIfNeeded()
-            return host.fittingSize
-        }
-        let short = size("阿里")
-        let long = size("a-very-long-group-name-that-never-fits-anywhere")
-        XCTAssertLessThan(short.width, 60, "短组名按自己的宽度占位，不撑到上限")
-        XCTAssertEqual(long.width, ServerRowLayout.groupChipMaxWidth, accuracy: 0.5)
-        XCTAssertEqual(long.height, short.height, accuracy: 0.5, "组名长也还是一行")
-    }
-
     // MARK: - 详情栏底部的两枚次操作
 
-    /// 并排放得下就并排，放不下就上下叠（不截字）。
-    func testSecondaryActionsStackWhenTheyDoNotFitSideBySide() {
-        let pair = DetailActionPair {
-            Color.clear.frame(width: 100, height: 38)
-            Color.clear.frame(width: 100, height: 38)
+    /// 320 宽时两枚并排（简体中文），264 宽放不下就上下叠，不截字；都装得进最矮的窗口。
+    func testHostDetailActionsReflowInANarrowPanel() throws {
+        try XCTSkipUnless(Locale.preferredLanguages.first?.hasPrefix("zh-Hans") == true, "按钮文字的宽度按简体中文量")
+        let host = makeProfile(group: "阿里")
+        let model = try WelcomeFixture.model(hosts: [host], groups: ["阿里"])
+        func secondary(width: CGFloat) throws -> [NSRect] {
+            let panel = HostDetailPanel(profile: host, model: model)
+            _ = WelcomeFixture.mount(panel, size: NSSize(width: width, height: 480 - WelcomeHeader.height), self)
+            let pair = try XCTUnwrap(WelcomeFixture.views(DetailButtonPair.self, in: panel).first)
+            for button in WelcomeFixture.views(DetailButton.self, in: panel) {
+                XCTAssertTrue(panel.bounds.contains(button.convert(button.bounds, to: panel)), "\(button.title) 顶出了详情栏")
+            }
+            return WelcomeFixture.views(DetailButton.self, in: pair).map(\.frame)
         }
-        // 一格 = (宽 − 8) / 2，每枚还要两侧各留 4。
-        XCTAssertEqual(height(of: pair, width: 224), 38, accuracy: 0.5, "一格 108：并排")
-        XCTAssertEqual(height(of: pair, width: 223), 38 * 2 + 9, accuracy: 0.5, "一格 107.5：上下叠")
+        let wide = try secondary(width: ServerListLayout.detailIdealWidth), narrow = try secondary(width: ServerListLayout.detailMinWidth)
+        XCTAssertEqual(wide[0].minY, wide[1].minY, "并排")
+        XCTAssertEqual(wide[0].width, wide[1].width, accuracy: 0.5, "等宽")
+        XCTAssertEqual(narrow[1].minY - narrow[0].minY, 38 + 9, accuracy: 0.5, "上下叠")
     }
 
-    /// 真的详情栏：320 宽时两枚按钮照旧并排（简体中文），264 宽放不下、叠成两行，栏高多出一行按钮。
-    func testHostDetailActionsReflowInANarrowPanel() throws {
-        try XCTSkipUnless(Locale.preferredLanguages.first?.hasPrefix("zh-Hans") == true,
-                          "按钮文字的宽度按简体中文量")
-        let profile = makeProfile(group: "阿里")
-        func actionsHeight(width: CGFloat) -> CGFloat {
-            let panel = HostDetailPanel(profile: profile, width: width,
-                                        onConnect: {}, onOpenTerminal: {}, onBrowseSFTP: {}, onOpenCode: {})
-            let host = NSHostingView(rootView: panel)
-            host.layoutSubtreeIfNeeded()
-            return host.fittingSize.height
+    // MARK: - 快捷命令
+
+    func testQuickCommandPanelYieldsInANarrowWindow() {
+        XCTAssertEqual(QuickCommandList.panelWidth(available: narrowest), 280)
+        XCTAssertEqual(QuickCommandList.panelWidth(available: 1000 - 224), 360)
+    }
+
+    /// 详情和表单在最窄、最宽两档都不出界，长命令名和长主机名截断或换行。
+    func testQuickCommandDetailAndFormFit() throws {
+        let host = makeProfile(group: "阿里")
+        host.name = String(repeating: "很长的主机名", count: 10)
+        let model = try WelcomeFixture.model(hosts: [host], pane: .quickCommands)
+        let command = QuickCommandStore(context: model.context).create(name: String(repeating: "很长的命令名", count: 10), serverIDs: [host.id],
+                                                                       command: String(repeating: "echo long && ", count: 20), intent: "", aiAssisted: false)
+        for width in [CGFloat(280), 360] {
+            let detail = QuickCommandDetail(command: command, model: model, onEdit: {}, onRun: {}, onDelete: {})
+            let form = QuickCommandForm(hosts: [QuickCommandHostRef(id: host.id, name: host.name, group: host.group, username: host.username, host: host.host, port: 22)],
+                                        editing: command, onCancel: {}, onSave: { _ in })
+            for page in [detail, form] as [NSView] {
+                _ = WelcomeFixture.mount(page, size: NSSize(width: width, height: 402), self)
+                XCTAssertEqual(page.frame.width, width)
+                for control in WelcomeFixture.views(NSControl.self, in: page) where !control.isHiddenOrHasHiddenAncestor && !(control is NSTableView) {
+                    let frame = control.convert(control.bounds, to: page)
+                    XCTAssertGreaterThanOrEqual(frame.minX, -0.5, "\(control)")
+                    XCTAssertLessThanOrEqual(frame.maxX, width + 0.5, "\(control)")
+                }
+            }
         }
-        let wide = actionsHeight(width: ServerListLayout.detailIdealWidth)
-        let narrow = actionsHeight(width: ServerListLayout.detailMinWidth)
-        XCTAssertEqual(narrow - wide, 38 + 9, accuracy: 1, "窄栏比宽栏正好多一行次操作按钮")
     }
 }

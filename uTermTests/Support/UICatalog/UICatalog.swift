@@ -105,7 +105,7 @@ final class UICatalogStage {
         func wrap(_ view: some View) -> some View {
             view
                 .modelContainer(container)
-                .defaultAppStorage(defaults)
+                .preferencesStore(defaults)
                 .environment(forwarding)
                 .environment(globalForwarding)
                 .environment(launchRelay)

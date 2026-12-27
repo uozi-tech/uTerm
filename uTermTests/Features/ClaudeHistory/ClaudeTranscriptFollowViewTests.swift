@@ -44,8 +44,7 @@ final class ClaudeTranscriptFollowViewTests: XCTestCase {
         while !transcript.reachedStart { await transcript.loadEarlier() }
 
         let rect = NSRect(x: 0, y: 0, width: 760, height: 460)
-        let host = NSHostingView(rootView: AgentTranscriptPane(transcript: transcript, metadata: nil, canResume: false,
-                                                               onResume: {}))
+        let host = NSHostingView(rootView: TranscriptPaneForTests(transcript: transcript))
         host.frame = rect
         let window = ProbeWindow.make(contentRect: rect, contentView: host, placement: .transparentOnScreen)
         defer { window.orderOut(nil) }

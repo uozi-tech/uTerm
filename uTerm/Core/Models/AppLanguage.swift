@@ -6,7 +6,7 @@ import Foundation
 ///   - 本进程的 `AppleLanguages`（`applyToBundleLocalization`）：`String(localized:)` 与
 ///     `Text("…")` 查文案目录时按它挑语言。Bundle 在启动时决议语言，所以**重启 uTerm 后生效**
 ///     （设置页的说明已标明）；启动时再对一遍，iCloud / 局域网同步过来的选择下次启动也会生效。
-///   - `uTermApp` 各 Scene 的 `.environment(\.locale, _:)`（`LocaleOverride`）：日期、数字的格式。
+///   - 各窗口的 `.environment(\.locale, _:)`（`LocaleOverride`）：日期、数字的格式。
 ///     `.system` 不挂，走系统的 `Locale.current`。
 ///
 /// 写入处 = 设置 › 外观 › 语言。只有 mac 有入口；iOS 用系统设置里的「App 语言」。

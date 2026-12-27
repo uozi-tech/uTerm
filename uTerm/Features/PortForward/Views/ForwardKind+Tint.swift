@@ -1,14 +1,15 @@
-import UDesignKit
+import AppKit
 import SwiftUI
+import UDesignKit
 
 extension ForwardKind {
-    /// 类型色：local=UD.accentInk（强调色）、remote=#bf5af2（紫）、dynamic=UD.success（绿）。
-    /// 放在 UI 层而非模型层 —— 模型只依赖 Foundation + SwiftData。
-    var tint: Color {
+    /// 本地跟强调色、远程紫、动态绿。放在界面这一层，模型不依赖界面库。
+    @MainActor
+    var tint: NSColor {
         switch self {
-        case .local:   return UD.accentInk
-        case .remote:  return Color(red: 0.749, green: 0.353, blue: 0.949)  // #bf5af2
-        case .dynamic: return UD.success
+        case .local: UDNSColor.accentInk
+        case .remote: NSColor(srgbRed: 0.749, green: 0.353, blue: 0.949, alpha: 1)
+        case .dynamic: UDNSColor.success
         }
     }
 }

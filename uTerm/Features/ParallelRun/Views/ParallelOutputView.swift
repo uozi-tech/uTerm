@@ -3,24 +3,10 @@ import AppKit
 import SwiftUI
 import UDesignKit
 
-/// 一台主机的命令输出（Shell 窗格 / AI 泳道「原始命令与输出」）。`NSTextView`，只读、可跨行选中。
+/// 一台主机的命令输出（`ParallelOutputHost`，只读、可跨行选中）的字体与颜色。
 ///
-/// 不用 `LazyVStack { ForEach(lines) }`：每来一批输出整个懒栈要重新估高、贴底要解析一遍行 id，24 台一起刷时
-/// 主线程一批十几毫秒，还涨着（数字见 `docs/scroll-perf-findings.md`）。这里只把新来的行接在文本末尾。
-struct ParallelOutputView: NSViewRepresentable {
-    enum Sizing {
-        /// 铺满给它的空间，自己滚，停在底部时跟着新输出走。
-        case scrolls
-        /// 内容多高就多高，滚动归外层。
-        case fitsContent
-    }
-
-    let lines: [ParallelTermLine]
-    var showsCaret = false
-    let sizing: Sizing
-    /// 文字四周的留白。
-    var inset = NSSize.zero
-
+/// 每来一批输出只把新的几行接在文本末尾，不整段重排（数字见 `docs/scroll-perf-findings.md`）。
+enum ParallelOutputView {
     static let style: ParallelOutputStyle = {
         let font = NSFont.monospacedSystemFont(ofSize: 11.5, weight: .regular)
         var style = ParallelOutputStyle(
@@ -32,19 +18,32 @@ struct ParallelOutputView: NSViewRepresentable {
         style.raise = style.lineHeight - NSLayoutManager().defaultLineHeight(for: font)
         return style
     }()
+}
 
-    func makeNSView(context: Context) -> ParallelOutputHost { ParallelOutputHost(scrolls: sizing == .scrolls) }
+/// 内容多高就多高的输出，滚动归外层（AI 汇报里展开的原始输出、指纹没信任时的那一两行）。
+final class ParallelOutputBlock: NSView {
+    private let host = ParallelOutputHost(scrolls: false)
+    private var height: NSLayoutConstraint!
 
-    func updateNSView(_ view: ParallelOutputHost, context: Context) {
-        view.apply(lines: lines, showsCaret: showsCaret, inset: inset)
+    init() {
+        super.init(frame: .zero)
+        fill(with: host)
+        height = heightAnchor.constraint(equalToConstant: 0)
+        height.isActive = true
     }
 
-    func sizeThatFits(_ proposal: ProposedViewSize, nsView: ParallelOutputHost, context: Context) -> CGSize? {
-        let width = min(max(proposal.width ?? 300, 0), 10_000)
-        switch sizing {
-        case .scrolls: return CGSize(width: width, height: min(max(proposal.height ?? 200, 0), 10_000))
-        case .fitsContent: return CGSize(width: width, height: nsView.contentHeight(width: width))
-        }
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    func show(_ lines: [ParallelTermLine]) {
+        host.apply(lines: lines, showsCaret: false, inset: .zero)
+        needsLayout = true
+    }
+
+    override func layout() {
+        super.layout()
+        let next = host.contentHeight(width: bounds.width)
+        if bounds.width > 0, height.constant != next { height.constant = next }
     }
 }
 

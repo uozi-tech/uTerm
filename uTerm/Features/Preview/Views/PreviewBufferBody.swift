@@ -5,7 +5,7 @@ import AppKit
 /// 按 `FileBuffer.kind` 路由到具体 body。
 ///
 /// 改造前这个文件里还有一个 `PreviewBodyRouter`（「没有面板树时画单文件正文，
-/// 否则画空态」）—— 组模型下永远有组，空组由 `UPaneGroupArea` 的 `emptyGroup`
+/// 否则画空态」）—— 组模型下永远有组，空组由 `UPaneGroupView` 的 `emptyGroup`
 /// 闭包画「最近打开」，那层路由没有存在意义了。
 struct PreviewBufferBody: View {
     let buffer: FileBuffer
@@ -93,117 +93,100 @@ private struct AutosaveIssueBanner: View {
     let issue: FileBuffer.AutosaveIssue
 
     var body: some View {
-        HStack(spacing: 8) {
-            Image(systemName: "exclamationmark.triangle.fill")
-                .foregroundStyle(UD.warning)
-            Text(message)
-                .font(UD.caption)
-                .foregroundStyle(UD.text2)
-                .lineLimit(2)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            UDButton(title: buttonTitle, style: .secondary) {
-                NotificationCenter.default.post(name: .savePreviewBuffer, object: nil,
-                                                userInfo: [SavePreviewBufferKey.bufferID: bufferID])
-            }
-        }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 6)
-        .background(UD.warning.opacity(0.12))
+        AppKitFittingHost { Self.make(bufferID, issue) }.id(message)
     }
 
-    private var message: String {
+    private var message: String { Self.texts(issue).message }
+
+    private static func texts(_ issue: FileBuffer.AutosaveIssue) -> (message: String, button: String) {
         switch issue {
         case .conflict:
-            return String(localized: "这个文件在你打开后被别处改过，没有自动覆盖。")
+            (String(localized: "这个文件在你打开后被别处改过，没有自动覆盖。"),
+             String(localized: "选择保留哪份…", comment: "自动保存遇到远端改动时的按钮：弹出覆盖 / 放弃本地改动的选择"))
         case .failed(let reason):
-            return String(localized: "自动保存失败：\(reason)")
+            (String(localized: "自动保存失败：\(reason)"), String(localized: "重试", comment: "自动保存失败后再存一次"))
         }
     }
 
-    private var buttonTitle: String {
-        switch issue {
-        case .conflict: return String(localized: "选择保留哪份…", comment: "自动保存遇到远端改动时的按钮：弹出覆盖 / 放弃本地改动的选择")
-        case .failed: return String(localized: "重试", comment: "自动保存失败后再存一次")
+    private static func make(_ bufferID: UUID, _ issue: FileBuffer.AutosaveIssue) -> NSView {
+        let texts = texts(issue)
+        let label = UDLabel(texts.message, style: .note, color: UDNSColor.text2, lines: 2, yieldsWidth: true)
+        label.toolTip = texts.message
+        let button = UDButtonView(texts.button, style: .secondary, height: 26) {
+            NotificationCenter.default.post(name: .savePreviewBuffer, object: nil, userInfo: [SavePreviewBufferKey.bufferID: bufferID])
         }
+        let row = UDDialogStack.row([UDSymbolView("exclamationmark.triangle.fill", size: 12, color: UDNSColor.warning), label, button], spacing: 8)
+        return TintBox(row, UDNSColor.warning.withAlphaComponent(0.12), radius: 0, insets: NSEdgeInsets(top: 6, left: 12, bottom: 6, right: 12))
     }
 }
 
 private struct PreviewLoadingBody: View {
     var body: some View {
-        VStack(spacing: 10) {
-            UDIndeterminateBar()
-                .frame(width: 140)
-            Text("正在检查文件…")
-                .font(UD.caption)
-                .foregroundStyle(UD.text3)
+        AppKitHost {
+            let label = UDLabel(String(localized: "正在检查文件…"), style: .note, color: UDNSColor.text3)
+            return PreviewMessage([UDIndeterminateBarView().pinned(width: 140), label], spacing: 10)
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Color(nsColor: EditorTheme.background))
     }
 }
 
-/// 不能预览的文件：只剩「打开 / 打开方式 ▸ / 下载…」（叫法见 `RemoteFileAction`），
-/// 经 `.remoteFileCommand` 交给所在窗口执行——下载进状态栏的传输 Dock，与右键下载同一条队列。
+/// 不能预览的文件：只剩「打开 / 打开方式 ▸ / 下载…」（叫法见 `RemoteFileAction`），经 `.remoteFileCommand` 交给所在窗口做，
+/// 下载进状态栏那条传输队列。
 private struct PreviewUnavailableBody: View {
     let buffer: FileBuffer
     let title: String
     let message: String
 
-    var body: some View {
-        VStack(spacing: 12) {
-            Image(systemName: "doc.badge.exclamationmark")
-                .font(.system(size: 34))
-                .foregroundStyle(UD.text3)
-            Text(title)
-                .font(.headline)
-                .foregroundStyle(UD.text)
-            Text(message)
-                .font(UD.body)
-                .foregroundStyle(UD.text3)
-                .multilineTextAlignment(.center)
-                .textSelection(.enabled)
-                .frame(maxWidth: 460)
-            Text(buffer.remotePath)
-                .font(UD.mono(11))
-                .foregroundStyle(UD.text4)
-                .lineLimit(2)
-                .truncationMode(.middle)
-                .textSelection(.enabled)
-                .frame(maxWidth: 520)
+    var body: some View { AppKitHost { make() }.id(message) }
 
-            if let byteSize = buffer.byteSize, byteSize > 0 {
-                Text(UFormat.bytes(byteSize))
-                    .font(UD.mono(10.5))
-                    .foregroundStyle(UD.text4)
-            }
-
-            HStack(spacing: 8) {
-                UDButton(title: RemoteFileAction.open.title, style: .primary,
-                         systemImage: RemoteFileAction.open.systemImage) {
-                    RemoteFileCommand.open(path: buffer.remotePath, route: .preferred).post()
-                }
-                .help(RemoteFileAction.open.help)
-                OpenWithMenuButton(path: buffer.remotePath) { route in
-                    RemoteFileCommand.open(path: buffer.remotePath, route: route).post()
-                }
-                .help(RemoteFileAction.openWith.help)
-                UDButton(title: RemoteFileAction.download.title, style: .secondary,
-                         systemImage: RemoteFileAction.download.systemImage) {
-                    RemoteFileCommand.download(path: buffer.remotePath, size: buffer.byteSize).post()
-                }
-                .help(RemoteFileAction.download.help)
-            }
-
-            Text(OpenWithChoices.openTargetDescription(forPath: buffer.remotePath))
-                .font(UD.caption)
-                .foregroundStyle(UD.text4)
+    private func make() -> NSView {
+        let path = buffer.remotePath, size = buffer.byteSize
+        func centered(_ text: String, _ style: UDTextStyle, _ color: NSColor, lines: Int = 0, truncation: NSLineBreakMode = .byTruncatingTail) -> UDLabel {
+            let label = UDLabel(text, style: style, color: color, lines: lines, truncation: truncation, yieldsWidth: true)
+            label.alignment = .center
+            label.isSelectable = true
+            return label
         }
-        .padding(24)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Color(nsColor: EditorTheme.background))
+        let open = UDButtonView(RemoteFileAction.open.title, systemImage: RemoteFileAction.open.systemImage) { RemoteFileCommand.open(path: path, route: .preferred).post() }
+        open.toolTip = RemoteFileAction.open.help
+        let choices = FileMenus.OpenWithMenu(path: path) { RemoteFileCommand.open(path: path, route: $0).post() }
+        let openWith = UDButtonView(RemoteFileAction.openWith.title, style: .secondary, systemImage: RemoteFileAction.openWith.systemImage)
+        openWith.onPress = { [weak openWith] in
+            if let openWith { choices.menu.popUp(positioning: nil, at: NSPoint(x: 0, y: openWith.bounds.height + 4), in: openWith) }
+        }
+        openWith.toolTip = RemoteFileAction.openWith.help
+        let download = UDButtonView(RemoteFileAction.download.title, style: .secondary, systemImage: RemoteFileAction.download.systemImage) {
+            RemoteFileCommand.download(path: path, size: size).post()
+        }
+        download.toolTip = RemoteFileAction.download.help
+        let buttons = NSStackView(views: [open, openWith, download])
+        buttons.spacing = 8
+        var views: [NSView] = [UDSymbolView("doc.badge.exclamationmark", size: 32, color: UDNSColor.text3), centered(title, .section, UDNSColor.text),
+                               centered(message, .body, UDNSColor.text2), centered(path, .metric, UDNSColor.text3)]
+        if let size, size > 0 { views.append(centered(UFormat.bytes(size), .metric, UDNSColor.text3)) }
+        views += [buttons, centered(OpenWithChoices.openTargetDescription(forPath: path), .note, UDNSColor.text3)]
+        return PreviewMessage(views, spacing: 12)
     }
 }
 
+/// 预览区居中的一叠说明，和编辑器同底。
+final class PreviewMessage: NSView {
+    init(_ views: [NSView], spacing: CGFloat) {
+        super.init(frame: .zero)
+        fill(with: FillView(EditorTheme.background))
+        let stack = NSStackView(views: views)
+        stack.orientation = .vertical
+        stack.spacing = spacing
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.centerXAnchor.constraint(equalTo: centerXAnchor), stack.centerYAnchor.constraint(equalTo: centerYAnchor),
+            stack.widthAnchor.constraint(lessThanOrEqualTo: widthAnchor, constant: -48), stack.widthAnchor.constraint(lessThanOrEqualToConstant: 480),
+        ])
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+}
 
 /// 文件开成一格（本机终端窗口里开在旁边的文件，组标签条是藏着的）时，所在的窗口交来的「关掉这一格」。
 /// 没有交（预览区的文件标签自己有标签条上的关闭）时为 nil，不画关闭按钮。
@@ -219,9 +202,11 @@ extension EnvironmentValues {
 struct PreviewPaneCloseButton: View {
     let action: @MainActor () -> Void
 
-    var body: some View {
-        UDIconButton(systemImage: "xmark", size: 22, action: action)
-            .help(String(localized: "关闭"))
-            .accessibilityLabel(Text("关闭"))
+    var body: some View { AppKitInlineHost { Self.make(action) } }
+
+    static func make(_ action: @escaping @MainActor () -> Void) -> NSView {
+        let button = UDIconButtonView(systemImage: "xmark", side: 22, accessibilityName: String(localized: "关闭"), onPress: action)
+        button.toolTip = String(localized: "关闭")
+        return button
     }
 }

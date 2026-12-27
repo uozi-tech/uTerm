@@ -16,7 +16,7 @@ nonisolated struct WorkspaceUIState: Codable, Equatable, Sendable {
     /// 预览区比例的存档范围。拖动中的现值（`WorkspaceLayoutDrag.previewRatio`）也夹进这里，松手写回时才不跳。
     static func clampedPreviewRatio(_ ratio: Double) -> Double { min(0.9, max(0.1, ratio)) }
 
-    /// 自绘三栏的列宽（pt），持久化。clamp 在拖拽处（ColumnResizer）做。
+    /// 自绘三栏的列宽（pt），持久化。clamp 在拖拽处（`ColumnDivider`）做。
     var sidebarWidth: Double = 300
     var inspectorWidth: Double = 300
 

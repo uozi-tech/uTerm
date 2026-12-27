@@ -28,28 +28,31 @@ final class WelcomeSidebarLayoutTests: XCTestCase {
         XCTAssertNil(WelcomeSidebarProfileDropTarget(section: .recent))
     }
 
-    func testGroupRowsUseCombinedDropDelegateForGroupsAndProfiles() throws {
-        let source = try String(contentsOf: repoRoot.appendingPathComponent(
-            "uTerm/Features/Welcome/Views/WelcomeSidebar.swift"
-        ), encoding: .utf8)
+    /// 行的顺序就是 ⌘1…⌘9 的顺序，小标题写在每组第一行前面。
+    @MainActor
+    func testItemsFollowTheNavigationOrder() throws {
+        let model = try WelcomeFixture.model(hosts: 20, groups: 2)
+        let items = WelcomeSidebar.items(model, providers: nil)
+        let rows = items.compactMap { if case .row(let row) = $0 { row } else { nil } }
+        XCTAssertEqual(rows.map(\.target), model.navTargets())
+        XCTAssertEqual(rows.prefix(9).map(\.hint), (1...min(9, rows.count)).map { "⌘\($0)" })
+        XCTAssertEqual(rows.filter(\.isSelected).map(\.target), [.section(.allHosts)])
+        let titles = items.compactMap { if case .header(let title, _) = $0 { title } else { nil } }
+        XCTAssertEqual(titles, ["视图", "分组", "动作", "远程控制"], "没有 VPN 时不出「网络」")
 
-        XCTAssertTrue(source.contains("WelcomeSidebarGroupDragModifier"))
-        XCTAssertTrue(source.contains("WelcomeSidebarGroupDropDelegate"))
-        XCTAssertFalse(source.contains(".modifier(GroupRowDragModifier("))
+        model.pane = .vpns
+        guard case .row(let last)? = WelcomeSidebar.items(model, providers: nil).last else { return XCTFail("最后一项应是 VPN") }
+        XCTAssertEqual(last.target, .vpns)
     }
 
-    func testDroppingProfileOntoGroupDoesNotChangeCurrentSidebarFilter() throws {
-        let source = try String(contentsOf: repoRoot.appendingPathComponent(
-            "uTerm/Features/Welcome/Views/WelcomeView.swift"
-        ), encoding: .utf8)
-        let start = try XCTUnwrap(source.range(of: "private func moveProfileToGroup"))
-        let end = try XCTUnwrap(source[start.upperBound...].range(of: "\n    private func deleteProfile"))
-        let functionSource = String(source[start.lowerBound..<end.lowerBound])
-
-        XCTAssertFalse(functionSource.contains("filter.section"))
-    }
-
-    private var repoRoot: URL {
-        testRepoRoot()
+    /// 搜索时没命中的分组变淡、点不动，「全部」一直能点。
+    @MainActor
+    func testGroupsWithoutHitsAreDimmed() throws {
+        let model = try WelcomeFixture.model(hosts: 4, groups: 2)
+        model.filter.query = "host-1-"
+        let rows = WelcomeSidebar.items(model, providers: nil).compactMap { if case .row(let row) = $0 { row } else { nil } }
+        XCTAssertEqual(rows.first { $0.target == .section(.group("group-0")) }?.isDimmed, true)
+        XCTAssertEqual(rows.first { $0.target == .section(.group("group-1")) }?.isDimmed, false)
+        XCTAssertEqual(rows.first { $0.target == .section(.allHosts) }?.isDimmed, false)
     }
 }

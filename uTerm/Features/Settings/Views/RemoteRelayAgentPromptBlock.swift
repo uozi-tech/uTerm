@@ -1,6 +1,5 @@
 import AppKit
 import SwiftData
-import SwiftUI
 import UDesignKit
 
 /// 设置 › 远程控制 › 公网接入：「让 AI 部署 / 更新中继」展开的那一块。
@@ -8,91 +7,81 @@ import UDesignKit
 /// Agent 靠 uterm 技能经 utermctl 操作用户已保存的主机，所以先把它要的前提列出来（命令行接口、
 /// 写入开关、技能装没装），再给一段可以直接复制的提示词。提示词里没有任何密钥：配置由 uTerm
 /// 自己经 SFTP 读取（`utermctl relay import`）。
-struct RemoteRelayAgentPromptBlock: View {
+final class RemoteRelayAgentPromptBlock: SettingsSectionView {
     enum Purpose {
         case deploy
         case update
     }
 
-    let purpose: Purpose
-    /// 预选的主机（更新时是装着中继的那台）。
-    var preselectedHost: UUID?
-
-    @Environment(ControlSettings.self) private var control
-    @Query(sort: \ServerProfile.name) private var profiles: [ServerProfile]
-    @State private var skills = SkillManagerModel()
-    @State private var hostID: UUID?
-    @State private var copied = false
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            ForEach(missingPrerequisites, id: \.self) { text in
-                SettingsInlineNote(tone: .warning, text: text)
-            }
-            if !missingPrerequisites.isEmpty {
-                SettingsRow(label: String(localized: "命令行与技能")) {
-                    UDButton(title: String(localized: "前往", comment: "前往对应设置页"), style: .secondary) {
-                        UserDefaults.standard.set(SettingsSection.cli.rawValue, forKey: SettingsTabSelection.key)
-                    }
-                }
-            }
-            if purpose == .deploy, !exec.isEmpty {
-                SettingsRow(label: String(localized: "装在哪台主机")) {
-                    SettingsPicker(selection: $hostID,
-                                   options: [(UUID?.none, String(localized: "让 AI 问我"))]
-                                       + exec.map { (Optional($0.id), $0.name) },
-                                   menuWidth: 240)
-                }
-            }
-            VStack(alignment: .leading, spacing: 10) {
-                Text(prompt)
-                    .udTextStyle(.code)
-                    .foregroundStyle(UD.text)
-                    .textSelection(.enabled)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(12)
-                    .background { RoundedRectangle(cornerRadius: 8, style: .continuous).fill(UD.inputBg) }
-                HStack {
-                    Text("粘贴到已安装 uterm 技能的 AI 工具中。")
-                        .udTextStyle(.note)
-                        .foregroundStyle(UD.text3)
-                        .fixedSize(horizontal: false, vertical: true)
-                    Spacer(minLength: 12)
-                    UDButton(title: copied ? String(localized: "已拷贝") : String(localized: "拷贝提示词"), style: .primary, systemImage: "doc.on.doc") {
-                        NSPasteboard.general.clearContents()
-                        NSPasteboard.general.setString(prompt, forType: .string)
-                        copied = true
-                        Task {
-                            try? await Task.sleep(for: .seconds(2))
-                            copied = false
-                        }
-                    }
-                }
-            }
-            .padding(.horizontal, SettingsMetrics.rowInset)
-            .padding(.vertical, 12)
-        }
-        .task {
-            if hostID == nil { hostID = preselectedHost }
-            await skills.load()
-        }
+    @MainActor @Observable
+    fileprivate final class State {
+        /// nil = 让 AI 问用户装在哪台。
+        var hostID: UUID?
     }
 
-    /// 能跑命令的主机（只传文件的主机装不了服务）。
-    private var exec: [ServerProfile] {
-        profiles.filter { !$0.sftpOnly }
+    private let purpose: Purpose
+    private let control: ControlSettings
+    private let hosts: ModelQuery<ServerProfile>
+    private let skills = SkillManagerModel()
+    private let state = State()
+
+    init(purpose: Purpose, control: ControlSettings, hosts: ModelQuery<ServerProfile>, store: UserDefaults) {
+        self.purpose = purpose
+        self.control = control
+        self.hosts = hosts
+        super.init()
+        let notes = UDDialogStack.group([], spacing: 0)
+        let open = UDSettingsRowView(String(localized: "命令行与技能"),
+                                     trailing: UDButtonView(String(localized: "前往", comment: "前往对应设置页"), style: .secondary) {
+            store.set(SettingsSection.cli.rawValue, forKey: SettingsTabSelection.key)
+        })
+        observe({ [weak self] in self?.missingPrerequisites ?? [] }, apply: { missing in
+            notes.arrangedSubviews.forEach { $0.removeFromSuperview() }
+            for text in missing {
+                let note = UDSettingsNoteView(tone: .warning, text: text)
+                notes.addArrangedSubview(note)
+                note.widthAnchor.constraint(equalTo: notes.widthAnchor).isActive = true
+            }
+            notes.isHidden = missing.isEmpty
+            open.isHidden = missing.isEmpty
+        })
+        fill(with: UDDialogStack.group([notes, open, hostRow(), promptBox()], spacing: 0))
+        Task { [skills] in await skills.load() }
     }
 
-    private var hostName: String? {
-        let id = hostID ?? preselectedHost
-        return id.flatMap { id in profiles.first { $0.id == id }?.name }
+    private func hostRow() -> NSView {
+        let picker = UDPickerView<UUID?>(selection: nil, options: [], menuWidth: 240, menuAlignment: .trailing) { [state] in state.hostID = $0 }
+        let row = UDSettingsRowView(String(localized: "装在哪台主机"), trailing: picker)
+        observe { [weak picker, weak row, state, hosts, purpose] in
+            // 只传文件的主机装不了服务。
+            let candidates = hosts.items.filter { !$0.sftpOnly }
+            picker?.options = [(nil, String(localized: "让 AI 问我"))] + candidates.map { (Optional($0.id), $0.name) }
+            picker?.selection = state.hostID
+            row?.isHidden = purpose != .deploy || candidates.isEmpty
+        }
+        return row
+    }
+
+    private func promptBox() -> NSView {
+        let label = UDLabel(style: .code, yieldsWidth: true)
+        label.isSelectable = true
+        observe { [weak self, weak label] in label?.text = self?.prompt ?? "" }
+        let box = BorderedBox(label, insets: NSEdgeInsets(top: 12, left: 12, bottom: 12, right: 12))
+        let copy = UDButtonView.copy(title: String(localized: "拷贝提示词"), style: .primary, systemImage: "doc.on.doc") { [weak self] in
+            self?.prompt ?? ""
+        }
+        let hint = UDLabel(String(localized: "粘贴到已安装 uterm 技能的 AI 工具中。"), style: .note, color: UDNSColor.text3, yieldsWidth: true)
+        let content = NSView()
+        content.fill(with: UDDialogStack.group([box, UDDialogStack.row([hint, copy], spacing: 12)], spacing: 10),
+                     insets: NSEdgeInsets(top: 12, left: UDSettingsMetrics.rowInset, bottom: 12, right: UDSettingsMetrics.rowInset))
+        return content
     }
 
     private var prompt: String {
+        let name = state.hostID.flatMap { id in hosts.items.first { $0.id == id }?.name }
         switch purpose {
-        case .deploy: return RemoteRelayAgentPrompt.deploy(hostName: hostName)
-        case .update: return RemoteRelayAgentPrompt.update(hostName: hostName)
+        case .deploy: return RemoteRelayAgentPrompt.deploy(hostName: name)
+        case .update: return RemoteRelayAgentPrompt.update(hostName: name)
         }
     }
 

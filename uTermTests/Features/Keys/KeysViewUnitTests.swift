@@ -1,31 +1,45 @@
 import AppKit
+import SwiftData
 import SwiftUI
 import UAppKitBridge
+import UDesignKit
 import UniformTypeIdentifiers
 import XCTest
 @testable import uTerm
 
+/// 密钥详情的自适应：窄到窗口最小时的右栏、很长的公钥和一串主机名都不顶出去，同一行的按钮不被压没。
+@MainActor
 final class KeyDetailViewStyleTests: XCTestCase {
-    private func sRGB(_ color: Color, _ appearance: NSAppearance.Name) -> (Double, Double, Double) {
-        var out: (Double, Double, Double) = (0, 0, 0)
-        NSAppearance(named: appearance)!.performAsCurrentDrawingAppearance {
-            let resolved = NSColor(color).usingColorSpace(.sRGB) ?? NSColor(color)
-            out = (Double(resolved.redComponent),
-                   Double(resolved.greenComponent),
-                   Double(resolved.blueComponent))
+    func testDetailFitsNarrowPaneWithLongContent() throws {
+        let container = try ModelContainer(for: Schema(ModelRegistry.types),
+                                           configurations: ModelConfiguration(isStoredInMemoryOnly: true, cloudKitDatabase: .none))
+        let context = container.mainContext
+        let key = SSHKey()
+        key.name = String(repeating: "很长的密钥名字", count: 12)
+        key.publicKey = "ssh-rsa " + String(repeating: "AAAAB3NzaC1yc2E", count: 40)
+        key.fingerprint = "SHA256:" + String(repeating: "x", count: 80)
+        key.comment = String(repeating: "comment-", count: 20)
+        context.insert(key)
+        for index in 0..<30 {
+            let host = ServerProfile()
+            host.name = "host-\(index)-with-a-long-name"
+            host.keyID = key.id
+            context.insert(host)
         }
-        return out
-    }
-
-    @MainActor
-    func testPublicKeyBlockBackgroundFollowsWindowAppearance() {
-        let light = sRGB(KeyDetailView.publicKeyBlockBackground, .aqua)
-        let dark = sRGB(KeyDetailView.publicKeyBlockBackground, .darkAqua)
-
-        XCTAssertGreaterThan(light.0 + light.1 + light.2, 2.2,
-                             "Light mode public-key block should use a light code surface.")
-        XCTAssertLessThan(dark.0 + dark.1 + dark.2, 0.6,
-                          "Dark mode public-key block should stay on a dark surface.")
+        try context.save()
+        let page = KeyDetailPage(key: key, profiles: ModelQuery(context), onRename: { _ in }, onDelete: {})
+        for width in [CGFloat(560), 900] {
+            page.frame = NSRect(x: 0, y: 0, width: width, height: 520)
+            // 标签换行后的高度要下一趟布局才定。
+            for _ in 0..<3 { page.needsLayout = true; page.layoutSubtreeIfNeeded() }
+            let buttons = DropLayerTesting.descendants(of: page).compactMap { $0 as? UDButtonView }
+            XCTAssertEqual(buttons.count, 4)
+            for button in buttons {
+                let frame = button.convert(button.bounds, to: page)
+                XCTAssertLessThanOrEqual(frame.maxX, width, "\(button.title) 顶出右边")
+                XCTAssertGreaterThanOrEqual(frame.width, button.intrinsicContentSize.width - 0.5, "\(button.title) 被压窄")
+            }
+        }
     }
 }
 
@@ -43,12 +57,12 @@ final class KeyImportDropLayerTests: XCTestCase {
         let keyText = "-----BEGIN OPENSSH PRIVATE KEY-----\nZHJvcC10ZXN0\n-----END OPENSSH PRIVATE KEY-----\n"
         try Data(keyText.utf8).write(to: file)
 
-        let (window, host) = T.host(KeyImportView(existingKeys: [], onCancel: {}, onCreate: { _ in }),
+        let (window, host) = T.host(AppKitHost { KeyImportPage(existingKeys: { [] }, onCancel: {}, onCreate: { _ in }) },
                                     size: NSSize(width: 560, height: 640))
         defer { T.close(window) }
 
         T.assertNoSwiftUIDropTargets(in: host)
-        let layer = try XCTUnwrap(T.layers(accepting: [.fileURL], in: host).first, "私钥文本框一个收文件的落点")
+        let layer = try XCTUnwrap(T.descendants(of: host).first { $0 is FileDropView }, "私钥文本框一个收文件的落点")
         let pasteboard = T.pasteboard(self, objects: [file as NSURL])
         XCTAssertEqual(T.drop(in: window, at: T.point(in: layer), pasteboard: pasteboard),
                        .init(operation: .copy, accepted: true), "文本框上由它接（盖在上面的文字视图不抢）")

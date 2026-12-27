@@ -1,4 +1,3 @@
-import SwiftUI
 import XCTest
 @testable import uTerm
 
@@ -15,9 +14,8 @@ final class ServerRowInfoTests: XCTestCase {
         return profile
     }
 
-    private func row(_ profile: ServerProfile, query: String = "", isSelected: Bool = false) -> ServerRow {
-        ServerRow(profile: profile, query: query, isSelected: isSelected, groupColor: nil,
-                  onTap: {}, onDoubleTap: {})
+    private func row(_ profile: ServerProfile, query: String = "", isSelected: Bool = false) -> ServerRow.Content {
+        ServerRow.Content(profile: profile, query: query, isSelected: isSelected)
     }
 
     func testCopiesWhatTheRowShows() {
@@ -57,9 +55,9 @@ final class ServerRowInfoTests: XCTestCase {
             edit(copy)
             return copy
         }
-        XCTAssertEqual(row(edited { _ in }), before, "同一台主机、字段没变")
+        XCTAssertEqual(row(edited { _ in }).info, before.info, "同一台主机、字段没变")
         for (label, edit) in edits {
-            XCTAssertNotEqual(row(edited(edit)), before, label)
+            XCTAssertNotEqual(row(edited(edit)).info, before.info, label)
         }
         XCTAssertNotEqual(row(source, query: "web"), before, "搜索词")
         XCTAssertNotEqual(row(source, isSelected: true), before, "选中")

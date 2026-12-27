@@ -2,12 +2,7 @@ import UDesignKit
 import SwiftUI
 import SwiftData
 
-/// 一个并行执行窗口：把一条快捷命令在其绑定的多台服务器上「广播」执行（由
-/// `ParallelRunWindowID.commandID` 指定）。自绘扁平 chrome（`WorkspaceWindowChrome`）。
-///
-/// 结构镜像 `PortForwardWindowView`：`@Query` 取命令与服务器、解析目标，缺失时显占位；
-/// chrome / 去顶部安全区 / 主题底都挂在稳定的 `VStack` 上。执行 / 自愈逻辑在
-/// `ParallelRunModel`，AI 诊断走 `ParallelAIDoctor`（按当前活动 provider）。
+/// 并行执行窗口：把一条快捷命令在它绑定的几台主机上同时跑。界面在 `ParallelRunPage`，执行在 `ParallelRunModel`。
 struct ParallelRunWindowView: View {
     let windowID: ParallelRunWindowID?
 
@@ -21,7 +16,7 @@ struct ParallelRunWindowView: View {
     @Query private var profiles: [ServerProfile]
     @Query(sort: \AIProvider.sortOrder) private var providers: [AIProvider]
     @Environment(\.modelContext) private var modelContext
-    @Environment(\.dismiss) private var dismiss
+    @Environment(\.closeWindow) private var closeWindow
 
     @AppStorage(DefaultsKey.activeProviderID) private var activeProviderIDString: String = ""
     @AppStorage(DefaultsKey.agentSafety) private var agentSafetyRaw: String = AgentSafety.readAuto.rawValue
@@ -59,67 +54,20 @@ struct ParallelRunWindowView: View {
     @ViewBuilder
     private var content: some View {
         if let model {
-            VStack(spacing: 0) {
-                ParallelRunTitleBar(commandName: model.commandName,
-                                    aiAssisted: model.aiAssisted,
-                                    total: model.total,
-                                    mode: Bindable(model).mode,
-                                    running: !model.allDone,
-                                    onRerun: { model.rerun() },
-                                    onClose: { dismiss() })
-                ParallelBroadcastBar(text: model.broadcastText,
-                                     isIntent: model.broadcastIsIntent,
-                                     mode: model.mode,
-                                     total: model.total,
-                                     doneCount: model.doneCount,
-                                     okCount: model.okCount,
-                                     failedCount: model.failedCount,
-                                     startedAt: model.startedAt,
-                                     finishedAt: model.finishedAt)
-                Group {
-                    if model.mode == .ai {
-                        ParallelAgentView(commandName: model.commandName,
-                                          aiAssisted: model.aiAssisted,
-                                          states: model.states,
-                                          synthesis: model.synthesis,
-                                          allDone: model.allDone,
-                                          onTrustAndRetry: { model.trustAndRetry(serverID: $0) })
-                    } else {
-                        ParallelShellGrid(states: model.states,
-                                          onTrustAndRetry: { model.trustAndRetry(serverID: $0) })
-                    }
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                ParallelStatusBar(mode: model.mode,
-                                  total: model.total,
-                                  doneCount: model.doneCount,
-                                  failedCount: model.failedCount,
-                                  allDone: model.allDone)
-            }
+            AppKitHost { ParallelRunPage(model: model, onClose: { closeWindow() }) }.id(ObjectIdentifier(model))
         } else {
             placeholder
         }
     }
 
     private var placeholder: some View {
-        VStack(spacing: 0) {
-            // 占位也带一条最小标题栏，红绿灯有处可栖。
-            ZStack {
-                HStack(spacing: 0) { Color.clear.frame(width: 68); Spacer() }
-                Text("并行执行").font(.system(size: 13, weight: .medium)).foregroundStyle(UD.text)
-            }
-            .frame(height: 38)
-            .frame(maxWidth: .infinity)
-            .background { WindowDragHandle() }
-            .overlay(alignment: .bottom) { Rectangle().fill(UD.border).frame(height: 1) }
-
-            VStack(spacing: 12) {
-                Image(systemName: windowID == nil ? "clock" : "exclamationmark.triangle")
-                    .font(.system(size: 30)).foregroundStyle(UD.text3)
-                Text(placeholderText).font(.system(size: 14)).foregroundStyle(UD.text2)
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        AppKitHost {
+            UDDialogStack.group([
+                WindowTitleBarView(title: String(localized: "并行执行"), fill: UDNSColor.panel).pinned(height: WindowTitleBarView.height),
+                EmptyStateView(symbol: windowID == nil ? "clock" : "exclamationmark.triangle", title: placeholderText),
+            ], spacing: 0)
         }
+        .id(placeholderText)
     }
 
     private var placeholderText: String {

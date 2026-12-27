@@ -206,7 +206,7 @@ final class ClaudeTranscriptOpenAtEndTests: XCTestCase {
                                                path: path, size: 0, modifiedAt: Date())
             let transcript = AgentTranscriptModel(file: file, pager: ClaudeTranscriptPager(provider: sftp, path: path))
             if opening == .mountedWithContent { await transcript.loadEarlier() }
-            host = NSHostingView(rootView: AgentTranscriptPane(transcript: transcript, metadata: nil, canResume: false, onResume: {})
+            host = NSHostingView(rootView: TranscriptPaneForTests(transcript: transcript)
                 .frame(width: size.width, height: size.height))
             if opening == .firstPageAfterMount {
                 Task {
@@ -289,7 +289,7 @@ final class ClaudeTranscriptOpenAtEndTests: XCTestCase {
                                               opensAt: "\(offset).0")
         let size = NSSize(width: 1200, height: 700)
         let rect = NSRect(origin: .zero, size: size)
-        let host = NSHostingView(rootView: AgentTranscriptPane(transcript: transcript, metadata: nil, canResume: false, onResume: {})
+        let host = NSHostingView(rootView: TranscriptPaneForTests(transcript: transcript)
             .frame(width: size.width, height: size.height))
         host.frame = rect
         let window = ProbeWindow.make(contentRect: rect, contentView: host, placement: .transparentOnScreen)

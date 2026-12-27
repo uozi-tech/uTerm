@@ -1,0 +1,62 @@
+# Mac 版界面从 SwiftUI 迁到 AppKit
+
+目标：外观和操作方式不变，界面逐块换成 AppKit。原生控件用 uAppKit 的（见 uAppKit 的 `docs/appkit-migration.md`），
+不在这里另写一套。iOS 版另做；`uTermLiveActivity` 必须保留 SwiftUI。
+
+## 进度
+
+八批全部改完：应用入口、主菜单、窗口外壳；设置、授权引导、已知主机；密钥、导入、分组、VPN、主机表单、欢迎页；文件浏览、
+预览、编辑器、外部打开；端口转发、并行执行、命令面板；远程控制、Provider；Code、AI 助手、控制台；终端窗口、工作区、SFTP 窗口。
+
+还留着 SwiftUI 的地方：
+
+- 每扇窗口外面的薄壳：取环境里的对象、限定最小尺寸、`TitlebarDragRegion`（只有 SwiftUI 的宿主视图要它）。
+- Metal 文档里嵌的小件（审批卡片、计划卡片、附件）：文档的插槽接 `AnyView`，两端共用。
+- 编辑器、Markdown、图片预览的外层，两端或测试共用；里面本来就是 AppKit 视图。
+- 应用锁的盖板、主机表单和 VPN 表单的弹窗外壳，仅 DEBUG 的组件画廊。
+
+## 外壳的结构
+
+- 入口在 `UTermEntryPoint`，自己起 `NSApplication`；`UTermLifecycleDelegate` 管生命周期与链接。
+- `App/AppController.swift`：全 App 共用的对象与接线，进程里一份。
+- `App/Windows/`：`AppWindows` 创建并持有全部普通窗口，同一个身份只开一扇；每种窗口在
+  `AppController+Windows.swift` 登记一次。开窗口写 `private let openWindow = AppWindowOpener()`，用法同 SwiftUI 的
+  `openWindow`；关窗口用环境值 `closeWindow`（弹窗里仍用 `dismiss`）。
+- `App/Menu/MainMenu.swift`：整个主菜单。系统标准项的译文取自系统自己的用词，键用 `menu.` 开头。
+
+## 一块界面怎么迁
+
+外面留一层很薄的 SwiftUI 外壳：从环境里取对象、管 `.sheet`，里面用 `AppKitHost { SomePage(…) }` 放整块 `NSView`。
+窗口外壳、测试和画廊因此不用跟着改。
+
+- `Shared/AppKit/`：`Preference`（顶替 `@AppStorage`）、`ModelQuery`（顶替 `@Query`）、`ListTable`（行数没有上限的列表）、
+  `HoverRow`（可点的一行）、`FormParts` / `SelectField`（表单）、`BorderedBox` / `CardView`（成块内容）、`SlotView`（内容整个换掉的位置）。
+- `WindowPage`：占一整扇窗口的页面。上屏、关掉、成为前台窗口各调一次；`onCommand` 只在前台窗口响应菜单命令；`layOut` 摆标题栏、
+  内容卡、状态栏。⌘W、关窗确认、窗口登记这些看不见的接线是零尺寸的 `NSView`，用 `wire` 挂上去。
+- `PageSlot` 整页换内容用，`SlotView` 换一小块用；左右并排的整栏用 `NSStackView.columns` 加 `ColumnDivider`。
+- `SettingsSectionView`：带观察、通知、提示框和常用控件接线的基类。行一次建好，状态变了只改值或 `isHidden`，不重建整页。
+- 成块的内容用细边框圈，不铺灰底。
+
+## 踩过的坑
+
+- **不要用 `NSHostingController` 当窗口内容。** 窗口转入后台、最小化时它也会触发内容的 `onDisappear`，终端窗口在那里收会话。
+  用 `NSHostingView`（`AppServicesGateTests.testContentOutlivesHidingAndEndsWithClose` 看住）。
+- `NSHostingView` 只更新 `contentMinSize`，不会把窗口撑大；解锁后换上正式内容时要自己撑（`AppWindowController.fitToMinimum`）。
+- `scenePhase` 离开 `Scene` 就不更新，由窗口的可见状态算出来再给。
+- `SlotView` 单独占一行时，横向抱紧优先级要低于页面「撑满宽度」的约束（480），否则整页会缩成一条。
+- `UDSettingsRowView` 的标题很容易被压窄；行尾输入框的「想要多宽」优先级要低于 250。
+- uAppKit 的按钮类不是 `open`，不能继承，自己画的行用 `HoverRow`。
+- 没提供 `NSColor(UD.xxx)` 的文件要显式 `import SwiftUI`。
+- 开关拨完先按模型的值摆回去：要先验证身份的、可能注册失败的，没成之前要留在原处（`SettingsSectionView.toggle`）。
+
+- 重建子视图的地方用 `observe(distinct:)`：读的是集合里的一项时，集合别处变了也会触发，用普通的 `observe` 会把聊天记录、
+  终端跟着重建。同一轮观察里改了自己读的值不会再触发，要手动再刷一次。
+- `NSStackView(views:)` 默认不把子视图撑满（`.gravityAreas`），整栏并排要设 `.fill`。
+- `WindowCloseProxy` 挂在窗口的关联对象上：窗口只弱引用 delegate，没人留着它，关窗前的确认就不出来了。
+- 列表行自己处理按下的，要一起重写 `accessibilityPerformPress`，不然旁白点不动。
+- `draggingEntered` 和 `draggingUpdated` 要一起重写，只写前一个，拖着动一下就变成不接收。
+
+## 每批都要检查
+
+- 画廊改前改后对比；窗口最窄、默认、很宽；长文字；浅色和深色；同一行控件等高（`LayoutProbe`）。
+- 都在 Mac Studio 上跑，不占用本机屏幕。

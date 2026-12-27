@@ -1,5 +1,4 @@
 import AppKit
-import SwiftUI
 import XCTest
 @testable import uTerm
 
@@ -11,15 +10,18 @@ final class RemoteDesktopHUDInteractionTests: XCTestCase {
         @ObservationIgnored var clicksBelow = 0
     }
 
-    private struct Host: View {
-        @Bindable var model: Model
-        let session: RemoteDesktopSession
-
-        var body: some View {
-            Color.gray
-                .onTapGesture { model.clicksBelow += 1 }
-                .overlay { RemoteDesktopHUD(session: session, mode: $model.mode) }
+    /// 垫在下面的画面，数点到了几下。
+    private final class Picture: NSView {
+        let model: Model
+        init(_ model: Model) {
+            self.model = model
+            super.init(frame: .zero)
         }
+
+        @available(*, unavailable)
+        required init?(coder: NSCoder) { fatalError() }
+
+        override func mouseUp(with event: NSEvent) { model.clicksBelow += 1 }
     }
 
     private let size = CGSize(width: 900, height: 600)
@@ -36,7 +38,11 @@ final class RemoteDesktopHUDInteractionTests: XCTestCase {
         let window = NSWindow(contentRect: CGRect(origin: CGPoint(x: 100, y: 100), size: size),
                               styleMask: [.borderless], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
-        window.contentView = NSHostingView(rootView: Host(model: model, session: session).defaultAppStorage(defaults))
+        let picture = Picture(model), content = session.hudContent
+        let hud = RemoteDesktopHUDView(content: { content }, store: defaults, insets: NSEdgeInsets(top: 12, left: 12, bottom: 12, right: 12),
+                                       mode: { model.mode }, setMode: { model.mode = $0 })
+        picture.fill(with: hud)
+        window.contentView = picture
         window.orderFrontRegardless()
         defer { window.close() }
         try await settle()

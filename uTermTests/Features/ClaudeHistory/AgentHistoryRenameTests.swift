@@ -202,10 +202,8 @@ final class AgentHistoryRenameTests: XCTestCase {
         let history = await start(source)
         let a = try XCTUnwrap(history.visibleFiles.first)
         let renaming = AgentHistoryRenaming()
-        let host = NSHostingView(rootView: AgentHistorySessionRow(history: history, file: a, metadata: history.metadata[a.path],
-                                                                  isSelected: false, renaming: renaming)
-            .frame(width: 300))
-        host.frame = NSRect(x: 0, y: 0, width: 300, height: 40)
+        let host = AgentHistoryListTable(history: history, running: nil, grouping: { .none }, reveal: { nil }, renaming: renaming, onResume: nil, onDelete: { _ in })
+        host.frame = NSRect(x: 0, y: 0, width: 300, height: 120)
         let window = ProbeWindow.make(contentRect: host.frame, contentView: host, key: true, placement: .transparentOnScreen)
         defer {
             window.contentView = NSView()

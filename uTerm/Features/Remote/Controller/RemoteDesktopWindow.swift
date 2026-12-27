@@ -139,8 +139,8 @@ struct RemoteDesktopWindowView: View {
     let windowID: RemoteDesktopWindowID?
 
     @Environment(RemoteMacDirectory.self) private var directory
-    @Environment(\.dismiss) private var dismiss
-    @Environment(\.openWindow) private var openWindow
+    @Environment(\.closeWindow) private var closeWindow
+    private let openWindow = AppWindowOpener()
     @State private var model: RemoteDesktopWindowModel?
     @State private var missing = false
     /// 在 `RemoteDesktopWatchRouter` 登记时拿到的令牌（关窗口时交回）。
@@ -157,7 +157,7 @@ struct RemoteDesktopWindowView: View {
                 RemoteDesktopContent(model: model, macID: windowID?.macID,
                                      nativeWindowMode: usesNativeWindowChrome,
                                      onToggleNativeMode: { nativeWindowModePref.toggle() },
-                                     onDismissWindow: { dismiss() },
+                                     onDismissWindow: { closeWindow() },
                                      onDiagnose: windowID.map { id in
                     { openWindow(value: RemoteDiagnosticsWindowID(macID: id.macID)) }
                 })
@@ -199,7 +199,7 @@ struct RemoteDesktopWindowView: View {
 
     private func start() async {
         guard let windowID else {
-            dismiss()
+            closeWindow()
             return
         }
         guard model == nil else { return }
@@ -222,8 +222,8 @@ struct RemoteDesktopWindowView: View {
             await model.start()
         } else {
             // 授权面板上点「允许并观看」开的：从旁观起步；授权结束时由 router 关掉（还在旁观的话）。
-            let dismiss = self.dismiss
-            let registered = RemoteDesktopWatchRouter.shared.windowOpened(macID: windowID.macID) { dismiss() }
+            let closeWindow = self.closeWindow
+            let registered = RemoteDesktopWatchRouter.shared.windowOpened(macID: windowID.macID) { closeWindow() }
             watchToken = registered.token
             let model = RemoteDesktopWindowModel(client: acquired)
             model.session.setWatchOnly(registered.watching)
@@ -240,17 +240,15 @@ struct RemoteDesktopEmptyWindow: View {
     var message: String?
 
     var body: some View {
-        VStack(spacing: 0) {
-            RemoteDesktopTitleBar { Text(verbatim: title).foregroundStyle(.white.opacity(0.9)) }
-            Color.black.overlay {
-                if let message {
-                    Text(verbatim: message)
-                        .font(.system(size: 12.5)).foregroundStyle(.white.opacity(0.7))
-                        .multilineTextAlignment(.center)
-                        .padding(24)
-                }
-            }
+        AppKitHost {
+            let content = message.map { message in
+                let label = UDLabel(message, color: .white.withAlphaComponent(0.7), yieldsWidth: true)
+                label.alignment = .center
+                return label
+            } ?? NSView()
+            return UDDialogStack.group([RemoteDesktopTitleBar(title).pinned(height: RemoteDesktopTitleBar.height), RemoteDesktopCover(content, opacity: 1)], spacing: 0)
         }
+        .id(title + (message ?? ""))
     }
 }
 
@@ -268,13 +266,9 @@ extension View {
             .background { WindowTitleBinding(title: title) }
             // 「发送系统快捷键」关闭或旁观/临时释放捕获时，⌘W 关本机窗口；开启且画布可控聚焦时放行给画布发往远端。
             .background {
-                WorkspaceCloseShortcutInstaller(
-                    shouldIntercept: { window in
-                        guard let canvas = RemoteDesktopCanvasNSView.activeCanvas(in: window) else { return true }
-                        return !canvas.interceptsCloseShortcut
-                    },
-                    onCloseShortcut: { window in window.performClose(nil) }
-                )
+                AppKitHost {
+                    CloseShortcutMonitor(shouldIntercept: { RemoteDesktopCanvasNSView.activeCanvas(in: $0)?.interceptsCloseShortcut != true }) { $0.performClose(nil) }
+                }
             }
             .frame(minWidth: minWidth, minHeight: minHeight)
     }

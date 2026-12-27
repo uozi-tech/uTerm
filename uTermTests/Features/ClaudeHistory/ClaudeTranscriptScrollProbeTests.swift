@@ -72,8 +72,7 @@ final class ClaudeTranscriptScrollProbeTests: XCTestCase {
         let rect = NSRect(x: 0, y: 0, width: 760, height: 620)
         MarkdownDocumentMetalLayer.readableForTests = true
         addTeardownBlock { @MainActor in MarkdownDocumentMetalLayer.readableForTests = false }
-        let host = NSHostingView(rootView: AgentTranscriptPane(transcript: transcript, metadata: nil, canResume: false,
-                                                               onResume: {}))
+        let host = NSHostingView(rootView: TranscriptPaneForTests(transcript: transcript))
         host.frame = rect
         let window = ProbeWindow.make(contentRect: rect, contentView: host, placement: .transparentOnScreen)
         // 等到文档挂上、画出第一帧再开始（不是等固定时间：进程里第一次挂 Metal 文档要 750–870ms）；再等两拍让排好的停稳。
@@ -342,8 +341,7 @@ final class ClaudeTranscriptScrollProbeTests: XCTestCase {
             defer { window.orderOut(nil) }
             let cpu = ProbeMetrics.threadCPUSeconds()
             let start = CACurrentMediaTime()
-            let host = NSHostingView(rootView: AgentTranscriptPane(transcript: transcript, metadata: nil, canResume: false,
-                                                                   onResume: {}))
+            let host = NSHostingView(rootView: TranscriptPaneForTests(transcript: transcript))
             host.frame = rect
             window.contentView = host
             host.layoutSubtreeIfNeeded()

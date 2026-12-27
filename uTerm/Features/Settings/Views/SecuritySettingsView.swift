@@ -1,61 +1,66 @@
-import UDesignKit
-import SwiftUI
+import AppKit
 import SwiftData
-import Combine
+import SwiftUI
+import UDesignKit
 
 /// 设置 · 安全：启动时验证身份（原在「通用」），以及 SSH 密钥 / 主机分组 / 已知主机指纹三个管理窗口的入口。
 ///
 /// 应用锁开关与 iOS 同走 `AppLockToggleModel`：开启前先验证一次（Touch ID 或登录密码），关闭直接生效。
 struct SecuritySettingsView: View {
-    @State private var appLock = AppLockToggleModel()
-    @Environment(\.openWindow) private var openWindow
     @Environment(\.modelContext) private var context
 
-    /// 行尾的条数。走 `fetchCount` 不物化对象（见 `LibraryCounts`），出现时与本机每次保存后重取。
-    @State private var counts = LibraryCounts()
+    var body: some View { AppKitHost { SecuritySettingsPage(context: context) } }
+}
 
-    var body: some View {
-        SettingsScroll {
-            SettingsPageHeader(title: String(localized: "安全", comment: "设置分区"), subtitle: String(localized: "应用锁与密钥"))
+private final class SecuritySettingsPage: SettingsPage {
+    private let context: ModelContext
+    private let appLock = AppLockToggleModel()
+    private let group = UDSettingsGroupView(title: String(localized: "密钥、分组与指纹"), rows: [],
+                                            footer: String(localized: "删除主机指纹后，下次连接需重新确认。"))
+    private var counts: LibraryCounts?
 
-            SettingsGroup(title: String(localized: "应用锁", comment: "设置分组：应用锁"),
-                          footer: String(localized: "启动 uTerm 时要求触控 ID 或登录密码。")) {
-                SettingsRow(label: String(localized: "启动时验证身份")) {
-                    UDToggle($appLock.isOnSwitch)
-                }
-            }
-            SettingsGroup(title: String(localized: "密钥、分组与指纹"),
-                          footer: String(localized: "删除主机指纹后，下次连接需重新确认。")) {
-                SettingsListRow(icon: "key.fill", tint: UD.warning, title: String(localized: "SSH 密钥"),
-                                subtitle: String(localized: "\(counts.keys) 个密钥")) {
-                    UDButton(title: String(localized: "打开…", comment: "打开对应管理窗口的按钮"), style: .secondary) { openWindow(id: "keys") }
-                }
-                SettingsListRow(icon: "tag.fill", tint: UD.accentInk, title: String(localized: "主机分组"),
-                                subtitle: String(localized: "\(counts.groups) 个分组")) {
-                    UDButton(title: String(localized: "打开…", comment: "打开对应管理窗口的按钮"), style: .secondary) { openWindow(id: "groups") }
-                }
-                SettingsListRow(icon: "checkmark.shield.fill", tint: UD.success, title: String(localized: "已知主机指纹"),
-                                subtitle: String(localized: "\(counts.knownHosts) 台已信任的主机")) {
-                    UDButton(title: String(localized: "打开…", comment: "打开对应管理窗口的按钮"), style: .secondary) { openWindow(id: "known-hosts") }
-                }
-            }
-        }
-        .alert(AppLockToggleModel.unavailableTitle, isPresented: $appLock.unavailableAlert) {
-            Button("好", role: .cancel) {}
-        } message: {
-            Text(AppLockToggleModel.unavailableMessage)
-        }
-        .onAppear(perform: refreshCounts)
+    init(context: ModelContext) {
+        self.context = context
+        super.init(title: String(localized: "安全", comment: "设置分区"), subtitle: String(localized: "应用锁与密钥"))
+        let appLock = self.appLock
+        install([
+            UDSettingsGroupView(title: String(localized: "应用锁", comment: "设置分组：应用锁"), rows: [
+                UDSettingsRowView(String(localized: "启动时验证身份"),
+                                  trailing: toggle(get: { appLock.isOnSwitch }, set: { appLock.isOnSwitch = $0 })),
+            ], footer: String(localized: "启动 uTerm 时要求触控 ID 或登录密码。")),
+            group,
+        ])
+        refreshCounts()
+        observe({ appLock.unavailableAlert }, apply: { [weak self] shown in if shown { self?.explainUnavailable() } })
         // 授权引导里也有这个开关。
-        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { _ in appLock.reload() }
-        // 后台上下文（局域网覆盖）也会发 didSave，回主线程再刷新。
-        .onReceive(NotificationCenter.default.publisher(for: ModelContext.didSave)
-            .receive(on: DispatchQueue.main)) { _ in
-            refreshCounts()
-        }
+        on(NSWindow.didBecomeKeyNotification) { appLock.reload() }
+        // 本机每次保存后重取；后台上下文（局域网覆盖）也会发。
+        on(ModelContext.didSave) { [weak self] in self?.refreshCounts() }
     }
 
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    /// 条数走 `fetchCount`，不物化对象（见 `LibraryCounts`）。
     private func refreshCounts() {
-        counts = LibraryCounts.fetch(in: context)
+        let latest = LibraryCounts.fetch(in: context)
+        guard latest != counts else { return }
+        counts = latest
+        group.setRows([
+            entry("key.fill", UDNSColor.warning, String(localized: "SSH 密钥"), String(localized: "\(latest.keys) 个密钥"), window: "keys"),
+            entry("tag.fill", UDNSColor.accentInk, String(localized: "主机分组"), String(localized: "\(latest.groups) 个分组"), window: "groups"),
+            entry("checkmark.shield.fill", UDNSColor.success, String(localized: "已知主机指纹"),
+                  String(localized: "\(latest.knownHosts) 台已信任的主机"), window: "known-hosts"),
+        ])
+    }
+
+    private func entry(_ symbol: String, _ tint: NSColor, _ title: String, _ subtitle: String, window: String) -> NSView {
+        let open = UDButtonView(String(localized: "打开…", comment: "打开对应管理窗口的按钮"), style: .secondary) { AppWindowOpener()(id: window) }
+        return UDSettingsListRowView(icon: .symbol(symbol), tint: tint, title: title, subtitle: subtitle, trailing: [open])
+    }
+
+    private func explainUnavailable() {
+        explain(AppLockToggleModel.unavailableTitle, AppLockToggleModel.unavailableMessage)
+        appLock.unavailableAlert = false
     }
 }

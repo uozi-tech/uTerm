@@ -116,7 +116,7 @@ final class ProviderPaneSnapshotTests: XCTestCase {
         asking.ask(endpoint: try XCTUnwrap(ProviderEndpoint("https://provider.example.com/fleet"))) { _ in }
         for dark in [false, true] {
             try await shoot("provider-confirm", size: NSSize(width: 520, height: 420), dark: dark, into: dir) {
-                ProviderSettingsGroup().padding(16).background(UD.panel).environment(empty).environment(asking)
+                AppKitFittingHost { ProviderSettingsGroup(directory: empty, enrollment: asking) }.padding(16).background(UD.panel)
             }
             try await shoot("provider-pane", size: NSSize(width: 760, height: 720), dark: dark, into: dir) {
                 ProviderPane().environment(filled)
@@ -153,13 +153,13 @@ final class ProviderPaneSnapshotTests: XCTestCase {
         }
         for dark in [false, true] {
             try await shoot("provider-sudo-off", size: NSSize(width: 480, height: 230), dark: dark, into: dir) {
-                ProviderSudoForm(directory: directory, scope: .target(rows[0]))
+                AppKitHost { ProviderSudoForm(directory: directory, scope: .target(rows[0])) }
             }
             try await shoot("provider-sudo-on", size: NSSize(width: 480, height: 290), dark: dark, into: dir) {
-                ProviderSudoForm(directory: directory, scope: .target(rows[1]))
+                AppKitHost { ProviderSudoForm(directory: directory, scope: .target(rows[1])) }
             }
             try await shoot("provider-sudo-account", size: NSSize(width: 480, height: 320), dark: dark, into: dir) {
-                ProviderSudoForm(directory: directory, scope: .account(account))
+                AppKitHost { ProviderSudoForm(directory: directory, scope: .account(account)) }
             }
         }
         print("PROVIDER_SHOTS_DIR=\(dir.path)")

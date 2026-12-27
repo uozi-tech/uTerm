@@ -75,7 +75,7 @@ struct RemoteAppRow: View {
         Button(action: onOpen) {
             HStack(spacing: 12) {
                 Group {
-                    if let icon = launcher.icons[app.id] { icon.resizable().interpolation(.high) } else { Color.clear }
+                    if let icon = launcher.icons[app.id] { Image(uiImage: icon).resizable().interpolation(.high) } else { Color.clear }
                 }
                 .frame(width: 28, height: 28)
                 .accessibilityHidden(true)
@@ -103,7 +103,7 @@ struct RemoteAppLaunchWaiting: View {
         if let app = launcher.launching {
             VStack(spacing: 16) {
                 if let icon = launcher.icons[app.id] {
-                    icon.resizable().interpolation(.high).frame(width: 64, height: 64).accessibilityHidden(true)
+                    Image(uiImage: icon).resizable().interpolation(.high).frame(width: 64, height: 64).accessibilityHidden(true)
                 }
                 ProgressView().controlSize(.large)
                 Text("正在打开 \(app.name)…").foregroundStyle(M.text).multilineTextAlignment(.center)

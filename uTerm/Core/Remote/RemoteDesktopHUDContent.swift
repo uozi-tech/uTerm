@@ -1,6 +1,6 @@
 import Foundation
 
-/// 远程桌面性能 HUD 上写什么（两端共用，`RemoteDesktopHUD` 只管画）。
+/// 远程桌面性能 HUD 上写什么（两端共用，Mac 的 `RemoteDesktopHUDView`、iOS 的 `RemoteDesktopHUD` 只管画）。
 ///
 /// 读数取自 `RemoteDesktopStat.items`，这里分成三处：简单版的一行、完整版带曲线的三项、完整版下面的明细。
 /// 同一个数只出现一次。
@@ -186,6 +186,12 @@ nonisolated enum RemoteDesktopHUDMode: CaseIterable, Identifiable, Sendable {
     case off, simple, full
 
     var id: Self { self }
+
+    /// 开没开只管这一次（`shown`），简单还是完整记在偏好里（`expanded`）：关了再开还是上次那种。
+    init(shown: Bool, expanded: Bool) { self = !shown ? .off : expanded ? .full : .simple }
+
+    /// 换成这一种时两样各写什么；`expanded` 为 nil = 不动偏好。
+    var stored: (shown: Bool, expanded: Bool?) { (self != .off, self == .off ? nil : self == .full) }
 
     var title: String {
         switch self {

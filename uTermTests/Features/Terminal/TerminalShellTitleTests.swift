@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import UDesignKit
 import UPaneGroups
 import XCTest
 @testable import uTerm
@@ -96,29 +97,17 @@ final class TerminalShellTitleTests: XCTestCase {
 
         var titles: [String] = []
         var contentBuilds = 0
-        let area = VStack(spacing: 0) {
-            TerminalWindowTabBar(
-                placement: .card, windowID: UUID(), strip: workspace.terminalTabs.strip,
-                descriptor: { id in
-                    let descriptor = workspace.terminalTabs.stripDescriptor(id) {
-                        TerminalArea.descriptor(for: $0, profiles: [:])
-                    } ?? UPaneTabDescriptor(title: "")
-                    titles.append(descriptor.title)
-                    return descriptor
-                },
-                onRequestCloseTab: { _ in },
-                newTab: { EmptyView() }, trailing: { EmptyView() }, tabMenu: { _ in EmptyView() })
-            TerminalTabsArea(
-                tabs: workspace.terminalTabs, background: .clear,
-                content: { _, _ in
-                    contentBuilds += 1
-                    return SwiftUI.Color.clear
-                },
-                onRequestClose: { _ in },
-                placeholder: { SwiftUI.Color.clear })
-        }
-        let size = NSSize(width: 600, height: 300)
-        let host = NSHostingView(rootView: area)
+        let bar = TerminalTabBar(placement: .card, windowID: UUID(), strip: workspace.terminalTabs.strip, descriptor: { id in
+            let descriptor = workspace.terminalTabs.stripDescriptor(id) { TerminalArea.descriptor(for: $0, profiles: [:]) } ?? UPaneTabDescriptor(title: "")
+            titles.append(descriptor.title)
+            return descriptor
+        }, onRequestCloseTab: { _ in }, newTab: NSView(), trailing: NSView(), tabMenu: { _ in nil })
+        let area = TerminalTabsAreaView(tabs: workspace.terminalTabs, content: { _, _ in
+            contentBuilds += 1
+            return NSView()
+        }, onRequestClose: { _ in })
+        let size = NSSize(width: 600, height: 300), host = NSView(frame: NSRect(origin: .zero, size: size))
+        host.fill(with: UDDialogStack.group([bar, area], spacing: 0))
         let window = ProbeWindow.make(contentRect: NSRect(origin: .zero, size: size),
                                       styleMask: [.borderless],
                                       contentView: host)

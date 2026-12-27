@@ -1,116 +1,99 @@
-import UDesignKit
+import AppKit
 import SwiftUI
+import UDesignKit
 
-/// PreviewArea 没有 active buffer 时的空态：展示最近打开。
+/// 预览区没有打开文件时：列出最近打开的。
 struct EmptyBody: View {
     let model: FilePreviewModel
+    var body: some View { AppKitHost { RecentFilesPage(model: model) } }
+}
 
-    var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                Text("最近打开")
-                    .font(.headline)
-                    .foregroundStyle(UD.text)
-                    .accessibilityAddTraits(.isHeader)
-                Spacer()
-                if !model.recents.isEmpty {
-                    UDButton(title: String(localized: "清空", comment: "清空最近打开的文件列表"), style: .ghost) { model.clearRecents() }
-                }
-            }
-            if model.recents.isEmpty {
-                emptyHint
-            } else {
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 2) {
-                        ForEach(model.recents) { entry in
-                            recentRow(entry)
-                        }
-                    }
-                }
-            }
-        }
-        .padding(24)
-        // minHeight: 0 —— 只给 maxHeight 的 frame 在提议高度小于内容时会**按内容高度**
-        // 定尺寸。组外壳（`UPaneGroupArea` 的定高 frame）装不下就整体居中溢出，把
-        // 组的标签条顶出预览区上沿。给了下限才肯被压扁，溢出部分顶端对齐后裁掉。
-        .frame(maxWidth: .infinity, minHeight: 0, maxHeight: .infinity, alignment: .topLeading)
-        .clipped()
-    }
-
-    /// 空间不够时逐级退化：图标 + 文案 → 只剩文案 → 什么都不画。
-    private var emptyHint: some View {
-        ViewThatFits(in: .vertical) {
-            hintStack(showsIcon: true)
-            hintStack(showsIcon: false)
-            Color.clear.frame(height: 0)
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-    }
-
-    private func hintStack(showsIcon: Bool) -> some View {
-        VStack(spacing: 8) {
-            if showsIcon {
-                Image(systemName: "doc.text.magnifyingglass")
-                    .font(.system(size: 32, weight: .light))
-                    .foregroundStyle(UD.text3)
-            }
-            Text("选择一个文件来预览")
-                .font(.callout)
-                .foregroundStyle(UD.text2)
+final class RecentFilesPage: SettingsSectionView {
+    init(model: FilePreviewModel) {
+        super.init()
+        clipsToBounds = true
+        let clear = UDButtonView(String(localized: "清空", comment: "清空最近打开的文件列表"), style: .ghost, height: 24) { model.clearRecents() }
+        let title = UDLabel(String(localized: "最近打开"), style: .section, lines: 1, yieldsWidth: true)
+        let table = ListTable<RecentFileEntry, RecentFileRow>(rowHeight: 44, make: { RecentFileRow { entry in Task { await model.reopen(entry) } } },
+                                                              configure: { $0.show($1) })
+        let hint = Hint()
+        let area = NSView()
+        area.setContentHuggingPriority(.init(1), for: .vertical)
+        area.setContentCompressionResistancePriority(.init(1), for: .vertical)
+        area.fill(with: table)
+        area.fill(with: hint)
+        let page = UDDialogStack.group([UDDialogStack.row([title, clear]), area], spacing: 10)
+        page.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(page)
+        // 预览区能拖得很矮：放不下时从下面裁，不把标签条顶出去。
+        let bottom = page.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -16)
+        bottom.priority = .init(700)
+        NSLayoutConstraint.activate([page.topAnchor.constraint(equalTo: topAnchor, constant: 20), page.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 20),
+                                     page.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -20), bottom])
+        observe {
+            let recents = model.recents
+            table.show(recents)
+            table.isHidden = recents.isEmpty
+            clear.isHidden = recents.isEmpty
+            hint.isHidden = !recents.isEmpty
         }
     }
 
-    private func recentRow(_ entry: RecentFileEntry) -> some View {
-        RecentFileRow(entry: entry, icon: icon(for: entry.kindTag)) {
-            Task { await model.reopen(entry) }
-        }
-    }
+    /// 高度不够时先不画图标，再不够连文字也不画。
+    private final class Hint: NSView {
+        private let icon = UDSymbolView("doc.text.magnifyingglass", size: 30, weight: .light, color: UDNSColor.text3)
+        private let label = UDLabel(String(localized: "选择一个文件来预览"), color: UDNSColor.text2, lines: 1)
 
-    private func icon(for kindTag: String) -> String {
-        if kindTag.hasPrefix("code:") { return "doc.text" }
-        if kindTag == "markdown" { return "doc.richtext" }
-        if kindTag == "image" { return "photo" }
-        return "doc"
+        init() {
+            super.init(frame: .zero)
+            let stack = NSStackView(views: [icon, label])
+            stack.orientation = .vertical
+            stack.spacing = 8
+            stack.translatesAutoresizingMaskIntoConstraints = false
+            addSubview(stack)
+            NSLayoutConstraint.activate([stack.centerXAnchor.constraint(equalTo: centerXAnchor), stack.centerYAnchor.constraint(equalTo: centerYAnchor)])
+        }
+
+        @available(*, unavailable)
+        required init?(coder: NSCoder) { fatalError() }
+
+        override func layout() {
+            icon.isHidden = bounds.height < 70
+            label.isHidden = bounds.height < 20
+            super.layout()
+        }
     }
 }
 
-/// 「最近打开」的一行。悬停时铺一层中性灰圆角底（`UD.panelHover`）表示可点。
-/// 最近文件条数有上限，每行一个 `.onHover` 的开销可以忽略。
-private struct RecentFileRow: View {
-    let entry: RecentFileEntry
-    let icon: String
-    let onOpen: () -> Void
+private final class RecentFileRow: HoverRow {
+    private let icon = SlotView()
+    private let name = UDLabel(lines: 1, truncation: .byTruncatingMiddle, yieldsWidth: true)
+    private let path = UDLabel(style: .label, color: UDNSColor.text3, lines: 1, truncation: .byTruncatingHead, yieldsWidth: true)
+    private let time = UDLabel(style: .label, color: UDNSColor.text3, lines: 1)
+    private var entry: RecentFileEntry?
 
-    @State private var hovering = false
+    init(onOpen: @escaping (RecentFileEntry) -> Void) {
+        super.init("")
+        onPress = { [weak self] in if let entry = self?.entry { onOpen(entry) } }
+        for view in [name, path, time] { view.setAccessibilityElement(false) }
+        icon.setHuggingPriority(.required, for: .horizontal)
+        fill(with: UDDialogStack.row([icon, UDDialogStack.group([name, path], spacing: 1), time], spacing: 10), insets: NSEdgeInsets(top: 0, left: 8, bottom: 0, right: 8))
+    }
 
-    var body: some View {
-        HStack(spacing: 10) {
-            Image(systemName: icon)
-                .frame(width: 16)
-                .foregroundStyle(UD.text3)
-            VStack(alignment: .leading, spacing: 1) {
-                Text((entry.remotePath as NSString).lastPathComponent)
-                    .foregroundStyle(UD.text)
-                    .lineLimit(1).truncationMode(.tail)
-                Text(entry.remotePath)
-                    .font(.caption)
-                    .foregroundStyle(UD.text3)
-                    .lineLimit(1).truncationMode(.head)
-            }
-            Spacer()
-            Text(UFormat.relative(entry.lastOpenedAt))
-                .font(.caption)
-                .foregroundStyle(UD.text3)
+    func show(_ entry: RecentFileEntry) {
+        self.entry = entry
+        let symbol = switch entry.kindTag {
+        case "markdown": "doc.richtext"
+        case "image": "photo"
+        case let tag where tag.hasPrefix("code:"): "doc.text"
+        default: "doc"
         }
-        .padding(.horizontal, 8).padding(.vertical, 6)
-        .contentShape(Rectangle())
-        .background {
-            RoundedRectangle(cornerRadius: UD.Radius.sm, style: .continuous)
-                .fill(hovering ? UD.panelHover : Color.clear)
-        }
-        .onTapGesture(perform: onOpen)
-        .onHover { hovering = $0 }
-        .accessibilityElement(children: .combine)
-        .accessibilityAddTraits(.isButton)
+        icon.show(UDSymbolView(symbol, size: 13, color: UDNSColor.text3).pinned(width: 16))
+        name.text = (entry.remotePath as NSString).lastPathComponent
+        path.text = entry.remotePath
+        time.text = UFormat.relative(entry.lastOpenedAt)
+        toolTip = entry.remotePath
+        setAccessibilityLabel(name.text)
+        setAccessibilityValue("\(entry.remotePath) \(time.text)")
     }
 }

@@ -1,74 +1,70 @@
+import AppKit
 import UDesignKit
-import SwiftUI
+import UPaneGroups
 
-/// 工作区中央列：上预览 / 下终端。原生 VSplitView 的分隔条无法染色、在暗色下
-/// 渲染成刺眼黑线，故改为自绘：上下两半 spacing 0 紧贴，同在主内容卡里、同为卡面色，
-/// 接缝是一条 1pt `UD.border` 横线（分区方案 v3.2 第 3 条）。可拖的 `SplitterHandle`
-/// （`.line` 外观）以 overlay + `.position` 浮在接缝上、7pt 命中区骑跨边界 —— 不占布局
-/// 高度，所以不会在状态条下方撑出一段「死空」把状态文字顶高；悬停时线转 accent。
-/// 拖动中的比例写进 `WorkspaceLayoutDrag.previewRatio`（只有这里读），松手才写回 `WorkspaceUIState.previewTerminalRatio`
-/// 持久化：每个指针事件都写 `uiState` 的话，整个窗口根视图每帧都要重算。
-struct WorkspaceCenter: View {
-    let workspace: WorkspaceModel
-    let server: ServerProfile
-    /// 请求关闭某文件**标签**（含脏文件确认，由 WorkspaceWindowView 提供）。
-    let onRequestCloseTab: (UUID) -> Void
+/// 工作区中央一列：上面预览，下面终端（一条标签条加当前标签的内容）。两半紧贴，接缝是一条 1pt 横线，拖动条骑在上面、
+/// 不占布局高度。拖动中的比例写进 `layoutDrag`，松手才写回 `uiState`。
+final class WorkspaceCenter: SettingsSectionView {
+    private let workspace: WorkspaceModel
+    private let preview: NSView
+    private let terminal: NSView
+    private let splitter = UPaneSplitterView(orientation: .horizontal)
 
-    var body: some View {
-        GeometryReader { geo in
-            let total = geo.size.height
-            let drag = workspace.layoutDrag
-            let ratio = drag.previewRatio ?? workspace.uiState.previewTerminalRatio
-            let topHeight = WorkspaceCenterLayout.topHeight(total: total, ratio: ratio)
-            let bounds = WorkspaceCenterLayout.fractionBounds(total: total)
-            let fractionBinding = ratioBinding(total: total, topHeight: topHeight, ratio: ratio, drag: drag)
-
-            VStack(spacing: 0) {
-                // 预览区自己是一整套编辑组区域（标签拖拽 / 分屏 / 投放高亮都在
-                // `UPaneGroupArea` 里），不再需要工作区级的拖拽源与投放回调。
-                PreviewArea(model: workspace.filePreviewModel,
-                            onRequestClose: onRequestCloseTab)
-                    .frame(height: topHeight)
-                // 终端区：顶上一条标签条（每个标签里一棵分屏树），下面是当前标签的内容。
-                VStack(spacing: 0) {
-                    TerminalAreaTabBar(windowID: workspace.tabStripID, workspace: workspace, server: server)
-                    TerminalArea(workspace: workspace, server: server)
-                }
-                .frame(maxHeight: .infinity)
-            }
-            // 拖动条浮在接缝上：center 落在 y=topHeight，7pt 高骑跨边界（上 3pt 压在
-            // 非交互的状态条底缘、下 3pt 压在 tab 条顶缘），仅 1pt 线可见。
-            .overlay(alignment: .topLeading) {
-                SplitterHandle(orientation: .horizontal,
-                               fraction: fractionBinding,
-                               totalLength: total,
-                               minFraction: bounds.lowerBound,
-                               maxFraction: bounds.upperBound,
-                               appearance: .line,
-                               onDragEnded: { workspace.commitLayoutDrag() })
-                    .frame(width: geo.size.width)
-                    .position(x: geo.size.width / 2, y: topHeight)
-            }
+    init(workspace: WorkspaceModel, preview: NSView, terminal: NSView) {
+        self.workspace = workspace
+        self.preview = preview
+        self.terminal = terminal
+        super.init()
+        clipsToBounds = true
+        for view in [preview, terminal, splitter] {
+            view.translatesAutoresizingMaskIntoConstraints = true
+            view.frame = NSRect(x: 0, y: 0, width: 800, height: 400)
+            addSubview(view)
         }
+        // 读的是实际生效的比例，不是存档值：存档可能来自更高的窗口，比现在的下限还小，拿它当起点手柄要先空拖一段才开始动。
+        splitter.readFraction = { [weak self] in self.map { $0.bounds.height > 0 ? Double($0.topHeight / $0.bounds.height) : $0.ratio } ?? 0.5 }
+        splitter.readTotalLength = { [weak self] in self?.bounds.height ?? 0 }
+        splitter.writeFraction = { workspace.layoutDrag.previewRatio = WorkspaceUIState.clampedPreviewRatio($0) }
+        observe { [weak self] in
+            _ = self?.ratio
+            self?.needsLayout = true
+        }
+        // 松手（或辅助功能挪了一格）后写回。
+        observe(changes: { workspace.layoutDrag.previewRatio }, apply: { [weak self] in if $0 != nil { self?.commitWhenReleased() } })
     }
 
-    /// 拖动条的比例。读的是**实际生效**的比例而不是存档值：存档可能来自更高的窗口 / 旧的
-    /// 纯比例 clamp，比现在的下限还小。拿它当拖拽起点，手柄要先空拖一段才开始动。
-    /// 读值要用量出来的高度，所以是个函数，不是直接绑 `previewTerminalRatio`。
-    /// 读的是**实际生效**的比例而不是存档值：存档可能来自更高的窗口 / 旧的纯比例 clamp，比现在的下限还小，
-    /// 拿它当拖拽起点，手柄要先空拖一段才开始动。拖动中只写 `layoutDrag`（松手才落进 `uiState`，见
-    /// `WorkspaceLayoutDrag`），整窗根视图不跟着每帧重算。
-    private func ratioBinding(total: CGFloat, topHeight: CGFloat, ratio: Double,
-                              drag: WorkspaceLayoutDrag) -> Binding<Double> {
-        Binding(get: { total > 0 ? Double(topHeight / total) : ratio },
-                set: { drag.previewRatio = WorkspaceUIState.clampedPreviewRatio($0) })
+    override var isFlipped: Bool { true }
+
+    private var ratio: Double { workspace.layoutDrag.previewRatio ?? workspace.uiState.previewTerminalRatio }
+    private var topHeight: CGFloat { WorkspaceCenterLayout.topHeight(total: bounds.height, ratio: ratio).rounded() }
+
+    override func layout() {
+        super.layout()
+        guard !bounds.isEmpty else { return }
+        let top = topHeight, limits = WorkspaceCenterLayout.fractionBounds(total: bounds.height), hit = UD.Layout.dividerHitWidth
+        (splitter.minFraction, splitter.maxFraction) = (limits.lowerBound, limits.upperBound)
+        preview.frame = NSRect(x: 0, y: 0, width: bounds.width, height: top)
+        terminal.frame = NSRect(x: 0, y: top, width: bounds.width, height: bounds.height - top)
+        splitter.frame = NSRect(x: 0, y: top - (hit / 2).rounded(), width: bounds.width, height: hit)
+    }
+
+    private var committing: Task<Void, Never>?
+
+    private func commitWhenReleased() {
+        guard committing == nil else { return }
+        committing = Task { [weak self] in
+            while NSEvent.pressedMouseButtons & 1 != 0 { try? await Task.sleep(for: .milliseconds(30)) }
+            guard let self else { return }
+            committing = nil
+            workspace.commitLayoutDrag()
+        }
     }
 }
 
 /// 中央上下分栏的尺寸规则：两半各有一个**以 pt 计**的最小高度。
 ///
 /// 以前只按比例 clamp（0.15…0.85），720pt 的最小窗口下预览区只剩 ~105pt，装不下
-/// 「标签条 36 + 空态 + 状态条 22」。`UPaneGroupArea` 给每个组的外壳是定高 frame，
+/// 「标签条 36 + 空态 + 状态条 22」。`UPaneGroupView` 给每个组的外壳是定高 frame，
 /// 里面的 VStack 装不下就整体居中溢出 —— 标签条被顶出窗口顶部、空态压到状态条
 /// 下面。终端区拖到底、没有终端标签时同理。
 nonisolated enum WorkspaceCenterLayout {
