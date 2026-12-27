@@ -42,17 +42,6 @@ private struct AppKitHostView: NSViewRepresentable {
             content.translatesAutoresizingMaskIntoConstraints = true
             // 外面还没定尺寸时先给个够大的：按零宽零高排，里面每一条留白都会报约束冲突，一扇窗口几百条，打开也跟着变慢。
             content.frame = NSRect(x: 0, y: 0, width: 1200, height: 900)
-        }
-
-        /// 进了窗口再放内容：先放的话，挂到父视图、进窗口时整棵树的约束各算一遍。
-        override func viewDidMoveToWindow() {
-            super.viewDidMoveToWindow()
-            if window != nil { mount() }
-        }
-
-        private func mount() {
-            guard content.superview !== self else { return }
-            if !bounds.isEmpty { content.frame = bounds }
             addSubview(content)
         }
 
@@ -61,8 +50,6 @@ private struct AppKitHostView: NSViewRepresentable {
 
         override func layout() {
             super.layout()
-            // 没有窗口也要排（测试里量大小）。
-            mount()
             if !bounds.isEmpty, content.frame != bounds { content.frame = bounds }
         }
     }
