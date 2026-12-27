@@ -51,14 +51,13 @@ struct BotSidebarSection: View {
                 ForEach(driver?.tasks ?? []) { chat in
                     if let task = chat.task {
                         Button {
-                            code.selectChat(chat.id)
-                            code.sidebarOverlayShown = false
+                            code.showTask(chat)
                         } label: {
-                            BotTaskRow(task: task, isWaiting: !chat.approvals.isEmpty, isSelected: code.selectedChatID == chat.id)
+                            BotTaskRow(task: task, isWaiting: !chat.approvals.isEmpty, isSelected: code.selectedChatID == chat.id || code.isShownBeside(chat))
                                 .contentShape(Rectangle())
                         }
                         .buttonStyle(.udPlain)
-                        .accessibilityAddTraits(code.selectedChatID == chat.id ? .isSelected : [])
+                        .accessibilityAddTraits(code.selectedChatID == chat.id || code.isShownBeside(chat) ? .isSelected : [])
                         .contextMenu {
                             Button(task.status.isFinished ? AgentSessionText.removeTask : AgentSessionText.cancelTask) {
                                 TerminalCloseGuard.requestEndChat(chat.id, in: code)
@@ -174,7 +173,6 @@ struct BotDetailView: View {
     var catalogShowsProcess = false
 
     @State private var feeds = ChatFeedCache { (session: AgentdSession) in AgentdSessionFeed(session: session) }
-    @State private var record = AgentRunRecord()
     @State private var editing: BotProfile?
     @State private var deleting: BotProfile?
     @State private var isAskingNewSession = false
@@ -194,7 +192,7 @@ struct BotDetailView: View {
             // 正看着它：它的新消息不发系统通知（`ConsoleNotifier`）。
             .onAppear {
                 ConsoleNotifier.shared.setVisible(profile.id, true)
-                if catalogShowsProcess { code.panel.open(.process) }
+                if catalogShowsProcess { code.panelScope.map { code.panel.open(.process, in: $0) } }
             }
             .onDisappear { ConsoleNotifier.shared.setVisible(profile.id, false) }
             .task(id: state) {
@@ -204,7 +202,6 @@ struct BotDetailView: View {
             .sheet(item: $editing) { profile in
                 BotEditor(profile: profile, isNew: false, code: code, canChangeTool: runtime.canChangeTool(of: profile.id)) { runtime.save($0) }
             }
-            .modifier(AgentRunRecordSheet(record: record))
             .botDeleteConfirmation(profile: $deleting) { profile in
                 runtime.remove(profile.id)
                 code.botRemoved(profile.id)
@@ -224,9 +221,7 @@ struct BotDetailView: View {
                            offersPlan: false, isBusy: driver.isWorking, originalApproval: driver.originalApproval,
                            onApproval: { _ in driver.settledApproval() })),
                                background: feed?.backgroundRuns ?? [], backgroundState: feed?.process ?? AgentProcessState(), updateWaits: code.updateWaits,
-                               runActions: driver.session.map { session in
-                                   record.actions(for: session, history: code.history, control: nil) { [weak code] in code?.selectChat($0.id) }
-                               } ?? AgentRunActions())
+                               runActions: driver.session.map { code.runActions(for: $0, control: nil) } ?? AgentRunActions())
     }
 
     // MARK: 提示
@@ -295,10 +290,10 @@ struct BotDetailView: View {
                     driver.session?.cancel()
                 }
             }
-            iconButton("list.bullet.indent", help: code.panel.isShown && code.panel.tab == .process
+            iconButton("list.bullet.indent", help: code.shownPanelItem?.kind == .process
                         ? String(localized: "隐藏过程", comment: "Bot 顶栏：收起右侧的工具调用与任务")
                         : String(localized: "显示过程", comment: "Bot 顶栏：在右侧看它的工具调用与任务")) {
-                code.panel.toggle(.process, among: CodePanelModel.Tab.allCases)
+                code.panelScope.map { code.panel.toggle(.process, in: $0) }
             }
             UDDropdown(anchor: .trailing) { _ in
                 Image(systemName: "ellipsis")
@@ -468,7 +463,7 @@ struct BotEditor: View {
                         AgentTurnModelMenu(place: place, code: code, options: chosen)
                     }
                     .help(AgentSessionText.help(code.shownModel(options, at: place), tool: profile.tool))
-                    .task(id: place.query(options)) { await code.askModel(options, at: place) }
+                    .task(id: [place.query(options), place.approvalQuery(options)]) { await code.askModel(options, at: place) }
                 }
             }
             HStack(alignment: .top, spacing: 14) {
@@ -479,6 +474,10 @@ struct BotEditor: View {
                             hasChosenApproval = true
                         }
                     })
+                    if let actual = code.effectiveApproval(options, at: place) {
+                        Text(AgentSessionText.approvalRefused(profile.approvalMode, runs: actual, tool: profile.tool))
+                            .font(.system(size: 11)).foregroundStyle(UD.text3).fixedSize(horizontal: false, vertical: true)
+                    }
                 }
             }
             FormField(label: String(localized: "自动运行", comment: "Bot 编辑面板：没人说话时，到了定好的时间自己开始")) {
@@ -508,7 +507,7 @@ struct BotEditor: View {
 
     /// 没有选目录之前不知道会用哪个。
     private var place: AgentModelPlace { AgentModelPlace(tool: profile.tool, directory: profile.directory) }
-    private var options: AgentdTurnOptions { AgentdTurnOptions(model: model.isEmpty ? nil : model, effort: profile.effort) }
+    private var options: AgentdTurnOptions { AgentdTurnOptions(model: model.isEmpty ? nil : model, effort: profile.effort, approvalMode: profile.approvalMode) }
     private var chosen: Binding<AgentdTurnOptions> { Binding { options } set: { (model, profile.effort) = ($0.model ?? "", $0.effort) } }
 
     private func picker(selected: String, items: [UDMenuItem]) -> some View {

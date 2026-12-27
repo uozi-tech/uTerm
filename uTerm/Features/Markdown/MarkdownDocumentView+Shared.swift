@@ -5,6 +5,8 @@ import SwiftUI
 nonisolated enum MarkdownPendingScroll: Equatable {
     case top
     case end
+    /// 回到上次离开时的地方（同一份文档、宽没变过的才准）。
+    case offset(CGFloat)
     /// 第几个标题，滚到顶上。
     case heading(Int)
     /// 源码里这一段，滚到视口中间。
@@ -18,7 +20,7 @@ nonisolated enum MarkdownPendingScroll: Equatable {
     fileprivate var rank: Int {
         switch self {
         case .top: 0
-        case .end: 1
+        case .end, .offset: 1
         case .heading: 2
         case .reveal: 3
         }
@@ -271,6 +273,11 @@ extension MarkdownDocumentView {
                 if let y = core.headingTarget(index, viewHeight: readable) { return y - inset }
             case .end:
                 return core.endTarget(viewHeight: readable) - inset
+            case .offset(let y):
+                // 先排到底，页面的高才是准的。
+                _ = core.endTarget(viewHeight: readable)
+                let page = core.pageArea
+                return MarkdownCoreHandle.clamped(y, top: page.top - inset, height: page.height + inset, viewHeight: viewHeight)
             case .top, nil:
                 break
             }
@@ -392,6 +399,12 @@ extension MarkdownDocumentView {
         guard hasPageToDraw else { return scrollWhenLaidOut(.end) }
         jump { $0.core.endTarget(viewHeight: $0.readableHeight) - $0.topInset }
         placeSlots()
+    }
+
+    /// 换上文档之后回到上次离开时的地方。
+    func restoreScroll(_ y: CGFloat) {
+        if hasPageToDraw, laidOutSize != .zero { return scroll(to: y) }
+        pendingScroll = .offset(y)
     }
 
     /// 把源码里这一段滚到视口中间（比视口高的，顶上留一截）。

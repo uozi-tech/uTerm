@@ -19,12 +19,14 @@ final class AgentOverviewModel {
     @ObservationIgnored private let delay: Duration
 
     static let page = 20
+    /// 滚到哪：面板切到别的标签再回来还在原处。
+    var position = ScrollPosition()
 
     init(delay: Duration = .milliseconds(400)) { self.delay = delay }
 
     func update(_ groups: [AgentOverviewGroup], scope: String) {
         guard scope == scopeID, !movesAtOnce else {
-            if scope != scopeID { limit = Self.page }
+            if scope != scopeID { (limit, position) = (Self.page, ScrollPosition()) }
             scopeID = scope
             next = groups
             return settle()
@@ -92,6 +94,8 @@ struct AgentOverviewList: View {
     /// 看着 bot 派出的任务时：回到 bot。
     var onBack: (() -> Void)?
     let onSelect: (AgentOverviewEntry.Target) -> Void
+    /// 「在右侧打开」；手机上没有。
+    var onOpenBeside: ((AgentOverviewEntry.Target) -> Void)?
 
     var body: some View {
         let latest = AgentOverviewListing.groups(entries)
@@ -119,6 +123,7 @@ struct AgentOverviewList: View {
                     .padding(.horizontal, 6)
                     .padding(.bottom, 8)
                 }
+                .scrollPosition(Bindable(model).position)
                 .scrollIndicators(.never)
                 .onHover { model.isHovering = $0 }
             }
@@ -199,7 +204,7 @@ struct AgentOverviewList: View {
 
     private func row(_ entry: AgentOverviewEntry) -> some View {
         AgentOverviewRow(entry: entry, digest: digest(of: entry.target), isSelected: entry.target == selection, onSelect: { onSelect(entry.target) },
-                         onResolve: entry.canResolve ? { resolve(entry) } : nil)
+                         onResolve: entry.canResolve ? { resolve(entry) } : nil, onOpenBeside: onOpenBeside.map { open in { open(entry.target) } })
             .equatable()
     }
 
@@ -237,6 +242,7 @@ private struct AgentOverviewRow: View, @MainActor Equatable {
     let isSelected: Bool
     let onSelect: () -> Void
     let onResolve: (() -> Void)?
+    var onOpenBeside: (() -> Void)?
 
     @State private var isHovered = false
     @FocusState private var isResolveFocused: Bool
@@ -285,7 +291,7 @@ private struct AgentOverviewRow: View, @MainActor Equatable {
         .buttonStyle(.plain)
         .accessibilityLabel(Text(verbatim: spoken(progress, files)))
         .accessibilityAddTraits(isSelected ? .isSelected : [])
-        .modifier(AgentOverviewResolveAction(title: resolveTitle, action: onResolve))
+        .modifier(AgentOverviewRowActions(title: resolveTitle, action: onResolve, onOpenBeside: onOpenBeside))
         .frame(height: style.rowHeight)
         .background(isSelected ? AgentHistoryRowBackground.selected : isHovered ? UD.rowHover : .clear,
                     in: RoundedRectangle(cornerRadius: AgentHistoryListStyle.platform.rowRadius, style: .continuous))
@@ -327,16 +333,23 @@ private struct AgentOverviewRow: View, @MainActor Equatable {
     }
 }
 
-/// 右键（手机上长按）和读屏里的「标为已解决」。
-private struct AgentOverviewResolveAction: ViewModifier {
+/// 右键（手机上长按）和读屏里的「在右侧打开」「标为已解决」。
+private struct AgentOverviewRowActions: ViewModifier {
     let title: String
     let action: (() -> Void)?
+    let onOpenBeside: (() -> Void)?
 
     func body(content: Content) -> some View {
-        if let action {
+        if action != nil || onOpenBeside != nil {
             content
-                .contextMenu { Button(title, action: action) }
-                .accessibilityAction(named: Text(verbatim: title), action)
+                .contextMenu {
+                    if let onOpenBeside { Button(AgentOverviewText.openBeside, action: onOpenBeside) }
+                    if let action { Button(title, action: action) }
+                }
+                .accessibilityActions {
+                    if let onOpenBeside { Button(AgentOverviewText.openBeside, action: onOpenBeside) }
+                    if let action { Button(title, action: action) }
+                }
         } else { content }
     }
 }

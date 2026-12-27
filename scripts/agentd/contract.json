@@ -1,6 +1,6 @@
 {
   "protocolVersion": 1,
-  "build": 11,
+  "build": 12,
   "capabilities": [
     "antigravity",
     "antigravityTools",
@@ -371,6 +371,7 @@
       "type": "string"
     },
     "modelDefaultsParams": {
+      "approvalMode": "string",
       "directory": "string",
       "model": "string",
       "nativeSessionId": "string",
@@ -378,6 +379,8 @@
       "reasoningEffort": "string"
     },
     "modelInUse": {
+      "approvalMode": "string",
+      "askedApprovalMode": "string",
       "askedModel": "string",
       "askedReasoningEffort": "string",
       "model": "string",

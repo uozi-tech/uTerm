@@ -29,6 +29,7 @@ struct MobileAgentTurnMenus: View {
     /// 哪样变了要再问一遍：换了会话、选了别的、连上了、回到 App（设置可能改过）、一轮结束。
     private struct Refresh: Equatable {
         var query: AgentModelQuery
+        var approval: AgentModelQuery?
         var canAsk, isActive, isBusy: Bool
     }
 
@@ -42,7 +43,7 @@ struct MobileAgentTurnMenus: View {
             menus(shown, width: 160, approvalWidth: 0)
             menus(shown, width: 130, approvalWidth: 0)
         }
-        .task(id: Refresh(query: place.query(options), canAsk: host?.canAskModel == true, isActive: scenePhase == .active, isBusy: isBusy)) {
+        .task(id: Refresh(query: place.query(options), approval: place.approvalQuery(options), canAsk: host?.canAskModel == true, isActive: scenePhase == .active, isBusy: isBusy)) {
             await host?.loadModels(for: tool)
             await host?.askModel(options, at: place)
         }
@@ -103,8 +104,12 @@ struct MobileAgentTurnMenus: View {
     }
 
     private func approvalMenu(width: CGFloat) -> some View {
-        let name = options.isPlanning ? AgentSessionText.planMode : AgentSessionText.name(options.approvalMode)
-        let color = options.isPlanning ? M.accentInk : options.approvalMode == .fullAccess ? M.warning : M.text2
+        // 编码工具没照选的做：写实际的，菜单里说原因。
+        let refused = host?.effectiveApproval(options, at: place)
+        let refusal = refused.map { AgentSessionText.approvalRefused(options.approvalMode, runs: $0, tool: tool) }
+        let actual = refused ?? options.approvalMode
+        let name = options.isPlanning ? AgentSessionText.planMode : AgentSessionText.name(actual)
+        let color = options.isPlanning ? M.accentInk : actual == .fullAccess ? M.warning : M.text2
         return MMenu {
             if let originalApproval {
                 Section {
@@ -117,16 +122,18 @@ struct MobileAgentTurnMenus: View {
                     ForEach(tool.approvalModes, id: \.self) { Text(verbatim: AgentSessionText.menuTitle($0)).tag($0) }
                 } label: { Text("审批方式", comment: "Code 会话输入框：哪些操作要先问") }
                 .pickerStyle(.inline)
-            } header: { if isBusy { Text(AgentSessionText.fromNextTurn) } }
+            } header: {
+                if let refusal { Text(verbatim: refusal) } else if isBusy { Text(AgentSessionText.fromNextTurn) }
+            }
             if offersPlan, takesTurnOptions || options.isPlanning {
                 Toggle(isOn: $options.isPlanning) {
                     Text(AgentSessionText.planMode)
                     Text(AgentSessionText.planModeHint)
                 }
             }
-        } label: { label(name, color: color, width: width, isMarked: originalApproval != nil) }
+        } label: { label(name, color: color, width: width, isMarked: originalApproval != nil || refused != nil) }
             .accessibilityLabel(Text("审批方式", comment: "Code 会话输入框：哪些操作要先问"))
-            .accessibilityValue(Text(verbatim: [name, originalApproval.map(AgentSessionText.approvalChanged)].compactMap { $0 }.joined(separator: " ")))
+            .accessibilityValue(Text(verbatim: [name, originalApproval.map(AgentSessionText.approvalChanged), refusal].compactMap { $0 }.joined(separator: " ")))
     }
 
     private func choose(_ mode: AgentdApprovalMode) {

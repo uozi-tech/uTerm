@@ -95,6 +95,21 @@ final class AgentTranscriptMetalControl {
     fileprivate(set) var revealItem: (String) -> Void = { _ in }
 
     func reveal(itemID: String) { revealItem(itemID) }
+
+    /// 视图拆掉再装上时回到原处（右侧面板的标签）；别处换会话都从末尾看起。
+    let keepsPosition: Bool
+    fileprivate var position: Position?
+
+    struct Position {
+        var transcript: ObjectIdentifier
+        /// nil = 停在底上。
+        var scrollY: CGFloat?
+        var expanded: Set<String>
+        var closed: Set<String>
+        var process: AgentProcessState
+    }
+
+    init(keepsPosition: Bool = false) { self.keepsPosition = keepsPosition }
 }
 
 #if canImport(AppKit)
@@ -123,6 +138,7 @@ private struct AgentTranscriptMetalRepresentable: TranscriptViewRepresentable {
     #if canImport(AppKit)
     func makeNSView(context: Context) -> AgentTranscriptMetalView { makeView(context: context) }
     func updateNSView(_ view: AgentTranscriptMetalView, context: Context) { update(view, context: context) }
+    static func dismantleNSView(_ view: AgentTranscriptMetalView, coordinator: Coordinator) { coordinator.savePosition() }
     #else
     func makeUIView(context: Context) -> AgentTranscriptMetalView { makeView(context: context) }
     func updateUIView(_ view: AgentTranscriptMetalView, context: Context) { update(view, context: context) }
@@ -155,6 +171,7 @@ private struct AgentTranscriptMetalRepresentable: TranscriptViewRepresentable {
         }
         #endif
         coordinator.view = view
+        coordinator.control = control
         control.view = view
         control.revealItem = { [weak coordinator] id in coordinator?.reveal(itemID: id) }
         return view
@@ -171,6 +188,7 @@ private struct AgentTranscriptMetalRepresentable: TranscriptViewRepresentable {
     @MainActor
     final class Coordinator {
         weak var view: AgentTranscriptMetalView?
+        weak var control: AgentTranscriptMetalControl?
         var openURL: OpenURLAction?
         var onOpenSubagent: (AgentSubagentLink) -> Void = { _ in }
         private weak var transcript: (any AgentTranscriptFeed)?
@@ -201,10 +219,11 @@ private struct AgentTranscriptMetalRepresentable: TranscriptViewRepresentable {
             let isNew = id != transcriptID
             // 这一次换上的内容让页面变高时跟不跟到底：按换之前读没读到末尾（读完最后一页的那一次不跟，不跳过那一页）。
             view.keepsEndOnGrowth = isNew ? transcript.reachedEnd : reachedEnd
+            let kept = isNew ? control?.position.flatMap { $0.transcript == id ? $0 : nil } : nil
             if isNew {
                 if transcript.foldsProcess {
                     processSlots.others = transcript.slotSource
-                    processSlots.state = AgentProcessState()
+                    processSlots.state = kept?.process ?? AgentProcessState()
                     processSlots.process = { [weak self] in self?.layout?.process(slotID: $0) }
                     processSlots.actions = { [weak transcript] in transcript?.runActions ?? AgentRunActions() }
                     processSlots.record = { [weak self] in self?.record(of: $0) }
@@ -222,8 +241,8 @@ private struct AgentTranscriptMetalRepresentable: TranscriptViewRepresentable {
                 let follows = !isNew && reachedEnd && transcript.followsTail && !isWriting
                 let subagentsChanged = subagentCount != self.subagentCount
                 self.subagentCount = subagentCount
-                var expanded = isNew ? [] : document?.expanded ?? []
-                let closed = isNew ? [] : document?.closed ?? []
+                var expanded = isNew ? kept?.expanded ?? [] : document?.expanded ?? []
+                let closed = isNew ? kept?.closed ?? [] : document?.closed ?? []
                 self.transcript = transcript
                 transcriptID = id
                 self.items = items
@@ -272,6 +291,7 @@ private struct AgentTranscriptMetalRepresentable: TranscriptViewRepresentable {
                     // 往前加了一页的，核心把读者看着的字留在原处。
                     view.setMarkdown(document.markdown, isNewDocument: isNew, scrollsToEnd: isNew ? !revealsHit : follows,
                                      keeping: keeping)
+                    if let y = kept?.scrollY { view.restoreScroll(y) }
                 }
                 view.markedRange = highlightedItemID.flatMap { self.document?.range(ofItem: $0) }
                 if revealsHit, let range = view.markedRange { view.reveal(range) }
@@ -299,6 +319,13 @@ private struct AgentTranscriptMetalRepresentable: TranscriptViewRepresentable {
                 self.focusGeneration = focusGeneration
                 focus(on: highlightedItemID, scrolls: refocus)
             }
+        }
+
+        /// 视图要拆了：记下读到哪、展开了哪些。
+        func savePosition() {
+            guard let control, control.keepsPosition, let view, let transcriptID, let document else { return }
+            control.position = .init(transcript: transcriptID, scrollY: view.isAtEnd ? nil : view.scrollY, expanded: document.expanded, closed: document.closed,
+                                     process: processSlots.state)
         }
 
         private var isWriting = false

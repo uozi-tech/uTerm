@@ -40,9 +40,9 @@ struct ConsoleChatView: View {
             banner
             ConsoleTranscript(hub: hub, directory: directory, chatFeed: chatFeed, chatControl: chatControl, jumpsTo: $jumpsTo)
             AgentBackgroundBar(runs: background, state: backgroundState, updateWaits: updateWaits)
-                .environment(\.agentRunActions, AgentRunActions(record: runActions.record) { slot in
+                .environment(\.agentRunActions, AgentRunActions(record: runActions.record, reveal: { slot in
                     if case .approval(_, let id) = AgentdSessionFeed.Slot(id: slot) { jumpsTo = id }
-                })
+                }, opensRecord: runActions.opensRecord))
                 .frame(maxWidth: Self.columnWidth + 8)
                 .padding(.horizontal, 14)
                 .padding(.top, 4)

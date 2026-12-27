@@ -21,6 +21,8 @@ struct AgentRunActions {
     var record: @MainActor (AgentRun) -> (() -> Void)? = { _ in nil }
     /// 跳到它在等的那张审批卡。
     var reveal: @MainActor (_ slot: String) -> Void = { _ in }
+    /// 点这一行就打开它（Mac 上开在右侧面板）；否则点一下就地展开。
+    var opensRecord = false
 }
 
 extension EnvironmentValues {
@@ -351,19 +353,24 @@ struct AgentRunRow: View {
 
     var body: some View {
         let record = actions.record(run)
-        let isExpandable = !run.prompt.isEmpty || !run.steps.isEmpty || record != nil
+        let opens = actions.opensRecord ? record : nil
+        let isExpandable = !run.prompt.isEmpty || !run.steps.isEmpty || record != nil && opens == nil
         let isOpen = isExpandable && state.isOpen(key)
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 6) {
                 AgentProcessLine(status: run.status, title: run.name, detail: AgentProcessText.state(run),
                                  detailTint: run.status == .completed || run.status == .running ? UD.text3 : run.status.tint,
                                  start: run.startedAt, end: run.status.isActive ? nil : run.completedAt ?? run.startedAt, height: height,
-                                 isOpen: isExpandable && run.approvalSlot == nil ? isOpen : nil,
-                                 hint: run.approvalSlot == nil ? nil : String(localized: "跳到要你批准的那张卡片", comment: "对话：等审批的子代理，点一下做什么（读屏）"),
-                                 action: run.approvalSlot.map { slot in { actions.reveal(slot) } } ?? (isExpandable ? { state.toggle(key) } : nil))
-                // 点这一行是去审批；想看它做了什么，点这个。
-                if run.approvalSlot != nil, isExpandable {
-                    Button { state.toggle(key) } label: { Image(systemName: "ellipsis").frame(width: 22, height: height).contentShape(Rectangle()) }
+                                 isOpen: isExpandable && run.approvalSlot == nil && opens == nil ? isOpen : nil,
+                                 hint: opens != nil ? String(localized: "在右侧打开", comment: "对话：子代理、任务那一行点了做什么（读屏）；也是右键菜单里的一项")
+                                     : run.approvalSlot == nil ? nil : String(localized: "跳到要你批准的那张卡片", comment: "对话：等审批的子代理，点一下做什么（读屏）"),
+                                 action: opens ?? run.approvalSlot.map { slot in { actions.reveal(slot) } } ?? (isExpandable ? { state.toggle(key) } : nil))
+                // 点这一行是去别处；想就地看它做了什么，点这个。
+                if run.approvalSlot != nil || opens != nil, isExpandable {
+                    Button { state.toggle(key) } label: {
+                        Image(systemName: opens == nil ? "ellipsis" : isOpen ? "chevron.down" : "chevron.forward")
+                            .font(.system(size: opens == nil ? 13 : 8.5, weight: .semibold)).frame(width: 22, height: height).contentShape(Rectangle())
+                    }
                         .buttonStyle(.plain).foregroundStyle(UD.text3)
                         .accessibilityLabel(Text("显示过程", comment: "Bot 顶栏：在右侧看它的工具调用与任务"))
                 }
@@ -377,10 +384,31 @@ struct AgentRunRow: View {
                         Text(verbatim: AgentProcessText.failed(run.failedSteps)).font(style.font(12)).foregroundStyle(UD.danger).frame(minHeight: style.innerStepHeight)
                     }
                     ForEach(run.steps.suffix(AgentProcessSteps.page)) { AgentStepRow(item: $0, height: style.innerStepHeight, state: state) }
-                    if let record { AgentRecordButton(action: record) }
+                    if let record, opens == nil { AgentRecordButton(action: record) }
                 }
             }
         }
+    }
+}
+
+/// 没有完整记录的子代理、后台命令：只有这些。拿不到的不写。
+struct AgentRunDetail: View {
+    let run: AgentRun
+    let state: AgentProcessState
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            if !run.prompt.isEmpty { AgentStepText(id: "detail.prompt", text: AgentClippedText(text: run.prompt, totalCount: 0), isCode: false, state: state) }
+            if run.failedSteps > 0 { Text(verbatim: AgentProcessText.failed(run.failedSteps)).font(style.font(12)).foregroundStyle(UD.danger) }
+            if !run.steps.isEmpty {
+                VStack(alignment: .leading, spacing: 0) {
+                    ForEach(run.steps.suffix(AgentProcessSteps.page)) { AgentStepRow(item: $0, height: style.innerStepHeight, state: state) }
+                }
+            }
+            if !run.step.isEmpty, run.status == .running { Text(verbatim: run.step).font(style.font(12)).foregroundStyle(UD.text2) }
+            if !run.summary.isEmpty { Text(verbatim: run.summary).font(style.font(12)).foregroundStyle(run.status == .failed ? UD.danger : UD.text2).textSelection(.enabled) }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 

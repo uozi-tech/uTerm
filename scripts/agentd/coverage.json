@@ -55,11 +55,11 @@
     },
     "modelDefaultsParams": {
       "in": ["AgentModelShown.swift"],
-      "wired": ["directory", "model", "nativeSessionId", "provider", "reasoningEffort"]
+      "wired": ["approvalMode", "directory", "model", "nativeSessionId", "provider", "reasoningEffort"]
     },
     "modelInUse": {
       "in": ["AgentdModelInUse.swift"],
-      "wired": ["askedModel", "askedReasoningEffort", "model", "name", "reasoningEffort"]
+      "wired": ["approvalMode", "askedApprovalMode", "askedModel", "askedReasoningEffort", "model", "name", "reasoningEffort"]
     },
     "Model": {
       "in": ["AgentdWire.swift"],

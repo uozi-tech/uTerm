@@ -230,6 +230,7 @@ enum AgentOverviewText {
         }
     }
 
+    static var openBeside: String { String(localized: "在右侧打开", comment: "对话：子代理、任务那一行点了做什么（读屏）；也是右键菜单里的一项") }
     static var resolve: String { String(localized: "标为已解决", comment: "会话总览：把一个空闲的会话收进「已解决」") }
     static var unresolve: String { String(localized: "取消已解决", comment: "会话总览：从「已解决」里拿出来") }
     static var unread: String { String(localized: "有新结果", comment: "会话总览：做完了还没看过") }

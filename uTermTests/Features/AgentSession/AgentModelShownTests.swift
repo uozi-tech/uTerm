@@ -152,6 +152,26 @@ final class AgentModelShownTests: XCTestCase {
         XCTAssertEqual(idle.shownModel(.init(), at: place).text, "opus")
     }
 
+    /// 选了「完全访问」，编码工具的设置、组织不让：写实际的，说明原因；跑起来以它报的为准。用户的选择不动。
+    func testRefusedApprovalModeIsShown() async {
+        agentd.modelDefault = { $0["approvalMode"] as? String == "full-access" ? ["model": "opus", "approvalMode": "ask", "askedApprovalMode": "full-access"] : ["model": "opus"] }
+        let host = makeHost()
+        await host.start()
+        var options = AgentdTurnOptions(approvalMode: .fullAccess), place = AgentModelPlace(tool: .claude, directory: "/srv/shop")
+        XCTAssertNil(host.effectiveApproval(options, at: place), "问到之前照选的写")
+        await host.askModel(options, at: place)
+        XCTAssertEqual(host.effectiveApproval(options, at: place), .ask)
+        XCTAssertEqual(host.shownModel(options, at: place).text, "opus", "问审批方式不影响模型的显示")
+        XCTAssertEqual(options.approvalMode, .fullAccess)
+        XCTAssertTrue(AgentSessionText.approvalRefused(.fullAccess, runs: .ask, tool: .claude).contains("「每次询问」"))
+
+        place.inUse = AgentdModelInUse(json: ["model": "opus", "approvalMode": "full-access", "askedApprovalMode": "full-access"])
+        XCTAssertNil(host.effectiveApproval(options, at: place), "跑起来报的是照做了")
+        options.approvalMode = .auto
+        XCTAssertNil(host.effectiveApproval(options, at: place))
+        XCTAssertNil(AgentModelPlace(tool: .codex, directory: "/srv/shop").approvalQuery(.init(approvalMode: .fullAccess)), "Codex 不报，不问")
+    }
+
     func testAutoIsANameAndSaysWhatItDoes() {
         XCTAssertEqual(AgentSessionText.name(.ai), "Auto")
         XCTAssertTrue(AgentSessionText.menuTitle(.ai).hasPrefix("Auto"))

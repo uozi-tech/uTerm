@@ -2,10 +2,23 @@ import AppKit
 import SwiftUI
 import UDesignKit
 
-/// 窗口交给右侧面板的「文件」标签：怎么画一个文件、怎么关。没有的窗口（SSH 主机、另一台 Mac 的）不出这个标签。
+/// 窗口交给右侧面板的：文件怎么画、怎么关。没有的窗口（SSH 主机、另一台 Mac 的）不能在面板里开文件。
 struct CodePanelFileHost {
     let content: @MainActor (FileBuffer) -> AnyView
+    /// 存好、关掉，标签跟着没了。
     let close: @MainActor (FileBuffer) -> Void
+    /// 「＋」里选一个。
+    let choose: @MainActor () -> Void
+    /// 重开之后读回来；没有这个文件了为 false。
+    let restore: @MainActor (_ path: String, _ scope: AgentOverviewScope) async -> Bool
+}
+
+extension CodePanelFileHost? {
+    /// 关一个标签，文件先存。
+    @MainActor func close(_ item: CodePanelItem, in code: CodeTabModel, scope: AgentOverviewScope) {
+        if let self, item.kind == .file, let buffer = code.panel.files.buffer(at: item.ref, in: scope) { return self.close(buffer) }
+        code.panel.close(item.id, in: scope)
+    }
 }
 
 extension EnvironmentValues {
@@ -50,9 +63,8 @@ struct CodePanelContainer<Detail: View>: View {
     var body: some View {
         GeometryReader { proxy in
             let scope = code.overviewScope(bots: bots)
-            let tabs = availableTabs
-            let tab = panel.shownTab(among: tabs)
-            let placement = CodePanelLayout.placement(available: proxy.size.width, wanted: panel.width(of: tab))
+            let kind = scope.map { panel.current(in: $0).kind } ?? .sessions
+            let placement = CodePanelLayout.placement(available: proxy.size.width, wanted: panel.width(of: kind))
             let isInline = if case .inline = placement { true } else { false }
             let showsInline = isInline && panel.isOpen && scope != nil
             HStack(spacing: 0) {
@@ -61,17 +73,17 @@ struct CodePanelContainer<Detail: View>: View {
                     // 宽度写死：让 `HStack` 自己分的话，每次布局要拿几种宽度把整个对话量一遍，切换会话慢一大截。
                     .frame(width: max(0, proxy.size.width - (showsInline ? placement.width + 1 : 0)), height: proxy.size.height)
                 if showsInline, let scope {
-                    ColumnResizer(width: Binding { placement.width } set: { panel.setWidth($0, of: tab) },
+                    ColumnResizer(width: Binding { placement.width } set: { panel.setWidth($0, of: kind) },
                                   range: CodePanelLayout.minimumWidth...max(CodePanelLayout.minimumWidth, min(CodePanelLayout.maximumWidth, proxy.size.width - CodeTabLayout.minimumDetailWidth - 1)),
-                                  sign: -1, onEnded: { panel.saveWidth(of: tab) })
-                    CodePanelContent(code: code, bots: bots, scope: scope, tab: tab, tabs: tabs, fileHost: fileHost).frame(width: placement.width)
+                                  sign: -1, onEnded: { panel.saveWidth(of: kind) })
+                    CodePanelContent(code: code, bots: bots, scope: scope, fileHost: fileHost).frame(width: placement.width)
                 }
             }
             .overlay(alignment: .trailing) {
                 if !isInline, panel.isOverlayShown, let scope {
                     ZStack(alignment: .trailing) {
                         Color.black.opacity(0.001).onTapGesture { panel.dismissOverlay() }.accessibilityHidden(true)
-                        CodePanelContent(code: code, bots: bots, scope: scope, tab: tab, tabs: tabs, fileHost: fileHost)
+                        CodePanelContent(code: code, bots: bots, scope: scope, fileHost: fileHost)
                             .frame(width: placement.width)
                             .background(UD.card)
                             .overlay(alignment: .leading) { Rectangle().fill(UD.border).frame(width: 1) }
@@ -85,179 +97,96 @@ struct CodePanelContainer<Detail: View>: View {
             .onChange(of: isInline, initial: true) { _, isInline in panel.setCompact(!isInline) }
         }
     }
-
-    private var availableTabs: [CodePanelModel.Tab] {
-        var tabs: [CodePanelModel.Tab] = [.sessions]
-        if case .bot = code.detail { tabs.append(.process) }
-        if fileHost != nil { tabs.append(.files) }
-        return tabs
-    }
 }
 
-/// 面板里面：一排标签，下面是选中的那一块。单独一层：会话状态变了只重算这里。
+/// 面板里面：一排标签，下面是选中的那一个；别的不画，只留着状态（`CodePanelItemState`）。单独一层：会话状态变了只重算这里。
 private struct CodePanelContent: View {
     let code: CodeTabModel
     let bots: CodeTabBots?
     let scope: AgentOverviewScope
-    let tab: CodePanelModel.Tab
-    let tabs: [CodePanelModel.Tab]
     let fileHost: CodePanelFileHost?
 
     private var panel: CodePanelModel { code.panel }
 
     var body: some View {
-        let entries = code.overviewEntries(in: scope)
-        let waiting = entries.count { AgentOverviewListing.kind(of: $0) == .waiting }
+        let entries = code.overviewEntries(in: scope), item = panel.current(in: scope)
         VStack(spacing: 0) {
-            HStack(spacing: 2) {
-                ForEach(tabs, id: \.self) { item in
-                    CodePanelTabButton(tab: item, isSelected: item == tab, waiting: item == .sessions ? waiting : 0) { panel.open(item) }
-                }
-                Spacer(minLength: 0)
-                Button { panel.close() } label: {
-                    Image(systemName: "xmark").font(.system(size: 11.5, weight: .medium)).frame(width: 26, height: 26).contentShape(Rectangle())
-                }
-                .buttonStyle(.udPlain)
-                .iconButtonHover(cornerRadius: 6)
-                .help(String(localized: "收起", comment: "Code 右侧面板：关掉面板"))
-                .accessibilityLabel(Text("收起", comment: "Code 右侧面板：关掉面板"))
-            }
-            .padding(.horizontal, 8)
-            .frame(height: AgentHistorySessionListMetrics.headerHeight)
+            CodePanelTabStrip(code: code, scope: scope, waiting: entries.count { AgentOverviewListing.kind(of: $0) == .waiting }, fileHost: fileHost)
             Rectangle().fill(UD.border).frame(height: 1)
-            switch tab {
-            case .sessions: sessions(entries)
-            case .process: process
-            case .files: CodePanelFilesView(files: panel.files, owner: code.displayedSessionID, host: fileHost)
-            }
+            page(item, entries)
         }
         .frame(maxHeight: .infinity)
+        .background(CodePanelFocusProbe(panel: panel))
+        .onChange(of: Census(scope: scope.id, isSettled: code.isPanelSettled, sessions: code.chats.count + (code.history?.files.count ?? 0)), initial: true) { _, _ in
+            code.prunePanel(in: scope)
+        }
+        .onChange(of: panel.stack(in: scope).overflow.map(\.id)) { _, _ in
+            for item in panel.stack(in: scope).overflow { fileHost.close(item, in: code, scope: scope) }
+        }
+    }
+
+    /// 多了、少了会话，或者刚连上：看一遍有没有标签说的东西没了。
+    private struct Census: Equatable {
+        var scope: String
+        var isSettled: Bool
+        var sessions: Int
+    }
+
+    @ViewBuilder private func page(_ item: CodePanelItem, _ entries: [AgentOverviewEntry]) -> some View {
+        let back = { panel.select(.sessions, in: scope) }
+        switch item.kind {
+        case .sessions: sessions(entries)
+        case .process: process
+        case .chat: CodePanelChatPage(code: code, item: item, scope: scope, onBack: back).id(item.id)
+        case .agent: CodePanelAgentPage(code: code, item: item, scope: scope, onBack: back).id(item.id)
+        case .file: CodePanelFilePage(code: code, item: item, scope: scope, host: fileHost).id(item.id)
+        }
     }
 
     private func sessions(_ entries: [AgentOverviewEntry]) -> some View {
         var back: (() -> Void)?
         if case .bot(let id, _, _) = scope, code.detail != .bot(id) { back = { code.selectBot(id) } }
-        return AgentOverviewList(source: code, scope: scope, entries: entries, model: panel.overview, selection: code.overviewSelection, onBack: back) { target in
+        return AgentOverviewList(source: code, scope: scope, entries: entries, model: panel.overview, selection: code.overviewSelection, onBack: back, onSelect: { target in
             switch target {
-            case .chat(let id): code.selectChat(id)
-            case .record(let path): code.history?.file(at: path).map { code.history?.select($0) }
+            // 任务开在旁边，中间的主会话不动；别的主会话是换正在做的事，换中间。
+            case .chat(let id) where code.chat(id)?.task != nil: code.openBeside(target)
+            case .chat(let id):
+                code.selectChat(id)
+                panel.dismissOverlay()
+            case .record(let path):
+                code.history?.file(at: path).map { code.history?.select($0) }
+                panel.dismissOverlay()
             }
-            panel.dismissOverlay()
-        }
+        }, onOpenBeside: { code.openBeside($0) })
     }
 
     @ViewBuilder private var process: some View {
-        if case .bot(let id) = code.detail, let session = bots?.runtime.driver(for: id)?.session {
-            AgentdSessionView(session: session, code: code, isReadOnly: true, onEnd: {}).id(session.id)
+        if case .bot(let id, _, _) = scope, let session = bots?.runtime.driver(for: id)?.session {
+            AgentdSessionView(session: session, code: code, isReadOnly: true, panel: .init(state: panel.state(of: CodePanelItem.process.id, in: scope), onBack: {}, onCenter: {}), onEnd: {})
+                .id(session.id)
         } else {
             CodePanelEmpty(symbol: "list.bullet.indent", text: String(localized: "它干活时，过程显示在这里", comment: "Bot：右侧「过程」空着时"))
         }
     }
 }
 
-private struct CodePanelTabButton: View {
-    let tab: CodePanelModel.Tab
-    let isSelected: Bool
-    let waiting: Int
-    let action: () -> Void
-    @State private var isHovered = false
-
-    private var title: String {
-        switch tab {
-        case .sessions: String(localized: "会话", comment: "Code 右侧面板的标签：会话总览")
-        case .process: String(localized: "过程", comment: "Code 右侧面板的标签：bot 正在做的每一步")
-        case .files: String(localized: "文件")
-        }
-    }
-
-    var body: some View {
-        Button(action: action) {
-            HStack(spacing: 6) {
-                Text(verbatim: title).font(.system(size: 12.5, weight: .semibold)).foregroundStyle(UD.text)
-                if waiting > 0 { AttentionBadge(count: waiting) }
-            }
-            .padding(.horizontal, 10)
-            .frame(height: 28)
-            .background(isSelected ? UD.fillSoft : isHovered ? UD.rowHover : .clear, in: RoundedRectangle(cornerRadius: 6))
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.udPlain)
-        .onHover { isHovered = $0 }
-        .accessibilityLabel(Text(verbatim: waiting > 0 ? "\(title)，\(BotCopy.waiting(waiting))" : title))
-        .accessibilityAddTraits(isSelected ? .isSelected : [])
-    }
-}
-
-private struct CodePanelEmpty: View {
-    let symbol: String
-    let text: String
-
-    var body: some View {
-        VStack(spacing: 8) {
-            Image(systemName: symbol).font(.system(size: 26)).foregroundStyle(UD.text4)
-            Text(verbatim: text).font(UD.body).foregroundStyle(UD.text3).multilineTextAlignment(.center)
-        }
-        .padding()
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-    }
-}
-
-/// 这个会话打开的文件。不止一个时上面一排名字。
-private struct CodePanelFilesView: View {
-    let files: CodePanelFiles
-    let owner: UUID?
-    let host: CodePanelFileHost?
-
-    var body: some View {
-        let list = files.list(of: owner)
-        if let host, let owner, let current = files.current(of: owner) {
-            VStack(spacing: 0) {
-                if list.count > 1 {
-                    ScrollView(.horizontal) {
-                        HStack(spacing: 2) {
-                            ForEach(list) { buffer in
-                                Button { files.select(buffer.id, owner: owner) } label: {
-                                    Text(verbatim: (buffer.isDirty ? "• " : "") + buffer.displayName)
-                                        .font(UD.caption).foregroundStyle(UD.text2).lineLimit(1)
-                                        .padding(.horizontal, 8).frame(height: 24)
-                                        .background(buffer.id == current.id ? UD.fillSoft : .clear, in: RoundedRectangle(cornerRadius: 6))
-                                        .contentShape(Rectangle())
-                                }
-                                .buttonStyle(.udPlain)
-                                .help(buffer.remotePath)
-                                .accessibilityAddTraits(buffer.id == current.id ? .isSelected : [])
-                            }
-                        }
-                        .padding(.horizontal, 8).padding(.vertical, 4)
-                    }
-                    .scrollIndicators(.never)
-                }
-                host.content(current)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .environment(\.previewPaneClose, PreviewPaneClose { host.close(current) })
-                    .id(current.id)
-            }
-            .background(CodePanelFocusProbe(files: files))
-        } else {
-            CodePanelEmpty(symbol: "doc.text", text: String(localized: "点开的文件显示在这里", comment: "Code 右侧面板的「文件」空着时"))
-        }
-    }
-}
-
-/// 键盘焦点在不在文件这一块里。
+/// 键盘焦点在不在面板里。点标签时自己接过焦点：⌘W 这时关的是标签。
 private struct CodePanelFocusProbe: NSViewRepresentable {
-    let files: CodePanelFiles
+    let panel: CodePanelModel
 
-    func makeNSView(context: Context) -> NSView { NSView() }
+    final class Probe: NSView {
+        override var acceptsFirstResponder: Bool { true }
+    }
 
-    func updateNSView(_ view: NSView, context: Context) {
-        files.isFocused = { [weak view] in
+    func makeNSView(context: Context) -> Probe { Probe() }
+
+    func updateNSView(_ view: Probe, context: Context) {
+        panel.isFocused = { [weak view] in
             guard let view, let window = view.window, let focused = window.firstResponder as? NSView else { return false }
             return view.convert(view.bounds, to: nil).contains(focused.convert(focused.visibleRect, to: nil).insetBy(dx: 1, dy: 1))
         }
+        panel.takeFocus = { [weak view] in view.map { _ = $0.window?.makeFirstResponder($0) } }
     }
-
-    static func dismantleNSView(_ view: NSView, coordinator: ()) {}
 }
 
 extension CodeTabModel: AgentOverviewSource {

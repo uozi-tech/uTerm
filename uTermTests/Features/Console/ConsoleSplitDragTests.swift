@@ -69,7 +69,8 @@ final class ConsoleSplitDragTests: XCTestCase {
         let code = CodeTabModel(hostName: "Mac", directory: "/")
         code.install(AgentHistoryConnection(history: await UICatalogCodeMode.model(.init(selects: false))))
         code.selectBot(id)
-        code.panel.open(.process)
+        code.bots = fixture.bots
+        code.panel.open(.process, in: try XCTUnwrap(code.panelScope))
 
         let rect = NSRect(x: 0, y: 0, width: 1500, height: 1000)
         let host = NSHostingView(rootView: CodeTabView(code: code, makeConnection: { fatalError() }, bots: fixture.bots))

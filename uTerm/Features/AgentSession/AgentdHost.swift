@@ -187,10 +187,15 @@ final class AgentdHost {
         AgentModelShown(options, at: place, models: models[place.tool] ?? [], answers: modelAnswers)
     }
 
+    func effectiveApproval(_ options: AgentdTurnOptions, at place: AgentModelPlace) -> AgentdApprovalMode? {
+        place.effectiveApproval(options, answers: modelAnswers)
+    }
+
     /// 界面上用得到的几个都问：现在选的、只选了模型的（强度那一项写明会用哪档）、什么都不选的。
     func askModel(_ options: AgentdTurnOptions, at place: AgentModelPlace, connects: Bool = false) async {
         var queries = [place.query(options)]
         for query in [place.query(AgentdTurnOptions(model: options.model)), place.following] where !queries.contains(query) { queries.append(query) }
+        if let approval = place.approvalQuery(options) { queries.append(approval) }
         for query in queries { await askModel(query, connects: connects) }
     }
 

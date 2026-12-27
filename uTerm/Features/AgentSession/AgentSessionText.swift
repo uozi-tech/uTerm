@@ -216,6 +216,12 @@ enum AgentSessionText {
         }
     }
 
+    /// 选了「完全访问」之类，编码工具没照做。
+    static func approvalRefused(_ mode: AgentdApprovalMode, runs actual: AgentdApprovalMode, tool: AgentHistoryTool) -> String {
+        String(localized: "「\(name(mode))」被 \(tool.displayName) 的设置或所在的组织关闭了，实际按「\(name(actual))」运行。",
+               comment: "审批方式按钮的说明；参数是选的方式、工具名、实际的方式")
+    }
+
     /// 菜单里的一项。Auto 说明一句：不是什么都不问。
     static func menuTitle(_ mode: AgentdApprovalMode) -> String {
         mode == .ai ? String(localized: "Auto · 由 AI 判断哪些可以直接执行", comment: "审批方式菜单：Auto 是名称，不翻译") : name(mode)

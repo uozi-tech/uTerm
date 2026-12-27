@@ -8,7 +8,7 @@ import UPaneGroups
 ///
 /// - 会话打开的文件在 Code 右侧面板里（`CodePanelModel`）；
 /// - 不分屏、不开别的标签；
-/// - ⌘W：焦点在旁边的文件格上时关那一格，否则关窗口。会话不跟着结束。
+/// - ⌘W：焦点在右侧面板里时关那个标签，在旁边的文件格上时关那一格，否则关窗口。会话不跟着结束。
 extension TerminalWindowModel {
     /// 是哪台主机的 Code 窗口；终端窗口为 nil。
     var codeHost: CodeWindowHost? {
@@ -87,11 +87,15 @@ extension TerminalWindowModel {
 
     // MARK: ⌘W
 
-    /// Code 窗口的 ⌘W：焦点在旁边的文件格上时关那一格；否则关窗口（`closeWindow` 走 `performClose`）。
+    /// Code 窗口的 ⌘W：焦点在右侧面板里时只关标签（「会话」关不掉，什么也不做）；在旁边的文件格上时关那一格；否则关窗口
+    ///（`closeWindow` 走 `performClose`）。
     func handleCodeCloseShortcut(window: NSWindow?, closeWindow: @escaping () -> Void) {
+        if let code, let scope = code.panelScope, let item = code.shownPanelItem, code.panel.isFocused() {
+            if item.isClosable { (codeKind == .local ? codePaneID.map { local.panelFileHost(for: code, codePane: $0) } : nil).close(item, in: code, scope: scope) }
+            return
+        }
         switch codeKind {
         case .local:
-            if let file = local.panelFile(focusedOnly: true) { return local.closePanelFile(file.buffer, in: file.code) }
             if let active = local.active, active.fileBuffer != nil { return local.requestClose(active.id, window: window) }
         case .ssh:
             if let active = ssh.terminalTabs.activePane, active.payload.fileBuffer != nil {

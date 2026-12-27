@@ -32,6 +32,8 @@ nonisolated struct AgentRun: Equatable, Sendable, Identifiable {
     /// 内部的步骤，可能只有最近的一段。Codex 没有。
     var steps: [AgentTranscriptItem] = []
     var failedSteps = 0
+    /// 结束时它自己说的一句（退出码、结果）。
+    var summary = ""
     /// 等的是哪张审批卡（`AgentdSessionFeed.Slot.approval`），点一下跳过去。
     var approvalSlot: String?
 

@@ -36,7 +36,7 @@ Code 不再把会话跑在终端里，也没有退路和开关：跑不了的写
 |---|---|---|
 | Claude Code | `get_settings` 里的 `applied`：托管、项目、用户设置和环境变量的先后由它自己算 | 每轮开始再问一次；回答里写的模型为准，中途自己换了也看得到 |
 | Codex | `config/read`（带目录）、`model/list`；续接的用 `thread/read` | `thread/start`、`thread/resume` 的答复，`thread/settings/updated`、`model/rerouted` |
-| Antigravity | 没有不开会话的问法：开一个空会话看一次，记到它更新为止。ACP 不看它的 `settings.json` | 会话的 `configOptions` |
+| Antigravity | 没有不开会话的问法：开一个空会话看一次，记到它更新为止。用 `--gemini-dir` 把这个会话放进临时目录，看完删掉，不进用户的历史。ACP 不看它的 `settings.json` | 会话的 `configOptions` |
 
 - 只取模型和强度两项。`agentd` 记着答案，设置文件变了、过了两分钟才再问，所以切换会话、回到 App、一轮结束都可以问一遍。
 - 没选 = `options.model` 为 nil，显示不会把它变成固定的选择。设置改了，没选过的会话下一轮就跟着变（`followSettings`）；菜单第一项「跟随 CLI 设置（…）」取消选择。
@@ -45,6 +45,7 @@ Code 不再把会话跑在终端里，也没有退路和开关：跑不了的写
 - 问不到写「未取得模型」，点开能自己选：`agentd` 是旧的、SSH 主机还没连上、编码工具没登录或太旧（Claude Code 没有 `get_settings`）、bot 还没选目录。
 - 换模型、换强度不重开 Claude 的进程（`set_model`、`apply_flag_settings`）：重开会把后台的活一起停掉。
   「完全访问」可能被组织关掉，Claude Code 每次都拒绝；后台有活时照它原来的方式继续问，不为了换过去重开。
+- 选了「完全访问」、Auto 而 Claude Code 没照做：按钮写实际的那种（`effectiveApproval`），菜单里说是它的设置或组织关掉的。用户选的照旧存着，不替他改设置。
 
 ### 先用哪种审批方式
 
@@ -114,11 +115,16 @@ Claude Code 的计划卡下面能写要改哪里，随拒绝一起交过去（`f
 
 ### 右侧面板与会话总览
 
-会话、bot、记录的顶栏右上角有个开关，打开右侧面板（2026-12-27 用户选的样式）。面板同一时间只有一块，标签是「会话」「过程」（只有 bot）「文件」（只有本机窗口）。
-规则在 `CodePanelModel`、`CodePanelLayout`，界面在 `CodePanel.swift`：
+会话、bot、记录的顶栏右上角有个开关，打开右侧面板（2026-12-27 用户选的样式，同日改成标签页）。最前面固定是「会话」；bot 先带着「过程」；打开的任务、子代理、别的会话、文件各占一个标签。
+标签怎么开关在 `CodePanelTabs.swift`，存取和宽度在 `CodePanelModel`，怎么认、怎么打开在 `CodeTabModel+Panel.swift`，界面在 `CodePanel*.swift`：
 
+- **在旁边打开**：点过程里、任务条里的子代理和任务，点「会话」里的任务，都开在右边，中间不动（`openBeside`）。左侧栏里点任务，中间切到派它的会话或 bot（`showTask`）。点别的主会话是换正在做的事，换中间；右键能开在右边。右边能「在中间打开」。
+- 右边的会话和中间的是同一个 `AgentdSession`：草稿、审批是一份，两边各点一下只交一次。没跑着的看记录，说一句就接上。
+- 子代理没有输入框，等它批准的卡在下面。Claude Code 的看完整记录；Codex 的子代理、后台命令拿不到内部步骤，只写已有的状态和输出。
 - 对话至少留 380；放不下最窄的面板（280）时浮在对话上面，Esc、点外面收起，对话和输入框不动。浮层的开关不记，窗口一窄不会自己盖上来。
-- 开没开、各个标签多宽只存本机。会话打开的文件归它自己（`CodePanelFiles`），换会话时跟着换；改过没存的不会被顶掉。
+- 标签按机器加项目（或 bot）分开存在本机（`CodePanelArchive`），换过去、重开都还在。会话按「工具:会话 ID」、任务按任务编号认；连上了、列表读完了还找不到的安静去掉。文件重开后用到才读，关标签时先存。
+- **没选中的不画**，只留 `CodePanelItemState`：滚到哪、展开了哪些、读着的记录。新加一种标签时也要这样，`CodePanelTests` 量着开 10 个和开 1 个的开销。
+- ⌃Tab、⌃⇧Tab 切换；焦点在面板里时 ⌘W 只关标签，「会话」关不掉，也不关窗口。
 
 「会话」列同一个项目的会话和它们派出的任务；看着 bot 或它派出的任务时列这个 bot 派出的（`AgentOverviewScope`）。手机上是同一份列表（`MobileAgentOverviewButton`）。
 

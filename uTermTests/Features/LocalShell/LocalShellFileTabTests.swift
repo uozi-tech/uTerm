@@ -198,57 +198,69 @@ final class LocalShellFileTabTests: XCTestCase {
         model.codeTabShowsSession(code, codePane: codeID)
     }
 
-    private func panelFiles(_ code: CodeTabModel) -> [String] { code.panel.files.list(of: code.displayedSessionID).map(\.remotePath) }
+    private func panelFiles(_ code: CodeTabModel) -> [String] { code.panelScope.map { code.panel.stack(in: $0).items.filter { $0.kind == .file }.map(\.ref) } ?? [] }
+    private func panelBuffer(_ code: CodeTabModel, _ path: String) -> FileBuffer? { code.panelScope.flatMap { code.panel.files.buffer(at: path, in: $0) } }
 
-    /// Code 里打开的文件在右侧面板的「文件」标签里，跟着会话走。
-    func testCodeShowsOnlyTheFilesTheDisplayedSessionOpened() async throws {
+    /// Code 里打开的文件在右侧面板里各占一个标签，同一个项目的会话看到的是同一排。
+    func testCodeOpensEachFileInItsOwnPanelTab() async throws {
         let model = makeModel()
         let (codeID, code, first, second) = try codeTabWithTwoSessions(model)
         await model.openFile("/Users/me/repo/plan.md", besidePane: codeID)
         XCTAssertEqual(panelFiles(code), ["/Users/me/repo/plan.md"])
-        XCTAssertTrue(code.panel.isShown)
-        XCTAssertEqual(code.panel.tab, .files, "切到「文件」")
+        XCTAssertEqual(code.shownPanelItem, .file("/Users/me/repo/plan.md"), "打开并切过去")
         XCTAssertEqual(model.tabs.activeTab?.groups.groupCount, 1, "不另分一格")
-        let plan = try XCTUnwrap(code.panel.files.current(of: first))
+        let plan = try XCTUnwrap(panelBuffer(code, "/Users/me/repo/plan.md"))
         XCTAssertEqual(model.activeFileBufferID, plan.id, "⌘S 存它")
-        XCTAssertNil(model.panelFile(focusedOnly: true), "焦点不在文件里：⌘W 不关它")
 
-        show(second, in: code, codeID: codeID, model: model)
-        XCTAssertEqual(panelFiles(code), [], "换到另一个会话：前一个会话开的收起来")
-        XCTAssertTrue(model.filePreviewModel.owns(plan.id), "收起不是关掉：文档还在")
         await model.openFile("/Users/me/repo/next.md", besidePane: codeID)
-        XCTAssertEqual(panelFiles(code), ["/Users/me/repo/next.md"], "不顶替前一个会话的")
-
-        show(first, in: code, codeID: codeID, model: model)
-        XCTAssertEqual(panelFiles(code), ["/Users/me/repo/plan.md"])
-        XCTAssertEqual(code.panel.files.current(of: first)?.id, plan.id, "原样还在，不重开")
+        XCTAssertEqual(panelFiles(code), ["/Users/me/repo/plan.md", "/Users/me/repo/next.md"])
+        show(second, in: code, codeID: codeID, model: model)
+        XCTAssertEqual(panelFiles(code), ["/Users/me/repo/plan.md", "/Users/me/repo/next.md"], "同一个项目的另一个会话：标签还在")
 
         try await mock.write("/Users/me/repo/plan.md", data: Data("# Plan v2".utf8))
         await model.openFile("/Users/me/repo/plan.md", besidePane: codeID)
-        XCTAssertEqual(code.panel.files.current(of: first)?.text, "# Plan v2", "再开一次：重读")
+        XCTAssertEqual(panelFiles(code).count, 2, "再开一次切过去，不重复开")
+        XCTAssertEqual(code.shownPanelItem?.ref, "/Users/me/repo/plan.md")
+        XCTAssertEqual(panelBuffer(code, "/Users/me/repo/plan.md")?.text, "# Plan v2", "重读")
 
-        await model.openFile("/Users/me/repo/next.md", besidePane: codeID)
-        XCTAssertEqual(panelFiles(code), ["/Users/me/repo/next.md"], "只是看看的就地顶掉")
+        // 会话结束，它开的文件还在；关掉标签才放掉。
+        code.endChat(first)
+        model.codeTabShowsSession(code, codePane: codeID)
+        XCTAssertTrue(model.filePreviewModel.owns(plan.id))
+        model.closePanelFile(plan, in: code)
+        XCTAssertEqual(panelFiles(code), ["/Users/me/repo/next.md"])
         XCTAssertFalse(model.filePreviewModel.owns(plan.id))
-        model.closePanelFile(try XCTUnwrap(code.panel.files.current(of: first)), in: code)
-        XCTAssertEqual(panelFiles(code), [])
+        let next = try XCTUnwrap(panelBuffer(code, "/Users/me/repo/next.md"))
+        model.close(codeID)
+        XCTAssertFalse(model.filePreviewModel.owns(next.id), "Code 关掉：都放掉")
     }
 
-    func testEditedFilesInThePanelAreKept() async throws {
+    func testEditedFilesInThePanelAreSavedWhenTheirTabCloses() async throws {
         let model = makeModel()
         model.filePreviewModel.autosaveDelay = .seconds(60)
-        let (codeID, code, first, _) = try codeTabWithTwoSessions(model)
+        let (codeID, code, _, _) = try codeTabWithTwoSessions(model)
         await model.openFile("/Users/me/repo/plan.md", besidePane: codeID)
-        let plan = try XCTUnwrap(code.panel.files.current(of: first))
-        plan.applyEdit("# 改过")
         await model.openFile("/Users/me/repo/next.md", besidePane: codeID)
-        XCTAssertEqual(panelFiles(code), ["/Users/me/repo/plan.md", "/Users/me/repo/next.md"], "改过没存的不顶掉")
-        XCTAssertEqual(code.panel.files.current(of: first)?.remotePath, "/Users/me/repo/next.md")
-        code.panel.files.select(plan.id, owner: first)
-        model.closePanelFile(plan, in: code)
+        let plan = try XCTUnwrap(panelBuffer(code, "/Users/me/repo/plan.md"))
+        plan.applyEdit("# 改过")
+        let scope = try XCTUnwrap(code.panelScope)
+        Optional(model.panelFileHost(for: code, codePane: codeID)).close(.file("/Users/me/repo/plan.md"), in: code, scope: scope)
         try await waitUntil("存完并关掉") { self.panelFiles(code) == ["/Users/me/repo/next.md"] }
         let written = String(decoding: try await mock.read("/Users/me/repo/plan.md"), as: UTF8.self)
         XCTAssertEqual(written, "# 改过")
+    }
+
+    /// 重开之后：文件用到时才读，没有了的说一声没有。
+    func testPanelFilesAreReadAgainAfterARelaunch() async throws {
+        let model = makeModel()
+        let (_, code, _, _) = try codeTabWithTwoSessions(model)
+        let scope = try XCTUnwrap(code.panelScope)
+        code.panel.open(.file("/Users/me/repo/plan.md"), in: scope)
+        let found = await model.restorePanelFile("/Users/me/repo/plan.md", scope: scope, in: code)
+        XCTAssertTrue(found)
+        XCTAssertNotNil(panelBuffer(code, "/Users/me/repo/plan.md"))
+        let missing = await model.restorePanelFile("/Users/me/repo/gone.md", scope: scope, in: code)
+        XCTAssertFalse(missing)
     }
 
     func testSplitShellsEachKeepTheirOwnPreview() async throws {
@@ -266,22 +278,5 @@ final class LocalShellFileTabTests: XCTestCase {
         await model.openFile("/Users/me/repo/third.md", besidePane: left)
         XCTAssertEqual(Set(visibleFiles(model)), ["/Users/me/repo/third.md", "/Users/me/repo/next.md"],
                        "顶替的是自己临时打开的那一格")
-    }
-
-    func testFilesOfAnEndedSessionAreReleased() async throws {
-        let model = makeModel()
-        let (codeID, code, first, second) = try codeTabWithTwoSessions(model)
-        await model.openFile("/Users/me/repo/plan.md", besidePane: codeID)
-        let buffer = try XCTUnwrap(code.panel.files.current(of: first))
-        show(second, in: code, codeID: codeID, model: model)
-
-        code.endChat(first)
-        model.codeTabShowsSession(code, codePane: codeID)
-        XCTAssertFalse(model.filePreviewModel.owns(buffer.id), "会话没了：它开的文件放掉")
-
-        await model.openFile("/Users/me/repo/next.md", besidePane: codeID)
-        let next = try XCTUnwrap(code.panel.files.current(of: second))
-        model.close(codeID)
-        XCTAssertFalse(model.filePreviewModel.owns(next.id), "Code 关掉：都放掉")
     }
 }

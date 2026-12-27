@@ -56,6 +56,8 @@ final class DefaultsKeyTests: XCTestCase {
         (DefaultsKey.codePanelSessionsWidth, "codePanel.width.sessions"),
         (DefaultsKey.codePanelProcessWidth, "codePanel.width.process"),
         (DefaultsKey.codePanelFilesWidth, "codePanel.width.files"),
+        (DefaultsKey.codePanelChatWidth, "codePanel.width.chat"),
+        (DefaultsKey.codePanelTabs, "codePanel.tabs"),
         (DefaultsKey.agentHistoryPinnedSessions, "agentHistory.pinnedSessions"),
         (DefaultsKey.agentHistoryPinnedSessionsModified, "agentHistory.pinnedSessionsModified"),
         (DefaultsKey.terminalKeyBarPhrases, "terminalKeyBar.phrases"),

@@ -31,7 +31,7 @@ struct AgentTurnMenus: View {
             menus(shown, modelWidth: 96, approvalWidth: 0)
             menus(shown, modelWidth: 56, approvalWidth: 0)
         }
-        .task(id: Refresh(query: place.query(options), canAsk: code.canAskModel, isActive: scenePhase == .active, isBusy: isBusy)) {
+        .task(id: Refresh(query: place.query(options), approval: place.approvalQuery(options), canAsk: code.canAskModel, isActive: scenePhase == .active, isBusy: isBusy)) {
             await code.askModel(options, at: place)
         }
     }
@@ -39,6 +39,7 @@ struct AgentTurnMenus: View {
     /// 哪样变了要再问一遍：换了会话、选了别的、连上了、回到 App（设置可能改过）、一轮结束。
     private struct Refresh: Equatable {
         var query: AgentModelQuery
+        var approval: AgentModelQuery?
         var canAsk, isActive, isBusy: Bool
     }
 
@@ -73,32 +74,35 @@ struct AgentTurnMenus: View {
         UDDropdown(anchor: .leading) { open in
             UDComposerGhostLabel(open: open) {
                 HStack(spacing: 5) {
-                    if originalApproval != nil { Circle().fill(UD.warning).frame(width: 6, height: 6) }
+                    if originalApproval != nil || refused != nil { Circle().fill(UD.warning).frame(width: 6, height: 6) }
                     Group {
                         if width == 0 { Image(systemName: "checkmark.shield").font(.system(size: 12)) } else {
                             Text(approvalName).lineLimit(1).frame(maxWidth: width)
                         }
                     }
-                    .foregroundStyle(options.isPlanning ? UD.accentInk : options.approvalMode == .fullAccess ? UD.warning : UD.text2)
+                    .foregroundStyle(options.isPlanning ? UD.accentInk : (refused ?? options.approvalMode) == .fullAccess ? UD.warning : UD.text2)
                 }
             }
         } content: {
             VStack(alignment: .leading, spacing: 4) {
-                AgentApprovalNote(original: originalApproval, isBusy: isBusy) { choose($0) }
+                AgentApprovalNote(original: originalApproval, isBusy: isBusy, refusal: refusal) { choose($0) }
                 UDMenu(width: AgentApprovalNote.width, items: tool.approvalModes.map { item in
                     UDMenuItem(key: item.rawValue, label: AgentSessionText.menuTitle(item), active: options.approvalMode == item) { choose(item) }
                 } + planItems)
             }
         }
         .fixedSize()
-        .help(options.isPlanning ? AgentSessionText.planModeHint : originalApproval.map(AgentSessionText.approvalChanged)
+        .help(options.isPlanning ? AgentSessionText.planModeHint : originalApproval.map(AgentSessionText.approvalChanged) ?? refusal
             ?? (width == 0 ? AgentSessionText.menuTitle(options.approvalMode) : String(localized: "审批方式", comment: "Code 会话输入框：哪些操作要先问")))
         .accessibilityLabel(Text("审批方式", comment: "Code 会话输入框：哪些操作要先问"))
-        .accessibilityValue(Text(verbatim: [AgentSessionText.name(options.approvalMode), originalApproval.map(AgentSessionText.approvalChanged)]
+        .accessibilityValue(Text(verbatim: [approvalName, originalApproval.map(AgentSessionText.approvalChanged), refusal]
             .compactMap { $0 }.joined(separator: " ")))
     }
 
-    private var approvalName: String { options.isPlanning ? AgentSessionText.planMode : AgentSessionText.name(options.approvalMode) }
+    /// 编码工具没照选的做：实际是哪种。
+    private var refused: AgentdApprovalMode? { code.effectiveApproval(options, at: place) }
+    private var refusal: String? { refused.map { AgentSessionText.approvalRefused(options.approvalMode, runs: $0, tool: tool) } }
+    private var approvalName: String { options.isPlanning ? AgentSessionText.planMode : AgentSessionText.name(refused ?? options.approvalMode) }
 
     private func choose(_ mode: AgentdApprovalMode) {
         options.approvalMode = mode
@@ -183,11 +187,13 @@ struct AgentApprovalNote: View {
 
     let original: AgentdApprovalMode?
     let isBusy: Bool
+    /// 选的那种没生效的原因。
+    var refusal: String?
     let onChoose: (AgentdApprovalMode) -> Void
     @Environment(\.udMenuDismiss) private var dismiss
 
     var body: some View {
-        if original != nil || isBusy {
+        if original != nil || isBusy || refusal != nil {
             VStack(alignment: .leading, spacing: 8) {
                 if let original {
                     Text(AgentSessionText.approvalChanged(original)).foregroundStyle(UD.text)
@@ -196,6 +202,7 @@ struct AgentApprovalNote: View {
                         button(AgentSessionText.keepAsking, .ask)
                     }
                 }
+                if let refusal { Text(refusal).foregroundStyle(UD.text) }
                 if isBusy { Text(AgentSessionText.fromNextTurn).foregroundStyle(UD.text3) }
             }
             .font(.system(size: 11.5))

@@ -8,12 +8,15 @@ nonisolated struct AgentModelQuery: Hashable, Sendable {
     var effort: String?
     /// 接着哪个会话聊、又没说跟着设置走：编码工具沿用那个会话自己的模型。
     var sessionID: String?
+    /// 问这种审批方式实际会变成哪种。
+    var approval: AgentdApprovalMode?
 
     var parameters: [String: Any] {
         var parameters = ["provider": tool.rawValue, "directory": directory]
         parameters["model"] = model
         parameters["reasoningEffort"] = effort
         parameters["nativeSessionId"] = sessionID
+        parameters["approvalMode"] = approval?.rawValue
         return parameters
     }
 }
@@ -36,6 +39,19 @@ nonisolated struct AgentModelPlace: Equatable, Sendable {
 
     func query(_ options: AgentdTurnOptions) -> AgentModelQuery {
         AgentModelQuery(tool: tool, directory: directory, model: options.model, effort: options.effort, sessionID: options.model == nil ? keptSession : nil)
+    }
+
+    /// 会被编码工具的设置、组织关掉的那两种才问，别的说到做到。
+    func approvalQuery(_ options: AgentdTurnOptions) -> AgentModelQuery? {
+        guard tool == .claude, !options.isPlanning, options.approvalMode == .fullAccess || options.approvalMode == .ai else { return nil }
+        return AgentModelQuery(tool: tool, directory: directory, approval: options.approvalMode)
+    }
+
+    /// 选了 `options.approvalMode`，实际是另一种；一样、还不知道为 nil。跑起来之后以它报的为准。
+    func effectiveApproval(_ options: AgentdTurnOptions, answers: [AgentModelQuery: AgentModelAnswer]) -> AgentdApprovalMode? {
+        guard let query = approvalQuery(options) else { return nil }
+        let reported = inUse.flatMap { $0.askedApproval == options.approvalMode.rawValue ? $0.approval : nil } ?? answers[query]?.model?.approval
+        return reported.flatMap(AgentdApprovalMode.init(rawValue:)).flatMap { $0 == options.approvalMode ? nil : $0 }
     }
 
     /// 什么都不选会用的。

@@ -85,6 +85,13 @@ extension UICatalog {
             UICatalogEntry("Code 窗口/本机_面板_会话", source: panel, symbol: "CodePanelContainer", size: CGSize(width: 1240, height: 800), live: true) { stage in
                 try await localCodeTabRender(stage, .init(panel: .sessions, chat: .tasks))
             },
+            // 右侧开着一个派出的任务：和普通会话一样能用，中间的主会话不动；子代理没有输入框，等它批准的卡在下面。
+            UICatalogEntry("Code 窗口/本机_面板_任务", source: panel, symbol: "CodePanelChatPage", size: CGSize(width: 1360, height: 800), live: true) { stage in
+                try await localCodeTabRender(stage, .init(panel: .task, chat: .tasks))
+            },
+            UICatalogEntry("Code 窗口/本机_面板_子代理", source: panel, symbol: "CodePanelAgentPage", size: CGSize(width: 1240, height: 800), live: true) { stage in
+                try await localCodeTabRender(stage, .init(panel: .agent, chat: .working))
+            },
             UICatalogEntry("Code 窗口/本机_面板_浮层", source: panel, symbol: "CodePanelContainer", size: CGSize(width: 860, height: 720)) { stage in
                 // 对话是 Metal 画的，截图时最后贴上去，会盖住浮层：右边用一个空会话。
                 try await localCodeTabRender(stage, .init(panel: .sessions, startsBlank: true, chat: .tasks))
@@ -213,7 +220,7 @@ extension UICatalog {
 
     struct CodeTabSetup {
         /// 右侧面板打开着哪个标签。
-        var panel: CodePanelModel.Tab?
+        var panel: PanelStage?
         /// 右边是一个还没说话的新会话。
         var startsBlank = false
         /// 「文件」标签里开着这个（路径 → 内容）。
@@ -233,6 +240,12 @@ extension UICatalog {
         var showsConsole: UUID?
         /// 会话经 `agentd` 跑，执行程序是假的。
         var chat = ChatStage.offered
+    }
+
+    enum PanelStage {
+        case sessions
+        /// 派出的任务，和另外几个标签；`agent`：看着一个子代理。
+        case task, agent
     }
 
     enum ChatStage {
@@ -424,7 +437,19 @@ extension UICatalog {
             await model.openFile(file.path, besidePane: codeID)
         }
         if setup.startsBlank { code.startChat(tool: .claude, in: UICatalogCodeMode.localShop) }
-        if let tab = setup.panel { code.panel.catalogOpen(tab) }
+        if let stage = setup.panel, let scope = { code.bots = consoles.bots; return code.panelScope }() {
+            if stage != .sessions {
+                for path in ["internal/db/pool.go", "docs/plan.md"] { code.panel.select(.file("/Users/demo/code/shop-api/" + path), in: scope) }
+                for chat in code.chats where chat.task != nil { code.panel.select(code.panelItem(of: chat), in: scope) }
+            }
+            let main = code.chats.first { $0.task == nil }, task = code.chats.first { $0.task != nil && !$0.approvals.isEmpty } ?? code.chats.first { $0.task != nil }
+            let item: CodePanelItem? = switch stage {
+            case .sessions: .sessions
+            case .task: task.map(code.panelItem(of:))
+            case .agent: main.map { CodePanelItem(kind: .agent, ref: "g1", session: code.panelRef(of: $0), name: "给证书签发加测试") }
+            }
+            if let item { code.panel.catalogOpen(item, in: scope) }
+        }
         let view = s.wrap(CodeWindowView(windowID: CodeWindowID(host: .local), catalogModel: window))
         return UICatalogRender(view, cleanup: {
             AgentHistoryPinDragModel.catalogPreset = nil

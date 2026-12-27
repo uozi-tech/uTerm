@@ -82,6 +82,9 @@ nonisolated enum DefaultsKey {
     static let codePanelSessionsWidth = "codePanel.width.sessions"
     static let codePanelProcessWidth = "codePanel.width.process"
     static let codePanelFilesWidth = "codePanel.width.files"
+    static let codePanelChatWidth = "codePanel.width.chat"
+    /// macOS：每个项目、bot 在右侧面板里开着哪些标签（`CodePanelArchive`，JSON）。只存本机。
+    static let codePanelTabs = "codePanel.tabs"
     /// Code 标签页新开会话上一次用的编码工具（`AgentHistoryTool` 的原始值）。只存本机，不进同步。
     static let codeNewSessionTool = "code.newSessionTool"
     /// macOS：在 Code 里经 `agentd` 跑过的会话 ID（`AgentChatLedger`）。只存本机，不存标题与内容。

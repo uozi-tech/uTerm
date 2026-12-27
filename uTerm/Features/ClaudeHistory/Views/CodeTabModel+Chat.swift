@@ -152,6 +152,8 @@ extension CodeTabModel {
         agentd?.shownModel(options, at: place) ?? AgentModelShown(options, at: place, models: [], answers: [place.query(options): .unavailable])
     }
 
+    func effectiveApproval(_ options: AgentdTurnOptions, at place: AgentModelPlace) -> AgentdApprovalMode? { agentd?.effectiveApproval(options, at: place) }
+
     func askModel(_ options: AgentdTurnOptions, at place: AgentModelPlace, connects: Bool = false) async {
         await agentd?.askModel(options, at: place, connects: connects)
     }

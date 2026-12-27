@@ -67,7 +67,9 @@ final class CodeTabModel {
     /// 列表默认宽度（独立历史窗口是 300）。
     nonisolated static let defaultSidebarWidth = 280.0
     /// 右侧面板：会话总览、bot 的过程、打开的文件。
-    @ObservationIgnored private(set) lazy var panel = CodePanelModel(defaults: chatHost?.defaults ?? .standard)
+    @ObservationIgnored private(set) lazy var panel = CodePanelModel(defaults: chatHost?.defaults ?? .standard, place: chatHost?.place ?? "local")
+    /// 本机 Code 标签页的 bot；别处为 nil（视图给）。
+    @ObservationIgnored var bots: CodeTabBots?
     @ObservationIgnored private var revealGeneration = 0
     @ObservationIgnored private var isClosed = false
 

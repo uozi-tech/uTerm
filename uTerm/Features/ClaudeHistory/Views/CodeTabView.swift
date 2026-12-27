@@ -127,7 +127,10 @@ private struct CodeTabBrowser: View {
             Text(code.notice ?? "")
         }
         .confirmsSessionUse(code.usePrompt)
-        .onChange(of: bots != nil, initial: true) { _, has in code.allowsBots = has }
+        .onChange(of: bots != nil, initial: true) { _, has in
+            code.allowsBots = has
+            code.bots = bots
+        }
         .sheet(item: Bindable(code).botEditor) { profile in
             if let bots {
                 BotEditor(profile: profile, isNew: bots.store.profile(profile.id) == nil, code: code) { saved in
@@ -163,7 +166,7 @@ private struct CodeTabBrowser: View {
             newSession: AgentHistoryNewSession(present: { code.showNewSessionPage() }),
             reveal: code.reveal,
             running: AgentHistoryRunning(rows: { code.topLevelChats.map { chatRow($0) } }, onSelect: { id in
-                code.selectChat(id)
+                if let chat = code.chat(id), chat.task != nil { code.showTask(chat) } else { code.selectChat(id) }
                 code.sidebarOverlayShown = false
             }, actions: AgentHistoryRunActions(end: { TerminalCloseGuard.requestEndChat($0, in: code) }), children: { taskRows }),
             onCollapse: onCollapse,
@@ -182,7 +185,7 @@ private struct CodeTabBrowser: View {
             id: chat.id, title: code.title(of: chat), tool: chat.tool,
             // 任务按派活时的目录归到项目里，不按 worktree 的位置。
             directory: chat.task?.directory ?? chat.directory,
-            isSelected: code.selectedChatID == chat.id, path: chat.task == nil ? code.record(of: chat)?.path : nil,
+            isSelected: code.selectedChatID == chat.id || chat.task != nil && code.isShownBeside(chat), path: chat.task == nil ? code.record(of: chat)?.path : nil,
             status: AgentHistoryRunStatus { chat.runStatus }, task: chat.task)
     }
 

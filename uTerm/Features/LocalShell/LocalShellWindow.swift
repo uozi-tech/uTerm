@@ -432,6 +432,7 @@ final class LocalShellWindowModel {
                                     LocalShellWorkspaces.shared.list(open: LocalShellWindowRouter.shared.openDirectories)
                                 })
         code.chatHost = .live
+        code.bots = .live
         code.openTerminal = { [weak self] directory in _ = self?.registrar?.registry.openLocalShell?(directory, .local) }
         let pane = LocalShellPane(id: id, ordinal: 0, codeTab: code)
         return UPaneTab(id: pane.id, payload: pane)
@@ -499,8 +500,8 @@ final class LocalShellWindowModel {
             tab.payload.codeTab.map { (tab, $0) }
         }
         // Code 里的会话打开的在右侧面板的「文件」标签里，不另分一格。
-        if let host, host.tab.id == paneID, let owner = host.code.displayedSessionID {
-            return await openInPanel(path, owner: owner, code: host.code, provider: provider)
+        if let host, host.tab.id == paneID, let scope = host.code.panelScope {
+            return await openInPanel(path, scope: scope, code: host.code, provider: provider)
         }
         let owner = paneID.flatMap { id in host?.tab.id == id ? host?.code.displayedSessionID : id }
         let anchor = host?.tab.id ?? paneID
@@ -532,28 +533,57 @@ final class LocalShellWindowModel {
         restoreFocus(to: anchor)
     }
 
-    private func openInPanel(_ path: String, owner: UUID, code: CodeTabModel, provider: any SFTPProviding) async {
-        let files = code.panel.files
-        if let open = files.buffer(at: path, of: owner) {
-            files.select(open.id, owner: owner)
-            code.panel.open(.files)
+    private func openInPanel(_ path: String, scope: AgentOverviewScope, code: CodeTabModel, provider: any SFTPProviding) async {
+        let item = CodePanelItem.file(path)
+        if let open = code.panel.files.buffer(at: path, in: scope) {
+            code.panel.open(item, in: scope)
             return await filePreviewModel.reloadDetached(open)
         }
         let buffer = await filePreviewModel.openDetached(path: path, provider: provider)
-        if let replaced = files.add(buffer, owner: owner) { filePreviewModel.releaseDetached(replaced.id) }
-        // 读的这一会儿里换了会话：记在它名下，不打断现在看的。
-        if code.displayedSessionID == owner { code.panel.open(.files) }
+        code.panel.files.add(buffer, in: scope)
+        // 读的这一会儿里换了项目：开在它名下，不打断现在看的。
+        if code.panelScope?.id == scope.id { code.panel.open(item, in: scope) } else { code.panel.select(item, in: scope) }
+    }
+
+    /// 重开之后第一次看到这个标签：读回来。没有这个文件了为 false。
+    func restorePanelFile(_ path: String, scope: AgentOverviewScope, in code: CodeTabModel) async -> Bool {
+        let provider = fileProvider()
+        guard let stat = try? await provider.stat(path), TerminalLinkTarget.isOpenableFile(stat) else { return false }
+        if code.panel.files.buffer(at: path, in: scope) == nil {
+            code.panel.files.add(await filePreviewModel.openDetached(path: path, provider: provider), in: scope)
+        }
+        return true
+    }
+
+    /// 「＋ › 文件…」。
+    private func choosePanelFile(in code: CodeTabModel, codePane: UUID) {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = false
+        panel.showsHiddenFiles = true
+        if case .project(.directory(let path)) = code.panelScope { panel.directoryURL = URL(fileURLWithPath: path) }
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        Task { await openFile(url.path, besidePane: codePane) }
+    }
+
+    func panelFileHost(for code: CodeTabModel, codePane: UUID) -> CodePanelFileHost {
+        CodePanelFileHost(content: { [filePreviewModel] buffer in
+            AnyView(PreviewBufferBody(buffer: buffer, onLoadMarkdownImage: { source, buffer in
+                try await filePreviewModel.loadMarkdownImage(source: source, referencedBy: buffer)
+            }))
+        }, close: { [weak self] in self?.closePanelFile($0, in: code) },
+        choose: { [weak self] in self?.choosePanelFile(in: code, codePane: codePane) },
+        restore: { [weak self] in await self?.restorePanelFile($0, scope: $1, in: code) ?? false })
     }
 
     func closePanelFile(_ buffer: FileBuffer, in code: CodeTabModel) {
         filePreviewModel.closeAfterSaving(buffer) { [weak self] in
-            code.panel.files.remove(buffer.id)
+            code.panel.forgetFile(buffer)
             self?.filePreviewModel.releaseDetached(buffer.id)
         }
     }
 
-    /// 会话没了、Code 关掉了：它在面板里开的文件存好放掉。
-    private func releasePanelFiles(of code: CodeTabModel, where isGone: (UUID) -> Bool) {
+    /// bot 删了、Code 关掉了：面板里开的文件存好放掉。
+    private func releasePanelFiles(of code: CodeTabModel, where isGone: (_ scope: String) -> Bool = { _ in true }) {
         for buffer in code.panel.files.removeAll(where: isGone) {
             filePreviewModel.closeAfterSaving(buffer) { [weak self] in self?.filePreviewModel.releaseDetached(buffer.id) }
         }
@@ -584,7 +614,9 @@ final class LocalShellWindowModel {
 
     private func showFilePanes(of session: UUID?, in code: CodeTabModel, codePane: UUID) {
         let bots = CodeTabBots.live.store
-        releasePanelFiles(of: code) { !code.hasSession($0) && bots.profile($0) == nil }
+        releasePanelFiles(of: code) { scope in
+            scope.hasPrefix("bot:") && UUID(uuidString: String(scope.dropFirst(4))).map { bots.profile($0) == nil } ?? true
+        }
         let released = filePaneOwners.show(session, isAlive: { code.hasSession($0) || bots.profile($0) != nil },
                                            codePane: codePane, in: tabs)
         releaseFilePanes(released, savingFirst: true)
@@ -603,12 +635,12 @@ final class LocalShellWindowModel {
     }
 
     /// 活动组前台的文件标签的文档（⌘S 没带文档 id 时存它）。
-    var activeFileBufferID: UUID? { active?.fileBuffer?.id ?? panelFile(focusedOnly: false)?.buffer.id }
+    var activeFileBufferID: UUID? { active?.fileBuffer?.id ?? panelFile?.buffer.id }
 
     /// Code 右侧面板里正显示着的文件。
-    func panelFile(focusedOnly: Bool) -> (buffer: FileBuffer, code: CodeTabModel)? {
-        guard let code = active?.codeTab, code.panel.isShown, code.panel.tab == .files, !focusedOnly || code.panel.files.isFocused(),
-              let buffer = code.panel.files.current(of: code.displayedSessionID) else { return nil }
+    var panelFile: (buffer: FileBuffer, code: CodeTabModel)? {
+        guard let code = active?.codeTab, let scope = code.panelScope, let item = code.shownPanelItem, item.kind == .file,
+              let buffer = code.panel.files.buffer(at: item.ref, in: scope) else { return nil }
         return (buffer, code)
     }
 
@@ -803,11 +835,7 @@ struct LocalShellTerminalArea: View {
             bots: .live)
         // bot 的聊天里点的 Markdown、图片（附件、消息里的路径）开在右侧面板（`ConsoleFileOpening`）。
         .environment(\.consoleOpenFile, ConsoleFileOpener { path in Task { await model.openFile(path, besidePane: tabID) } })
-        .environment(\.codePanelFileHost, CodePanelFileHost(content: { buffer in
-            AnyView(PreviewBufferBody(buffer: buffer, onLoadMarkdownImage: { source, buffer in
-                try await model.filePreviewModel.loadMarkdownImage(source: source, referencedBy: buffer)
-            }))
-        }, close: { model.closePanelFile($0, in: code) }))
+        .environment(\.codePanelFileHost, model.panelFileHost(for: code, codePane: tabID))
         // 旁边开着的文件跟着右边显示的会话换，不跨会话。
         .onChange(of: code.displayedSessionID, initial: true) { _, _ in
             model.codeTabShowsSession(code, codePane: tabID)

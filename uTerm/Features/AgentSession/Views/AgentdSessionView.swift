@@ -10,11 +10,18 @@ struct AgentdSessionView: View {
     let code: CodeTabModel
     /// 只看过程：没有顶栏和输入框（bot 右侧）。
     var isReadOnly = false
+    /// 开在右侧面板里：顶栏换成返回和「在中间打开」，滚到哪、展开了哪些由面板留着。
+    var panel: Panel?
     let onEnd: () -> Void
 
+    struct Panel {
+        let state: CodePanelItemState
+        let onBack: () -> Void
+        let onCenter: () -> Void
+    }
+
     @Environment(\.controlActiveState) private var controlActiveState
-    @State private var control = AgentTranscriptMetalControl()
-    @State private var record = AgentRunRecord()
+    @State private var ownControl = AgentTranscriptMetalControl()
     @State private var feeds = ChatFeedCache { (session: AgentdSession) in AgentdSessionFeed(session: session) }
 
     var body: some View {
@@ -30,16 +37,14 @@ struct AgentdSessionView: View {
             }
         }
         .modifier(AgentdVisibility(id: session.id, isReadOnly: isReadOnly))
-        .modifier(AgentRunRecordSheet(record: record))
         .modifier(AgentOverviewSeen(source: code, session: session, isVisible: !isReadOnly && controlActiveState != .inactive))
     }
 
-    private var actions: AgentRunActions {
-        record.actions(for: session, history: code.history, control: control) { [weak code] in code?.selectChat($0.id) }
-    }
+    private var control: AgentTranscriptMetalControl { panel?.state.control ?? ownControl }
+    private var actions: AgentRunActions { code.runActions(for: session, control: control) }
 
     private var feed: AgentdSessionFeed {
-        let feed = feeds.feed(for: session)
+        let feed = (panel?.state.feeds ?? feeds).feed(for: session)
         feed.runActions = actions
         feed.slotView = { [weak feed] slot, session in
             guard let feed else { return AnyView(EmptyView()) }
@@ -66,7 +71,9 @@ struct AgentdSessionView: View {
 
     private var header: some View {
         HStack(spacing: 8) {
-            if let parent = code.chats.first(where: { $0.task == nil && session.task != nil && $0.tasks.contains { $0 === session } }) {
+            if let panel {
+                CodePanelBackButton(action: panel.onBack)
+            } else if let parent = code.chats.first(where: { $0.task == nil && session.task != nil && $0.tasks.contains { $0 === session } }) {
                 // bot 派出的回到 bot 的聊天，不进它底下那个会话。
                 Button { if let bot = parent.botID { code.selectBot(bot) } else { code.selectChat(parent.id) } } label: {
                     Image(systemName: "chevron.backward")
@@ -101,7 +108,7 @@ struct AgentdSessionView: View {
             .fixedSize()
             .help(String(localized: "更多"))
             .accessibilityLabel(Text("更多"))
-            CodePanelToggle()
+            if let panel { CodePanelCenterButton(action: panel.onCenter) } else { CodePanelToggle() }
         }
         .padding(.leading, 12)
         .padding(.trailing, 8)
@@ -515,18 +522,5 @@ struct AgentdQuestionCard: View {
         }
         .buttonStyle(.udPlain)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
-    }
-}
-
-/// 盖在上面看一个子代理的完整记录。
-struct AgentRunRecordSheet: ViewModifier {
-    let record: AgentRunRecord
-
-    func body(content: Content) -> some View {
-        content.sheet(isPresented: Binding { record.shown != nil } set: { if !$0 { record.close() } }) {
-            if let shown = record.shown {
-                AgentTranscriptPane(transcript: shown, metadata: nil, canResume: false, onBack: { record.close() }).frame(width: 760, height: 620)
-            }
-        }
     }
 }
