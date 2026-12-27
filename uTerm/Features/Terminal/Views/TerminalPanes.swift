@@ -20,6 +20,7 @@ struct TerminalPaneContext {
 final class TerminalBackgroundView: NSView {
     init(_ content: NSView? = nil) {
         super.init(frame: .zero)
+        wantsLayer = true
         if let content { fill(with: content) }
     }
 
@@ -31,9 +32,11 @@ final class TerminalBackgroundView: NSView {
         needsDisplay = true
     }
 
-    override func draw(_ dirtyRect: NSRect) {
-        TerminalColorScheme.resolve(dark: effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua).backgroundColor.setFill()
-        bounds.fill()
+    /// 只设图层底色：用 `draw` 的话整块终端大小的位图每拉伸一帧就重画、重传一遍。
+    override var wantsUpdateLayer: Bool { true }
+
+    override func updateLayer() {
+        layer?.backgroundColor = TerminalColorScheme.resolve(dark: effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua).backgroundColor.cgColor
     }
 }
 

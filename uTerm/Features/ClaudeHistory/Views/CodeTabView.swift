@@ -374,8 +374,10 @@ private final class CodeTabRail: SettingsSectionView {
         let column = NSStackView(views: [UDStatusDotView(color: UDNSColor.success, diameter: 7), count])
         column.orientation = .vertical
         column.spacing = 3
-        running.fill(with: CenteredView(column, maxWidth: 40))
+        column.translatesAutoresizingMaskIntoConstraints = false
+        running.addSubview(column)
         _ = running.pinned(width: 26, height: 38)
+        NSLayoutConstraint.activate([column.centerXAnchor.constraint(equalTo: running.centerXAnchor), column.centerYAnchor.constraint(equalTo: running.centerYAnchor)])
         observe {
             let number = code.runningCount
             count.text = "\(number)"

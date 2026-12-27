@@ -111,6 +111,7 @@ final class DetailButtonPair: NSView {
 
     override func layout() {
         super.layout()
+        guard bounds.width > 60 else { return }
         let count = CGFloat(buttons.count), column = (bounds.width - Self.columnGap * (count - 1)) / count
         let sideBySide = buttons.allSatisfy { $0.naturalWidth <= column }
         let rightToLeft = userInterfaceLayoutDirection == .rightToLeft

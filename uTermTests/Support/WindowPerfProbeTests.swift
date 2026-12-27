@@ -29,7 +29,7 @@ final class WindowPerfProbeTests: XCTestCase {
         let host = NSHostingView(rootView: render.view)
         let rect = NSRect(origin: .zero, size: entry.size)
         host.frame = rect
-        let window = ProbeWindow.make(contentRect: rect, styleMask: [.titled, .resizable], contentView: host, key: true, placement: .transparentOnScreen)
+        let window = ProbeWindow.make(contentRect: rect, styleMask: [.titled, .resizable, .fullSizeContentView], contentView: host, key: true, placement: .transparentOnScreen)
         host.layoutSubtreeIfNeeded()
         host.displayIfNeeded()
         let open = (CFAbsoluteTimeGetCurrent() - start) * 1000

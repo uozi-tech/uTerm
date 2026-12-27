@@ -45,35 +45,55 @@ struct SettingsView: View {
     }
 
     var body: some View {
-        VStack(spacing: 0) {
-            WindowTitleBar(title: String(localized: "设置", comment: "设置窗口的标题"))
-            HStack(spacing: 0) {
-                AppKitHost {
-                    SettingsSidebar(selection: Preference(SettingsTabSelection.key, default: SettingsSection.general.rawValue, store: store))
-                }
-                .frame(width: 200)
-                // 与 ProvidersSettingsView / KeyManagerView 同：UD.border 实色竖线区隔，不用系统 Divider。
-                Rectangle().fill(UD.border).frame(width: 1)
-                // 内容区。左上对齐并裁剪：任何页面再溢出也只裁右边，侧栏永远不会被挤出窗口
-                // （曾经「模型服务」的固定宽输入框在 780 宽时把整个 HStack 撑宽、居中，侧栏左侧被裁掉约 20pt）。
-                Self.page(for: Self.section(stored: selectedTab))
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                    .background(UD.bg)
-                    .clipped()
-            }
+        // 标题栏、侧栏、竖线是一整块，页面摆在它让出来的地方：分成几块各自嵌一次，打开窗口要多花几毫秒。
+        AppKitHost {
+            SettingsFrame(selection: Preference(SettingsTabSelection.key, default: SettingsSection.general.rawValue, store: store))
         }
-        // 用 minHeight（而非固定 height）让内容**铺满整窗**——与 Welcome / Keys 一致。
-        // 固定 height:480 + .ignoresSafeArea(.top) 会把内容上提、底部空出一条未覆盖区，
-        // 露出窗口默认（浅色）底，短内容的「通用」tab 上显成「底部 footer」。铺满后
-        // 该条由 UD.bg 覆盖消失。窗口初始尺寸由 Scene 的 .defaultSize 决定。
-        .frame(minWidth: 880, minHeight: 600)
-        // 设计稿 settings.jsx：整窗内容坐在 `U.bg` 上（深 #000000）。其余主窗
-        // （工作区 / SFTP / 表单 / 密钥）皆已 .background(UD.bg)，设置窗补齐对齐。
-        // 自绘扁平 chrome：透明系统标题栏 + full-size content，红绿灯让位由 WindowTitleBar
-        // 预留。取代原「系统原生标题栏」——后者暗夜下是更浅的系统灰，与设计稿底色 UD.bg 不符。
-        .ignoresSafeArea(.container, edges: .top)
-        .background(UD.bg)
-        .background { WorkspaceWindowChrome(serverName: String(localized: "设置", comment: "设置窗口的标题")) }
+        .overlay {
+            // 裁剪：任何页面再溢出也只裁右边，不会盖住侧栏。
+            Self.page(for: Self.section(stored: selectedTab))
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                .clipped()
+                .padding(EdgeInsets(top: WindowTitleBarView.height, leading: SettingsFrame.sidebarWidth + 1, bottom: 0, trailing: 0))
+        }
+        .windowPageFrame(minWidth: 880, minHeight: 600)
+    }
+}
+
+/// 设置窗口除页面以外的部分：标题栏、侧栏、竖线、窗口底色。位置都是定的，直接摆，不用约束。
+private final class SettingsFrame: NSView {
+    static let sidebarWidth: CGFloat = 200
+    private let background = FillView(UDNSColor.bg), line = FillView(UDNSColor.border)
+    private let titleBar: WindowTitleBarView
+    private let sidebar: SettingsSidebar
+
+    init(selection: Preference<String>) {
+        let title = String(localized: "设置", comment: "设置窗口的标题")
+        titleBar = WindowTitleBarView(title: title)
+        sidebar = SettingsSidebar(selection: selection)
+        super.init(frame: .zero)
+        for view in [background, titleBar, sidebar, line] as [NSView] {
+            view.translatesAutoresizingMaskIntoConstraints = true
+            view.frame = NSRect(x: 0, y: 0, width: 880, height: WindowTitleBarView.height)
+            addSubview(view)
+        }
+        addSubview(WorkspaceWindowChrome.ChromeView(serverName: title))
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override var isFlipped: Bool { true }
+
+    override func layout() {
+        super.layout()
+        guard !bounds.isEmpty else { return }
+        let top = WindowTitleBarView.height, height = bounds.height - top, width = Self.sidebarWidth
+        let isRightToLeft = userInterfaceLayoutDirection == .rightToLeft
+        background.frame = bounds
+        titleBar.frame = NSRect(x: 0, y: 0, width: bounds.width, height: top)
+        sidebar.frame = NSRect(x: isRightToLeft ? bounds.width - width : 0, y: top, width: width, height: height)
+        line.frame = NSRect(x: isRightToLeft ? bounds.width - width - 1 : width, y: top, width: 1, height: height)
     }
 }
 
@@ -85,28 +105,22 @@ nonisolated enum SettingsWindow {
     static let id = "settings"
 }
 
-/// 设置侧栏：宽 200、坐在 UD.bg 上；行 = 图标 + 13pt 文字，行高 32、圆角 7；
-/// 选中 = accent 淡底 + accentInk，hover = UD.rowHover。组间 12pt 留白，不显示分组标题。
+/// 设置侧栏：宽 200；行 = 图标 + 13pt 文字，行高 32、圆角 7；选中 = accent 淡底 + accentInk，hover = UD.rowHover。
+/// 组间 12pt 留白，不显示分组标题。窗口最矮时也摆得下全部的行，不用滚。
 private final class SettingsSidebar: NSView {
+    private var groups: [[SettingsSidebarRow]] = []
     private var observation: UDObservation?
 
     init(selection: Preference<String>) {
         super.init(frame: .zero)
-        var rows: [SettingsSection: SettingsSidebarRow] = [:]
-        let groups = SettingsView.sidebarGroups.map { group in
-            UDDialogStack.group(group.map { section in
-                let row = SettingsSidebarRow(section) { selection.value = section.rawValue }
-                rows[section] = row
-                return row
-            }, spacing: 2)
-        }
-        fill(with: FillView(UDNSColor.bg))
-        fill(with: ScrollColumn(UDDialogStack.group(groups, spacing: 12), insets: NSEdgeInsets(top: 12, left: 10, bottom: 12, right: 10)))
+        groups = SettingsView.sidebarGroups.map { $0.map { section in SettingsSidebarRow(section) { selection.value = section.rawValue } } }
+        let rows = groups.flatMap { $0 }
+        rows.forEach(addSubview)
         observation = UDObservation {
             let current = SettingsView.section(stored: selection.value)
             _ = UD.accentInk   // 换强调色时重画
-            for (section, row) in rows {
-                row.isSelected = section == current
+            for row in rows {
+                row.isSelected = row.section == current
                 row.stateChanged()
             }
         }
@@ -114,35 +128,57 @@ private final class SettingsSidebar: NSView {
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
+
+    override var isFlipped: Bool { true }
+
+    override func layout() {
+        super.layout()
+        var y: CGFloat = 12
+        for group in groups {
+            for row in group {
+                row.frame = NSRect(x: 10, y: y, width: max(0, bounds.width - 20), height: 32)
+                y += 34
+            }
+            y += 10
+        }
+    }
 }
 
-/// 图标：单色 SF Symbol，选中随文字走 accentInk，未选中 `UD.text2`；不用彩色方块（user 定）。
+/// 图标：单色 SF Symbol，选中随文字走 accentInk，未选中 `UD.text2`；不用彩色方块（user 定）。文字自己画。
 private final class SettingsSidebarRow: HoverRow {
+    let section: SettingsSection
     private let icon: UDSymbolView
-    private let label: UDLabel
 
     init(_ section: SettingsSection, onPress: @escaping () -> Void) {
+        self.section = section
         icon = UDSymbolView(section.symbol, size: 14, color: UDNSColor.text2)
-        label = UDLabel(section.sidebarTitle, lines: 1, yieldsWidth: true)
         super.init(section.sidebarTitle, onPress: onPress)
-        label.setAccessibilityElement(false)
-        for view in [icon, label] {
-            view.translatesAutoresizingMaskIntoConstraints = false
-            addSubview(view)
-            view.centerYAnchor.constraint(equalTo: centerYAnchor).isActive = true
-        }
-        NSLayoutConstraint.activate([
-            heightAnchor.constraint(equalToConstant: 32),
-            icon.centerXAnchor.constraint(equalTo: leadingAnchor, constant: 17),
-            label.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 37),
-            label.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -6),
-        ])
+        translatesAutoresizingMaskIntoConstraints = true
+        icon.translatesAutoresizingMaskIntoConstraints = true
+        addSubview(icon)
     }
 
     override func stateChanged() {
         super.stateChanged()
         icon.color = isSelected ? UDNSColor.accentInk : UDNSColor.text2
-        label.color = isSelected ? UDNSColor.accentInk : UDNSColor.text
-        label.style = isSelected ? .emphasis : .body
+    }
+
+    override func layout() {
+        super.layout()
+        let size = icon.intrinsicContentSize, center = userInterfaceLayoutDirection == .rightToLeft ? bounds.width - 17 : 17
+        icon.frame = backingAlignedRect(NSRect(x: center - size.width / 2, y: (bounds.height - size.height) / 2, width: size.width, height: size.height), options: .alignAllEdgesNearest)
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        super.draw(dirtyRect)
+        let style: UDTextStyle = isSelected ? .emphasis : .body, isRightToLeft = userInterfaceLayoutDirection == .rightToLeft
+        var attributes = style.attributes(color: isSelected ? UDNSColor.accentInk : UDNSColor.text)
+        if let paragraph = (attributes[.paragraphStyle] as? NSParagraphStyle)?.mutableCopy() as? NSMutableParagraphStyle {
+            paragraph.lineBreakMode = .byTruncatingTail
+            paragraph.alignment = isRightToLeft ? .right : .left
+            attributes[.paragraphStyle] = paragraph
+        }
+        let height = style.line, rect = NSRect(x: isRightToLeft ? 8 : 39, y: (bounds.height - height) / 2, width: bounds.width - 47, height: height)
+        NSAttributedString(string: section.sidebarTitle, attributes: attributes).draw(with: rect, options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
     }
 }

@@ -355,7 +355,10 @@ private final class FileTableHeader: NSView {
             (sort(String(localized: "修改时间", comment: "文件列表列头"), .modified), \.modified, false),
             (sort(String(localized: "大小", comment: "文件列表列头"), .size), \.size, true),
         ]
-        cells.forEach { addSubview($0.view) }
+        for cell in cells {
+            cell.view.frame = NSRect(x: 0, y: 0, width: 80, height: 20)
+            addSubview(cell.view)
+        }
     }
 
     @available(*, unavailable)
