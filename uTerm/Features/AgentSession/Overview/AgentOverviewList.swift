@@ -306,7 +306,7 @@ private struct AgentOverviewRow: View, @MainActor Equatable {
         .accessibilityLabel(Text(verbatim: spoken(progress, files)))
         .accessibilityAddTraits(isSelected ? .isSelected : [])
         .modifier(AgentOverviewRowActions(title: resolveTitle, action: onResolve, onOpenBeside: onOpenBeside))
-        .frame(height: style.rowHeight)
+        .frame(height: style.rowHeight - (entry.run?.detail.isEmpty == true ? style.progressSize + 4 : 0)) // 没有步骤可写的少一行。
         .background(isSelected ? AgentHistoryRowBackground.selected : isHovered ? UD.rowHover : .clear,
                     in: RoundedRectangle(cornerRadius: AgentHistoryListStyle.platform.rowRadius, style: .continuous))
         #if os(macOS)

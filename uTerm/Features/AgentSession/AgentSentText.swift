@@ -70,9 +70,9 @@ nonisolated enum AgentSentText {
         if let pieces = parse(text) {
             // 有用户自己写的字就用它。
             for case .user(let said) in pieces { return said }
-            if case .note(let rows)? = pieces.first { return rows.map(\.text).joined(separator: "，") }
+            if case .note(let rows)? = pieces.first { return rows.map(\.text).joined(separator: String(localized: "，", comment: "对话：做完的几步并成一句，几件事之间")) }
         }
-        if let rows = presses(in: text, separator: " ") { return rows.map(\.text).joined(separator: "，") }
+        if let rows = presses(in: text, separator: " ") { return rows.map(\.text).joined(separator: String(localized: "，", comment: "对话：做完的几步并成一句，几件事之间")) }
         if let match = text.prefixMatch(of: #/\[plan-answer\] ([A-Za-z0-9#:\-_./@]+) plan=(\S+) For this item the maintainer /#) {
             return AgentSentNote.Row(verb: .answer, key: String(match.1), plan: String(match.2)).text
         }

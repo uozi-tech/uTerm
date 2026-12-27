@@ -1,6 +1,7 @@
 import Foundation
 import SwiftUI
 import UDesignKit
+import XCTest
 import UPaneGroups
 @testable import uTerm
 
@@ -111,6 +112,13 @@ extension UICatalog {
                            size: CGSize(width: 330, height: 900)) { stage in
                 let s = try stage.session()
                 let sample = try await OverviewSample.make(defaults: s.defaults)
+                return UICatalogRender(s.wrap(sample.background(UD.card)))
+            },
+            // 在卡片上点的几下、自己写的答复、改过的话：过程里写成人话；最上面一条是找不到卡片的，展开看原文。
+            UICatalogEntry("Code 窗口/点过的卡片", source: "uTerm/Features/AgentSession/AgentSentText.swift", symbol: "AgentSentNote",
+                           size: CGSize(width: 460, height: 900), live: true) { stage in
+                let s = try stage.session()
+                let sample = try await PressesSample.make()
                 return UICatalogRender(s.wrap(sample.background(UD.card)))
             },
             UICatalogEntry("Code 窗口/本机_任务", source: chat, symbol: "AgentdSessionView", size: localSize, live: true) { stage in
@@ -625,6 +633,51 @@ enum UICatalogCodeMode {
     }
 }
 
+/// bot 的过程：点卡片、写答复、改消息的几轮。
+private struct PressesSample: View {
+    let feed: AgentdSessionFeed
+    let host: AgentdHost
+    let agentd: FakeAgentd
+    @State private var control = AgentTranscriptMetalControl()
+
+    static func make() async throws -> PressesSample {
+        func press(_ action: String, _ key: String, option: String? = nil, text: String? = nil, plan: String = "p1") -> ConsoleEvent {
+            ConsoleEvent(seq: 1, kind: ConsoleWire.EventKind.planAction, text: text, planID: plan, itemKey: key, action: action, option: option)
+        }
+        let edit = ConsoleEvent(seq: 1, kind: ConsoleWire.EventKind.messageRevision, text: "先别合并，等我看完", action: ConsoleWire.MessageRevision.edit, original: "可以合并")
+        let prompts = [
+            BotPrompt.text(for: [press("approve", "fix:failed-manual-stops-renewal", plan: "20261225T0921Z-f17")]),
+            BotPrompt.text(for: [press("approve", "ghsa:GHSA-vm25-xp7v-4m5m")]),
+            BotPrompt.text(for: [press("approve", "pr#123"), press("skip", "issue#121"), press("choose", "issue#130", option: "csv")]),
+            ConsoleWire.planAnswerText(key: "orders_export", planID: "p1", answer: "先加分页，流式导出下个版本再做。"),
+            BotPrompt.text(for: [edit]),
+            "普通的一句话：CI 过了吗？",
+        ].compactMap(\.self)
+        let replies = ["修复子代理已开工。", "已回复 @kats1123，请对方复核。", "合并了 #123，跳过 #121，CSV 导出开始做。", "好，先加分页。", "好，停在这里等你。", "过了，全绿。"]
+        let agentd = FakeAgentd()
+        agentd.states = [FakeAgentd.state("s1", ["nativeSessionId": "n1"])]
+        let host = AgentdHost(writers: AgentSessionWriters(), retryDelays: [], connect: { try agentd.connect() })
+        await host.start()
+        let session = try XCTUnwrap(host.sessions.first)
+        for (index, prompt) in prompts.enumerated() {
+            agentd.send("turn.started", turn: "t\(index)", data: ["prompt": prompt, "startedAt": "2026-12-27T12:0\(index):00Z"])
+            agentd.send("turn.finished", turn: "t\(index)", data: ["status": "completed", "finishedAt": "2026-12-27T12:0\(index):11Z", "transcript": ["parts": [
+                FakeAgentd.tool(["id": "b\(index)", "name": "Bash", "status": "completed", "command": "gh pr view"], id: "b\(index)"), FakeAgentd.text(replies[index], id: "r\(index)")]]])
+        }
+        await waitFor("都到了") { session.turns.count == prompts.count && session.phase == .idle }
+        let feed = AgentdSessionFeed(session: session)
+        let plan = ConsolePlanCard(planID: "p1", title: "待处理", items: [
+            ConsolePlanItem(key: "ghsa:GHSA-vm25-xp7v-4m5m", summary: "回复 @kats1123：修复已在 dev，请对方复核"), ConsolePlanItem(key: "pr#123", summary: "合并依赖升级（CI 全绿）"),
+            ConsolePlanItem(key: "issue#121", summary: "关闭：判为重复"), ConsolePlanItem(key: "orders_export", summary: "订单导出一次拉全表，高峰时超时：怎么处理？"),
+            ConsolePlanItem(key: "issue#130", summary: "issue#130 要的导出格式：先做哪个？", options: [ConsolePlanOption(id: "csv", label: "先做 CSV"), ConsolePlanOption(id: "xlsx", label: "先做 Excel")]),
+        ])
+        feed.cards = { ["p1": ("card", plan)] }
+        return PressesSample(feed: feed, host: host, agentd: agentd)
+    }
+
+    var body: some View { AgentTranscriptMetalMessages(transcript: feed, style: .console, behavior: .chat(), control: control) }
+}
+
 /// 展开着的过程：成功、出错、跳过的步骤，待办清单，五种状态的子代理，常驻条。
 /// bot 派出的任务，每种状态一行，长标题的也有；「已解决」展开着。
 private struct OverviewSample: View {
@@ -637,7 +690,8 @@ private struct OverviewSample: View {
         return model
     }()
 
-    private static let scope = AgentOverviewScope.bot(id: UUID(), name: "发布助手", sessionIDs: ["bot"])
+    private static let bot = UUID()
+    private static let scope = AgentOverviewScope.bot(id: bot, name: "发布助手", sessionIDs: ["bot"])
 
     static func make(defaults: UserDefaults) async throws -> OverviewSample {
         let formatter = ISO8601DateFormatter()
@@ -653,6 +707,9 @@ private struct OverviewSample: View {
                                        ["title": title, "parentNativeSessionId": "bot", "directory": "/srv/shop-api", "branch": "agent/" + id])
             return FakeAgentd.state(id, provider: "codex", ["nativeSessionId": "n-" + id, "task": task, "turn": base.merging(turn) { $1 }])
         }
+        func run(_ id: String, _ kind: String, _ status: String, _ name: String, _ minutes: Double, _ more: [String: Any] = [:]) -> [String: Any] {
+            ["id": id, "kind": kind, "status": status, "description": name, "startedAt": at(minutes)].merging(more) { $1 }
+        }
         func said(_ text: String) -> [String: Any] { ["transcript": ["parts": [FakeAgentd.text(text)]]] }
         let agentd = FakeAgentd()
         agentd.states = [
@@ -663,6 +720,14 @@ private struct OverviewSample: View {
                 FakeAgentd.tool(["id": "r", "name": "Bash", "status": "running", "command": "go test ./..."])]]], files: 1),
             state("t4", "写更新说明", "completed", minutes: 12, turn: said("初稿写好了，等另外两项完成后再补上。"), files: 1),
             state("t5", "整理部署说明", "completed", minutes: 60 * 26, turn: said("补上了回滚步骤")),
+            FakeAgentd.state("b1", ["nativeSessionId": "bot", "tag": "uterm-bot:" + bot.uuidString, "background": [
+                run("w", "other", "running", "调查 3 个新 issue", 14), run("w1", "subagent", "running", "复现 #2341", 13, ["parentId": "w", "step": "Running go test ./internal/cert"]),
+                run("w2", "subagent", "running", "看看 #2342 的翻译", 12, ["parentId": "w", "step": "Reading README.ar.md"]),
+                run("c", "command", "running", "Sentinel: wait for new community events", 34),
+                run("d", "command", "completed", "等 PR 2341 的 CI", 40, ["completedAt": at(22), "summary": "全部通过"]),
+                run("e", "subagent", "failed", "自动续期修复：独立审查", 31, ["completedAt": at(18), "summary": "超过时限，没有给出结论"]),
+                run("f", "command", "interrupted", "本地预览服务", 90, ["completedAt": at(50), "stopped": true]),
+            ]]),
             state("t6", "清理旧样式", "completed", minutes: 60 * 80, turn: said("删掉了没用到的样式"), files: 14),
         ]
         let history = await UICatalogCodeMode.model(.init())
