@@ -22,7 +22,8 @@ final class MarkdownScrollBounceTests: XCTestCase {
         try await settle()
         for _ in 0..<50 {
             host.layoutSubtreeIfNeeded()
-            if let scroll = scrollViews(in: host).first, scroll.verticalScrollElasticity == .none { return scroll }
+            if let scroll = scrollViews(in: host).first, scroll.verticalScrollElasticity == .none,
+               (scroll.documentView?.frame.height ?? 0) > size.height { return scroll }
             try await Task.sleep(for: .milliseconds(20))
         }
         return try XCTUnwrap(scrollViews(in: host).first, "要有滚动视图")
