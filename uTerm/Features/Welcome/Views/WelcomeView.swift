@@ -555,7 +555,9 @@ struct WelcomeView: View {
     private func deleteProfile(_ profile: ServerProfile) {
         // 钥匙串 secrets / 端口转发规则 / 跳板机悬空引用的清理见 `ServerProfileStore.delete`。
         let deletedID = profile.id
+        let id = profile.id
         ServerProfileStore(context: modelContext).delete(profile)
+        if ToloSSHHosts.isOffered { ToloSSHHosts.shared.serverDeleted(id) }
         if selectedProfileID == deletedID { selectedProfileID = nil }
     }
 }

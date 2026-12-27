@@ -803,6 +803,17 @@ nonisolated final class ShellAgentServer: NSObject, NSXPCListenerDelegate, Local
         do { try tolo().open { reply($0.flatMap { try? JSONEncoder().encode($0) }, $1) } } catch { reply(nil, error.localizedDescription) }
     }
 
+    func openToloRuntime(reply: @escaping @Sendable (FileHandle?, String?) -> Void) {
+        do {
+            let tolo = try tolo()
+            tolo.open { [self] _, problem in
+                if let problem { return reply(nil, problem) }
+                let connected = queue.sync { connect(directory: tolo.directory + "/run", name: "runtime.sock") }
+                reply(connected, connected == nil ? String(localized: "未知原因") : nil)
+            }
+        } catch { reply(nil, error.localizedDescription) }
+    }
+
     func leaveTolo() { try? tolo().leave() }
 
     func toloStatus(reply: @escaping @Sendable (Data?) -> Void) {

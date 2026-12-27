@@ -27,13 +27,42 @@ nonisolated enum ToloHostPackage {
         var sha256: String
     }
 
+    /// 包里带着的（tolo 的 `tools/embedded-host/build-hosts.sh`）。
+    struct Manifest: Decodable, Equatable, Sendable {
+        struct File: Decodable, Equatable, Sendable { var sha256: String; var size: Int }
+
+        var version: String
+        /// `amd64`、`arm64`。
+        var files: [String: File]
+
+        func package(_ architecture: String) -> Package? {
+            files[architecture].map { Package(version: version, size: $0.size, sha256: $0.sha256) }
+        }
+    }
+
+    /// 包里放它们的地方。
+    static let folder = Bundle.main.resourceURL?.appending(path: "tolo/hosts")
+
+    static func manifest(in folder: URL? = folder) -> Manifest? {
+        guard let url = folder?.appending(path: "hosts.json"), let data = try? Data(contentsOf: url) else { return nil }
+        return try? JSONDecoder().decode(Manifest.self, from: data)
+    }
+
+    /// 解压并核对过的那一份，120 多 MB。
+    static func binary(_ architecture: String, manifest: Manifest, in folder: URL? = folder) -> Data? {
+        guard let file = manifest.files[architecture], let url = folder?.appending(path: "tolo-connect-linux-\(architecture).lzma"),
+              let packed = try? Data(contentsOf: url, options: .mappedIfSafe), let data = try? (packed as NSData).decompressed(using: .lzma) as Data,
+              data.count == file.size, SHA256.hash(data: data).map({ String(format: "%02x", $0) }).joined() == file.sha256 else { return nil }
+        return data
+    }
+
     /// 同 tolo 的约定（它的 `docs/ssh-hosts.md`）。
     static let directory = "$HOME/.tolo-connect"
     static let marker = "tolo-channel"
 
     /// 只读：系统合不合适、装着哪一份、配对过没有、在不在跑。规则同 tolo 的 `tools/ssh-host/check.sh`。
     static let inspectCommand = script("""
-        d="\(directory)"; p=""; a=""; \
+        d="\(directory)"; \(findRunning); p=""; a=""; \
         case "$(uname -s)" in Linux) ;; *) p=system;; esac; \
         case "$(uname -m)" in x86_64|amd64) a=amd64;; aarch64|arm64) a=arm64;; *) p=${p:-architecture};; esac; \
         case "$(getconf GNU_LIBC_VERSION 2>/dev/null)" in "glibc "*) ;; *) p=${p:-libc};; esac; \
@@ -84,7 +113,7 @@ nonisolated enum ToloHostPackage {
 
     /// 没在跑就起，断了 SSH 也留着。工具的 `PATH` 在登录 shell 的 profile 里，所以经它起。
     static let startCommand = script("""
-        umask 077; d="\(directory)"; [ -s "$d/runtime.json" ] || exit 1; \
+        umask 077; d="\(directory)"; \(findRunning); [ -s "$d/runtime.json" ] || exit 1; \
         if \(isRunning); then echo tolo-running; exit; fi; \
         export TOLO_DISABLE_GLOBAL_CLI=1 TOLO_DISABLE_AGENT_AUTO_UPDATE=1 TOLO_DISABLE_CLAUDE_HISTORY=1; \
         s="setsid"; command -v setsid >/dev/null 2>&1 || s="nohup"; \
@@ -100,7 +129,7 @@ nonisolated enum ToloHostPackage {
 
     /// 请它正常退出：正在做的会记成中断，下次接着原来的会话。
     static let stopCommand = script("""
-        d="\(directory)"; if \(isRunning); then pkill -TERM -u "$(id -u)" -f "$m"; fi; \
+        d="\(directory)"; \(findRunning); p=$(running); [ -z "$p" ] || kill -TERM $p; \
         n=0; while \(isRunning) && [ $n -lt 40 ]; do sleep 0.25; n=$((n+1)); done; if \(isRunning); then echo tolo-running; exit 1; fi; echo tolo-stopped
         """)
 
@@ -108,13 +137,18 @@ nonisolated enum ToloHostPackage {
     /// 用户自己在这台主机上装过 tolo（`~/.tolo/connect`）时，和它共用的 `~/.tolo` 与缓存也不动。
     static let removeCommand = script("""
         rm -rf "\(directory)"; [ -e "$HOME/.tolo/connect" ] || rm -rf "$HOME/.cache/tolo" "$HOME/.tolo"; \
-        rmdir "$HOME/tolo/.sessions" "$HOME/tolo" 2>/dev/null; [ -e "\(directory)" ] || echo tolo-removed
+        rmdir "$HOME/tolo/.sessions" "$HOME/tolo" "$HOME/.cache" 2>/dev/null; [ -e "\(directory)" ] || echo tolo-removed
         """)
 
-    /// 主机上的连接器只认完整的配置路径，别的 tolo（用户自己装的）不算。`$m` 里的方括号让 `pgrep` 找不到自己。
-    private static let isRunning = """
-        { m="[t]olo-connect --worker --config $d/runtime.json"; pgrep -u "$(id -u)" -f "$m" >/dev/null 2>&1; }
+    /// 在跑的那一个：只认完整的配置路径，用户自己装的 tolo 不算。精简的系统没有 `pgrep`，所以看 `/proc`；
+    /// 别的系统（在 Mac 上测试时）才用它。脚本自己的命令行里是没展开的 `$d`，不会认成自己。
+    private static let findRunning = """
+        running() { m="tolo-connect --worker --config $d/runtime.json"; \
+        if [ -d /proc/1 ]; then for p in /proc/[0-9]*; do \
+        [ -O "$p" ] && { tr "\\0" " " < "$p/cmdline"; } 2>/dev/null | grep -qF -- "$m" && echo "${p#/proc/}"; done; \
+        else pgrep -u "$(id -u)" -f "$m"; fi; }
         """
+    private static let isRunning = #"[ -n "$(running)" ]"#
 
     /// 输出里有没有这一行；登录 shell 可能打印别的。
     static func succeeded(_ output: String, _ word: String) -> Bool { output.split(whereSeparator: \.isNewline).contains { $0 == word } }

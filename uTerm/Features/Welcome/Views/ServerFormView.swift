@@ -269,7 +269,7 @@ struct ServerFormView: View {
     /// Mac 上是状态栏转接和 Code 的执行程序：会话保持程序只有 iOS 的终端用，选择又只对本设备生效，在这里设没有意义。
     private var componentsSection: some View {
         DarkFormSection(title: String(localized: "主机组件")) {
-            ForEach([RemoteInstallItem.agentRunner, .agentStatusLine], id: \.self) { item in
+            ForEach([RemoteInstallItem.agentRunner, .agentStatusLine] + (ToloSSHHosts.isOffered && ToloSSHHosts.shared.isOn ? [.toloConnector] : []), id: \.self) { item in
                 DarkFormField(label: item.displayName, hint: item.settingsHint) {
                     UDSegmented(selection: Binding(get: { draft.installDecision(item) },
                                                    set: { draft.installDecisions[item] = $0 }),

@@ -37,12 +37,16 @@ final class ToloHost: NSObject {
         var store: WKWebsiteDataStore
         var isInUse: @MainActor (NSWindow?) -> Bool = { NSApp.isActive && $0?.isKeyWindow == true }
         var refreshDelay: Duration = .seconds(30)
+        /// 有 SSH 主机接着。
+        var isNeededElsewhere: @MainActor () -> Bool = { false }
+        var windowOpened: @MainActor () -> Void = {}
 
         static var live: Environment {
             let client = LocalShellService.shared.client
             return Environment(connect: { try await client.openTolo() }, presence: { Presence(try? await client.toloStatus(), startsByItself: ToloDaemon.startsByItself) },
                                leave: { client.leaveTolo() }, stopBeforeQuit: { client.stopToloBeforeQuit() },
-                               deliver: AgentChatNotifier.shared.deliver, store: .default())
+                               deliver: AgentChatNotifier.shared.deliver, store: .default(),
+                               isNeededElsewhere: { ToloSSHHosts.shared.isInUse }, windowOpened: { ToloSSHHosts.shared.resume() })
         }
     }
 
@@ -65,9 +69,6 @@ final class ToloHost: NSObject {
     @ObservationIgnored private var version: String?
     @ObservationIgnored private var pageVersion: String?
     @ObservationIgnored private var refreshing: Task<Void, Never>?
-    /// 点了某个会话的通知，网页加载时直接到那里。
-    @ObservationIgnored private var target: String?
-
     /// 五分钟里起了这么多次还不行就不接着起，等用户点。
     nonisolated static let startLimit = 4
 
@@ -90,12 +91,18 @@ final class ToloHost: NSObject {
         isWindowOpen = true
         if phase == .stopped { phase = .opening }
         if page.web != nil { retry() }
+        environment.windowOpened()
     }
 
     /// 没做完的照做，做完了照样通知；闲下来后台自己退出。
     func windowClosed() {
         isWindowOpen = false
-        environment.leave()
+        leaveIfUnused()
+    }
+
+    /// 窗口关着、也没有 SSH 主机接着：手上的事做完，后台自己退出。
+    func leaveIfUnused() {
+        if !isWindowOpen, !environment.isNeededElsewhere() { environment.leave() }
     }
 
     /// 再接一次。网页还在就不重新加载，没写完的留着；释放了的由 `ToloPage` 在露出来时加载。
@@ -114,9 +121,8 @@ final class ToloHost: NSObject {
 
     /// 点了通知。
     func show(session: String) {
-        target = session
         Self.openWindow?()
-        if let web = page.web, let origin = login.origin { web.load(URLRequest(url: address(origin))) }
+        page.open(session: session)
     }
 
     func saveBeforeQuit() async { await page.save() }
@@ -141,7 +147,7 @@ final class ToloHost: NSObject {
         let presence = await environment.presence()
         guard presence != .absent else { return .missing }
         let signedIn = (try? await login.signIn()) != nil
-        if !isWindowOpen { environment.leave() } // 只是听着，不让它因此留下。
+        leaveIfUnused() // 只是听着，不让它因此留下。
         return signedIn ? .connected : presence == .wanted ? .giveUp : .missing
     }
 
@@ -200,10 +206,7 @@ final class ToloHost: NSObject {
         } catch { fail(error) }
     }
 
-    private func address(_ origin: URL) -> URL {
-        defer { target = nil }
-        return target.map { origin.appending(path: "/workspace/sessions/\($0)") } ?? origin.appending(path: "/workspace")
-    }
+    private func address(_ origin: URL) -> URL { origin.appending(path: "/workspace") }
 
     private func makeWebView() -> WKWebView {
         let configuration = WKWebViewConfiguration()

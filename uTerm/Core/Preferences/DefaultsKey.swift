@@ -54,6 +54,9 @@ nonisolated enum DefaultsKey {
     static let terminalQuitBehavior = "terminalQuitBehavior"
     /// uTerm 启动时，有定时任务或聊天渠道开着就拉起内嵌的 Tolo。没有这个键 = 开。
     static let toloStartsByItself = "toloStartsByItself"
+    /// 内嵌的 Tolo 能不能用 SSH 主机（试验，缺省关），和用着的主机在它那里登记成了哪台电脑。只存本机。
+    static let toloUsesSSHHosts = "toloUsesSSHHosts"
+    static let toloSSHHosts = "toloSSHHosts"
     static let settingsTabSelection = "settingsTabSelection"
     static let trueColorOfferDismissedHosts = "trueColorOfferDismissedHosts"
     /// 同意过用 SHA-1 时代的旧算法连的主机（`host:port` 的字符串数组，`LegacyAlgorithmConsent`）。只存本机。

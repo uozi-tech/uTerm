@@ -150,6 +150,8 @@ nonisolated enum LocalShellAgent {
     func stopAgentd(uninstalls: Bool, reply: @escaping @Sendable (String?) -> Void)
     /// 仅主程序可调用：接上内嵌的 Tolo（docs/tolo-embed.md），没在跑就拉起来。回（JSON 编码的 `ToloReport`，出错说明）。
     func openTolo(reply: @escaping @Sendable (Data?, String?) -> Void)
+    /// 接到内嵌 Tolo 的 `runtime.sock`：一条连接是一台 SSH 主机的通道（docs/tolo-ssh.md）。没在跑就先拉起来。
+    func openToloRuntime(reply: @escaping @Sendable (FileHandle?, String?) -> Void)
     /// 不用它了：手上的事照做，闲下来一会儿它自己退出。
     func leaveTolo()
     /// 它在不在跑，不会拉起它（JSON 编码的 `ToloReport`）。

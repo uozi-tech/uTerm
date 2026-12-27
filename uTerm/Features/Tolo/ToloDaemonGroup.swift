@@ -23,6 +23,7 @@ struct ToloDaemonGroup: View {
                         hint: String(localized: "只在 Tolo 里有启用的定时任务或连着聊天渠道时才启动后台，约占 170 MB 内存。在这里停止之后，要再打开 Tolo 才会恢复。")) {
                 UDToggle($startsByItself)
             }
+            if ToloSSHHosts.isOffered { ToloHostsSettings() }
         }
         .task {
             while !Task.isCancelled {

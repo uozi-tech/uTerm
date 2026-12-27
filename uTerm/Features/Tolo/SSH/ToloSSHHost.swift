@@ -26,6 +26,8 @@ final class ToloSSHHost {
         var consent: @MainActor () async -> Bool?
         var package: @Sendable (_ architecture: String) -> ToloHostPackage.Package?
         var binary: @Sendable (_ architecture: String) async -> Data?
+        /// 本机的后端还认不认这台：用户可能在 Tolo 里删掉了它。
+        var isRegistered: @MainActor () async throws -> Bool
         /// 在本机的后端登记一台电脑，回它的配置。
         var pair: @MainActor () async throws -> ToloHostPackage.Configuration
         /// 从本机的后端撤掉它：令牌作废。
@@ -43,6 +45,11 @@ final class ToloSSHHost {
 
     init(environment: Environment) { self.environment = environment }
 
+    #if DEBUG
+    /// 界面画廊用：停在某个状态上。
+    func pose(_ phase: Phase, isUpdateWaiting: Bool = false) { (self.phase, self.isUpdateWaiting) = (phase, isUpdateWaiting) }
+    #endif
+
     // MARK: 接上、断开
 
     /// 用户要用这台主机。装过、同意过的直接接上。
@@ -59,6 +66,9 @@ final class ToloSSHHost {
         await cancel()
         phase = .idle
     }
+
+    /// 接着，或者正在接。
+    var isActive: Bool { running != nil }
 
     private func cancel() async {
         running?.cancel()
@@ -91,8 +101,11 @@ final class ToloSSHHost {
         }
     }
 
-    /// 重试也没用的。
-    private struct Problem: Error { var message: String }
+    /// 重试也没用的：说明原因，等用户。主机密钥变了也是这个，不能一直去敲门。
+    struct Problem: LocalizedError {
+        var message: String
+        var errorDescription: String? { message }
+    }
 
     /// 到连接器在跑为止。回 false = 停在这里（没同意、用不了），`phase` 里有原因。
     private func prepare(_ connection: any MarkedSSHConnection) async throws -> Bool {
@@ -109,6 +122,11 @@ final class ToloSSHHost {
         case true?: break
         case false?: return stop(.declined)
         case nil: return stop(.idle)
+        }
+        // 本机不认它的令牌了：主机上那一个再跑也没用，停下重新配对。
+        if host.isPaired, !(try await environment.isRegistered()) {
+            if host.isRunning, !ToloHostPackage.succeeded(try await connection.exec(ToloHostPackage.stopCommand), "tolo-stopped") { throw Problem(message: Self.cannotStop) }
+            (host.isPaired, host.isRunning) = (false, false)
         }
         isUpdateWaiting = host.version != nil && host.version != package.version && host.isRunning
         if host.version != package.version, !host.isRunning {
@@ -136,6 +154,8 @@ final class ToloSSHHost {
         }
         return true
     }
+
+    private static var cannotStop: String { String(localized: "没能停止或移除这台主机上的 Tolo 连接器，可以重试") }
 
     private func stop(_ phase: Phase) -> Bool {
         self.phase = phase
@@ -168,10 +188,10 @@ final class ToloSSHHost {
             let connection = try await environment.connect()
             defer { Task { await connection.close() } }
             guard ToloHostPackage.succeeded(try await connection.exec(ToloHostPackage.stopCommand), "tolo-stopped") else {
-                throw ToloFailure(what: String(localized: "没能停止或移除这台主机上的 Tolo 连接器，可以重试"))
+                throw Problem(message: Self.cannotStop)
             }
             guard ToloHostPackage.succeeded(try await connection.exec(ToloHostPackage.removeCommand), "tolo-removed") else {
-                throw ToloFailure(what: String(localized: "没能停止或移除这台主机上的 Tolo 连接器，可以重试"))
+                throw Problem(message: Self.cannotStop)
             }
         }
         try await environment.unpair()
@@ -184,7 +204,7 @@ final class ToloSSHHost {
         let connection = try await environment.connect()
         let output = try await connection.exec(ToloHostPackage.stopCommand)
         await connection.close()
-        guard ToloHostPackage.succeeded(output, "tolo-stopped") else { throw ToloFailure(what: String(localized: "没能停止或移除这台主机上的 Tolo 连接器，可以重试")) }
+        guard ToloHostPackage.succeeded(output, "tolo-stopped") else { throw Problem(message: Self.cannotStop) }
         start()
     }
 }

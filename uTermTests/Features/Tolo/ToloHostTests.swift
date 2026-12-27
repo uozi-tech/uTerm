@@ -89,7 +89,7 @@ final class ToloHostTests: XCTestCase {
     private func makePage(_ answer: String, loads: @escaping () -> Void = {}) -> ToloPage {
         let page = ToloPage(make: { WKWebView() }) { web in
             loads()
-            web.loadHTMLString("<script>window.toloPage = { release: async () => (\(answer)), save: async () => true }</script>", baseURL: nil)
+            web.loadHTMLString("<script>window.opened = []; window.toloPage = { openSession: id => window.opened.push(id), release: async () => (\(answer)), save: async () => true }</script>", baseURL: nil)
             while web.isLoading { try? await Task.sleep(for: .milliseconds(10)) }
         }
         page.releaseDelay = .milliseconds(200)
@@ -111,6 +111,27 @@ final class ToloHostTests: XCTestCase {
         XCTAssertEqual(page.subviews.count, 1, "盖着它最后的样子")
         page.setShown(true)
         try await wait("重新加载") { page.web != nil && loads == 2 }
+    }
+
+    /// 点了通知：网页开着就直接去，释放了的加载好再去，只去一次。
+    func testANotificationOpensItsSession() async throws {
+        let page = makePage("{ ready: true }")
+        func opened() async -> String { (try? await page.web?.evaluateJavaScript("window.opened.join()") as? String) ?? "" }
+        page.open(session: "s1")
+        page.setShown(true)
+        try await wait("加载好之后打开") { page.isSettled }
+        var now = await opened()
+        XCTAssertEqual(now, "s1")
+        page.open(session: "s2")
+        try await Task.sleep(for: .milliseconds(200))
+        now = await opened()
+        XCTAssertEqual(now, "s1,s2")
+        page.setShown(false)
+        try await wait("释放") { page.web == nil }
+        page.setShown(true)
+        try await wait("重新加载") { page.isSettled }
+        now = await opened()
+        XCTAssertEqual(now, "")
     }
 
     func testPageWithUnsavedContentStays() async throws {

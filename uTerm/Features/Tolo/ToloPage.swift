@@ -15,6 +15,11 @@ final class ToloPage: NSView {
     private let load: (WKWebView) async -> Void
     private var cover: NSImageView?
     private var waiting: Task<Void, Never>?
+    /// 等网页好了再打开的会话。
+    private var session: String?
+    private var isReady = false
+    /// 加载、恢复都做完了。
+    private(set) var isSettled = false
     private(set) var isShown = false
 
     init(make: @escaping () -> WKWebView, load: @escaping (WKWebView) async -> Void) {
@@ -63,6 +68,7 @@ final class ToloPage: NSView {
         web.autoresizingMask = [.width, .height]
         addSubview(web, positioned: .below, relativeTo: cover)
         self.web = web
+        (isReady, isSettled) = (false, false)
         Task {
             await load(web)
             await reveal(web)
@@ -84,7 +90,20 @@ final class ToloPage: NSView {
         web.stopLoading()
         web.removeFromSuperview()
         self.web = nil
+        (isReady, isSettled) = (false, false)
         return .released
+    }
+
+    /// 点了某个会话的通知。网页还没好、已经释放了的，好了再打开。
+    func open(session: String) {
+        self.session = session
+        if isReady { Task { await openSession() } }
+    }
+
+    private func openSession() async {
+        guard let web, let session else { return }
+        self.session = nil
+        _ = try? await web.callAsyncJavaScript("window.toloPage.openSession(id)", arguments: ["id": session], in: nil, contentWorld: .page)
     }
 
     /// 退出前存一次，不久等。
@@ -130,6 +149,9 @@ final class ToloPage: NSView {
         guard self.web === web else { return }
         cover?.removeFromSuperview()
         cover = nil
+        isReady = true
+        await openSession()
+        isSettled = true
         if isShown, window?.isKeyWindow == true { window?.makeFirstResponder(web) }
     }
 }

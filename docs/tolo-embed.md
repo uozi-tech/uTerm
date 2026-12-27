@@ -55,7 +55,7 @@
 ## 构建
 
 ```sh
-scripts/build-tolo.sh --source <tolo 源码目录> --postgres <PostgreSQL 目录>
+scripts/build-tolo.sh --source <tolo 源码目录> --postgres <PostgreSQL 目录>   # 设 HOSTS_DIRECTORY 再带上 SSH 主机用的连接器
 make build
 scripts/tolo-detached-check.sh   # 真的起停一遍，用临时目录，不登记任何东西
 scripts/tolo-page-check.sh       # 对着真的后端查登录、快捷键、释放网页，窗口在屏幕外
@@ -70,5 +70,5 @@ scripts/tolo-page-check.sh       # 对着真的后端查登录、快捷键、释
 - 界面语言和深浅色跟随 uTerm。现在各设各的。
 - 定时任务：重启电脑后要先打开 uTerm 才会恢复，登录时不自动运行。
 - 等待换新时，旧后端新起的子程序（例如连接器自带的助手）可能已经是新的一份；网页和正在跑的程序都是旧的。
-- SSH 主机：设计和安装、连接的代码见 [`tolo-ssh.md`](tolo-ssh.md)，还没有入口。
+- SSH 主机：试验功能，缺省关着，见 [`tolo-ssh.md`](tolo-ssh.md)。
 - 手机：方案见 [`tolo-mobile-plan.md`](tolo-mobile-plan.md)，没有写代码。

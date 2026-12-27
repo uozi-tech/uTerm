@@ -1,4 +1,3 @@
-import Network
 import WebKit
 import XCTest
 @testable import uTerm
@@ -154,39 +153,4 @@ final class ToloDaemonTests: XCTestCase {
             try await Task.sleep(for: .milliseconds(20))
         }
     }
-}
-
-/// 只会登录和给一个网页的假后端。
-@MainActor
-private final class FakeToloServer {
-    let origin: URL
-    private(set) var loads = 0
-    private let listener: NWListener
-
-    init(page: String) throws {
-        let parameters = NWParameters.tcp
-        parameters.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: .any)
-        listener = try NWListener(using: parameters)
-        let ready = DispatchSemaphore(value: 0)
-        listener.stateUpdateHandler = { if case .ready = $0 { ready.signal() } }
-        nonisolated(unsafe) weak var owner: FakeToloServer?
-        listener.newConnectionHandler = { connection in
-            connection.start(queue: .global())
-            connection.receive(minimumIncompleteLength: 1, maximumLength: 65536) { data, _, _, _ in
-                let line = String(decoding: data ?? Data(), as: UTF8.self).prefix { $0 != "\r" && $0 != "\r\n" }
-                var head = "200 OK\r\nContent-Type: text/html", body = ""
-                if line.contains("/api/auth/local/ticket") { body = #"{"ticket":"t"}"# }
-                else if line.contains("/api/auth/local") { head = "303 See Other\r\nLocation: /workspace\r\nSet-Cookie: tolo_session=x; Path=/" }
-                else if line.contains("/workspace") { body = page; Task { @MainActor in owner?.loads += 1 } }
-                else { head = "404 Not Found" }
-                connection.send(content: Data("HTTP/1.1 \(head)\r\nContent-Length: \(body.utf8.count)\r\nConnection: close\r\n\r\n\(body)".utf8), completion: .contentProcessed { _ in connection.cancel() })
-            }
-        }
-        listener.start(queue: .global())
-        ready.wait()
-        origin = URL(string: "http://127.0.0.1:\(listener.port!.rawValue)")!
-        owner = self
-    }
-
-    func stop() { listener.cancel() }
 }

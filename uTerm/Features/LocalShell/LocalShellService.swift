@@ -145,6 +145,11 @@ nonisolated final class LocalShellAgentClient: LocalShellAgentXPCClient, @unchec
         return server
     }
 
+    /// 一台 SSH 主机的通道接到内嵌 Tolo 的这一头。
+    func openToloRuntime() async throws -> FileHandle {
+        try await callAgent { agent, once in agent.openToloRuntime { handle, error in once.finish(handle, error: error) } }
+    }
+
     /// 内嵌的 Tolo 现在怎么样；不会拉起它。
     func toloStatus() async throws -> ToloReport {
         let data: Data? = try await callAgent { agent, once in agent.toloStatus { once.resume(returning: $0) } }

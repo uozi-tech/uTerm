@@ -181,6 +181,7 @@ struct HostDetailPanel: View {
                     browseSFTPButton
                 }
                 openCodeButton
+                ToloHostEntry(server: profile.id, name: profile.installPromptName)
             }
         }
     }

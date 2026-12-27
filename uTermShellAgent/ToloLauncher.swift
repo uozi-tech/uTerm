@@ -14,7 +14,8 @@ nonisolated final class ToloLauncher: @unchecked Sendable {
     /// 第一次要建数据库；用户的 shell 启动文件也可能很慢。
     var waitSeconds: TimeInterval = 60
     private let executable: String
-    private let directory: String
+    /// 数据目录。
+    let directory: String
     private let ports: ClosedRange<UInt16>
     private let job: DetachedJob
     private let environment: [String: String]

@@ -63,19 +63,26 @@ final class ToloSSHHostTests: XCTestCase {
     private let host = FakeHost()
     private var consent: Bool? = true
     private var asks = 0
+    private var attempts = 0
     private var pairings = 0
     private var revoked = 0
     private var isReachable = true
+    /// 本机还认不认主机上那一份配对。
+    private var isRegistered = true
+    /// 主机密钥变了。
+    private var isKeyChanged = false
     /// 本机后端那一头。
     private var server: AgentdSocket?
 
     private func make(delays: [Duration] = [.milliseconds(10), .milliseconds(10)]) -> ToloSSHHost {
         ToloSSHHost(environment: .init(connect: { [unowned self] in
+            attempts += 1
+            guard !isKeyChanged else { throw ToloSSHHost.Problem(message: "key") }
             guard isReachable else { throw AgentdWire.Failure.disconnected }
             return host
         }, consent: { [unowned self] in asks += 1; return consent },
             package: { $0 == "arm64" ? .init(version: "v2", size: 3, sha256: "s") : nil }, binary: { _ in Data([1, 2, 3]) },
-            pair: { [unowned self] in pairings += 1; return .init(token: "secret") }, unpair: { [unowned self] in revoked += 1 },
+            isRegistered: { [unowned self] in isRegistered }, pair: { [unowned self] in pairings += 1; isRegistered = true; return .init(token: "secret") }, unpair: { [unowned self] in revoked += 1 },
             openRuntime: { [unowned self] in
                 let (mine, theirs) = Self.pair()
                 server = mine
@@ -166,6 +173,35 @@ final class ToloSSHHostTests: XCTestCase {
         try await Task.sleep(for: .milliseconds(20))
         tolo.start()
         try await wait("再点就接上") { tolo.phase == .connected }
+        await tolo.disconnect()
+    }
+
+    /// 主机密钥变了：马上停下，不反复去连，也不在主机上做任何事。
+    func testAChangedHostKeyStopsAtOnce() async throws {
+        isKeyChanged = true
+        let tolo = make()
+        tolo.start()
+        try await wait("停下") { tolo.phase == .failed("key") }
+        try await Task.sleep(for: .milliseconds(50))
+        XCTAssertEqual(attempts, 1)
+        XCTAssertEqual(host.log, [])
+        // 接着的时候断了，再连时变了，也一样。
+        isKeyChanged = false
+        tolo.start()
+        try await wait("接上") { tolo.phase == .connected }
+        isKeyChanged = true
+        host.channel?.close()
+        try await wait("停下") { tolo.phase == .failed("key") }
+        XCTAssertEqual(attempts, 3)
+    }
+
+    /// 在 Tolo 里删掉了这台电脑：令牌已经作废，停下主机上的，重新配对。
+    func testPairsAgainAfterItWasDeletedInTolo() async throws {
+        (host.version, host.isPaired, host.isRunning, isRegistered) = ("v2", true, true, false)
+        let tolo = make()
+        tolo.start()
+        try await wait("接上") { tolo.phase == .connected }
+        XCTAssertEqual(host.log, ["stop", "pair", "start", "attach"])
         await tolo.disconnect()
     }
 

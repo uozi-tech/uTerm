@@ -378,6 +378,7 @@ struct uTermApp: App {
             UTermLifecycleDelegate.revealForNewWindow()
             open(value: windowID)
         }
+        ToloSSHHosts.container = modelContainer
         ToloHost.openWindow = {
             UTermLifecycleDelegate.revealForNewWindow()
             open(value: ToloWindowID())

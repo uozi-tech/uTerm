@@ -91293,6 +91293,1596 @@
         }
       }
     },
+    "在 Tolo 中使用" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "استخدام في Tolo"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "In Tolo verwenden"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Use in Tolo"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Usar en Tolo"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Utiliser dans Tolo"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Usa in Tolo"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tolo で使う"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tolo에서 사용"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gebruiken in Tolo"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Używaj w Tolo"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Usar no Tolo"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Использовать в Tolo"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Använd i Tolo"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tolo’da kullan"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Використовувати в Tolo"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dùng trong Tolo"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在 Tolo 中使用"
+          }
+        }
+      }
+    },
+    "更新「%@」上的 Tolo 连接器？" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "هل تريد تحديث موصل Tolo على «%@»؟"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tolo-Connector auf „%@“ aktualisieren?"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Update the Tolo connector on “%@”?"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "¿Actualizar el conector de Tolo en “%@”?"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mettre à jour le connecteur Tolo sur « %@ » ?"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aggiornare il connettore Tolo su “%@”?"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "「%@」の Tolo コネクタをアップデートしますか？"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "‘%@’의 Tolo 커넥터를 업데이트하겠습니까?"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tolo-connector op “%@” bijwerken?"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zaktualizować łącznik Tolo na „%@”?"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Atualizar o conector do Tolo em “%@”?"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Обновить коннектор Tolo на «%@»?"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Uppdatera Tolo-anslutaren på ”%@”?"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%@” üzerindeki Tolo bağlayıcısı güncellensin mi?"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Оновити конектор Tolo на «%@»?"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cập nhật trình kết nối Tolo trên “%@”?"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "更新「%@」上的 Tolo 連接器？"
+          }
+        }
+      }
+    },
+    "从「%@」上移除 Tolo？" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "هل تريد إزالة Tolo من «%@»؟"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tolo von „%@“ entfernen?"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Remove Tolo from “%@”?"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "¿Eliminar Tolo de “%@”?"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Supprimer Tolo de « %@ » ?"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Rimuovere Tolo da “%@”?"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "「%@」から Tolo を削除しますか？"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "‘%@’에서 Tolo를 제거하겠습니까?"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tolo verwijderen van “%@”?"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Usunąć Tolo z „%@”?"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Remover o Tolo de “%@”?"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Удалить Tolo с «%@»?"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ta bort Tolo från ”%@”?"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tolo “%@” üzerinden kaldırılsın mı?"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Видалити Tolo з «%@»?"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gỡ Tolo khỏi “%@”?"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "從「%@」上移除 Tolo？"
+          }
+        }
+      }
+    },
+    "只在这台 Mac 上撤销" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "الإلغاء على هذا الـ Mac فقط"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nur auf diesem Mac widerrufen"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Revoke on This Mac Only"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Revocar solo en este Mac"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Révoquer sur ce Mac uniquement"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Revoca solo su questo Mac"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "この Mac でのみ取り消す"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 Mac에서만 취소"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Alleen op deze Mac intrekken"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Unieważnij tylko na tym Macu"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Revogar só neste Mac"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Отозвать только на этом Mac"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Återkalla bara på den här Mac-datorn"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Yalnızca bu Mac’te iptal et"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Відкликати лише на цьому Mac"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chỉ thu hồi trên máy Mac này"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "只在這台 Mac 上撤銷"
+          }
+        }
+      }
+    },
+    "这台主机上正在进行的会话会中断。" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ستتوقف الجلسات الجارية على هذا المضيف."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Laufende Sitzungen auf diesem Host werden unterbrochen."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sessions at work on this host will be interrupted."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Las sesiones en curso en este host se interrumpirán."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Les sessions en cours sur cet hôte seront interrompues."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Le sessioni in corso su questo host verranno interrotte."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このホストで進行中のセッションは中断されます。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 호스트에서 진행 중인 세션은 중단됩니다."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lopende sessies op deze host worden onderbroken."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Trwające sesje na tym hoście zostaną przerwane."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "As sessões em andamento neste host serão interrompidas."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Выполняющиеся на этом хосте сеансы будут прерваны."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pågående sessioner på den här värden avbryts."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bu ana makinede devam eden oturumlar kesilecek."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Поточні сеанси на цьому хості буде перервано."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Các phiên đang chạy trên máy chủ này sẽ bị gián đoạn."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "這台主機上正在進行的工作階段會中斷。"
+          }
+        }
+      }
+    },
+    "会停止连接器，删除主机上的 ~/.tolo-connect，并让它的登记和令牌失效。正在进行的会话会中断；项目文件和 Claude 的记录不会删除。\n\n主机连不上时，可以只在这台 Mac 上撤销：主机上的文件会留下，但再也连不上。" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "سيوقف هذا الموصل ويحذف ~/.tolo-connect على المضيف ويبطل تسجيله ورمزه. ستتوقف الجلسات الجارية، ولن تُحذف ملفات المشاريع ولا سجلات Claude.\n\nإذا تعذر الوصول إلى المضيف، يمكنك الإلغاء على هذا الـ Mac فقط: تبقى ملفاته على المضيف، لكنه لن يتمكن من الاتصال مجددًا."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Der Connector wird gestoppt, ~/.tolo-connect auf dem Host gelöscht und seine Registrierung samt Token ungültig gemacht. Laufende Sitzungen werden unterbrochen. Projektdateien und die Aufzeichnungen von Claude bleiben erhalten.\n\nIst der Host nicht erreichbar, kannst du ihn nur auf diesem Mac widerrufen: Die Dateien bleiben auf dem Host, er kann sich aber nicht mehr verbinden."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This stops the connector, deletes ~/.tolo-connect on the host, and invalidates its registration and token. Sessions at work will be interrupted. Project files and Claude’s records are not deleted.\n\nIf the host can’t be reached, you can revoke it on this Mac only: its files stay on the host, but it can no longer connect."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Se detendrá el conector, se eliminará ~/.tolo-connect en el host y se invalidarán su registro y su token. Las sesiones en curso se interrumpirán. No se eliminarán los archivos de proyecto ni los registros de Claude.\n\nSi no se puede acceder al host, puedes revocarlo solo en este Mac: sus archivos se quedan en el host, pero ya no podrá conectarse."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Le connecteur est arrêté, ~/.tolo-connect est supprimé de l’hôte, et son enregistrement et son jeton sont invalidés. Les sessions en cours seront interrompues. Les fichiers de projet et l’historique de Claude ne sont pas supprimés.\n\nSi l’hôte est injoignable, vous pouvez le révoquer sur ce Mac uniquement : ses fichiers restent sur l’hôte, mais il ne pourra plus se connecter."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Il connettore viene interrotto, ~/.tolo-connect viene eliminato dall’host e la registrazione e il token vengono invalidati. Le sessioni in corso verranno interrotte. I file di progetto e le registrazioni di Claude non vengono eliminati.\n\nSe l’host non è raggiungibile, puoi revocarlo solo su questo Mac: i file restano sull’host, ma non potrà più connettersi."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "コネクタを停止し、ホスト上の ~/.tolo-connect を削除して、登録とトークンを無効にします。進行中のセッションは中断されます。プロジェクトのファイルと Claude の記録は削除されません。\n\nホストに接続できないときは、この Mac でのみ取り消せます。ホスト上のファイルは残りますが、二度と接続できなくなります。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "커넥터를 중지하고 호스트의 ~/.tolo-connect를 삭제하며 등록과 토큰을 무효화합니다. 진행 중인 세션은 중단됩니다. 프로젝트 파일과 Claude 기록은 삭제되지 않습니다.\n\n호스트에 연결할 수 없으면 이 Mac에서만 취소할 수 있습니다. 호스트의 파일은 남지만 더 이상 연결할 수 없습니다."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "De connector wordt gestopt, ~/.tolo-connect op de host verwijderd en de registratie en het token ongeldig gemaakt. Lopende sessies worden onderbroken. Projectbestanden en de gegevens van Claude worden niet verwijderd.\n\nAls de host onbereikbaar is, kun je hem alleen op deze Mac intrekken: de bestanden blijven op de host, maar verbinden kan niet meer."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Łącznik zostanie zatrzymany, ~/.tolo-connect na hoście usunięty, a jego rejestracja i token unieważnione. Trwające sesje zostaną przerwane. Pliki projektów i zapisy Claude nie zostaną usunięte.\n\nJeśli host jest nieosiągalny, możesz unieważnić go tylko na tym Macu: pliki zostaną na hoście, ale nie będzie mógł się już połączyć."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Isto para o conector, apaga ~/.tolo-connect no host e invalida o registro e o token dele. As sessões em andamento serão interrompidas. Os arquivos de projeto e os registros do Claude não são apagados.\n\nSe o host estiver inacessível, você pode revogar só neste Mac: os arquivos ficam no host, mas ele não consegue mais se conectar."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Коннектор будет остановлен, ~/.tolo-connect на хосте удалён, а его регистрация и токен станут недействительными. Выполняющиеся сеансы будут прерваны. Файлы проектов и записи Claude не удаляются.\n\nЕсли хост недоступен, можно отозвать доступ только на этом Mac: файлы останутся на хосте, но подключиться он больше не сможет."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Anslutaren stoppas, ~/.tolo-connect tas bort från värden och dess registrering och token blir ogiltiga. Pågående sessioner avbryts. Projektfiler och Claudes historik tas inte bort.\n\nOm värden inte kan nås kan du återkalla den bara på den här Mac-datorn: filerna finns kvar på värden, men den kan inte längre ansluta."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bağlayıcı durdurulur, ana makinedeki ~/.tolo-connect silinir, kaydı ve belirteci geçersiz olur. Devam eden oturumlar kesilir. Proje dosyaları ve Claude kayıtları silinmez.\n\nAna makineye ulaşılamıyorsa yalnızca bu Mac’te iptal edebilirsiniz: dosyalar ana makinede kalır ama bir daha bağlanamaz."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Конектор буде зупинено, ~/.tolo-connect на хості видалено, а його реєстрація та токен стануть недійсними. Поточні сеанси буде перервано. Файли проєктів і записи Claude не видаляються.\n\nЯкщо хост недоступний, можна відкликати доступ лише на цьому Mac: файли залишаться на хості, але під’єднатися він більше не зможе."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Thao tác này dừng trình kết nối, xóa ~/.tolo-connect trên máy chủ và vô hiệu hóa đăng ký cùng mã thông báo của nó. Các phiên đang chạy sẽ bị gián đoạn. Tệp dự án và bản ghi của Claude không bị xóa.\n\nNếu không kết nối được máy chủ, bạn có thể chỉ thu hồi trên máy Mac này: tệp vẫn còn trên máy chủ nhưng không thể kết nối nữa."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "會停止連接器，刪除主機上的 ~/.tolo-connect，並讓它的登記和權杖失效。正在進行的工作階段會中斷；專案檔案和 Claude 的記錄不會刪除。\n\n主機連不上時，可以只在這台 Mac 上撤銷：主機上的檔案會留下，但再也連不上。"
+          }
+        }
+      }
+    },
+    "没有同意安装，不能在这台主机上使用" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "لم تتم الموافقة على التثبيت، لذا لا يمكن استخدامه على هذا المضيف"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Installation nicht erlaubt; auf diesem Host nicht nutzbar"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Installation wasn’t allowed, so it can’t be used on this host"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se permitió la instalación; no se puede usar en este host"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Installation non autorisée : inutilisable sur cet hôte"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Installazione non consentita: non utilizzabile su questo host"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "インストールが許可されていないため、このホストでは使えません"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "설치를 허용하지 않아 이 호스트에서 사용할 수 없습니다"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Installatie niet toegestaan; niet te gebruiken op deze host"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nie zezwolono na instalację; nie można używać na tym hoście"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A instalação não foi permitida; não pode ser usado neste host"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Установка не разрешена, на этом хосте использовать нельзя"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Installationen tilläts inte och kan inte användas på den här värden"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Yüklemeye izin verilmedi, bu ana makinede kullanılamaz"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Встановлення не дозволено, на цьому хості використовувати не можна"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chưa cho phép cài đặt nên không thể dùng trên máy chủ này"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "沒有同意安裝，不能在這台主機上使用"
+          }
+        }
+      }
+    },
+    "正在安装连接器，约 120 MB…" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "جارٍ تثبيت الموصل، نحو 120 MB…"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Connector wird installiert, etwa 120 MB…"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Installing the connector, about 120 MB…"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Instalando el conector, unos 120 MB…"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Installation du connecteur, environ 120 MB…"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Installazione del connettore, circa 120 MB…"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "コネクタをインストール中（約 120 MB）…"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "커넥터 설치 중, 약 120 MB…"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Connector installeren, ongeveer 120 MB…"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Instalowanie łącznika, około 120 MB…"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Instalando o conector, cerca de 120 MB…"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Установка коннектора, около 120 MB…"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Installerar anslutaren, cirka 120 MB…"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bağlayıcı yükleniyor, yaklaşık 120 MB…"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Встановлення конектора, близько 120 MB…"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Đang cài trình kết nối, khoảng 120 MB…"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在安裝連接器，約 120 MB…"
+          }
+        }
+      }
+    },
+    "已连接，连接器有新版本" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "متصل، ويتوفر إصدار جديد من الموصل"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Verbunden; neue Connector-Version verfügbar"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Connected; a new connector version is available"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Conectado; hay una versión nueva del conector"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Connecté ; nouvelle version du connecteur disponible"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Connesso; è disponibile una nuova versione del connettore"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "接続済み。コネクタの新しいバージョンがあります"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "연결됨, 새 커넥터 버전이 있습니다"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Verbonden; er is een nieuwe connectorversie"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Połączono; dostępna nowa wersja łącznika"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Conectado; há uma nova versão do conector"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Подключено; доступна новая версия коннектора"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ansluten; det finns en ny version av anslutaren"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bağlı; bağlayıcının yeni sürümü var"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Під’єднано; доступна нова версія конектора"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Đã kết nối; có phiên bản trình kết nối mới"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已連接，連接器有新版本"
+          }
+        }
+      }
+    },
+    "不能使用：这台主机的主目录不能写入" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "لا يمكن استخدامه: المجلد الرئيسي على هذا المضيف غير قابل للكتابة"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nicht nutzbar: Home-Verzeichnis auf diesem Host nicht beschreibbar"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Can’t be used: the home directory on this host isn’t writable"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se puede usar: no se puede escribir en el directorio de inicio de este host"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Inutilisable : le dossier personnel de cet hôte n’est pas accessible en écriture"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Non utilizzabile: la cartella home di questo host non è scrivibile"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "使えません：このホストのホームディレクトリに書き込めません"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "사용할 수 없음: 이 호스트의 홈 디렉토리에 쓸 수 없습니다"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Niet te gebruiken: de thuismap op deze host is niet beschrijfbaar"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nie można używać: katalog domowy na tym hoście nie pozwala na zapis"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Não pode ser usado: não é possível gravar no diretório pessoal deste host"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Нельзя использовать: домашний каталог на этом хосте недоступен для записи"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kan inte användas: det går inte att skriva i hemkatalogen på den här värden"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kullanılamaz: bu ana makinedeki ana dizine yazılamıyor"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Не можна використовувати: домашній каталог на цьому хості недоступний для запису"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Không dùng được: không thể ghi vào thư mục chính trên máy chủ này"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "不能使用：這台主機的主目錄不能寫入"
+          }
+        }
+      }
+    },
+    "不能使用：这台主机的可用空间不足 400 MB" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "لا يمكن استخدامه: المساحة المتاحة على هذا المضيف أقل من 400 MB"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nicht nutzbar: weniger als 400 MB frei auf diesem Host"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Can’t be used: this host has less than 400 MB free"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se puede usar: este host tiene menos de 400 MB libres"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Inutilisable : moins de 400 MB disponibles sur cet hôte"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Non utilizzabile: meno di 400 MB liberi su questo host"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "使えません：このホストの空き容量が 400 MB 未満です"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "사용할 수 없음: 이 호스트의 여유 공간이 400 MB 미만입니다"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Niet te gebruiken: minder dan 400 MB vrij op deze host"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nie można używać: na tym hoście jest mniej niż 400 MB wolnego miejsca"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Não pode ser usado: este host tem menos de 400 MB livres"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Нельзя использовать: на этом хосте свободно меньше 400 MB"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kan inte användas: mindre än 400 MB ledigt på den här värden"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kullanılamaz: bu ana makinede 400 MB’tan az boş alan var"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Не можна використовувати: на цьому хості вільно менше ніж 400 MB"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Không dùng được: máy chủ này còn trống chưa đến 400 MB"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "不能使用：這台主機的可用空間不足 400 MB"
+          }
+        }
+      }
+    },
+    "不能使用：只支持 x86-64 和 ARM64、使用 glibc 的 Linux 主机" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "لا يمكن استخدامه: تُدعم فقط مضيفات Linux بمعمارية x86-64 وARM64 التي تستخدم glibc"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nicht nutzbar: Nur Linux-Hosts mit x86-64 oder ARM64 und glibc werden unterstützt"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Can’t be used: only x86-64 and ARM64 Linux hosts with glibc are supported"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se puede usar: solo se admiten hosts Linux x86-64 y ARM64 con glibc"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Inutilisable : seuls les hôtes Linux x86-64 et ARM64 avec glibc sont pris en charge"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Non utilizzabile: sono supportati solo host Linux x86-64 e ARM64 con glibc"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "使えません：glibc を使う x86-64 または ARM64 の Linux ホストのみ対応しています"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "사용할 수 없음: glibc를 사용하는 x86-64 및 ARM64 Linux 호스트만 지원합니다"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Niet te gebruiken: alleen Linux-hosts met x86-64 of ARM64 en glibc worden ondersteund"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nie można używać: obsługiwane są tylko hosty Linux x86-64 i ARM64 z glibc"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Não pode ser usado: só há suporte a hosts Linux x86-64 e ARM64 com glibc"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Нельзя использовать: поддерживаются только хосты Linux x86-64 и ARM64 с glibc"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kan inte användas: endast Linux-värdar med x86-64 eller ARM64 och glibc stöds"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kullanılamaz: yalnızca glibc kullanan x86-64 ve ARM64 Linux ana makineleri desteklenir"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Не можна використовувати: підтримуються лише хости Linux x86-64 та ARM64 з glibc"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Không dùng được: chỉ hỗ trợ máy chủ Linux x86-64 và ARM64 dùng glibc"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "不能使用：只支援 x86-64 和 ARM64、使用 glibc 的 Linux 主機"
+          }
+        }
+      }
+    },
+    "在 SSH 主机上使用 Tolo（试验）" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "استخدام Tolo على مضيفات SSH (تجريبي)"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tolo auf SSH-Hosts verwenden (experimentell)"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Use Tolo on SSH hosts (experimental)"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Usar Tolo en hosts SSH (experimental)"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Utiliser Tolo sur les hôtes SSH (expérimental)"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Usa Tolo sugli host SSH (sperimentale)"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "SSH ホストで Tolo を使う（試験機能）"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "SSH 호스트에서 Tolo 사용(실험 기능)"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tolo gebruiken op SSH-hosts (experimenteel)"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Używaj Tolo na hostach SSH (eksperymentalne)"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Usar o Tolo em hosts SSH (experimental)"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Использовать Tolo на SSH-хостах (экспериментально)"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Använd Tolo på SSH-värdar (experimentellt)"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tolo’yu SSH ana makinelerinde kullan (deneysel)"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Використовувати Tolo на SSH-хостах (експериментально)"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dùng Tolo trên máy chủ SSH (thử nghiệm)"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在 SSH 主機上使用 Tolo（試驗）"
+          }
+        }
+      }
+    },
+    "打开后，主机详情里会有「在 Tolo 中使用」。安装前会先说明连接器能做什么，由你确认。" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "عند التشغيل يظهر «استخدام في Tolo» في تفاصيل المضيف. قبل التثبيت سيُوضَّح لك ما يمكن للموصل فعله لتؤكده."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wenn aktiviert, erscheint in den Hostdetails „In Tolo verwenden“. Vor der Installation wird erklärt, was der Connector darf, und du bestätigst es."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "When on, host details show “Use in Tolo”. Before anything is installed, you’ll see what the connector can do and confirm it."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Al activarlo, los detalles del host muestran “Usar en Tolo”. Antes de instalar se explica qué puede hacer el conector y tú lo confirmas."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Une fois activé, « Utiliser dans Tolo » apparaît dans les détails de l’hôte. Avant l’installation, ce que peut faire le connecteur est expliqué et vous confirmez."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Se attivo, nei dettagli dell’host compare “Usa in Tolo”. Prima dell’installazione viene spiegato cosa può fare il connettore e tu confermi."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "オンにすると、ホストの詳細に「Tolo で使う」が表示されます。インストール前にコネクタができることを説明し、確認を求めます。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "켜면 호스트 세부 정보에 ‘Tolo에서 사용’이 표시됩니다. 설치하기 전에 커넥터가 할 수 있는 일을 설명하고 확인을 받습니다."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Indien aan, staat “Gebruiken in Tolo” bij de hostdetails. Vóór de installatie zie je wat de connector kan doen en bevestig je dat."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Po włączeniu w szczegółach hosta pojawia się „Używaj w Tolo”. Przed instalacją zobaczysz, co może robić łącznik, i to potwierdzisz."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Quando ativado, os detalhes do host mostram “Usar no Tolo”. Antes de instalar, é explicado o que o conector pode fazer e você confirma."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Когда включено, в сведениях о хосте появляется «Использовать в Tolo». Перед установкой будет показано, что может делать коннектор, и вы это подтвердите."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "När det är på visas ”Använd i Tolo” i värdens detaljer. Före installationen förklaras vad anslutaren kan göra och du bekräftar."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Açıkken ana makine ayrıntılarında “Tolo’da kullan” görünür. Yüklemeden önce bağlayıcının neler yapabileceği açıklanır ve siz onaylarsınız."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Коли ввімкнено, у відомостях про хост з’являється «Використовувати в Tolo». Перед установленням буде показано, що може робити конектор, і ви це підтвердите."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Khi bật, chi tiết máy chủ sẽ có “Dùng trong Tolo”. Trước khi cài đặt, bạn sẽ được giải thích trình kết nối có thể làm gì và xác nhận."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "開啟後，主機詳情裡會有「在 Tolo 中使用」。安裝前會先說明連接器能做什麼，由你確認。"
+          }
+        }
+      }
+    },
+    "这台主机的密钥还没有被信任，或者和已信任的不一致，已停止连接。请先在终端里连接这台主机，核对它的密钥。" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "مفتاح هذا المضيف غير موثوق بعد أو لا يطابق المفتاح الموثوق، لذا أُوقف الاتصال. اتصل بهذا المضيف في الطرفية أولًا وتحقق من مفتاحه."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Der Schlüssel dieses Hosts ist noch nicht vertrauenswürdig oder stimmt nicht mit dem bekannten überein; die Verbindung wurde gestoppt. Verbinde dich zuerst im Terminal mit diesem Host und prüfe seinen Schlüssel."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This host’s key isn’t trusted yet, or doesn’t match the trusted one, so the connection was stopped. Connect to this host in a terminal first and check its key."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La clave de este host aún no es de confianza o no coincide con la de confianza, así que se detuvo la conexión. Conéctate primero a este host en un terminal y comprueba su clave."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La clé de cet hôte n’est pas encore approuvée ou ne correspond pas à celle approuvée ; la connexion a été arrêtée. Connectez-vous d’abord à cet hôte dans un terminal et vérifiez sa clé."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La chiave di questo host non è ancora attendibile o non corrisponde a quella attendibile, quindi la connessione è stata interrotta. Collegati prima a questo host in un terminale e verifica la chiave."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このホストの鍵はまだ信頼されていないか、信頼済みのものと一致しないため、接続を中止しました。先にターミナルでこのホストに接続し、鍵を確認してください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 호스트의 키를 아직 신뢰하지 않았거나 신뢰한 키와 일치하지 않아 연결을 중지했습니다. 먼저 터미널에서 이 호스트에 연결하여 키를 확인하세요."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "De sleutel van deze host is nog niet vertrouwd of komt niet overeen met de vertrouwde; de verbinding is gestopt. Maak eerst in een terminal verbinding met deze host en controleer de sleutel."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Klucz tego hosta nie jest jeszcze zaufany lub nie zgadza się z zaufanym, więc połączenie zatrzymano. Najpierw połącz się z tym hostem w terminalu i sprawdź jego klucz."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A chave deste host ainda não é confiável ou não corresponde à confiável, então a conexão foi interrompida. Conecte-se primeiro a este host em um terminal e verifique a chave."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ключ этого хоста ещё не доверен или не совпадает с доверенным, поэтому подключение остановлено. Сначала подключитесь к хосту в терминале и проверьте его ключ."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Den här värdens nyckel är inte betrodd än eller stämmer inte med den betrodda, så anslutningen stoppades. Anslut först till värden i en terminal och kontrollera nyckeln."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bu ana makinenin anahtarı henüz güvenilir değil veya güvenilen anahtarla eşleşmiyor; bağlantı durduruldu. Önce bu ana makineye bir terminalde bağlanıp anahtarını denetleyin."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ключ цього хоста ще не довірений або не збігається з довіреним, тому з’єднання зупинено. Спочатку під’єднайтеся до хоста в терміналі й перевірте його ключ."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Khóa của máy chủ này chưa được tin cậy hoặc không khớp với khóa đã tin cậy nên đã dừng kết nối. Trước tiên hãy kết nối máy chủ này trong terminal và kiểm tra khóa."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "這台主機的密鑰還沒有被信任，或者和已信任的不一致，已停止連接。請先在終端機裡連接這台主機，核對它的密鑰。"
+          }
+        }
+      }
+    },
     "在「%@」上安装 Tolo 连接器？" : {
       "localizations" : {
         "ar" : {

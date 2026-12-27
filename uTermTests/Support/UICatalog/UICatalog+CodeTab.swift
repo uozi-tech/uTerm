@@ -121,6 +121,8 @@ extension UICatalog {
                            size: CGSize(width: 640, height: 290)) { stage in UICatalogRender(try stage.session().wrap(DaemonGroupSample().padding(16).background(UD.card))) },
             UICatalogEntry("设置/终端/内嵌 Tolo 的后台", source: "uTerm/Features/Tolo/ToloDaemonGroup.swift", symbol: "ToloDaemonGroup",
                            size: CGSize(width: 640, height: 420)) { stage in UICatalogRender(try stage.session().wrap(ToloDaemonGroupSample().padding(16).background(UD.card))) },
+            UICatalogEntry("主机/详情/Tolo", source: "uTerm/Features/Tolo/SSH/ToloHostControl.swift", symbol: "ToloHostControl",
+                           size: CGSize(width: 320, height: 720)) { stage in UICatalogRender(try stage.session().wrap(ToloHostSample().padding(16).background(UD.panel))) },
             UICatalogEntry("Code 窗口/点过的卡片", source: "uTerm/Features/AgentSession/AgentSentText.swift", symbol: "AgentSentNote",
                            size: CGSize(width: 460, height: 900), live: true) { stage in
                 let s = try stage.session()
@@ -893,6 +895,30 @@ private struct RunOutputSample: View {
                                model: AgentRunOutputModel(command: "scripts/sentinel.sh", output: .empty), state: AgentProcessState())
             AgentRunOutputView(run: AgentRun(id: "b3", kind: .command, name: "旧的", status: .interrupted, startedAt: Date().addingTimeInterval(-9000), completedAt: Date().addingTimeInterval(-8000)),
                                model: AgentRunOutputModel(command: "gh run watch 123", output: .unavailable("输出文件已经不在了")), state: AgentProcessState())
+            Spacer(minLength: 0)
+        }
+    }
+}
+
+/// 一台 SSH 主机在 Tolo 里的几种状态；最上面是还没用过的。
+private struct ToloHostSample: View {
+    @State private var hosts: ToloSSHHosts = {
+        let hosts = ToloSSHHosts(environment: .init(server: ToloServerClient(connect: { throw CancellationError() }), connect: { _ in throw CancellationError() },
+                                                    consent: RemoteInstallConsentCenter(store: RemoteInstallConsentStore(defaults: UserDefaults(suiteName: "tolo-gallery")!)),
+                                                    target: { .server($0, name: "web-1") }, manifest: nil, binary: { _ in nil }, openRuntime: { throw CancellationError() },
+                                                    defaults: UserDefaults(suiteName: "tolo-gallery")!, idle: {}))
+        for (index, one) in phases.enumerated() { hosts.pose(ids[index], name: "web-1", one.0, isUpdateWaiting: one.1) }
+        return hosts
+    }()
+    private static let phases: [(ToloSSHHost.Phase, Bool)] = [(.connected, false), (.connected, true), (.installing, false), (.reconnecting, false), (.idle, false), (.unsupported(.libc), false),
+                                                              (.failed("这台主机的密钥还没有被信任，或者和已信任的不一致，已停止连接。请先在终端里连接这台主机，核对它的密钥。"), false)]
+    private static let ids = phases.map { _ in UUID() }
+
+    var body: some View {
+        VStack(spacing: 9) {
+            DetailActionButton(title: "在 Code 中打开", systemImage: CodeTabButton.icon, shortcutHint: "⇧↵") {}
+            DetailActionButton(title: "在 Tolo 中使用", systemImage: "server.rack") {}
+            ForEach(Self.ids, id: \.self) { ToloHostControl(server: $0, name: "web-1", hosts: hosts) }
             Spacer(minLength: 0)
         }
     }
