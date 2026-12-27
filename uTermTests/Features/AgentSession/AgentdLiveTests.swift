@@ -57,6 +57,10 @@ final class AgentdLiveTests: XCTestCase {
         let written = try await shell.exec("cat \"\(directory)/hello.txt\"")
         XCTAssertEqual(written.trimmingCharacters(in: .whitespacesAndNewlines), "hi")
         XCTAssertNil(chat.turns[0].note, summary(chat))
+        XCTAssertEqual(chat.digest.changedFiles, 1, "总览里写着改了几个文件")
+        XCTAssertEqual(chat.digest.status.kind, .idle)
+        XCTAssertNotNil(chat.digest.status.resultAt)
+        XCTAssertFalse(chat.digest.progress.isEmpty)
         let native = try XCTUnwrap(chat.nativeSessionID)
         log("新建 + 批准", chat)
 
