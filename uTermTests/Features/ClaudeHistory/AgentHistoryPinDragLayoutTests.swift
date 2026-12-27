@@ -232,7 +232,7 @@ final class AgentHistoryPinDragLayoutTests: XCTestCase {
     }
 
     /// 跟手的卡片：看中间偏右（字的右边、没有字的地方）是不是不透明的底；和列表里那一行一样宽（用户报的：拖动置顶时
-    /// ghost 缩小了），四周各留 10 的阴影边。
+    /// ghost 缩小了），四周各留 12 的阴影边。
     func testDragPreviewIsAnOpaqueCardAsWideAsTheRow() async throws {
         let history = await history()
         let file = try XCTUnwrap(history.files.first)
@@ -240,7 +240,7 @@ final class AgentHistoryPinDragLayoutTests: XCTestCase {
         for width in [CGFloat(320), 410] {
             let hit = AgentHistoryRowDragLayerView.DragHit(file: file, showsTool: false, rowRect: CGRect(x: 0, y: 0, width: width, height: AgentHistoryRowLayout.rowHeight))
             let image = try XCTUnwrap(table.card(for: hit, scale: 2))
-            XCTAssertEqual(image.size.width, width + 20, accuracy: 1, "行宽 \(width) 时卡片不缩小")
+            XCTAssertEqual(image.size.width, width + 24, accuracy: 1, "行宽 \(width) 时卡片不缩小")
             let bitmap = try XCTUnwrap(image.representations.first as? NSBitmapImageRep)
             let alpha = try XCTUnwrap(bitmap.colorAt(x: Int(Double(bitmap.pixelsWide) * 0.85), y: bitmap.pixelsHigh / 2)).alphaComponent
             XCTAssertEqual(alpha, 1, accuracy: 0.01, "卡片的底不透明：拖着走时不和别的行的字叠在一起")

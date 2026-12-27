@@ -135,7 +135,7 @@ final class UDSidebarRowIconTintTests: XCTestCase {
         let root = testRepoRoot()
         let source = try String(contentsOf: root.appendingPathComponent(
             "uTerm/Features/Welcome/Views/WelcomeSidebar.swift"), encoding: .utf8)
-        XCTAssertTrue(source.contains("iconColor: g.color"),
+        XCTAssertTrue(source.contains("button.iconColor = row.color") && source.contains("color: group.map { NSColor($0.color) }"),
                       "分组行的圆点必须画成分组色 —— 上面两条墨迹闸门守的就是它")
     }
 }

@@ -22,6 +22,7 @@ class ListTable<Item, Cell: NSView>: NSScrollView, NSTableViewDataSource, NSTabl
         table.headerView = nil
         table.style = .plain
         table.backgroundColor = .clear
+        table.focusRingType = .none
         table.selectionHighlightStyle = .none
         table.intercellSpacing = NSSize(width: 0, height: spacing)
         table.rowHeight = rowHeight

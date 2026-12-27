@@ -89,24 +89,12 @@ final class SFTPFileTableColumnLayoutTests: XCTestCase {
         XCTAssertEqual(numeric.ownerDisplayText, "0 · 20")
     }
 
-    func testRowsDoNotDeclareKeyboardFocusRing() throws {
-        let source = try String(contentsOf: repoRoot.appendingPathComponent(
-            "uTerm/Features/SFTP/Views/SFTPFileTable.swift"
-        ), encoding: .utf8)
-        let code = sourceCodeWithoutLineComments(source)
-
-        XCTAssertEqual(code.components(separatedBy: ".focusable()").count - 1, 1)
-        XCTAssertTrue(code.contains(".focusEffectDisabled()"))
-        XCTAssertFalse(code.contains("strokeBorder(UD.accent.opacity(0.6)"))
-    }
-
-    private var repoRoot: URL {
-        testRepoRoot()
-    }
-
-    private func sourceCodeWithoutLineComments(_ source: String) -> String {
-        source.split(separator: "\n")
-            .filter { !String($0).trimmingCharacters(in: .whitespaces).hasPrefix("//") }
-            .joined(separator: "\n")
+    /// 列表得到焦点时不画系统的焦点环：选中行的底色已经说明了位置。
+    func testListDrawsNoFocusRing() {
+        func tables(in view: NSView) -> [NSTableView] { ((view as? NSTableView).map { [$0] } ?? []) + view.subviews.flatMap(tables) }
+        let page = SFTPBrowserPage(model: FileBrowserModel(), externalOpen: nil, openWorkspace: nil, openTerminal: nil)
+        let found = tables(in: page)
+        XCTAssertFalse(found.isEmpty)
+        for table in found { XCTAssertEqual(table.focusRingType, .none) }
     }
 }

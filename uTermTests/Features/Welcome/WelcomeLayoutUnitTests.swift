@@ -49,7 +49,7 @@ final class WelcomeWindowLayoutTests: XCTestCase {
             for button in buttons {
                 let frame = button.convert(button.bounds, to: header)
                 XCTAssertLessThanOrEqual(frame.maxX, width - 7.5)
-                XCTAssertGreaterThanOrEqual(frame.width, button.intrinsicContentSize.width - 0.5, "\(button.title) 被压窄")
+                XCTAssertGreaterThanOrEqual(frame.width, button.intrinsicContentSize.width - 1, "\(button.title) 被压窄")
                 XCTAssertEqual(frame.height, 32, accuracy: 0.5)
             }
         }

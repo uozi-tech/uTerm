@@ -232,7 +232,8 @@ final class AgentTranscriptTitleView: SettingsSectionView {
 
     override func layout() {
         super.layout()
-        let width = bounds.width, name = NSSize(width: ceil(title.intrinsicContentSize.width) + 2, height: 18)
+        // 文字框左右各有 2 的内边距，`intrinsicContentSize` 对中英混排有时少算：差一点就会截成省略号。
+        let width = bounds.width, name = NSSize(width: ceil(max(title.intrinsicContentSize.width, title.attributedStringValue.size().width + 4)) + 2, height: 18)
         let badge = badges.arrangedSubviews.contains { !$0.isHidden } ? badges.fittingSize : .zero
         let inline = name.width + (badge.width > 0 ? badge.width + 8 : 0) <= width
         let lead = !inline && badge.width > 0 ? badge.width + 6 : 0
