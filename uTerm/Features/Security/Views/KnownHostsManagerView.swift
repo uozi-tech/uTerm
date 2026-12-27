@@ -62,21 +62,14 @@ struct KnownHostsManagerView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
             ScrollView {
-                // 懒加载：连过几百台机器的库里 KnownHost 有上千行。分组卡片的自动分隔线要先拆子视图，
-                // 不懒，所以这里照同样的样式手画：卡片底 + 行间缩进到文字起点的 1pt 线。
+                // 懒加载：连过几百台机器的库里 KnownHost 有上千行。`SettingsGroup` 要先拆子视图、不懒，
+                // 所以这里自己排，卡片底照旧。
                 LazyVStack(spacing: 0) {
-                    ForEach(Array(rows.enumerated()), id: \.element.id) { index, host in
-                        // 每个元素包成一个视图：懒栈里元素的子视图个数不定（有时有分隔线、有时没有），
-                        // 懒栈就没法按 ID 稳定复用。
-                        VStack(spacing: 0) {
-                            if index > 0 {
-                                Rectangle().fill(SettingsLine.row).frame(height: 1)
-                                    .padding(.leading, SettingsMetrics.listTextInset)
-                            }
-                            KnownHostRow(host: host, onDelete: { pendingDelete = host })
-                        }
+                    ForEach(rows) { host in
+                        KnownHostRow(host: host, onDelete: { pendingDelete = host })
                     }
                 }
+                .padding(.vertical, SettingsMetrics.cardPadding)
                 .settingsCard()
                 .padding(.horizontal, 20)
                 .padding(.vertical, 12)

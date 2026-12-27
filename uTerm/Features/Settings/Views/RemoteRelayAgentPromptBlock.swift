@@ -46,9 +46,8 @@ struct RemoteRelayAgentPromptBlock: View {
             }
             VStack(alignment: .leading, spacing: 10) {
                 Text(prompt)
-                    .font(.system(size: 12, design: .monospaced))
+                    .udTextStyle(.code)
                     .foregroundStyle(UD.text)
-                    .lineSpacing(2)
                     .textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -56,7 +55,7 @@ struct RemoteRelayAgentPromptBlock: View {
                     .background { RoundedRectangle(cornerRadius: 8, style: .continuous).fill(UD.inputBg) }
                 HStack {
                     Text("粘贴到已安装 uterm 技能的 AI 工具中。")
-                        .font(.system(size: 11.5))
+                        .udTextStyle(.note)
                         .foregroundStyle(UD.text3)
                         .fixedSize(horizontal: false, vertical: true)
                     Spacer(minLength: 12)

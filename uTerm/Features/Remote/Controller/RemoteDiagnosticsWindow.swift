@@ -442,7 +442,6 @@ private struct RemoteDiagnosticsSummaryRow: View {
         }
         .padding(.horizontal, SettingsMetrics.rowInset)
         .padding(.vertical, 10)
-        .settingsDivider(inset: SettingsMetrics.rowInset)
     }
 
     private func metric(_ title: LocalizedStringKey, _ value: String?) -> some View {

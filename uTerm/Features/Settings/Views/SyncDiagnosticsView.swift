@@ -14,7 +14,7 @@ struct SyncDiagnosticsView: View {
         VStack(spacing: 0) {
             HStack {
                 Text(SyncDiagnosticsPresentation.title)
-                    .font(.system(size: 15, weight: .semibold))
+                    .udTextStyle(.section)
                     .foregroundStyle(UD.text)
                 Spacer()
                 UDCountBadge(rows.count)
@@ -30,26 +30,22 @@ struct SyncDiagnosticsView: View {
                         SettingsEmptyRow(symbol: "clock.arrow.circlepath",
                                          text: SyncDiagnosticsPresentation.emptyMessage)
                     } else {
-                        // 事件最多 80 条，按设置页卡片的样式手画分隔线（时间列之后对齐）。
-                        ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
-                            if index > 0 {
-                                Rectangle().fill(SettingsLine.row).frame(height: 1)
-                                    .padding(.leading, SettingsMetrics.rowInset)
-                            }
+                        // 事件最多 80 条。时间列已经把每条分开，不再画线。
+                        ForEach(rows) { row in
                             HStack(alignment: .firstTextBaseline, spacing: 10) {
                                 Text(row.time)
-                                    .font(UD.mono(11))
+                                    .udTextStyle(.metric)
                                     .foregroundStyle(UD.text3)
                                     .frame(width: 62, alignment: .leading)
                                 Text(row.text)
-                                    .font(UD.mono(11.5))
+                                    .udTextStyle(.code)
                                     .foregroundStyle(UD.text)
                                     .textSelection(.enabled)
                                     .fixedSize(horizontal: false, vertical: true)
                                 Spacer(minLength: 0)
                             }
                             .padding(.horizontal, SettingsMetrics.rowInset)
-                            .padding(.vertical, 8)
+                            .padding(.vertical, 6)
                         }
                     }
                 }

@@ -174,7 +174,7 @@ private struct ProviderRow: View {
                     .foregroundStyle(selected ? UD.accentInk : UD.text)
                     .lineLimit(1)
                 Text(ProviderManagement.summary(provider))
-                    .font(.system(size: 11.5))
+                    .udTextStyle(.note)
                     .foregroundStyle(UD.text3)
                     .lineLimit(1)
                     .truncationMode(.tail)
