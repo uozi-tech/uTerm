@@ -350,6 +350,7 @@
 				Features/LocalShell/LocalShellNetworkPolicy.swift,
 				Features/LocalShell/LocalShellRestorer.swift,
 				Features/LocalShell/LocalShellService.swift,
+				Features/AgentSession/AgentdDaemon.swift,
 				Features/LocalShell/LocalShellWindow.swift,
 				Features/LocalShell/LocalShellWorkspaces.swift,
 				Features/Markdown/MarkdownDocumentView.swift,
@@ -495,6 +496,7 @@
 				Features/Security/Views/KnownHostsManagerView.swift,
 				Features/Settings/Model/RemoteControlPresentation.swift,
 				Features/Settings/Views/AboutSettingsView.swift,
+				Features/Settings/Views/AgentdDaemonGroup.swift,
 				Features/Settings/Views/AppearanceSettingsView.swift,
 				Features/Settings/Views/CLISettingsView.swift,
 				Features/Settings/Views/ConnectionSettingsView.swift,
@@ -872,6 +874,8 @@
 			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
 			membershipExceptions = (
 				main.swift,
+				AgentdLauncher.swift,
+				DetachedJob.swift,
 				ShellAgentServer.swift,
 				RDMABridgeCore.h,
 				RDMABridgeCore.c,
@@ -886,6 +890,8 @@
 			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
 			membershipExceptions = (
 				main.swift,
+				AgentdLauncher.swift,
+				DetachedJob.swift,
 				ShellAgentServer.swift,
 				RDMABridgeCore.h,
 				RDMABridgeCore.c,

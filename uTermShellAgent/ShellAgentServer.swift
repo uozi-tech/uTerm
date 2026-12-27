@@ -731,71 +731,45 @@ nonisolated final class ShellAgentServer: NSObject, NSXPCListenerDelegate, Local
         }
     }
 
-    /// 路径都走环境变量，不拼进命令。没有连接、也没有在跑的活 10 分钟后它自己退出，下次拉起的就是当时包里的那一份。
-    private static let agentdCommand = #"exec "$UTERM_AGENTD" --socket "$UTERM_AGENTD_DIR/agentd.sock" --data "$UTERM_AGENTD_DIR" --idle-exit 10m"#
-    /// 用户的 shell 启动文件可能很慢。
-    private static let agentdWaitSeconds: TimeInterval = 20
+    private let agentdLock = NSLock()
+    private var agentdLauncher: AgentdLauncher?
+
+    /// 常驻的 `agentd` 由它管（起、接上、停）。主程序的请求才给。
+    private func agentd() throws -> AgentdLauncher {
+        guard isCurrentConnectionMainApp() else {
+            log.error("拒绝非主程序对 agentd 的调用")
+            throw AgentError(String(localized: "仅允许 uTerm 主程序启动执行程序"))
+        }
+        return try agentdLock.withLock {
+            if let agentdLauncher { return agentdLauncher }
+            let directory = NSHomeDirectory() + "/Library/Application Support/uTerm/agentd"
+            try FileManager.default.createDirectory(atPath: directory, withIntermediateDirectories: true,
+                                                    attributes: [.posixPermissions: 0o700])
+            let shell = Self.loginShell()
+            let made = AgentdLauncher(executable: try helper("uterm-agentd"), directory: directory,
+                                      job: DetachedJob(label: AppIdentity.base + ".agentd", app: AppIdentity.app),
+                                      shell: shell, environment: Self.environment(shell: shell), log: log) { [self] in
+                queue.sync { connect(directory: directory, name: AgentdLauncher.socketName) }
+            }
+            agentdLauncher = made
+            return made
+        }
+    }
 
     func openAgentd(reply: @escaping @Sendable (FileHandle?, String?) -> Void) {
-        guard isCurrentConnectionMainApp() else {
-            log.error("拒绝非主程序对 openAgentd 的调用")
-            reply(nil, String(localized: "仅允许 uTerm 主程序启动执行程序"))
-            return
-        }
-        queue.async {
-            do {
-                let agentd = try self.helper("uterm-agentd")
-                let directory = NSHomeDirectory() + "/Library/Application Support/uTerm/agentd"
-                try FileManager.default.createDirectory(atPath: directory, withIntermediateDirectories: true,
-                                                        attributes: [.posixPermissions: 0o700])
-                if let running = self.connect(directory: directory, name: "agentd.sock") { return reply(running, nil) }
-                let shell = Self.loginShell()
-                let pid = try Self.spawnDetached(
-                    executable: shell, arguments: ["-" + (shell as NSString).lastPathComponent, "-c", Self.agentdCommand],
-                    environment: Self.environment(shell: shell) + ["UTERM_AGENTD=\(agentd)", "UTERM_AGENTD_DIR=\(directory)"],
-                    logPath: directory + "/agentd.log")
-                self.log.info("起 agentd pid=\(pid)")
-                self.awaitAgentd(in: directory, until: Date().addingTimeInterval(Self.agentdWaitSeconds), reply: reply)
-            } catch {
-                self.log.error("起 agentd 失败：\(error.localizedDescription, privacy: .public)")
-                reply(nil, error.localizedDescription)
-            }
-        }
+        do { try agentd().open(reply: reply) } catch { reply(nil, error.localizedDescription) }
     }
 
-    /// 等它开始监听。一次只占 `queue` 一下：登录 shell 可能要好几秒，这期间别的会话照常开。
-    private func awaitAgentd(in directory: String, until deadline: Date, reply: @escaping @Sendable (FileHandle?, String?) -> Void) {
-        if let connected = connect(directory: directory, name: "agentd.sock") { return reply(connected, nil) }
-        guard Date() < deadline else {
-            log.error("等 agentd 就绪超时")
-            return reply(nil, String(localized: "执行程序没有启动，详情见 \(directory)/agentd.log"))
-        }
-        queue.asyncAfter(deadline: .now() + 0.03) { self.awaitAgentd(in: directory, until: deadline, reply: reply) }
+    func agentdStatus(reply: @escaping @Sendable (Int32, Bool, Double, Bool) -> Void) {
+        guard let agentd = try? agentd() else { return reply(0, false, 0, false) }
+        agentd.status { reply($0?.pid ?? 0, $0?.isDetached ?? false, $0?.startedAt.timeIntervalSince1970 ?? 0, $1) }
     }
 
-    /// 脱离这个服务的进程组起一个程序，输出进 `logPath`。
-    private static func spawnDetached(executable: String, arguments: [String], environment: [String], logPath: String) throws -> pid_t {
-        var attributes: posix_spawnattr_t?
-        posix_spawnattr_init(&attributes)
-        defer { posix_spawnattr_destroy(&attributes) }
-        setDetachedFlags(&attributes)
-        var actions: posix_spawn_file_actions_t?
-        posix_spawn_file_actions_init(&actions)
-        defer { posix_spawn_file_actions_destroy(&actions) }
-        posix_spawn_file_actions_addopen(&actions, 0, "/dev/null", O_RDONLY, 0)
-        posix_spawn_file_actions_addopen(&actions, 1, "/dev/null", O_WRONLY, 0)
-        // 只留这一次的：它很少写，不攒着。
-        posix_spawn_file_actions_addopen(&actions, 2, logPath, O_WRONLY | O_CREAT | O_TRUNC, 0o600)
-        let cArguments = arguments.map { strdup($0) } + [nil]
-        let cEnvironment = environment.map { strdup($0) } + [nil]
-        defer {
-            cArguments.forEach { free($0) }
-            cEnvironment.forEach { free($0) }
-        }
-        var pid: pid_t = 0
-        let result = posix_spawn(&pid, executable, &actions, &attributes, cArguments, cEnvironment)
-        guard result == 0 else { throw AgentError(String(cString: strerror(result))) }
-        return pid
+    func stopAgentd(uninstalls: Bool, reply: @escaping @Sendable (String?) -> Void) {
+        do {
+            let agentd = try agentd()
+            if uninstalls { agentd.uninstall(reply: reply) } else { agentd.stop(reply: reply) }
+        } catch { reply(error.localizedDescription) }
     }
 
     /// 等 holder 开始监听（它先监听再起子进程，连得上就说明子进程已经起来了）。
@@ -915,7 +889,7 @@ nonisolated final class ShellAgentServer: NSObject, NSXPCListenerDelegate, Local
         var attributes: posix_spawnattr_t?
         posix_spawnattr_init(&attributes)
         defer { posix_spawnattr_destroy(&attributes) }
-        Self.setDetachedFlags(&attributes)
+        ShellSpawn.setDetachedFlags(&attributes)
         if ownsResponsibility { Self.disclaimResponsibility(&attributes) }
         var actions: posix_spawn_file_actions_t?
         posix_spawn_file_actions_init(&actions)
@@ -937,20 +911,6 @@ nonisolated final class ShellAgentServer: NSObject, NSXPCListenerDelegate, Local
         guard result == 0 else { throw AgentError(String(localized: "起 holder 失败：\(String(cString: strerror(result)))")) }
         log.info("起 holder \(name, privacy: .public) pid=\(pid) \(executable, privacy: .public) \(columns)×\(rows)")
         return pid
-    }
-
-    /// 新会话：脱离 XPC 服务的进程组，服务退出时 launchd 清进程组不会清到它。
-    /// 只把明确打开的 fd 带过去，别把 XPC 服务的东西漏给会活很久的进程。
-    /// 信号掩码和处置也要清：这个线程可能屏蔽着信号，带过去新进程连 SIGTERM 都收不到。
-    private static func setDetachedFlags(_ attributes: inout posix_spawnattr_t?) {
-        var noSignals = sigset_t()
-        sigemptyset(&noSignals)
-        var allSignals = sigset_t()
-        sigfillset(&allSignals)
-        posix_spawnattr_setsigmask(&attributes, &noSignals)
-        posix_spawnattr_setsigdefault(&attributes, &allSignals)
-        posix_spawnattr_setflags(&attributes, Int16(POSIX_SPAWN_SETSID | POSIX_SPAWN_CLOEXEC_DEFAULT
-            | POSIX_SPAWN_SETSIGMASK | POSIX_SPAWN_SETSIGDEF))
     }
 
     /// 让新进程自己当责任进程（Terminal、iTerm、lldb 都这么起子进程）。

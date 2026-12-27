@@ -27,6 +27,11 @@ struct TerminalSettingsView: View {
     }
 
     @AppStorage(TerminalQuitPolicy.behaviorKey) private var quitBehavior = TerminalQuitPolicy.Behavior.ask.rawValue
+    /// 旧版存的「全部结束」显示成同一项。
+    private var quitChoice: Binding<String> {
+        Binding { quitBehavior == TerminalQuitPolicy.Behavior.end.rawValue ? TerminalQuitPolicy.Behavior.endAll.rawValue : quitBehavior }
+            set: { quitBehavior = $0 }
+    }
     @AppStorage(LocalShellNetworkPolicy.key) private var keepsLANConnections = false
 
     var body: some View {
@@ -55,12 +60,12 @@ struct TerminalSettingsView: View {
                 }
             }
             SettingsGroup(title: String(localized: "退出与重启"),
-                          footer: String(localized: "选择「保留」时，终端里的程序继续运行，下次打开 uTerm 时恢复。")) {
+                          footer: String(localized: "选择「保留」时，终端里的程序、Code 会话和 bot 继续运行，下次打开 uTerm 时恢复。")) {
                 SettingsRow(label: String(localized: "退出 uTerm 时")) {
-                    UDSegmented(selection: $quitBehavior, options: [
+                    UDSegmented(selection: quitChoice, options: [
                         (value: TerminalQuitPolicy.Behavior.ask.rawValue, label: String(localized: "询问")),
                         (value: TerminalQuitPolicy.Behavior.keep.rawValue, label: String(localized: "保留")),
-                        (value: TerminalQuitPolicy.Behavior.end.rawValue, label: String(localized: "全部结束")),
+                        (value: TerminalQuitPolicy.Behavior.endAll.rawValue, label: String(localized: "全部结束")),
                     ])
                 }
                 SettingsRow(label: String(localized: "重启时保持本机终端的局域网连接"),
@@ -68,6 +73,7 @@ struct TerminalSettingsView: View {
                     UDToggle($keepsLANConnections)
                 }
             }
+            AgentdDaemonGroup()
         }
     }
 }

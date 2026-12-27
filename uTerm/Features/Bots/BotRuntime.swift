@@ -158,6 +158,10 @@ final class BotRuntime {
         driver(for: id)?.deactivate()
     }
 
+    func stopAll() {
+        for profile in store.profiles where !profile.isStopped { stop(profile.id) }
+    }
+
     /// 停下再接上，同一个会话。
     func restart(_ id: UUID) {
         stop(id)

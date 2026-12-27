@@ -43,11 +43,22 @@ final class AgentdHost {
     @ObservationIgnored private var replacing: Task<Void, Never>?
     @ObservationIgnored var replaceDelay = Duration.seconds(3)
 
+    /// 它自己没了是哪几次（崩溃、被别的程序结束）。只在本机查：远处的断开多半是网络。
+    @ObservationIgnored private var unexpectedExits: [Date] = []
+    /// 最近一次；接回来之后界面据此说一声。
+    private(set) var lastUnexpectedExit: Date?
+    @ObservationIgnored private let watchesExits: Bool
+    /// 是我们请它退的。
+    @ObservationIgnored private var expectsExit = false
+    /// 十分钟里没了这么多次就不再自己接：多半一接上就又会没。
+    static let exitLimit = 3
+
     /// 包里带着的那一份的版本：连上的更旧、又空闲时请它让位。nil = 不管。
     @ObservationIgnored private let bundledBuild: Int?
 
     init(writers: AgentSessionWriters, retryDelays: [Duration] = [.seconds(1), .seconds(3), .seconds(10)], bundledBuild: Int? = nil,
-         connect: @escaping Connect) {
+         watchesExits: Bool = false, connect: @escaping Connect) {
+        self.watchesExits = watchesExits
         self.writers = writers
         self.retryDelays = retryDelays
         self.bundledBuild = bundledBuild
@@ -227,6 +238,7 @@ final class AgentdHost {
     /// 用户点了「重新连接」。
     func reconnect() async {
         retry?.cancel()
+        unexpectedExits = []
         do { _ = try await connected() } catch { markDisconnected(error) }
     }
 
@@ -249,6 +261,27 @@ final class AgentdHost {
         client?.close()
         for session in sessions { writers.release(chat: session.id) }
         sessions = []
+    }
+
+    /// 马上要停下它：断开，不再自己接回来。会话都算中断，下次说话时按会话 ID 续接；任务拿掉。
+    func daemonWillStop() {
+        retry?.cancel()
+        replacing?.cancel()
+        let client = client
+        self.client = nil
+        client?.close()
+        for session in sessions {
+            if session.task != nil { remove(session) } else if session.remoteID != nil { session.wasForgotten() }
+        }
+    }
+
+    /// 还没完的有几件：在跑、排着、有后台的活、等着定时的会话。主会话派出的任务算在它身上。
+    var ongoing: Int {
+        sessions.filter { session in
+            let isUnfinished = session.isUnfinished() || session.auto?.isEnabled == true && session.auto?.nextRunAt != nil
+            guard session.task == nil else { return isUnfinished && !sessions.contains { $0.task == nil && $0.tasks.contains { $0 === session } } }
+            return isUnfinished || session.tasks.contains { $0.isUnfinished() }
+        }.count
     }
 
     private func open() async throws -> AgentdClient {
@@ -280,6 +313,7 @@ final class AgentdHost {
             // 一轮刚完，下一句可能正要交过去。还有活在跑的它自己会拒绝。
             try? await Task.sleep(for: replaceDelay)
             guard self.client === client, !sessions.contains(where: { $0.isUnfinished() }), (try? await client.request("daemon.retire")) != nil else { return }
+            expectsExit = true
             client.close()
         }
     }
@@ -293,6 +327,15 @@ final class AgentdHost {
         client.onEnd = { [weak self, weak client] failure in
             guard let self, let client, self.client === client else { return }
             self.client = nil
+            let isExpected = self.expectsExit
+            self.expectsExit = false
+            if self.watchesExits, !isExpected {
+                let now = Date()
+                self.lastUnexpectedExit = now
+                self.unexpectedExits = self.unexpectedExits.filter { now.timeIntervalSince($0) < 600 } + [now]
+                AppLogger.error("agentd：意外退出，十分钟内第 \(self.unexpectedExits.count) 次", category: "agentd")
+                if self.unexpectedExits.count >= Self.exitLimit { return self.markDisconnected(AgentdWire.Failure.keepsExiting) }
+            }
             self.markDisconnected(failure)
             self.retryLater()
         }

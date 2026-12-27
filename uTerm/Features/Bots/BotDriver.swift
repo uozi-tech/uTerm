@@ -277,6 +277,9 @@ final class BotDriver {
         if hub.isConnected != isConnected { hub.isConnected = isConnected }
         if hub.isWorking != isWorking { hub.isWorking = isWorking }
         guard let session else { return }
+        if isConnected, let date = host.lastUnexpectedExit {
+            hub.note(BotCopy.daemonExited(date), key: "daemon-exit-\(Int(date.timeIntervalSince1970))")
+        }
         if let native = session.nativeSessionID {
             store.update(id) { $0.sessionID = native }
             hub.opened(session: native)

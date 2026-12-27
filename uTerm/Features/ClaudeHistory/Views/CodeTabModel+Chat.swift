@@ -2,7 +2,7 @@ import Foundation
 
 extension CodeTabChatHost {
     @MainActor private static let sharedHost: AgentdHost = {
-        let host = AgentdHost(writers: .shared, bundledBuild: AgentdHostPackage.manifest()?.build, connect: { AgentdSocket(try await LocalShellService.shared.client.openAgentd()) })
+        let host = AgentdHost(writers: .shared, bundledBuild: AgentdHostPackage.manifest()?.build, watchesExits: true, connect: { AgentdSocket(try await LocalShellService.shared.client.openAgentd()) })
         host.onNativeSession = { AgentChatLedger.record($0) }
         #if os(macOS)
         AgentChatNotifier.shared.watch(host, on: AgentChatNotifier.localHost)

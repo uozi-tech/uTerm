@@ -30,6 +30,10 @@ enum BotCopy {
         }
     }
 
+    static func daemonExited(_ date: Date) -> String {
+        String(localized: "后台程序在 \(date.formatted(date: .omitted, time: .shortened)) 意外退出，已经重新启动。当时没做完的停在了那里。", comment: "Bot 聊天里的系统提示；参数是时间")
+    }
+
     static func missedRun(_ date: Date) -> String {
         String(localized: "错过了定在 \(date.formatted(date: .abbreviated, time: .shortened)) 的自动运行，那时它没有在运行。需要的话跟它说一声。", comment: "Bot 聊天里的系统提示；参数是时间")
     }

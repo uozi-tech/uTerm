@@ -36774,6 +36774,329 @@
         }
       }
     },
+    "%lld 个 Code 会话或 bot" : {
+      "comment" : "退出时还在运行的，拼进「还在运行：」后面",
+      "localizations" : {
+        "ar" : {
+          "variations" : {
+            "plural" : {
+              "few" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld جلسات Code أو bot"
+                }
+              },
+              "many" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld جلسة Code أو bot"
+                }
+              },
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "جلسة Code أو bot واحدة"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld جلسة Code أو bot"
+                }
+              },
+              "two" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "جلستا Code أو bot"
+                }
+              },
+              "zero" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "لا جلسات Code أو bot"
+                }
+              }
+            }
+          }
+        },
+        "de" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld Code-Sitzung oder Bot"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld Code-Sitzungen oder Bots"
+                }
+              }
+            }
+          }
+        },
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld Code session or bot"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld Code sessions or bots"
+                }
+              }
+            }
+          }
+        },
+        "es" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld sesión de Code o bot"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld sesiones de Code o bots"
+                }
+              }
+            }
+          }
+        },
+        "fr" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld session Code ou bot"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld sessions Code ou bots"
+                }
+              }
+            }
+          }
+        },
+        "it" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld sessione Code o bot"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld sessioni Code o bot"
+                }
+              }
+            }
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Code セッションまたは bot %lld 件"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Code 세션 또는 bot %lld개"
+          }
+        },
+        "nl" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld Code-sessie of bot"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld Code-sessies of bots"
+                }
+              }
+            }
+          }
+        },
+        "pl" : {
+          "variations" : {
+            "plural" : {
+              "few" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld sesje Code lub boty"
+                }
+              },
+              "many" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld sesji Code lub botów"
+                }
+              },
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld sesja Code lub bot"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld sesji Code lub botów"
+                }
+              }
+            }
+          }
+        },
+        "pt-BR" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld sessão do Code ou bot"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld sessões do Code ou bots"
+                }
+              }
+            }
+          }
+        },
+        "ru" : {
+          "variations" : {
+            "plural" : {
+              "few" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld сеанса Code или бота"
+                }
+              },
+              "many" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld сеансов Code или ботов"
+                }
+              },
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld сеанс Code или бот"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld сеансов Code или ботов"
+                }
+              }
+            }
+          }
+        },
+        "sv" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld Code-session eller bot"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld Code-sessioner eller botar"
+                }
+              }
+            }
+          }
+        },
+        "tr" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld Code oturumu veya bot"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld Code oturumu veya bot"
+                }
+              }
+            }
+          }
+        },
+        "uk" : {
+          "variations" : {
+            "plural" : {
+              "few" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld сеанси Code або боти"
+                }
+              },
+              "many" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld сеансів Code або ботів"
+                }
+              },
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld сеанс Code або бот"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld сеансів Code або ботів"
+                }
+              }
+            }
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld phiên Code hoặc bot"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld 個 Code 工作階段或 bot"
+          }
+        }
+      }
+    },
     "%lld 个 Provider" : {
       "localizations" : {
         "ar" : {
@@ -42162,6 +42485,329 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "%lld 個等你審批"
+          }
+        }
+      }
+    },
+    "%lld 个终端" : {
+      "comment" : "退出时还在运行的，拼进「还在运行：」后面",
+      "localizations" : {
+        "ar" : {
+          "variations" : {
+            "plural" : {
+              "few" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld طرفيات"
+                }
+              },
+              "many" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld طرفية"
+                }
+              },
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "طرفية واحدة"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld طرفية"
+                }
+              },
+              "two" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "طرفيتان"
+                }
+              },
+              "zero" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "لا طرفيات"
+                }
+              }
+            }
+          }
+        },
+        "de" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld Terminal"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld Terminals"
+                }
+              }
+            }
+          }
+        },
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld terminal"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld terminals"
+                }
+              }
+            }
+          }
+        },
+        "es" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld terminal"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld terminales"
+                }
+              }
+            }
+          }
+        },
+        "fr" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld terminal"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld terminaux"
+                }
+              }
+            }
+          }
+        },
+        "it" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld terminale"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld terminali"
+                }
+              }
+            }
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ターミナル %lld 個"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "터미널 %lld개"
+          }
+        },
+        "nl" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld terminal"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld terminals"
+                }
+              }
+            }
+          }
+        },
+        "pl" : {
+          "variations" : {
+            "plural" : {
+              "few" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld terminale"
+                }
+              },
+              "many" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld terminali"
+                }
+              },
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld terminal"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld terminali"
+                }
+              }
+            }
+          }
+        },
+        "pt-BR" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld terminal"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld terminais"
+                }
+              }
+            }
+          }
+        },
+        "ru" : {
+          "variations" : {
+            "plural" : {
+              "few" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld терминала"
+                }
+              },
+              "many" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld терминалов"
+                }
+              },
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld терминал"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld терминалов"
+                }
+              }
+            }
+          }
+        },
+        "sv" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld terminal"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld terminaler"
+                }
+              }
+            }
+          }
+        },
+        "tr" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld terminal"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld terminal"
+                }
+              }
+            }
+          }
+        },
+        "uk" : {
+          "variations" : {
+            "plural" : {
+              "few" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld термінали"
+                }
+              },
+              "many" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld терміналів"
+                }
+              },
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld термінал"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "%lld терміналів"
+                }
+              }
+            }
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld terminal"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld 個終端機"
           }
         }
       }
@@ -65648,6 +66294,112 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Code · %lld 項等你處理"
+          }
+        }
+      }
+    },
+    "Code 会话与 bot" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "جلسات Code وروبوتات bot"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Code-Sitzungen und Bots"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Code sessions and bots"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sesiones de Code y bots"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sessions Code et bots"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sessioni Code e bot"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Code セッションと bot"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Code 세션 및 bot"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Code-sessies en bots"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sesje Code i boty"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sessões do Code e bots"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Сеансы Code и боты"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Code-sessioner och botar"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Code Oturumları ve Botlar"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Сеанси Code і боти"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Phiên Code và bot"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Code 工作階段與 bot"
           }
         }
       }
@@ -120890,6 +121642,112 @@
         }
       }
     },
+    "从登录项中移除" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "إزالة من عناصر تسجيل الدخول"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aus Anmeldeobjekten entfernen"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Remove from Login Items"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Eliminar de los ítems de inicio"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Retirer de l’ouverture"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Rimuovi dagli elementi login"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ログイン項目から削除"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "로그인 항목에서 제거"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Verwijder uit inlogonderdelen"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Usuń z obiektów logowania"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Remover dos Itens de Início"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Убрать из объектов входа"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ta bort från inloggningsobjekt"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Oturum Açma Öğelerinden Kaldır"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Прибрати з об’єктів входу"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Xóa khỏi mục đăng nhập"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "從登入項目中移除"
+          }
+        }
+      }
+    },
     "从相册选择…" : {
       "localizations" : {
         "ar" : {
@@ -132707,6 +133565,112 @@
         }
       }
     },
+    "停止后台程序？" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "إيقاف برنامج الخلفية؟"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hintergrundprogramm stoppen?"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Stop the background program?"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "¿Detener el programa en segundo plano?"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Arrêter le programme en arrière-plan ?"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Interrompere il programma in background?"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "バックグラウンドプログラムを停止しますか？"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "백그라운드 프로그램을 중지하겠습니까?"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Achtergrondprogramma stoppen?"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zatrzymać program w tle?"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Parar o programa em segundo plano?"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Остановить фоновую программу?"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Stoppa bakgrundsprogrammet?"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Arka plan programı durdurulsun mu?"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Зупинити фонову програму?"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dừng chương trình nền?"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "停止背景程式？"
+          }
+        }
+      }
+    },
     "停止并取消保持「%@」" : {
       "localizations" : {
         "ar" : {
@@ -139863,6 +140827,112 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "全部工作階段"
+          }
+        }
+      }
+    },
+    "全部停止" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "إيقاف الكل"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Alle stoppen"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Stop All"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Detener todo"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tout arrêter"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Interrompi tutto"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "すべて停止"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "모두 중지"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Stop alles"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zatrzymaj wszystko"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Parar Tudo"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Остановить все"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Stoppa alla"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tümünü Durdur"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Зупинити все"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dừng tất cả"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "全部停止"
           }
         }
       }
@@ -180676,6 +181746,220 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "背景登入項目"
+          }
+        }
+      }
+    },
+    "后台程序" : {
+      "comment" : "设置分组：跑 Code 会话和 bot 的程序",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "برنامج الخلفية"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hintergrundprogramm"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Background Program"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Programa en segundo plano"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Programme en arrière-plan"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Programma in background"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "バックグラウンドプログラム"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "백그라운드 프로그램"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Achtergrondprogramma"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Program w tle"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Programa em Segundo Plano"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Фоновая программа"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bakgrundsprogram"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Arka Plan Programı"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Фонова програма"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chương trình nền"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "背景程式"
+          }
+        }
+      }
+    },
+    "后台程序在 %@ 意外退出，已经重新启动。当时没做完的停在了那里。" : {
+      "comment" : "Bot 聊天里的系统提示；参数是时间",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "توقف برنامج الخلفية بشكل غير متوقع في %@ وأُعيد تشغيله. توقف العمل غير المكتمل عند تلك النقطة."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Das Hintergrundprogramm wurde um %@ unerwartet beendet und neu gestartet. Unfertige Arbeit ist dort stehen geblieben."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The background program quit unexpectedly at %@ and was restarted. Unfinished work stopped there."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "El programa en segundo plano se cerró inesperadamente a las %@ y se reinició. Lo que estaba a medias se detuvo ahí."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Le programme en arrière-plan s’est arrêté de façon inattendue à %@ et a été relancé. Le travail en cours s’est arrêté là."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Il programma in background si è chiuso inaspettatamente alle %@ ed è stato riavviato. Il lavoro incompleto si è fermato lì."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "バックグラウンドプログラムが %@ に予期せず終了し、再起動しました。途中の作業はそこで止まっています。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "백그라운드 프로그램이 %@에 예기치 않게 종료되어 다시 시작되었습니다. 끝나지 않은 작업은 그 지점에서 멈췄습니다."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Het achtergrondprogramma is om %@ onverwacht gestopt en opnieuw gestart. Onafgemaakt werk is daar blijven staan."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Program w tle nieoczekiwanie zakończył działanie o %@ i został uruchomiony ponownie. Niedokończona praca zatrzymała się w tym miejscu."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O programa em segundo plano encerrou inesperadamente às %@ e foi reiniciado. O trabalho inacabado parou ali."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Фоновая программа неожиданно завершилась в %@ и была перезапущена. Незавершённая работа остановилась на этом месте."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bakgrundsprogrammet avslutades oväntat %@ och startades om. Oavslutat arbete stannade där."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Arka plan programı %@ saatinde beklenmedik şekilde kapandı ve yeniden başlatıldı. Tamamlanmayan işler o noktada kaldı."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Фонова програма несподівано завершилася о %@ і була перезапущена. Незавершена робота зупинилася на цьому місці."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chương trình nền đã thoát bất ngờ lúc %@ và đã được khởi động lại. Việc chưa xong dừng ở đó."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "背景程式在 %@ 意外結束，已經重新啟動。當時沒做完的停在了那裡。"
           }
         }
       }
@@ -251454,6 +252738,112 @@
         }
       }
     },
+    "强制退出 uTerm 会连它一起结束。请确认「登录项与扩展」里没有关掉 uTerm。" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يؤدي فرض إنهاء uTerm إلى إنهائه أيضًا. تأكد من عدم إيقاف uTerm في «عناصر تسجيل الدخول والملحقات»."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Beim sofortigen Beenden von uTerm endet es ebenfalls. Prüfe, ob uTerm unter „Anmeldeobjekte & Erweiterungen“ ausgeschaltet ist."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Force quitting uTerm also ends it. Check that uTerm is not turned off in Login Items & Extensions."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Forzar la salida de uTerm también lo cierra. Comprueba que uTerm no esté desactivado en «Ítems de inicio y extensiones»."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Forcer uTerm à quitter l’arrête aussi. Vérifiez que uTerm n’est pas désactivé dans « Ouverture et extensions »."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "L’uscita forzata da uTerm termina anche questo. Verifica che uTerm non sia disattivato in “Elementi login ed estensioni”."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "uTerm を強制終了すると一緒に終了します。「ログイン項目と機能拡張」で uTerm がオフになっていないか確認してください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "uTerm을 강제 종료하면 함께 종료됩니다. ‘로그인 항목 및 확장 프로그램’에서 uTerm이 꺼져 있지 않은지 확인하십시오."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Als je uTerm forceert te stoppen, stopt dit ook. Controleer of uTerm niet is uitgeschakeld in ‘Inlogonderdelen en extensies’."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wymuszenie zakończenia uTerm kończy także ten program. Sprawdź, czy uTerm nie jest wyłączony w sekcji „Logowanie i rozszerzenia”."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Forçar o encerramento do uTerm também o encerra. Verifique se o uTerm não está desativado em “Itens de Início e Extensões”."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Принудительное завершение uTerm завершит и её. Проверьте, что uTerm не отключён в «Объектах входа и расширениях»."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Om uTerm tvångsavslutas avslutas även detta. Kontrollera att uTerm inte är avstängt i Inloggningsobjekt och tillägg."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "uTerm’den zorla çıkmak bunu da kapatır. “Oturum Açma Öğeleri ve Genişletmeler”de uTerm’in kapalı olmadığını denetleyin."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Примусове завершення uTerm завершить і її. Перевірте, чи uTerm не вимкнено в «Об’єктах входу та розширеннях»."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Buộc thoát uTerm cũng sẽ kết thúc nó. Hãy kiểm tra uTerm không bị tắt trong “Mục đăng nhập & Phần mở rộng”."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "強制結束 uTerm 會連它一起結束。請確認「登入項目與延伸功能」裡沒有關掉 uTerm。"
+          }
+        }
+      }
+    },
     "强调色" : {
       "localizations" : {
         "ar" : {
@@ -268043,6 +269433,113 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "執行程式意外結束或沒有回應。"
+          }
+        }
+      }
+    },
+    "执行程序接连意外退出，没有再自动启动。可以重新连接，或发一句话再试。" : {
+      "comment" : "Code 会话断开的原因",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يتكرر توقف برنامج التنفيذ بشكل غير متوقع، ولم يُعد تشغيله تلقائيًا. أعد الاتصال أو أرسل رسالة للمحاولة مجددًا."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Das Ausführungsprogramm wird immer wieder unerwartet beendet und wurde nicht erneut gestartet. Verbinde neu oder sende eine Nachricht."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The agent runner keeps quitting unexpectedly and was not restarted. Reconnect or send a message to try again."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "El programa de ejecución se cierra una y otra vez y no se ha reiniciado. Vuelve a conectar o envía un mensaje para intentarlo de nuevo."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Le programme d’exécution s’arrête sans cesse de façon inattendue et n’a pas été relancé. Reconnectez-vous ou envoyez un message pour réessayer."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Il programma di esecuzione continua a chiudersi inaspettatamente e non è stato riavviato. Riconnetti o invia un messaggio per riprovare."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "実行プログラムが繰り返し予期せず終了したため、自動での再起動を止めました。再接続するか、メッセージを送ってもう一度お試しください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "실행 프로그램이 계속 예기치 않게 종료되어 더 이상 자동으로 시작하지 않습니다. 다시 연결하거나 메시지를 보내 다시 시도하십시오."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Het uitvoerprogramma stopt steeds onverwacht en is niet opnieuw gestart. Maak opnieuw verbinding of stuur een bericht om het nog eens te proberen."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Program wykonawczy wciąż nieoczekiwanie się kończy i nie został ponownie uruchomiony. Połącz ponownie lub wyślij wiadomość, aby spróbować jeszcze raz."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O programa de execução continua encerrando inesperadamente e não foi reiniciado. Reconecte ou envie uma mensagem para tentar de novo."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Исполняющая программа раз за разом неожиданно завершается и больше не перезапускалась. Переподключитесь или отправьте сообщение, чтобы повторить."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Körprogrammet avslutas gång på gång oväntat och har inte startats om. Anslut igen eller skicka ett meddelande för att försöka på nytt."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Yürütme programı sürekli beklenmedik şekilde kapanıyor ve yeniden başlatılmadı. Yeniden denemek için tekrar bağlanın veya bir mesaj gönderin."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Програма виконання раз у раз несподівано завершується й більше не перезапускалася. Підключіться знову або надішліть повідомлення, щоб спробувати ще."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chương trình thực thi liên tục thoát bất ngờ và không được khởi động lại. Hãy kết nối lại hoặc gửi một tin nhắn để thử lại."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "執行程式接連意外結束，沒有再自動啟動。可以重新連線，或傳一則訊息再試。"
           }
         }
       }
@@ -320310,6 +321807,112 @@
         }
       }
     },
+    "有进程没能结束，可以在「活动监视器」里搜索 uterm-agentd 处理" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تعذّر إنهاء بعض العمليات. ابحث عن uterm-agentd في «مراقب النشاط» لمعالجتها."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Einige Prozesse konnten nicht beendet werden. Suche in der Aktivitätsanzeige nach uterm-agentd."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Some processes could not be ended. Search for uterm-agentd in Activity Monitor to deal with them."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se pudieron finalizar algunos procesos. Busca uterm-agentd en Monitor de Actividad."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Certains processus n’ont pas pu être arrêtés. Recherchez uterm-agentd dans le Moniteur d’activité."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Impossibile terminare alcuni processi. Cerca uterm-agentd in Monitoraggio Attività."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "終了できなかったプロセスがあります。「アクティビティモニタ」で uterm-agentd を検索して対処してください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "종료하지 못한 프로세스가 있습니다. ‘활성 상태 보기’에서 uterm-agentd를 검색해 처리하십시오."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sommige processen konden niet worden gestopt. Zoek naar uterm-agentd in Activiteitenweergave."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nie udało się zakończyć niektórych procesów. Wyszukaj uterm-agentd w Monitorze aktywności."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Alguns processos não puderam ser encerrados. Busque uterm-agentd no Monitor de Atividade."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Не удалось завершить некоторые процессы. Найдите uterm-agentd в «Мониторинге системы»."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vissa processer kunde inte avslutas. Sök efter uterm-agentd i Aktivitetskontroll."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bazı işlemler sonlandırılamadı. Etkinlik Monitörü’nde uterm-agentd araması yapın."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Не вдалося завершити деякі процеси. Знайдіть uterm-agentd у «Моніторі активності»."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Không thể kết thúc một số tiến trình. Hãy tìm uterm-agentd trong Giám sát hoạt động."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "有程序沒能結束，可以在「活動監視器」裡搜尋 uterm-agentd 處理"
+          }
+        }
+      }
+    },
     "服务器" : {
       "localizations" : {
         "ar" : {
@@ -342953,6 +344556,218 @@
         }
       }
     },
+    "正在做的会中断，包括后台命令和派出的任务。会话记录都留着；bot 要手动启动。" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يتوقف العمل الجاري، بما في ذلك أوامر الخلفية والمهام المُسندة. تبقى سجلات المحادثات، ويجب تشغيل روبوتات bot يدويًا."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Laufende Arbeit wird unterbrochen, auch Hintergrundbefehle und vergebene Aufgaben. Unterhaltungen bleiben erhalten; Bots müssen von Hand gestartet werden."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Work in progress is interrupted, including background commands and dispatched tasks. Conversations are kept; bots must be started by hand."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Se interrumpe el trabajo en curso, incluidos los comandos en segundo plano y las tareas asignadas. Las conversaciones se conservan; los bots deben iniciarse a mano."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Le travail en cours est interrompu, y compris les commandes en arrière-plan et les tâches confiées. Les conversations sont conservées ; les bots devront être relancés à la main."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Il lavoro in corso viene interrotto, compresi i comandi in background e le attività assegnate. Le conversazioni restano; i bot vanno avviati a mano."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "進行中の作業は、バックグラウンドのコマンドや割り当てたタスクも含めて中断されます。会話の記録は残ります。bot は手動で起動してください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "백그라운드 명령과 배정한 작업을 포함해 진행 중인 작업이 중단됩니다. 대화 기록은 유지되며 bot은 직접 시작해야 합니다."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lopend werk wordt onderbroken, ook achtergrondopdrachten en uitbestede taken. Gesprekken blijven bewaard; bots moet je zelf weer starten."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bieżąca praca zostanie przerwana, w tym polecenia w tle i zlecone zadania. Rozmowy zostaną zachowane; boty trzeba uruchomić ręcznie."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O trabalho em andamento é interrompido, inclusive comandos em segundo plano e tarefas distribuídas. As conversas são mantidas; os bots precisam ser iniciados manualmente."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Текущая работа прервётся, включая фоновые команды и порученные задачи. Беседы сохранятся; ботов нужно будет запустить вручную."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pågående arbete avbryts, även bakgrundskommandon och tilldelade uppgifter. Konversationer sparas; botar måste startas för hand."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Arka plan komutları ve atanan görevler dahil süren işler kesilir. Konuşmalar saklanır; botların elle başlatılması gerekir."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Поточна робота перерветься, зокрема фонові команди й доручені завдання. Розмови збережуться; ботів потрібно буде запустити вручну."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Việc đang làm sẽ bị ngắt, gồm cả lệnh chạy nền và nhiệm vụ đã giao. Hội thoại được giữ lại; bot phải khởi động thủ công."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在做的會中斷，包括背景指令和派出的任務。對話記錄都保留；bot 要手動啟動。"
+          }
+        }
+      }
+    },
+    "正在停止…" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "جارٍ الإيقاف…"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wird gestoppt …"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Stopping…"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Deteniendo…"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Arrêt…"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Interruzione…"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "停止中…"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "중지하는 중…"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Stoppen…"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zatrzymywanie…"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Parando…"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Остановка…"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Stoppar…"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Durduruluyor…"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Зупинення…"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Đang dừng…"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在停止…"
+          }
+        }
+      }
+    },
     "正在准备操作" : {
       "localizations" : {
         "ar" : {
@@ -351239,6 +353054,436 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "正在執行 %@。尚未指定所在主機。請在「更多動作」中選擇「指定所在主機…」，或讓 AI 更新。"
+          }
+        }
+      }
+    },
+    "正在运行，%lld 个会话在工作" : {
+      "comment" : "后台程序的状态",
+      "localizations" : {
+        "ar" : {
+          "variations" : {
+            "plural" : {
+              "few" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "قيد التشغيل، %lld جلسات تعمل"
+                }
+              },
+              "many" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "قيد التشغيل، %lld جلسة تعمل"
+                }
+              },
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "قيد التشغيل، جلسة واحدة تعمل"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "قيد التشغيل، %lld جلسة تعمل"
+                }
+              },
+              "two" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "قيد التشغيل، جلستان تعملان"
+                }
+              },
+              "zero" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "قيد التشغيل، لا جلسات تعمل"
+                }
+              }
+            }
+          }
+        },
+        "de" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Läuft, %lld Sitzung arbeitet"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Läuft, %lld Sitzungen arbeiten"
+                }
+              }
+            }
+          }
+        },
+        "en" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Running, %lld session at work"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Running, %lld sessions at work"
+                }
+              }
+            }
+          }
+        },
+        "es" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "En ejecución, %lld sesión trabajando"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "En ejecución, %lld sesiones trabajando"
+                }
+              }
+            }
+          }
+        },
+        "fr" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "En cours, %lld session au travail"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "En cours, %lld sessions au travail"
+                }
+              }
+            }
+          }
+        },
+        "it" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "In esecuzione, %lld sessione al lavoro"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "In esecuzione, %lld sessioni al lavoro"
+                }
+              }
+            }
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "実行中、%lld 件のセッションが作業中"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "실행 중, 세션 %lld개 작업 중"
+          }
+        },
+        "nl" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Actief, %lld sessie bezig"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Actief, %lld sessies bezig"
+                }
+              }
+            }
+          }
+        },
+        "pl" : {
+          "variations" : {
+            "plural" : {
+              "few" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Działa, pracują %lld sesje"
+                }
+              },
+              "many" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Działa, pracuje %lld sesji"
+                }
+              },
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Działa, pracuje %lld sesja"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Działa, pracuje %lld sesji"
+                }
+              }
+            }
+          }
+        },
+        "pt-BR" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Em execução, %lld sessão trabalhando"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Em execução, %lld sessões trabalhando"
+                }
+              }
+            }
+          }
+        },
+        "ru" : {
+          "variations" : {
+            "plural" : {
+              "few" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Работает, заняты %lld сеанса"
+                }
+              },
+              "many" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Работает, занято %lld сеансов"
+                }
+              },
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Работает, занят %lld сеанс"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Работает, занято %lld сеансов"
+                }
+              }
+            }
+          }
+        },
+        "sv" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Körs, %lld session arbetar"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Körs, %lld sessioner arbetar"
+                }
+              }
+            }
+          }
+        },
+        "tr" : {
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Çalışıyor, %lld oturum iş yapıyor"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Çalışıyor, %lld oturum iş yapıyor"
+                }
+              }
+            }
+          }
+        },
+        "uk" : {
+          "variations" : {
+            "plural" : {
+              "few" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Працює, зайняті %lld сеанси"
+                }
+              },
+              "many" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Працює, зайнято %lld сеансів"
+                }
+              },
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Працює, зайнятий %lld сеанс"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Працює, зайнято %lld сеансів"
+                }
+              }
+            }
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Đang chạy, %lld phiên đang làm việc"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在執行，%lld 個工作階段在工作"
+          }
+        }
+      }
+    },
+    "正在运行，空闲" : {
+      "comment" : "后台程序的状态",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "قيد التشغيل، خامل"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Läuft, im Leerlauf"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Running, idle"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "En ejecución, inactivo"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "En cours, inactif"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "In esecuzione, inattivo"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "実行中、アイドル"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "실행 중, 유휴"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Actief, inactief"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Działa, bezczynny"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Em execução, ocioso"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Работает, простаивает"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Körs, inaktiv"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Çalışıyor, boşta"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Працює, простоює"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Đang chạy, nhàn rỗi"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在執行，閒置"
           }
         }
       }
@@ -360137,6 +362382,113 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "沒有命令列工作階段"
+          }
+        }
+      }
+    },
+    "没有在运行" : {
+      "comment" : "后台程序的状态",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "لا يعمل"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Läuft nicht"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Not running"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No está en ejecución"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Arrêté"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Non in esecuzione"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "停止中"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "실행 중이 아님"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Niet actief"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nie działa"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Não está em execução"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Не работает"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Körs inte"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Çalışmıyor"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Не працює"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Không chạy"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "沒有在執行"
           }
         }
       }
@@ -443474,6 +445826,113 @@
         }
       }
     },
+    "还在运行：%@" : {
+      "comment" : "退出时的提示；参数是「2 个终端、1 个 Code 会话或 bot」",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "لا يزال قيد التشغيل: %@"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Läuft noch: %@"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Still running: %@"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aún en ejecución: %@"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Toujours en cours : %@"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ancora in esecuzione: %@"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "まだ実行中：%@"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "아직 실행 중: %@"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nog actief: %@"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nadal działa: %@"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ainda em execução: %@"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ещё работают: %@"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Körs fortfarande: %@"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hâlâ çalışıyor: %@"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ще працюють: %@"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vẫn đang chạy: %@"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "仍在執行：%@"
+          }
+        }
+      }
+    },
     "还有 %lld 个" : {
       "localizations" : {
         "ar" : {
@@ -479077,6 +481536,112 @@
         }
       }
     },
+    "退出 uTerm 后它继续工作，空闲 10 分钟后自己退出。电脑重启后，打开 uTerm 才会再运行。" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يواصل العمل بعد إنهاء uTerm ويتوقف بعد 10 دقائق من الخمول. بعد إعادة التشغيل، يعمل مجددًا عند فتح uTerm."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Arbeitet nach dem Beenden von uTerm weiter und beendet sich nach 10 Minuten Leerlauf. Nach einem Neustart läuft es wieder, sobald du uTerm öffnest."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Keeps working after you quit uTerm and exits after 10 idle minutes. After a restart, it runs again once you open uTerm."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sigue funcionando al salir de uTerm y se cierra tras 10 minutos de inactividad. Tras reiniciar, vuelve a ejecutarse al abrir uTerm."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Continue après la fermeture de uTerm et s’arrête après 10 minutes d’inactivité. Après un redémarrage, il reprend à l’ouverture de uTerm."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Continua a funzionare dopo l’uscita da uTerm e termina dopo 10 minuti di inattività. Dopo un riavvio, riparte quando apri uTerm."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "uTerm を終了しても動作を続け、アイドル状態が 10 分続くと自動で終了します。Mac の再起動後は、uTerm を開くと再び動作します。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "uTerm을 종료해도 계속 작동하며 10분간 유휴 상태이면 스스로 종료됩니다. 재시동 후에는 uTerm을 열어야 다시 실행됩니다."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Blijft werken nadat je uTerm sluit en stopt na 10 minuten inactiviteit. Na een herstart draait het weer zodra je uTerm opent."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Działa dalej po zamknięciu uTerm i kończy się po 10 minutach bezczynności. Po ponownym uruchomieniu Maca wystartuje, gdy otworzysz uTerm."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Continua funcionando após encerrar o uTerm e sai após 10 minutos ocioso. Depois de reiniciar, volta a rodar ao abrir o uTerm."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Продолжает работать после выхода из uTerm и завершается через 10 минут простоя. После перезагрузки запустится, когда вы откроете uTerm."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fortsätter arbeta när du avslutar uTerm och avslutas efter 10 minuters inaktivitet. Efter en omstart körs det igen när du öppnar uTerm."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "uTerm’den çıkınca çalışmayı sürdürür, 10 dakika boşta kalınca kapanır. Yeniden başlatmadan sonra uTerm’i açınca tekrar çalışır."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Продовжує працювати після виходу з uTerm і завершується через 10 хвилин простою. Після перезавантаження запуститься, коли ви відкриєте uTerm."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tiếp tục làm việc sau khi bạn thoát uTerm và tự thoát sau 10 phút nhàn rỗi. Sau khi khởi động lại máy, nó chạy lại khi bạn mở uTerm."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "結束 uTerm 後它會繼續工作，閒置 10 分鐘後自行結束。電腦重新啟動後，打開 uTerm 才會再執行。"
+          }
+        }
+      }
+    },
     "退出 uTerm 时" : {
       "localizations" : {
         "ar" : {
@@ -481976,108 +484541,108 @@
         }
       }
     },
-    "选择「保留」时，终端里的程序继续运行，下次打开 uTerm 时恢复。" : {
+    "选择「保留」时，终端里的程序、Code 会话和 bot 继续运行，下次打开 uTerm 时恢复。" : {
       "localizations" : {
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "عند اختيار «الإبقاء قيد التشغيل»، تستمر البرامج في الطرفيات بالعمل وتُستعاد عند فتح uTerm في المرة القادمة."
+            "value" : "عند اختيار «الإبقاء قيد التشغيل»، تستمر البرامج في الطرفيات وجلسات Code وروبوتات bot في العمل، وتعود عند فتح uTerm مجددًا."
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Bei „Weiterhin ausführen“ laufen Programme in deinen Terminals weiter und werden beim nächsten Öffnen von uTerm wiederhergestellt."
+            "value" : "Mit „Weiterhin ausführen“ laufen Programme in Terminals, Code-Sitzungen und Bots weiter und sind beim nächsten Öffnen von uTerm wieder da."
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "With “Keep Running”, programs in your terminals keep running and are restored the next time you open uTerm."
+            "value" : "With “Keep Running”, programs in terminals, Code sessions and bots keep running and come back when you reopen uTerm."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Con “Mantener en ejecución”, los programas de las terminales siguen ejecutándose y se restauran la próxima vez que abras uTerm."
+            "value" : "Con «Mantener en ejecución», los programas de las terminales, las sesiones de Code y los bots siguen en ejecución y vuelven al abrir uTerm."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Avec « Laisser actif », les programmes des terminaux continuent de s’exécuter et sont restaurés à la prochaine ouverture d’uTerm."
+            "value" : "Avec « Laisser actif », les programmes des terminaux, les sessions Code et les bots continuent et reviennent à la réouverture de uTerm."
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Con “Mantieni in esecuzione”, i programmi nei terminali continuano a essere eseguiti e vengono ripristinati alla prossima apertura di uTerm."
+            "value" : "Con “Mantieni in esecuzione”, i programmi nei terminali, le sessioni Code e i bot continuano e ritornano alla riapertura di uTerm."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "「実行を継続」を選ぶと、ターミナル内のプログラムは動き続け、次に uTerm を開いたときに復元されます。"
+            "value" : "「実行を継続」を選ぶと、ターミナル内のプログラム、Code セッション、bot は動作を続け、次に uTerm を開いたときに復元されます。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "‘계속 실행’을 선택하면 터미널의 프로그램이 계속 실행되며, 다음에 uTerm을 열 때 복원됩니다."
+            "value" : "‘계속 실행’를 선택하면 터미널의 프로그램, Code 세션, bot이 계속 실행되고 다음에 uTerm을 열 때 복원됩니다."
           }
         },
         "nl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Met “Actief houden” blijven programma’s in de terminals actief en worden ze hersteld wanneer je uTerm weer opent."
+            "value" : "Met ‘Actief houden’ blijven programma’s in terminals, Code-sessies en bots actief en keren ze terug als je uTerm weer opent."
           }
         },
         "pl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Po wybraniu „Pozostaw uruchomione” programy w terminalach będą działać dalej i zostaną przywrócone przy następnym otwarciu uTerm."
+            "value" : "Po wybraniu „Pozostaw uruchomione” programy w terminalach, sesje Code i boty działają dalej i wracają po ponownym otwarciu uTerm."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Com “Manter em execução”, os programas nos terminais continuam em execução e são restaurados na próxima vez que você abrir o uTerm."
+            "value" : "Com “Manter em execução”, programas nos terminais, sessões do Code e bots continuam em execução e voltam quando você reabre o uTerm."
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "При выборе «Оставить запущенным» программы в терминалах продолжат работу и восстановятся при следующем открытии uTerm."
+            "value" : "При выборе «Оставить запущенным» программы в терминалах, сеансы Code и боты продолжат работать и вернутся при следующем открытии uTerm."
           }
         },
         "sv" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Med ”Fortsätt köra” fortsätter programmen i terminalerna att köras och återställs nästa gång du öppnar uTerm."
+            "value" : "Med ”Fortsätt köra” fortsätter program i terminaler, Code-sessioner och botar att köras och återkommer när du öppnar uTerm igen."
           }
         },
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "“Çalışır Durumda Tut” seçildiğinde terminallerdeki programlar çalışmaya devam eder ve uTerm bir sonraki açılışta geri yüklenir."
+            "value" : "“Çalışır Durumda Tut” seçildiğinde terminallerdeki programlar, Code oturumları ve botlar çalışmayı sürdürür ve uTerm’i yeniden açınca geri gelir."
           }
         },
         "uk" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Якщо вибрати «Залишити запущеним», програми в терміналах продовжать роботу й відновляться під час наступного відкриття uTerm."
+            "value" : "Якщо вибрати «Залишити запущеним», програми в терміналах, сеанси Code і боти працюватимуть далі й повернуться, коли ви знову відкриєте uTerm."
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Khi chọn “Giữ chạy”, các chương trình trong Terminal tiếp tục chạy và được khôi phục khi bạn mở uTerm lần tới."
+            "value" : "Khi chọn “Giữ chạy”, chương trình trong terminal, phiên Code và bot tiếp tục chạy và được khôi phục khi bạn mở lại uTerm."
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "選擇「保留」時，終端機裡的程式繼續執行，下次開啟 uTerm 時恢復。"
+            "value" : "選擇「保留」時，終端機裡的程式、Code 工作階段和 bot 繼續執行，下次打開 uTerm 時恢復。"
           }
         }
       }
@@ -483139,6 +485704,112 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "選擇你的 ~/.ssh 目錄"
+          }
+        }
+      }
+    },
+    "选择保留，它们会继续运行，包括后台命令和 bot 的定时，下次打开 uTerm 时自动接回。" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "إذا اخترت الإبقاء، فستستمر في العمل، بما في ذلك أوامر الخلفية ومواعيد bot، ويُعاد الاتصال بها عند فتح uTerm في المرة القادمة."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Beim Behalten laufen sie weiter, auch Hintergrundbefehle und Bot-Zeitpläne, und werden beim nächsten Öffnen von uTerm wieder verbunden."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Keep them and they go on running, including background commands and bot schedules, and reconnect the next time you open uTerm."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Si los conservas, siguen en ejecución, incluidos los comandos en segundo plano y las programaciones de los bots, y se reconectan al volver a abrir uTerm."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Si vous les conservez, ils continuent, y compris les commandes en arrière-plan et les planifications des bots, et se reconnectent à la prochaine ouverture de uTerm."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Se li mantieni, continuano a funzionare, compresi i comandi in background e le pianificazioni dei bot, e si ricollegano alla prossima apertura di uTerm."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "保持すると、バックグラウンドのコマンドや bot の予定も含めて動作を続け、次に uTerm を開いたときに自動で再接続します。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "유지하면 백그라운드 명령과 bot 예약을 포함해 계속 실행되며 다음에 uTerm을 열 때 자동으로 다시 연결됩니다."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Als je ze behoudt, blijven ze actief, ook achtergrondopdrachten en botschema’s, en maken ze weer verbinding zodra je uTerm opent."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Jeśli je zachowasz, będą działać dalej, wraz z poleceniami w tle i harmonogramami botów, i połączą się przy następnym otwarciu uTerm."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Se mantiver, eles continuam em execução, inclusive comandos em segundo plano e agendamentos dos bots, e se reconectam na próxima vez que você abrir o uTerm."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Если оставить, они продолжат работать, включая фоновые команды и расписания ботов, и подключатся при следующем открытии uTerm."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Behåller du dem fortsätter de köras, även bakgrundskommandon och botars scheman, och ansluts igen nästa gång du öppnar uTerm."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Korursanız arka plan komutları ve bot zamanlamaları dahil çalışmayı sürdürür, uTerm’i bir sonraki açışınızda yeniden bağlanır."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Якщо залишити, вони працюватимуть далі, зокрема фонові команди й розклади ботів, і під’єднаються, коли ви знову відкриєте uTerm."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nếu giữ lại, chúng tiếp tục chạy, gồm cả lệnh nền và lịch của bot, và tự kết nối lại khi bạn mở uTerm lần sau."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "選擇保留，它們會繼續執行，包括背景指令和 bot 的定時，下次打開 uTerm 時自動接回。"
           }
         }
       }

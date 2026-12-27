@@ -40,10 +40,13 @@ final class LocalShellService {
 nonisolated enum LocalShellError: LocalizedError {
     case agentUnavailable(String)
     case openFailed(String)
+    /// 说明已经是整句。
+    case stopFailed(String)
 
     var errorDescription: String? {
         switch self {
         case .agentUnavailable(let reason): return String(localized: "无法连接终端辅助程序：\(reason)")
+        case .stopFailed(let reason): return reason
         case .openFailed(let reason): return String(localized: "终端未能启动：\(reason)")
         }
     }
@@ -105,6 +108,30 @@ nonisolated final class LocalShellAgentClient: LocalShellAgentXPCClient, @unchec
         try await callAgent { agent, once in
             agent.openAgentd { handle, error in once.finish(handle, error: error) }
         }
+    }
+
+    /// 常驻的 `agentd` 在不在跑；不会拉起它。
+    func agentdStatus() async throws -> (running: AgentdDaemon.Status?, isInstalled: Bool) {
+        try await callAgent { agent, once in
+            agent.agentdStatus { pid, isDetached, startedAt, isInstalled in
+                let running = pid == 0 ? nil : AgentdDaemon.Status(pid: pid, isDetached: isDetached, startedAt: Date(timeIntervalSince1970: startedAt))
+                once.resume(returning: (running, isInstalled))
+            }
+        }
+    }
+
+    /// 停下 `agentd`，连同它跑的编码工具和后台命令。`uninstalls`：再从「登录项与扩展」里去掉。
+    func stopAgentd(uninstalls: Bool) async throws {
+        let problem: String? = try await callAgent { agent, once in agent.stopAgentd(uninstalls: uninstalls) { once.resume(returning: $0) } }
+        if let problem { throw LocalShellError.stopFailed(problem) }
+    }
+
+    /// App 马上退出，等不了 `await`：停完，或者到时间了才返回。
+    func stopAgentdBeforeQuit(timeout: TimeInterval = 10) {
+        let done = DispatchSemaphore(value: 0)
+        guard let agent = agentConnection.proxy(onError: { _ in done.signal() }) else { return }
+        agent.stopAgentd(uninstalls: false) { _ in done.signal() }
+        _ = done.wait(timeout: .now() + timeout)
     }
 
     /// 只连已有的会话。

@@ -140,6 +140,12 @@ nonisolated enum LocalShellAgent {
     /// 仅主程序可调用：连上常驻的 `Helpers/uterm-agentd`，没在跑就经登录 shell（要用户的 `PATH` 与环境）拉起来。
     /// 回一条到它的连接；关掉（含主程序退出、崩溃）不影响它手上的活，闲下来一会儿它自己退出。
     func openAgentd(reply: @escaping @Sendable (FileHandle?, String?) -> Void)
+    /// 常驻的 `agentd` 在不在跑，不会拉起它：（进程号，作为后台项目单独起的，什么时候起的，「登录项与扩展」里有没有它）；
+    /// 没在跑时进程号为 0。
+    func agentdStatus(reply: @escaping @Sendable (Int32, Bool, Double, Bool) -> Void)
+    /// 停下 `agentd`，连同它跑的编码工具和后台命令。回没停干净的说明；nil = 都停了。
+    /// `uninstalls`：再从「登录项与扩展」里去掉，下次用到会重新登记。
+    func stopAgentd(uninstalls: Bool, reply: @escaping @Sendable (String?) -> Void)
 }
 
 /// XPC 与 `uTermShellAgent` 之间交换的本地/对端 2-QP RDMA 会话端点描述。

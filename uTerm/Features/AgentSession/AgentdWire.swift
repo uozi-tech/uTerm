@@ -37,6 +37,8 @@ nonisolated enum AgentdWire {
         case disconnected
         /// 等不到它就绪。
         case notReady
+        /// 它接连自己没了，不再自动接。
+        case keepsExiting
         /// 连上的是更早的一份（App 更新之后旧的还驻留着），缺少要用的能力。
         case outdated
         /// 同上，缺的是收附件。
