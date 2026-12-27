@@ -1,0 +1,78 @@
+#!/usr/bin/env bash
+# 内嵌的 Tolo 真的起停一遍（uTermShellAgent 的 ToloLauncher）：临时的主目录、数据目录和端口，不碰正式版和用户的数据。
+# 测试包在沙盒里起不了这样的进程，所以是个脚本。先跑 scripts/build-tolo.sh。只走没有登记的启动方式，不登记任何东西。
+set -euo pipefail
+
+cd "$(dirname "$0")/.."
+[ -x build/tolo/uterm-tolo ] || { echo "先跑 scripts/build-tolo.sh" >&2; exit 1; }
+work="$(mktemp -d /tmp/uterm-tolo.XXXXXX)" # 数据库 socket 的路径有长度限制，要短。
+trap 'pkill -f -- "--data $work/" 2>/dev/null && sleep 3; rm -rf "$work"' EXIT
+mkdir "$work/home"
+cat > "$work/main.swift" <<'SWIFT'
+import Darwin
+import Foundation
+import os
+
+let work = CommandLine.arguments[1], executable = CommandLine.arguments[2]
+let data = work + "/data"
+func check(_ condition: Bool, _ what: String) {
+    guard condition else { print("FAIL \(what)"); exit(1) }
+    print("ok   \(what)")
+}
+func launcher(_ executable: String = executable) -> ToloLauncher {
+    ToloLauncher(executable: executable, directory: data, ports: 28390...28399,
+                 job: DetachedJob(label: "com.uozi.uterm-tolo-check", app: "com.uozi.uterm-tolo-check", directory: "/dev/null/nowhere"),
+                 environment: ["CFFIXED_USER_HOME": work + "/home", "LANG": "en_US.UTF-8"], log: Logger(subsystem: "check", category: "tolo"))
+}
+func wait<T>(_ start: (@escaping @Sendable (T) -> Void) -> Void) -> T {
+    let done = DispatchSemaphore(value: 0)
+    nonisolated(unsafe) var value: T?
+    start { value = $0; done.signal() }
+    guard done.wait(timeout: .now() + 90) == .success else { check(false, "没有等到答复"); fatalError() }
+    return value!
+}
+func open(_ launcher: ToloLauncher) -> (address: String?, key: String?, problem: String?) { wait { done in launcher.open { done(($0, $1, $2)) } } }
+func processes() -> [pid_t] {
+    var pids = [pid_t](repeating: 0, count: 8192)
+    let count = proc_listallpids(&pids, Int32(pids.count * MemoryLayout<pid_t>.size))
+    let folder = (executable as NSString).deletingLastPathComponent
+    return pids.prefix(Int(count)).filter { $0 > 1 && ProcessTree.path(of: $0)?.hasPrefix(folder) == true }
+}
+func answers(_ address: String?, _ key: String?) -> Bool {
+    var request = URLRequest(url: URL(string: (address ?? "http://127.0.0.1:1") + "/api/auth/local/ticket")!, timeoutInterval: 5)
+    request.httpMethod = "POST"
+    request.setValue("Bearer " + (key ?? ""), forHTTPHeaderField: "Authorization")
+    return wait { done in URLSession.shared.dataTask(with: request) { _, response, _ in done((response as? HTTPURLResponse)?.statusCode == 200) }.resume() }
+}
+func isFree(_ lock: String) -> Bool {
+    let descriptor = Darwin.open(data + "/" + lock, O_RDWR)
+    defer { close(descriptor) }
+    return descriptor >= 0 && flock(descriptor, LOCK_EX | LOCK_NB) == 0
+}
+
+signal(SIGCHLD, SIG_IGN) // 和辅助程序一样。
+let one = launcher(), two = launcher()
+check(processes().isEmpty, "开始前没有在跑的")
+let first = open(one)
+check(answers(first.address, first.key), "起得来，密钥能登录 \(first.problem ?? "")")
+check(!isFree("app.lock"), "uTerm 用着的时候锁着")
+let running = Set(processes())
+let again = open(two)
+check(again.address == first.address && again.key == first.key && Set(processes()).isSuperset(of: running), "再接上还是同一个")
+one.leave(); two.leave(); usleep(200_000)
+check(isFree("app.lock"), "不用了就松开")
+
+// 主程序被强制结束：数据库、后端、连接器还留着，再打开时清掉、起新的，端口不变。
+for pid in processes() where ProcessTree.path(of: pid)?.hasSuffix("/uterm-tolo") == true { kill(pid, SIGKILL) }
+usleep(300_000)
+let recovered = open(one)
+check(answers(recovered.address, recovered.key), "被强制结束后能恢复 \(recovered.problem ?? "")")
+check(recovered.address == first.address && recovered.key != first.key, "地址不变，密钥换了")
+
+let problem: String? = wait { done in one.stop(uninstalls: false) { done($0) } }
+check(problem == nil && processes().isEmpty, "停得干净 \(problem ?? "")")
+let broken = open(launcher("/usr/bin/false"))
+check(broken.address == nil && broken.problem?.contains("uterm-tolo.log") == true, "起不来时说明原因，不一直等")
+SWIFT
+swiftc -swift-version 5 -o "$work/check" "$work/main.swift" uTermShellAgent/DetachedJob.swift uTermShellAgent/AgentdLauncher.swift uTermShellAgent/ToloLauncher.swift uTermKeeper/HolderSpawn.swift uTermKeeper/KeeperWire.swift uTermFiles/*.swift 2>&1 | { grep error: || true; }
+"$work/check" "$work" "$PWD/build/tolo/uterm-tolo"

@@ -35,4 +35,15 @@ uTerm 以 AGPL-3.0 发布，使用了下列第三方组件，各自保留原许�
 
 markdown-core 及其内含组件（上表后六行）的许可原文随 macOS App 带在 `uTerm.app/Contents/Resources/Licenses/markdown-core/`。
 
+## 内嵌的 Tolo（可选，见 `docs/tolo-embed.md`）
+
+带上它的构建另外含有：
+
+| 组件 | 上游 | 许可证 |
+|---|---|---|
+| PostgreSQL 18 | postgresql.org | PostgreSQL License，原文随包在 `Contents/Resources/tolo/postgresql/COPYRIGHT` |
+| yamux（连 SSH 主机的通道） | github.com/hashicorp/yamux | MPL-2.0，源码未修改 |
+
+tolo 自己用到的其余组件以它的依赖清单为准，正式发布前要补齐。
+
 许可证以各上游仓库为准；这张表只是索引。

@@ -1,0 +1,211 @@
+import AppKit
+import Observation
+import UserNotifications
+import WebKit
+
+/// 这台 Mac 上内嵌的 Tolo（docs/tolo-embed.md）：网页、登录、通知。后台程序的起停在辅助程序里（`ToloLauncher`）。
+@MainActor
+@Observable
+final class ToloHost: NSObject {
+    enum Phase: Equatable { case opening, ready, failed(String) }
+
+    /// 和外面打交道的几样；测试换成假的。
+    struct Environment {
+        var connect: @MainActor () async throws -> ToloLogin.Server
+        var leave: @MainActor () -> Void
+        var stopBeforeQuit: @MainActor () -> Void
+        var deliver: @MainActor (UNNotificationRequest) -> Void
+        var store: WKWebsiteDataStore
+
+        static var live: Environment {
+            let client = LocalShellService.shared.client
+            return Environment(connect: { try await client.openTolo() }, leave: { client.leaveTolo() }, stopBeforeQuit: { client.stopToloBeforeQuit() },
+                               deliver: AgentChatNotifier.shared.deliver, store: .default())
+        }
+    }
+
+    static let shared = ToloHost(environment: .live)
+    /// 包里带着它才有入口。
+    static let isBundled = Bundle.main.resourceURL.map { FileManager.default.isExecutableFile(atPath: $0.appending(path: "tolo/uterm-tolo").path) } ?? false
+    /// 打开它的窗口（App 在 Scene 环境里装）。
+    static var openWindow: (() -> Void)?
+
+    private(set) var phase = Phase.opening
+    @ObservationIgnored let page: ToloPage
+    @ObservationIgnored private let environment: Environment
+    @ObservationIgnored private let login: ToloLogin
+    @ObservationIgnored private var feed: ToloAttentionFeed?
+    @ObservationIgnored private var isWindowOpen = false
+    /// 最近几次启动，按密钥换没换认。
+    @ObservationIgnored private var starts: [Date] = []
+    @ObservationIgnored private var key = ""
+    /// 点了某个会话的通知，网页加载时直接到那里。
+    @ObservationIgnored private var target: String?
+
+    /// 五分钟里起了这么多次还不行就不接着起，等用户点。
+    nonisolated static let startLimit = 4
+
+    init(environment: Environment) {
+        self.environment = environment
+        weak var host: ToloHost?
+        login = ToloLogin(cookies: environment.store.httpCookieStore) {
+            guard let host else { throw CancellationError() }
+            return try await host.connect()
+        }
+        page = ToloPage(make: { host?.makeWebView() ?? WKWebView() }, load: { await host?.load($0) })
+        super.init()
+        host = self
+        feed = ToloAttentionFeed(login: login, isNeeded: { host?.isWindowOpen == true }) { host?.notify($0) }
+    }
+
+    // MARK: 窗口
+
+    func windowOpened() {
+        isWindowOpen = true
+        if page.web != nil { retry() }
+    }
+
+    /// 没做完的照做，做完了照样通知；闲下来后台自己退出。
+    func windowClosed() {
+        isWindowOpen = false
+        environment.leave()
+    }
+
+    /// 再接一次。网页还在就不重新加载，没写完的留着；释放了的由 `ToloPage` 在露出来时加载。
+    func retry() {
+        starts = []
+        guard let web = page.web, let shown = web.url else { return page.reload() }
+        Task {
+            guard let origin = try? await login.signIn(), page.web === web else { return }
+            phase = .ready
+            feed?.start()
+            // 端口被别的程序占了，换了地址。
+            if shown.port != origin.port { web.load(URLRequest(url: address(origin))) }
+        }
+    }
+
+    /// 点了通知。
+    func show(session: String) {
+        target = session
+        Self.openWindow?()
+        if let web = page.web, let origin = login.origin { web.load(URLRequest(url: address(origin))) }
+    }
+
+    func saveBeforeQuit() async { await page.save() }
+
+    /// 用户选了「全部结束并退出」。没用过它就什么也不做。
+    func stopBeforeQuit() {
+        guard login.origin != nil else { return }
+        environment.stopBeforeQuit()
+    }
+
+    // MARK: 连接
+
+    private func connect() async throws -> ToloLogin.Server {
+        starts.removeAll { $0.timeIntervalSinceNow < -300 }
+        do {
+            guard starts.count < Self.startLimit else { throw LocalShellError.openFailed(String(localized: "Tolo 反复退出")) }
+            let server = try await environment.connect()
+            if server.key != key {
+                key = server.key
+                starts.append(Date())
+            }
+            return server
+        } catch {
+            phase = .failed(error.localizedDescription)
+            throw error
+        }
+    }
+
+    private func load(_ web: WKWebView) async {
+        phase = .opening
+        do {
+            let origin = try await login.signIn()
+            guard page.web === web else { return }
+            web.load(URLRequest(url: address(origin)))
+            phase = .ready
+            feed?.start()
+        } catch {
+            phase = .failed(error.localizedDescription)
+        }
+    }
+
+    private func address(_ origin: URL) -> URL {
+        defer { target = nil }
+        return target.map { origin.appending(path: "/workspace/sessions/\($0)") } ?? origin.appending(path: "/workspace")
+    }
+
+    private func makeWebView() -> WKWebView {
+        let configuration = WKWebViewConfiguration()
+        configuration.websiteDataStore = environment.store
+        configuration.userContentController.addScriptMessageHandler(login, contentWorld: .page, name: "toloSession")
+        let web = ToloWebView(frame: .zero, configuration: configuration)
+        web.navigationDelegate = self
+        web.uiDelegate = self
+        return web
+    }
+
+    // MARK: 通知
+
+    nonisolated static let sessionKey = "toloSession"
+
+    private func notify(_ event: ToloAttentionFeed.Event) {
+        if NSApp.isActive, page.window?.isKeyWindow == true { return }
+        let content = UNMutableNotificationContent()
+        content.title = event.title
+        let name = "Tolo"
+        content.subtitle = switch event.kind {
+        case .approval: String(localized: "要你确认", comment: "控制台通知：工具权限确认")
+        case .finished: String(localized: "\(name) 做完了", comment: "Code 会话的通知：一轮做完；参数是 Claude Code / Codex")
+        case .failed: String(localized: "\(name) 没有做完", comment: "Code 会话的通知：一轮出错停下；参数是 Claude Code / Codex")
+        }
+        content.sound = .default
+        content.userInfo = [Self.sessionKey: event.session]
+        // 同一个会话后来的顶掉先前的。
+        environment.deliver(UNNotificationRequest(identifier: "tolo-\(event.session)", content: content, trigger: nil))
+    }
+}
+
+// MARK: 浏览器本来会做的几件事
+
+extension ToloHost: WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate {
+    func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction) async -> WKNavigationActionPolicy {
+        if action.shouldPerformDownload { return .download }
+        // 整页只能是 Tolo 自己；别的网站交给浏览器。
+        guard action.targetFrame?.isMainFrame == true, let url = action.request.url, let origin = login.origin,
+              ["http", "https"].contains(url.scheme), url.host() != origin.host() || url.port != origin.port else { return .allow }
+        NSWorkspace.shared.open(url)
+        return .cancel
+    }
+
+    func webView(_ webView: WKWebView, decidePolicyFor response: WKNavigationResponse) async -> WKNavigationResponsePolicy {
+        response.canShowMIMEType ? .allow : .download
+    }
+
+    func webView(_ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) { download.delegate = self }
+    func webView(_ webView: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload) { download.delegate = self }
+
+    func download(_ download: WKDownload, decideDestinationUsing response: URLResponse, suggestedFilename: String) async -> URL? {
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = suggestedFilename
+        guard let window = page.window, await panel.beginSheetModal(for: window) == .OK, let url = panel.url else { return nil }
+        // 用户在面板里已经同意替换；WebKit 遇到已有的文件会直接失败。
+        try? FileManager.default.removeItem(at: url)
+        return url
+    }
+
+    func webView(_ webView: WKWebView, runOpenPanelWith parameters: WKOpenPanelParameters, initiatedByFrame frame: WKFrameInfo) async -> [URL]? {
+        guard let window = page.window else { return nil }
+        let panel = NSOpenPanel()
+        panel.allowsMultipleSelection = parameters.allowsMultipleSelection
+        panel.canChooseDirectories = parameters.allowsDirectories
+        return await panel.beginSheetModal(for: window) == .OK ? panel.urls : nil
+    }
+
+    func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration, for action: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
+        if let url = action.request.url, ["http", "https"].contains(url.scheme) { NSWorkspace.shared.open(url) }
+        return nil
+    }
+
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) { page.reload() }
+}

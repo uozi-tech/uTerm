@@ -116,6 +116,9 @@ final class TerminalQuitPolicy {
         for session in HeldTerminalSessions.all {
             session.finishHeldForQuit(endingSession: endsSessionsOnQuit)
         }
-        if endsSessionsOnQuit { daemon.stop() }
+        if endsSessionsOnQuit {
+            daemon.stop()
+            if ToloHost.isBundled { ToloHost.shared.stopBeforeQuit() }
+        }
     }
 }

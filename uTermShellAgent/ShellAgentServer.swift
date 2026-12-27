@@ -774,6 +774,41 @@ nonisolated final class ShellAgentServer: NSObject, NSXPCListenerDelegate, Local
         } catch { reply(error.localizedDescription) }
     }
 
+    private var toloLauncher: ToloLauncher?
+
+    /// 内嵌的 Tolo 由它管。主程序的请求才给。
+    private func tolo() throws -> ToloLauncher {
+        guard isCurrentConnectionMainApp() else {
+            log.error("拒绝非主程序对内嵌 Tolo 的调用")
+            throw AgentError(String(localized: "仅允许 uTerm 主程序启动执行程序"))
+        }
+        return try agentdLock.withLock {
+            if let toloLauncher { return toloLauncher }
+            let executable = Bundle.main.bundleURL.deletingLastPathComponent().deletingLastPathComponent().appending(path: "Resources/tolo/uterm-tolo").path
+            guard FileManager.default.isExecutableFile(atPath: executable) else { throw AgentError(String(localized: "找不到 \(executable)")) }
+            // 目录、端口、任务名都跟着 bundle id 走，换了 bundle id 的构建互不相干。
+            let isOfficial = AppIdentity.base == AppIdentity.officialBase, shell = HolderSpawn.loginShell()
+            let language = Self.environment(shell: shell).first { $0.hasPrefix("LANG=") }.map { String($0.dropFirst(5)) }
+            let made = ToloLauncher(executable: executable,
+                                    directory: NSHomeDirectory() + "/Library/Application Support/\(isOfficial ? "uTerm" : AppIdentity.base)/tolo",
+                                    ports: isOfficial ? 28300...28309 : 28310...28319,
+                                    job: DetachedJob(label: AppIdentity.base + ".tolo", app: AppIdentity.app),
+                                    environment: ["LANG": language ?? "en_US.UTF-8"], log: log)
+            toloLauncher = made
+            return made
+        }
+    }
+
+    func openTolo(reply: @escaping @Sendable (String?, String?, String?) -> Void) {
+        do { try tolo().open(reply: reply) } catch { reply(nil, nil, error.localizedDescription) }
+    }
+
+    func leaveTolo() { try? tolo().leave() }
+
+    func stopTolo(uninstalls: Bool, reply: @escaping @Sendable (String?) -> Void) {
+        do { try tolo().stop(uninstalls: uninstalls, reply: reply) } catch { reply(error.localizedDescription) }
+    }
+
     /// 等 holder 开始监听（它先监听再起子进程，连得上就说明子进程已经起来了）。
     /// 不知道进程号（管家没答复）时只看连不连得上，等得短一些。
     private func waitForHolder(pid: pid_t?, directory: String, name: String) throws -> FileHandle {

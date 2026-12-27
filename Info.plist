@@ -4,6 +4,11 @@
 <dict>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>uTerm 使用局域网在 Mac 与 iPhone、iPad 之间同步设置，并让配对过的手机远程控制这台 Mac 上的终端和屏幕。</string>
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<key>NSAllowsLocalNetworking</key>
+		<true/>
+	</dict>
 	<key>NSBonjourServices</key>
 	<array>
 		<string>_uterm-sync._tcp</string>

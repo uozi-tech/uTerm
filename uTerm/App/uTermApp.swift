@@ -378,6 +378,10 @@ struct uTermApp: App {
             UTermLifecycleDelegate.revealForNewWindow()
             open(value: windowID)
         }
+        ToloHost.openWindow = {
+            UTermLifecycleDelegate.revealForNewWindow()
+            open(value: ToloWindowID())
+        }
         // 点了控制台的通知：打开这台 Mac 的 Code 窗口、选中那个控制台。
         ConsoleNotifier.openBot = { id in
             UTermLifecycleDelegate.revealForNewWindow()
@@ -705,6 +709,20 @@ struct uTermApp: App {
         .modelContainer(modelContainer)
         .windowStyle(.hiddenTitleBar)
         .defaultSize(width: 1180, height: 760)
+        .restorationBehavior(.disabled)
+        .routesNewWindowToWelcome()
+
+        // 内嵌的 Tolo：只有一扇；包里带着它才有入口。网页归 `ToloHost` 所有，关窗口、上锁都不丢没写完的。
+        WindowGroup(for: ToloWindowID.self) { _ in
+            ToloWindowView(host: .shared)
+                .modifier(AppAppearanceSync(preference: currentAppearance))
+                .modifier(LocaleOverride(locale: currentLocale))
+                .modifier(TitlebarDragRegion())
+                .appLockGate(lockModel)
+                .bootstrapsAppServices(bootstrapAppServices)
+        } defaultValue: { ToloWindowID() }
+        .windowStyle(.hiddenTitleBar)
+        .defaultSize(width: 1280, height: 820)
         .restorationBehavior(.disabled)
         .routesNewWindowToWelcome()
 

@@ -134,6 +134,30 @@ nonisolated final class LocalShellAgentClient: LocalShellAgentXPCClient, @unchec
         _ = done.wait(timeout: .now() + timeout)
     }
 
+    /// 接上内嵌的 Tolo，没在跑就拉起来。
+    func openTolo() async throws -> ToloLogin.Server {
+        try await callAgent { agent, once in
+            agent.openTolo { address, key, problem in
+                if let address = address.flatMap(URL.init(string:)), let key {
+                    once.resume(returning: ToloLogin.Server(origin: address, key: key))
+                } else {
+                    once.resume(throwing: LocalShellError.openFailed(problem ?? String(localized: "未知原因")))
+                }
+            }
+        }
+    }
+
+    /// 不用它了：手上的事照做，闲下来它自己退出。
+    func leaveTolo() { agentConnection.proxy(onError: { _ in })?.leaveTolo() }
+
+    /// App 马上退出，等不了 `await`：停完，或者到时间了才返回。
+    func stopToloBeforeQuit(timeout: TimeInterval = 15) {
+        let done = DispatchSemaphore(value: 0)
+        guard let agent = agentConnection.proxy(onError: { _ in done.signal() }) else { return }
+        agent.stopTolo(uninstalls: false) { _ in done.signal() }
+        _ = done.wait(timeout: .now() + timeout)
+    }
+
     /// 只连已有的会话。
     func connectSession(namespace: String, id: UUID) async throws -> FileHandle {
         try await callAgent { agent, once in

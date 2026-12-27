@@ -71,6 +71,7 @@ uTerm 是**原生多语言**项目：源语言简体中文（`zh-Hans`），App 
   - `uTermLiveActivity` 扩展不编 `uTerm/` 共享源码，文案由主 App 写入 `ContentState`，扩展内仅 `Text(verbatim:)`。
   - 完整机制与测试见 [`docs/host-holder.md`](docs/host-holder.md)。
 - **Code 里的会话（`agentd`）**：协议、常驻进程、派出的任务、「同一个会话只有一边在写」（`AgentSessionWriters`）见 [`docs/agent-session.md`](docs/agent-session.md)，放到 SSH 主机上的那一份见 [`docs/agent-ssh.md`](docs/agent-ssh.md)；包里必须带着执行程序，缺了构建就停下；它给的每一项能力接没接都登记在 `scripts/agentd/coverage.json`，新增、接上或去掉一项时同一个提交里改（`make check-agentd` 核对，见该文档「能力登记」）；某台主机上跑不了时说明原因、给「打开终端」，**不得再加终端里的退路**（旧版留在终端里的会话接回成普通终端标签页）。
+- **内嵌的 Tolo**（可选，包里没带就没有入口）：起停、数据、快捷键归属见 [`docs/tolo-embed.md`](docs/tolo-embed.md)；改 `ToloLauncher` 后跑 `scripts/tolo-detached-check.sh`。
 - **Bot**（长期驻留的会话，取代旧版控制台；聊天与远控那一层沿用 `Console…` 的名字）：见 [`docs/bots.md`](docs/bots.md)，旧控制台的数据只读不改；终端文件预览（OSC 6975 / `uterm-open`）见 [`docs/terminal-file-preview.md`](docs/terminal-file-preview.md)。
 
 ---

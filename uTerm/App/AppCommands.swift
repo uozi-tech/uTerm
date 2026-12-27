@@ -22,6 +22,8 @@ struct NewWelcomeWindowCommands: Commands {
                 CodeWindowRouter.shared.showCode(.local)
             }
 
+            OpenToloButton()
+
             Divider()
             // bot 在这台 Mac 的 Code 窗口里（侧栏顶上一组）。
             Button("打开 bot") {

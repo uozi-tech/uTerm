@@ -162,7 +162,7 @@ nonisolated final class AgentdLauncher: @unchecked Sendable {
     }
 
     /// 脱离当前进程组起一个程序，输出进 `logPath`。
-    private static func spawn(_ executable: String, _ arguments: [String], environment: [String], logPath: String) throws -> pid_t {
+    static func spawn(_ executable: String, _ arguments: [String], environment: [String], logPath: String) throws -> pid_t {
         var attributes: posix_spawnattr_t?
         posix_spawnattr_init(&attributes)
         defer { posix_spawnattr_destroy(&attributes) }

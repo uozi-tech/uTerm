@@ -148,6 +148,12 @@ nonisolated enum LocalShellAgent {
     /// 停下 `agentd`，连同它跑的编码工具和后台命令。回没停干净的说明；nil = 都停了。
     /// `uninstalls`：再从「登录项与扩展」里去掉，下次用到会重新登记。
     func stopAgentd(uninstalls: Bool, reply: @escaping @Sendable (String?) -> Void)
+    /// 仅主程序可调用：接上内嵌的 Tolo（docs/tolo-embed.md），没在跑就拉起来。回（网页地址，这一次运行的登录密钥，出错说明）。
+    func openTolo(reply: @escaping @Sendable (String?, String?, String?) -> Void)
+    /// 不用它了：手上的事照做，闲下来一会儿它自己退出。
+    func leaveTolo()
+    /// 停下它，连同数据库、后端、连接器和它跑的编码工具。`uninstalls`：再从「登录项与扩展」里去掉。
+    func stopTolo(uninstalls: Bool, reply: @escaping @Sendable (String?) -> Void)
 }
 
 /// XPC 与 `uTermShellAgent` 之间交换的本地/对端 2-QP RDMA 会话端点描述。

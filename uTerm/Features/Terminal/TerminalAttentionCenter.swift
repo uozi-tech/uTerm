@@ -139,11 +139,14 @@ extension TerminalAttentionCenter: UNUserNotificationCenterDelegate {
         let isRelayUpdate = userInfo[RemoteRelayUpdateMonitor.notificationKey] != nil
         let console = userInfo[ConsoleNotifier.consoleKey] as? String
         let chat = AgentChatNotifier.target(of: userInfo)
+        let tolo = userInfo[ToloHost.sessionKey] as? String
         Task { @MainActor in
             if let console {
                 _ = ConsoleNotifier.handleClick([ConsoleNotifier.consoleKey: console])
             } else if let chat {
                 AgentChatNotifier.openChat?(chat.session, chat.server)
+            } else if let tolo {
+                ToloHost.shared.show(session: tolo)
             } else if isRelayUpdate {
                 RemoteRelayUpdateMonitor.handleNotificationClick()
             } else {
