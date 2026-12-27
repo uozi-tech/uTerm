@@ -742,7 +742,9 @@ nonisolated final class ShellAgentServer: NSObject, NSXPCListenerDelegate, Local
         }
         return try agentdLock.withLock {
             if let agentdLauncher { return agentdLauncher }
-            let directory = NSHomeDirectory() + "/Library/Application Support/uTerm/agentd"
+            // 换了 bundle id 的构建各用各的：同一个目录只能有一个 `agentd`，任务名却跟着 bundle id 走。
+            let owner = AppIdentity.base == AppIdentity.officialBase ? "uTerm" : AppIdentity.base
+            let directory = NSHomeDirectory() + "/Library/Application Support/\(owner)/agentd"
             try FileManager.default.createDirectory(atPath: directory, withIntermediateDirectories: true,
                                                     attributes: [.posixPermissions: 0o700])
             let shell = Self.loginShell()
