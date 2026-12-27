@@ -207,6 +207,7 @@ final class RemoteScreenBridgeNoticePanel: NSPanel {
     static let shared = RemoteScreenBridgeNoticePanel()
     private static let duration: Duration = .seconds(5)
     private static let maxTextWidth: CGFloat = 360
+    private static let cornerRadius: CGFloat = 12
 
     private let label = NSTextField(wrappingLabelWithString: "")
     private var hiding: Task<Void, Never>?
@@ -223,9 +224,8 @@ final class RemoteScreenBridgeNoticePanel: NSPanel {
         let background = NSVisualEffectView()
         background.material = .hudWindow
         background.state = .active
-        background.wantsLayer = true
-        background.layer?.cornerRadius = 12
-        background.layer?.masksToBounds = true
+        // 不用 layer 圆角：它不改窗口的形状，阴影仍按方形窗口挖空，四角像露出方形的白底。
+        background.maskImage = Self.cornerMask
         label.font = .systemFont(ofSize: 13)
         label.isSelectable = false
         label.preferredMaxLayoutWidth = Self.maxTextWidth
@@ -240,6 +240,19 @@ final class RemoteScreenBridgeNoticePanel: NSPanel {
         contentView = background
     }
 
+    /// 四角固定、中间拉伸的圆角遮罩，窗口多大都用这一张。
+    private static let cornerMask: NSImage = {
+        let side = cornerRadius * 2 + 1
+        let image = NSImage(size: NSSize(width: side, height: side), flipped: false) { rect in
+            NSColor.black.setFill()
+            NSBezierPath(roundedRect: rect, xRadius: cornerRadius, yRadius: cornerRadius).fill()
+            return true
+        }
+        image.capInsets = NSEdgeInsets(top: cornerRadius, left: cornerRadius, bottom: cornerRadius, right: cornerRadius)
+        image.resizingMode = .stretch
+        return image
+    }()
+
     /// `screen`：要显示在哪块屏上（全局 CG 坐标）。
     func show(_ message: String, on screen: CGRect) {
         label.stringValue = message
@@ -247,6 +260,8 @@ final class RemoteScreenBridgeNoticePanel: NSPanel {
         let size = contentView.fittingSize
         setFrame(NSRect(x: screen.midX - size.width / 2, y: primaryHeight - screen.minY - 80 - size.height,
                         width: size.width, height: size.height), display: true)
+        // 文字长短不同，窗口阴影要按新的形状重算。
+        invalidateShadow()
         orderFrontRegardless()
         hiding?.cancel()
         hiding = Task { [weak self] in

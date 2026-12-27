@@ -28,6 +28,17 @@ final class RemoteScreenBridgeHostTests: XCTestCase {
         XCTAssertTrue(parked, "松手过界后窗口停到屏幕外")
     }
 
+    // MARK: - 提示浮窗
+
+    /// layer 圆角不改窗口的形状，阴影会按方形窗口挖空、四角像露出方形的白底：只能靠 `maskImage`。
+    func test_notice_panel_rounds_its_corners_with_a_mask_image() throws {
+        let background = try XCTUnwrap(RemoteScreenBridgeNoticePanel.shared.contentView as? NSVisualEffectView)
+        let mask = try XCTUnwrap(background.maskImage)
+        XCTAssertEqual(mask.resizingMode, .stretch)
+        XCTAssertGreaterThan(mask.capInsets.top, 0)
+        XCTAssertEqual(background.layer?.cornerRadius ?? 0, 0)
+    }
+
     // MARK: - 权限边界
 
     func test_nothing_moves_while_remote_desktop_is_off() async throws {
