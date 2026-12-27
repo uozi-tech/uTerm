@@ -91293,6 +91293,854 @@
         }
       }
     },
+    "在「%@」上安装 Tolo 连接器？" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "هل تريد تثبيت موصل Tolo على «%@»؟"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tolo-Connector auf „%@“ installieren?"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Install the Tolo connector on “%@”?"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "¿Instalar el conector de Tolo en “%@”?"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Installer le connecteur Tolo sur « %@ » ?"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Installare il connettore Tolo su “%@”?"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "「%@」に Tolo コネクタをインストールしますか？"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "‘%@’에 Tolo 커넥터를 설치하겠습니까?"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tolo-connector installeren op “%@”?"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zainstalować łącznik Tolo na „%@”?"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Instalar o conector do Tolo em “%@”?"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Установить коннектор Tolo на «%@»?"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Installera Tolo-anslutaren på ”%@”?"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tolo bağlayıcısı “%@” üzerine yüklensin mi?"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Установити конектор Tolo на «%@»?"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cài đặt trình kết nối Tolo trên “%@”?"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在「%@」上安裝 Tolo 連接器？"
+          }
+        }
+      }
+    },
+    "Tolo 连接器" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "موصل Tolo"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tolo-Connector"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tolo connector"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Conector de Tolo"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Connecteur Tolo"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Connettore Tolo"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tolo コネクタ"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tolo 커넥터"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tolo-connector"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Łącznik Tolo"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Conector do Tolo"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Коннектор Tolo"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tolo-anslutare"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tolo bağlayıcısı"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Конектор Tolo"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Trình kết nối Tolo"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tolo 連接器"
+          }
+        }
+      }
+    },
+    "让 Tolo 在这台主机上运行 Agent" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يتيح لـ Tolo تشغيل الوكلاء على هذا المضيف"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lässt Tolo Agenten auf diesem Host ausführen"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lets Tolo run agents on this host"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Permite que Tolo ejecute agentes en este host"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Permet à Tolo d’exécuter des agents sur cet hôte"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Consente a Tolo di eseguire agenti su questo host"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このホストで Tolo がエージェントを実行できるようにします"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tolo가 이 호스트에서 에이전트를 실행하도록 합니다"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Laat Tolo agents op deze host uitvoeren"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pozwala Tolo uruchamiać agentów na tym hoście"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Permite que o Tolo execute agentes neste host"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Позволяет Tolo запускать агентов на этом хосте"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Låter Tolo köra agenter på den här värden"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tolo’nun bu ana makinede ajan çalıştırmasını sağlar"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Дозволяє Tolo запускати агентів на цьому хості"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cho phép Tolo chạy tác nhân trên máy chủ này"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "讓 Tolo 在這台主機上執行 Agent"
+          }
+        }
+      }
+    },
+    "这个版本没有带上主机用的 Tolo 连接器" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "لا يتضمن هذا الإصدار موصل Tolo للمضيفين"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Diese Version enthält den Tolo-Connector für Hosts nicht"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This version doesn’t include the Tolo connector for hosts"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Esta versión no incluye el conector de Tolo para hosts"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cette version n’inclut pas le connecteur Tolo pour les hôtes"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Questa versione non include il connettore Tolo per gli host"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このバージョンにはホスト用の Tolo コネクタが含まれていません"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 버전에는 호스트용 Tolo 커넥터가 포함되어 있지 않습니다"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Deze versie bevat de Tolo-connector voor hosts niet"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ta wersja nie zawiera łącznika Tolo dla hostów"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Esta versão não inclui o conector do Tolo para hosts"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "В этой версии нет коннектора Tolo для хостов"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Den här versionen innehåller inte Tolo-anslutaren för värdar"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bu sürümde ana makineler için Tolo bağlayıcısı yok"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "У цій версії немає конектора Tolo для хостів"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Phiên bản này không kèm trình kết nối Tolo cho máy chủ"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "這個版本沒有帶上主機用的 Tolo 連接器"
+          }
+        }
+      }
+    },
+    "Tolo 连接器在这台主机上装不了（可能是空间不足、文件没有传完整，或主目录不允许写入、运行程序）" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يتعذر تثبيت موصل Tolo على هذا المضيف (ربما لا توجد مساحة كافية، أو لم يكتمل نقل الملف، أو لا يسمح المجلد الرئيسي بالكتابة أو تشغيل البرامج)"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Der Tolo-Connector kann auf diesem Host nicht installiert werden (möglicherweise zu wenig Speicherplatz, eine unvollständige Datei oder ein Home-Verzeichnis, das Schreiben oder Ausführen nicht erlaubt)"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The Tolo connector can’t be installed on this host (there may not be enough space, the file may be incomplete, or the home directory may not allow writing or running programs)"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se puede instalar el conector de Tolo en este host (puede faltar espacio, el archivo puede estar incompleto o el directorio de inicio puede no permitir escribir o ejecutar programas)"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Impossible d’installer le connecteur Tolo sur cet hôte (espace insuffisant, fichier incomplet ou dossier personnel interdisant l’écriture ou l’exécution)"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Impossibile installare il connettore Tolo su questo host (spazio insufficiente, file incompleto o cartella home che non consente scrittura o esecuzione)"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このホストに Tolo コネクタをインストールできません（空き容量不足、ファイルの転送が不完全、またはホームディレクトリで書き込みや実行が許可されていない可能性があります）"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 호스트에 Tolo 커넥터를 설치할 수 없습니다(공간이 부족하거나, 파일이 완전히 전송되지 않았거나, 홈 디렉토리에서 쓰기나 실행이 허용되지 않을 수 있습니다)"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "De Tolo-connector kan niet op deze host worden geïnstalleerd (mogelijk te weinig ruimte, een onvolledig bestand of een thuismap die schrijven of uitvoeren niet toestaat)"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nie można zainstalować łącznika Tolo na tym hoście (może brakować miejsca, plik może być niekompletny albo katalog domowy nie pozwala na zapis lub uruchamianie programów)"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Não é possível instalar o conector do Tolo neste host (pode faltar espaço, o arquivo pode estar incompleto ou o diretório pessoal pode não permitir gravar ou executar programas)"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Не удаётся установить коннектор Tolo на этот хост (возможно, мало места, файл передан не полностью или домашний каталог не разрешает запись или запуск программ)"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tolo-anslutaren kan inte installeras på den här värden (det kan saknas utrymme, filen kan vara ofullständig eller hemkatalogen kanske inte tillåter skrivning eller körning)"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tolo bağlayıcısı bu ana makineye yüklenemiyor (yer yetersiz, dosya eksik aktarılmış veya ana dizin yazmaya ya da program çalıştırmaya izin vermiyor olabilir)"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Не вдається встановити конектор Tolo на цей хост (можливо, замало місця, файл передано не повністю або домашній каталог не дозволяє запис чи запуск програм)"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Không thể cài đặt trình kết nối Tolo trên máy chủ này (có thể thiếu dung lượng, tệp chưa truyền đủ hoặc thư mục chính không cho phép ghi hay chạy chương trình)"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tolo 連接器在這台主機上裝不了（可能是空間不足、檔案沒有傳完整，或主目錄不允許寫入、執行程式）"
+          }
+        }
+      }
+    },
+    "Tolo 连接器在这台主机上没有启动，详情见主机上的 ~/.tolo-connect/connector.log" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "لم يبدأ موصل Tolo على هذا المضيف. راجع ~/.tolo-connect/connector.log على المضيف لمعرفة التفاصيل"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Der Tolo-Connector ist auf diesem Host nicht gestartet. Details in ~/.tolo-connect/connector.log auf dem Host"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The Tolo connector didn’t start on this host. See ~/.tolo-connect/connector.log on the host for details"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "El conector de Tolo no se inició en este host. Consulta ~/.tolo-connect/connector.log en el host"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Le connecteur Tolo n’a pas démarré sur cet hôte. Détails dans ~/.tolo-connect/connector.log sur l’hôte"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Il connettore Tolo non si è avviato su questo host. Dettagli in ~/.tolo-connect/connector.log sull’host"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このホストで Tolo コネクタが起動しませんでした。詳細はホスト上の ~/.tolo-connect/connector.log を確認してください"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 호스트에서 Tolo 커넥터가 시작되지 않았습니다. 자세한 내용은 호스트의 ~/.tolo-connect/connector.log를 확인하세요"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "De Tolo-connector is niet gestart op deze host. Zie ~/.tolo-connect/connector.log op de host voor details"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Łącznik Tolo nie uruchomił się na tym hoście. Szczegóły w ~/.tolo-connect/connector.log na hoście"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O conector do Tolo não iniciou neste host. Veja os detalhes em ~/.tolo-connect/connector.log no host"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Коннектор Tolo не запустился на этом хосте. Подробности в ~/.tolo-connect/connector.log на хосте"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tolo-anslutaren startade inte på den här värden. Se ~/.tolo-connect/connector.log på värden för mer information"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tolo bağlayıcısı bu ana makinede başlamadı. Ayrıntılar için ana makinedeki ~/.tolo-connect/connector.log dosyasına bakın"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Конектор Tolo не запустився на цьому хості. Подробиці в ~/.tolo-connect/connector.log на хості"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Trình kết nối Tolo không khởi động trên máy chủ này. Xem chi tiết trong ~/.tolo-connect/connector.log trên máy chủ"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tolo 連接器在這台主機上沒有啟動，詳情見主機上的 ~/.tolo-connect/connector.log"
+          }
+        }
+      }
+    },
+    "没能停止或移除这台主机上的 Tolo 连接器，可以重试" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تعذر إيقاف موصل Tolo على هذا المضيف أو إزالته. يمكنك المحاولة مجددًا"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Der Tolo-Connector auf diesem Host konnte nicht gestoppt oder entfernt werden. Du kannst es erneut versuchen"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The Tolo connector on this host couldn’t be stopped or removed. You can try again"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se pudo detener o eliminar el conector de Tolo en este host. Puedes volver a intentarlo"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Impossible d’arrêter ou de supprimer le connecteur Tolo sur cet hôte. Vous pouvez réessayer"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Impossibile interrompere o rimuovere il connettore Tolo su questo host. Puoi riprovare"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このホストの Tolo コネクタを停止または削除できませんでした。もう一度お試しください"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 호스트의 Tolo 커넥터를 중지하거나 제거하지 못했습니다. 다시 시도할 수 있습니다"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "De Tolo-connector op deze host kon niet worden gestopt of verwijderd. Je kunt het opnieuw proberen"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nie udało się zatrzymać ani usunąć łącznika Tolo na tym hoście. Możesz spróbować ponownie"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Não foi possível parar ou remover o conector do Tolo neste host. Você pode tentar de novo"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Не удалось остановить или удалить коннектор Tolo на этом хосте. Можно повторить попытку"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tolo-anslutaren på den här värden kunde inte stoppas eller tas bort. Du kan försöka igen"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bu ana makinedeki Tolo bağlayıcısı durdurulamadı veya kaldırılamadı. Yeniden deneyebilirsiniz"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Не вдалося зупинити або видалити конектор Tolo на цьому хості. Можна спробувати ще раз"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Không thể dừng hoặc gỡ trình kết nối Tolo trên máy chủ này. Bạn có thể thử lại"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "沒能停止或移除這台主機上的 Tolo 連接器，可以重試"
+          }
+        }
+      }
+    },
+    "安装后，Tolo 可以在这台主机上运行 Agent。连接器以你登录这台主机的用户身份运行，可以读写该用户的文件、执行任何命令；审批只约束 Agent，不限制连接器本身。程序（约 120 MB，另有约 90 MB 缓存）将安装至该主机的 ~/.tolo-connect/，仅当前用户可访问，无需 root 权限，不开放端口。断线后任务继续运行。可以随时在 Tolo 里移除。此选择将被保存。" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "بعد التثبيت يستطيع Tolo تشغيل الوكلاء على هذا المضيف. يعمل الموصل بحساب المستخدم الذي تسجّل الدخول به، ويمكنه قراءة ملفات هذا المستخدم وكتابتها وتنفيذ أي أمر. الموافقات تقيّد الوكلاء فقط، ولا تقيّد الموصل نفسه. يُثبَّت البرنامج (نحو 120 MB، إضافة إلى نحو 90 MB من التخزين المؤقت) في ~/.tolo-connect/ على المضيف، ولا يصل إليه إلا المستخدم الحالي، ولا يحتاج إلى صلاحية root ولا يفتح منافذ. تستمر المهام عند انقطاع الاتصال. يمكنك إزالته من Tolo في أي وقت. سيُحفظ هذا الاختيار."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nach der Installation kann Tolo auf diesem Host Agenten ausführen. Der Connector läuft als der Benutzer, mit dem du dich anmeldest, und kann dessen Dateien lesen und schreiben sowie beliebige Befehle ausführen. Genehmigungen beschränken nur Agenten, nicht den Connector selbst. Das Programm (etwa 120 MB, dazu etwa 90 MB Cache) wird auf dem Host in ~/.tolo-connect/ installiert. Nur der aktuelle Benutzer hat Zugriff, Root-Rechte sind nicht nötig, und es werden keine Ports geöffnet. Aufgaben laufen bei Verbindungsabbruch weiter. Du kannst es jederzeit in Tolo entfernen. Diese Auswahl wird gespeichert."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Once installed, Tolo can run agents on this host. The connector runs as the user you sign in with, and can read and write that user’s files and run any command. Approvals limit agents only, not the connector itself. The program (about 120 MB, plus about 90 MB of cache) goes into ~/.tolo-connect/ on the host. Only the current user can access it, it needs no root permission, and it opens no ports. Tasks keep running if the connection drops. You can remove it in Tolo at any time. Your choice will be saved."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Una vez instalado, Tolo puede ejecutar agentes en este host. El conector se ejecuta con el usuario con el que inicias sesión y puede leer y escribir sus archivos y ejecutar cualquier comando. Las aprobaciones solo limitan a los agentes, no al conector. El programa (unos 120 MB, más unos 90 MB de caché) se instala en ~/.tolo-connect/ en el host; solo puede acceder el usuario actual, no necesita permisos de root y no abre puertos. Las tareas continúan si se corta la conexión. Puedes eliminarlo desde Tolo en cualquier momento. Esta elección se guardará."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Une fois installé, Tolo peut exécuter des agents sur cet hôte. Le connecteur s’exécute avec le compte que vous utilisez pour vous connecter ; il peut lire et écrire les fichiers de ce compte et exécuter n’importe quelle commande. Les approbations ne limitent que les agents, pas le connecteur. Le programme (environ 120 MB, plus environ 90 MB de cache) est installé dans ~/.tolo-connect/ sur l’hôte ; seul l’utilisateur actuel y a accès, sans droits root et sans ouvrir de port. Les tâches continuent si la connexion est coupée. Vous pouvez le supprimer à tout moment dans Tolo. Ce choix sera enregistré."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dopo l’installazione, Tolo può eseguire agenti su questo host. Il connettore viene eseguito con l’utente con cui accedi e può leggere e scrivere i suoi file ed eseguire qualsiasi comando. Le approvazioni limitano solo gli agenti, non il connettore. Il programma (circa 120 MB, più circa 90 MB di cache) viene installato in ~/.tolo-connect/ sull’host; può accedervi solo l’utente attuale, non servono permessi root e non apre porte. Le attività continuano se la connessione cade. Puoi rimuoverlo da Tolo in qualsiasi momento. Questa scelta verrà salvata."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "インストールすると、Tolo がこのホストでエージェントを実行できます。コネクタはこのホストにサインインしているユーザーとして動作し、そのユーザーのファイルの読み書きや任意のコマンドの実行ができます。承認が制限するのはエージェントだけで、コネクタ自体は制限しません。プログラム（約 120 MB、ほかにキャッシュ約 90 MB）はホストの ~/.tolo-connect/ にインストールされ、現在のユーザーだけがアクセスできます。root 権限は不要で、ポートも開きません。接続が切れてもタスクは続きます。Tolo からいつでも削除できます。この選択は保存されます。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "설치하면 Tolo가 이 호스트에서 에이전트를 실행할 수 있습니다. 커넥터는 이 호스트에 로그인한 사용자로 실행되며, 해당 사용자의 파일을 읽고 쓰고 모든 명령을 실행할 수 있습니다. 승인은 에이전트만 제한하며 커넥터 자체는 제한하지 않습니다. 프로그램(약 120 MB, 캐시 약 90 MB 별도)은 호스트의 ~/.tolo-connect/에 설치되고 현재 사용자만 접근할 수 있으며, root 권한이 필요 없고 포트를 열지 않습니다. 연결이 끊겨도 작업은 계속됩니다. Tolo에서 언제든지 제거할 수 있습니다. 이 선택은 저장됩니다."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Na installatie kan Tolo agents op deze host uitvoeren. De connector draait als de gebruiker waarmee je inlogt en kan diens bestanden lezen en schrijven en elke opdracht uitvoeren. Goedkeuringen beperken alleen agents, niet de connector zelf. Het programma (ongeveer 120 MB, plus ongeveer 90 MB cache) wordt op de host geïnstalleerd in ~/.tolo-connect/; alleen de huidige gebruiker heeft toegang, rootrechten zijn niet nodig en er worden geen poorten geopend. Taken lopen door als de verbinding wegvalt. Je kunt het altijd in Tolo verwijderen. Deze keuze wordt bewaard."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Po instalacji Tolo może uruchamiać agentów na tym hoście. Łącznik działa jako użytkownik, na którego się logujesz, i może odczytywać i zapisywać jego pliki oraz wykonywać dowolne polecenia. Zatwierdzenia ograniczają tylko agentów, a nie sam łącznik. Program (około 120 MB oraz około 90 MB pamięci podręcznej) jest instalowany w ~/.tolo-connect/ na hoście; dostęp ma tylko bieżący użytkownik, uprawnienia root nie są potrzebne, a porty nie są otwierane. Po zerwaniu połączenia zadania działają dalej. Możesz go usunąć w Tolo w dowolnej chwili. Ten wybór zostanie zapisany."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Depois de instalado, o Tolo pode executar agentes neste host. O conector é executado com o usuário com que você entra e pode ler e gravar os arquivos dele e executar qualquer comando. As aprovações limitam apenas os agentes, não o conector. O programa (cerca de 120 MB, mais cerca de 90 MB de cache) é instalado em ~/.tolo-connect/ no host; só o usuário atual tem acesso, não precisa de permissão root e não abre portas. As tarefas continuam se a conexão cair. Você pode removê-lo no Tolo a qualquer momento. Esta escolha será salva."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "После установки Tolo сможет запускать агентов на этом хосте. Коннектор работает от имени пользователя, под которым вы входите, и может читать и записывать его файлы и выполнять любые команды. Подтверждения ограничивают только агентов, но не сам коннектор. Программа (около 120 MB и ещё около 90 MB кэша) устанавливается в ~/.tolo-connect/ на хосте; доступ есть только у текущего пользователя, права root не нужны, порты не открываются. При обрыве связи задачи продолжаются. Удалить её можно в Tolo в любой момент. Этот выбор будет сохранён."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Efter installationen kan Tolo köra agenter på den här värden. Anslutaren körs som den användare du loggar in med och kan läsa och skriva användarens filer och köra vilka kommandon som helst. Godkännanden begränsar bara agenter, inte själva anslutaren. Programmet (cirka 120 MB plus cirka 90 MB cache) installeras i ~/.tolo-connect/ på värden; bara den aktuella användaren har åtkomst, root-behörighet behövs inte och inga portar öppnas. Uppgifter fortsätter om anslutningen bryts. Du kan ta bort det i Tolo när som helst. Valet sparas."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Yüklendikten sonra Tolo bu ana makinede ajan çalıştırabilir. Bağlayıcı, oturum açtığınız kullanıcı olarak çalışır; o kullanıcının dosyalarını okuyup yazabilir ve her komutu çalıştırabilir. Onaylar yalnızca ajanları sınırlar, bağlayıcının kendisini sınırlamaz. Program (yaklaşık 120 MB ve yaklaşık 90 MB önbellek) ana makinede ~/.tolo-connect/ içine yüklenir; yalnızca geçerli kullanıcı erişebilir, root izni gerekmez ve bağlantı noktası açılmaz. Bağlantı kesilse de görevler sürer. İstediğiniz zaman Tolo’dan kaldırabilirsiniz. Bu seçim kaydedilir."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Після встановлення Tolo зможе запускати агентів на цьому хості. Конектор працює від імені користувача, під яким ви входите, і може читати й записувати його файли та виконувати будь-які команди. Підтвердження обмежують лише агентів, але не сам конектор. Програма (близько 120 MB і ще близько 90 MB кешу) встановлюється в ~/.tolo-connect/ на хості; доступ має лише поточний користувач, права root не потрібні, порти не відкриваються. У разі обриву зв’язку завдання тривають. Видалити її можна в Tolo будь-коли. Цей вибір буде збережено."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sau khi cài đặt, Tolo có thể chạy tác nhân trên máy chủ này. Trình kết nối chạy bằng người dùng mà bạn đăng nhập, có thể đọc và ghi tệp của người dùng đó và chạy mọi lệnh. Phê duyệt chỉ giới hạn tác nhân, không giới hạn chính trình kết nối. Chương trình (khoảng 120 MB, cùng khoảng 90 MB bộ nhớ đệm) được cài vào ~/.tolo-connect/ trên máy chủ; chỉ người dùng hiện tại truy cập được, không cần quyền root và không mở cổng. Tác vụ vẫn chạy khi mất kết nối. Bạn có thể gỡ trong Tolo bất cứ lúc nào. Lựa chọn này sẽ được lưu."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "安裝後，Tolo 可以在這台主機上執行 Agent。連接器以你登入這台主機的使用者身分執行，可以讀寫該使用者的檔案、執行任何指令；審批只約束 Agent，不限制連接器本身。程式（約 120 MB，另有約 90 MB 快取）將安裝至該主機的 ~/.tolo-connect/，僅目前使用者可存取，無需 root 權限，不開放連接埠。斷線後任務繼續執行。可以隨時在 Tolo 裡移除。此選擇將被儲存。"
+          }
+        }
+      }
+    },
     "打开 uTerm 时恢复定时任务" : {
       "localizations" : {
         "ar" : {

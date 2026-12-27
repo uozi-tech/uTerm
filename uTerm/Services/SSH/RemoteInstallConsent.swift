@@ -11,6 +11,8 @@ nonisolated enum RemoteInstallItem: String, Sendable, CaseIterable {
     case agentStatusLine = "statusline"
     /// Code 会话的执行程序 `agentd`（`~/.local/share/uterm/agentd/`，Mac 的 Code 用，`AgentdSSHHost`）。
     case agentRunner = "agentd"
+    /// 内嵌 Tolo 的连接器（`~/.tolo-connect/`，Mac 的 Tolo 用，`ToloSSHHost`）。
+    case toloConnector = "tolo"
 }
 
 /// 问的是哪台主机：`key` 用来记住回答，`name` 给人看。
@@ -111,6 +113,8 @@ nonisolated struct RemoteInstallRequest: Identifiable, Equatable, Sendable {
             return String(localized: "在「\(host.name)」上部署状态栏转接脚本？")
         case .agentRunner:
             return String(localized: "在「\(host.name)」上安装执行程序？")
+        case .toloConnector:
+            return String(localized: "在「\(host.name)」上安装 Tolo 连接器？")
         }
     }
 
@@ -122,19 +126,21 @@ nonisolated struct RemoteInstallRequest: Identifiable, Equatable, Sendable {
             return String(localized: "用于在侧栏显示 Claude Code 与 Antigravity 的账号额度及上下文窗口。脚本与配置文件将部署至该主机的 ~/.local/share/uterm/statusline/，不会修改 settings.json。若不部署，将不显示账号额度。此选择将被保存。")
         case .agentRunner:
             return String(localized: "安装后可以在 Code 里直接和这台主机上的 Claude Code、Codex 聊天、审批，断线后任务继续运行，重新连接后接回。程序（约 10 MB）将安装至该主机的 ~/.local/share/uterm/agentd/，仅当前用户可访问，无需 root 权限，空闲 10 分钟后自动退出，之后随 uTerm 更新。若不安装，只能在 Code 里看记录。此选择将被保存。")
+        case .toloConnector:
+            return String(localized: "安装后，Tolo 可以在这台主机上运行 Agent。连接器以你登录这台主机的用户身份运行，可以读写该用户的文件、执行任何命令；审批只约束 Agent，不限制连接器本身。程序（约 120 MB，另有约 90 MB 缓存）将安装至该主机的 ~/.tolo-connect/，仅当前用户可访问，无需 root 权限，不开放端口。断线后任务继续运行。可以随时在 Tolo 里移除。此选择将被保存。")
         }
     }
 
     var allowTitle: String {
         switch item {
-        case .sessionHolder, .agentRunner: return String(localized: "安装")
+        case .sessionHolder, .agentRunner, .toloConnector: return String(localized: "安装")
         case .agentStatusLine: return String(localized: "部署", comment: "确认在主机上部署状态栏转接脚本的按钮")
         }
     }
 
     var declineTitle: String {
         switch item {
-        case .sessionHolder, .agentRunner: return String(localized: "不安装")
+        case .sessionHolder, .agentRunner, .toloConnector: return String(localized: "不安装")
         case .agentStatusLine: return String(localized: "不部署", comment: "拒绝在主机上部署状态栏转接脚本的按钮")
         }
     }
@@ -147,6 +153,7 @@ extension RemoteInstallItem {
         case .sessionHolder: return String(localized: "连接中断或进入后台时保持 shell 运行")
         case .agentStatusLine: return String(localized: "用于在侧栏显示账号额度与上下文窗口")
         case .agentRunner: return String(localized: "在 Code 里直接聊天、审批，断线后任务继续运行")
+        case .toloConnector: return String(localized: "让 Tolo 在这台主机上运行 Agent")
         }
     }
 
@@ -161,6 +168,7 @@ extension RemoteInstallItem {
         case .sessionHolder: return String(localized: "会话保持程序")
         case .agentStatusLine: return String(localized: "状态栏转接脚本")
         case .agentRunner: return String(localized: "Code 执行程序", comment: "主机组件：agentd 的名字")
+        case .toloConnector: return String(localized: "Tolo 连接器")
         }
     }
 }

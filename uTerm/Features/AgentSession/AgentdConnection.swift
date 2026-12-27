@@ -34,16 +34,27 @@ nonisolated final class AgentdSocket: @unchecked Sendable {
 
     /// 原样写：搬别处来的字节流用。
     func sendRaw(_ bytes: Data) {
-        writing.async { [handle] in
-            bytes.withUnsafeBytes { bytes in
-                var offset = 0
-                while offset < bytes.count {
-                    let count = Darwin.write(handle.fileDescriptor, bytes.baseAddress! + offset, bytes.count - offset)
-                    if count < 0, errno == EINTR { continue }
-                    guard count > 0 else { return }
-                    offset += count
-                }
+        writing.async { [handle] in Self.write(bytes, to: handle) }
+    }
+
+    @discardableResult
+    private static func write(_ bytes: Data, to handle: FileHandle) -> Bool {
+        bytes.withUnsafeBytes { bytes in
+            var offset = 0
+            while offset < bytes.count {
+                let count = Darwin.write(handle.fileDescriptor, bytes.baseAddress! + offset, bytes.count - offset)
+                if count < 0, errno == EINTR { continue }
+                guard count > 0 else { return false }
+                offset += count
             }
+            return true
+        }
+    }
+
+    /// 写完才回来；写不出去为 false。对方收得慢时，来的那一头也就跟着停。
+    func write(_ bytes: Data) async -> Bool {
+        await withCheckedContinuation { continuation in
+            writing.async { continuation.resume(returning: Self.write(bytes, to: self.handle)) }
         }
     }
 

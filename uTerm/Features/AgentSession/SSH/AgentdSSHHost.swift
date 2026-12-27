@@ -246,7 +246,12 @@ nonisolated struct AgentdAttachFailure: LocalizedError {
     var errorDescription: String? { message }
 }
 
-nonisolated extension ConnectedClient: AgentdSSHConnection {
+/// 通道里跑的不是 `agentd`：从命令打印的一行标记之后开始要，前面的都是登录 shell 的欢迎语。
+nonisolated protocol MarkedSSHConnection: AgentdSSHConnection {
+    func attach(_ command: String, after marker: String) async throws -> AgentdSocket
+}
+
+nonisolated extension ConnectedClient: MarkedSSHConnection {
     func upload(_ data: Data, command: String) async throws -> String {
         let collected = Mutex(Data())
         // 成不成看输出：命令非零退出时也要拿到它说了什么。
@@ -265,7 +270,11 @@ nonisolated extension ConnectedClient: AgentdSSHConnection {
         return collected.withLock { String(decoding: $0, as: UTF8.self) }
     }
 
-    func attach(_ command: String) async throws -> AgentdSocket {
+    func attach(_ command: String) async throws -> AgentdSocket { try await attach(command, AgentdPreamble()) }
+
+    func attach(_ command: String, after marker: String) async throws -> AgentdSocket { try await attach(command, AgentdPreamble(after: marker)) }
+
+    private func attach(_ command: String, _ start: AgentdPreamble) async throws -> AgentdSocket {
         var pair: [Int32] = [-1, -1]
         guard socketpair(AF_UNIX, SOCK_STREAM, 0, &pair) == 0 else { throw AgentdWire.Failure.disconnected }
         let mine = AgentdSocket(FileHandle(fileDescriptor: pair[1], closeOnDealloc: true))
@@ -281,7 +290,7 @@ nonisolated extension ConnectedClient: AgentdSSHConnection {
                         }
                     }
                     group.addTask {
-                        var preamble = AgentdPreamble()
+                        var preamble = start
                         do {
                             for try await chunk in inbound {
                                 switch chunk {
@@ -319,18 +328,24 @@ nonisolated extension ConnectedClient: AgentdSSHConnection {
 /// 登录 shell 的启动文件可能先打印别的（欢迎语）：从 `agentd` 的第一行开始要。
 nonisolated struct AgentdPreamble {
     private var pending: Data? = Data()
-    private static let marker = Data(#"{"protocolVersion""#.utf8)
+    private var marker = Data(#"{"protocolVersion""#.utf8)
+    private var dropsMarker = false
     private static let limit = 64 * 1024
+
+    init() {}
+
+    /// 从 `marker` 单独占的一行之后开始。
+    init(after marker: String) { (self.marker, dropsMarker) = (Data((marker + "\n").utf8), true) }
 
     /// 该往下交的；还没等到第一行为 nil。
     mutating func append(_ chunk: Data) -> Data? {
         guard var collected = pending else { return chunk }
         collected.append(chunk)
-        guard let range = collected.range(of: Self.marker) else {
+        guard let range = collected.range(of: marker) else {
             pending = Data(collected.suffix(Self.limit))
             return nil
         }
         pending = nil
-        return Data(collected[range.lowerBound...])
+        return Data(collected[(dropsMarker ? range.upperBound : range.lowerBound)...])
     }
 }
