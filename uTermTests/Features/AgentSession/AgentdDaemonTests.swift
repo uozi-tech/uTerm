@@ -58,6 +58,34 @@ final class AgentdDaemonTests: XCTestCase {
         XCTAssertTrue(daemon.isInstalled)
     }
 
+    /// 有新的等着换：停下、换新、把原来在跑的接回来，一次做完。
+    func testUpdatingNowStopsThenResumes() async throws {
+        agentd.states = [FakeAgentd.state("s1", Self.running.merging(["nativeSessionId": "n1", "title": "修登录", "background": [["id": "b", "kind": "command", "status": "running", "description": "跑测试"]]]) { $1 })]
+        let host = AgentdHost(writers: AgentSessionWriters(), retryDelays: [.milliseconds(5)], bundledBuild: 99, watchesExits: true, connect: { [agentd] in try agentd.connect() })
+        let calls = Calls(), daemon = makeDaemon(host, calls)
+        calls.running = .init(pid: 9, isDetached: false, startedAt: Date())
+        await daemon.resumeIfRunning()
+        XCTAssertTrue(daemon.isUpdateWaiting)
+        XCTAssertEqual(host.interruptible.last, "跑测试")
+        XCTAssertEqual(host.interruptible.count, 2, "在跑的一轮和它的后台命令")
+
+        var order: [String] = []
+        calls.failure = "还剩一个"
+        await daemon.update {
+            order.append("停 bot \(calls.stops.count)")
+            return { order.append("启动 bot \(calls.stops.count)") }
+        }
+        XCTAssertEqual(order, ["停 bot 0", "启动 bot 1"], "没停干净也把 bot 接回来")
+        XCTAssertEqual(daemon.failure, "还剩一个")
+        XCTAssertFalse(daemon.isUpdateWaiting)
+        XCTAssertFalse(daemon.isUpdating)
+    }
+
+    func testInterruptionsAreListedByName() {
+        XCTAssertEqual(AgentdDaemon.interruptions([], bots: []), "")
+        XCTAssertEqual(AgentdDaemon.interruptions(["甲", "乙", "丙"], bots: ["b1"], limit: 2).split(separator: "\n").count, 5, "一行标题、两件、还有几个、bot")
+    }
+
     func testNothingIsStartedJustToLook() async {
         let host = makeHost(), daemon = makeDaemon(host, Calls())
         await daemon.resumeIfRunning()

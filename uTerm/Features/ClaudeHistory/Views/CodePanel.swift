@@ -44,8 +44,8 @@ struct CodePanelToggle: View {
         }
         .buttonStyle(.udPlain)
         .iconButtonHover(cornerRadius: 6)
-        .help(AgentOverviewText.title)
-        .accessibilityLabel(Text(verbatim: AgentOverviewText.title))
+        .help(String(localized: "右侧面板", comment: "Code 顶栏：打开、收起右侧面板的开关"))
+        .accessibilityLabel(Text("右侧面板", comment: "Code 顶栏：打开、收起右侧面板的开关"))
         .accessibilityValue(Text(panel.isShown ? "已展开" : "已收起"))
     }
 }

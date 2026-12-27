@@ -169,8 +169,11 @@ final class BotRuntime {
         driver(for: id)?.deactivate()
     }
 
+    /// 没停着的几个。
+    var active: [BotProfile] { store.profiles.filter { !$0.isStopped } }
+
     func stopAll() {
-        for profile in store.profiles where !profile.isStopped { stop(profile.id) }
+        for profile in active { stop(profile.id) }
     }
 
     /// 停下再接上，同一个会话。

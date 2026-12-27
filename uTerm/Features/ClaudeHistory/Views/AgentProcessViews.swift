@@ -373,7 +373,7 @@ struct AgentRunRow: View {
                             .font(.system(size: opens == nil ? 13 : 8.5, weight: .semibold)).frame(width: 22, height: height).contentShape(Rectangle())
                     }
                         .buttonStyle(.plain).foregroundStyle(UD.text3)
-                        .accessibilityLabel(Text("显示过程", comment: "Bot 顶栏：在右侧看它的工具调用与任务"))
+                        .accessibilityLabel(Text("显示过程", comment: "对话：子代理、任务那一行就地展开它做了什么（读屏）"))
                 }
             }
             if isOpen {

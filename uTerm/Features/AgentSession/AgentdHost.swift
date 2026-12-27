@@ -272,6 +272,7 @@ final class AgentdHost {
         let client = client
         self.client = nil
         client?.close()
+        isUpdateWaiting = false
         for session in sessions {
             if session.task != nil { remove(session) } else if session.remoteID != nil { session.wasForgotten() }
         }
@@ -284,6 +285,17 @@ final class AgentdHost {
             guard session.task == nil else { return isUnfinished && !sessions.contains { $0.task == nil && $0.tasks.contains { $0 === session } } }
             return isUnfinished || session.tasks.contains { $0.isUnfinished() }
         }.count
+    }
+
+    /// 停下后台程序会中断的，每件一句；在等的后台任务写它自己的名字。
+    var interruptible: [String] {
+        sessions.flatMap { session -> [String] in
+            guard session.isUnfinished() else { return [] }
+            let runs = session.chatRuns.filter { $0.status.isActive && $0.kind != .task }.map(\.name)
+            // 派出的任务自己在列表里；主会话在跑、排着话时才写它。
+            let isWorking = session.isBusy || !session.queued.isEmpty || session.task != nil
+            return (isWorking || runs.isEmpty ? [session.task?.title ?? session.title ?? session.tool.displayName] : []) + runs
+        }
     }
 
     private func open() async throws -> AgentdClient {

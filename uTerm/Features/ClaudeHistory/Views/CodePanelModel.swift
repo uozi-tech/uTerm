@@ -160,11 +160,6 @@ final class CodePanelModel {
         if isCompact { isOverlayShown = false } else { setOpen(false) }
     }
 
-    /// 已经在看它就收起，否则切过去。
-    func toggle(_ item: CodePanelItem, in scope: AgentOverviewScope) {
-        if isShown, current(in: scope).id == item.id { close() } else { open(item, in: scope) }
-    }
-
     /// 浮着时点了一个会话：收起浮层。
     func dismissOverlay() { isOverlayShown = false }
 

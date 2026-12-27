@@ -255,9 +255,10 @@ final class AgentOverviewTests: XCTestCase {
         panel.open(.process, in: bot)
         XCTAssertEqual(panel.current(in: bot), .process)
         XCTAssertEqual(panel.current(in: project), .sessions, "各归各的")
-        panel.toggle(.process, in: bot)
-        XCTAssertFalse(panel.isShown, "再点一次收起")
-        panel.show()
+        panel.toggle()
+        XCTAssertFalse(panel.isShown)
+        panel.toggle()
+        XCTAssertEqual(panel.current(in: bot), .process, "收起再打开还是那个标签")
 
         let next = CodePanelModel(defaults: defaults)
         XCTAssertTrue(next.isShown)

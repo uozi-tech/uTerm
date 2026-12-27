@@ -290,11 +290,6 @@ struct BotDetailView: View {
                     driver.session?.cancel()
                 }
             }
-            iconButton("list.bullet.indent", help: code.shownPanelItem?.kind == .process
-                        ? String(localized: "隐藏过程", comment: "Bot 顶栏：收起右侧的工具调用与任务")
-                        : String(localized: "显示过程", comment: "Bot 顶栏：在右侧看它的工具调用与任务")) {
-                code.panelScope.map { code.panel.toggle(.process, in: $0) }
-            }
             UDDropdown(anchor: .trailing) { _ in
                 Image(systemName: "ellipsis")
                     .frame(width: 26, height: 26)
