@@ -33,47 +33,38 @@ nonisolated enum RemoteTrackpadAction: Equatable {
     case hoverBegan
 }
 
-/// 一次按键的按下或抬起。
-nonisolated struct RemoteKeyStroke: Equatable {
-    var code: UInt16
-    var down: Bool
-    var modifiers: RemoteKeyModifiers
-}
-
 /// 三指、四指扫动的方向（手指走的方向）。
 nonisolated enum RemoteSwipeDirection: Equatable {
     case left, right, up, down
 
-    /// Mac 触控板三指扫动对应的系统快捷键：左右切换桌面（内容跟着手指走：手指往左是去右边那个桌面）、
-    /// 上是调度中心、下是应用程序窗口。都是「系统设置 › 键盘 › 键盘快捷键 › 调度中心」里的默认键，
-    /// 用户在那里改过就不灵。
-    var shortcut: (code: UInt16, modifiers: RemoteKeyModifiers) {
+    /// 三指扫动做什么，和 Mac 触控板一样：左右切换桌面（内容跟着手指走：手指往左是去右边那个桌面）、上是调度中心、
+    /// 下是应用程序窗口。
+    var action: RemoteSystemAction {
         switch self {
-        case .left: return (RemoteKeyMap.Key.right, .control)
-        case .right: return (RemoteKeyMap.Key.left, .control)
-        case .up: return (RemoteKeyMap.Key.up, .control)
-        case .down: return (RemoteKeyMap.Key.down, .control)
+        case .left: return .desktopRight
+        case .right: return .desktopLeft
+        case .up: return .missionControl
+        case .down: return .appWindows
         }
     }
 
-    /// 四指扫动按哪几下键：左右回到上一个 App（⌘Tab）、上是聚焦搜索（⌘空格）、下是显示桌面（F11）。同样是系统的默认键。
-    var fourFingerStrokes: [RemoteKeyStroke] {
-        func press(_ code: UInt16, _ modifiers: RemoteKeyModifiers) -> [RemoteKeyStroke] {
-            [RemoteKeyStroke(code: code, down: true, modifiers: modifiers),
-             RemoteKeyStroke(code: code, down: false, modifiers: modifiers)]
-        }
+    /// 四指扫动做什么：上是聚焦搜索、下是显示桌面；左右是回到上一个 App（nil，见 `appSwitchStrokes`）。
+    var fourFingerAction: RemoteSystemAction? {
         switch self {
-        case .left, .right:
-            // App 切换器等 ⌘ 松开才切过去：⌘ 自己也要按下、抬起，只在 Tab 上带标志的话切换器会停在屏幕上。
-            return [RemoteKeyStroke(code: RemoteKeyMap.Key.command, down: true, modifiers: .command)]
-                + press(RemoteKeyMap.Key.tab, .command)
-                + [RemoteKeyStroke(code: RemoteKeyMap.Key.command, down: false, modifiers: [])]
-        case .up:
-            return press(RemoteKeyMap.Key.space, .command)
-        case .down:
-            return press(RemoteKeyMap.Key.function[10], [])
+        case .left, .right: return nil
+        case .up: return .spotlight
+        case .down: return .showDesktop
         }
     }
+
+    /// 回到上一个 App（⌘Tab，系统里改不了）。App 切换器等 ⌘ 松开才切过去：⌘ 自己也要按下、抬起，只在 Tab 上带标志的话
+    /// 切换器会停在屏幕上。
+    static let appSwitchStrokes = [
+        RemoteKeyStroke(code: RemoteKeyMap.Key.command, down: true, modifiers: .command),
+        RemoteKeyStroke(code: RemoteKeyMap.Key.tab, down: true, modifiers: .command),
+        RemoteKeyStroke(code: RemoteKeyMap.Key.tab, down: false, modifiers: .command),
+        RemoteKeyStroke(code: RemoteKeyMap.Key.command, down: false, modifiers: []),
+    ]
 }
 
 /// 把触摸序列判定成触控板手势。
@@ -213,6 +204,14 @@ nonisolated struct RemoteTrackpadGesture {
         switch phase {
         case .pendingOne, .dragArmed: return !suppressesTap
         case .pendingTwo(_, _, _, let moved): return !moved && !suppressesTap
+        default: return false
+        }
+    }
+
+    /// 手指按着没动，还没让 Mac 做过任何事（悬停只挪了指针）：这时可以整组交给别的处理方式。
+    var isHolding: Bool {
+        switch phase {
+        case .pendingOne, .hovering, .pendingTwo(_, _, _, false): return true
         default: return false
         }
     }

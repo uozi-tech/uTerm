@@ -32,7 +32,7 @@ struct RemoteDesktopScreen: View {
     /// `gestureIntro`：没看过手势引导时放一遍（摆拍、量排版的测试关掉）。
     init(client: RemoteMacClient, tappedAt: ContinuousClock.Instant? = nil, started: RemoteDesktopSession? = nil,
          initialWindow: UInt32? = nil, keyBar: Bool = false, hud: Bool = false, toolbar: Bool = false,
-         gestureIntro: Bool = true,
+         gestureIntro: Bool = true, vault: RemoteUnlockPasswordStore = KeychainRemoteUnlockStore(),
          onClose: @escaping () -> Void) {
         self.client = client
         self.tappedAt = tappedAt
@@ -40,6 +40,7 @@ struct RemoteDesktopScreen: View {
         self.initialWindow = initialWindow
         startedEarly = started != nil
         self.gestureIntro = gestureIntro
+        _vault = State(initialValue: vault)
         _session = State(initialValue: started)
         _keyBarShown = State(initialValue: keyBar)
         _keyboardVisible = State(initialValue: keyBar)
@@ -61,10 +62,13 @@ struct RemoteDesktopScreen: View {
     @State private var showingGestures = false
     @AppStorage(DefaultsKey.remoteDesktopTrackpadIntroSeen) private var trackpadIntroSeen = false
     @AppStorage(DefaultsKey.remoteDesktopTouchIntroSeen) private var touchIntroSeen = false
+    @AppStorage(DefaultsKey.remoteDesktopPanelIntroSeen) private var panelIntroSeen = false
     /// 从「手势…」那一页点了再看一遍。
     @State private var replayingIntro = false
     /// 浮动胶囊的框（全局坐标）。
     @State private var controlsFrame = CGRect.zero
+    /// 快捷面板（按住胶囊呼出）；nil = 没开。
+    @State private var quickPanel: RemoteDesktopQuickPanelState?
     /// 胶囊展开成一竖列功能图标没有；默认收着，点「…」展开。
     @State private var toolsShown = false
     /// 画布此刻的点尺寸：只看一个窗口时请 Mac 把窗口调成这么大。
@@ -79,6 +83,19 @@ struct RemoteDesktopScreen: View {
     @AppStorage(DefaultsKey.remoteDesktopWindowTouchMode) private var windowTouchMode = false
     /// 看整个屏幕时用触摸屏的方式操作。和窗口模式分开记：整个屏幕上的东西小，有人只想在窗口里直接点。
     @AppStorage(DefaultsKey.remoteDesktopTouchMode) private var screenTouchMode = false
+    /// 密码框是为原生触摸填的。关掉密码框时清掉。
+    @State private var passwordSheetNativeTouch = false
+    /// 正在登录：成了说一声。Mac 那边还登录着、一问就好的不说。
+    @State private var nativeTouchOpening = false
+    /// 正等着面容 ID 取密码，别同时再要一次。
+    @State private var nativeTouchFetching = false
+    /// 这次打开画面不再试了（没取到密码、Mac 不支持……），用模拟鼠标。
+    @State private var nativeTouchGaveUp = false
+    /// 要密码，等屏幕上没有别的东西时再弹密码框。
+    @State private var nativeTouchWantsPassword = false
+    @State private var nativeTouchCurtainTold = false
+    /// 刚用来远程解锁的密码：接着打开原生触摸时直接用，不再要一次面容 ID。用掉或过一会儿就清。
+    @State private var unlockedPassword: String?
     @AppStorage(DefaultsKey.remoteDesktopWindowIndependentInput) private var independentWindowInput = true
     /// 手机键盘的触控板（长按空格键滑动）移动文字光标还是鼠标指针。
     @AppStorage(DefaultsKey.remoteDesktopKeyboardTrackpad) private var keyboardTrackpadValue = RemoteKeyboardTrackpadMode.defaultValue.rawValue
@@ -93,7 +110,7 @@ struct RemoteDesktopScreen: View {
     @State private var unlockPhase: UnlockPhase = .idle
     @State private var enteringPassword = false
     @State private var passwordDraft = ""
-    @State private var vault: RemoteUnlockPasswordStore = KeychainRemoteUnlockStore()
+    @State private var vault: RemoteUnlockPasswordStore
     /// 这次锁屏里用户点了「自己输入」：先不再盖遮罩，Mac 解锁后（再锁时）重置。
     @State private var lockOverlayDismissed = false
     /// 密码框只保存（菜单里「设置解锁密码」）还是保存后立即解锁（锁屏遮罩）。
@@ -127,7 +144,6 @@ struct RemoteDesktopScreen: View {
     @State private var screenSize: CGSize?
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.displayScale) private var displayScale
-    @Environment(\.layoutDirection) private var layoutDirection
 
     var body: some View {
         GeometryReader { geometry in
@@ -148,6 +164,7 @@ struct RemoteDesktopScreen: View {
                                             displaySize: session.info.map { CGSize(width: $0.displayWidth, height: $0.displayHeight) },
                                             contentFraction: session.contentFraction,
                                             contentOrigin: session.contentOrigin, touchMode: touchMode,
+                                            nativeTouch: session.usesNativeTouch,
                                             keyboardTrackpad: RemoteKeyboardTrackpadMode(stored: keyboardTrackpadValue),
                                             streamPixels: session.info.map { CGSize(width: $0.streamWidth, height: $0.streamHeight) },
                                             fitHeight: fitHeight, coveredBottom: keyBarCover,
@@ -173,7 +190,13 @@ struct RemoteDesktopScreen: View {
             }
             .overlay(alignment: .top) {
                 // 引导开着时先收起来，不垫在它的玻璃底下。
-                if introTouchMode == nil { floatingControls(safeArea: geometry.safeAreaInsets) }
+                if introTouchMode == nil { floatingControls }
+            }
+            .overlay {
+                if let quickPanel {
+                    RemoteDesktopQuickPanel(state: quickPanel, perform: performQuick, close: closeQuickPanel)
+                        .transition(.opacity)
+                }
             }
             .onChange(of: windowMode) { _, _ in toolsShown = false }
             // 整列铺满屏幕，浮动控件的边距按离屏幕边缘的绝对距离给（`barInsets`），不与安全区混算。
@@ -192,7 +215,7 @@ struct RemoteDesktopScreen: View {
             .overlay {
                 if let touch = introTouchMode {
                     RemoteDesktopGestureIntro(touchMode: touch, wholeScreen: !windowMode,
-                                              brief: !replayingIntro && (touch ? trackpadIntroSeen : touchIntroSeen)) {
+                                              seen: introSeen(touchMode: touch)) {
                         finishIntro(touchMode: touch)
                     }
                     .id(touch)
@@ -216,7 +239,7 @@ struct RemoteDesktopScreen: View {
             // Mac 收得了文件时相册里也能选视频。
             .photosPicker(isPresented: $pickingPhoto, selection: $pickedPhoto,
                           matching: session?.canPasteFiles == true ? .any(of: [.images, .videos]) : .images)
-            .sheet(isPresented: $enteringPassword, onDismiss: { passwordSheetAuthPrompt = nil }) {
+            .sheet(isPresented: $enteringPassword, onDismiss: passwordSheetClosed) {
                 if let session { passwordSheet(session) }
             }
             .sheet(isPresented: $pickingWindow) {
@@ -310,6 +333,18 @@ struct RemoteDesktopScreen: View {
             // 框换了 / 关了：上一个框的失败提示不再适用。
             if authPromptPhase != .working { authPromptPhase = .idle }
         }
+        .onChange(of: needsNativeTouch, initial: true) { _, needed in
+            if needed { Task { await openNativeTouch(password: nil) } }
+        }
+        .onChange(of: session?.usesNativeTouch == true) { _, inUse in
+            guard inUse, nativeTouchOpening else { return }
+            nativeTouchOpening = false
+            showPasteNote(String(localized: "已打开原生触摸"))
+        }
+        .onChange(of: nativeTouchWantsPassword && nothingInTheWay) { _, ask in
+            if ask { askNativeTouchPassword() }
+        }
+        .task(id: nativeTouchCurtained) { await explainCurtain() }
         .onChange(of: session?.audioState) { _, state in
             // Mac 上没开、采集停了、拔了耳机：按钮已经复位，这里说一声为什么。
             if case .unavailable(let reason) = state { showPasteNote(reason) }
@@ -447,34 +482,121 @@ struct RemoteDesktopScreen: View {
         CGSize(width: canvasSlot.width, height: fitHeight ?? canvasSlot.height)
     }
 
-    private func floatingControls(safeArea: EdgeInsets) -> some View {
+    private var floatingControls: some View {
         let phoneTarget = session?.state == .streaming && session?.prefersDirectTouch == true && !keyBarShown
-        let mirrored = layoutDirection == .rightToLeft
         return RemoteDesktopFloatingControls(
             actions: phoneTarget ? session.map(Self.assistActions) ?? [] : [], keyboardShown: keyBarShown,
             showsKeyboard: session?.canControl == true,
             // 这里不读每秒变的读数：读了它整列每秒重算，「更多」菜单的内容跟着重建，打开着的系统菜单每秒淡出淡入一次，
             // 像呼吸灯（2026-11-27 Duo）。
             tools: tools, menu: hasMoreActions ? { AnyView(moreActions) } : nil,
-            sideInsets: (left: mirrored ? safeArea.trailing : safeArea.leading,
-                         right: mirrored ? safeArea.leading : safeArea.trailing),
+            cutouts: topInsets.cutouts,
             toolsShown: $toolsShown, onFrame: { controlsFrame = $0 },
+            onHold: quickItems.isEmpty ? nil : { handleHold($0, at: $1) },
             perform: { session?.perform($0) }, toggleKeyboard: toggleKeyBar)
             .padding(.top, barInsets.top)
             // 弹着键盘时底边是键盘条，不是屏幕圆角：不用再让，高度留给那一列图标。
             .padding(.bottom, keyBarCover > 0 ? keyBarCover : barInsets.top)
     }
 
+    // MARK: - 快捷面板
+
+    /// 从上到下。没有可做的是空的，也就呼不出来。
+    private var quickItems: [RemoteDesktopQuickItem] {
+        guard let session, session.state == .streaming, session.canControl, !session.prefersDirectTouch, !session.screen.locked,
+              introTouchMode == nil else { return [] }
+        let keyboard = RemoteDesktopQuickItem(id: "keyboard", symbol: keyBarShown ? "keyboard.chevron.compact.down" : "keyboard",
+                                              title: keyBarShown ? "收起键盘" : "弹出键盘", hint: "三指点按", action: toggleKeyBar)
+        let touch = RemoteDesktopQuickItem(id: "touch", symbol: "hand.tap", title: "触摸屏模式", active: touchMode) {
+            toggleTouchMode()
+        }
+        guard !windowMode else {
+            return [RemoteDesktopQuickItem(id: "window", symbol: "macwindow", title: "窗口模式…", active: true) { pickingWindow = true },
+                    touch, keyboard]
+        }
+        // iPad 的四指手势归系统。
+        let fourFingers = UIDevice.current.userInterfaceIdiom != .pad
+        func press(_ strokes: [RemoteKeyStroke]) {
+            for stroke in strokes { session.send(.key(code: stroke.code, down: stroke.down, modifiers: stroke.modifiers)) }
+        }
+        func system(_ action: RemoteSystemAction, _ symbol: String, _ title: LocalizedStringKey,
+                    _ hint: LocalizedStringKey?) -> RemoteDesktopQuickItem {
+            RemoteDesktopQuickItem(id: action.rawValue, symbol: symbol, title: title, hint: hint) {
+                guard let strokes = session.strokes(for: action) else {
+                    return showPasteNote(String(localized: "那台 Mac 关闭了这项操作的键盘快捷键，可以在它的系统设置里打开。"))
+                }
+                press(strokes)
+            }
+        }
+        return [
+            system(.missionControl, "rectangle.3.group", "调度中心", "三指上扫"),
+            system(.desktopLeft, "arrow.left", "左边的桌面", "三指左右扫"),
+            RemoteDesktopQuickItem(id: "last-app", symbol: "arrow.uturn.backward", title: "上一个 App",
+                                   hint: fourFingers ? "四指左右扫" : nil) { press(RemoteSwipeDirection.appSwitchStrokes) },
+            touch,
+            system(.spotlight, "magnifyingglass", "聚焦搜索", fourFingers ? "四指上扫" : nil),
+            system(.desktopRight, "arrow.right", "右边的桌面", "三指左右扫"),
+            system(.showDesktop, "menubar.dock.rectangle", "显示桌面", fourFingers ? "四指下扫" : nil),
+            keyboard,
+        ]
+    }
+
+    /// 面板能放的范围（全局坐标）：让开屏幕圆角、灵动岛和键盘条。
+    private var quickPanelBounds: CGRect {
+        CGRect(x: canvasSlot.minX + 8, y: canvasSlot.minY + barInsets.top, width: canvasSlot.width - 16,
+               height: canvasSlot.height - barInsets.top - (keyBarCover > 0 ? keyBarCover + 6 : max(barInsets.top, 16)))
+    }
+
+    private func handleHold(_ phase: RemoteDesktopHoldGesture.Phase, at point: CGPoint) {
+        switch phase {
+        case .began:
+            let bounds = quickPanelBounds
+            // 横握又弹着键盘时放不下全部，留前面几项。
+            let items = Array(quickItems.prefix(RemoteQuickPanelLayout.capacity(height: bounds.height)))
+            guard !items.isEmpty else { return }
+            let layout = RemoteQuickPanelLayout(origin: point, direction: point.x > bounds.midX ? -1 : 1, count: items.count, in: bounds)
+            MHaptics.emphasis()
+            withAnimation(.snappy(duration: 0.18)) { quickPanel = RemoteDesktopQuickPanelState(layout: layout, items: items) }
+        case .moved:
+            if quickPanel?.move(to: point) == true { MHaptics.press(intensity: 0.8) }
+        case .ended:
+            switch quickPanel?.lift() {
+            case .perform(let item): performQuick(item)
+            case .close: closeQuickPanel()
+            case .keep, nil: break
+            }
+        case .cancelled: closeQuickPanel()
+        }
+    }
+
+    private func performQuick(_ item: RemoteDesktopQuickItem) {
+        closeQuickPanel()
+        MHaptics.emphasis()
+        item.action()
+    }
+
+    private func closeQuickPanel() {
+        // 淡出时它还接着触摸：短一点，不挡紧接着的下一个手势。
+        withAnimation(.easeOut(duration: 0.1)) { quickPanel = nil }
+    }
+
     /// 该放哪种操作方式的手势引导：能操作、没看过，也没有别的东西正等着人处理。nil = 不放。
     private var introTouchMode: Bool? {
         guard gestureIntro, let session, session.state == .streaming, session.canControl, !session.prefersDirectTouch,
               !session.screen.locked, session.screen.authPrompt == nil, !keyBarShown else { return nil }
-        return replayingIntro || !(touchMode ? touchIntroSeen : trackpadIntroSeen) ? touchMode : nil
+        return RemoteDesktopGestureIntro.steps(touchMode: touchMode, seen: introSeen(touchMode: touchMode)).isEmpty ? nil : touchMode
+    }
+
+    private func introSeen(touchMode: Bool) -> RemoteDesktopGestureIntro.Seen {
+        guard !replayingIntro else { return .init() }
+        return .init(own: touchMode ? touchIntroSeen : trackpadIntroSeen, other: touchMode ? trackpadIntroSeen : touchIntroSeen,
+                     panel: panelIntroSeen)
     }
 
     private func finishIntro(touchMode: Bool) {
         withAnimation(.easeOut(duration: 0.2)) {
             replayingIntro = false
+            panelIntroSeen = true
             if touchMode { touchIntroSeen = true } else { trackpadIntroSeen = true }
         }
     }
@@ -495,7 +617,7 @@ struct RemoteDesktopScreen: View {
         if canPickTouchMode {
             // 开着是触摸屏模式（点哪里就是哪里），关着是触控板模式。
             tools.append(.init(id: "touch", symbol: "hand.tap", title: "触摸屏模式", active: touchMode) {
-                touchModeSwitch.wrappedValue.toggle()
+                toggleTouchMode()
             })
         }
         if let session, session.supportsAudio, session.state == .streaming {
@@ -662,13 +784,135 @@ struct RemoteDesktopScreen: View {
         enteringPassword = true
     }
 
+    // MARK: - 原生触摸
+
+    /// 看整个屏幕的触摸屏模式一律用它，没有开关；那台 Mac 的 uTerm 太旧时没有。
+    private var wantsNativeTouch: Bool {
+        canPickTouchMode && touchMode && !windowMode && client.supportsNativeTouch && !nativeTouchGaveUp
+    }
+
+    /// 该用、那台 Mac 却还没准备好：刚连上、重连之后、解锁或关掉帘幕之后都会走到这里。
+    private var needsNativeTouch: Bool {
+        guard wantsNativeTouch, let session, session.state == .streaming, !session.nativeTouchReady else { return false }
+        return !session.screen.locked && !session.screen.curtainBlocksTouch
+    }
+
+    /// 屏幕上没有别的东西等着人处理。
+    private var nothingInTheWay: Bool {
+        session?.screen.authPrompt == nil && introTouchMode == nil && !keyBarShown
+            && !enteringPassword && !pickingWindow && !showingGestures && !pickingPhoto
+    }
+
+    private func toggleTouchMode() {
+        touchModeSwitch.wrappedValue.toggle()
+        // 自己又切到触摸屏模式：之前没成的再试一次。
+        nativeTouchGaveUp = false
+    }
+
+    private func openNativeTouch(password: String?) async {
+        guard let session, needsNativeTouch, !nativeTouchFetching else { return }
+        let memory = RemoteNativeTouchMemory(), mac = client.macDeviceID
+        let outcome = await session.openNativeTouch(password: password)
+        switch RemoteNativeTouchStep.next(after: outcome, sentPassword: password != nil,
+                                          hasSaved: unlockedPassword != nil || mac.map { vault.hasPassword(forMac: $0) } == true,
+                                          declined: memory.declined(mac), toldSharingOff: memory.toldSharingOff(mac)) {
+        case .done: break
+        case .useSavedPassword:
+            // 等回复时重连了，前一次已经在要面容 ID。
+            guard !nativeTouchFetching else { return }
+            guard let saved = await savedPassword() else { return giveUpNativeTouch(nil) }
+            await logInForNativeTouch(saved)
+        case .askPassword(let wrong):
+            if wrong { showPasteNote(String(localized: "密码不对，或者这个账户不能使用屏幕共享。"), seconds: 6) }
+            nativeTouchOpening = false
+            nativeTouchWantsPassword = true
+        case .giveUp(.sharingOff):
+            memory.setToldSharingOff(mac)
+            giveUpNativeTouch(String(localized: "在那台 Mac 的「系统设置 › 通用 › 共享」里打开「屏幕共享」，就能使用原生触摸。"))
+        case .giveUp(.failed):
+            giveUpNativeTouch(String(localized: "没能打开原生触摸，请重新连接后再试。"))
+        case .giveUp(nil):
+            giveUpNativeTouch(nil)
+        }
+    }
+
+    private func savedPassword() async -> String? {
+        if let unlockedPassword {
+            self.unlockedPassword = nil
+            return unlockedPassword
+        }
+        guard let mac = client.macDeviceID else { return nil }
+        nativeTouchFetching = true
+        defer { nativeTouchFetching = false }
+        return try? await vault.password(forMac: mac, reason: String(localized: "在 \(client.macName) 上打开原生触摸"))
+    }
+
+    /// 登录和等系统就绪要几秒，这期间按下去还是模拟鼠标：开始和好了都说一声。
+    private func logInForNativeTouch(_ password: String) async {
+        guard needsNativeTouch else { return }
+        nativeTouchOpening = true
+        showPasteNote(String(localized: "正在打开原生触摸…"), seconds: 12)
+        await openNativeTouch(password: password)
+    }
+
+    private func askNativeTouchPassword() {
+        nativeTouchWantsPassword = false
+        // 等着弹的这会儿锁屏了、换了操作方式：下次需要时会重新要。
+        guard needsNativeTouch else { return }
+        passwordDraft = ""
+        passwordSheetSavesOnly = false
+        passwordSheetNativeTouch = true
+        enteringPassword = true
+    }
+
+    private func giveUpNativeTouch(_ reason: String?) {
+        nativeTouchGaveUp = true
+        if let reason {
+            showPasteNote(reason, seconds: 6)
+        } else if nativeTouchOpening {
+            withAnimation(.easeIn(duration: 0.2)) { pasteNote = nil }
+        }
+        nativeTouchOpening = false
+    }
+
+    private func passwordSheetClosed() {
+        passwordSheetAuthPrompt = nil
+        // 没填就关掉了（填了的话提交时已经清掉）：这台 Mac 以后不再主动要。
+        if passwordSheetNativeTouch {
+            RemoteNativeTouchMemory().setDeclined(true, client.macDeviceID)
+            giveUpNativeTouch(String(localized: "暂不使用原生触摸。想用时，在「更多」菜单里设置解锁密码。"))
+        }
+        passwordSheetNativeTouch = false
+    }
+
+    /// 帘幕正盖着那块屏，只能模拟鼠标。
+    private var nativeTouchCurtained: Bool {
+        guard wantsNativeTouch, nothingInTheWay, let session, session.state == .streaming, !session.screen.locked else { return false }
+        return session.screen.curtainBlocksTouch
+    }
+
+    /// 每次打开画面说一次；那台 Mac 本来就用不了的不说。
+    private func explainCurtain() async {
+        guard nativeTouchCurtained, !nativeTouchCurtainTold, let session else { return }
+        // 刚连上、刚解锁时锁屏和帘幕的状态还会再变一次。
+        try? await Task.sleep(for: .milliseconds(600))
+        guard !Task.isCancelled, !RemoteNativeTouchMemory().declined(client.macDeviceID) else { return }
+        // 不带密码只看能不能用，不会登录。
+        let outcome = await session.openNativeTouch(password: nil)
+        guard !Task.isCancelled, outcome == .needsPassword || outcome == .ready else { return }
+        nativeTouchCurtainTold = true
+        showPasteNote(String(localized: "帘幕开着，手指按鼠标操作；关闭帘幕后会用原生触摸。"), seconds: 5)
+    }
+
     // MARK: - 声音
 
     private var audioOn: Bool { session?.isAudioOn == true }
 
     private var statusLine: String {
         guard let session else { return String(localized: "正在连接…") }
-        return session.statusText(controlling: touchMode ? String(localized: "触摸屏模式") : String(localized: "触控板模式")) ?? ""
+        let mode = touchMode && session.usesNativeTouch ? String(localized: "原生触摸")
+            : touchMode ? String(localized: "触摸屏模式") : String(localized: "触控板模式")
+        return session.statusText(controlling: mode) ?? ""
     }
 
     // MARK: - 粘贴到 Mac
@@ -847,15 +1091,21 @@ struct RemoteDesktopScreen: View {
                     SecureField("登录密码", text: $passwordDraft)
                         .textContentType(.password)
                 } footer: {
-                    Text("密码仅保存在这台手机，使用时需\(Self.biometryLead)验证。",
-                         comment: "%@ 是面容 ID / 触控 ID 等名称（中文界面下末尾自带空格，其他语言不带，译文自己留空格）")
+                    VStack(alignment: .leading, spacing: 8) {
+                        if passwordSheetNativeTouch {
+                            Text("原生触摸要登录那台 Mac 的「屏幕共享」才能用，按住红绿灯会放大，滑动带惯性。不填也能照常操作。")
+                        }
+                        Text("密码仅保存在这台手机，使用时需\(Self.biometryLead)验证。",
+                             comment: "%@ 是面容 ID / 触控 ID 等名称（中文界面下末尾自带空格，其他语言不带，译文自己留空格）")
+                    }
                 }
                 .listRowBackground(M.card)
             }
             // 盖在 Mac 的画面上：用不透明的底色，不让下面的画面透上来（同 `RemoteDesktopWindowPicker`）。
             .scrollContentBackground(.hidden)
             .background(M.canvas)
-            .navigationTitle(passwordSheetAuthPrompt != nil ? "替 \(client.macName) 填写密码"
+            .navigationTitle(passwordSheetNativeTouch ? "\(client.macName) 的登录密码"
+                             : passwordSheetAuthPrompt != nil ? "替 \(client.macName) 填写密码"
                              : passwordSheetSavesOnly ? "\(client.macName) 的解锁密码" : "解锁 \(client.macName)")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -864,21 +1114,32 @@ struct RemoteDesktopScreen: View {
                     Button("取消") { enteringPassword = false }.tint(M.text)
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button(passwordSheetAuthPrompt != nil ? "填入" : passwordSheetSavesOnly ? "保存" : "解锁") {
+                    Button(passwordSheetNativeTouch ? "打开" : passwordSheetAuthPrompt != nil ? "填入" : passwordSheetSavesOnly ? "保存" : "解锁") {
                         let password = passwordDraft
                         let authPrompt = passwordSheetAuthPrompt
+                        let forNativeTouch = passwordSheetNativeTouch
+                        passwordSheetNativeTouch = false
                         passwordDraft = ""
                         enteringPassword = false
                         if let macID = client.macDeviceID {
                             do {
                                 try vault.save(password, forMac: macID)
+                                RemoteNativeTouchMemory().setDeclined(false, macID)
+                                nativeTouchGaveUp = false
+                                if nativeTouchWantsPassword {
+                                    // 正等着弹密码框时从「更多」里存好了。
+                                    nativeTouchWantsPassword = false
+                                    Task { await openNativeTouch(password: nil) }
+                                }
                                 if passwordSheetSavesOnly { showPasteNote(String(localized: "已保存解锁密码")) }
                             } catch {
                                 showPasteNote(String(localized: "无法把密码保存到钥匙串：\(RemoteUnlockVaultError.describe(error))"))
                             }
                         }
                         refreshVault()
-                        if let authPrompt {
+                        if forNativeTouch {
+                            Task { await logInForNativeTouch(password) }
+                        } else if let authPrompt {
                             Task { await submitAuthPrompt(session, prompt: authPrompt, action: .fill, password: password) }
                         } else if !passwordSheetSavesOnly {
                             // 只保存时不发解锁：Mac 可能根本没锁，用户只是先把密码存好。
@@ -917,8 +1178,11 @@ struct RemoteDesktopScreen: View {
 
     private func submitUnlock(_ session: RemoteDesktopSession, password: String) async {
         unlockPhase = .working
+        unlockedPassword = password
         let outcome = await session.unlock(password: password)
         unlockPhase = outcome.failureMessage.map { .failed($0) } ?? .idle
+        if outcome.failureMessage == nil { try? await Task.sleep(for: .seconds(15)) }
+        if unlockedPassword == password { unlockedPassword = nil }
     }
 
     // MARK: - Mac 屏上的验证框
@@ -1067,6 +1331,24 @@ struct RemoteDesktopNoticeCard<Buttons: View>: View {
 /// 窗口模式和横屏的画布不使用这些边距，灵动岛活动也不会触发 Mac 窗口重调。
 nonisolated struct RemoteDesktopTopInsets: Equatable, Sendable {
     var bar: EdgeInsets
+    /// 摄像头开孔（全局坐标）。
+    var cutouts: [CGRect] = []
+
+    /// 从系统报的遮挡区里挑出开孔：贴着屏幕边的是状态栏（这一屏藏着它，不用让）。
+    static func cutouts(among regions: [CGRect], screen: CGRect) -> [CGRect] {
+        regions.filter { region in
+            region.width > 0 && region.height > 0 && region.minX > screen.minX + 1 && region.maxX < screen.maxX - 1
+                && region.minY > screen.minY + 1 && region.maxY < screen.maxY - 1
+        }
+    }
+
+    /// 系统不报开孔时（iOS 27.1 以前）：手机横握、两侧都有安全区，灵动岛在其中一侧的正中，分不清哪一侧就都算。
+    static func assumedCutouts(screen: CGRect, safe: UIEdgeInsets) -> [CGRect] {
+        guard safe.left > 0, safe.right > 0, screen.width > screen.height else { return [] }
+        let size = CGSize(width: 48, height: 140), y = screen.midY - size.height / 2
+        return [CGRect(origin: CGPoint(x: screen.minX, y: y), size: size),
+                CGRect(origin: CGPoint(x: screen.maxX - size.width, y: y), size: size)]
+    }
 
     /// 顶栏两端按钮的圆角半径（与 `barIcon` 的 `RoundedRectangle(cornerRadius: 8)` 一致）。
     static let buttonCorner: CGFloat = 8
@@ -1225,13 +1507,19 @@ private struct ScreenCornerInsetsReader: UIViewRepresentable {
             }
             // 用整块屏幕而不是窗口判是不是展开的折叠屏：Duo 内屏分屏时窗口只有约 330pt 宽。
             let physicalScreen = window.screen.bounds.size
-            let value = RemoteDesktopTopInsets.compute(
+            var value = RemoteDesktopTopInsets.compute(
                 idiom: traitCollection.userInterfaceIdiom,
                 screen: physicalScreen,
                 safe: safeAreaInsets,
                 topCorners: topCorners,
                 hasVerticalBar: hasVerticalBar
             )
+            if #available(iOS 27.1, *) {
+                let regions = reservedRegions(kind: .occlusion, options: .includeInactive).map { convert($0.frame, to: window) }
+                value.cutouts = RemoteDesktopTopInsets.cutouts(among: regions, screen: window.bounds)
+            } else {
+                value.cutouts = RemoteDesktopTopInsets.assumedCutouts(screen: window.bounds, safe: safeAreaInsets)
+            }
             let screen = bounds.size
             guard reported?.insets != value || reported?.screen != screen else { return }
             reported = (value, screen)

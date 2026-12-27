@@ -205,6 +205,37 @@ final class RemoteDesktopUnlockTests: XCTestCase {
         XCTAssertTrue(lockedAvail)
     }
 
+    // MARK: - 系统快捷键
+
+    /// 2026-12-26 user：「聚焦搜索也打不开」：那台 Mac 上 ⌘空格是切输入法、聚焦搜索是 ⌃空格。Mac 报实际绑定，主控端照着按；
+    /// 看着的时候改了也跟上；老 Mac 不报就用默认键。
+    func test_system_actions_use_the_shortcuts_bound_on_the_mac() async throws {
+        let mac = FakeDesktopMac()
+        mac.screen.locked = false
+        let server = try await makeServer(mac)
+        defer { server.stop() }
+        let client = try await makeClient(server)
+        defer { client.disconnect() }
+        let session = await startSession(client)
+        defer { session.stop() }
+        XCTAssertEqual(session.strokes(for: .spotlight)?.first?.modifiers, .command)
+
+        mac.systemShortcuts = [RemoteSystemAction.spotlight.rawValue: RemoteSystemShortcut(code: 49, modifiers: RemoteKeyModifiers.control.rawValue),
+                               RemoteSystemAction.showDesktop.rawValue: RemoteSystemShortcut(code: 103, modifiers: 0, enabled: false)]
+        let followed = await waitUntil { session.strokes(for: .spotlight)?.first?.modifiers == .control }
+        XCTAssertTrue(followed)
+        XCTAssertNil(session.strokes(for: .showDesktop), "关掉了")
+        XCTAssertEqual(session.strokes(for: .missionControl)?.first?.code, RemoteKeyMap.Key.up, "没报的用默认键")
+    }
+
+    /// 从系统里真的读得出来：每一项都有，修饰键认得全。
+    func test_reads_the_bindings_from_the_system() throws {
+        let shortcuts = try XCTUnwrap(RemoteSystemHotKeys.current())
+        XCTAssertEqual(Set(shortcuts.keys), Set(RemoteSystemAction.allCases.map(\.rawValue)))
+        XCTAssertEqual(RemoteSystemHotKeys.modifiers(0x140000), [.control, .command])
+        XCTAssertEqual(RemoteSystemHotKeys.modifiers(0x8A0000), [.shift, .option, .function])
+    }
+
     // MARK: - 菜单栏高度
 
     /// 开流就报，App 进出全屏（菜单栏收走 / 回来）跟着变，锁屏上没有。

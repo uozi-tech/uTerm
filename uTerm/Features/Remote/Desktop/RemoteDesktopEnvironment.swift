@@ -115,10 +115,15 @@ struct RemoteDesktopEnvironment {
     var isScreenLocked: @MainActor () -> Bool = { false }
     /// 这块显示器顶上此刻显示着的菜单栏多高（点）；没显示返回 nil。
     var menuBarHeight: @MainActor (_ displayID: UInt32) -> Double? = { _ in nil }
+    /// 调度中心、聚焦搜索这些系统操作此刻绑着的快捷键（见 `RemoteSystemHotKeys`）。
+    var systemShortcuts: @MainActor () -> [String: RemoteSystemShortcut]? = { nil }
     /// 这块屏上此刻能单独挪的窗口；正拖着东西、屏不在了返回 nil（见 `RemoteWindowCornerKeeper`）。
     var cornerScene: @MainActor (_ displayID: UInt32) async -> RemoteCornerScene? = { _ in nil }
     /// 把窗口挪到（必要时缩到）这里，返回它实际到的位置；改不动返回 nil。
     var placeWindow: @MainActor (_ id: UInt32, _ frame: CGRect) async -> CGRect? = { _, _ in nil }
+    /// 登录这台 Mac 自己的屏幕共享，借它送原生触摸；不带密码时只看能不能用。nil = 系统不支持。
+    var openNativeTouch: (@MainActor (_ password: String?, _ onClosed: @escaping @Sendable () -> Void) async
+        -> RemoteNativeTouchOpening)? = nil
     /// 用户是否打开了「允许传输声音」。
     var isAudioEnabled: @MainActor () -> Bool = { false }
     /// 系统声音的来源。nil = 这台 Mac 不送声音。
@@ -242,8 +247,10 @@ struct RemoteDesktopEnvironment {
             wakeDisplay: { id in await RemoteDisplayWake.wake(display: id) },
             isScreenLocked: { RemoteScreenLock.isLocked() },
             menuBarHeight: { id in RemoteDesktopWindows.menuBarHeight(displayID: id) },
+            systemShortcuts: { RemoteSystemHotKeys.current() },
             cornerScene: { id in await RemoteDesktopWindows.cornerScene(displayID: id) },
             placeWindow: { id, frame in await RemoteDesktopWindows.placed(id: id, at: frame) },
+            openNativeTouch: liveNativeTouch,
             isAudioEnabled: { settings.isDesktopAudioEnabled },
             makeAudioSource: { display, windowAppOnly in
                 ScreenCaptureAudioSource(displayID: display.id, windowID: windowAppOnly ? display.windowID : nil)
@@ -261,6 +268,13 @@ struct RemoteDesktopEnvironment {
                 RemoteEventInjector.live(display: display, independent: false,
                                          numberBand: .computerUse)
             })
+    }
+
+    private static var liveNativeTouch: (@MainActor (String?, @escaping @Sendable () -> Void) async -> RemoteNativeTouchOpening)? {
+        guard #available(macOS 27.3, *) else { return nil }
+        return { password, onClosed in
+            await RemoteScreenSharingTouch.open(user: NSUserName(), password: password, onClosed: onClosed)
+        }
     }
 
     var supportsChroma444: Bool { makeStreamSource != nil }

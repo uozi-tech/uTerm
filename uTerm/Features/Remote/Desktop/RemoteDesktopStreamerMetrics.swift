@@ -109,6 +109,7 @@ nonisolated final class RemoteDesktopRoute: @unchecked Sendable {
     private let queue: DispatchQueue
     /// 只在 `queue` 上读写（按通道号支持同一连接上的多路并发桌面流）。
     private var streamers: [UInt32: RemoteDesktopStreamer] = [:]
+    private var touches: [UInt32: (sink: any RemoteNativeTouchSink, display: UInt32)] = [:]
 
     init(queue: DispatchQueue) {
         self.queue = queue
@@ -120,6 +121,11 @@ nonisolated final class RemoteDesktopRoute: @unchecked Sendable {
 
     func remove(channel: UInt32) {
         queue.async { self.streamers.removeValue(forKey: channel) }
+    }
+
+    /// 这一路的原生触摸交给谁（nil = 不收）。
+    func setTouch(_ sink: (any RemoteNativeTouchSink)?, display: UInt32, channel: UInt32) {
+        queue.async { self.touches[channel] = sink.map { ($0, display) } }
     }
 
     /// 兼容旧单路调用：设置唯一发送端或清空。
@@ -143,6 +149,12 @@ nonisolated final class RemoteDesktopRoute: @unchecked Sendable {
         case .desktopAck, .desktopInput, .desktopKeyframe, .desktopPaste, .desktopPasteChunk, .desktopVideoLost,
              .desktopPause, .desktopRegion, .desktopPasteFile:
             streamers[message.channel]?.handle(message)
+            return true
+        case .desktopTouches:
+            // 帘幕的黑窗口盖着这块屏时不送：触摸能不能穿过它没验证过。
+            guard let touch = touches[message.channel], !RemoteCurtain.covers(touch.display),
+                  let frame = try? RemoteTouchFrame(decoding: message.payload) else { return true }
+            touch.sink.send(frame, display: touch.display)
             return true
         default:
             return false

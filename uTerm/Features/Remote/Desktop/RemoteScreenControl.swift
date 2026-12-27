@@ -282,6 +282,8 @@ nonisolated enum RemoteUnlockTypist {
 protocol RemoteScreenController: AnyObject {
     var isLocked: Bool { get }
     var isCurtained: Bool { get }
+    /// 帘幕的黑窗口盖着这块屏（自己建的虚拟屏不盖）。
+    func curtainCovers(_ display: UInt32) -> Bool
     /// Mac 此刻是否处在安全输入态（密码框聚焦 / `sudo` 等）。
     var isSecureInputActive: Bool { get }
     /// 点亮显示器。
@@ -312,6 +314,7 @@ protocol RemoteScreenController: AnyObject {
 }
 
 extension RemoteScreenController {
+    func curtainCovers(_ display: UInt32) -> Bool { isCurtained }
     var isSecureInputActive: Bool { false }
     var passwordlessUnlockState: RemoteLockUnlockInstallState? { nil }
     func autoUnlock(beforeTrigger: @escaping @MainActor () -> Void) async -> RemoteUnlockAttempt { .stillLocked }
@@ -332,6 +335,7 @@ extension RemoteScreenController {
 final class LiveRemoteScreenController: RemoteScreenController {
     var isLocked: Bool { RemoteScreenLock.isLocked() }
     var isCurtained: Bool { RemoteCurtain.shared.isActive }
+    func curtainCovers(_ display: UInt32) -> Bool { RemoteCurtain.covers(display) }
     var isSecureInputActive: Bool { IsSecureEventInputEnabled() }
     var passwordlessUnlockState: RemoteLockUnlockInstallState? {
         get async { await RemoteLockUnlockClient.shared.queryInstallState() }

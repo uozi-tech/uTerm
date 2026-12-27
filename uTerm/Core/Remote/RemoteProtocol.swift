@@ -68,7 +68,7 @@ nonisolated enum RemoteConstants {
                                   RemoteFeature.desktopWindowMenu,
                                   RemoteFeature.desktopWindowTopology,
                                   RemoteFeature.desktopAuthPrompt, RemoteFeature.desktopApps,
-                                  RemoteFeature.desktopWindowCorners,
+                                  RemoteFeature.desktopWindowCorners, RemoteFeature.desktopNativeTouch,
                                   RemoteFeature.arrangeSessions, RemoteFeature.terminalReplay,
                                   RemoteFeature.codeTabs, RemoteFeature.codeTabActions,
                                   RemoteFeature.codeTabHosts, RemoteFeature.consoles,
@@ -250,6 +250,9 @@ nonisolated enum RemoteFeature {
     /// 看整块屏时把落在主控端屏幕圆角里的窗口挪开：Mac 认得 `desktopCorners`（97 号）。老 Mac 收到会断开整条连接，
     /// 所以主控端只对声明了的 Mac 发。
     static let desktopWindowCorners = "desktop-window-corners"
+    /// 原生触摸：两端认得 `desktopNativeTouch` / `desktopNativeTouchResult` / `desktopTouches`（98–100）。能不能用要问了才知道
+    ///（系统版本、开没开屏幕共享），见 `RemoteNativeTouchResult`。
+    static let desktopNativeTouch = "desktop-native-touch"
     /// 列出 Mac 上装着的 App 并打开一个（窗口模式里的「打开 App」）：Mac 认得 `desktopApps` / `desktopAppLaunch`。
     /// 老 Mac 收到会断开整条连接，所以主控端只对声明了的 Mac 发，也据此决定显不显示入口。
     static let desktopApps = "desktop-apps"
@@ -567,6 +570,13 @@ nonisolated struct RemoteMessage: Equatable, Sendable {
         /// 主控端 → Mac（桌面通道）：画面的四个角各被主控端的屏幕圆角切掉多大。负载 = `RemoteDesktopCornerCuts`（JSON）。
         /// 只发给声明了 `desktop-window-corners` 的 Mac。
         case desktopCorners = 97
+        /// 主控端 → Mac（桌面通道）：打开原生触摸。负载 = `RemoteNativeTouchRequest`（JSON）。
+        /// 98–100 只发给声明了 `desktop-native-touch` 的对端。
+        case desktopNativeTouch = 98
+        /// Mac → 主控端（桌面通道）：打开的结果，或用着用着断了。负载 = `RemoteNativeTouchResult`（JSON）。
+        case desktopNativeTouchResult = 99
+        /// 主控端 → Mac（桌面通道）：此刻屏上的手指。负载 = `RemoteTouchFrame`。
+        case desktopTouches = 100
     }
 
     var kind: Kind

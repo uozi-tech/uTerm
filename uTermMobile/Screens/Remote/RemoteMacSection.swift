@@ -460,9 +460,7 @@ struct RemoteMacSheet: View {
         List {
             section(String(localized: "Mac 上的终端")) {
                 if client.sessions.isEmpty {
-                    Text("Mac 上没有已连接的终端")
-                        .font(M.sans(14)).foregroundStyle(M.text3)
-                        .frame(maxWidth: .infinity, minHeight: 50)
+                    MacNoTerminalsRow()
                 } else {
                     // Mac 的 Code 每台主机收成一行（里面的会话接管后在手机的 Code 页上那台主机里），排在它在 Mac 上的位置。
                     let rows = RemoteMacSessionRow.rows(sessions: client.sessions, codeTabs: client.codeTabs)
@@ -708,6 +706,17 @@ struct MacWindowListPage: View {
         } catch {
             note = error.localizedDescription
         }
+    }
+}
+
+/// 「Mac 上的终端」一个都没有时占的那一行。
+struct MacNoTerminalsRow: View {
+    var body: some View {
+        Text("Mac 上没有已连接的终端")
+            .font(M.sans(14)).foregroundStyle(M.text3)
+            .frame(maxWidth: .infinity, minHeight: 50)
+            // List 的分隔线默认跟着文字起头，字居中时线就从中间开始（2026-12-26 user：「怎么分割线断开了」）。
+            .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
     }
 }
 

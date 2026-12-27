@@ -6,14 +6,23 @@ struct RemoteDesktopGestureIntro: View {
     enum Step: String, CaseIterable, Identifiable {
         /// 触控板模式的单指、触摸屏模式的单指。
         case pointer, touch
-        case hold, twoFingers, shortcuts, tools
+        case hold, twoFingers, shortcuts, panel, tools
         var id: String { rawValue }
     }
 
-    /// 要讲哪几步。`brief`：另一种操作方式的引导看过了。
-    static func steps(touchMode: Bool, brief: Bool) -> [Step] {
+    /// 哪些已经看过：这种操作方式的、另一种的、快捷面板那一步。
+    struct Seen: Equatable {
+        var own = false
+        var other = false
+        var panel = false
+    }
+
+    /// 要讲哪几步：看过的不重复讲，都看过就是空的。
+    static func steps(touchMode: Bool, seen: Seen) -> [Step] {
         let own: [Step] = [touchMode ? .touch : .pointer, .hold]
-        return brief ? own : own + [.twoFingers, .shortcuts, .tools]
+        let panel: [Step] = seen.panel ? [] : [.panel]
+        if seen.own { return panel }
+        return seen.other ? own + panel : own + [.twoFingers, .shortcuts] + panel + [.tools]
     }
 
     let touchMode: Bool
@@ -24,11 +33,11 @@ struct RemoteDesktopGestureIntro: View {
     @State private var index: Int
     @Environment(\.layoutDirection) private var layoutDirection
 
-    init(touchMode: Bool, wholeScreen: Bool, brief: Bool, startAt index: Int = 0, finish: @escaping () -> Void) {
+    init(touchMode: Bool, wholeScreen: Bool, seen: Seen = Seen(), startAt index: Int = 0, finish: @escaping () -> Void) {
         self.touchMode = touchMode
         self.wholeScreen = wholeScreen
         self.finish = finish
-        steps = Self.steps(touchMode: touchMode, brief: brief)
+        steps = Self.steps(touchMode: touchMode, seen: seen)
         _index = State(initialValue: min(index, steps.count - 1))
     }
 
@@ -170,6 +179,8 @@ struct RemoteDesktopGestureIntro: View {
                         row("rectangle.3.group", "三指上扫", "调度中心")
                         if fourFingers { row("arrow.uturn.backward", "四指左右扫", "回到上一个 App") }
                     }
+                case .panel:
+                    note("按住浮动按钮，滑到想要的功能后抬手。")
                 case .tools:
                     note("点「…」展开全部功能，拖动可以换位置。")
                 }
@@ -185,6 +196,7 @@ struct RemoteDesktopGestureIntro: View {
         case .hold: "拖拽"
         case .twoFingers: "双指手势"
         case .shortcuts: "快捷手势"
+        case .panel: "快捷面板"
         case .tools: "浮动按钮"
         }
     }
@@ -314,6 +326,20 @@ struct RemoteDesktopGestureDemo: View {
                     finger(&context, CGPoint(x: size.width * (0.66 - 0.28 * swipe) + dx, y: size.height * 0.74 + dy))
                 }
             }
+        case .panel:
+            window(&context, CGRect(origin: at(0.08, 0.16), size: CGSize(width: size.width * 0.46, height: size.height * 0.56)))
+            let open = progress(phase, 0.24...0.34) - progress(phase, 0.88...0.96), pick = progress(phase, 0.46...0.68)
+            let home = at(0.9, 0.78)
+            context.fill(Path(roundedRect: CGRect(x: home.x - 14, y: home.y - 42, width: 28, height: 56), cornerRadius: 14),
+                         with: .color(.black.opacity(0.55)))
+            for row in 0..<5 where open > 0.01 {
+                let t = Double(row) / 4 * 2 - 1, y = size.height * (0.16 + 0.17 * Double(row))
+                let pill = CGRect(x: home.x - 34 - 20 * (1 - t * t) - 84, y: y - 11, width: 84, height: 22)
+                context.fill(Path(roundedRect: pill, cornerRadius: 11),
+                             with: .color(row == 1 && pick > 0.7 ? M.accent : .black.opacity(0.55 * open)))
+                context.fill(Path(ellipseIn: CGRect(x: pill.maxX - 18, y: y - 7, width: 14, height: 14)), with: .color(.white.opacity(0.85 * open)))
+            }
+            if phase > 0.08, phase < 0.86 { finger(&context, CGPoint(x: home.x - 26 * pick, y: home.y - size.height * 0.45 * pick)) }
         case .tools:
             window(&context, CGRect(origin: at(0.1, 0.16), size: CGSize(width: size.width * 0.52, height: size.height * 0.56)))
             let open = progress(phase, 0.3...0.46) - progress(phase, 0.9...1)
@@ -389,5 +415,5 @@ struct RemoteDesktopGestureDemo: View {
 }
 
 #Preview {
-    RemoteDesktopGestureIntro(touchMode: false, wholeScreen: true, brief: false) {}
+    RemoteDesktopGestureIntro(touchMode: false, wholeScreen: true) {}
 }

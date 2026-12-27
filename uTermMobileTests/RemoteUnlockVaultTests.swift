@@ -67,7 +67,7 @@ final class RemoteUnlockVaultTests: XCTestCase {
 
 /// 内存实现：测试用，不碰钥匙串、不触发生物识别。
 @MainActor
-private final class MemoryRemoteUnlockStore: RemoteUnlockPasswordStore {
+final class MemoryRemoteUnlockStore: RemoteUnlockPasswordStore {
     private var passwords: [UUID: String] = [:]
     /// 模拟 Face ID 失败：置非 nil 时 `password(forMac:)` 抛这个错。
     var readError: Error?

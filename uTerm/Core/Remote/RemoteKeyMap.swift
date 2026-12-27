@@ -1,5 +1,12 @@
 import Foundation
 
+/// 一次按键的按下或抬起。
+nonisolated struct RemoteKeyStroke: Equatable {
+    var code: UInt16
+    var down: Bool
+    var modifiers: RemoteKeyModifiers
+}
+
 /// 手机上的按键 → Mac 虚拟键码（`kVK_*`，Carbon `Events.h` 里的值，这里直接写数字：iOS 没有 Carbon）。
 ///
 /// 两条来路：

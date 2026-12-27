@@ -19,10 +19,52 @@ nonisolated struct RemoteDesktopScreenState: Codable, Equatable, Sendable {
     /// 看整块显示器时，那块屏顶上此刻显示着的菜单栏多高（显示器的点）。没显示（App 全屏、自动隐藏、锁屏）、只看一个
     /// 窗口时不带；老 Mac 不发，老主控端忽略这个键。手机据此把菜单栏两端收进屏幕圆角以内（`RemoteDesktopMenuBarFit`）。
     var menuBarHeight: Double? = nil
+    /// 几个系统操作在这台 Mac 上实际绑着哪个快捷键（键是 `RemoteSystemAction` 的 rawValue）。老 Mac 不发，主控端用系统默认键。
+    var shortcuts: [String: RemoteSystemShortcut]? = nil
+    /// 帘幕开着时，正在看的那块屏上是不是真的盖着黑窗口（没接显示器的 Mac 不盖）。没开帘幕时不带；老 Mac 不发。
+    var curtainCovers: Bool? = nil
+
+    /// 触摸会落在帘幕的黑窗口上，只能模拟鼠标。老 Mac 开着帘幕时一律不收触摸。
+    var curtainBlocksTouch: Bool { curtained && curtainCovers != false }
 
     /// 现在打的字确定是密码：停在锁屏上，或者屏上有要密码的系统框。主控端只在这时换密码键盘——
     /// 密码键盘切不到中文等输入法，只凭 `secureInput` 就换会让人一直打不了中文。
     var expectsPassword: Bool { secureInput == true && (locked || authPrompt != nil) }
+}
+
+/// 主控端能一键触发的系统操作。Mac 上没有公开的接口直接做这些事，只能按它们的快捷键。
+nonisolated enum RemoteSystemAction: String, CaseIterable, Sendable {
+    case missionControl, appWindows, showDesktop, spotlight, desktopLeft, desktopRight
+
+    /// 系统的默认键，Mac 没报实际绑定时用。
+    var defaultShortcut: RemoteSystemShortcut {
+        func key(_ code: UInt16, _ modifiers: RemoteKeyModifiers) -> RemoteSystemShortcut {
+            RemoteSystemShortcut(code: code, modifiers: modifiers.rawValue)
+        }
+        switch self {
+        case .missionControl: return key(RemoteKeyMap.Key.up, .control)
+        case .appWindows: return key(RemoteKeyMap.Key.down, .control)
+        case .showDesktop: return key(RemoteKeyMap.Key.function[10], [])
+        case .spotlight: return key(RemoteKeyMap.Key.space, .command)
+        case .desktopLeft: return key(RemoteKeyMap.Key.left, .control)
+        case .desktopRight: return key(RemoteKeyMap.Key.right, .control)
+        }
+    }
+}
+
+/// 一个系统操作绑着的快捷键。
+nonisolated struct RemoteSystemShortcut: Codable, Equatable, Sendable {
+    var code: UInt16
+    var modifiers: UInt32
+    /// 用户在系统设置里关掉了、或没绑键，是 false；开着时不带。
+    var enabled: Bool? = nil
+
+    /// 按下、抬起各一下；关掉了的是 nil。
+    var strokes: [RemoteKeyStroke]? {
+        guard enabled != false else { return nil }
+        let modifiers = RemoteKeyModifiers(rawValue: modifiers)
+        return [RemoteKeyStroke(code: code, down: true, modifiers: modifiers), RemoteKeyStroke(code: code, down: false, modifiers: modifiers)]
+    }
 }
 
 /// 这台 Mac 锁着时为什么没有免密码自动解锁（「锁屏接入」插件的状态）。

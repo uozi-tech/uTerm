@@ -16,7 +16,7 @@ extension RemoteMacClient {
                 table.sink(message.channel)?.onSnapshot?(piece.data, piece.isFirst, piece.isLast)
             }
         case .desktopFrame, .desktopCursor, .desktopClipboard, .desktopLatency, .desktopScreenState, .desktopUnlockResult,
-             .desktopCursorImage, .desktopAudioFormat, .desktopAudioFrame, .desktopGeometry, .desktopMenuSnapshot, .desktopAuthPromptResult,
+             .desktopNativeTouchResult, .desktopCursorImage, .desktopAudioFormat, .desktopAudioFrame, .desktopGeometry, .desktopMenuSnapshot, .desktopAuthPromptResult,
              .desktopPopupOverlay:
             table.sink(message.channel)?.onMessage?(message, link)
         case .desktopStarted:

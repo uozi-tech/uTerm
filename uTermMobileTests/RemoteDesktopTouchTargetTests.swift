@@ -34,29 +34,72 @@ final class RemoteDesktopTouchTargetTests: XCTestCase {
         XCTAssertEqual(thrown.y, 0)
     }
 
+    /// 2026-12-26 user：「外屏点击展开右侧菜单栏，为什么菜单栏会往左边移」。Duo 外屏那条侧边安全区宽 84pt，摄像头只占一小块
+    ///（真机读数见 `MChromeDuoReadingsTests`），原先照安全区让，一展开整列往里跳 78pt。
+    func testOpeningTheToolColumnNeverMovesItSideways() throws {
+        let cases: [(name: String, size: CGSize, hole: CGRect?)] = [
+            ("外屏竖握", CGSize(width: 466, height: 678), CGRect(x: 399, y: 29, width: 37, height: 37)),
+            ("外屏横握", CGSize(width: 678, height: 466), CGRect(x: 29, y: 29, width: 37, height: 37)),
+            ("外屏反着横握", CGSize(width: 678, height: 466), CGRect(x: 612, y: 400, width: 37, height: 37)),
+            ("内屏横握", CGSize(width: 951, height: 669), CGRect(x: 658, y: 22, width: 61, height: 39)),
+            ("iPhone 横握", CGSize(width: 874, height: 402), CGRect(x: 826, y: 138, width: 37, height: 126)),
+        ]
+        for (name, size, hole) in cases {
+            for x in [0.0, 1.0] {
+                for y in stride(from: 0.0, through: 1.0, by: 0.1) {
+                    let control = CGSize(width: 44, height: 88)
+                    let collapsed = CGRect(origin: RemoteDesktopHUDPosition(x: x, y: y).origin(hud: control, container: size), size: control)
+                    let place = { (expanded: Bool) in
+                        RemoteDesktopFloatingControls.placement(collapsed: collapsed, count: 8, expanded: expanded, in: size,
+                                                                cutouts: [hole].compactMap { $0 }).frame
+                    }
+                    let closed = place(false), opened = place(true)
+                    XCTAssertEqual(closed.minX, opened.minX, "\(name) \(x),\(y)：展开时横向不能动")
+                    if let hole {
+                        XCTAssertFalse(closed.intersects(hole), "\(name) \(x),\(y)：收着压住了摄像头")
+                        XCTAssertFalse(opened.intersects(hole), "\(name) \(x),\(y)：展开压住了摄像头")
+                    }
+                    XCTAssertTrue(CGRect(origin: .zero, size: size).contains(opened), "\(name) \(x),\(y)")
+                }
+            }
+        }
+        // 默认位置（右侧靠下）在外屏竖握时就贴着边。
+        let size = CGSize(width: 466, height: 678), control = CGSize(width: 44, height: 88)
+        let start = CGRect(origin: RemoteDesktopFloatingControls.defaultPosition.origin(hud: control, container: size), size: control)
+        XCTAssertEqual(RemoteDesktopFloatingControls.placement(collapsed: start, count: 8, in: size, cutouts: [cases[0].hole!]).frame.maxX, 460)
+    }
+
+    func testCutoutsAreTheCameraNotTheStatusBar() {
+        let screen = CGRect(x: 0, y: 0, width: 466, height: 678), camera = CGRect(x: 399, y: 29, width: 37, height: 37)
+        XCTAssertEqual(RemoteDesktopTopInsets.cutouts(among: [camera, CGRect(x: 382, y: 0, width: 84, height: 174)], screen: screen), [camera])
+    }
+
     /// 展开始终是一列（2026-12-25 user：「尽量不要做成两栏」）：底边不动（「…」的位置换成收起键），放不下时整体往下，
     /// 再不够先把图标排紧，最后才滚动。
     func testToolColumnGrowsUpFromTheCapsule() {
         let portrait = CGSize(width: 402, height: 780), landscape = CGSize(width: 874, height: 370)
         let capsule = CGRect(x: 352, y: 600, width: 44, height: 88)
-        let column = RemoteDesktopFloatingControls.placement(collapsed: capsule, count: 8, in: portrait, sideInsets: (0, 0))
+        let column = RemoteDesktopFloatingControls.placement(collapsed: capsule, count: 8, in: portrait, cutouts: [])
         XCTAssertEqual(column.frame, CGRect(x: 352, y: 688 - 352, width: 44, height: 352))
         XCTAssertEqual(column.rowHeight, 44)
 
         let high = RemoteDesktopFloatingControls.placement(collapsed: capsule.offsetBy(dx: 0, dy: -590), count: 8,
-                                                           in: portrait, sideInsets: (0, 0))
+                                                           in: portrait, cutouts: [])
         XCTAssertEqual(high.frame.minY, 6, "胶囊拖到顶上时往下长")
 
+        // 普通 iPhone 横握，灵动岛在右侧正中。
+        let island = CGRect(x: 826, y: 122, width: 37, height: 126)
         let beside = RemoteDesktopFloatingControls.placement(
-            collapsed: CGRect(x: 824, y: 270, width: 44, height: 88), count: 8, in: landscape, sideInsets: (62, 62))
-        XCTAssertEqual(beside.frame.maxX, 874 - 62, "横握时让开侧边的灵动岛")
+            collapsed: CGRect(x: 824, y: 270, width: 44, height: 88), count: 8, in: landscape, cutouts: [island])
+        XCTAssertLessThanOrEqual(beside.frame.maxX, island.minX, "让开侧边的灵动岛")
+        XCTAssertGreaterThan(beside.frame.maxX, island.minX - 10, "只让开它本身")
         XCTAssertEqual(beside.rowHeight, 44)
         XCTAssertTrue(CGRect(origin: .zero, size: landscape).contains(beside.frame))
 
         // 展开的 Duo 横握弹着键盘：差一点放不下，排紧就够。
         let duo = CGSize(width: 951, height: 316)
         let tight = RemoteDesktopFloatingControls.placement(
-            collapsed: CGRect(x: 901, y: 222, width: 44, height: 88), count: 8, in: duo, sideInsets: (0, 0))
+            collapsed: CGRect(x: 901, y: 222, width: 44, height: 88), count: 8, in: duo, cutouts: [])
         XCTAssertEqual(tight.frame.width, 44)
         XCTAssertEqual(tight.rowHeight, 38)
         XCTAssertFalse(tight.scrolls)
@@ -64,10 +107,11 @@ final class RemoteDesktopTouchTargetTests: XCTestCase {
 
         let short = CGSize(width: 874, height: 150)
         let scrolled = RemoteDesktopFloatingControls.placement(
-            collapsed: CGRect(x: 6, y: 50, width: 44, height: 88), count: 8, in: short, sideInsets: (62, 62))
+            collapsed: CGRect(x: 6, y: 50, width: 44, height: 88), count: 8, in: short,
+            cutouts: [CGRect(x: 11, y: 12, width: 37, height: 126)])
         XCTAssertTrue(scrolled.scrolls)
         XCTAssertEqual(scrolled.rowHeight, 36)
-        XCTAssertEqual(scrolled.frame, CGRect(x: 62, y: 6, width: 44, height: 138))
+        XCTAssertEqual(scrolled.frame, CGRect(x: 52, y: 6, width: 44, height: 138))
     }
 
     func testPanelIsWiderWhenThePictureIsLandscape() {
@@ -97,10 +141,36 @@ final class RemoteDesktopTouchTargetTests: XCTestCase {
     /// 第一次引导讲全；另一种操作方式看过了，只讲不一样的两步。两种都要讲按住怎么拖窗口。
     func testGestureIntroStepsDependOnWhatWasSeen() {
         typealias Intro = RemoteDesktopGestureIntro
-        XCTAssertEqual(Intro.steps(touchMode: false, brief: false), [.pointer, .hold, .twoFingers, .shortcuts, .tools])
-        XCTAssertEqual(Intro.steps(touchMode: true, brief: false).first, .touch)
-        XCTAssertEqual(Intro.steps(touchMode: true, brief: true), [.touch, .hold])
-        XCTAssertEqual(Intro.steps(touchMode: false, brief: true), [.pointer, .hold])
+        XCTAssertEqual(Intro.steps(touchMode: false, seen: .init()), [.pointer, .hold, .twoFingers, .shortcuts, .panel, .tools])
+        XCTAssertEqual(Intro.steps(touchMode: true, seen: .init()).first, .touch)
+        XCTAssertEqual(Intro.steps(touchMode: true, seen: .init(other: true, panel: true)), [.touch, .hold])
+        XCTAssertEqual(Intro.steps(touchMode: false, seen: .init(own: true)), [.panel], "看过老引导的，只补新加的这一步")
+        XCTAssertEqual(Intro.steps(touchMode: false, seen: .init(own: true, panel: true)), [])
+    }
+
+    /// 快捷面板：滑到哪项抬手做哪项；选过又滑回来是取消；没滑就松手则留着点选。
+    func testQuickPanelLiftPerformsCancelsOrStays() {
+        func panel() -> RemoteDesktopQuickPanelState {
+            let layout = RemoteQuickPanelLayout(origin: CGPoint(x: 860, y: 200), direction: -1, count: 4,
+                                                in: CGRect(x: 0, y: 20, width: 900, height: 360))
+            return RemoteDesktopQuickPanelState(layout: layout, items: (0..<4).map {
+                RemoteDesktopQuickItem(id: "\($0)", symbol: "circle", title: "测试") {}
+            })
+        }
+        var picked = panel()
+        XCTAssertTrue(picked.move(to: CGPoint(x: 840, y: 110)))
+        XCTAssertFalse(picked.move(to: CGPoint(x: 838, y: 112)), "还是那一项，不再震")
+        guard case .perform(let item) = picked.lift() else { return XCTFail("没有执行") }
+        XCTAssertEqual(item.id, "0")
+
+        var cancelled = panel()
+        _ = cancelled.move(to: CGPoint(x: 820, y: 300))
+        _ = cancelled.move(to: CGPoint(x: 860, y: 200))
+        guard case .close = cancelled.lift() else { return XCTFail("选过又滑回来是取消") }
+
+        var untouched = panel()
+        guard case .keep = untouched.lift() else { return XCTFail("没滑过就留着") }
+        XCTAssertTrue(untouched.pinned)
     }
 
     /// 给人看的图：每一步竖握、横握各一张，横握的矮屏上也要放得下。
@@ -108,8 +178,8 @@ final class RemoteDesktopTouchTargetTests: XCTestCase {
         let dir = ProcessInfo.processInfo.environment["UTERM_STYLE_SHOTS_DIR"].map(URL.init(fileURLWithPath:))
             ?? FileManager.default.temporaryDirectory
         for (name, size) in [("portrait", CGSize(width: 402, height: 780)), ("landscape", CGSize(width: 750, height: 380))] {
-            for index in 0..<5 {
-                let view = RemoteDesktopGestureIntro(touchMode: false, wholeScreen: true, brief: false, startAt: index) {}
+            for index in 0..<6 {
+                let view = RemoteDesktopGestureIntro(touchMode: false, wholeScreen: true, startAt: index) {}
                     .environment(\.colorScheme, .dark)
                 let (window, host) = MobileProbeWindow.make(size: size, placement: .visibleOnScreen, rootView: view)
                 host.view.backgroundColor = .darkGray

@@ -31,6 +31,7 @@ struct RemoteDesktopGestureGuide: View {
                 }
                 .listRowBackground(M.card)
                 Section {
+                    row("按住浮动按钮", "快捷面板")
                     row("三指点按", "弹出或收起键盘")
                     if wholeScreen {
                         row("三指左右扫", "切换桌面")
@@ -46,7 +47,7 @@ struct RemoteDesktopGestureGuide: View {
                     Text("快捷手势")
                 } footer: {
                     if wholeScreen {
-                        Text("扫动手势使用 Mac 的默认键盘快捷键。如果在那台 Mac 的系统设置里改过，对应的手势不会生效。")
+                        Text("扫动手势使用那台 Mac 上设置的键盘快捷键。关掉了某个快捷键，对应的手势就不会生效。")
                     }
                 }
                 .listRowBackground(M.card)

@@ -75,6 +75,14 @@ final class RemoteDesktopSession {
     /// 这台 Mac 会报屏上的系统验证框、能代填密码或取消（`desktop-auth-prompt`）。
     var supportsAuthPrompt: Bool { client.supportsAuthPrompt }
 
+    /// Mac 正在收原生触摸（`openNativeTouch` 成功之后，到这条流结束为止）。
+    var nativeTouchReady = false
+    /// 手指此刻该原样送给 Mac。锁屏、帘幕盖着这块屏时退回模拟鼠标的触摸屏模式。
+    var usesNativeTouch: Bool {
+        nativeTouchReady && canControl && state == .streaming && windowID == nil && !screen.locked && !screen.curtainBlocksTouch
+    }
+    @ObservationIgnored var nativeTouchWaiters: [UUID: CheckedContinuation<RemoteNativeTouchResult.Outcome?, Never>] = [:]
+
     /// 声音（调研 §17）。
     enum AudioState: Equatable {
         case off
@@ -220,6 +228,12 @@ final class RemoteDesktopSession {
     var supportsVirtualDisplay: Bool { !isExternal && client.supportsDesktopVirtualDisplay }
     var isVirtualDisplay: Bool { info?.isVirtualDisplay == true }
 
+    /// 在那台 Mac 上做这件系统操作要按哪几下键：用它实际绑着的快捷键，老 Mac 没报就用系统默认的。
+    /// 用户把那个快捷键关掉了是 nil。
+    func strokes(for action: RemoteSystemAction) -> [RemoteKeyStroke]? {
+        (screen.shortcuts?[action.rawValue] ?? action.defaultShortcut).strokes
+    }
+
     /// 画面顶上此刻显示着的 Mac 菜单栏多高（显示器的点），0 = 没有：只看一个窗口、App 全屏、老 Mac 不报。
     var menuBarHeight: CGFloat {
         guard info != nil, info?.windowID == nil, let height = screen.menuBarHeight, height.isFinite, height > 0 else { return 0 }
@@ -350,6 +364,7 @@ final class RemoteDesktopSession {
             client.stopDesktop(attachment)
         }
         attachment = nil
+        resetNativeTouch()
         receiver.detach()
         client.releaseVideoDatagram(owner: datagramOwnerID)
         stopAudioPlayback()
@@ -357,6 +372,14 @@ final class RemoteDesktopSession {
         performanceHistory = []
         menuSnapshot = nil
         state = .idle
+    }
+
+    /// 原生触摸跟着流走：换了流要重新请求，还在等旧流回话的不再等。
+    private func resetNativeTouch() {
+        nativeTouchReady = false
+        let waiters = nativeTouchWaiters.values
+        nativeTouchWaiters.removeAll()
+        for waiter in waiters { waiter.resume(returning: nil) }
     }
 
     /// 换一块显示器看：停掉当前这路，按新的 id 重开（Mac 那边换采集源与注入坐标系）。
@@ -597,6 +620,7 @@ final class RemoteDesktopSession {
         deferredGeometryTask = nil
         sentRegion = nil
         sentCorners = nil
+        resetNativeTouch()
         sentRemoteWindowFocus = nil
         nextInputSequence = 0
         lastBarrierInputSequence = 0
@@ -654,6 +678,16 @@ final class RemoteDesktopSession {
                     DispatchQueue.main.async {
                         MainActor.assumeIsolated {
                             self?.authPromptWaiters.removeValue(forKey: result.requestID)?.resume(returning: result.outcome)
+                        }
+                    }
+                case .desktopNativeTouchResult:
+                    guard let result = try? RemoteJSON.decode(RemoteNativeTouchResult.self, from: message.payload) else { return }
+                    DispatchQueue.main.async {
+                        MainActor.assumeIsolated {
+                            guard let self, current == self.generation else { return }
+                            self.nativeTouchReady = result.outcome == .ready
+                            guard let id = result.requestID else { return }
+                            self.nativeTouchWaiters.removeValue(forKey: id)?.resume(returning: result.outcome)
                         }
                     }
                 case .desktopGeometry:

@@ -8,7 +8,7 @@ import XCTest
 /// 在本机广播一个真实的远控服务，会话由假后端驱动、回显键盘输入，收到配对请求自动允许，
 /// 最多持续 3 分钟。模拟器里的 uTermMobile 在主机页「我的 Mac」里就能发现并接入它。
 /// 另设 `UTERM_HARNESS_DESKTOP=1` 时同时提供远程桌面：画面是合成的色块 + 细线（每秒换一张），
-/// 手机发来的输入打印在日志里（不注入真实系统）。
+/// 手机发来的输入与原生触摸打印在日志里（不注入真实系统；手机侧用例：`RemoteNativeTouchRealMacTests`）。
 /// 另设 `UTERM_HARNESS_FOLLOW=1` 时，按 `runFollowScript` 开关终端，给手机验证自动跟进
 ///（手机侧用例：`RemoteFollowRealMacTests`）。
 @MainActor
@@ -31,6 +31,8 @@ final class RemoteSimulatorHarnessTests: XCTestCase {
         let desktop = environment["UTERM_HARNESS_DESKTOP"] == "1"
         let fakeMac = FakeDesktopMac()
         fakeMac.detail = true
+        // 锁着屏时手机盖着解锁遮罩，也不送原生触摸。
+        fakeMac.screen.locked = false
         let server = RemoteHostServer(registry: registry, identity: RemoteIdentityStore(role: .controllers, storage: RemoteMemoryStorage()),
                                       localName: "uTerm 联调 Mac", localID: UUID(),
                                       // 默认不广播：Debug 测试宿主通常没有「本地网络」权限（Bonjour 注册报 NoAuth）。
@@ -47,6 +49,7 @@ final class RemoteSimulatorHarnessTests: XCTestCase {
         var echoed = 0
         var lastStatus = ""
         var reportedInputs = 0
+        var reportedTouches = 0
         var runningSource: SyntheticFrameSource?
         var followSessions: [TerminalSession] = []
         defer { followSessions.forEach { $0.dispose() } }
@@ -67,6 +70,9 @@ final class RemoteSimulatorHarnessTests: XCTestCase {
                 let inputs = fakeMac.injector.all
                 for input in inputs.dropFirst(reportedInputs) { print("[联调] 桌面输入：\(input)") }
                 reportedInputs = inputs.count
+                let touches = fakeMac.touchSinks.flatMap { $0.state.withLock { $0.frames } }
+                for frame in touches.dropFirst(reportedTouches) { print("[联调] 原生触摸：\(frame.contacts)") }
+                reportedTouches = touches.count
             }
             let status = "\(server.status) port=\(server.port.map(String.init) ?? "-") devices=\(server.connectedDevices)"
             if status != lastStatus {

@@ -396,6 +396,7 @@ final class RemoteHostServer {
         port = nil
         for connection in connections.values { connection.close() }
         windowCorners.stop()
+        nativeTouch.closeAll()
         windowRestoreRetry?.cancel()
         windowRestoreRetry = nil
         // 不再有人替这些窗口等解锁了：为它们留着的虚拟屏交还。
@@ -614,6 +615,13 @@ final class RemoteHostServer {
     var windowRestoreRetry: Task<Void, Never>?
     /// 手机看着整块屏时把落在屏幕圆角里的窗口挪开，结束后放回去。
     @ObservationIgnored private(set) lazy var windowCorners = RemoteWindowCornerKeeper(server: self)
+    @ObservationIgnored private(set) lazy var nativeTouch = {
+        let host = RemoteNativeTouchHost()
+        host.onLost = { [weak self] peer in
+            for connection in self?.connections.values ?? [:].values where connection.peerID == peer { connection.nativeTouchLost() }
+        }
+        return host
+    }()
 
     /// 当前这一轮观察链的代次。`start()` 每次挂新链时加一，旧链醒来对不上就自行结束。
     var observationGeneration = 0

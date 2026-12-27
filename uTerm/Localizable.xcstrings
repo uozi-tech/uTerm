@@ -21725,6 +21725,112 @@
         }
       }
     },
+    "%@ 的登录密码" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "كلمة مرور تسجيل الدخول إلى %@"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Anmeldepasswort für %@"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Login Password for %@"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Contraseña de inicio de sesión de %@"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mot de passe de session pour %@"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Password di accesso per %@"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ のログインパスワード"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@의 로그인 암호"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Inlogwachtwoord voor %@"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hasło logowania dla %@"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Senha de início de sessão de %@"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Пароль входа для %@"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Inloggningslösenord för %@"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ Giriş Parolası"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Пароль входу для %@"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mật khẩu đăng nhập cho %@"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 的登入密碼"
+          }
+        }
+      }
+    },
     "%@ 的虚拟扩展屏" : {
       "localizations" : {
         "ar" : {
@@ -91927,6 +92033,112 @@
         }
       }
     },
+    "上一个 App" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "التطبيق السابق"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vorherige App"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Previous app"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "App anterior"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "App précédente"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "App precedente"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "直前のアプリ"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이전 앱"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vorige app"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Poprzednia aplikacja"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "App anterior"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Предыдущая программа"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Föregående app"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Önceki uygulama"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Попередня програма"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ứng dụng trước"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "上一個 App"
+          }
+        }
+      }
+    },
     "上一个验证码未通过核对，已更换。还可重试 %lld 次。" : {
       "localizations" : {
         "ar" : {
@@ -158355,6 +158567,218 @@
         }
       }
     },
+    "原生触摸" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "اللمس الأصلي"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Native Berührung"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Native Touch"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Toque nativo"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Toucher natif"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tocco nativo"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ネイティブタッチ"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "네이티브 터치"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Systeemeigen aanraking"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dotyk natywny"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Toque nativo"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Нативное касание"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Inbyggd pekning"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Yerel Dokunma"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Нативний дотик"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cảm ứng gốc"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "原生觸控"
+          }
+        }
+      }
+    },
+    "原生触摸要登录那台 Mac 的「屏幕共享」才能用，按住红绿灯会放大，滑动带惯性。不填也能照常操作。" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يسجّل اللمس الأصلي الدخول إلى مشاركة الشاشة على جهاز Mac ذلك. اضغط مطولًا على أزرار النافذة لتكبيرها، والتمرير له زخم. يمكنك التحكم في جهاز Mac كالمعتاد دون إدخالها."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Die native Berührung meldet sich bei der Bildschirmfreigabe dieses Mac an. Halte die Fenstertasten gedrückt, um sie zu vergrößern; das Scrollen läuft nach. Auch ohne Passwort kannst du den Mac steuern."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Native Touch signs in to Screen Sharing on that Mac. Press and hold the window buttons to enlarge them, and scrolling has momentum. You can still control the Mac without it."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "El toque nativo inicia sesión en Compartir pantalla de ese Mac. Mantén pulsados los botones de la ventana para ampliarlos; el desplazamiento tiene inercia. También puedes controlar el Mac sin contraseña."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Le toucher natif se connecte au partage d’écran de ce Mac. Maintenez les boutons de fenêtre pour les agrandir ; le défilement a de l’inertie. Vous pouvez aussi contrôler le Mac sans mot de passe."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Il tocco nativo accede alla condivisione schermo di quel Mac. Tieni premuti i pulsanti della finestra per ingrandirli; lo scorrimento ha inerzia. Puoi controllare il Mac anche senza password."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ネイティブタッチを使うには、その Mac の「画面共有」へのログインが必要です。ウインドウのボタンを長押しすると拡大し、スクロールには慣性が付きます。入力しなくても通常どおり操作できます。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "네이티브 터치를 사용하려면 그 Mac의 ‘화면 공유’에 로그인해야 합니다. 윈도우 버튼을 길게 누르면 확대되고 스크롤에 관성이 적용됩니다. 입력하지 않아도 평소처럼 조작할 수 있습니다."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Systeemeigen aanraking logt in bij schermdeling op die Mac. Houd de vensterknoppen ingedrukt om ze te vergroten; scrollen loopt door. Zonder wachtwoord kun je de Mac ook gewoon bedienen."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dotyk natywny loguje się do udostępniania ekranu na tym Macu. Przytrzymaj przyciski okna, aby je powiększyć; przewijanie ma bezwładność. Bez hasła też możesz normalnie sterować Makiem."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O toque nativo inicia sessão no Compartilhamento de Tela desse Mac. Mantenha pressionados os botões da janela para ampliá-los; a rolagem tem inércia. Você também pode controlar o Mac sem a senha."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Нативное касание входит в общий экран того Mac. Удерживайте кнопки окна, чтобы увеличить их; прокрутка идёт с инерцией. Без пароля Mac тоже можно управлять как обычно."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Inbyggd pekning loggar in på skärmdelning på den Mac-datorn. Håll ned fönsterknapparna för att förstora dem; rullningen har tröghet. Du kan styra datorn som vanligt även utan lösenord."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Yerel Dokunma, o Mac'in Ekran Paylaşma özelliğine giriş yapar. Büyütmek için pencere düğmelerini basılı tutun; kaydırma ivmelidir. Parola girmeden de Mac'i denetleyebilirsiniz."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Нативний дотик входить у спільний екран того Mac. Утримуйте кнопки вікна, щоб збільшити їх; прокручування має інерцію. Без пароля Mac теж можна керувати як зазвичай."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cảm ứng gốc đăng nhập vào Chia sẻ màn hình của máy Mac đó. Nhấn giữ các nút cửa sổ để phóng to; cuộn có quán tính. Không nhập mật khẩu bạn vẫn điều khiển máy Mac như thường."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "原生觸控要登入那台 Mac 的「螢幕共享」才能使用，按住視窗按鈕會放大，捲動帶有慣性。不填也能照常操作。"
+          }
+        }
+      }
+    },
     "去授权" : {
       "comment" : "授权引导：开始给一项系统授权的按钮",
       "localizations" : {
@@ -167529,6 +167953,112 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "右側"
+          }
+        }
+      }
+    },
+    "右边的桌面" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "سطح المكتب الأيمن"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Rechter Schreibtisch"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Desktop on the right"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Escritorio de la derecha"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bureau de droite"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Scrivania a destra"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "右のデスクトップ"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "오른쪽 데스크탑"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bureaublad rechts"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Biurko po prawej"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mesa à direita"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Рабочий стол справа"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Skrivbordet till höger"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sağdaki masaüstü"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Робочий стіл праворуч"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Màn hình nền bên phải"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "右邊的桌面"
           }
         }
       }
@@ -182261,6 +182791,112 @@
         }
       }
     },
+    "在 %@ 上打开原生触摸" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تشغيل اللمس الأصلي على %@"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Native Berührung auf %@ aktivieren"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Turn on Native Touch on %@"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Activar el toque nativo en %@"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Activer le toucher natif sur %@"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Attiva il tocco nativo su %@"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ でネイティブタッチをオンにする"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@에서 네이티브 터치 켜기"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zet systeemeigen aanraking aan op %@"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Włącz dotyk natywny na %@"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ativar o toque nativo em %@"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Включить нативное касание на %@"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Slå på inbyggd pekning på %@"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ üzerinde Yerel Dokunma'yı aç"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Увімкнути нативний дотик на %@"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bật cảm ứng gốc trên %@"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在 %@ 上開啟原生觸控"
+          }
+        }
+      }
+    },
     "在 %@ 里新开一个会话" : {
       "localizations" : {
         "ar" : {
@@ -191356,6 +191992,112 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "在那台 Mac 上點「連接手機」並拷貝連結，貼上到此處。"
+          }
+        }
+      }
+    },
+    "在那台 Mac 的「系统设置 › 通用 › 共享」里打开「屏幕共享」，就能使用原生触摸。" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "لاستخدام اللمس الأصلي، شغّل مشاركة الشاشة على جهاز Mac ذلك في «إعدادات النظام › عام › المشاركة»."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aktiviere auf diesem Mac unter „Systemeinstellungen › Allgemein › Teilen“ die Bildschirmfreigabe, um die native Berührung zu verwenden."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "To use Native Touch, turn on Screen Sharing on that Mac in System Settings › General › Sharing."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Para usar el toque nativo, activa Compartir pantalla en ese Mac en Ajustes del Sistema › General › Compartir."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pour utiliser le toucher natif, activez le partage d’écran sur ce Mac dans Réglages Système › Général › Partage."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Per usare il tocco nativo, attiva la condivisione schermo su quel Mac in Impostazioni di Sistema › Generali › Condivisione."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "その Mac の「システム設定 › 一般 › 共有」で「画面共有」をオンにすると、ネイティブタッチを使えます。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "그 Mac의 ‘시스템 설정 › 일반 › 공유’에서 ‘화면 공유’를 켜면 네이티브 터치를 사용할 수 있습니다."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zet op die Mac schermdeling aan in Systeeminstellingen › Algemeen › Delen om systeemeigen aanraking te gebruiken."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aby używać dotyku natywnego, włącz na tym Macu udostępnianie ekranu w Ustawienia systemowe › Ogólne › Udostępnianie."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Para usar o toque nativo, ative o Compartilhamento de Tela nesse Mac em Ajustes do Sistema › Geral › Compartilhamento."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Чтобы использовать нативное касание, включите на том Mac общий экран в «Системных настройках» › «Основные» › «Общий доступ»."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Slå på skärmdelning på den Mac-datorn i Systeminställningar › Allmänt › Delning för att använda inbyggd pekning."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Yerel Dokunma'yı kullanmak için o Mac'te Sistem Ayarları › Genel › Paylaşma bölümünden Ekran Paylaşma'yı açın."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Щоб користуватися нативним дотиком, увімкніть на тому Mac спільний екран у «Системних параметрах › Загальні › Спільний доступ»."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Để dùng cảm ứng gốc, hãy bật Chia sẻ màn hình trên máy Mac đó trong Cài đặt hệ thống › Cài đặt chung › Chia sẻ."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在那台 Mac 的「系統設定 › 一般 › 共享」裡開啟「螢幕共享」，就能使用原生觸控。"
           }
         }
       }
@@ -201046,6 +201788,112 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "密碼"
+          }
+        }
+      }
+    },
+    "密码不对，或者这个账户不能使用屏幕共享。" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "كلمة السر غير صحيحة، أو لا يمكن لهذا الحساب استخدام مشاركة الشاشة."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Das Passwort ist falsch oder dieser Account darf die Bildschirmfreigabe nicht verwenden."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The password is wrong, or this account can't use Screen Sharing."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La contraseña es incorrecta o esta cuenta no puede usar Compartir pantalla."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Le mot de passe est incorrect ou ce compte ne peut pas utiliser le partage d’écran."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La password è errata o questo account non può usare la condivisione schermo."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "パスワードが正しくないか、このアカウントでは画面共有を使えません。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "암호가 틀렸거나 이 계정으로 화면 공유를 사용할 수 없습니다."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Het wachtwoord klopt niet of deze account mag schermdeling niet gebruiken."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hasło jest nieprawidłowe lub to konto nie może używać udostępniania ekranu."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A senha está incorreta ou esta conta não pode usar o Compartilhamento de Tela."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Неверный пароль, или эта учётная запись не может использовать общий экран."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lösenordet är fel eller så kan kontot inte använda skärmdelning."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Parola yanlış veya bu hesap Ekran Paylaşma'yı kullanamıyor."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Неправильний пароль, або цей обліковий запис не може використовувати спільний екран."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mật khẩu không đúng hoặc tài khoản này không thể dùng Chia sẻ màn hình."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "密碼不正確，或者這個帳號不能使用螢幕共享。"
           }
         }
       }
@@ -214377,6 +215225,112 @@
         }
       }
     },
+    "左边的桌面" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "سطح المكتب الأيسر"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Linker Schreibtisch"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Desktop on the left"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Escritorio de la izquierda"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bureau de gauche"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Scrivania a sinistra"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "左のデスクトップ"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "왼쪽 데스크탑"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bureaublad links"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Biurko po lewej"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mesa à esquerda"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Рабочий стол слева"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Skrivbordet till vänster"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Soldaki masaüstü"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Робочий стіл ліворуч"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Màn hình nền bên trái"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "左邊的桌面"
+          }
+        }
+      }
+    },
     "已上传 %@" : {
       "localizations" : {
         "ar" : {
@@ -222786,6 +223740,112 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "已開啟 %@"
+          }
+        }
+      }
+    },
+    "已打开原生触摸" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تم تشغيل اللمس الأصلي"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Native Berührung ist aktiviert"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Native Touch is on"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Toque nativo activado"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Toucher natif activé"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tocco nativo attivato"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ネイティブタッチをオンにしました"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "네이티브 터치를 켰습니다"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Systeemeigen aanraking staat aan"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dotyk natywny jest włączony"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Toque nativo ativado"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Нативное касание включено"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Inbyggd pekning är på"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Yerel Dokunma açık"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Нативний дотик увімкнено"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Đã bật cảm ứng gốc"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已開啟原生觸控"
           }
         }
       }
@@ -233113,6 +234173,112 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "布幕已開啟"
+          }
+        }
+      }
+    },
+    "帘幕开着，手指按鼠标操作；关闭帘幕后会用原生触摸。" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "الستار مُشغّل، لذا تعمل أصابعك كالماوس. عند إيقافه يُستخدم اللمس الأصلي."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Der Vorhang ist aktiv, daher wirken deine Finger wie eine Maus. Ohne Vorhang wird die native Berührung verwendet."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The curtain is on, so your fingers work as a mouse. Native Touch resumes when you turn it off."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La cortina está activada, así que tus dedos funcionan como un ratón. Al desactivarla se usará el toque nativo."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Le rideau est activé : vos doigts agissent comme une souris. Le toucher natif s’active quand vous le désactivez."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La tendina è attiva: le dita funzionano come un mouse. Disattivandola si userà il tocco nativo."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "カーテンがオンの間、指はマウスとして動作します。オフにするとネイティブタッチになります。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "커튼이 켜져 있어 손가락이 마우스로 작동합니다. 커튼을 끄면 네이티브 터치를 사용합니다."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Het schermgordijn is aan, dus je vingers werken als muis. Zet je het uit, dan wordt systeemeigen aanraking gebruikt."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kurtyna jest włączona, więc palce działają jak mysz. Po jej wyłączeniu będzie używany dotyk natywny."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A cortina está ativada, então seus dedos funcionam como um mouse. Ao desativá-la, o toque nativo será usado."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Занавес включён, поэтому пальцы работают как мышь. После его выключения будет использоваться нативное касание."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ridån är på, så fingrarna fungerar som en mus. När du stänger av den används inbyggd pekning."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Perde açık olduğundan parmaklarınız fare gibi çalışır. Perdeyi kapatınca Yerel Dokunma kullanılır."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Завісу ввімкнено, тому пальці працюють як миша. Після її вимкнення використовуватиметься нативний дотик."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Màn che đang bật nên ngón tay hoạt động như chuột. Khi tắt màn che, cảm ứng gốc sẽ được dùng."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "布幕開著，手指以滑鼠方式操作；關閉布幕後會使用原生觸控。"
           }
         }
       }
@@ -244208,6 +245374,112 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "快速動作"
+          }
+        }
+      }
+    },
+    "快捷面板" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "اللوحة السريعة"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Schnellzugriff"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Quick panel"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Panel rápido"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Panneau rapide"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pannello rapido"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "クイックパネル"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "빠른 패널"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Snelpaneel"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Szybki panel"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Painel rápido"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Быстрая панель"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Snabbpanel"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hızlı panel"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Швидка панель"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bảng thao tác nhanh"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "快速面板"
           }
         }
       }
@@ -255704,108 +256976,108 @@
         }
       }
     },
-    "扫动手势使用 Mac 的默认键盘快捷键。如果在那台 Mac 的系统设置里改过，对应的手势不会生效。" : {
+    "扫动手势使用那台 Mac 上设置的键盘快捷键。关掉了某个快捷键，对应的手势就不会生效。" : {
       "localizations" : {
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "تستخدم إيماءات التحريك اختصارات لوحة المفاتيح الافتراضية في الـ Mac. إذا تم تغيير اختصار في إعدادات النظام على ذلك الـ Mac، فلن تعمل الإيماءة المقابلة."
+            "value" : "تستخدم إيماءات التمرير اختصارات لوحة المفاتيح المضبوطة على ذلك الـ Mac. إذا أُوقف اختصار، فلن تعمل الإيماءة المقابلة له."
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Streichgesten verwenden die Standard-Tastaturkurzbefehle des Mac. Wurde ein Kurzbefehl in den Systemeinstellungen dieses Mac geändert, funktioniert die zugehörige Geste nicht."
+            "value" : "Wischgesten verwenden die auf diesem Mac eingestellten Tastaturkurzbefehle. Ist ein Kurzbefehl deaktiviert, hat die zugehörige Geste keine Wirkung."
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Swipe gestures use the Mac’s default keyboard shortcuts. If a shortcut was changed in System Settings on that Mac, its gesture won’t work."
+            "value" : "Swipe gestures use the keyboard shortcuts set on that Mac. If a shortcut is turned off, its gesture has no effect."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Los gestos de deslizamiento usan las funciones rápidas de teclado predeterminadas del Mac. Si se ha cambiado alguna en Ajustes del Sistema de ese Mac, el gesto correspondiente no funcionará."
+            "value" : "Los gestos de deslizamiento usan las funciones rápidas de teclado configuradas en ese Mac. Si una está desactivada, su gesto no tiene efecto."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Les gestes de balayage utilisent les raccourcis clavier par défaut du Mac. Si un raccourci a été modifié dans les Réglages Système de ce Mac, le geste correspondant ne fonctionne pas."
+            "value" : "Les gestes de balayage utilisent les raccourcis clavier définis sur ce Mac. Si un raccourci est désactivé, le geste correspondant n’a aucun effet."
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "I gesti di scorrimento usano le abbreviazioni da tastiera predefinite del Mac. Se un’abbreviazione è stata modificata in Impostazioni di Sistema su quel Mac, il gesto corrispondente non funziona."
+            "value" : "I gesti di scorrimento usano le abbreviazioni da tastiera impostate su quel Mac. Se un’abbreviazione è disattivata, il gesto corrispondente non ha effetto."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "スワイプのジェスチャは、Macのデフォルトのキーボードショートカットを使います。そのMacの「システム設定」で変更されている場合、対応するジェスチャは機能しません。"
+            "value" : "スワイプジェスチャは、そのMacで設定されているキーボードショートカットを使います。ショートカットをオフにすると、対応するジェスチャは機能しません。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "쓸기 제스처는 Mac의 기본 키보드 단축키를 사용합니다. 해당 Mac의 시스템 설정에서 단축키를 변경했다면 그 제스처는 작동하지 않습니다."
+            "value" : "쓸어넘기기 제스처는 해당 Mac에 설정된 키보드 단축키를 사용합니다. 단축키를 끄면 해당 제스처가 작동하지 않습니다."
           }
         },
         "nl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Veeggebaren gebruiken de standaardtoetscombinaties van de Mac. Als een combinatie in Systeeminstellingen op die Mac is gewijzigd, werkt het bijbehorende gebaar niet."
+            "value" : "Veeggebaren gebruiken de toetscombinaties die op die Mac zijn ingesteld. Als een toetscombinatie is uitgeschakeld, werkt het bijbehorende gebaar niet."
           }
         },
         "pl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Gesty przesunięcia używają domyślnych skrótów klawiszowych Maca. Jeśli skrót zmieniono w Ustawieniach systemowych tego Maca, odpowiadający mu gest nie zadziała."
+            "value" : "Gesty przesunięcia używają skrótów klawiszowych ustawionych na tym Macu. Jeśli skrót jest wyłączony, odpowiadający mu gest nie działa."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Os gestos de deslizar usam os atalhos de teclado padrão do Mac. Se um atalho tiver sido alterado nos Ajustes do Sistema desse Mac, o gesto correspondente não funcionará."
+            "value" : "Os gestos de deslizar usam os atalhos de teclado definidos nesse Mac. Se um atalho estiver desativado, o gesto correspondente não terá efeito."
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Жесты смахивания используют стандартные сочетания клавиш Mac. Если сочетание изменено в Системных настройках этого Mac, соответствующий жест не сработает."
+            "value" : "Жесты смахивания используют сочетания клавиш, заданные на этом Mac. Если сочетание отключено, соответствующий жест не работает."
           }
         },
         "sv" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Svepgester använder datorns förvalda kortkommandon. Om ett kortkommando har ändrats i Systeminställningar på den Mac-datorn fungerar inte motsvarande gest."
+            "value" : "Svepgester använder de kortkommandon som är inställda på den datorn. Om ett kortkommando är avstängt har motsvarande gest ingen effekt."
           }
         },
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Kaydırma hareketleri Mac’in saptanmış klavye kestirmelerini kullanır. O Mac’in Sistem Ayarları’nda bir kestirme değiştirildiyse ilgili hareket çalışmaz."
+            "value" : "Kaydırma hareketleri, o Mac’te ayarlı klavye kestirmelerini kullanır. Bir kestirme kapalıysa ilgili hareket çalışmaz."
           }
         },
         "uk" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Жести проведення використовують стандартні сполучення клавіш Mac. Якщо сполучення змінено в Системних параметрах цього Mac, відповідний жест не працюватиме."
+            "value" : "Жести змахування використовують клавіатурні скорочення, задані на цьому Mac. Якщо скорочення вимкнено, відповідний жест не працює."
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Cử chỉ vuốt dùng các phím tắt mặc định của máy Mac. Nếu phím tắt đã được thay đổi trong Cài đặt hệ thống trên máy Mac đó, cử chỉ tương ứng sẽ không hoạt động."
+            "value" : "Cử chỉ vuốt dùng các phím tắt được đặt trên máy Mac đó. Nếu một phím tắt bị tắt, cử chỉ tương ứng sẽ không có tác dụng."
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "滑動手勢使用 Mac 的預設鍵盤快速鍵。如果在那台 Mac 的「系統設定」中改過，對應的手勢不會生效。"
+            "value" : "滑動手勢使用那台 Mac 上設定的鍵盤快速鍵。關閉某個快速鍵後，對應的手勢就不會生效。"
           }
         }
       }
@@ -264344,6 +265616,218 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "按住後移動"
+          }
+        }
+      }
+    },
+    "按住浮动按钮" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "الضغط مطولًا على الزر العائم"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Schwebende Taste gedrückt halten"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Touch and hold the floating button"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mantener pulsado el botón flotante"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Maintenir le doigt sur le bouton flottant"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tieni premuto il pulsante mobile"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "フローティングボタンを長押し"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "플로팅 버튼 길게 누르기"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zwevende knop vasthouden"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Przytrzymanie pływającego przycisku"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tocar e segurar o botão flutuante"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Удерживать плавающую кнопку"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Håll ned den flytande knappen"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Yüzen düğmeyi basılı tutma"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Утримувати плаваючу кнопку"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chạm và giữ nút nổi"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "按住浮動按鈕"
+          }
+        }
+      }
+    },
+    "按住浮动按钮，滑到想要的功能后抬手。" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "اضغط مطولًا على الزر العائم، ثم مرّر إلى الوظيفة المطلوبة وارفع إصبعك."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Halte die schwebende Taste gedrückt, streiche zur gewünschten Funktion und hebe den Finger an."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Touch and hold the floating button, slide to what you want, then lift your finger."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mantén pulsado el botón flotante, desliza hasta la función que quieras y levanta el dedo."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Maintenez le doigt sur le bouton flottant, glissez jusqu’à la fonction voulue, puis relevez le doigt."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tieni premuto il pulsante mobile, scorri fino alla funzione desiderata e solleva il dito."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "フローティングボタンを長押しし、使いたい機能までスライドして指を離します。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "플로팅 버튼을 길게 누르고 원하는 기능까지 민 다음 손가락을 떼세요."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Houd de zwevende knop vast, schuif naar de gewenste functie en til je vinger op."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Przytrzymaj pływający przycisk, przesuń palec na wybraną funkcję i go unieś."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Toque e segure o botão flutuante, deslize até a função desejada e levante o dedo."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Удерживайте плавающую кнопку, проведите до нужной функции и отпустите палец."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Håll ned den flytande knappen, dra till önskad funktion och lyft fingret."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Yüzen düğmeyi basılı tutun, istediğiniz işleve kaydırın ve parmağınızı kaldırın."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Утримуйте плаваючу кнопку, проведіть до потрібної функції й відпустіть палець."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chạm và giữ nút nổi, trượt đến chức năng bạn muốn rồi nhấc ngón tay."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "按住浮動按鈕，滑到想要的功能後放開手指。"
           }
         }
       }
@@ -298946,6 +300430,112 @@
         }
       }
     },
+    "暂不使用原生触摸。想用时，在「更多」菜单里设置解锁密码。" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "لن يُستخدم اللمس الأصلي حاليًا. لاستخدامه، عيّن كلمة مرور فتح القفل من قائمة «المزيد»."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Die native Berührung wird vorerst nicht verwendet. Lege dafür im Menü „Mehr“ das Entsperrpasswort fest."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Native Touch is off for now. To use it, set the unlock password in the More menu."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "El toque nativo no se usará por ahora. Para usarlo, define la contraseña de desbloqueo en el menú «Más»."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Le toucher natif n’est pas utilisé pour l’instant. Pour l’utiliser, définissez le mot de passe de déverrouillage dans le menu « Plus »."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Il tocco nativo per ora non è in uso. Per usarlo, imposta la password di sblocco nel menu “Altro”."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ネイティブタッチは使いません。使うときは「その他」メニューでロック解除パスワードを設定してください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "지금은 네이티브 터치를 사용하지 않습니다. 사용하려면 ‘더 보기’ 메뉴에서 잠금 해제 암호를 설정하십시오."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Systeemeigen aanraking wordt nu niet gebruikt. Stel het ontgrendelingswachtwoord in via het menu ‘Meer’ om het te gebruiken."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dotyk natywny nie jest na razie używany. Aby go używać, ustaw hasło odblokowania w menu „Więcej”."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O toque nativo não será usado por enquanto. Para usá-lo, defina a senha de desbloqueio no menu “Mais”."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Нативное касание пока не используется. Чтобы включить его, задайте пароль разблокировки в меню «Ещё»."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Inbyggd pekning används inte just nu. Ange upplåsningslösenordet i menyn ”Mer” när du vill använda den."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Yerel Dokunma şimdilik kullanılmıyor. Kullanmak için “Daha Fazla” menüsünden kilit açma parolasını ayarlayın."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Нативний дотик поки не використовується. Щоб увімкнути його, задайте пароль розблокування в меню «Ще»."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tạm thời không dùng cảm ứng gốc. Khi muốn dùng, hãy đặt mật khẩu mở khóa trong menu “Thêm”."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "暫不使用原生觸控。想用時，在「更多」選單裡設定解鎖密碼。"
+          }
+        }
+      }
+    },
     "暂不可用" : {
       "comment" : "远程目标的状态",
       "localizations" : {
@@ -329343,6 +330933,112 @@
         }
       }
     },
+    "正在打开原生触摸…" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "جارٍ تشغيل اللمس الأصلي…"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Native Berührung wird aktiviert …"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Turning on Native Touch…"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Activando el toque nativo…"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Activation du toucher natif…"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Attivazione del tocco nativo…"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ネイティブタッチをオンにしています…"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "네이티브 터치를 켜는 중…"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Systeemeigen aanraking wordt aangezet…"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Włączanie dotyku natywnego…"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ativando o toque nativo…"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Включение нативного касания…"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Slår på inbyggd pekning …"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Yerel Dokunma açılıyor…"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Увімкнення нативного дотику…"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Đang bật cảm ứng gốc…"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在開啟原生觸控…"
+          }
+        }
+      }
+    },
     "正在打开终端…" : {
       "localizations" : {
         "ar" : {
@@ -345452,6 +347148,112 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "無法刪除這個工作階段"
+          }
+        }
+      }
+    },
+    "没能打开原生触摸，请重新连接后再试。" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تعذّر تشغيل اللمس الأصلي. أعد الاتصال ثم حاول مرة أخرى."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Die native Berührung konnte nicht aktiviert werden. Verbinde dich neu und versuche es noch einmal."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Couldn't turn on Native Touch. Reconnect and try again."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se pudo activar el toque nativo. Vuelve a conectarte e inténtalo de nuevo."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Impossible d’activer le toucher natif. Reconnectez-vous, puis réessayez."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Impossibile attivare il tocco nativo. Riconnettiti e riprova."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ネイティブタッチをオンにできませんでした。接続し直してからもう一度お試しください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "네이티브 터치를 켜지 못했습니다. 다시 연결한 후 시도하십시오."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Systeemeigen aanraking kon niet worden aangezet. Maak opnieuw verbinding en probeer het nog eens."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nie udało się włączyć dotyku natywnego. Połącz się ponownie i spróbuj jeszcze raz."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Não foi possível ativar o toque nativo. Reconecte e tente novamente."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Не удалось включить нативное касание. Подключитесь заново и повторите попытку."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Det gick inte att slå på inbyggd pekning. Anslut igen och försök på nytt."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Yerel Dokunma açılamadı. Yeniden bağlanıp tekrar deneyin."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Не вдалося ввімкнути нативний дотик. Під’єднайтеся знову й повторіть спробу."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Không thể bật cảm ứng gốc. Hãy kết nối lại rồi thử lại."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "無法開啟原生觸控，請重新連線後再試。"
           }
         }
       }
@@ -463181,6 +464983,112 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "那台 Mac 共享的檔案夾都已經不存在了"
+          }
+        }
+      }
+    },
+    "那台 Mac 关闭了这项操作的键盘快捷键，可以在它的系统设置里打开。" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "اختصار لوحة المفاتيح لهذا الإجراء متوقف على ذلك الـ Mac. يمكنك تشغيله من إعدادات النظام."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Der Tastaturkurzbefehl für diese Aktion ist auf diesem Mac deaktiviert. Du kannst ihn in den Systemeinstellungen aktivieren."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The keyboard shortcut for this action is turned off on that Mac. You can turn it on in its System Settings."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La función rápida de teclado de esta acción está desactivada en ese Mac. Puedes activarla en sus Ajustes del Sistema."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Le raccourci clavier de cette action est désactivé sur ce Mac. Vous pouvez l’activer dans ses Réglages Système."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "L’abbreviazione da tastiera per questa azione è disattivata su quel Mac. Puoi attivarla nelle Impostazioni di Sistema."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "そのMacでは、この操作のキーボードショートカットがオフになっています。システム設定でオンにできます。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "해당 Mac에서 이 동작의 키보드 단축키가 꺼져 있습니다. 시스템 설정에서 켤 수 있습니다."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "De toetscombinatie voor deze actie is uitgeschakeld op die Mac. Je kunt deze inschakelen in Systeeminstellingen."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Skrót klawiszowy tej czynności jest wyłączony na tym Macu. Możesz go włączyć w Ustawieniach systemowych."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O atalho de teclado desta ação está desativado nesse Mac. Você pode ativá-lo nos Ajustes do Sistema."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Сочетание клавиш для этого действия отключено на этом Mac. Его можно включить в Системных настройках."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kortkommandot för den här åtgärden är avstängt på den datorn. Du kan slå på det i Systeminställningar."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bu işlemin klavye kestirmesi o Mac’te kapalı. Sistem Ayarları’ndan açabilirsiniz."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Клавіатурне скорочення для цієї дії вимкнено на цьому Mac. Його можна ввімкнути в Системних параметрах."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Phím tắt cho thao tác này đang tắt trên máy Mac đó. Bạn có thể bật trong Cài đặt hệ thống của máy."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "那台 Mac 關閉了這項操作的鍵盤快速鍵，可以在它的系統設定裡開啟。"
           }
         }
       }
