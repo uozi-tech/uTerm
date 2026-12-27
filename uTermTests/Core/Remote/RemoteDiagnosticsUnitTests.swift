@@ -15,7 +15,20 @@ final class ControlScreenGrantIndicatorRenderTests: XCTestCase {
     func test_shadow_fades_out_before_the_panel_edge() throws {
         let item = ControlScreenGrantIndicatorView.Item(id: "mac", macName: "工作室 Mac", callerName: "claude")
         let host = NSHostingView(rootView: ControlScreenGrantIndicatorView(items: [item], onStop: { _ in }))
-        let size = host.fittingSize
+        try assertShadowFades(host, size: host.fittingSize)
+    }
+
+    /// 互传文件的进度条和提示是同一种面板，短句和两行长句都要淡完。
+    func test_share_status_shadow_fades_out_before_the_panel_edge() throws {
+        for text in ["已放弃", String(repeating: "「季度汇报.key」没有传完，", count: 8)] {
+            let status = RemoteShareStatus()
+            status.note(text)
+            let host = NSHostingView(rootView: RemoteShareStatusView(status: status))
+            try assertShadowFades(host, size: RemoteShareStatusView.panelSize(of: host))
+        }
+    }
+
+    private func assertShadowFades(_ host: NSView, size: NSSize, file: StaticString = #filePath, line: UInt = #line) throws {
         host.frame = NSRect(origin: .zero, size: size)
         let window = ProbeWindow.make(contentRect: host.frame, styleMask: [.borderless], contentView: host,
                                       key: false, placement: .offScreen)
@@ -36,8 +49,47 @@ final class ControlScreenGrantIndicatorRenderTests: XCTestCase {
                 if y == rep.pixelsHigh / 2 { center = max(center, alpha) }
             }
         }
-        XCTAssertEqual(center, 1, accuracy: 0.01, "胶囊本身是不透明的：没渲染出来的话边缘的读数没有意义")
-        XCTAssertLessThan(edge, 2.0 / 255, "面板最外一圈还有阴影（不透明度 \(edge)），说明阴影被窗口边截断了")
+        XCTAssertEqual(center, 1, accuracy: 0.01, "浮层本身是不透明的：没渲染出来的话边缘的读数没有意义", file: file, line: line)
+        XCTAssertLessThan(edge, 2.0 / 255, "面板最外一圈还有阴影（不透明度 \(edge)），说明阴影被窗口边截断了", file: file, line: line)
+    }
+}
+
+/// 「对方不接受键鼠」那类提示：四角不能露出直角的底。
+///
+/// 底是透出窗口后面的材质，由窗口服务器画，图层的 `cornerRadius` 裁不到它（2026-12-27 用户截图），只认 `maskImage`。
+@MainActor
+final class RemoteScreenBridgeNoticePanelTests: XCTestCase {
+    func test_background_is_clipped_by_a_mask_image_at_every_size() throws {
+        let panel = RemoteScreenBridgeNoticePanel.shared
+        defer { panel.orderOut(nil) }
+        let screen = CGRect(origin: .zero, size: try XCTUnwrap(NSScreen.screens.first).frame.size)
+        let background = try XCTUnwrap(panel.contentView as? NSVisualEffectView)
+        let mask = try XCTUnwrap(background.maskImage, "没有 maskImage，四角会露出直角的底")
+        XCTAssertEqual(mask.resizingMode, .stretch)
+
+        var heights: [CGFloat] = []
+        for text in ["对方不接受键鼠", String(repeating: "uTerm 没有授权，不能用这台 Mac 的键鼠操作「工作室」。", count: 4)] {
+            panel.show(text, on: screen)
+            let size = panel.frame.size
+            heights.append(size.height)
+            XCTAssertGreaterThanOrEqual(size.height, mask.capInsets.top + mask.capInsets.bottom, "比两个圆角还矮，圆角会被压扁")
+            XCTAssertLessThanOrEqual(size.width, 392 + 1)
+
+            let rep = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(size.width), pixelsHigh: Int(size.height),
+                                                     bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+                                                     colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
+            NSGraphicsContext.saveGraphicsState()
+            NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+            mask.draw(in: NSRect(x: 0, y: 0, width: rep.pixelsWide, height: rep.pixelsHigh))
+            NSGraphicsContext.restoreGraphicsState()
+            func alpha(_ x: Int, _ y: Int) -> CGFloat { rep.colorAt(x: x, y: y)?.alphaComponent ?? -1 }
+            let right = rep.pixelsWide - 1, bottom = rep.pixelsHigh - 1
+            for (x, y) in [(0, 0), (right, 0), (0, bottom), (right, bottom)] { XCTAssertEqual(alpha(x, y), 0, accuracy: 0.02, "角上 \(x),\(y)") }
+            for (x, y) in [(right / 2, 0), (right / 2, bottom), (0, bottom / 2), (right, bottom / 2), (right / 2, bottom / 2)] {
+                XCTAssertEqual(alpha(x, y), 1, accuracy: 0.02, "边上和中间 \(x),\(y)")
+            }
+        }
+        XCTAssertGreaterThan(heights[1], heights[0], "长句换行后面板跟着变高")
     }
 }
 

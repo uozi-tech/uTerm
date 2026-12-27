@@ -89,12 +89,12 @@ final class RemoteShareStatus {
         }
         let panel = self.panel ?? Self.makePanel()
         let hosting = NSHostingView(rootView: RemoteShareStatusView(status: self))
-        let size = hosting.fittingSize
+        let size = RemoteShareStatusView.panelSize(of: hosting)
         panel.contentView = hosting
         panel.setContentSize(size)
         if let visible = (NSScreen.main ?? NSScreen.screens.first)?.visibleFrame {
             panel.setFrameOrigin(NSPoint(x: visible.midX - size.width / 2,
-                                         y: visible.maxY - size.height + RemoteShareStatusView.shadowInset - 8))
+                                         y: visible.maxY - size.height + RemoteShareStatusView.shadowInsets.top - 8))
         }
         panel.orderFrontRegardless()
         self.panel = panel
@@ -116,8 +116,16 @@ final class RemoteShareStatus {
 struct RemoteShareStatusView: View {
     let status: RemoteShareStatus
 
-    /// 四周留给阴影淡完的地方。
-    static let shadowInset: CGFloat = 30
+    /// 四周留给阴影淡完的地方：阴影和操作指示条同一档，留白也同一份。
+    static let shadowInsets = ControlScreenGrantIndicatorView.shadowInsets
+
+    /// 面板该多大。`fittingSize` 按不换行算高度，长句换成两行后会矮一行、上沿的阴影被切掉：宽度用它的，高度按这个宽度再量一次。
+    static func panelSize(of hosting: NSHostingView<Self>) -> NSSize {
+        let width = hosting.fittingSize.width
+        let height = NSHostingController(rootView: hosting.rootView)
+            .sizeThatFits(in: NSSize(width: width, height: .greatestFiniteMagnitude)).height
+        return NSSize(width: width, height: ceil(height))
+    }
 
     var body: some View {
         VStack(spacing: 8) {
@@ -147,12 +155,13 @@ struct RemoteShareStatusView: View {
                 .frame(maxWidth: 420)
                 .background {
                     RoundedRectangle(cornerRadius: 12).fill(UD.panel)
-                        .shadow(color: .black.opacity(0.16), radius: 12, y: 4)
+                        .shadow(color: .black.opacity(0.16), radius: ControlScreenGrantIndicatorView.shadowRadius,
+                                y: ControlScreenGrantIndicatorView.shadowOffset)
                 }
             }
         }
         .fixedSize(horizontal: false, vertical: true)
-        .padding(Self.shadowInset)
+        .padding(Self.shadowInsets)
     }
 }
 

@@ -207,6 +207,7 @@ final class RemoteScreenBridgeNoticePanel: NSPanel {
     static let shared = RemoteScreenBridgeNoticePanel()
     private static let duration: Duration = .seconds(5)
     private static let maxTextWidth: CGFloat = 360
+    private static let cornerRadius: CGFloat = 12
 
     private let label = NSTextField(wrappingLabelWithString: "")
     private var hiding: Task<Void, Never>?
@@ -223,9 +224,8 @@ final class RemoteScreenBridgeNoticePanel: NSPanel {
         let background = NSVisualEffectView()
         background.material = .hudWindow
         background.state = .active
-        background.wantsLayer = true
-        background.layer?.cornerRadius = 12
-        background.layer?.masksToBounds = true
+        // 透出窗口后面的材质由窗口服务器画，图层的圆角裁不到它，四角会露出直角的底：只能用 `maskImage` 裁。
+        background.maskImage = Self.roundedMask(radius: Self.cornerRadius)
         label.font = .systemFont(ofSize: 13)
         label.isSelectable = false
         label.preferredMaxLayoutWidth = Self.maxTextWidth
@@ -240,6 +240,19 @@ final class RemoteScreenBridgeNoticePanel: NSPanel {
         contentView = background
     }
 
+    /// 四角固定、中间拉伸的圆角矩形：面板多大都能用同一张。
+    private static func roundedMask(radius: CGFloat) -> NSImage {
+        let side = radius * 2 + 1
+        let image = NSImage(size: NSSize(width: side, height: side), flipped: false) { rect in
+            NSColor.black.setFill()
+            NSBezierPath(roundedRect: rect, xRadius: radius, yRadius: radius).fill()
+            return true
+        }
+        image.capInsets = NSEdgeInsets(top: radius, left: radius, bottom: radius, right: radius)
+        image.resizingMode = .stretch
+        return image
+    }
+
     /// `screen`：要显示在哪块屏上（全局 CG 坐标）。
     func show(_ message: String, on screen: CGRect) {
         label.stringValue = message
@@ -247,6 +260,7 @@ final class RemoteScreenBridgeNoticePanel: NSPanel {
         let size = contentView.fittingSize
         setFrame(NSRect(x: screen.midX - size.width / 2, y: primaryHeight - screen.minY - 80 - size.height,
                         width: size.width, height: size.height), display: true)
+        invalidateShadow()
         orderFrontRegardless()
         hiding?.cancel()
         hiding = Task { [weak self] in

@@ -565,6 +565,7 @@ struct AgentHistoryPinDragPreview: ViewModifier {
             .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
             // 设计库最轻的一档（卡片 / 行悬停）：浅色 0.10 / 半径 4 / 下移 2，深色随外观加重。
             .udShadow(.sm)
-            .padding(10)
+            // 留够阴影淡完的地方（2.5 倍半径再加下移的 2），不然图的边上会切出一条直边。
+            .padding(12)
     }
 }
