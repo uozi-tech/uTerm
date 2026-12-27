@@ -60,7 +60,7 @@ Claude Code 在后台任务做完、定好的时间到了时会自己开始一�
 **子代理**（`AgentRun`）：Claude Code 的由 `agentd` 的 `background.updated` 报，一轮结束后也收得到；Antigravity 的从这一轮的内容里认；Codex 只有状态，没有内部步骤；派给别的会话的任务也画成同一个样子。
 五种状态：运行、等审批、完成、失败、中断。等审批的点一下跳到那张卡（审批只在卡上答）。没有的数据不显示，不猜。
 
-**常驻条**（`AgentBackgroundBar`）：一轮结束了后台还有活时贴在输入框上面。独立的一块，不要它时去掉用它的那一行。
+**常驻条**（`AgentBackgroundBar`）：一轮结束了后台还有活时贴在输入框上面。独立的一块，不要它时去掉用它的那一行。手机上看 bot 时，内容由 Mac 随 bot 列表发来（`RemoteConsoleInfo.runs`），旧版 Mac 不发就没有。
 
 `AgentProcessCostTests` 量它有多贵：长会话里多做一步的开销不跟着整篇走。
 
@@ -109,6 +109,7 @@ Claude Code 在后台任务做完、定好的时间到了时会自己开始一�
 | `AgentChatPlacement.swift` | 会话与任务在列表里放哪、提问选了什么 | 共享 |
 | `uTermMobile/Screens/Workspace/MobileAgentSessionView.swift`、`ClaudeHistoryTab+Chats.swift` | 手机上的界面 | iOS |
 | `scripts/build-agentd.sh` | 准备要嵌进包里的 `agentd` | — |
+| `scripts/agentd/contract.json`、`coverage.json`，`scripts/check-agentd-coverage.py` | `agentd` 的协议清单、每一项接没接的登记表、核对 | — |
 
 ## 构建
 
@@ -121,7 +122,7 @@ make build UTERM_AGENTD_SOURCE=<agent-core 源码目录>     # 每次构建前�
 ```
 
 自己写一个也行：说同一套协议（标准输入输出上逐行 JSON，版本 1，能力见 `AgentdWire`），按同样的文件名放成一套，用 `--from`。
-脚本会核对它起得来、协议和版本对得上。
+脚本会核对它起得来、协议和版本对得上；它报得出协议清单（`agentd contract`）的，还要和登记的一致，见「能力登记」。
 
 「Embed Shell Agent」构建阶段把 `build/agentd/uterm-agentd`（或构建设置 `UTERM_AGENTD` 指的文件）放进 `Contents/Helpers/`，
 用和 App 同一个身份签名，SSH 主机用的几份放进资源目录；iPhone 包只带后者。缺了任何一样都在这里报错停下，不出没有它的包。
@@ -140,6 +141,27 @@ make build UTERM_AGENTD_SOURCE=<agent-core 源码目录>     # 每次构建前�
   不能带附件（加的时候说明原因）。
 - `agentd` 重启过：正跑着的那一轮标成没完成，下次说话时按会话 ID 续接；没做完的任务标成「已中断」。
 - 测试不碰用户的 `agentd`：测试宿主里不连（`CodeTabChatHost.live`），跑真工具的用例自己起一份（`IsolatedAgentd`）。
+
+## 能力登记
+
+`agentd` 多给一个事件或字段，App 不认识也不会出错，只是用户看不到。所以它给的每一项都登记在 `scripts/agentd/coverage.json`，归一类：
+
+- `wired`：已接。源码里要找得到。
+- `todo`：还没接，写明用户因此少了什么。`scripts/check-agentd-coverage.py --list` 列出全部。
+- `skip`：不接，写明原因。
+
+`make check-agentd` 核对，`make build` 和各个测试目标先跑它。没登记的、登记为已接却没用到的、清单里已经没有的都报错。
+远控设备另经 `AgentdRelay.methods` 放行：Mac 上接了而那里没放行的，也要放行或写明原因。
+
+换上协议有变化的 `agentd` 时，`scripts/build-agentd.sh` 会停下并列出差别。照着做：
+
+```sh
+scripts/check-agentd-coverage.py --update build/agentd-contract.json   # 换清单，再报出要登记的每一项
+```
+
+接上一项 `todo` 时，把它移到 `wired`，同一个提交里改。运行中收到不认识的事件，日志里留一条（分类 `agentd`）。
+
+清单管不到的：工具名称、审批内容（`request.params`）由各个编码工具自己定；「已接」只说明用到了这个字段，画得对不对靠测试。
 
 ## 协议
 
@@ -164,7 +186,7 @@ make build UTERM_AGENTD_SOURCE=<agent-core 源码目录>     # 每次构建前�
 消息：`ready`、`response`、`error`、`session.added`、`session.opened`、`session.closed`、`task.updated`、`turn.started`、`turn.updated`、
 `turn.finished`、`queue.updated`（总是完整的队）、`turn.steered`、`approval.requested`、`approval.expired`、`approval.resolved`、`hostTool.requested`、`hostTool.expired`。
 
-- 版本不是 1、`seq` 不连续、不是合法 JSON：断开重连。少了一行，后面的状态就不可信。不认识的 `type` 跳过。
+- 版本不是 1、`seq` 不连续、不是合法 JSON：断开重连。少了一行，后面的状态就不可信。不认识的 `type` 跳过，留一条日志。
 - `turn.updated` 是这一轮的完整快照，`parts` 按执行顺序，`id` 在各次快照里不变；对面每 50 毫秒最多发一份，来不及收的只留最新的。
 - 重连：先 `session.list`，有过一轮的再 `session.get`；这期间到的事件攒着，接上之后再补。
 - 接回来的那一轮，历史记录里多半已经有一部分：从用户说那句话的地方截掉记录，不显示两遍（`AgentdSession.readRecord`）。

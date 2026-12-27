@@ -30,6 +30,19 @@ final class MobileConsoleTests: XCTestCase {
         XCTAssertEqual(info.statusLines, ["正在处理…"])
     }
 
+    /// 旧版 Mac 不发后台的事；发了的，等审批的带着是哪张卡。
+    func test_background_runs_are_optional() throws {
+        var info = RemoteConsoleInfo(id: UUID(), name: "b", directory: "/", state: "running", connected: true, revision: 1, waiting: 0)
+        var old = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(info)) as? [String: Any])
+        XCTAssertNil(old["runs"])
+        old["later"] = 1
+        XCTAssertNil(try JSONDecoder().decode(RemoteConsoleInfo.self, from: JSONSerialization.data(withJSONObject: old)).runs)
+        info.runs = [.init(id: "a", name: "查", step: "运行命令 ls", isWaiting: true, startedAt: nil, approval: "q")]
+        let run = try XCTUnwrap(JSONDecoder().decode(RemoteConsoleInfo.self, from: JSONEncoder().encode(info)).runs?.first?.agentRun)
+        XCTAssertEqual(run.status, .waiting)
+        XCTAssertEqual(run.approvalSlot, "q")
+    }
+
     func test_notifies_only_new_attention_while_not_looking() {
         let notifier = MobileConsoleNotifier()
         var posted: [UNNotificationRequest] = []

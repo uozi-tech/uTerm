@@ -327,7 +327,16 @@ final class AgentdHost {
         }
     }
 
+    /// 不认识的事件：不影响别的，但留一条日志。多半是 `agentd` 新加的，App 还没接（docs/agent-session.md「能力登记」）。
+    @ObservationIgnored private(set) var unknownEvents: Set<String> = []
+
     private func handle(_ message: AgentdWire.Message) {
+        if case .unknown(let type) = message.event {
+            if unknownEvents.insert(type).inserted {
+                AppLogger.notice("agentd：不认识的事件 \(type)，跳过了", category: "agentd")
+            }
+            return
+        }
         if case .sessionAdded(let state) = message.event {
             // 自己开的会话由答复接上，这里只会是别处开的和派出的任务。
             if !sessions.contains(where: { $0.remoteID == state.id }) { attach(state, to: add(state)) }

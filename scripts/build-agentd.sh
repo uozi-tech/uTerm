@@ -62,6 +62,20 @@ ready="$("$work/uterm-agentd" </dev/null | head -n 1)"
 case "$ready" in *'"protocolVersion":1,"seq":1,"type":"ready"'*) ;; *) fail "这不是协议版本 1 的 agentd" ;; esac
 number="$(printf '%s' "$ready" | sed -n 's/.*"build":\([0-9]*\).*/\1/p')"
 [ "${number:-0}" -ge "$minimum" ] || fail "这一份太旧（版本 ${number:-0}），至少要 $minimum"
+# 它的协议和仓库里登记的那一份一致：新加的能力要先登记接没接，才打得进包。
+contract="build/agentd-contract.json" # 不一致时留着，照提示拿它换清单。
+mkdir -p build
+if "$work/uterm-agentd" contract > "$contract" 2>/dev/null; then
+    python3 -I scripts/check-agentd-coverage.py --compare "$contract" || fail "协议没有登记清楚，没有换掉 $output"
+elif [ "$mode" = --source ] && [ -f "$origin/cmd/agentd/contract.go" ]; then
+    fail "这一份 agentd 报不出协议清单"
+else
+    echo "build-agentd: 这一份报不出协议清单，没有核对它的能力" >&2
+fi
+rm -f "$contract"
+# 源码那边还有整个产品的功能登记时一并看一眼，只提示：没进 agentd 的功能不影响这个包。
+features="$origin/../scripts/check-host-coverage.mjs"
+if [ "$mode" = --source ] && [ -f "$features" ] && command -v node >/dev/null; then node "$features" || true; fi
 rm -rf "$output"
 mkdir -p "$output"
 for item in uterm-agentd host stamp; do [ ! -e "$work/$item" ] || mv "$work/$item" "$output/$item"; done

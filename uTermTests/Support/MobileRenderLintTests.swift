@@ -19,6 +19,8 @@ final class MobileRenderLintTests: XCTestCase {
     /// **每渲染一行就把整张主机表取出来物化一遍**再 filter。
     /// 渲染路径要取数请用 `@Query`（有订阅）或 `context.fetchCount`（不物化）。
     ///
+    /// 按编号只取一行的（谓词 `$0.id ==`）不是整表，也放行。
+    ///
     /// 判据是「同一行里必须跟着 `.map(\.sortOrder).max()`」：这是那个写入路径
     /// 惯用法的指纹，别的用法一概亮红，要放行就得来改这条注释。
     func testNoWholeTableFetchOutsideSortOrderSeeding() throws {
@@ -29,7 +31,7 @@ final class MobileRenderLintTests: XCTestCase {
                 let trimmed = line.trimmingCharacters(in: .whitespaces)
                 guard trimmed.contains("context.fetch("), !trimmed.hasPrefix("//"),
                       !trimmed.hasPrefix("///") else { continue }
-                guard !line.contains("sortOrder") else { continue }
+                guard !line.contains("sortOrder"), !line.contains("#Predicate { $0.id ==") else { continue }
                 offenders.append("\(Self.relative(file)):\(i + 1)  \(trimmed)")
             }
         }

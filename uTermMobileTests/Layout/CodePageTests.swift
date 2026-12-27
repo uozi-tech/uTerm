@@ -135,14 +135,14 @@ final class CodePageTests: XCTestCase {
     }
 
     /// 配对的 Mac 上看着一个控制台的 Code；Mac 是假的，记下来取了几次聊天。
-    private func consoleCode(terminal: UUID? = nil) async -> (code: ClaudeHistoryTab, chat: ConsoleRemoteChat, requests: () -> Int) {
+    private func consoleCode(terminal: UUID? = nil, runs: [RemoteConsoleInfo.Run]? = nil, items: [ConsoleChatItem] = [ConsoleChatItem(role: .claude, kind: .message, text: "在")]) async -> (code: ClaudeHistoryTab, chat: ConsoleRemoteChat, requests: () -> Int) {
         let client = RemoteMacClient(macName: "测试 Mac", endpoint: .hostPort(host: "127.0.0.1", port: 1),
                                      identity: RemoteIdentityStore(role: .hosts, storage: RemoteMemoryStorage()))
         client.adoptFeaturesForTesting([RemoteFeature.consoles])
         let console = UUID()
         client.receiveConsoles(.init(consoles: [RemoteConsoleInfo(
             id: console, name: "nginx-ui", directory: "/srv/nginx-ui", state: "running", connected: true,
-            revision: 1, waiting: 0, lastActivity: nil, attention: nil, terminal: terminal)]))
+            revision: 1, waiting: 0, lastActivity: nil, attention: nil, runs: runs, terminal: terminal)]))
         let tree = MobileFakeClaudeTree(home: MobileClaudeFixture.home, files: [])
         let code = ClaudeHistoryTab(host: client.filesTabHost, connection: AgentHistoryConnection(
             preferredDirectory: nil, tools: AgentHistoryTool.allCases, followsCurrentProject: false) { _ in tree },
@@ -154,7 +154,7 @@ final class CodePageTests: XCTestCase {
         let chat = ConsoleRemoteChat(consoleID: console) { request in
             count += 1
             return RemoteConsoleReply(requestID: request.requestID, revision: 1,
-                                      items: [ConsoleChatItem(role: .claude, kind: .message, text: "在")], reset: true)
+                                      items: items, reset: true)
         }
         code.consoleChats[console] = chat
         code.selectConsole(console)
@@ -187,6 +187,37 @@ final class CodePageTests: XCTestCase {
             XCTAssertGreaterThan(requests(), 0)
             window.isHidden = true
         }
+    }
+
+    /// bot 一轮结束了还有后台的活：列在输入框上面，点标题收起来就矮一截。`UTERM_STYLE_SHOTS_DIR` 存图。
+    func testConsoleListsWhatStillRuns() async throws {
+        let start = Date().addingTimeInterval(-85)
+        let runs = [RemoteConsoleInfo.Run(id: "a", name: "查登录接口的 500", step: "运行测试 integration", isWaiting: false, startedAt: start),
+                    RemoteConsoleInfo.Run(id: "b", name: "给证书签发加测试", step: "运行命令 git push", isWaiting: true, startedAt: start, approval: "q")]
+        let shots = ProcessInfo.processInfo.environment["UTERM_STYLE_SHOTS_DIR"].map { URL(fileURLWithPath: $0) }
+        for (name, runs) in [("none", nil), ("runs", runs)] {
+            let (code, chat, _) = await consoleCode(runs: runs)
+            let store = MobileStore(), workspace = MobileWorkspace()
+            store.tab = .code
+            workspace.openHistory(code)
+            let (window, _) = MobileProbeWindow.make(size: CGSize(width: 402, height: 874), placement: .visibleOnScreen, rootView: Phased(stage: PhaseStage(), content: shell(store, workspace)))
+            defer { window.isHidden = true }
+            for _ in 0 ..< 60 where chat.isLoading { try await Task.sleep(for: .milliseconds(50)) }
+            for style in [UIUserInterfaceStyle.light, .dark] {
+                window.overrideUserInterfaceStyle = style
+                try await Task.sleep(for: .milliseconds(1_000))
+                let image = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in window.drawHierarchy(in: window.bounds, afterScreenUpdates: true) }
+                if let shots { try image.pngData()?.write(to: shots.appendingPathComponent("bot-\(name)-\(style == .dark ? "dark" : "light").png")) }
+            }
+            let labels = accessibilityLabels(in: window)
+            XCTAssertEqual(labels.contains { $0.contains("查登录接口的 500") }, runs != nil, "\(labels)")
+        }
+    }
+
+    private func accessibilityLabels(in root: NSObject, depth: Int = 0) -> [String] {
+        guard depth < 60 else { return [] }
+        let children = (root.accessibilityElements as? [NSObject] ?? []) + ((root as? UIView)?.subviews ?? [])
+        return [root.accessibilityLabel].compactMap(\.self) + children.flatMap { accessibilityLabels(in: $0, depth: depth + 1) }
     }
 
     @MainActor @Observable

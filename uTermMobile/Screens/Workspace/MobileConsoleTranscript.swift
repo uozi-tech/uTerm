@@ -18,12 +18,19 @@ import UniformTypeIdentifiers
 /// 长按：Claude 的消息在选字的菜单里多一项「拷贝文字」（整条）；你的消息长按气泡出「拷贝文字 / 编辑 / 撤回」（同原来的菜单）。
 struct MobileConsoleTranscript: View {
     let chat: ConsoleRemoteChat
+    /// 要跳到的那张权限卡（请求的编号）。
+    @Binding var jumpsTo: String?
     @State private var feeds = ChatFeedCache { (chat: ConsoleRemoteChat) in
         ConsoleChatFeed(items: { [weak chat] in chat?.items ?? [] }, hasEarlier: { [weak chat] in chat?.hasEarlier ?? false },
                         agent: { [weak chat] in chat?.agentName ?? ConsoleCopy.defaultAgent })
     }
     @State private var control = AgentTranscriptMetalControl()
     @State private var editing: ConsoleChatItem?
+
+    init(chat: ConsoleRemoteChat, jumpsTo: Binding<String?> = .constant(nil)) {
+        self.chat = chat
+        _jumpsTo = jumpsTo
+    }
 
     /// 停下来时离底部这么近算「在底部」，接着跟。
     nonisolated static let followTolerance: CGFloat = 40
@@ -64,6 +71,12 @@ struct MobileConsoleTranscript: View {
                         ConsolePendingCardsJump(feed: feed) { id in feed.jump(toCard: id) { control.reveal(itemID: $0) } }
                     }
             }
+        }
+        .onChange(of: jumpsTo) { _, request in
+            guard let request else { return }
+            jumpsTo = nil
+            guard let item = chat.items.last(where: { $0.permission?.requestID == request }) else { return }
+            feed.jump(toCard: item.id) { control.reveal(itemID: $0) }
         }
         .sheet(item: $editing) { item in
             MobileConsoleMessageEditor(current: item.text, receipt: item.receipt, agent: chat.agentName) { text in

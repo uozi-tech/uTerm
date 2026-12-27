@@ -317,8 +317,9 @@ private struct ConsoleTranscript: View {
     var body: some View {
         content
         .onChange(of: jumpsTo) { _, request in
-            guard let request, let item = hub.items.last(where: { $0.permission?.requestID == request }) else { return }
+            guard let request else { return }
             jumpsTo = nil
+            guard let item = hub.items.last(where: { $0.permission?.requestID == request }) else { return }
             feed.jump(toCard: item.id) { (chatControl ?? control).reveal(itemID: $0) }
         }
         // 消息里的网址、文件路径都能点（`MarkdownAutolink` 写成链接）：路径按控制台的目录解析，交给本机打开（`ConsoleLinkOpener`）。

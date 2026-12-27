@@ -50,6 +50,18 @@ final class AgentdSessionTests: XCTestCase {
 
     // MARK: 一轮
 
+    /// 新版本加的事件：不影响会话，但记得住出现过哪几种（只留一条日志）。
+    func testUnknownEventsAreRemembered() async {
+        let host = makeHost()
+        let session = host.makeSession(tool: .claude, directory: "/tmp")
+        await startTurn(session)
+        agentd.send("quota.updated", data: ["left": 1])
+        agentd.send("quota.updated", data: ["left": 0])
+        finish("completed", parts: [FakeAgentd.text("好")])
+        await waitFor("这一轮结束") { session.phase == .idle }
+        XCTAssertEqual(host.unknownEvents, ["quota.updated"])
+    }
+
     func testNewSessionStreamsAndFinishes() async {
         let host = makeHost()
         let session = host.makeSession(tool: .claude, directory: "/tmp")
@@ -402,11 +414,18 @@ final class AgentdSessionTests: XCTestCase {
         XCTAssertEqual(AgentProcessText.overview(runs), "2 个子代理：1 个运行中，1 个等你审批")
         XCTAssertEqual(texts(session).first { $0.contains("Read") }.map { _ in 1 }, 1, "做完的在上面")
         XCTAssertEqual(feed.backgroundRuns, [], "一轮没结束：不出常驻条")
+        // 给手机看的那一份：等的是哪张卡用请求的编号认。
+        let sent = try JSONDecoder().decode([RemoteConsoleInfo.Run].self, from: JSONEncoder().encode(runs.map(RemoteConsoleInfo.Run.init)))
+        XCTAssertEqual(sent.map(\.approval), [nil, "q"])
+        XCTAssertEqual(sent.map(\.agentRun.status), [.running, .waiting])
+        XCTAssertEqual(sent.map { AgentProcessText.state($0.agentRun) }, runs.map(AgentProcessText.state))
+        XCTAssertNil(ConsoleRemote.runs(of: session), "一轮没结束：手机上也不出")
 
         session.answer("q", allow: true)
         finish("completed", parts: [read] + calls + [FakeAgentd.text("都派出去了", id: "t")])
         await waitFor("结束") { session.phase == .idle }
         XCTAssertEqual(feed.backgroundRuns.map(\.id), ["a", "b"])
+        XCTAssertEqual(ConsoleRemote.runs(of: session)?.map(\.id), ["a", "b"])
         agentd.send("background.updated", data: ["tasks": [agent("a", "completed", ["completedAt": "2026-12-27T03:01:42Z"])]])
         await waitFor("一个做完") { feed.backgroundRuns.map(\.id) == ["b"] }
         XCTAssertEqual(session.background.first?.duration, 102)

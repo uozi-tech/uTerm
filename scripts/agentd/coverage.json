@@ -1,0 +1,443 @@
+{
+  "types": {
+    "ApprovalRequest": {
+      "in": ["AgentdWire.swift"],
+      "wired": ["kind", "method", "params"],
+      "skip": {
+        "id": "用 approvalId"
+      }
+    },
+    "BackgroundStep": {
+      "in": ["AgentdTranscript.swift"],
+      "wired": ["completedAt", "description", "error", "id", "name", "startedAt", "status", "target"]
+    },
+    "BackgroundTask": {
+      "in": ["AgentdTranscript.swift"],
+      "wired": ["agentName", "completedAt", "description", "failedSteps", "id", "kind", "prompt", "startedAt", "status", "step", "steps", "stopped", "summary", "toolCallId"],
+      "todo": {
+        "parentId": "子代理再派出的子代理看不出是谁派的",
+        "totalTokens": "看不到一个子代理用了多少 token",
+        "toolUses": "步骤只留最近的，看不到一共做了几步"
+      },
+      "skip": {
+        "background": "在不在后台跑，画法一样",
+        "durationMs": "用 startedAt 和 completedAt 算"
+      }
+    },
+    "BotMCPServerConfig": {
+      "skip": "会话不加外部 MCP 服务器（sessionParams.mcpServers）"
+    },
+    "ContextWindowUsage": {
+      "skip": "跟着 transcript.tokenUsage 一起接"
+    },
+    "FileChange": {
+      "in": ["AgentdTranscript.swift"],
+      "wired": ["diff", "path"],
+      "todo": {
+        "oldPath": "改名的文件看不到原来的名字",
+        "additions": "增删行数",
+        "deletions": "增删行数",
+        "kind": "新建、删除、改名没有区分"
+      },
+      "skip": {
+        "diffOmitted": "agentd 总是给全文",
+        "diffBytes": "同 diffOmitted",
+        "fragment": "按普通 diff 画"
+      }
+    },
+    "MessagePart": {
+      "in": ["AgentdTranscript.swift"],
+      "wired": ["id", "text", "toolCall", "type"]
+    },
+    "Model": {
+      "in": ["AgentdWire.swift"],
+      "wired": ["id", "isDefault", "name", "reasoningLevels"],
+      "todo": {
+        "description": "选模型时没有说明",
+        "serviceTiers": "Codex 的快速档，agentd 也还不收"
+      },
+      "skip": {
+        "contextWindow": "用量里另有",
+        "resolvedModel": "列表里显示名称就够",
+        "minCliVersion": "版本不够时编码工具自己会报错"
+      }
+    },
+    "ModelOption": {
+      "in": ["AgentdWire.swift"],
+      "wired": ["id"],
+      "todo": {
+        "name": "推理强度显示的是编号",
+        "description": "同 name"
+      }
+    },
+    "TokenUsage": {
+      "skip": "跟着 transcript.tokenUsage 一起接"
+    },
+    "ToolCall": {
+      "in": ["AgentdTranscript.swift"],
+      "wired": ["category", "command", "completedAt", "exitCode", "fileChanges", "id", "input", "itemType", "name", "output", "outputIndicatesFailure", "parentId", "plan", "startedAt", "status", "subagent", "visibility"],
+      "todo": {
+        "search": "搜索命中的文件和行",
+        "read": "读了哪几行",
+        "locations": "涉及的文件位置，点开跳转",
+        "presentation": "MCP 工具显示内部名称，没有标题和来源",
+        "skill": "用了哪个技能",
+        "image": "看了哪张图片",
+        "cwd": "命令在哪个目录跑"
+      },
+      "skip": {
+        "kind": "画法按工具名、category 和 itemType 分",
+        "mcpApp": "agentd 还不给内容",
+        "outputOmitted": "agentd 总是给全文",
+        "outputBytes": "同 outputOmitted",
+        "outputLines": "同 outputOmitted"
+      }
+    },
+    "ToolFileRead": {
+      "skip": "跟着 ToolCall.read 一起接"
+    },
+    "ToolIcon": {
+      "skip": "跟着 ToolCall.presentation 一起接"
+    },
+    "ToolImageView": {
+      "skip": "跟着 ToolCall.image 一起接"
+    },
+    "ToolLocation": {
+      "skip": "跟着 ToolCall.locations 一起接"
+    },
+    "ToolMCPAppRef": {
+      "skip": "跟着 ToolCall.mcpApp 一起接"
+    },
+    "ToolPlan": {
+      "in": ["AgentdTranscript.swift"],
+      "wired": ["steps"],
+      "skip": {
+        "kind": "画法一样",
+        "markdown": "计划的正文从 output 取，画成正文"
+      }
+    },
+    "ToolPlanStep": {
+      "in": ["AgentdTranscript.swift"],
+      "wired": ["status", "title"],
+      "skip": {
+        "id": "整份一起换",
+        "activeForm": "显示 title"
+      }
+    },
+    "ToolPresentation": {
+      "skip": "跟着 ToolCall.presentation 一起接"
+    },
+    "ToolSearch": {
+      "skip": "跟着 ToolCall.search 一起接"
+    },
+    "ToolSearchResult": {
+      "skip": "跟着 ToolCall.search 一起接"
+    },
+    "ToolSkill": {
+      "skip": "跟着 ToolCall.skill 一起接"
+    },
+    "ToolSource": {
+      "skip": "跟着 ToolCall.presentation 一起接"
+    },
+    "ToolSubagent": {
+      "in": ["AgentdTranscript.swift"],
+      "wired": ["action", "agentName", "background", "description", "prompt", "summary", "taskId", "threadId"],
+      "skip": {
+        "sessionId": "认子代理用 taskId 和 threadId"
+      }
+    },
+    "approval": {
+      "in": ["AgentdWire.swift"],
+      "wired": ["approvalId", "request"]
+    },
+    "approvalDefault": {
+      "in": ["AgentdWire.swift"],
+      "wired": ["approvalMode"],
+      "skip": {
+        "source": "只用结果，不说明来自哪个设置文件"
+      }
+    },
+    "approvalDefaultsParams": {
+      "in": ["AgentdHost.swift"],
+      "wired": ["directory", "provider"]
+    },
+    "approvalGone": {
+      "in": ["AgentdWire.swift"],
+      "wired": ["approvalId", "planMode"]
+    },
+    "approvalParams": {
+      "in": ["AgentdSession.swift"],
+      "wired": ["approvalId", "response", "sessionId"]
+    },
+    "attachment": {
+      "in": ["AgentdAttachments.swift"],
+      "wired": ["attachmentId", "name", "path", "size"]
+    },
+    "attachmentParams": {
+      "in": ["AgentdAttachments.swift"],
+      "wired": ["attachmentId", "data", "name", "offset", "size"]
+    },
+    "autoParams": {
+      "in": ["AgentdSession.swift"],
+      "wired": ["approvalMode", "autoRun", "model", "reasoningEffort", "sessionId", "start"]
+    },
+    "autoState": {
+      "in": ["AgentdAuto.swift"],
+      "wired": ["background", "enabled", "limit", "missed", "nextRunAt", "paused"],
+      "todo": {
+        "turns": "没人说话时已经连着跑了几轮，只在停下时说上限"
+      }
+    },
+    "backgroundUpdate": {
+      "in": ["AgentdWire.swift"],
+      "wired": ["reset", "tasks"]
+    },
+    "failure": {
+      "in": ["AgentdWire.swift"],
+      "wired": ["code", "message", "sshKeychain"]
+    },
+    "hostAnswer": {
+      "in": ["AgentdSession.swift"],
+      "wired": ["callId", "content", "isError", "sessionId"]
+    },
+    "hostCall": {
+      "in": ["AgentdWire.swift"],
+      "wired": ["arguments", "callId", "tool"]
+    },
+    "hostCallGone": {
+      "in": ["AgentdWire.swift"],
+      "wired": ["callId"]
+    },
+    "hostTool": {
+      "in": ["BotTools.swift"],
+      "wired": ["description", "inputSchema", "name"]
+    },
+    "hostTools": {
+      "in": ["BotTools.swift"],
+      "wired": ["instructions", "name", "tools"]
+    },
+    "message": {
+      "in": ["AgentdWire.swift"],
+      "wired": ["data", "protocolVersion", "requestId", "seq", "sessionId", "turnId", "type"],
+      "skip": {
+        "taskId": "任务会话在 task 里另有一份",
+        "parentSessionId": "同上"
+      }
+    },
+    "modelsReply": {
+      "in": ["AgentdWire.swift"],
+      "wired": ["models"]
+    },
+    "queueUpdated": {
+      "in": ["AgentdWire.swift"],
+      "wired": ["queue"]
+    },
+    "queuedReply": {
+      "in": ["AgentdWire.swift"],
+      "wired": [],
+      "skip": {
+        "queued": "排着的以 queue.updated 为准"
+      }
+    },
+    "readyEvent": {
+      "in": ["AgentdWire.swift"],
+      "wired": ["build", "capabilities"]
+    },
+    "sessionOpened": {
+      "in": ["AgentdWire.swift"],
+      "wired": ["nativeSessionId"],
+      "skip": {
+        "resumed": "开会话的一方自己知道是不是续接"
+      }
+    },
+    "sessionParams": {
+      "in": ["AgentdSession.swift", "AgentdWire.swift"],
+      "wired": ["approvalMode", "autoRun", "directory", "dispatch", "hostTools", "instructions", "model", "nativeSessionId", "onlyHostMcpServers", "provider", "tag"],
+      "skip": {
+        "mcpServers": "能在本机起任意进程，不开放",
+        "reasoningEffort": "随 turn.send 给",
+        "planMode": "随 turn.send 给"
+      }
+    },
+    "sessionState": {
+      "in": ["AgentdWire.swift"],
+      "wired": ["approvalMode", "auto", "background", "directory", "earlierTurns", "model", "nativeSessionId", "planMode", "provider", "queue", "reasoningEffort", "sessionId", "tag", "task", "turn"],
+      "skip": {
+        "mcpServers": "uTerm 不给会话加外部 MCP 服务器",
+        "dispatch": "能不能派任务由 App 决定"
+      }
+    },
+    "sessionsReply": {
+      "in": ["AgentdWire.swift"],
+      "wired": ["sessions", "startedSessions"]
+    },
+    "task": {
+      "in": ["AgentdWire.swift"],
+      "wired": ["branch", "createdAt", "directory", "error", "finishedAt", "model", "nativeSessionId", "parentNativeSessionId", "parentProvider", "parentSessionId", "prompt", "provider", "reported", "result", "sessionId", "status", "taskId", "title", "worktree"],
+      "todo": {
+        "access": "任务是只读还是能改"
+      },
+      "skip": {
+        "approvalMode": "任务沿用派活时定的",
+        "repository": "显示 worktree 和分支就够",
+        "baseCommit": "同 repository",
+        "workingDirectory": "有 worktree",
+        "confirmDirectory": "审批卡里已经问过",
+        "pending": "显示 queue.updated 的"
+      }
+    },
+    "transcript": {
+      "in": ["AgentdTranscript.swift"],
+      "wired": ["parts"],
+      "todo": {
+        "diff": "Codex 整轮的文件改动汇总，现在只能逐条展开看",
+        "tokenUsage": "实时会话看不到上下文用量，历史记录里有"
+      }
+    },
+    "turnParams": {
+      "in": ["AgentdSession.swift", "AgentdHost.swift", "AgentdWire.swift"],
+      "wired": ["approvalMode", "attachments", "clearQueue", "messageId", "model", "planMode", "prompt", "queue", "reasoningEffort", "sessionId"]
+    },
+    "turnResult": {
+      "in": ["AgentdWire.swift"],
+      "wired": ["error", "finishedAt", "startedAt", "status", "transcript"],
+      "skip": {
+        "nativeSessionId": "session.opened 已经给过"
+      }
+    },
+    "turnStarted": {
+      "in": ["AgentdWire.swift"],
+      "wired": ["attachments", "origin", "prompt", "startedAt"]
+    },
+    "turnState": {
+      "in": ["AgentdWire.swift"],
+      "wired": ["approvals", "attachments", "error", "finishedAt", "hostCalls", "origin", "prompt", "startedAt", "status", "steered", "transcript", "turnId"]
+    },
+    "userMessage": {
+      "in": ["AgentdAttachments.swift"],
+      "wired": ["afterPart", "attachments", "messageId", "prompt"]
+    }
+  },
+  "events": {
+    "wired": ["approval.expired", "approval.requested", "approval.resolved", "background.updated", "error", "hostTool.expired", "hostTool.requested", "queue.updated", "ready", "session.added", "session.auto", "session.closed", "session.opened", "task.updated", "turn.finished", "turn.started", "turn.steered", "turn.updated"]
+  },
+  "methods": {
+    "wired": ["approval.defaults", "approval.respond", "attachment.add", "daemon.retire", "hostTool.respond", "models.list", "queue.remove", "session.auto", "session.close", "session.get", "session.list", "session.new", "session.resume", "turn.cancel", "turn.send", "turn.steer"]
+  },
+  "capabilities": {
+    "wired": ["antigravity", "antigravityTools", "approvalDefaults", "attachments", "autoRun", "hostTools", "queue", "retire", "turnOptions"],
+    "skip": {
+      "background": "没有这项的旧进程不发事件，界面照常，不用先问"
+    }
+  },
+  "values": {
+    "approvalKind": {
+      "in": ["AgentdWire.swift"],
+      "wired": ["plan_confirmation", "question"],
+      "skip": {
+        "approval": "按缺省处理：允许或拒绝",
+        "tool": "同 approval"
+      }
+    },
+    "approvalMode": {
+      "in": ["AgentdWire.swift"],
+      "wired": ["ai", "ask", "auto", "full-access", "readonly"]
+    },
+    "backgroundKind": {
+      "in": ["AgentdTranscript.swift"],
+      "wired": ["subagent"],
+      "skip": {
+        "command": "不是子代理的都按命令画",
+        "other": "同 command"
+      }
+    },
+    "backgroundStatus": {
+      "in": ["AgentdTranscript.swift"],
+      "wired": ["completed", "failed", "interrupted", "running"]
+    },
+    "errorCode": {
+      "in": ["AgentdWire.swift"],
+      "wired": ["run.provider_not_signed_in"],
+      "todo": {
+        "session.native_session_busy": "会话正被别处使用，直接显示英文原文",
+        "session.native_session_unavailable": "记录已不在，直接显示英文原文"
+      },
+      "skip": {
+        "internal.error": "显示原文",
+        "run.failed": "显示原文",
+        "runtime.provider_auth_failed": "agentd 不做登录",
+        "runtime.provider_auth_timed_out": "agentd 不做登录",
+        "runtime.provider_auth_unavailable": "agentd 不做登录",
+        "runtime.provider_auth_unsupported": "agentd 不做登录"
+      }
+    },
+    "itemType": {
+      "in": ["AgentdTranscript.swift"],
+      "wired": ["notice", "reasoning", "subagent"],
+      "skip": {
+        "command_execution": "画法按工具名和 category 分",
+        "dynamic_tool": "画法按工具名和 category 分",
+        "file_change": "画法按工具名和 category 分",
+        "file_read": "画法按工具名和 category 分",
+        "file_search": "画法按工具名和 category 分",
+        "image_view": "画法按工具名和 category 分",
+        "plan": "画法按工具名和 category 分",
+        "web_search": "画法按工具名和 category 分"
+      }
+    },
+    "origin": {
+      "in": ["AgentdAuto.swift"],
+      "wired": ["background", "continue", "schedule", "tasks"]
+    },
+    "partType": {
+      "in": ["AgentdTranscript.swift"],
+      "wired": ["reasoning", "text"],
+      "skip": {
+        "tool": "按缺省处理"
+      }
+    },
+    "provider": {
+      "in": ["../ClaudeHistory/AgentHistoryTool.swift"],
+      "wired": ["antigravity", "claude", "codex"]
+    },
+    "taskStatus": {
+      "in": ["AgentdWire.swift"],
+      "wired": ["cancelled", "completed", "failed", "interrupted", "queued", "running"]
+    },
+    "toolStatus": {
+      "in": ["AgentdTranscript.swift"],
+      "wired": ["completed", "denied", "failed", "interrupted", "running"],
+      "todo": {
+        "waiting": "在等用户批准，和正在运行看不出区别"
+      },
+      "skip": {
+        "pending": "还没有结果，不算正在运行"
+      }
+    },
+    "turnStatus": {
+      "in": ["AgentdWire.swift"],
+      "wired": ["cancelled", "completed", "failed"],
+      "skip": {
+        "running": "没有结果就是还在跑"
+      }
+    }
+  },
+  "relay": {
+    "methods": {
+      "skip": {
+        "session.auto": "bot 的会话不从这里走",
+        "hostTool.respond": "工具由 Mac 上的 App 实现",
+        "daemon.retire": "只有 Mac 上的 App 能换执行程序"
+      }
+    },
+    "params": {
+      "skip": {
+        "sessionParams.autoRun": "只有 bot 用",
+        "sessionParams.hostTools": "只有 bot 用",
+        "sessionParams.instructions": "只有 bot 用",
+        "sessionParams.onlyHostMcpServers": "只有 bot 用",
+        "sessionParams.tag": "只有 bot 用"
+      }
+    }
+  }
+}

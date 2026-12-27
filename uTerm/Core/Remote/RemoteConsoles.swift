@@ -44,11 +44,25 @@ nonisolated struct RemoteConsoleInfo: Codable, Equatable, Sendable {
     var runsAlone: Bool? = nil
     /// 在等几个后台任务。
     var background: Int? = nil
+    /// 一轮结束了还在后台的，在输入框上面列出来。没有的、旧版 Mac 为 nil。
+    var runs: [Run]? = nil
     /// 哪种编码工具（`AgentHistoryTool` 的原始值）、用什么模型和审批方式，设备上能换（`configure`）。旧版 Mac 不发，设备上就没有菜单。
     var tool: String? = nil
     var options: Options? = nil
     /// 从旧控制台迁来、审批方式和原来不一样时，原来的那种。
     var originalApproval: String? = nil
+
+    /// 一件后台的事（`AgentRun` 里设备用得到的几项）。
+    nonisolated struct Run: Codable, Equatable, Sendable {
+        var id: String
+        var name: String
+        /// 当前步骤，等审批的是等什么。
+        var step: String
+        var isWaiting: Bool
+        var startedAt: Date?
+        /// 等的是哪张权限卡（那条记录里请求的编号）。
+        var approval: String?
+    }
 
     nonisolated struct Options: Codable, Equatable, Sendable {
         /// `AgentdApprovalMode` 的原始值。

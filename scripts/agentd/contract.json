@@ -1,0 +1,592 @@
+{
+  "protocolVersion": 1,
+  "build": 9,
+  "capabilities": [
+    "antigravity",
+    "antigravityTools",
+    "approvalDefaults",
+    "attachments",
+    "autoRun",
+    "background",
+    "hostTools",
+    "queue",
+    "retire",
+    "turnOptions"
+  ],
+  "methods": {
+    "approval.defaults": "approvalDefaultsParams",
+    "approval.respond": "approvalParams",
+    "attachment.add": "attachmentParams",
+    "daemon.retire": "",
+    "hostTool.respond": "hostAnswer",
+    "models.list": "sessionParams",
+    "queue.remove": "turnParams",
+    "session.auto": "autoParams",
+    "session.close": "turnParams",
+    "session.get": "turnParams",
+    "session.list": "",
+    "session.new": "sessionParams",
+    "session.resume": "sessionParams",
+    "turn.cancel": "turnParams",
+    "turn.send": "turnParams",
+    "turn.steer": "turnParams"
+  },
+  "replies": {
+    "approval.defaults": "approvalDefault",
+    "attachment.add": "attachment",
+    "models.list": "modelsReply",
+    "session.get": "sessionState",
+    "session.list": "sessionsReply",
+    "turn.send": "queuedReply"
+  },
+  "events": {
+    "approval.expired": "approvalGone",
+    "approval.requested": "approval",
+    "approval.resolved": "approvalGone",
+    "background.updated": "backgroundUpdate",
+    "error": "failure",
+    "hostTool.expired": "hostCallGone",
+    "hostTool.requested": "hostCall",
+    "queue.updated": "queueUpdated",
+    "ready": "readyEvent",
+    "session.added": "sessionState",
+    "session.auto": "autoState",
+    "session.closed": "",
+    "session.opened": "sessionOpened",
+    "task.updated": "task",
+    "turn.finished": "turnResult",
+    "turn.started": "turnStarted",
+    "turn.steered": "userMessage",
+    "turn.updated": "transcript"
+  },
+  "types": {
+    "ApprovalRequest": {
+      "id": "string",
+      "kind": "string",
+      "method": "string",
+      "params": "json"
+    },
+    "BackgroundStep": {
+      "completedAt": "time",
+      "description": "string",
+      "error": "string",
+      "id": "string",
+      "name": "string",
+      "startedAt": "time",
+      "status": "string",
+      "target": "string"
+    },
+    "BackgroundTask": {
+      "agentName": "string",
+      "background": "bool",
+      "completedAt": "time",
+      "description": "string",
+      "durationMs": "int",
+      "failedSteps": "int",
+      "id": "string",
+      "kind": "string",
+      "parentId": "string",
+      "prompt": "string",
+      "startedAt": "time",
+      "status": "string",
+      "step": "string",
+      "steps": "[]BackgroundStep",
+      "stopped": "bool",
+      "summary": "string",
+      "toolCallId": "string",
+      "toolUses": "int",
+      "totalTokens": "int"
+    },
+    "BotMCPServerConfig": {
+      "args": "[]string",
+      "command": "string",
+      "env": "map of string",
+      "headers": "map of string",
+      "name": "string",
+      "transport": "string",
+      "url": "string"
+    },
+    "ContextWindowUsage": {
+      "autoCompactTokens": "int",
+      "maxTokens": "int",
+      "model": "string",
+      "usedTokens": "int"
+    },
+    "FileChange": {
+      "additions": "int",
+      "deletions": "int",
+      "diff": "string",
+      "diffBytes": "int",
+      "diffOmitted": "bool",
+      "fragment": "bool",
+      "kind": "string",
+      "oldPath": "string",
+      "path": "string"
+    },
+    "MessagePart": {
+      "id": "string",
+      "text": "string",
+      "toolCall": "ToolCall",
+      "type": "string"
+    },
+    "Model": {
+      "contextWindow": "int",
+      "description": "string",
+      "id": "string",
+      "isDefault": "bool",
+      "minCliVersion": "string",
+      "name": "string",
+      "reasoningLevels": "[]ModelOption",
+      "resolvedModel": "string",
+      "serviceTiers": "[]ModelOption"
+    },
+    "ModelOption": {
+      "description": "string",
+      "id": "string",
+      "name": "string"
+    },
+    "TokenUsage": {
+      "cacheCreationInputTokens": "int",
+      "cachedInputTokens": "int",
+      "contextWindow": "ContextWindowUsage",
+      "inputTokens": "int",
+      "model": "string",
+      "outputTokens": "int",
+      "reasoningTokens": "int",
+      "totalTokens": "int"
+    },
+    "ToolCall": {
+      "category": "string",
+      "command": "string",
+      "completedAt": "time",
+      "cwd": "string",
+      "exitCode": "int",
+      "fileChanges": "[]FileChange",
+      "id": "string",
+      "image": "ToolImageView",
+      "input": "json",
+      "itemType": "string",
+      "kind": "string",
+      "locations": "[]ToolLocation",
+      "mcpApp": "ToolMCPAppRef",
+      "name": "string",
+      "output": "string",
+      "outputBytes": "int",
+      "outputIndicatesFailure": "bool",
+      "outputLines": "int",
+      "outputOmitted": "bool",
+      "parentId": "string",
+      "plan": "ToolPlan",
+      "presentation": "ToolPresentation",
+      "read": "ToolFileRead",
+      "search": "ToolSearch",
+      "skill": "ToolSkill",
+      "startedAt": "time",
+      "status": "string",
+      "subagent": "ToolSubagent",
+      "visibility": "string"
+    },
+    "ToolFileRead": {
+      "endLine": "int",
+      "path": "string",
+      "startLine": "int"
+    },
+    "ToolIcon": {
+      "appId": "string",
+      "displayName": "string",
+      "faviconUrl": "string",
+      "faviconUrlDark": "string",
+      "kind": "string",
+      "logoUrl": "string",
+      "logoUrlDark": "string",
+      "pageUrl": "string"
+    },
+    "ToolImageView": {
+      "path": "string",
+      "preview": "string"
+    },
+    "ToolLocation": {
+      "line": "int",
+      "path": "string"
+    },
+    "ToolMCPAppRef": {
+      "prefersBorder": "bool",
+      "resourceUri": "string",
+      "server": "string",
+      "snapshotId": "string",
+      "tool": "string"
+    },
+    "ToolPlan": {
+      "kind": "string",
+      "markdown": "string",
+      "steps": "[]ToolPlanStep"
+    },
+    "ToolPlanStep": {
+      "activeForm": "string",
+      "id": "string",
+      "status": "string",
+      "title": "string"
+    },
+    "ToolPresentation": {
+      "icon": "ToolIcon",
+      "source": "ToolSource",
+      "subtitle": "string",
+      "surface": "string",
+      "title": "string"
+    },
+    "ToolSearch": {
+      "directory": "string",
+      "pattern": "string",
+      "query": "string",
+      "results": "[]ToolSearchResult"
+    },
+    "ToolSearchResult": {
+      "column": "int",
+      "line": "int",
+      "path": "string",
+      "snippet": "string",
+      "title": "string",
+      "url": "string"
+    },
+    "ToolSkill": {
+      "args": "string",
+      "name": "string"
+    },
+    "ToolSource": {
+      "icon": "ToolIcon",
+      "key": "string",
+      "kind": "string",
+      "name": "string"
+    },
+    "ToolSubagent": {
+      "action": "string",
+      "agentName": "string",
+      "background": "bool",
+      "description": "string",
+      "prompt": "string",
+      "sessionId": "string",
+      "summary": "string",
+      "taskId": "string",
+      "threadId": "string"
+    },
+    "approval": {
+      "approvalId": "string",
+      "request": "ApprovalRequest"
+    },
+    "approvalDefault": {
+      "approvalMode": "string",
+      "source": "string"
+    },
+    "approvalDefaultsParams": {
+      "directory": "string",
+      "provider": "string"
+    },
+    "approvalGone": {
+      "approvalId": "string",
+      "planMode": "bool"
+    },
+    "approvalParams": {
+      "approvalId": "string",
+      "response": "json",
+      "sessionId": "string"
+    },
+    "attachment": {
+      "attachmentId": "string",
+      "name": "string",
+      "path": "string",
+      "size": "int"
+    },
+    "attachmentParams": {
+      "attachmentId": "string",
+      "data": "base64",
+      "name": "string",
+      "offset": "int",
+      "size": "int"
+    },
+    "autoParams": {
+      "approvalMode": "string",
+      "autoRun": "bool",
+      "model": "string",
+      "reasoningEffort": "string",
+      "sessionId": "string",
+      "start": "bool"
+    },
+    "autoState": {
+      "background": "int",
+      "enabled": "bool",
+      "limit": "int",
+      "missed": "[]time",
+      "nextRunAt": "time",
+      "paused": "bool",
+      "turns": "int"
+    },
+    "backgroundUpdate": {
+      "reset": "bool",
+      "tasks": "[]BackgroundTask"
+    },
+    "failure": {
+      "code": "string",
+      "message": "string",
+      "sshKeychain": "bool"
+    },
+    "hostAnswer": {
+      "callId": "string",
+      "content": "string",
+      "isError": "bool",
+      "sessionId": "string"
+    },
+    "hostCall": {
+      "arguments": "json",
+      "callId": "string",
+      "tool": "string"
+    },
+    "hostCallGone": {
+      "callId": "string"
+    },
+    "hostTool": {
+      "description": "string",
+      "inputSchema": "json",
+      "name": "string"
+    },
+    "hostTools": {
+      "instructions": "string",
+      "name": "string",
+      "tools": "[]hostTool"
+    },
+    "message": {
+      "data": "json",
+      "parentSessionId": "string",
+      "protocolVersion": "int",
+      "requestId": "string",
+      "seq": "uint",
+      "sessionId": "string",
+      "taskId": "string",
+      "turnId": "string",
+      "type": "string"
+    },
+    "modelsReply": {
+      "models": "[]Model"
+    },
+    "queueUpdated": {
+      "queue": "[]userMessage"
+    },
+    "queuedReply": {
+      "queued": "bool"
+    },
+    "readyEvent": {
+      "build": "int",
+      "capabilities": "[]string"
+    },
+    "sessionOpened": {
+      "nativeSessionId": "string",
+      "resumed": "bool"
+    },
+    "sessionParams": {
+      "approvalMode": "string",
+      "autoRun": "bool",
+      "directory": "string",
+      "dispatch": "bool",
+      "hostTools": "hostTools",
+      "instructions": "string",
+      "mcpServers": "[]BotMCPServerConfig",
+      "model": "string",
+      "nativeSessionId": "string",
+      "onlyHostMcpServers": "bool",
+      "planMode": "bool",
+      "provider": "string",
+      "reasoningEffort": "string",
+      "tag": "string"
+    },
+    "sessionState": {
+      "approvalMode": "string",
+      "auto": "autoState",
+      "background": "[]BackgroundTask",
+      "directory": "string",
+      "dispatch": "bool",
+      "earlierTurns": "[]turnState",
+      "mcpServers": "[]string",
+      "model": "string",
+      "nativeSessionId": "string",
+      "planMode": "bool",
+      "provider": "string",
+      "queue": "[]userMessage",
+      "reasoningEffort": "string",
+      "sessionId": "string",
+      "tag": "string",
+      "task": "task",
+      "turn": "turnState"
+    },
+    "sessionsReply": {
+      "sessions": "[]sessionState",
+      "startedSessions": "[]string"
+    },
+    "task": {
+      "access": "string",
+      "approvalMode": "string",
+      "baseCommit": "string",
+      "branch": "string",
+      "confirmDirectory": "bool",
+      "createdAt": "time",
+      "directory": "string",
+      "error": "string",
+      "finishedAt": "time",
+      "model": "string",
+      "nativeSessionId": "string",
+      "parentNativeSessionId": "string",
+      "parentProvider": "string",
+      "parentSessionId": "string",
+      "pending": "[]string",
+      "prompt": "string",
+      "provider": "string",
+      "reported": "bool",
+      "repository": "string",
+      "result": "string",
+      "sessionId": "string",
+      "status": "string",
+      "taskId": "string",
+      "title": "string",
+      "workingDirectory": "string",
+      "worktree": "string"
+    },
+    "transcript": {
+      "diff": "string",
+      "parts": "[]MessagePart",
+      "tokenUsage": "TokenUsage"
+    },
+    "turnParams": {
+      "approvalMode": "string",
+      "attachments": "[]string",
+      "clearQueue": "bool",
+      "messageId": "string",
+      "model": "string",
+      "planMode": "bool",
+      "prompt": "string",
+      "queue": "bool",
+      "reasoningEffort": "string",
+      "sessionId": "string"
+    },
+    "turnResult": {
+      "error": "failure",
+      "finishedAt": "time",
+      "nativeSessionId": "string",
+      "startedAt": "time",
+      "status": "string",
+      "transcript": "transcript"
+    },
+    "turnStarted": {
+      "attachments": "[]attachment",
+      "origin": "string",
+      "prompt": "string",
+      "startedAt": "time"
+    },
+    "turnState": {
+      "approvals": "[]approval",
+      "attachments": "[]attachment",
+      "error": "failure",
+      "finishedAt": "time",
+      "hostCalls": "[]hostCall",
+      "origin": "string",
+      "prompt": "string",
+      "startedAt": "time",
+      "status": "string",
+      "steered": "[]userMessage",
+      "transcript": "transcript",
+      "turnId": "string"
+    },
+    "userMessage": {
+      "afterPart": "string",
+      "attachments": "[]attachment",
+      "messageId": "string",
+      "prompt": "string"
+    }
+  },
+  "values": {
+    "approvalKind": [
+      "approval",
+      "plan_confirmation",
+      "question",
+      "tool"
+    ],
+    "approvalMode": [
+      "ai",
+      "ask",
+      "auto",
+      "full-access",
+      "readonly"
+    ],
+    "backgroundKind": [
+      "command",
+      "other",
+      "subagent"
+    ],
+    "backgroundStatus": [
+      "completed",
+      "failed",
+      "interrupted",
+      "running"
+    ],
+    "errorCode": [
+      "internal.error",
+      "runtime.provider_auth_failed",
+      "runtime.provider_auth_timed_out",
+      "runtime.provider_auth_unavailable",
+      "runtime.provider_auth_unsupported",
+      "session.native_session_busy",
+      "session.native_session_unavailable",
+      "run.failed",
+      "run.provider_not_signed_in"
+    ],
+    "itemType": [
+      "command_execution",
+      "dynamic_tool",
+      "file_change",
+      "file_read",
+      "file_search",
+      "image_view",
+      "notice",
+      "plan",
+      "reasoning",
+      "subagent",
+      "web_search"
+    ],
+    "origin": [
+      "background",
+      "continue",
+      "schedule",
+      "tasks"
+    ],
+    "partType": [
+      "reasoning",
+      "text",
+      "tool"
+    ],
+    "provider": [
+      "antigravity",
+      "claude",
+      "codex"
+    ],
+    "taskStatus": [
+      "cancelled",
+      "completed",
+      "failed",
+      "interrupted",
+      "queued",
+      "running"
+    ],
+    "toolStatus": [
+      "completed",
+      "denied",
+      "failed",
+      "interrupted",
+      "pending",
+      "running",
+      "waiting"
+    ],
+    "turnStatus": [
+      "cancelled",
+      "completed",
+      "failed",
+      "running"
+    ]
+  }
+}

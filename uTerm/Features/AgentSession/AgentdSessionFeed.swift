@@ -125,12 +125,7 @@ final class AgentdSessionFeed: AgentTranscriptChatFeed {
         return work
     }
 
-    /// 一轮结束了还在后台的：子代理、后台命令、派出的任务。
-    var backgroundRuns: [AgentRun] {
-        guard !session.isBusy else { return [] }
-        return session.background.filter(\.status.isActive).map(session.waiting)
-            + session.tasks.filter { $0.task?.status.isFinished == false }.compactMap(AgentRun.init)
-    }
+    var backgroundRuns: [AgentRun] { session.backgroundRuns }
 
     private static func items(of message: AgentdUserMessage) -> [AgentTranscriptItem] {
         [AgentTranscriptItem(id: message.id, kind: .userText(message.prompt))] + (message.files.isEmpty ? [] : [item(.files(message.id))])
@@ -249,6 +244,12 @@ extension AgentdSession.Turn {
 }
 
 extension AgentdSession {
+    /// 一轮结束了还在后台的：子代理、后台命令、派出的任务。
+    var backgroundRuns: [AgentRun] {
+        guard !isBusy else { return [] }
+        return background.filter(\.status.isActive).map(waiting) + tasks.filter { $0.task?.status.isFinished == false }.compactMap(AgentRun.init)
+    }
+
     /// 子代理停下来等批准了，就写它在等什么。
     fileprivate func waiting(_ run: AgentRun) -> AgentRun {
         guard run.status.isActive, let approval = approvals.first(where: { $0.subagentID == run.id }) else { return run }
@@ -283,5 +284,19 @@ extension AgentRun {
                 step = [shown.label, shown.target].filter { !$0.isEmpty }.joined(separator: " ")
             }
         }
+    }
+}
+
+/// bot 在后台的事经远控给手机看的那一份：只带常驻条上用得到的。
+extension RemoteConsoleInfo.Run {
+    init(_ run: AgentRun) {
+        var approval: String?
+        if case .approval(_, let id)? = run.approvalSlot.flatMap(AgentdSessionFeed.Slot.init(id:)) { approval = id }
+        self.init(id: run.id, name: String(run.name.prefix(200)), step: String(run.step.prefix(200)), isWaiting: run.status == .waiting,
+                  startedAt: run.startedAt, approval: approval)
+    }
+
+    var agentRun: AgentRun {
+        AgentRun(id: id, name: name, status: isWaiting ? .waiting : .running, step: step, startedAt: startedAt, approvalSlot: approval)
     }
 }

@@ -88,7 +88,7 @@ export TEST_RUNNER_UTERM_REPO_ROOT ?= $(WORKTREE_ROOT)
 
 .PHONY: help gallery gallery-diff test-fast test-unit test-probes test-dock test-relay-e2e test-provider-server test-provider-e2e test-weak-network test-network-lab relay-dist test-mobile-fast test-mobile-unit test-mobile-probes list print-version print-build set-version bump-patch bump-minor bump-major \
 	print-version-mobile set-version-mobile bump-patch-mobile bump-minor-mobile bump-major-mobile tag-mobile \
-	engine engine-build check-engine mdcore mdcore-build check-mdcore holder agentd test-holder test-holder-e2e test-rdma-core build offload-build test test-mobile shard-test build-utermctl check-cli check-scripts check-skills check-cloudkit-schema clean install \
+	engine engine-build check-engine mdcore mdcore-build check-mdcore holder agentd test-holder test-holder-e2e test-rdma-core build offload-build test test-mobile shard-test build-utermctl check-cli check-scripts check-agentd check-skills check-cloudkit-schema clean install \
 	sync-strings sync-strings-build check-strings check-translations tag
 
 help::
@@ -127,6 +127,7 @@ help::
 	@printf '%s\n' '  make build-utermctl                    Rebuild scripts/utermctl from scripts/utermctl_src/'
 	@printf '%s\n' '  make check-cli                         Self-test scripts/utermctl and the console bridge (no Xcode, no uTerm)'
 	@printf '%s\n' '  make check-scripts                     Run offline self-tests for build/sync/version/schema scripts'
+	@printf '%s\n' '  make check-agentd                      Fail if anything agentd offers is not registered as wired, todo or skipped'
 	@printf '%s\n' '  make check-skills                      Run the bundled skills / utermctl tests'
 	@printf '%s\n' '  make check-cloudkit-schema             Diff @Model against the deployed CloudKit schema'
 	@printf '%s\n' '  make sync-strings                      Build both targets, merge new strings into Localizable.xcstrings'
@@ -229,7 +230,7 @@ holder:
 
 # Code 会话用的执行程序（build/agentd/）。源码不在本仓库里：设 UTERM_AGENTD_SOURCE=<agent-core 源码目录> 就现编，没变不重编；
 # 没设就核对放好了没有，缺了构建失败（怎么补见 docs/agent-session.md）。
-agentd:
+agentd: check-agentd
 	@UTERM_AGENTD_SOURCE="$(UTERM_AGENTD_SOURCE)" scripts/build-agentd.sh --ensure
 
 # 保持进程自己的测试（单元 + 真 PTY，本机）。
@@ -512,10 +513,15 @@ check-cli:
 	python3 -B scripts/utermctl-selftest.py
 	python3 -B scripts/uterm-console-bridge-selftest.py
 
+# agentd 给的每一项（事件、字段、请求）App 接没接，都要登记在 scripts/agentd/coverage.json。
+check-agentd:
+	python3 -I scripts/check-agentd-coverage.py
+
 # 构建 / 同步 / 版本 / schema 辅助脚本的离线自测（全离线，不依赖 Xcode 工程构建）。
 check-scripts:
 	bash scripts/bump-version.test.sh
 	bash scripts/check-cloudkit-schema.test.sh
+	python3 -B scripts/check-agentd-coverage-selftest.py
 	bash scripts/fetch-ghostty-engine.test.sh
 	bash scripts/fetch-mdcore.test.sh
 	bash scripts/build-ghostty-engine.test.sh

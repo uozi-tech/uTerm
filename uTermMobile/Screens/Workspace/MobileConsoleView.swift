@@ -27,6 +27,9 @@ struct MobileConsoleView: View {
     @Environment(HostKeyChallengeRelay.self) private var relay: HostKeyChallengeRelay?
     @Environment(\.scenePhase) private var scenePhase
     @State private var composerFocused = false
+    @State private var background = AgentProcessState()
+    /// 要跳到的那张权限卡（请求的编号）。
+    @State private var jumpsTo: String?
     /// 这一屏底边的安全区（Home 指示条那一截；弹键盘时是键盘的高度）。输入框按它摆（`MobileConsoleComposerDock`）。
     @State private var bottomSafeArea: CGFloat = 0
 
@@ -59,12 +62,18 @@ struct MobileConsoleView: View {
                 banner(info)
                     .contentShape(Rectangle())
                     .simultaneousGesture(TapGesture().onEnded { composerFocused = false }, isEnabled: composerFocused)
-                MobileConsoleTranscript(chat: chat)
+                MobileConsoleTranscript(chat: chat, jumpsTo: $jumpsTo)
                     .simultaneousGesture(TapGesture().onEnded { composerFocused = false }, isEnabled: composerFocused)
                     .safeAreaInset(edge: .bottom, spacing: 0) {
-                        MobileConsoleComposer(chat: chat, focused: $composerFocused, menus: AnyView(MobileBotTurnMenus(tab: tab, chat: chat, info: info)))
-                            .padding(.horizontal, 10)
-                            .modifier(MobileConsoleComposerDock(bottomSafeArea: bottomSafeArea))
+                        VStack(spacing: 4) {
+                            AgentBackgroundBar(runs: (info.runs ?? []).map(\.agentRun), state: background)
+                                .environment(\.agentRunActions, AgentRunActions(reveal: { jumpsTo = $0 }))
+                                .background(M.surface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                .padding(.horizontal, 10)
+                            MobileConsoleComposer(chat: chat, focused: $composerFocused, menus: AnyView(MobileBotTurnMenus(tab: tab, chat: chat, info: info)))
+                                .padding(.horizontal, 10)
+                                .modifier(MobileConsoleComposerDock(bottomSafeArea: bottomSafeArea))
+                        }
                     }
             } else {
                 AgentHistoryStateView(icon: .warning,
