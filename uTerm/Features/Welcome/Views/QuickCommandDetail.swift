@@ -72,7 +72,7 @@ final class QuickCommandDetail: SettingsSectionView {
         observe({ runs.items }, apply: { log.show($0) })
 
         // MARK: 底部
-        let run = DetailButton("", hint: "↵", fill: UDNSColor.accentInk, onPress: onRun)
+        let run = DetailButton("", hint: "↵", onPress: onRun)
         run.keyEquivalent = "\r"
         observe {
             let isAI = command.aiAssisted, isRunning = runner.isRunning(id)
@@ -81,12 +81,12 @@ final class QuickCommandDetail: SettingsSectionView {
             run.show(title: isRunning ? String(localized: "运行中…") : QuickCommandLogic.runLabel(serverCount: command.serverIDs.count, ai: isAI),
                      symbol: isAI && !isRunning ? "sparkles" : nil, hint: isRunning ? "" : "↵")
         }
-        let edit = UDIconButtonView(systemImage: "pencil", side: 40, accessibilityName: String(localized: "编辑"), onPress: onEdit)
+        let edit = UDIconButtonView(systemImage: "pencil", side: DetailButton.height, accessibilityName: String(localized: "编辑"), onPress: onEdit)
         edit.toolTip = String(localized: "编辑")
-        let remove = UDIconButtonView(systemImage: "trash", side: 40, style: .danger, accessibilityName: String(localized: "删除"), onPress: onDelete)
+        let remove = UDIconButtonView(systemImage: "trash", side: DetailButton.height, style: .danger, accessibilityName: String(localized: "删除"), onPress: onDelete)
         remove.toolTip = String(localized: "删除")
         let bar = NSView()
-        bar.fill(with: UDDialogStack.row([run, BorderedBox(edit, radius: 9), BorderedBox(remove, radius: 9)], spacing: 8), insets: NSEdgeInsets(top: 12, left: 18, bottom: 16, right: 18))
+        bar.fill(with: UDDialogStack.row([run, BorderedBox(edit, radius: 9), BorderedBox(remove, radius: 9)], spacing: DetailButton.spacing), insets: NSEdgeInsets(top: 12, left: 18, bottom: 16, right: 18))
         fill(with: UDDialogStack.group([log, FillView.hairline(), bar], spacing: 0))
     }
 

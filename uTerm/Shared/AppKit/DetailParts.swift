@@ -2,7 +2,8 @@ import AppKit
 import SwiftUI
 import UDesignKit
 
-/// 详情栏底部的动作按钮，铺满所在列。主操作实心加白字、40 高；次操作和页面同底、细边框、38 高。
+/// 详情栏底部的动作按钮，铺满所在列。主操作实心加白字；次操作和页面同底、细边框。都不带阴影，一样高。
+/// 几枚叠在一起用 `stack(_:)`，间距统一。图标一组里要么都有，要么都没有。
 final class DetailButton: HoverRow {
     /// 主操作的底色；nil 是次操作。
     var fill: NSColor? { didSet { colorChanged() } }
@@ -12,6 +13,10 @@ final class DetailButton: HoverRow {
     private let hint: UDLabel
     private let keycap: TintBox
     private let spinner = NSProgressIndicator()
+
+    static let height: CGFloat = 38, spacing: CGFloat = 8
+
+    static func stack(_ rows: [NSView]) -> NSView { UDDialogStack.group(rows, spacing: spacing) }
 
     /// - Parameter hint: 键位提示（「↵」「⌘↵」），只显示；按键由窗口接，或设 `keyEquivalent`。
     init(_ title: String, symbol: String? = nil, hint: String? = nil, fill: NSColor? = nil, onPress: @escaping () -> Void) {
@@ -30,7 +35,7 @@ final class DetailButton: HoverRow {
         row.translatesAutoresizingMaskIntoConstraints = false
         addSubview(row)
         NSLayoutConstraint.activate([
-            heightAnchor.constraint(equalToConstant: fill == nil ? 38 : 40),
+            heightAnchor.constraint(equalToConstant: Self.height),
             row.centerXAnchor.constraint(equalTo: centerXAnchor), row.centerYAnchor.constraint(equalTo: centerYAnchor),
             row.widthAnchor.constraint(lessThanOrEqualTo: widthAnchor, constant: -Self.sideInset * 2),
         ])
@@ -87,42 +92,40 @@ final class DetailButton: HoverRow {
 /// 并排的几枚次操作：每枚的文字都放得进等分的一格时并排，否则上下叠，不截字。
 final class DetailButtonPair: NSView {
     private let buttons: [DetailButton]
-    private var height: NSLayoutConstraint!
+    private var total: NSLayoutConstraint!
 
     init(_ buttons: [DetailButton]) {
         self.buttons = buttons
         super.init(frame: .zero)
         buttons.forEach {
             $0.translatesAutoresizingMaskIntoConstraints = true
-            $0.frame = NSRect(x: 0, y: 0, width: 160, height: Self.rowHeight)
+            $0.frame = NSRect(x: 0, y: 0, width: 160, height: DetailButton.height)
             addSubview($0)
         }
-        height = heightAnchor.constraint(equalToConstant: Self.rowHeight)
-        height.isActive = true
+        total = heightAnchor.constraint(equalToConstant: DetailButton.height)
+        total.isActive = true
         setContentHuggingPriority(.init(1), for: .horizontal)
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
-    private static let rowHeight: CGFloat = 38, columnGap: CGFloat = 8, rowGap: CGFloat = 9
-
     override var isFlipped: Bool { true }
 
     override func layout() {
         super.layout()
         guard bounds.width > 60 else { return }
-        let count = CGFloat(buttons.count), column = (bounds.width - Self.columnGap * (count - 1)) / count
+        let height = DetailButton.height, gap = DetailButton.spacing, count = CGFloat(buttons.count), column = (bounds.width - gap * (count - 1)) / count
         let sideBySide = buttons.allSatisfy { $0.naturalWidth <= column }
         let rightToLeft = userInterfaceLayoutDirection == .rightToLeft
         for (index, button) in buttons.enumerated() {
             let slot = CGFloat(rightToLeft && sideBySide ? buttons.count - 1 - index : index)
             button.frame = sideBySide
-                ? NSRect(x: (column + Self.columnGap) * slot, y: 0, width: column, height: Self.rowHeight)
-                : NSRect(x: 0, y: (Self.rowHeight + Self.rowGap) * slot, width: bounds.width, height: Self.rowHeight)
+                ? NSRect(x: (column + gap) * slot, y: 0, width: column, height: height)
+                : NSRect(x: 0, y: (height + gap) * slot, width: bounds.width, height: height)
         }
-        let total = sideBySide ? Self.rowHeight : Self.rowHeight * count + Self.rowGap * (count - 1)
-        if height.constant != total { height.constant = total }
+        let needed = sideBySide ? height : height * count + gap * (count - 1)
+        if total.constant != needed { total.constant = needed }
     }
 }
 

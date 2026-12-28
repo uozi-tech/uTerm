@@ -125,7 +125,24 @@ final class WelcomeAdaptiveLayoutTests: XCTestCase {
         let wide = try secondary(width: ServerListLayout.detailIdealWidth), narrow = try secondary(width: ServerListLayout.detailMinWidth)
         XCTAssertEqual(wide[0].minY, wide[1].minY, "并排")
         XCTAssertEqual(wide[0].width, wide[1].width, accuracy: 0.5, "等宽")
-        XCTAssertEqual(narrow[1].minY - narrow[0].minY, 38 + 9, accuracy: 0.5, "上下叠")
+        XCTAssertEqual(narrow[1].minY - narrow[0].minY, DetailButton.height + DetailButton.spacing, accuracy: 0.5, "上下叠")
+    }
+
+    /// 主操作和次操作一样高，上下间距也一样；并排和上下叠都算。
+    func testHostDetailActionsShareHeightAndSpacing() throws {
+        let host = makeProfile(group: "阿里")
+        let model = try WelcomeFixture.model(hosts: [host], groups: ["阿里"])
+        for width in [ServerListLayout.detailIdealWidth, ServerListLayout.detailMinWidth] {
+            let panel = HostDetailPanel(profile: host, model: model)
+            _ = WelcomeFixture.mount(panel, size: NSSize(width: width, height: 480 - WelcomeHeader.height), self)
+            let frames = WelcomeFixture.views(DetailButton.self, in: panel).map { $0.convert($0.bounds, to: panel) }
+            XCTAssertEqual(frames.count, 4)
+            for frame in frames { XCTAssertEqual(frame.height, DetailButton.height, accuracy: 0.5) }
+            let rows = Set(frames.map { $0.minY.rounded() }).sorted()
+            for (lower, upper) in zip(rows, rows.dropFirst()) {
+                XCTAssertEqual(upper - lower - DetailButton.height, DetailButton.spacing, accuracy: 1, "\(width) 宽时间距不一")
+            }
+        }
     }
 
     // MARK: - 快捷命令

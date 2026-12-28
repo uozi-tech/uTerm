@@ -462,7 +462,7 @@ private final class RemoteMacDetailPage: SettingsSectionView {
             button(String(localized: "打开 Code"), CodeTabButton.icon) { perform(.code) }, button(String(localized: "浏览文件"), "folder") { perform(.files) },
         ]
         observe { for button in [screen] + open { button.isEnabled = canConnect() } }
-        return UDDialogStack.group([screen, DetailButtonPair(Array(open[..<2])), DetailButtonPair(Array(open[2...]))], spacing: 8)
+        return DetailButton.stack([screen, DetailButtonPair(Array(open[..<2])), DetailButtonPair(Array(open[2...]))])
     }
 
     private func showWindowWall() {

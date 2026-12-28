@@ -75,17 +75,17 @@ final class HostDetailPanel: SettingsSectionView {
     /// 按键由 `WelcomeModel.handleKey` 接，这里只写提示。
     private static func actions(filesOnly: Bool, perform: @escaping (WelcomeModel.HostAction) -> Void) -> NSView {
         if filesOnly {
-            return UDDialogStack.group([
-                DetailButton(String(localized: "在 SFTP 中打开"), symbol: "folder", hint: "↵", fill: NSColor(UD.accent)) { perform(.openSFTP) },
+            return DetailButton.stack([
+                DetailButton(String(localized: "在 SFTP 中打开"), hint: "↵", fill: NSColor(UD.accent)) { perform(.openSFTP) },
                 terminalDisabled(),
-            ], spacing: 9)
+            ])
         }
-        return UDDialogStack.group([
+        return DetailButton.stack([
             DetailButton(String(localized: "在工作区打开"), hint: "↵", fill: NSColor(UD.accent)) { perform(.connect) },
             DetailButtonPair([DetailButton(String(localized: "在终端中打开"), hint: "⌥↵") { perform(.openTerminalWindow) },
                               DetailButton(String(localized: "在 SFTP 中打开"), hint: "⌘↵") { perform(.openSFTP) }]),
-            DetailButton(String(localized: "在 Code 中打开"), symbol: CodeTabButton.icon, hint: "⇧↵") { perform(.openCode) },
-        ], spacing: 9)
+            DetailButton(String(localized: "在 Code 中打开"), hint: "⇧↵") { perform(.openCode) },
+        ])
     }
 
     private static func terminalDisabled() -> NSView {
@@ -94,7 +94,7 @@ final class HostDetailPanel: SettingsSectionView {
             UDLabel(String(localized: "终端会话已禁用"), style: .note, color: UDNSColor.text3, lines: 1, yieldsWidth: true),
             UDLabel(String(localized: "仅文件传输"), style: .note, color: UDNSColor.text3, lines: 1),
         ], spacing: 9)
-        return BorderedBox(row, insets: NSEdgeInsets(top: 0, left: 13, bottom: 0, right: 13), radius: 9).pinned(height: 38)
+        return BorderedBox(row, insets: NSEdgeInsets(top: 0, left: 13, bottom: 0, right: 13), radius: 9).pinned(height: DetailButton.height)
     }
 
     private static func copiedMark() -> NSView {
