@@ -4,7 +4,7 @@ import SwiftUI
 import WebKit
 
 /// 打包签名后的这份 App 自己走一遍原生界面：看得到扩展、起进程、登录、画出来、能输入（scripts/tolo-native-check.sh）。
-/// 只开一扇在桌面底下的窗口，不进 `uTermApp`：不登记后台、不碰用户的数据和正开着的 App。后端由脚本给。
+/// 只开一扇在屏幕外面的窗口，不进 `uTermApp`：不登记后台、不碰用户的数据和正开着的 App。后端由脚本给。
 @MainActor
 enum ToloSelfCheck {
     /// 两行：地址、密钥。
@@ -13,11 +13,9 @@ enum ToloSelfCheck {
     private static let launches = ProcessInfo.processInfo.arguments.contains("--check-tolo-launch")
     static let isAsked = launches || ProcessInfo.processInfo.arguments.contains("--check-tolo") && server?.count == 2
 
+    /// 在所有屏幕外面。放在桌面底下不行：扩展的窗口照样会接住用户在那个位置的点击。
     private final class HiddenWindow: NSWindow {
-        override func order(_ place: NSWindow.OrderingMode, relativeTo other: Int) {
-            super.level = .init(rawValue: Int(CGWindowLevelForKey(.desktopWindow)) - 10)
-            super.order(place, relativeTo: other)
-        }
+        override func constrainFrameRect(_ frame: NSRect, to screen: NSScreen?) -> NSRect { frame }
     }
 
     private final class Delegate: NSObject, NSApplicationDelegate {
@@ -60,7 +58,7 @@ enum ToloSelfCheck {
     }
 
     private static func open(_ host: ToloHost) -> NSWindow {
-        let window = HiddenWindow(contentRect: NSRect(x: 60, y: 60, width: 1180, height: 760), styleMask: [.titled, .resizable], backing: .buffered, defer: false)
+        let window = HiddenWindow(contentRect: NSRect(x: 20000, y: 60, width: 1180, height: 760), styleMask: [.titled, .resizable], backing: .buffered, defer: false)
         window.contentView = NSHostingView(rootView: ToloWindowView(host: host))
         window.orderFront(nil)
         return window
@@ -100,7 +98,7 @@ enum ToloSelfCheck {
         // 换成网页再换回来：同一个扩展还在。
         prefersNative = false
         host.interfaceChosen()
-        host.page.setShown(true) // 桌面底下的窗口算没露出来。
+        host.page.setShown(true) // 屏幕外面的窗口算没露出来。
         await wait("换成网页") { !host.isNative && host.page.isSettled && host.phase == .ready }
         prefersNative = true
         host.interfaceChosen()
