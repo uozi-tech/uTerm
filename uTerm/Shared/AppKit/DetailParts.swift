@@ -82,7 +82,8 @@ final class DetailButton: HoverRow {
         let glow = NSShadow()
         effectiveAppearance.performAsCurrentDrawingAppearance { glow.shadowColor = NSColor(cgColor: fill.cgColor)?.withAlphaComponent(0.45) }
         glow.shadowBlurRadius = 10
-        glow.shadowOffset = NSSize(width: 0, height: -5)
+        // 光往下落。偏移按视图自己的坐标算，按钮是翻转的（y 向下），正数才是往下。
+        glow.shadowOffset = NSSize(width: 0, height: isFlipped ? 5 : -5)
         shadow = glow
     }
 

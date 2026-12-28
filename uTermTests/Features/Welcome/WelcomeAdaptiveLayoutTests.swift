@@ -152,7 +152,10 @@ final class WelcomeAdaptiveLayoutTests: XCTestCase {
         _ = WelcomeFixture.mount(panel, size: NSSize(width: ServerListLayout.detailIdealWidth, height: 480), self)
         let buttons = WelcomeFixture.views(DetailButton.self, in: panel)
         let primary = try XCTUnwrap(buttons.first { $0.fill != nil })
-        XCTAssertNotNil(primary.shadow)
+        let glow = try XCTUnwrap(primary.shadow)
+        // 截图（`cacheDisplay`）会把翻转视图的阴影上下画反，看不出错，这里按坐标核对。
+        let end = primary.convert(NSPoint(x: 0, y: glow.shadowOffset.height), to: nil), start = primary.convert(NSPoint.zero, to: nil)
+        XCTAssertLessThan(end.y, start.y, "柔光要往下落")
         XCTAssertTrue(buttons.filter { $0 !== primary }.allSatisfy { $0.shadow == nil })
         var view: NSView? = primary
         while let current = view, current !== panel {
