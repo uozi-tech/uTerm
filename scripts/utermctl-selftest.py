@@ -6,6 +6,7 @@
 
     python3 scripts/utermctl-selftest.py        # 也是 `make check-cli`
 """
+import argparse
 import array
 import base64
 import hashlib
@@ -2538,6 +2539,35 @@ def exercise_compute_dock_rules(client, root):
         client.send_request = lambda req: {"ok": True, "mac": {"macs": rdma_macs}}
         chosen_rdma = client.discover_compute_mac()
         equal((chosen_rdma or {}).get("id"), "mac-other", "有活跃 RDMA 时仍优先 RDMA 主机")
+
+        # 不参与自动选择的 Mac：再优先也不选；-M 指定照旧；登记里钉着它时改走自动选择
+        policy_path = os.path.join(state_dir, "compute-macs.json")
+        client.save_json_atomic(policy_path, {"autoSelectExclude": [{"id": "MAC-other", "name": "Other"}], "whenOffline": "error"})
+        equal((client.discover_compute_mac() or {}).get("id"), "mac-studio", "排除名单里的 Mac 有活跃 RDMA 也不自动选")
+        equal((client.discover_compute_mac("mac-other") or {}).get("id"), "mac-other", "-M 指定排除名单里的 Mac 照旧可用")
+        ns = argparse.Namespace
+        equal(client.wanted_compute_mac(ns(mac=None), {"macID": "mac-other"}), None, "登记钉着排除名单里的 Mac 时不用它")
+        equal(client.wanted_compute_mac(ns(mac=None), {"macID": "mac-studio"}), "mac-studio", "登记的其他 Mac 照旧")
+        equal(client.wanted_compute_mac(ns(mac="mac-other"), {"macID": "mac-studio"}), "mac-other", "-M 优先于登记")
+        client.send_request = lambda req: {"ok": True, "mac": {"macs": rdma_macs[:1]}}
+        equal(client.discover_compute_mac(), None, "只剩排除名单里的 Mac 在线时一台也不选")
+        ran = os.path.join(root, "ran-locally")
+        for extra in ([], ["--require-remote"]):
+            resp = client.do_offload(client.build_parser().parse_args(
+                ["offload", "--dir", real_ws, "--no-cas"] + extra + ["--", "touch", ran]))
+            check(not resp.get("ok") and resp.get("code") == "connect_failed" and not os.path.exists(ran),
+                  "whenOffline=error 时没有算力 Mac 直接报错、不在本机执行")
+        for broken in ("{", '{"autoSelectExclude": "mac-other"}', '{"autoSelectExclude": [{"name": "Other"}]}', '{"whenOffline": "x"}'):
+            with open(policy_path, "w", encoding="utf-8") as handle:
+                handle.write(broken)
+            try:
+                client.discover_compute_mac()
+                check(False, "名单读不懂时报错：" + broken)
+            except SystemExit:
+                check(True, "名单读不懂时报错")
+        os.remove(policy_path)
+        client.send_request = lambda req: {"ok": True, "mac": {"macs": rdma_macs}}
+        equal((client.discover_compute_mac() or {}).get("id"), "mac-other", "没有名单时照旧")
 
         # workspace init 同步失败时不写入脏登记项
         fail_ws = os.path.join(root, "init-fail-ws")

@@ -2110,6 +2110,16 @@ TRANSLATIONS = {
         "沒有在線的運算 Mac，且指定了 --require-remote：不在本機執行",
         "オンラインのコンピュート用 Mac がなく、--require-remote が指定されているため、この Mac では実行しません",
         "온라인인 연산용 Mac이 없고 --require-remote가 지정되어 이 Mac에서 실행하지 않았습니다"),
+    "没有可用的算力 Mac，按 compute-macs.json 的设置不在本机执行": (
+        "No compute Mac is available, and compute-macs.json says not to run on this Mac instead",
+        "沒有可用的運算 Mac，按 compute-macs.json 的設定不在本機執行",
+        "利用できるコンピュート用 Mac がなく、compute-macs.json の設定によりこの Mac では実行しません",
+        "사용할 수 있는 연산용 Mac이 없으며 compute-macs.json 설정에 따라 이 Mac에서 실행하지 않습니다"),
+    "{path} 读不懂，没有选择算力 Mac。修好它，或用 -M 指定": (
+        "{path} can't be understood, so no compute Mac was chosen. Fix it, or name one with -M",
+        "{path} 讀不懂，沒有選擇運算 Mac。修好它，或用 -M 指定",
+        "{path} を解釈できないため、コンピュート用 Mac を選びませんでした。修正するか、-M で指定してください",
+        "{path}을(를) 해석할 수 없어 연산용 Mac을 선택하지 않았습니다. 고치거나 -M으로 지정하세요"),
     "没有找到 .xcodeproj，请用 --project 指定": (
         "No .xcodeproj found; specify one with --project",
         "沒有找到 .xcodeproj，請用 --project 指定",
@@ -5338,6 +5348,31 @@ def maybe_auto_reconcile_agent_rules(macs):
         pass
 
 
+def compute_mac_policy():
+    """`<状态目录>/compute-macs.json`：哪些 Mac 不参与自动选择，没有算力 Mac 时怎么办。
+
+    `{"autoSelectExclude": [{"id": "…", "name": "…"}], "whenOffline": "error"}`。没有这个文件就照旧。
+    文件在但读不懂时报错，不能当成没有名单：名单里的可能是线上机器，漏掉一次就会把编译跑上去。"""
+    path = os.path.join(uterm_state_dir(), "compute-macs.json")
+    if not os.path.lexists(path):
+        return set(), False
+    policy = load_json_file(path, None)
+    items = policy.get("autoSelectExclude", []) if isinstance(policy, dict) else None
+    ids = [i.get("id") if isinstance(i, dict) else i for i in items] if isinstance(items, list) else [None]
+    offline = policy.get("whenOffline", "local") if isinstance(policy, dict) else None
+    if not all(isinstance(i, str) and i.strip() for i in ids) or offline not in ("local", "error"):
+        fail(_("{path} 读不懂，没有选择算力 Mac。修好它，或用 -M 指定").format(path=path))
+    return {i.strip().lower() for i in ids}, offline == "error"
+
+
+def wanted_compute_mac(args, reg_entry):
+    """用户用 -M 指定的那台；没指定时是工作区登记的那台，除非它不参与自动选择。"""
+    if args.mac:
+        return args.mac
+    pinned = (reg_entry or {}).get("macID")
+    return pinned if pinned and pinned.lower() not in compute_mac_policy()[0] else None
+
+
 def registered_compute_mac_counts():
     counts = {}
     for entry in load_workspace_registry():
@@ -5374,7 +5409,9 @@ def discover_compute_mac(preferred=None, require_rdma=False):
         candidates = exact or ci or (pref if len(pref) == 1 else [])
         chosen = candidates[0] if candidates else None
     else:
-        online = [m for m in macs if m.get("rdmaActive") or m.get("connected") or m.get("onLocalNetwork")]
+        excluded = compute_mac_policy()[0]
+        online = [m for m in macs if (m.get("rdmaActive") or m.get("connected") or m.get("onLocalNetwork"))
+                  and (m.get("id") or "").lower() not in excluded]
         if online:
             reg_counts = registered_compute_mac_counts()
             online.sort(key=lambda m: (
@@ -6816,6 +6853,8 @@ def evaluate_claude_pretool_hook(payload, home_dir=None, discover_mac_fn=None):
             return None
 
     preferred = (reg_entry or {}).get("macID")
+    if preferred and preferred.lower() in compute_mac_policy()[0]:
+        preferred = None
     if discover_mac_fn is not None:
         mac = discover_mac_fn(preferred)
     else:
@@ -6992,7 +7031,7 @@ def _do_workspace_agent_rules(args):
 def _do_workspace_status(args):
     reg_entry, local_dir, remote_dir = resolve_registered_workspace(args.local)
     require_remote_path(local_dir, remote_dir)
-    preferred = args.mac or (reg_entry or {}).get("macID")
+    preferred = wanted_compute_mac(args, reg_entry)
     mac = discover_compute_mac(preferred)
     status = {
         "localPath": local_dir,
@@ -7028,7 +7067,7 @@ def _do_workspace_status(args):
 def _do_workspace_sync(args):
     reg_entry, local_dir, remote_dir = resolve_registered_workspace(args.local)
     require_remote_path(local_dir, remote_dir)
-    preferred = args.mac or (reg_entry or {}).get("macID")
+    preferred = wanted_compute_mac(args, reg_entry)
     excludes = list((reg_entry or {}).get("exclude") or []) + list(args.exclude or [])
     if not args.watch:
         mac = discover_compute_mac(preferred)
@@ -7102,7 +7141,7 @@ def _sync_git_bundle_to_remote(local_dir, mac_id, remote_dir):
 def _do_workspace_spawn_agent(args):
     reg_entry, local_dir, remote_dir = resolve_registered_workspace(args.repo)
     require_remote_path(local_dir, remote_dir)
-    preferred = args.mac or (reg_entry or {}).get("macID")
+    preferred = wanted_compute_mac(args, reg_entry)
     mac = discover_compute_mac(preferred)
     if mac is None:
         fail(_("算力 Mac 不在线，没法在那边建 Agent Worktree"))
@@ -7458,7 +7497,7 @@ def wrap_remote_developer_dir(cmd):
 def do_offload(args):
     cmd = command_string(args)
     reg_entry, local_dir, remote_dir = resolve_registered_workspace(args.dir)
-    preferred = args.mac or (reg_entry or {}).get("macID")
+    preferred = wanted_compute_mac(args, reg_entry)
     mac = discover_compute_mac(preferred, require_rdma=args.require_rdma)
     t0 = time.time()
 
@@ -7466,6 +7505,9 @@ def do_offload(args):
         if args.require_remote:
             return {"id": None, "ok": False, "code": "connect_failed",
                     "message": _("没有在线的算力 Mac，且指定了 --require-remote：不在本机执行")}
+        if compute_mac_policy()[1]:
+            return {"id": None, "ok": False, "code": "connect_failed",
+                    "message": _("没有可用的算力 Mac，按 compute-macs.json 的设置不在本机执行")}
         # 拔线或那台 Mac 不在：命令还没在任何地方跑过，原样在本机执行
         env = dict(os.environ)
         env["TEST_RUNNER_UTERM_REPO_ROOT"] = local_dir
@@ -7654,11 +7696,14 @@ def do_shard_test(args):
     timings = load_json_file(timings_path, {})
     if not isinstance(timings, dict):
         timings = {}
-    preferred = args.mac or (reg_entry or {}).get("macID")
+    preferred = wanted_compute_mac(args, reg_entry)
     mac = discover_compute_mac(preferred)
     if mac is not None:
         require_remote_path(local_dir, remote_dir)
 
+    if mac is None and compute_mac_policy()[1]:
+        return {"id": None, "ok": False, "code": "connect_failed",
+                "message": _("没有可用的算力 Mac，按 compute-macs.json 的设置不在本机执行")}
     if mac is None:
         remote_classes, local_classes = [], list(classes)
         remote_w, local_w = 0.0, sum(float(timings.get(c, 1.0)) for c in classes)

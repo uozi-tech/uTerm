@@ -1976,6 +1976,16 @@ TRANSLATIONS = {
         "沒有在線的運算 Mac，且指定了 --require-remote：不在本機執行",
         "オンラインのコンピュート用 Mac がなく、--require-remote が指定されているため、この Mac では実行しません",
         "온라인인 연산용 Mac이 없고 --require-remote가 지정되어 이 Mac에서 실행하지 않았습니다"),
+    "没有可用的算力 Mac，按 compute-macs.json 的设置不在本机执行": (
+        "No compute Mac is available, and compute-macs.json says not to run on this Mac instead",
+        "沒有可用的運算 Mac，按 compute-macs.json 的設定不在本機執行",
+        "利用できるコンピュート用 Mac がなく、compute-macs.json の設定によりこの Mac では実行しません",
+        "사용할 수 있는 연산용 Mac이 없으며 compute-macs.json 설정에 따라 이 Mac에서 실행하지 않습니다"),
+    "{path} 读不懂，没有选择算力 Mac。修好它，或用 -M 指定": (
+        "{path} can't be understood, so no compute Mac was chosen. Fix it, or name one with -M",
+        "{path} 讀不懂，沒有選擇運算 Mac。修好它，或用 -M 指定",
+        "{path} を解釈できないため、コンピュート用 Mac を選びませんでした。修正するか、-M で指定してください",
+        "{path}을(를) 해석할 수 없어 연산용 Mac을 선택하지 않았습니다. 고치거나 -M으로 지정하세요"),
     "没有找到 .xcodeproj，请用 --project 指定": (
         "No .xcodeproj found; specify one with --project",
         "沒有找到 .xcodeproj，請用 --project 指定",

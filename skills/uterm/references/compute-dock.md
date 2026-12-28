@@ -80,6 +80,16 @@
 "$UTERMCTL" offload --require-rdma -- make build     # 只有雷电 RDMA 连通时才卸载，否则在本机执行
 ```
 
+**不让某些 Mac 参与自动选择**：在 `~/.uterm/compute-macs.json` 里列出来，比如跑着线上服务的机器。
+
+```json
+{"autoSelectExclude": [{"id": "<macs 里的 id>", "name": "prod-01"}], "whenOffline": "error"}
+```
+
+- 名单里的 Mac 再优先也不会被自动选中，工作区登记钉着它时也改走自动选择；用 `-M` 指定时照旧可用，登录与传文件不受影响。
+- `whenOffline` 为 `error` 时，没有可用的算力 Mac 就直接报错（`offload`、`shard-test`），不在本机执行；不写或 `local` 时照旧退回本机。
+- 文件在但读不懂时报错，不会当成没有名单。
+
 - **前置同步有冲突就停下**（`sync_conflict`），命令不会交给那台 Mac，两边文件都不动。
 - **退出码**：那台 Mac 上的命令退出码非 0、被信号终止（`result.exitCode` 为空）或超时，`offload` 都以非 0 退出（`code` 为 `nonzero_exit` / `command_timeout`）。**命令一旦交给那台 Mac，不论成败都不会再在本机重跑**；只有一开始就找不到在线的算力 Mac 时才在本机执行，JSON 里 `offload.mode` 为 `"local"`（在那台 Mac 上执行时为 `"remote"`）。
 - **共享编译缓存**：执行时默认注入 `UTERM_CAS_PATH`、`COMPILATION_CACHE_ENABLE_CACHING=YES`、`COMPILATION_CACHE_CAS_PATH=/Users/Shared/Workspace/.uterm/cas-cache`、`LLVM_CAS_PATH`、`SCCACHE_DIR=…/cas-cache-sccache`（在本机回退执行时默认复用 `~/Library/Developer/Xcode/DerivedData/CompilationCache.noindex`）；对 `xcodebuild` 构建/测试命令还会自动把 CAS、Xcode 27 Prefix Mapping（`/^dd` 与 `/^wt`）和关闭 Index Store 以命令行参数注入；不想注入加 `--no-cas`。
