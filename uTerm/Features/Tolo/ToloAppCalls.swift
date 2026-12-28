@@ -7,6 +7,9 @@ enum ToloAppCall {
     static var openSettings: (() -> Void)?
     static var openWelcome: (() -> Void)?
     static var openShell: (() -> UUID?)?
+    /// 在访达里选中。自检时换掉，不弹到用户屏幕上；下面这条也是，换成假的程序。
+    static var reveal: (URL) -> Void = { NSWorkspace.shared.activateFileViewerSelecting([$0]) }
+    static var prepare: (String) -> String = { $0 }
 
     /// 做成了为 true；不认得的、做不了的为 false。
     static func perform(_ name: String, _ data: Data) -> Bool {
@@ -49,7 +52,7 @@ enum ToloAppCall {
     private static func showLog(_ name: String) -> Bool {
         guard ["connector", "server"].contains(name) else { return false }
         let log = ToloHost.log.deletingLastPathComponent().appending(path: "logs/tolo-\(name == "connector" ? "connect" : "server").log")
-        NSWorkspace.shared.activateFileViewerSelecting([log])
+        reveal(log)
         return true
     }
 
@@ -69,7 +72,7 @@ enum ToloAppCall {
             // 新开的窗口要一会儿才有这个标签。
             for _ in 0..<100 {
                 if let pane = LocalShellWindowRouter.shared.model(containing: id)?.pane(id) {
-                    pane.session.startTrackedRun(command, inSubshell: false)
+                    pane.session.startTrackedRun(prepare(command), inSubshell: false)
                     return
                 }
                 try? await Task.sleep(for: .milliseconds(50))

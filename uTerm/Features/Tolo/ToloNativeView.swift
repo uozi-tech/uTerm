@@ -226,6 +226,17 @@ final class ToloNativeView: NSView {
     struct Inspection { var didType: Bool; var colors: Int; var picture: Data?; var typed: String }
 
     #if DEBUG
+    struct Pressed { var didPress: Bool; var texts: [String]; var buttons: [String] }
+
+    func press(_ label: String?) async -> Pressed? {
+        guard isStarted, let connection else { return nil }
+        return await withCheckedContinuation { continuation in
+            let remote = connection.remoteObjectProxyWithErrorHandler { @Sendable _ in continuation.resume(returning: nil) } as? ToloUIRemote
+            guard let remote else { return continuation.resume(returning: nil) }
+            remote.press(label) { continuation.resume(returning: Pressed(didPress: $0, texts: $1, buttons: $2)) }
+        }
+    }
+
     /// 给自检用。
     func inspect(typing text: String?, sends: Bool = false) async -> Inspection? {
         guard isStarted, let connection else { return nil }

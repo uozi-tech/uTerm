@@ -21,6 +21,8 @@ import Foundation
     /// 自检（`ToloSelfCheck`）：往输入框里打一句，`sends` 时再按回车；`text` 为空只看画面。
     /// 回：打进去没有、几种颜色、画面、输入框里的字。
     func inspect(typing text: String?, sends: Bool, reply: @escaping @Sendable (Bool, Int, Data?, String) -> Void)
+    /// 自检：按界面上叫这个名字的按钮（含弹出的菜单），为空只看。回：按到了没有、看得到的文字、能按的按钮。
+    func press(_ label: String?, reply: @escaping @Sendable (Bool, [String], [String]) -> Void)
     #endif
 }
 
