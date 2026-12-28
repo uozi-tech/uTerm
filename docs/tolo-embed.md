@@ -88,4 +88,5 @@ scripts/tolo-native-check.sh <App>  # 签好名的 App 对着真的后端查登�
 - 定时任务：重启电脑后要先打开 uTerm 才会恢复，登录时不自动运行。
 - 等待换新时，旧后端新起的子程序（例如连接器自带的助手）可能已经是新的一份；正在跑的程序是旧的，界面是新的。
 - SSH 主机：只在带着扩展的构建里，默认用它，见 [`tolo-ssh.md`](tolo-ssh.md)。
+- 登录别处的服务器：见 [`tolo-servers.md`](tolo-servers.md)。关联第三方账号还没做。
 - 手机：方案见 [`tolo-mobile-plan.md`](tolo-mobile-plan.md)，没有写代码。

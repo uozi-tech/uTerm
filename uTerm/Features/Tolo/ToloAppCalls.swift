@@ -13,6 +13,17 @@ enum ToloAppCall {
         let values = (try? JSONSerialization.jsonObject(with: data) as? [String: String]) ?? [:]
         switch name {
         case "openHosts": return showHosts()
+        case "openServers":
+            ToloServerWindowID.open?(.init(server: nil))
+            return true
+        case "openServer":
+            guard let server = server(values["id"]) else { return false }
+            ToloServerWindowID.open?(.init(server: server.id))
+            return true
+        case "signOutServer":
+            guard let server = server(values["id"]) else { return false }
+            Task { await ToloServers.shared.signOut(server.id) }
+            return true
         case "openLog": return showLog(values["name"] ?? "")
         case "openTerminal":
             guard let command = command(for: values["action"] ?? "") else { return false }
@@ -20,6 +31,8 @@ enum ToloAppCall {
         default: return false
         }
     }
+
+    private static func server(_ id: String?) -> ToloServers.Server? { ToloServers.shared.all.first { $0.id.uuidString == id } }
 
     /// 主机上的入口在主机详情里（`ToloHostEntry`），开了才有；没开先去打开它的那一页。
     private static func showHosts() -> Bool {

@@ -255,6 +255,13 @@ final class ToloNativeView: NSView {
     private var remote: ToloUIRemote? { connection?.remoteObjectProxyWithErrorHandler { @Sendable _ in } as? ToloUIRemote } // 出错回调在 XPC 的线程上。
     private var appearanceName: String { effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? "dark" : "light" }
 
+    /// 登录着的服务器有变化时也叫一次。
+    func showServers() {
+        guard isStarted, let remote else { return }
+        let list = ToloServers.shared.all.filter(\.isSignedIn).map { ["id": $0.id.uuidString, "name": $0.name] }
+        remote.showServers((try? JSONEncoder().encode(list)) ?? Data("[]".utf8))
+    }
+
     private func sendPending() {
         guard isStarted, let remote else { return }
         if let session { remote.openSession(session) }
@@ -308,10 +315,11 @@ extension ToloNativeView: @preconcurrency EXHostViewControllerDelegate {
     private func begin(_ start: Start) {
         isStarted = true
         // `hosts`：能把 SSH 主机接进来；`terminal`：能替它开终端。
-        let params = ["app": "uTerm", "hosts": ToloSSHHosts.isOffered ? "on" : "", "terminal": "on", "resume": wasStarted ? "on" : ""]
+        let params = ["app": "uTerm", "hosts": ToloSSHHosts.isOffered ? "on" : "", "terminal": "on", "servers": "on", "resume": wasStarted ? "on" : ""]
         wasStarted = true
         let options: [String: Any] = ["origin": start.origin.absoluteString, "locale": start.locale, "appearance": appearanceName, "params": params]
         remote?.start(options: (try? JSONSerialization.data(withJSONObject: options)) ?? Data())
+        showServers()
         sendPending()
         watch()
     }

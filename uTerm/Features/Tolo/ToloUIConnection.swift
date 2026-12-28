@@ -9,6 +9,8 @@ import Foundation
     func openSession(_ id: String)
     /// 选中包含这个目录的项目，新会话开在那里；没有对应的项目就什么也不做。
     func openDirectory(_ path: String)
+    /// 登录过的服务器（JSON：`[{id, name}]`），头像菜单里列。
+    func showServers(_ list: Data)
     /// 把没发出去的存好；存好了才回。
     func save(reply: @escaping @Sendable () -> Void)
     /// 自己在哪个 App 里（`…/Contents/Extensions/ToloUI.appex`）。标识相同的 App 有两份时，系统可能给来另一份的。
