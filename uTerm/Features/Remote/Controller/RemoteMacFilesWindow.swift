@@ -125,14 +125,14 @@ struct RemoteFilesWindowFrame<Content: View>: View {
     let title: String
     /// 标题右边的一个小标记（只读）。
     var badge: String? = nil
+    /// 内容是别的进程画的（`ToloNativeView`）：卡片的描边放到它下面，见 `ToloCard`。
+    var hostsExtension = false
     @ViewBuilder let content: () -> Content
 
     var body: some View {
         VStack(spacing: 0) {
             titleBar
-            content()
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .udCard()
+            card(content().frame(maxWidth: .infinity, maxHeight: .infinity))
                 .padding(.horizontal, UD.Layout.cardInset)
                 .padding(.bottom, UD.Layout.cardInset)
         }
@@ -142,6 +142,10 @@ struct RemoteFilesWindowFrame<Content: View>: View {
         .background { WindowTitleBinding(title: title) }
         .frame(minWidth: 760, minHeight: 460)
         .disablesInitialAutoFocus()
+    }
+
+    @ViewBuilder private func card(_ content: some View) -> some View {
+        if hostsExtension { content.modifier(ToloCard()) } else { content.udCard() }
     }
 
     private var titleBar: some View {

@@ -117,6 +117,22 @@ final class ToloNativeView: NSView {
         _ = NSApp.mainMenu?.performKeyEquivalent(with: event)
     }
 
+    /// 盖在 `view` 上面的图层：它自己和每一级上层后面画的、碰得到它的都算。鼠标要能进扩展，这里必须是空的（`ToloCard`）。
+    static func layersCovering(_ view: NSView) -> [CALayer] {
+        guard var layer = view.layer else { return [] }
+        var found: [CALayer] = []
+        let target = layer
+        while let parent = layer.superlayer {
+            let siblings = parent.sublayers ?? [], index = siblings.firstIndex { $0 === layer } ?? 0
+            for (i, other) in siblings.enumerated() where other !== layer && !other.isHidden && other.opacity > 0 {
+                let isAbove = other.zPosition > layer.zPosition || other.zPosition == layer.zPosition && i > index
+                if isAbove, !other.convert(other.bounds, to: target).insetBy(dx: 2, dy: 2).intersection(target.bounds.insetBy(dx: 2, dy: 2)).isEmpty { found.append(other) }
+            }
+            layer = parent
+        }
+        return found
+    }
+
     struct Inspection { var didType: Bool; var colors: Int; var picture: Data? }
 
     /// 给自检用。

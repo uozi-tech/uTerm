@@ -90,7 +90,9 @@ nonisolated final class ToloLauncher: @unchecked Sendable {
     }
 
     private var options: [String] {
-        ["--data", directory, "--ports", "\(ports.lowerBound)-\(ports.upperBound)", "--computer", Host.current().localizedName ?? "Mac"]
+        ["--data", directory, "--ports", "\(ports.lowerBound)-\(ports.upperBound)", "--computer", Host.current().localizedName ?? "Mac",
+         // 只是给出「导入 Claude 历史」这一项；导不导、导哪些由用户在 Tolo 里选，原来的文件只读。
+         "--claude-history", "on"]
     }
 
     private func resetLog() -> String {

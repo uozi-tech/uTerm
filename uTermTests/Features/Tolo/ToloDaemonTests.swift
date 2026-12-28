@@ -1,4 +1,5 @@
 import WebKit
+import SwiftUI
 import XCTest
 @testable import uTerm
 
@@ -250,6 +251,31 @@ final class ToloDaemonTests: XCTestCase {
             connection.resume()
             return true
         }
+    }
+
+    /// 扩展的画面上面盖着一层，鼠标就进不去：第一个能用的原生试验包因此点什么都没反应。
+    func testNothingCoversTheExtension() async throws {
+        struct Placed: NSViewRepresentable {
+            let view: NSView
+            func makeNSView(context: Context) -> NSView { view }
+            func updateNSView(_ view: NSView, context: Context) {}
+        }
+        func covering(@ViewBuilder _ frame: (Placed) -> some View) async throws -> Int {
+            let view = NSView()
+            view.wantsLayer = true
+            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 600), styleMask: [.titled], backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            window.contentView = NSHostingView(rootView: frame(Placed(view: view)))
+            window.contentView?.layoutSubtreeIfNeeded()
+            window.displayIfNeeded()
+            try await Task.sleep(for: .milliseconds(200))
+            XCTAssertGreaterThan(view.bounds.width, 100)
+            return ToloNativeView.layersCovering(view).count
+        }
+        let tolo = try await covering { placed in RemoteFilesWindowFrame(title: "Tolo", badge: "原生", hostsExtension: true) { ZStack { Group { placed }.opacity(1); EmptyView() } } }
+        XCTAssertEqual(tolo, 0)
+        let ordinary = try await covering { placed in RemoteFilesWindowFrame(title: "Tolo") { placed } }
+        XCTAssertGreaterThan(ordinary, 0, "普通卡片的描边在上面，检查得出来")
     }
 
     func testTheExtensionIsOnlyThisAppsOwn() {

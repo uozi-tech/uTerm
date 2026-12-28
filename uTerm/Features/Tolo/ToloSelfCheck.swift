@@ -83,6 +83,8 @@ enum ToloSelfCheck {
             exit(1)
         }
         await wait("登录") { host.phase == .ready }
+        let covering = ToloNativeView.layersCovering(host.native)
+        report(covering.isEmpty, "扩展的画面上面没有盖着东西，鼠标进得去 \(covering.map { "\(type(of: $0)) \($0.frame)" })")
         // 输入一句，按回车发出去；到没到后端由脚本看。
         var answer: ToloNativeView.Inspection?
         for _ in 0..<40 {
