@@ -99,8 +99,7 @@ final class RemoteDesktopPrewarmTests: XCTestCase {
         let original = FakeDesktopMac()
         let first = try await startServer(original, defaults: defaults, identity: identity)
         await first.client.connect()
-        let session = RemoteDesktopSession(client: first.client, maxWidth: 2560, maxHeight: 1656, displayTextScale: 1.25,
-                                           maxFrameRate: 120)
+        let session = RemoteDesktopSession(client: first.client, maxWidth: 2560, maxHeight: 1656, maxFrameRate: 120)
         await session.start()
         XCTAssertEqual(session.state, .streaming)
         session.stop()
@@ -117,7 +116,6 @@ final class RemoteDesktopPrewarmTests: XCTestCase {
         XCTAssertTrue(prewarmed, "换了进程也记得这台设备")
         XCTAssertEqual(mac.prewarmedViewerPixels.first?.width, 2560)
         XCTAssertEqual(mac.prewarmedViewerPixels.first?.height, 1656)
-        XCTAssertEqual(mac.preferredTextScales, [1.25], "先设好文字缩放，预建的屏才是开流要的那一种")
         XCTAssertEqual(mac.preferredRefreshRates, [120])
 
         second.server.revoke(RemoteLocalDevice.id())

@@ -104,7 +104,7 @@ extension RemoteHostConnection {
             // 已有活跃流时再开副窗口流，不要重设无头虚拟屏以免扰动现有画面。
             server.rememberDesktopRequest(peerID: peerID, .init(
                 width: request.maxWidth, height: request.maxHeight, pointScale: request.pointScale,
-                textScale: request.displayTextScale, maxFrameRate: request.maxFrameRate))
+                maxFrameRate: request.maxFrameRate))
             environment.setPreferredRefreshRate(request.maxFrameRate)
             await environment.prepareDisplays((request.maxWidth, request.maxHeight), request.pointScale)
         }

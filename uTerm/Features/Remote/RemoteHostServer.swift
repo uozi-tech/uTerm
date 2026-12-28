@@ -503,7 +503,6 @@ final class RemoteHostServer {
             let clock = ContinuousClock()
             let started = clock.now
             // 进程刚起来时这两样是缺省值：不先设好，预建的屏和真正开流要的不是同一种模式，到时还得再换一次。
-            environment.setPreferredTextScale(size.textScale)
             environment.setPreferredRefreshRate(size.maxFrameRate)
             await environment.prewarmDisplays((size.width, size.height), size.pointScale)
             AppLogger.notice("远程桌面：\(name) 连上来，按它上次的 \(size.width)×\(size.height) 预备显示器 "
