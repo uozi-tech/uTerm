@@ -61,6 +61,7 @@ perl -e 'alarm 90; exec @ARGV' "$app/Contents/MacOS/uTerm" --check-terminal >"$s
 launchctl bootout "gui/$(id -u)/$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Contents/Info.plist").terminals.keeper-check" 2>/dev/null || true
 echo "本机终端："; cat "$shells"
 [ $shell_status -eq 0 ] || echo "FAIL 终端没有走完（退出码 $shell_status）"
+pluginkit -r "$app/Contents/Extensions/ToloUI.appex" 2>/dev/null || true
 "$register" -u "$app"
 failed=0
 [ "$before" = "$(others)" ] || { echo "FAIL 别的 App 的界面扩展变了："; echo "之前：$before"; echo "之后：$(others)"; failed=1; }

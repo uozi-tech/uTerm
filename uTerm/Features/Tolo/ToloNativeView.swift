@@ -28,6 +28,8 @@ final class ToloNativeView: NSView {
     var signIn: () async -> String? = { nil }
     /// 强行结束卡住的扩展：系统会接着用还活着的那个，不结束就一直是坏的。
     var end: (Int32) async -> Void = { _ in }
+    /// 找不到自己的扩展时，请系统重新认一遍这份 App。
+    var register: () async -> Void = {}
     /// 起不来，或者反复断开：窗口里说明，等用户点重试。
     var onGiveUp: (String) -> Void = { _ in }
     private(set) var isActive = false
@@ -88,6 +90,7 @@ final class ToloNativeView: NSView {
             for attempt in 0..<6 {
                 guard !Task.isCancelled else { return }
                 if attempt > 0 { try? await Task.sleep(for: .seconds(1)) }
+                if attempt == 2 { await register() }
                 guard let identity = await Self.find() else { continue }
                 guard !Task.isCancelled else { return }
                 opening = nil
