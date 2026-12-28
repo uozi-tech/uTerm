@@ -521,6 +521,7 @@ check-agentd:
 check-scripts:
 	bash scripts/bump-version.test.sh
 	bash scripts/check-cloudkit-schema.test.sh
+	bash scripts/check-cloudkit-link.test.sh
 	python3 -B scripts/check-agentd-coverage-selftest.py
 	bash scripts/fetch-ghostty-engine.test.sh
 	bash scripts/fetch-mdcore.test.sh

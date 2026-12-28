@@ -1601,6 +1601,7 @@
 				85D6BEEC2FBC4E7E00FC90D8 /* Frameworks */,
 				85D6BEED2FBC4E7E00FC90D8 /* Resources */,
 				55535348535441434B000020 /* Embed Frameworks */,
+				1C10D4C1000000000000C10D /* Check CloudKit Link */,
 				CFCFCFCF000000000000F0F1 /* Set Build Number */,
 				CFCFCFCF000000000000F0F5 /* Copy utermctl CLI and Skills */,
 				4D44434F52450000000000B0 /* Copy Markdown Core Licenses */,
@@ -2062,6 +2063,26 @@
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/sh;
 			shellScript = "set -eu\n# 这个包只留自己用到的文案：Xcode 把整份 Localizable.xcstrings 编了进来（18 种语言 7 MB 以上），\n# 这里按本 target 的 .stringsdata 换成子集。说明见 scripts/subset-strings.py。\nif [ \"${STRINGS_FILE_OUTPUT_ENCODING:-}\" = binary ]; then format=--binary; else format=; fi\n/usr/bin/python3 -I \"${SRCROOT}/scripts/subset-strings.py\" \\\n  --catalog \"${SRCROOT}/uTerm/Localizable.xcstrings\" \\\n  --stringsdata-dir \"${OBJECT_FILE_DIR_normal}\" \\\n  --resources \"${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}\" \\\n  --work-dir \"${TARGET_TEMP_DIR}/subset-strings\" $format\n";
+		};
+		1C10D4C1000000000000C10D /* Check CloudKit Link */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+			);
+			inputPaths = (
+				"$(TARGET_BUILD_DIR)/$(EXECUTABLE_PATH)",
+			);
+			name = "Check CloudKit Link";
+			outputFileListPaths = (
+			);
+			outputPaths = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/bash;
+			shellScript = "exec \"$SRCROOT/scripts/check-cloudkit-link.sh\" \"$TARGET_BUILD_DIR/$WRAPPER_NAME\"\n";
 		};
 		CFCFCFCF000000000000F0F1 /* Set Build Number */ = {
 			isa = PBXShellScriptBuildPhase;
@@ -2957,6 +2978,10 @@
 				);
 				LM_SKIP_METADATA_EXTRACTION = YES;
 				MACOSX_DEPLOYMENT_TARGET = 15.0;
+				OTHER_LDFLAGS = (
+					"$(inherited)",
+					"-Wl,-needed_framework,CloudKit",
+				);
 				PRODUCT_BUNDLE_IDENTIFIER = "$(UTERM_BUNDLE_ID)";
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				REGISTER_APP_GROUPS = YES;
@@ -2997,6 +3022,10 @@
 				);
 				LM_SKIP_METADATA_EXTRACTION = YES;
 				MACOSX_DEPLOYMENT_TARGET = 15.0;
+				OTHER_LDFLAGS = (
+					"$(inherited)",
+					"-Wl,-needed_framework,CloudKit",
+				);
 				PRODUCT_BUNDLE_IDENTIFIER = "$(UTERM_BUNDLE_ID)";
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				REGISTER_APP_GROUPS = YES;
