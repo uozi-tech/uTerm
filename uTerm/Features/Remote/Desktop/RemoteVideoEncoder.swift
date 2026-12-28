@@ -123,6 +123,39 @@ nonisolated final class RemoteVideoEncoder: @unchecked Sendable {
                                     value: profile444(tenBit: tenBit)) == noErr
     }
 
+    /// 每个进程第一次用硬件编码器都要现连系统的编码服务，之后再建就快了：M5 Pro 上首次建低延迟会话 180–370 ms、
+    /// 查能力 70–100 ms，第二次起各 1 ms 左右，换尺寸、闲 25 秒都不会重新变慢（2026-12-28 实测）。
+    /// 所以先在后台把开流要用的几样各走一遍，编一小帧就放掉。每个进程只做一次，重复调等的是同一次。
+    /// 返回用了多少毫秒；没编出来（没有硬件编码器）时为 nil。
+    @discardableResult
+    static func prewarm() async -> Int? { await warmed.value }
+
+    private static let warmed = Task.detached(priority: .userInitiated) { () -> Int? in
+        let started = DispatchTime.now().uptimeNanoseconds
+        let encoded = await encodeWarmupFrame()
+        _ = RemoteEncoderCapabilities.hardwareLimits(codec: .hevc, tenBit: true, chroma444: false)
+        _ = supportsHEVC444HardwareEncode(tenBit: true)
+        let millis = Int((DispatchTime.now().uptimeNanoseconds &- started) / 1_000_000)
+        AppLogger.notice("远程桌面：预热硬件编码器 \(encoded ? "完成" : "没成")，\(millis) ms", category: RemoteLog.category)
+        return encoded ? millis : nil
+    }
+
+    private static func encodeWarmupFrame() async -> Bool {
+        let width = 1280, height = 720
+        var buffer: CVPixelBuffer?
+        CVPixelBufferCreate(nil, width, height, kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange,
+                            [kCVPixelBufferIOSurfacePropertiesKey: [:]] as CFDictionary, &buffer)
+        guard let buffer, let encoder = try? RemoteVideoEncoder(codec: .hevc, width: width, height: height, bitrate: 8_000_000,
+                                                                frameRate: 60, tenBit: true, ltr: true) else { return false }
+        let encoded = await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
+            let once = RemoteOnce(continuation)
+            encoder.encode(buffer, presentationNanos: 1, forceKeyframe: true, refine: false) { result in
+                if case .success = result { once.resume(true) } else { once.resume(false) }
+            }
+        }
+        return withExtendedLifetime(encoder) { encoded }
+    }
+
     /// - Parameter tenBit: HEVC Main10 / Main444 10。低延迟模式认它，编码耗时不变，同码率画质高 1.4–2.6 dB（调研 §14）。
     ///   H.264 没有 10-bit 硬编，忽略。
     /// - Parameter chroma444: HEVC 4:4:4 全色度（配合 Full-Range `'xf44'` / `'444f'` 输入表面，保留真正 `chroma_format_idc = 3`）。
