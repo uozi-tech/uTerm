@@ -1,6 +1,6 @@
 import Foundation
 
-/// 盯着 Tolo 里每个会话的状态：等批准、做完、出错。网页可能已经释放，它自己也发不了系统通知，所以都由 uTerm 发。
+/// 盯着 Tolo 里每个会话的状态：等批准、做完、出错。界面在别的进程里，窗口也可能关着，所以都由 uTerm 发。
 @MainActor
 final class ToloAttentionFeed {
     nonisolated struct Event: Equatable, Sendable {
@@ -56,7 +56,7 @@ final class ToloAttentionFeed {
         guard let origin = login.origin else { return false }
         var request = URLRequest(url: origin.appending(path: "/api/state/events"), timeoutInterval: 60) // 每 20 秒有一次心跳。
         request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
-        request.setValue(await login.cookieHeader(), forHTTPHeaderField: "Cookie")
+        request.setValue(login.cookie, forHTTPHeaderField: "Cookie")
         request.httpShouldHandleCookies = false
         guard let (bytes, response) = try? await URLSession.shared.bytes(for: request), (response as? HTTPURLResponse)?.statusCode == 200 else { return false }
         var name = ""

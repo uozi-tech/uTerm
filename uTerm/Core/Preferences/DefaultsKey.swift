@@ -56,8 +56,6 @@ nonisolated enum DefaultsKey {
     static let toloStartsByItself = "toloStartsByItself"
     /// 内嵌的 Tolo 能不能用 SSH 主机（试验，缺省关），和用着的主机在它那里登记成了哪台电脑。只存本机。
     static let toloUsesSSHHosts = "toloUsesSSHHosts"
-    /// 内嵌的 Tolo 用原生界面，不用网页（试验，缺省关）。只存本机。
-    static let toloUsesNativeInterface = "toloUsesNativeInterface"
     static let toloSSHHosts = "toloSSHHosts"
     static let settingsTabSelection = "settingsTabSelection"
     static let trueColorOfferDismissedHosts = "trueColorOfferDismissedHosts"

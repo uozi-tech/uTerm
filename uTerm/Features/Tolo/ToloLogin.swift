@@ -1,13 +1,12 @@
 import Foundation
-import WebKit
 
-/// 让网页登录到本机的 Tolo；它说登录失效时再登一次，不重新加载网页，没发出去的东西都还在。
+/// 登录到本机的 Tolo。界面说登录失效时再登一次，没发出去的东西都还在。cookie 只在内存里。
 @MainActor
-final class ToloLogin: NSObject, WKScriptMessageHandlerWithReply {
+final class ToloLogin {
     nonisolated struct Server: Equatable, Sendable {
         var origin: URL
         var key: String
-        /// 哪一份程序；换新之后网页也要跟着换。
+        /// 哪一份程序。
         var version: String?
 
         init(origin: URL, key: String, version: String? = nil) { (self.origin, self.key, self.version) = (origin, key, version) }
@@ -18,17 +17,15 @@ final class ToloLogin: NSObject, WKScriptMessageHandlerWithReply {
         }
     }
 
-    static let cookieName = "tolo_session"
     private let connect: () async throws -> Server
-    private let cookies: WKHTTPCookieStore
     private(set) var origin: URL?
+    /// `tolo_session=…`
+    private(set) var cookie: String?
     private var ongoing: Task<URL, Error>?
 
-    init(cookies: WKHTTPCookieStore, connect: @escaping () async throws -> Server) {
-        (self.cookies, self.connect) = (cookies, connect)
-    }
+    init(connect: @escaping () async throws -> Server) { self.connect = connect }
 
-    /// 接上（没在跑就拉起来）、换一张一次性的票、再换登录 cookie。密钥和票都不给网页。同时来的几次合成一次。
+    /// 接上（没在跑就拉起来）、换一张一次性的票、再换登录 cookie。密钥和票都不给界面。同时来的几次合成一次。
     @discardableResult
     func signIn() async throws -> URL {
         if let ongoing { return try await ongoing.value }
@@ -51,21 +48,8 @@ final class ToloLogin: NSObject, WKScriptMessageHandlerWithReply {
         guard let response = try await session.data(from: login).1 as? HTTPURLResponse, response.statusCode == 303,
               let cookie = HTTPCookie.cookies(withResponseHeaderFields: response.allHeaderFields as? [String: String] ?? [:], for: server.origin).first
         else { throw URLError(.userAuthenticationRequired) }
-        await cookies.setCookie(cookie)
-        origin = server.origin
+        (origin, self.cookie) = (server.origin, "\(cookie.name)=\(cookie.value)")
         return server.origin
-    }
-
-    func cookieHeader() async -> String? {
-        guard let host = origin?.host() else { return nil }
-        return await cookies.allCookies().first { $0.domain == host && $0.name == Self.cookieName }.map { "\($0.name)=\($0.value)" }
-    }
-
-    func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) async -> (Any?, String?) {
-        // 网页里能预览别的网站，只有 Tolo 自己的页面可以要。
-        let source = message.frameInfo.securityOrigin
-        guard let origin, source.protocol == origin.scheme, source.host == origin.host(), source.port == origin.port ?? 0 else { return (false, nil) }
-        return ((try? await signIn()) != nil, nil)
     }
 }
 

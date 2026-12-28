@@ -5,7 +5,7 @@
 #   scripts/build-tolo.sh --source <tolo 源码目录> --postgres <PostgreSQL 目录>
 #   HOSTS_DIRECTORY=<目录>：再带上 SSH 主机用的 Linux 连接器（tolo 的 tools/embedded-host/build-hosts.sh 编的）
 #
-# 源码目录里要先编好网页（TOLO_WEB_EMBEDDED=1）和 darwin/arm64 的连接器；PostgreSQL 目录由 tolo 的
+# 源码目录里要先编好网页包（TOLO_WEB_EMBEDDED=1，只取其中预览用的部分）和 darwin/arm64 的连接器；PostgreSQL 目录由 tolo 的
 # tools/embedded-host/build-postgres.sh 生成。
 set -euo pipefail
 
@@ -13,4 +13,10 @@ cd "$(dirname "$0")/.."
 [ $# -eq 4 ] && [ "$1" = --source ] && [ "$3" = --postgres ] || { sed -n '2,9p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
 [ -f "$2/tools/embedded-host/build.sh" ] || { echo "build-tolo: $2 里没有 tools/embedded-host/build.sh" >&2; exit 1; }
 sh "$2/tools/embedded-host/build.sh" "$PWD/build/tolo" "$4"
+# 界面是原生的（scripts/build-tolo-ui.sh），网页版的主程序不带。留下的是预览文档、图表、模拟器画面用的几个小网页和
+# 它们的脚本，原生界面里嵌着用。后端要求有 index.html。
+web="$PWD/build/tolo/web"
+rm -rf "$web"/app.*.js "$web"/browser.* "$web"/nsh*.js "$web"/nsh*.wasm "$web"/nsh*.bin "$web"/nsh*.css "$web/icons" "$web/facades" "$web/assets/artwork" "$web/assets/desktop" "$web/manifest.webmanifest"
+for page in document mermaid simulator; do [ -f "$web/native-$page.html" ] || { echo "build-tolo: 少了 native-$page.html" >&2; exit 1; }; done
+echo '<!doctype html><meta charset="utf-8"><title>Tolo</title><p>请在 uTerm 里使用 Tolo。 Open Tolo in uTerm.' > "$web/index.html"
 echo "build/tolo 准备好了（$(du -sh build/tolo | cut -f1)）"

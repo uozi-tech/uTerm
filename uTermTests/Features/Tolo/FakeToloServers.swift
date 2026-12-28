@@ -45,23 +45,19 @@ nonisolated final class TinyHTTPServer: @unchecked Sendable {
     }
 }
 
-/// 只会登录和给一个网页的假后端。
-@MainActor
+/// 只会登录的假后端。
 final class FakeToloServer {
-    private(set) var loads = 0
-    private var server: TinyHTTPServer!
+    private let server: TinyHTTPServer
     var origin: URL { server.origin }
 
-    init(page: String) throws {
-        nonisolated(unsafe) weak var owner: FakeToloServer?
+    init() throws {
         server = try TinyHTTPServer { request in
             if request.path.hasPrefix("/api/auth/local/ticket") { return ("200 OK", #"{"ticket":"t"}"#) }
             if request.path.hasPrefix("/api/auth/local") { return ("303 See Other\r\nLocation: /workspace\r\nSet-Cookie: tolo_session=x; Path=/", "") }
-            guard request.path.hasPrefix("/workspace") else { return ("404 Not Found", "") }
-            Task { @MainActor in owner?.loads += 1 }
-            return ("200 OK\r\nContent-Type: text/html", page)
+            // 接得上，只是没有消息：不会反复重新登录。
+            if request.path.hasPrefix("/api/state/events") { return ("200 OK\r\nContent-Type: text/event-stream", "") }
+            return ("404 Not Found", "")
         }
-        owner = self
     }
 
     func stop() { server.stop() }

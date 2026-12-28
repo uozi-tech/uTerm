@@ -1,7 +1,6 @@
 #if DEBUG
 import AppKit
 import SwiftUI
-import WebKit
 
 /// 打包签名后的这份 App 自己走一遍原生界面：看得到扩展、起进程、登录、画出来、能输入（scripts/tolo-native-check.sh）。
 /// 只开一扇在屏幕外面的窗口，不进 `uTermApp`：不登记后台、不碰用户的数据和正开着的 App。后端由脚本给。
@@ -39,16 +38,16 @@ enum ToloSelfCheck {
             exit(1)
         }
         var live = ToloHost.Environment.live
-        (live.deliver, live.store, live.isNeededElsewhere, live.windowOpened) = ({ _ in }, .nonPersistent(), { false }, {})
+        (live.deliver, live.isNeededElsewhere, live.windowOpened) = ({ _ in }, { false }, {})
         let host = ToloHost(environment: live), window = open(host)
         await wait("App 自己拉起后台，登录", seconds: 70) { host.phase == .ready }
         if case .failed(let reason) = host.phase { print("没有启动：\(reason)") }
         let running = try? await client.toloStatus()
         report(running?.pid != nil && running?.isInstalled == true && running?.isDetached == true, "登记成了后台项目，由系统拉起")
         report(running?.isOutdated == false, "后台和 App 是同一版")
-        await wait("原生界面起来") { host.isNative && host.native.isStarted }
-        for _ in 0..<20 where (await host.native.inspect(typing: nil))?.colors ?? 0 <= 20 { try? await Task.sleep(for: .milliseconds(500)) }
-        report((await host.native.inspect(typing: nil))?.colors ?? 0 > 20, "画面画出来了")
+        await wait("原生界面起来") { host.interface.isStarted }
+        for _ in 0..<20 where (await host.interface.inspect(typing: nil))?.colors ?? 0 <= 20 { try? await Task.sleep(for: .milliseconds(500)) }
+        report((await host.interface.inspect(typing: nil))?.colors ?? 0 > 20, "画面画出来了")
         host.willStop()
         try? await client.stopTolo(uninstalls: true)
         let after = try? await client.toloStatus()
@@ -66,49 +65,38 @@ enum ToloSelfCheck {
 
     private static func check() async {
         guard let server, let origin = URL(string: server[0]) else { exit(2) }
-        report(ToloNativeView.isBundled, "看得到包里的扩展，设置里会有「界面」这一项")
-        report(ToloNativeView.isPreferred, "默认用原生界面")
+        report(ToloHost.isBundled, "看得到包里的后台和扩展，入口都会在")
         var live = ToloHost.Environment.live
-        var prefersNative = true
-        live.prefersNative = { ToloNativeView.isPreferred && prefersNative }
         live.connect = { .init(origin: origin, key: server[1]) }
         (live.presence, live.leave, live.stopBeforeQuit, live.deliver) = ({ .running }, {}, {}, { _ in })
-        (live.store, live.isNeededElsewhere, live.windowOpened) = (.nonPersistent(), { false }, {})
+        (live.isNeededElsewhere, live.windowOpened) = ({ false }, {})
         let host = ToloHost(environment: live), window = open(host)
-        await wait("扩展的进程起来，是这份 App 里的") { host.native.isStarted }
-        guard host.isNative, host.native.isStarted else {
-            print("改用了网页：\(host.nativeProblem ?? "没有原因")")
+        await wait("扩展的进程起来，是这份 App 里的") { host.interface.isStarted }
+        guard host.interface.isStarted else {
+            print("没有起来：\(host.phase)")
             exit(1)
         }
         await wait("登录") { host.phase == .ready }
-        let covering = ToloNativeView.layersCovering(host.native)
+        let covering = ToloNativeView.layersCovering(host.interface)
         report(covering.isEmpty, "扩展的画面上面没有盖着东西，鼠标进得去 \(covering.map { "\(type(of: $0)) \($0.frame)" })")
         // 输入一句，按回车发出去；到没到后端由脚本看。
         var answer: ToloNativeView.Inspection?
         for _ in 0..<40 {
-            answer = await host.native.inspect(typing: "原生界面自检")
+            answer = await host.interface.inspect(typing: "原生界面自检")
             if answer?.didType == true { break }
             try? await Task.sleep(for: .milliseconds(500))
         }
         report(answer?.didType == true, "输入框收下了文字")
         try? await Task.sleep(for: .seconds(3))
-        let shown = await host.native.inspect(typing: nil)
+        let shown = await host.interface.inspect(typing: nil)
         report((shown?.colors ?? 0) > 20, "画面画出来了（\(shown?.colors ?? 0) 种颜色）")
         if let picture = shown?.picture { print("PNG " + picture.base64EncodedString()) }
-        // 换成网页再换回来：同一个扩展还在。
-        prefersNative = false
-        host.interfaceChosen()
-        host.page.setShown(true) // 屏幕外面的窗口算没露出来。
-        await wait("换成网页") { !host.isNative && host.page.isSettled && host.phase == .ready }
-        prefersNative = true
-        host.interfaceChosen()
-        await wait("换回原生") { host.isNative && host.native.isStarted && host.phase == .ready }
         // 脚本看到这一行就强杀扩展。
         print("KILL")
-        await wait("扩展被强杀后 uTerm 还在") { !host.native.isStarted }
-        await wait("扩展自己回来") { host.native.isStarted }
-        report(host.isNative && host.nativeProblem == nil, "一直是原生界面")
-        host.native.close()
+        await wait("扩展被强杀后 uTerm 还在") { !host.interface.isStarted }
+        await wait("扩展自己回来") { host.interface.isStarted }
+        report(host.phase == .ready, "窗口里没有报错")
+        host.interface.close()
         withExtendedLifetime(window) {}
         exit(0)
     }

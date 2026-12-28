@@ -8,12 +8,9 @@ struct ToloWindowView: View {
     let host: ToloHost
 
     var body: some View {
-        RemoteFilesWindowFrame(title: "Tolo", badge: ToloNativeView.isBundled ? host.isNative ? ToloInterface.native : ToloInterface.web : nil, hostsExtension: true) {
+        RemoteFilesWindowFrame(title: "Tolo", hostsExtension: true) {
             ZStack {
-                Group {
-                    if host.isNative { ToloSurface(view: host.native) } else { ToloSurface(view: host.page) }
-                }
-                .opacity(host.phase == .ready ? 1 : 0)
+                ToloSurface(view: host.interface).opacity(host.phase == .ready ? 1 : 0)
                 switch host.phase {
                 case .ready: EmptyView()
                 case .opening: UDIndeterminateBar().frame(width: 140)
@@ -23,7 +20,10 @@ struct ToloWindowView: View {
                     }
                 case .failed(let message):
                     RemoteMacStateView(systemImage: "exclamationmark.triangle", title: String(localized: "Tolo 没有启动"), detail: message) {
-                        UDButton(title: String(localized: "重试")) { host.retry() }
+                        HStack(spacing: 8) {
+                            UDButton(title: String(localized: "重试")) { host.retry() }
+                            UDButton(title: String(localized: "显示日志"), style: .secondary) { NSWorkspace.shared.activateFileViewerSelecting([ToloHost.log]) }
+                        }
                     }
                 }
             }
@@ -50,9 +50,9 @@ struct ToloCard: ViewModifier {
     }
 }
 
-/// 网页或原生界面归 `ToloHost` 所有：应用锁盖上、窗口关了，没写完的都还在。
-private struct ToloSurface<Surface: NSView>: NSViewRepresentable {
-    let view: Surface
+/// 界面归 `ToloHost` 所有：应用锁盖上、窗口关了，没写完的都还在。
+private struct ToloSurface: NSViewRepresentable {
+    let view: NSView
 
     func makeNSView(context: Context) -> NSView {
         let container = NSView()

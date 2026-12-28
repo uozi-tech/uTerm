@@ -16,9 +16,6 @@ final class ToloNativeView: NSView {
     static let isBundled = isBundled(in: Bundle.main.bundleURL)
     /// 不用 `Bundle.url(forResource:…)`：它不认 Resources 以外的目录，带着扩展也说没有。
     static func isBundled(in app: URL) -> Bool { FileManager.default.fileExists(atPath: app.appending(path: "Contents/Extensions/ToloUI.appex/Contents/Info.plist").path) }
-    /// 带着扩展就默认用它，除非用户选了网页。
-    static var isPreferred: Bool { isPreferred(isBundled: isBundled, choice: UserDefaults.standard.object(forKey: DefaultsKey.toloUsesNativeInterface) as? Bool) }
-    static func isPreferred(isBundled: Bool, choice: Bool?) -> Bool { isBundled && choice != false }
     /// 扩展点和扩展自己的标识都从 App 的标识来，换了标识的构建互不相干。
     static let point = (Bundle.main.bundleIdentifier ?? "") + ".tolo-ui"
     /// 一分钟里断了这么多次就不再试。
@@ -26,7 +23,7 @@ final class ToloNativeView: NSView {
 
     /// 登一次，回 cookie。
     var signIn: () async -> String? = { nil }
-    /// 起不来，或者反复断开：换别的界面。
+    /// 起不来，或者反复断开：窗口里说明，等用户点重试。
     var onGiveUp: (String) -> Void = { _ in }
     private(set) var isActive = false
     /// 核对过是这份 App 里的扩展，也叫它开始了。

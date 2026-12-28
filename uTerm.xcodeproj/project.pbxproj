@@ -372,7 +372,6 @@
 				Features/Tolo/ToloHost.swift,
 				Features/Tolo/ToloLogin.swift,
 				Features/Tolo/ToloNativeView.swift,
-				Features/Tolo/ToloPage.swift,
 				Features/Tolo/ToloSelfCheck.swift,
 				Features/Tolo/ToloShortcut.swift,
 				Features/Tolo/ToloUIConnection.swift,

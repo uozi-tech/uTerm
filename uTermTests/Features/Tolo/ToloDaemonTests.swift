@@ -1,4 +1,3 @@
-import WebKit
 import SwiftUI
 import XCTest
 @testable import uTerm
@@ -87,7 +86,7 @@ final class ToloDaemonTests: XCTestCase {
     // MARK: 窗口这一边
 
     private func makeHost(connect: @escaping @MainActor () throws -> ToloLogin.Server, presence: @escaping @MainActor () -> ToloHost.Presence, leave: @escaping @MainActor () -> Void = {}) -> ToloHost {
-        ToloHost(environment: .init(connect: { try connect() }, presence: { presence() }, leave: leave, stopBeforeQuit: {}, deliver: { _ in }, store: .nonPersistent()))
+        ToloHost(environment: .init(connect: { try connect() }, presence: { presence() }, leave: leave, stopBeforeQuit: {}, deliver: { _ in }))
     }
 
     func testAStoppedOneStaysStoppedUntilAsked() async throws {
@@ -95,7 +94,6 @@ final class ToloDaemonTests: XCTestCase {
         let host = makeHost(connect: { connects += 1; throw ToloFailure(what: "x") }, presence: { .wanted })
         host.willStop()
         await host.resume()
-        host.page.setShown(true)
         try await Task.sleep(for: .milliseconds(200))
         XCTAssertEqual(connects, 0, "谁都不再把它拉起来")
         XCTAssertEqual(host.phase, .stopped)
@@ -125,46 +123,22 @@ final class ToloDaemonTests: XCTestCase {
         XCTAssertEqual(ToloHost.Presence(nil, startsByItself: true), .absent)
     }
 
-    /// 后台换新之后，开着的旧网页也换，但不打断正在用它的人。
-    func testThePageFollowsTheServersVersion() async throws {
-        let server = try FakeToloServer(page: "<script>window.toloPage = { release: async () => ({ ready: true }), save: async () => true }</script>")
-        defer { server.stop() }
-        var version = "1", isInUse = true
-        let store = WKWebsiteDataStore.nonPersistent()
-        let host = ToloHost(environment: .init(connect: { .init(origin: server.origin, key: version, version: version) }, presence: { .running }, leave: {}, stopBeforeQuit: {},
-                                               deliver: { _ in }, store: store, isInUse: { _ in isInUse }, refreshDelay: .milliseconds(50)))
-        host.windowOpened()
-        host.page.setShown(true)
-        try await wait("加载") { host.phase == .ready && host.page.web?.isLoading == false && server.loads == 1 }
-        let old = host.page.web
-        version = "2"
-        host.retry()
-        try await Task.sleep(for: .milliseconds(400))
-        XCTAssertTrue(host.page.web === old, "正用着就等他离开")
-        isInUse = false
-        try await wait("换成新的网页") { server.loads == 2 && host.page.web !== old && host.page.web != nil }
-        try await Task.sleep(for: .milliseconds(300))
-        XCTAssertEqual(server.loads, 2, "只换一次")
-    }
-
-    /// 守护程序单独被强制结束，网页还能用：窗口开着就再起一次；还在跑、用户停过的不动。
+    /// 守护程序单独被强制结束，界面还能用：窗口开着就再起一次；还在跑、用户停过的不动。
     func testAKilledSupervisorIsStartedAgain() async throws {
-        let server = try FakeToloServer(page: "<script>window.toloPage = { release: async () => ({ ready: true }), save: async () => true }</script>")
+        let server = try FakeToloServer()
         defer { server.stop() }
         var presence = ToloHost.Presence.running, connects = 0
         let host = ToloHost(environment: .init(connect: { connects += 1; presence = .running; return .init(origin: server.origin, key: "\(connects)") }, presence: { presence }, leave: {},
-                                               stopBeforeQuit: {}, deliver: { _ in }, store: .nonPersistent(), checkInterval: .milliseconds(50)))
+                                               stopBeforeQuit: {}, deliver: { _ in }, checkInterval: .milliseconds(50), show: { _, _ in }))
         host.windowOpened()
-        host.page.setShown(true)
-        try await wait("加载") { host.phase == .ready && server.loads == 1 }
-        let before = connects, web = host.page.web
+        try await wait("登录") { host.phase == .ready }
+        let before = connects
         try await Task.sleep(for: .milliseconds(300))
         XCTAssertEqual(connects, before, "还在跑就不动")
         presence = .absent
         try await wait("再起一次") { connects == before + 1 }
         try await Task.sleep(for: .milliseconds(300))
         XCTAssertEqual(connects, before + 1, "只起一次")
-        XCTAssertTrue(host.page.web === web, "网页不重新加载")
         host.willStop()
         presence = .absent
         try await Task.sleep(for: .milliseconds(300))
@@ -174,37 +148,22 @@ final class ToloDaemonTests: XCTestCase {
 
     // MARK: 原生界面
 
-    /// 测试里没有扩展：选了原生也要能用，改用网页并说明原因；换了设置，开着的窗口马上换。
-    func testNativeInterfaceFallsBackToTheWebPage() async throws {
-        let server = try FakeToloServer(page: "<script>window.toloPage = { release: async () => ({ ready: true }), save: async () => true }</script>")
+    /// 测试里没有扩展：窗口里说明原因，不空着；点重试再找一次。
+    func testAMissingInterfaceIsExplainedAndRetried() async throws {
+        let server = try FakeToloServer()
         defer { server.stop() }
-        var prefersNative = false
-        let host = ToloHost(environment: .init(connect: { .init(origin: server.origin, key: "k") }, presence: { .running }, leave: {}, stopBeforeQuit: {},
-                                               deliver: { _ in }, store: .nonPersistent(), prefersNative: { prefersNative }))
+        let host = ToloHost(environment: .init(connect: { .init(origin: server.origin, key: "k") }, presence: { .running }, leave: {}, stopBeforeQuit: {}, deliver: { _ in }))
+        let isExplained = { if case .failed(let text) = host.phase { !text.isEmpty } else { false } }
         host.windowOpened()
-        XCTAssertFalse(host.isNative)
-        prefersNative = true
-        host.interfaceChosen()
-        XCTAssertTrue(host.isNative, "马上换")
-        prefersNative = false
-        host.interfaceChosen()
-        XCTAssertFalse(host.isNative, "马上换回来")
-        host.windowClosed()
-        prefersNative = true
-        host.interfaceChosen()
-        XCTAssertFalse(host.isNative, "窗口关着，等打开时再定")
-        host.windowOpened()
-        XCTAssertTrue(host.isNative)
-        try await wait("改用网页", seconds: 20) { !host.isNative }
-        XCTAssertNotNil(host.nativeProblem)
-        XCTAssertTrue(prefersNative, "用户的设置不动")
-        host.page.setShown(true)
-        try await wait("网页") { host.phase == .ready && server.loads == 1 }
+        try await wait("说明原因", seconds: 20, until: isExplained)
+        host.retry()
+        XCTAssertEqual(host.phase, .opening)
+        try await wait("还是没有，再说明一次", seconds: 20, until: isExplained)
         host.windowClosed()
     }
 
-    /// 包里带着扩展就一定看得到、默认就用：这里判断错过一次，设置里的那一项一直没出来。
-    func testABundledExtensionIsFoundAndUsed() throws {
+    /// 包里带着扩展就一定看得到：这里判断错过一次，第一个原生试验包因此切不过去。
+    func testABundledExtensionIsFound() throws {
         let app = FileManager.default.temporaryDirectory.appending(path: "\(UUID().uuidString)/测试（空格 和括号）.app"), contents = app.appending(path: "Contents")
         defer { try? FileManager.default.removeItem(at: app.deletingLastPathComponent()) }
         try FileManager.default.createDirectory(at: contents.appending(path: "Resources"), withIntermediateDirectories: true)
@@ -212,11 +171,6 @@ final class ToloDaemonTests: XCTestCase {
         try FileManager.default.createDirectory(at: contents.appending(path: "Extensions/ToloUI.appex/Contents"), withIntermediateDirectories: true)
         try Data().write(to: contents.appending(path: "Extensions/ToloUI.appex/Contents/Info.plist"))
         XCTAssertTrue(ToloNativeView.isBundled(in: app))
-
-        XCTAssertTrue(ToloNativeView.isPreferred(isBundled: true, choice: nil))
-        XCTAssertTrue(ToloNativeView.isPreferred(isBundled: true, choice: true))
-        XCTAssertFalse(ToloNativeView.isPreferred(isBundled: true, choice: false))
-        XCTAssertFalse(ToloNativeView.isPreferred(isBundled: false, choice: true))
 
         XCTAssertTrue(ToloNativeView.isInside(contents.path + "/Extensions/ToloUI.appex", app))
         XCTAssertFalse(ToloNativeView.isInside("/别处/测试（空格 和括号）.app/Contents/Extensions/ToloUI.appex", app))
@@ -272,7 +226,7 @@ final class ToloDaemonTests: XCTestCase {
             XCTAssertGreaterThan(view.bounds.width, 100)
             return ToloNativeView.layersCovering(view).count
         }
-        let tolo = try await covering { placed in RemoteFilesWindowFrame(title: "Tolo", badge: "原生", hostsExtension: true) { ZStack { Group { placed }.opacity(1); EmptyView() } } }
+        let tolo = try await covering { placed in RemoteFilesWindowFrame(title: "Tolo", hostsExtension: true) { ZStack { placed.opacity(1); EmptyView() } } }
         XCTAssertEqual(tolo, 0)
         let ordinary = try await covering { placed in RemoteFilesWindowFrame(title: "Tolo") { placed } }
         XCTAssertGreaterThan(ordinary, 0, "普通卡片的描边在上面，检查得出来")

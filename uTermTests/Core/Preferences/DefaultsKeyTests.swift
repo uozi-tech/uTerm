@@ -39,7 +39,6 @@ final class DefaultsKeyTests: XCTestCase {
         (DefaultsKey.terminalQuitBehavior, "terminalQuitBehavior"),
         (DefaultsKey.toloStartsByItself, "toloStartsByItself"),
         (DefaultsKey.toloUsesSSHHosts, "toloUsesSSHHosts"),
-        (DefaultsKey.toloUsesNativeInterface, "toloUsesNativeInterface"),
         (DefaultsKey.toloSSHHosts, "toloSSHHosts"),
         (DefaultsKey.settingsTabSelection, "settingsTabSelection"),
         (DefaultsKey.trueColorOfferDismissedHosts, "trueColorOfferDismissedHosts"),

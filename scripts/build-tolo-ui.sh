@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # 准备内嵌 Tolo 的原生界面（docs/tolo-native-plan.md），放到 build/tolo-ui/ToloUI.appex。App 构建时有它就放进包里；
-# 没有就只有网页那一种。没有签名，标识是占位的，都由 scripts/embed-tolo-ui.sh 换掉。
+# 没有就没有 Tolo 的入口。没有签名，标识是占位的，都由 scripts/embed-tolo-ui.sh 换掉。
 #
 #   scripts/build-tolo-ui.sh --source <tolo 源码目录>
 #
