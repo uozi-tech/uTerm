@@ -604,6 +604,8 @@ final class RemoteHostServer {
     /// 记在服务端：连接断了也要等到解锁后放回去。
     var pendingWindowRestores: [UInt32: CGRect] = [:]
     var windowRestoreRetry: Task<Void, Never>?
+    /// 同一个窗口的调大小与放回排队做（见类型注释）。
+    @ObservationIgnored let windowMoves = RemoteWindowMoveQueue()
 
     /// 当前这一轮观察链的代次。`start()` 每次挂新链时加一，旧链醒来对不上就自行结束。
     var observationGeneration = 0

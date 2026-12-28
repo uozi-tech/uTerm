@@ -21,6 +21,8 @@ final class RemoteWindowInputTests: XCTestCase {
         /// 看的窗口不在屏幕上（别的桌面、最小化）：窗口表里没有它，只能单独查。
         var hiddenMain: Window?
         var clock: UInt64 = 1_000_000_000
+        /// 目标 App 自己认为键盘该给哪扇窗口。
+        var focused: UInt32?
 
         var hooks: RemoteWindowInputTarget.Hooks {
             RemoteWindowInputTarget.Hooks(
@@ -42,7 +44,8 @@ final class RemoteWindowInputTests: XCTestCase {
                 screens: { [self] in
                     lock.withLock { measured += 1 }
                     return [CGRect(x: 0, y: 0, width: 1512, height: 982)]
-                })
+                },
+                focusedWindow: { [self] _ in focused })
         }
 
         var slept: [UInt64] { lock.withLock { naps } }
@@ -464,6 +467,12 @@ final class RemoteWindowInputTests: XCTestCase {
         XCTAssertNil(RemoteDesktopWindows.obstruction(to: pid, at: point, in: [menu, other, target]))
     }
 
+    func test_own_attached_panel_above_does_not_count_as_a_sibling() {
+        let mainWindow = window(main, CGRect(x: 0, y: 30, width: 1426, height: 1003))
+        let panel = window(86, CGRect(x: 500, y: 700, width: 400, height: 120))
+        XCTAssertFalse(RemoteDesktopWindows.hasSiblingAbove(id: main, in: [panel, mainWindow]), "自己的小面板：开流时不用提窗口")
+    }
+
     func test_sibling_above_means_another_ordinary_window_of_the_same_app_overlaps_it() {
         let target = window(42, CGRect(x: 100, y: 200, width: 800, height: 600))
         let sibling = window(43, CGRect(x: 300, y: 300, width: 800, height: 600))
@@ -564,6 +573,42 @@ final class RemoteWindowInputTests: XCTestCase {
         target.deliverKey(cmdAUp)
         target.deliverKey(cmdADown)
         XCTAssertEqual(recorder.events.map(\.type), [.keyUp, .keyDown])
+    }
+
+    func test_typing_after_a_pause_takes_the_keyboard_back_from_another_window_of_the_same_app() throws {
+        let (target, recorder) = makeTarget(front: true)
+        let mainWindow = window(main, CGRect(x: 100, y: 200, width: 800, height: 600))
+        let sheet = window(71, CGRect(x: 300, y: 300, width: 360, height: 240))
+        recorder.windows = [window(99, CGRect(x: 120, y: 220, width: 800, height: 600)), sheet, mainWindow]
+        let key = try XCTUnwrap(CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: true))
+        target.deliverKey(key)
+        XCTAssertEqual(recorder.events.map(\.type), [.leftMouseDown, .leftMouseUp, .keyDown])
+
+        // Mac 前的人点了同一个 App 的另一扇窗口：前台 App、窗口上下都没变。隔一会儿再打字，要先把键盘拿回来。
+        recorder.focused = 99
+        recorder.clear()
+        recorder.clock += RemoteWindowInputTarget.keyFocusRecheckNanos
+        target.deliverKey(key)
+        XCTAssertEqual(recorder.events.map(\.type), [.leftMouseDown, .leftMouseUp, .keyDown])
+        // 连着打的不问。
+        recorder.clear()
+        target.deliverKey(key)
+        XCTAssertEqual(recorder.events.map(\.type), [.keyDown])
+        // 键盘在它自己的 sheet 上：不能垫点击。
+        recorder.focused = 71
+        recorder.clear()
+        recorder.clock += RemoteWindowInputTarget.keyFocusRecheckNanos
+        target.deliverKey(key)
+        XCTAssertEqual(recorder.events.map(\.type), [.keyDown])
+    }
+
+    func test_typing_into_a_window_on_another_desktop_takes_the_keyboard_from_the_visible_one() throws {
+        let (target, recorder) = makeTarget(front: true)
+        recorder.hiddenMain = window(main, CGRect(x: 100, y: 200, width: 800, height: 600))
+        recorder.windows = [window(99, CGRect(x: 0, y: 30, width: 700, height: 500))]
+        target.deliverKey(try XCTUnwrap(CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: true)))
+        XCTAssertEqual(recorder.events.map(\.type), [.leftMouseDown, .leftMouseUp, .keyDown])
+        XCTAssertEqual(field(recorder.events[0], 51), 42, "垫在看的窗口上")
     }
 
     func test_remote_focused_hover_primes_once_rebases_parked_bounds_and_deactivates_on_blur() {

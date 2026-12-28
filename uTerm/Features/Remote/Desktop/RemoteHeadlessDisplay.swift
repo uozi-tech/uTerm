@@ -849,17 +849,36 @@ enum RemoteWindowStage {
         }.value
     }
 
+    /// 挪上来过、却没真的显示在虚拟屏上的窗口（停在别的桌面上时，系统可能只改坐标、不换桌面）。等它回到看得见的
+    /// 桌面上再试，之前不反复折腾。
+    private static var unstageable: Set<UInt32> = []
+
     /// 把窗口调成 `fit`（点）：屏幕放得下就原地调；放不下就挪到虚拟屏上再调。返回动它之前的位置，没动返回 nil。
-    static func fit(id: UInt32, size fit: CGSize) async -> CGRect? {
+    ///
+    /// `alwaysStages`：屏幕放得下也挪（2026-12-28 user 定）。窗口留在原来的屏上时，只要被别的窗口盖住、或者人切到了
+    /// 别的桌面，macOS 就让它的 App 停止绘制，手机上的画面停在最后一帧，点了像没反应——输入其实已经到了。
+    /// 虚拟屏有自己的桌面，上面没有别的窗口盖它，和坐在 Mac 前的人互不影响。
+    static func fit(id: UInt32, size fit: CGSize, alwaysStages: Bool = false) async -> CGRect? {
         guard let entry = RemoteDesktopWindows.entry(id: id) else { return nil }
+        var alwaysStages = alwaysStages
+        if alwaysStages, unstageable.contains(id) {
+            alwaysStages = RemoteDesktopWindows.onScreenEntries().contains { $0.id == id }
+        }
+        if alwaysStages, !staged.contains(id) {
+            // 够不着的、系统全屏的都挪不动：别白建一块屏。
+            alwaysStages = await Task.detached {
+                RemoteDesktopWindows.isReachable(id: id) && !RemoteDesktopWindows.isNativeFullScreen(id: id)
+            }.value
+        }
         if !(staged.contains(id) && display != nil) {
             let visible = visibleFrame(around: entry.bounds)
-            guard !RemoteHeadlessDisplay.ownsVirtualDisplay, let visible, needsStage(fit: fit, visible: visible.size) else {
+            guard !RemoteHeadlessDisplay.ownsVirtualDisplay, let visible,
+                  alwaysStages || needsStage(fit: fit, visible: visible.size) else {
                 return await fitInPlace(entry, size: fit, visible: visible)
             }
         }
         guard await ensure(for: fit), let area = usableArea() else {
-            AppLogger.notice("远程桌面：屏幕放不下 \(Int(fit.width))×\(Int(fit.height)) 点的窗口，虚拟屏又没建成，只能在原来的屏幕上尽量调",
+            AppLogger.notice("远程桌面：要把 \(Int(fit.width))×\(Int(fit.height)) 点的窗口放上虚拟屏，屏没建成，只能在原来的屏幕上尽量调",
                              category: RemoteLog.category)
             return await fitInPlace(entry, size: fit, visible: visibleFrame(around: entry.bounds))
         }
@@ -879,7 +898,32 @@ enum RemoteWindowStage {
             if !wasStaged, !isOnStage(id: id) { restored(id: id) }
             return nil
         }
+        if !wasStaged, alwaysStages {
+            unstageable.remove(id)
+            guard await isShowing(id: id) else {
+                unstageable.insert(id)
+                AppLogger.notice("远程桌面：窗口挪到虚拟屏上却没显示出来（多半在别的桌面上），放回原处", category: RemoteLog.category)
+                await Task.detached { _ = RemoteDesktopWindows.place(id: id, frame: entry.bounds) }.value
+                restored(id: id)
+                return await fitInPlace(entry, size: fit, visible: visibleFrame(around: entry.bounds))
+            }
+            // 上一扇还没放回去（换着窗口看）：排到它前面，别被它盖住。
+            if staged.count > 1 { await Task.detached { _ = RemoteDesktopWindows.raise(id: id, activates: false) }.value }
+            // 它原来就是 Mac 前那个人正用着的窗口：把键盘让给屏幕上看得见的下一扇，免得他打的字进了看不见的窗口。
+            if RemoteDesktopWindows.appIsFront(id: id) {
+                RemoteDesktopWindows.yieldFocusFromParkedWindow(id: id, pid: entry.pid, excluding: staged)
+            }
+        }
         return entry.bounds
+    }
+
+    /// 挪上来之后等它真的显示出来，最多约 0.4 秒。
+    private static func isShowing(id: UInt32) async -> Bool {
+        for _ in 0..<20 {
+            if isOnStage(id: id), RemoteDesktopWindows.onScreenEntries().contains(where: { $0.id == id }) { return true }
+            try? await Task.sleep(for: .milliseconds(20))
+        }
+        return false
     }
 
     /// 纯规则：窗口此刻算不算在虚拟屏上——中心点落在屏的范围里。
@@ -1086,7 +1130,7 @@ enum RemoteWindowStage {
             waited += 1
         }
         let bounds = CGDisplayBounds(id)
-        AppLogger.notice("远程桌面：屏幕放不下要的窗口，建了 \(wanted.width)×\(wanted.height) 点的虚拟屏，摆在 x=\(Int(bounds.minX))",
+        AppLogger.notice("远程桌面：给窗口模式建了 \(wanted.width)×\(wanted.height) 点的虚拟屏，摆在 x=\(Int(bounds.minX))",
                          category: RemoteLog.category)
         return true
     }
