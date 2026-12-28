@@ -173,7 +173,7 @@ final class ToloDaemonTests: XCTestCase {
 
     // MARK: 原生界面
 
-    /// 测试里没有扩展：选了原生也要能用，改用网页并说明原因；设置只在开窗口时看一次。
+    /// 测试里没有扩展：选了原生也要能用，改用网页并说明原因；换了设置，开着的窗口马上换。
     func testNativeInterfaceFallsBackToTheWebPage() async throws {
         let server = try FakeToloServer(page: "<script>window.toloPage = { release: async () => ({ ready: true }), save: async () => true }</script>")
         defer { server.stop() }
@@ -183,8 +183,15 @@ final class ToloDaemonTests: XCTestCase {
         host.windowOpened()
         XCTAssertFalse(host.isNative)
         prefersNative = true
-        XCTAssertFalse(host.isNative, "开着的窗口不变")
+        host.interfaceChosen()
+        XCTAssertTrue(host.isNative, "马上换")
+        prefersNative = false
+        host.interfaceChosen()
+        XCTAssertFalse(host.isNative, "马上换回来")
         host.windowClosed()
+        prefersNative = true
+        host.interfaceChosen()
+        XCTAssertFalse(host.isNative, "窗口关着，等打开时再定")
         host.windowOpened()
         XCTAssertTrue(host.isNative)
         try await wait("改用网页", seconds: 20) { !host.isNative }
@@ -193,6 +200,56 @@ final class ToloDaemonTests: XCTestCase {
         host.page.setShown(true)
         try await wait("网页") { host.phase == .ready && server.loads == 1 }
         host.windowClosed()
+    }
+
+    /// 包里带着扩展就一定看得到、默认就用：这里判断错过一次，设置里的那一项一直没出来。
+    func testABundledExtensionIsFoundAndUsed() throws {
+        let app = FileManager.default.temporaryDirectory.appending(path: "\(UUID().uuidString)/测试（空格 和括号）.app"), contents = app.appending(path: "Contents")
+        defer { try? FileManager.default.removeItem(at: app.deletingLastPathComponent()) }
+        try FileManager.default.createDirectory(at: contents.appending(path: "Resources"), withIntermediateDirectories: true)
+        XCTAssertFalse(ToloNativeView.isBundled(in: app))
+        try FileManager.default.createDirectory(at: contents.appending(path: "Extensions/ToloUI.appex/Contents"), withIntermediateDirectories: true)
+        try Data().write(to: contents.appending(path: "Extensions/ToloUI.appex/Contents/Info.plist"))
+        XCTAssertTrue(ToloNativeView.isBundled(in: app))
+
+        XCTAssertTrue(ToloNativeView.isPreferred(isBundled: true, choice: nil))
+        XCTAssertTrue(ToloNativeView.isPreferred(isBundled: true, choice: true))
+        XCTAssertFalse(ToloNativeView.isPreferred(isBundled: true, choice: false))
+        XCTAssertFalse(ToloNativeView.isPreferred(isBundled: false, choice: true))
+
+        XCTAssertTrue(ToloNativeView.isInside(contents.path + "/Extensions/ToloUI.appex", app))
+        XCTAssertFalse(ToloNativeView.isInside("/别处/测试（空格 和括号）.app/Contents/Extensions/ToloUI.appex", app))
+    }
+
+    /// 扩展说的话从 XPC 的线程来；归了主线程的话，第一次请求登录就崩溃。
+    func testTheExtensionCanAskFromAnotherThread() async throws {
+        let view = ToloNativeView()
+        view.signIn = { "tolo_session=x" }
+        let listener = NSXPCListener.anonymous(), delegate = Accepting(owner: ToloNativeView.Owner(view: view))
+        listener.delegate = delegate
+        listener.resume()
+        let connection = NSXPCConnection(listenerEndpoint: listener.endpoint)
+        connection.remoteObjectInterface = NSXPCInterface(with: ToloUIOwner.self)
+        connection.resume()
+        defer { connection.invalidate(); listener.invalidate() }
+        let cookie = await withCheckedContinuation { continuation in
+            let owner = connection.remoteObjectProxyWithErrorHandler { _ in continuation.resume(returning: String?.none) } as? ToloUIOwner
+            owner?.pressed("w", modifiers: 0, keyCode: 13)
+            owner?.signIn { continuation.resume(returning: $0) }
+        }
+        XCTAssertEqual(cookie, "tolo_session=x")
+        withExtendedLifetime((view, delegate)) {}
+    }
+
+    private nonisolated final class Accepting: NSObject, NSXPCListenerDelegate {
+        private let owner: ToloNativeView.Owner
+        init(owner: ToloNativeView.Owner) { self.owner = owner }
+        func listener(_ listener: NSXPCListener, shouldAcceptNewConnection connection: NSXPCConnection) -> Bool {
+            connection.exportedInterface = NSXPCInterface(with: ToloUIOwner.self)
+            connection.exportedObject = owner
+            connection.resume()
+            return true
+        }
     }
 
     func testTheExtensionIsOnlyThisAppsOwn() {

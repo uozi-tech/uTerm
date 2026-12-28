@@ -1,14 +1,19 @@
 import Foundation
 
 /// uTerm 和界面扩展（`ToloUI.appex`）之间的约定。两边各编一份。
-@objc protocol ToloUIRemote {
+/// XPC 在自己的线程上调，所以都不归主线程：漏了 `nonisolated`，第一次请求登录 uTerm 就会崩溃。
+@objc nonisolated protocol ToloUIRemote {
     /// 开始显示。`options` 是 JSON：`origin`、`appearance`（light / dark）、`locale`。只在第一次有效。
     func start(options: Data)
     func set(_ name: String, value: String?)
     func openSession(_ id: String)
+    /// 自己在哪个 App 里（`…/Contents/Extensions/ToloUI.appex`）。标识相同的 App 有两份时，系统可能给来另一份的。
+    func location(reply: @escaping @Sendable (String) -> Void)
+    /// 自检（`ToloSelfCheck`）：往输入框里打一句并按回车；`text` 为空只看画面。回：打进去没有、几种颜色、画面。
+    func inspect(typing text: String?, reply: @escaping @Sendable (Bool, Int, Data?) -> Void)
 }
 
-@objc protocol ToloUIOwner {
+@objc nonisolated protocol ToloUIOwner {
     /// 登录失效了：再登一次，回 cookie（`tolo_session=…`）；登不上回 nil。
     func signIn(reply: @escaping @Sendable (String?) -> Void)
     /// 用户按了属于 uTerm 的快捷键，扩展先收到了。

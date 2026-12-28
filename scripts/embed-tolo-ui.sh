@@ -11,6 +11,8 @@ extensions="$app/Contents/Extensions"
 /bin/mkdir -p "$extensions"
 /usr/bin/ditto "$source" "$extensions/ToloUI.appex"
 /usr/bin/sed -i '' "s/@APP@/$id/" "$extensions/ToloUI.appex/Contents/Info.plist"
+# 标识相同的 App 有两份时，系统用版本号高的那份扩展：每次放进去都比以前的高。
+/usr/bin/plutil -replace CFBundleVersion -string "$(/bin/date +%Y%m%d.%H%M%S)" "$extensions/ToloUI.appex/Contents/Info.plist"
 /bin/cat > "$extensions/$id.tolo-ui.appextensionpoint" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">

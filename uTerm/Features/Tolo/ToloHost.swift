@@ -50,7 +50,7 @@ final class ToloHost: NSObject {
                                leave: { client.leaveTolo() }, stopBeforeQuit: { client.stopToloBeforeQuit() },
                                deliver: AgentChatNotifier.shared.deliver, store: .default(),
                                isNeededElsewhere: { ToloSSHHosts.shared.isInUse }, windowOpened: { ToloSSHHosts.shared.resume() },
-                               prefersNative: { ToloNativeView.isBundled && UserDefaults.standard.bool(forKey: DefaultsKey.toloUsesNativeInterface) })
+                               prefersNative: { ToloNativeView.isPreferred })
         }
     }
 
@@ -61,12 +61,13 @@ final class ToloHost: NSObject {
     static var openWindow: (() -> Void)?
 
     private(set) var phase = Phase.opening
-    /// 这扇窗口里是原生界面；打开窗口时定下来，之后不跟着设置变。窗口关了它也留着，没写完的都还在。
+    /// 这扇窗口里是原生界面。窗口关了、换成网页了它也留着，没写完的都还在。
     private(set) var isNative = false
     /// 原生界面用不了、改用网页的原因。
     private(set) var nativeProblem: String?
     @ObservationIgnored let page: ToloPage
     @ObservationIgnored private(set) lazy var native = makeNative()
+    @ObservationIgnored private var hasNative = false
     @ObservationIgnored private let environment: Environment
     @ObservationIgnored private let login: ToloLogin
     @ObservationIgnored private var feed: ToloAttentionFeed?
@@ -100,15 +101,25 @@ final class ToloHost: NSObject {
     func windowOpened() {
         isWindowOpen = true
         if phase == .stopped { phase = .opening }
-        let prefersNative = environment.prefersNative()
-        if isNative, !prefersNative { native.close() }
-        (isNative, nativeProblem) = (prefersNative, nil)
+        (isNative, nativeProblem) = (environment.prefersNative(), nil)
+        if hasNative, !isNative { native.close() } // 上次换成网页时留着的。
         if isNative || page.web != nil { retry() }
         environment.windowOpened()
         checking?.cancel()
         checking = Task { [weak self, interval = environment.checkInterval] in
             while (try? await Task.sleep(for: interval)) != nil { await self?.checkSupervisor() }
         }
+    }
+
+    /// 设置里换了界面：开着的窗口马上换。原来的那个留着，换回来时没写完的还在；网页照旧由 `ToloPage` 存好再释放。
+    func interfaceChosen() {
+        guard isWindowOpen else { return }
+        let prefersNative = environment.prefersNative()
+        guard prefersNative != isNative else { return }
+        (isNative, nativeProblem) = (prefersNative, nil)
+        guard phase != .stopped else { return }
+        // 没加载过的网页，露出来时自己加载。
+        if isNative || page.web != nil { retry() } else { phase = .opening }
     }
 
     /// `uterm-tolo` 单独被强制结束时，后端还在，网页察觉不到，但没有人再管它们的起停。再起一次，它会先收走留下的。
@@ -179,7 +190,7 @@ final class ToloHost: NSObject {
     /// 用户要停下后台。之后谁都不再把它拉起来，直到点「启动」。
     func willStop() {
         phase = .stopped
-        if isNative { native.close() }
+        if hasNative { native.close() }
         feed?.stop()
     }
 
@@ -236,6 +247,7 @@ final class ToloHost: NSObject {
 
     private func makeNative() -> ToloNativeView {
         let view = ToloNativeView()
+        hasNative = true
         view.signIn = { [weak self] in
             guard let self, (try? await self.login.signIn()) != nil else { return nil }
             return await self.login.cookieHeader()

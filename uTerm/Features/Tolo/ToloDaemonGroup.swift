@@ -6,11 +6,18 @@ struct ToloDaemonGroup: View {
     var daemon: ToloDaemon = .shared
     var host: ToloHost = .shared
     @AppStorage(DefaultsKey.toloStartsByItself) private var startsByItself = true
-    @AppStorage(DefaultsKey.toloUsesNativeInterface) private var usesNative = false
+    @AppStorage(DefaultsKey.toloUsesNativeInterface) private var usesNative = true
     @State private var isAsking = false
 
     var body: some View {
         SettingsGroup(title: "Tolo") {
+            if ToloNativeView.isBundled {
+                SettingsRow(label: String(localized: "界面", comment: "Tolo 用哪种界面显示"),
+                            hint: host.nativeProblem.map { String(localized: "\($0)，这次改用了网页。") } ?? String(localized: "原生界面的内存占用少得多。切换马上生效，没发出去的草稿留在各自的界面里。")) {
+                    UDSegmented(selection: $usesNative, options: [(value: true, label: ToloInterface.native), (value: false, label: ToloInterface.web)])
+                }
+                .onChange(of: usesNative) { host.interfaceChosen() }
+            }
             SettingsRow(label: String(localized: "后台程序", comment: "设置分组：跑 Code 会话和 bot 的程序"), hint: daemon.failure ?? daemon.detail) {
                 if daemon.isRunning || daemon.isStopping {
                     UDButton(title: daemon.isStopping ? String(localized: "正在停止…") : String(localized: "停止"), style: .secondary) {
@@ -25,12 +32,6 @@ struct ToloDaemonGroup: View {
                         hint: String(localized: "只在 Tolo 里有启用的定时任务或连着聊天渠道时才启动后台，约占 140 MB 内存。在这里停止之后，要再打开 Tolo 才会恢复。")) {
                 UDToggle($startsByItself)
             }
-            if ToloNativeView.isBundled {
-                SettingsRow(label: String(localized: "使用原生界面（试验）"),
-                            hint: host.nativeProblem.map { String(localized: "\($0)，这次改用了网页。") } ?? String(localized: "内存占用少得多。下次打开 Tolo 的窗口时生效。没发出去的草稿留在各自的界面里，换了看不到。")) {
-                    UDToggle($usesNative)
-                }
-            }
             if ToloSSHHosts.isOffered { ToloHostsSettings() }
         }
         .task {
@@ -44,4 +45,10 @@ struct ToloDaemonGroup: View {
             Button(String(localized: "取消"), role: .cancel) {}
         } message: { Text(verbatim: daemon.warning) }
     }
+}
+
+/// 设置和窗口标题里用同样的说法。
+enum ToloInterface {
+    static var native: String { String(localized: "原生", comment: "Tolo 的界面：Mac 原生的") }
+    static var web: String { String(localized: "网页", comment: "Tolo 的界面：网页") }
 }

@@ -71,6 +71,6 @@ scripts/tolo-page-check.sh       # 对着真的后端查登录、快捷键、释
 - 界面语言和深浅色跟随 uTerm。现在各设各的。
 - 定时任务：重启电脑后要先打开 uTerm 才会恢复，登录时不自动运行。
 - 等待换新时，旧后端新起的子程序（例如连接器自带的助手）可能已经是新的一份；网页和正在跑的程序都是旧的。
-- SSH 主机：试验功能，缺省关着，见 [`tolo-ssh.md`](tolo-ssh.md)。
-- 原生界面：试验功能，缺省关着，见 [`tolo-native-plan.md`](tolo-native-plan.md)。
+- SSH 主机：只在带着扩展的构建里，默认用它，见 [`tolo-ssh.md`](tolo-ssh.md)。
+- 原生界面：只在带着扩展的构建里，默认用它，见 [`tolo-native-plan.md`](tolo-native-plan.md)。
 - 手机：方案见 [`tolo-mobile-plan.md`](tolo-mobile-plan.md)，没有写代码。

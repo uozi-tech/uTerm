@@ -12,7 +12,12 @@ final class ToloNativeView: NSView {
     }
 
     /// 包里带着扩展。
-    static let isBundled = Bundle.main.url(forResource: "ToloUI", withExtension: "appex", subdirectory: "../Extensions") != nil
+    static let isBundled = isBundled(in: Bundle.main.bundleURL)
+    /// 不用 `Bundle.url(forResource:…)`：它不认 Resources 以外的目录，带着扩展也说没有。
+    static func isBundled(in app: URL) -> Bool { FileManager.default.fileExists(atPath: app.appending(path: "Contents/Extensions/ToloUI.appex/Contents/Info.plist").path) }
+    /// 带着扩展就默认用它，除非用户选了网页。
+    static var isPreferred: Bool { isPreferred(isBundled: isBundled, choice: UserDefaults.standard.object(forKey: DefaultsKey.toloUsesNativeInterface) as? Bool) }
+    static func isPreferred(isBundled: Bool, choice: Bool?) -> Bool { isBundled && choice != false }
     /// 扩展点和扩展自己的标识都从 App 的标识来，换了标识的构建互不相干。
     static let point = (Bundle.main.bundleIdentifier ?? "") + ".tolo-ui"
     /// 一分钟里断了这么多次就不再试。
@@ -23,6 +28,8 @@ final class ToloNativeView: NSView {
     /// 起不来，或者反复断开：换别的界面。
     var onGiveUp: (String) -> Void = { _ in }
     private(set) var isActive = false
+    /// 核对过是这份 App 里的扩展，也叫它开始了。
+    private(set) var isStarted = false
 
     private let host = EXHostViewController()
     private var identity: AppExtensionIdentity?
@@ -67,7 +74,7 @@ final class ToloNativeView: NSView {
         connection?.invalidate()
         connection = nil
         host.configuration = nil
-        (start, isActive) = (nil, false)
+        (start, isActive, isStarted) = (nil, false, false)
     }
 
     override func viewDidChangeEffectiveAppearance() {
@@ -92,6 +99,18 @@ final class ToloNativeView: NSView {
         _ = NSApp.mainMenu?.performKeyEquivalent(with: event)
     }
 
+    struct Inspection { var didType: Bool; var colors: Int; var picture: Data? }
+
+    /// 给自检用。
+    func inspect(typing text: String?) async -> Inspection? {
+        guard isStarted, let connection else { return nil }
+        return await withCheckedContinuation { continuation in
+            let remote = connection.remoteObjectProxyWithErrorHandler { @Sendable _ in continuation.resume(returning: nil) } as? ToloUIRemote
+            guard let remote else { return continuation.resume(returning: nil) }
+            remote.inspect(typing: text) { continuation.resume(returning: Inspection(didType: $0, colors: $1, picture: $2)) }
+        }
+    }
+
     // MARK: 扩展
 
     /// 别人的扩展不接。
@@ -106,7 +125,7 @@ final class ToloNativeView: NSView {
         guard let identity else { return }
         connection?.invalidate()
         connection = nil
-        isActive = false
+        (isActive, isStarted) = (false, false)
         host.configuration = nil
         host.configuration = .init(appExtension: identity, sceneID: "main")
     }
@@ -116,11 +135,11 @@ final class ToloNativeView: NSView {
         onGiveUp(reason)
     }
 
-    private var remote: ToloUIRemote? { connection?.remoteObjectProxyWithErrorHandler { _ in } as? ToloUIRemote }
+    private var remote: ToloUIRemote? { connection?.remoteObjectProxyWithErrorHandler { @Sendable _ in } as? ToloUIRemote } // 出错回调在 XPC 的线程上。
     private var appearanceName: String { effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? "dark" : "light" }
 
     private func sendSession() {
-        guard isActive, let session, let remote else { return }
+        guard isStarted, let session, let remote else { return }
         self.session = nil
         remote.openSession(session)
     }
@@ -135,6 +154,31 @@ extension ToloNativeView: @preconcurrency EXHostViewControllerDelegate {
         connection.resume()
         self.connection = connection
         isActive = true
+        // 旧的扩展不认得这一句，也算不是这份 App 里的。
+        let current = ObjectIdentifier(connection)
+        let asked = connection.remoteObjectProxyWithErrorHandler { @Sendable [weak self] _ in
+            Task { @MainActor in
+                try? await Task.sleep(for: .seconds(1)) // 刚好崩溃的话，下面那个会先处理。
+                if let self, self.connection.map(ObjectIdentifier.init) == current { self.giveUp(Self.wrongCopy) }
+            }
+        } as? ToloUIRemote
+        asked?.location { [weak self] path in
+            Task { @MainActor in
+                guard let self, self.connection.map(ObjectIdentifier.init) == current else { return }
+                guard Self.isInside(path, Bundle.main.bundleURL) else { return self.giveUp(Self.wrongCopy) }
+                self.begin(start)
+            }
+        }
+    }
+
+    static func isInside(_ path: String, _ app: URL) -> Bool {
+        URL(fileURLWithPath: path).resolvingSymlinksInPath().path.hasPrefix(app.resolvingSymlinksInPath().path + "/")
+    }
+
+    private static var wrongCopy: String { String(localized: "系统打开的是另一份 App 里的 Tolo 界面，请退出并删掉旧的那份") }
+
+    private func begin(_ start: Start) {
+        isStarted = true
         let options = ["origin": start.origin.absoluteString, "locale": start.locale, "appearance": appearanceName]
         remote?.start(options: (try? JSONSerialization.data(withJSONObject: options)) ?? Data())
         sendSession()
@@ -145,7 +189,7 @@ extension ToloNativeView: @preconcurrency EXHostViewControllerDelegate {
         guard error != nil, start != nil else { return }
         connection?.invalidate()
         connection = nil
-        isActive = false
+        (isActive, isStarted) = (false, false)
         losses.removeAll { $0.timeIntervalSinceNow < -60 }
         losses.append(Date())
         guard losses.count < Self.retryLimit else { return giveUp(String(localized: "Tolo 的界面反复退出")) }
@@ -153,7 +197,7 @@ extension ToloNativeView: @preconcurrency EXHostViewControllerDelegate {
     }
 
     /// XPC 从别的线程来。
-    private nonisolated final class Owner: NSObject, ToloUIOwner, @unchecked Sendable {
+    nonisolated final class Owner: NSObject, ToloUIOwner, @unchecked Sendable {
         private weak var view: ToloNativeView?
         init(view: ToloNativeView) { self.view = view }
         func signIn(reply: @escaping @Sendable (String?) -> Void) { Task { @MainActor in reply(await view?.signIn()) } }

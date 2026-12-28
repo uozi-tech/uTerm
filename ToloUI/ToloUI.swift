@@ -26,7 +26,7 @@ private struct InterfaceView: NSViewRepresentable {
 
 @MainActor
 final class Interface: NSObject {
-    let container = NSView()
+    let container: NSView = { let view = NSView(); view.wantsLayer = true; return view }()
     private var ui: OpaquePointer?
     private var owner: NSXPCConnection?
 
@@ -55,7 +55,7 @@ final class Interface: NSObject {
             guard let context, let name else { return }
             let interface = Unmanaged<Interface>.fromOpaque(context).takeUnretainedValue(), asked = String(cString: name)
             Task { @MainActor in interface.asked(id, asked) }
-        }, Unmanaged.passUnretained(self).toOpaque(), &view)
+        }, Unmanaged.passRetained(self).toOpaque(), &view) // 界面一直在，直到进程结束；uTerm 先走了也不能放掉。
         guard ui != nil, let view else {
             FileHandle.standardError.write(Data("ToloUI: 界面没有起来\n".utf8))
             exit(1) // uTerm 看到扩展退出，会重试或改用网页。
@@ -92,6 +92,37 @@ final class Interface: NSObject {
     }
 }
 
+/// 自检：和真的按键走同一条路。
+extension Interface {
+    fileprivate func inspect(typing text: String?) -> (Bool, Int, Data?) {
+        var didType = false
+        if let text, let field = Self.field(in: container), let window = field.window, window.makeFirstResponder(field), let input = field as? NSTextInputClient {
+            input.insertText(text, replacementRange: NSRange(location: NSNotFound, length: 0))
+            didType = true
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
+                for type in [NSEvent.EventType.keyDown, .keyUp] {
+                    if let event = NSEvent.keyEvent(with: type, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
+                                                    characters: "\r", charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36) { NSApp.sendEvent(event) }
+                }
+            }
+        }
+        let size = container.bounds.size
+        guard let layer = container.layer, size.width > 1, size.height > 1,
+              let context = CGContext(data: nil, width: Int(size.width), height: Int(size.height), bitsPerComponent: 8, bytesPerRow: Int(size.width) * 4,
+                                      space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue), let pixels = context.data else { return (didType, 0, nil) }
+        if container.isFlipped { context.translateBy(x: 0, y: size.height); context.scaleBy(x: 1, y: -1) }
+        layer.render(in: context)
+        let all = UnsafeBufferPointer(start: pixels.assumingMemoryBound(to: UInt32.self), count: Int(size.width) * Int(size.height))
+        return (didType, Set(all).count, context.makeImage().flatMap { NSBitmapImageRep(cgImage: $0).representation(using: .png, properties: [:]) })
+    }
+
+    private static func field(in view: NSView) -> NSView? {
+        if view is NSTextView, !view.isHiddenOrHasHiddenAncestor { return view }
+        for child in view.subviews { if let found = field(in: child) { return found } }
+        return nil
+    }
+}
+
 /// XPC 从别的线程来。
 private nonisolated final class Incoming: NSObject, ToloUIRemote, Sendable {
     private let interface: Interface
@@ -99,4 +130,11 @@ private nonisolated final class Incoming: NSObject, ToloUIRemote, Sendable {
     func start(options: Data) { Task { @MainActor in interface.start(options) } }
     func set(_ name: String, value: String?) { Task { @MainActor in interface.set(name, value) } }
     func openSession(_ id: String) { Task { @MainActor in interface.openSession(id) } }
+    func location(reply: @escaping @Sendable (String) -> Void) { reply(Bundle.main.bundlePath) }
+    func inspect(typing text: String?, reply: @escaping @Sendable (Bool, Int, Data?) -> Void) {
+        Task { @MainActor in
+            let (didType, colors, picture) = interface.inspect(typing: text)
+            reply(didType, colors, picture)
+        }
+    }
 }

@@ -8,7 +8,7 @@ struct ToloWindowView: View {
     let host: ToloHost
 
     var body: some View {
-        RemoteFilesWindowFrame(title: "Tolo") {
+        RemoteFilesWindowFrame(title: "Tolo", badge: ToloNativeView.isBundled ? host.isNative ? ToloInterface.native : ToloInterface.web : nil) {
             ZStack {
                 Group {
                     if host.isNative { ToloSurface(view: host.native) } else { ToloSurface(view: host.page) }

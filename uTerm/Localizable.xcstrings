@@ -91293,214 +91293,535 @@
         }
       }
     },
-    "使用原生界面（试验）" : {
+    "界面" : {
+      "comment" : "Tolo 用哪种界面显示",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "استخدام الواجهة الأصلية (تجريبي)"
+            "value" : "الواجهة"
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Native Oberfläche verwenden (experimentell)"
+            "value" : "Oberfläche"
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Use the native interface (experimental)"
+            "value" : "Interface"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Usar la interfaz nativa (experimental)"
+            "value" : "Interfaz"
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Utiliser l’interface native (expérimental)"
+            "value" : "Interface"
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Usa l’interfaccia nativa (sperimentale)"
+            "value" : "Interfaccia"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "ネイティブの画面を使う（試験機能）"
+            "value" : "画面"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "네이티브 인터페이스 사용(실험 기능)"
+            "value" : "인터페이스"
           }
         },
         "nl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "De native interface gebruiken (experimenteel)"
+            "value" : "Interface"
           }
         },
         "pl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Używaj natywnego interfejsu (eksperymentalne)"
+            "value" : "Interfejs"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Usar a interface nativa (experimental)"
+            "value" : "Interface"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Использовать нативный интерфейс (экспериментально)"
+            "value" : "Интерфейс"
           }
         },
         "sv" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Använd det inbyggda gränssnittet (experimentellt)"
+            "value" : "Gränssnitt"
           }
         },
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Yerel arayüzü kullan (deneysel)"
+            "value" : "Arayüz"
           }
         },
         "uk" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Використовувати нативний інтерфейс (експериментально)"
+            "value" : "Інтерфейс"
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Dùng giao diện gốc (thử nghiệm)"
+            "value" : "Giao diện"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "使用原生介面（試驗）"
+            "value" : "介面"
           }
         }
       }
     },
-    "内存占用少得多。下次打开 Tolo 的窗口时生效。没发出去的草稿留在各自的界面里，换了看不到。" : {
+    "原生" : {
+      "comment" : "Tolo 的界面：Mac 原生的",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "يستهلك ذاكرة أقل بكثير. يسري في المرة التالية التي تفتح فيها نافذة Tolo. تبقى المسودات غير المرسلة في الواجهة التي كُتبت فيها ولا تظهر في الأخرى."
+            "value" : "أصلية"
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Benötigt deutlich weniger Speicher. Gilt ab dem nächsten Öffnen des Tolo-Fensters. Nicht gesendete Entwürfe bleiben in der jeweiligen Oberfläche und erscheinen nicht in der anderen."
+            "value" : "Nativ"
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Uses far less memory. Takes effect the next time you open the Tolo window. Unsent drafts stay in the interface they were written in and don’t show up in the other one."
+            "value" : "Native"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Usa mucha menos memoria. Se aplica la próxima vez que abras la ventana de Tolo. Los borradores sin enviar se quedan en la interfaz donde se escribieron y no aparecen en la otra."
+            "value" : "Nativa"
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Utilise beaucoup moins de mémoire. Prend effet à la prochaine ouverture de la fenêtre Tolo. Les brouillons non envoyés restent dans l’interface où ils ont été écrits et n’apparaissent pas dans l’autre."
+            "value" : "Native"
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Usa molta meno memoria. Ha effetto alla prossima apertura della finestra di Tolo. Le bozze non inviate restano nell’interfaccia in cui sono state scritte e non compaiono nell’altra."
+            "value" : "Nativa"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "メモリの使用量が大幅に減ります。次に Tolo のウインドウを開いたときに有効になります。未送信の下書きは書いた画面に残り、もう一方には表示されません。"
+            "value" : "ネイティブ"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "메모리를 훨씬 적게 사용합니다. 다음에 Tolo 윈도우를 열 때 적용됩니다. 보내지 않은 초안은 작성한 인터페이스에 남으며 다른 쪽에는 표시되지 않습니다."
+            "value" : "네이티브"
           }
         },
         "nl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Gebruikt veel minder geheugen. Geldt vanaf de volgende keer dat je het Tolo-venster opent. Niet-verzonden concepten blijven in de interface waarin ze zijn geschreven en verschijnen niet in de andere."
+            "value" : "Native"
           }
         },
         "pl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Zużywa znacznie mniej pamięci. Zacznie działać przy następnym otwarciu okna Tolo. Niewysłane wersje robocze zostają w interfejsie, w którym powstały, i nie są widoczne w drugim."
+            "value" : "Natywny"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Usa muito menos memória. Vale na próxima vez que você abrir a janela do Tolo. Os rascunhos não enviados ficam na interface em que foram escritos e não aparecem na outra."
+            "value" : "Nativa"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Занимает намного меньше памяти. Начнёт действовать при следующем открытии окна Tolo. Неотправленные черновики остаются в том интерфейсе, где написаны, и в другом не видны."
+            "value" : "Нативный"
           }
         },
         "sv" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Använder mycket mindre minne. Gäller nästa gång du öppnar Tolo-fönstret. Utkast som inte skickats stannar i det gränssnitt där de skrevs och syns inte i det andra."
+            "value" : "Inbyggt"
           }
         },
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Çok daha az bellek kullanır. Tolo penceresini bir sonraki açışınızda geçerli olur. Gönderilmemiş taslaklar yazıldıkları arayüzde kalır ve diğerinde görünmez."
+            "value" : "Yerel"
           }
         },
         "uk" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Займає значно менше пам’яті. Почне діяти під час наступного відкриття вікна Tolo. Ненадіслані чернетки залишаються в тому інтерфейсі, де написані, і в іншому їх не видно."
+            "value" : "Нативний"
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Dùng ít bộ nhớ hơn nhiều. Có hiệu lực vào lần tới bạn mở cửa sổ Tolo. Bản nháp chưa gửi nằm lại ở giao diện đã viết và không hiện ở giao diện kia."
+            "value" : "Gốc"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "記憶體用量少得多。下次打開 Tolo 的視窗時生效。沒送出的草稿留在各自的介面裡，換了就看不到。"
+            "value" : "原生"
+          }
+        }
+      }
+    },
+    "网页" : {
+      "comment" : "Tolo 的界面：网页",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ويب"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Web"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Web"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Web"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Web"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Web"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Web"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "웹"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Web"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Web"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Web"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Веб"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Webb"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Web"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Веб"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Web"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "網頁"
+          }
+        }
+      }
+    },
+    "原生界面的内存占用少得多。切换马上生效，没发出去的草稿留在各自的界面里。" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تستهلك الواجهة الأصلية ذاكرة أقل بكثير. يسري التبديل فورًا، وتبقى المسودات غير المرسلة في الواجهة التي كُتبت فيها."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Die native Oberfläche benötigt deutlich weniger Speicher. Der Wechsel gilt sofort; nicht gesendete Entwürfe bleiben in der jeweiligen Oberfläche."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The native interface uses far less memory. Switching takes effect right away; unsent drafts stay in the interface they were written in."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La interfaz nativa usa mucha menos memoria. El cambio se aplica al momento; los borradores sin enviar se quedan en la interfaz donde se escribieron."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "L’interface native utilise beaucoup moins de mémoire. Le changement est immédiat ; les brouillons non envoyés restent dans l’interface où ils ont été écrits."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "L’interfaccia nativa usa molta meno memoria. Il cambio ha effetto subito; le bozze non inviate restano nell’interfaccia in cui sono state scritte."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ネイティブの画面はメモリの使用量が大幅に少なくなります。切り替えはすぐに有効になり、未送信の下書きは書いた画面に残ります。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "네이티브 인터페이스는 메모리를 훨씬 적게 사용합니다. 전환은 바로 적용되며, 보내지 않은 초안은 작성한 인터페이스에 남습니다."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "De native interface gebruikt veel minder geheugen. Wisselen werkt meteen; niet-verzonden concepten blijven in de interface waarin ze zijn geschreven."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Natywny interfejs zużywa znacznie mniej pamięci. Zmiana działa od razu; niewysłane wersje robocze zostają w interfejsie, w którym powstały."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A interface nativa usa muito menos memória. A troca vale na hora; os rascunhos não enviados ficam na interface em que foram escritos."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Нативный интерфейс занимает намного меньше памяти. Переключение действует сразу; неотправленные черновики остаются в том интерфейсе, где написаны."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Det inbyggda gränssnittet använder mycket mindre minne. Bytet gäller direkt; utkast som inte skickats stannar i det gränssnitt där de skrevs."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Yerel arayüz çok daha az bellek kullanır. Geçiş hemen geçerli olur; gönderilmemiş taslaklar yazıldıkları arayüzde kalır."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Нативний інтерфейс займає значно менше пам’яті. Перемикання діє одразу; ненадіслані чернетки залишаються в тому інтерфейсі, де написані."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Giao diện gốc dùng ít bộ nhớ hơn nhiều. Chuyển đổi có hiệu lực ngay; bản nháp chưa gửi nằm lại ở giao diện đã viết."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "原生介面的記憶體用量少得多。切換馬上生效，沒送出的草稿留在各自的介面裡。"
+          }
+        }
+      }
+    },
+    "系统打开的是另一份 App 里的 Tolo 界面，请退出并删掉旧的那份" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "فتح النظام واجهة Tolo من نسخة أخرى من التطبيق؛ أغلق النسخة الأقدم واحذفها"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Das System hat die Tolo-Oberfläche aus einer anderen Kopie der App geöffnet; beende und lösche die ältere Kopie"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The system opened the Tolo interface from another copy of the app; quit and delete the older copy"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "El sistema abrió la interfaz de Tolo de otra copia de la app; sal de la copia antigua y elimínala"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Le système a ouvert l’interface de Tolo d’une autre copie de l’app ; quittez et supprimez l’ancienne"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Il sistema ha aperto l’interfaccia di Tolo di un’altra copia dell’app; esci dalla copia precedente ed eliminala"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "別のコピーのアプリに含まれる Tolo の画面が開かれました。古いほうを終了して削除してください"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "시스템이 다른 앱 사본의 Tolo 인터페이스를 열었습니다. 이전 사본을 종료하고 삭제하십시오"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Het systeem heeft de Tolo-interface uit een andere kopie van de app geopend; stop en verwijder de oudere kopie"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "System otworzył interfejs Tolo z innej kopii aplikacji; zamknij i usuń starszą kopię"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O sistema abriu a interface do Tolo de outra cópia do app; encerre e apague a cópia antiga"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Система открыла интерфейс Tolo из другой копии приложения; завершите и удалите старую копию"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Systemet öppnade Tolos gränssnitt från en annan kopia av appen; avsluta och radera den äldre kopian"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sistem, uygulamanın başka bir kopyasındaki Tolo arayüzünü açtı; eski kopyadan çıkıp onu silin"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Система відкрила інтерфейс Tolo з іншої копії програми; завершіть і видаліть стару копію"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hệ thống đã mở giao diện Tolo từ một bản sao khác của ứng dụng; hãy thoát và xóa bản cũ hơn"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "系統打開的是另一份 App 裡的 Tolo 介面，請結束並刪掉舊的那份"
           }
         }
       }

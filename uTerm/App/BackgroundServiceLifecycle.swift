@@ -56,6 +56,9 @@ enum UTermEntryPoint {
             AppLogger.info("拒绝 CLI 按需启动：\(refusal)", category: "control")
             exit(0)
         }
+        #if DEBUG
+        if ToloSelfCheck.isAsked { return ToloSelfCheck.run() }
+        #endif
         uTermApp.main()
     }
 }
