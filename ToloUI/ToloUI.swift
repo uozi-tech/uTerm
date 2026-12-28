@@ -157,6 +157,23 @@ extension Interface {
         return (own.map { $0.isEmpty ? [] : [$0] } ?? []) + (element.accessibilityChildren() ?? []).flatMap { values($0, depth + 1) }
     }
 
+    fileprivate func press(_ label: String?) -> (Bool, [String], [String]) {
+        let buttons: Set<NSAccessibility.Role> = [.button, .menuItem, .checkBox, .popUpButton, .menuButton, .radioButton, .link]
+        var texts: [String] = [], pressable: [(String, any NSAccessibilityProtocol)] = []
+        func walk(_ element: Any, _ depth: Int) {
+            guard depth < 40, let element = element as? NSAccessibilityProtocol else { return }
+            let name = element.accessibilityLabel() ?? "", value = element.accessibilityValue() as? String ?? ""
+            for text in Set([name, value]) where !text.isEmpty { texts.append(text) }
+            if let role = element.accessibilityRole(), buttons.contains(role), !name.isEmpty, element.isAccessibilityEnabled() { pressable.append((name, element)) }
+            for child in element.accessibilityChildren() ?? [] { walk(child, depth + 1) }
+        }
+        // 弹出的菜单、对话框在后面，先按它们的。
+        walk(container, 0)
+        for window in NSApp.windows where window.isVisible && window !== container.window { if let view = window.contentView { walk(view, 0) } }
+        let hit = label.flatMap { label in pressable.last { $0.0 == label } }
+        return (hit?.1.accessibilityPerformPress() ?? false, texts, pressable.map(\.0))
+    }
+
     private static func field(in view: NSView) -> NSView? {
         if view is NSTextView, !view.isHiddenOrHasHiddenAncestor { return view }
         for child in view.subviews { if let found = field(in: child) { return found } }
@@ -183,5 +200,6 @@ private nonisolated final class Incoming: NSObject, ToloUIRemote, Sendable {
             reply(didType, colors, picture, interface.typed)
         }
     }
+    func press(_ label: String?, reply: @escaping @Sendable (Bool, [String], [String]) -> Void) { Task { @MainActor in let found = interface.press(label); reply(found.0, found.1, found.2) } }
     #endif
 }

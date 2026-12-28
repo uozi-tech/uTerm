@@ -13,6 +13,7 @@ cd "$(dirname "$0")/.."
 out="$PWD/build/tolo-ui"
 rm -rf "$out"
 sh "$2/tools/embedded-ui/build.sh" "$out/library"
+python3 scripts/check-tolo-calls.py "$2" "$out/library/resources/capabilities.json"
 c="$out/ToloUI.appex/Contents"
 mkdir -p "$c/MacOS" "$c/Frameworks" "$c/Resources"
 xcrun swiftc -O ${TOLO_UI_CHECK:+-D DEBUG} -swift-version 5 -default-isolation MainActor -target arm64-apple-macos15.0 -parse-as-library -module-name ToloUI \

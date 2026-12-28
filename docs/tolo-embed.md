@@ -44,6 +44,11 @@ bot 在自己的窗口里（[`bots.md`](bots.md)），iPhone 的 Code 和 `agent
 
 界面是原生的，画面在扩展 `ToloUI.appex` 的进程里（[`tolo-native-plan.md`](tolo-native-plan.md)）。新会话页约 70 MB，看长会话、连续流式时更多。窗口关了它还留着，没写完的都在；审批、完成、出错的通知由 uTerm 发，uTerm 在前台并且正看着这扇窗口时不发。
 
+## 界面请 uTerm 做的事
+
+登录、打开主机、显示日志、在终端里登录智能体、回「已存好」。名字写在 tolo 的 `client/embed/calls.json`，引擎只放行权限清单里有的，漏一个，按钮就点了没反应。
+所以构建界面时核对四处：界面的代码、`calls.json`、编出来的权限清单、uTerm 的实现，对不上就停。`uTerm --check-tolo-buttons`（`ToloButtonCheck`，只有自检包带着）在签好名的包里把这些按钮从界面按到结果。
+
 ## 界面断开后自己重连
 
 扩展是另一个进程，系统会在 uTerm 不知情时结束它（扩展更新、登记被撤掉、内存紧张），也可能崩溃或卡住。`ToloNativeView` 分三种情况：
@@ -75,6 +80,7 @@ bot 在自己的窗口里（[`bots.md`](bots.md)），iPhone 的 Code 和 `agent
 scripts/build-tolo.sh --source <tolo 源码目录> --postgres <PostgreSQL 目录>   # 设 HOSTS_DIRECTORY 再带上 SSH 主机用的连接器
 make build
 scripts/tolo-detached-check.sh   # 真的起停一遍，用临时目录，不登记任何东西
+scripts/check-tolo-calls.py      # 界面能请 uTerm 做的事四处对不对得上；build-tolo-ui.sh 会自动查
 scripts/tolo-native-check.sh <App>  # 签好名的 App 对着真的后端查登录、画面、输入、强杀后恢复，窗口在屏幕外
 ```
 

@@ -10,7 +10,7 @@ enum ToloSelfCheck {
     private static let server = ProcessInfo.processInfo.environment["UTERM_TOLO_CHECK"]?.split(separator: "\n").map(String.init)
     /// 后端由 App 自己登记、拉起（scripts/tolo-launch-check.sh）。会登记后台项目，做完注销。
     private static let launches = ProcessInfo.processInfo.arguments.contains("--check-tolo-launch")
-    static let isAsked = launches || BotSelfCheck.isAsked || TerminalSelfCheck.isAsked || ProcessInfo.processInfo.arguments.contains("--check-tolo") && server?.count == 2
+    static let isAsked = launches || ToloButtonCheck.isAsked || BotSelfCheck.isAsked || TerminalSelfCheck.isAsked || ProcessInfo.processInfo.arguments.contains("--check-tolo") && server?.count == 2
 
     /// 在所有屏幕外面。放在桌面底下不行：扩展的窗口照样会接住用户在那个位置的点击。
     final class HiddenWindow: NSWindow {
@@ -18,7 +18,7 @@ enum ToloSelfCheck {
     }
 
     private final class Delegate: NSObject, NSApplicationDelegate {
-        func applicationDidFinishLaunching(_ notification: Notification) { Task { await BotSelfCheck.isAsked ? BotSelfCheck.check() : TerminalSelfCheck.isAsked ? TerminalSelfCheck.check() : launches ? checkLaunch() : check() } }
+        func applicationDidFinishLaunching(_ notification: Notification) { Task { await ToloButtonCheck.isAsked ? ToloButtonCheck.check() : BotSelfCheck.isAsked ? BotSelfCheck.check() : TerminalSelfCheck.isAsked ? TerminalSelfCheck.check() : launches ? checkLaunch() : check() } }
     }
 
     static func run() {
@@ -95,6 +95,12 @@ enum ToloSelfCheck {
         report((shown?.colors ?? 0) > 20, "画面画出来了（\(shown?.colors ?? 0) 种颜色）")
         if let picture = shown?.picture { print("PNG " + picture.base64EncodedString()) }
         report(host.interface.reconnections == 0, "加载时没有误判成空白")
+        // 忙的时候发得慢：等它发出去、换到新会话，再动手，不然杀掉的是还没发完的那一次。
+        for _ in 0..<40 {
+            if await host.interface.inspect(typing: nil)?.typed.contains("自检") != true { break }
+            try? await Task.sleep(for: .milliseconds(500))
+        }
+        try? await Task.sleep(for: .seconds(1))
         // 留一句没发的：回来之后要还在，也就说明回到了原来的会话。
         _ = await host.interface.inspect(typing: "没发完")
         try? await Task.sleep(for: .milliseconds(600))
