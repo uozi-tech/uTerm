@@ -135,6 +135,7 @@ struct uTermApp: App {
                                                 isTestHost: BackgroundLaunchMode.isRunningInTestHost,
                                                 isInstalled: AppInstallLocation.isCurrentInstalled,
                                                 arguments: ProcessInfo.processInfo.arguments))
+        remoteServer.desktopViewerMemory = RemoteDesktopViewerMemory(defaults: RemoteLocalState.defaults)
         remoteServer.onCustomPortSelected = { [remoteSettings] _, selected in remoteSettings.setCustomPort(selected) }
         remoteServer.internetAccessPolicy = { [remoteSettings] in remoteSettings.allowsInternetAccess($0) }
         remoteServer.grantInternetAccess = { [remoteSettings] in remoteSettings.internetDevices.insert($0) }

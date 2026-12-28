@@ -318,6 +318,7 @@ final class RemoteHostServer {
         }
         guard listener == nil else { return }
         isRunning = true
+        prewarmEncoder()
         screenBridge.recoverParkedWindows()
         do {
             // 先把本机长期密钥备好：钥匙串出错时在设置页里直接显示，而不是等到第一台设备连上来。
@@ -463,30 +464,47 @@ final class RemoteHostServer {
 
     func connectionAuthorized(_ connection: RemoteHostConnection) {
         refreshConnectedDevices()
+        prewarmEncoder()
         prewarmDesktop(for: connection)
         if !connection.isProviderSession {
             screenBridge.handleConnectionAuthorized(connection)
         }
     }
 
-    /// 每台设备上次开屏时要的尺寸（只在内存里，远控进程重启就没了）。连上来时据此预建虚拟屏。
-    private var desktopRequestSizes: [UUID: (width: Int, height: Int, pointScale: Double?)] = [:]
+    /// 每台设备上次开屏时要的画面，连上来时据此预建虚拟屏。生产里接上本机存储，
+    /// 远控进程重启、更新之后第一次开屏也能预建。
+    @ObservationIgnored var desktopViewerMemory = RemoteDesktopViewerMemory()
 
-    func rememberDesktopRequest(peerID: UUID?, width: Int, height: Int, pointScale: Double?) {
+    func rememberDesktopRequest(peerID: UUID?, _ request: RemoteDesktopViewerMemory.Request) {
         guard let peerID else { return }
-        desktopRequestSizes[peerID] = (width, height, pointScale)
+        // 只有配对过的设备落盘：外部会话的设备号可能一次一换，会把真正常用的几台挤掉。
+        desktopViewerMemory.remember(request, for: peerID, persisting: Set(trustedPeers.map(\.id)))
     }
+
+    /// 开着远程桌面就先把硬件编码器热好，第一次开屏不用等（`RemoteVideoEncoder.prewarm`）。服务启动时调一次；
+    /// 那时远程桌面还没打开的，等有设备连上来再补。
+    private func prewarmEncoder() {
+        guard !hasPrewarmedEncoder, desktopEnvironment.isEnabled() else { return }
+        hasPrewarmedEncoder = true
+        let prewarm = desktopEnvironment.prewarmEncoder
+        Task { await prewarm() }
+    }
+
+    @ObservationIgnored private var hasPrewarmedEncoder = false
 
     /// 看过屏幕的设备连上来、此刻没人在看：先把显示器准备好（`RemoteDesktopEnvironment.prewarmDisplays`）。
     /// 准备完还没人开流就照常排上拆屏，和看完走了一样。
     private func prewarmDesktop(for connection: RemoteHostConnection) {
         guard !connection.isQuiet, desktopViewer == nil, desktopEnvironment.isEnabled(), let peerID = connection.peerID,
-              let size = desktopRequestSizes[peerID] else { return }
+              let size = desktopViewerMemory.request(for: peerID) else { return }
         let environment = desktopEnvironment
         let name = connection.peerName
         Task { [weak self] in
             let clock = ContinuousClock()
             let started = clock.now
+            // 进程刚起来时这两样是缺省值：不先设好，预建的屏和真正开流要的不是同一种模式，到时还得再换一次。
+            environment.setPreferredTextScale(size.textScale)
+            environment.setPreferredRefreshRate(size.maxFrameRate)
             await environment.prewarmDisplays((size.width, size.height), size.pointScale)
             AppLogger.notice("远程桌面：\(name) 连上来，按它上次的 \(size.width)×\(size.height) 预备显示器 "
                              + "\(RemoteConnectTrace.millis(clock.now - started)) ms", category: RemoteLog.category)

@@ -380,3 +380,54 @@ extension RemoteHostServer {
         return connections[viewer.connection]?.desktopStats
     }
 }
+
+/// 每台设备上次开屏时要的画面（`RemoteHostServer.prewarmDesktop` 用）。`defaults` 为 nil 时只留在内存里。
+struct RemoteDesktopViewerMemory {
+    struct Request: Codable, Equatable {
+        var width: Int
+        var height: Int
+        var pointScale: Double?
+        /// 文字缩放与刷新率也决定虚拟屏的模式，要一起记。
+        var textScale: Double?
+        var maxFrameRate: Int?
+    }
+
+    private struct Entry: Codable {
+        var request: Request
+        var usedAt: Date
+    }
+
+    /// 最多落盘几台，超出的丢最久没用的。
+    static let limit = 8
+
+    private let defaults: UserDefaults?
+    private var entries: [UUID: Entry] = [:]
+
+    init(defaults: UserDefaults? = nil) {
+        self.defaults = defaults
+        guard let data = defaults?.data(forKey: DefaultsKey.remoteDesktopViewerSizes),
+              let saved = try? JSONDecoder().decode([UUID: Entry].self, from: data) else { return }
+        // 本机存储可能被改坏：尺寸不像话的不拿去建屏。
+        entries = saved.filter { (2...16_384).contains($0.value.request.width) && (2...16_384).contains($0.value.request.height) }
+    }
+
+    func request(for peerID: UUID) -> Request? { entries[peerID]?.request }
+
+    /// `persisting`：哪些设备可以落盘，其余的只留在内存里。
+    mutating func remember(_ request: Request, for peerID: UUID, persisting: Set<UUID>, now: Date = Date()) {
+        entries[peerID] = Entry(request: request, usedAt: now)
+        save(persisting)
+    }
+
+    mutating func forget(_ peerID: UUID, persisting: Set<UUID>) {
+        guard entries.removeValue(forKey: peerID) != nil else { return }
+        save(persisting)
+    }
+
+    private func save(_ persisting: Set<UUID>) {
+        guard let defaults else { return }
+        let kept = entries.filter { persisting.contains($0.key) }.sorted { $0.value.usedAt > $1.value.usedAt }.prefix(Self.limit)
+        guard let data = try? JSONEncoder().encode(Dictionary(uniqueKeysWithValues: kept.map { ($0.key, $0.value) })) else { return }
+        defaults.set(data, forKey: DefaultsKey.remoteDesktopViewerSizes)
+    }
+}

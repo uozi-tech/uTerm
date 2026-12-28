@@ -91,6 +91,7 @@ final class DefaultsKeyTests: XCTestCase {
         (DefaultsKey.remoteConnectTraces, "remote.connectTraces"),
         (DefaultsKey.remoteDirectOutcomes, "remote.directOutcomes"),
         (DefaultsKey.remoteDesktopRequestSizes, "remote.desktopRequestSizes.settled"),
+        (DefaultsKey.remoteDesktopViewerSizes, "remote.desktop.viewerSizes"),
         (DefaultsKey.remoteBrowseActivated, "remote.browseActivated"),
         (DefaultsKey.remoteDesktopKeyboardLanguage, "remote.desktop.keyboardLanguage"),
         (DefaultsKey.remoteDesktopSendSystemShortcuts, "remote.desktop.sendSystemShortcuts"),

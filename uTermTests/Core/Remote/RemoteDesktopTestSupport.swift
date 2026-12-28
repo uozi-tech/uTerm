@@ -874,6 +874,11 @@ final class FakeDesktopMac {
     private(set) var displayUse: [Bool] = []
     /// 设备连上来时预建显示器用的尺寸（见 `RemoteHostServer.prewarmDesktop`）。
     private(set) var prewarmedViewerPixels: [(width: Int, height: Int)] = []
+    /// 预建或开流前设下的文字缩放与刷新率。
+    private(set) var preferredTextScales: [Double?] = []
+    private(set) var preferredRefreshRates: [Int?] = []
+    /// 要过几次「预热硬件编码器」。
+    let encoderPrewarms = OSAllocatedUnfairLock(initialState: 0)
     let clipboard = FakeClipboard()
     lazy var injector = RecordingInputSink(clipboard: clipboard)
     var detail = false
@@ -906,6 +911,10 @@ final class FakeDesktopMac {
     func environment() -> RemoteDesktopEnvironment {
         var environment = desktopEnvironment()
         let secureInput = self.secureInput
+        environment.setPreferredTextScale = { [weak self] in self?.preferredTextScales.append($0) }
+        environment.setPreferredRefreshRate = { [weak self] in self?.preferredRefreshRates.append($0) }
+        let encoderPrewarms = self.encoderPrewarms
+        environment.prewarmEncoder = { encoderPrewarms.withLock { $0 += 1 } }
         environment.secureInputActive = { secureInput.value }
         environment.authPromptOnScreen = { [weak self] in self?.authPromptShown ?? false }
         environment.consentPromptBounds = { [weak self] in self?.consentPromptBounds }

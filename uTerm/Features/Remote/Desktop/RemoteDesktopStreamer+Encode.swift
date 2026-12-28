@@ -182,7 +182,8 @@ nonisolated extension RemoteDesktopStreamer {
             sentFirstFrame = true
             let millis = (DispatchTime.now().uptimeNanoseconds &- createdNanos) / 1_000_000
             AppLogger.notice("远程桌面：第一帧已发出（\(flags.contains(.keyframe) ? "关键帧" : "非关键帧") "
-                             + "\(encoded.data.count / 1024) KB，开流后 \(millis) ms）", category: RemoteLog.category)
+                             + "\(encoded.data.count / 1024) KB，开流后 \(millis) ms；"
+                             + "\(self.openTiming.summary) · 编码用时 \(encodeNanos / 1_000_000) ms）", category: RemoteLog.category)
         }
         let payload = RemoteDesktopFrame(flags: flags, codec: codec, sequence: sequence, captureNanos: captureNanos,
                                          width: UInt16(clamping: size?.width ?? width),
