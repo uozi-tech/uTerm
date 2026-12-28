@@ -4,7 +4,9 @@ import UDesignKit
 /// 「设置 › 终端」里内嵌 Tolo 的后台：看得到在不在跑，能停，能从登录项里去掉。
 struct ToloDaemonGroup: View {
     var daemon: ToloDaemon = .shared
+    var host: ToloHost = .shared
     @AppStorage(DefaultsKey.toloStartsByItself) private var startsByItself = true
+    @AppStorage(DefaultsKey.toloUsesNativeInterface) private var usesNative = false
     @State private var isAsking = false
 
     var body: some View {
@@ -20,8 +22,14 @@ struct ToloDaemonGroup: View {
                 }
             }
             SettingsRow(label: String(localized: "打开 uTerm 时恢复定时任务"),
-                        hint: String(localized: "只在 Tolo 里有启用的定时任务或连着聊天渠道时才启动后台，约占 170 MB 内存。在这里停止之后，要再打开 Tolo 才会恢复。")) {
+                        hint: String(localized: "只在 Tolo 里有启用的定时任务或连着聊天渠道时才启动后台，约占 140 MB 内存。在这里停止之后，要再打开 Tolo 才会恢复。")) {
                 UDToggle($startsByItself)
+            }
+            if ToloNativeView.isBundled {
+                SettingsRow(label: String(localized: "使用原生界面（试验）"),
+                            hint: host.nativeProblem.map { String(localized: "\($0)，这次改用了网页。") } ?? String(localized: "内存占用少得多。下次打开 Tolo 的窗口时生效。没发出去的草稿留在各自的界面里，换了看不到。")) {
+                    UDToggle($usesNative)
+                }
             }
             if ToloSSHHosts.isOffered { ToloHostsSettings() }
         }

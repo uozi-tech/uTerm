@@ -10,7 +10,10 @@ struct ToloWindowView: View {
     var body: some View {
         RemoteFilesWindowFrame(title: "Tolo") {
             ZStack {
-                ToloPageView(page: host.page).opacity(host.phase == .ready ? 1 : 0)
+                Group {
+                    if host.isNative { ToloSurface(view: host.native) } else { ToloSurface(view: host.page) }
+                }
+                .opacity(host.phase == .ready ? 1 : 0)
                 switch host.phase {
                 case .ready: EmptyView()
                 case .opening: UDIndeterminateBar().frame(width: 140)
@@ -30,9 +33,9 @@ struct ToloWindowView: View {
     }
 }
 
-/// 网页归 `ToloHost` 所有：应用锁盖上、窗口关了，没写完的都还在。
-private struct ToloPageView: NSViewRepresentable {
-    let page: ToloPage
+/// 网页或原生界面归 `ToloHost` 所有：应用锁盖上、窗口关了，没写完的都还在。
+private struct ToloSurface<Surface: NSView>: NSViewRepresentable {
+    let view: Surface
 
     func makeNSView(context: Context) -> NSView {
         let container = NSView()
@@ -43,10 +46,10 @@ private struct ToloPageView: NSViewRepresentable {
     func updateNSView(_ container: NSView, context: Context) { attach(to: container) }
 
     private func attach(to container: NSView) {
-        guard page.superview !== container else { return }
-        page.frame = container.bounds
-        page.autoresizingMask = [.width, .height]
-        container.addSubview(page)
+        guard view.superview !== container else { return }
+        view.frame = container.bounds
+        view.autoresizingMask = [.width, .height]
+        container.addSubview(view)
     }
 }
 

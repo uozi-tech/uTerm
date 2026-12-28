@@ -171,6 +171,34 @@ final class ToloDaemonTests: XCTestCase {
         host.windowClosed()
     }
 
+    // MARK: 原生界面
+
+    /// 测试里没有扩展：选了原生也要能用，改用网页并说明原因；设置只在开窗口时看一次。
+    func testNativeInterfaceFallsBackToTheWebPage() async throws {
+        let server = try FakeToloServer(page: "<script>window.toloPage = { release: async () => ({ ready: true }), save: async () => true }</script>")
+        defer { server.stop() }
+        var prefersNative = false
+        let host = ToloHost(environment: .init(connect: { .init(origin: server.origin, key: "k") }, presence: { .running }, leave: {}, stopBeforeQuit: {},
+                                               deliver: { _ in }, store: .nonPersistent(), prefersNative: { prefersNative }))
+        host.windowOpened()
+        XCTAssertFalse(host.isNative)
+        prefersNative = true
+        XCTAssertFalse(host.isNative, "开着的窗口不变")
+        host.windowClosed()
+        host.windowOpened()
+        XCTAssertTrue(host.isNative)
+        try await wait("改用网页", seconds: 20) { !host.isNative }
+        XCTAssertNotNil(host.nativeProblem)
+        XCTAssertTrue(prefersNative, "用户的设置不动")
+        host.page.setShown(true)
+        try await wait("网页") { host.phase == .ready && server.loads == 1 }
+        host.windowClosed()
+    }
+
+    func testTheExtensionIsOnlyThisAppsOwn() {
+        XCTAssertEqual(ToloNativeView.point, (Bundle.main.bundleIdentifier ?? "") + ".tolo-ui")
+    }
+
     private func wait(_ what: String, seconds: Double = 10, until done: () -> Bool) async throws {
         let deadline = Date().addingTimeInterval(seconds)
         while !done() {

@@ -41,13 +41,16 @@ final class ToloHost: NSObject {
         /// 有 SSH 主机接着。
         var isNeededElsewhere: @MainActor () -> Bool = { false }
         var windowOpened: @MainActor () -> Void = {}
+        /// 用户选了原生界面，包里也带着。
+        var prefersNative: @MainActor () -> Bool = { false }
 
         static var live: Environment {
             let client = LocalShellService.shared.client
             return Environment(connect: { try await client.openTolo() }, presence: { Presence(try? await client.toloStatus(), startsByItself: ToloDaemon.startsByItself) },
                                leave: { client.leaveTolo() }, stopBeforeQuit: { client.stopToloBeforeQuit() },
                                deliver: AgentChatNotifier.shared.deliver, store: .default(),
-                               isNeededElsewhere: { ToloSSHHosts.shared.isInUse }, windowOpened: { ToloSSHHosts.shared.resume() })
+                               isNeededElsewhere: { ToloSSHHosts.shared.isInUse }, windowOpened: { ToloSSHHosts.shared.resume() },
+                               prefersNative: { ToloNativeView.isBundled && UserDefaults.standard.bool(forKey: DefaultsKey.toloUsesNativeInterface) })
         }
     }
 
@@ -58,7 +61,12 @@ final class ToloHost: NSObject {
     static var openWindow: (() -> Void)?
 
     private(set) var phase = Phase.opening
+    /// 这扇窗口里是原生界面；打开窗口时定下来，之后不跟着设置变。窗口关了它也留着，没写完的都还在。
+    private(set) var isNative = false
+    /// 原生界面用不了、改用网页的原因。
+    private(set) var nativeProblem: String?
     @ObservationIgnored let page: ToloPage
+    @ObservationIgnored private(set) lazy var native = makeNative()
     @ObservationIgnored private let environment: Environment
     @ObservationIgnored private let login: ToloLogin
     @ObservationIgnored private var feed: ToloAttentionFeed?
@@ -92,7 +100,10 @@ final class ToloHost: NSObject {
     func windowOpened() {
         isWindowOpen = true
         if phase == .stopped { phase = .opening }
-        if page.web != nil { retry() }
+        let prefersNative = environment.prefersNative()
+        if isNative, !prefersNative { native.close() }
+        (isNative, nativeProblem) = (prefersNative, nil)
+        if isNative || page.web != nil { retry() }
         environment.windowOpened()
         checking?.cancel()
         checking = Task { [weak self, interval = environment.checkInterval] in
@@ -122,6 +133,7 @@ final class ToloHost: NSObject {
     func retry() {
         starts = []
         if phase == .stopped { phase = .opening }
+        if isNative { return showNative() }
         guard let web = page.web, let shown = web.url else { return page.reload() }
         Task {
             guard let origin = try? await login.signIn(), page.web === web else { return }
@@ -135,7 +147,7 @@ final class ToloHost: NSObject {
     /// 点了通知。
     func show(session: String) {
         Self.openWindow?()
-        page.open(session: session)
+        if isNative { native.open(session: session) } else { page.open(session: session) }
     }
 
     func saveBeforeQuit() async { await page.save() }
@@ -167,6 +179,7 @@ final class ToloHost: NSObject {
     /// 用户要停下后台。之后谁都不再把它拉起来，直到点「启动」。
     func willStop() {
         phase = .stopped
+        if isNative { native.close() }
         feed?.stop()
     }
 
@@ -219,6 +232,34 @@ final class ToloHost: NSObject {
         } catch { fail(error) }
     }
 
+    // MARK: 原生界面
+
+    private func makeNative() -> ToloNativeView {
+        let view = ToloNativeView()
+        view.signIn = { [weak self] in
+            guard let self, (try? await self.login.signIn()) != nil else { return nil }
+            return await self.login.cookieHeader()
+        }
+        view.onGiveUp = { [weak self] in self?.useWebPage(because: $0) }
+        return view
+    }
+
+    private func showNative() {
+        Task {
+            if phase != .ready { phase = .opening }
+            guard let origin = try? await login.signIn(), isNative, isWindowOpen else { return }
+            native.show(.init(origin: origin, locale: Bundle.main.preferredLocalizations.first ?? "en"))
+            phase = .ready
+            feed?.start()
+        }
+    }
+
+    /// 这扇窗口改用网页，用户的设置不动。
+    private func useWebPage(because reason: String) {
+        nativeProblem = reason
+        isNative = false // 窗口换上网页，露出来时自己加载。
+    }
+
     private func address(_ origin: URL) -> URL { origin.appending(path: "/workspace") }
 
     private func makeWebView() -> WKWebView {
@@ -236,7 +277,7 @@ final class ToloHost: NSObject {
     nonisolated static let sessionKey = "toloSession"
 
     private func notify(_ event: ToloAttentionFeed.Event) {
-        if NSApp.isActive, page.window?.isKeyWindow == true { return }
+        if NSApp.isActive, (isNative ? native.window : page.window)?.isKeyWindow == true { return }
         let content = UNMutableNotificationContent()
         content.title = event.title
         let name = "Tolo"
