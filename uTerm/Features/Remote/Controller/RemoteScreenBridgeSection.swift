@@ -354,9 +354,9 @@ private final class RemoteScreenBridgeCanvas: NSView {
         let paragraph = NSMutableParagraphStyle()
         paragraph.alignment = .center
         paragraph.lineBreakMode = .byTruncatingTail
-        let title = NSAttributedString(string: name, attributes: [.font: NSFont.systemFont(ofSize: 11, weight: .semibold), .foregroundColor: color, .paragraphStyle: paragraph])
+        let title = NSAttributedString(string: name, attributes: [.font: UDNSFont.font(11, weight: .semibold), .foregroundColor: color, .paragraphStyle: paragraph])
         let detail = NSAttributedString(string: "\(Int(size.width))×\(Int(size.height))", attributes: [
-            .font: NSFont.monospacedDigitSystemFont(ofSize: 9, weight: .regular), .foregroundColor: UDNSColor.text3, .paragraphStyle: paragraph,
+            .font: UDNSFont.digits(9), .foregroundColor: UDNSColor.text3, .paragraphStyle: paragraph,
         ])
         let showsDetail = rect.height >= 34, titleHeight = title.size().height, detailHeight = showsDetail ? detail.size().height + 1 : 0
         let top = rect.midY - (titleHeight + detailHeight) / 2

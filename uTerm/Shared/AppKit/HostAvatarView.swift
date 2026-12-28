@@ -16,12 +16,17 @@ final class HostAvatarView: NSView {
     init(size: CGFloat = HostAvatar.defaultSize) {
         metrics = HostAvatarMetrics(size: size)
         super.init(frame: .zero)
-        _ = pinned(width: size, height: size)
+        for axis in [NSLayoutConstraint.Orientation.horizontal, .vertical] {
+            setContentHuggingPriority(.required, for: axis)
+            setContentCompressionResistancePriority(.required, for: axis)
+        }
         clipsToBounds = false
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
+
+    override var intrinsicContentSize: NSSize { NSSize(width: metrics.size, height: metrics.size) }
 
     deinit { watching?.cancel() }
 
@@ -69,7 +74,7 @@ final class HostAvatarView: NSView {
         context.setFillColor((tint?.withAlphaComponent(0.14) ?? NSColor(UD.fillSoft)).cgColor)
         context.fillPath()
 
-        let font = NSFont.monospacedSystemFont(ofSize: (metrics.size * HostAvatar.defaultMonogramScale).rounded(), weight: .semibold)
+        let font = UDNSFont.mono((metrics.size * HostAvatar.defaultMonogramScale).rounded(), weight: .semibold)
         let text = NSAttributedString(string: monogram, attributes: [.font: font, .foregroundColor: tint ?? UDNSColor.text3])
         let size = text.size()
         text.draw(at: NSPoint(x: (bounds.width - size.width) / 2, y: (bounds.height - size.height) / 2))

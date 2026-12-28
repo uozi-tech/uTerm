@@ -46,7 +46,7 @@ enum FileIconDrawing {
             let box = NSRect(x: g.tagCenter.x - g.tagSize.width / 2, y: g.tagCenter.y - g.tagSize.height / 2, width: g.tagSize.width, height: g.tagSize.height)
             fill(Path(roundedRect: box, cornerRadius: g.tagCorner), color)
             let text = NSAttributedString(string: tag, attributes: [
-                .font: NSFont.monospacedSystemFont(ofSize: g.tagFontSize, weight: .bold), .foregroundColor: NSColor(Color(hex: 0x0C1320)),
+                .font: UDNSFont.mono(g.tagFontSize, weight: .bold), .foregroundColor: NSColor(Color(hex: 0x0C1320)),
             ])
             let size = text.size()
             text.draw(at: NSPoint(x: box.midX - size.width / 2, y: box.midY - size.height / 2))

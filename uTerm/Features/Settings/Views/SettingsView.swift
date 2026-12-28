@@ -90,10 +90,10 @@ private final class SettingsFrame: NSView {
         guard !bounds.isEmpty else { return }
         let top = WindowTitleBarView.height, height = bounds.height - top, width = Self.sidebarWidth
         let isRightToLeft = userInterfaceLayoutDirection == .rightToLeft
-        background.frame = bounds
-        titleBar.frame = NSRect(x: 0, y: 0, width: bounds.width, height: top)
-        sidebar.frame = NSRect(x: isRightToLeft ? bounds.width - width : 0, y: top, width: width, height: height)
-        line.frame = NSRect(x: isRightToLeft ? bounds.width - width - 1 : width, y: top, width: 1, height: height)
+        background.place(bounds)
+        titleBar.place(NSRect(x: 0, y: 0, width: bounds.width, height: top))
+        sidebar.place(NSRect(x: isRightToLeft ? bounds.width - width : 0, y: top, width: width, height: height))
+        line.place(NSRect(x: isRightToLeft ? bounds.width - width - 1 : width, y: top, width: 1, height: height))
     }
 }
 
@@ -136,7 +136,7 @@ private final class SettingsSidebar: NSView {
         var y: CGFloat = 12
         for group in groups {
             for row in group {
-                row.frame = NSRect(x: 10, y: y, width: max(0, bounds.width - 20), height: 32)
+                row.place(NSRect(x: 10, y: y, width: max(0, bounds.width - 20), height: 32))
                 y += 34
             }
             y += 10
@@ -166,7 +166,7 @@ private final class SettingsSidebarRow: HoverRow {
     override func layout() {
         super.layout()
         let size = icon.intrinsicContentSize, center = userInterfaceLayoutDirection == .rightToLeft ? bounds.width - 17 : 17
-        icon.frame = backingAlignedRect(NSRect(x: center - size.width / 2, y: (bounds.height - size.height) / 2, width: size.width, height: size.height), options: .alignAllEdgesNearest)
+        icon.place(backingAlignedRect(NSRect(x: center - size.width / 2, y: (bounds.height - size.height) / 2, width: size.width, height: size.height), options: .alignAllEdgesNearest))
     }
 
     override func draw(_ dirtyRect: NSRect) {

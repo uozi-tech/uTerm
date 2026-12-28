@@ -192,7 +192,7 @@ final class RemoteDesktopHUDPanel: NSView {
     private static func text(_ string: String, size: CGFloat = 11, weight: NSFont.Weight = .regular, color: NSColor) -> NSAttributedString {
         let paragraph = NSMutableParagraphStyle()
         paragraph.lineBreakMode = .byTruncatingTail
-        return NSAttributedString(string: string, attributes: [.font: NSFont.monospacedDigitSystemFont(ofSize: size, weight: weight), .foregroundColor: color, .paragraphStyle: paragraph])
+        return NSAttributedString(string: string, attributes: [.font: UDNSFont.digits(size, weight: weight), .foregroundColor: color, .paragraphStyle: paragraph])
     }
 
     private struct Summary {

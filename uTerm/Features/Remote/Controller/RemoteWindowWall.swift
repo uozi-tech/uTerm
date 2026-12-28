@@ -544,7 +544,7 @@ private final class RemoteWindowWallGrid: NSView {
             let paragraph = NSMutableParagraphStyle()
             paragraph.alignment = alignment
             paragraph.lineBreakMode = .byTruncatingTail
-            let string = NSAttributedString(string: text, attributes: [.font: NSFont.systemFont(ofSize: size, weight: weight), .foregroundColor: UDNSColor.text, .paragraphStyle: paragraph])
+            let string = NSAttributedString(string: text, attributes: [.font: UDNSFont.font(size, weight: weight), .foregroundColor: UDNSColor.text, .paragraphStyle: paragraph])
             string.draw(with: mirrored(rect), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
             return min(ceil(string.size().width), rect.width)
         }

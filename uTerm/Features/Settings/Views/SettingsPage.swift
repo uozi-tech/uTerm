@@ -5,6 +5,7 @@ import UDesignKit
 class SettingsPage: SettingsSectionView {
     private let pageTitle: String
     private let pageSubtitle: String?
+    private var page: UDSettingsPageView?
 
     init(title: String, subtitle: String? = nil) {
         pageTitle = title
@@ -13,7 +14,14 @@ class SettingsPage: SettingsSectionView {
     }
 
     override func install(_ sections: [NSView]) {
-        fill(with: UDSettingsPageView(title: pageTitle, subtitle: pageSubtitle, sections: sections))
+        let page = UDSettingsPageView(title: pageTitle, subtitle: pageSubtitle, sections: sections)
+        self.page = page
+        addSubview(page)
+    }
+
+    override func layout() {
+        super.layout()
+        page?.place(bounds)
     }
 }
 

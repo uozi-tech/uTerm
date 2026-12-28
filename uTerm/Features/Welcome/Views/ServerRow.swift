@@ -67,7 +67,7 @@ final class ServerRow: NSView {
     private let star = UDSymbolView("star.fill", size: 9, color: UDNSColor.warning)
     private let endpoint = NSTextField(labelWithString: "")
     private let time = UDLabel(style: .label, color: UDNSColor.text3, lines: 1)
-    private let group = SlotView()
+    private var group: UDBadgeView?
     private var content: Content?
     private var isHovering = false { didSet { if isHovering != oldValue { needsDisplay = true } } }
     private var pressed: NSEvent?
@@ -77,24 +77,9 @@ final class ServerRow: NSView {
         for (label, truncation) in [(name, NSLineBreakMode.byTruncatingTail), (endpoint, .byTruncatingMiddle)] {
             label.lineBreakMode = truncation
             label.maximumNumberOfLines = 1
-            label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
             label.allowsExpansionToolTips = true
         }
-        name.setContentHuggingPriority(.defaultHigh, for: .horizontal)
-        time.setContentCompressionResistancePriority(.required, for: .horizontal)
-        group.setHuggingPriority(.required, for: .horizontal)
-        group.widthAnchor.constraint(lessThanOrEqualToConstant: ServerRowLayout.groupChipMaxWidth).isActive = true
-        let texts = UDDialogStack.group([UDDialogStack.row([name, star, UDDialogStack.spacer()], spacing: 4), endpoint], spacing: 2)
-        texts.setHuggingPriority(.init(1), for: .horizontal)
-        time.setContentHuggingPriority(.required, for: .horizontal)
-        let row = UDDialogStack.row([avatar, texts, time, group], spacing: 12)
-        row.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(row)
-        NSLayoutConstraint.activate([
-            row.leadingAnchor.constraint(equalTo: leadingAnchor, constant: ServerRowLayout.contentPadding),
-            row.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -ServerRowLayout.contentPadding),
-            row.centerYAnchor.constraint(equalTo: centerYAnchor),
-        ])
+        for view in [avatar, name, star, endpoint, time] as [NSView] { addSubview(view) }
         setAccessibilityElement(true)
         setAccessibilityRole(.button)
         addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeInActiveApp, .inVisibleRect], owner: self))
@@ -113,8 +98,11 @@ final class ServerRow: NSView {
         endpoint.attributedStringValue = .highlighting(info.displayEndpoint, content.query, UDTextStyle(size: 12, line: 15, isMonospaced: true),
                                                           UDNSColor.text3, .byTruncatingMiddle)
         star.isHidden = !info.isPinned
-        group.show(UDBadgeView(chip: info.groupLabel, tint: content.tint))
-        showDensity()
+        group?.removeFromSuperview()
+        let badge = UDBadgeView(chip: info.groupLabel, tint: content.tint)
+        group = badge
+        addSubview(badge)
+        needsLayout = true
         setAccessibilityLabel(String(localized: "\(info.name)，\(info.displayEndpoint)"))
         setAccessibilitySelected(content.isSelected)
         setAccessibilityCustomActions([NSAccessibilityCustomAction(name: String(localized: "打开")) { [weak self] in
@@ -125,17 +113,52 @@ final class ServerRow: NSView {
         needsDisplay = true
     }
 
-    // MARK: - 列窄时少放几项
+    // MARK: - 排版
 
     override func setFrameSize(_ size: NSSize) {
         super.setFrameSize(size)
-        showDensity()
+        needsLayout = true
     }
 
-    private func showDensity() {
-        let density = ServerRowDensity.fitting(listWidth: bounds.width)
-        if time.isHidden == density.showsLastConnected { time.isHidden = !density.showsLastConnected }
-        if group.isHidden == density.showsGroup { group.isHidden = !density.showsGroup }
+    /// 从两头往中间摆：行尾的时间和分组标签不压缩，剩下的宽给名称和地址。列表里一屏十几行，直接摆比建约束快得多。
+    override func layout() {
+        super.layout()
+        guard bounds.width > 0 else { return }
+        let density = ServerRowDensity.fitting(listWidth: bounds.width), isRightToLeft = userInterfaceLayoutDirection == .rightToLeft
+        let gap: CGFloat = 12
+        func put(_ view: NSView, _ x: CGFloat, _ y: CGFloat, _ size: NSSize) {
+            // 文字标签的 frame 左右各宽 2pt，按对齐矩形摆才不会被截断。
+            view.place(view.frame(forAlignmentRect: NSRect(x: isRightToLeft ? bounds.width - x - size.width : x, y: y, width: size.width, height: size.height)))
+        }
+        func centered(_ height: CGFloat) -> CGFloat { ((bounds.height - height) / 2).rounded() }
+
+        var end = bounds.width - ServerRowLayout.contentPadding
+        time.isHidden = !density.showsLastConnected
+        group?.isHidden = !density.showsGroup
+        if let group, density.showsGroup {
+            var size = group.intrinsicContentSize
+            size.width = min(size.width, ServerRowLayout.groupChipMaxWidth)
+            end -= size.width
+            put(group, end, centered(size.height), size)
+            end -= gap
+        }
+        if density.showsLastConnected {
+            let natural = time.intrinsicContentSize, size = NSSize(width: ceil(natural.width), height: natural.height)
+            end -= size.width
+            put(time, end, centered(size.height), size)
+            end -= gap
+        }
+        let side = avatar.intrinsicContentSize, start = ServerRowLayout.contentPadding + side.width + gap, width = max(0, end - start)
+        put(avatar, ServerRowLayout.contentPadding, centered(side.height), side)
+
+        // 坐标从下往上：地址在下，名称在上。
+        let nameSize = name.intrinsicContentSize, addressHeight = endpoint.intrinsicContentSize.height
+        let bottom = centered(nameSize.height + 2 + addressHeight), top = bottom + addressHeight + 2
+        let starSize = star.isHidden ? .zero : star.intrinsicContentSize
+        let nameWidth = min(ceil(nameSize.width), max(0, width - (star.isHidden ? 0 : starSize.width + 4)))
+        put(endpoint, start, bottom, NSSize(width: width, height: addressHeight))
+        put(name, start, top, NSSize(width: nameWidth, height: nameSize.height))
+        if !star.isHidden { put(star, start + nameWidth + 4, (top + (nameSize.height - starSize.height) / 2).rounded(), starSize) }
     }
 
     // MARK: - 鼠标

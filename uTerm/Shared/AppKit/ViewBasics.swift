@@ -35,6 +35,11 @@ final class FillView: NSView {
 }
 
 extension NSView {
+    /// 直接摆位置时用：没变就不写。按钮这类控件给同样的 `frame` 也会整块重画，拉伸窗口时每一帧都白画一遍。
+    func place(_ rect: NSRect) {
+        if frame != rect { frame = rect }
+    }
+
     /// `child` 四边贴着自己，可留边。
     func fill(with child: NSView, insets: NSEdgeInsets = NSEdgeInsetsZero) {
         child.translatesAutoresizingMaskIntoConstraints = false
