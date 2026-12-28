@@ -29,11 +29,12 @@ nonisolated enum LocalShellAgent {
     /// 连上会话 `id`；还没有就新起一个（用户的登录 shell，工作目录是 `directory`，nil = 主目录）。成功回（到 holder 的连接，nil）。
     /// `namespace` 隔开互不相干的 uTerm（正式版一份，每个 Debug 构建路径一份）。
     /// `ownsResponsibility`：新会话自己当责任进程，见 `LocalShellNetworkPolicy`。接回已有会话时不起作用。
-    func openSession(namespace: String, id: String, directory: String?, columns: Int, rows: Int, ownsResponsibility: Bool,
+    /// `usesKeeper`：经终端管家起（会登记一个后台项目）；false 时完全不碰它。接回已有会话时两样都不起作用，谁起的都接得回。
+    func openSession(namespace: String, id: String, directory: String?, columns: Int, rows: Int, ownsResponsibility: Bool, usesKeeper: Bool,
                      reply: @escaping @Sendable (FileHandle?, String?) -> Void)
     /// SSH 会话版的 `openSession`：`id` 已有会话就只回（到 holder 的连接，nil，nil）；否则起一个跑 `uterm-ssh` 的 holder，
     /// 回（到 holder 的连接，控制通道，nil）。App 经控制通道把连接参数交给 `uterm-ssh`，见 `SSHBridgeMessage`。
-    func openSSHSession(namespace: String, id: String, columns: Int, rows: Int,
+    func openSSHSession(namespace: String, id: String, columns: Int, rows: Int, usesKeeper: Bool,
                         reply: @escaping @Sendable (FileHandle?, FileHandle?, String?) -> Void)
     /// 只连已有的会话，没有就报错。
     func connectSession(namespace: String, id: String, reply: @escaping @Sendable (FileHandle?, String?) -> Void)

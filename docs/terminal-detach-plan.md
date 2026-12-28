@@ -4,6 +4,10 @@
 
 状态：2026-12-27 写好并测过（`uTermKeeper/`、`uTermShellAgent/TerminalKeeper.swift`），还没有真的登记到「登录项与扩展」、强制退出过，也没有装到正式位置。不依赖 `agentd`。
 
+**缺省关着**（2026-12-28）：新终端照原来的方式起，不登记、不启动管家，设置里也不提。只有隐藏开关 `terminalUsesKeeper`（`TerminalKeeperPreference`）打开时才用：
+`defaults write com.uozi.uTerm terminalUsesKeeper -bool YES`，关掉用 `defaults delete com.uozi.uTerm terminalUsesKeeper`，对之后新开的终端生效。
+已经在跑的不管谁起的都照常接回；关掉时管家若在跑，不去停它，只是不再叫它起新的，名下的终端都结束后它自己退出。
+
 ## 现状
 
 每个终端一个 `uterm-holder` 进程，持有伪终端；`uTermShellAgent.xpc` 用 `posix_spawn` 加 `setsid` 起它。正常退出、崩溃、更新都不影响它，但它和 uTerm 同组（coalition），系统强制退出时整组一起结束。

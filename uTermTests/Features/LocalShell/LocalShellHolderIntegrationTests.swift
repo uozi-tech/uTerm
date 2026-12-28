@@ -100,6 +100,40 @@ final class LocalShellHolderIntegrationTests: XCTestCase {
         XCTAssertTrue(String(decoding: path.prefix(Int(count)), as: UTF8.self).hasSuffix("uTerm.app/Contents/Helpers/uterm-keeper"))
     }
 
+    /// 缺省不经管家：连正式版那几个命名空间也一样（`trial` 是会登记的那种），起的还和 App 同组。
+    func test_the_keeper_is_not_used_unless_asked() async throws {
+        let namespace = "trial", id = UUID(), ssh = UUID()
+        XCTAssertFalse(TerminalKeeperPreference.applies(to: namespace, in: try XCTUnwrap(UserDefaults(suiteName: "keeper-off-\(UUID())"))))
+        let shell = try await client.openSession(namespace: namespace, id: id, columns: 80, rows: 24, usesKeeper: false)
+        let opened = try await client.openSSHSession(namespace: namespace, id: ssh, columns: 80, rows: 24, usesKeeper: false)
+        XCTAssertEqual(Self.responsiblePID(for: try Self.peerPID(of: shell)), getpid())
+        let status = try await client.terminalsStatus(namespaces: [namespace])
+        XCTAssertEqual([status.total, status.attached], [2, 2])
+        withExtendedLifetime(opened) {}
+        for one in [id, ssh] { await HolderProbe.terminate(one, client: client, namespace: namespace) }
+    }
+
+    /// 开了又关、关了又开：已经在跑的不管谁起的都接得回来，还是原来那个 shell；新开的按当时的设置。
+    func test_switching_the_keeper_keeps_running_terminals() async throws {
+        let namespace = "keeper-switch", first = UUID(), second = UUID()
+        let before = try Self.peerPID(of: try await client.openSession(namespace: namespace, id: first, columns: 80, rows: 24, usesKeeper: false))
+        let kept = try Self.peerPID(of: try await client.openSession(namespace: namespace, id: second, columns: 80, rows: 24, usesKeeper: true))
+        var status = try await client.terminalsStatus(namespaces: [namespace])
+        XCTAssertEqual([status.total, status.attached], [2, 1], "一个和 App 同组，一个不是")
+        for usesKeeper in [true, false] {
+            let old = try await client.openSession(namespace: namespace, id: first, columns: 80, rows: 24, usesKeeper: usesKeeper)
+            let new = try await client.openSession(namespace: namespace, id: second, columns: 80, rows: 24, usesKeeper: usesKeeper)
+            XCTAssertEqual([try Self.peerPID(of: old), try Self.peerPID(of: new)], [before, kept])
+        }
+        let third = UUID()
+        _ = try await client.openSession(namespace: namespace, id: third, columns: 80, rows: 24, usesKeeper: false)
+        status = try await client.terminalsStatus(namespaces: [namespace])
+        XCTAssertEqual([status.total, status.attached], [3, 2], "关掉以后管家还在，也不再用它")
+        let listed = try await client.listSessions(namespace: namespace)
+        XCTAssertEqual(Set(listed), [first, second, third])
+        for one in listed { await HolderProbe.terminate(one, client: client, namespace: namespace) }
+    }
+
     /// holder 刚起来还没顾上 accept 时，发完就关的连接会被它当成身份不明拒掉，结束请求就丢了。
     func test_terminate_right_after_open_is_not_lost() async throws {
         let id = makeSession()

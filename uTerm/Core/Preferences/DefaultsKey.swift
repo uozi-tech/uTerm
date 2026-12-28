@@ -52,6 +52,8 @@ nonisolated enum DefaultsKey {
     /// 「启动时要求验证身份」。缺键默认值**两端有意相反**：mac 开、iOS 关，见 `AppLockPreference.defaultValue`。
     static let requireAuthAtLaunch = "requireAuthAtLaunch"
     static let terminalQuitBehavior = "terminalQuitBehavior"
+    /// 隐藏开关，没有这个键 = 关：新终端经终端管家起，见 `TerminalKeeperPreference`。
+    static let terminalUsesKeeper = "terminalUsesKeeper"
     /// uTerm 启动时，有定时任务或聊天渠道开着就拉起内嵌的 Tolo。没有这个键 = 开。
     static let toloStartsByItself = "toloStartsByItself"
     /// 内嵌的 Tolo 能不能用 SSH 主机（试验，缺省关），和用着的主机在它那里登记成了哪台电脑。只存本机。
