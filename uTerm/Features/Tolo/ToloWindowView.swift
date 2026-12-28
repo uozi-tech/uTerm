@@ -25,6 +25,14 @@ struct ToloWindowView: View {
                             UDButton(title: String(localized: "显示日志"), style: .secondary) { NSWorkspace.shared.activateFileViewerSelecting([ToloHost.log]) }
                         }
                     }
+                case .interfaceLost(let message):
+                    RemoteMacStateView(systemImage: "exclamationmark.triangle", title: String(localized: "Tolo 的界面没有显示出来"),
+                                       detail: message + "\n" + String(localized: "会话还在后台，不受影响。")) {
+                        HStack(spacing: 8) {
+                            UDButton(title: String(localized: "重新加载")) { host.retry() }
+                            UDButton(title: String(localized: "显示日志"), style: .secondary) { NSWorkspace.shared.activateFileViewerSelecting([ToloHost.log]) }
+                        }
+                    }
                 }
             }
         }

@@ -162,6 +162,11 @@ nonisolated final class LocalShellAgentClient: LocalShellAgentXPCClient, @unchec
         if let problem { throw LocalShellError.stopFailed(problem) }
     }
 
+    /// 结束卡住的界面扩展。
+    func endToloInterface(_ pid: Int32) async {
+        _ = try? await callAgent { agent, once in agent.endToloInterface(pid) { once.resume(returning: true) } } as Bool
+    }
+
     /// 不用它了：手上的事照做，闲下来它自己退出。
     func leaveTolo() { agentConnection.proxy(onError: { _ in })?.leaveTolo() }
 

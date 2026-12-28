@@ -20,7 +20,7 @@ struct ToloDaemonGroup: View {
                 }
             }
             SettingsRow(label: String(localized: "打开 uTerm 时恢复定时任务"),
-                        hint: String(localized: "只在 Tolo 里有启用的定时任务或连着聊天渠道时才启动后台，约占 140 MB 内存。在这里停止之后，要再打开 Tolo 才会恢复。")) {
+                        hint: String(localized: "只在 Tolo 里有启用的定时任务或连着聊天渠道时才启动后台，约占 130 MB 内存。在这里停止之后，要再打开 Tolo 才会恢复。")) {
                 UDToggle($startsByItself)
             }
             if ToloSSHHosts.isOffered { ToloHostsSettings() }

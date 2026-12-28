@@ -109,19 +109,34 @@ final class Interface: NSObject {
     }
 }
 
-/// 自检：和真的按键走同一条路。
 extension Interface {
-    fileprivate func inspect(typing text: String?) -> (Bool, Int, Data?) {
+    /// 缩小了画一遍，只有一种颜色就是空白。
+    fileprivate var isDrawn: Bool {
+        let size = container.bounds.size, side = 96
+        guard ui != nil, let layer = container.layer, size.width > 1, size.height > 1,
+              let context = CGContext(data: nil, width: side, height: side, bitsPerComponent: 8, bytesPerRow: side * 4,
+                                      space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue), let pixels = context.data else { return false }
+        context.scaleBy(x: CGFloat(side) / size.width, y: CGFloat(side) / size.height)
+        layer.render(in: context)
+        let all = UnsafeBufferPointer(start: pixels.assumingMemoryBound(to: UInt32.self), count: side * side)
+        return all.contains { $0 != all[0] }
+    }
+}
+
+#if DEBUG
+/// 自检：和真的按键走同一条路。只有给自检编的才带（scripts/build-tolo-ui.sh，TOLO_UI_CHECK=1）。
+extension Interface {
+    fileprivate func inspect(typing text: String?, sends: Bool) -> (Bool, Int, Data?) {
         var didType = false
         if let text, let field = Self.field(in: container), let window = field.window, window.makeFirstResponder(field), let input = field as? NSTextInputClient {
             input.insertText(text, replacementRange: NSRange(location: NSNotFound, length: 0))
             didType = true
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
+            if sends { DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
                 for type in [NSEvent.EventType.keyDown, .keyUp] {
                     if let event = NSEvent.keyEvent(with: type, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
                                                     characters: "\r", charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36) { NSApp.sendEvent(event) }
                 }
-            }
+            } }
         }
         let size = container.bounds.size
         guard let layer = container.layer, size.width > 1, size.height > 1,
@@ -133,12 +148,22 @@ extension Interface {
         return (didType, Set(all).count, context.makeImage().flatMap { NSBitmapImageRep(cgImage: $0).representation(using: .png, properties: [:]) })
     }
 
+    /// 输入框里的字。没有光标时是画上去的，从读屏那边取。
+    fileprivate var typed: String { (Self.field(in: container) as? NSTextView).map(\.string).flatMap { $0.isEmpty ? nil : $0 } ?? Self.values(container, 0).joined(separator: "|") }
+
+    private static func values(_ element: Any, _ depth: Int) -> [String] {
+        guard depth < 26, let element = element as? NSAccessibilityProtocol else { return [] }
+        let own = element.accessibilityRole() == .textArea || element.accessibilityRole() == .textField ? element.accessibilityValue() as? String : nil
+        return (own.map { $0.isEmpty ? [] : [$0] } ?? []) + (element.accessibilityChildren() ?? []).flatMap { values($0, depth + 1) }
+    }
+
     private static func field(in view: NSView) -> NSView? {
         if view is NSTextView, !view.isHiddenOrHasHiddenAncestor { return view }
         for child in view.subviews { if let found = field(in: child) { return found } }
         return nil
     }
 }
+#endif
 
 /// XPC 从别的线程来。
 private nonisolated final class Incoming: NSObject, ToloUIRemote, Sendable {
@@ -150,10 +175,13 @@ private nonisolated final class Incoming: NSObject, ToloUIRemote, Sendable {
     func openDirectory(_ path: String) { Task { @MainActor in interface.openDirectory(path) } }
     func save(reply: @escaping @Sendable () -> Void) { Task { @MainActor in interface.save(reply) } }
     func location(reply: @escaping @Sendable (String) -> Void) { reply(Bundle.main.bundlePath) }
-    func inspect(typing text: String?, reply: @escaping @Sendable (Bool, Int, Data?) -> Void) {
+    func isDrawn(reply: @escaping @Sendable (Bool) -> Void) { Task { @MainActor in reply(interface.isDrawn) } }
+    #if DEBUG
+    func inspect(typing text: String?, sends: Bool, reply: @escaping @Sendable (Bool, Int, Data?, String) -> Void) {
         Task { @MainActor in
-            let (didType, colors, picture) = interface.inspect(typing: text)
-            reply(didType, colors, picture)
+            let (didType, colors, picture) = interface.inspect(typing: text, sends: sends)
+            reply(didType, colors, picture, interface.typed)
         }
     }
+    #endif
 }

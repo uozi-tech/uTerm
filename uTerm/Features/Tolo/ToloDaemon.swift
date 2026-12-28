@@ -76,7 +76,7 @@ final class ToloDaemon {
         let count = work?.active.count ?? 0
         var lines = [count == 0 ? String(localized: "正在运行，空闲", comment: "后台程序的状态") : String(localized: "正在运行，\(count) 个会话在工作", comment: "后台程序的状态")]
         if work == nil { lines = [String(localized: "正在运行，暂时问不到在做什么", comment: "内嵌 Tolo 后台的状态")] }
-        if work?.startsByItself == true { lines.append(String(localized: "有定时任务或聊天渠道开着，空闲时不会退出，约占 170 MB 内存。", comment: "内嵌 Tolo 后台的状态")) }
+        if work?.startsByItself == true { lines.append(String(localized: "有定时任务或聊天渠道开着，空闲时不会退出，约占 130 MB 内存。", comment: "内嵌 Tolo 后台的状态")) }
         if report.isOutdated { lines.append(String(localized: "有新版本，等手上的事做完后自动换上。", comment: "后台程序的状态：App 更新过，旧的后台程序还在忙")) }
         if !report.isDetached { lines.append(String(localized: "强制退出 uTerm 会连它一起结束。请确认「登录项与扩展」里没有关掉 uTerm。")) }
         return lines.joined(separator: "\n")

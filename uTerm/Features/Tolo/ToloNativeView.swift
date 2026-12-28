@@ -20,17 +20,25 @@ final class ToloNativeView: NSView {
     static let point = (Bundle.main.bundleIdentifier ?? "") + ".tolo-ui"
     /// 一分钟里断了这么多次就不再试。
     static let retryLimit = 3
+    /// 隔多久看一次画面；连着几次空白、没答复才算坏了：刚起来时要加载，忙的时候会慢。
+    var watchInterval: Duration = .seconds(10)
+    static let blankLimit = 3
 
     /// 登一次，回 cookie。
     var signIn: () async -> String? = { nil }
+    /// 强行结束卡住的扩展：系统会接着用还活着的那个，不结束就一直是坏的。
+    var end: (Int32) async -> Void = { _ in }
     /// 起不来，或者反复断开：窗口里说明，等用户点重试。
     var onGiveUp: (String) -> Void = { _ in }
     private(set) var isActive = false
     /// 核对过是这份 App 里的扩展，也叫它开始了。
     private(set) var isStarted = false
+    /// 起来过：再起时请它回到原来的会话和位置。
+    private var wasStarted = false
+    /// 断开后重来了几次（自检用）。
+    private(set) var reconnections = 0
 
     private let host = EXHostViewController()
-    private var identity: AppExtensionIdentity?
     private var connection: NSXPCConnection?
     private var start: Start?
     private var losses: [Date] = []
@@ -38,11 +46,12 @@ final class ToloNativeView: NSView {
     private var session: String?
     private var directory: String?
     private var opening: Task<Void, Never>?
+    private var watching: Task<Void, Never>?
 
     override init(frame: NSRect) {
         super.init(frame: frame)
         host.delegate = self
-        host.placeholderView = NSView()
+        host.placeholderView = Self.placeholder()
         host.view.frame = bounds
         host.view.autoresizingMask = [.width, .height]
         addSubview(host.view)
@@ -50,16 +59,98 @@ final class ToloNativeView: NSView {
 
     required init?(coder: NSCoder) { nil }
 
-    /// 同样的地址再来一次什么也不做；地址变了就换一个新的扩展进程。
+    /// 没起来、没连上时露出来的：不能是一片白。
+    private static func placeholder() -> NSView {
+        let view = NSView(), spinner = NSProgressIndicator()
+        spinner.style = .spinning
+        spinner.controlSize = .small
+        spinner.startAnimation(nil)
+        spinner.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(spinner)
+        NSLayoutConstraint.activate([spinner.centerXAnchor.constraint(equalTo: view.centerXAnchor), spinner.centerYAnchor.constraint(equalTo: view.centerYAnchor)])
+        return view
+    }
+
+    /// 同样的地址、界面还连着就什么也不做；地址变了、界面没了就换一个新的扩展进程。
     func show(_ start: Start) {
-        guard start != self.start || opening == nil && identity == nil else { return }
+        guard start != self.start || !isActive && opening == nil else { return }
         self.start = start
-        guard identity == nil else { return restart() }
+        launch()
+    }
+
+    /// 每次都重新找：App 换了位置、更新了，之前找到的那份就不能用了；系统刚改完登记的一小会儿里也可能找不到。
+    private func launch(after delay: Duration = .zero, ending pid: Int32? = nil) {
+        opening?.cancel()
+        disconnect()
         opening = Task {
-            defer { opening = nil }
-            identity = await Self.find()
-            guard identity != nil else { return giveUp(String(localized: "找不到 Tolo 的界面扩展，可能在系统设置里被关掉了")) }
-            restart()
+            if let pid { await end(pid) }
+            try? await Task.sleep(for: delay)
+            for attempt in 0..<6 {
+                guard !Task.isCancelled else { return }
+                if attempt > 0 { try? await Task.sleep(for: .seconds(1)) }
+                guard let identity = await Self.find() else { continue }
+                guard !Task.isCancelled else { return }
+                opening = nil
+                host.configuration = .init(appExtension: identity, sceneID: "main")
+                return
+            }
+            guard !Task.isCancelled else { return }
+            opening = nil
+            giveUp(String(localized: "找不到 Tolo 的界面扩展，可能在系统设置里被关掉了"))
+        }
+    }
+
+    /// 先把连接拿掉再收画面：之后系统报的断开就认得出是自己做的。
+    private func disconnect() {
+        watching?.cancel()
+        let old = connection
+        connection = nil
+        old?.invalidate()
+        (isActive, isStarted) = (false, false)
+        host.configuration = nil
+    }
+
+    /// 不是自己收的，界面没了：崩溃、被系统结束（更新、注销扩展时是正常结束，不带错误）、画面空白。
+    private func lost(_ why: String, isStuck: Bool = false) {
+        guard start != nil else { return }
+        let stuck = isStuck ? connection?.processIdentifier : nil
+        AppLogger.notice("Tolo 的界面断开：\(why)", category: "tolo")
+        losses.removeAll { $0.timeIntervalSinceNow < -60 }
+        losses.append(Date())
+        reconnections += 1
+        guard losses.count < Self.retryLimit else { 
+            if let stuck { Task { await end(stuck) } }
+            return giveUp(String(localized: "Tolo 的界面反复退出"))
+        }
+        launch(after: .milliseconds(500), ending: stuck)
+    }
+
+    /// 进程活着不等于看得见。只在窗口露着时看：藏着时系统可能不让它画。
+    private func watch() {
+        watching?.cancel()
+        watching = Task { [weak self] in
+            var blanks = 0
+            while let interval = self?.watchInterval, (try? await Task.sleep(for: interval)) != nil {
+                guard let self, self.isStarted else { return }
+                guard self.isShown() else { continue }
+                blanks = await self.isDrawn() ? 0 : blanks + 1
+                guard !Task.isCancelled else { return }
+                if blanks >= Self.blankLimit { return self.lost("画面是空的，或者没有答复", isStuck: true) }
+            }
+        }
+    }
+
+    /// 用户看得见它。自检的窗口在屏幕外面，另给。
+    lazy var isShown: () -> Bool = { [unowned self] in window.map { $0.isVisible && $0.occlusionState.contains(.visible) } == true && !isHiddenOrHasHiddenAncestor }
+
+    private func isDrawn() async -> Bool {
+        guard let connection else { return false }
+        return await withCheckedContinuation { continuation in
+            let done = OSAllocatedUnfairLock(initialState: false)
+            let answer: @Sendable (Bool) -> Void = { value in if done.withLock({ defer { $0 = true }; return !$0 }) { continuation.resume(returning: value) } }
+            Task { try? await Task.sleep(for: .seconds(5)); answer(false) }
+            guard let remote = connection.remoteObjectProxyWithErrorHandler({ @Sendable _ in answer(false) }) as? ToloUIRemote else { return answer(false) }
+            remote.isDrawn(reply: answer)
         }
     }
 
@@ -86,10 +177,9 @@ final class ToloNativeView: NSView {
 
     func close() {
         opening?.cancel()
-        connection?.invalidate()
-        connection = nil
-        host.configuration = nil
-        (start, isActive, isStarted) = (nil, false, false)
+        opening = nil
+        start = nil
+        disconnect()
     }
 
     override func viewDidChangeEffectiveAppearance() {
@@ -130,17 +220,19 @@ final class ToloNativeView: NSView {
         return found
     }
 
-    struct Inspection { var didType: Bool; var colors: Int; var picture: Data? }
+    struct Inspection { var didType: Bool; var colors: Int; var picture: Data?; var typed: String }
 
+    #if DEBUG
     /// 给自检用。
-    func inspect(typing text: String?) async -> Inspection? {
+    func inspect(typing text: String?, sends: Bool = false) async -> Inspection? {
         guard isStarted, let connection else { return nil }
         return await withCheckedContinuation { continuation in
             let remote = connection.remoteObjectProxyWithErrorHandler { @Sendable _ in continuation.resume(returning: nil) } as? ToloUIRemote
             guard let remote else { return continuation.resume(returning: nil) }
-            remote.inspect(typing: text) { continuation.resume(returning: Inspection(didType: $0, colors: $1, picture: $2)) }
+            remote.inspect(typing: text, sends: sends) { continuation.resume(returning: Inspection(didType: $0, colors: $1, picture: $2, typed: $3)) }
         }
     }
+    #endif
 
     // MARK: 扩展
 
@@ -150,15 +242,6 @@ final class ToloNativeView: NSView {
         var found = point.makeAsyncIterator()
         let own = (Bundle.main.bundleIdentifier ?? "") + ".ToloUI"
         return await found.next()?.first { $0.bundleIdentifier == own }
-    }
-
-    private func restart() {
-        guard let identity else { return }
-        connection?.invalidate()
-        connection = nil
-        (isActive, isStarted) = (false, false)
-        host.configuration = nil
-        host.configuration = .init(appExtension: identity, sceneID: "main")
     }
 
     private func giveUp(_ reason: String) {
@@ -183,6 +266,16 @@ extension ToloNativeView: @preconcurrency EXHostViewControllerDelegate {
         connection.remoteObjectInterface = NSXPCInterface(with: ToloUIRemote.self)
         connection.exportedInterface = NSXPCInterface(with: ToloUIOwner.self)
         connection.exportedObject = Owner(view: self)
+        // 对面的进程没了，这里最先知道，而且不论它是怎么没的。
+        let id = ObjectIdentifier(connection)
+        let gone: @Sendable () -> Void = { [weak self] in
+            Task { @MainActor in
+                guard let self, self.connection.map(ObjectIdentifier.init) == id else { return }
+                self.lost("进程没了")
+            }
+        }
+        connection.invalidationHandler = gone
+        connection.interruptionHandler = gone
         connection.resume()
         self.connection = connection
         isActive = true
@@ -212,22 +305,18 @@ extension ToloNativeView: @preconcurrency EXHostViewControllerDelegate {
     private func begin(_ start: Start) {
         isStarted = true
         // `hosts`：能把 SSH 主机接进来；`terminal`：能替它开终端。
-        let params = ["app": "uTerm", "hosts": ToloSSHHosts.isOffered ? "on" : "", "terminal": "on"]
+        let params = ["app": "uTerm", "hosts": ToloSSHHosts.isOffered ? "on" : "", "terminal": "on", "resume": wasStarted ? "on" : ""]
+        wasStarted = true
         let options: [String: Any] = ["origin": start.origin.absoluteString, "locale": start.locale, "appearance": appearanceName, "params": params]
         remote?.start(options: (try? JSONSerialization.data(withJSONObject: options)) ?? Data())
         sendPending()
+        watch()
     }
 
     func hostViewControllerWillDeactivate(_ controller: EXHostViewController, error: Error?) {
-        // 自己换的、收起来的不算；真断开时带着错误。
-        guard error != nil, start != nil else { return }
-        connection?.invalidate()
-        connection = nil
-        (isActive, isStarted) = (false, false)
-        losses.removeAll { $0.timeIntervalSinceNow < -60 }
-        losses.append(Date())
-        guard losses.count < Self.retryLimit else { return giveUp(String(localized: "Tolo 的界面反复退出")) }
-        Task { if start != nil, !isActive { restart() } }
+        // 还没连上就断了（起不来）的在这里；连上之后断的，连接那边先知道。自己收的不带错误。
+        guard let error, start != nil, opening == nil else { return }
+        lost(error.localizedDescription)
     }
 
     /// XPC 从别的线程来。

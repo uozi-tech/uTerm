@@ -13,8 +13,13 @@ import Foundation
     func save(reply: @escaping @Sendable () -> Void)
     /// 自己在哪个 App 里（`…/Contents/Extensions/ToloUI.appex`）。标识相同的 App 有两份时，系统可能给来另一份的。
     func location(reply: @escaping @Sendable (String) -> Void)
-    /// 自检（`ToloSelfCheck`）：往输入框里打一句并按回车；`text` 为空只看画面。回：打进去没有、几种颜色、画面。
-    func inspect(typing text: String?, reply: @escaping @Sendable (Bool, Int, Data?) -> Void)
+    /// 画面里有没有东西：进程活着、画面空白时为 false。
+    func isDrawn(reply: @escaping @Sendable (Bool) -> Void)
+    #if DEBUG
+    /// 自检（`ToloSelfCheck`）：往输入框里打一句，`sends` 时再按回车；`text` 为空只看画面。
+    /// 回：打进去没有、几种颜色、画面、输入框里的字。
+    func inspect(typing text: String?, sends: Bool, reply: @escaping @Sendable (Bool, Int, Data?, String) -> Void)
+    #endif
 }
 
 @objc nonisolated protocol ToloUIOwner {

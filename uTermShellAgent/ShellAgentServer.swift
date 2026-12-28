@@ -825,6 +825,17 @@ nonisolated final class ShellAgentServer: NSObject, NSXPCListenerDelegate, Local
         do { try tolo().stop(uninstalls: uninstalls, byUser: byUser, reply: reply) } catch { reply(error.localizedDescription) }
     }
 
+    func endToloInterface(_ pid: Int32, reply: @escaping @Sendable () -> Void) {
+        defer { reply() }
+        // …/App/Contents/XPCServices/uTermShellAgent.xpc
+        let contents = Bundle.main.bundleURL.deletingLastPathComponent().deletingLastPathComponent().resolvingSymlinksInPath().path
+        var buffer = [CChar](repeating: 0, count: 4096)
+        guard pid > 1, proc_pidpath(pid, &buffer, UInt32(buffer.count)) > 0,
+              String(cString: buffer) == contents + "/Extensions/ToloUI.appex/Contents/MacOS/ToloUI" else { return }
+        kill(pid, SIGKILL)
+        for _ in 0..<100 where kill(pid, 0) == 0 { usleep(10_000) }
+    }
+
     /// 等 holder 开始监听（它先监听再起子进程，连得上就说明子进程已经起来了）。
     /// 不知道进程号（管家没答复）时只看连不连得上，等得短一些。
     private func waitForHolder(pid: pid_t?, directory: String, name: String) throws -> FileHandle {

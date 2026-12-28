@@ -158,6 +158,8 @@ nonisolated enum LocalShellAgent {
     func toloStatus(reply: @escaping @Sendable (Data?) -> Void)
     /// 停下它，连同数据库、后端、连接器和它跑的编码工具。`uninstalls`：再从「登录项与扩展」里去掉。`byUser`：用户在设置里停的，之后不自动拉起。
     func stopTolo(uninstalls: Bool, byUser: Bool, reply: @escaping @Sendable (String?) -> Void)
+    /// 强行结束卡住的 Tolo 界面扩展：主程序在沙盒里结束不了它，系统又会接着用同一个进程。只认这份 App 里的。
+    func endToloInterface(_ pid: Int32, reply: @escaping @Sendable () -> Void)
 }
 
 /// XPC 与 `uTermShellAgent` 之间交换的本地/对端 2-QP RDMA 会话端点描述。

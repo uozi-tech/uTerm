@@ -94155,108 +94155,108 @@
         }
       }
     },
-    "只在 Tolo 里有启用的定时任务或连着聊天渠道时才启动后台，约占 140 MB 内存。在这里停止之后，要再打开 Tolo 才会恢复。" : {
+    "只在 Tolo 里有启用的定时任务或连着聊天渠道时才启动后台，约占 130 MB 内存。在这里停止之后，要再打开 Tolo 才会恢复。" : {
       "localizations" : {
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "يبدأ برنامج الخلفية فقط إذا كانت في Tolo مهام مجدولة مفعّلة أو قنوات دردشة متصلة، ويستخدم نحو 140 MB من الذاكرة. إذا أوقفته هنا فسيُستأنف عند فتح Tolo مجددًا."
+            "value" : "يبدأ برنامج الخلفية فقط إذا كانت في Tolo مهام مجدولة مفعّلة أو قنوات دردشة متصلة، ويستخدم نحو 130 MB من الذاكرة. إذا أوقفته هنا فسيُستأنف عند فتح Tolo مجددًا."
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Startet das Hintergrundprogramm nur, wenn in Tolo geplante Aufgaben aktiv oder Chatkanäle verbunden sind (etwa 140 MB Speicher). Wenn du es hier stoppst, läuft es erst nach erneutem Öffnen von Tolo weiter."
+            "value" : "Startet das Hintergrundprogramm nur, wenn in Tolo geplante Aufgaben aktiv oder Chatkanäle verbunden sind (etwa 130 MB Speicher). Wenn du es hier stoppst, läuft es erst nach erneutem Öffnen von Tolo weiter."
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Starts the background program only if Tolo has automations on or chat channels connected; it uses about 140 MB of memory. After you stop it here, it resumes once you open Tolo again."
+            "value" : "Starts the background program only if Tolo has automations on or chat channels connected; it uses about 130 MB of memory. After you stop it here, it resumes once you open Tolo again."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Solo inicia el programa en segundo plano si Tolo tiene tareas programadas activas o canales de chat conectados; usa unos 140 MB de memoria. Si lo detienes aquí, se reanuda cuando vuelvas a abrir Tolo."
+            "value" : "Solo inicia el programa en segundo plano si Tolo tiene tareas programadas activas o canales de chat conectados; usa unos 130 MB de memoria. Si lo detienes aquí, se reanuda cuando vuelvas a abrir Tolo."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Ne lance le programme en arrière-plan que si Tolo a des tâches planifiées actives ou des canaux de chat connectés (environ 140 MB de mémoire). S’il est arrêté ici, il reprend à la réouverture de Tolo."
+            "value" : "Ne lance le programme en arrière-plan que si Tolo a des tâches planifiées actives ou des canaux de chat connectés (environ 130 MB de mémoire). S’il est arrêté ici, il reprend à la réouverture de Tolo."
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Avvia il programma in background solo se Tolo ha attività pianificate attive o canali di chat collegati; usa circa 140 MB di memoria. Se lo interrompi qui, riprende quando riapri Tolo."
+            "value" : "Avvia il programma in background solo se Tolo ha attività pianificate attive o canali di chat collegati; usa circa 130 MB di memoria. Se lo interrompi qui, riprende quando riapri Tolo."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Tolo に有効なスケジュールタスクまたは接続済みのチャットがある場合だけ、バックグラウンドプログラムを起動します（メモリ約 140 MB）。ここで停止した場合は、もう一度 Tolo を開くと再開します。"
+            "value" : "Tolo に有効なスケジュールタスクまたは接続済みのチャットがある場合だけ、バックグラウンドプログラムを起動します（メモリ約 130 MB）。ここで停止した場合は、もう一度 Tolo を開くと再開します。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Tolo에 켜진 예약 작업이나 연결된 채팅 채널이 있을 때만 백그라운드 프로그램을 시작하며, 메모리를 약 140 MB 사용합니다. 여기에서 중지하면 Tolo를 다시 열어야 재개됩니다."
+            "value" : "Tolo에 켜진 예약 작업이나 연결된 채팅 채널이 있을 때만 백그라운드 프로그램을 시작하며, 메모리를 약 130 MB 사용합니다. 여기에서 중지하면 Tolo를 다시 열어야 재개됩니다."
           }
         },
         "nl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Start het achtergrondprogramma alleen als Tolo geplande taken of verbonden chatkanalen heeft; het gebruikt ongeveer 140 MB geheugen. Als je het hier stopt, gaat het pas verder wanneer je Tolo weer opent."
+            "value" : "Start het achtergrondprogramma alleen als Tolo geplande taken of verbonden chatkanalen heeft; het gebruikt ongeveer 130 MB geheugen. Als je het hier stopt, gaat het pas verder wanneer je Tolo weer opent."
           }
         },
         "pl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Uruchamia program w tle tylko wtedy, gdy w Tolo są włączone zaplanowane zadania lub połączone kanały czatu; zajmuje około 140 MB pamięci. Po zatrzymaniu tutaj wznowi się po ponownym otwarciu Tolo."
+            "value" : "Uruchamia program w tle tylko wtedy, gdy w Tolo są włączone zaplanowane zadania lub połączone kanały czatu; zajmuje około 130 MB pamięci. Po zatrzymaniu tutaj wznowi się po ponownym otwarciu Tolo."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Só inicia o programa em segundo plano se o Tolo tiver tarefas agendadas ativas ou canais de chat conectados; usa cerca de 140 MB de memória. Se você parar aqui, ele volta quando abrir o Tolo de novo."
+            "value" : "Só inicia o programa em segundo plano se o Tolo tiver tarefas agendadas ativas ou canais de chat conectados; usa cerca de 130 MB de memória. Se você parar aqui, ele volta quando abrir o Tolo de novo."
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Фоновая программа запускается, только если в Tolo включены задания по расписанию или подключены каналы чата; она занимает около 140 MB памяти. После остановки здесь она возобновится, когда вы снова откроете Tolo."
+            "value" : "Фоновая программа запускается, только если в Tolo включены задания по расписанию или подключены каналы чата; она занимает около 130 MB памяти. После остановки здесь она возобновится, когда вы снова откроете Tolo."
           }
         },
         "sv" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Startar bakgrundsprogrammet bara om Tolo har schemalagda uppgifter på eller anslutna chattkanaler; det använder cirka 140 MB minne. Om du stoppar det här återupptas det när du öppnar Tolo igen."
+            "value" : "Startar bakgrundsprogrammet bara om Tolo har schemalagda uppgifter på eller anslutna chattkanaler; det använder cirka 130 MB minne. Om du stoppar det här återupptas det när du öppnar Tolo igen."
           }
         },
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Arka plan programını yalnızca Tolo’da açık zamanlanmış görev veya bağlı sohbet kanalı varsa başlatır; yaklaşık 140 MB bellek kullanır. Buradan durdurursanız Tolo’yu yeniden açtığınızda sürer."
+            "value" : "Arka plan programını yalnızca Tolo’da açık zamanlanmış görev veya bağlı sohbet kanalı varsa başlatır; yaklaşık 130 MB bellek kullanır. Buradan durdurursanız Tolo’yu yeniden açtığınızda sürer."
           }
         },
         "uk" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Фонова програма запускається, лише якщо в Tolo увімкнено завдання за розкладом або під’єднано канали чату; вона займає близько 140 MB пам’яті. Після зупинки тут вона відновиться, коли ви знову відкриєте Tolo."
+            "value" : "Фонова програма запускається, лише якщо в Tolo увімкнено завдання за розкладом або під’єднано канали чату; вона займає близько 130 MB пам’яті. Після зупинки тут вона відновиться, коли ви знову відкриєте Tolo."
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Chỉ khởi động chương trình nền khi Tolo có tác vụ theo lịch đang bật hoặc kênh trò chuyện đã kết nối; dùng khoảng 140 MB bộ nhớ. Nếu bạn dừng ở đây, nó sẽ tiếp tục khi bạn mở lại Tolo."
+            "value" : "Chỉ khởi động chương trình nền khi Tolo có tác vụ theo lịch đang bật hoặc kênh trò chuyện đã kết nối; dùng khoảng 130 MB bộ nhớ. Nếu bạn dừng ở đây, nó sẽ tiếp tục khi bạn mở lại Tolo."
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "只在 Tolo 裡有啟用的定時任務或連著聊天頻道時才啟動背景程式，約佔 140 MB 記憶體。在這裡停止之後，要再開啟 Tolo 才會恢復。"
+            "value" : "只在 Tolo 裡有啟用的定時任務或連著聊天頻道時才啟動背景程式，約佔 130 MB 記憶體。在這裡停止之後，要再開啟 Tolo 才會恢復。"
           }
         }
       }
@@ -94367,108 +94367,108 @@
         }
       }
     },
-    "有定时任务或聊天渠道开着，空闲时不会退出，约占 140 MB 内存。" : {
+    "有定时任务或聊天渠道开着，空闲时不会退出，约占 130 MB 内存。" : {
       "localizations" : {
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "المهام المجدولة أو قنوات الدردشة مفعّلة، لذا يستمر في العمل عند الخمول ويستخدم نحو 140 MB من الذاكرة."
+            "value" : "المهام المجدولة أو قنوات الدردشة مفعّلة، لذا يستمر في العمل عند الخمول ويستخدم نحو 130 MB من الذاكرة."
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Geplante Aufgaben oder Chatkanäle sind aktiv, daher läuft es auch im Leerlauf weiter und belegt etwa 140 MB Speicher."
+            "value" : "Geplante Aufgaben oder Chatkanäle sind aktiv, daher läuft es auch im Leerlauf weiter und belegt etwa 130 MB Speicher."
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Automations or chat channels are on, so it keeps running when idle and uses about 140 MB of memory."
+            "value" : "Automations or chat channels are on, so it keeps running when idle and uses about 130 MB of memory."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Hay tareas programadas o canales de chat activos, así que sigue abierto en reposo y usa unos 140 MB de memoria."
+            "value" : "Hay tareas programadas o canales de chat activos, así que sigue abierto en reposo y usa unos 130 MB de memoria."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Des tâches planifiées ou des canaux de chat sont actifs : il reste ouvert au repos et utilise environ 140 MB de mémoire."
+            "value" : "Des tâches planifiées ou des canaux de chat sont actifs : il reste ouvert au repos et utilise environ 130 MB de mémoire."
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Sono attive attività pianificate o canali di chat: resta aperto anche a riposo e usa circa 140 MB di memoria."
+            "value" : "Sono attive attività pianificate o canali di chat: resta aperto anche a riposo e usa circa 130 MB di memoria."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "スケジュールタスクまたはチャット連携が有効なため、待機中も終了しません。メモリ使用量は約 140 MB です。"
+            "value" : "スケジュールタスクまたはチャット連携が有効なため、待機中も終了しません。メモリ使用量は約 130 MB です。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "예약 작업이나 채팅 채널이 켜져 있어 유휴 상태에서도 종료되지 않으며, 메모리를 약 140 MB 사용합니다."
+            "value" : "예약 작업이나 채팅 채널이 켜져 있어 유휴 상태에서도 종료되지 않으며, 메모리를 약 130 MB 사용합니다."
           }
         },
         "nl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Er zijn geplande taken of chatkanalen actief, dus het blijft ook inactief draaien en gebruikt ongeveer 140 MB geheugen."
+            "value" : "Er zijn geplande taken of chatkanalen actief, dus het blijft ook inactief draaien en gebruikt ongeveer 130 MB geheugen."
           }
         },
         "pl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Włączone są zaplanowane zadania lub kanały czatu, więc działa także bezczynnie i zajmuje około 140 MB pamięci."
+            "value" : "Włączone są zaplanowane zadania lub kanały czatu, więc działa także bezczynnie i zajmuje około 130 MB pamięci."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Há tarefas agendadas ou canais de chat ativos, então ele continua aberto quando ocioso e usa cerca de 140 MB de memória."
+            "value" : "Há tarefas agendadas ou canais de chat ativos, então ele continua aberto quando ocioso e usa cerca de 130 MB de memória."
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Включены задания по расписанию или каналы чата, поэтому он не завершается при простое и занимает около 140 MB памяти."
+            "value" : "Включены задания по расписанию или каналы чата, поэтому он не завершается при простое и занимает около 130 MB памяти."
           }
         },
         "sv" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Schemalagda uppgifter eller chattkanaler är på, så det fortsätter köras i vila och använder cirka 140 MB minne."
+            "value" : "Schemalagda uppgifter eller chattkanaler är på, så det fortsätter köras i vila och använder cirka 130 MB minne."
           }
         },
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Zamanlanmış görevler veya sohbet kanalları açık olduğundan boştayken kapanmaz ve yaklaşık 140 MB bellek kullanır."
+            "value" : "Zamanlanmış görevler veya sohbet kanalları açık olduğundan boştayken kapanmaz ve yaklaşık 130 MB bellek kullanır."
           }
         },
         "uk" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Увімкнено завдання за розкладом або канали чату, тому він не завершується під час простою й займає близько 140 MB пам’яті."
+            "value" : "Увімкнено завдання за розкладом або канали чату, тому він не завершується під час простою й займає близько 130 MB пам’яті."
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Đang bật tác vụ theo lịch hoặc kênh trò chuyện nên không tự thoát khi rảnh, dùng khoảng 140 MB bộ nhớ."
+            "value" : "Đang bật tác vụ theo lịch hoặc kênh trò chuyện nên không tự thoát khi rảnh, dùng khoảng 130 MB bộ nhớ."
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "有定時任務或聊天頻道開著，閒置時不會結束，約佔 140 MB 記憶體。"
+            "value" : "有定時任務或聊天頻道開著，閒置時不會結束，約佔 130 MB 記憶體。"
           }
         }
       }
@@ -517042,6 +517042,324 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "iPhone 經這台 Mac 在 Code 裡聊天、審批時使用"
+          }
+        }
+      }
+    },
+    "重新加载" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "إعادة التحميل"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Neu laden"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Reload"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Recargar"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Recharger"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ricarica"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "再読み込み"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "다시 불러오기"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Opnieuw laden"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wczytaj ponownie"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Recarregar"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Перезагрузить"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Läs in igen"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Yeniden Yükle"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Перезавантажити"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tải lại"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "重新載入"
+          }
+        }
+      }
+    },
+    "Tolo 的界面没有显示出来" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تعذر عرض واجهة Tolo"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Die Tolo-Oberfläche konnte nicht angezeigt werden"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The Tolo interface could not be shown"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se pudo mostrar la interfaz de Tolo"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "L’interface de Tolo n’a pas pu s’afficher"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Impossibile mostrare l’interfaccia di Tolo"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tolo の画面を表示できませんでした"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tolo 인터페이스를 표시할 수 없습니다"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "De interface van Tolo kon niet worden getoond"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nie udało się wyświetlić interfejsu Tolo"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Não foi possível mostrar a interface do Tolo"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Не удалось показать интерфейс Tolo"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tolos gränssnitt kunde inte visas"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tolo arayüzü gösterilemedi"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Не вдалося показати інтерфейс Tolo"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Không thể hiển thị giao diện Tolo"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tolo 的介面沒有顯示出來"
+          }
+        }
+      }
+    },
+    "会话还在后台，不受影响。" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "جلساتك لا تزال في الخلفية ولم تتأثر."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Deine Sitzungen laufen im Hintergrund weiter und sind nicht betroffen."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Your sessions are still in the background and are not affected."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tus sesiones siguen en segundo plano y no se ven afectadas."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vos sessions sont toujours en arrière-plan et ne sont pas affectées."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Le sessioni sono ancora in background e non sono interessate."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "セッションはバックグラウンドに残っており、影響はありません。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "세션은 백그라운드에 그대로 있으며 영향을 받지 않습니다."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Je sessies zijn nog op de achtergrond en blijven ongemoeid."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sesje są nadal w tle i nic im nie grozi."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Suas sessões continuam em segundo plano e não foram afetadas."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Сеансы остались в фоне, с ними всё в порядке."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dina sessioner finns kvar i bakgrunden och påverkas inte."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Oturumlarınız arka planda duruyor ve etkilenmedi."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Сеанси залишилися у фоні, з ними все гаразд."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Các phiên vẫn ở chế độ nền và không bị ảnh hưởng."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "會話還在背景，不受影響。"
           }
         }
       }

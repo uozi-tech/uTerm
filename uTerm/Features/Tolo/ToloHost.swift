@@ -12,7 +12,11 @@ nonisolated struct ToloFailure: LocalizedError {
 @MainActor
 @Observable
 final class ToloHost: NSObject {
-    enum Phase: Equatable { case opening, ready, stopped, failed(String) }
+    enum Phase: Equatable {
+        case opening, ready, stopped, failed(String)
+        /// 后台好好的，界面起不来或者反复断开。
+        case interfaceLost(String)
+    }
 
     /// 窗口关着时，后台那边怎么样。
     enum Presence {
@@ -206,7 +210,8 @@ final class ToloHost: NSObject {
             guard let self, (try? await self.login.signIn()) != nil else { return nil }
             return self.login.cookie
         }
-        view.onGiveUp = { [weak self] in self?.fail(ToloFailure(what: $0)) }
+        view.end = { await LocalShellService.shared.client.endToloInterface($0) }
+        view.onGiveUp = { [weak self] in if self?.phase != .stopped { self?.phase = .interfaceLost($0) } }
         return view
     }
 

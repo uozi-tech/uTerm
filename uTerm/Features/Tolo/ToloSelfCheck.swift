@@ -70,7 +70,10 @@ enum ToloSelfCheck {
         live.connect = { .init(origin: origin, key: server[1]) }
         (live.presence, live.leave, live.stopBeforeQuit, live.deliver) = ({ .running }, {}, {}, { _ in })
         (live.isNeededElsewhere, live.windowOpened) = ({ false }, {})
-        let host = ToloHost(environment: live), window = open(host)
+        let host = ToloHost(environment: live)
+        // 看得勤一些：加载的那一会儿也在看，误判了下面就会多出一次重连。
+        (host.interface.watchInterval, host.interface.isShown) = (.seconds(2), { true })
+        let window = open(host)
         await wait("扩展的进程起来，是这份 App 里的") { host.interface.isStarted }
         guard host.interface.isStarted else {
             print("没有起来：\(host.phase)")
@@ -82,7 +85,7 @@ enum ToloSelfCheck {
         // 输入一句，按回车发出去；到没到后端由脚本看。
         var answer: ToloNativeView.Inspection?
         for _ in 0..<40 {
-            answer = await host.interface.inspect(typing: "原生界面自检")
+            answer = await host.interface.inspect(typing: "原生界面自检", sends: true)
             if answer?.didType == true { break }
             try? await Task.sleep(for: .milliseconds(500))
         }
@@ -91,11 +94,51 @@ enum ToloSelfCheck {
         let shown = await host.interface.inspect(typing: nil)
         report((shown?.colors ?? 0) > 20, "画面画出来了（\(shown?.colors ?? 0) 种颜色）")
         if let picture = shown?.picture { print("PNG " + picture.base64EncodedString()) }
-        // 脚本看到这一行就强杀扩展。
-        print("KILL")
-        await wait("扩展被强杀后 uTerm 还在") { !host.interface.isStarted }
-        await wait("扩展自己回来") { host.interface.isStarted }
-        report(host.phase == .ready, "窗口里没有报错")
+        report(host.interface.reconnections == 0, "加载时没有误判成空白")
+        // 留一句没发的：回来之后要还在，也就说明回到了原来的会话。
+        _ = await host.interface.inspect(typing: "没发完")
+        try? await Task.sleep(for: .milliseconds(600))
+        // 脚本看到这些行就动手：强杀、好好地结束（系统更新、撤掉扩展时就是这样）、撤掉登记再登记回来。
+        for (sign, what) in [("KILL", "被强杀"), ("TERM", "被正常结束"), ("UNREGISTER", "登记被撤、又回来")] {
+            let before = host.interface.reconnections
+            print(sign)
+            if sign == "UNREGISTER" {
+                // 系统有时马上结束它，有时让它跑完：都行，画面要在。
+                try? await Task.sleep(for: .seconds(8))
+                print("登记撤了又回来，扩展\(host.interface.reconnections > before ? "被结束过" : "没有被结束")")
+            } else {
+                await wait("扩展\(what)，uTerm 发现了") { host.interface.reconnections > before }
+            }
+            await wait("自己重连") { host.interface.isStarted }
+            var shown: ToloNativeView.Inspection?
+            for _ in 0..<30 {
+                shown = await host.interface.inspect(typing: nil)
+                if shown?.typed.contains("没发完") == true { break }
+                try? await Task.sleep(for: .milliseconds(500))
+            }
+            report(shown?.typed.contains("没发完") == true, "回到原来的会话，没发完的字还在（\(shown?.typed ?? "没有答复")）")
+            report((shown?.colors ?? 0) > 20 && host.phase == .ready, "画面有内容，窗口里没有报错")
+            // 一分钟里断三次就不再试，隔开。
+            if sign != "UNREGISTER" { try? await Task.sleep(for: .seconds(31)) }
+        }
+        // 停住几秒（睡眠时也会）不算坏：两秒看一次、连着三次才算。
+        let calm = host.interface.reconnections
+        print("PAUSE")
+        try? await Task.sleep(for: .seconds(12))
+        report(host.interface.reconnections == calm && host.interface.isStarted, "停住几秒再继续，不误判")
+        // 一直卡住：换一个新的。
+        try? await Task.sleep(for: .seconds(31))
+        let hung = host.interface.reconnections
+        print("HANG")
+        await wait("一直没有答复，换了一个新的", seconds: 40) { host.interface.reconnections > hung && host.interface.isStarted }
+        // 反复断开：停下来，说明原因。
+        try? await Task.sleep(for: .seconds(31))
+        print("KILL-ALWAYS")
+        await wait("反复断开就停下", seconds: 40) { if case .interfaceLost = host.phase { true } else { false } }
+        print("STOP")
+        try? await Task.sleep(for: .seconds(1))
+        host.retry()
+        await wait("点「重新加载」能回来") { host.phase == .ready && host.interface.isStarted }
         host.interface.close()
         withExtendedLifetime(window) {}
         exit(0)
