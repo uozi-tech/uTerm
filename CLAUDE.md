@@ -78,6 +78,8 @@ uTerm 是**原生多语言**项目：源语言简体中文（`zh-Hans`），App 
 
 两端 entitlements 将 `iCloud.com.uozi.uTerm` 固定在 **Production**（禁止给 Debug 单独切 Development，否则同一本地库来回切换会重置镜像并整库重传）。Production 不支持自动建字段，**任何新增/改名 `@Model` 属性后及发版前必须运行 `make check-cloudkit-schema`**（新增 `@Model` 唯一注册点：`uTerm/Core/Persistence/ModelRegistry.swift`；`ChatSession` / `ChatMessageRecord` 在 `uAppKit/Sources/AgentKit` 中，找不到 checkout 会报错退出不降级）。
 
+Mac 主程序必须**直接链接 CloudKit**（uTerm target 的 `OTHER_LDFLAGS`，构建时 `scripts/check-cloudkit-link.sh` 会查）。沙盒只给链接了它的 App 放行 `com.apple.cloudd`；我们只经 SwiftData 用它，不写明就不会链接，签名和权限都对，同步却一直连不上（`CKErrorDomain` 6，launchd 日志里 `denied lookup: name = com.apple.cloudd … Sandbox restriction`）。
+
 报漂移时修复流程（需先 `xcrun cktool save-token --type management`）：
 ```sh
 python3 scripts/check-cloudkit-schema.py --emit-schema /tmp/uTerm.ckdb

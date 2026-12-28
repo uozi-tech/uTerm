@@ -511,6 +511,7 @@ check-cli:
 check-scripts:
 	bash scripts/bump-version.test.sh
 	bash scripts/check-cloudkit-schema.test.sh
+	bash scripts/check-cloudkit-link.test.sh
 	bash scripts/fetch-ghostty-engine.test.sh
 	bash scripts/fetch-mdcore.test.sh
 	bash scripts/build-ghostty-engine.test.sh
