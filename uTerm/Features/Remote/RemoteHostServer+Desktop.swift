@@ -68,7 +68,7 @@ extension RemoteHostServer {
             for id in Array(pendingWindowRestores.keys) {
                 // 等着的时候可能被新开的流接走了。
                 guard let frame = pendingWindowRestores[id] else { continue }
-                guard await environment.restoreWindow(id, frame) else { continue }
+                guard await windowMoves.run(id, { await environment.restoreWindow(id, frame) }) else { continue }
                 guard pendingWindowRestores[id] == frame else { continue }
                 pendingWindowRestores[id] = nil
                 AppLogger.notice("远程桌面：窗口放回了 \(Int(frame.width))×\(Int(frame.height)) 点", category: RemoteLog.category)
@@ -81,6 +81,25 @@ extension RemoteHostServer {
                 }
                 pendingWindowRestores.removeAll()
             }
+        }
+    }
+
+    /// 一条连接收尾时，它调过大小的窗口正被另一条连接看着（手机重连得快，旧连接过几秒才判断）：不放回去，
+    /// 把原来的位置交给那条连接，由它看完再放。以前旧连接会把新连接刚调好的窗口放回原来的大尺寸。
+    func adoptWindowRestore(_ id: UInt32, frame: CGRect, from connectionID: UUID) -> Bool {
+        guard let viewer = connections.values.first(where: { connection in
+            connection.id != connectionID && !connection.isClosed
+                && connection.desktops.values.contains { $0.windowID == id && $0.wantedFit != nil }
+        }) else { return false }
+        viewer.desktopWindowRestores[id] = frame
+        return true
+    }
+
+    /// 除了 `windowID`，还有没有别的窗口正被看着。`replacing` 那条连接上的流马上会被换掉，不算。
+    func isWatchingOtherWindow(than windowID: UInt32, replacing connectionID: UUID?) -> Bool {
+        connections.values.contains { connection in
+            connection.id != connectionID
+                && connection.desktops.values.contains { $0.windowID != nil && $0.windowID != windowID }
         }
     }
 

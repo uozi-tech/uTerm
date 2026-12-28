@@ -49,6 +49,17 @@ final class RemoteHostConnection {
         var queuedRefit: RemoteDesktopFit?
         var fitWaitTask: Task<Void, Never>?
         var pendingFit: CGSize?
+        /// 只看一个窗口时主控端最近要的大小。
+        var wantedFit: CGSize?
+        /// 上次调完时窗口的大小（App 有最小尺寸时比要的大）：过一会儿不是它了，说明被别的动作改走了。
+        var settledSize: CGSize?
+        /// 上次调的时候够不着窗口（停在别的桌面上、锁着屏）：够得着了再调一次。
+        var awaitsReach = false
+        /// 按 `wantedFit` 补调过几次。
+        var fitCorrections = 0
+        var fitKeepTask: Task<Void, Never>?
+        /// 看的时候把窗口放在虚拟屏上：输入按进程投递、主控端又要了大小（没要大小的是 Mac 上的独立窗口，窗口留在原处）。
+        var stagesWindow = false
 
         init(channel: UInt32, streamer: RemoteDesktopStreamer, displayID: UInt32, windowID: UInt32?,
              windowOwnerPID: pid_t? = nil,
@@ -80,6 +91,8 @@ final class RemoteHostConnection {
             fitWaitTask?.cancel()
             fitWaitTask = nil
             pendingFit = nil
+            fitKeepTask?.cancel()
+            fitKeepTask = nil
         }
     }
 
@@ -160,6 +173,10 @@ final class RemoteHostConnection {
     static let windowRestoreGrace: Duration = .milliseconds(600)
     /// 等窗口调好时多久看一次锁屏状态（读会话字典，零点几毫秒）。解开了马上调。
     static let windowFitPollInterval: Duration = .milliseconds(250)
+    /// 调完大小之后隔多久核对一次；够不着窗口时也按这个间隔看它回来没有。
+    static let windowFitKeepInterval: Duration = .seconds(1)
+    /// 核对发现大小不对，同一个要的大小最多补调几次。
+    static let maximumFitCorrections = 3
     /// 还锁着时每隔多久再试着调一次：说不定只是刚醒来那一下调不动（显示器重新配置）。
     static let windowFitLockedRetry: Duration = .seconds(2)
     /// 手机认得远程解锁 / 帘幕相关消息（`desktopScreenState` 等）。
@@ -1196,10 +1213,10 @@ final class RemoteHostConnection {
             // 调过大小的窗口：连接断了马上放回去，不等了。
             let pendingRestores = desktopWindowRestores
             desktopWindowRestores.removeAll()
-            let server = self.server
+            let server = self.server, connectionID = self.id
             Task {
                 for (id, frame) in pendingRestores {
-                    await Self.restoreFittedWindow((id, frame), server: server)
+                    await Self.restoreFittedWindow((id, frame), server: server, from: connectionID)
                 }
             }
         }
