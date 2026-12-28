@@ -473,12 +473,21 @@ nonisolated enum RemoteDesktopWindows {
     }
 
     /// 纯规则：`entries` 是屏幕上的窗口（最上面的在前）。同一个进程有没有别的普通窗口叠在这个窗口上面。
+    /// 它自己的附属面板不算：ChatGPT 主窗口上一直挂着一扇小面板，以前每次开流都白提一次窗口（2026-12-28 日志）。
     static func hasSiblingAbove(id: UInt32, in entries: [Entry]) -> Bool {
         guard let index = entries.firstIndex(where: { $0.id == id }) else { return false }
         let target = entries[index]
         return entries[..<index].contains { other in
             other.pid == target.pid && other.layer == 0 && other.alpha > 0.01 && other.bounds.intersects(target.bounds)
+                && !isAttachedPanel(other, to: target)
         }
+    }
+
+    /// 纯规则：同一个进程里明显比 `target` 小、中心落在它里面的窗口，算它自己的附属（sheet、弹出面板）。
+    static func isAttachedPanel(_ other: Entry, to target: Entry, areaLimit: CGFloat = 0.85) -> Bool {
+        other.bounds.width <= target.bounds.width && other.bounds.height <= target.bounds.height
+            && other.bounds.width * other.bounds.height <= target.bounds.width * target.bounds.height * areaLimit
+            && target.bounds.contains(CGPoint(x: other.bounds.midX, y: other.bounds.midY))
     }
 
     // MARK: - 红绿灯与原生全屏
@@ -751,14 +760,9 @@ nonisolated enum RemoteDesktopWindows {
                                              attachmentAreaLimit: CGFloat = 0.85) -> Bool {
         guard let index = entries.firstIndex(where: { $0.id == id }) else { return false }
         let target = entries[index]
-        let targetArea = target.bounds.width * target.bounds.height
         return entries[..<index].contains { other in
             guard other.pid == target.pid, other.alpha > 0.01, other.layer == 0 else { return false }
-            let isAttachedPanel = other.bounds.width <= target.bounds.width
-                && other.bounds.height <= target.bounds.height
-                && other.bounds.width * other.bounds.height <= targetArea * attachmentAreaLimit
-                && target.bounds.contains(CGPoint(x: other.bounds.midX, y: other.bounds.midY))
-            return !isAttachedPanel
+            return !isAttachedPanel(other, to: target, areaLimit: attachmentAreaLimit)
         }
     }
 
@@ -917,14 +921,7 @@ nonisolated enum RemoteDesktopWindows {
             if result != .invalidUIElement { return result == .success }
             movedElements.withLock { _ = $0.removeValue(forKey: entry.id) }
         }
-        let app = AXUIElementCreateApplication(entry.pid)
-        AXUIElementSetMessagingTimeout(app, 1)
-        var raw: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(app, kAXWindowsAttribute as CFString, &raw) == .success,
-              let windows = raw as? [AXUIElement],
-              let window = findAXWindow(id: entry.id, in: windows, fallbackBounds: entry.bounds) else {
-            return false
-        }
+        guard let window = locate(entry) else { return false }
         // 按位置和大小猜出来的不记：下次位置变了可能就不是它。
         if axGetWindowID?(window) == CGWindowID(entry.id) {
             AXUIElementSetMessagingTimeout(window, 1)
@@ -935,6 +932,58 @@ nonisolated enum RemoteDesktopWindows {
             }
         }
         return write(frame, of: entry, to: window, moves: moves) == .success
+    }
+
+    /// 找窗口的辅助功能元素。停在别的桌面上的窗口不在 App 报的窗口列表里，但它是 App 的主窗口 / 焦点窗口时
+    /// 能从那两个属性拿到：只认编号完全对得上的。
+    private static func locate(_ entry: Entry) -> AXUIElement? {
+        let app = AXUIElementCreateApplication(entry.pid)
+        AXUIElementSetMessagingTimeout(app, 1)
+        var raw: CFTypeRef?
+        let listed = AXUIElementCopyAttributeValue(app, kAXWindowsAttribute as CFString, &raw)
+        if listed == .success, let windows = raw as? [AXUIElement],
+           let window = findAXWindow(id: entry.id, in: windows, fallbackBounds: entry.bounds) { return window }
+        // App 没响应：再问也是白等。
+        guard listed != .cannotComplete else { return nil }
+        for attribute in [kAXMainWindowAttribute, kAXFocusedWindowAttribute] {
+            var value: CFTypeRef?
+            guard AXUIElementCopyAttributeValue(app, attribute as CFString, &value) == .success, let value,
+                  CFGetTypeID(value) == AXUIElementGetTypeID() else { continue }
+            let window = value as! AXUIElement
+            if axGetWindowID?(window) == CGWindowID(entry.id) { return window }
+        }
+        return nil
+    }
+
+    /// 此刻改不改得动它的位置和大小：拿不拿得到它的辅助功能元素。停在别的桌面上时常常拿不到，切过去才行。
+    /// 窗口没了也算拿得到（没什么可等的）。同步等辅助功能接口，别在主线程、连接队列上调。
+    static func isReachable(id: UInt32) -> Bool {
+        guard let entry = entry(id: id), entry.pid != ProcessInfo.processInfo.processIdentifier else { return true }
+        if let cached = movedElements.withLock({ $0[id] })?.element, axGetWindowID?(cached) == CGWindowID(id) { return true }
+        return locate(entry) != nil
+    }
+
+    /// 窗口在眼前的桌面上（没最小化、没停在别的桌面），而且改得动。窗口没了也算。同步等辅助功能接口。
+    static func isWithinReach(id: UInt32) -> Bool {
+        guard entry(id: id) != nil else { return true }
+        return onScreenEntries().contains { $0.id == id } && isReachable(id: id)
+    }
+
+    /// 窗口此刻是不是系统的全屏（自己占一个桌面，挪不动）。同步等辅助功能接口。
+    static func isNativeFullScreen(id: UInt32) -> Bool {
+        guard let entry = entry(id: id), entry.pid != ProcessInfo.processInfo.processIdentifier,
+              let window = locate(entry) else { return false }
+        return readFullScreen(of: window) == true
+    }
+
+    /// 一个 App 自己认为键盘该给哪扇窗口。最多等 50 ms；读不到返回 nil。
+    static func focusedWindow(ofPID pid: pid_t) -> UInt32? {
+        let app = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(app, 0.05)
+        var value: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(app, kAXFocusedWindowAttribute as CFString, &value) == .success, let value,
+              CFGetTypeID(value) == AXUIElementGetTypeID() else { return nil }
+        return axGetWindowID?(value as! AXUIElement)
     }
 
     /// 位置、大小有一样写成了就算成功；都没成返回最后一次的错误。

@@ -623,6 +623,8 @@ final class RemoteHostServer {
     /// 记在服务端：连接断了也要等到解锁后放回去。
     var pendingWindowRestores: [UInt32: CGRect] = [:]
     var windowRestoreRetry: Task<Void, Never>?
+    /// 同一个窗口的调大小与放回排队做（见类型注释）。
+    @ObservationIgnored let windowMoves = RemoteWindowMoveQueue()
     /// 手机看着整块屏时把落在屏幕圆角里的窗口挪开，结束后放回去。
     @ObservationIgnored private(set) lazy var windowCorners = RemoteWindowCornerKeeper(server: self)
 

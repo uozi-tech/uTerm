@@ -73,6 +73,11 @@ struct RemoteDesktopEnvironment {
     var windowAppIsFront: @MainActor (_ id: UInt32) -> Bool = { _ in true }
     /// 把窗口调成这么大（点，要「辅助功能」授权）。返回改之前的位置，没改返回 nil。
     var fitWindow: @MainActor (_ id: UInt32, _ size: CGSize) async -> CGRect? = { _, _ in nil }
+    /// 同 `fitWindow`，但总是放到窗口模式的虚拟屏上（`RemoteWindowStage.fit` 的 `alwaysStages`）：在原来的屏幕上被盖住、
+    /// 人切走了桌面，App 就不画了。nil = 没有虚拟屏可用，照 `fitWindow` 来。
+    var stageWindow: (@MainActor (_ id: UInt32, _ size: CGSize) async -> CGRect?)? = nil
+    /// 窗口此刻够不够得着（见 `RemoteDesktopWindows.isWithinReach`）：停在别的桌面上时调不了大小，也搬不动。
+    var isWindowWithinReach: @MainActor (_ id: UInt32) async -> Bool = { _ in true }
     /// 拖拽改尺寸进行中的零休眠快调路径（单次 AXSize，不等待动画停稳也不触发采集重配）；nil 时回退 `fitWindow`。
     var liveFitWindow: (@MainActor (_ id: UInt32, _ size: CGSize) async -> CGRect?)? = nil
     /// 把调过大小的窗口放回原来的位置和大小。放回去了（或窗口没了）返回 true，改不动返回 false。
@@ -203,6 +208,8 @@ struct RemoteDesktopEnvironment {
             windowAppIsFront: { id in RemoteDesktopWindows.appIsFront(id: id) },
             // 屏幕放得下就原地调；放不下先挪到虚拟屏上（`RemoteWindowStage`）。还原时放回原处，虚拟屏随后拆掉。
             fitWindow: { id, size in await RemoteWindowStage.fit(id: id, size: size) },
+            stageWindow: { id, size in await RemoteWindowStage.fit(id: id, size: size, alwaysStages: true) },
+            isWindowWithinReach: { id in await Task.detached { RemoteDesktopWindows.isWithinReach(id: id) }.value },
             liveFitWindow: { id, size in await RemoteWindowStage.quickFit(id: id, size: size) },
             restoreWindow: { id, frame in
                 let done = await Task.detached { RemoteDesktopWindows.restore(id: id, frame: frame) }.value

@@ -181,7 +181,7 @@ extension RemoteHostConnection {
         if let windowID = request.windowID {
             windowRestoreTasks.removeValue(forKey: windowID)?.cancel()
             if request.windowFit == nil, let oldFrame = desktopWindowRestores.removeValue(forKey: windowID) {
-                await Self.restoreFittedWindow((windowID, oldFrame), server: server)
+                await Self.restoreFittedWindow((windowID, oldFrame), server: server, from: id)
                 guard isCurrentRequest() else { return }
             }
         }
@@ -189,7 +189,7 @@ extension RemoteHostConnection {
             for (restoredID, oldFrame) in desktopWindowRestores where restoredID != request.windowID {
                 windowRestoreTasks.removeValue(forKey: restoredID)?.cancel()
                 desktopWindowRestores.removeValue(forKey: restoredID)
-                await Self.restoreFittedWindow((restoredID, oldFrame), server: server)
+                await Self.restoreFittedWindow((restoredID, oldFrame), server: server, from: id)
                 guard isCurrentRequest() else { return }
             }
         }
@@ -213,12 +213,13 @@ extension RemoteHostConnection {
                     await environment.raiseWindow(windowID)
                 }
                 if let fit = request.windowFit,
-                   let original = await environment.fitWindow(windowID, CGSize(width: fit.width, height: fit.height)) {
+                   let original = await fitStreamWindow(windowID, to: CGSize(width: fit.width, height: fit.height),
+                                                        stages: independentInput) {
                     resized = true
                     if desktopWindowRestores[windowID] == nil { desktopWindowRestores[windowID] = original }
                 }
             }
-            guard isCurrentRequest() else { return }
+            guard isCurrentRequest() else { return abandonFittedWindow(windowID) }
             guard let window = environment.window(windowID) else {
                 return rejectCapture(String(localized: "找不到要看的窗口，它可能已经关闭或挪到了别的桌面"))
             }
@@ -366,6 +367,11 @@ extension RemoteHostConnection {
             wantsCursorImages: request.cursorImages == true, ownsPointer: ownsPointer, usesDatagrams: video != nil,
             curtainHolderID: heldCurtain ? curtainHolderID : nil,
             windowStream: display.windowID.flatMap { canControl ? ($0, request.maxWidth, request.maxHeight) : nil })
+        slot.stagesWindow = independentInput && request.windowFit != nil
+        if canControl, display.windowID != nil {
+            slot.wantedFit = request.windowFit.map { CGSize(width: $0.width, height: $0.height) }
+            slot.settledSize = display.bounds.size
+        }
         desktops[channel] = slot
         handedVirtualDisplayToSlot = true
         handedCurtainToSlot = true
@@ -424,6 +430,7 @@ extension RemoteHostConnection {
         if let awaitedFit, let windowID = display.windowID {
             awaitWindowFit(awaitedFit, windowID: windowID, channel: channel)
         }
+        keepWindowFitted(channel: channel)
     }
 
     /// 回窗口列表。没开远程桌面、没有屏幕录制授权时回空表加一句原因（没授权时系统不给窗口标题）。
@@ -515,10 +522,20 @@ extension RemoteHostConnection {
         guard let slot = desktops[channel], slot.canControl else { return }
         if slot.fitWaitTask != nil {
             // 还在等锁屏解开后调大小：换成新要的大小，到时候按它调。
+            slot.wantedFit = CGSize(width: fit.width, height: fit.height)
             slot.pendingFit = CGSize(width: fit.width, height: fit.height)
             return
         }
+        if fit.live != true {
+            slot.wantedFit = CGSize(width: fit.width, height: fit.height)
+            slot.fitCorrections = 0
+        }
         slot.queuedRefit = fit
+        runQueuedRefits(slot)
+    }
+
+    private func runQueuedRefits(_ slot: DesktopStreamSlot) {
+        let channel = slot.channel
         guard slot.refitTask == nil else { return }
         slot.refitTask = Task { [weak self] in
             while let self, !self.isClosed, let currentSlot = self.desktops[channel],
@@ -658,7 +675,7 @@ extension RemoteHostConnection {
         let started = clock.now
         // 松手定稿：改窗口大小到新尺寸的第一帧之间的过渡画面一张都不送，主控端停在上一张上，等原生 2× 锐利新帧一次换完。
         slot.streamer.holdForRetarget()
-        let original = await environment.fitWindow(target.windowID, fitSize)
+        let original = await fitStreamWindow(target.windowID, to: fitSize, stages: slot.stagesWindow)
         // 第一次改它的大小时记下原来的位置，结束时还原到那儿。
         if let original, desktopWindowRestores[target.windowID] == nil {
             desktopWindowRestores[target.windowID] = original
@@ -673,6 +690,8 @@ extension RemoteHostConnection {
         AppLogger.info("远程桌面：改窗口大小 \(RemoteConnectTrace.millis(clock.now - started)) ms，流原地换成 \(size.width)×\(size.height)",
                        category: RemoteLog.category)
         slot.streamer.retarget(display: window.display, width: size.width, height: size.height)
+        slot.settledSize = window.display.bounds.size
+        keepWindowFitted(channel: channel)
         // 看着的时候 Mac 锁了屏、手机这时弹出 / 收起键盘：辅助功能改不动，画面照旧按窗口现在的大小走（留黑边），
         // 等解锁了再调（2026-11-27 真机：以前解锁后没人再调，下次连上来窗口还是这一次的大小）。
         if original == nil, environment.isScreenLocked(),
@@ -701,10 +720,15 @@ extension RemoteHostConnection {
                 guard !locked || clock.now - lastTry >= Self.windowFitLockedRetry else { continue }
                 lastTry = clock.now
                 let target = slot.pendingFit ?? fit
-                let original = await environment.fitWindow(windowID, target)
+                let original = await self.fitStreamWindow(windowID, to: target, stages: slot.stagesWindow)
                 guard !Task.isCancelled, !self.isClosed, self.desktops[channel] === slot else { return }
                 if let original, self.desktopWindowRestores[windowID] == nil {
                     self.desktopWindowRestores[windowID] = original
+                }
+                // 调的这会儿手机又换了大小：接着按新的调，别拿旧的交差。
+                if let newer = slot.pendingFit, newer != target {
+                    lastTry = clock.now - Self.windowFitLockedRetry
+                    continue
                 }
                 guard let window = environment.window(windowID) else {
                     // 窗口没了：放开，采集那头自己会停。
@@ -728,10 +752,92 @@ extension RemoteHostConnection {
         }
     }
 
+    /// 为一条流调窗口的大小。输入按进程投递时放到虚拟屏上，免得在后面被盖住、App 停止绘制；锁着屏建不了屏、挪不动，
+    /// 原地调，解锁后由 `keepWindowFitted` 再搬。同时还看着别的窗口时也原地调：放在同一块屏上会互相盖住。
+    private func fitStreamWindow(_ windowID: UInt32, to size: CGSize, stages: Bool) async -> CGRect? {
+        let environment = server.desktopEnvironment
+        let stage = stages && !environment.isScreenLocked()
+            && !server.isWatchingOtherWindow(than: windowID, replacing: peerSupportsMultiStream ? nil : id)
+            ? environment.stageWindow : nil
+        return await server.windowMoves.run(windowID) {
+            if let stage { return await stage(windowID, size) }
+            return await environment.fitWindow(windowID, size)
+        }
+    }
+
+    /// 开流开到一半不要了（又点了别的、连接断了），窗口却已经调过：没有流会替它收尾，在这里放回去。
+    private func abandonFittedWindow(_ windowID: UInt32) {
+        guard desktopWindowRestores[windowID] != nil, !desktops.values.contains(where: { $0.windowID == windowID }) else { return }
+        guard isClosed else { return scheduleWindowRestore(windowID) }
+        guard let frame = desktopWindowRestores.removeValue(forKey: windowID) else { return }
+        Task { [server, id] in await Self.restoreFittedWindow((windowID, frame), server: server, from: id) }
+    }
+
+    /// 等一小会儿再放回去，主控端马上按新尺寸再开同一个窗口时就不用折腾了。
+    private func scheduleWindowRestore(_ windowID: UInt32) {
+        windowRestoreTasks[windowID]?.cancel()
+        windowRestoreTasks[windowID] = Task { [weak self] in
+            try? await Task.sleep(for: Self.windowRestoreGrace)
+            guard !Task.isCancelled, let self else { return }
+            self.windowRestoreTasks.removeValue(forKey: windowID)
+            // 等的时候新的流接手了：由它看完再放。
+            guard !self.desktops.values.contains(where: { $0.windowID == windowID }),
+                  let frame = self.desktopWindowRestores.removeValue(forKey: windowID) else { return }
+            await Self.restoreFittedWindow((windowID, frame), server: self.server, from: self.id)
+        }
+    }
+
+    /// 调完大小隔一会儿核对一次，不对就补：
+    /// - 调的时候窗口停在别的桌面上、或者锁着屏：等够得着了再调（也才搬得上虚拟屏）。2026-12-28 真机：没锁屏时够不着，
+    ///   以前就此放弃，要 1426×1003，窗口一直是 2560×1410。
+    /// - 调好之后又被改走了（建虚拟屏时系统重排窗口、别的连接收尾）：按要的大小再调，最多 `maximumFitCorrections` 次。
+    private func keepWindowFitted(channel: UInt32) {
+        guard let slot = desktops[channel], slot.wantedFit != nil, let windowID = slot.windowID else { return }
+        let environment = server.desktopEnvironment
+        slot.fitKeepTask?.cancel()
+        slot.fitKeepTask = Task { [weak self, weak slot] in
+            var asksReach = true
+            while !Task.isCancelled {
+                if asksReach {
+                    // 刚调完就问一次：现在够不着，刚才那次多半没调成。
+                    let within = await environment.isWindowWithinReach(windowID)
+                    guard !Task.isCancelled, let slot else { return }
+                    slot.awaitsReach = !within || (slot.stagesWindow && environment.stageWindow != nil && environment.isScreenLocked())
+                    asksReach = false
+                }
+                try? await Task.sleep(for: Self.windowFitKeepInterval)
+                guard !Task.isCancelled, let self, let slot, !self.isClosed, self.desktops[channel] === slot,
+                      let wanted = slot.wantedFit else { return }
+                // 正在调、锁着屏：等它们完。跨屏借出去的窗口不归这里管。
+                guard slot.fitWaitTask == nil, slot.refitTask == nil, !environment.isScreenLocked() else { continue }
+                if let peerID = self.peerID, self.server.screenBridge.homeFrame(for: windowID, peerID: peerID) != nil { return }
+                if slot.awaitsReach {
+                    guard await environment.isWindowWithinReach(windowID) else { continue }
+                    guard !Task.isCancelled, self.desktops[channel] === slot else { return }
+                    AppLogger.notice("远程桌面：窗口够得着了，按 \(Int(wanted.width))×\(Int(wanted.height)) 点再调一次", category: RemoteLog.category)
+                } else {
+                    guard let settled = slot.settledSize, let now = environment.window(windowID)?.display.bounds.size,
+                          !RemoteWindowFitWait.fits(fit: settled, window: now),
+                          slot.fitCorrections < Self.maximumFitCorrections else { return }
+                    slot.fitCorrections += 1
+                    AppLogger.notice("远程桌面：窗口调好后又变成了 \(Int(now.width))×\(Int(now.height)) 点，再调一次", category: RemoteLog.category)
+                }
+                slot.awaitsReach = false
+                // 调完它会重新开始核对。
+                slot.queuedRefit = RemoteDesktopFit(width: wanted.width, height: wanted.height)
+                self.runQueuedRefits(slot)
+                return
+            }
+        }
+    }
+
     /// 把为流调过大小的窗口放回去；改不动（锁着屏）就交给服务端，解锁后再放（`RemoteHostServer.restoreWindowLater`）。
     /// 2026-11-27 真机：锁着屏时手机断开，窗口一直留着手机的大小，下次连上来还当成它原来的样子。
-    static func restoreFittedWindow(_ pending: (id: UInt32, frame: CGRect), server: RemoteHostServer) async {
-        guard await !server.desktopEnvironment.restoreWindow(pending.id, pending.frame) else { return }
+    /// 另一条连接正看着它时不放，位置交过去（`RemoteHostServer.adoptWindowRestore`）。
+    static func restoreFittedWindow(_ pending: (id: UInt32, frame: CGRect), server: RemoteHostServer, from connectionID: UUID) async {
+        guard !server.adoptWindowRestore(pending.id, frame: pending.frame, from: connectionID) else { return }
+        let environment = server.desktopEnvironment
+        guard await !server.windowMoves.run(pending.id, { await environment.restoreWindow(pending.id, pending.frame) }) else { return }
         server.restoreWindowLater(pending.id, frame: pending.frame)
     }
 
@@ -743,6 +849,7 @@ extension RemoteHostConnection {
             slot.streamer.cancelRetargetHold()
             return
         }
+        slot.settledSize = window.bounds.size
         if let target = slot.windowStream {
             let size = RemoteDesktopGeometry.streamSize(
                 displayPixels: CGSize(width: window.pixelWidth, height: window.pixelHeight),
@@ -801,15 +908,8 @@ extension RemoteHostConnection {
             windowRestoreTasks.removeValue(forKey: windowID)?.cancel()
             desktopWindowRestores.removeValue(forKey: windowID)
         } else if restoresWindow, let windowID = slot.windowID, desktopWindowRestores[windowID] != nil {
-            // 为这条流调过大小的窗口放回去——等一小会儿，主控端马上按新尺寸再开同一个窗口时就不用折腾了。
-            windowRestoreTasks[windowID]?.cancel()
-            windowRestoreTasks[windowID] = Task { [weak self] in
-                try? await Task.sleep(for: Self.windowRestoreGrace)
-                guard !Task.isCancelled, let self,
-                      let frame = self.desktopWindowRestores.removeValue(forKey: windowID) else { return }
-                self.windowRestoreTasks.removeValue(forKey: windowID)
-                await Self.restoreFittedWindow((windowID, frame), server: self.server)
-            }
+            // 为这条流调过大小的窗口放回去。
+            scheduleWindowRestore(windowID)
         } else if restoresWindow, let windowID = slot.windowID, !server.hasPendingWindowRestore(windowID),
                   !desktops.values.contains(where: { $0.windowID == windowID }),
                   !server.hasActiveWindowStream(windowID: windowID, excluding: id) {

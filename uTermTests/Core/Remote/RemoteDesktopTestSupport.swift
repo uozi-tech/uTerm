@@ -863,6 +863,12 @@ final class FakeDesktopMac {
     private(set) var abandonedWindows: [UInt32] = []
     /// 被拒掉的还原（锁着屏时，按顺序）。
     private(set) var refusedRestores: [(id: UInt32, frame: CGRect)] = []
+    /// 停在别的桌面上、这会儿够不着的窗口：调大小一律不生效。
+    var windowsOutOfReach: Set<UInt32> = []
+    /// 有没有窗口模式的虚拟屏可用；要在 `environment()` 之前设。
+    var hasStage = false
+    /// 放到虚拟屏上去调的窗口（按顺序）。
+    private(set) var stagedWindows: [UInt32] = []
     /// App 不让改窗口大小（锁不锁屏都改不动）。
     var fitRefused = false
     /// 解锁后头几次调大小还是不生效（2026-11-27 真机：解锁后第一次只挪了 1 点）。每拒一次减一。
@@ -915,6 +921,14 @@ final class FakeDesktopMac {
     func environment() -> RemoteDesktopEnvironment {
         var environment = desktopEnvironment()
         let secureInput = self.secureInput
+        environment.isWindowWithinReach = { [weak self] id in self?.windowsOutOfReach.contains(id) != true }
+        if hasStage {
+            let fit = environment.fitWindow
+            environment.stageWindow = { [weak self] id, size in
+                self?.stagedWindows.append(id)
+                return await fit(id, size)
+            }
+        }
         environment.setPreferredTextScale = { [weak self] in self?.preferredTextScales.append($0) }
         environment.setPreferredRefreshRate = { [weak self] in self?.preferredRefreshRates.append($0) }
         let encoderPrewarms = self.encoderPrewarms
@@ -1000,7 +1014,8 @@ final class FakeDesktopMac {
             fitWindow: { [weak self] id, size in
                 if let delay = self?.fitDelay, delay > .zero { try? await Task.sleep(for: delay) }
                 guard let self, let index = self.windows.firstIndex(where: { $0.id == id }) else { return nil }
-                if self.fitRefused || (self.fitRefusedWhileLocked && self.screenLocked) {
+                if self.fitRefused || self.windowsOutOfReach.contains(id)
+                    || (self.fitRefusedWhileLocked && self.screenLocked) {
                     self.refusedFits.append((id, size))
                     return nil
                 }
