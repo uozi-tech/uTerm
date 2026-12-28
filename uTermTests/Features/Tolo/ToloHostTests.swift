@@ -83,6 +83,18 @@ final class ToloHostTests: XCTestCase {
         XCTAssertEqual(left, 1)
     }
 
+    /// 界面自己接不回来：写着原因，点了重新加载才再试；用户停掉的不改。
+    func testAnInterfaceThatCannotComeBackSaysWhy() async throws {
+        let host = ToloHost(environment: .init(connect: { throw CancellationError() }, presence: { .absent }, leave: {}, stopBeforeQuit: {}, deliver: { _ in }))
+        host.interface.onGiveUp("反复退出")
+        XCTAssertEqual(host.phase, .interfaceLost("反复退出"))
+        host.retry()
+        XCTAssertEqual(host.phase, .opening)
+        host.willStop()
+        host.interface.onGiveUp("反复退出")
+        XCTAssertEqual(host.phase, .stopped)
+    }
+
     /// 界面只能点名做哪一件；它给的字不会变成命令。
     func testTheInterfaceCannotChooseTheCommand() {
         XCTAssertEqual(ToloAppCall.command(for: "signIn:codex"), "codex login")

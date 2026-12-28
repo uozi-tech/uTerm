@@ -825,6 +825,16 @@ nonisolated final class ShellAgentServer: NSObject, NSXPCListenerDelegate, Local
         do { try tolo().stop(uninstalls: uninstalls, byUser: byUser, reply: reply) } catch { reply(error.localizedDescription) }
     }
 
+    func registerApp(reply: @escaping @Sendable () -> Void) {
+        // `LSRegisterURL` 只认 App，撤过的扩展不会跟着回来（2026-12-28 实测）；pluginkit 指名加回这一个。
+        let contents = Bundle.main.bundleURL.deletingLastPathComponent().deletingLastPathComponent()
+        let tool = Process()
+        tool.executableURL = URL(fileURLWithPath: "/usr/bin/pluginkit")
+        tool.arguments = ["-a", contents.appending(path: "Extensions/ToloUI.appex").path]
+        tool.terminationHandler = { _ in reply() }
+        do { try tool.run() } catch { reply() }
+    }
+
     func endToloInterface(_ pid: Int32, reply: @escaping @Sendable () -> Void) {
         defer { reply() }
         // …/App/Contents/XPCServices/uTermShellAgent.xpc

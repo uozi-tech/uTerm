@@ -164,6 +164,11 @@ nonisolated final class LocalShellAgentClient: LocalShellAgentXPCClient, @unchec
         if let problem { throw LocalShellError.stopFailed(problem) }
     }
 
+    /// 请系统重新认一遍这份 App。
+    func registerApp() async {
+        _ = try? await callAgent { agent, once in agent.registerApp { once.resume(returning: true) } } as Bool
+    }
+
     /// 结束卡住的界面扩展。
     func endToloInterface(_ pid: Int32) async {
         _ = try? await callAgent { agent, once in agent.endToloInterface(pid) { once.resume(returning: true) } } as Bool

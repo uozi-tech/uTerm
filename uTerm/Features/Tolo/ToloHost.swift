@@ -210,6 +210,7 @@ final class ToloHost: NSObject {
             guard let self, (try? await self.login.signIn()) != nil else { return nil }
             return self.login.cookie
         }
+        view.register = { await LocalShellService.shared.client.registerApp() }
         view.end = { await LocalShellService.shared.client.endToloInterface($0) }
         view.onGiveUp = { [weak self] in if self?.phase != .stopped { self?.phase = .interfaceLost($0) } }
         return view

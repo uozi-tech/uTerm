@@ -98,17 +98,11 @@ enum ToloSelfCheck {
         // 留一句没发的：回来之后要还在，也就说明回到了原来的会话。
         _ = await host.interface.inspect(typing: "没发完")
         try? await Task.sleep(for: .milliseconds(600))
-        // 脚本看到这些行就动手：强杀、好好地结束（系统更新、撤掉扩展时就是这样）、撤掉登记再登记回来。
-        for (sign, what) in [("KILL", "被强杀"), ("TERM", "被正常结束"), ("UNREGISTER", "登记被撤、又回来")] {
-            let before = host.interface.reconnections
-            print(sign)
-            if sign == "UNREGISTER" {
-                // 系统有时马上结束它，有时让它跑完：都行，画面要在。
-                try? await Task.sleep(for: .seconds(8))
-                print("登记撤了又回来，扩展\(host.interface.reconnections > before ? "被结束过" : "没有被结束")")
-            } else {
-                await wait("扩展\(what)，uTerm 发现了") { host.interface.reconnections > before }
-            }
+        // 脚本看到这些行就动手。只跑一种时用 UTERM_CHECK_ONLY。
+        let only = ProcessInfo.processInfo.environment["UTERM_CHECK_ONLY"].map { $0.split(separator: ",").map(String.init) }
+        func runs(_ sign: String) -> Bool { only?.contains(sign) ?? true }
+        /// 界面回来了，还在原来的会话。
+        func isBack() async {
             await wait("自己重连") { host.interface.isStarted }
             var shown: ToloNativeView.Inspection?
             for _ in 0..<30 {
@@ -116,29 +110,49 @@ enum ToloSelfCheck {
                 if shown?.typed.contains("没发完") == true { break }
                 try? await Task.sleep(for: .milliseconds(500))
             }
-            report(shown?.typed.contains("没发完") == true, "回到原来的会话，没发完的字还在（\(shown?.typed ?? "没有答复")）")
+            report(shown?.typed.contains("没发完") == true, "回到原来的会话，没发完的字还在（\(shown?.typed ?? "没有答复")，\(host.phase)）")
             report((shown?.colors ?? 0) > 20 && host.phase == .ready, "画面有内容，窗口里没有报错")
-            // 一分钟里断三次就不再试，隔开。
-            if sign != "UNREGISTER" { try? await Task.sleep(for: .seconds(31)) }
         }
-        // 停住几秒（睡眠时也会）不算坏：两秒看一次、连着三次才算。
-        let calm = host.interface.reconnections
-        print("PAUSE")
-        try? await Task.sleep(for: .seconds(12))
-        report(host.interface.reconnections == calm && host.interface.isStarted, "停住几秒再继续，不误判")
-        // 一直卡住：换一个新的。
-        try? await Task.sleep(for: .seconds(31))
-        let hung = host.interface.reconnections
-        print("HANG")
-        await wait("一直没有答复，换了一个新的", seconds: 40) { host.interface.reconnections > hung && host.interface.isStarted }
-        // 反复断开：停下来，说明原因。
-        try? await Task.sleep(for: .seconds(31))
-        print("KILL-ALWAYS")
-        await wait("反复断开就停下", seconds: 40) { if case .interfaceLost = host.phase { true } else { false } }
-        print("STOP")
-        try? await Task.sleep(for: .seconds(1))
-        host.retry()
-        await wait("点「重新加载」能回来") { host.phase == .ready && host.interface.isStarted }
+        /// 一分钟里断三次就不再试，隔开。
+        func rest() async { try? await Task.sleep(for: .seconds(31)) }
+
+        // 强杀；好好地结束（系统更新、撤掉扩展时就是这样，不带错误）；一直卡住。
+        for (sign, what) in [("KILL", "被强杀"), ("TERM", "被正常结束"), ("HANG", "一直没有答复")] where runs(sign) {
+            let before = host.interface.reconnections
+            print(sign)
+            await wait("扩展\(what)，uTerm 发现了", seconds: 40) { host.interface.reconnections > before }
+            await isBack()
+            await rest()
+        }
+        if runs("PAUSE") {
+            // 停住几秒（睡眠时也会）不算坏：两秒看一次、连着三次才算。
+            let calm = host.interface.reconnections
+            print("PAUSE")
+            try? await Task.sleep(for: .seconds(12))
+            report(host.interface.reconnections == calm && host.interface.isStarted, "停住几秒再继续，不误判")
+        }
+        if runs("KILL-ALWAYS") {
+            print("KILL-ALWAYS")
+            await wait("反复断开就停下，写着原因", seconds: 40) { if case .interfaceLost(let why) = host.phase { why == String(localized: "Tolo 的界面反复退出") } else { false } }
+            print("STOP")
+            try? await Task.sleep(for: .seconds(1))
+            host.retry()
+            await wait("点「重新加载」能回来") { host.phase == .ready && host.interface.isStarted }
+            await isBack()
+            await rest()
+        }
+        if runs("UNREGISTER") {
+            // 登记撤了又回来。系统有时马上结束它，有时让它跑完；没结束的话再杀一次，要能重新找到。
+            let before = host.interface.reconnections
+            print("UNREGISTER")
+            try? await Task.sleep(for: .seconds(8))
+            print("登记撤了又回来，扩展\(host.interface.reconnections > before ? "被结束过" : "没有被结束")")
+            await isBack()
+            await rest()
+            print("KILL")
+            try? await Task.sleep(for: .seconds(2))
+            await isBack()
+        }
         host.interface.close()
         withExtendedLifetime(window) {}
         exit(0)
