@@ -115,7 +115,7 @@ nonisolated enum ToloHostPackage {
     static let startCommand = script("""
         umask 077; d="\(directory)"; \(findRunning); [ -s "$d/runtime.json" ] || exit 1; \
         if \(isRunning); then echo tolo-running; exit; fi; \
-        export TOLO_DISABLE_GLOBAL_CLI=1 TOLO_DISABLE_AGENT_AUTO_UPDATE=1 TOLO_DISABLE_CLAUDE_HISTORY=1; \
+        export TOLO_DISABLE_GLOBAL_CLI=1 TOLO_DISABLE_AGENT_AUTO_UPDATE=1 TOLO_DISABLE_CLAUDE_HISTORY=1 TOLO_ASK_BEFORE_DOWNLOADS=1; \
         s="setsid"; command -v setsid >/dev/null 2>&1 || s="nohup"; \
         l="-lc"; case "$SHELL" in *csh) l="-c";; esac; \
         $s "${SHELL:-/bin/sh}" $l "exec \\"$d/tolo-connect\\" --worker --config \\"$d/runtime.json\\"" </dev/null >"$d/connector.log" 2>&1 & \
