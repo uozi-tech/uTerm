@@ -199,8 +199,6 @@ final class RemoteMacClient: Identifiable {
     var supportsDesktopAudioLossless: Bool { macFeatures.contains(RemoteFeature.desktopAudioLossless) }
     /// Mac 会推终端里程序的状态（`programStatus`）。老 Mac 不推，标签只显示连接状态。
     var supportsProgramStatus: Bool { macFeatures.contains(RemoteFeature.programStatus) }
-    /// Mac 有 Code（`code-tabs`）。
-    var supportsCodeTabs: Bool { macFeatures.contains(RemoteFeature.codeTabs) }
 
     /// Mac 会报它的控制台、认得设备对控制台的请求（`consoles`）。
     var supportsConsoles: Bool { macFeatures.contains(RemoteFeature.consoles) }

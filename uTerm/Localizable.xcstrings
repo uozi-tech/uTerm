@@ -109063,112 +109063,6 @@
         }
       }
     },
-    "不知道这个会话的工作目录，无法继续" : {
-      "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "مجلد العمل لهذه الجلسة غير معروف، لذا يتعذر استئنافها"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Arbeitsverzeichnis dieser Sitzung unbekannt – sie kann nicht fortgesetzt werden"
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "This session’s working directory is unknown, so it can’t be resumed"
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Se desconoce el directorio de trabajo de esta sesión, por lo que no se puede reanudar"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Le répertoire de travail de cette session est inconnu, impossible de la reprendre"
-          }
-        },
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "La directory di lavoro di questa sessione è sconosciuta, impossibile riprenderla"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "このセッションの作業ディレクトリが分からないため、再開できません"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "이 세션의 작업 디렉터리를 알 수 없어 이어서 할 수 없습니다"
-          }
-        },
-        "nl" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "De werkmap van deze sessie is onbekend, dus deze kan niet worden hervat"
-          }
-        },
-        "pl" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Katalog roboczy tej sesji jest nieznany, więc nie można jej wznowić"
-          }
-        },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "O diretório de trabalho desta sessão é desconhecido; não é possível retomá-la"
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Рабочий каталог этой сессии неизвестен — не удалось продолжить"
-          }
-        },
-        "sv" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Sessionens arbetskatalog är okänd, så den kan inte återupptas"
-          }
-        },
-        "tr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Bu oturumun çalışma dizini bilinmediğinden devam edilemiyor"
-          }
-        },
-        "uk" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Робочий каталог цієї сесії невідомий, тому її неможливо продовжити"
-          }
-        },
-        "vi" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Không rõ thư mục làm việc của phiên này nên không thể tiếp tục"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "不知道這個工作階段的工作目錄，無法繼續"
-          }
-        }
-      }
-    },
     "不移动 Mac 的指针" : {
       "localizations" : {
         "ar" : {
@@ -172333,218 +172227,6 @@
         }
       }
     },
-    "历史会话 · %@" : {
-      "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "سجل الجلسات · %@"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Sitzungsverlauf · %@"
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Session History · %@"
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Historial de sesiones · %@"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Historique des sessions · %@"
-          }
-        },
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Cronologia sessioni · %@"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "セッション履歴 · %@"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "세션 기록 · %@"
-          }
-        },
-        "nl" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Sessiegeschiedenis · %@"
-          }
-        },
-        "pl" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Historia sesji · %@"
-          }
-        },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Histórico de sessões · %@"
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "История сессий · %@"
-          }
-        },
-        "sv" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Sessionshistorik · %@"
-          }
-        },
-        "tr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Oturum Geçmişi · %@"
-          }
-        },
-        "uk" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Історія сесій · %@"
-          }
-        },
-        "vi" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Lịch sử phiên · %@"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "歷史工作階段 · %@"
-          }
-        }
-      }
-    },
-    "历史会话…" : {
-      "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "سجل الجلسات…"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Sitzungsverlauf…"
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Session History…"
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Historial de sesiones…"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Historique des sessions…"
-          }
-        },
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Cronologia sessioni…"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "セッション履歴…"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "세션 기록…"
-          }
-        },
-        "nl" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Sessiegeschiedenis…"
-          }
-        },
-        "pl" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Historia sesji…"
-          }
-        },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Histórico de sessões…"
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "История сессий…"
-          }
-        },
-        "sv" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Sessionshistorik…"
-          }
-        },
-        "tr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Oturum Geçmişi…"
-          }
-        },
-        "uk" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Історія сесій…"
-          }
-        },
-        "vi" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Lịch sử phiên…"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "歷史工作階段…"
-          }
-        }
-      }
-    },
     "历史行数" : {
       "comment" : "终端回滚缓冲区行数",
       "localizations" : {
@@ -198623,112 +198305,6 @@
         }
       }
     },
-    "在 Code 中打开" : {
-      "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "فتح في Code"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "In Code öffnen"
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Open in Code"
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Abrir en Code"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Ouvrir dans Code"
-          }
-        },
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Apri in Code"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Code で開く"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Code에서 열기"
-          }
-        },
-        "nl" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Openen in Code"
-          }
-        },
-        "pl" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Otwórz w Code"
-          }
-        },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Abrir no Code"
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Открыть в Code"
-          }
-        },
-        "sv" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Öppna i Code"
-          }
-        },
-        "tr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Code’da Aç"
-          }
-        },
-        "uk" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Відкрити у Code"
-          }
-        },
-        "vi" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Mở trong Code"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "在 Code 中打開"
-          }
-        }
-      }
-    },
     "在 Code 里直接聊天、审批，断线后任务继续运行" : {
       "localizations" : {
         "ar" : {
@@ -207616,218 +207192,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "在這台 Mac 上新增終端機 · 按住以開啟 Code 分頁"
-          }
-        }
-      }
-    },
-    "在这台主机上新开一个终端标签页，在里面继续这个会话" : {
-      "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "فتح تبويب طرفية جديد على هذا المضيف ومواصلة هذه الجلسة فيه"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Neuen Terminal-Tab auf diesem Host öffnen und diese Sitzung dort fortsetzen"
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Open a new terminal tab on this host and continue this session there"
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Abre una nueva pestaña de Terminal en este host y continúa esta sesión ahí"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Ouvrir un nouvel onglet de terminal sur cet hôte et y poursuivre cette session"
-          }
-        },
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Apri una nuova scheda Terminale su questo host e continua lì questa sessione"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "このホストで新しいターミナルタブを開き、そこでこのセッションを続けます"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "이 호스트에서 새 터미널 탭을 열고 그곳에서 이 세션을 계속합니다"
-          }
-        },
-        "nl" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Open een nieuw terminal-tabblad op deze host en ga daar verder met deze sessie"
-          }
-        },
-        "pl" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Otwórz nową kartę Terminala na tym hoście i kontynuuj w niej tę sesję"
-          }
-        },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Abrir uma nova aba do Terminal neste host e continuar esta sessão nela"
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Открыть новую вкладку терминала на этом хосте и продолжить в ней эту сессию"
-          }
-        },
-        "sv" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Öppna en ny terminalflik på den här värden och fortsätt sessionen där"
-          }
-        },
-        "tr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Bu sunucuda yeni bir terminal sekmesi aç ve bu oturumu orada sürdür"
-          }
-        },
-        "uk" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Відкрити нову вкладку термінала на цьому хості та продовжити цю сесію в ній"
-          }
-        },
-        "vi" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Mở một thẻ Terminal mới trên Máy chủ này và tiếp tục phiên tại đó"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "在這台主機上新開一個終端機分頁，在其中繼續這個工作階段"
-          }
-        }
-      }
-    },
-    "在这台主机上新开一个终端标签页，执行 claude --resume" : {
-      "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "فتح تبويب طرفية جديد على هذا المضيف وتشغيل claude --resume"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Neuen Terminal-Tab auf diesem Host öffnen und claude --resume ausführen"
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Open a new terminal tab on this host and run claude --resume"
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Abre una nueva pestaña de Terminal en este host y ejecuta claude --resume"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Ouvrir un nouvel onglet de terminal sur cet hôte et exécuter claude --resume"
-          }
-        },
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Apri una nuova scheda Terminale su questo host ed esegui claude --resume"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "このホストで新しいターミナルタブを開き、claude --resume を実行します"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "이 호스트에서 새 터미널 탭을 열고 claude --resume을 실행합니다"
-          }
-        },
-        "nl" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Open een nieuw terminal-tabblad op deze host en voer claude --resume uit"
-          }
-        },
-        "pl" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Otwórz nową kartę Terminala na tym hoście i uruchom claude --resume"
-          }
-        },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Abrir uma nova aba do Terminal neste host e executar claude --resume"
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Открыть новую вкладку терминала на этом хосте и выполнить claude --resume"
-          }
-        },
-        "sv" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Öppna en ny terminalflik på den här värden och kör claude --resume"
-          }
-        },
-        "tr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Bu sunucuda yeni bir terminal sekmesi aç ve claude --resume çalıştır"
-          }
-        },
-        "uk" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Відкрити нову вкладку термінала на цьому хості та виконати claude --resume"
-          }
-        },
-        "vi" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Mở một thẻ Terminal mới trên Máy chủ này và chạy claude --resume"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "在這台主機上新開一個終端機分頁，執行 claude --resume"
           }
         }
       }
@@ -269750,112 +269114,6 @@
         }
       }
     },
-    "打开 Code" : {
-      "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "فتح Code"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Code öffnen"
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Open Code"
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Abrir Code"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Ouvrir Code"
-          }
-        },
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Apri Code"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Code を開く"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Code 열기"
-          }
-        },
-        "nl" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Open Code"
-          }
-        },
-        "pl" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Otwórz Code"
-          }
-        },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Abrir Code"
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Открыть Code"
-          }
-        },
-        "sv" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Öppna Code"
-          }
-        },
-        "tr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Code'u Aç"
-          }
-        },
-        "uk" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Відкрити Code"
-          }
-        },
-        "vi" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Mở Code"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "開啟 Code"
-          }
-        }
-      }
-    },
     "打开 Tolo" : {
       "localizations" : {
         "ar" : {
@@ -274430,112 +273688,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "打開這台 Mac"
-          }
-        }
-      }
-    },
-    "打开这台 Mac 的 Code" : {
-      "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "فتح Code لهذا الـ Mac"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Code dieses Macs öffnen"
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Open Code for this Mac"
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Abrir Code de este Mac"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Ouvrir Code de ce Mac"
-          }
-        },
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Apri Code di questo Mac"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "この Mac の Code を開く"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "이 Mac의 Code 열기"
-          }
-        },
-        "nl" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Open Code van deze Mac"
-          }
-        },
-        "pl" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Otwórz Code tego Maca"
-          }
-        },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Abrir o Code deste Mac"
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Открыть Code этого Mac"
-          }
-        },
-        "sv" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Öppna Code för den här datorn"
-          }
-        },
-        "tr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Bu Mac’in Code’unu Aç"
-          }
-        },
-        "uk" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Відкрити Code цього Mac"
-          }
-        },
-        "vi" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Mở Code của máy Mac này"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "開啟這台 Mac 的 Code"
           }
         }
       }
@@ -280393,112 +279545,6 @@
         }
       }
     },
-    "把那台 Mac 上的 uTerm 更新到最新版后，就能在这里使用 Code。" : {
-      "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "حدّث uTerm على ذلك الـ Mac إلى أحدث إصدار لاستخدام Code هنا."
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Aktualisiere uTerm auf diesem Mac auf die neueste Version, um Code hier zu verwenden."
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Update uTerm on that Mac to the latest version to use Code here."
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Actualiza uTerm en ese Mac a la última versión para usar Code aquí."
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Mettez à jour uTerm sur ce Mac vers la dernière version pour utiliser Code ici."
-          }
-        },
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Aggiorna uTerm su quel Mac all’ultima versione per usare Code qui."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "その Mac の uTerm を最新版にアップデートすると、ここで Code を使えます。"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "해당 Mac의 uTerm을 최신 버전으로 업데이트하면 여기에서 Code를 사용할 수 있습니다."
-          }
-        },
-        "nl" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Werk uTerm op die Mac bij naar de nieuwste versie om Code hier te gebruiken."
-          }
-        },
-        "pl" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Zaktualizuj uTerm na tym Macu do najnowszej wersji, aby używać tu Code."
-          }
-        },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Atualize o uTerm nesse Mac para a versão mais recente para usar o Code aqui."
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Обновите uTerm на том Mac до последней версии, чтобы пользоваться Code здесь."
-          }
-        },
-        "sv" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Uppdatera uTerm på den Mac-datorn till senaste versionen för att använda Code här."
-          }
-        },
-        "tr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Code'u burada kullanmak için o Mac'teki uTerm'i en son sürüme güncelleyin."
-          }
-        },
-        "uk" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Оновіть uTerm на тому Mac до останньої версії, щоб користуватися Code тут."
-          }
-        },
-        "vi" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Cập nhật uTerm trên máy Mac đó lên bản mới nhất để dùng Code tại đây."
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "把那台 Mac 上的 uTerm 更新到最新版後，就能在這裡使用 Code。"
-          }
-        }
-      }
-    },
     "把鼠标移到截图上的 %@" : {
       "localizations" : {
         "ar" : {
@@ -281027,113 +280073,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "拖到螢幕邊緣即可無縫跨螢幕拼接；修改佈局會自動同步到「%@」。"
-          }
-        }
-      }
-    },
-    "拖到这里置顶" : {
-      "comment" : "历史会话列表：拖动一个会话时列表顶上的落点",
-      "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "اسحب إلى هنا للتثبيت بالأعلى"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Zum Anheften hierher ziehen"
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Drag here to pin"
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Arrastra aquí para fijar"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Glisser ici pour épingler"
-          }
-        },
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Trascina qui per fissare"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "ここにドラッグしてピン留め"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "여기로 드래그하여 고정"
-          }
-        },
-        "nl" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Sleep hierheen om vast te zetten"
-          }
-        },
-        "pl" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Przeciągnij tutaj, aby przypiąć"
-          }
-        },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Arraste aqui para fixar"
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Перетащите сюда, чтобы закрепить"
-          }
-        },
-        "sv" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Dra hit för att fästa"
-          }
-        },
-        "tr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Sabitlemek için buraya sürükleyin"
-          }
-        },
-        "uk" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Перетягніть сюди, щоб закріпити"
-          }
-        },
-        "vi" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Kéo vào đây để ghim"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "拖到這裡釘選"
           }
         }
       }
@@ -285210,112 +284149,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "照你的方案做"
-          }
-        }
-      }
-    },
-    "按回车在主机上搜索：你说的话、Claude 的回答和工具调用。英文不分大小写。" : {
-      "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "اضغط Return للبحث على المضيف في: رسائلك، وردود Claude، واستدعاءات الأدوات. البحث بالإنجليزية غير حساس لحالة الأحرف."
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Drücke Eingabe, um auf dem Host zu suchen: deine Eingaben, Claudes Antworten und Tool-Aufrufe. Bei Englisch wird nicht zwischen Groß- und Kleinschreibung unterschieden."
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Press Return to search on the host: what you said, Claude's replies, and tool calls. English is case-insensitive."
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Pulsa Intro para buscar en el host: lo que dijiste, las respuestas de Claude y las llamadas a herramientas. No distingue mayúsculas en inglés."
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Appuyez sur Entrée pour rechercher sur l’hôte : vos messages, les réponses de Claude et les appels d’outils. Insensible à la casse en anglais."
-          }
-        },
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Premi Invio per cercare sull'host: i tuoi messaggi, le risposte di Claude e le chiamate agli strumenti. L'inglese non distingue maiuscole e minuscole."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Return キーでホスト上を検索します：あなたの発言、Claude の回答、ツール呼び出し。英字の大文字と小文字は区別しません。"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Return 키를 누르면 호스트에서 검색합니다: 내가 한 말, Claude의 답변, 도구 호출. 영문은 대소문자를 구분하지 않습니다."
-          }
-        },
-        "nl" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Druk op Return om op de host te zoeken: wat je hebt gezegd, antwoorden van Claude en toolaanroepen. Engels is niet hoofdlettergevoelig."
-          }
-        },
-        "pl" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Naciśnij Return, aby przeszukać na hoście: Twoje wiadomości, odpowiedzi Claude i wywołania narzędzi. Wielkość liter w języku angielskim jest ignorowana."
-          }
-        },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Pressione Return para pesquisar no host: o que você disse, as respostas do Claude e as chamadas de ferramentas. Em inglês, não diferencia maiúsculas de minúsculas."
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Нажмите Return для поиска на хосте: ваши сообщения, ответы Claude и вызовы инструментов. Регистр латиницы не учитывается."
-          }
-        },
-        "sv" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Tryck på Retur för att söka på värden: det du skrev, Claudes svar och verktygsanrop. Engelsk text är skiftlägesokänslig."
-          }
-        },
-        "tr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Sunucuda arama yapmak için Return tuşuna basın: yazdıklarınız, Claude'un yanıtları ve araç çağrıları. İngilizce harfler büyük/küçük harf duyarlı değildir."
-          }
-        },
-        "uk" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Натисніть Return для пошуку на хості: ваші репліки, відповіді Claude та виклики інструментів. Англійська без урахування регістру."
-          }
-        },
-        "vi" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Nhấn Return để tìm trên máy chủ: nội dung bạn nói, câu trả lời của Claude và các lần gọi công cụ. Tiếng Anh không phân biệt hoa thường."
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "按 Return 在主機上搜尋：你說的話、Claude 的回答和工具呼叫。英文不分大小寫。"
           }
         }
       }
@@ -307826,112 +306659,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "新增終端機分頁"
-          }
-        }
-      }
-    },
-    "新建终端标签页（⌘T）· 按住打开 Code" : {
-      "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "تبويب طرفية جديد (⌘T) · اضغط مطولاً لفتح Code"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Neuer Terminal-Tab (⌘T) · Gedrückt halten, um Code zu öffnen"
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "New Terminal Tab (⌘T) · Hold to Open Code"
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Nueva pestaña de terminal (⌘T) · Mantén pulsado para abrir Code"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Nouvel onglet de terminal (⌘T) · Maintenir pour ouvrir Code"
-          }
-        },
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Nuova scheda terminale (⌘T) · Tieni premuto per aprire Code"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "新規ターミナルタブ（⌘T）· 長押しで Code を開く"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "새 터미널 탭(⌘T) · 길게 눌러 Code 열기"
-          }
-        },
-        "nl" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Nieuw terminaltabblad (⌘T) · Ingedrukt houden om Code te openen"
-          }
-        },
-        "pl" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Nowa karta terminala (⌘T) · Przytrzymaj, aby otworzyć Code"
-          }
-        },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Nova aba de terminal (⌘T) · Mantenha pressionado para abrir o Code"
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Новая вкладка терминала (⌘T) · Удерживайте, чтобы открыть Code"
-          }
-        },
-        "sv" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Ny terminalflik (⌘T) · Håll ned för att öppna Code"
-          }
-        },
-        "tr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Yeni Terminal Sekmesi (⌘T) · Code'u açmak için basılı tutun"
-          }
-        },
-        "uk" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Нова вкладка термінала (⌘T) · Утримуйте, щоб відкрити Code"
-          }
-        },
-        "vi" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Thẻ terminal mới (⌘T) · Nhấn giữ để mở Code"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "新增終端機分頁（⌘T）· 按住開啟 Code"
           }
         }
       }
@@ -343726,112 +342453,6 @@
         }
       }
     },
-    "查看历史会话" : {
-      "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "عرض سجل الجلسات"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Sitzungsverlauf anzeigen"
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "View Session History"
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Ver historial de sesiones"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Voir l’historique des sessions"
-          }
-        },
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Visualizza cronologia sessioni"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "セッション履歴を表示"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "세션 기록 보기"
-          }
-        },
-        "nl" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Sessiegeschiedenis bekijken"
-          }
-        },
-        "pl" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Pokaż historię sesji"
-          }
-        },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Ver histórico de sessões"
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Показать историю сессий"
-          }
-        },
-        "sv" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Visa sessionshistorik"
-          }
-        },
-        "tr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Oturum Geçmişini Görüntüle"
-          }
-        },
-        "uk" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Переглянути історію сесій"
-          }
-        },
-        "vi" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Xem lịch sử phiên"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "檢視歷史工作階段"
-          }
-        }
-      }
-    },
     "查看原始命令与输出" : {
       "localizations" : {
         "ar" : {
@@ -345428,218 +344049,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "查看這台 Mac 的螢幕；有「輔助使用」授權時還能操作滑鼠和鍵盤"
-          }
-        }
-      }
-    },
-    "查看这台主机上编码工具的历史会话" : {
-      "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "عرض سجل جلسات أدوات البرمجة على هذا المضيف"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Sitzungsverlauf von Coding-Tools auf diesem Host anzeigen"
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "View coding tool session history on this host"
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Ver el historial de sesiones de herramientas de programación en este host"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Afficher l’historique des sessions d’outils de codage sur cet hôte"
-          }
-        },
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Visualizza la cronologia delle sessioni degli strumenti di sviluppo su questo host"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "このホストにあるコーディングツールのセッション履歴を表示"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "이 호스트의 코딩 도구 세션 기록 보기"
-          }
-        },
-        "nl" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Bekijk de sessiegeschiedenis van codeertools op deze host"
-          }
-        },
-        "pl" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Pokaż historię sesji narzędzi programistycznych na tym hoście"
-          }
-        },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Veja o histórico de sessões de ferramentas de código neste host"
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Просмотр истории сессий инструментов разработки на этом хосте"
-          }
-        },
-        "sv" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Visa kodningsverktygets sessionshistorik på den här värden"
-          }
-        },
-        "tr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Bu sunucudaki kodlama aracı oturum geçmişini görüntüle"
-          }
-        },
-        "uk" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Переглянути історію сесій інструментів розробки на цьому хості"
-          }
-        },
-        "vi" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Xem lịch sử phiên của công cụ lập trình trên máy chủ này"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "查看這台主機上程式碼工具的歷史工作階段"
-          }
-        }
-      }
-    },
-    "查看这台主机上编码工具的历史会话，并可继续其中一个" : {
-      "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "عرض سجل جلسات أدوات البرمجة على هذا المضيف ومتابعة إحداها"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Sitzungsverlauf von Coding-Tools auf diesem Host anzeigen und eine Sitzung fortsetzen"
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "View coding tool session history on this host and continue one of them"
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Ver el historial de sesiones de herramientas de programación en este host y continuar una de ellas"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Afficher l’historique des sessions d’outils de codage sur cet hôte et en reprendre une"
-          }
-        },
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Visualizza la cronologia delle sessioni degli strumenti di sviluppo su questo host e riprendine una"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "このホストにあるコーディングツールのセッション履歴を表示し、その一つを続けられます"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "이 호스트의 코딩 도구 세션 기록을 보고 그중 하나를 계속할 수 있습니다"
-          }
-        },
-        "nl" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Bekijk de sessiegeschiedenis van codeertools op deze host en ga verder met een van de sessies"
-          }
-        },
-        "pl" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Pokaż historię sesji narzędzi programistycznych na tym hoście i wznów wybraną z nich"
-          }
-        },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Veja o histórico de sessões de ferramentas de código neste host e continue uma delas"
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Просмотр истории сессий инструментов разработки на этом хосте с возможностью продолжить любую из них"
-          }
-        },
-        "sv" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Visa kodningsverktygets sessionshistorik på den här värden och fortsätt en av dem"
-          }
-        },
-        "tr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Bu sunucudaki kodlama aracı oturum geçmişini görüntüleyin ve birine devam edin"
-          }
-        },
-        "uk" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Переглянути історію сесій інструментів розробки на цьому хості та продовжити одну з них"
-          }
-        },
-        "vi" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Xem lịch sử phiên của công cụ lập trình trên máy chủ này và tiếp tục một phiên"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "查看這台主機上程式碼工具的歷史工作階段，並可繼續其中一個"
           }
         }
       }
@@ -354127,112 +352536,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "正在開啟 %@…"
-          }
-        }
-      }
-    },
-    "正在打开 Code…" : {
-      "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "جارٍ فتح Code…"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Code wird geöffnet…"
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Opening Code…"
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Abriendo Code…"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Ouverture de Code…"
-          }
-        },
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Apertura di Code…"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Code を開いています…"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Code를 여는 중…"
-          }
-        },
-        "nl" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Code openen…"
-          }
-        },
-        "pl" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Otwieranie Code…"
-          }
-        },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Abrindo o Code…"
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Открытие Code…"
-          }
-        },
-        "sv" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Öppnar Code…"
-          }
-        },
-        "tr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Code açılıyor…"
-          }
-        },
-        "uk" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Відкриття Code…"
-          }
-        },
-        "vi" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Đang mở Code…"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "正在開啟 Code…"
           }
         }
       }
@@ -467230,112 +465533,6 @@
         }
       }
     },
-    "这台 Mac 上的 uTerm 不支持 Code" : {
-      "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "uTerm على هذا الـ Mac لا يدعم Code"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "uTerm auf diesem Mac unterstützt Code nicht"
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "uTerm on This Mac Doesn’t Support Code"
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "uTerm en este Mac no es compatible con Code"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "uTerm sur ce Mac ne prend pas en charge Code"
-          }
-        },
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "uTerm su questo Mac non supporta Code"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "この Mac の uTerm は Code に対応していません"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "이 Mac의 uTerm은 Code를 지원하지 않음"
-          }
-        },
-        "nl" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "uTerm op deze Mac ondersteunt Code niet"
-          }
-        },
-        "pl" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "uTerm na tym Macu nie obsługuje Code"
-          }
-        },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "O uTerm neste Mac não é compatível com o Code"
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "uTerm на этом Mac не поддерживает Code"
-          }
-        },
-        "sv" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "uTerm på den här Mac-datorn stöder inte Code"
-          }
-        },
-        "tr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Bu Mac'teki uTerm Code'u desteklemiyor"
-          }
-        },
-        "uk" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "uTerm на цьому Mac не підтримує Code"
-          }
-        },
-        "vi" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "uTerm trên máy Mac này không hỗ trợ Code"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "這台 Mac 上的 uTerm 不支援 Code"
-          }
-        }
-      }
-    },
     "这台 Mac 上的 uTerm 不能远程使用 Code 会话" : {
       "localizations" : {
         "ar" : {
@@ -472449,113 +470646,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "這台主機的連線方式變弱了"
-          }
-        }
-      }
-    },
-    "这台主机还没有安装执行程序。先在 Mac 上打开它的 Code，新开一个会话并同意安装。" : {
-      "comment" : "手机经 Mac 用 SSH 主机上的 Code",
-      "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "لم يُثبَّت برنامج التشغيل على هذا المضيف بعد. على جهاز Mac، افتح Code لهذا المضيف وابدأ جلسة جديدة ووافق على التثبيت."
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Das Ausführungsprogramm ist auf diesem Host noch nicht installiert. Öffne auf dem Mac Code für diesen Host, starte eine neue Sitzung und stimme der Installation zu."
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "The agent runner isn’t installed on this host yet. On the Mac, open Code for this host, start a new session and agree to install it."
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "El programa de ejecución aún no está instalado en este host. En el Mac, abre Code para este host, inicia una sesión nueva y acepta la instalación."
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Le programme d’exécution n’est pas encore installé sur cet hôte. Sur le Mac, ouvrez Code pour cet hôte, démarrez une nouvelle session et acceptez l’installation."
-          }
-        },
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Il programma di esecuzione non è ancora installato su questo host. Sul Mac, apri Code per questo host, avvia una nuova sessione e accetta l’installazione."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "このホストには実行プログラムがまだインストールされていません。Mac でこのホストの Code を開き、新しいセッションを開始してインストールに同意してください。"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "이 호스트에는 아직 실행 프로그램이 설치되어 있지 않습니다. Mac에서 이 호스트의 Code를 열고 새 세션을 시작한 뒤 설치에 동의하세요."
-          }
-        },
-        "nl" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Het uitvoerprogramma is nog niet op deze host geïnstalleerd. Open op de Mac Code voor deze host, start een nieuwe sessie en ga akkoord met de installatie."
-          }
-        },
-        "pl" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Na tym hoście nie zainstalowano jeszcze programu wykonawczego. Na Macu otwórz Code dla tego hosta, rozpocznij nową sesję i zgódź się na instalację."
-          }
-        },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "O programa de execução ainda não está instalado neste host. No Mac, abra o Code deste host, inicie uma nova sessão e aceite a instalação."
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "На этом хосте ещё не установлена программа выполнения. Откройте на Mac раздел Code этого хоста, начните новый сеанс и согласитесь на установку."
-          }
-        },
-        "sv" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Körprogrammet är inte installerat på den här värden än. Öppna Code för värden på Mac-datorn, starta en ny session och godkänn installationen."
-          }
-        },
-        "tr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Bu ana makinede çalıştırma programı henüz yüklü değil. Mac’te bu ana makinenin Code bölümünü açın, yeni bir oturum başlatın ve yüklemeyi onaylayın."
-          }
-        },
-        "uk" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "На цьому хості ще не встановлено програму виконання. Відкрийте на Mac розділ Code цього хоста, почніть новий сеанс і погодьтеся на встановлення."
-          }
-        },
-        "vi" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Máy chủ này chưa cài chương trình thực thi. Trên máy Mac, hãy mở Code của máy chủ này, bắt đầu phiên mới và đồng ý cài đặt."
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "這台主機還沒有安裝執行程式。先在 Mac 上打開它的 Code，新開一個工作階段並同意安裝。"
           }
         }
       }
@@ -493054,113 +491144,6 @@
         }
       }
     },
-    "选择一个目录" : {
-      "comment" : "新会话：还没选目录时目录选择器上的字",
-      "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "اختر مجلدًا"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Verzeichnis auswählen"
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Choose a Directory"
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Elegir un directorio"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Choisir un répertoire"
-          }
-        },
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Scegli una directory"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "ディレクトリを選択"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "디렉터리 선택"
-          }
-        },
-        "nl" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Kies een map"
-          }
-        },
-        "pl" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Wybierz katalog"
-          }
-        },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Escolher um diretório"
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Выберите каталог"
-          }
-        },
-        "sv" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Välj en katalog"
-          }
-        },
-        "tr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Bir Dizin Seç"
-          }
-        },
-        "uk" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Вибрати каталог"
-          }
-        },
-        "vi" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Chọn một thư mục"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "選擇一個目錄"
-          }
-        }
-      }
-    },
     "选择一把密钥" : {
       "localizations" : {
         "ar" : {
@@ -494538,113 +492521,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "選擇檔案"
-          }
-        }
-      }
-    },
-    "选择文件夹…" : {
-      "comment" : "新会话：目录菜单的最后一项",
-      "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "اختيار مجلد…"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Ordner wählen …"
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Choose Folder…"
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Elegir carpeta…"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Choisir un dossier…"
-          }
-        },
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Scegli cartella…"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "フォルダを選択…"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "폴더 선택…"
-          }
-        },
-        "nl" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Kies map…"
-          }
-        },
-        "pl" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Wybierz folder…"
-          }
-        },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Escolher pasta…"
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Выбрать папку…"
-          }
-        },
-        "sv" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Välj mapp…"
-          }
-        },
-        "tr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Klasör Seç…"
-          }
-        },
-        "uk" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Вибрати папку…"
-          }
-        },
-        "vi" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Chọn thư mục…"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "選擇檔案夾…"
           }
         }
       }
@@ -508964,112 +506840,6 @@
         }
       }
     },
-    "长期留着同一个会话，能派任务给别的模型" : {
-      "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "جلسة واحدة طويلة الأمد يمكنها إسناد المهام إلى نماذج أخرى"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Eine dauerhafte Sitzung, die Aufgaben an andere Modelle vergeben kann"
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "One long-lived session that can hand tasks to other models"
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Una misma sesión duradera que puede asignar tareas a otros modelos"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Une même session durable, qui peut confier des tâches à d’autres modèles"
-          }
-        },
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Una sessione duratura che può assegnare attività ad altri modelli"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "同じセッションを長く続け、ほかのモデルにタスクを割り当てられます"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "같은 세션을 오래 유지하며 다른 모델에 작업을 맡길 수 있습니다"
-          }
-        },
-        "nl" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Eén langlopende sessie die taken aan andere modellen kan uitzetten"
-          }
-        },
-        "pl" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Jedna długa sesja, która może zlecać zadania innym modelom"
-          }
-        },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Uma mesma sessão duradoura que pode enviar tarefas a outros modelos"
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Один долгий сеанс, который может поручать задачи другим моделям"
-          }
-        },
-        "sv" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "En långlivad session som kan dela ut uppgifter till andra modeller"
-          }
-        },
-        "tr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Diğer modellere görev verebilen uzun ömürlü tek bir oturum"
-          }
-        },
-        "uk" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Один тривалий сеанс, що може доручати завдання іншим моделям"
-          }
-        },
-        "vi" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Một phiên lâu dài, có thể giao tác vụ cho các mô hình khác"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "長期留著同一個工作階段，能派任務給別的模型"
-          }
-        }
-      }
-    },
     "闪烁" : {
       "comment" : "光标闪烁",
       "localizations" : {
@@ -518530,6 +516300,748 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "滑鼠按鍵只能是 left / right / middle"
+          }
+        }
+      }
+    },
+    "在 Tolo 中打开" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "فتح في Tolo"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "In Tolo öffnen"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Open in Tolo"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Abrir en Tolo"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ouvrir dans Tolo"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Apri in Tolo"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tolo で開く"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tolo에서 열기"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Openen in Tolo"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Otwórz w Tolo"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Abrir no Tolo"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Открыть в Tolo"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Öppna i Tolo"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tolo’da Aç"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Відкрити у Tolo"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mở trong Tolo"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在 Tolo 中打開"
+          }
+        }
+      }
+    },
+    "新建终端标签页（⌘T）" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تبويب طرفية جديد (⌘T)"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Neuer Terminal-Tab (⌘T)"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "New Terminal Tab (⌘T)"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nueva pestaña de terminal (⌘T)"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nouvel onglet de terminal (⌘T)"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nuova scheda terminale (⌘T)"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "新規ターミナルタブ（⌘T）"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "새 터미널 탭(⌘T)"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nieuw terminaltabblad (⌘T)"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nowa karta terminala (⌘T)"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nova aba de terminal (⌘T)"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Новая вкладка терминала (⌘T)"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ny terminalflik (⌘T)"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Yeni Terminal Sekmesi (⌘T)"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Нова вкладка термінала (⌘T)"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Thẻ terminal mới (⌘T)"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "新增終端機分頁（⌘T）"
+          }
+        }
+      }
+    },
+    "这个会话不能在这台 Mac 上打开了" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "لم يعد ممكنًا فتح هذه الجلسة على جهاز Mac هذا"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Diese Sitzung lässt sich auf diesem Mac nicht mehr öffnen"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This session can no longer be opened on this Mac"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Esta sesión ya no se puede abrir en este Mac"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cette session ne peut plus être ouverte sur ce Mac"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Questa sessione non può più essere aperta su questo Mac"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このセッションはこの Mac では開けなくなりました"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 세션은 더 이상 이 Mac에서 열 수 없습니다"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Deze sessie kan niet meer op deze Mac worden geopend"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tej sesji nie można już otworzyć na tym Macu"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Esta sessão não pode mais ser aberta neste Mac"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Этот сеанс больше нельзя открыть на этом Mac"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Den här sessionen kan inte längre öppnas på den här datorn"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bu oturum artık bu Mac’te açılamıyor"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Цей сеанс більше не можна відкрити на цьому Mac"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Không thể mở phiên này trên máy Mac này nữa"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "這個會話不能在這台 Mac 上打開了"
+          }
+        }
+      }
+    },
+    "这台 Mac 的 Code 已换成 Tolo。会话还在运行，记录也留着，可以在 iPhone 的 uTerm 里继续、批准或结束它。" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "حلّ Tolo محل Code على جهاز Mac هذا. لا تزال الجلسة قيد التشغيل وسجلها محفوظ، ويمكنك متابعتها أو الموافقة عليها أو إنهاؤها في uTerm على iPhone."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Auf diesem Mac wurde Code durch Tolo ersetzt. Die Sitzung läuft weiter und ihr Verlauf bleibt erhalten. Du kannst sie in uTerm auf dem iPhone fortsetzen, genehmigen oder beenden."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tolo has replaced Code on this Mac. The session is still running and its history is kept. You can continue, approve, or end it in uTerm on your iPhone."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tolo ha sustituido a Code en este Mac. La sesión sigue en marcha y su historial se conserva. Puedes continuarla, aprobarla o terminarla en uTerm en el iPhone."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tolo a remplacé Code sur ce Mac. La session est toujours en cours et son historique est conservé. Vous pouvez la poursuivre, l’approuver ou la terminer dans uTerm sur l’iPhone."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Su questo Mac Tolo ha sostituito Code. La sessione è ancora in esecuzione e la cronologia è conservata. Puoi continuarla, approvarla o terminarla in uTerm su iPhone."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "この Mac の Code は Tolo に置き換わりました。セッションは実行中で、履歴も残っています。iPhone の uTerm で続行、承認、終了ができます。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 Mac의 Code가 Tolo로 바뀌었습니다. 세션은 계속 실행 중이고 기록도 남아 있습니다. iPhone의 uTerm에서 계속하거나 승인하거나 종료할 수 있습니다."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Op deze Mac is Code vervangen door Tolo. De sessie loopt nog en de geschiedenis is bewaard. Je kunt de sessie voortzetten, goedkeuren of beëindigen in uTerm op je iPhone."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Na tym Macu Code zastąpiono Tolo. Sesja nadal działa, a jej historia jest zachowana. Możesz ją kontynuować, zatwierdzić lub zakończyć w uTerm na iPhonie."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O Tolo substituiu o Code neste Mac. A sessão continua em execução e o histórico foi mantido. Você pode continuar, aprovar ou encerrar no uTerm do iPhone."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "На этом Mac вместо Code теперь Tolo. Сеанс продолжает работать, его история сохранена. Продолжить, подтвердить или завершить его можно в uTerm на iPhone."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tolo har ersatt Code på den här datorn. Sessionen körs fortfarande och historiken finns kvar. Du kan fortsätta, godkänna eller avsluta den i uTerm på din iPhone."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bu Mac’te Code’un yerini Tolo aldı. Oturum çalışmaya devam ediyor ve geçmişi duruyor. iPhone’daki uTerm’de sürdürebilir, onaylayabilir veya sonlandırabilirsiniz."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "На цьому Mac замість Code тепер Tolo. Сеанс працює далі, його історію збережено. Продовжити, підтвердити або завершити його можна в uTerm на iPhone."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Trên máy Mac này, Tolo đã thay thế Code. Phiên vẫn đang chạy và lịch sử vẫn được giữ. Bạn có thể tiếp tục, phê duyệt hoặc kết thúc phiên trong uTerm trên iPhone."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "這台 Mac 的 Code 已換成 Tolo。會話還在執行，記錄也留著，可以在 iPhone 的 uTerm 裡繼續、批准或結束它。"
+          }
+        }
+      }
+    },
+    "这台主机还没有安装执行程序。Mac 上已弹出询问，同意并装好之后再试一次。" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "لم يُثبَّت برنامج التشغيل على هذا المضيف بعد. يطلب جهاز Mac الإذن الآن؛ وافق عليه وانتظر التثبيت ثم حاول مجددًا."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Das Ausführungsprogramm ist auf diesem Host noch nicht installiert. Dein Mac fragt gerade um Erlaubnis. Stimme zu, warte die Installation ab und versuche es erneut."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The runner isn’t installed on this host yet. Your Mac is now asking for permission; approve it, wait for the installation, then try again."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "El programa de ejecución aún no está instalado en este host. El Mac está pidiendo permiso: acéptalo, espera a que se instale y vuelve a intentarlo."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Le programme d’exécution n’est pas encore installé sur cet hôte. Votre Mac demande l’autorisation : acceptez, attendez la fin de l’installation, puis réessayez."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Il programma di esecuzione non è ancora installato su questo host. Il Mac sta chiedendo il permesso: accetta, attendi l’installazione e riprova."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このホストには実行プログラムがまだインストールされていません。Mac に確認が表示されています。許可してインストールが終わったら、もう一度お試しください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 호스트에 실행 프로그램이 아직 설치되지 않았습니다. Mac에 확인 창이 떠 있습니다. 허용하고 설치가 끝나면 다시 시도하세요."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Het uitvoerprogramma is nog niet op deze host geïnstalleerd. Je Mac vraagt nu om toestemming: sta het toe, wacht op de installatie en probeer het opnieuw."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Program wykonawczy nie jest jeszcze zainstalowany na tym hoście. Mac prosi teraz o zgodę: zatwierdź, poczekaj na instalację i spróbuj ponownie."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O programa de execução ainda não está instalado neste host. O Mac está pedindo permissão: aprove, aguarde a instalação e tente novamente."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Программа выполнения ещё не установлена на этом хосте. На Mac появился запрос: разрешите установку, дождитесь её завершения и повторите попытку."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Körprogrammet är inte installerat på den här värden än. Datorn frågar nu om lov: godkänn, vänta på installationen och försök igen."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Çalıştırma programı bu ana makinede henüz yüklü değil. Mac şu anda izin istiyor: onaylayın, yüklemenin bitmesini bekleyin ve yeniden deneyin."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Програму виконання ще не встановлено на цьому хості. На Mac з’явився запит: дозвольте встановлення, дочекайтеся завершення та спробуйте ще раз."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chương trình thực thi chưa được cài trên máy chủ này. Máy Mac đang hỏi quyền: hãy đồng ý, chờ cài xong rồi thử lại."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "這台主機還沒有安裝執行程式。Mac 上已跳出詢問，同意並裝好之後再試一次。"
+          }
+        }
+      }
+    },
+    "iPhone 要经这台 Mac 在这台主机上使用 Code。程序（约 10 MB）将安装至该主机的 ~/.local/share/uterm/agentd/，仅当前用户可访问，无需 root 权限，空闲 10 分钟后自动退出，之后随 uTerm 更新。若不安装，iPhone 上只能看记录。此选择将被保存。" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يريد iPhone استخدام Code على هذا المضيف عبر جهاز Mac هذا. يُثبَّت البرنامج (نحو 10 م.ب.) في ~/.local/share/uterm/agentd/ على المضيف، ولا يصل إليه إلا المستخدم الحالي، ولا يحتاج إلى صلاحية root، ويُغلق بعد 10 دقائق من الخمول، ويُحدَّث مع uTerm. من دونه لا يمكن لـ iPhone سوى عرض السجل. يُحفظ اختيارك."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dein iPhone möchte über diesen Mac Code auf diesem Host verwenden. Das Programm (ca. 10 MB) wird auf dem Host in ~/.local/share/uterm/agentd/ installiert. Nur der aktuelle Benutzer hat Zugriff, Root-Rechte sind nicht nötig, nach 10 Minuten Leerlauf beendet es sich, und es wird mit uTerm aktualisiert. Ohne das Programm kann das iPhone nur den Verlauf anzeigen. Deine Auswahl wird gespeichert."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Your iPhone wants to use Code on this host through this Mac. The program (about 10 MB) is installed in ~/.local/share/uterm/agentd/ on the host. Only the current user can access it, it doesn’t need root, it quits after 10 minutes idle, and it’s updated along with uTerm. Without it, the iPhone can only view history. Your choice is saved."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "El iPhone quiere usar Code en este host a través de este Mac. El programa (unos 10 MB) se instala en ~/.local/share/uterm/agentd/ del host. Solo puede acceder el usuario actual, no necesita root, se cierra tras 10 minutos de inactividad y se actualiza con uTerm. Sin él, el iPhone solo puede ver el historial. Tu elección se guarda."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Votre iPhone veut utiliser Code sur cet hôte via ce Mac. Le programme (environ 10 Mo) sera installé dans ~/.local/share/uterm/agentd/ sur l’hôte. Seul l’utilisateur actuel y a accès, root n’est pas nécessaire, il s’arrête après 10 minutes d’inactivité et il est mis à jour avec uTerm. Sans lui, l’iPhone ne peut que consulter l’historique. Votre choix est enregistré."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "iPhone vuole usare Code su questo host tramite questo Mac. Il programma (circa 10 MB) viene installato in ~/.local/share/uterm/agentd/ sull’host. Può accedervi solo l’utente attuale, non richiede root, si chiude dopo 10 minuti di inattività e si aggiorna con uTerm. Senza, iPhone può solo vedere la cronologia. La scelta viene salvata."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "iPhone がこの Mac を経由して、このホストで Code を使おうとしています。プログラム（約 10 MB）はホストの ~/.local/share/uterm/agentd/ にインストールされます。アクセスできるのは現在のユーザーだけで、root 権限は不要です。10 分間使われないと自動終了し、以後は uTerm とともに更新されます。インストールしない場合、iPhone では履歴の閲覧のみできます。この選択は保存されます。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "iPhone이 이 Mac을 통해 이 호스트에서 Code를 사용하려고 합니다. 프로그램(약 10MB)은 호스트의 ~/.local/share/uterm/agentd/에 설치됩니다. 현재 사용자만 접근할 수 있고 root 권한이 필요 없으며, 10분간 사용하지 않으면 자동 종료되고 이후 uTerm과 함께 업데이트됩니다. 설치하지 않으면 iPhone에서는 기록만 볼 수 있습니다. 이 선택은 저장됩니다."
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Je iPhone wil via deze Mac Code op deze host gebruiken. Het programma (circa 10 MB) wordt op de host geïnstalleerd in ~/.local/share/uterm/agentd/. Alleen de huidige gebruiker heeft toegang, root is niet nodig, het stopt na 10 minuten inactiviteit en wordt samen met uTerm bijgewerkt. Zonder het programma kan de iPhone alleen de geschiedenis bekijken. Je keuze wordt bewaard."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "iPhone chce używać Code na tym hoście przez tego Maca. Program (ok. 10 MB) zostanie zainstalowany na hoście w ~/.local/share/uterm/agentd/. Dostęp ma tylko bieżący użytkownik, root nie jest potrzebny, program kończy pracę po 10 minutach bezczynności i aktualizuje się razem z uTerm. Bez niego na iPhonie można tylko przeglądać historię. Wybór zostanie zapisany."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O iPhone quer usar o Code neste host através deste Mac. O programa (cerca de 10 MB) é instalado em ~/.local/share/uterm/agentd/ no host. Só o usuário atual tem acesso, não precisa de root, encerra após 10 minutos ocioso e é atualizado com o uTerm. Sem ele, o iPhone só consegue ver o histórico. Sua escolha é salva."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "iPhone хочет использовать Code на этом хосте через этот Mac. Программа (около 10 МБ) устанавливается на хосте в ~/.local/share/uterm/agentd/. Доступ есть только у текущего пользователя, root не нужен, после 10 минут простоя она завершается и обновляется вместе с uTerm. Без неё на iPhone можно только смотреть историю. Выбор будет сохранён."
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Din iPhone vill använda Code på den här värden via den här datorn. Programmet (cirka 10 MB) installeras i ~/.local/share/uterm/agentd/ på värden. Bara den aktuella användaren har åtkomst, root behövs inte, det avslutas efter 10 minuters inaktivitet och uppdateras med uTerm. Utan det kan iPhone bara visa historiken. Ditt val sparas."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "iPhone, bu Mac üzerinden bu ana makinede Code kullanmak istiyor. Program (yaklaşık 10 MB) ana makinede ~/.local/share/uterm/agentd/ dizinine yüklenir. Yalnızca geçerli kullanıcı erişebilir, root gerekmez, 10 dakika boşta kalınca kapanır ve uTerm ile birlikte güncellenir. Yüklenmezse iPhone yalnızca geçmişi görebilir. Seçiminiz kaydedilir."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "iPhone хоче використовувати Code на цьому хості через цей Mac. Програма (близько 10 МБ) встановлюється на хості в ~/.local/share/uterm/agentd/. Доступ має лише поточний користувач, root не потрібен, після 10 хвилин простою вона завершується й оновлюється разом з uTerm. Без неї на iPhone можна лише переглядати історію. Вибір буде збережено."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "iPhone muốn dùng Code trên máy chủ này qua máy Mac này. Chương trình (khoảng 10 MB) được cài vào ~/.local/share/uterm/agentd/ trên máy chủ. Chỉ người dùng hiện tại truy cập được, không cần root, tự thoát sau 10 phút không dùng và được cập nhật cùng uTerm. Nếu không cài, iPhone chỉ xem được lịch sử. Lựa chọn của bạn sẽ được lưu."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "iPhone 要經這台 Mac 在這台主機上使用 Code。程式（約 10 MB）將安裝至該主機的 ~/.local/share/uterm/agentd/，僅目前使用者可存取，無需 root 權限，閒置 10 分鐘後自動結束，之後隨 uTerm 更新。若不安裝，iPhone 上只能看記錄。此選擇將被儲存。"
+          }
+        }
+      }
+    },
+    "iPhone 经这台 Mac 在 Code 里聊天、审批时用" : {
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يُستخدم عندما يدردش iPhone ويوافق في Code عبر جهاز Mac هذا"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wird verwendet, wenn ein iPhone über diesen Mac in Code chattet und genehmigt"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Used when an iPhone chats and approves in Code through this Mac"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Se usa cuando un iPhone chatea y aprueba en Code a través de este Mac"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Utilisé lorsqu’un iPhone discute et approuve dans Code via ce Mac"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Serve quando un iPhone chatta e approva in Code tramite questo Mac"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "iPhone がこの Mac を経由して Code でチャットや承認をするときに使います"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "iPhone이 이 Mac을 통해 Code에서 대화하고 승인할 때 사용합니다"
+          }
+        },
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wordt gebruikt als een iPhone via deze Mac chat en goedkeurt in Code"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Używany, gdy iPhone rozmawia i zatwierdza w Code przez tego Maca"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Usado quando um iPhone conversa e aprova no Code através deste Mac"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Нужна, когда iPhone общается и подтверждает действия в Code через этот Mac"
+          }
+        },
+        "sv" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Används när en iPhone chattar och godkänner i Code via den här datorn"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bir iPhone bu Mac üzerinden Code’da sohbet edip onay verirken kullanılır"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Потрібна, коли iPhone спілкується й підтверджує дії в Code через цей Mac"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dùng khi iPhone trò chuyện và phê duyệt trong Code qua máy Mac này"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "iPhone 經這台 Mac 在 Code 裡聊天、審批時使用"
           }
         }
       }

@@ -1,6 +1,8 @@
 # 内嵌的 Tolo
 
-把整个 tolo（网页、本机后端、连接器、PostgreSQL）放进 uTerm，在这台 Mac 上给一个人用。现在是第一个版本：只管本机会话，入口是「文件 ▸ 打开 Tolo」。现有的 Code、SSH、手机和 `agentd` 都不变。
+把整个 tolo（原生界面、本机后端、连接器、PostgreSQL）放进 uTerm，在这台 Mac 上给一个人用。它取代了 Mac 上的 Code：「文件 ▸ 打开 Tolo」、欢迎窗口、
+终端窗口的标题栏和「＋」菜单、本机终端标签的右键菜单都开它（`ToloEntry`），从终端来的带上当前目录。包里没带 tolo 时这些入口都不出。
+bot 在自己的窗口里（[`bots.md`](bots.md)），iPhone 的 Code 和 `agentd` 不变（[`agent-session.md`](agent-session.md)）。
 
 包里没带 Tolo 的构建没有这个入口，也不登记任何东西。
 

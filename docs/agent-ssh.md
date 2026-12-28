@@ -1,6 +1,7 @@
 # SSH 主机上的 Code 会话（维护者说明）
 
-SSH 主机的 Code 窗口里，Claude Code、Codex、Antigravity 的会话由**那台主机上**的 `agentd` 跑，不再开终端。会话本身、协议、界面和
+iPhone 上 SSH 主机的 Code 里，Claude Code、Codex、Antigravity 的会话由**那台主机上**的 `agentd` 跑，不再开终端。手机可以直连主机，也可以
+经配对的 Mac（`AgentdRelay.Server`）。Mac 自己的界面里没有 SSH 主机的 Code 了，换成 Tolo（[`tolo-embed.md`](tolo-embed.md)）。会话本身、协议、界面和
 本机一样，见 [`agent-session.md`](agent-session.md)；这里只写放到主机上、连上、更新这一层。
 
 ## 1. 取舍
@@ -10,7 +11,9 @@ SSH 主机的 Code 窗口里，Claude Code、Codex、Antigravity 的会话由**�
 - **会话在主机上**：线断了、关了窗口、退出 uTerm，正在跑的一轮照旧；停在审批上的也留着。没有连接、也没有在跑的活 10 分钟后退出，
   下次按会话 ID 续接。
 - **往主机上放东西先问用户**（维护者定）：走 `RemoteInstallConsentCenter`，项目是 `agentRunner`，一台主机问一次，在主机设置里能改。
-  打开 Code 只做只读检查；用户点了「继续」或「开始」、而主机上没有时才问。
+  打开 Code 只做只读检查；用户点了「继续」或「开始」、而主机上没有时才问。手机经 Mac 用时在 **Mac 上**弹出来问
+ （`AgentdSSHHost.offerInstallInBackground`，`RemoteInstallConsentAlert`）：手机那边马上得到一句说明，Mac 上同意并装好后再试一次；
+  也可以先在主机设置里选「允许」。
 - **没有它只能看记录**：没同意、用不了、包里没带，新会话页上写明原因，给一个「打开终端」（普通终端，不替用户打命令）。
 
 ## 2. 组成
@@ -53,7 +56,7 @@ SSH 主机的 Code 窗口里，Claude Code、Codex、Antigravity 的会话由**�
 ## 5. 断线与接回
 
 `AgentdHost` 自己重连：1、3、10、30 秒，之后 1、2、5 分钟各一次；用户再说话、再打开 Code 时也会连。接回后先对一遍会话，停着的
-审批还在。最后一个 Code 标签页关掉时断开 SSH 通道。
+审批还在。没有人用着它时断开 SSH 通道。
 
 ## 6. 安全
 

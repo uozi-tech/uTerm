@@ -1,18 +1,20 @@
 # Code 里的会话（维护者说明）
 
-这台 Mac 上的 Claude Code、Codex 会话不经终端：由常驻的执行程序 `agentd` 跑着，uTerm 收结构化的消息，用和历史记录同一套画法显示，
-审批用和 bot 同一张卡片。会话还能把活派给别的会话（另一种工具、另一个模型）。
+这台 Mac 上的 bot 和 iPhone 在 Code 里开的 Claude Code、Codex 会话不经终端：由常驻的执行程序 `agentd` 跑着，uTerm 收结构化的消息，
+用和历史记录同一套画法显示，审批用和 bot 同一张卡片。会话还能把活派给别的会话（另一种工具、另一个模型）。
+
+Mac 上的 Code 窗口（会话列表、历史浏览、新会话页）已经换成 Tolo（[`tolo-embed.md`](tolo-embed.md)）。Mac 上留下的界面只有 bot 窗口
+（[`bots.md`](bots.md)），在里面看得到 bot 派出的任务。不是 bot 的会话的通知，在 Mac 上点了只给说明（`OldSessionNotice`）。
 
 包里一定带着 `agentd`：没有它构建失败，见「构建」。
 SSH 主机的会话由主机上的 `agentd` 跑，见 [`agent-ssh.md`](agent-ssh.md)。
 Antigravity 要 `agentd` 有 `antigravity` 这项能力（`AgentdHost.runs`），没有就跑不了，新会话页上说明；派任务、当 bot、接任务要 `antigravityTools`。它没有只读的审批方式。
-iPhone 和控制着这台 Mac 的另一台 Mac 用的也是这台 Mac 上的
-`agentd`，见「远程」。
+iPhone 用的也是这台 Mac 上的 `agentd`，见「远程」。
 
 Code 不再把会话跑在终端里，也没有退路和开关：跑不了的写明原因，给一个「打开终端」，开的是普通终端，不替用户打命令
-（`CodeTabModel.openTerminal`、`ClaudeHistoryTab.openTerminal`）。终端里自己敲 `claude`、`codex` 照常。旧版留下的会话见「旧版留在终端里的会话」。
+（`ClaudeHistoryTab.openTerminal`）。终端里自己敲 `claude`、`codex` 照常。旧版留下的会话见「旧版留在终端里的会话」。
 
-## 界面
+## 界面（iPhone 的 Code 页；bot 窗口只有任务和右侧面板这部分）
 
 - 侧栏按 Project（工作目录，就是历史列表的默认分组）放会话和历史，不另起一组：跑着的会话在它那份记录的那一行上，
   新会话在那一组最上面。
@@ -210,7 +212,7 @@ Claude Code 的计划卡下面能写要改哪里，随拒绝一起交过去（`f
 | `AgentChatNotifier.swift` | 系统通知 | mac |
 | `AgentdReport.swift` | 认出送回来的任务结果、一次调用派出了哪个任务 | 共享 |
 | `AgentSessionWriters.swift` | 同一个会话只有一边在写；跑过的会话 ID（`AgentChatLedger`） | 共享 |
-| `uTerm/Features/ClaudeHistory/Views/CodeTabModel+Chat.swift` | Code 标签页里开、续接、结束，任务放在哪 | mac |
+| `uTerm/Features/ClaudeHistory/Views/CodeTabModel+Chat.swift` | bot 窗口里的会话和任务：续接、结束、任务放在哪 | mac |
 | `uTerm/Features/AgentSession/Views/AgentdSessionView.swift` | 界面 | mac |
 | `uTermShellAgent/ShellAgentServer.swift`（`openAgentd`） | 在沙盒外连上或拉起 `agentd` | mac |
 | `Remote/AgentdRelay.swift` / `Remote/AgentdRemoteLink.swift` / `Remote/AgentdRelayCodec.swift` | 远程：Mac 这头 / 设备这头 / 流的格式 | mac / 共享 / 共享 |
@@ -332,7 +334,7 @@ iPhone 归档的 `codeTabs`）。升级后：
 
 ## 远程
 
-iPhone（配对的 Mac 的 Code 页）和另一台 Mac 的 Code 窗口：看项目、会话和派出的任务，新开、续接、说话、停止、审批、回答提问。
+iPhone（配对的 Mac 的 Code 页）：看项目、会话和派出的任务，新开、续接、说话、停止、审批、回答提问。
 
 - **设备上跑的是同一套** `AgentdHost` / `AgentdSession` / `AgentdSessionFeed`：远控链路上转的就是 `agentd` 自己的协议。
   `AgentdRemoteLink` 给 `AgentdHost` 一对本机 socket 的一头，另一头在链路上搬。
@@ -361,7 +363,5 @@ iPhone（配对的 Mac 的 Code 页）和另一台 Mac 的 Code 窗口：看项�
   `RemoteAgentLiveTests` 跑真的 Claude Code，默认跳过，`TEST_RUNNER_UTERM_AGENT_LINK_LIVE=1` 打开。
 - `AgentdLiveTests`：经辅助程序拉起包里的 `agentd`，跑真的 Claude Code / Codex。默认跳过，
   `TEST_RUNNER_UTERM_AGENTD_LIVE=claude`（或 `codex`）打开，会花少量额度。
-- `CodeTabClickCostTests`：换记录不重建输入框；`TEST_RUNNER_CODE_CLICK_COST=1` 时在一千七百份假历史上量各种点击占主线程多久（按 CPU 时间算，
-  机器忙的时候也比得了）。
 - `AgentdParityTests`：排队、插话、附件、通知。`RemoteAgentLiveTests` 也走真的看图、读文件、排队、插话。
-- 画廊「Code 窗口/本机_…」：记录直接续接、主会话与任务、提问、排队与附件、断开。
+- 画廊「Bot 窗口/本机_…」：主会话与任务、提问、排队与附件、断开。

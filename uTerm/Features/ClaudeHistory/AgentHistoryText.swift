@@ -114,10 +114,6 @@ enum AgentHistoryText {
         String(localized: "搜索对话内容", comment: "Claude 历史会话：会话列表顶上的搜索框")
     }
 
-    static var searchHelp: String {
-        String(localized: "按回车在主机上搜索：你说的话、Claude 的回答和工具调用。英文不分大小写。")
-    }
-
     static var stopSearch: String { String(localized: "停止", comment: "Claude 历史会话：停止正在进行的搜索") }
 
     static func searchProgress(_ search: AgentHistoryModel.Search) -> String {
@@ -300,11 +296,6 @@ enum AgentHistoryText {
         isPinned ? String(localized: "取消置顶") : String(localized: "置顶")
     }
 
-    /// Mac 侧栏：拖动一个会话、还没有置顶的会话时，列表顶上出的那个落点。
-    static var dropToPin: String {
-        String(localized: "拖到这里置顶", comment: "历史会话列表：拖动一个会话时列表顶上的落点")
-    }
-
     /// 组标题的悬停：项目组是完整路径，对不上路径的说明一句。
     static func groupHelp(_ group: AgentHistoryGroup) -> String? {
         switch group.kind {
@@ -370,13 +361,6 @@ enum AgentHistoryText {
         String(localized: "没能重命名这个会话", comment: "历史会话：重命名失败的提示标题")
     }
 
-    /// 列表一行只写名字；时间、大小、分支、项目放进悬停提示与读屏（同 `sessionSubtitle`）。
-    static func sessionRowHelp(_ file: AgentHistorySessionFile, metadata: AgentHistorySessionMetadata?,
-                               activity: Date?) -> String {
-        sessionTitle(file, metadata: metadata) + "\n"
-            + sessionSubtitle(file, metadata: metadata, showsProject: true, showsTool: true, activity: activity)
-    }
-
     /// 行的菜单：删除会话（点了先确认）。
     static var deleteSession: String {
         String(localized: "删除会话…", comment: "历史会话列表的菜单：删除这个会话的记录，点了先确认")
@@ -418,11 +402,6 @@ enum AgentHistoryText {
         String(localized: "工具", comment: "新会话：用哪种编码工具")
     }
 
-    /// 目录还不知道时选择器上的字。
-    static var newSessionNoDirectory: String {
-        String(localized: "选择一个目录", comment: "新会话：还没选目录时目录选择器上的字")
-    }
-
     /// 「开始」按钮：只有一种工具时写明是哪种。
     static func newSessionStartTitle(tool: AgentHistoryTool?, toolCount: Int) -> String {
         guard let tool, toolCount == 1 else { return String(localized: "开始", comment: "新会话：开始按钮") }
@@ -434,11 +413,6 @@ enum AgentHistoryText {
         guard directory != nil else { return String(localized: "先选一个目录", comment: "新会话：还没选目录时开始按钮下的说明") }
         guard tools.isEmpty else { return nil }
         return String(localized: "这台主机上的编码工具都不能新开会话")
-    }
-
-    /// 目录菜单最后一项：本机是系统的文件夹面板，SSH 主机是输入路径。
-    static var chooseFolder: String {
-        String(localized: "选择文件夹…", comment: "新会话：目录菜单的最后一项")
     }
 
     /// 文件夹面板、输入路径面板上确认的按钮。
@@ -477,13 +451,6 @@ enum AgentHistoryText {
         case .notDirectory(let path):
             return String(localized: "\(path) 不是目录")
         }
-    }
-
-    /// 「继续这个会话」的悬停。
-    static func resumeHelp(_ tool: AgentHistoryTool, canResume: Bool) -> String {
-        guard canResume else { return String(localized: "不知道这个会话的工作目录，无法继续") }
-        if tool == .claude { return String(localized: "在这台主机上新开一个终端标签页，执行 claude --resume") }
-        return String(localized: "在这台主机上新开一个终端标签页，在里面继续这个会话")
     }
 
     /// 搜索结果里说话的一方。回答的一方是那种工具（Claude Code 照旧叫「Claude」）。

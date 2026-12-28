@@ -1,6 +1,6 @@
 # Bot（维护者说明）
 
-bot = 在某个目录里长期留着同一个会话（Claude Code 或 Codex），由常驻的 `agentd` 跑，用户在本机 Code 窗口的侧栏顶上和它聊天、
+bot = 在某个目录里长期留着同一个会话（Claude Code 或 Codex），由常驻的 `agentd` 跑，用户在 bot 窗口（「文件 ▸ 打开 bot」，⌥⌘K，整个 App 一扇）里和它聊天、
 批准计划、答权限与提问；手机上在 Code 页的最上面。它能把活派给别的会话（另一种工具、另一个模型）。
 
 `agentd`、协议、派任务见 [`agent-session.md`](agent-session.md)，这里只写 bot 多出来的那一层。它取代了旧版的「控制台」
@@ -15,7 +15,9 @@ bot = 在某个目录里长期留着同一个会话（Claude Code 或 Codex）�
 | `BotDriver.swift` | 一个 bot 的聊天与它的会话之间：交话、放回复、审批、提问、工具 | mac |
 | `BotTools.swift` | 会话能用的工具与规矩、交给会话的话怎么写、提问 ↔ 卡片 | mac |
 | `BotMigration.swift` | 旧控制台迁成 bot；还在跑着的旧控制台（`LegacyConsole`） | mac |
-| `Views/BotCodeTab.swift`、`BotCopy.swift` | 侧栏一组、右边详情、编辑面板 | mac |
+| `Views/BotCodeTab.swift`、`BotCopy.swift` | 侧栏里的 bot、右边详情、编辑面板 | mac |
+| `Views/BotBrowser.swift` | bot 窗口的内容：侧栏、聊天、右侧面板（`CodePanel…`：会话总览、过程、文件） | mac |
+| `Window/BotWindowRouter.swift`、`BotWindowView.swift`、`TerminalWindowModel+Bots.swift` | 只有一扇的 bot 窗口：打开、选中、⌘W、点了通知去哪 | mac |
 | `uTerm/Features/Console/ConsoleChatHub.swift` | 聊天的状态机：记录、排着的事件、已读、卡片、远控的增量同步 | mac |
 | `ConsoleWire.swift`、`ConsoleChatLog.swift` | 事件、投递、卡片的样子；记录与磁盘格式（`<容器>/Application Support/uTerm/Bots/<id>/`） | 共享 |
 | `ConsoleRemote.swift`、`uTerm/Core/Remote/RemoteConsoles.swift` | 远控链路上的列表与请求（66 / 67 / 68 号消息） | mac / 共享 |

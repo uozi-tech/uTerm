@@ -28,10 +28,6 @@ nonisolated enum AgentHistoryListRow<Run: Identifiable>: Identifiable where Run.
     /// 画成旧位置淡出、新位置淡入的重影（2026-12 用户录屏逐帧看到）；换了 ID 是一处删、一处加，两边都能当场换上。
     static func pinnedRecordID(_ path: String) -> String { "pinned:" + path }
 
-    var isPinDropAnchor: Bool {
-        if case .pinDropAnchor = self { return true }
-        return false
-    }
 }
 
 nonisolated extension AgentHistoryListing {

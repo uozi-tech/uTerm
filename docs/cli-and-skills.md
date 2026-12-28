@@ -990,7 +990,7 @@ USSHCore 的服务端状态只有一种装法：`SFTPError.status(code:message:l
   端口转发通道同理，慢消费者那侧的内存峰值也高一些。纯粹是缓冲变大，没有行为变化。要单独给 PTY 调小得让
   NIOSSH 支持 per-channel 窗口，它现在把窗口钉死成连接级的包长 × 64。
 - **`terminal-open` 单独开一扇临时终端窗口并按需借用焦点**（`openCLITerminal` → `TerminalWindowID(..., isStandaloneCLI: true)` + `CLIBorrowedWindowFocus`）：
-  不把标签塞进后台已有的终端窗口，也不参与共享标签路由或会话恢复；若 uTerm 原本不在前台，开窗时不恢复后台隐藏的欢迎窗 / 历史会话窗口，
+  不把标签塞进后台已有的终端窗口，也不参与共享标签路由或会话恢复；若 uTerm 原本不在前台，开窗时不恢复后台隐藏的欢迎窗，
   也不先激活 App 再建窗（避免把已有 uTerm 窗口顶到最前），而是等新窗口挂上后只把这扇窗口带到最前；用户关掉这扇窗口时同步交还焦点给原先的外部 App
   （若此前为 `.accessory` 且已无其它可见窗口，则退回 `.accessory`）。界面上的「在终端中打开」仍走 `TerminalWindowRouter.openTab`。会话 id 预先定好，按 id 等它登记。
 - **`terminal-open` 可能回空 `terminals`。** 标签是马上开好的，会话要连上才登记：
