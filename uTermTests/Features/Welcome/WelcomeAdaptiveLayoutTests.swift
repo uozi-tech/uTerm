@@ -136,7 +136,7 @@ final class WelcomeAdaptiveLayoutTests: XCTestCase {
             let panel = HostDetailPanel(profile: host, model: model)
             _ = WelcomeFixture.mount(panel, size: NSSize(width: width, height: 480 - WelcomeHeader.height), self)
             let frames = WelcomeFixture.views(DetailButton.self, in: panel).map { $0.convert($0.bounds, to: panel) }
-            XCTAssertEqual(frames.count, 4)
+            XCTAssertEqual(frames.count, 3)
             for frame in frames { XCTAssertEqual(frame.height, DetailButton.height, accuracy: 0.5) }
             let rows = Set(frames.map { $0.minY.rounded() }).sorted()
             for (lower, upper) in zip(rows, rows.dropFirst()) {

@@ -61,9 +61,10 @@ enum BotSelfCheck {
         exit(0)
     }
 
-    private static func composer(in view: NSView?) -> NSTextField? {
+    private static func composer(in view: NSView?) -> NSView? {
         guard let view, !view.isHidden else { return nil }
         if let text = view as? NSTextField, text.isEditable { return text }
+        if let text = view as? NSTextView, text.isEditable { return text }
         for child in view.subviews { if let found = composer(in: child) { return found } }
         return nil
     }

@@ -1,5 +1,4 @@
 import AppKit
-import SwiftData
 import SwiftUI
 import UDesignKit
 
@@ -9,10 +8,8 @@ struct BotWindowView: View {
     private let isCatalog: Bool
     @State private var model: TerminalWindowModel
 
-    @Environment(\.modelContext) private var context
     @Environment(\.closeWindow) private var closeWindow
     @Environment(\.preferencesStore) private var store
-    @Environment(ForwardingCoordinator.self) private var forwarding
     @Environment(TerminalSessionRegistry.self) private var registry
 
     /// 最小要放得下侧栏加右边的对话。
@@ -30,8 +27,7 @@ struct BotWindowView: View {
 
     var body: some View {
         AppKitHost {
-            BotWindowPage(windowID: windowID, model: model,
-                          services: WindowServices(context: context, forwarding: forwarding, registry: registry, store: store, close: { closeWindow() }), isCatalog: isCatalog)
+            BotWindowPage(windowID: windowID, model: model, registry: registry, store: store, isCatalog: isCatalog, close: { closeWindow() })
         }
         .windowPageFrame(minWidth: Self.minimumWidth, minHeight: Self.minimumHeight)
     }
@@ -44,21 +40,23 @@ struct BotWindowView: View {
 final class BotWindowPage: WindowPage {
     private let windowID: BotWindowID?
     private let model: TerminalWindowModel
-    private let services: WindowServices
+    private let registry: TerminalSessionRegistry
     private let isCatalog: Bool
+    private let close: () -> Void
     private var didOpen = false
 
-    init(windowID: BotWindowID?, model: TerminalWindowModel, services: WindowServices, isCatalog: Bool) {
+    init(windowID: BotWindowID?, model: TerminalWindowModel, registry: TerminalSessionRegistry, store: UserDefaults, isCatalog: Bool, close: @escaping () -> Void) {
         self.windowID = windowID
         self.model = model
-        self.services = services
+        self.registry = registry
         self.isCatalog = isCatalog
+        self.close = close
         super.init()
         didOpen = isCatalog
         let content = PageSlot()
         layOut(titleBar: Self.titleBar(BotWindowView.title), content: content)
         observe(distinct: { model.botPaneID != nil }, apply: { isOpen in
-            content.show(isOpen ? LocalShellAreaPage(model: model.local, store: services.store) : CenteredView(RemoteMacProgress(String(localized: "正在打开…"))))
+            content.show(isOpen ? LocalShellAreaPage(model: model.local, store: store) : CenteredView(RemoteMacProgress(String(localized: "正在打开…"))))
         })
         wire([WorkspaceWindowChrome.ChromeView(background: WS.canvasNSColor),
               CloseShortcutMonitor { window in model.handleCloseShortcut(window: window) { window.performClose(nil) } },
@@ -74,15 +72,15 @@ final class BotWindowPage: WindowPage {
         bindTitle { BotWindowView.title }
         observe(changes: { model.focusedSessionID }, apply: { _ in model.syncFocus() })
         // 窗格没了（关窗口之外不会发生）就关窗口。
-        observe(changes: { model.isEmpty }, apply: { [weak self] in if $0, self?.didOpen == true, !isCatalog { services.close() } })
+        observe(changes: { model.isEmpty }, apply: { [weak self] in if $0, self?.didOpen == true, !isCatalog { close() } })
     }
 
     /// 仅首次：接进注册表，开出窗格，登记进路由，做等着它的那些事。
     override func appeared() {
         guard !didOpen else { return }
-        guard let windowID else { return services.close() }
+        guard let windowID else { return close() }
         didOpen = true
-        model.attach(registry: services.registry, windowID: windowID.id)
+        model.attach(registry: registry, windowID: windowID.id)
         model.openBots()
         for step in BotWindowRouter.shared.register(windowID: windowID.id, window: model.hostWindow, model: model) { step(model) }
     }
@@ -90,12 +88,12 @@ final class BotWindowPage: WindowPage {
     override func closed() {
         guard !isCatalog, let windowID else { return }
         BotWindowRouter.shared.unregister(windowID: windowID.id)
-        model.dispose(registry: services.registry, windowID: windowID.id)
+        model.dispose(registry: registry, windowID: windowID.id)
     }
 
     override func keyChanged() {
         guard let windowID, !isCatalog else { return }
-        services.registry.setKeyWindow(windowID: windowID.id, isKey: isKey)
+        registry.setKeyWindow(windowID: windowID.id, isKey: isKey)
         if isKey { LocalShellWindowRouter.shared.markActive(windowID: windowID.id) }
     }
 }

@@ -153,7 +153,7 @@ final class ToloDaemonTests: XCTestCase {
         let server = try FakeToloServer()
         defer { server.stop() }
         let host = ToloHost(environment: .init(connect: { .init(origin: server.origin, key: "k") }, presence: { .running }, leave: {}, stopBeforeQuit: {}, deliver: { _ in }))
-        let isExplained = { if case .failed(let text) = host.phase { !text.isEmpty } else { false } }
+        let isExplained = { if case .interfaceLost(let text) = host.phase { !text.isEmpty } else { false } }
         host.windowOpened()
         try await wait("说明原因", seconds: 20, until: isExplained)
         host.retry()
@@ -210,20 +210,25 @@ final class ToloDaemonTests: XCTestCase {
     /// 扩展的画面上面盖着一层，鼠标就进不去：第一个能用的原生试验包因此点什么都没反应。
     func testNothingCoversTheExtension() async throws {
         final class Page: WindowPage {
-            init(_ content: NSView, hostsExtension: Bool) {
+            init(_ content: NSView) {
                 super.init()
-                layOut(titleBar: Self.titleBar("Tolo"), content: content, hostsExtension: hostsExtension)
+                layOut(titleBar: Self.titleBar("Tolo"), content: content, hostsExtension: true)
                 wire([WorkspaceWindowChrome.ChromeView(background: WS.canvasNSColor)])
                 bindTitle { "Tolo" }
             }
         }
-        func covering(hostsExtension: Bool) async throws -> Int {
+        func covering(_ cover: NSView? = nil) async throws -> Int {
             let view = NSView()
             view.wantsLayer = true
             let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 600), styleMask: [.titled], backing: .buffered, defer: false)
             window.isReleasedWhenClosed = false
             window.contentView = NSHostingView(rootView: AppWindowRoot(window: AppWindowState(), lock: nil) {
-                AppKitHost { Page(view, hostsExtension: hostsExtension) }.windowPageFrame(minWidth: 760, minHeight: 460)
+                AppKitHost {
+                    let content = NSView()
+                    content.fill(with: view)
+                    if let cover { content.fill(with: cover) }
+                    return Page(content)
+                }.windowPageFrame(minWidth: 760, minHeight: 460)
             })
             window.contentView?.layoutSubtreeIfNeeded()
             window.displayIfNeeded()
@@ -231,10 +236,12 @@ final class ToloDaemonTests: XCTestCase {
             XCTAssertGreaterThan(view.bounds.width, 100)
             return ToloNativeView.layersCovering(view).count
         }
-        let tolo = try await covering(hostsExtension: true)
+        let tolo = try await covering()
         XCTAssertEqual(tolo, 0)
-        let ordinary = try await covering(hostsExtension: false)
-        XCTAssertGreaterThan(ordinary, 0, "普通卡片的描边在上面，检查得出来")
+        let cover = NSView()
+        cover.wantsLayer = true
+        let covered = try await covering(cover)
+        XCTAssertGreaterThan(covered, 0, "上面盖着一层，检查得出来")
     }
 
     func testTheExtensionIsOnlyThisAppsOwn() {

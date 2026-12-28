@@ -12,25 +12,39 @@ final class AgentdDaemonGroup: PollingView {
         self.daemon = daemon
         self.bots = bots
         super.init()
-        let update = UDButtonView("") { [weak self] in self?.ask(.update) }
-        let stop = UDButtonView("", style: .secondary) { [weak self] in self?.ask(.stop) }
-        let uninstall = UDButtonView(String(localized: "从登录项中移除"), style: .secondary) { Task { await daemon.stop(uninstalls: true) } }
-        let row = UDSettingsRowView(String(localized: "Code 会话与 bot"), hint: "", trailing: UDDialogStack.row([update, stop, uninstall], spacing: 8))
-        install([UDSettingsGroupView(title: String(localized: "后台程序", comment: "设置分组：跑 Code 会话和 bot 的程序"), rows: [row],
-                                     footer: String(localized: "退出 uTerm 后它继续工作，空闲 10 分钟后自己退出。电脑重启后，打开 uTerm 才会再运行。"))])
-        observe { [weak self, weak row] in
-            guard let self else { return }
-            let isShown = daemon.status != nil || daemon.isUpdating
-            row?.hint = daemon.failure ?? detail
-            update.title = daemon.isUpdating ? String(localized: "正在更新…") : String(localized: "立即更新", comment: "设置：不等后台任务做完，马上换成新的后台程序")
-            update.isHidden = !isShown || !(daemon.isUpdateWaiting || daemon.isUpdating)
-            stop.title = daemon.isStopping && !daemon.isUpdating ? String(localized: "正在停止…")
-                : String(localized: "停止后台程序", comment: "设置里的按钮：所有 Code 会话和 bot 都停；bot 自己的「停止」只停那一个")
-            stop.isHidden = !isShown
-            uninstall.isHidden = isShown || !daemon.isInstalled
-            for button in [update, stop] { button.isEnabled = !daemon.isStopping && !daemon.isUpdating }
-            uninstall.isEnabled = !daemon.isStopping
+        let group = UDSettingsGroupView(title: String(localized: "后台程序", comment: "设置分组：跑 Code 会话和 bot 的程序"), rows: [],
+                                        footer: String(localized: "退出 uTerm 后它继续工作，空闲 10 分钟后自己退出。电脑重启后，打开 uTerm 才会再运行。"))
+        install([group])
+        // 几个按钮的字和有没有都会变，变了就整行重建：并排的按钮从窄变宽时，行不会跟着重新量。
+        observe(distinct: { [weak self] in self?.shown }, apply: { [weak self, weak group] shown in
+            if let self, let shown { group?.setRows([row(shown)]) }
+        })
+    }
+
+    private struct Shown: Equatable {
+        var detail: String
+        var isRunning, isUpdateWaiting, isStopping, isUpdating, isInstalled: Bool
+    }
+
+    private var shown: Shown {
+        Shown(detail: daemon.failure ?? detail, isRunning: daemon.status != nil || daemon.isUpdating, isUpdateWaiting: daemon.isUpdateWaiting,
+              isStopping: daemon.isStopping, isUpdating: daemon.isUpdating, isInstalled: daemon.isInstalled)
+    }
+
+    private func row(_ shown: Shown) -> NSView {
+        var buttons: [UDButtonView] = []
+        if shown.isRunning {
+            if shown.isUpdateWaiting || shown.isUpdating {
+                buttons.append(UDButtonView(shown.isUpdating ? String(localized: "正在更新…") : String(localized: "立即更新", comment: "设置：不等后台任务做完，马上换成新的后台程序")) { [weak self] in self?.ask(.update) })
+            }
+            buttons.append(UDButtonView(shown.isStopping && !shown.isUpdating ? String(localized: "正在停止…")
+                                            : String(localized: "停止后台程序", comment: "设置里的按钮：所有 Code 会话和 bot 都停；bot 自己的「停止」只停那一个"),
+                                        style: .secondary) { [weak self] in self?.ask(.stop) })
+        } else if shown.isInstalled {
+            buttons.append(UDButtonView(String(localized: "从登录项中移除"), style: .secondary) { [daemon] in Task { await daemon.stop(uninstalls: true) } })
         }
+        for button in buttons { button.isEnabled = !shown.isStopping && !shown.isUpdating }
+        return UDSettingsRowView(String(localized: "Code 会话与 bot"), hint: shown.detail, trailing: buttons.isEmpty ? nil : UDDialogStack.row(buttons, spacing: 8))
     }
 
     override func refresh() async { await daemon.refresh() }
