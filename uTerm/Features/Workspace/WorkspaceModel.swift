@@ -132,14 +132,10 @@ final class WorkspaceModel {
             removed.payload.dispose()
             guard let self else { return }
             self.filePaneOwners.forget(removed.id)
-            // Code 标签页关掉：它收着的别的会话的文件一起放掉。
-            if removed.payload.codeTab != nil {
-                self.releaseFilePanes(self.filePaneOwners.closeCodeTab(removed.id), savingFirst: true)
-            }
             // 终端区里由终端打开的文件：最后一个引用它的窗格关掉时放掉文档（要存的关之前已经问过）。
             self.releaseFilePanes([removed], savingFirst: false)
         }
-        // 分屏（⌘D）开的新格里放一条新会话，连分屏起点那个窗格的主机（文件窗格、Code 标签页也算它那台）。
+        // 分屏（⌘D）开的新格里放一条新会话，连分屏起点那个窗格的主机（文件窗格也算它那台）。
         terminalTabs.makePaneForSplit = { [weak self] origin in
             guard let self, let seed = self.splitSeedServer(origin: origin?.payload) else { return nil }
             return TerminalTab(payload: self.makePane(serverProfileID: seed.id, tabTitle: seed.title))
@@ -286,7 +282,7 @@ final class WorkspaceModel {
 
     /// 当前标签里活动窗格的终端会话；没有则返回 nil。工具栏徽标与状态栏按此决定要不要渲染。
     func focusedTerminalSession() -> TerminalSession? {
-        terminalTabs.activePane.flatMap { $0.payload.codeTab == nil ? $0.payload.session : nil }
+        terminalTabs.activePane?.payload.session
     }
 
     // MARK: - 跨窗口会话注册表（CLI 的 terminals / terminal-read / terminal-send）
@@ -397,9 +393,9 @@ final class WorkspaceModel {
     /// 组树的三个钩子（clone / 新组 / restore）与所有 `openXxx` 都必须走它，
     /// 否则那条会话对 CLI 永远不可见。
     private func makePane(id: UUID? = nil, serverProfileID: UUID, fileBuffer: FileBuffer? = nil,
-                          codeTab: CodeTabModel? = nil, tabTitle: String? = nil,
+                          tabTitle: String? = nil,
                           sessionOrder: Double? = nil) -> PaneModel {
-        let pane = PaneModel(id: id ?? UUID(), serverProfileID: serverProfileID, fileBuffer: fileBuffer, codeTab: codeTab,
+        let pane = PaneModel(id: id ?? UUID(), serverProfileID: serverProfileID, fileBuffer: fileBuffer,
                              tabTitle: tabTitle, sessionOrder: sessionOrder ?? Date().timeIntervalSince1970)
         stamp(pane)
         return pane
@@ -539,13 +535,6 @@ final class WorkspaceModel {
         }
     }
 
-    /// Code 标签页右边显示的会话换了：终端区里只留这个会话开的文件格（`TerminalFilePaneOwners.show`）。
-    func codeTabShowsSession(_ code: CodeTabModel, codePane tabID: UUID) {
-        let released = filePaneOwners.show(code.displayedSessionID, isAlive: code.hasSession, codePane: tabID,
-                                           in: terminalTabs)
-        releaseFilePanes(released, savingFirst: true)
-    }
-
     /// 发起的那个终端回到前台（键盘焦点、标题栏跟着它）。
     private func restoreFocus(to tabID: UUID?) {
         guard let tabID else { return }
@@ -610,10 +599,6 @@ final class WorkspaceModel {
     func requestCloseTerminalTab(_ tabID: UUID) {
         guard let tab = terminalTabs.pane(tabID) else { return }
         let close: @MainActor () -> Void = { [weak self] in _ = self?.terminalTabs.closePane(tabID) }
-        if tab.payload.codeTab != nil {
-            close()
-            return
-        }
         if let buffer = tab.payload.fileBuffer {
             // 文件标签：没有程序要问，要问的是改过没存的内容。别处（另一个窗格、预览区）还开着同一个文档就直接关。
             let elsewhere = terminalTabs.panes.contains { $0.id != tabID && $0.payload.fileBuffer === buffer }
@@ -744,50 +729,8 @@ final class WorkspaceModel {
     /// 关窗口前要问的那些终端会话。
     var terminalSessions: [TerminalSession] { terminalPanes.map(\.session) }
 
-    /// 这台主机的 Code 会话由谁跑（Code 窗口接上）。
-    @ObservationIgnored var makeChatHost: ((UUID) -> CodeTabChatHost?)?
-
-    /// 本窗口（`TerminalRegistryBinding` 交进来）：别的窗口切到这里的 Code 标签页时带到前台。
+    /// 本窗口（`TerminalRegistryBinding` 交进来）：别处把它带到前台时用。
     @ObservationIgnored weak var hostWindow: NSWindow?
-
-    /// 打开 `serverID` 的 Code 并设为前台：本窗口已经有了就切过去（`focusCodeTab`），没有才新开一个窗格。只在 Code 窗口里用
-    ///（每台主机一扇，见 `CodeWindowRouter`）。`directory` 是「＋」新会话默认的目录。返回那个窗格的 id。
-    @discardableResult
-    func openCodeTab(serverID: UUID, hostName: String, directory: String?) -> UUID {
-        if let id = focusCodeTab(host: serverID, directory: directory) { return id }
-        let code = makeCodeTab(serverID: serverID, hostName: hostName, directory: directory)
-        terminalTabs.openPane(code)
-        return code.id
-    }
-
-    /// 本窗口里 `host` 的 Code：切过去；`directory` 同新开时，
-    /// 记成「新会话」的目录、列表定位到它（右边正看的会话不动）。返回它的 id，本窗口没有为 nil。
-    @discardableResult
-    func focusCodeTab(host: UUID, directory: String?) -> UUID? {
-        guard let tab = terminalTabs.panes.first(where: { Self.isCodeTab($0, of: host) }),
-              let code = tab.payload.codeTab else { return nil }
-        if let directory {
-            code.newSessionDirectory = directory
-            code.requestReveal(directory: directory)
-        }
-        terminalTabs.activatePane(tab.id)
-        return tab.id
-    }
-
-    private static func isCodeTab(_ tab: TerminalTab, of host: UUID) -> Bool {
-        tab.payload.codeTab != nil && tab.payload.serverProfileID == host
-    }
-
-    private func makeCodeTab(id: UUID = UUID(), serverID: UUID, hostName: String, directory: String?) -> TerminalTab {
-        let code = CodeTabModel(hostName: hostName, directory: directory)
-        code.chatHost = makeChatHost?(serverID)
-        // 从主目录起：替用户进目录就得替他打命令。
-        code.openTerminal = { [weak self] _ in
-            guard let open = self?.sessionRegistrar?.registry.openTerminal else { return }
-            Task { _ = await open(serverID) }
-        }
-        return TerminalTab(payload: makePane(id: id, serverProfileID: serverID, codeTab: code, tabTitle: hostName))
-    }
 
     // MARK: 换窗口
 
@@ -810,12 +753,6 @@ final class WorkspaceModel {
     private func rebind(_ pane: PaneModel) {
         stamp(pane)
         if let registrar = sessionRegistrar { pane.adopt(registrar: registrar) }
-    }
-
-    /// 终端标签页的当前目录（打开 Code 时「新会话」的目录、列表定位到哪）。shell 没报过（没有 OSC 7）、不是终端标签页为 nil。
-    static func codeDirectory(of pane: PaneModel) -> String? {
-        guard pane.isTerminal else { return nil }
-        return ClaudeProjectPath.directory(fromOSC7: pane.session.shadow.workingDirectory)
     }
 
     // MARK: 快照

@@ -128,8 +128,6 @@ struct ServerList: View {
     enum ContextAction: Equatable {
         case connect
         case openTerminalWindow
-        /// 打开这台主机的 Code 窗口。
-        case openCode
         case openSFTP
         case togglePin
         case edit
@@ -163,8 +161,7 @@ struct ServerList: View {
                                     width: detailWidth,
                                     onConnect: { onOpen(selected) },
                                     onOpenTerminal: { onContextAction(.openTerminalWindow, selected) },
-                                    onBrowseSFTP: { onContextAction(.openSFTP, selected) },
-                                    onOpenCode: { onContextAction(.openCode, selected) })
+                                    onBrowseSFTP: { onContextAction(.openSFTP, selected) })
                         .transition(.move(edge: .trailing).combined(with: .opacity))
                 }
             }
@@ -324,7 +321,6 @@ struct ServerList: View {
                 .keyboardShortcut(.return, modifiers: [])
             Button("在终端中打开") { onContextAction(.openTerminalWindow, profile) }
                 .keyboardShortcut(.return, modifiers: .option)
-            Button(CodeTabButton.title) { onContextAction(.openCode, profile) }
         }
         // 普通主机 SFTP = ⌘↩；「仅 SFTP」主机 SFTP 是主操作 = ↩（对齐 HostDetailPanel）。
         Button("在 SFTP 中打开") { onContextAction(.openSFTP, profile) }

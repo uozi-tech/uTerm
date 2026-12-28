@@ -11,7 +11,7 @@ struct TerminalWindowTitleBar<Trailing: View>: View {
     let windowID: UUID
     let profiles: [ServerProfile]
     let openServer: (UUID) -> Void
-    let openCodeTab: () -> Void
+    let openTolo: () -> Void
     /// 「移到新窗口」、拖出窗口外松手：把标签拖出成新窗口（`TerminalTabHub`）。
     let tearOff: (_ tabID: UUID, _ screenPoint: NSPoint?) -> Void
     /// 「＋」菜单里列的配对的 Mac。
@@ -54,7 +54,7 @@ struct TerminalWindowTitleBar<Trailing: View>: View {
     static func descriptor(_ id: UUID, model: TerminalWindowModel,
                            profiles: [UUID: ServerProfile]) -> UPaneTabDescriptor {
         if let ssh = model.ssh.terminalTabs.stripDescriptor(id, pane: {
-            TerminalArea.descriptor(for: $0, profiles: profiles, showsHost: true)
+            TerminalArea.descriptor(for: $0, profiles: profiles)
         }) {
             return ssh
         }
@@ -72,7 +72,7 @@ struct TerminalWindowTitleBar<Trailing: View>: View {
 
     private var newTabMenu: some View {
         TerminalNewTabMenu(model: model, profiles: profiles, pairedMacs: pairedMacs,
-                           openServer: openServer, openCodeTab: openCodeTab, openMac: openMac)
+                           openServer: openServer, openTolo: openTolo, openMac: openMac)
     }
 }
 
@@ -85,7 +85,7 @@ private struct TerminalNewTabMenu: View {
     let profiles: [ServerProfile]
     let pairedMacs: [RemoteMacDirectory.Mac]
     let openServer: (UUID) -> Void
-    let openCodeTab: () -> Void
+    let openTolo: () -> Void
     let openMac: (String) -> Void
     /// 菜单里列的本机目录。查目录在不在要碰文件系统，放在主线程外、只在候选变了时重查，不在 body 里查。
     @State private var directories: [String] = []
@@ -110,8 +110,10 @@ private struct TerminalNewTabMenu: View {
                     Label("最近的工作区", systemImage: "clock")
                 }
             }
-            Button(action: openCodeTab) {
-                Label(CodeTabButton.title, systemImage: CodeTabButton.icon)
+            if ToloEntry.isOffered {
+                Button(action: openTolo) {
+                    Label(ToloEntry.title, systemImage: ToloEntry.icon)
+                }
             }
             if !layout.topLevel.isEmpty || !layout.groups.isEmpty {
                 Section("主机") {
@@ -156,7 +158,7 @@ private struct TerminalNewTabMenu: View {
     }
 }
 
-/// 本机终端标签的右键菜单：拷贝标题、拷贝当前目录、历史会话…（shell 标签）、关闭标签页。
+/// 本机终端标签的右键菜单：拷贝标题、拷贝当前目录、在 Tolo 中打开（shell 标签）、关闭标签页。
 struct LocalShellTabMenu: View {
     let model: LocalShellWindowModel
     let windowTabID: UUID
@@ -167,8 +169,8 @@ struct LocalShellTabMenu: View {
             TerminalTabContextMenu(
                 title: pane.isTerminal ? pane.session.shellTitle ?? pane.defaultTitle : pane.defaultTitle,
                 directory: pane.isTerminal ? pane.workingDirectory : nil,
-                onOpenClaudeHistory: pane.isTerminal ? {
-                    CodeWindowRouter.shared.showCode(.local, directory: LocalShellWindowModel.codeDirectory(pane))
+                onOpenTolo: pane.isTerminal && ToloEntry.isOffered ? {
+                    ToloEntry.open(directory: LocalShellWindowModel.projectDirectory(pane))
                 } : nil,
                 onMoveToNewWindow: onMoveToNewWindow,
                 onClose: { model.requestCloseTab(windowTabID) })

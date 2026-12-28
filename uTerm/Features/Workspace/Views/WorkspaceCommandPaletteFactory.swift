@@ -9,7 +9,6 @@ enum WorkspaceCommandPaletteFactory {
         let openImport: () -> Void
         let openSettings: () -> Void
         /// 开前台标签页所在主机的 Code 标签页（编码工具的历史会话）。nil = 不出这一项。
-        var openCodeTab: (@MainActor () -> Void)? = nil
     }
 
     /// stat 取真实 size / mtime 后走既有 `.openRemoteFile` 大文件门。还没连上（侧栏自己显示连接状态）就不开；
@@ -71,13 +70,6 @@ enum WorkspaceCommandPaletteFactory {
             title: String(localized: "关闭当前终端标签页"), detail: "", hint: "⌘W", group: nil) {
                 workspace.requestCloseActiveTerminalTab()
             })
-        if let openCodeTab = actions.openCodeTab {
-            items.append(CommandPaletteItem(
-                id: "cmd.codeTab", kind: .command,
-                title: CodeTabButton.title,
-                detail: String(localized: "查看这台主机上编码工具的历史会话，并可继续其中一个"),
-                hint: "↵", group: nil) { openCodeTab() })
-        }
         items.append(CommandPaletteItem(
             id: "cmd.newHost", kind: .command,
             title: String(localized: "新建主机…"), detail: String(localized: "在欢迎窗口中新建"),

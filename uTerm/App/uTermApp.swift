@@ -368,13 +368,8 @@ struct uTermApp: App {
             UTermLifecycleDelegate.revealForNewWindow()
             return open.newLocalShell(directory: directory, forRemote: requester == .remote)
         }
-        // Code 窗口（每台主机一扇）。
-        CodeWindowRouter.shared.openWindow = { windowID in
+        BotWindowRouter.shared.openWindow = { windowID in
             AppLockRemoteAccess.shared.admitIfActive(windowID.id)
-            UTermLifecycleDelegate.revealForNewWindow()
-            open(value: windowID)
-        }
-        CodeWindowRouter.shared.openTerminalWindow = { windowID in
             UTermLifecycleDelegate.revealForNewWindow()
             open(value: windowID)
         }
@@ -383,15 +378,15 @@ struct uTermApp: App {
             UTermLifecycleDelegate.revealForNewWindow()
             open(value: ToloWindowID())
         }
-        // 点了控制台的通知：打开这台 Mac 的 Code 窗口、选中那个控制台。
+        // 点了 bot 的通知：打开 bot 窗口、选中它。
         ConsoleNotifier.openBot = { id in
             UTermLifecycleDelegate.revealForNewWindow()
-            CodeWindowRouter.shared.showBot(id)
+            BotWindowRouter.shared.showBot(id)
         }
         AgentdSSHHost.didMake = { AgentChatNotifier.shared.watch($0.host, on: $1.uuidString) }
         AgentChatNotifier.openChat = { session, server in
             UTermLifecycleDelegate.revealForNewWindow()
-            CodeWindowRouter.shared.showChat(session, on: server.map(CodeWindowHost.server) ?? .local)
+            if server == nil { BotWindowRouter.shared.showChat(session) } else { OldSessionNotice.show() }
         }
         // 上次退出时留下的本机终端接回来。`open` 只能在 Scene 环境里拿到，所以在这里装；后台隐藏启动时等 GUI 打开。
         LocalShellRestorer.shared.install(openWindow: { windowID, firstPaneID in
@@ -693,14 +688,13 @@ struct uTermApp: App {
         .restorationBehavior(.disabled)
         .routesNewWindowToWelcome()
 
-        // Code 窗口：每台主机一扇（本机、一台 SSH 主机、一台配对的 Mac），里面是那台主机编码工具的会话，没有标签条。
-        // 会话由 `agentd` 跑，不随窗口走；重启后不替用户打开它。
-        WindowGroup(for: CodeWindowID.self) { $codeID in
-            CodeWindowView(windowID: codeID)
+        // bot 窗口：只有一扇。会话由 `agentd` 跑，不随窗口走；重启后不替用户打开它。
+        WindowGroup(for: BotWindowID.self) { $botID in
+            BotWindowView(windowID: botID)
                 .modifier(AppAppearanceSync(preference: currentAppearance))
                 .modifier(LocaleOverride(locale: currentLocale))
                 .modifier(TitlebarDragRegion())
-                .appLockGate(lockModel, mountsContentWhileLocked: AppLockRemoteAccess.shared.mountsWhileLocked(codeID?.id))
+                .appLockGate(lockModel, mountsContentWhileLocked: AppLockRemoteAccess.shared.mountsWhileLocked(botID?.id))
                 .environment(forwardingCoordinator)
                 .environment(controlSettings)
                 .environment(terminalRegistry)
@@ -725,23 +719,6 @@ struct uTermApp: App {
         } defaultValue: { ToloWindowID() }
         .windowStyle(.hiddenTitleBar)
         .defaultSize(width: 1280, height: 820)
-        .restorationBehavior(.disabled)
-        .routesNewWindowToWelcome()
-
-        // Claude 历史会话：只剩老版本配对的 Mac（不报 Code）还开它，一台主机一个目录一个窗口。内容只读、只在内存里。
-        WindowGroup(for: ClaudeHistoryWindowID.self) { $historyID in
-            ClaudeHistoryWindowView(windowID: historyID)
-                .modifier(AppAppearanceSync(preference: currentAppearance))
-                .modifier(LocaleOverride(locale: currentLocale))
-                .modifier(TitlebarDragRegion())
-                .appLockGate(lockModel)
-                .environment(terminalRegistry)
-                .environment(remoteMacs)
-                .bootstrapsAppServices(bootstrapAppServices)
-        }
-        .modelContainer(modelContainer)
-        .windowStyle(.hiddenTitleBar)
-        .defaultSize(width: 1100, height: 720)
         .restorationBehavior(.disabled)
         .routesNewWindowToWelcome()
 

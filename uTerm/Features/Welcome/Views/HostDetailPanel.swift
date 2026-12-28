@@ -24,7 +24,6 @@ struct HostDetailPanel: View {
     let onConnect: () -> Void
     let onOpenTerminal: () -> Void
     let onBrowseSFTP: () -> Void
-    let onOpenCode: () -> Void
 
     /// 刚复制过的字段（用于「已复制」瞬时反馈，非 nil 即显示）。
     @State private var copiedField: String?
@@ -163,7 +162,7 @@ struct HostDetailPanel: View {
     // MARK: actions
 
     /// 底部动作区。普通主机：主操作「在工作区打开」（↵）一行，其下并排「在终端中打开」（⌥↵）
-    /// 与「SFTP 浏览文件」（⌘↵），再下一行「在 Code 中打开」（⇧↵）。
+    /// 与「SFTP 浏览文件」（⌘↵），再下一行是 Tolo 的入口（开了 SSH 主机时）。
     /// 「仅 SFTP」主机：主操作升为「SFTP 浏览文件」（↵），终端入口降级为带锁的禁用提示。
     @ViewBuilder
     private var actionButtons: some View {
@@ -180,7 +179,6 @@ struct HostDetailPanel: View {
                     openTerminalButton
                     browseSFTPButton
                 }
-                openCodeButton
                 ToloHostEntry(server: profile.id, name: profile.installPromptName)
             }
         }
@@ -234,12 +232,6 @@ struct HostDetailPanel: View {
     private var browseSFTPButton: some View {
         DetailActionButton(title: "在 SFTP 中打开", shortcutHint: "⌘↵", action: onBrowseSFTP)
             .keyboardShortcut(.return, modifiers: .command)
-    }
-
-    /// 次操作：⇧+回车打开这台主机的 Code 窗口。
-    private var openCodeButton: some View {
-        DetailActionButton(title: "在 Code 中打开", systemImage: CodeTabButton.icon, shortcutHint: "⇧↵", action: onOpenCode)
-            .keyboardShortcut(.return, modifiers: .shift)
     }
 
     // MARK: derived

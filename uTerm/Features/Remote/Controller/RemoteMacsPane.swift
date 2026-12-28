@@ -45,7 +45,6 @@ struct RemoteMacsPane: View {
                                              onOpenScreen: { openScreen(selected) },
                                              onOpenWindow: { openRemoteWindow($0, on: selected) },
                                              onOpenFiles: { openWindow(value: RemoteMacFilesWindowID(macID: selected.id)) },
-                                             onOpenCode: { CodeWindowRouter.shared.showCode(.pairedMac(selected.id)) },
                                              onDiagnose: { openWindow(value: RemoteDiagnosticsWindowID(macID: selected.id)) })
                             .id(selected.id)
                     }
@@ -207,7 +206,6 @@ struct RemoteMacsPane: View {
             }
             Button("屏幕控制") { openScreen(mac) }.disabled(!mac.canConnect)
             Button("打开终端") { open(mac) }.disabled(!mac.canConnect)
-            Button(CodeTabButton.title) { CodeWindowRouter.shared.showCode(.pairedMac(mac.id)) }.disabled(!mac.canConnect)
             Button("浏览文件") { openWindow(value: RemoteMacFilesWindowID(macID: mac.id)) }.disabled(!mac.canConnect)
             Button("网络诊断") { openWindow(value: RemoteDiagnosticsWindowID(macID: mac.id)) }
             Divider()
@@ -331,7 +329,6 @@ private struct RemoteMacDetailPanel: View {
     let onOpenScreen: () -> Void
     let onOpenWindow: (RemoteDesktopWindowSummary) -> Void
     let onOpenFiles: () -> Void
-    let onOpenCode: () -> Void
     let onDiagnose: () -> Void
 
     @Environment(RemoteMacDirectory.self) private var directory
@@ -502,12 +499,8 @@ private struct RemoteMacDetailPanel: View {
                     DetailActionButton(title: "打开终端", systemImage: "terminal", action: onOpenTerminal)
                         .disabled(!mac.canConnect)
                 }
-                HStack(spacing: 8) {
-                    DetailActionButton(title: "打开 Code", systemImage: CodeTabButton.icon, action: onOpenCode)
-                        .disabled(!mac.canConnect)
-                    DetailActionButton(title: "浏览文件", systemImage: "folder", action: onOpenFiles)
-                        .disabled(!mac.canConnect)
-                }
+                DetailActionButton(title: "浏览文件", systemImage: "folder", action: onOpenFiles)
+                    .disabled(!mac.canConnect)
             }
         }
     }

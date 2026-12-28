@@ -53,22 +53,15 @@ struct TerminalArea: View {
             tabs: workspace.terminalTabs,
             background: background,
             content: { tab, _ in
-                if let code = tab.payload.codeTab {
-                    codeTab(code, tabID: tab.id, serverID: tab.payload.serverProfileID,
-                            profiles: profilesByID, profileCount: profileCount, background: background)
-                } else {
-                    paneView(tab.payload, profiles: profilesByID, profileCount: profileCount, background: background)
-                        // 开在终端旁边的文件：组标签条藏着，这一格自己带关闭（`PreviewPaneClose`）。
-                        .environment(\.previewPaneClose, tab.payload.fileBuffer == nil ? nil
-                            : PreviewPaneClose { workspace.requestCloseTerminalTab(tab.id) })
-                }
+                paneView(tab.payload, profiles: profilesByID, profileCount: profileCount, background: background)
+                    // 开在终端旁边的文件：组标签条藏着，这一格自己带关闭（`PreviewPaneClose`）。
+                    .environment(\.previewPaneClose, tab.payload.fileBuffer == nil ? nil
+                        : PreviewPaneClose { workspace.requestCloseTerminalTab(tab.id) })
             },
             onRequestClose: { tab in
                 // 组件只发「请求关闭」，真关由 app 做：前台还有程序在跑时先确认。会话的释放走模型的 `onPaneRemoved`。
                 workspace.requestCloseTerminalTab(tab.id)
             },
-            // Code 标签页铺满卡片：侧栏的分隔线接到底边（同本机终端窗口）。
-            usesWells: { panes in panes.allSatisfy { $0.codeTab == nil } },
             // 预览标签拖进终端区的某一格 —— 组件不认识的载荷转给 app。
             foreignDropTypes: [.utermFileBufferID],
             onForeignDrop: { providers, groupID, zone in
@@ -90,36 +83,6 @@ struct TerminalArea: View {
                  })
     }
 
-    /// Code（SSH 主机的 Code 窗口里）。
-    private func codeTab(_ code: CodeTabModel, tabID: UUID, serverID: UUID, profiles: [UUID: ServerProfile],
-                         profileCount: Int, background: Color) -> some View {
-        let container = modelContext.container
-        let sftpOnly = profiles[serverID]?.sftpOnly == true
-        return CodeTabView(
-            code: code,
-            makeConnection: {
-                // 列表按项目分组、一直列全部项目；几种编码工具的记录都读。主机密钥不弹确认（终端已经连过）。
-                AgentHistoryConnection(preferredDirectory: code.newSessionDirectory, allowsCommands: { !sftpOnly },
-                                       tools: AgentHistoryTool.allCases, followsCurrentProject: false,
-                                       pinHost: { .server(serverID) },
-                                       hostName: { profiles[serverID]?.installPromptName },
-                                       connect: AgentHistoryAccess.server(id: serverID, container: container) { _ in })
-            })
-        // 终端旁边开着的文件跟着右边显示的会话换，不跨会话。
-        .onChange(of: code.displayedSessionID, initial: true) { _, _ in
-            workspace.codeTabShowsSession(code, codePane: tabID)
-        }
-    }
-
-    /// Code 的名字。「Code」是名字，五种语言都不翻译。
-    static let codeTabBaseTitle = "Code"
-
-    /// 带主机名的「Code · 主机」（Code 窗口的标题）。
-    static func codeTabTitle(hostName: String?, showsHost: Bool) -> String {
-        guard showsHost, let hostName, !hostName.isEmpty else { return codeTabBaseTitle }
-        return "\(codeTabBaseTitle) · \(hostName)"
-    }
-
     /// 一枚 chip 怎么画。**在每个 chip 自己的 body 里求值**（组件保证），所以
     /// `session.connectionState` 这个 `@Observable` 属性只让它自己那一枚 chip 失效，
     /// 不牵动整条标签条。
@@ -132,14 +95,8 @@ struct TerminalArea: View {
     ///
     /// 标题读 `session.shellTitle`，同样只让这一枚失效。不能走 `UPaneTab.customTitle`：
     /// 那是组树里的状态，写一次整个区域都跟着失效，而程序可能每秒改很多次标题。
-    static func descriptor(for tab: TerminalTab, profiles: [UUID: ServerProfile],
-                           showsHost: Bool = false) -> UPaneTabDescriptor {
+    static func descriptor(for tab: TerminalTab, profiles: [UUID: ServerProfile]) -> UPaneTabDescriptor {
         let pane = tab.payload
-        if let code = pane.codeTab {
-            // Code 窗口不画标签条，这一枚只在窗口标题之类的地方用到名字。
-            let hostName = profiles[pane.serverProfileID]?.name ?? code.hostName
-            return UPaneTabDescriptor(title: codeTabTitle(hostName: hostName, showsHost: showsHost), leadingDot: UD.success)
-        }
         if let buffer = pane.fileBuffer {
             return UPaneTabDescriptor(title: buffer.displayName,
                                       icon: .system("doc.text"),
@@ -162,9 +119,6 @@ struct TerminalArea: View {
     static func copyableTitle(for tab: TerminalTab, profiles: [UUID: ServerProfile]) -> String {
         let pane = tab.payload
         if let buffer = pane.fileBuffer { return buffer.displayName }
-        if let code = pane.codeTab {
-            return codeTabTitle(hostName: profiles[pane.serverProfileID]?.name ?? code.hostName, showsHost: true)
-        }
         return pane.session.shellTitle ?? pane.tabTitle ?? profiles[pane.serverProfileID]?.name ?? String(localized: "终端")
     }
 
@@ -228,20 +182,11 @@ struct TerminalAreaTabBar: View {
             },
             onRequestCloseTab: { workspace.requestCloseWindowTab($0) },
             newTab: {
-                // 点一下开同一台；按住出「打开 Code」。
-                Menu {
-                    Button { openCode() } label: {
-                        Label(CodeTabButton.title, systemImage: CodeTabButton.icon)
-                    }
-                } label: {
-                    Image(systemName: "plus")
-                } primaryAction: {
+                WSIconButton(systemName: "plus", help: String(localized: "新建终端标签页（⌘T）")) {
                     workspace.openServer(profileID: server.id, title: server.name)
                 }
-                .terminalNewTabMenuStyle(help: "新建终端标签页（⌘T）· 按住打开 Code")
             },
             trailing: {
-                WSIconButton(systemName: CodeTabButton.icon, help: CodeTabButton.title) { openCode() }
                 WSIconButton(systemName: "rectangle.split.2x1", help: String(localized: "向右分屏")) {
                     workspace.splitActivePane(direction: .horizontal)
                 }
@@ -250,14 +195,9 @@ struct TerminalAreaTabBar: View {
                 SSHTerminalTabMenu(workspace: workspace, windowTabID: tabID, profiles: profilesByID)
             })
     }
-
-    /// 开当前窗格所在主机的 Code 窗口（一个窗格都没有就是本窗口绑定的那台）。
-    private func openCode() {
-        WorkspaceCodeEntry.open(workspace: workspace, fallback: server, profiles: profiles)
-    }
 }
 
-/// SSH 标签的右键菜单：拷贝标题、历史会话…（终端标签）、关闭标签页。
+/// SSH 标签的右键菜单：拷贝标题、关闭标签页。
 struct SSHTerminalTabMenu: View {
     let workspace: WorkspaceModel
     let windowTabID: UUID
@@ -268,21 +208,8 @@ struct SSHTerminalTabMenu: View {
         if let tab = workspace.terminalTabs.tab(windowTabID)?.groups.activeTab {
             TerminalTabContextMenu(
                 title: TerminalArea.copyableTitle(for: tab, profiles: profiles),
-                onOpenClaudeHistory: claudeHistoryAction(tab),
                 onMoveToNewWindow: onMoveToNewWindow,
                 onClose: { workspace.requestCloseWindowTab(windowTabID) })
-        }
-    }
-
-    /// 「历史会话…」：打开（已经开着就带到前台）这台主机的 Code 窗口，列表定位到这个终端所在的目录。文件标签没有。
-    private func claudeHistoryAction(_ tab: TerminalTab) -> (() -> Void)? {
-        let pane = tab.payload
-        // Provider 的目标没有 SSH，读不了编码工具的记录。
-        guard pane.isTerminal, !pane.isProviderTerminal else { return nil }
-        let hostName = profiles[pane.serverProfileID]?.name ?? pane.tabTitle ?? ""
-        return {
-            CodeWindowRouter.shared.showCode(.server(pane.serverProfileID),
-                                             directory: WorkspaceModel.codeDirectory(of: pane), hostName: hostName)
         }
     }
 }
@@ -307,8 +234,8 @@ struct TerminalTabContextMenu: View {
     let title: String
     /// shell 当前所在的目录；不知道（SSH 会话）时不出这一项。
     var directory: String? = nil
-    /// 打开这台主机上的历史会话（Claude Code、Codex 等编码工具）；nil = 不出这一项。
-    var onOpenClaudeHistory: (() -> Void)? = nil
+    /// 在 Tolo 里打开这个目录（本机终端）；nil = 不出这一项。
+    var onOpenTolo: (() -> Void)? = nil
     /// 把标签拖出成新窗口；nil = 不出这一项（窗口里只有这一个标签）。
     var onMoveToNewWindow: (() -> Void)? = nil
     let onClose: () -> Void
@@ -322,10 +249,10 @@ struct TerminalTabContextMenu: View {
                 Label("拷贝当前目录", systemImage: "folder")
             }
         }
-        if let onOpenClaudeHistory {
+        if let onOpenTolo {
             Divider()
-            Button(action: onOpenClaudeHistory) {
-                Label("历史会话…", systemImage: "clock.arrow.circlepath")
+            Button(action: onOpenTolo) {
+                Label("在 Tolo 中打开", systemImage: ToloEntry.icon)
             }
         }
         Divider()
@@ -342,24 +269,5 @@ struct TerminalTabContextMenu: View {
     private static func copy(_ text: String) {
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(text, forType: .string)
-    }
-}
-
-/// 「打开 Code」这一项的标题与图标：「＋」菜单、命令面板、欢迎窗口共用。每台主机只有一扇 Code 窗口：
-/// 还没有就新开，已经开着就带到前台，所以叫「打开」不叫「新建」。
-enum CodeTabButton {
-    static let icon = "chevron.left.forwardslash.chevron.right"
-    static var title: String { String(localized: "打开 Code") }
-}
-
-/// 工作区窗口里「打开 Code」：开当前终端所在主机的 Code 窗口，「新会话」的目录、列表定位到那个终端的当前目录。
-@MainActor
-enum WorkspaceCodeEntry {
-    static func open(workspace: WorkspaceModel, fallback server: ServerProfile, profiles: [ServerProfile]) {
-        let front = workspace.terminalTabs.activePane?.payload
-        let serverID = front?.serverProfileID ?? server.id
-        let name = profiles.first { $0.id == serverID }?.name ?? server.name
-        CodeWindowRouter.shared.showCode(.server(serverID), directory: front.flatMap(WorkspaceModel.codeDirectory(of:)),
-                                         hostName: name)
     }
 }

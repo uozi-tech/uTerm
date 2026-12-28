@@ -17,17 +17,11 @@ struct NewWelcomeWindowCommands: Commands {
             }
             .keyboardShortcut("n", modifiers: [.command, .shift])
 
-            // 这台 Mac 的 Code 窗口（每台主机一扇，开着就带到前台）。
-            Button(CodeTabButton.title) {
-                CodeWindowRouter.shared.showCode(.local)
-            }
-
             OpenToloButton()
 
             Divider()
-            // bot 在这台 Mac 的 Code 窗口里（侧栏顶上一组）。
             Button("打开 bot") {
-                CodeWindowRouter.shared.showBot()
+                BotWindowRouter.shared.showBot()
             }
             .keyboardShortcut("k", modifiers: [.command, .option])
         }

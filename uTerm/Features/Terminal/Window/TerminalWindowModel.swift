@@ -8,8 +8,7 @@ import UPaneTree
 /// 文件标签和保持进程里的布局；这里只管跨几边的事：标签是谁的、⌘W / 分屏落到哪边、注册表的窗口级入口、
 /// 整条标签条的先后跟着布局存取。
 ///
-/// Code 窗口（`role` 是 `.code`）也是它：一台主机一扇，只装着那台主机的 Code 窗格（加旁边分出来的文件格），没有标签条，
-/// 见 `TerminalWindowModel+Code`。终端窗口里不再有 Code。
+/// bot 窗口（`role` 是 `.bots`）也是它：只装着 bot 窗格（加旁边分出来的文件格），没有标签条，见 `TerminalWindowModel+Bots`。
 ///
 /// 一个标签里只能分出同一种窗格（SSH、本机、某台 Mac 不能分在同一个标签里）：各边的会话、文件读写走不同的路。
 /// 配对的 Mac 的终端不进本机的会话注册表、不进保持进程（跨重启不接回），关它的标签只断开接入。
@@ -22,10 +21,10 @@ final class TerminalWindowModel {
         case remote(String)
     }
 
-    /// 普通的终端窗口，或者某台主机的 Code 窗口。
+    /// 普通的终端窗口，或者 bot 窗口。
     enum Role: Equatable {
         case terminal
-        case code(CodeWindowHost)
+        case bots
     }
 
     let role: Role
@@ -38,7 +37,7 @@ final class TerminalWindowModel {
     /// 一台 Mac 不在这个窗口里了（标签都关了、窗口关了）：放掉它的连接。
     @ObservationIgnored var onRemoteDropped: ((String) -> Void)?
 
-    /// 本窗口（视图挂进窗口时交进来）：别处把它带到前台（交过来一个标签、切到这里的 Code）。
+    /// 本窗口（视图挂进窗口时交进来）：别处把它带到前台（交过来一个标签）。
     @ObservationIgnored weak var hostWindow: NSWindow? {
         didSet { ssh.hostWindow = hostWindow }
     }
@@ -93,7 +92,7 @@ final class TerminalWindowModel {
     var paneCount: Int {
         ssh.terminalTabs.paneCount + local.tabs.paneCount + remotes.reduce(0) { $0 + $1.model.tabs.paneCount }
     }
-    /// 关窗口前要问的那些终端会话（含 Code 里跑着的）。配对的 Mac 上的不算：关了只断开，那边照常运行。
+    /// 关窗口前要问的那些终端会话。配对的 Mac 上的不算：关了只断开，那边照常运行。
     var sessions: [TerminalSession] { ssh.terminalSessions + local.panes.map(\.session) }
 
     /// 前台的终端会话 id（注册表的「哪个会话在前台」）。
@@ -133,9 +132,9 @@ final class TerminalWindowModel {
     }
 
     /// ⌘W：整个窗口只剩一个窗格时关窗口，再否则关当前窗格（分了屏的关掉这一格，标签里最后一格关掉标签跟着没了）。
-    /// Code 窗口另有规则（`handleCodeCloseShortcut`）。
+    /// bot 窗口另有规则（`handleBotCloseShortcut`）。
     func handleCloseShortcut(window: NSWindow? = NSApp.keyWindow, closeWindow: @escaping () -> Void) {
-        if case .code = role { return handleCodeCloseShortcut(window: window, closeWindow: closeWindow) }
+        if role == .bots { return handleBotCloseShortcut(window: window, closeWindow: closeWindow) }
         let last = paneCount <= 1
         switch activeKind {
         case .ssh:
@@ -163,7 +162,7 @@ final class TerminalWindowModel {
     }
 
     /// ⌘D / ⇧⌘D：在当前窗格旁边分出一格，同一种（同一台主机 / 本机同一个目录 / 同一台 Mac 上新开一个终端）。
-    /// Code 窗口里不分屏（只放 Code 和它开的文件）。
+    /// bot 窗口里不分屏。
     func splitActivePane(direction: SplitDirection) {
         guard role == .terminal else { return }
         switch activeKind {
@@ -187,10 +186,9 @@ final class TerminalWindowModel {
             if activate, let first = existing.tabs.tabs.first, activeRemote?.macID != macID { strip.activeID = first.id }
             return existing
         }
-        let isCode = role != .terminal
         let model = startTerminal.map {
-            RemoteMacWindowModel(client: client, isCodeWindow: isCode, tabStrip: strip, startTerminal: $0)
-        } ?? RemoteMacWindowModel(client: client, isCodeWindow: isCode, tabStrip: strip)
+            RemoteMacWindowModel(client: client, tabStrip: strip, startTerminal: $0)
+        } ?? RemoteMacWindowModel(client: client, tabStrip: strip)
         remotes.append((macID, model))
         model.showStatusTab(activate: activate)
         return model
@@ -288,8 +286,7 @@ final class TerminalWindowModel {
         strip.activeID = active
     }
 
-    /// 两边接回会话后，按布局里记着的整条标签条的先后把 SSH 与本机标签排回去（取见过的最新一份）。Code 窗口里接回来
-    /// 几处 Code（同一台主机重启前在几个窗口里各有一个）的并成一个。
+    /// 两边接回会话后，按布局里记着的整条标签条的先后把 SSH 与本机标签排回去（取见过的最新一份）。
     private func noteAdopted(_ layout: HeldSessionLayout?) {
         if let layout, let order = layout.windowOrder, layout.revision >= heldWindowOrder?.revision ?? -.infinity {
             heldWindowOrder = (layout.revision, order)

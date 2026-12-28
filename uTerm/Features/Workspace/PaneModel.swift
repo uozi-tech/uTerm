@@ -8,8 +8,6 @@ final class PaneModel: Identifiable {
     let id: UUID
     let serverProfileID: UUID
     let fileBuffer: FileBuffer?
-    /// Code 标签页（`CodeTabModel`）：不是终端，`session` 不用；里面跑着的会话各有自己的 `PaneModel`，不在标签树里。
-    let codeTab: CodeTabModel?
     /// 打开时定下的标签名（服务器名），随工作区快照存盘。标签上优先显示 shell 设的标题
     /// （`session.shellTitle`），它只是没有 shell 标题时的回落。
     let tabTitle: String?
@@ -36,13 +34,12 @@ final class PaneModel: Identifiable {
     /// 供「先连上、后注入注册表」的窗口补登记（`adopt(registrar:)`）。
     @ObservationIgnored private(set) var connectedServerName: String?
 
-    init(id: UUID = UUID(), serverProfileID: UUID, fileBuffer: FileBuffer? = nil, codeTab: CodeTabModel? = nil,
+    init(id: UUID = UUID(), serverProfileID: UUID, fileBuffer: FileBuffer? = nil,
          tabTitle: String? = nil, sessionOrder: Double = Date().timeIntervalSince1970) {
         self.id = id
         self.sessionOrder = sessionOrder
         self.serverProfileID = serverProfileID
         self.fileBuffer = fileBuffer
-        self.codeTab = codeTab
         self.tabTitle = tabTitle
         // 连接状态是注册表里「这条会话还活着吗」的唯一真值：远端退出（`exitStream`
         // 把状态翻到 `.disconnected`）之后必须注销，否则 `terminals` 一直列着它，
@@ -52,8 +49,8 @@ final class PaneModel: Identifiable {
         }
     }
 
-    /// 是终端标签（不是文件、不是 Code 标签页）。只有它连主机、登记；保持进程的布局里记的是它的会话 id。
-    var isTerminal: Bool { fileBuffer == nil && codeTab == nil }
+    /// 是终端标签（不是文件）。只有它连主机、登记；保持进程的布局里记的是它的会话 id。
+    var isTerminal: Bool { fileBuffer == nil }
 
     /// 按连接状态同步跨窗口注册表：`.connected` 登记，其余一律注销。
     /// 重连成功会重新登记（`connectedAt` 也随之更新）。
@@ -228,10 +225,6 @@ final class PaneModel: Identifiable {
 
     /// 窗格被关闭/移除时调用。
     func dispose() {
-        if let codeTab {
-            codeTab.close()
-            return
-        }
         guard isTerminal else { return }
         registrar?.unregister(paneID: id)
         reconnect.stop()

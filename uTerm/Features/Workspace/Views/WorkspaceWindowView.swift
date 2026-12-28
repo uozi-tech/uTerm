@@ -343,10 +343,7 @@ struct WorkspaceWindowView: View {
                 openWelcome: { openWindow(id: "welcome") },
                 openGroups: { openWindow(id: "groups") },
                 openImport: { openWindow(id: "import") },
-                openSettings: { openWindow(id: SettingsWindow.id) },
-                openCodeTab: {
-                    WorkspaceCodeEntry.open(workspace: workspace, fallback: server, profiles: profiles)
-                }))
+                openSettings: { openWindow(id: SettingsWindow.id) }))
     }
 
     /// 注入命令面板的异步文件搜索：query → 远程 find → 命令项（文件→预览、目录→进浏览器）。

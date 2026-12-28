@@ -60,7 +60,7 @@ final class LocalShellPane: Identifiable {
     @ObservationIgnored private var registrar: TerminalSessionRegistrar?
     @ObservationIgnored private var directoryTracking: Task<Void, Never>?
     @ObservationIgnored private(set) var isDisposed = false
-    /// Code（`CodeTabModel`，只在 Code 窗口里有）：不是 shell，不起、不登记。
+    /// Code（`CodeTabModel`，只在 bot 窗口里有）：不是 shell，不起、不登记。
     let codeTab: CodeTabModel?
     /// 文件标签：⌘ 点的 Markdown、程序请求预览的文件，在终端旁边打开、能改、自动保存（同 SSH 终端窗口的文件标签）。
     /// 不是 shell；文档归窗口的 `FilePreviewModel`，最后一个引用它的标签关掉时由窗口放掉。
@@ -73,7 +73,7 @@ final class LocalShellPane: Identifiable {
 
     /// 同名 shell 多开时名字带序号（zsh、zsh 2……），手机列表里分得清；shell 没设标题时标签也显示它。
     var defaultTitle: String {
-        if codeTab != nil { return TerminalArea.codeTabBaseTitle }
+        if codeTab != nil { return BotWindowView.title }
         if let fileBuffer { return fileBuffer.displayName }
         return ordinal > 1 ? "\(shellName) \(ordinal)" : shellName
     }
@@ -193,8 +193,8 @@ extension LocalShellPane: AgentTerminalActivity {
 }
 
 /// 一个本机终端窗口的布局：一条标签条、标签里套分屏（`TerminalTabsModel`），与 SSH 终端窗口同一套。
-/// 窗格 id 就是 `LocalShellPane.id`，也就是注册表里的会话 id。本机的 Code 窗口也是它（里面只有 Code 窗格和它开的文件，
-/// 见 `TerminalWindowModel+Code`）。
+/// 窗格 id 就是 `LocalShellPane.id`，也就是注册表里的会话 id。本机的 bot 窗口也是它（里面只有 Code 窗格和它开的文件，
+/// 见 `TerminalWindowModel+Bots`）。
 @MainActor
 @Observable
 final class LocalShellWindowModel {
@@ -396,46 +396,20 @@ final class LocalShellWindowModel {
     /// 前台的 shell 会话。
     var focusedSessionID: UUID? { active.flatMap { $0.isTerminal ? $0.id : nil } }
 
-    // MARK: Code
+    // MARK: bot
 
-    /// 打开这台 Mac 的 Code 并设为前台：本窗口已经有了就切过去（`focusCodeTab`），没有才新开一个窗格。只在 Code 窗口里用
-    ///（每台主机一扇，见 `CodeWindowRouter`）。`directory` 是「＋」新会话默认的目录。返回那个窗格的 id。
-    @discardableResult
-    func openCodeTab(directory: String?) -> UUID {
-        if let id = focusCodeTab(directory: directory) { return id }
-        let code = makeCodeTab(directory: directory)
-        tabs.openPane(code)
-        return code.id
-    }
-
-    /// 本窗口里的 Code：切过去；`directory` 同新开时，记成「新会话」
-    /// 的目录、列表定位到它（右边正看的会话不动）。返回它的 id，本窗口没有为 nil。
-    @discardableResult
-    func focusCodeTab(directory: String?) -> UUID? {
-        guard let tab = tabs.panes.first(where: { $0.payload.codeTab != nil }), let code = tab.payload.codeTab else {
-            return nil
-        }
-        if let directory {
-            code.newSessionDirectory = directory
-            code.requestReveal(directory: directory)
-        }
-        tabs.activatePane(tab.id)
-        return tab.id
-    }
-
-    private func makeCodeTab(id: UUID = UUID(), directory: String?) -> UPaneTab<LocalShellPane> {
-        // 起始页的候选接上本机终端最近待过的目录（同标签条「＋」菜单那一份：开着的标签所在的目录在前）；
-        // 「选择文件夹…」用系统的文件夹面板。
-        let code = CodeTabModel(hostName: LocalShellIdentity.serverName, directory: directory,
-                                directoryChooser: .localFolder,
+    /// 开出（已经有就切过去）bot 窗格。只在 bot 窗口里用（`BotWindowRouter`）。
+    func openCodeTab() {
+        if let pane = tabs.panes.first(where: { $0.payload.codeTab != nil }) { return tabs.activatePane(pane.id) }
+        let code = CodeTabModel(hostName: LocalShellIdentity.serverName, directory: nil, directoryChooser: .localFolder,
                                 recentDirectories: {
                                     LocalShellWorkspaces.shared.list(open: LocalShellWindowRouter.shared.openDirectories)
                                 })
         code.chatHost = .live
         code.bots = .live
         code.openTerminal = { [weak self] directory in _ = self?.registrar?.registry.openLocalShell?(directory, .local) }
-        let pane = LocalShellPane(id: id, ordinal: 0, codeTab: code)
-        return UPaneTab(id: pane.id, payload: pane)
+        let pane = LocalShellPane(ordinal: 0, codeTab: code)
+        tabs.openPane(UPaneTab(id: pane.id, payload: pane))
     }
 
     // MARK: 换窗口
@@ -461,8 +435,8 @@ final class LocalShellWindowModel {
         if let registrar { pane.attach(registrar) }
     }
 
-    /// shell 的当前目录（打开 Code 时「新会话」的目录、列表定位到哪）。还没问到时、不是 shell 为 nil。
-    static func codeDirectory(_ pane: LocalShellPane) -> String? {
+    /// shell 的当前目录（在 Tolo 里打开哪个项目）。还没问到时、不是 shell 为 nil。
+    static func projectDirectory(_ pane: LocalShellPane) -> String? {
         guard pane.codeTab == nil else { return nil }
         return pane.workingDirectory.flatMap(ClaudeProjectPath.normalized)
     }
@@ -659,7 +633,7 @@ final class LocalShellWindowModel {
 /// 本机终端「开标签」的路由：手机远控新建的 shell 送进最近活跃的本机终端窗口；没有窗口时由调用方开新窗口
 ///（`LocalShellWindowID` 只能在 Scene 环境里开）。同 `TerminalWindowRouter`。
 ///
-/// 本机的 Code 窗口也在这里登记（`acceptsNewTabs` 为 false）：它的 shell 照样算进接回、退出、最近目录，只是新开的 shell
+/// 本机的 bot 窗口也在这里登记（`acceptsNewTabs` 为 false）：它的 shell 照样算进接回、退出、最近目录，只是新开的 shell
 /// 不送进去。
 @MainActor
 final class LocalShellWindowRouter {
@@ -696,7 +670,7 @@ final class LocalShellWindowRouter {
         entries[windowID]?.window
     }
 
-    /// 本机终端窗口（含 Code 窗口）的 model，最近活跃的在前。
+    /// 本机终端窗口（含 bot 窗口）的 model，最近活跃的在前。
     var modelsByRecency: [LocalShellWindowModel] {
         activationOrder.reversed().compactMap { entries[$0]?.model }
     }
@@ -849,8 +823,8 @@ struct LocalShellTerminalArea: View {
                                       help: buffer.remotePath)
         }
         if pane.codeTab != nil {
-            // Code 窗口不画标签条，这一枚只在窗口标题之类的地方用到名字。
-            return UPaneTabDescriptor(title: TerminalArea.codeTabBaseTitle, leadingDot: UD.success)
+            // bot 窗口不画标签条，这一枚只在窗口标题之类的地方用到名字。
+            return UPaneTabDescriptor(title: BotWindowView.title, leadingDot: UD.success)
         }
         let session = pane.session
         let controlled = session.remoteController != nil
@@ -913,7 +887,7 @@ private struct LocalShellPaneView: View {
 }
 
 /// 把窗口登记进 `LocalShellWindowRouter`（拿到 NSWindow 才能带到前台）。同 `TerminalWindowRouterBinding`。
-/// Code 窗口登记时 `acceptsNewTabs` 为 false：新开的本机 shell 不送进去。
+/// bot 窗口登记时 `acceptsNewTabs` 为 false：新开的本机 shell 不送进去。
 struct LocalShellWindowRouterBinding: NSViewRepresentable {
     let windowID: UUID?
     let model: LocalShellWindowModel

@@ -195,7 +195,7 @@ struct TerminalWindowView: View {
             windowID: windowID?.id ?? fallbackStripID,
             profiles: profiles,
             openServer: { openTab(serverID: $0) },
-            openCodeTab: { openCode() },
+            openTolo: { openTolo() },
             tearOff: { tabID, point in tearOff(tabID, at: point) },
             pairedMacs: remoteMacs.macs.filter { $0.source == .paired },
             openMac: { openRemote(macID: $0) }
@@ -203,8 +203,8 @@ struct TerminalWindowView: View {
             if let (macID, remote) = model.activeRemote {
                 RemoteMacTitleButtons(model: remote, macID: macID)
             }
-            if model.activeKind == .local || activeServer != nil {
-                WSIconButton(systemName: CodeTabButton.icon, help: CodeTabButton.title) { openCode() }
+            if model.activeKind == .local, ToloEntry.isOffered {
+                WSIconButton(systemName: ToloEntry.icon, help: ToloEntry.title) { openTolo() }
             }
             if let server = activeServer {
                 TerminalWindowTitleButtons(
@@ -369,21 +369,10 @@ struct TerminalWindowView: View {
         openWindow(value: TerminalWindowID(id: id))
     }
 
-    /// 「＋」菜单里的 Code / 命令面板：当前标签是哪台主机就开哪台主机的 Code 窗口（每台主机一扇，开着就带到前台），
-    /// 「新会话」的目录、列表定位到当前终端的当前目录。配对的 Mac 太旧开不了 Code 的开它的历史会话窗口。
-    private func openCode() {
-        if let (macID, remote) = model.activeRemote {
-            RemoteMacTabs.codeAction(model: remote, macID: macID, openWindow: openWindow)?()
-        } else if model.activeKind == .ssh, let server = currentServer {
-            let front = workspace.terminalTabs.activePane?.payload
-            let serverID = front?.serverProfileID ?? server.id
-            let name = profiles.first { $0.id == serverID }?.name ?? server.name
-            CodeWindowRouter.shared.showCode(.server(serverID), directory: front.flatMap(WorkspaceModel.codeDirectory(of:)),
-                                             hostName: name)
-        } else {
-            CodeWindowRouter.shared.showCode(.local,
-                                             directory: model.local.active.flatMap(LocalShellWindowModel.codeDirectory))
-        }
+    /// 「＋」菜单、标题栏、命令面板的「打开 Tolo」：当前是本机终端就带上它的目录。
+    private func openTolo() {
+        let front = model.activeKind == .local ? model.local.active : nil
+        ToloEntry.open(directory: front.flatMap(LocalShellWindowModel.projectDirectory))
     }
 
     /// ⌘W：Agent 模式关窗口；终端模式见 `TerminalWindowModel.handleCloseShortcut`。
@@ -426,13 +415,12 @@ struct TerminalWindowView: View {
                                title: String(localized: "新建本机终端"), detail: "", hint: "", group: nil) {
                 model.local.addTab()
             },
-            CommandPaletteItem(id: "term.code", kind: .command,
-                               title: CodeTabButton.title,
-                               detail: String(localized: "查看这台主机上编码工具的历史会话"),
-                               hint: "", group: nil) {
-                openCode()
-            },
         ]
+        if ToloEntry.isOffered {
+            items.append(CommandPaletteItem(id: "term.tolo", kind: .command, title: ToloEntry.title, detail: "", hint: "", group: nil) {
+                openTolo()
+            })
+        }
         if activeServer != nil {
             items.append(CommandPaletteItem(
                 id: "term.agent", kind: .command,
@@ -679,7 +667,6 @@ struct RemoteMacTitleButtons: View {
             .truncationMode(.middle)
             .padding(.trailing, 4)
             .allowsHitTesting(false)
-        RemoteMacCodeButton(model: model, macID: macID)
         if model.client.supportsFiles {
             WSIconButton(systemName: "folder", help: String(localized: "在新窗口里浏览这台 Mac 的文件")) {
                 openWindow(value: RemoteMacFilesWindowID(macID: macID))
@@ -689,34 +676,6 @@ struct RemoteMacTitleButtons: View {
         if model.client.supportsDesktop {
             WSIconButton(systemName: "display", help: String(localized: "在新窗口里查看这台 Mac 的屏幕")) {
                 openWindow(value: RemoteDesktopWindowID(macID: macID))
-            }
-            .disabled(model.client.state != .connected)
-        }
-    }
-}
-
-/// 终端窗口里配对的 Mac 的「Code」入口：接管一台 Mac 时不自动弹出它的 Code 窗口，在这里点了才开（那台 Mac 的 Code 里
-/// 有会话在跑时带着个数，悬停写「N 个会话正在运行」）。老 Mac 开不了 Code 的开它的历史会话窗口；连文件请求都不认的不出。
-struct RemoteMacCodeButton: View {
-    let model: RemoteMacWindowModel
-    let macID: String
-    @Environment(\.openWindow) private var openWindow
-
-    var body: some View {
-        if let open = RemoteMacTabs.codeAction(model: model, macID: macID, openWindow: openWindow) {
-            let running = model.runningCodeSessions
-            ZStack(alignment: .topTrailing) {
-                WSIconButton(systemName: CodeTabButton.icon,
-                             help: running > 0
-                                ? String(localized: "\(running) 个会话正在运行", comment: "Code 入口的提示：在跑的会话个数")
-                                : CodeTabButton.title,
-                             action: open)
-                if running > 0 {
-                    UDCountBadge(running, accent: true)
-                        .scaleEffect(0.72)
-                        .offset(x: 6, y: -5)
-                        .allowsHitTesting(false)
-                }
             }
             .disabled(model.client.state != .connected)
         }

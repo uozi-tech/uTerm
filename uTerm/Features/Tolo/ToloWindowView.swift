@@ -70,9 +70,19 @@ private struct ToloSurface: NSViewRepresentable {
     }
 }
 
-/// 「打开 Tolo」这一项；包里没带它时没有。
+/// 「打开 Tolo」的图标、标题和动作：标题栏、「＋」菜单、命令面板、欢迎窗口共用。包里没带它时这些入口都不出。
+@MainActor
+enum ToloEntry {
+    static let icon = "chevron.left.forwardslash.chevron.right"
+    static var title: String { String(localized: "打开 Tolo") }
+    static var isOffered: Bool { ToloHost.isBundled }
+    /// `directory`：对应到 Tolo 里的项目，给了就开一个新会话页。
+    static func open(directory: String? = nil) { ToloHost.shared.show(directory: directory) }
+}
+
+/// 菜单栏「文件」里的「打开 Tolo」。
 struct OpenToloButton: View {
     var body: some View {
-        if ToloHost.isBundled { Button("打开 Tolo") { ToloHost.openWindow?() } }
+        if ToloEntry.isOffered { Button(ToloEntry.title) { ToloEntry.open() } }
     }
 }

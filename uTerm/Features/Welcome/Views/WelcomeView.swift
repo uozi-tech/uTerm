@@ -119,7 +119,7 @@ struct WelcomeView: View {
             WelcomeTitleBar()
             WelcomeToolbar(
                 query: $filter.query,
-                onOpenCode: { CodeWindowRouter.shared.showCode(.local) },
+                onOpenTolo: { ToloEntry.open() },
                 onNewLocalShell: { openWindow.newLocalShellAskingFirst() },
                 onNewServer: { formRoute = .new })
                 .overlay(alignment: .bottom) { Rectangle().fill(UD.border).frame(height: 1) }
@@ -495,9 +495,6 @@ struct WelcomeView: View {
             openServer(profile)
         case .openTerminalWindow:
             openTerminalWindow(profile)
-        case .openCode:
-            // 这台主机的 Code 窗口（每台主机一扇，开着就带到前台）。
-            CodeWindowRouter.shared.showCode(.server(profile.id), hostName: profile.name)
         case .openSFTP:
             openSFTP(profile)
         case .togglePin:
