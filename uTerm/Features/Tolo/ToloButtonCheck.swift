@@ -2,6 +2,7 @@
 import AppKit
 import SwiftUI
 import UserNotifications
+import WebKit
 
 /// 打包签名后的这份 App，把 Tolo 界面上要 uTerm 配合的按钮逐个从界面按到结果：`uTerm --check-tolo-buttons`。
 /// 2379 就是因为只在单元测试里试过它们，少登记了权限也没人发现。窗口在屏幕外面；访达、设置、欢迎窗口不真的打开，只记下要开什么；
@@ -124,6 +125,36 @@ enum ToloButtonCheck {
             try? await Task.sleep(for: .seconds(2))
             await press("重新检测")
             await wait("重新检测后认出来了", seconds: 60) { !buttons.contains("重新检测") && !buttons.contains("查看连接") }
+        }
+        if runs("servers"), let address = environment["UTERM_CHECK_SERVER"].flatMap(URL.init(string:)) {
+            // 头像菜单：登录、打开登录着的那台、退出它。窗口开在屏幕外面。
+            var asked: [ToloServerWindowID] = [], windows: [NSWindow] = []
+            ToloServerWindowID.open = { id in
+                asked.append(id)
+                let window = ToloSelfCheck.HiddenWindow(contentRect: NSRect(x: 20000, y: 60, width: 1180, height: 780), styleMask: [.titled, .resizable], backing: .buffered, defer: false)
+                window.contentView = NSHostingView(rootView: ToloServerWindow(id: id))
+                window.orderFront(nil)
+                windows.append(window)
+            }
+            await press("Local")
+            await sees("未登录", "头像菜单写着「未登录」", in: { buttons.contains("登录") })
+            await press("登录")
+            await wait("「登录」打开填地址的窗口") { asked.last == ToloServerWindowID() }
+            let servers = ToloServers.shared, server = servers.add(address)
+            servers.setSignedIn(server.id, true)
+            await press("Local")
+            await sees(server.name, "登录着的服务器列在菜单里")
+            await press(server.name)
+            await wait("打开那台服务器的网页", seconds: 40) { asked.last?.server == server.id && servers.pages[server.id].map { $0.web?.url?.path() == "/login" && !$0.isLoading && $0.problem == nil } == true }
+            // 没有真的登录过，打开后就知道了：不再列着。
+            await wait("实际没登录，标记跟着改") { servers.all.first?.isSignedIn == false }
+            servers.setSignedIn(server.id, true)
+            await press("Local")
+            await press("退出 \(server.name)")
+            await wait("退出后清掉这一台，网页也关了") { servers.all.isEmpty && servers.pages.isEmpty }
+            await look()
+            report(!texts.contains { $0.contains("没能完成这个操作") }, "没有报错")
+            withExtendedLifetime(windows) {}
         }
         if runs("save") {
             if buttons.contains("关闭") { await press("关闭") }

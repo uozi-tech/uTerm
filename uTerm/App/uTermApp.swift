@@ -375,6 +375,10 @@ struct uTermApp: App {
             open(value: windowID)
         }
         ToloSSHHosts.container = modelContainer
+        ToloServerWindowID.open = {
+            UTermLifecycleDelegate.revealForNewWindow()
+            open(value: $0)
+        }
         ToloAppCall.openWelcome = { open(id: "welcome") }
         ToloAppCall.openSettings = { open(id: SettingsWindow.id) }
         ToloAppCall.openShell = { open.newLocalShell() }
@@ -723,6 +727,20 @@ struct uTermApp: App {
         } defaultValue: { ToloWindowID() }
         .windowStyle(.hiddenTitleBar)
         .defaultSize(width: 1280, height: 820)
+        .restorationBehavior(.disabled)
+        .routesNewWindowToWelcome()
+
+        // 登录别处的 Tolo 服务器：填地址的一扇，每台服务器各一扇。
+        WindowGroup(for: ToloServerWindowID.self) { $id in
+            ToloServerWindow(id: id)
+                .modifier(AppAppearanceSync(preference: currentAppearance))
+                .modifier(LocaleOverride(locale: currentLocale))
+                .modifier(TitlebarDragRegion())
+                .appLockGate(lockModel)
+                .bootstrapsAppServices(bootstrapAppServices)
+        } defaultValue: { ToloServerWindowID() }
+        .windowStyle(.hiddenTitleBar)
+        .defaultSize(width: 1180, height: 780)
         .restorationBehavior(.disabled)
         .routesNewWindowToWelcome()
 

@@ -41,6 +41,7 @@ final class DefaultsKeyTests: XCTestCase {
         (DefaultsKey.toloStartsByItself, "toloStartsByItself"),
         (DefaultsKey.toloUsesSSHHosts, "toloUsesSSHHosts"),
         (DefaultsKey.toloSSHHosts, "toloSSHHosts"),
+        (DefaultsKey.toloServers, "toloServers"),
         (DefaultsKey.settingsTabSelection, "settingsTabSelection"),
         (DefaultsKey.trueColorOfferDismissedHosts, "trueColorOfferDismissedHosts"),
         (DefaultsKey.sshLegacyAlgorithmHosts, "ssh.legacyAlgorithmHosts"),
