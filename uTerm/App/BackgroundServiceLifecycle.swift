@@ -225,8 +225,8 @@ final class UTermLifecycleDelegate: NSObject, NSApplicationDelegate {
         guard TerminalQuitPolicy.shared.confirmQuit() else { return .terminateCancel }
         let reply = EditorCloseGuard.shouldTerminate(sender) { ExternalEditCloseGuard.shouldTerminate($0) }
         if reply == .terminateCancel { TerminalQuitPolicy.shared.quitCancelled() }
-        // 内嵌的 Tolo 开着网页时，等它把没发出去的内容存好（最多两秒）。
-        guard reply == .terminateNow, ToloHost.isBundled, ToloHost.shared.page.web != nil else { return reply }
+        // 内嵌的 Tolo 开着时，等它把没发出去的内容存好（最多两秒）。
+        guard reply == .terminateNow, ToloHost.isBundled, ToloHost.shared.hasUnsaved else { return reply }
         Task {
             await ToloHost.shared.saveBeforeQuit()
             sender.reply(toApplicationShouldTerminate: true)

@@ -1,6 +1,7 @@
 import AppKit
 import ExtensionFoundation
 import ExtensionKit
+import os
 
 /// tolo 的原生界面（docs/tolo-native-plan.md）：画面在扩展 `ToloUI.appex` 的进程里，这里是它在窗口里的位置，
 /// 管拉起、断了重来、传话。扩展崩溃不影响 uTerm。
@@ -36,8 +37,9 @@ final class ToloNativeView: NSView {
     private var connection: NSXPCConnection?
     private var start: Start?
     private var losses: [Date] = []
-    /// 界面还没起来时点的通知。
+    /// 界面还没起来时要打开的会话、目录；后来的顶掉先前的。
     private var session: String?
+    private var directory: String?
     private var opening: Task<Void, Never>?
 
     override init(frame: NSRect) {
@@ -65,8 +67,24 @@ final class ToloNativeView: NSView {
     }
 
     func open(session: String) {
-        self.session = session
-        sendSession()
+        (self.session, directory) = (session, nil)
+        sendPending()
+    }
+
+    func open(directory: String) {
+        (session, self.directory) = (nil, directory)
+        sendPending()
+    }
+
+    /// 退出前请界面存好没发出去的，最多等两秒。
+    func save() async {
+        guard isStarted, let connection else { return }
+        await withCheckedContinuation { continuation in
+            let done = OSAllocatedUnfairLock(initialState: false)
+            let finish: @Sendable () -> Void = { if done.withLock({ defer { $0 = true }; return !$0 }) { continuation.resume() } }
+            Task { try? await Task.sleep(for: .seconds(2)); finish() }
+            (connection.remoteObjectProxyWithErrorHandler { @Sendable _ in finish() } as? ToloUIRemote)?.save(reply: finish)
+        }
     }
 
     func close() {
@@ -138,10 +156,11 @@ final class ToloNativeView: NSView {
     private var remote: ToloUIRemote? { connection?.remoteObjectProxyWithErrorHandler { @Sendable _ in } as? ToloUIRemote } // 出错回调在 XPC 的线程上。
     private var appearanceName: String { effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? "dark" : "light" }
 
-    private func sendSession() {
-        guard isStarted, let session, let remote else { return }
-        self.session = nil
-        remote.openSession(session)
+    private func sendPending() {
+        guard isStarted, let remote else { return }
+        if let session { remote.openSession(session) }
+        if let directory { remote.openDirectory(directory) }
+        (session, directory) = (nil, nil)
     }
 }
 
@@ -181,7 +200,7 @@ extension ToloNativeView: @preconcurrency EXHostViewControllerDelegate {
         isStarted = true
         let options = ["origin": start.origin.absoluteString, "locale": start.locale, "appearance": appearanceName]
         remote?.start(options: (try? JSONSerialization.data(withJSONObject: options)) ?? Data())
-        sendSession()
+        sendPending()
     }
 
     func hostViewControllerWillDeactivate(_ controller: EXHostViewController, error: Error?) {

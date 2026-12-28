@@ -7,6 +7,10 @@ import Foundation
     func start(options: Data)
     func set(_ name: String, value: String?)
     func openSession(_ id: String)
+    /// 选中包含这个目录的项目，新会话开在那里；没有对应的项目就什么也不做。
+    func openDirectory(_ path: String)
+    /// 把没发出去的存好；存好了才回。
+    func save(reply: @escaping @Sendable () -> Void)
     /// 自己在哪个 App 里（`…/Contents/Extensions/ToloUI.appex`）。标识相同的 App 有两份时，系统可能给来另一份的。
     func location(reply: @escaping @Sendable (String) -> Void)
     /// 自检（`ToloSelfCheck`）：往输入框里打一句并按回车；`text` 为空只看画面。回：打进去没有、几种颜色、画面。

@@ -29,6 +29,7 @@ final class Interface: NSObject {
     let container: NSView = { let view = NSView(); view.wantsLayer = true; return view }()
     private var ui: OpaquePointer?
     private var owner: NSXPCConnection?
+    private var saving: [@Sendable () -> Void] = []
 
     /// 系统在哪个线程上调没有说；要在主线程做的先排上，`start` 排在它后面。
     nonisolated func accept(_ connection: NSXPCConnection) -> Bool {
@@ -74,6 +75,12 @@ final class Interface: NSObject {
     }
 
     private func asked(_ id: UInt64, _ name: String) {
+        if name == "saved" {
+            answer(id, nil)
+            saving.forEach { $0() }
+            saving = []
+            return
+        }
         guard name == "signIn", let owner = owner?.remoteObjectProxyWithErrorHandler({ _ in Task { @MainActor in self.answer(id, nil) } }) as? ToloUIOwner else { return answer(id, nil) }
         owner.signIn { cookie in Task { @MainActor in self.answer(id, cookie) } }
     }
@@ -86,9 +93,18 @@ final class Interface: NSObject {
 
     fileprivate func set(_ name: String, _ value: String?) { if let ui { toloui_set(ui, name, value) } }
 
-    fileprivate func openSession(_ id: String) {
-        guard let ui, let text = try? JSONSerialization.data(withJSONObject: ["id": id]) else { return }
-        toloui_send(ui, "openSession", String(decoding: text, as: UTF8.self))
+    fileprivate func openSession(_ id: String) { send("openSession", ["id": id]) }
+    fileprivate func openDirectory(_ path: String) { send("openDirectory", ["path": path]) }
+
+    private func send(_ name: String, _ values: [String: String]) {
+        guard let ui, let text = try? JSONSerialization.data(withJSONObject: values) else { return }
+        toloui_send(ui, name, String(decoding: text, as: UTF8.self))
+    }
+
+    fileprivate func save(_ reply: @escaping @Sendable () -> Void) {
+        guard let ui else { return reply() }
+        saving.append(reply)
+        toloui_send(ui, "save", "null")
     }
 }
 
@@ -130,6 +146,8 @@ private nonisolated final class Incoming: NSObject, ToloUIRemote, Sendable {
     func start(options: Data) { Task { @MainActor in interface.start(options) } }
     func set(_ name: String, value: String?) { Task { @MainActor in interface.set(name, value) } }
     func openSession(_ id: String) { Task { @MainActor in interface.openSession(id) } }
+    func openDirectory(_ path: String) { Task { @MainActor in interface.openDirectory(path) } }
+    func save(reply: @escaping @Sendable () -> Void) { Task { @MainActor in interface.save(reply) } }
     func location(reply: @escaping @Sendable (String) -> Void) { reply(Bundle.main.bundlePath) }
     func inspect(typing text: String?, reply: @escaping @Sendable (Bool, Int, Data?) -> Void) {
         Task { @MainActor in

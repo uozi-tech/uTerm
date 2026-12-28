@@ -155,13 +155,27 @@ final class ToloHost: NSObject {
         }
     }
 
+    /// 窗口还没开时 `isNative` 还是上一次的。
+    private var opensNative: Bool { isWindowOpen ? isNative : environment.prefersNative() }
+
+    /// 各处「Code」的入口。`directory`：新会话开在哪，能对应到 Tolo 的项目才有用。
+    func show(directory: String?) {
+        Self.openWindow?()
+        if let directory, opensNative { native.open(directory: directory) }
+    }
+
     /// 点了通知。
     func show(session: String) {
         Self.openWindow?()
-        if isNative { native.open(session: session) } else { page.open(session: session) }
+        if opensNative { native.open(session: session) } else { page.open(session: session) }
     }
 
-    func saveBeforeQuit() async { await page.save() }
+    /// 有界面开着，退出前要等它存一下。
+    var hasUnsaved: Bool { page.web != nil || hasNative && native.isStarted }
+    func saveBeforeQuit() async {
+        if hasNative { await native.save() }
+        await page.save()
+    }
 
     /// 用户选了「全部结束并退出」。没用过它就什么也不做。
     func stopBeforeQuit() {

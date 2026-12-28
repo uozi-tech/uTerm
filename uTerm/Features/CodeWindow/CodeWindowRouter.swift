@@ -113,6 +113,8 @@ final class CodeWindowRouter {
     /// 打开某台主机的 Code（终端窗口、欢迎窗口、菜单、命令面板的入口）：带到前台；`directory` 记成「新会话」的目录、
     /// 列表定位过去。`hostName`：SSH 主机的名字（新开时用）。
     func showCode(_ host: CodeWindowHost, directory: String? = nil, hostName: String? = nil) {
+        // 这台 Mac 的 Code 换成了 Tolo；bot 还在原来的窗口里（`showBot`）。
+        if host == .local, ToloHost.isBundled { return ToloHost.shared.show(directory: directory) }
         open(host, directory: directory) { $0.openCode(directory: directory, hostName: hostName) }
     }
 
