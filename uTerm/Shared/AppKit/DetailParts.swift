@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 import UDesignKit
 
-/// 详情栏底部的动作按钮，铺满所在列。主操作实心加白字；次操作和页面同底、细边框。都不带阴影，一样高。
+/// 详情栏底部的动作按钮，铺满所在列。主操作实心加白字，四周一圈同色柔光；次操作和页面同底、细边框。都一样高。
 /// 几枚叠在一起用 `stack(_:)`，间距统一。图标一组里要么都有，要么都没有。
 final class DetailButton: HoverRow {
     /// 主操作的底色；nil 是次操作。
@@ -26,6 +26,8 @@ final class DetailButton: HoverRow {
         keycap = TintBox(self.hint, .clear, radius: 4, insets: NSEdgeInsets(top: 2, left: 5, bottom: 2, right: 5))
         super.init(title, onPress: onPress)
         radius = 9
+        wantsLayer = true
+        clipsToBounds = false
         spinner.style = .spinning
         spinner.controlSize = .small
         spinner.isHidden = true
@@ -61,6 +63,7 @@ final class DetailButton: HoverRow {
 
     private func colorChanged() {
         let ink = fill == nil ? UDNSColor.text : .white
+        glowChanged()
         icon.show(symbol.map { UDSymbolView($0, size: 12, weight: .medium, color: fill == nil ? UDNSColor.text2 : .white) })
         label.color = ink
         hint.color = fill == nil ? UDNSColor.text2 : .white
@@ -68,7 +71,31 @@ final class DetailButton: HoverRow {
         needsDisplay = true
     }
 
-    override var isEnabled: Bool { didSet { alphaValue = isEnabled ? 1 : isRunning ? 0.7 : 0.45 } }
+    override var isEnabled: Bool { didSet {
+        alphaValue = isEnabled ? 1 : isRunning ? 0.7 : 0.45
+        glowChanged()
+    } }
+
+    /// 主操作的柔光，不可用时没有。
+    private func glowChanged() {
+        guard let fill, isEnabled else { return shadow = nil }
+        let glow = NSShadow()
+        effectiveAppearance.performAsCurrentDrawingAppearance { glow.shadowColor = NSColor(cgColor: fill.cgColor)?.withAlphaComponent(0.45) }
+        glow.shadowBlurRadius = 10
+        glow.shadowOffset = NSSize(width: 0, height: -5)
+        shadow = glow
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        glowChanged()
+    }
+
+    override func layout() {
+        super.layout()
+        // 形状固定，直接给出轮廓，不用系统按画面去算。
+        layer?.shadowPath = CGPath(roundedRect: bounds, cornerWidth: radius, cornerHeight: radius, transform: nil)
+    }
 
     /// 文字全放下要多宽。
     fileprivate var naturalWidth: CGFloat { (subviews.first?.fittingSize.width ?? 0) + Self.sideInset * 2 }
@@ -83,6 +110,9 @@ final class DetailButton: HoverRow {
             }
             return
         }
+        // 铺上页面的底，主操作的柔光才不会透进来。
+        UDNSColor.panel.setFill()
+        NSBezierPath(roundedRect: bounds, xRadius: radius, yRadius: radius).fill()
         super.draw(dirtyRect)
         UDNSColor.border.setStroke()
         NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: radius - 0.5, yRadius: radius - 0.5).stroke()

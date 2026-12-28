@@ -145,6 +145,26 @@ final class WelcomeAdaptiveLayoutTests: XCTestCase {
         }
     }
 
+    /// 主操作带同色柔光，不可用时没有；次操作没有。上层一路不裁切，柔光才看得全。
+    func testOnlyThePrimaryActionGlows() throws {
+        let host = makeProfile(group: "阿里")
+        let panel = HostDetailPanel(profile: host, model: try WelcomeFixture.model(hosts: [host], groups: ["阿里"]))
+        _ = WelcomeFixture.mount(panel, size: NSSize(width: ServerListLayout.detailIdealWidth, height: 480), self)
+        let buttons = WelcomeFixture.views(DetailButton.self, in: panel)
+        let primary = try XCTUnwrap(buttons.first { $0.fill != nil })
+        XCTAssertNotNil(primary.shadow)
+        XCTAssertTrue(buttons.filter { $0 !== primary }.allSatisfy { $0.shadow == nil })
+        var view: NSView? = primary
+        while let current = view, current !== panel {
+            XCTAssertFalse(current.clipsToBounds || current.layer?.masksToBounds == true, "\(type(of: current)) 会切掉柔光")
+            view = current.superview
+        }
+        primary.isEnabled = false
+        XCTAssertNil(primary.shadow)
+        primary.isEnabled = true
+        XCTAssertNotNil(primary.shadow)
+    }
+
     // MARK: - 快捷命令
 
     func testQuickCommandPanelYieldsInANarrowWindow() {
