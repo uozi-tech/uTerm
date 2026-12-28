@@ -832,7 +832,9 @@ nonisolated final class ShellAgentServer: NSObject, NSXPCListenerDelegate, Local
         tool.executableURL = URL(fileURLWithPath: "/usr/bin/pluginkit")
         tool.arguments = ["-a", contents.appending(path: "Extensions/ToloUI.appex").path]
         tool.terminationHandler = { _ in reply() }
-        do { try tool.run() } catch { reply() }
+        do { try tool.run() } catch { return reply() }
+        // 它卡住的话，窗口会一直转圈，说不出原因。
+        DispatchQueue.global().asyncAfter(deadline: .now() + 5) { if tool.isRunning { tool.terminate() } }
     }
 
     func endToloInterface(_ pid: Int32, reply: @escaping @Sendable () -> Void) {

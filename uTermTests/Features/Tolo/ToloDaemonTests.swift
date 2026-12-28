@@ -153,7 +153,7 @@ final class ToloDaemonTests: XCTestCase {
         let server = try FakeToloServer()
         defer { server.stop() }
         let host = ToloHost(environment: .init(connect: { .init(origin: server.origin, key: "k") }, presence: { .running }, leave: {}, stopBeforeQuit: {}, deliver: { _ in }))
-        let isExplained = { if case .failed(let text) = host.phase { !text.isEmpty } else { false } }
+        let isExplained = { if case .interfaceLost(let why) = host.phase { !why.isEmpty } else { false } }
         host.windowOpened()
         try await wait("说明原因", seconds: 20, until: isExplained)
         host.retry()
