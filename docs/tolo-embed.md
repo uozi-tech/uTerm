@@ -44,6 +44,23 @@ bot 在自己的窗口里（[`bots.md`](bots.md)），iPhone 的 Code 和 `agent
 
 界面是原生的，画面在扩展 `ToloUI.appex` 的进程里（[`tolo-native-plan.md`](tolo-native-plan.md)）。新会话页约 70 MB，看长会话、连续流式时更多。窗口关了它还留着，没写完的都在；审批、完成、出错的通知由 uTerm 发，uTerm 在前台并且正看着这扇窗口时不发。
 
+## 界面请 uTerm 做的事
+
+登录、打开主机、显示日志、在终端里登录智能体、回「已存好」。名字写在 tolo 的 `client/embed/calls.json`，引擎只放行权限清单里有的，漏一个，按钮就点了没反应。
+所以构建界面时核对四处：界面的代码、`calls.json`、编出来的权限清单、uTerm 的实现，对不上就停。`uTerm --check-tolo-buttons`（`ToloButtonCheck`，只有自检包带着）在签好名的包里把这些按钮从界面按到结果。
+
+## 界面断开后自己重连
+
+扩展是另一个进程，系统会在 uTerm 不知情时结束它（扩展更新、登记被撤掉、内存紧张），也可能崩溃或卡住。`ToloNativeView` 分三种情况：
+
+- **用户关窗口或停掉 Tolo**：正常结束，不重连。
+- **进程没了**：不管带不带错误（系统正常结束时没有错误），重新找扩展并接上。找不到时最多找 6 次，中途请 `uTermShellAgent` 用 `pluginkit -a` 把自己的扩展加回去：登记被撤过的扩展，重新登记 App 不会带回来。
+- **画面空白或没有答复**：窗口看得见时每 10 秒看一次，连着 3 次才算，所以正常加载和停住几秒不会误判。系统会复用还活着的扩展进程，卡住的要先由 `uTermShellAgent` 结束（只结束这份 App 自己的）再换新的。
+
+一分钟里断 3 次就停下，窗口里写原因，给「重新加载」「显示日志」。重连后回到原来的会话、滚动位置和没发出去的内容；这些在打字或滚动后 0.25 秒存一次。
+
+扩展按标识登记，同一个标识的 App 有两份时，撤掉一份的登记会结束另一份正在用的扩展。所以自检只用 `com.uozi.uTermToloCheck`（`scripts/tolo-native-check.sh` 拒绝别的标识）。
+
 ## 快捷键
 
 界面会先收到所有 ⌘ 组合键，所以属于 uTerm 的在给它之前先拿走（`ToloShortcut`）。规则是 uTerm 在这扇窗口里有用的优先。
@@ -63,6 +80,7 @@ bot 在自己的窗口里（[`bots.md`](bots.md)），iPhone 的 Code 和 `agent
 scripts/build-tolo.sh --source <tolo 源码目录> --postgres <PostgreSQL 目录>   # 设 HOSTS_DIRECTORY 再带上 SSH 主机用的连接器
 make build
 scripts/tolo-detached-check.sh   # 真的起停一遍，用临时目录，不登记任何东西
+scripts/check-tolo-calls.py      # 界面能请 uTerm 做的事四处对不对得上；build-tolo-ui.sh 会自动查
 scripts/tolo-native-check.sh <App>  # 签好名的 App 对着真的后端查登录、画面、输入、强杀后恢复，窗口在屏幕外
 ```
 
