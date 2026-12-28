@@ -1,6 +1,7 @@
-import UDesignKit
-import SwiftUI
+import AppKit
 import SwiftData
+import SwiftUI
+import UDesignKit
 
 struct GroupRenameEditorState<ID: Hashable>: Equatable {
     var editingID: ID?
@@ -52,7 +53,6 @@ enum GroupRowDeleteButtonLayout {
 
 /// 分组管理窗口（设计稿 `groups.jsx`）。两窗格：左=新建输入 + 组列表（含底部统计）+
 /// 未分组只读行；右=选中组详情（图标头 / 重命名 / 色板 / 成员「成员·添加」分页增删）。
-/// 独立 `Window`，外观随全局主题。
 ///
 /// 与设计稿差异说明：
 /// - 「置顶」组在设计稿里只展示星标、未给开关；本实现保留语义（影响侧栏排序），
@@ -62,759 +62,477 @@ enum GroupRowDeleteButtonLayout {
 /// - 组行拖拽手柄 hover 浮现，整行可拖拽重排（实时重排 + 持久化 `sortOrder`，见 `moveGroup`）；
 ///   「未分组」builtin 行不参与拖拽，始终置底。
 struct GroupsManagerView: View {
-    @Environment(\.modelContext) private var modelContext
-    @Query(sort: \ServerGroup.sortOrder) private var groups: [ServerGroup]
-    @Query private var profiles: [ServerProfile]
-
-    enum ManagerSelection: Hashable { case group(PersistentIdentifier); case ungrouped }
-
-    @State private var selection: ManagerSelection?
-    @State private var newGroupName = ""
-    @State private var renameEditor = GroupRenameEditorState<PersistentIdentifier>()
-    @State private var pendingDelete: ServerGroup?
-    @State private var draggingID: PersistentIdentifier?
-
-    private var store: GroupStore { GroupStore(context: modelContext) }
-    private var sortedGroups: [ServerGroup] { GroupStore.sortedForSidebar(groups) }
-
-    /// 每个组名的成员数，**一趟聚合**。原来每行都 `GroupStore.members(of:in:profiles).count`
-    /// 全表扫一遍：60 组 × 2000 台 = 每次 body 12 万次比较，而且每次比较都要过
-    /// SwiftData 的属性访问器。这里一趟 O(profiles) 建字典，行里改成 O(1) 查表。
-    private var memberCounts: [String: Int] { ServerGrouping.memberCounts(profiles) }
-    private var ungroupedCount: Int { profiles.count - memberCounts.values.reduce(0, +) }
-    private var totalHosts: Int { profiles.count }
-    private var selectedGroup: ServerGroup? {
-        if case .group(let id) = selection { return groups.first { $0.persistentModelID == id } }
-        return nil
-    }
+    @Environment(\.modelContext) private var context
 
     var body: some View {
-        VStack(spacing: 0) {
-            GroupsTitleBar()
-            HStack(spacing: 0) {
-                leftPane.frame(width: 240)
-                Rectangle().fill(UD.border).frame(width: 1)
-                rightPane.frame(maxWidth: .infinity, maxHeight: .infinity)
-            }
-        }
-        .frame(minWidth: 860, minHeight: 580)
-        .ignoresSafeArea(.container, edges: .top)
-        .background(UD.bg)
-        .background { WorkspaceWindowChrome(serverName: String(localized: "分组管理")) }
-        .overlay { deleteConfirmOverlay }
-        .onAppear {
-            if selection == nil {
-                selection = sortedGroups.first.map { .group($0.persistentModelID) }
-            }
-        }
+        AppKitHost { GroupsManagerPage(context: context) }
+            .frame(minWidth: 860, minHeight: 580)
+            .ignoresSafeArea(.container, edges: .top)
+            .background(UD.bg)
+            .background { WorkspaceWindowChrome(serverName: String(localized: "分组管理")) }
+    }
+}
+
+private enum GroupSelection: Hashable {
+    case group(PersistentIdentifier)
+    case ungrouped
+}
+
+private final class GroupsManagerPage: SettingsSectionView {
+    @MainActor @Observable
+    final class State {
+        var selection: GroupSelection?
+    }
+
+    private let context: ModelContext
+    private let groups: ModelQuery<ServerGroup>
+    private let profiles: ModelQuery<ServerProfile>
+    private let state = State()
+    private let detail = NSView()
+    private var store: GroupStore { GroupStore(context: context) }
+    private var sortedGroups: [ServerGroup] { GroupStore.sortedForSidebar(groups.items) }
+
+    init(context: ModelContext) {
+        self.context = context
+        groups = ModelQuery(context, sortBy: [SortDescriptor(\.sortOrder)])
+        profiles = ModelQuery(context)
+        super.init()
+        state.selection = sortedGroups.first.map { .group($0.persistentModelID) }
+        let columns = UDDialogStack.row([makeSidebar().pinned(width: 240), FillView.hairline(vertical: true), detail], spacing: 0)
+        for view in columns.arrangedSubviews { view.heightAnchor.constraint(equalTo: columns.heightAnchor).isActive = true }
+        detail.setContentHuggingPriority(.init(1), for: .horizontal)
+        let titleBar = WindowTitleBarView(title: String(localized: "分组管理"))
+        fill(with: UDDialogStack.group([titleBar.pinned(height: WindowTitleBarView.height), columns], spacing: 0))
+        observe({ [state] in state.selection }, apply: { [weak self] in self?.showDetail($0) })
     }
 
     // MARK: - 左栏
 
-    private var leftPane: some View {
-        VStack(spacing: 0) {
-            createBar
-            Rectangle().fill(UD.border).frame(height: 1)
-            ScrollView {
-                LazyVStack(spacing: 0) {
-                    let counts = memberCounts
-                    ForEach(sortedGroups, id: \.persistentModelID) { g in
-                        groupRow(g, counts: counts)
-                    }
-                    if ungroupedCount > 0 {
-                        GroupRowView(
-                            name: String(localized: "未分组"),
-                            color: ServerGroupTint.color(hex: "#9aa7b5"),
-                            count: ungroupedCount,
-                            pinned: false,
-                            builtin: true,
-                            selected: selection == .ungrouped,
-                            onSelect: { selection = .ungrouped }
-                        )
-                    }
-                }
-                .padding(.vertical, 6)
+    private func makeSidebar() -> NSView {
+        let name = UDTextFieldView(placeholder: String(localized: "新建分组…"))
+        let add = UDButtonView(String(localized: "添加"), height: 34)
+        add.isEnabled = false
+        let create = { [weak self] in
+            guard let self else { return }
+            // 已有同名分组：照旧选中那一行，不另建。
+            switch store.createUnique(name: name.text) {
+            case .created(let group), .duplicate(let group):
+                name.text = ""
+                add.isEnabled = false
+                groups.reload()
+                state.selection = .group(group.persistentModelID)
+            case .emptyName: break
             }
-            Rectangle().fill(UD.border).frame(height: 1)
-            footer
         }
-        .frame(maxHeight: .infinity)
-        .background(UD.bg)
+        name.onChange = { add.isEnabled = !$0.trimmingCharacters(in: .whitespaces).isEmpty }
+        name.onSubmit = create
+        add.onPress = create
+        let createBar = NSView()
+        createBar.fill(with: UDDialogStack.row([name, add], spacing: 6), insets: NSEdgeInsets(top: 12, left: 12, bottom: 10, right: 12))
+
+        weak var list: ListTable<GroupRow.Content, GroupRow>?
+        let table = ListTable<GroupRow.Content, GroupRow>(
+            rowHeight: 34, insets: NSEdgeInsets(top: 6, left: 0, bottom: 6, right: 0),
+            make: { [weak self] in
+                let row = GroupRow()
+                row.onSelect = { self?.state.selection = $0 }
+                row.onDelete = { self?.confirmDelete($0) }
+                row.onTogglePin = { self?.store.setPinned($0, !$0.isPinned) }
+                row.onDrag = { list?.beginReorder($0, event: $1) }
+                return row
+            }, configure: { $0.show($1) })
+        list = table
+        table.onReorder = { [weak self] in self?.move($0, $1) }
+        table.canReorderTo = { [weak self] in $0 < self?.groups.items.count ?? 0 }   // 「未分组」始终置底
+
+        let groupCount = UDLabel(style: .label, color: UDNSColor.text3, lines: 1, yieldsWidth: true)
+        let hostCount = UDLabel(style: .metric, color: UDNSColor.text3, lines: 1)
+        observe({ [weak self] in self?.rows ?? [] }, apply: { [weak self] rows in
+            table.show(rows)
+            groupCount.text = String(localized: "\(rows.count) 个分组")
+            hostCount.text = String(localized: "\(self?.profiles.items.count ?? 0) 台主机")
+        })
+        let footer = NSView()
+        footer.fill(with: UDDialogStack.row([groupCount, hostCount], spacing: 6), insets: NSEdgeInsets(top: 6, left: 12, bottom: 6, right: 12))
+        return UDDialogStack.group([createBar, FillView.hairline(), table, FillView.hairline(), footer], spacing: 0)
     }
 
-    private var createBar: some View {
-        HStack(spacing: 6) {
-            TextField("新建分组…", text: $newGroupName)
-                .textFieldStyle(.plain)
-                .font(UD.font(12.5))
-                .foregroundStyle(UD.text)
-                .onSubmit(createGroup)
-            Button(action: createGroup) {
-                Text("添加")
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(canCreate ? .white : UD.text4)
-                    .padding(.horizontal, 8)
-                    .frame(height: 22)
-                    .background { RoundedRectangle(cornerRadius: 5)
-                        .fill(canCreate ? UD.accent : UD.fillSoft) }
-            }
-            .buttonStyle(.udPlain)
-            .disabled(!canCreate)
+    private var rows: [GroupRow.Content] {
+        // 一趟聚合成 [组名: 台数]，不按行去扫全部主机。
+        let counts = ServerGrouping.memberCounts(profiles.items)
+        let ungrouped = profiles.items.count - counts.values.reduce(0, +)
+        var rows = sortedGroups.map { group in
+            GroupRow.Content(group: group, name: group.name, color: NSColor(group.color), count: counts[group.name] ?? 0, isPinned: group.isPinned,
+                             isSelected: state.selection == .group(group.persistentModelID))
         }
-        .padding(.leading, 8)
-        .padding(.trailing, 3)
-        .frame(height: 28)
-        .background { RoundedRectangle(cornerRadius: 7).fill(UD.inputBg) }   // 日间浅灰底
-        .padding(.horizontal, 12)
-        .padding(.top, 12)
-        .padding(.bottom, 10)
+        if ungrouped > 0 {
+            rows.append(GroupRow.Content(group: nil, name: String(localized: "未分组"), color: Self.ungroupedColor, count: ungrouped,
+                                         isPinned: false, isSelected: state.selection == .ungrouped))
+        }
+        return rows
     }
 
-    private var canCreate: Bool {
-        !newGroupName.trimmingCharacters(in: .whitespaces).isEmpty
-    }
+    static let ungroupedColor = NSColor(ServerGroupTint.color(hex: "#9aa7b5"))
 
-    private func groupRow(_ g: ServerGroup, counts: [String: Int]) -> some View {
-        GroupRowView(
-            name: g.name,
-            color: g.color,
-            count: counts[g.name] ?? 0,
-            pinned: g.isPinned,
-            builtin: false,
-            selected: selection == .group(g.persistentModelID),
-            onSelect: { selection = .group(g.persistentModelID) },
-            onDelete: { pendingDelete = g },
-            onTogglePin: { store.setPinned(g, !g.isPinned) }
-        )
-        .modifier(GroupRowDragModifier(
-            enabled: !renameEditor.isEditing(g.persistentModelID),
-            groupID: g.persistentModelID,
-            draggingID: $draggingID,
-            onMove: moveGroup
-        ))
-    }
-
-    /// 把 `from` 组拖到 `to` 组的位置（拖拽中实时调用），并持久化新的 `sortOrder`。
-    private func moveGroup(_ from: PersistentIdentifier, _ to: PersistentIdentifier) {
+    /// 拖着经过另一组时立刻换位并存下新的 `sortOrder`。
+    private func move(_ from: Int, _ to: Int) {
         var order = sortedGroups
-        guard let fromIdx = order.firstIndex(where: { $0.persistentModelID == from }),
-              let toIdx = order.firstIndex(where: { $0.persistentModelID == to }),
-              fromIdx != toIdx else { return }
-        let moved = order.remove(at: fromIdx)
-        order.insert(moved, at: min(toIdx, order.count))
-        withAnimation(.easeInOut(duration: 0.18)) {
-            store.reorder(order)
-        }
-    }
-
-    private var footer: some View {
-        HStack(spacing: 6) {
-            Text("\(sortedGroups.count + (ungroupedCount > 0 ? 1 : 0)) 个分组")
-                .frame(maxWidth: .infinity, alignment: .leading)
-            Text("\(totalHosts) 台主机")
-                .font(UD.monoMetric)
-        }
-        .font(.system(size: 11))
-        .foregroundStyle(UD.text4)
-        .padding(.horizontal, 12)
-        .padding(.vertical, 4)
+        guard order.indices.contains(from), order.indices.contains(to) else { return }
+        order.insert(order.remove(at: from), at: to)
+        store.reorder(order)
+        groups.reload()
     }
 
     // MARK: - 右栏
 
-    @ViewBuilder
-    private var rightPane: some View {
-        if let g = selectedGroup {
-            GroupDetailView(
-                group: g,
-                members: GroupStore.members(of: g.name, in: profiles),
-                candidates: profiles.filter { $0.group != g.name },
-                isRenaming: renameEditor.isEditing(g.persistentModelID),
-                renameDraft: $renameEditor.draft,
-                renameError: renameEditor.hasError,
-                canSaveRename: renameEditor.canSave,
-                onBeginRename: { beginRename(g) },
-                onCommitRename: { commitRename(g) },
-                onCancelRename: { cancelRename(g) },
-                onSetColor: { store.setColor(g, hex: $0) },
-                onAdd: { store.addMember($0, to: g.name) },
-                onRemove: { store.removeMember($0) }
-            )
-            .id(g.persistentModelID)
-        } else if selection == .ungrouped {
-            UngroupedDetailView(members: profiles.filter { ($0.group ?? "").isEmpty })
-        } else {
-            Text("选择一个分组")
-                .font(UD.body)
-                .foregroundStyle(UD.text4)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+    private func showDetail(_ selection: GroupSelection?) {
+        detail.subviews.forEach { $0.removeFromSuperview() }
+        switch selection {
+        case .group(let id):
+            guard let group = groups.items.first(where: { $0.persistentModelID == id }) else { fallthrough }
+            detail.fill(with: GroupDetailPage(group: group, profiles: profiles, store: store))
+        case nil:
+            detail.fill(with: EmptyStateView(symbol: "tag", title: String(localized: "选择一个分组")))
+        case .ungrouped:
+            detail.fill(with: GroupDetailPage(group: nil, profiles: profiles, store: store))
         }
     }
 
-    // MARK: - 删除确认
-
-    @ViewBuilder
-    private var deleteConfirmOverlay: some View {
-        if let g = pendingDelete {
-            GroupDeleteConfirm(
-                groupName: g.name,
-                hostCount: GroupStore.members(of: g.name, in: profiles).count,
-                onCancel: { pendingDelete = nil },
-                onConfirm: {
-                    let remaining = sortedGroups.filter { $0.persistentModelID != g.persistentModelID }
-                    store.delete(g)
-                    if selection == .group(g.persistentModelID) {
-                        selection = remaining.first.map { .group($0.persistentModelID) }
-                    }
-                    pendingDelete = nil
-                }
-            )
-        }
-    }
-
-    // MARK: - 动作
-
-    private func createGroup() {
-        // 已有同名分组：照旧选中那一行，不另建。
-        switch store.createUnique(name: newGroupName) {
-        case .created(let g), .duplicate(let g):
-            newGroupName = ""
-            selection = .group(g.persistentModelID)
-        case .emptyName:
-            return
-        }
-    }
-
-    private func beginRename(_ g: ServerGroup) {
-        renameEditor.begin(id: g.persistentModelID, currentName: g.name)
-    }
-
-    /// 提交重命名。成功关闭编辑器；失败（重名 / 空名）保持编辑器打开并标红，让用户改正。
-    @discardableResult
-    private func commitRename(_ g: ServerGroup) -> Bool {
-        renameEditor.save(id: g.persistentModelID) { store.rename(g, to: $0) }
-    }
-
-    private func cancelRename(_ g: ServerGroup) {
-        renameEditor.cancel(currentName: g.name)
-    }
-}
-
-// MARK: - 组行（设计稿 GroupRow）
-
-/// 单条分组行：拖拽手柄（hover 浮现）/ 彩点 / 名称（含星标·系统徽标）/ 主机数。
-/// hover 时主机数淡出、浮现删除图标按钮。builtin 行（未分组）无 hover 动作、无拖拽手柄。
-private struct GroupRowView: View {
-    let name: String
-    let color: Color
-    let count: Int
-    let pinned: Bool
-    let builtin: Bool
-    let selected: Bool
-    var onSelect: () -> Void
-    var onDelete: () -> Void = {}
-    var onTogglePin: () -> Void = {}
-
-    @State private var hover = false
-
-    var body: some View {
-        HStack(spacing: 10) {
-            // 拖拽手柄：2×3 圆点 grip（hover 且非 builtin 时浮现）
-            VStack(spacing: 2.5) {
-                ForEach(0..<3, id: \.self) { _ in
-                    HStack(spacing: 2.5) {
-                        Circle().frame(width: 2, height: 2)
-                        Circle().frame(width: 2, height: 2)
-                    }
-                }
+    private func confirmDelete(_ group: ServerGroup) {
+        let count = GroupStore.members(of: group.name, in: profiles.items).count
+        confirmDeletion(String(localized: "删除分组「\(group.name)」？"),
+                        String(localized: "里面的 \(String(count)) 台主机会移到「未分组」，不会被删除。")) { [weak self] in
+            guard let self else { return }
+            let id = group.persistentModelID
+            if state.selection == .group(id) {
+                state.selection = sortedGroups.first { $0.persistentModelID != id }.map { .group($0.persistentModelID) }
             }
-            .foregroundStyle(hover && !builtin ? UD.text4 : .clear)
-            .frame(width: 8)
-
-            // 彩点 + 1px 同色描边
-            Circle().fill(color).frame(width: 9, height: 9)
-                .overlay { Circle().strokeBorder(color.opacity(0.2), lineWidth: 1).padding(-1) }
-
-            nameLabel
-                .frame(maxWidth: .infinity, alignment: .leading)
-
-            trailingSlot
-        }
-        .padding(.leading, 10)
-        .padding(.trailing, 8)
-        .padding(.vertical, 8)
-        .background { RoundedRectangle(cornerRadius: 6)
-            .fill(selected ? UD.rowSelected : (hover ? UD.rowHover : .clear)) }
-        .padding(.horizontal, 6)
-        .contentShape(Rectangle())
-        .onHover { hover = $0 }
-        .onTapGesture { onSelect() }
-        .accessibilityElement(children: .combine)
-        .accessibilityAddTraits(.isButton)
-        .accessibilityAddTraits(selected ? .isSelected : [])
-        .accessibilityLabel(builtin
-            ? String(localized: "\(name)，\(UFormat.count(count)) 台主机，系统内置")
-            : String(localized: "\(name)，\(UFormat.count(count)) 台主机"))
-        // `onTapGesture` 不像 `Button` 那样自带 AX 默认动作：只标 `.isButton`
-        // 的话 VoiceOver / 全键盘控制按下去是空转。显式补一条默认动作。
-        .accessibilityAction { onSelect() }
-        .contextMenu {
-            if !builtin {
-                Button(pinned ? "取消置顶" : "置顶", action: onTogglePin)
-                Divider()
-                Button("删除", role: .destructive, action: onDelete)
-            }
-        }
-    }
-
-    /// Count and hover action share one fixed trailing column, so rows stay aligned.
-    private var trailingSlot: some View {
-        Text("\(count)")
-            .font(UD.monoMetric)
-            .foregroundStyle(UD.text3)
-            .opacity(hover && !builtin ? 0 : 1)
-            .frame(width: GroupRowDeleteButtonLayout.hitWidth, alignment: .center)
-            .overlay {
-                if hover && !builtin {
-                    rowIconButton("trash", danger: true, action: onDelete)
-                }
-            }
-    }
-
-    @ViewBuilder
-    private var nameLabel: some View {
-        HStack(spacing: 6) {
-            Text(name)
-                .font(UD.font(12.5))
-                .foregroundStyle(selected ? UD.text : UD.text2)
-                .lineLimit(1)
-            if pinned {
-                Image(systemName: "star")
-                    .font(.system(size: 9))
-                    .foregroundStyle(UD.text3)
-            }
-            if builtin {
-                Text("系统")
-                    .font(.system(size: 9.5))
-                    .foregroundStyle(UD.text4)
-                    .padding(.horizontal, 4)
-                    .padding(.vertical, 1)
-                    .background { RoundedRectangle(cornerRadius: 3).fill(UD.fillFaint) }
-            }
-        }
-    }
-
-}
-
-/// 组行 hover 浮现的小图标按钮（22×22 / r5 / 细微底）。
-private func rowIconButton(_ symbol: String, danger: Bool = false, action: @escaping () -> Void) -> some View {
-    Button(action: action) {
-        ZStack {
-            RoundedRectangle(cornerRadius: 5)
-                .fill(UD.fillFaint)
-                .frame(width: GroupRowDeleteButtonLayout.visibleSize,
-                       height: GroupRowDeleteButtonLayout.visibleSize)
-            Image(systemName: symbol)
-                .font(.system(size: GroupRowDeleteButtonLayout.iconSize))
-                .foregroundStyle(danger ? UD.danger : UD.text3)
-        }
-        .frame(width: GroupRowDeleteButtonLayout.hitWidth,
-               height: GroupRowDeleteButtonLayout.hitHeight)
-        .contentShape(Rectangle())
-    }
-    .buttonStyle(.udPlain)
-    .accessibilityLabel(danger ? "删除分组" : "")
-    .help(danger ? "删除分组" : "")
-}
-
-// MARK: - 组详情（设计稿 GroupDetail）
-
-private struct GroupDetailView: View {
-    let group: ServerGroup
-    let members: [ServerProfile]
-    let candidates: [ServerProfile]
-    let isRenaming: Bool
-    @Binding var renameDraft: String
-    let renameError: Bool
-    let canSaveRename: Bool
-    var onBeginRename: () -> Void
-    var onCommitRename: () -> Bool
-    var onCancelRename: () -> Void
-    var onSetColor: (String) -> Void
-    var onAdd: (ServerProfile) -> Void
-    var onRemove: (ServerProfile) -> Void
-
-    @State private var tab = 0   // 0 = 成员, 1 = 添加
-
-    var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 22) {
-                header
-                colorSection
-                memberSection
-            }
-            .padding(.horizontal, 26)
-            .padding(.vertical, 22)
-            .frame(maxWidth: .infinity, alignment: .leading)
-        }
-    }
-
-    private var header: some View {
-        HStack(alignment: .top, spacing: 14) {
-            groupGlyph(color: group.color)
-            VStack(alignment: .leading, spacing: 4) {
-                titleEditor
-                Text("\(UFormat.count(members.count)) 台主机")
-                    .font(.system(size: 12))
-                    .foregroundStyle(UD.text3)
-            }
-            Spacer(minLength: 0)
-        }
-    }
-
-    @ViewBuilder
-    private var titleEditor: some View {
-        if isRenaming {
-            HStack(alignment: .top, spacing: 8) {
-                UDTextField(
-                    placeholder: String(localized: "分组名"),
-                    text: $renameDraft,
-                    errorMessage: renameError ? String(localized: "名称不能为空或已存在") : nil
-                )
-                .frame(width: 220)
-                .onSubmit { _ = onCommitRename() }
-                .onExitCommand(perform: onCancelRename)
-
-                UDButton(title: String(localized: "保存"), style: .primary) {
-                    _ = onCommitRename()
-                }
-                .disabled(!canSaveRename)
-            }
-        } else {
-            HStack(spacing: 10) {
-                Text(group.name)
-                    .font(.system(size: 16, weight: .medium))
-                    .foregroundStyle(UD.text)
-                Button(action: onBeginRename) {
-                    Image(systemName: "pencil")
-                        .font(.system(size: 11))
-                        .foregroundStyle(UD.text3)
-                        .frame(width: 22, height: 22)
-                        .background { RoundedRectangle(cornerRadius: 5).fill(UD.fillFaint) }
-                }
-                .buttonStyle(.udPlain)
-                .help("重命名")
-                .accessibilityLabel("重命名")
-            }
-        }
-    }
-
-    private var colorSection: some View {
-        GroupFormSection(title: String(localized: "颜色", comment: "分组颜色")) {
-            HStack(spacing: 8) {
-                ForEach(ServerGroup.palette, id: \.self) { hex in
-                    colorSwatch(hex)
-                }
-            }
-        }
-    }
-
-    private func colorSwatch(_ hex: String) -> some View {
-        let active = group.colorHex == hex
-        let c = ServerGroupTint.color(hex: hex)
-        return Button { onSetColor(hex) } label: {
-            RoundedRectangle(cornerRadius: 7, style: .continuous)
-                .fill(c)
-                .frame(width: 26, height: 26)
-                // 选中：内圈 2px 背景色描边（留白缝）+ 外圈 2px 同色描边 + 白勾（设计稿双环）。
-                .overlay {
-                    if active {
-                        RoundedRectangle(cornerRadius: 7, style: .continuous)
-                            .strokeBorder(UD.bg, lineWidth: 2)
-                    }
-                }
-                .overlay {
-                    if active {
-                        Image(systemName: "checkmark")
-                            .font(.system(size: 11, weight: .bold))
-                            .foregroundStyle(.white)
-                    }
-                }
-                .overlay {
-                    if active {
-                        RoundedRectangle(cornerRadius: 9, style: .continuous)
-                            .strokeBorder(c, lineWidth: 2)
-                            .padding(-3)
-                    }
-                }
-        }
-        .buttonStyle(.udPlain)
-        .accessibilityLabel("颜色 \(hex)")
-        .accessibilityAddTraits(active ? .isSelected : [])
-        .help("颜色 \(hex)")
-    }
-
-    private var memberSection: some View {
-        GroupFormSection(title: String(localized: "成员", comment: "分组里的主机")) {
-            memberTabs
-        } content: {
-            if tab == 0 {
-                if members.isEmpty {
-                    emptyBox(title: String(localized: "这个分组还没有主机"),
-                             hint: String(localized: "切到「添加」标签页，把已有主机加入此分组"))
-                } else {
-                    memberList(members, action: .remove, scroll: false)
-                }
-            } else {
-                if candidates.isEmpty {
-                    emptyBox(title: String(localized: "所有主机都在这个分组里"), hint: nil)
-                } else {
-                    memberList(candidates, action: .add, scroll: true)
-                }
-            }
-        }
-    }
-
-    private var memberTabs: some View {
-        HStack(spacing: 0) {
-            segButton(String(localized: "成员 \(members.count)", comment: "分组详情标签页，数字是主机数"), index: 0)
-            segButton(String(localized: "添加 \(candidates.count)", comment: "分组详情标签页，数字是可加入的主机数"), index: 1)
-        }
-        .padding(2)
-        .background { RoundedRectangle(cornerRadius: 7).fill(UD.fillSoft) }
-    }
-
-    private func segButton(_ label: String, index: Int) -> some View {
-        Button { tab = index } label: {
-            Text(label)
-                .font(.system(size: 11, weight: .medium))
-                .foregroundStyle(tab == index ? UD.text : UD.text3)
-                .padding(.horizontal, 9)
-                .padding(.vertical, 3)
-                .background { RoundedRectangle(cornerRadius: 5)
-                    .fill(tab == index ? UD.fillMed : Color.clear) }
-        }
-        .buttonStyle(.udPlain)
-    }
-
-    private func memberList(_ items: [ServerProfile], action: MemberRowView.Action, scroll: Bool) -> some View {
-        // 懒栈：2000 台的组切进来时，原来 `VStack` 会把 2000 行连同 2000 个 Button 一次性建出来。
-        let rows = LazyVStack(spacing: 0) {
-            ForEach(Array(items.enumerated()), id: \.element.persistentModelID) { idx, p in
-                MemberRowView(
-                    name: serverProfileMemberDisplayName(p),
-                    isLast: idx == items.count - 1,
-                    action: action,
-                    onAction: { action == .remove ? onRemove(p) : onAdd(p) }
-                )
-            }
-        }
-        return Group {
-            if scroll {
-                ScrollView { rows }.frame(maxHeight: 220)
-            } else {
-                rows
-            }
-        }
-        // 成员列表 = 白底容器（panel 底 + 描边 + 行分隔线），非灰底。
-        .background { RoundedRectangle(cornerRadius: 8).fill(UD.panel) }
-        .clipShape(RoundedRectangle(cornerRadius: 8))
-        .overlay { RoundedRectangle(cornerRadius: 8).strokeBorder(UD.border, lineWidth: 1) }
-    }
-
-    private func emptyBox(title: String, hint: String?) -> some View {
-        VStack(spacing: 6) {
-            Text(title).font(.system(size: 12.5)).foregroundStyle(UD.text4)
-            if let hint {
-                Text(hint).font(.system(size: 11)).foregroundStyle(UD.text4)
-            }
-        }
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, 24)
-        .padding(.horizontal, 16)
-        .overlay { RoundedRectangle(cornerRadius: 8)
-            .strokeBorder(UD.border, style: StrokeStyle(lineWidth: 1, dash: [4, 3])) }
-    }
-}
-
-// MARK: - 成员行（设计稿 MemberRow）
-
-private struct MemberRowView: View {
-    enum Action { case remove, add }
-
-    let name: String
-    let isLast: Bool
-    let action: Action?       // nil = 只读（未分组）
-    var onAction: () -> Void = {}
-
-    @State private var hover = false
-
-    var body: some View {
-        HStack(spacing: 10) {
-            Text(memberInitials(name))
-                .font(UD.monoMetric)
-                .foregroundStyle(UD.text3)
-                .frame(width: 22, height: 22)
-                .background { RoundedRectangle(cornerRadius: 5).fill(UD.fillFaint) }
-
-            Text(name)
-                .font(UD.mono(12.5))
-                .foregroundStyle(UD.text)
-                .lineLimit(1)
-                .truncationMode(.tail)
-                .frame(maxWidth: .infinity, alignment: .leading)
-
-            if let action {
-                // 不用 `Button`：密集行里每个 Button 都要建一棵平台控件子树
-                // （playbook §三「Button 才是主因」）。命中区 + 手势 + AX traits
-                // 能拿到一样的行为与可访问性，代价是 0 个平台视图。
-                Text(action == .remove ? "移出" : "+ 加入")
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(action == .remove ? UD.text2 : UD.accentInk)
-                    .padding(.horizontal, 10)
-                    .frame(height: 24)
-                    .background { RoundedRectangle(cornerRadius: 6)
-                        .fill(action == .remove ? UD.fillFaint : UD.accentSoft) }
-                    .opacity(hover ? 1 : 0.7)
-                    .contentShape(Rectangle())
-                    .onTapGesture(perform: onAction)
-                    .accessibilityElement(children: .combine)
-                    .accessibilityAddTraits(.isButton)
-                    .accessibilityLabel(action == .remove ? "移出 \(name)" : "把 \(name) 加入分组")
-                    .accessibilityAction { onAction() }
-            }
-        }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
-        .background(hover ? UD.rowHover : Color.clear)
-        .overlay(alignment: .bottom) {
-            if !isLast { Rectangle().fill(UD.border).frame(height: 1) }
-        }
-        .onHover { hover = $0 }
-    }
-}
-
-// MARK: - 未分组详情（builtin，成员只读）
-
-private struct UngroupedDetailView: View {
-    let members: [ServerProfile]
-
-    var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 22) {
-                HStack(alignment: .top, spacing: 14) {
-                    groupGlyph(color: ServerGroupTint.color(hex: "#9aa7b5"))
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("未分组")
-                            .font(.system(size: 16, weight: .medium))
-                            .foregroundStyle(UD.text)
-                        Text("\(UFormat.count(members.count)) 台主机\(Text("  ·  系统内置，不可删除").foregroundStyle(UD.text4))")
-                            .font(.system(size: 12))
-                            .foregroundStyle(UD.text3)
-                    }
-                    Spacer(minLength: 0)
-                }
-                GroupFormSection(title: String(localized: "成员", comment: "分组里的主机")) {
-                    if members.isEmpty {
-                        Text("没有未分组的主机")
-                            .font(.system(size: 12.5))
-                            .foregroundStyle(UD.text4)
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 24)
-                            .overlay { RoundedRectangle(cornerRadius: 8)
-                                .strokeBorder(UD.border, style: StrokeStyle(lineWidth: 1, dash: [4, 3])) }
-                    } else {
-                        LazyVStack(spacing: 0) {
-                            ForEach(Array(members.enumerated()), id: \.element.persistentModelID) { idx, p in
-                                MemberRowView(
-                                    name: serverProfileMemberDisplayName(p),
-                                    isLast: idx == members.count - 1,
-                                    action: nil
-                                )
-                            }
-                        }
-                        // 成员列表 = 白底容器（panel 底 + 描边 + 行分隔线），与 GroupDetailView 一致。
-                        .background { RoundedRectangle(cornerRadius: 8).fill(UD.panel) }
-                        .clipShape(RoundedRectangle(cornerRadius: 8))
-                        .overlay { RoundedRectangle(cornerRadius: 8).strokeBorder(UD.border, lineWidth: 1) }
-                    }
-                }
-            }
-            .padding(.horizontal, 26)
-            .padding(.vertical, 22)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            store.delete(group)
+            groups.reload()
         }
     }
 }
 
-// MARK: - 表单小节（设计稿 FormSection：标题 + 可选右槽 + 内容）
+// MARK: - 组行
 
-private struct GroupFormSection<Right: View, Content: View>: View {
-    let title: String
-    let right: Right
-    let content: () -> Content
+/// 单条分组行：彩点 / 名称（含星标·系统徽标）/ 主机数。悬停时主机数换成删除按钮；「未分组」没有动作。
+private final class GroupRow: NSView {
+    struct Content {
+        /// nil = 「未分组」。
+        let group: ServerGroup?
+        let name: String
+        let color: NSColor
+        let count: Int
+        let isPinned: Bool
+        let isSelected: Bool
+    }
 
-    init(title: String,
-         @ViewBuilder right: () -> Right,
-         @ViewBuilder content: @escaping () -> Content) {
-        self.title = title
-        self.right = right()
+    var onSelect: ((GroupSelection) -> Void)?
+    var onDelete: ((ServerGroup) -> Void)?
+    var onTogglePin: ((ServerGroup) -> Void)?
+    var onDrag: ((GroupRow, NSEvent) -> Void)?
+
+    private let button = HoverRow("")
+    private let dot = UDStatusDotView(color: .clear, diameter: 9)
+    private let name = UDLabel(lines: 1, yieldsWidth: true)
+    private let star = UDSymbolView("star", size: 9, color: UDNSColor.text3)
+    private let system = UDBadgeView(chip: String(localized: "系统"))
+    private let count = UDLabel(style: .metric, color: UDNSColor.text3, lines: 1)
+    private let remove = UDIconButtonView(systemImage: "trash", side: GroupRowDeleteButtonLayout.visibleSize, style: .danger,
+                                          accessibilityName: String(localized: "删除分组"))
+    private var content: Content?
+
+    init() {
+        super.init(frame: .zero)
+        name.setContentHuggingPriority(.defaultHigh, for: .horizontal)
+        count.alignment = .center
+        remove.toolTip = String(localized: "删除分组")
+        remove.isHidden = true
+        remove.onPress = { [weak self] in if let self, let group = content?.group { onDelete?(group) } }
+        button.radius = 6
+        button.onPress = { [weak self] in
+            guard let self, let content else { return }
+            onSelect?(content.group.map { .group($0.persistentModelID) } ?? .ungrouped)
+        }
+        button.onDrag = { [weak self] event in
+            if let self, content?.group != nil { onDrag?(self, event) }
+        }
+        fill(with: button, insets: NSEdgeInsets(top: 0, left: 6, bottom: 0, right: 6))
+        // 删除按钮要自己接鼠标，不能放进 `button` 里。
+        for view in [dot, name, star, system, count] {
+            view.translatesAutoresizingMaskIntoConstraints = false
+        }
+        button.fill(with: UDDialogStack.row([dot, name, star, system, UDDialogStack.spacer()], spacing: 8),
+                    insets: NSEdgeInsets(top: 0, left: 12, bottom: 0, right: 8 + GroupRowDeleteButtonLayout.hitWidth))
+        for view in [count, remove] as [NSView] {
+            view.translatesAutoresizingMaskIntoConstraints = false
+            addSubview(view)
+            NSLayoutConstraint.activate([
+                view.centerXAnchor.constraint(equalTo: trailingAnchor, constant: -14 - GroupRowDeleteButtonLayout.hitWidth / 2),
+                view.centerYAnchor.constraint(equalTo: centerYAnchor),
+            ])
+        }
+        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeInActiveApp, .inVisibleRect], owner: self))
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func mouseEntered(with event: NSEvent) { showsRemove(content?.group != nil) }
+    override func mouseExited(with event: NSEvent) { showsRemove(false) }
+
+    private func showsRemove(_ shown: Bool) {
+        remove.isHidden = !shown
+        count.isHidden = shown
+    }
+
+    func show(_ content: Content) {
         self.content = content
+        let builtin = content.group == nil
+        dot.color = content.color
+        name.text = content.name
+        name.color = content.isSelected ? UDNSColor.text : UDNSColor.text2
+        star.isHidden = !content.isPinned
+        system.isHidden = !builtin
+        count.text = String(content.count)
+        showsRemove(false)
+        button.isSelected = content.isSelected
+        button.setAccessibilityLabel(builtin ? String(localized: "\(content.name)，\(UFormat.count(content.count)) 台主机，系统内置")
+                                             : String(localized: "\(content.name)，\(UFormat.count(content.count)) 台主机"))
     }
 
-    init(title: String, @ViewBuilder content: @escaping () -> Content) where Right == EmptyView {
-        self.title = title
-        self.right = EmptyView()
-        self.content = content
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                Text(title).font(UD.caption).foregroundStyle(UD.text3)
-                    .accessibilityAddTraits(.isHeader)
-                Spacer()
-                right
-            }
-            content()
-        }
-    }
-}
-
-// MARK: - 删除确认弹层（设计稿 DeleteConfirm）
-
-private struct GroupDeleteConfirm: View {
-    let groupName: String
-    let hostCount: Int
-    var onCancel: () -> Void
-    var onConfirm: () -> Void
-
-    var body: some View {
-        UDConfirmModal(title: String(localized: "删除分组「\(groupName)」？"),
-                       onCancel: onCancel, onConfirm: onConfirm) {
-            message
-        }
-    }
-
-    private var message: Text {
-        Text("里面的 \(Text("\(hostCount)").font(UD.mono(12)).foregroundStyle(UD.text)) 台主机会移到「未分组」，不会被删除。")
-            .foregroundStyle(UD.text2)
+    override func menu(for event: NSEvent) -> NSMenu? {
+        guard let group = content?.group else { return nil }
+        let menu = NSMenu()
+        menu.addItem(.run(group.isPinned ? String(localized: "取消置顶") : String(localized: "置顶")) { [weak self] in self?.onTogglePin?(group) })
+        menu.addItem(.separator())
+        menu.addItem(.run(String(localized: "删除")) { [weak self] in self?.onDelete?(group) })
+        return menu
     }
 }
 
-// MARK: - 共享小工具
+// MARK: - 组详情
 
-/// 详情头部 38×38 圆角图标：同色低透明底 + 中心发光彩点。
-private func groupGlyph(color: Color) -> some View {
-    RoundedRectangle(cornerRadius: 10, style: .continuous)
-        .fill(color.opacity(0.14))
-        .frame(width: 38, height: 38)
-        .overlay {
-            Circle().fill(color).frame(width: 12, height: 12)
-                .shadow(color: color.opacity(0.6), radius: 6)
+/// 选中组：图标头 / 重命名 / 色板 / 成员增删。`group` 为 nil 时是「未分组」：由没填分组的主机派生，成员只读。
+private final class GroupDetailPage: SettingsSectionView {
+    private enum Tab: Hashable {
+        case members
+        case add
+    }
+
+    @MainActor @Observable
+    fileprivate final class State {
+        var rename = GroupRenameEditorState<PersistentIdentifier>()
+        fileprivate var showsCandidates = false
+    }
+
+    private let group: ServerGroup?
+    private let profiles: ModelQuery<ServerProfile>
+    private let store: GroupStore
+    private let state = State()
+
+    init(group: ServerGroup?, profiles: ModelQuery<ServerProfile>, store: GroupStore) {
+        self.group = group
+        self.profiles = profiles
+        self.store = store
+        super.init()
+        let list = memberList()
+        let top = NSView()
+        let sections = [header()] + (group.map { [palette($0)] } ?? []) + [memberHeader()]
+        top.fill(with: UDDialogStack.group(sections, spacing: 22), insets: NSEdgeInsets(top: 22, left: 26, bottom: 12, right: 26))
+        fill(with: UDDialogStack.group([top, list], spacing: 0))
+    }
+
+    private var members: [ServerProfile] {
+        if let group { return GroupStore.members(of: group.name, in: profiles.items) }
+        return profiles.items.filter { ($0.group ?? "").isEmpty }
+    }
+
+    private var candidates: [ServerProfile] {
+        guard let group else { return [] }
+        return profiles.items.filter { $0.group != group.name }
+    }
+
+    // MARK: - 头部
+
+    private func header() -> NSView {
+        let tile = SymbolTile("circle.fill", side: 38)
+        let count = UDLabel(style: .note, color: UDNSColor.text3, lines: 1, yieldsWidth: true)
+        observe { [weak self, group] in
+            tile.tint = group.map { NSColor($0.color) } ?? GroupsManagerPage.ungroupedColor
+            let hosts = UFormat.count(self?.members.count ?? 0)
+            count.text = group == nil ? String(localized: "\(hosts) 台主机  ·  系统内置，不可删除") : String(localized: "\(hosts) 台主机")
         }
+        let title = group.map(titleEditor) ?? UDLabel(String(localized: "未分组"), style: FormParts.pageTitle)
+        let row = UDDialogStack.row([tile, UDDialogStack.group([title, count], spacing: 4)], spacing: 14)
+        row.alignment = .top
+        return row
+    }
+
+    private func titleEditor(_ group: ServerGroup) -> NSView {
+        let state = self.state, store = self.store, id = group.persistentModelID
+        let name = UDLabel(style: FormParts.pageTitle, lines: 1, yieldsWidth: true)
+        name.setContentHuggingPriority(.defaultHigh, for: .horizontal)
+        let field = UDTextFieldView(placeholder: String(localized: "分组名")) { state.rename.draft = $0 }.pinned(width: 220)
+        let edit = UDIconButtonView(systemImage: "pencil", side: 24, accessibilityName: String(localized: "重命名")) {
+            state.rename.begin(id: id, currentName: group.name)
+            field.text = group.name
+            field.focus()
+        }
+        edit.toolTip = String(localized: "重命名")
+        // 失败（重名 / 空名）时编辑器留着并标红，让用户改正。
+        let commit = { _ = state.rename.save(id: id) { store.rename(group, to: $0) } }
+        let save = UDButtonView(String(localized: "保存"), height: 34, onPress: commit)
+        field.onSubmit = commit
+        field.onCancel = { state.rename.cancel(currentName: group.name) }
+        observe {
+            let editing = state.rename.isEditing(id)
+            name.text = group.name
+            name.isHidden = editing
+            edit.isHidden = editing
+            field.isHidden = !editing
+            save.isHidden = !editing
+            save.isEnabled = state.rename.canSave
+            field.errorMessage = state.rename.hasError ? String(localized: "名称不能为空或已存在") : nil
+        }
+        let row = UDDialogStack.row([name, edit, field, save, UDDialogStack.spacer()], spacing: 8)
+        row.alignment = .top
+        return row
+    }
+
+    // MARK: - 颜色
+
+    private func palette(_ group: ServerGroup) -> NSView {
+        let swatches = ServerGroup.palette.map { hex in
+            ColorSwatch(hex) { [store] in store.setColor(group, hex: hex) }
+        }
+        observe { for swatch in swatches { swatch.isOn = swatch.hex == group.colorHex } }
+        return UDDialogStack.group([caption(String(localized: "颜色", comment: "分组颜色")),
+                                    UDDialogStack.row(swatches + [UDDialogStack.spacer()], spacing: 8)], spacing: 12)
+    }
+
+    private func caption(_ text: String) -> UDLabel {
+        let label = UDLabel(text, style: .label, color: UDNSColor.text3, lines: 1, yieldsWidth: true)
+        label.markAsHeading()
+        return label
+    }
+
+    // MARK: - 成员
+
+    private func memberHeader() -> NSView {
+        let title = caption(String(localized: "成员", comment: "分组里的主机"))
+        guard group != nil else { return title }
+        let tabs = UDSegmentedView<Tab>(selection: .members, options: [], height: 24) { [state] in state.showsCandidates = $0 == .add }
+        observe { [weak self] in
+            guard let self else { return }
+            tabs.options = [(.members, String(localized: "成员 \(members.count)", comment: "分组详情标签页，数字是主机数")),
+                            (.add, String(localized: "添加 \(candidates.count)", comment: "分组详情标签页，数字是可加入的主机数"))]
+        }
+        return UDDialogStack.row([title, tabs])
+    }
+
+    private func memberList() -> NSView {
+        // 一组可能有上千台，只建露出来的行。
+        let table = ListTable<MemberRow.Content, MemberRow>(rowHeight: 40, make: { MemberRow() }, configure: { $0.show($1) })
+        let box = BoxedList(table, rowHeight: 40)
+        let empty = SlotView()
+        let area = NSView()
+        area.fill(with: UDDialogStack.group([box, empty], spacing: 0), insets: NSEdgeInsets(top: 0, left: 26, bottom: 22, right: 26))
+        observe({ [weak self] () -> ([MemberRow.Content], Bool) in
+            guard let self else { return ([], false) }
+            let adds = state.showsCandidates
+            return ((adds ? candidates : members).map { host in
+                let name = serverProfileMemberDisplayName(host)
+                guard self.group != nil else { return MemberRow.Content(name: name, action: nil) }
+                return MemberRow.Content(name: name, action: (adds, { [weak self] in self?.apply(host, adds: adds) }))
+            }, adds)
+        }, apply: { [weak self] rows, adds in
+            table.show(rows)
+            box.fit(rows: rows.count)
+            box.isHidden = rows.isEmpty
+            empty.show(rows.isEmpty ? self?.emptyState(adds: adds) : nil)
+        })
+        return area
+    }
+
+    private func apply(_ host: ServerProfile, adds: Bool) {
+        guard let group else { return }
+        if adds { store.addMember(host, to: group.name) } else { store.removeMember(host) }
+    }
+
+    private func emptyState(adds: Bool) -> NSView {
+        if group == nil { return EmptyStateView(symbol: "tray", title: String(localized: "没有未分组的主机")) }
+        if adds { return EmptyStateView(symbol: "checkmark.circle", title: String(localized: "所有主机都在这个分组里")) }
+        return EmptyStateView(symbol: "tray", title: String(localized: "这个分组还没有主机"),
+                              message: String(localized: "切到「添加」标签页，把已有主机加入此分组"))
+    }
 }
 
+/// 成员行：首字母方块、名字，右边「移出」或「加入」。
+private final class MemberRow: NSView {
+    struct Content {
+        let name: String
+        /// nil = 只读（未分组）；`adds` 为真是加入。
+        let action: (adds: Bool, run: () -> Void)?
+    }
+
+    private let initials = UDBadgeView(chip: "")
+    private let name = UDLabel(style: .code, lines: 1, yieldsWidth: true)
+    private let action = UDButtonView("", style: .secondary, height: 24)
+
+    init() {
+        super.init(frame: .zero)
+        fill(with: UDDialogStack.row([initials, name, action], spacing: 10), insets: NSEdgeInsets(top: 0, left: 12, bottom: 0, right: 12))
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    func show(_ content: Content) {
+        initials.text = memberInitials(content.name)
+        name.text = content.name
+        action.isHidden = content.action == nil
+        guard let act = content.action else { return }
+        action.title = act.adds ? String(localized: "+ 加入") : String(localized: "移出")
+        action.onPress = act.run
+        action.setAccessibilityLabel(act.adds ? String(localized: "把 \(content.name) 加入分组") : String(localized: "移出 \(content.name)"))
+    }
+}
+
+/// 色块：选中时外面一圈同色、中间白勾。
+private final class ColorSwatch: HoverRow {
+    let hex: String
+    var isOn = false {
+        didSet {
+            setAccessibilitySelected(isOn)
+            needsDisplay = true
+        }
+    }
+
+    init(_ hex: String, onPress: @escaping () -> Void) {
+        self.hex = hex
+        super.init(String(localized: "颜色 \(hex)"), onPress: onPress)
+        toolTip = title
+        radius = 9
+        setContentHuggingPriority(.required, for: .horizontal)
+        _ = pinned(width: 32, height: 32)
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let color = NSColor(ServerGroupTint.color(hex: hex))
+        color.setFill()
+        let inset: CGFloat = isOn ? 5 : 3
+        NSBezierPath(roundedRect: bounds.insetBy(dx: inset, dy: inset), xRadius: 7, yRadius: 7).fill()
+        guard isOn else { return }
+        color.setStroke()
+        let ring = NSBezierPath(roundedRect: bounds.insetBy(dx: 1, dy: 1), xRadius: 9, yRadius: 9)
+        ring.lineWidth = 2
+        ring.stroke()
+        let config = NSImage.SymbolConfiguration(pointSize: 11, weight: .bold).applying(.init(paletteColors: [.white]))
+        guard let mark = NSImage(systemSymbolName: "checkmark", accessibilityDescription: nil)?.withSymbolConfiguration(config) else { return }
+        mark.draw(in: NSRect(x: bounds.midX - mark.size.width / 2, y: bounds.midY - mark.size.height / 2, width: mark.size.width, height: mark.size.height))
+    }
+}
 
 func serverProfileMemberDisplayName(_ profile: ServerProfile) -> String {
     let name = profile.name.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -825,27 +543,4 @@ func serverProfileMemberDisplayName(_ profile: ServerProfile) -> String {
 private func memberInitials(_ name: String) -> String {
     let parts = name.split(whereSeparator: { $0 == "-" || $0 == "_" })
     return String(parts.compactMap(\.first).prefix(2))
-}
-
-/// 分组管理窗口自绘扁平标题栏：左侧让位窗口红绿灯（~68pt），居中 "分组管理"。
-private struct GroupsTitleBar: View {
-    var body: some View {
-        ZStack {
-            Text("分组管理")
-                .font(.system(size: 13, weight: .medium))
-                .foregroundStyle(UD.text)
-                // 纯展示，不参与命中测试：否则会截走标题栏空白处的双击（缩放）/ 拖动（见 WindowDragHandle）。
-                .allowsHitTesting(false)
-            HStack(spacing: 0) {
-                Color.clear.frame(width: 68)
-                Spacer()
-            }
-        }
-        .frame(height: 38)
-        .frame(maxWidth: .infinity)
-        .background { WindowDragHandle() }
-        .overlay(alignment: .bottom) {
-            Rectangle().fill(UD.border).frame(height: 1)
-        }
-    }
 }

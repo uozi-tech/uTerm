@@ -70,7 +70,7 @@ final class AppLockRemoteAccess {
 }
 
 /// 锁着时挂了内容的窗口里，键盘不能落到底下的终端上：这块视图占住第一响应者，按键一律吞掉。
-/// 终端（`GhosttyHostView.canTakeFocus`）见第一响应者是它就不抢焦点。
+/// 终端（`GhosttyContainerView.canTakeFocus`）见第一响应者是它就不抢焦点。
 final class AppLockKeyShield: NSView {
     override var acceptsFirstResponder: Bool { true }
 

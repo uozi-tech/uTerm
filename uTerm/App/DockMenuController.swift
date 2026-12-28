@@ -93,13 +93,13 @@ final class DockMenuController: NSObject {
 /// 「连接这台主机」：更新最近连接时间，再按主机类型开窗口。
 @MainActor
 enum ServerWindowOpener {
-    static func connect(_ profile: ServerProfile, context: ModelContext, openWindow: OpenWindowAction) {
+    static func connect(_ profile: ServerProfile, context: ModelContext, openWindow: AppWindowOpener) {
         connect(profile, context: context,
                 openSFTP: { openWindow(value: $0) },
                 openWorkspace: { openWindow(value: $0) })
     }
 
-    /// `OpenWindowAction` 只有 SwiftUI 环境能给，单测走这个。
+    /// `AppWindowOpener` 只有 SwiftUI 环境能给，单测走这个。
     static func connect(_ profile: ServerProfile, context: ModelContext,
                         openSFTP: (SFTPWindowID) -> Void, openWorkspace: (WorkspaceWindowID) -> Void) {
         profile.lastConnectedAt = Date()

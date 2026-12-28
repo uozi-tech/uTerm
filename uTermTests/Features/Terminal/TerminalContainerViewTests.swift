@@ -41,7 +41,7 @@ private struct FocusTestHost: View {
     }
 }
 
-/// 窗格里摆放终端的容器（`GhosttyContainerView`，由 `GhosttyHostView` 挂进 SwiftUI）：视图归属、键盘焦点、
+/// 窗格里摆放终端的容器（`GhosttyContainerView`，由 `TerminalSurfacePage` 挂上）：视图归属、键盘焦点、
 /// 尺寸怎么到 PTY。
 ///
 /// 尺寸这一组原来核的是旧引擎那条路径上的「停稳再提交」（`TerminalResizeSettler`：容器尺寸停稳 80 ms 才重排

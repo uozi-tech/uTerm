@@ -797,7 +797,7 @@ final class LocalShellWindowRouter {
     }
 }
 
-extension OpenWindowAction {
+extension AppWindowOpener {
     /// 用户自己新开本机终端（欢迎页、菜单、Dock）：第一次先问局域网连接要不要保住，这只能在 shell 起来之前定。
     @MainActor
     @discardableResult
@@ -834,72 +834,12 @@ struct LocalShellWindowView: View {
     }
 }
 
-/// 本机终端窗口的终端区。拖放分屏、分隔条、按下即激活都在组件里，参数与 SSH 终端窗口的 `TerminalArea` 一致。
+/// 本机终端窗口的终端区。这个外壳给测试用，窗口直接用 `LocalShellAreaPage`。
 struct LocalShellTerminalArea: View {
     let model: LocalShellWindowModel
+    @Environment(\.preferencesStore) private var store
 
-    @Environment(\.colorScheme) private var colorScheme
-
-    var body: some View {
-        let background = SwiftUI.Color(
-            nsColor: TerminalColorScheme.resolve(dark: colorScheme == .dark).backgroundColor)
-        TerminalTabsArea(
-            tabs: model.tabs,
-            background: background,
-            content: { tab, _ in
-                if let code = tab.payload.codeTab {
-                    codeTab(code, tabID: tab.id, background: background)
-                } else if let buffer = tab.payload.fileBuffer {
-                    PreviewBufferBody(buffer: buffer, onLoadMarkdownImage: { source, buffer in
-                        try await model.filePreviewModel.loadMarkdownImage(source: source, referencedBy: buffer)
-                    })
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    // 组标签条藏着，这一格自己带关闭（改过没存的先存，同 ⌘W）。
-                    .environment(\.previewPaneClose, PreviewPaneClose { model.requestClose(tab.id) })
-                } else {
-                    LocalShellPaneView(pane: tab.payload, background: background) { model.close(tab.id) }
-                }
-            },
-            onRequestClose: { tab in model.requestClose(tab.id) },
-            // Code 铺满卡片：侧栏的分隔线接到底边，输入框的投影不被凹槽的边裁掉（2026-11-29 用户报）。
-            usesWells: { panes in panes.allSatisfy { $0.codeTab == nil } },
-            placeholder: { background })
-    }
-
-    /// Code：读这台 Mac 上的记录（App 带沙盒，经包内的辅助程序读，同独立历史窗口），右边的终端是本机 shell 的面板。
-    private func codeTab(_ code: CodeTabModel, tabID: UUID, background: SwiftUI.Color) -> some View {
-        CodeTabView(
-            code: code,
-            makeConnection: {
-                AgentHistoryConnection(preferredDirectory: code.newSessionDirectory, tools: AgentHistoryTool.allCases,
-                                       followsCurrentProject: false, pinHost: { .local },
-                                       connect: { _ in RemoteMacFileProvider.localShellAgent() })
-            },
-            terminal: { terminal, ended in codeTabTerminal(terminal, ended: ended, code: code, background: background) },
-            onMoveToTab: { runID in model.moveCodeRunToTab(runID, fromCodeTab: tabID) },
-            onEndRun: { runID in TerminalCloseGuard.requestEndSession(runID, in: code) { ($0 as? LocalShellPane)?.session } },
-            consoles: .live)
-        // 控制台里点的 Markdown、图片（附件、消息里的路径）开在 Code 旁边（`ConsoleFileOpening`）。
-        .environment(\.consoleOpenFile, ConsoleFileOpener { path in Task { await model.openFile(path, besidePane: tabID) } })
-        // 旁边开着的文件跟着右边显示的会话换，不跨会话。
-        .onChange(of: code.displayedSessionID, initial: true) { _, _ in
-            model.codeTabShowsSession(code, codePane: tabID)
-        }
-    }
-
-    /// Code 右边的终端面板。
-    @ViewBuilder
-    private func codeTabTerminal(_ terminal: any CodeTabTerminal, ended: Bool, code: CodeTabModel,
-                                 background: SwiftUI.Color) -> some View {
-        if let pane = terminal as? LocalShellPane {
-            if ended {
-                // 程序已经退出、留着最后的画面：只画终端本身（shell 也退出了的，面板会换成「shell 已退出」那一页）。
-                RemoteControlledTerminal(session: pane.session).background(background)
-            } else {
-                LocalShellPaneView(pane: pane, background: background) { _ = code.end(pane.id) }
-            }
-        }
-    }
+    var body: some View { AppKitHost { LocalShellAreaPage(model: model, store: store) }.id(ObjectIdentifier(model)) }
 
     /// 在每个 chip 自己的 body 里求值：`shellTitle` 可能高频变化，只让这一枚标签跟着重算。
     static func descriptor(for pane: LocalShellPane) -> UPaneTabDescriptor {
@@ -923,95 +863,61 @@ struct LocalShellTerminalArea: View {
     }
 }
 
-/// 一个标签的面板内容。单独成视图：连接状态只让它自己重算。
-private struct LocalShellPaneView: View {
-    let pane: LocalShellPane
-    let background: SwiftUI.Color
-    let onClose: () -> Void
-
-    var body: some View {
-        content
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(background)
+/// 拖放分屏、分隔条、按下即激活都在组件里，参数与 SSH 终端窗口的 `TerminalAreaPage` 一致。
+final class LocalShellAreaPage: SettingsSectionView {
+    init(model: LocalShellWindowModel, store: UserDefaults) {
+        super.init()
+        fill(with: TerminalTabsAreaView(tabs: model.tabs, content: { tab, gate in
+            let id = tab.id, pane = tab.payload
+            if let code = pane.codeTab { return Self.codeTab(code, tabID: id, model: model, store: store) }
+            // 组标签条藏着，这一格自己带关闭（改过没存的先存，同 ⌘W）。
+            if let buffer = pane.fileBuffer { return FilePane.view(buffer, files: model.filePreviewModel) { model.requestClose(id) } }
+            return LocalShellPanePage(pane: pane, gate: gate, store: store) { model.close(id) }
+        }, onRequestClose: { model.requestClose($0.id) },
+        // Code 铺满卡片：侧栏的分隔线接到底边，输入框的投影不被凹槽的边裁掉（2026-11-29 用户报）。
+        usesWells: { $0.allSatisfy { $0.codeTab == nil } }))
     }
 
-    @ViewBuilder private var content: some View {
-        switch pane.session.connectionState {
-        case .idle, .connecting:
-            VStack(spacing: 10) {
-                UDIndeterminateBar().frame(width: 140)
-                Text("正在启动本机 shell…").font(UD.caption).foregroundStyle(UD.text3)
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-        case .connected:
-            RemoteControlledTerminal(session: pane.session)
-        case .failed(let message):
-            stateView(systemImage: "exclamationmark.triangle", title: String(localized: "本机终端未能启动"), detail: message)
-        case .disconnected:
-            stateView(systemImage: "checkmark.circle", title: String(localized: "shell 已退出"), detail: "")
-        }
-    }
-
-    private func stateView(systemImage: String, title: String, detail: String) -> some View {
-        VStack(spacing: 12) {
-            Image(systemName: systemImage).font(.largeTitle).foregroundStyle(UD.text3)
-            Text(title).font(.headline).foregroundStyle(UD.text)
-            if !detail.isEmpty {
-                Text(detail).font(.caption).foregroundStyle(UD.text3)
-                    .multilineTextAlignment(.center).textSelection(.enabled)
-                    .frame(maxWidth: 420)
-            }
-            HStack(spacing: 10) {
-                UDButton(title: String(localized: "重新启动")) { Task { await pane.start() } }
-                UDButton(title: String(localized: "关闭标签页"), style: .secondary, action: onClose)
-            }
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .padding()
+    /// Code：读这台 Mac 上的记录（App 带沙盒，经包内的辅助程序读，同独立历史窗口），右边的终端是本机 shell 的面板。
+    private static func codeTab(_ code: CodeTabModel, tabID: UUID, model: LocalShellWindowModel, store: UserDefaults) -> NSView {
+        CodeTabPage(code: code, makeConnection: {
+            AgentHistoryConnection(preferredDirectory: code.newSessionDirectory, tools: AgentHistoryTool.allCases, followsCurrentProject: false, pinHost: { .local },
+                                   connect: { _ in RemoteMacFileProvider.localShellAgent() })
+        }, actions: CodeTabActions(terminal: { terminal, isEnded in
+            guard let pane = terminal as? LocalShellPane else { return NSView() }
+            // 程序已经退出、留着最后的画面：只画终端本身（shell 也退出了的，面板会换成「shell 已退出」那一页）。
+            return isEnded ? TerminalBackgroundView(TerminalSurfacePage(session: pane.session, store: store)) : LocalShellPanePage(pane: pane, gate: nil, store: store) { _ = code.end(pane.id) }
+        }, moveToTab: { model.moveCodeRunToTab($0, fromCodeTab: tabID) },
+        end: { runID in TerminalCloseGuard.requestEndSession(runID, in: code) { ($0 as? LocalShellPane)?.session } }, consoles: .live,
+        openFile: ConsoleFileOpener { path in Task { await model.openFile(path, besidePane: tabID) } }), store: store,
+        onSessionShown: { model.codeTabShowsSession(code, codePane: tabID) })
     }
 }
 
-/// 把窗口登记进 `LocalShellWindowRouter`（拿到 NSWindow 才能带到前台）。同 `TerminalWindowRouterBinding`。
+/// 把窗口登记进 `LocalShellWindowRouter`（拿到 NSWindow 才能带到前台）。
 /// Code 窗口登记时 `acceptsNewTabs` 为 false：新开的本机 shell 不送进去。
-struct LocalShellWindowRouterBinding: NSViewRepresentable {
-    let windowID: UUID?
-    let model: LocalShellWindowModel
-    var acceptsNewTabs = true
+final class LocalShellWindowRouterProbe: NSView {
+    private let windowID: UUID?
+    private let model: LocalShellWindowModel
+    private let acceptsNewTabs: Bool
 
-    func makeNSView(context: Context) -> ProbeView {
-        ProbeView(windowID: windowID, model: model, acceptsNewTabs: acceptsNewTabs)
+    init(windowID: UUID?, model: LocalShellWindowModel, acceptsNewTabs: Bool = true) {
+        self.windowID = windowID
+        self.model = model
+        self.acceptsNewTabs = acceptsNewTabs
+        super.init(frame: .zero)
     }
 
-    func updateNSView(_ nsView: ProbeView, context: Context) { nsView.registerIfNeeded() }
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
 
-    final class ProbeView: NSView {
-        let windowID: UUID?
-        let model: LocalShellWindowModel
-        let acceptsNewTabs: Bool
-
-        init(windowID: UUID?, model: LocalShellWindowModel, acceptsNewTabs: Bool) {
-            self.windowID = windowID
-            self.model = model
-            self.acceptsNewTabs = acceptsNewTabs
-            super.init(frame: .zero)
-        }
-
-        required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
-
-        override func viewDidMoveToWindow() {
-            super.viewDidMoveToWindow()
-            guard let windowID else { return }
-            if window == nil {
-                LocalShellWindowRouter.shared.unregister(windowID: windowID)
-            } else {
-                registerIfNeeded()
-            }
-        }
-
-        func registerIfNeeded() {
-            guard let windowID, let window else { return }
-            LocalShellWindowRouter.shared.register(windowID: windowID, window: window, model: model,
-                                                   acceptsNewTabs: acceptsNewTabs)
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        guard let windowID else { return }
+        if let window {
+            LocalShellWindowRouter.shared.register(windowID: windowID, window: window, model: model, acceptsNewTabs: acceptsNewTabs)
+        } else {
+            LocalShellWindowRouter.shared.unregister(windowID: windowID)
         }
     }
 }

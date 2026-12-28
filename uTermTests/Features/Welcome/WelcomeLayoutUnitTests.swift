@@ -1,18 +1,7 @@
 import AppKit
-import SwiftUI
+import UDesignKit
 import XCTest
 @testable import uTerm
-
-@MainActor
-final class EmptyServersStateTests: XCTestCase {
-    func test_promptCaretDoesNotUseBlinkingTimerState() {
-        let view = EmptyServersState(onNewServer: {})
-        let storedPropertyNames = Set(Mirror(reflecting: view).children.compactMap(\.label))
-
-        XCTAssertFalse(storedPropertyNames.contains("_caretOn"))
-        XCTAssertFalse(storedPropertyNames.contains("blink"))
-    }
-}
 
 final class WelcomeNewGroupPromptTests: XCTestCase {
     func testNewGroupPromptAvoidsBlockingAppKitModal() throws {
@@ -37,25 +26,32 @@ final class WelcomeNewGroupPromptTests: XCTestCase {
     }
 }
 
-/// 欢迎窗口的内容要装得进窗口：SwiftUI 放不下时把内容上下对称地溢出，标题栏会被顶出窗口上沿，
-/// 红绿灯却还在原位。
+/// 欢迎窗口的内容要装得进最小的窗口（720 × 480）。
 @MainActor
 final class WelcomeWindowLayoutTests: XCTestCase {
-
-    /// `WelcomeView` 的 `.frame(minHeight:)`。
-    private let minimumWindowHeight: CGFloat = 480
-
-    private func height<V: View>(of view: V) -> CGFloat {
-        NSHostingView(rootView: view).fittingSize.height
-    }
-
     /// 第一次打开、还没有主机时走空态，这是每个新用户看到的第一屏。
     func testEmptyStateFitsMinimumWindow() {
-        let chrome = height(of: WelcomeTitleBar())
-            + height(of: WelcomeToolbar(query: .constant(""), onOpenCode: {}, onNewLocalShell: {}, onNewServer: {}))
-        let empty = height(of: EmptyServersState(onNewServer: {}))
+        let empty = EmptyServersState(onNewServer: {})
+        _ = WelcomeFixture.mount(empty, size: NSSize(width: 720 - 224, height: 480 - WelcomeHeader.height), self)
+        for view in WelcomeFixture.views(NSControl.self, in: empty) {
+            XCTAssertTrue(empty.bounds.contains(view.convert(view.bounds, to: empty)), "\(view) 顶出了空态")
+        }
+    }
 
-        XCTAssertLessThanOrEqual(chrome + empty, minimumWindowHeight,
-                                 "标题栏 + 工具栏 \(chrome)，空态 \(empty)")
+    /// 工具栏的控件等高、不出界，窄的时候让的是搜索框。
+    func testToolbarFitsAndControlsShareAHeight() throws {
+        let model = try WelcomeFixture.model()
+        for width in [CGFloat(720), 1000, 1800] {
+            let header = WelcomeHeader(model: model)
+            _ = WelcomeFixture.mount(header, size: NSSize(width: width, height: WelcomeHeader.height), self)
+            let buttons = WelcomeFixture.views(UDButtonView.self, in: header)
+            XCTAssertEqual(buttons.count, 4)
+            for button in buttons {
+                let frame = button.convert(button.bounds, to: header)
+                XCTAssertLessThanOrEqual(frame.maxX, width - 7.5)
+                XCTAssertGreaterThanOrEqual(frame.width, button.intrinsicContentSize.width - 1, "\(button.title) 被压窄")
+                XCTAssertEqual(frame.height, 32, accuracy: 0.5)
+            }
+        }
     }
 }

@@ -91,7 +91,7 @@ enum ClaudeHistoryResume {
     }
 
     /// 配对的 Mac：哪个终端窗口里接管着它就在那里新开终端；没有就先打开它，连上之后再开（`takePendingRemote`）。
-    static func pairedMac(macID: String, directory: String, command: String, openWindow: OpenWindowAction) async throws {
+    static func pairedMac(macID: String, directory: String, command: String, openWindow: AppWindowOpener) async throws {
         if let handler = ClaudeHistoryResumeRouter.shared.remoteHandler(for: macID) {
             try await handler(directory, command)
             return
@@ -112,7 +112,7 @@ enum ClaudeHistoryResume {
     }
 }
 
-extension OpenWindowAction {
+extension AppWindowOpener {
     /// 从远程 Mac 窗口里的终端标签打开：读那台 Mac 上的 `~/.claude`。远控协议里没有终端的当前目录，所以列全部项目。
     /// （SSH 主机与本机用各自的 Code 窗口，不再开这个窗口。）
     @MainActor
@@ -214,8 +214,8 @@ struct ClaudeHistoryWindowView: View {
     @Environment(\.modelContext) private var modelContext
     @Environment(TerminalSessionRegistry.self) private var registry
     @Environment(RemoteMacDirectory.self) private var macs
-    @Environment(\.dismiss) private var dismiss
-    @Environment(\.openWindow) private var openWindow
+    @Environment(\.closeWindow) private var closeWindow
+    private let openWindow = AppWindowOpener()
     @State private var model: ClaudeHistoryWindowModel?
     @State private var resumeError: String?
     private let isCatalog: Bool
@@ -259,27 +259,28 @@ struct ClaudeHistoryWindowView: View {
     }
 
     private var titleBar: some View {
-        Text(title)
-            .font(UD.mono(13))
-            .windowTitleForeground()
-            .allowsHitTesting(false)
-            .frame(height: 38)
-            .frame(maxWidth: .infinity)
-            .background { WindowDragHandle(fill: WS.canvasNSColor) }
+        AppKitHost {
+            let bar = NSView(), label = WindowTitleLabel(monospaced: true)
+            label.text = title
+            bar.fill(with: WindowDragHandle.DragView(fill: WS.canvasNSColor))
+            bar.fill(with: label, insets: NSEdgeInsets(top: 0, left: 80, bottom: 0, right: 80))
+            return bar
+        }
+        .id(title)
+        .frame(height: 38)
     }
 
     @ViewBuilder private var content: some View {
         if let model, let connection = model.connection {
             switch connection.phase {
             case .connecting:
-                RemoteMacProgressView(text: String(localized: "正在连接…"))
+                AppKitHost { RemoteMacProgress(String(localized: "正在连接…")) }
             case .failed(let message):
-                RemoteMacStateView(systemImage: "exclamationmark.triangle", title: String(localized: "无法读取历史会话"),
-                                   detail: message) {
-                    UDButton(title: String(localized: "重试")) {
-                        Task { await model.open(container: modelContext.container, macs: macs) }
-                    }
+                AppKitHost {
+                    EmptyStateView(symbol: "exclamationmark.triangle", title: String(localized: "无法读取历史会话"), message: message,
+                                   action: UDButtonView(String(localized: "重试")) { Task { await model.open(container: modelContext.container, macs: macs) } })
                 }
+                .id(message)
             case .ready(let history):
                 AgentHistoryBrowser(history: history,
                                     onResume: { file in
@@ -292,7 +293,7 @@ struct ClaudeHistoryWindowView: View {
                                     reveal: windowID?.directory.map { AgentHistoryReveal(directory: $0, generation: 0) })
             }
         } else if model != nil {
-            RemoteMacProgressView(text: String(localized: "正在连接…"))
+            AppKitHost { RemoteMacProgress(String(localized: "正在连接…")) }
         } else {
             Color.clear
         }
@@ -300,7 +301,7 @@ struct ClaudeHistoryWindowView: View {
 
     private func start() async {
         guard let windowID else {
-            dismiss()
+            closeWindow()
             return
         }
         guard model == nil else { return }

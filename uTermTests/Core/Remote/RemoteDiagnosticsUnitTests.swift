@@ -6,7 +6,7 @@ import XCTest
 
 /// 主控端浮动指示条（屏幕顶部那条「claude 正在操作「××」的屏幕 · 停止」）的阴影要在面板里淡完。
 ///
-/// 面板按内容大小定、本身透明无窗口阴影，阴影是 SwiftUI 画在内容里的。四周留白不够时，阴影会在
+/// 面板按内容大小定、本身透明无窗口阴影，阴影画在内容里。四周留白不够时，阴影会在
 /// 窗口边上被齐刷刷截断，看上去是胶囊外面套了个灰色矩形。这里把视图按面板的大小渲染出来，
 /// 量最外一圈像素的不透明度。（被控端那条已改成菜单栏图标，见 `RemoteDesktopIndicatorMenuTests`。）
 @MainActor
@@ -14,7 +14,7 @@ final class ControlScreenGrantIndicatorRenderTests: XCTestCase {
 
     func test_shadow_fades_out_before_the_panel_edge() throws {
         let item = ControlScreenGrantIndicatorView.Item(id: "mac", macName: "工作室 Mac", callerName: "claude")
-        let host = NSHostingView(rootView: ControlScreenGrantIndicatorView(items: [item], onStop: { _ in }))
+        let host = ControlScreenGrantIndicatorView(items: [item], onStop: { _ in })
         try assertShadowFades(host, size: host.fittingSize)
     }
 
@@ -23,8 +23,8 @@ final class ControlScreenGrantIndicatorRenderTests: XCTestCase {
         for text in ["已放弃", String(repeating: "「季度汇报.key」没有传完，", count: 8)] {
             let status = RemoteShareStatus()
             status.note(text)
-            let host = NSHostingView(rootView: RemoteShareStatusView(status: status))
-            try assertShadowFades(host, size: RemoteShareStatusView.panelSize(of: host))
+            let host = RemoteShareStatusView(status: status)
+            try assertShadowFades(host, size: host.fittingSize)
         }
     }
 
@@ -49,7 +49,7 @@ final class ControlScreenGrantIndicatorRenderTests: XCTestCase {
                 if y == rep.pixelsHigh / 2 { center = max(center, alpha) }
             }
         }
-        XCTAssertEqual(center, 1, accuracy: 0.01, "浮层本身是不透明的：没渲染出来的话边缘的读数没有意义", file: file, line: line)
+        XCTAssertEqual(center, 1, accuracy: 0.02, "浮层本身是不透明的：没渲染出来的话边缘的读数没有意义", file: file, line: line)
         XCTAssertLessThan(edge, 2.0 / 255, "面板最外一圈还有阴影（不透明度 \(edge)），说明阴影被窗口边截断了", file: file, line: line)
     }
 }

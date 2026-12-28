@@ -27,8 +27,8 @@ extension UICatalog {
                 return UICatalogRender(view, cleanup: { tabs.forEach { $0.model.dispose() } })
             },
             // 家目录里只有点文件（新机器常见）：不说「空文件夹」，给打开「显示隐藏文件」的按钮。
-            UICatalogEntry("SFTP 窗口/只有隐藏文件", source: "uTerm/Features/SFTP/Views/SFTPRowMenu.swift",
-                           symbol: "SFTPEmptyFolder", size: CGSize(width: 1120, height: 720)) { stage in
+            UICatalogEntry("SFTP 窗口/只有隐藏文件", source: "uTerm/Features/Files/Views/FileBrowserPage.swift",
+                           symbol: "EmptyHint", size: CGSize(width: 1120, height: 720)) { stage in
                 let s = try stage.session()
                 let server = s.host("prod-web-01")
                 let model = await UICatalogFiles.onlyHiddenModel()
@@ -37,48 +37,48 @@ extension UICatalog {
                 return UICatalogRender(view, cleanup: { model.dispose() })
             },
             // 窗口缩到最小：列宽之和不能超出表格，底色不画到检视器上。
-            UICatalogEntry("SFTP 窗口/最小窗口", source: "uTerm/Features/SFTP/Views/SFTPFileTable.swift",
+            UICatalogEntry("SFTP 窗口/最小窗口", source: "uTerm/Features/SFTP/Views/SFTPFileTableColumnWidths.swift",
                            symbol: "SFTPFileTableColumnWidths", size: CGSize(width: 900, height: 592)) { stage in
                 try await minimumSFTPWindow(stage, uid: 1000)
             },
-            UICatalogEntry("SFTP 窗口/最小窗口，服务器不给所有者", source: "uTerm/Features/SFTP/Views/SFTPFileTable.swift",
+            UICatalogEntry("SFTP 窗口/最小窗口，服务器不给所有者", source: "uTerm/Features/SFTP/Views/SFTPFileTableColumnWidths.swift",
                            symbol: "SFTPFileTableColumnWidths", size: CGSize(width: 900, height: 592)) { stage in
                 try await minimumSFTPWindow(stage, uid: nil)
             },
-            UICatalogEntry("SFTP 窗口/侧栏只有隐藏文件", source: "uTerm/Features/SFTP/Views/SFTPRowMenu.swift",
-                           symbol: "SFTPEmptyFolder", size: CGSize(width: 248, height: 520)) { stage in
+            UICatalogEntry("SFTP 窗口/侧栏只有隐藏文件", source: "uTerm/Features/Files/Views/FileBrowserPage.swift",
+                           symbol: "EmptyHint", size: CGSize(width: 248, height: 520)) { stage in
                 let s = try stage.session()
                 let model = await UICatalogFiles.onlyHiddenModel()
                 return UICatalogRender(s.wrap(FileBrowserContent(model: model).background(UD.bg)),
                                        cleanup: { model.dispose() })
             },
             // 信任过的主机这次只肯用 SHA-1 时代的旧算法：连之前问（`LegacyAlgorithmGate`）。直连与跳板机各一张。
-            UICatalogEntry("连接确认/连接方式变弱了", .sheet, source: "uTerm/Shared/Views/HostKeyPromptView.swift",
-                           symbol: "HostKeyPromptView", size: CGSize(width: 460, height: 260)) { stage in
+            UICatalogEntry("连接确认/连接方式变弱了", .sheet, source: "uTerm/Shared/Views/HostKeySheet.swift",
+                           symbol: "HostKeyPromptSheet", size: CGSize(width: 460, height: 260)) { stage in
                 let s = try stage.session()
                 let challenge = HostKeyChallenge(host: "prod-web-01.example.com", port: 22, kind: .weakAlgorithms,
                                                  newFingerprint: "", oldFingerprint: nil)
                 // 真的弹层里背景是 sheet 窗口给的，这里补上，不然深色图是白底白字。
-                return UICatalogRender(s.wrap(HostKeyPromptView(challenge: challenge) { _ in }
+                return UICatalogRender(s.wrap(AppKitFittingHost { HostKeyPromptSheet(challenge: challenge) { _ in } }
                     .background(Color(nsColor: .windowBackgroundColor))))
             },
-            UICatalogEntry("连接确认/连接方式变弱了 · 跳板机", .sheet, source: "uTerm/Shared/Views/HostKeyPromptView.swift",
-                           symbol: "HostKeyPromptView", size: CGSize(width: 460, height: 260)) { stage in
+            UICatalogEntry("连接确认/连接方式变弱了 · 跳板机", .sheet, source: "uTerm/Shared/Views/HostKeySheet.swift",
+                           symbol: "HostKeyPromptSheet", size: CGSize(width: 460, height: 260)) { stage in
                 let s = try stage.session()
                 let challenge = HostKeyChallenge(host: "bastion.example.com", port: 2222, kind: .weakAlgorithms,
                                                  newFingerprint: "", oldFingerprint: nil, isJumpHost: true)
                 // 真的弹层里背景是 sheet 窗口给的，这里补上，不然深色图是白底白字。
-                return UICatalogRender(s.wrap(HostKeyPromptView(challenge: challenge) { _ in }
+                return UICatalogRender(s.wrap(AppKitFittingHost { HostKeyPromptSheet(challenge: challenge) { _ in } }
                     .background(Color(nsColor: .windowBackgroundColor))))
             },
-            UICatalogEntry("远程桌面/性能 HUD", .component, source: "uTerm/Features/Remote/RemoteDesktopHUD.swift",
-                           symbol: "RemoteDesktopHUD", size: CGSize(width: 820, height: 420)) { _ in
+            UICatalogEntry("远程桌面/性能 HUD", .component, source: "uTerm/Features/Remote/Controller/RemoteDesktopHUDView.swift",
+                           symbol: "RemoteDesktopHUDPanel", size: CGSize(width: 820, height: 420)) { _ in
                 let contents = remoteDesktopHUDSamples()
                 return UICatalogRender(HStack(alignment: .top, spacing: 18) {
                     ForEach(Array(contents.enumerated()), id: \.offset) { _, content in
                         VStack(alignment: .trailing, spacing: 18) {
-                            RemoteDesktopHUDSimplePanel(content: content)
-                            RemoteDesktopHUDFullPanel(content: content)
+                            AppKitInlineHost { RemoteDesktopHUDPanel.sample(content, isFull: false) }
+                            AppKitInlineHost { RemoteDesktopHUDPanel.sample(content, isFull: true) }
                         }
                     }
                 }
@@ -156,7 +156,7 @@ extension UICatalog {
             },
             // 搜索：列表顶上搜「订单」，结果按会话分组（谁说的 + 前后文，命中的字加粗着色）。
             UICatalogEntry("Claude 历史会话/搜索结果", source: "uTerm/Features/ClaudeHistory/Views/AgentHistoryBrowser.swift",
-                           symbol: "AgentHistorySearchResults", size: CGSize(width: 1100, height: 720)) { stage in
+                           symbol: "AgentHistorySearchList", size: CGSize(width: 1100, height: 720)) { stage in
                 try await claudeHistoryRender(stage, opening: .search)
             },
             // 点开一条命中：对话停在那一条上（整条底色 + 左边一道线），顶上「跳到最新」，底下「加载更晚的消息」。

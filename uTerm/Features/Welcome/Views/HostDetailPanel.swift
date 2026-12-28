@@ -1,335 +1,151 @@
-import UDesignKit
-// uTerm/Views/HostDetailPanel.swift
-import SwiftUI
 import AppKit
+import SwiftUI
+import UDesignKit
 
-/// 选中主机后右侧滑入的详情面板（设计稿 Variant A · DetailPanel）。
+/// 选中主机的详情：名称、端点（点哪段拷贝哪段）、端口 / 认证 / 上次连接 / 跳板机，底部是几种打开方式。
 ///
-/// 这一栏正是设计稿要「填补右侧大量空白」的主角：默认选中第一台主机即可让它常驻。
-/// 头部圆点 + 名称 + 分组 → 等宽 `user@host:port` → 2×2 元信息栅格 → 底部两枚动作
-/// 按钮：主操作「在工作区打开」（accent + ↵ 柔光）独占一行；其下并排两枚次操作——
-/// 左「在终端中打开」（⌥↵，作为新标签进已有终端窗口）、右「SFTP 浏览文件」（⌘↵）；再下一行「在 Code 中打开」（⇧↵）。
-///
-/// 栅格映射到真实 `ServerProfile` 字段：端口 / 认证 / 上次连接 / 跳板机。设计稿原
-/// 型里的「会话数」无对应真实数据，替换为同样真实且有用的「跳板机」。
-///
-/// 「仅 SFTP」主机（`profile.sftpOnly`）切换到禁用终端的形态：头部分组 chip 换成
-/// `仅 SFTP` 强调徽标；「认证」格换成「协议 = 仅 SFTP」；动作区把「SFTP 浏览文件」
-/// 升为主操作（accent + ↵），终端入口降级为带锁的禁用提示「终端会话已禁用 · 仅文件传输」。
-struct HostDetailPanel: View {
-    let profile: ServerProfile
-    var groupColor: Color? = nil
-    /// 栏宽，由 `ServerList` 按窗口宽度给（264–320，见 `ServerListLayout.detailWidth`）。
-    var width: CGFloat = ServerListLayout.detailIdealWidth
-    let onConnect: () -> Void
-    let onOpenTerminal: () -> Void
-    let onBrowseSFTP: () -> Void
-    let onOpenCode: () -> Void
+/// 「仅 SFTP」的主机：主操作换成 SFTP，终端入口换成一句「已禁用」。
+final class HostDetailPanel: SettingsSectionView {
+    private let copied = CopyFeedback()
 
-    /// 刚复制过的字段（用于「已复制」瞬时反馈，非 nil 即显示）。
-    @State private var copiedField: String?
-    /// 反馈自动消失的代际令牌：快速连点时只让最后一次的清除生效。
-    @State private var copiedToken = 0
+    init(profile: ServerProfile, model: WelcomeModel) {
+        super.init()
+        let avatar = HostAvatarView(size: 28)
+        let name = CopyChip(style: UDTextStyle(size: 15, line: 20, weight: .semibold), color: UDNSColor.text, radius: 5, truncation: .byTruncatingTail)
+        let badge = SlotView()
+        badge.setHuggingPriority(.required, for: .horizontal)
+        badge.widthAnchor.constraint(lessThanOrEqualToConstant: ServerRowLayout.groupChipMaxWidth).isActive = true
+        let header = UDDialogStack.row([avatar, name, UDDialogStack.spacer(), badge], spacing: 6)
 
-    private var fullEndpoint: String { profile.endpointWithPort }
+        let user = CopyChip(style: .code, color: UDNSColor.text2, radius: 4), host = CopyChip(style: .code, color: UDNSColor.text, radius: 4)
+        let at = UDLabel("@", style: .code, color: UDNSColor.text3, lines: 1), port = UDLabel(style: .code, color: UDNSColor.text3, lines: 1)
+        for label in [at, port] { label.setContentCompressionResistancePriority(.required, for: .horizontal) }
+        // 一个地址拼成的几段，从右到左的界面语言下也从左往右排；地址太长截的是用户名和主机，端口不截。
+        let address = UDDialogStack.row([user, at, host, port], spacing: 0)
+        address.userInterfaceLayoutDirection = .leftToRight
+        let copyAll = SlotView()
+        copyAll.setHuggingPriority(.required, for: .horizontal)
+        let endpoint = UDDialogStack.row([address, UDDialogStack.spacer(), copyAll], spacing: 6)
+        for chip in [name, user, host] { chip.onCopy = { [copied] in copied.copy($0) } }
+        observe({ [copied] in (copied.isShown, profile.endpointWithPort) }, apply: { [copied] isShown, text in
+            copyAll.show(isShown ? Self.copiedMark() : Self.copyButton(text) { copied.copy(text) })
+        })
 
-    var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            header
-            endpointLine.padding(.top, 6)
-            metaGrid.padding(.top, 22)
-            Spacer(minLength: 16)
-            actionButtons
+        let portCell = DetailMeta(String(localized: "端口"), isMonospaced: true)
+        let last = DetailMeta(String(localized: "上次连接")), jump = DetailMeta(String(localized: "跳板机"))
+        let actions = SlotView(), second = SlotView()
+        observe({ profile.sftpOnly }, apply: { filesOnly in
+            let cell = filesOnly ? DetailMeta(String(localized: "协议", comment: "主机详情字段")) : DetailMeta(String(localized: "认证", comment: "主机详情字段：认证方式"))
+            cell.show(filesOnly ? String(localized: "仅 SFTP") : profile.authMethod.label)
+            second.show(cell)
+            actions.show(Self.actions(filesOnly: filesOnly) { model.perform($0, on: profile) })
+        })
+        observe { [weak second] in
+            let method = profile.authMethod.label
+            if !profile.sftpOnly { (second?.arrangedSubviews.first as? DetailMeta)?.show(method) }
         }
-        .padding(EdgeInsets(top: 22, leading: 20, bottom: 16, trailing: 20))
-        .frame(width: width)
-        .frame(maxHeight: .infinity)
-        // 分区方案 v3.3：与左侧列表同为卡面色，靠 1pt 竖线分开（分隔线两侧同底色）。
-        // 曾做成 panelHi 抬升块 + 6pt 间隙，「白卡里套灰卡」，用户要求返工。
-        .overlay(alignment: .leading) { Rectangle().fill(UD.border).frame(width: 1) }
-    }
-
-    // MARK: header
-
-    private var header: some View {
-        HStack(spacing: 10) {
-            HostAvatar(monogram: profile.monogram,
-                       tint: groupColor,
-                       reachability: HostReachabilityMonitor.shared.entry(for: profile),
-                       size: 28)
-            // 主机名点击即复制（与端点行同一套「已复制」反馈）。
-            NameCopyButton(name: profile.name) { copy(profile.name, field: "name") }
-            Spacer(minLength: 6)
-            if profile.sftpOnly {
-                SftpOnlyBadge()
-            } else {
-                UDGroupChip(groupLabel, tint: groupColor).singleLine()
-            }
+        observe {
+            let tint = profile.group.flatMap { model.groupColors[$0] }
+            avatar.show(monogram: profile.monogram, tint: tint, key: HostEndpointKey(profile))
+            badge.show(profile.sftpOnly ? UDBadgeView(chip: String(localized: "仅 SFTP"), tint: UDNSColor.accentInk)
+                                        : UDBadgeView(chip: profile.groupLabel, tint: tint))
+            name.show(profile.name)
+            user.show(profile.username)
+            host.show(profile.host)
+            port.text = ":\(String(profile.port))"
+            portCell.show(String(profile.port))
+            last.show(UTermFormat.relative(profile.lastConnectedAt))
+            jump.show(profile.jumpHost.map(\.name).flatMap { $0.isEmpty ? nil : $0 } ?? String(localized: "无", comment: "没有跳板机"))
         }
-    }
 
-    /// 端点行重设计为「点击即复制」：用户名 / 主机各为可点段（分别复制 user / IP），
-    /// 尾部图标复制完整 `user@host:port`；复制后图标短暂变「✓ 已复制」。
-    private var endpointLine: some View {
-        HStack(spacing: 0) {
-            // `user@host:port` 是一个地址，几段拼起来也要按原样从左往右排；从右到左的界面语言下
-            // 只有它和复制图标的相对位置跟着镜像。
-            HStack(spacing: 0) {
-                EndpointCopyChip(text: profile.username, emphasized: false) {
-                    copy(profile.username, field: "user")
-                }
-                Text("@")
-                    .font(.system(size: 12, design: .monospaced))
-                    .foregroundStyle(UD.text3)
-                EndpointCopyChip(text: profile.host, emphasized: true) {
-                    copy(profile.host, field: "host")
-                }
-                // U+200E 开头：只有冒号和数字、没有字母的一段，从右到左的界面语言下会排成「22:」。
-                Text(verbatim: "\u{200E}:\(String(profile.port))")
-                    .font(.system(size: 12, design: .monospaced))
-                    .foregroundStyle(UD.text3)
-                    .lineLimit(1)
-                    .fixedSize()   // 地址长时截的是用户名 / 主机两段，端口不折行
-            }
-            .environment(\.layoutDirection, .leftToRight)
-            Spacer(minLength: 6)
-            copyAllControl
+        let top = UDDialogStack.group([header, endpoint, DetailMeta.grid([portCell, second, last, jump])], spacing: 6)
+        top.setCustomSpacing(20, after: endpoint)
+        for view in [top, actions] as [NSView] {
+            view.translatesAutoresizingMaskIntoConstraints = false
+            addSubview(view)
+            NSLayoutConstraint.activate([view.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 20),
+                                         view.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -20)])
         }
-        .animation(.easeInOut(duration: 0.15), value: copiedField != nil)
+        NSLayoutConstraint.activate([
+            top.topAnchor.constraint(equalTo: topAnchor, constant: 22), actions.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -16),
+            actions.topAnchor.constraint(greaterThanOrEqualTo: top.bottomAnchor, constant: 16),
+        ])
     }
 
-    /// 尾部复制控件：默认是复制图标，复制后 1.4s 内显示「✓ 已复制」。点击复制完整端点。
-    private var copyAllControl: some View {
-        Button { copy(fullEndpoint, field: "all") } label: {
-            Group {
-                if copiedField != nil {
-                    HStack(spacing: 3) {
-                        Image(systemName: "checkmark")
-                        Text("已拷贝")
-                    }
-                    .font(.system(size: 10.5, weight: .medium))
-                    .foregroundStyle(UD.success)
-                } else {
-                    Image(systemName: "doc.on.doc")
-                        .font(.system(size: 11))
-                        .foregroundStyle(UD.text3)
-                }
-            }
-            .contentShape(Rectangle())
+    /// 按键由 `WelcomeModel.handleKey` 接，这里只写提示。
+    private static func actions(filesOnly: Bool, perform: @escaping (WelcomeModel.HostAction) -> Void) -> NSView {
+        if filesOnly {
+            return DetailButton.stack([
+                DetailButton(String(localized: "在 SFTP 中打开"), hint: "↵", fill: NSColor(UD.accent)) { perform(.openSFTP) },
+                terminalDisabled(),
+            ])
         }
-        .buttonStyle(.udPlain)
-        .udHelp(String(localized: "拷贝 \(fullEndpoint)"))
+        return DetailButton.stack([
+            DetailButton(String(localized: "在工作区打开"), hint: "↵", fill: NSColor(UD.accent)) { perform(.connect) },
+            DetailButtonPair([DetailButton(String(localized: "在终端中打开"), hint: "⌥↵") { perform(.openTerminalWindow) },
+                              DetailButton(String(localized: "在 SFTP 中打开"), hint: "⌘↵") { perform(.openSFTP) }]),
+            DetailButton(String(localized: "在 Code 中打开"), hint: "⇧↵") { perform(.openCode) },
+        ])
     }
 
-    /// 写剪贴板 + 触发瞬时「已复制」反馈（与 SFTP / 密钥详情的复制实现一致）。
-    private func copy(_ value: String, field: String) {
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(value, forType: .string)
-        copiedField = field
-        copiedToken += 1
-        let token = copiedToken
-        Task { @MainActor in
-            try? await Task.sleep(for: .seconds(1.4))
-            if token == copiedToken { copiedField = nil }
-        }
+    private static func terminalDisabled() -> NSView {
+        let row = UDDialogStack.row([
+            UDSymbolView("lock.fill", size: 11, color: UDNSColor.text3),
+            UDLabel(String(localized: "终端会话已禁用"), style: .note, color: UDNSColor.text3, lines: 1, yieldsWidth: true),
+            UDLabel(String(localized: "仅文件传输"), style: .note, color: UDNSColor.text3, lines: 1),
+        ], spacing: 9)
+        return BorderedBox(row, insets: NSEdgeInsets(top: 0, left: 13, bottom: 0, right: 13), radius: 9).pinned(height: DetailButton.height)
     }
 
-    // MARK: meta grid
-
-    private var metaGrid: some View {
-        LazyVGrid(
-            columns: [
-                GridItem(.flexible(), alignment: .leading),
-                GridItem(.flexible(), alignment: .leading),
-            ],
-            alignment: .leading,
-            spacing: 18
-        ) {
-            metaCell(String(localized: "端口"), "\(profile.port)", mono: true)
-            if profile.sftpOnly {
-                metaCell(String(localized: "协议", comment: "主机详情字段"), String(localized: "仅 SFTP"))
-            } else {
-                metaCell(String(localized: "认证", comment: "主机详情字段：认证方式"), authLabel)
-            }
-            metaCell(String(localized: "上次连接"), UTermFormat.relative(profile.lastConnectedAt))
-            metaCell(String(localized: "跳板机"), jumpLabel)
-        }
+    private static func copiedMark() -> NSView {
+        UDDialogStack.row([UDSymbolView("checkmark", size: 10, weight: .medium, color: UDNSColor.success),
+                           UDLabel(String(localized: "已拷贝"), style: .label, color: UDNSColor.success, lines: 1)], spacing: 3).pinned(height: 20)
     }
 
-    private func metaCell(_ label: String, _ value: String, mono: Bool = false) -> some View {
-        DetailMetaCell(label: label, value: value, mono: mono)
-    }
-
-    // MARK: actions
-
-    /// 底部动作区。普通主机：主操作「在工作区打开」（↵）一行，其下并排「在终端中打开」（⌥↵）
-    /// 与「SFTP 浏览文件」（⌘↵），再下一行「在 Code 中打开」（⇧↵）。
-    /// 「仅 SFTP」主机：主操作升为「SFTP 浏览文件」（↵），终端入口降级为带锁的禁用提示。
-    @ViewBuilder
-    private var actionButtons: some View {
-        if profile.sftpOnly {
-            VStack(spacing: 9) {
-                sftpPrimaryButton
-                terminalDisabledPill
-            }
-        } else {
-            VStack(spacing: 9) {
-                openWorkspaceButton
-                // 并排放得下就并排；栏窄或译文长（英文的「Open in Terminal」）放不下时上下叠，不截字。
-                DetailActionPair {
-                    openTerminalButton
-                    browseSFTPButton
-                }
-                openCodeButton
-            }
-        }
-    }
-
-    /// 「仅 SFTP」主操作：回车直达 SFTP 浏览。
-    private var sftpPrimaryButton: some View {
-        DetailActionButton(title: "在 SFTP 中打开", systemImage: "folder", shortcutHint: "↵", prominent: true,
-                           action: onBrowseSFTP)
-            .keyboardShortcut(.return, modifiers: [])
-    }
-
-    /// 终端禁用提示：虚线描边 + 锁图标，非交互。对齐设计稿「终端会话已禁用 · 仅文件传输」。
-    private var terminalDisabledPill: some View {
-        HStack(spacing: 9) {
-            Image(systemName: "lock.fill")
-                .font(.system(size: 11))
-            Text("终端会话已禁用")
-                .font(.system(size: 12))
-                .frame(maxWidth: .infinity, alignment: .leading)
-            Text("仅文件传输")
-                .font(.system(size: 11.5))
-                .foregroundStyle(UD.text3)
-        }
-        .foregroundStyle(UD.text3)
-        .padding(.horizontal, 13)
-        .frame(height: 38)
-        .background {
-            RoundedRectangle(cornerRadius: 9)
-                .fill(UD.fillFaint)
-        }
-        .overlay {
-            RoundedRectangle(cornerRadius: 9)
-                .strokeBorder(UD.border, style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
-        }
-    }
-
-    /// 主操作：回车直达工作区。
-    private var openWorkspaceButton: some View {
-        DetailActionButton(title: "在工作区打开", shortcutHint: "↵", prominent: true, action: onConnect)
-            .keyboardShortcut(.return, modifiers: [])
-    }
-
-    /// 次操作：⌥+回车在终端中打开。
-    private var openTerminalButton: some View {
-        DetailActionButton(title: "在终端中打开", shortcutHint: "⌥↵", action: onOpenTerminal)
-            .keyboardShortcut(.return, modifiers: .option)
-    }
-
-    /// 次操作：⌘+回车进 SFTP 浏览。
-    private var browseSFTPButton: some View {
-        DetailActionButton(title: "在 SFTP 中打开", shortcutHint: "⌘↵", action: onBrowseSFTP)
-            .keyboardShortcut(.return, modifiers: .command)
-    }
-
-    /// 次操作：⇧+回车打开这台主机的 Code 窗口。
-    private var openCodeButton: some View {
-        DetailActionButton(title: "在 Code 中打开", systemImage: CodeTabButton.icon, shortcutHint: "⇧↵", action: onOpenCode)
-            .keyboardShortcut(.return, modifiers: .shift)
-    }
-
-    // MARK: derived
-
-    private var groupLabel: String { profile.groupLabel }
-
-    private var authLabel: String { profile.authMethod.label }
-
-    private var jumpLabel: String {
-        if let jump = profile.jumpHost, !jump.name.isEmpty { return jump.name }
-        return String(localized: "无", comment: "没有跳板机")
+    private static func copyButton(_ text: String, onPress: @escaping () -> Void) -> NSView {
+        let button = UDIconButtonView(systemImage: "doc.on.doc", side: 20, accessibilityName: String(localized: "拷贝 \(text)"), onPress: onPress)
+        button.toolTip = String(localized: "拷贝 \(text)")
+        return button
     }
 }
 
-/// 端点行里的可点复制段（用户名 / 主机）：等宽文本，hover 浅 accent 底，点击复制。
-private struct EndpointCopyChip: View {
-    let text: String
-    /// 主机段更亮（UD.text），用户名段次级（UD.text2）。
-    let emphasized: Bool
-    let onCopy: () -> Void
+/// 点一下拷贝自己的文字，悬停时有浅底。
+private final class CopyChip: HoverRow {
+    var onCopy: ((String) -> Void)?
+    private let label: UDLabel
 
-    @State private var hover = false
+    init(style: UDTextStyle, color: NSColor, radius: CGFloat, truncation: NSLineBreakMode = .byTruncatingMiddle) {
+        label = UDLabel(style: style, color: color, lines: 1, truncation: truncation)
+        label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        super.init("")
+        self.radius = radius
+        label.setAccessibilityElement(false)
+        setContentHuggingPriority(.defaultHigh, for: .horizontal)
+        fill(with: label, insets: NSEdgeInsets(top: 1, left: 3, bottom: 1, right: 3))
+        onPress = { [weak self] in if let self { onCopy?(label.text) } }
+    }
 
-    var body: some View {
-        Button(action: onCopy) {
-            Text(text)
-                .font(.system(size: 12, design: .monospaced))
-                .foregroundStyle(emphasized ? UD.text : UD.text2)
-                .lineLimit(1)
-                .truncationMode(.middle)
-                .padding(.horizontal, 3)
-                .padding(.vertical, 1)
-                .background {
-                    RoundedRectangle(cornerRadius: 4, style: .continuous)
-                        .fill(hover ? UD.accentTint : .clear)
-                }
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.udPlain)
-        .onHover { hover = $0 }
-        .help("点击拷贝：\(text)")
+    func show(_ text: String) {
+        label.text = text
+        toolTip = String(localized: "点击拷贝：\(text)")
+        setAccessibilityLabel(text)
+        setAccessibilityHelp(toolTip)
     }
 }
 
-/// 详情头的主机名：点击复制。悬停叠中性灰底（悬停一律用灰，不用强调色）。
-private struct NameCopyButton: View {
-    let name: String
-    let onCopy: () -> Void
+/// 「已拷贝」亮 1.4 秒；连着点时从最后一次算起。
+@MainActor @Observable
+final class CopyFeedback {
+    private(set) var isShown = false
+    @ObservationIgnored private var reset: Task<Void, Never>?
 
-    @State private var hover = false
-
-    var body: some View {
-        Button(action: onCopy) {
-            Text(name)
-                .font(.system(size: 17, weight: .medium))
-                .foregroundStyle(UD.text)
-                .lineLimit(1)
-                .truncationMode(.tail)
-                .padding(.horizontal, 4)
-                .padding(.vertical, 1)
-                .background {
-                    RoundedRectangle(cornerRadius: 5, style: .continuous)
-                        .fill(hover ? UD.panelHover : .clear)
-                }
-                .contentShape(Rectangle())
+    func copy(_ text: String) {
+        Pasteboard.copy(text)
+        isShown = true
+        reset?.cancel()
+        reset = Task { [weak self] in
+            guard (try? await Task.sleep(for: .seconds(1.4))) != nil else { return }
+            self?.isShown = false
         }
-        .buttonStyle(.udPlain)
-        .padding(.horizontal, -4)
-        .onHover { hover = $0 }
-        .help("点击拷贝：\(name)")
-    }
-}
-
-/// 「仅 SFTP」强调徽标 —— 标记仅允许文件传输（无终端会话）的主机。
-/// 对齐设计稿 `variant-a.jsx · SftpOnlyBadge`：浅 accent 底 + accent 字。
-struct SftpOnlyBadge: View {
-    var body: some View {
-        HStack(spacing: 4) {
-            Image(systemName: "folder")
-                .font(.system(size: 9, weight: .medium))
-            Text("仅 SFTP")
-                .font(.system(size: 11, weight: .medium))
-                .tracking(0.2)
-        }
-        .foregroundStyle(UD.accentInk)
-        .padding(.horizontal, 9)
-        .padding(.vertical, 3)
-        .background {
-            RoundedRectangle(cornerRadius: 5)
-                .fill(UD.accentSoft)
-        }
-        .fixedSize()
     }
 }

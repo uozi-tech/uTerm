@@ -30,8 +30,7 @@ final class AgentTranscriptMetalSurroundingsTests: XCTestCase {
 
     private func mount(_ transcript: AgentTranscriptModel) async throws -> (NSWindow, AgentTranscriptMetalView, NSScrollView) {
         let rect = NSRect(x: 0, y: 0, width: 760, height: 620)
-        let host = NSHostingView(rootView: AgentTranscriptPane(transcript: transcript, metadata: nil, canResume: false,
-                                                               onResume: {}))
+        let host = NSHostingView(rootView: TranscriptPaneForTests(transcript: transcript))
         host.frame = rect
         let window = ProbeWindow.make(contentRect: rect, contentView: host, placement: .transparentOnScreen)
         // 等到文档挂上、排好、画出第一帧（不是等固定时间：进程里第一次挂 Metal 文档要 750–870ms，之后 20–40ms，

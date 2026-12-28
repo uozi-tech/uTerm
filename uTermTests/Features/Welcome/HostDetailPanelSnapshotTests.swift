@@ -50,7 +50,7 @@ final class HostDetailPanelSnapshotTests: XCTestCase {
     func testRenderHostDetailPanel() async throws {
         let dir = try directory()
         let config = ModelConfiguration(isStoredInMemoryOnly: true, cloudKitDatabase: .none)
-        let container = try ModelContainer(for: ServerProfile.self, configurations: config)
+        let container = try ModelContainer(for: Schema(ModelRegistry.types), configurations: config)
         let context = ModelContext(container)
 
         // 「上次连接」留空（显示「从未」）：相对时间会随运行时刻变，前后两次截图就比不了。
@@ -68,12 +68,11 @@ final class HostDetailPanelSnapshotTests: XCTestCase {
         filesOnly.sftpOnly = true
         context.insert(filesOnly)
 
+        let model = WelcomeModel(context: context)
         for dark in [false, true] {
             for (name, profile) in [("host-detail", normal), ("host-detail-sftp-only", filesOnly)] {
                 try await shoot(name, size: NSSize(width: 320, height: 420), dark: dark, into: dir) {
-                    HostDetailPanel(profile: profile, groupColor: UD.accent,
-                                    onConnect: {}, onOpenTerminal: {}, onBrowseSFTP: {}, onOpenCode: {})
-                        .background(UD.panel)
+                    AppKitHost { HostDetailPanel(profile: profile, model: model) }.background(UD.panel)
                 }
             }
         }

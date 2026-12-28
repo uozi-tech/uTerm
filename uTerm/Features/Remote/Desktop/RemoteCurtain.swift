@@ -4,7 +4,6 @@ import Carbon.HIToolbox
 import CoreGraphics
 import Foundation
 import os
-import SwiftUI
 
 /// 帘幕模式：手机或另一台 Mac 远程控制这台 Mac 时，在物理屏上铺一层全屏暗色遮罩（「×× 正在远程控制这台 Mac · 点击屏幕或按任意键以解锁」），
 /// 并暂停本机物理键鼠与本机扬声器，使走到 Mac 跟前的人既看不到桌面、也不会打断远端操作。
@@ -349,13 +348,13 @@ final class RemoteCurtain {
             if var existing = panels[displayID] {
                 panel = existing.panel
                 if existing.controllerName != controllerName || panel.contentView == nil {
-                    panel.contentView = NSHostingView(rootView: RemoteCurtainOverlayView(controllerName: controllerName))
+                    panel.contentView = RemoteCurtainOverlayView(controllerName: controllerName)
                     existing.controllerName = controllerName
                     panels[displayID] = existing
                 }
             } else {
                 let created = Self.makePanel(frame: screen.frame)
-                created.contentView = NSHostingView(rootView: RemoteCurtainOverlayView(controllerName: controllerName))
+                created.contentView = RemoteCurtainOverlayView(controllerName: controllerName)
                 panel = created
                 panels[displayID] = PanelEntry(panel: created, controllerName: controllerName)
             }
@@ -623,63 +622,67 @@ final class RemoteCurtain {
 }
 
 /// 物理屏幕帘 UI：深色隐私遮罩 + 居中锁图标与状态提示（参考 ChatGPT Computer Use 锁屏幕帘）。
-private struct RemoteCurtainOverlayView: View {
-    let controllerName: String?
-
-    private var titleText: String {
-        if let controllerName, !controllerName.isEmpty {
-            return String(localized: "\(controllerName) 正在远程控制这台 Mac")
+private final class RemoteCurtainOverlayView: NSView {
+    init(controllerName: String?) {
+        super.init(frame: .zero)
+        func label(_ text: String, size: CGFloat, weight: NSFont.Weight, alpha: CGFloat) -> NSTextField {
+            let label = NSTextField(wrappingLabelWithString: text)
+            label.font = .systemFont(ofSize: size, weight: weight)
+            label.textColor = .white.withAlphaComponent(alpha)
+            label.alignment = .center
+            label.isSelectable = false
+            return label
         }
-        return String(localized: "uTerm 正在远程控制这台 Mac")
+        func symbol(_ name: String, size: CGFloat, alpha: CGFloat) -> NSImageView {
+            let image = NSImage(systemSymbolName: name, accessibilityDescription: nil)?.withSymbolConfiguration(.init(pointSize: size, weight: .medium))
+            let view = NSImageView(image: image ?? NSImage())
+            view.contentTintColor = .white.withAlphaComponent(alpha)
+            return view
+        }
+        func capsule(_ content: NSView, radius: CGFloat, fill: CGFloat, stroke: CGFloat) -> NSView {
+            let box = NSView()
+            box.wantsLayer = true
+            box.layer?.backgroundColor = NSColor.white.withAlphaComponent(fill).cgColor
+            box.layer?.borderColor = NSColor.white.withAlphaComponent(stroke).cgColor
+            box.layer?.borderWidth = 1
+            box.layer?.cornerRadius = radius
+            content.translatesAutoresizingMaskIntoConstraints = false
+            box.addSubview(content)
+            NSLayoutConstraint.activate([content.centerXAnchor.constraint(equalTo: box.centerXAnchor), content.centerYAnchor.constraint(equalTo: box.centerYAnchor)])
+            return box
+        }
+        let title = if let controllerName, !controllerName.isEmpty {
+            String(localized: "\(controllerName) 正在远程控制这台 Mac")
+        } else {
+            String(localized: "uTerm 正在远程控制这台 Mac")
+        }
+        let lock = capsule(symbol("lock.fill", size: 26, alpha: 0.92), radius: 34, fill: 0.08, stroke: 0.14).pinned(width: 68, height: 68)
+        let hint = NSStackView(views: [symbol("hand.tap.fill", size: 13, alpha: 0.88), label(String(localized: "点击屏幕或按任意键以解锁"), size: 14, weight: .medium, alpha: 0.88)])
+        hint.spacing = 8
+        let pill = capsule(hint, radius: 19, fill: 0.10, stroke: 0.18).pinned(height: 38)
+        pill.widthAnchor.constraint(equalTo: hint.widthAnchor, constant: 40).isActive = true
+        let texts = NSStackView(views: [label(title, size: 22, weight: .semibold, alpha: 0.95), label(String(localized: "画面已隐藏以保护隐私"), size: 14, weight: .regular, alpha: 0.6)])
+        texts.orientation = .vertical
+        texts.spacing = 8
+        let stack = NSStackView(views: [lock, texts, pill])
+        stack.orientation = .vertical
+        stack.spacing = 24
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(stack)
+        NSLayoutConstraint.activate([stack.centerXAnchor.constraint(equalTo: centerXAnchor), stack.centerYAnchor.constraint(equalTo: centerYAnchor),
+                                     stack.widthAnchor.constraint(lessThanOrEqualTo: widthAnchor, constant: -80)])
     }
 
-    var body: some View {
-        ZStack {
-            Color(red: 0.05, green: 0.055, blue: 0.065)
-            RadialGradient(
-                colors: [Color.white.opacity(0.06), Color.clear],
-                center: .center,
-                startRadius: 20,
-                endRadius: 420
-            )
-            VStack(spacing: 20) {
-                ZStack {
-                    Circle()
-                        .fill(Color.white.opacity(0.08))
-                        .frame(width: 68, height: 68)
-                    Circle()
-                        .strokeBorder(Color.white.opacity(0.14), lineWidth: 1)
-                        .frame(width: 68, height: 68)
-                    Image(systemName: "lock.fill")
-                        .font(.system(size: 26, weight: .medium))
-                        .foregroundStyle(Color.white.opacity(0.92))
-                }
-                VStack(spacing: 8) {
-                    Text(titleText)
-                        .font(.system(size: 22, weight: .semibold))
-                        .foregroundStyle(Color.white.opacity(0.95))
-                    Text(String(localized: "画面已隐藏以保护隐私"))
-                        .font(.system(size: 14, weight: .regular))
-                        .foregroundStyle(Color.white.opacity(0.55))
-                }
-                HStack(spacing: 8) {
-                    Image(systemName: "hand.tap.fill")
-                        .font(.system(size: 13, weight: .medium))
-                    Text(String(localized: "点击屏幕或按任意键以解锁"))
-                        .font(.system(size: 14, weight: .medium))
-                }
-                .foregroundStyle(Color.white.opacity(0.88))
-                .padding(.horizontal, 20)
-                .padding(.vertical, 10)
-                .background(
-                    Capsule()
-                        .fill(Color.white.opacity(0.10))
-                        .overlay(Capsule().strokeBorder(Color.white.opacity(0.18), lineWidth: 1))
-                )
-                .padding(.top, 6)
-            }
-            .padding(40)
-        }
-        .ignoresSafeArea()
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override var isOpaque: Bool { true }
+
+    override func draw(_ dirtyRect: NSRect) {
+        NSColor(srgbRed: 0.05, green: 0.055, blue: 0.065, alpha: 1).setFill()
+        bounds.fill()
+        let center = NSPoint(x: bounds.midX, y: bounds.midY)
+        NSGradient(starting: .white.withAlphaComponent(0.06), ending: .white.withAlphaComponent(0))?
+            .draw(fromCenter: center, radius: 20, toCenter: center, radius: 420, options: .drawsBeforeStartingLocation)
     }
 }

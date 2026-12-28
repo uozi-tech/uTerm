@@ -138,10 +138,8 @@ final class ParallelOutputViewTests: XCTestCase {
     func testFinishedParallelRunLeavesTheMainThreadIdle() {
         func idleCPU(finished: Bool) -> Double {
             let start = Date().addingTimeInterval(-90)
-            let bar = ParallelBroadcastBar(text: "uptime", isIntent: false, mode: .shell, total: 6, doneCount: 6,
-                                           okCount: 6, failedCount: 0, startedAt: start,
-                                           finishedAt: finished ? start.addingTimeInterval(80) : nil)
-            let host = NSHostingView(rootView: bar)
+            let host = ElapsedLabel()
+            host.show(from: start, to: finished ? start.addingTimeInterval(80) : nil)
             host.frame = NSRect(x: 0, y: 0, width: 900, height: 90)
             let window = ProbeWindow.make(contentRect: host.frame, styleMask: [.titled], contentView: host,
                                           key: false, placement: .transparentOnScreen)

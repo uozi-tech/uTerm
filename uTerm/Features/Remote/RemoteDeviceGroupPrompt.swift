@@ -1,5 +1,4 @@
 import AppKit
-import SwiftUI
 import UDesignKit
 
 /// 别的设备想加入你的设备组时单独弹的面板（组员一侧）：输入它屏幕上的 6 位数，或「拒绝」。
@@ -11,7 +10,7 @@ import UDesignKit
 @MainActor
 final class RemoteDeviceGroupPrompt {
     private let service: RemoteDeviceGroupService
-    private var panel: NSPanel?
+    private var panel: FloatingPromptPanel?
     /// 面板此刻问的是哪台设备。换了就重开。
     private var shown: UUID?
 
@@ -39,149 +38,63 @@ final class RemoteDeviceGroupPrompt {
             close()
             return
         }
-        if shown == request.id {
-            resize()
-            return
-        }
+        guard shown != request.id else { return }
         close()
         shown = request.id
-        let hosting = NSHostingView(rootView: RemoteDeviceGroupPromptView(service: service, candidateID: request.id) { [weak self] in
-            self?.refocus()
-        })
-        hosting.frame.size = hosting.fittingSize
-        let panel = NSPanel(contentRect: NSRect(origin: .zero, size: hosting.fittingSize),
-                            styleMask: [.titled, .fullSizeContentView, .nonactivatingPanel],
-                            backing: .buffered, defer: false)
-        panel.titleVisibility = .hidden
-        panel.titlebarAppearsTransparent = true
-        panel.isMovableByWindowBackground = true
-        panel.level = .floating
-        panel.hidesOnDeactivate = false
-        panel.isReleasedWhenClosed = false
-        panel.contentView = hosting
-        panel.center()
-        // 弹出即成为 key 窗口，输码格子直接收键、第一位高亮（同配对审批面板）。`makeKey` 不激活 App。
-        panel.orderFrontRegardless()
-        panel.makeKey()
-        self.panel = panel
-    }
-
-    /// 状态变了（输入框 ↔「正在核对」）内容高度跟着变：面板按新的高度改，顶边不动。
-    private func resize() {
-        guard let panel, let hosting = panel.contentView as? NSHostingView<RemoteDeviceGroupPromptView> else { return }
-        let size = hosting.fittingSize
-        guard size != panel.frame.size else { return }
-        var frame = panel.frame
-        frame.origin.y += frame.height - size.height
-        frame.size = size
-        panel.setFrame(frame, display: true)
-    }
-
-    /// 系统验证框（另一个进程的窗口）关掉之后，key 窗口不一定回到这个面板（App 不在前台时回到原来那个 App）：
-    /// 把面板重新设成 key，输码格子是它的第一响应者，接着打字就能重输。面板不激活 App，`makeKey` 也不激活。
-    private func refocus() {
-        guard let panel, panel.isVisible else { return }
-        panel.makeKey()
+        panel = FloatingPromptPanel(RemoteDeviceGroupPage(service: service, request: request) { [weak self] in self?.panel?.refocus() })
     }
 
     private func close() {
-        panel?.orderOut(nil)
+        panel?.close()
         panel = nil
         shown = nil
     }
 }
 
-struct RemoteDeviceGroupPromptView: View {
-    let service: RemoteDeviceGroupService
-    let candidateID: UUID
-    /// 验证本人之后让面板重新拿到键盘（`RemoteDeviceGroupPrompt.refocus`）。
-    var refocus: () -> Void = {}
-
-    @State private var text = ""
-    @State private var shakes = 0
+final class RemoteDeviceGroupPage: RemoteCodePage {
+    private let service: RemoteDeviceGroupService
+    private let candidateID: UUID
+    private let refocus: () -> Void
     /// 在验证本人 / 核对：这期间再输满、按回车都不再提交。
-    @State private var submitting = false
-    /// 输满后等一下再提交；面板关掉时取消。
-    @State private var submitTask: Task<Void, Never>?
+    private var isSubmitting = false
+    private var shownStatus: RemoteDeviceGroup.JoinRequest.Status?
 
-    private var request: RemoteDeviceGroup.JoinRequest? {
-        service.pendingRequest.flatMap { $0.id == candidateID ? $0 : nil }
+    /// - Parameter refocus: 验证本人之后让面板重新拿到键盘。
+    init(service: RemoteDeviceGroupService, request: RemoteDeviceGroup.JoinRequest, refocus: @escaping () -> Void = {}) {
+        self.service = service
+        self.refocus = refocus
+        candidateID = request.id
+        let waiting = UDIndeterminateBarView(), button = SlotView()
+        super.init(symbol: settingsDeviceSymbol(for: request.candidate), length: RemoteGroupJoinCrypto.codeLength,
+                   below: [waiting, Self.buttons([button])])
+        button.setHuggingPriority(.required, for: .horizontal)
+        observe({ [weak self] in self?.request }, apply: { [weak self] request in
+            guard let self, let request else { return }
+            let status = request.status, acceptsCode = RemoteDeviceGroupCopy.acceptsCode(status)
+            show(status == .verifying ? RemoteDeviceGroupCopy.verifyingTitle : RemoteDeviceGroupCopy.requestTitle(request.candidate),
+                 RemoteDeviceGroupCopy.requestDetail(request), isWarning: RemoteDeviceGroupCopy.isWarning(status))
+            code.isHidden = !acceptsCode
+            waiting.isHidden = status != .verifying
+            button.show(acceptsCode
+                ? UDButtonView(String(localized: "拒绝", comment: "拒绝加入设备组的请求"), style: .secondary) { service.reject(request) }
+                : UDButtonView(String(localized: "关闭", comment: "关闭弹窗"), style: .secondary) { service.hidePrompt(request) })
+            guard status != shownStatus else { return }
+            shownStatus = status
+            code.clear()
+            if case .wrongCode = status { markWrong() }
+        })
     }
 
-    var body: some View {
-        if let request {
-            content(request)
-                .padding(20)
-                .frame(width: 400)
-                .background(UD.panel)
-                .onDisappear { submitTask?.cancel() }
-        }
-    }
-
-    private func content(_ request: RemoteDeviceGroup.JoinRequest) -> some View {
-        let acceptsCode = RemoteDeviceGroupCopy.acceptsCode(request.status)
-        return VStack(alignment: .leading, spacing: 14) {
-            HStack(alignment: .top, spacing: 10) {
-                Image(systemName: settingsDeviceSymbol(for: request.candidate))
-                    .font(.system(size: 22))
-                    .foregroundStyle(UD.accentInk)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(request.status == .verifying ? RemoteDeviceGroupCopy.verifyingTitle
-                                                      : RemoteDeviceGroupCopy.requestTitle(request.candidate))
-                        .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(UD.text)
-                        .fixedSize(horizontal: false, vertical: true)
-                    Text(RemoteDeviceGroupCopy.requestDetail(request))
-                        .font(.system(size: 12))
-                        .foregroundStyle(RemoteDeviceGroupCopy.isWarning(request.status) ? UD.danger : UD.text2)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            }
-            if acceptsCode {
-                // 输满六位自动核对，不用再点按钮。上一个数没对上时描红，开始输新数就不红了。
-                UCodeField(code: $text, length: RemoteGroupJoinCrypto.codeLength,
-                           isError: isWrong(request.status) && text.isEmpty, shakes: shakes) { _ in
-                    // 让最后一位显示出来再核对。
-                    submitTask?.cancel()
-                    submitTask = Task {
-                        try? await Task.sleep(for: .milliseconds(180))
-                        guard !Task.isCancelled else { return }
-                        submit(request)
-                    }
-                }
-            } else if request.status == .verifying {
-                ProgressView().controlSize(.small).frame(maxWidth: .infinity)
-            }
-            HStack {
-                Spacer()
-                if acceptsCode {
-                    UDButton(title: String(localized: "拒绝", comment: "拒绝加入设备组的请求"), style: .secondary) { service.reject(request) }
-                } else {
-                    UDButton(title: String(localized: "关闭", comment: "关闭弹窗"), style: .secondary) { service.hidePrompt(request) }
-                }
-            }
-        }
-        // 输错后要输新数：清掉上一次的，晃一下。
-        .onChange(of: request.status) { _, status in
-            text = ""
-            if isWrong(status) { shakes += 1 }
-        }
-    }
-
-    private func isWrong(_ status: RemoteDeviceGroup.JoinRequest.Status) -> Bool {
-        if case .wrongCode = status { return true }
-        return false
-    }
+    private var request: RemoteDeviceGroup.JoinRequest? { service.pendingRequest.flatMap { $0.id == candidateID ? $0 : nil } }
 
     /// 先验证本人（`service.submit` 里），再核对。发出去了、验证没过都清掉输入：没过时面板留着，重输即再验一次。
-    private func submit(_ request: RemoteDeviceGroup.JoinRequest) {
-        guard !submitting, RemoteGroupJoinCrypto.normalizedCode(text) != nil else { return }
-        let code = text
-        submitting = true
+    override func check(_ value: String) {
+        guard let request, !isSubmitting, RemoteGroupJoinCrypto.normalizedCode(value) != nil else { return }
+        isSubmitting = true
         Task {
-            _ = await service.submit(code, for: request)
-            submitting = false
-            if text == code { text = "" }
+            _ = await service.submit(value, for: request)
+            isSubmitting = false
+            if code.code == value { code.clear() }
             refocus()
         }
     }

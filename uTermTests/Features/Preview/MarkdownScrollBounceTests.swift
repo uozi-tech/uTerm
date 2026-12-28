@@ -22,7 +22,8 @@ final class MarkdownScrollBounceTests: XCTestCase {
         try await settle()
         for _ in 0..<50 {
             host.layoutSubtreeIfNeeded()
-            if let scroll = scrollViews(in: host).first, scroll.verticalScrollElasticity == .none { return scroll }
+            if let scroll = scrollViews(in: host).first, scroll.verticalScrollElasticity == .none,
+               (scroll.documentView?.frame.height ?? 0) > size.height { return scroll }
             try await Task.sleep(for: .milliseconds(20))
         }
         return try XCTUnwrap(scrollViews(in: host).first, "要有滚动视图")
@@ -53,7 +54,7 @@ final class MarkdownScrollBounceTests: XCTestCase {
             path: path, size: 0, modifiedAt: Date())
         let transcript = AgentTranscriptModel(file: file, pager: ClaudeTranscriptPager(provider: sftp, path: path))
         await transcript.loadEarlier()
-        let scroll = try await outerScroll(AgentTranscriptPane(transcript: transcript, metadata: nil, canResume: false, onResume: {}))
+        let scroll = try await outerScroll(TranscriptPaneForTests(transcript: transcript))
         XCTAssertGreaterThan(scroll.documentView?.frame.height ?? 0, size.height, "内容比视口高")
         XCTAssertEqual(scroll.verticalScrollElasticity, .none)
         XCTAssertEqual(scroll.horizontalScrollElasticity, .none)

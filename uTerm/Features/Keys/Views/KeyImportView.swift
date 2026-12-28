@@ -1,191 +1,142 @@
-import UAppKitBridge
-import UDesignKit
-import SwiftUI
 import AppKit
-import UniformTypeIdentifiers
+import UDesignKit
 
-/// 导入密钥面板（与 `KeyGeneratorView` 同处右详情区）。私钥正文可以直接粘贴，
+/// 导入密钥面板（与 `KeyGeneratorPage` 同处右详情区）。私钥正文可以直接粘贴，
 /// 也可以「从文件读取…」或把文件拖进编辑框——三条路最后都落到同一个编辑框里，
 /// 用户导入前能看到、能改。加密私钥会露出口令框。
 ///
 /// 解析、查重、写钥匙串都在两端共用的 `KeyImport` 里，成功后经 `onCreate` 交回
 /// 未插入的 `SSHKey` 由窗口落库。
-struct KeyImportView: View {
-    /// 已有密钥，用来拦重复导入（按指纹）。
-    let existingKeys: [SSHKey]
-    let onCancel: () -> Void
-    let onCreate: (SSHKey) -> Void
+final class KeyImportPage: SettingsSectionView {
+    @MainActor @Observable
+    fileprivate final class State {
+        var name = ""
+        var keyText = ""
+        var passphrase = ""
+        /// 解析器明确要求口令时置位（`looksEncrypted` 判不出的格式兜底）。
+        var passphraseRequested = false
+        var importing = false
+        var problem: String?
 
-    @State private var name = ""
-    @State private var keyText = ""
-    @State private var passphrase = ""
-    /// 解析器明确要求口令时置位（`looksEncrypted` 判不出的格式兜底）。
-    @State private var passphraseRequested = false
-    @State private var importing = false
-    @State private var errorText: String?
-    @State private var dropTargeted = false
-    /// 解析中的任务：点「取消」、面板被换掉时取消它（同 iOS 的 `KeyImportSheet`）。
-    @State private var task: Task<Void, Never>?
+        var normalizedText: String { KeyPasteText.normalize(keyText) }
 
-    private var normalizedText: String { KeyPasteText.normalize(keyText) }
-
-    private var showsPassphrase: Bool {
-        passphraseRequested || KeyPasteText.looksEncrypted(normalizedText)
-    }
-
-    private var canImport: Bool { !normalizedText.isEmpty && !importing }
-
-    var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 22) {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("导入密钥").font(.system(size: 17, weight: .medium)).foregroundStyle(UD.text)
-                    Text("粘贴私钥内容，或从文件读取。私钥保存在钥匙串，开启 iCloud 钥匙串后会同步到你的其他设备。")
-                        .font(.system(size: 12)).foregroundStyle(UD.text3)
-                }
-
-                DarkFormSection(title: String(localized: "基础", comment: "表单分组：基础信息")) {
-                    DarkFormField(label: String(localized: "名称"), hint: String(localized: "留空则用文件名或 imported-key")) {
-                        UDTextField(placeholder: String(localized: "例如：prod-deploy"), text: $name)
-                    }
-                }
-
-                DarkFormSection(title: String(localized: "私钥")) {
-                    keyEditor
-                    HStack(spacing: 6) {
-                        Text("支持 OpenSSH / PEM / PKCS#8，也可把文件拖进上面的框")
-                            .font(.system(size: 11)).foregroundStyle(UD.text4)
-                        Spacer(minLength: 8)
-                        UDButton(title: String(localized: "粘贴"), style: .ghost, systemImage: "doc.on.clipboard",
-                                 height: 26, action: pasteFromClipboard)
-                        UDButton(title: String(localized: "从文件读取…"), style: .ghost, systemImage: "folder",
-                                 height: 26, action: chooseFile)
-                    }
-                    if showsPassphrase {
-                        DarkFormField(label: String(localized: "口令", comment: "私钥口令"), hint: String(localized: "此私钥已加密")) {
-                            UDTextField(placeholder: String(localized: "私钥口令（不是主机登录密码）"), text: $passphrase,
-                                        isSecure: true, revealable: true)
-                        }
-                    }
-                }
-
-                if let errorText {
-                    Text(errorText)
-                        .font(.system(size: 11.5)).foregroundStyle(UD.danger)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .textSelection(.enabled)
-                }
-
-                HStack(spacing: 10) {
-                    Spacer()
-                    UDButton(title: String(localized: "取消"), style: .secondary, action: cancel)
-                    UDButton(title: importing ? String(localized: "导入中…") : String(localized: "导入密钥"), isLoading: importing, action: runImport)
-                        .disabled(!canImport)
-                }
-            }
-            .padding(.horizontal, 28).padding(.vertical, 24)
-        }
-        .onChange(of: keyText) { _, _ in
-            errorText = nil
+        /// 换了正文：上一次的报错和口令要求作废。
+        func setKeyText(_ text: String) {
+            guard text != keyText else { return }
+            keyText = text
+            problem = nil
             passphraseRequested = false
         }
-        .onDisappear { task?.cancel() }
     }
 
-    private func cancel() {
-        task?.cancel()
-        onCancel()
-    }
+    private let state = State()
+    private let existingKeys: () -> [SSHKey]
+    private let onCreate: (SSHKey) -> Void
+    /// 解析中的任务：点「取消」、面板被换掉时取消它（同 iOS 的 `KeyImportSheet`）。
+    nonisolated(unsafe) private var task: Task<Void, Never>?
 
-    // MARK: - 编辑框
-
-    private var keyEditor: some View {
-        ZStack(alignment: .topLeading) {
-            // 占位用 .opacity 切显隐而非 `if` 增删（同 QuickCommandForm：避免 ZStack 内 TextEditor 占位残影）。
-            Text("-----BEGIN OPENSSH PRIVATE KEY-----\n在此粘贴私钥内容…\n-----END OPENSSH PRIVATE KEY-----")
-                .font(.system(size: 12, design: .monospaced))
-                .foregroundStyle(UD.text4)
-                .padding(EdgeInsets(top: 10, leading: 13, bottom: 10, trailing: 12))
-                .allowsHitTesting(false)
-                .accessibilityHidden(true)
-                .opacity(keyText.isEmpty ? 1 : 0)
-            PlainTextEditor(text: $keyText, font: .monospacedSystemFont(ofSize: 12, weight: .regular), textColor: UD.text,
-                            accessibilityName: String(localized: "私钥内容"))
-                .padding(EdgeInsets(top: 8, leading: 9, bottom: 8, trailing: 8))
-        }
-        .frame(minHeight: 200, maxHeight: 300)
-        .background { RoundedRectangle(cornerRadius: 8, style: .continuous).fill(UD.inputBg) }
-        .overlay {
-            if dropTargeted {
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .strokeBorder(UD.accentLine, lineWidth: 2)
+    /// - Parameter existingKeys: 已有密钥，用来拦重复导入（按指纹）。
+    init(existingKeys: @escaping () -> [SSHKey], onCancel: @escaping () -> Void, onCreate: @escaping (SSHKey) -> Void) {
+        self.existingKeys = existingKeys
+        self.onCreate = onCreate
+        super.init()
+        let state = self.state
+        let name = UDTextFieldView(placeholder: String(localized: "例如：prod-deploy")) { state.name = $0 }
+        let editor = UDTextAreaView(placeholder: String(localized: "-----BEGIN OPENSSH PRIVATE KEY-----\n在此粘贴私钥内容…\n-----END OPENSSH PRIVATE KEY-----"),
+                                    monospaced: true, minHeight: 200, maxHeight: 300) { state.setKeyText($0) }
+        editor.setAccessibilityLabel(String(localized: "私钥内容"))
+        let drop = FileDropView(editor)
+        drop.onDrop = { [weak self] urls in if let url = urls.first { self?.load(url) } }
+        let passphrase = UDTextFieldView(placeholder: String(localized: "私钥口令（不是主机登录密码）"), isSecure: true, revealable: true) { state.passphrase = $0 }
+        let passphraseRow = FormParts.field(String(localized: "口令", comment: "私钥口令"), hint: String(localized: "此私钥已加密"), passphrase)
+        let paste = UDButtonView(String(localized: "粘贴"), style: .ghost, systemImage: "doc.on.clipboard", height: 26) {
+            if let text = NSPasteboard.general.string(forType: .string), !text.isEmpty {
+                state.setKeyText(text)
+            } else {
+                state.problem = String(localized: "剪贴板里没有文本")
             }
         }
-        .appKitDrop(of: [.fileURL], isTargeted: $dropTargeted) { providers in
-            guard let provider = providers.first else { return false }
-            _ = provider.loadObject(ofClass: URL.self) { url, _ in
-                guard let url else { return }
-                Task { @MainActor in load(fileAt: url) }
-            }
-            return true
+        let choose = UDButtonView(String(localized: "从文件读取…"), style: .ghost, systemImage: "folder", height: 26) { [weak self] in self?.chooseFile() }
+        let formats = UDLabel(String(localized: "支持 OpenSSH / PEM / PKCS#8，也可把文件拖进上面的框"), style: .label, color: UDNSColor.text3, yieldsWidth: true)
+        let problem = FormParts.problem()
+        let cancel = UDButtonView(String(localized: "取消"), style: .secondary) { [weak self] in
+            self?.task?.cancel()
+            onCancel()
+        }
+        let run = UDButtonView("") { [weak self] in self?.runImport() }
+
+        fill(with: FormParts.page([
+            FormParts.header(String(localized: "导入密钥"),
+                             String(localized: "粘贴私钥内容，或从文件读取。私钥保存在钥匙串，开启 iCloud 钥匙串后会同步到你的其他设备。")),
+            FormParts.section(String(localized: "基础", comment: "表单分组：基础信息"), [
+                FormParts.field(String(localized: "名称"), hint: String(localized: "留空则用文件名或 imported-key"), name),
+            ]),
+            FormParts.section(String(localized: "私钥"), [drop, UDDialogStack.row([formats, paste, choose], spacing: 6), passphraseRow]),
+            problem,
+            UDDialogStack.row([UDDialogStack.spacer(), cancel, run], spacing: 10),
+        ]))
+        observe {
+            name.text = state.name
+            editor.text = state.keyText
+            let text = state.normalizedText
+            passphraseRow.isHidden = !(state.passphraseRequested || KeyPasteText.looksEncrypted(text))
+            FormParts.show(state.problem, in: problem)
+            run.title = state.importing ? String(localized: "导入中…") : String(localized: "导入密钥")
+            run.isLoading = state.importing
+            run.isEnabled = !text.isEmpty && !state.importing
         }
     }
+
+    deinit { task?.cancel() }
 
     // MARK: - 来源
 
-    private func pasteFromClipboard() {
-        guard let text = NSPasteboard.general.string(forType: .string), !text.isEmpty else {
-            errorText = String(localized: "剪贴板里没有文本")
-            return
-        }
-        keyText = text
-    }
-
     private func chooseFile() {
+        guard let window else { return }
         let panel = NSOpenPanel()
         panel.canChooseFiles = true
         panel.canChooseDirectories = false
         panel.allowsMultipleSelection = false
         panel.showsHiddenFiles = true
         panel.message = String(localized: "选择 SSH 私钥文件")
-        guard panel.runModal() == .OK, let url = panel.url else { return }
-        load(fileAt: url)
+        panel.beginSheetModal(for: window) { [weak self] response in
+            if response == .OK, let url = panel.url { self?.load(url) }
+        }
     }
 
-    private func load(fileAt url: URL) {
+    private func load(_ url: URL) {
         do {
-            keyText = try String(contentsOf: url, encoding: .utf8)
-            if name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                name = url.deletingPathExtension().lastPathComponent
+            state.setKeyText(try String(contentsOf: url, encoding: .utf8))
+            if state.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                state.name = url.deletingPathExtension().lastPathComponent
             }
         } catch {
-            errorText = KeyImport.fileReadMessage(fileName: url.lastPathComponent, error: error)
+            state.problem = KeyImport.fileReadMessage(fileName: url.lastPathComponent, error: error)
         }
     }
 
     // MARK: - 导入
 
     private func runImport() {
-        let text = normalizedText
+        let state = self.state, text = state.normalizedText
         guard !text.isEmpty else { return }
-        importing = true
-        errorText = nil
-
-        task = Task {
-            let result = await KeyImport.run(
-                normalizedText: text, name: name, passphrase: passphrase, existingKeys: existingKeys)
-            importing = false
+        state.importing = true
+        state.problem = nil
+        let existing = existingKeys()
+        task = Task { [weak self] in
+            let result = await KeyImport.run(normalizedText: text, name: state.name, passphrase: state.passphrase, existingKeys: existing)
+            state.importing = false
             switch result {
             case .success(let key):
                 // 解析期间点了取消：钥匙串已写入，撤掉，免得留下没有记录的孤儿私钥（同 iOS）。
-                guard !Task.isCancelled else {
+                guard !Task.isCancelled, let self else {
                     KeyStore().delete(keyID: key.id)
                     return
                 }
                 onCreate(key)
             case .failure(let failure):
-                if case .needsPassphrase = failure { passphraseRequested = true }
-                errorText = failure.message
+                if case .needsPassphrase = failure { state.passphraseRequested = true }
+                state.problem = failure.message
             }
         }
     }

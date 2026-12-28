@@ -4,7 +4,7 @@ import SwiftUI
 /// 「打开终端」（配对的 Mac）的落点：配对的 Mac 的终端是终端窗口里的一种标签，不再一台 Mac 一扇窗口。
 ///
 /// 已经有窗口接管着这台 Mac：切到那个窗口里它的标签。否则送进最近活跃的终端窗口；一个终端窗口都没有才由调用方
-/// 新开一个（`OpenWindowAction.openRemoteMac`，`TerminalWindowID` 只能在 Scene 环境里开）。
+/// 新开一个（`AppWindowOpener.openRemoteMac`，`TerminalWindowID` 只能在 Scene 环境里开）。
 @MainActor
 final class RemoteMacTabRouter {
     static let shared = RemoteMacTabRouter()
@@ -50,7 +50,7 @@ final class RemoteMacTabRouter {
     }
 }
 
-extension OpenWindowAction {
+extension AppWindowOpener {
     /// 打开一台配对的 Mac 的终端（没配对的在占位标签里走配对）：送进终端窗口（`RemoteMacTabRouter`），没有就新开一个。
     @MainActor
     func openRemoteMac(_ macID: String) {
@@ -60,43 +60,27 @@ extension OpenWindowAction {
 }
 
 /// 把终端窗口登记进 `RemoteMacTabRouter`：挂上窗口时登记，离开时注销。
-struct RemoteMacTabRouterBinding: NSViewRepresentable {
-    let windowID: UUID
-    let hosts: @MainActor (String) -> Bool
-    let open: @MainActor (String) -> Void
+final class RemoteMacTabRouterProbe: NSView {
+    private let windowID: UUID
+    private let hosts: @MainActor (String) -> Bool
+    private let open: @MainActor (String) -> Void
 
-    func makeNSView(context: Context) -> ProbeView { ProbeView(binding: self) }
-
-    func updateNSView(_ nsView: ProbeView, context: Context) {
-        nsView.binding = self
-        nsView.registerIfNeeded()
+    init(windowID: UUID, hosts: @escaping @MainActor (String) -> Bool, open: @escaping @MainActor (String) -> Void) {
+        self.windowID = windowID
+        self.hosts = hosts
+        self.open = open
+        super.init(frame: .zero)
     }
 
-    final class ProbeView: NSView {
-        var binding: RemoteMacTabRouterBinding
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
 
-        init(binding: RemoteMacTabRouterBinding) {
-            self.binding = binding
-            super.init(frame: .zero)
-        }
-        required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
-
-        override func hitTest(_ point: NSPoint) -> NSView? { nil }
-
-        override func viewDidMoveToWindow() {
-            super.viewDidMoveToWindow()
-            if window == nil {
-                RemoteMacTabRouter.shared.unregister(windowID: binding.windowID)
-            } else {
-                registerIfNeeded()
-            }
-        }
-
-        func registerIfNeeded() {
-            guard let window else { return }
-            let binding = binding
-            RemoteMacTabRouter.shared.register(windowID: binding.windowID, window: window,
-                                               hosts: binding.hosts, open: binding.open)
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if let window {
+            RemoteMacTabRouter.shared.register(windowID: windowID, window: window, hosts: hosts, open: open)
+        } else {
+            RemoteMacTabRouter.shared.unregister(windowID: windowID)
         }
     }
 }

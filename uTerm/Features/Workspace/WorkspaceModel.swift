@@ -199,7 +199,7 @@ final class WorkspaceModel {
     }
 
     /// 把快照恢复到当前实例：替换 tabs、activeTabID、uiState。
-    /// 不替换 fileBrowserModel/assistantModel —— 让 SFTPSidebar/AgentSidebar
+    /// 不替换 fileBrowserModel/assistantModel —— 让 文件树、Agent 面板
     /// 的 .task(id:) 持有的引用始终稳定，避免「窗口实例换了但 view 的 task
     /// 不重启」的卡死。
     ///
@@ -306,7 +306,7 @@ final class WorkspaceModel {
     /// `@ObservationIgnored`：是接线不是状态。
     @ObservationIgnored private(set) var sessionRegistrar: TerminalSessionRegistrar?
 
-    /// 由 `TerminalRegistryBinding`（窗口视图上挂的 ViewModifier）调用。
+    /// 由 `WorkspaceWindowPage`调用。
     ///
     /// 幂等：重复注入同一份凭条只会把现有窗格再 stamp 一遍。之所以要 stamp
     /// **已存在**的窗格，是因为窗口视图的 `.task` 与窗格自己的建连 `.task` 谁先跑
@@ -390,7 +390,7 @@ final class WorkspaceModel {
     }
 
     /// 当前前台的**终端**会话 id（文件窗格不算，返回 nil）。
-    /// `TerminalRegistryBinding` 用它做 `onChange` 的观察源 —— 那边不想 import
+    /// `WorkspaceWindowPage` 用它做 `onChange` 的观察源 —— 那边不想 import
     /// `UPaneGroups` 只为拿一个 `activeTab`。
     var focusedTerminalSessionID: UUID? {
         guard let pane = terminalTabs.activePane?.payload else { return nil }
@@ -711,24 +711,14 @@ final class WorkspaceModel {
     /// 终端区自己的标签拖拽由 `UPaneGroups` 全权处理（真移动，不复制、不关源），
     /// 这里只剩「预览标签的文件 buffer → 终端组」这一种外来载荷。
     @discardableResult
-    func dropForeignPayload(_ providers: [NSItemProvider], ontoGroup groupID: UUID,
-                            zone: PaneDropZone) -> Bool {
-        guard let provider = providers.first(where: {
-            $0.hasItemConformingToTypeIdentifier(UTType.utermFileBufferID.identifier)
-        }) else { return false }
-        FileBufferDragPayload.load(from: provider) { [weak self] bufferID in
-            guard let bufferID else { return }
-            Task { @MainActor in
-                _ = self?.dropFileBuffer(bufferID, ontoGroup: groupID, zone: zone)
-            }
-        }
-        return true
+    func dropForeignPayload(_ pasteboard: NSPasteboard, ontoGroup groupID: UUID, zone: PaneDropZone) -> Bool {
+        FileBufferDragPayload.id(in: pasteboard).map { dropFileBuffer($0, ontoGroup: groupID, zone: zone) } ?? false
     }
 
     /// 把一个预览 buffer 作为新标签投放到终端区的某个组。
     /// `center` = 并入该组；边缘 = 在那一侧开一个新组装它。
     @discardableResult
-    /// `id` 可能是预览**标签** id（`UPaneGroupArea` 写进拖拽载荷的就是它），也可能是
+    /// `id` 可能是预览**标签** id（`UPaneGroupView` 写进拖拽载荷的就是它），也可能是
     /// buffer id（旧路径 / 测试），由 `buffer(forDragPayloadID:)` 统一解析。只按 buffer id
     /// 查的话，从预览区拖标签到终端组会静默失败。
     func dropFileBuffer(_ id: UUID, ontoGroup groupID: UUID, zone: PaneDropZone) -> Bool {
@@ -787,7 +777,7 @@ final class WorkspaceModel {
             // 接回的会话排到最后（不是当前标签后面）：保持它们之间的先后。
             append: { id in terminalTabs.openPane(tab(id), after: terminalTabs.tabs.last?.id) },
             extras: codeTabs.map(\.id), makeExtra: codeTab)
-        // 窗口只有挂了 `HeldWindowTrackerBinding`（纯终端窗口）才会被摆；工作区窗口的位置归系统恢复。
+        // 窗口只有挂了 `HeldWindowTrackerProbe`（纯终端窗口）才会被摆；工作区窗口的位置归系统恢复。
         if applied { windowTracker.restore(layout?.window) }
         syncTerminalTitles()
         onHeldSessionsAdopted?(layout)
@@ -828,7 +818,7 @@ final class WorkspaceModel {
     /// Code 标签页里的会话连主机（窗口视图注入：要 ModelContainer）。没注入（测试、画廊）时由右边的面板显示出来时去连。
     @ObservationIgnored var connectCodeRun: ((PaneModel) -> Void)?
 
-    /// 本窗口（`TerminalRegistryBinding` 交进来）：别的窗口切到这里的 Code 标签页时带到前台。
+    /// 本窗口（`WorkspaceWindowPage` 交进来）：别的窗口切到这里的 Code 标签页时带到前台。
     @ObservationIgnored weak var hostWindow: NSWindow?
 
     /// 打开 `serverID` 的 Code 并设为前台：本窗口已经有了就切过去（`focusCodeTab`），没有才新开一个窗格。只在 Code 窗口里用

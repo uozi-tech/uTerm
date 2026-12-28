@@ -64,49 +64,18 @@ extension FileBrowserModel {
             isDirectory: entry.isDirectory)
     }
 
-    func remoteDragProvider(for entry: RemoteEntry) -> NSItemProvider {
+    /// 拖出一行：文件带上「拖到 Finder 时再下载」的承诺，文件夹只能在窗口之间移动。
+    func remoteDragWriter(for entry: RemoteEntry) -> any NSPasteboardWriting {
         let item = remoteDragItem(for: entry)
-        let provider = RemoteFileDragPayload.itemProvider(item: item)
-        provider.suggestedName = entry.name
-
-        guard !entry.isDirectory else { return provider }
-        let size = Self.int64Size(entry.size)
-        let type = Self.contentType(forFileName: entry.name)
-        provider.registerFileRepresentation(
-            forTypeIdentifier: type.identifier,
-            fileOptions: [],
-            visibility: .all
-        ) { [weak self] completion in
-            let progress = Progress(totalUnitCount: max(1, size))
-            Task { @MainActor [weak self] in
-                guard let self else {
-                    completion(nil, false, CocoaError(.userCancelled))
-                    return
-                }
-                let destinationURL: URL
-                do {
-                    destinationURL = try Self.promisedDownloadURL(fileName: item.name)
-                } catch {
-                    completion(nil, false, error)
-                    return
-                }
-                guard await self.downloadWithProgress(
-                    remotePath: item.path,
-                    fileName: item.name,
-                    size: size,
-                    to: destinationURL) else {
-                    completion(nil, false, NSError(
-                        domain: "uTerm.RemoteFileDrag",
-                        code: 1,
-                        userInfo: [NSLocalizedDescriptionKey: String(localized: "下载失败")]))
-                    return
-                }
-                progress.completedUnitCount = progress.totalUnitCount
-                completion(destinationURL, false, nil)
-            }
-            return progress
+        guard !entry.isDirectory else {
+            let writer = NSPasteboardItem()
+            writer.setData(RemoteFileDragPayload.data(item), forType: .remoteFile)
+            return writer
         }
-        return provider
+        let size = Self.int64Size(entry.size)
+        return RemoteFilePromise(item: item, type: Self.contentType(forFileName: entry.name)) { [weak self] url in
+            await self?.downloadWithProgress(remotePath: item.path, fileName: item.name, size: size, to: url) ?? false
+        }
     }
 
     @discardableResult
@@ -159,17 +128,5 @@ extension FileBrowserModel {
             return type
         }
         return .data
-    }
-
-    /// 拖出到 Finder 的文件承诺落盘路径：独立 0700 随机目录 + 清洗过的文件名
-    /// （`ExternalFileStager`，与外部打开 / iOS 下载同一套）。
-    ///
-    /// 不在落盘后收紧到 0600：这份文件会被系统交给拖放目标（桌面 / Finder 窗口），
-    /// 用户拿到的就是它，权限应保持 SFTP 下载的默认值。
-    private static func promisedDownloadURL(fileName: String) throws -> URL {
-        try ExternalFileStager.prepareDestination(
-            suggestedName: fileName,
-            rootDirectory: FileManager.default.temporaryDirectory
-                .appendingPathComponent("uterm-drag-downloads", isDirectory: true))
     }
 }

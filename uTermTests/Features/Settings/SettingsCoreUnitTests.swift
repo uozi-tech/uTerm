@@ -88,32 +88,29 @@ final class ProvidersSettingsSelectionTests: XCTestCase {
 /// 标签被挤到近乎零宽、一个字一行竖着排——行高被撑到一百多点，标签又被裁得看不见。
 @MainActor
 final class SettingsRowLayoutTests: XCTestCase {
-    private func rowHeight(width: CGFloat, label: String, @ViewBuilder trailing: @escaping () -> some View) -> CGFloat {
-        let host = NSHostingView(rootView: SettingsRow(label: label, trailing: trailing).frame(width: width))
-        host.frame = CGRect(x: 0, y: 0, width: width, height: 400)
-        host.layoutSubtreeIfNeeded()
-        return host.fittingSize.height
+    private func rowHeight(width: CGFloat, label: String, trailing: NSView) -> CGFloat {
+        let row = UDSettingsRowView(label, trailing: trailing)
+        row.translatesAutoresizingMaskIntoConstraints = false
+        row.widthAnchor.constraint(equalToConstant: width).isActive = true
+        return row.fittingSize.height
+    }
+
+    private func field(minWidth: CGFloat, maxWidth: CGFloat) -> NSView {
+        let field = UDTextFieldView(placeholder: "如 https://api.openai.com")
+        field.widthAnchor.constraint(greaterThanOrEqualToConstant: minWidth).isActive = true
+        field.widthAnchor.constraint(lessThanOrEqualToConstant: maxWidth).isActive = true
+        return field
     }
 
     func testTextFieldRowKeepsItsLabelInANarrowPane() {
         for width: CGFloat in [300, 360, 420] {
-            let height = rowHeight(width: width, label: "Base URL") {
-                UDTextField(placeholder: "如 https://api.openai.com", text: .constant("https://ai.example.com"))
-                    .frame(minWidth: 160, maxWidth: 360)
-            }
-            XCTAssertLessThan(height, 60, "宽 \(width)：行被竖排的标签撑高了")
+            XCTAssertLessThan(rowHeight(width: width, label: "Base URL", trailing: field(minWidth: 160, maxWidth: 360)), 60, "宽 \(width)：行被竖排的标签撑高了")
         }
     }
 
     func testKeyRowWithButtonKeepsItsLabelInANarrowPane() {
-        let height = rowHeight(width: 360, label: "API Key") {
-            HStack(spacing: 8) {
-                UDTextField(placeholder: "粘贴新 Key", text: .constant(""), isSecure: true, revealable: true)
-                    .frame(minWidth: 140, maxWidth: 280)
-                UDButton(title: "保存", style: .primary) {}
-            }
-        }
-        XCTAssertLessThan(height, 60, "行被竖排的标签撑高了")
+        let trailing = UDDialogStack.row([field(minWidth: 140, maxWidth: 280), UDButtonView("保存")], spacing: 8)
+        XCTAssertLessThan(rowHeight(width: 360, label: "API Key", trailing: trailing), 60, "行被竖排的标签撑高了")
     }
 }
 

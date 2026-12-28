@@ -69,7 +69,7 @@ extension UICatalog {
                 try await codeTabRender(stage, .init(pinDrag: ("c-blog", .pin(index: 0))))
             },
             // 拖动中（拍成静态）：在「置顶」一组里把第一个拖到最后，被拖的那一行藏起来、后面的往上补，最后一格是浅灰空档。
-            UICatalogEntry("Code 窗口/SSH 主机_置顶组内拖动", source: src, symbol: "AgentHistoryPinShift",
+            UICatalogEntry("Code 窗口/SSH 主机_置顶组内拖动", source: src, symbol: "AgentHistoryListTable",
                            size: size) { stage in
                 try await codeTabRender(stage, .init(fixtures: .init(pinned: ["c-page", "x-502", "c-nginx"]),
                                                      pinDrag: ("c-page", .pin(index: 2))))
@@ -102,17 +102,15 @@ extension UICatalog {
                 let s = try stage.session()
                 let entry = AgentHistoryPathEntry(text: "~/shop-api/docs",
                                                   problem: .missing(UICatalogCodeMode.shop + "/docs"))
-                return UICatalogRender(s.wrap(CodeTabPathSheet(entry: entry, connection: nil, onChoose: { _ in },
-                                                               onCancel: {})))
+                return UICatalogRender(s.wrap(AppKitFittingHost { CodeTabPathSheet(entry: entry, connection: nil, onChoose: { _ in }) }))
             },
             UICatalogEntry("Code 窗口/SSH 主机_输入路径_空", source: page, symbol: "CodeTabPathSheet",
                            size: CGSize(width: 420, height: 170)) { stage in
                 let s = try stage.session()
-                return UICatalogRender(s.wrap(CodeTabPathSheet(entry: AgentHistoryPathEntry(), connection: nil,
-                                                               onChoose: { _ in }, onCancel: {})))
+                return UICatalogRender(s.wrap(AppKitFittingHost { CodeTabPathSheet(entry: AgentHistoryPathEntry(), connection: nil, onChoose: { _ in }) }))
             },
             // 搜「订单」：Codex 那一种假设不能在主机上搜，结果上方说一句。
-            UICatalogEntry("Code 窗口/SSH 主机_搜索结果", source: src, symbol: "AgentHistorySearchResults", size: size) { stage in
+            UICatalogEntry("Code 窗口/SSH 主机_搜索结果", source: src, symbol: "AgentHistorySearchList", size: size) { stage in
                 try await codeTabRender(stage, .init(fixtures: .init(search: "订单", codexSearches: false)))
             },
             // 窗口能缩到的最小：放得下侧栏加右边的对话。

@@ -1076,26 +1076,6 @@ final class FileBrowserModelTests: XCTestCase {
                        "URL 入口也应报出整批全部冲突")
     }
 
-    func testFileBrowserRowsDoNotDeclareKeyboardFocusRing() throws {
-        let source = try String(contentsOf: repoRoot.appendingPathComponent(
-            "uTerm/Features/Files/Views/FileBrowserView.swift"
-        ), encoding: .utf8)
-        let code = sourceCodeWithoutLineComments(source)
-
-        XCTAssertEqual(code.components(separatedBy: ".focusable()").count - 1, 1)
-        XCTAssertTrue(code.contains(".focusEffectDisabled()"))
-        XCTAssertFalse(code.contains("strokeBorder(UD.accent.opacity(0.6)"))
-    }
-
-    private var repoRoot: URL {
-        testRepoRoot()
-    }
-
-    private func sourceCodeWithoutLineComments(_ source: String) -> String {
-        source.split(separator: "\n")
-            .filter { !String($0).trimmingCharacters(in: .whitespaces).hasPrefix("//") }
-            .joined(separator: "\n")
-    }
     // MARK: - 传输行下标表（applyProgress 的 O(1) 查行）在增删后仍然对得上
 
     /// `applyProgress` 现在走 `id → 下标` 缓存而不是每次线性扫。

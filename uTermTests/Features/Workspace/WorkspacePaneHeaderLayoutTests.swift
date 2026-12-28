@@ -1,3 +1,4 @@
+import AgentKit
 import AppKit
 import SwiftUI
 import UDesignKit
@@ -21,9 +22,9 @@ final class WorkspacePaneHeaderLayoutTests: XCTestCase {
             for columnWidth in [240.0, 320.0] {
                 let panes = UPaneGroupsModel<String>()
                 let fileBrowser = FileBrowserContent(model: FileBrowserModel())
-                let agentHeader = AssistantView(
-                    serverContext: "", model: AssistantModel(),
-                    activeProviderIDString: .constant("")).header
+                let provider = AIProvider(name: "Probe", kind: .anthropic, baseURL: ProviderPreset.anthropicBaseURL, model: "probe-model")
+                let assistant = AssistantView(serverContext: "", model: AssistantModel(client: MockLLMClient(deltas: []), provider: provider, apiKey: "sk-probe"),
+                                              activeProviderIDString: .constant(provider.id.uuidString))
                 let view = HStack(spacing: 0) {
                     fileBrowser.frame(width: columnWidth)
                     UPaneGroupArea(
@@ -37,17 +38,14 @@ final class WorkspacePaneHeaderLayoutTests: XCTestCase {
                         .uPaneGroupStyle(.cardDivided)
                         .uPaneGroupWells()
                         .frame(width: 480)
-                    VStack(spacing: 0) {
-                        agentHeader
-                        Color.clear
-                    }.frame(width: columnWidth)
+                    assistant.frame(width: columnWidth)
                 }
-                .frame(width: columnWidth * 2 + 480, height: 120)
+                .frame(width: columnWidth * 2 + 480, height: 480)
                 .background(UD.panel)
                 .environment(\.colorScheme, dark ? .dark : .light)
                 let host = NSHostingView(rootView: view)
                 let window = NSWindow(
-                    contentRect: NSRect(x: 0, y: 0, width: columnWidth * 2 + 480, height: 120),
+                    contentRect: NSRect(x: 0, y: 0, width: columnWidth * 2 + 480, height: 480),
                     styleMask: [.borderless], backing: .buffered, defer: false)
                 window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
                 window.contentView = host

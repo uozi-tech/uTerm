@@ -1,5 +1,5 @@
+import AppKit
 import UDesignKit
-import SwiftUI
 
 /// 并行执行窗口里「主机指纹未信任」的内联提示卡 —— 展示指纹 +「信任并重试」。
 ///
@@ -11,14 +11,34 @@ import SwiftUI
 /// 未知指纹用中性「警示」色（`UD.caution`）；指纹变更（可能中间人）用红色（`UD.danger`）醒目警告。
 /// 信任过的主机这次只肯用 SHA-1 时代的旧算法（`.weakAlgorithms`）也用这张卡：没有指纹，按钮是「仍然连接并重试」，
 /// 用警示色（降级本身未必是攻击，多半是服务器配置变了）。
-struct HostKeyRetryCard: View {
-    let challenge: HostKeyChallenge
-    /// 用户点「信任并重试」。
-    let onTrust: () -> Void
+final class HostKeyRetryCard: NSView {
+    private let challenge: HostKeyChallenge
+
+    init(challenge: HostKeyChallenge, onTrust: @escaping () -> Void) {
+        self.challenge = challenge
+        super.init(frame: .zero)
+        let heading = UDDialogStack.row([UDSymbolView(icon, size: 12, color: tint),
+                                         UDLabel(title, style: UDTextStyle(size: 12, line: 17, weight: .semibold), color: tint, yieldsWidth: true)], spacing: 7)
+        var rows: [NSView] = [heading, UDLabel(message, style: .note, color: UDNSColor.text2, yieldsWidth: true)]
+        if isMismatch, let old = challenge.oldFingerprint {
+            rows.append(Self.fingerprint(String(localized: "已信任", comment: "此前已信任的主机密钥指纹"), old))
+        }
+        // 连接方式那一问没有指纹可核对。
+        if !isWeak {
+            rows.append(Self.fingerprint(isMismatch ? String(localized: "本次出示", comment: "主机这次出示的密钥指纹") : String(localized: "指纹", comment: "主机密钥指纹"),
+                                         challenge.newFingerprint))
+        }
+        let trust = UDButtonView(buttonTitle, style: isMismatch ? .danger : .primary, height: 28, onPress: onTrust)
+        rows.append(UDDialogStack.row([UDDialogStack.spacer(), trust]))
+        fill(with: TintBox(UDDialogStack.group(rows, spacing: 9), tint.withAlphaComponent(0.10), radius: 9, insets: NSEdgeInsets(top: 10, left: 12, bottom: 10, right: 12)))
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
 
     private var isMismatch: Bool { challenge.kind == .mismatch }
     private var isWeak: Bool { challenge.isWeakAlgorithms }
-    private var tint: Color { isMismatch ? UD.danger : UD.caution }
+    private var tint: NSColor { isMismatch ? UDNSColor.danger : UDNSColor.caution }
     private var address: String { challenge.address }
 
     private var icon: String {
@@ -58,52 +78,10 @@ struct HostKeyRetryCard: View {
         }
     }
 
-    var body: some View {
-        VStack(alignment: .leading, spacing: 9) {
-            HStack(spacing: 7) {
-                Image(systemName: icon)
-                    .font(.system(size: 12)).foregroundStyle(tint)
-                Text(title)
-                    .font(.system(size: 12, weight: .semibold)).foregroundStyle(tint)
-            }
-            Text(message)
-                .font(.system(size: 11.5)).foregroundStyle(UD.text3)
-                .lineSpacing(3).fixedSize(horizontal: false, vertical: true)
-                .frame(maxWidth: .infinity, alignment: .leading)
-
-            if isMismatch, let old = challenge.oldFingerprint {
-                fingerprintRow(String(localized: "已信任", comment: "此前已信任的主机密钥指纹"), old)
-            }
-            // 连接方式那一问没有指纹可核对。
-            if !isWeak {
-                fingerprintRow(isMismatch
-                    ? String(localized: "本次出示", comment: "主机这次出示的密钥指纹")
-                    : String(localized: "指纹", comment: "主机密钥指纹"),
-                    challenge.newFingerprint)
-            }
-
-            HStack {
-                Spacer(minLength: 0)
-                Button(action: onTrust) {
-                    Text(buttonTitle)
-                        .font(.system(size: 11.5, weight: .medium))
-                }
-                .buttonStyle(.borderedProminent)
-                .controlSize(.small)
-                .tint(tint)
-            }
-        }
-        .padding(EdgeInsets(top: 10, leading: 12, bottom: 10, trailing: 12))
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background { RoundedRectangle(cornerRadius: 9, style: .continuous).fill(tint.opacity(0.10)) }
-    }
-
-    @ViewBuilder
-    private func fingerprintRow(_ label: String, _ value: String) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(label).font(.system(size: 10)).foregroundStyle(UD.text4)
-            Text(value).font(.system(size: 11, design: .monospaced)).foregroundStyle(UD.text2)
-                .textSelection(.enabled).lineLimit(1).truncationMode(.middle).help(value)
-        }
+    private static func fingerprint(_ title: String, _ value: String) -> NSView {
+        let label = UDLabel(value, style: .metric, color: UDNSColor.text2, lines: 1, truncation: .byTruncatingMiddle, yieldsWidth: true)
+        label.isSelectable = true
+        label.toolTip = value
+        return UDDialogStack.group([UDLabel(title, style: .label, color: UDNSColor.text3), label], spacing: 2)
     }
 }

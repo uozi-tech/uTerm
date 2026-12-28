@@ -137,7 +137,7 @@ final class TerminalSession: NSObject {
     }
 
     /// 影子终端替 surface 答颜色查询（OSC 10 / 11 / 12、`CSI ? 996 n`）时用的配色，跟着 app 外观走。
-    /// 只在 surface 不吃字节时（还没建）才轮到影子答；`GhosttyHostView` 每次更新都会调，值没变就不动。
+    /// 只在 surface 不吃字节时（还没建）才轮到影子答；`TerminalSurfacePage` 每次更新都会调，值没变就不动。
     func updateShadowColors(dark: Bool) {
         link.syncShadowColors(dark: dark)
     }

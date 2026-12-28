@@ -355,40 +355,70 @@ final class CommandPaletteTests: XCTestCase {
 
     // MARK: interaction
 
-    func testMouseHoverDoesNotChangePaletteSelection() throws {
-        let source = try String(contentsOf: repoRoot.appendingPathComponent(
-            "uTerm/DesignKitExtras/UDCommandPalette.swift"
-        ), encoding: .utf8)
-
-        XCTAssertFalse(source.contains(".onHover"))
-        XCTAssertFalse(source.contains("onHover:"))
-        XCTAssertFalse(source.contains(".onChange(of: selectedID)"))
-        XCTAssertTrue(source.contains(".onChange(of: keyboardScrollRequest)"))
-        XCTAssertTrue(source.contains("proxy.scrollTo(request.targetID"))
-        XCTAssertTrue(source.contains("onExecuteItem(item.id)"))
+    private func mountPalette(count: Int, size: NSSize = NSSize(width: 900, height: 700)) -> (model: CommandPaletteModel, overlay: CommandPaletteOverlay, window: NSWindow) {
+        let model = CommandPaletteModel()
+        model.open(items: (0..<count).map { item("h\($0)", .host, title: "web-\($0)", detail: "deploy@10.0.0.\($0)") })
+        let overlay = CommandPaletteOverlay(model: model)
+        let window = WelcomeFixture.mount(overlay, size: size, self)
+        return (model, overlay, window)
     }
 
-    func testPaletteUsesLazyRowsAndMinimalKeyboardScrolling() throws {
-        let source = try String(contentsOf: repoRoot.appendingPathComponent(
-            "uTerm/DesignKitExtras/UDCommandPalette.swift"
-        ), encoding: .utf8)
-
-        XCTAssertTrue(source.contains("LazyVStack(alignment: .leading, spacing: 0)"))
-        XCTAssertTrue(source.contains("proxy.scrollTo(request.targetID)"))
-        XCTAssertFalse(source.contains("proxy.scrollTo(request.targetID, anchor: .center)"))
-        XCTAssertFalse(source.contains(".easeInOut(duration: 0.12)"))
+    private func press(_ command: Selector, in overlay: CommandPaletteOverlay) {
+        XCTAssertTrue(overlay.card.control(overlay.card.field, textView: NSTextView(), doCommandBy: command))
     }
 
-    func testPaletteIsVerticallyCentered() throws {
-        let source = try String(contentsOf: repoRoot.appendingPathComponent(
-            "uTerm/Features/CommandPalette/CommandPaletteHost.swift"
-        ), encoding: .utf8)
-
-        XCTAssertTrue(source.contains("ZStack(alignment: .center)"))
-        XCTAssertFalse(source.contains(".padding(.top,"))
+    func testCardStaysCenteredAndFitsNarrowWindows() {
+        for size in [NSSize(width: 900, height: 700), NSSize(width: 420, height: 360)] {
+            let (model, overlay, window) = mountPalette(count: 40, size: size)
+            let closedHeight = overlay.card.frame.height
+            model.setQuery("web")
+            WelcomeFixture.settle(window)
+            let card = overlay.card.frame
+            XCTAssertEqual(card.midX, overlay.bounds.midX, accuracy: 1)
+            XCTAssertEqual(card.midY, overlay.bounds.midY, accuracy: 1)
+            XCTAssertEqual(card.width, min(560, size.width - 48), accuracy: 1)
+            XCTAssertGreaterThan(card.height, closedHeight, "打了字结果区才出来")
+            XCTAssertTrue(overlay.bounds.contains(card))
+        }
     }
 
-    private var repoRoot: URL {
-        testRepoRoot()
+    /// ↑↓ 移动高亮、滚到刚好可见；回车执行高亮那项；Esc 关掉。鼠标经过不改高亮。
+    func testKeyboardDrivesTheSelection() throws {
+        let (model, overlay, window) = mountPalette(count: 40)
+        model.setQuery("web")
+        WelcomeFixture.settle(window)
+        let scroll = try XCTUnwrap(WelcomeFixture.views(NSScrollView.self, in: overlay).first)
+        let top = scroll.contentView.bounds.minY
+        press(#selector(NSResponder.moveDown(_:)), in: overlay)
+        XCTAssertEqual(model.selectedIndex, 1)
+        XCTAssertEqual(scroll.contentView.bounds.minY, top, accuracy: 1, "已经看得见就不滚")
+        for _ in 0..<20 { press(#selector(NSResponder.moveDown(_:)), in: overlay) }
+        WelcomeFixture.settle(window)
+        let selected = try XCTUnwrap(WelcomeFixture.views(CommandPaletteRow.self, in: overlay).first { $0.isSelected && !$0.isHidden })
+        XCTAssertTrue(scroll.contentView.bounds.contains(selected.convert(selected.bounds, to: scroll.contentView)))
+
+        let other = try XCTUnwrap(WelcomeFixture.views(CommandPaletteRow.self, in: overlay).first { !$0.isSelected && !$0.isHidden })
+        other.mouseEntered(with: try XCTUnwrap(NSEvent.mouseEvent(with: .mouseMoved, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber,
+                                                                  context: nil, eventNumber: 0, clickCount: 0, pressure: 0)))
+        XCTAssertEqual(model.selectedIndex, 21)
+        press(#selector(NSResponder.cancelOperation(_:)), in: overlay)
+        XCTAssertFalse(model.isPresented)
+    }
+
+    func testClickingARowRunsItAndTypingIsSearchable() throws {
+        let model = CommandPaletteModel()
+        var ran: [String] = []
+        model.open(items: ["alpha", "beta"].map { name in
+            CommandPaletteItem(id: name, kind: .command, title: name, detail: "", hint: "") { ran.append(name) }
+        })
+        let overlay = CommandPaletteOverlay(model: model)
+        let window = WelcomeFixture.mount(overlay, size: NSSize(width: 700, height: 500), self)
+        overlay.card.field.stringValue = "beta"
+        overlay.card.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification))
+        WelcomeFixture.settle(window)
+        let row = try XCTUnwrap(WelcomeFixture.views(CommandPaletteRow.self, in: overlay).first { !$0.isHidden })
+        XCTAssertEqual(row.accessibilityLabel(), "beta")
+        row.performClick(nil)
+        XCTAssertEqual(ran, ["beta"])
     }
 }

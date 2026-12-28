@@ -1,218 +1,25 @@
+import AppKit
+import SwiftData
+import SwiftUI
 import UDesignKit
 import UPaneGroups
-import AppKit
-import SwiftUI
-import SwiftData
 
-/// 一个 SFTP 独立窗口：绑定单台服务器（由 `SFTPWindowID` 指定）。纯文件浏览，
-/// 无终端 / 无 Agent。复用 `FileBrowserModel` 作为 SFTP 引擎。
-///
-/// 视觉：自绘扁平窗口，外观随主题（`WorkspaceWindowChrome` 透明标题栏 + full-size content + 去玻璃），
-/// **不出现任何系统 Liquid Glass**。标签条在标题栏里，同终端窗口（`TerminalWindowTabBar`，同浏览器）：红绿灯右边
-/// 一条标签条、「＋」紧跟最后一个标签，右端是主机与连接状态。
+/// SFTP 窗口的外壳：从环境里取几样东西交给 `SFTPWindowPage`。
 struct SFTPWindowView: View {
     let windowID: SFTPWindowID?
-
-    @Query private var profiles: [ServerProfile]
-    @Environment(\.openWindow) private var openWindow
-    @Environment(\.dismiss) private var dismiss
-    @Environment(\.modelContext) private var modelContext
-    /// 该窗口的所有 SFTP 标签 —— 每个标签 = 一个独立 `FileBrowserModel`（独立路径历史 /
-    /// 选中 / 排序 / 检视器宽度）。全部挂载、按激活态显隐以保留各自状态（对齐设计稿
-    /// `pages/sftp.jsx`）。同一窗口的标签共用一台服务器（由 `SFTPWindowID` 指定）。
-    @State private var tabs: [SFTPBrowserTab]
-    /// 标签的先后与当前标签（标题栏的标签条画它，拖动排序改它）。
-    @State private var strip = TerminalTabStrip()
-    /// 标签条的身份（拖拽状态按它认「同一条标签条」）。
-    @State private var stripID = UUID()
     /// 界面画廊注入的现成标签（假 SFTP 已接好）：不去连主机，关窗时也不释放。
-    private let isCatalog: Bool
+    var catalogTabs: [SFTPBrowserTab]?
 
-    init(windowID: SFTPWindowID?, catalogTabs: [SFTPBrowserTab]? = nil) {
-        self.windowID = windowID
-        self.isCatalog = catalogTabs != nil
-        let tabs = catalogTabs ?? [SFTPBrowserTab()]
-        _tabs = State(initialValue: tabs)
-        let strip = TerminalTabStrip()
-        for tab in tabs { strip.append(tab.id) }
-        _strip = State(initialValue: strip)
-    }
-
-    private var server: ServerProfile? {
-        guard let id = windowID?.serverID else { return nil }
-        return profiles.first { $0.id == id }
-    }
-
-    /// 当前标签 id（标签条上当前的那个，失效时回落到第一个）。
-    private var effectiveActiveID: UUID? { strip.activeID ?? strip.order.first }
-    /// 激活标签的 model —— 供标题栏状态胶囊读取当前连接状态。
-    private var activeModel: FileBrowserModel? { activeTab?.model }
-    private var activeTab: SFTPBrowserTab? {
-        tabs.first { $0.id == effectiveActiveID } ?? tabs.first
-    }
+    @Environment(\.modelContext) private var context
+    @Environment(\.closeWindow) private var closeWindow
 
     var body: some View {
-        content
-            .frame(minWidth: 900, minHeight: 560)
-            // 不要开屏自动聚焦路径栏的搜索框：连接中窗口里只有这一个文本框，macOS 会在窗口
-            // 成为 key 时把焦点自动交给它（实机反馈「连接中搜索框自动 focus」）。
-            .disablesInitialAutoFocus()
-            .onDisappear { if !isCatalog { disposeAll() } }
-    }
-
-    @ViewBuilder
-    private var content: some View {
-        if windowID != nil, let server {
-            sftpBody(server: server)
-        } else {
-            placeholder(windowID == nil ? String(localized: "正在恢复…") : String(localized: "主机已删除"),
-                        systemImage: windowID == nil ? "clock" : "server.rack")
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .ignoresSafeArea(.container, edges: .top)
-                .background(UD.bg)
-                .background { WorkspaceWindowChrome(serverName: "SFTP") }
-        }
-    }
-
-    /// 主体：自绘标题栏 + 浏览器。窗口 chrome / 去顶部安全区 / 深色 / 连接钩子都挂在
-    /// 这个**稳定的 VStack** 上（而非外层 Group）—— 否则 `.ignoresSafeArea(.top)` 不能
-    /// 把自绘标题栏顶进系统标题栏区，macOS 会继续在上面画自带（Liquid Glass）标题栏，
-    /// 把自绘 header 整条盖住（即之前「header 被遮挡」的根因）。与 WorkspaceWindowView
-    /// 的结构保持一致。
-    @ViewBuilder
-    private func sftpBody(server: ServerProfile) -> some View {
-        let chromeTitle = ServerChromeTitle.serverTitle(serverName: server.name, groupName: server.group)
-        VStack(spacing: 0) {
-            TerminalWindowTabBar(
-                windowID: stripID,
-                strip: strip,
-                descriptor: { id in descriptor(id, serverHost: server.host) },
-                onRequestCloseTab: { closeTab($0) },
-                newTab: {
-                    WSIconButton(systemName: "plus", help: String(localized: "新建 SFTP 标签页")) { newTab() }
-                        .accessibilityLabel(Text("新建 SFTP 标签页"))
-                },
-                trailing: {
-                    SFTPTitleInfo(server: server, serverTitle: chromeTitle, state: activeModel?.state ?? .idle)
-                },
-                tabMenu: { id in
-                    Button { NSPasteboard.general.clearContents()
-                        NSPasteboard.general.setString(tab(id)?.model.currentPath ?? "", forType: .string)
-                    } label: {
-                        Label("拷贝路径", systemImage: "doc.on.clipboard")
-                    }
-                    Divider()
-                    Button { closeTab(id) } label: { Label("关闭标签页", systemImage: "xmark") }
-                })
-            // 全部标签同时挂载、按激活态显隐 —— 各浏览器保留自己的导航 / 选中 / 检视器宽度
-            // @State；切换标签不重建 model（对齐设计稿「全部挂载 + 显隐」实现）。
-            // 分区方案 v3：浏览器整体是一张内容卡（距窗口左右 / 下 8pt），标签条在画布上。
-            // 同一时刻只露一个标签，卡外框套在 ZStack 上一份即可。
-            ZStack {
-                ForEach(tabs) { tab in
-                    SFTPBrowserContainer(
-                        tab: tab, server: server, connects: !isCatalog,
-                        openWorkspace: { openWorkspace(for: server) },
-                        openTerminal: { openTerminal(for: server) })
-                        .opacity(tab.id == effectiveActiveID ? 1 : 0)
-                        .allowsHitTesting(tab.id == effectiveActiveID)
-                        .zIndex(tab.id == effectiveActiveID ? 1 : 0)
-                }
-            }
-            .udCard()
-            .padding(.horizontal, UD.Layout.cardInset)
-            .padding(.bottom, UD.Layout.cardInset)
-        }
-        .ignoresSafeArea(.container, edges: .top)
-        .background(UD.pageBg)
-        // 「打开」的 toast / 同步芯片跟着活动标签；关窗时检查所有标签没上传的改动。
-        .modifier(OptionalExternalOpenBinding(tab: activeTab, allTabs: tabs))
-        .background {
-            WorkspaceWindowChrome(
-                serverName: ServerChromeTitle.sftpWindowTitle(serverName: server.name,
-                                                             groupName: server.group),
-                background: WS.canvasNSColor)
-        }
-    }
-
-    private func tab(_ id: UUID) -> SFTPBrowserTab? { tabs.first { $0.id == id } }
-
-    /// 标签的样子：文件夹图标 + 当前目录名（根目录回退主机名，好区分各标签），悬停是完整路径。
-    private func descriptor(_ id: UUID, serverHost: String) -> UPaneTabDescriptor {
-        guard let tab = tab(id) else { return UPaneTabDescriptor(title: "") }
-        let path = tab.model.currentPath
-        let title = path.split(separator: "/").last.map(String.init) ?? serverHost
-        return UPaneTabDescriptor(title: title, icon: .system("folder"), help: path.isEmpty ? serverHost : path)
-    }
-
-    private func placeholder(_ title: String, systemImage: String) -> some View {
-        VStack(spacing: 12) {
-            Image(systemName: systemImage)
-                .font(.system(size: 30)).foregroundStyle(UD.text3)
-            Text(title).font(.system(size: 14)).foregroundStyle(UD.text2)
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-    }
-
-    private func openWorkspace(for server: ServerProfile) {
-        openWindow(value: WorkspaceWindowID(serverID: server.id))
-    }
-
-    /// 终端窗口（只有终端 ⇄ Agent，无 SFTP 侧栏 / 预览）：有终端窗口就作为新标签送进去，
-    /// 没有才新开一个。
-    private func openTerminal(for server: ServerProfile) {
-        TerminalWindowRouter.shared.openTab(serverID: server.id) { openWindow(value: $0) }
-    }
-
-    // MARK: - 标签管理
-
-    /// 新建标签 —— 追加一个独立 `FileBrowserModel` 并激活。连接 / host-key sheet 由
-    /// `SFTPBrowserContainer` 挂载时按 tab.id 自启。
-    private func newTab() {
-        let tab = SFTPBrowserTab()
-        tabs.append(tab)
-        strip.insert(tab.id, after: strip.activeID)
-        strip.activeID = tab.id
-    }
-
-    /// 关闭标签：释放其 model，激活相邻标签。关闭最后一个标签 = 关窗（不留空窗口）。
-    private func closeTab(_ id: UUID) {
-        guard let idx = tabs.firstIndex(where: { $0.id == id }) else { return }
-        if tabs.count <= 1 { closeWindow(); return }
-        ExternalEditCloseGuard.confirmThenClose([tabs[idx].externalOpen]) {
-            removeTab(id)
-        }
-    }
-
-    /// 关掉的是当前标签时切到它右边那个（没有就左边），同浏览器（`TerminalTabStrip.remove`）。
-    private func removeTab(_ id: UUID) {
-        guard let idx = tabs.firstIndex(where: { $0.id == id }) else { return }
-        tabs[idx].externalOpen.dispose()
-        tabs[idx].model.dispose()
-        tabs.remove(at: idx)
-        strip.remove(id)
-    }
-
-    /// 关最后一个标签：不走 `windowShouldClose`，自己先问一遍
-    /// 没上传的外部编辑改动。
-    private func closeWindow() {
-        ExternalEditCloseGuard.confirmThenClose(tabs.map(\.externalOpen)) {
-            disposeAll()
-            dismiss()
-        }
-    }
-
-    private func disposeAll() {
-        for tab in tabs {
-            tab.externalOpen.dispose()
-            tab.model.dispose()
-        }
+        AppKitHost { SFTPWindowPage(windowID: windowID, context: context, catalogTabs: catalogTabs, close: { closeWindow() }) }
+            .windowPageFrame(minWidth: 900, minHeight: 560)
     }
 }
 
-// MARK: - 标签数据 / 容器
-
-/// 一个 SFTP 标签：持有该标签独立的 `FileBrowserModel`（引用类型，跨重渲染存活）。
+/// 一个 SFTP 标签：独立的 `FileBrowserModel`（路径历史、选中、排序各归各的）。
 struct SFTPBrowserTab: Identifiable {
     let id = UUID()
     let model: FileBrowserModel
@@ -221,123 +28,190 @@ struct SFTPBrowserTab: Identifiable {
 
     init(model: FileBrowserModel = FileBrowserModel()) {
         self.model = model
-        self.externalOpen = ExternalOpenCoordinator(
-            provider: { [weak model] in model?.sftpProvider },
-            host: { [weak model] in model?.connectedHost })
+        externalOpen = ExternalOpenCoordinator(provider: { [weak model] in model?.sftpProvider }, host: { [weak model] in model?.connectedHost })
     }
 }
 
-/// 活动标签还没定下来（理论上不会，标签至少一个）时不挂。
-private struct OptionalExternalOpenBinding: ViewModifier {
-    let tab: SFTPBrowserTab?
-    let allTabs: [SFTPBrowserTab]
+/// 独立的 SFTP 窗口：绑定一台主机，只浏览文件。标签条在标题栏里，同终端窗口：红绿灯右边一条标签条、「＋」紧跟最后一个
+/// 标签，右端是主机与连接状态。
+final class SFTPWindowPage: WindowPage {
+    @MainActor @Observable
+    final class State {
+        /// 每个标签各连各的，窗口关了一起释放。
+        var tabs: [SFTPBrowserTab]
+        init(_ tabs: [SFTPBrowserTab]) { self.tabs = tabs }
+    }
 
-    func body(content: Content) -> some View {
-        if let tab {
-            content.modifier(ExternalOpenWindowBinding(
-                coordinator: tab.externalOpen,
-                fileBrowserModel: tab.model,
-                allCoordinators: { allTabs.map(\.externalOpen) }))
-        } else {
-            content
+    private enum Shown: Equatable { case restoring, missing, server(UUID) }
+
+    private let windowID: SFTPWindowID?
+    private let context: ModelContext
+    private let isCatalog: Bool
+    private let close: () -> Void
+    private let state: State
+    /// 标签的先后与当前标签（标题栏的标签条画它，拖动排序改它）。
+    private let strip = TerminalTabStrip()
+    private let profiles: ModelQuery<ServerProfile>
+    private let openWindow = AppWindowOpener()
+
+    init(windowID: SFTPWindowID?, context: ModelContext, catalogTabs: [SFTPBrowserTab]?, close: @escaping () -> Void) {
+        self.windowID = windowID
+        self.context = context
+        self.close = close
+        isCatalog = catalogTabs != nil
+        state = State(catalogTabs ?? [SFTPBrowserTab()])
+        profiles = ModelQuery(context)
+        super.init()
+        for tab in state.tabs { strip.append(tab.id) }
+        let slot = PageSlot(), state = state
+        fill(with: slot)
+        observe(distinct: { [weak self] in self?.shown ?? .restoring }, apply: { [weak self] in slot.show(self?.view($0)) })
+        // 「打开」的提示跟着当前标签；关窗时检查所有标签没上传的改动。
+        fill(with: ExternalOpenLayer(target: { [weak self] in self?.activeTab.map { ExternalOpenLayer.Target(coordinator: $0.externalOpen, files: $0.model) } }, all: { state.tabs.map(\.externalOpen) }))
+        wire([WorkspaceWindowChrome.ChromeView(background: WS.canvasNSColor)])
+        bindTitle { [weak self] in self?.server.map { ServerChromeTitle.sftpWindowTitle(serverName: $0.name, groupName: $0.group) } ?? "SFTP" }
+    }
+
+    override func closed() { if !isCatalog { disposeAll() } }
+
+    private var server: ServerProfile? { windowID.flatMap { id in profiles.items.first { $0.id == id.serverID } } }
+    private var activeTab: SFTPBrowserTab? { strip.activeID.flatMap(tab) ?? state.tabs.first }
+    private func tab(_ id: UUID) -> SFTPBrowserTab? { state.tabs.first { $0.id == id } }
+
+    private var shown: Shown {
+        if windowID == nil { return .restoring }
+        return server.map { .server($0.id) } ?? .missing
+    }
+
+    private func view(_ shown: Shown) -> NSView {
+        switch shown {
+        case .restoring: StatusMessage.view(symbol: "clock", title: String(localized: "正在恢复…"))
+        case .missing: StatusMessage.view(symbol: "server.rack", title: String(localized: "主机已删除"))
+        case .server: content()
         }
     }
-}
 
-/// 单个标签的浏览器容器：挂 host-key sheet + 按 tab.id 自启连接。所有标签同时挂载，
-/// 各标签的连接随其创建建立、随窗口关闭统一释放。
-private struct SFTPBrowserContainer: View {
-    let tab: SFTPBrowserTab
-    let server: ServerProfile
-    /// 画廊里标签已经接好假 SFTP，不连。
-    var connects = true
-    let openWorkspace: () -> Void
-    let openTerminal: () -> Void
-    @Environment(\.modelContext) private var modelContext
+    // MARK: - 内容
 
-    var body: some View {
-        SFTPBrowserView(model: tab.model, externalOpen: tab.externalOpen,
-                        server: server, openWorkspace: openWorkspace,
-                        openTerminal: openTerminal)
-            .hostKeySheet(tab.model.hostKeyRelay)
-            .task(id: tab.id) {
-                guard connects else { return }
-                await tab.model.connect(profile: server, modelContainer: modelContext.container)
+    private func content() -> NSView {
+        let page = WindowPage(), browsers = SFTPBrowserStack(state: state, active: { [weak self] in self?.activeTab?.id }) { [weak self] in self?.browser($0) ?? NSView() }
+        page.layOut(titleBar: titleBar(), content: browsers)
+        return page
+    }
+
+    private func titleBar() -> NSView {
+        let info = SFTPTitleInfo(server: { [weak self] in self?.server }, state: { [weak self] in self?.activeTab?.model.state ?? .idle })
+        let new = NewTabButton.make(String(localized: "新建 SFTP 标签页")) { [weak self] in self?.newTab() }
+        new.accessibilityName = String(localized: "新建 SFTP 标签页")
+        return TerminalTabBar(windowID: UUID(), strip: strip, descriptor: { [weak self] in self?.descriptor($0) ?? UPaneTabDescriptor(title: "") }, onRequestCloseTab: { [weak self] in self?.closeTab($0) },
+                              newTab: new, trailing: info, tabMenu: { [weak self] id in
+            let menu = NSMenu()
+            menu.items = [.run(String(localized: "拷贝路径"), symbol: "doc.on.clipboard") { Pasteboard.copy(self?.tab(id)?.model.currentPath ?? "") }, .separator(),
+                          .run(String(localized: "关闭标签页"), symbol: "xmark") { self?.closeTab(id) }]
+            return menu
+        })
+    }
+
+    /// 文件夹图标 + 当前目录名（根目录写主机名，好区分各标签），悬停是完整路径。
+    private func descriptor(_ id: UUID) -> UPaneTabDescriptor {
+        guard let tab = tab(id) else { return UPaneTabDescriptor(title: "") }
+        let path = tab.model.currentPath, host = server?.host ?? ""
+        return UPaneTabDescriptor(title: path.split(separator: "/").last.map(String.init) ?? host, icon: .system("folder"), help: path.isEmpty ? host : path)
+    }
+
+    private func browser(_ tab: SFTPBrowserTab) -> NSView {
+        let openWindow = openWindow, id = windowID?.serverID
+        let page = SFTPBrowserPage(model: tab.model, externalOpen: tab.externalOpen, openWorkspace: { if let id { openWindow(value: WorkspaceWindowID(serverID: id)) } },
+                                   // 有终端窗口就作为新标签送进去，没有才新开一个。
+                                   openTerminal: { if let id { TerminalWindowRouter.shared.openTab(serverID: id) { openWindow(value: $0) } } })
+        page.addSubview(HostKeySheetPresenter(relay: tab.model.hostKeyRelay))
+        if !isCatalog, let server { Task { [context] in await tab.model.connect(profile: server, modelContainer: context.container) } }
+        return page
+    }
+
+    // MARK: - 标签管理
+
+    private func newTab() {
+        let tab = SFTPBrowserTab()
+        state.tabs.append(tab)
+        strip.insert(tab.id, after: strip.activeID)
+        strip.activeID = tab.id
+    }
+
+    /// 没上传的外部编辑改动先问一遍。关最后一个标签就是关窗，不留空窗口。
+    private func closeTab(_ id: UUID) {
+        guard let tab = tab(id) else { return }
+        if state.tabs.count <= 1 {
+            ExternalEditCloseGuard.confirmThenClose([tab.externalOpen]) { [weak self] in
+                self?.disposeAll()
+                self?.close()
             }
+            return
+        }
+        ExternalEditCloseGuard.confirmThenClose([tab.externalOpen]) { [weak self] in
+            tab.externalOpen.dispose()
+            tab.model.dispose()
+            self?.state.tabs.removeAll { $0.id == id }
+            // 关掉的是当前标签时切到它右边那个（没有就左边），同浏览器。
+            self?.strip.remove(id)
+        }
+    }
+
+    private func disposeAll() {
+        for tab in state.tabs {
+            tab.externalOpen.dispose()
+            tab.model.dispose()
+        }
     }
 }
 
-// MARK: - 标题栏右端
+/// 全部标签的文件浏览同时挂着，只露当前那个：各自留着滚动位置、选中和详情栏宽度。
+private final class SFTPBrowserStack: SettingsSectionView {
+    private var pages: [UUID: NSView] = [:]
 
-/// 标题栏右端：主机名 · `user@host`(mono) · 连接状态胶囊（跟着当前标签）。纯展示，不参与命中测试：
-/// 否则会截走标题栏空白处的双击（缩放）/ 拖动（见 `WindowDragHandle`）。
-struct SFTPTitleInfo: View {
-    let server: ServerProfile
-    let serverTitle: String
-    let state: FileBrowserModel.State
+    init(state: SFTPWindowPage.State, active: @escaping () -> UUID?, make: @escaping (SFTPBrowserTab) -> NSView) {
+        super.init()
+        observe(distinct: { state.tabs.map(\.id) }, apply: { [weak self] ids in
+            guard let self else { return }
+            for (id, page) in pages where !ids.contains(id) {
+                page.removeFromSuperview()
+                pages[id] = nil
+            }
+            for tab in state.tabs where pages[tab.id] == nil {
+                let page = make(tab)
+                pages[tab.id] = page
+                fill(with: page)
+            }
+            show(active())
+        })
+        observe(distinct: active, apply: { [weak self] in self?.show($0) })
+    }
 
-    var body: some View {
-        HStack(spacing: 9) {
-            Text(serverTitle)
-                .font(.system(size: 13, weight: .medium))
-                .foregroundStyle(UD.text2)
-                .lineLimit(1)
-                .truncationMode(.tail)
-            Text("\(server.username)@\(server.host)")
-                .font(UD.mono(12))
-                .foregroundStyle(UD.text3)
-                .lineLimit(1)
-                .truncationMode(.middle)
-            SFTPStatusPill(state: state)
-        }
-        .allowsHitTesting(false)
+    private func show(_ active: UUID?) {
+        for (id, page) in pages { page.isHidden = id != active }
     }
 }
 
-/// 标题栏连接状态胶囊：圆点（连接时脉冲）+ 文案，外裹细描边 capsule。映射
-/// `FileBrowserModel.State`。
-///
-/// 脉冲走 CA 驱动的 `PulseDot`，不再用 SwiftUI `.repeatForever` —— 后者会把整个窗口
-/// 钉在每帧重绘上（详见 `PulseDot` 的注释）。同时省掉了原来的 `@State pulse` +
-/// `onAppear` / `onChange` 启动仪式：`pulse:` 直接由 `state` 推导，连上就动、断开就停。
-struct SFTPStatusPill: View {
-    let state: FileBrowserModel.State
-
-    private var info: (text: String, color: Color) {
-        switch state {
-        case .browsing:          return (String(localized: "已连接"), UD.success)
-        case .connecting, .idle: return (String(localized: "连接中"), UD.warning)
-        case .failed:            return (String(localized: "连接失败"), UD.danger)
+/// 标题栏右端：主机名、`user@host`、连接状态（跟着当前标签）。纯展示，鼠标穿过去，不挡拖动窗口。
+private final class SFTPTitleInfo: SettingsSectionView {
+    init(server: @escaping () -> ServerProfile?, state: @escaping () -> FileBrowserModel.State) {
+        super.init()
+        let name = UDLabel(style: UDTextStyle(size: 13, line: 18, weight: .medium), color: UDNSColor.text2, lines: 1), endpoint = UDLabel(style: UDTextStyle(size: 12, line: 16, isMonospaced: true), color: UDNSColor.text3, lines: 1, truncation: .byTruncatingMiddle)
+        for label in [name, endpoint] { label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal) }
+        let status = StatusPill()
+        fill(with: UDDialogStack.row([name, endpoint, status], spacing: 9))
+        observe {
+            guard let server = server() else { return }
+            name.text = ServerChromeTitle.serverTitle(serverName: server.name, groupName: server.group)
+            endpoint.text = "\(server.username)@\(server.host)"
+            let (text, color): (String, NSColor) = switch state() {
+            case .browsing: (String(localized: "已连接"), UDNSColor.success)
+            case .connecting, .idle: (String(localized: "连接中"), UDNSColor.warning)
+            case .failed: (String(localized: "连接失败"), UDNSColor.danger)
+            }
+            status.show(text, dot: color, text: UDNSColor.text2, fill: NSColor(UD.fillFaint), pulses: state() == .browsing)
         }
     }
 
-    private var isBrowsing: Bool {
-        if case .browsing = state { return true }
-        return false
-    }
-
-    var body: some View {
-        let i = info
-        return HStack(spacing: 6) {
-            PulseDot(
-                color: i.color,
-                coreSize: 7,
-                haloSize: 9,
-                // 雷达式：单向扩散到 1.8× 后瞬回，不往复（与原实现一致）。
-                scale: 1...1.8,
-                peakOpacity: 0.35,
-                duration: 1.4,
-                autoreverses: false,
-                pulse: isBrowsing
-            )
-            Text(i.text)
-                .font(.system(size: 11))
-                .foregroundStyle(UD.text2)
-        }
-        .padding(.leading, 7).padding(.trailing, 8).padding(.vertical, 2)
-        .background { Capsule().fill(UD.fillFaint) }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("连接状态")
-        .accessibilityValue(i.text)
-    }
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
 }

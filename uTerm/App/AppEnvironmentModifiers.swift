@@ -12,7 +12,7 @@ import AppKit
 /// 类型文档——它会顺带写 per-window `NSWindow.appearance`，在「显式 → 跟随系统」切换上
 /// 残留 override（白字白底）。`.environment(\.colorScheme,)` 只改环境值、不碰 NSWindow.appearance。
 ///
-/// 初始值在 `uTermApp.init()` 里设；这里只负责用户在运行时改设置后的 live 同步。
+/// 初始值在 `AppController` 启动时 里设；这里只负责用户在运行时改设置后的 live 同步。
 /// `NSApp.appearance` 是 app 级全局状态，任一挂了本 modifier 的存活窗口接到
 /// `onChange` 即可，新开的窗口自动跟随，无需逐窗口处理。
 struct AppAppearanceSync: ViewModifier {

@@ -3,7 +3,7 @@ import Sparkle
 
 /// SwiftUI-friendly wrapper around `SPUStandardUpdaterController`.
 ///
-/// Spec 07 in-app 集成。生命周期：`uTermApp` 持有一个 `@State` 实例；
+/// Spec 07 in-app 集成。生命周期：`AppController` 持有一个实例；
 /// `init` 时启动 Sparkle 的 auto-check 定时器（per setting）。
 ///
 /// 暴露的所有 property 都是 SwiftUI 友好的：`@Observable` 让 SwiftUI 在

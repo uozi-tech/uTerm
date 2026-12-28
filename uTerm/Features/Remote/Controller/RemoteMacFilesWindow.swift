@@ -74,12 +74,12 @@ struct RemoteMacFilesWindowView: View {
     let windowID: RemoteMacFilesWindowID?
 
     @Environment(RemoteMacDirectory.self) private var directory
-    @Environment(\.dismiss) private var dismiss
+    @Environment(\.closeWindow) private var closeWindow
     @State private var model: RemoteMacFilesWindowModel?
     @State private var missing = false
 
     var body: some View {
-        RemoteFilesWindowFrame(title: title) { content }
+        RemoteFilesWindowFrame(title: title, contentID: missing ? "missing" : model == nil ? "" : "files") { content }
             .task { await start() }
             .onDisappear {
                 model?.dispose()
@@ -92,20 +92,16 @@ struct RemoteMacFilesWindowView: View {
         return String(localized: "\(name) 的文件")
     }
 
-    @ViewBuilder private var content: some View {
+    private var content: NSView {
         if missing {
-            RemoteMacStateView(systemImage: "questionmark.circle", title: String(localized: "找不到这台 Mac"),
-                               detail: String(localized: "它可能已被忘记。在「我的 Mac」里重新配对。"))
-        } else if let model {
-            RemoteMacFilesContent(model: model, macID: windowID?.macID ?? "")
-        } else {
-            Color.clear
+            return StatusMessage.view(symbol: "questionmark.circle", title: String(localized: "找不到这台 Mac"), detail: String(localized: "它可能已被忘记。在「我的 Mac」里重新配对。"))
         }
+        return model.map { RemoteMacFilesPage(model: $0, macID: windowID?.macID ?? "") } ?? NSView()
     }
 
     private func start() async {
         guard let windowID else {
-            dismiss()
+            closeWindow()
             return
         }
         guard model == nil else { return }
@@ -121,20 +117,23 @@ struct RemoteMacFilesWindowView: View {
 }
 
 /// 别的机器的文件窗口的外壳（配对的 Mac、Provider 的目标）：标题栏写「某某的文件」，内容是一张卡片。
-struct RemoteFilesWindowFrame<Content: View>: View {
+struct RemoteFilesWindowFrame: View {
     let title: String
     /// 标题右边的一个小标记（只读）。
     var badge: String? = nil
-    @ViewBuilder let content: () -> Content
+    /// 换了内容就换一个。
+    let contentID: AnyHashable
+    let content: @MainActor () -> NSView
 
     var body: some View {
         VStack(spacing: 0) {
-            titleBar
-            content()
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .udCard()
-                .padding(.horizontal, UD.Layout.cardInset)
-                .padding(.bottom, UD.Layout.cardInset)
+            AppKitHost { RemoteFilesTitleBar(title: title, badge: badge) }.id([title, badge]).frame(height: WindowTitleBarView.height)
+            AppKitHost {
+                let inset = UD.Layout.cardInset, page = NSView()
+                page.fill(with: CardView(content()), insets: NSEdgeInsets(top: 0, left: inset, bottom: inset, right: inset))
+                return page
+            }
+            .id(contentID)
         }
         .ignoresSafeArea(.container, edges: .top)
         .background(UD.pageBg)
@@ -143,109 +142,71 @@ struct RemoteFilesWindowFrame<Content: View>: View {
         .frame(minWidth: 760, minHeight: 460)
         .disablesInitialAutoFocus()
     }
-
-    private var titleBar: some View {
-        HStack(spacing: 8) {
-            Text(title)
-                .font(UD.mono(13))
-                .windowTitleForeground()
-                .lineLimit(1)
-                .truncationMode(.middle)
-            if let badge {
-                Text(badge)
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(UD.text3)
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 1.5)
-                    .background(UD.text.opacity(0.07), in: Capsule())
-            }
-        }
-        .allowsHitTesting(false)
-        // 左右让开红绿灯，名字长时不压上去。
-        .padding(.horizontal, 80)
-        .frame(height: 38)
-        .frame(maxWidth: .infinity)
-        .background { WindowDragHandle(fill: WS.canvasNSColor) }
-    }
 }
 
-/// 窗口内容：按连接状态显示连接中 / 核对配对数字 / 失败，连上后是文件浏览器。
-private struct RemoteMacFilesContent: View {
-    let model: RemoteMacFilesWindowModel
-    let macID: String
-    @Environment(\.openWindow) private var openWindow
+private final class RemoteFilesTitleBar: NSView {
+    init(title: String, badge: String?) {
+        super.init(frame: .zero)
+        fill(with: WindowDragHandle.DragView(fill: WS.canvasNSColor))
+        let label = UDLabel(title, style: UDTextStyle(size: 13, line: 18, weight: .medium), lines: 1, truncation: .byTruncatingMiddle, yieldsWidth: true)
+        let row = PassthroughView()
+        row.fill(with: UDDialogStack.row([label] + (badge.map { [UDBadgeView(chip: $0, tint: nil)] } ?? []), spacing: 8))
+        row.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(row)
+        // 左右让开红绿灯，名字长时不压上去。
+        NSLayoutConstraint.activate([row.centerXAnchor.constraint(equalTo: centerXAnchor), row.centerYAnchor.constraint(equalTo: centerYAnchor),
+                                     row.widthAnchor.constraint(lessThanOrEqualTo: widthAnchor, constant: -160)])
+    }
 
-    var body: some View {
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+}
+
+/// 窗口内容：按连接状态显示连接中 / 核对配对数字 / 失败，连上后是文件浏览器。浏览过程中断了目录留着，顶上一行说一声，
+/// 重连上之后接着用。
+private final class RemoteMacFilesPage: SettingsSectionView {
+    private enum Content: Equatable { case browser, status(RemoteMacStatus) }
+
+    init(model: RemoteMacFilesWindowModel, macID: String) {
+        super.init()
+        let client = model.client, openWindow = AppWindowOpener()
+        let slot = PageSlot()
+        fill(with: slot)
+        var shown: Content?
+        observe({ Self.content(model) }, apply: { content in
+            guard content != shown else { return }
+            shown = content
+            switch content {
+            case .browser:
+                guard let browser = model.browser else { return }
+                let page = SFTPBrowserPage(model: browser, externalOpen: nil, openWorkspace: nil, openTerminal: nil)
+                page.setContentHuggingPriority(.init(1), for: .vertical)
+                slot.show(UDDialogStack.group([RemoteMacConnectionNoticeView(client: client), page], spacing: 0))
+            case .status(let status):
+                slot.show(status.view(macName: client.macName) { button in
+                    if button == .diagnose { return openWindow(value: RemoteDiagnosticsWindowID(macID: macID)) }
+                    Task { if client.state == .connected { await model.open() } else { await client.connectInteractively() } }
+                })
+            }
+        })
+        observe({ client.state }, apply: { if $0 == .connected { Task { await model.open() } } })
+    }
+
+    private static func content(_ model: RemoteMacFilesWindowModel) -> Content {
         let client = model.client
-        Group {
-            switch client.state {
-            case .idle where model.browser == nil, .connecting where model.browser == nil,
-                 .failed where model.browser == nil && client.isAutoRetrying:
-                RemoteMacProgressView(text: client.connectProgress?.title ?? "", detail: client.connectProgress?.detail)
-            case .awaitingApproval(let code):
-                RemoteMacPairingCodeView(macName: client.macName, code: code)
-            case .failed(let message) where model.browser == nil:
-                RemoteMacStateView(systemImage: "exclamationmark.triangle", title: String(localized: "无法连接"),
-                                   detail: [message, client.failureContext].compactMap { $0 }.joined(separator: "\n")) {
-                    HStack(spacing: 8) {
-                        UDButton(title: String(localized: "重试")) { Task { await client.connectInteractively() } }
-                        UDButton(title: String(localized: "网络诊断"), style: .secondary) {
-                            openWindow(value: RemoteDiagnosticsWindowID(macID: macID))
-                        }
-                    }
-                }
-            default:
-                opened
-            }
+        if model.browser != nil, case .browsing = model.phase { return .browser }
+        switch client.state {
+        case .awaitingApproval(let code): return .status(.pairing(code))
+        case .failed(let message) where !client.isAutoRetrying: return .status(.unreachable(message, client))
+        case .idle, .connecting, .failed: return .status(.connecting(client))
+        case .connected: break
         }
-        .onChange(of: client.state, initial: true) { _, state in
-            if state == .connected { Task { await model.open() } }
-        }
-    }
-
-    @ViewBuilder private var opened: some View {
         switch model.phase {
-        case .opening:
-            RemoteMacProgressView(text: String(localized: "正在读取主目录…"))
+        case .opening, .browsing: return .status(.working(String(localized: "正在读取主目录…"), detail: nil))
         case .unsupported:
-            RemoteMacStateView(systemImage: "arrow.up.circle", title: String(localized: "那台 Mac 上的 uTerm 版本太旧"),
-                               detail: String(localized: "请将那台 Mac 上的 uTerm 更新到最新版。"))
+            return .status(.message(symbol: "arrow.up.circle", title: String(localized: "那台 Mac 上的 uTerm 版本太旧"), detail: String(localized: "请将那台 Mac 上的 uTerm 更新到最新版。"), buttons: []))
         case .failed(let message):
-            RemoteMacStateView(systemImage: "exclamationmark.triangle", title: String(localized: "无法读取文件"),
-                               detail: message) {
-                UDButton(title: String(localized: "重试")) { Task { await model.open() } }
-            }
-        case .browsing:
-            if let browser = model.browser {
-                VStack(spacing: 0) {
-                    connectionNotice
-                    SFTPBrowserView(model: browser)
-                }
-            }
+            return .status(.message(symbol: "exclamationmark.triangle", title: String(localized: "无法读取文件"), detail: message, buttons: [.retry]))
         }
-    }
-
-    /// 浏览过程中断了：目录留着，顶上一行说一声；重连上之后接着用。
-    @ViewBuilder private var connectionNotice: some View {
-        switch model.client.state {
-        case .connecting:
-            noticeBar { SettingsInlineNote(tone: .neutral, text: String(localized: "连接断开，正在重新连接…")) }
-        case .failed(let message):
-            noticeBar {
-                HStack(spacing: 8) {
-                    SettingsInlineNote(tone: .warning, text: message)
-                    UDButton(title: String(localized: "重试"), style: .secondary) { Task { await model.client.connectInteractively() } }
-                        .padding(.trailing, 10)
-                }
-            }
-        default:
-            EmptyView()
-        }
-    }
-
-    private func noticeBar(@ViewBuilder _ content: () -> some View) -> some View {
-        content()
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .overlay(alignment: .bottom) { Rectangle().fill(UD.border).frame(height: 1) }
     }
 }

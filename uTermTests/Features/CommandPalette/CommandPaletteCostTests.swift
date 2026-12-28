@@ -4,24 +4,9 @@ import UDesignKit
 import XCTest
 @testable import uTerm
 
-/// ⌘K 命令面板（`CommandPaletteModel` + `UDCommandPalette`）的渲染成本探针。
+/// ⌘K 命令面板（`CommandPaletteModel` + `CommandPaletteCard`）的渲染成本探针。
 ///
-/// ## 形态
-///
-/// 面板的行渲染本来就是处方形态：`LazyVStack` + `onTapGesture` + 手工 AX
-/// （`UDCommandPalette.CommandPaletteRow`）—— **不用改**。
-/// 账在模型侧：`sections` / `results` / `selectedItemID` 三个计算属性互相嵌套，
-///
-/// ```
-/// sections        = group(dedupe(filter(allItems) + dynamicItems))
-/// results         = sections.flatMap(\.items)          // 又一遍 sections
-/// selectedItemID  = results[selectedIndex].id          // 再一遍
-/// ```
-///
-/// 而 `CommandPaletteHost.paletteOverlay` 一次 body 就要读
-/// `model.sections` + `model.selectedItemID` = **两遍**完整的
-/// filter + dedupe + group；按一次 ↑/↓ 又要 `moveSelection`（读 `results`）
-/// 加回调里的 `model.selectedItemID`，**再两遍**。
+/// 候选只在 `CommandPaletteModel.rebuild()` 里筛一次；行由 `NSTableView` 重用，常驻视图不跟候选数走。
 ///
 /// ## 规模来源
 ///
@@ -182,34 +167,12 @@ final class CommandPaletteCostTests: XCTestCase {
         let views: Int
     }
 
-    private struct PaletteHarness: View {
-        let model: CommandPaletteModel
-
-        var body: some View {
-            UDCommandPalette(
-                query: Binding(get: { model.query }, set: { model.setQuery($0) }),
-                sections: model.sections,
-                selectedID: model.selectedItemID,
-                onMove: { delta in
-                    model.moveSelection(by: delta)
-                    return model.selectedItemID
-                },
-                onExecute: { model.executeSelected() },
-                onExecuteItem: { model.execute(itemID: $0) },
-                onClose: { model.close() },
-                isSearching: model.isSearching)
-                .frame(maxWidth: 560)
-                .padding(.horizontal, 24)
-        }
-    }
-
     private func measure(hosts: Int, remote: Int) async throws -> Reading {
         let model = CommandPaletteModel()
         model.searchDebounceNanos = 0
         model.open(items: Self.makeItems(hosts: hosts, remote: remote))
 
-        let host = NSHostingView(rootView: AnyView(
-            PaletteHarness(model: model).frame(width: Self.size.width, height: Self.size.height)))
+        let host = CommandPaletteOverlay(model: model)
         host.frame = NSRect(origin: .zero, size: Self.size)
         let window = ProbeWindow.make(contentRect: NSRect(origin: .zero, size: Self.size),
                                       styleMask: [.titled],
@@ -276,7 +239,6 @@ final class CommandPaletteCostTests: XCTestCase {
         let huge = try await measure(hosts: 2000, remote: 200)
 
         // 结构判据：候选表涨 7 倍，常驻 NSView 不该跟着涨
-        // （结果区已经是 LazyVStack + onTapGesture + 手工 AX，本来就是处方形态）。
         XCTAssertLessThanOrEqual(Double(huge.views), Double(real.views) * 1.2 + 8,
                                  "面板常驻 NSView 不该跟候选数走：300 项 \(real.views) "
                                  + "vs 2200 项 \(huge.views)")

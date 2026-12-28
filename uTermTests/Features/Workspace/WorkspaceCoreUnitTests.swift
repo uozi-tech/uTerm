@@ -89,24 +89,6 @@ final class StatusBarViewTests: XCTestCase {
             "负载 0.42 · CPU 64%"
         )
     }
-
-    @MainActor
-    func testTransferStatusIconUsesFixedCenteredFrame() {
-        let chipHeight = SFTPTransfersDockLayout.statusChipHeight
-        let iconFrame = SFTPTransfersDockLayout.statusIconFrame
-
-        XCTAssertEqual(chipHeight, 22)
-        XCTAssertEqual(iconFrame.height, chipHeight)
-        XCTAssertEqual(iconFrame.width, 12)
-    }
-
-    @MainActor
-    func testTransferStatusIconNudgesArrowToVisualCenter() {
-        let arrowYOffset = SFTPTransfersDockLayout.statusArrowYOffset
-
-        XCTAssertGreaterThan(arrowYOffset, 0)
-        XCTAssertLessThanOrEqual(arrowYOffset, 1)
-    }
 }
 
 /// 工作区窗口的 ⌘K：主机那一组点了就在当前工作区开 shell，所以「仅 SFTP」的主机不能列进来

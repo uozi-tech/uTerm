@@ -1,12 +1,11 @@
 import AppKit
-import SwiftUI
 import XCTest
 @testable import uTerm
 
 /// 对话顶上的标题块：标题旁有「上下文」标记时，窄的格子里标题不能被定宽的标记压得只剩一两个字。
 ///
 /// 2026-11-29 用户截图（iPhone 竖屏、英文界面）：标题挤成「Xı」，旁边「Updating」「Context 241K」两个标记完整显示。
-/// 改法：一行放不下时标题独占第一行，标记挪到第二行开头（`AgentTranscriptTitleBlock`）。真窗口渲染、读字判定。
+/// 改法：一行放不下时标题独占第一行，标记挪到第二行开头（`AgentTranscriptTitleView`）。真窗口渲染、读字判定。
 @MainActor
 final class AgentTranscriptTitleBlockTests: XCTestCase {
     private let title = "Fix nginx upstream timeout"
@@ -31,11 +30,15 @@ final class AgentTranscriptTitleBlockTests: XCTestCase {
         let metadata = AgentHistorySessionMetadata(title: title, isListed: true, lastDirectory: "/srv/app",
                                                    resumeDirectory: "/srv/app", gitBranch: "main", lastActivity: Date())
         let rect = NSRect(x: 0, y: 0, width: width, height: 80)
-        let host = NSHostingView(rootView: AgentTranscriptTitleBlock(transcript: transcript, metadata: metadata)
-            .padding(8)
-            .frame(width: width, alignment: .leading)
-            .background(Color.white)
-            .environment(\.colorScheme, .light))
+        let host = NSView(frame: rect)
+        host.wantsLayer = true
+        host.layer?.backgroundColor = .white
+        host.appearance = NSAppearance(named: .aqua)
+        let title = AgentTranscriptTitleView(transcript: transcript, metadata: { metadata })
+        title.translatesAutoresizingMaskIntoConstraints = false
+        host.addSubview(title)
+        NSLayoutConstraint.activate([title.leadingAnchor.constraint(equalTo: host.leadingAnchor, constant: 8), title.trailingAnchor.constraint(equalTo: host.trailingAnchor, constant: -8),
+                                     title.topAnchor.constraint(equalTo: host.topAnchor, constant: 8)])
         host.frame = rect
         let window = ProbeWindow.make(contentRect: rect, contentView: host, placement: .transparentOnScreen)
         defer { window.orderOut(nil) }

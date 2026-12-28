@@ -1,6 +1,4 @@
 import AppKit
-import Observation
-import SwiftData
 import SwiftUI
 import UDesignKit
 import XCTest
@@ -32,16 +30,6 @@ import XCTest
 /// 2000 台 / 10 组，用来分开「主机数」与「分组数」各自的贡献。
 @MainActor
 final class WelcomeSidebarCostTests: XCTestCase {
-
-    private var windows: [NSWindow] = []
-
-    private func closeAllWindows() {
-        for window in windows {
-            window.contentView = NSView()
-            window.orderOut(nil)
-        }
-        windows.removeAll()
-    }
 
     private static let size = NSSize(width: 224, height: 620)
 
@@ -169,164 +157,34 @@ final class WelcomeSidebarCostTests: XCTestCase {
         }
     }
 
-    // MARK: - 尺 ②：挂载 + 一次真 body 重跑 + NSView
+    // MARK: - 尺 ②：挂载、一次击键、视图数
 
-    /// 让探针能从外面改 query 并**真的**触发 `WelcomeSidebar.body` 重跑。
-    ///
-    /// 坑：第一版用 `@State var filter` + 换 `host.rootView`。同类型的根视图
-    /// 换上去时 `@State` 会被保留、新的初值被丢弃，profiles 数组又 `==` 相等，
-    /// 于是**一次 body 都没重跑**，量到的 0.09ms 是「什么都没发生」。
-    /// 改成 `@Observable` 盒子，改盒子里的字段才真的驱动更新。
-    @Observable
-    @MainActor
-    final class FilterBox {
-        var query: String = ""
-        var section: NavSection = .allHosts
-
-        var filter: ServerFilter {
-            get {
-                var f = ServerFilter()
-                f.query = query
-                f.section = section
-                return f
-            }
-            set {
-                query = newValue.query
-                section = newValue.section
-            }
-        }
-    }
-
-    private struct SidebarRoot: View {
-        let profiles: [ServerProfile]
-        @Bindable var box: FilterBox
-        @State private var pane: WelcomePane = .hosts
-        @State private var draggingProfileID: UUID?
-        /// 与 `WelcomeView` 一样跨 body 存着。
-        @State private var index = HostSearchIndex()
-
-        var body: some View {
-            WelcomeSidebar(profiles: profiles,
-                           index: index,
-                           filter: $box.filter,
-                           pane: $pane,
-                           draggingProfileID: $draggingProfileID,
-                           onDropProfileToGroup: { _, _ in })
-                .frame(width: 224, height: 620)
-        }
-    }
-
-    /// **`cloudKitDatabase: .none` 是必须的**：默认配置会为每个容器起一套
-    /// CoreData+CloudKit 镜像。探针一轮要建三个容器（三档规模各一个），
-    /// 第二个容器起来时宿主直接死在 CloudKit setup 上
-    /// （xcresult 里只有「Restarting after unexpected exit」）。
-    /// 这块屏的判据与云同步无关，关掉即可。
-    private func makeContainer(groups: Int) throws -> ModelContainer {
-        let config = ModelConfiguration(isStoredInMemoryOnly: true, cloudKitDatabase: .none)
-        let container = try ModelContainer(for: ServerGroup.self, ServerProfile.self,
-                                           QuickCommand.self, configurations: config)
-        let context = ModelContext(container)
-        for i in 0..<groups {
-            context.insert(ServerGroup(name: "group-\(i)",
-                                       colorHex: ServerGroup.palette[i % ServerGroup.palette.count],
-                                       isPinned: i % 11 == 0,
-                                       sortOrder: i))
-        }
-        try context.save()
-        return container
-    }
-
-    struct Reading {
-        let hosts: Int
-        let groups: Int
-        let mountMS: Double
-        let keystrokeP50: Double
-        let keystrokeP95: Double
-        let views: Int
-    }
-
-    /// **三档的容器必须全部在挂第一个视图之前建好。**
-    ///
-    /// 坑（2026-09-08 实测，宿主 SIGTRAP）：拆完上一档的窗口再 `ModelContainer(...)`
-    /// 会崩在 `SwiftData → _SwiftData_SwiftUI → NSNotificationCenter` 那条链上 ——
-    /// 上一个 `@Query` 的观察者还挂在通知中心里，新容器一建就被叫到一个已经
-    /// 拆掉的视图上。xcresult 里只有一句「Restarting after unexpected exit」，
-    /// 崩溃栈要去 `~/Library/Logs/DiagnosticReports/uTerm-*.ips` 里读。
-    private func measure(hosts: Int, groups: Int, container: ModelContainer) async throws -> Reading {
-        let profiles = WelcomeServerListCostTests.makeProfiles(count: hosts, groups: groups)
-        let box = FilterBox()
-
-        let host = NSHostingView(rootView: AnyView(
-            SidebarRoot(profiles: profiles, box: box).modelContainer(container)))
-        host.frame = NSRect(origin: .zero, size: Self.size)
-        let window = ProbeWindow.make(contentRect: NSRect(origin: .zero, size: Self.size),
-                                      styleMask: [.titled],
-                                      contentView: host,
-                                      key: true,
-                                      placement: .transparentOnScreen)
-        windows.append(window)
-        ProbeWindow.isolateHostWindows(keeping: windows)
-        window.appearance = NSAppearance(named: .aqua)
-        XCTAssertTrue(ProbeWindow.blindsRealMouse(try XCTUnwrap(window as? ProbeWindow.Unconstrained)))
-
-        let mountStart = CFAbsoluteTimeGetCurrent()
-        host.layoutSubtreeIfNeeded()
-        host.displayIfNeeded()
-        let mountMS = (CFAbsoluteTimeGetCurrent() - mountStart) * 1000
-
-        // 一次击键 = 改一个字符 + 逼一次布局 + 绘制。逐字敲出 "web-01" 再退回去，
-        // 来回 6 轮 —— 复刻用户在搜索框里打字那条路径。
+    private func measure(hosts: Int, groups: Int) throws -> (views: Int, keystroke: Double) {
+        let model = try WelcomeFixture.model(hosts: hosts, groups: groups)
+        let sidebar = WelcomeSidebar(model: model, providers: nil)
+        let window = WelcomeFixture.mount(sidebar, size: Self.size, self)
         let word = Array("web-01")
         var samples: [Double] = []
         for round in 0..<6 {
             for i in 0...word.count {
-                let next = String(word.prefix(round % 2 == 0 ? i : word.count - i))
                 let start = CFAbsoluteTimeGetCurrent()
-                box.query = next
-                host.layoutSubtreeIfNeeded()
-                host.displayIfNeeded()
+                model.filter.query = String(word.prefix(round % 2 == 0 ? i : word.count - i))
+                RunLoop.current.run(mode: .default, before: Date())
+                window.contentView?.layoutSubtreeIfNeeded()
+                window.displayIfNeeded()
                 samples.append((CFAbsoluteTimeGetCurrent() - start) * 1000)
             }
         }
-
-        let reading = Reading(hosts: hosts, groups: groups, mountMS: mountMS,
-                              keystrokeP50: ProbeMetrics.percentile(samples, 0.5),
-                              keystrokeP95: ProbeMetrics.percentile(samples, 0.95),
-                              views: WelcomeServerListCostTests.viewCount(in: host))
-        print(String(format: """
-            [sidebar] hosts=%d groups=%d mount=%.2fms keystroke-p50=%.3fms \
-            keystroke-p95=%.3fms views=%d cpu=%.2fs
-            """, hosts, groups, reading.mountMS, reading.keystrokeP50,
-            reading.keystrokeP95, reading.views, ProbeMetrics.threadCPUSeconds()))
-        print("[sidebar-views] hosts=\(hosts) groups=\(groups) "
-              + WelcomeServerListCostTests.classHistogram(in: host))
-        closeAllWindows()
-        try? await Task.sleep(for: .milliseconds(200))
-        return reading
+        let p95 = ProbeMetrics.percentile(samples, 0.95), views = WelcomeServerListCostTests.viewCount(in: sidebar)
+        print(String(format: "[sidebar] hosts=%d groups=%d keystroke-p50=%.3fms p95=%.3fms views=%d", hosts, groups, ProbeMetrics.percentile(samples, 0.5), p95, views))
+        return (views, p95)
     }
 
-    /// 三档：100/10、2000/10、2000/60。
-    ///
-    /// 结构判据：侧栏的视图拓扑只跟**分组数**走，跟主机数无关 ——
-    /// 100 台 / 10 组与 2000 台 / 10 组的 NSView 数必须相同。
-    /// 这条一红就说明有人把「按主机」的东西塞进了侧栏行里。
-    func testSidebarScale() async throws {
-        defer { closeAllWindows() }
-        // 先把三个容器全建出来（理由见 `measure` 的注释）。
-        let c1 = try makeContainer(groups: 10)
-        let c2 = try makeContainer(groups: 10)
-        let c3 = try makeContainer(groups: 60)
-        let smallHosts = try await measure(hosts: 100, groups: 10, container: c1)
-        let manyHosts = try await measure(hosts: 2000, groups: 10, container: c2)
-        let manyGroups = try await measure(hosts: 2000, groups: 60, container: c3)
-
-        XCTAssertEqual(smallHosts.views, manyHosts.views,
-                       "侧栏视图数不能跟主机数走：100 台 \(smallHosts.views) "
-                       + "vs 2000 台 \(manyHosts.views)")
-        XCTAssertGreaterThan(manyGroups.views, manyHosts.views,
-                             "分组多了侧栏行才该变多（非 lazy 的分组 ForEach）")
-        // 一次击键的绝对毫秒只打印；这里只挡「一次击键要一整秒」这种硬故障。
-        XCTAssertLessThan(manyGroups.keystrokeP95, 200,
-                          "2000 台 / 60 组敲一个字符不该到 200ms")
+    /// 视图数只跟分组数走，跟主机数无关。
+    func testSidebarScale() throws {
+        let small = try measure(hosts: 100, groups: 10), manyHosts = try measure(hosts: 2000, groups: 10), manyGroups = try measure(hosts: 2000, groups: 60)
+        XCTAssertEqual(small.views, manyHosts.views)
+        XCTAssertGreaterThan(manyGroups.views, manyHosts.views)
+        XCTAssertLessThan(manyGroups.keystroke, 200, "2000 台 / 60 组敲一个字符不该到 200ms")
     }
 }

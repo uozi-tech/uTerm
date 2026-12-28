@@ -62,7 +62,7 @@
   （报得准、不白起进程）；**读不到**时（macOS 27 起没给完全磁盘访问权限的进程读沙盒容器
   里的 plist 直接 `EPERM`，见 §5.1）`preference_value` 返回 `None` 而不是 `False`，照样用
   `open -gjW … --args --background --launch-source cli` 请求启动。app 的入口
-  `UTermEntryPoint`（`BackgroundServiceLifecycle.swift`，`uTermApp` 因此不再带 `@main`）
+  `UTermEntryPoint`（`BackgroundServiceLifecycle.swift`，由它起 `NSApplication`）
   在**任何属性初始化之前**调 `BackgroundLaunchMode.cliLaunchRefusal`：来源是 `cli` 且
   「允许 CLI 按需启动」「启用命令行接口」缺一项就 `exit(0)`，Sparkle / CloudKit / SwiftData
   都来不及起。客户端靠 `open -W` 提前返回 0 认出「被拒绝」，报明确的错误而不是干等 10 秒；
@@ -274,7 +274,7 @@ accept 时按总数 16 收）：读完请求、知道是 `sftp-get` / `sftp-put`
 `trust` 不自己拼 `KnownHost`：连接池按**钉住的指纹**重新握手，服务器出示的密钥与指纹
 逐字相同才批准，USSHKit 随即沿 `HostKeyVerifier` 现成的 TOFU 路径把它记进信任库。
 
-主开关关闭时释放全部持有 —— `uTermApp.startControlInterface()` 里
+主开关关闭时释放全部持有 —— `AppController.startControlInterface()` 里
 `controlSettings.observe` 的 else 分支在 `server.stop()` 旁边跟着
 `Task { await ControlConnectionPool.shared.disconnectAll() }`。
 

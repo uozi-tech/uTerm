@@ -1,206 +1,141 @@
 import AppKit
-import SwiftUI
 import UDesignKit
 
 /// 「Provider」页的管理面板（`ProviderPane` 的齿轮）：添加 / 重新授权 / 移除 Provider，以及打开前要不要验证本机。
 /// 添加的那几步在 App 级的 `ProviderEnrollment` 里：切走这一页、或从 `uterm://provider` 链接进来，进度都还在。
-/// 预览与截图用例里没有注入时整组不显示。
-struct ProviderSettingsGroup: View {
-    /// 从「添加 Provider」进来：地址框直接拿到焦点。
-    var startsAdding = false
-    @Environment(ProviderDirectory.self) private var directory: ProviderDirectory?
-    @Environment(ProviderEnrollment.self) private var enrollment: ProviderEnrollment?
+final class ProviderSettingsGroup: SettingsSectionView {
+    private let directory: ProviderDirectory
+    private let enrollment: ProviderEnrollment
+    private let startsAdding: Bool
+    private let address = UDTextFieldView(placeholder: "https://").pinned(width: 220)
+    private let addButton = UDButtonView("", style: .secondary)
 
-    var body: some View {
-        if let directory, let enrollment {
-            ProviderSettingsContent(directory: directory, enrollment: enrollment, startsAdding: startsAdding)
-        }
-    }
-}
-
-private struct ProviderSettingsContent: View {
-    let directory: ProviderDirectory
-    let enrollment: ProviderEnrollment
-    var startsAdding = false
-
-    @State private var address = ""
-    /// `requiresLocalConfirm` 存在偏好里，读它不进观察跟踪：开关的显示值另记一份。
-    @State private var confirmsLocally = true
-    @State private var removing: ProviderAccount?
-    /// 单独的开关：对话框收起时 `removing` 留着，标题不会在退场动画里变成空的。
-    @State private var confirmingRemove = false
-    /// 「默认 sudo 密码…」打开的那个账户。
-    @State private var sudoAccount: ProviderAccount?
-
-    var body: some View {
-        SettingsGroup(title: String(localized: "Provider", comment: "设置分组：提供远程目标的服务"),
-                      footer: String(localized: "Provider 列出你可远程控制的设备，并转送画面与输入。")) {
-            // 添加排在最前：已有的账户再多，也不用往下滚才找得到。
-            enrollmentRows
-            ForEach(directory.accounts) { account in
-                accountRow(account)
-                if let problem = directory.problems[account.id] {
-                    SettingsInlineNote(tone: .warning, text: problem)
-                        .settingsDivider(inset: nil)
-                }
-            }
-            SettingsRow(label: String(localized: "控制前验证本机"),
-                        hint: String(localized: "打开可控制的目标前验证触控 ID 或登录密码，五分钟内有效。")) {
-                UDToggle(Binding(get: { confirmsLocally }, set: { value in
-                    confirmsLocally = value
-                    directory.requiresLocalConfirm = value
-                }))
-            }
-            SettingsRow(label: String(localized: "协议文档"),
-                        hint: String(localized: "Provider 协议是公开的，可照文档自行实现，或用 uterm-provider 技能交给 AI。")) {
-                UDButton(title: String(localized: "查看文档"), style: .secondary, systemImage: "arrow.up.right") {
-                    NSWorkspace.shared.open(ProviderCopy.protocolDocURL)
-                }
-            }
-        }
-        .onAppear { confirmsLocally = directory.requiresLocalConfirm }
-        .onChange(of: enrollment.step, initial: true) { _, step in
-            if step == .done {
-                address = ""
-                enrollment.reset()
-            }
-        }
-        .confirmationDialog(removeTitle, isPresented: $confirmingRemove, presenting: removing) { account in
-            Button(String(localized: "移除", comment: "确认移除 Provider 的按钮"), role: .destructive) {
-                Task { await directory.remove(account) }
-            }
-            Button("取消", role: .cancel) {}
-        } message: { _ in
-            Text("这台设备的授权将被撤销，目标从列表中移除。")
-        }
-        .sheet(item: $sudoAccount) { account in
-            ProviderSudoForm(directory: directory, scope: .account(account))
-        }
+    /// - Parameter startsAdding: 从「添加 Provider」进来：地址框直接拿到焦点。
+    init(directory: ProviderDirectory, enrollment: ProviderEnrollment, startsAdding: Bool = false) {
+        self.directory = directory
+        self.enrollment = enrollment
+        self.startsAdding = startsAdding
+        super.init()
+        let confirms = toggle(get: { directory.requiresLocalConfirm }, set: { directory.requiresLocalConfirm = $0 })
+        let docs = UDButtonView(String(localized: "查看文档"), style: .secondary, systemImage: "arrow.up.right") { NSWorkspace.shared.open(ProviderCopy.protocolDocURL) }
+        let addRow = addRow(), step = SlotView()
+        let fixed: [NSView] = [
+            UDSettingsRowView(String(localized: "控制前验证本机"), hint: String(localized: "打开可控制的目标前验证触控 ID 或登录密码，五分钟内有效。"), trailing: confirms),
+            UDSettingsRowView(String(localized: "协议文档"), hint: String(localized: "Provider 协议是公开的，可照文档自行实现，或用 uterm-provider 技能交给 AI。"), trailing: docs),
+        ]
+        let group = UDSettingsGroupView(title: String(localized: "Provider", comment: "设置分组：提供远程目标的服务"), rows: [addRow, step] + fixed,
+                                        footer: String(localized: "Provider 列出你可远程控制的设备，并转送画面与输入。"))
+        install([group])
+        // 添加排在最前：已有的账户再多，也不用往下滚才找得到。
+        observe({ (directory.accounts, directory.problems, enrollment.isBusy) }, apply: { [weak self] accounts, problems, _ in
+            guard let self else { return }
+            group.setRows([addRow, step] + accounts.flatMap { account in
+                [self.accountRow(account)] + (problems[account.id].map { [UDSettingsNoteView(tone: .warning, text: $0)] } ?? [])
+            } + fixed)
+        })
+        observe({ enrollment.step }, apply: { [weak self] in
+            addRow.isHidden = self?.show($0, in: step) == false
+        })
     }
 
-    private var removeTitle: String {
-        guard let removing else { return "" }
-        return String(localized: "移除「\(removing.name)」？", comment: "移除 Provider 的确认标题")
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        guard startsAdding, window != nil else { return }
+        DispatchQueue.main.async { [weak self] in self?.address.focus() }
     }
 
     // MARK: - 账户
 
-    private func accountRow(_ account: ProviderAccount) -> some View {
-        let attention = !account.isAuthorized || directory.problems[account.id] != nil
-        return SettingsListRow(icon: "server.rack", tint: attention ? UD.caution : UD.accentInk,
-                               title: account.name, subtitle: subtitle(for: account)) {
-            HStack(spacing: 8) {
-                if !account.isAuthorized, let endpoint = account.endpoint {
-                    UDButton(title: String(localized: "重新授权"), style: .secondary) {
-                        enrollment.start(endpoint: endpoint, openBrowser: openBrowser)
-                    }
-                    .disabled(enrollment.isBusy)
-                }
-                SettingsMoreMenu(items: [
-                    UDMenuItem(label: String(localized: "默认 sudo 密码…"), systemImage: "lock.shield") {
-                        sudoAccount = account
-                    },
-                    UDMenuItem(label: String(localized: "移除…", comment: "移除 Provider 的菜单项"),
-                               systemImage: "trash", danger: true) {
-                        removing = account
-                        confirmingRemove = true
-                    },
-                ])
-            }
+    private func accountRow(_ account: ProviderAccount) -> NSView {
+        let needsAttention = !account.isAuthorized || directory.problems[account.id] != nil
+        var trailing: [NSView] = []
+        if !account.isAuthorized, let endpoint = account.endpoint {
+            let authorize = UDButtonView(String(localized: "重新授权"), style: .secondary) { [enrollment] in enrollment.start(endpoint: endpoint, openBrowser: Self.openBrowser) }
+            authorize.isEnabled = !enrollment.isBusy
+            trailing.append(authorize)
         }
+        trailing.append(UDMoreButtonView(help: String(localized: "更多")) { [weak self] in
+            [
+                UDMenuItem(label: String(localized: "默认 sudo 密码…"), systemImage: "lock.shield") {
+                    guard let self else { return }
+                    ProviderSudoForm(directory: self.directory, scope: .account(account)).present(on: self.window)
+                },
+                UDMenuItem(label: String(localized: "移除…", comment: "移除 Provider 的菜单项"), systemImage: "trash", danger: true) {
+                    self?.confirm(String(localized: "移除「\(account.name)」？", comment: "移除 Provider 的确认标题"), String(localized: "这台设备的授权将被撤销，目标从列表中移除。"),
+                                  action: String(localized: "移除", comment: "确认移除 Provider 的按钮"), destructive: true) {
+                        Task { await self?.directory.remove(account) }
+                    }
+                },
+            ]
+        })
+        return UDSettingsListRowView(icon: .symbol("server.rack"), tint: needsAttention ? UDNSColor.caution : UDNSColor.accentInk,
+                                     title: account.name, subtitle: Self.subtitle(for: account), trailing: trailing)
     }
 
-    private func subtitle(for account: ProviderAccount) -> String {
-        let status: String
-        if !account.isAuthorized {
-            status = String(localized: "需要重新授权")
+    private static func subtitle(for account: ProviderAccount) -> String {
+        let status = if !account.isAuthorized {
+            String(localized: "需要重新授权")
         } else if let name = account.accountName, !name.isEmpty {
-            status = String(localized: "已授权给「\(name)」", comment: "Provider 账户：批准这台设备的账户名")
+            String(localized: "已授权给「\(name)」", comment: "Provider 账户：批准这台设备的账户名")
         } else {
-            status = String(localized: "已授权", comment: "Provider 账户的状态")
+            String(localized: "已授权", comment: "Provider 账户的状态")
         }
         return String(localized: "\(account.host) · \(status)", comment: "Provider 账户：主机名 · 状态")
     }
 
     // MARK: - 添加
 
-    @ViewBuilder private var enrollmentRows: some View {
-        switch enrollment.step {
-        case .confirming(let host):
-            confirmBlock(host: host)
-        case .awaitingApproval(let userCode, let url, let host, let name):
-            approvalBlock(userCode: userCode, url: url, host: host, name: name)
-        case .idle, .contacting, .done:
-            addRow
-        case .failed(let message):
-            addRow
-            SettingsInlineNote(tone: .danger, text: message)
-                .settingsDivider(inset: nil)
-        }
+    private func addRow() -> NSView {
+        address.setAccessibilityLabel(String(localized: "添加 Provider"))
+        address.onSubmit = { [weak self] in self?.add() }
+        address.onChange = { [weak self] _ in self?.refreshAdd() }
+        addButton.onPress = { [weak self] in self?.add() }
+        return UDSettingsRowView(String(localized: "添加 Provider"), hint: ProviderCopy.trustNotice, trailing: UDDialogStack.row([address, addButton], spacing: 8))
     }
 
-    private var addRow: some View {
-        let contacting = enrollment.step == .contacting
-        let trimmed = address.trimmingCharacters(in: .whitespacesAndNewlines)
-        return SettingsRow(label: String(localized: "添加 Provider"), hint: ProviderCopy.trustNotice) {
-            HStack(spacing: 8) {
-                UDTextField(placeholder: "https://", text: $address, autoFocus: startsAdding)
-                    .frame(width: 220)
-                    .disabled(contacting)
-                    .onSubmit { add() }
-                UDButton(title: contacting ? String(localized: "正在连接…") : String(localized: "添加", comment: "添加 Provider 的按钮"),
-                         style: .secondary, isLoading: contacting) { add() }
-                    .disabled(trimmed.isEmpty || contacting)
-            }
-        }
+    private var trimmedAddress: String { address.text.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    private func refreshAdd() {
+        let isContacting = enrollment.step == .contacting
+        address.isEnabled = !isContacting
+        addButton.title = isContacting ? String(localized: "正在连接…") : String(localized: "添加", comment: "添加 Provider 的按钮")
+        addButton.isLoading = isContacting
+        addButton.isEnabled = !trimmedAddress.isEmpty && !isContacting
     }
 
     private func add() {
-        let trimmed = address.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, !enrollment.isBusy else { return }
-        enrollment.start(address: trimmed, openBrowser: openBrowser)
+        guard !trimmedAddress.isEmpty, !enrollment.isBusy else { return }
+        enrollment.start(address: trimmedAddress, openBrowser: Self.openBrowser)
     }
 
-    private func confirmBlock(host: String) -> some View {
-        SettingsCenteredBlock(caption: ProviderCopy.trustNotice) {
-            VStack(spacing: 12) {
-                Text("添加 Provider「\(host)」？")
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(UD.text)
-                    .multilineTextAlignment(.center)
-                    .textSelection(.enabled)
-                HStack(spacing: 8) {
-                    UDButton(title: String(localized: "取消"), style: .secondary) { enrollment.cancel() }
-                    UDButton(title: String(localized: "添加", comment: "添加 Provider 的按钮"), style: .primary) {
-                        enrollment.confirm()
-                    }
-                }
-            }
+    /// 返回还要不要摆出地址那一行。
+    private func show(_ step: ProviderEnrollment.Step, in slot: SlotView) -> Bool {
+        defer { refreshAdd() }
+        let cancel = UDButtonView(String(localized: "取消"), style: .secondary) { [enrollment] in enrollment.cancel() }
+        switch step {
+        case .confirming(let host):
+            let title = UDLabel(String(localized: "添加 Provider「\(host)」？"), style: .emphasis, yieldsWidth: true)
+            title.isSelectable = true
+            let add = UDButtonView(String(localized: "添加", comment: "添加 Provider 的按钮")) { [enrollment] in enrollment.confirm() }
+            slot.show(SettingsCenteredBlockView([title, UDDialogStack.row([cancel, add], spacing: 8)], caption: ProviderCopy.trustNotice))
+            return false
+        case .awaitingApproval(let userCode, let url, let host, let name):
+            let code = UDLabel(userCode, style: UDTextStyle(size: 26, line: 34, weight: .semibold, isMonospaced: true), lines: 1)
+            code.isSelectable = true
+            code.setAccessibilityLabel(String(localized: "核对码 \(userCode)"))
+            let open = url.map { url in UDButtonView(String(localized: "打开浏览器"), style: .secondary, systemImage: "safari") { Self.openBrowser(url) } }
+            slot.show(SettingsCenteredBlockView([code, UDDialogStack.row([open, cancel].compactMap(\.self), spacing: 8)],
+                                                caption: String(localized: "在浏览器中登录「\(name)」（\(host)），核对代码一致后批准。")))
+            return false
+        case .failed(let message): slot.show(UDSettingsNoteView(tone: .danger, text: message))
+        case .done:
+            slot.show(nil)
+            address.text = ""
+            DispatchQueue.main.async { [enrollment] in enrollment.reset() }
+        case .idle, .contacting: slot.show(nil)
         }
+        return true
     }
 
-    private func approvalBlock(userCode: String, url: URL?, host: String, name: String) -> some View {
-        SettingsCenteredBlock(caption: String(localized: "在浏览器中登录「\(name)」（\(host)），核对代码一致后批准。")) {
-            VStack(spacing: 12) {
-                Text(userCode)
-                    .font(.system(size: 26, weight: .semibold, design: .monospaced))
-                    .tracking(2)
-                    .foregroundStyle(UD.text)
-                    .textSelection(.enabled)
-                    .accessibilityLabel(Text("核对码 \(userCode)"))
-                HStack(spacing: 8) {
-                    if let url {
-                        UDButton(title: String(localized: "打开浏览器"), style: .secondary, systemImage: "safari") {
-                            openBrowser(url)
-                        }
-                    }
-                    UDButton(title: String(localized: "取消"), style: .secondary) { enrollment.cancel() }
-                }
-            }
-        }
-    }
-
-    private func openBrowser(_ url: URL) {
-        NSWorkspace.shared.open(url)
-    }
+    private static func openBrowser(_ url: URL) { NSWorkspace.shared.open(url) }
 }

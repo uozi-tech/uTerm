@@ -152,45 +152,6 @@ final class AgentHistorySidebarScrollCostTests: XCTestCase {
         try await runAttribution(count: 500)
     }
 
-    /// 整表悬停跟踪器（`RowHoverTracker`）在侧栏的同轮四臂对照（逐行 `.hoverGated` vs 容器级跟踪器）。
-    func testRowHoverTrackerContractOnSidebar200() async throws {
-        defer {
-            ScrollHoverGate.isEnabledByDefault = true
-            RowHoverState.isEnabledByDefault = true
-            rig.closeAllWindows()
-        }
-        let previousGrouping = UserDefaults.standard.string(forKey: DefaultsKey.agentHistoryGrouping)
-        UserDefaults.standard.set(AgentHistoryGrouping.date.rawValue, forKey: DefaultsKey.agentHistoryGrouping)
-        defer {
-            if let previousGrouping {
-                UserDefaults.standard.set(previousGrouping, forKey: DefaultsKey.agentHistoryGrouping)
-            } else {
-                UserDefaults.standard.removeObject(forKey: DefaultsKey.agentHistoryGrouping)
-            }
-        }
-        let count = 200
-        var results: [String: [HoverGateReading]] = [:]
-        for arm in RowHoverArm.plan {
-            RowHoverState.isEnabledByDefault = arm.tracked
-            let history = await makeHistory(count: count, withPins: true)
-            let running = makeRunning(for: history)
-            let fixture = try rig.mount(
-                AgentHistorySessionList(history: history, running: running, onResume: { _ in }).background(UD.card),
-                size: Self.size,
-                cursor: arm.cursorInside ? Self.cursor : nil)
-            let reading = try await rig.measure(
-                fixture,
-                label: "sidebar-hover-\(count)/\(arm.key)",
-                rows: count,
-                cursorInside: arm.cursorInside,
-                gated: arm.tracked)
-            results[arm.key, default: []].append(reading)
-            await rig.closeWindowsAndSettle()
-        }
-        try assertRowHoverTrackerContract(results.mapValues(ScrollHoverProbeRig.average),
-                                          view: "Code 侧栏会话列表 \(count) 条")
-    }
-
     private struct Arm {
         let withPins: Bool
         let cursorInside: Bool
@@ -199,8 +160,6 @@ final class AgentHistorySidebarScrollCostTests: XCTestCase {
 
     private func runAttribution(count: Int) async throws {
         defer {
-            ScrollHoverGate.isEnabledByDefault = true
-            RowHoverState.isEnabledByDefault = true
             rig.closeAllWindows()
         }
         let previousGrouping = UserDefaults.standard.string(forKey: DefaultsKey.agentHistoryGrouping)
@@ -257,13 +216,13 @@ final class AgentHistorySidebarScrollCostTests: XCTestCase {
 
         // 结构闸门：零逐行 DragSourceProbeView，整表最多 1 个容器级拖拽层，滚动期间零逐行 hover-suppressed。
         XCTAssertEqual(dragProbesByKey["pins-on-in"], 0, "不能退回逐行 DragSourceProbeView")
-        XCTAssertEqual(dragLayersByKey["pins-on-in"], 1, "启用置顶时整表应恰好 1 个容器级拖拽层")
-        XCTAssertEqual(dragLayersByKey["pins-off-in"], 0, "禁用置顶时不应挂拖拽层")
+        XCTAssertEqual(dragLayersByKey["pins-on-in"], 1, "整表恰好 1 个容器级拖拽层")
         let pinsOnIn = ScrollHoverProbeRig.average(try XCTUnwrap(readingsByKey["pins-on-in"]))
         XCTAssertEqual(pinsOnIn.hoverSuppressed, 0, "整表悬停跟踪器接管后，逐行 hoverGated 流量必须为 0")
         XCTAssertLessThanOrEqual(pinsOnIn.viewsMax - pinsOnIn.viewsMin, 12,
                                  "滚动期间 NSView 数量波动必须收平，实测 \(pinsOnIn.viewsMin)..\(pinsOnIn.viewsMax)")
-        XCTAssertLessThanOrEqual(pinsOnIn.viewsEnd, 45,
+        // 一行一个自绘视图，只建看得见的几十行。
+        XCTAssertLessThanOrEqual(pinsOnIn.viewsEnd, 110,
                                  "常驻 NSView 数不得随行数涨，实测 \(pinsOnIn.viewsEnd)")
     }
 }

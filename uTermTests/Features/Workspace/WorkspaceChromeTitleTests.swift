@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import UDesignKit
 import XCTest
 @testable import uTerm
 
@@ -71,7 +72,11 @@ final class WorkspaceChromeTitleTests: XCTestCase {
             defer: false)
         window.isReleasedWhenClosed = false
         defer { window.close() }
-        window.contentView = NSHostingView(rootView: TerminalWindowTitleBinding(model: windowModel, server: nil))
+        let title = WindowTitleView(), content = NSView()
+        content.addSubview(title)
+        window.contentView = content
+        let following = UDObservation { title.title = TerminalWindowPage.windowTitle(windowModel, serverName: nil, groupName: nil) }
+        defer { withExtendedLifetime(following) {} }
 
         waitForTitle("终端", in: window)
 
@@ -107,45 +112,22 @@ final class WorkspaceChromeTitleTests: XCTestCase {
         XCTAssertEqual(window.title, expected, file: file, line: line)
     }
 
-    func testWorkspaceAndSFTPViewsPassGroupNameToChromeTitles() throws {
-        let workspaceSource = try normalizedSource("uTerm/Features/Workspace/Views/WorkspaceWindowView.swift")
-        let sftpSource = try normalizedSource("uTerm/Features/SFTP/Views/SFTPWindowView.swift")
-
-        XCTAssertTrue(workspaceSource.contains("serverChromeTitle(for: server)"))
-        XCTAssertTrue(sftpSource.contains("ServerChromeTitle.serverTitle(serverName: server.name, groupName: server.group)"))
-        XCTAssertTrue(sftpSource.contains("ServerChromeTitle.sftpWindowTitle("))
-        XCTAssertTrue(sftpSource.contains("serverName: server.name"))
-        XCTAssertTrue(sftpSource.contains("groupName: server.group"))
-    }
-
-    func testAgentTitleBarButtonReflectsInspectorVisibility() throws {
-        let chromeSource = try normalizedSource("uTerm/Features/Workspace/Views/WorkspaceChrome.swift")
-        let workspaceSource = try normalizedSource("uTerm/Features/Workspace/Views/WorkspaceWindowView.swift")
-
-        XCTAssertTrue(workspaceSource.contains(
-            "inspectorPresented: workspace.uiState.rightInspectorPresented"
-        ))
-        XCTAssertTrue(chromeSource.contains(
-            "systemName: inspectorPresented ? \"bubble.left.fill\" : \"bubble.left\""
-        ))
-        XCTAssertTrue(chromeSource.contains("selected: inspectorPresented"))
-        XCTAssertTrue(chromeSource.contains(
-            "selected ? UD.accentTint : (hover ? UD.rowHover : .clear)"
-        ))
-        XCTAssertTrue(chromeSource.contains(
-            "selected ? [.isButton, .isSelected] : .isButton"
-        ))
-    }
-
-    private func normalizedSource(_ path: String) throws -> String {
-        try source(path).replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)
-    }
-
-    private func source(_ path: String) throws -> String {
-        try String(contentsOf: repoRoot.appendingPathComponent(path), encoding: .utf8)
-    }
-
-    private var repoRoot: URL {
-        testRepoRoot()
+    /// 标题栏里的 Agent 按钮跟着右栏的显隐换图标、提示和选中态。
+    @MainActor
+    func testAgentTitleBarButtonReflectsInspectorVisibility() async throws {
+        let workspace = WorkspaceModel()
+        defer { workspace.dispose() }
+        let bar = WorkspaceTitleBar(workspace: workspace, title: { "生产 · A" }, forwardCount: { 2 }, onOpenForwarding: {})
+        func buttons(in view: NSView) -> [WindowIconButton] { ((view as? WindowIconButton).map { [$0] } ?? []) + view.subviews.flatMap(buttons) }
+        let all = buttons(in: bar)
+        XCTAssertTrue(all.contains { $0.badgeCount == 2 }, "端口转发按钮上没有个数")
+        for isShown in [true, false] {
+            workspace.uiState.rightInspectorPresented = isShown
+            try await Task.sleep(for: .milliseconds(50))
+            let agent = try XCTUnwrap(all.first { $0.button.systemImage.hasPrefix("bubble") })
+            XCTAssertEqual(agent.button.systemImage, isShown ? "bubble.left.fill" : "bubble.left")
+            XCTAssertEqual(agent.isSelected, isShown)
+            XCTAssertEqual(agent.help, isShown ? String(localized: "隐藏 Agent（⌥⌘2）") : String(localized: "显示 Agent（⌥⌘2）"))
+        }
     }
 }

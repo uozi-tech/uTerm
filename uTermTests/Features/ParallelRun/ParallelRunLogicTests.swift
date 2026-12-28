@@ -78,26 +78,4 @@ final class ParallelRunLogicTests: XCTestCase {
         let fail = ParallelRunModel.outputLines(from: CommandResult(output: "", exitCode: 1), failed: true)
         XCTAssertEqual(fail.map(\.text), ["（无输出）"])
     }
-
-    /// Shell 窗格的输出只追加、只排看得见的那几行；贴底、松开跟随的行为见 `ParallelOutputViewTests`。
-    func testParallelOutputIsNativeAndAgentLaneCoalescesTailFollowing() throws {
-        let shellSource = try String(contentsOf: repoRoot.appendingPathComponent(
-            "uTerm/Features/ParallelRun/Views/ParallelShellGrid.swift"),
-                                     encoding: .utf8)
-        let agentSource = try String(contentsOf: repoRoot.appendingPathComponent(
-            "uTerm/Features/ParallelRun/Views/ParallelAgentView.swift"),
-                                     encoding: .utf8)
-
-        XCTAssertTrue(shellSource.contains("ParallelOutputView("))
-        XCTAssertFalse(shellSource.contains("ForEach(state.lines"), "一行输出一个 SwiftUI 视图")
-        XCTAssertTrue(agentSource.contains(".onScrollPhaseChange"))
-        // 贴底合并走共享的 `TailScrollCoalescer`（窗口 = `AgentScrollPolicy.coalescingDelay`）。
-        XCTAssertTrue(agentSource.contains("TailScrollCoalescer()"))
-        XCTAssertFalse(shellSource.contains("withAnimation(.easeOut(duration: 0.18))"))
-        XCTAssertFalse(agentSource.contains("withAnimation(.easeOut(duration: 0.2))"))
-    }
-
-    private var repoRoot: URL {
-        testRepoRoot()
-    }
 }

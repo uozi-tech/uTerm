@@ -1,5 +1,4 @@
 import AppKit
-import SwiftUI
 import UDesignKit
 
 /// 远控配对审批：设备第一次连上来时，在 Mac 上弹一个浮动面板，请人输入那台设备上显示的 6 位核对码：
@@ -11,7 +10,7 @@ import UDesignKit
 @MainActor
 final class RemotePairingPrompt {
     private let server: RemoteHostServer
-    private var panel: NSPanel?
+    private var panel: FloatingPromptPanel?
     private var shownID: UUID?
 
     init(server: RemoteHostServer) {
@@ -45,106 +44,83 @@ final class RemotePairingPrompt {
     private func show(_ request: RemoteHostServer.PairingRequest) {
         close()
         shownID = request.id
-        let server = self.server
-        let content = RemotePairingPanelView(
-            request: request,
-            onAllow: { server.approvePairing(request.id) },
-            onReject: { server.rejectPairing(request.id) }
-        )
-        let hosting = NSHostingView(rootView: content)
-        hosting.frame.size = hosting.fittingSize
-        let panel = NSPanel(contentRect: NSRect(origin: .zero, size: hosting.fittingSize),
-                            styleMask: [.titled, .fullSizeContentView, .nonactivatingPanel],
-                            backing: .buffered, defer: false)
-        panel.titleVisibility = .hidden
-        panel.titlebarAppearsTransparent = true
-        panel.isMovableByWindowBackground = true
-        panel.level = .floating
-        panel.hidesOnDeactivate = false
-        panel.isReleasedWhenClosed = false
-        panel.contentView = hosting
-        panel.center()
-        // 弹出即成为 key 窗口，输码格子（第一响应者）直接收键、第一位高亮，不用先点一下面板。
-        // 面板是 `.nonactivatingPanel`，`makeKey` 不会把 App 拉到前台。
-        panel.orderFrontRegardless()
-        panel.makeKey()
-        self.panel = panel
+        panel = FloatingPromptPanel(RemotePairingPage(request: request, onAllow: { [server] in server.approvePairing(request.id) },
+                                                      onReject: { [server] in server.rejectPairing(request.id) }))
     }
 
     private func close() {
-        panel?.orderOut(nil)
+        panel?.close()
         panel = nil
         shownID = nil
     }
 }
 
-private struct RemotePairingPanelView: View {
-    let request: RemoteHostServer.PairingRequest
-    let onAllow: () -> Void
-    let onReject: () -> Void
+/// 一个输码的面板：设备图标、标题与说明、六个格子。
+class RemoteCodePage: SheetPage {
+    let code: UCodeKeyView
+    private let title = UDLabel(style: UDTextStyle(size: 14, line: 20, weight: .semibold), yieldsWidth: true)
+    private let detail = UDLabel(style: .note, yieldsWidth: true)
+    private var checking: Task<Void, Never>?
 
-    @State private var text = ""
-    @State private var attemptsLeft = RemotePairingCopy.attempts
-    /// 上一次输的不对，还没开始输下一次：格子描红。
-    @State private var wrong = false
-    @State private var shakes = 0
-    /// 输满后等一下再核对；面板关掉时取消，不在已关的面板上再核对一次。
-    @State private var checkTask: Task<Void, Never>?
-
-    private var digits: String { text.filter(\.isNumber) }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack(spacing: 10) {
-                Image(systemName: request.deviceSymbol == "iphone" ? "iphone.radiowaves.left.and.right"
-                                                                   : request.deviceSymbol)
-                    .font(.system(size: 22))
-                    .foregroundStyle(UD.accentInk)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(RemotePairingCopy.panelTitle(request.deviceName))
-                        .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(UD.text)
-                    Text(attemptsLeft < RemotePairingCopy.attempts ? RemotePairingCopy.panelWrong(attemptsLeft: attemptsLeft)
-                                                                    : RemotePairingCopy.panelDetail)
-                        .font(.system(size: 12))
-                        .foregroundStyle(attemptsLeft < RemotePairingCopy.attempts ? UD.danger : UD.text2)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            }
-            // 输满六位自动核对：对了就是「允许」，不用再点按钮。
-            UCodeField(code: $text, isError: wrong, shakes: shakes) { _ in
-                // 让最后一位显示出来再核对。
-                checkTask?.cancel()
-                checkTask = Task {
-                    try? await Task.sleep(for: .milliseconds(180))
-                    guard !Task.isCancelled else { return }
-                    check()
-                }
-            }
-            HStack {
-                Spacer()
-                UDButton(title: String(localized: "拒绝", comment: "拒绝配对请求"), style: .secondary, action: onReject)
+    init(symbol: String, length: Int = 6, below: [NSView]) {
+        code = UCodeKeyView(length: length)
+        super.init(width: 400)
+        let header = UDDialogStack.row([UDSymbolView(symbol, size: 22, color: UDNSColor.accentInk), UDDialogStack.group([title, detail], spacing: 2)], spacing: 10)
+        header.alignment = .top
+        setContent([header, code] + below)
+        // 输满六位自动核对，不用再点按钮；让最后一位显示出来再核对。面板关掉时取消。
+        code.onComplete = { [weak self] value in
+            self?.checking?.cancel()
+            self?.checking = Task { [weak self] in
+                guard (try? await Task.sleep(for: .milliseconds(180))) != nil else { return }
+                self?.check(value)
             }
         }
-        .padding(20)
-        .frame(width: 400)
-        .background(UD.panel)
-        .onChange(of: text) { _, value in
-            if !value.isEmpty { wrong = false }
-        }
-        .onDisappear { checkTask?.cancel() }
+        code.onChange = { [weak code] in if !$0.isEmpty { code?.isError = false } }
     }
 
-    private func check() {
-        guard digits.count == 6 else { return }
-        if digits == request.code {
-            onAllow()
-            return
-        }
-        text = ""
-        wrong = true
-        shakes += 1
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        super.viewWillMove(toWindow: newWindow)
+        if newWindow == nil { checking?.cancel() }
+    }
+
+    final func show(_ title: String, _ detail: String, isWarning: Bool) {
+        self.title.text = title
+        self.detail.text = detail
+        self.detail.color = isWarning ? UDNSColor.danger : UDNSColor.text2
+    }
+
+    /// 上一次输的不对：清掉、描红、晃一下。
+    final func markWrong() {
+        code.clear()
+        code.isError = true
+        code.shake()
+    }
+
+    func check(_ value: String) {}
+}
+
+private final class RemotePairingPage: RemoteCodePage {
+    private let request: RemoteHostServer.PairingRequest
+    private let onAllow: () -> Void
+    private let onReject: () -> Void
+    private var attemptsLeft = RemotePairingCopy.attempts
+
+    init(request: RemoteHostServer.PairingRequest, onAllow: @escaping () -> Void, onReject: @escaping () -> Void) {
+        self.request = request
+        self.onAllow = onAllow
+        self.onReject = onReject
+        let reject = UDButtonView(String(localized: "拒绝", comment: "拒绝配对请求"), style: .secondary, onPress: onReject)
+        super.init(symbol: request.deviceSymbol == "iphone" ? "iphone.radiowaves.left.and.right" : request.deviceSymbol, below: [Self.buttons([reject])])
+        show(RemotePairingCopy.panelTitle(request.deviceName), RemotePairingCopy.panelDetail, isWarning: false)
+    }
+
+    /// 对了就是「允许」。
+    override func check(_ value: String) {
+        if value == request.code { return onAllow() }
         attemptsLeft -= 1
+        markWrong()
+        show(RemotePairingCopy.panelTitle(request.deviceName), RemotePairingCopy.panelWrong(attemptsLeft: attemptsLeft), isWarning: true)
         if attemptsLeft <= 0 { onReject() }
     }
 }

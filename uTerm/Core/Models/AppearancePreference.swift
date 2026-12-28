@@ -5,7 +5,7 @@ import AppKit
 
 /// 用户对 app 主题的选择。UserDefaults key: `appearancePreference`。默认 `.system`。
 ///
-/// 应用处 = `uTermApp` 把 `nsAppearance` 写到 `NSApplication.shared.appearance`：
+/// 应用处 = `AppAppearanceSync` 把 `nsAppearance` 写到 `NSApplication.shared.appearance`：
 ///   .light  → NSAppearance(.aqua)
 ///   .dark   → NSAppearance(.darkAqua)
 ///   .system → nil（让 macOS 系统外观决定）

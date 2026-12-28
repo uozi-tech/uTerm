@@ -145,7 +145,9 @@ struct RemoteWindowPickerList<Header: View>: View {
                 }
             } header: {
                 HStack(spacing: 6) {
-                    RemoteDesktopWindowIconView(image: model.icons[group.app])
+                    if let icon = model.icons[group.app] {
+                        Image(uiImage: icon).resizable().interpolation(.high).frame(width: 18, height: 18).accessibilityHidden(true)
+                    }
                     Text(verbatim: group.app)
                 }
                 .textCase(nil)

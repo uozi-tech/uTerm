@@ -65,11 +65,10 @@ final class RemoteMacControllerSnapshotTests: XCTestCase {
         for address in ["", "macmini.sgponte:42863"] {
             let mac = try XCTUnwrap(directory.mac(id: peer.id.uuidString))
             try directory.setCustomAddress(address, for: mac)
-            let editor = RemoteAddressEditor(mac: mac, directory: directory)
-            let size = NSHostingView(rootView: editor).fittingSize
+            let size = RemoteAddressSheet(mac: mac, directory: directory).fittingSize
             for dark in [false, true] {
                 try await shoot(address.isEmpty ? "address-empty" : "address-saved", size: size, dark: dark, into: dir) {
-                    editor
+                    AppKitHost { RemoteAddressSheet(mac: mac, directory: directory) }
                 }
             }
         }
@@ -86,7 +85,7 @@ final class RemoteMacControllerSnapshotTests: XCTestCase {
         for (name, direction) in [("screen-bridge", LayoutDirection.leftToRight), ("screen-bridge-rtl", .rightToLeft)] {
             for dark in [false, true] {
                 try await shoot(name, size: NSSize(width: 520, height: 420), dark: dark, into: dir) {
-                    RemoteScreenBridgeSection(mac: mac, client: nil)
+                    AppKitFittingHost { RemoteScreenBridgeSection(mac: mac) { nil } }
                         .padding(20).frame(maxHeight: .infinity, alignment: .top).background(UD.panel)
                         .environment(\.layoutDirection, direction)
                 }
@@ -130,7 +129,7 @@ final class RemoteMacControllerSnapshotTests: XCTestCase {
         XCTAssertEqual(client.state, .connected)
         for dark in [false, true] {
             try await shoot("system-monitor", size: NSSize(width: 320, height: 260), dark: dark, into: dir) {
-                RemoteSystemStatsView(feed: client.systemStats).padding(20).background(UD.panel)
+                AppKitFittingHost { RemoteSystemStatsView(feed: { client.systemStats }) }.padding(20).background(UD.panel)
             }
             for (name, height) in [("my-macs-monitor", 660.0), ("my-macs-monitor-short", 400.0)] {
                 try await shoot(name, size: NSSize(width: 860, height: height), dark: dark, into: dir, settle: .seconds(2)) {
@@ -205,20 +204,19 @@ final class RemoteMacControllerSnapshotTests: XCTestCase {
             }
             // 空态直接画：整个面板一出现就开 Bonjour，本机局域网里的 Mac 会混进来。
             try await shoot("my-macs-empty", size: NSSize(width: 860, height: 560), dark: dark, into: dir) {
-                RemoteMacsEmptyState {}.background(UD.panel)
+                AppKitHost { RemoteMacsPage.emptyState {} }.background(UD.panel)
             }
             try await shoot("pair-other-mac", size: NSSize(width: 440, height: 430), dark: dark, into: dir) {
-                RemotePairingOtherMacSheet { _ in }.environment(strangers)
+                AppKitHost { RemotePairingOtherMacSheet(directory: strangers) { _ in } }
             }
             try await shoot("pair-other-mac-none", size: NSSize(width: 440, height: 300), dark: dark, into: dir) {
-                RemotePairingOtherMacSheet { _ in }.environment(nobody)
+                AppKitHost { RemotePairingOtherMacSheet(directory: nobody) { _ in } }
             }
             try await shoot("pairing-code", size: NSSize(width: 900, height: 600), dark: dark, into: dir) {
-                RemoteMacPairingCodeView(macName: "办公室 Mac Studio", code: "482913").background(UD.bg)
+                AppKitHost { CenteredView(RemoteMacPairingCode.content(macName: "办公室 Mac Studio", code: "482913")) }.background(UD.bg)
             }
             try await shoot("no-terminals", size: NSSize(width: 900, height: 600), dark: dark, into: dir) {
-                RemoteMacStateView(systemImage: "terminal", title: "这台 Mac 上没有打开的终端",
-                                   detail: "新建一个，那台 Mac 上也会弹出对应的终端窗口。").background(UD.bg)
+                AppKitHost { StatusMessage.view(symbol: "terminal", title: "这台 Mac 上没有打开的终端", detail: "新建一个，那台 Mac 上也会弹出对应的终端窗口。") }.background(UD.bg)
             }
         }
         print("[remote-shots] dir=\(dir.path)")

@@ -17,7 +17,7 @@ final class RemoteWindowWallModel {
     let launcher: RemoteAppLauncher
     private(set) var windows: [RemoteDesktopWindowSummary] = []
     private(set) var icons = RemoteDesktopWindowIcons()
-    private(set) var thumbnails: [UInt32: Image] = [:]
+    private(set) var thumbnails: [UInt32: NSImage] = [:]
     private(set) var content = RemoteWindowWallContent(windows: [], matched: [], query: "")
     private(set) var loading = true
     private(set) var note: String?
@@ -111,7 +111,7 @@ final class RemoteWindowWallModel {
             let side = batch.map { max(height, RemoteWindowWallLayout.thumbnailWidth(window: $0.size, height: height)) }.max() ?? height
             guard let found = try? await client.desktopWindowThumbnails(batch.map(\.id), pixels: Int(side * 2)),
                   !Task.isCancelled else { return }
-            for (id, data) in found { thumbnails[id] = Image(remoteImage: data) }
+            for (id, data) in found { thumbnails[id] = NSImage(data: data) }
         }
     }
 }
@@ -121,11 +121,11 @@ struct RemoteWindowWallActions {
     /// 从远程桌面窗口里打开时，它此刻看着的是什么。
     enum Current: Equatable { case screen, window(UInt32) }
 
-    struct Option: Identifiable {
-        let id: String
-        let title: LocalizedStringKey
-        let detail: LocalizedStringKey
-        let isOn: Binding<Bool>
+    struct Option {
+        let title: String
+        let detail: String
+        let isOn: () -> Bool
+        let set: (Bool) -> Void
     }
 
     /// nil = 从「我的 Mac」打开，没有正在看的。
@@ -139,18 +139,8 @@ struct RemoteWindowWallActions {
     var onDismiss: () -> Void = {}
 }
 
-struct RemoteWindowWall: View {
-    @Bindable var model: RemoteWindowWallModel
-    /// 墙里能用的宽。
-    let width: CGFloat
-    let maxHeight: CGFloat
-    let actions: RemoteWindowWallActions
-    /// 选了一格；true = 另开一扇窗口看。
-    let onChoose: (RemoteWindowWallModel.Item, Bool) -> Void
-    let onOpenScreen: () -> Void
-    let onHeight: (CGFloat) -> Void
-    @State private var focusesSearch = false
-
+/// 墙本身：搜索框和选项一行，下面是格子、等着打开的 App，或空着时的一句话。大小由面板按 `onHeight` 定。
+final class RemoteWindowWall: SettingsSectionView {
     static let padding: CGFloat = 22
     static let cellPadding: CGFloat = 8
     static let titleHeight: CGFloat = 22
@@ -197,246 +187,367 @@ struct RemoteWindowWall: View {
                        windowRows: rows(windowWidths, from: 0), appRows: rows(appWidths, from: windowWidths.count))
     }
 
-    var body: some View {
-        let content = model.content
+    private let model: RemoteWindowWallModel
+    private let width: CGFloat
+    private let maxHeight: CGFloat
+    private let actions: RemoteWindowWallActions
+    private let onOpenScreen: () -> Void
+    private let onHeight: (CGFloat) -> Void
+    private let search = UDSearchFieldView(placeholder: String(localized: "搜索 App 或窗口"))
+    private let grid: RemoteWindowWallGrid
+    private let status = SlotView()
+    private let note = UDLabel(style: .note, color: UDNSColor.text2, lines: 1, yieldsWidth: true)
+    private var bodyHeight: NSLayoutConstraint!
+
+    /// - Parameters:
+    ///   - width: 墙里能用的宽。
+    ///   - onChoose: 选了一格；true = 另开一扇窗口看。
+    init(model: RemoteWindowWallModel, width: CGFloat, maxHeight: CGFloat, actions: RemoteWindowWallActions,
+         onChoose: @escaping (RemoteWindowWallModel.Item, Bool) -> Void, onOpenScreen: @escaping () -> Void, onHeight: @escaping (CGFloat) -> Void) {
+        self.model = model
+        self.width = width
+        self.maxHeight = maxHeight
+        self.actions = actions
+        self.onOpenScreen = onOpenScreen
+        self.onHeight = onHeight
+        grid = RemoteWindowWallGrid(model: model, actions: actions, onChoose: onChoose)
+        super.init()
+        let content = NSView()
+        content.fill(with: grid)
+        status.translatesAutoresizingMaskIntoConstraints = false
+        content.addSubview(status)
+        NSLayoutConstraint.activate([status.centerXAnchor.constraint(equalTo: content.centerXAnchor), status.centerYAnchor.constraint(equalTo: content.centerYAnchor),
+                                     status.widthAnchor.constraint(lessThanOrEqualTo: content.widthAnchor)])
+        bodyHeight = content.heightAnchor.constraint(equalToConstant: 96)
+        bodyHeight.isActive = true
+        let padding = Self.padding, stack = UDDialogStack.group([header(), content, note], spacing: 0)
+        note.pinned(height: Self.noteHeight).alignment = .center
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        let card = FloatingCard(NSView(), radius: 24, insets: NSEdgeInsetsZero)
+        fill(with: card, insets: RemoteOverlayShadow.insets)
+        card.addSubview(stack)
+        NSLayoutConstraint.activate([stack.topAnchor.constraint(equalTo: card.topAnchor, constant: padding), stack.centerXAnchor.constraint(equalTo: card.centerXAnchor),
+                                     stack.widthAnchor.constraint(equalToConstant: width - padding * 2)])
+        observe { [weak self] in self?.refresh() }
+        observe({ model.scrollTarget }, apply: { [grid] in if let target = $0 { grid.scroll(to: target) } })
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        // 打开就能直接打字。
+        DispatchQueue.main.async { [weak self] in self?.search.focus() }
+    }
+
+    private func refresh() {
+        let content = model.content, launching = model.launcher.launching
         let metrics = Self.metrics(content, total: model.windows.count, width: width)
-        let launching = model.launcher.launching
-        let note = launching == nil && !metrics.items.isEmpty ? model.launcher.note : nil
-        let noteHeight = note == nil ? 0 : Self.noteHeight
-        let bodyHeight: CGFloat = launching != nil ? 190 : metrics.items.isEmpty ? 96
-            : min(metrics.height, maxHeight - Self.headerHeight - noteHeight - Self.padding * 2)
-        VStack(spacing: 0) {
-            header
-            if let launching {
-                waiting(launching).frame(height: bodyHeight)
-            } else if metrics.items.isEmpty {
-                empty.frame(height: bodyHeight)
-            } else {
-                wall(content, metrics, scrolls: metrics.height > bodyHeight).frame(height: bodyHeight)
-            }
-            if let note {
-                Text(verbatim: note).font(.system(size: 12)).foregroundStyle(UD.text2).lineLimit(1).truncationMode(.tail)
-                    .frame(height: noteHeight, alignment: .bottom)
-            }
-        }
-        .padding(Self.padding)
-        .frame(width: width)
-        .background {
-            RoundedRectangle(cornerRadius: 28, style: .continuous).fill(.regularMaterial)
-            RoundedRectangle(cornerRadius: 28, style: .continuous).strokeBorder(UD.border, lineWidth: 1)
-        }
-        .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
-        .background { RemoteWindowWallShadow() }
-        .padding(ControlScreenGrantIndicatorView.shadowInsets)
-        .task {
-            // 等墙进了窗口再要焦点：建的时候就要会丢。
-            await Task.yield()
-            focusesSearch = true
-        }
-        .onChange(of: Self.headerHeight + bodyHeight + noteHeight, initial: true) { _, height in onHeight(height + Self.padding * 2) }
+        let text = launching == nil && !metrics.items.isEmpty ? model.launcher.note : nil
+        note.text = text ?? ""
+        note.isHidden = text == nil
+        let noteHeight = text == nil ? 0 : Self.noteHeight
+        let height: CGFloat = launching != nil ? 190 : metrics.items.isEmpty ? 96 : min(metrics.height, maxHeight - Self.headerHeight - noteHeight - Self.padding * 2)
+        bodyHeight.constant = height
+        grid.isHidden = launching != nil || metrics.items.isEmpty
+        if !grid.isHidden { grid.show(content, metrics) }
+        status.show(launching.map(waiting) ?? (metrics.items.isEmpty ? empty() : nil))
+        onHeight(Self.headerHeight + height + noteHeight + Self.padding * 2)
     }
 
-    /// 搜索框一直在正中、打开就能直接打字；两边的东西不论有没有、多宽，都不把它挤偏。
-    private var header: some View {
-        ZStack {
-            HStack(spacing: 8) {
-                if let current = actions.current {
-                    UDButton(title: String(localized: "整个屏幕"), style: current == .screen ? .primary : .secondary,
-                             systemImage: "display", action: onOpenScreen)
-                }
-                Spacer(minLength: 8)
-                ForEach(actions.options) { option in
-                    Toggle(isOn: option.isOn) { Text(option.title).font(.system(size: 12.5)).foregroundStyle(UD.text2) }
-                        .toggleStyle(.checkbox)
-                        .help(Text(option.detail))
-                }
-            }
-            HStack(spacing: 8) {
-                Color.clear.frame(width: 28, height: 1)
-                UDSearchField(text: $model.query, placeholder: String(localized: "搜索 App 或窗口"), autoFocus: focusesSearch, showsHotkeyChip: false)
-                    .frame(width: min(380, width * 0.4))
-                UDIconButton(systemImage: "arrow.clockwise", label: Text("刷新")) { model.reload() }
-                    .disabled(model.loading)
-                    .help(Text("刷新"))
-            }
+    /// 搜索框一直在正中；两边的东西不论有没有、多宽，都不把它挤偏。
+    private func header() -> NSView {
+        search.showsHotkeyChip = false
+        search.onChange = { [model] in model.query = $0 }
+        let reload = UDRefreshButtonView(accessibilityName: String(localized: "刷新")) { [model] in model.reload() }
+        reload.toolTip = String(localized: "刷新")
+        observe { [model] in reload.isRefreshing = model.loading }
+        let center = UDDialogStack.row([search.pinned(width: min(380, width * 0.4)), reload], spacing: 8)
+        var leading: [NSView] = []
+        if let current = actions.current {
+            leading.append(UDButtonView(String(localized: "整个屏幕"), style: current == .screen ? .primary : .secondary, systemImage: "display", onPress: onOpenScreen))
         }
-        .frame(height: Self.headerHeight, alignment: .top)
-    }
-
-    private func wall(_ content: RemoteWindowWallContent, _ metrics: Metrics, scrolls: Bool) -> some View {
-        ScrollViewReader { proxy in
-            ScrollView {
-                // 露出来的行才建：App 可能上百个，图标跟着露出来的要。
-                LazyVStack(spacing: Self.spacing) {
-                    ForEach(metrics.rows.map { (id: metrics.items[$0[0]], cells: $0) }, id: \.id) { row in
-                        HStack(alignment: .top, spacing: Self.spacing) {
-                            ForEach(row.cells, id: \.self) { index in
-                                if index < content.windows.count {
-                                    cell(content.windows[index], width: metrics.widths[index] - Self.cellPadding * 2, height: metrics.thumbnailHeight)
-                                } else {
-                                    tile(content.apps[index - content.windows.count])
-                                }
-                            }
-                        }
-                        .padding(.top, row.cells == metrics.appRows.first && !metrics.windowRows.isEmpty ? Self.sectionGap : 0)
-                    }
-                }
-                .frame(maxWidth: .infinity)
-            }
-            .scrollIndicators(scrolls ? .automatic : .hidden)
-            .scrollDisabled(!scrolls)
-            .onChange(of: model.scrollTarget) { _, target in
-                if let row = target.flatMap(metrics.row) { proxy.scrollTo(row) }
-            }
+        let options = actions.options.map { option in
+            let box = UDCheckboxView(option.title, isOn: option.isOn())
+            box.onChange = option.set
+            box.toolTip = option.detail
+            observe { [weak box] in box?.isOn = option.isOn() }
+            return box
         }
+        let sides = UDDialogStack.row(leading + [UDDialogStack.spacer()] + options, spacing: 8)
+        let bar = NSView().pinned(height: Self.headerHeight)
+        for view in [sides, center] {
+            view.translatesAutoresizingMaskIntoConstraints = false
+            bar.addSubview(view)
+            view.topAnchor.constraint(equalTo: bar.topAnchor).isActive = true
+        }
+        NSLayoutConstraint.activate([sides.leadingAnchor.constraint(equalTo: bar.leadingAnchor), sides.trailingAnchor.constraint(equalTo: bar.trailingAnchor), sides.heightAnchor.constraint(equalTo: center.heightAnchor),
+                                     search.centerXAnchor.constraint(equalTo: bar.centerXAnchor)])
+        return bar
     }
 
     /// 等那台 Mac 把窗口拿出来：快的不到一秒，大 App 十几秒。
-    private func waiting(_ app: RemoteDesktopApp) -> some View {
-        VStack(spacing: 14) {
-            if let icon = model.launcher.icons[app.id] {
-                icon.resizable().interpolation(.high).frame(width: 56, height: 56).accessibilityHidden(true)
-            }
-            Text("正在打开 \(app.name)…").font(.system(size: 13.5, weight: .medium)).foregroundStyle(UD.text).lineLimit(1)
-            UDIndeterminateBar().frame(width: 160)
-            UDButton(title: String(localized: "取消"), style: .secondary) { model.launcher.cancelLaunch() }
+    private func waiting(_ app: RemoteDesktopApp) -> NSView {
+        let icon = model.launcher.icons[app.id].map { image in
+            let view = NSImageView(image: image).pinned(width: 56, height: 56)
+            view.imageScaling = .scaleProportionallyUpOrDown
+            view.setAccessibilityElement(false)
+            return view
         }
+        let cancel = UDButtonView(String(localized: "取消"), style: .secondary) { [model] in model.launcher.cancelLaunch() }
+        let stack = NSStackView(views: [icon, UDLabel(String(localized: "正在打开 \(app.name)…"), style: .emphasis, lines: 1), UDIndeterminateBarView().pinned(width: 160), cancel].compactMap { $0 as NSView? })
+        stack.orientation = .vertical
+        stack.spacing = 14
+        return stack
     }
 
-    @ViewBuilder private var empty: some View {
-        if model.loading || model.launcher.isLoading {
-            HStack(spacing: 8) {
-                ProgressView().controlSize(.small)
-                (model.loading ? Text("正在读取窗口…") : Text("正在读取 App…")).font(.system(size: 13)).foregroundStyle(UD.text3)
-            }
-        } else {
-            VStack(spacing: 10) {
-                Text(model.query.isEmpty ? model.note ?? String(localized: "没有可单独查看的窗口")
-                                         : String(localized: "没有匹配「\(model.query)」的结果"))
-                    .font(.system(size: 13))
-                    .foregroundStyle(UD.text3)
-                    .multilineTextAlignment(.center)
-                    .fixedSize(horizontal: false, vertical: true)
-                if actions.current == nil, model.query.isEmpty {
-                    UDButton(title: String(localized: "整个屏幕"), style: .secondary, systemImage: "display", action: onOpenScreen)
-                }
-            }
+    private func empty() -> NSView {
+        guard !model.loading, !model.launcher.isLoading else {
+            let text = model.loading ? String(localized: "正在读取窗口…") : String(localized: "正在读取 App…")
+            return UDDialogStack.row([UDIndeterminateBarView().pinned(width: 48), UDLabel(text, color: UDNSColor.text2, lines: 1)], spacing: 8)
         }
-    }
-
-    private func cell(_ window: RemoteDesktopWindowSummary, width: CGFloat, height: CGFloat) -> some View {
-        let item = RemoteWindowWallModel.Item.window(window.id)
-        let selected = model.selection == item
-        let opensSeparately = selected && actions.onOpenInNewWindow != nil
-        return Button {
-            onChoose(item, false)
-        } label: {
-            VStack(alignment: .leading, spacing: 6) {
-                HStack(spacing: 6) {
-                    RemoteDesktopWindowIconView(image: model.icons[window.app], side: 18)
-                    Text(verbatim: window.menuTitle)
-                        .font(.system(size: 13, weight: .medium))
-                        .foregroundStyle(UD.text)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                    if actions.current == .window(window.id) {
-                        Image(systemName: "checkmark.circle.fill").font(.system(size: 12)).foregroundStyle(UD.accentInk)
-                            .accessibilityLabel(Text("正在查看"))
-                    }
-                    Spacer(minLength: opensSeparately ? 22 : 0)
-                }
-                .frame(width: width, height: Self.titleHeight)
-                thumbnail(window, width: width, height: height)
-            }
-            .padding(Self.cellPadding)
-            .background { highlight(selected) }
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.udPlain)
-        .overlay(alignment: .topTrailing) {
-            if opensSeparately {
-                UDIconButton(systemImage: "arrow.up.right.square", size: Self.titleHeight, label: Text("在新窗口中打开")) { onChoose(item, true) }
-                    .help(Text("在新窗口中打开"))
-                    .padding(Self.cellPadding)
-            }
-        }
-        .onHover { if $0 { model.hover(item) } }
-        .accessibilityLabel(Text(verbatim: window.title.isEmpty ? window.app : "\(window.title), \(window.app)"))
-        .accessibilityAddTraits(selected ? .isSelected : [])
-    }
-
-    /// 没有窗口的 App：大图标，在跑的底下有个点（和程序坞一样）。
-    private func tile(_ app: RemoteDesktopApp) -> some View {
-        let item = RemoteWindowWallModel.Item.app(app.id)
-        let selected = model.selection == item
-        return Button {
-            onChoose(item, false)
-        } label: {
-            VStack(spacing: 6) {
-                Group {
-                    if let icon = model.launcher.icons[app.id] {
-                        icon.resizable().interpolation(.high)
-                    } else {
-                        RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.primary.opacity(0.06)).padding(5)
-                    }
-                }
-                .frame(width: 64, height: 64)
-                .accessibilityHidden(true)
-                Text(verbatim: app.name)
-                    .font(.system(size: 12))
-                    .foregroundStyle(UD.text)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                Circle().fill(app.running ? UD.text3 : .clear).frame(width: 4, height: 4)
-            }
-            .padding(.horizontal, 6)
-            .frame(width: Self.appTile.width, height: Self.appTile.height)
-            .background { highlight(selected) }
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.udPlain)
-        .onHover { if $0 { model.hover(item) } }
-        .onAppear { model.launcher.needIcon(app) }
-        .help(Text(verbatim: app.name))
-        .accessibilityLabel(Text(verbatim: app.name))
-        .accessibilityValue(app.running ? Text("运行中") : Text("未运行"))
-        .accessibilityAddTraits(selected ? .isSelected : [])
-    }
-
-    @ViewBuilder private func highlight(_ selected: Bool) -> some View {
-        RoundedRectangle(cornerRadius: 12, style: .continuous).fill(selected ? UD.accentTint : .clear)
-        RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(selected ? UD.accentLine : .clear, lineWidth: 2)
-    }
-
-    @ViewBuilder
-    private func thumbnail(_ window: RemoteDesktopWindowSummary, width: CGFloat, height: CGFloat) -> some View {
-        ZStack {
-            if let image = model.thumbnails[window.id] {
-                image.resizable().interpolation(.high).aspectRatio(contentMode: .fit)
-                    .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-                    .shadow(color: .black.opacity(0.22), radius: 5, y: 2)
-            } else {
-                // 缩略图还没到（或那台 Mac 给不了）：先放图标占着。
-                RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color.primary.opacity(0.06))
-                RemoteDesktopWindowIconView(image: model.icons[window.app], side: min(64, height * 0.4))
-            }
-        }
-        .frame(width: width, height: height)
+        let label = UDLabel(model.query.isEmpty ? model.note ?? String(localized: "没有可单独查看的窗口") : String(localized: "没有匹配「\(model.query)」的结果"),
+                            color: UDNSColor.text2, yieldsWidth: true)
+        label.alignment = .center
+        let showsScreen = actions.current == nil && model.query.isEmpty
+        let stack = NSStackView(views: [label] + (showsScreen ? [UDButtonView(String(localized: "整个屏幕"), style: .secondary, systemImage: "display", onPress: onOpenScreen)] : []))
+        stack.orientation = .vertical
+        stack.spacing = 10
+        return stack
     }
 }
 
-/// 墙的阴影，和提示框同一档。材质是半透明的：阴影只留在外面，不垫在底下把它压暗。
-private struct RemoteWindowWallShadow: View {
-    var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 28, style: .continuous)
-        // 投影的那块缩 1，挖空时圆角的抗锯齿边上才不留黑线。
-        shape.inset(by: 1).fill(.black)
-            .shadow(color: .black.opacity(RemoteOverlayShadow.opacity), radius: RemoteOverlayShadow.radius, y: RemoteOverlayShadow.offset)
-            .overlay { shape.fill(.black).blendMode(.destinationOut) }
-            .padding(ControlScreenGrantIndicatorView.shadowInsets)
-            .compositingGroup()
-            .padding(ControlScreenGrantIndicatorView.shadowInsets.negated)
-            .allowsHitTesting(false)
+/// 一行行居中的格子：窗口在前，没有窗口的 App 在后。露出来的行才建：App 可能上百个，图标跟着露出来的要。
+private final class RemoteWindowWallGrid: NSView {
+    struct Row {
+        let content: RemoteWindowWallContent
+        let cells: [Int]
+        let metrics: RemoteWindowWall.Metrics
+        /// 窗口和下面那些 App 之间比行距多出来的。
+        let gap: CGFloat
+    }
+
+    private let table: VariedListTable<Row, Line>
+    private var metrics: RemoteWindowWall.Metrics?
+
+    init(model: RemoteWindowWallModel, actions: RemoteWindowWallActions, onChoose: @escaping (RemoteWindowWallModel.Item, Bool) -> Void) {
+        table = VariedListTable(height: { row in
+            (row.cells.first.map { $0 < row.content.windows.count } == true ? row.metrics.rowHeight : RemoteWindowWall.appTile.height) + row.gap + RemoteWindowWall.spacing
+        }, make: { Line(model: model, actions: actions, onChoose: onChoose) }, configure: { $0.show($1) })
+        super.init(frame: .zero)
+        fill(with: table)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    func show(_ content: RemoteWindowWallContent, _ metrics: RemoteWindowWall.Metrics) {
+        self.metrics = metrics
+        table.show(metrics.rows.map { cells in
+            Row(content: content, cells: cells, metrics: metrics, gap: cells == metrics.appRows.first && !metrics.windowRows.isEmpty ? RemoteWindowWall.sectionGap : 0)
+        })
+    }
+
+    func scroll(to item: RemoteWindowWallModel.Item) {
+        guard let metrics, let index = metrics.items.firstIndex(of: item), let row = metrics.rows.firstIndex(where: { $0.contains(index) }) else { return }
+        table.scrollTo(row: row)
+    }
+
+    final class Line: NSView {
+        private let make: () -> Cell
+        private var cells: [Cell] = []
+        private var row: Row?
+
+        init(model: RemoteWindowWallModel, actions: RemoteWindowWallActions, onChoose: @escaping (RemoteWindowWallModel.Item, Bool) -> Void) {
+            make = { Cell(model: model, actions: actions, onChoose: onChoose) }
+            super.init(frame: .zero)
+        }
+
+        @available(*, unavailable)
+        required init?(coder: NSCoder) { fatalError() }
+
+        override var isFlipped: Bool { true }
+
+        func show(_ row: Row) {
+            self.row = row
+            while cells.count < row.cells.count {
+                cells.append(make())
+                addSubview(cells.last!)
+            }
+            let windows = row.content.windows
+            for (position, cell) in cells.enumerated() {
+                cell.isHidden = position >= row.cells.count
+                guard position < row.cells.count else { continue }
+                let index = row.cells[position]
+                index < windows.count ? cell.show(windows[index], thumbnailHeight: row.metrics.thumbnailHeight) : cell.show(row.content.apps[index - windows.count])
+            }
+            needsLayout = true
+        }
+
+        override func layout() {
+            super.layout()
+            guard let row else { return }
+            let widths = row.cells.map { row.metrics.widths[$0] }, spacing = RemoteWindowWall.spacing
+            var x = ((bounds.width - widths.reduce(0, +) - spacing * CGFloat(widths.count - 1)) / 2).rounded()
+            for (cell, width) in zip(cells, widths) {
+                cell.frame = NSRect(x: userInterfaceLayoutDirection == .rightToLeft ? bounds.width - x - width : x, y: row.gap, width: width, height: bounds.height - row.gap - spacing)
+                x += width + spacing
+            }
+        }
+    }
+
+    /// 一格：窗口（图标、标题、缩略图）或 App（大图标、名字，在跑的底下有个点，和程序坞一样）。
+    final class Cell: NSView {
+        private let model: RemoteWindowWallModel
+        private let actions: RemoteWindowWallActions
+        private let button = WallButton("")
+        private let separate: UDIconButtonView
+        private var item: RemoteWindowWallModel.Item?
+        private var observation: UDObservation?
+
+        init(model: RemoteWindowWallModel, actions: RemoteWindowWallActions, onChoose: @escaping (RemoteWindowWallModel.Item, Bool) -> Void) {
+            self.model = model
+            self.actions = actions
+            separate = UDIconButtonView(systemImage: "arrow.up.right.square", side: RemoteWindowWall.titleHeight, accessibilityName: String(localized: "在新窗口中打开"))
+            separate.toolTip = String(localized: "在新窗口中打开")
+            super.init(frame: .zero)
+            button.onPress = { [weak self] in if let item = self?.item { onChoose(item, false) } }
+            button.onHoverChange = { [weak self] in if $0, let item = self?.item { model.hover(item) } }
+            separate.onPress = { [weak self] in if let item = self?.item { onChoose(item, true) } }
+            fill(with: button)
+            separate.translatesAutoresizingMaskIntoConstraints = false
+            addSubview(separate)
+            NSLayoutConstraint.activate([separate.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -RemoteWindowWall.cellPadding),
+                                         separate.topAnchor.constraint(equalTo: topAnchor, constant: RemoteWindowWall.cellPadding)])
+        }
+
+        @available(*, unavailable)
+        required init?(coder: NSCoder) { fatalError() }
+
+        func show(_ window: RemoteDesktopWindowSummary, thumbnailHeight: CGFloat) {
+            let item = RemoteWindowWallModel.Item.window(window.id), isCurrent = actions.current == .window(window.id)
+            self.item = item
+            button.toolTip = nil
+            button.setAccessibilityLabel(window.title.isEmpty ? window.app : "\(window.title), \(window.app)")
+            button.setAccessibilityValue(isCurrent ? String(localized: "正在查看") : nil)
+            let offersSeparate = actions.onOpenInNewWindow != nil
+            observation = UDObservation { [weak self, model] in
+                guard let self else { return }
+                let isSelected = model.selection == item
+                button.isSelected = isSelected
+                separate.isHidden = !isSelected || !offersSeparate
+                button.face = .window(title: window.menuTitle, icon: model.icons[window.app], thumbnail: model.thumbnails[window.id], thumbnailHeight: thumbnailHeight,
+                                      isCurrent: isCurrent, trailing: separate.isHidden ? 0 : RemoteWindowWall.titleHeight + 4)
+            }
+        }
+
+        func show(_ app: RemoteDesktopApp) {
+            let item = RemoteWindowWallModel.Item.app(app.id)
+            self.item = item
+            separate.isHidden = true
+            button.toolTip = app.name
+            button.setAccessibilityLabel(app.name)
+            button.setAccessibilityValue(app.running ? String(localized: "运行中") : String(localized: "未运行"))
+            model.launcher.needIcon(app)
+            observation = UDObservation { [weak self, model] in
+                guard let self else { return }
+                button.isSelected = model.selection == item
+                button.face = .app(name: app.name, icon: model.launcher.icons[app.id], isRunning: app.running)
+            }
+        }
+    }
+
+    private final class WallButton: HoverRow {
+        enum Face {
+            case window(title: String, icon: NSImage?, thumbnail: NSImage?, thumbnailHeight: CGFloat, isCurrent: Bool, trailing: CGFloat)
+            case app(name: String, icon: NSImage?, isRunning: Bool)
+        }
+        var face: Face? { didSet { needsDisplay = true } }
+
+        override var isFlipped: Bool { true }
+
+        override func draw(_ dirtyRect: NSRect) {
+            if isSelected {
+                let path = NSBezierPath(roundedRect: bounds.insetBy(dx: 1, dy: 1), xRadius: 11, yRadius: 11)
+                NSColor(UD.accentTint).setFill()
+                path.fill()
+                path.lineWidth = 2
+                UDNSColor.accentLine.setStroke()
+                path.stroke()
+            }
+            NSGraphicsContext.current?.imageInterpolation = .high
+            switch face {
+            case .window(let title, let icon, let thumbnail, let height, let isCurrent, let trailing):
+                drawWindow(title, icon, thumbnail, height, isCurrent, trailing)
+            case .app(let name, let icon, let isRunning): drawApp(name, icon, isRunning)
+            case nil: break
+            }
+        }
+
+        private func drawWindow(_ title: String, _ icon: NSImage?, _ thumbnail: NSImage?, _ height: CGFloat, _ isCurrent: Bool, _ trailing: CGFloat) {
+            let inner = bounds.insetBy(dx: RemoteWindowWall.cellPadding, dy: RemoteWindowWall.cellPadding)
+            let isRTL = userInterfaceLayoutDirection == .rightToLeft
+            func mirrored(_ rect: NSRect) -> NSRect { isRTL ? NSRect(x: bounds.width - rect.maxX, y: rect.minY, width: rect.width, height: rect.height) : rect }
+            var x = inner.minX
+            let middle = inner.minY + RemoteWindowWall.titleHeight / 2
+            if let icon {
+                draw(icon, in: mirrored(NSRect(x: x, y: middle - 9, width: 18, height: 18)))
+                x += 24
+            }
+            let check: CGFloat = isCurrent ? 20 : 0, room = inner.maxX - x - trailing - check
+            let used = draw(title, size: 13, weight: .medium, in: NSRect(x: x, y: middle - 9, width: room, height: 18), alignment: isRTL ? .right : .left, mirrored: mirrored)
+            if isCurrent, let mark = NSImage(systemSymbolName: "checkmark.circle.fill", accessibilityDescription: nil)?
+                .withSymbolConfiguration(.init(pointSize: 12, weight: .regular).applying(.init(paletteColors: [.white, UDNSColor.accentInk]))) {
+                draw(mark, in: mirrored(NSRect(x: x + used + 6, y: middle - 7, width: 14, height: 14)))
+            }
+
+            let area = NSRect(x: inner.minX, y: inner.minY + RemoteWindowWall.titleHeight + 6, width: inner.width, height: height)
+            guard let thumbnail, thumbnail.size.width > 0, thumbnail.size.height > 0 else {
+                // 缩略图还没到（或那台 Mac 给不了）：先放图标占着。
+                UDNSColor.border.setStroke()
+                NSBezierPath(roundedRect: area.insetBy(dx: 0.5, dy: 0.5), xRadius: 6, yRadius: 6).stroke()
+                let side = min(64, height * 0.4)
+                if let icon { draw(icon, in: NSRect(x: area.midX - side / 2, y: area.midY - side / 2, width: side, height: side)) }
+                return
+            }
+            let scale = min(area.width / thumbnail.size.width, area.height / thumbnail.size.height)
+            let size = NSSize(width: thumbnail.size.width * scale, height: thumbnail.size.height * scale)
+            let frame = NSRect(x: area.midX - size.width / 2, y: area.midY - size.height / 2, width: size.width, height: size.height)
+            let shape = NSBezierPath(roundedRect: frame, xRadius: 6, yRadius: 6)
+            NSGraphicsContext.saveGraphicsState()
+            shape.addClip()
+            draw(thumbnail, in: frame)
+            NSGraphicsContext.restoreGraphicsState()
+            UDNSColor.border.setStroke()
+            NSBezierPath(roundedRect: frame.insetBy(dx: 0.5, dy: 0.5), xRadius: 5.5, yRadius: 5.5).stroke()
+        }
+
+        private func drawApp(_ name: String, _ icon: NSImage?, _ isRunning: Bool) {
+            let frame = NSRect(x: bounds.midX - 32, y: 10, width: 64, height: 64)
+            if let icon {
+                draw(icon, in: frame)
+            } else {
+                UDNSColor.border.setStroke()
+                NSBezierPath(roundedRect: frame.insetBy(dx: 5.5, dy: 5.5), xRadius: 14, yRadius: 14).stroke()
+            }
+            draw(name, size: 12, weight: .regular, in: NSRect(x: 6, y: 80, width: bounds.width - 12, height: 17), alignment: .center, mirrored: { $0 })
+            guard isRunning else { return }
+            UDNSColor.text3.setFill()
+            NSBezierPath(ovalIn: NSRect(x: bounds.midX - 2, y: 102, width: 4, height: 4)).fill()
+        }
+
+        private func draw(_ image: NSImage, in rect: NSRect) {
+            image.draw(in: rect, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+        }
+
+        /// 返回实际占了多宽。
+        @discardableResult
+        private func draw(_ text: String, size: CGFloat, weight: NSFont.Weight, in rect: NSRect, alignment: NSTextAlignment, mirrored: (NSRect) -> NSRect) -> CGFloat {
+            let paragraph = NSMutableParagraphStyle()
+            paragraph.alignment = alignment
+            paragraph.lineBreakMode = .byTruncatingTail
+            let string = NSAttributedString(string: text, attributes: [.font: UDNSFont.font(size, weight: weight), .foregroundColor: UDNSColor.text, .paragraphStyle: paragraph])
+            string.draw(with: mirrored(rect), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
+            return min(ceil(string.size().width), rect.width)
+        }
     }
 }
 
@@ -473,18 +584,17 @@ final class RemoteWindowWallPanel: NSPanel {
         isReleasedWhenClosed = false
         isOpaque = false
         backgroundColor = .clear
-        // 系统的窗口阴影沿轮廓自带一圈深色的线，边框显得很重：阴影在墙里自己画。
-        hasShadow = false
+        hasShadow = false   // 系统窗口阴影会沿轮廓多描一圈深色线，卡片自己画
         level = .floating
         animationBehavior = .utilityWindow
-        contentView = NSHostingView(rootView: RemoteWindowWall(
+        contentView = RemoteWindowWall(
             model: model, width: wallWidth, maxHeight: (visible.height * 0.86).rounded(), actions: actions,
             onChoose: { [weak self] in self?.choose($0, inNewWindow: $1) },
             onOpenScreen: { [weak self] in
                 self?.dismiss()
                 actions.onOpenScreen()
             },
-            onHeight: { [weak self] in self?.fit(height: $0, in: visible) }))
+            onHeight: { [weak self] in self?.fit(height: $0, in: visible) })
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             guard let self, event.window === self else { return event }
             return self.handle(event) ? nil : event
@@ -510,15 +620,13 @@ final class RemoteWindowWallPanel: NSPanel {
 
     private static func frame(around wall: NSRect) -> NSRect {
         let insets = RemoteOverlayShadow.insets
-        return NSRect(x: wall.minX - insets.left, y: wall.minY - insets.bottom,
-                      width: wall.width + insets.left + insets.right, height: wall.height + insets.top + insets.bottom)
+        return NSRect(x: wall.minX - insets.left, y: wall.minY - insets.bottom, width: wall.width + insets.left + insets.right, height: wall.height + insets.top + insets.bottom)
     }
 
     /// 点在阴影上等于点在墙外面。
     override func sendEvent(_ event: NSEvent) {
         let insets = RemoteOverlayShadow.insets
-        let wall = NSRect(x: insets.left, y: insets.bottom, width: frame.width - insets.left - insets.right,
-                          height: frame.height - insets.top - insets.bottom)
+        let wall = NSRect(x: insets.left, y: insets.bottom, width: frame.width - insets.left - insets.right, height: frame.height - insets.top - insets.bottom)
         if event.type == .leftMouseDown || event.type == .rightMouseDown, !wall.contains(event.locationInWindow) { return dismiss() }
         super.sendEvent(event)
     }
@@ -585,8 +693,4 @@ final class RemoteWindowWallPanel: NSPanel {
         orderOut(nil)
         actions.onDismiss()
     }
-}
-
-private extension EdgeInsets {
-    var negated: EdgeInsets { EdgeInsets(top: -top, leading: -leading, bottom: -bottom, trailing: -trailing) }
 }

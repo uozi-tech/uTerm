@@ -1,6 +1,5 @@
 import AppKit
 import Observation
-import SwiftUI
 import UDesignKit
 
 /// 互传时的进度与提示。远程桌面窗口、独立远程窗口（另一个进程）、粘贴到别的 App 时都用同一处，所以是一条浮在屏幕上方的
@@ -88,13 +87,13 @@ final class RemoteShareStatus {
             return
         }
         let panel = self.panel ?? Self.makePanel()
-        let hosting = NSHostingView(rootView: RemoteShareStatusView(status: self))
-        let size = RemoteShareStatusView.panelSize(of: hosting)
-        panel.contentView = hosting
+        let content = RemoteShareStatusView(status: self)
+        let size = content.fittingSize
+        panel.contentView = content
         panel.setContentSize(size)
         if let visible = (NSScreen.main ?? NSScreen.screens.first)?.visibleFrame {
             panel.setFrameOrigin(NSPoint(x: visible.midX - size.width / 2,
-                                         y: visible.maxY - size.height + RemoteShareStatusView.shadowInsets.top - 8))
+                                         y: visible.maxY - size.height + RemoteOverlayShadow.insets.top - 8))
         }
         panel.orderFrontRegardless()
         self.panel = panel
@@ -113,77 +112,40 @@ final class RemoteShareStatus {
     }
 }
 
-struct RemoteShareStatusView: View {
-    let status: RemoteShareStatus
-
-    /// 四周留给阴影淡完的地方：阴影和操作指示条同一档，留白也同一份。
-    static let shadowInsets = ControlScreenGrantIndicatorView.shadowInsets
-
-    /// 面板该多大。`fittingSize` 按不换行算高度，长句换成两行后会矮一行、上沿的阴影被切掉：宽度用它的，高度按这个宽度再量一次。
-    static func panelSize(of hosting: NSHostingView<Self>) -> NSSize {
-        let width = hosting.fittingSize.width
-        let height = NSHostingController(rootView: hosting.rootView)
-            .sizeThatFits(in: NSSize(width: width, height: .greatestFiniteMagnitude)).height
-        return NSSize(width: width, height: ceil(height))
+/// 几条叠起来的浮条。
+final class RemoteShareStatusView: SettingsSectionView {
+    init(status: RemoteShareStatus) {
+        super.init()
+        let rows = NSStackView(views: status.rows.filter(\.visible).map { row($0, status) })
+        rows.orientation = .vertical
+        rows.spacing = 8
+        fill(with: rows, insets: RemoteOverlayShadow.insets)
     }
 
-    var body: some View {
-        VStack(spacing: 8) {
-            ForEach(status.rows.filter(\.visible)) { row in
-                HStack(spacing: 10) {
-                    Image(systemName: row.progress == nil ? "info.circle" : "arrow.left.arrow.right")
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(UD.text2)
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(verbatim: row.title)
-                            .font(.system(size: 12.5, weight: .medium))
-                            .foregroundStyle(UD.text)
-                            .lineLimit(2)
-                        if let progress = row.progress {
-                            RemoteShareProgressLine(progress: progress, tick: status.tick)
-                        }
-                    }
-                    if let cancel = row.cancel {
-                        Button("取消") { cancel() }
-                            .buttonStyle(.udPlain)
-                            .font(.system(size: 12.5, weight: .semibold))
-                            .foregroundStyle(UD.danger)
-                    }
-                }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 9)
-                .frame(maxWidth: 420)
-                .background {
-                    RoundedRectangle(cornerRadius: 12).fill(UD.panel)
-                        .shadow(color: .black.opacity(RemoteOverlayShadow.opacity), radius: RemoteOverlayShadow.radius,
-                                y: RemoteOverlayShadow.offset)
-                }
+    private func row(_ row: RemoteShareStatus.Row, _ status: RemoteShareStatus) -> NSView {
+        let title = UDLabel(row.title, style: .emphasis, lines: 2, yieldsWidth: true)
+        title.widthAnchor.constraint(lessThanOrEqualToConstant: 330).isActive = true
+        // 面板按量出来的大小定：不给换行的宽度就按一行量，长句换成两行后上沿的阴影会被切掉。
+        title.preferredMaxLayoutWidth = 330
+        var lines: [NSView] = [title]
+        if let progress = row.progress {
+            let bar = UDLinearBarView(height: 4).pinned(width: 260), size = UDLabel(style: .metric, color: UDNSColor.text2, lines: 1)
+            observe {
+                _ = status.tick
+                let now = progress.snapshot
+                bar.progress = now.fraction
+                size.text = "\(Self.size(now.doneBytes)) / \(Self.size(now.totalBytes))"
             }
+            lines += [bar, size]
         }
-        .fixedSize(horizontal: false, vertical: true)
-        .padding(Self.shadowInsets)
-    }
-}
-
-private struct RemoteShareProgressLine: View {
-    let progress: RemoteShareProgress
-    let tick: Int
-
-    var body: some View {
-        let now = progress.snapshot
-        VStack(alignment: .leading, spacing: 3) {
-            GeometryReader { proxy in
-                ZStack(alignment: .leading) {
-                    Capsule().fill(UD.border)
-                    Capsule().fill(UD.accent).frame(width: max(4, proxy.size.width * now.fraction))
-                }
-            }
-            .frame(width: 260, height: 4)
-            Text(verbatim: "\(size(now.doneBytes)) / \(size(now.totalBytes))")
-                .font(.system(size: 11).monospacedDigit())
-                .foregroundStyle(UD.text2)
-        }
+        let text = NSStackView(views: lines)
+        text.orientation = .vertical
+        text.alignment = .leading
+        text.spacing = 4
+        var parts: [NSView] = [UDSymbolView(row.progress == nil ? "info.circle" : "arrow.left.arrow.right", size: 12, weight: .semibold, color: UDNSColor.text2), text]
+        if let cancel = row.cancel { parts.append(UDButtonView(String(localized: "取消"), style: .ghost, height: 24, onPress: cancel)) }
+        return FloatingCard(UDDialogStack.row(parts, spacing: 10), radius: 12, insets: NSEdgeInsets(top: 9, left: 14, bottom: 9, right: 14))
     }
 
-    private func size(_ bytes: Int64) -> String { ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file) }
+    private static func size(_ bytes: Int64) -> String { ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file) }
 }

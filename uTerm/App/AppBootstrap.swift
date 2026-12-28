@@ -2,7 +2,7 @@ import Foundation
 import SwiftData
 
 /// 两端 `App.init` 共用的启动引导。iOS 与 macOS **相同的步骤与先后顺序只写在这里**；
-/// 平台专属步骤留在各自入口（`uTermApp` / `MobileApp`），插在 `startCore` 与 `finishCore` 之间。
+/// 平台专属步骤留在各自入口（`AppController` / `MobileApp`），插在 `startCore` 与 `finishCore` 之间。
 ///
 /// 顺序（两端一致，改之前先读每步的理由——首装卡启动屏、CloudKit 初始化失败都和顺序有关）：
 ///

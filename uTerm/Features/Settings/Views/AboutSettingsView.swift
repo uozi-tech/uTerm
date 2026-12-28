@@ -1,5 +1,6 @@
-import UDesignKit
+import AppKit
 import SwiftUI
+import UDesignKit
 
 /// 设置 · 关于 tab。
 ///
@@ -10,45 +11,7 @@ import SwiftUI
 /// 版本号读 Info.plist 的 CFBundleShortVersionString + CFBundleVersion；
 /// **读不到不回退**——以 Info.plist 为唯一来源，缺字段拼空串（"v ()"）。
 struct AboutSettingsView: View {
-    var body: some View {
-        ZStack {
-            VStack(spacing: 20) {
-                ULogo(size: 96)
-                VStack(spacing: 8) {
-                    wordmark
-                    Text(Self.versionString)
-                        .font(.system(size: 12, design: .monospaced))
-                        .foregroundStyle(UD.text3)
-                }
-            }
-
-            VStack {
-                Spacer()
-                Text(Self.copyrightString)
-                    .font(.system(size: 11))
-                    .foregroundStyle(UD.text3.opacity(0.7))
-                    .padding(.bottom, 24)
-            }
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .padding(32)
-    }
-
-    /// "u"(主色) + "Term"(accent)，font-weight light, size 24, tracking -0.5。
-    /// 用 AttributedString 分段着色，而非 `Text + Text`：后者的 `+` 在 macOS 26
-    /// 弃用，而 `Text("\(...)")` 插值会把内容当成 LocalizedStringKey（污染
-    /// xcstrings）。AttributedString 的 per-run 属性（这里是 foregroundColor）
-    /// 优先级高于 view modifier，故 .font/.tracking 加在外层 Text 上即对两段统一生效。
-    private var wordmark: Text {
-        var attributed = AttributedString("u")
-        attributed.foregroundColor = UD.text
-        var term = AttributedString("Term")
-        term.foregroundColor = UD.accentInk
-        attributed.append(term)
-        return Text(attributed)
-            .font(.system(size: 24, weight: .light))
-            .tracking(-0.5)
-    }
+    var body: some View { AppKitHost { AboutSettingsPage() } }
 
     // ─── 静态/纯函数：拼装版本与版权字符串 ───────────────────
     // 接受 [String: Any]? / Date 入参以便测试，无回退（spec 决定）。
@@ -73,8 +36,39 @@ struct AboutSettingsView: View {
     }
 }
 
-#Preview {
-    AboutSettingsView()
-        .frame(width: 720, height: 480)
-        .background(UD.bg)
+private final class AboutSettingsPage: NSView {
+    private let wordmark = NSTextField(labelWithString: "")
+
+    init() {
+        super.init(frame: .zero)
+        let logo = NSHostingView(rootView: ULogo(size: 96))
+        let version = UDLabel(AboutSettingsView.versionString, style: .code, color: UDNSColor.text3, lines: 1)
+        let copyright = UDLabel(AboutSettingsView.copyrightString, style: .label, color: UDNSColor.text3.withAlphaComponent(0.7), lines: 1)
+        let stack = NSStackView(views: [logo, wordmark, version])
+        stack.orientation = .vertical
+        stack.spacing = 8
+        stack.setCustomSpacing(20, after: logo)
+        for view in [stack, copyright] {
+            view.translatesAutoresizingMaskIntoConstraints = false
+            addSubview(view)
+            view.centerXAnchor.constraint(equalTo: centerXAnchor).isActive = true
+            view.widthAnchor.constraint(lessThanOrEqualTo: widthAnchor, constant: -64).isActive = true
+        }
+        NSLayoutConstraint.activate([
+            stack.centerYAnchor.constraint(equalTo: centerYAnchor),
+            copyright.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -56),
+        ])
+        // 强调色会变。
+        observation = UDObservation { [weak self] in
+            let font = UDNSFont.font(24, weight: .light)
+            let text = NSMutableAttributedString(string: "u", attributes: [.font: font, .kern: -0.5, .foregroundColor: UDNSColor.text])
+            text.append(NSAttributedString(string: "Term", attributes: [.font: font, .kern: -0.5, .foregroundColor: UDNSColor.accentInk]))
+            self?.wordmark.attributedStringValue = text
+        }
+    }
+
+    private var observation: UDObservation?
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
 }

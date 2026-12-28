@@ -1,9 +1,9 @@
-import UDesignKit
-import SwiftUI
+import AppKit
 import SwiftData
+import UDesignKit
 
-/// 端口转发编辑器的保存载荷（纯值类型）。`ForwardEditorSheet` 校验通过后产出，
-/// 由 `PortForwardListView.save(_:)` 写入 `modelContext`/`ForwardingRuleStore`。
+/// 端口转发编辑器的保存载荷（纯值类型）。`ForwardEditor` 校验通过后产出，
+/// 由转发列表写入 `modelContext`/`ForwardingRuleStore`。
 /// `editingID` 非 nil = 编辑既有规则，nil = 新建。
 struct ForwardEditorDraft: Equatable {
     let editingID: UUID?
@@ -54,324 +54,215 @@ extension ForwardEditorDraft {
     }
 }
 
-/// 新建 / 编辑端口转发规则的浮层卡（设计稿 `pages/port-forwarding.jsx` 的 `ForwardEditor`）。
+/// 新建、编辑一条转发规则的卡片，盖在整页上。
 ///
-/// 460pt 卡：类型 `UDSegmented` + 类型说明、备注名称、监听段（地址 flex2 / 端口 flex1）、
-/// 目标段（主机 / 端口，dynamic 隐藏）、autostart 行、`ssh` 命令预览（终端底色 mono）。
-///
-/// 实时校验经 `PortConflictChecker`（对比其它规则的 snapshot + 知名端口表）：端口框标红
-/// +「端口 X 已被『Y』占用」+「改用 N」建议 chip（点击填入 `suggestFreePort`）；冲突未解决
-/// 禁用保存、底部「端口冲突，请先解决」；`<1024` 非阻断 amber 警告。
-struct ForwardEditorSheet: View {
-    static let commandPreviewBackground = UD.panelHi
+/// 端口边填边查：被别的规则或系统服务占了就标红、给一个可用的，没换掉之前不能保存；小于 1024 只提醒。
+final class ForwardEditor: SettingsSectionView {
+    @MainActor @Observable
+    fileprivate final class State {
+        var kind = ForwardKind.local
+        var name = ""
+        var listenHost = "127.0.0.1"
+        var listenPort = ""
+        var destHost = ""
+        var destPort = ""
+        var autostart = false
 
-    let server: ServerProfile
-    let existing: ForwardingRule?
-    let allRules: [ForwardingRuleSnapshot]
-    let onCancel: () -> Void
-    let onSave: (ForwardEditorDraft) -> Void
+        init(_ rule: ForwardingRule?) {
+            guard let rule else { return }
+            kind = rule.kind
+            name = rule.name
+            listenHost = rule.listenHost
+            listenPort = rule.listenPort > 0 ? String(rule.listenPort) : ""
+            destHost = rule.destHost ?? ""
+            destPort = rule.destPort > 0 ? String(rule.destPort) : ""
+            autostart = rule.autostart
+        }
+    }
 
-    @State private var kind: ForwardKind
-    @State private var name: String
-    @State private var listenHost: String
-    @State private var listenPortText: String
-    @State private var destHost: String
-    @State private var destPortText: String
-    @State private var autostart: Bool
+    static let width: CGFloat = 460
+    private let state: State
+    private let existing: ForwardingRule?
+    private let allRules: [ForwardingRuleSnapshot]
+    private let hostName: String
 
-    init(server: ServerProfile,
-         existing: ForwardingRule?,
-         allRules: [ForwardingRuleSnapshot],
-         onCancel: @escaping () -> Void,
-         onSave: @escaping (ForwardEditorDraft) -> Void) {
-        self.server = server
+    init(server: ServerProfile, existing: ForwardingRule?, allRules: [ForwardingRuleSnapshot],
+         onCancel: @escaping () -> Void, onSave: @escaping (ForwardEditorDraft) -> Void) {
         self.existing = existing
         self.allRules = allRules
-        self.onCancel = onCancel
-        self.onSave = onSave
-        _kind = State(initialValue: existing?.kind ?? .local)
-        _name = State(initialValue: existing?.name ?? "")
-        _listenHost = State(initialValue: existing?.listenHost ?? "127.0.0.1")
-        _listenPortText = State(initialValue: (existing?.listenPort).flatMap { $0 > 0 ? String($0) : nil } ?? "")
-        _destHost = State(initialValue: existing?.destHost ?? "")
-        _destPortText = State(initialValue: (existing?.destPort).flatMap { $0 > 0 ? String($0) : nil } ?? "")
-        _autostart = State(initialValue: existing?.autostart ?? false)
+        hostName = server.name.isEmpty ? server.host : server.name
+        state = State(existing)
+        super.init()
+        let state = state
+
+        let title = UDLabel(existing == nil ? String(localized: "新建端口转发") : String(localized: "编辑转发规则"), style: .section, lines: 1)
+        title.setContentHuggingPriority(.required, for: .horizontal)
+        let header = padded(UDDialogStack.row([title, UDLabel("· \(hostName)", style: .code, color: UDNSColor.text3, lines: 1, yieldsWidth: true)], spacing: 8), 16)
+
+        let kind = UDSegmentedView(selection: state.kind, options: [
+            (value: ForwardKind.local, label: String(localized: "本地 -L")), (value: .remote, label: String(localized: "远程 -R")),
+            (value: .dynamic, label: String(localized: "动态 -D")),
+        ]) { state.kind = $0 }
+        let about = UDLabel(style: .note, color: UDNSColor.text3, yieldsWidth: true)
+        let name = UDTextFieldView(placeholder: String(localized: "例如：生产数据库"), text: state.name) { state.name = $0 }
+
+        let listen = Endpoint(hostTitle: String(localized: "地址", comment: "端口转发：监听地址"), host: state.listenHost, port: state.listenPort,
+                              onHost: { state.listenHost = $0 }, onPort: { state.listenPort = $0 })
+        let dest = Endpoint(hostTitle: String(localized: "主机", comment: "端口转发：目标主机"), host: state.destHost, port: state.destPort,
+                            onHost: { state.destHost = $0 }, onPort: { state.destPort = $0 })
+        let problem = UDLabel(style: .note, color: UDNSColor.danger, yieldsWidth: true)
+        let suggest = UDButtonView("", style: .secondary, height: 24)
+        suggest.onPress = { [weak self] in
+            guard let port = self?.suggestedPort else { return }
+            state.listenPort = String(port)
+            listen.port.text = state.listenPort
+        }
+        let problemRow = UDDialogStack.row([UDSymbolView("exclamationmark.triangle", size: 11), problem, suggest], spacing: 8)
+        let destProblem = FormParts.problem()
+
+        let toggle = toggle(get: { state.autostart }, set: { state.autostart = $0 })
+        toggle.setAccessibilityLabel(String(localized: "连接时自动启动"))
+        let autostart = UDDialogStack.row([UDDialogStack.group([
+            UDLabel(String(localized: "连接时自动启动"), yieldsWidth: true),
+            UDLabel(String(localized: "每次连接 \(hostName) 时自动建立"), style: .note, color: UDNSColor.text3, yieldsWidth: true),
+        ], spacing: 2), toggle], spacing: 12)
+
+        let preview = UDLabel(style: .code, color: UDNSColor.text2, lines: 1, yieldsWidth: true)
+        let destSection = UDDialogStack.group([dest, destProblem], spacing: 8)
+        let form = UDDialogStack.group([
+            FormParts.field(String(localized: "转发类型"), kind), about, FormParts.field(String(localized: "备注名称"), name),
+            UDDialogStack.group([listen, problemRow], spacing: 8), destSection, autostart,
+            BorderedBox(preview, insets: NSEdgeInsets(top: 9, left: 12, bottom: 9, right: 12)),
+        ], spacing: 18)
+        form.setCustomSpacing(8, after: form.arrangedSubviews[0])
+        // 窗口矮时表单在中间滚，标题和按钮一直在。
+        let scroll = ScrollColumn(form, insets: NSEdgeInsets(top: 18, left: 22, bottom: 18, right: 22))
+        let natural = scroll.heightAnchor.constraint(equalTo: scroll.documentView!.heightAnchor)
+        natural.priority = .init(400)
+        natural.isActive = true
+
+        let hint = UDLabel(String(localized: "端口冲突，改用其他端口后再保存"), style: .note, color: UDNSColor.danger, yieldsWidth: true)
+        let cancel = UDButtonView(String(localized: "取消"), style: .secondary, onPress: onCancel)
+        cancel.keyEquivalent = "\u{1b}"
+        let save = UDButtonView(existing == nil ? String(localized: "创建", comment: "创建端口转发规则") : String(localized: "保存")) { [weak self] in
+            if let self, isValid { onSave(draft) }
+        }
+        save.keyEquivalent = "\r"
+        let footer = padded(UDDialogStack.row([hint, UDDialogStack.spacer(), cancel, save], spacing: 8), 14)
+        fill(with: UDDialogStack.group([header, FillView.hairline(), scroll, FillView.hairline(), footer], spacing: 0))
+
+        observe { [weak self] in
+            guard let self else { return }
+            let kind = state.kind, isRemote = kind == .remote, conflict = conflict
+            about.text = kind.desc
+            listen.show(title: kind.srcLabel, hint: kind.srcHint, placeholder: isRemote ? "0.0.0.0" : "127.0.0.1")
+            dest.show(title: kind.dstLabel ?? "", hint: kind.dstHint, placeholder: isRemote ? "localhost" : "10.0.0.1")
+            destSection.isHidden = !kind.needsDest
+
+            let rangeError = Self.rangeError(state.listenPort), privileged = isPrivileged
+            problem.text = rangeError ?? conflict.map { String(localized: "端口 \(String($0.port)) 已被「\($0.occupant)」占用") }
+                ?? (privileged ? String(localized: "端口低于 1024，绑定可能需要管理员权限") : "")
+            problem.color = rangeError == nil && conflict == nil ? UDNSColor.caution : UDNSColor.danger
+            (problemRow.arrangedSubviews.first as? UDSymbolView)?.color = problem.color
+            problemRow.isHidden = problem.text.isEmpty
+            listen.port.errorMessage = rangeError == nil && conflict == nil ? nil : ""
+            let suggested = suggestedPort
+            suggest.isHidden = suggested == nil
+            if let suggested { suggest.title = String(localized: "改用 \(String(suggested))") }
+
+            let destError = Self.rangeError(state.destPort)
+            dest.port.errorMessage = destError == nil ? nil : ""
+            FormParts.show(destError, in: destProblem)
+            preview.text = "$ \(command)"
+            preview.toolTip = command
+            preview.setAccessibilityLabel(String(localized: "命令预览：\(command)"))
+            hint.isHidden = conflict == nil
+            save.isEnabled = isValid
+        }
     }
 
-    private var hostName: String { server.name.isEmpty ? server.host : server.name }
-    private var portNum: Int { Int(listenPortText) ?? 0 }
-    private var needsDest: Bool { kind.needsDest }
-
-    /// 监听端口范围校验（1–65535）。空值不在此处报错（交给禁用按钮 + 命令预览 `?`）。
-    private var listenPortRangeError: String? {
-        guard !listenPortText.isEmpty else { return nil }
-        return (portNum >= 1 && portNum <= 65535) ? nil : String(localized: "端口需在 1–65535 之间")
+    private func padded(_ content: NSView, _ vertical: CGFloat) -> NSView {
+        let view = NSView()
+        view.fill(with: content, insets: NSEdgeInsets(top: vertical, left: 22, bottom: vertical, right: 22))
+        return view
     }
 
-    private var destPortNum: Int { Int(destPortText) ?? 0 }
-    private var destPortRangeError: String? {
-        guard needsDest, !destPortText.isEmpty else { return nil }
-        return (destPortNum >= 1 && destPortNum <= 65535) ? nil : String(localized: "端口需在 1–65535 之间")
+    /// 小标题加一行：地址占两份、端口占一份，端口框不窄于 104。
+    final class Endpoint: NSView {
+        let host: UDTextFieldView
+        let port: UDTextFieldView
+        private let title = UDLabel(style: FormParts.fieldTitle, color: UDNSColor.text2, lines: 1)
+        private let hint = UDLabel(style: .label, color: UDNSColor.text3, lines: 1, yieldsWidth: true)
+
+        init(hostTitle: String, host: String, port: String, onHost: @escaping (String) -> Void, onPort: @escaping (String) -> Void) {
+            self.host = UDTextFieldView(text: host, monospaced: true, onChange: onHost)
+            self.port = UDTextFieldView(placeholder: String(localized: "端口"), text: port, monospaced: true)
+            super.init(frame: .zero)
+            self.port.onChange = { [weak self] text in
+                let digits = ForwardEditorDraft.portDigits(text)
+                if digits != text { self?.port.text = digits }
+                onPort(digits)
+            }
+            self.host.setAccessibilityLabel(hostTitle)
+            self.port.setAccessibilityLabel(String(localized: "端口"))
+            title.setContentHuggingPriority(.required, for: .horizontal)
+            let row = UDDialogStack.row([self.host, self.port], spacing: 10)
+            row.alignment = .top
+            let share = self.host.widthAnchor.constraint(equalTo: self.port.widthAnchor, multiplier: 2)
+            share.priority = .init(700)
+            NSLayoutConstraint.activate([share, self.port.widthAnchor.constraint(greaterThanOrEqualToConstant: 104)])
+            fill(with: UDDialogStack.group([UDDialogStack.row([title, hint], spacing: 8), row], spacing: 6))
+        }
+
+        @available(*, unavailable)
+        required init?(coder: NSCoder) { fatalError() }
+
+        func show(title: String, hint: String?, placeholder: String) {
+            self.title.text = title
+            self.hint.text = hint ?? ""
+            host.placeholder = placeholder
+        }
     }
 
-    /// 监听端口字段的错误文案：范围错误优先于冲突。
-    private var listenPortError: String? {
-        if let listenPortRangeError { return listenPortRangeError }
-        return conflict != nil ? "" : nil
+    // MARK: - 校验
+
+    private var listenPort: Int { Int(state.listenPort) ?? 0 }
+    private var destPort: Int { Int(state.destPort) ?? 0 }
+
+    /// 空着不报错，按钮不能按、命令里写 `?`。
+    private static func rangeError(_ text: String) -> String? {
+        text.isEmpty || (1...65535).contains(Int(text) ?? 0) ? nil : String(localized: "端口需在 1–65535 之间")
     }
 
-    /// 当前端口冲突（同侧规则或知名端口）。空端口 → 无冲突。
     private var conflict: PortConflictChecker.Conflict? {
-        guard portNum > 0 else { return nil }
-        return PortConflictChecker.conflict(
-            kind: kind, listenPort: portNum,
-            excluding: existing?.id, against: allRules)
+        guard listenPort > 0 else { return nil }
+        return PortConflictChecker.conflict(kind: state.kind, listenPort: listenPort, excluding: existing?.id, against: allRules)
     }
 
     private var suggestedPort: Int? {
-        guard conflict != nil else { return nil }
-        return PortConflictChecker.suggestFreePort(after: portNum, kind: kind, against: allRules)
+        conflict == nil ? nil : PortConflictChecker.suggestFreePort(after: listenPort, kind: state.kind, against: allRules)
     }
 
-    private var privileged: Bool {
-        portNum > 0 && PortConflictChecker.isPrivileged(portNum, hasConflict: conflict != nil)
+    private var isPrivileged: Bool { listenPort > 0 && PortConflictChecker.isPrivileged(listenPort, hasConflict: conflict != nil) }
+
+    private var isValid: Bool {
+        !state.name.trimmingCharacters(in: .whitespaces).isEmpty && (1...65535).contains(listenPort) && conflict == nil
+            && (!state.kind.needsDest || (!state.destHost.trimmingCharacters(in: .whitespaces).isEmpty && (1...65535).contains(destPort)))
     }
 
-    private var valid: Bool {
-        !name.trimmingCharacters(in: .whitespaces).isEmpty
-            && portNum >= 1 && portNum <= 65535
-            && conflict == nil
-            && (!needsDest || (!destHost.trimmingCharacters(in: .whitespaces).isEmpty
-                               && destPortNum >= 1 && destPortNum <= 65535))
+    private var defaultListenHost: String { state.kind == .remote ? "0.0.0.0" : "127.0.0.1" }
+
+    private var command: String {
+        let listen = "\(state.listenHost.isEmpty ? defaultListenHost : state.listenHost):\(state.listenPort.isEmpty ? "?" : state.listenPort)"
+        guard state.kind != .dynamic else { return "ssh -D \(listen) \(hostName)" }
+        return "ssh \(state.kind.flag) \(listen):\(state.destHost.isEmpty ? "?" : state.destHost):\(state.destPort.isEmpty ? "?" : state.destPort) \(hostName)"
     }
 
-    var body: some View {
-        UDModal(onDismiss: onCancel) { card }
-    }
-
-    private var card: some View {
-        VStack(spacing: 0) {
-            header
-            Rectangle().fill(UD.border).frame(height: 1)
-            ScrollView { formBody }
-            Rectangle().fill(UD.border).frame(height: 1)
-            footer
-        }
-        .frame(width: 460)
-        .frame(maxHeight: 620)
-    }
-
-    private var header: some View {
-        HStack(spacing: 10) {
-            Text(existing == nil ? "新建端口转发" : "编辑转发规则")
-                .font(.system(size: 15, weight: .medium))
-                .foregroundStyle(UD.text)
-            Text("· \(hostName)")
-                .font(UD.mono(12))
-                .foregroundStyle(UD.text3)
-            Spacer(minLength: 0)
-        }
-        .padding(.horizontal, 22)
-        .padding(.vertical, 16)
-    }
-
-    private var formBody: some View {
-        VStack(alignment: .leading, spacing: 20) {
-            // 类型 + 说明。
-            FormField(label: String(localized: "转发类型")) {
-                VStack(alignment: .leading, spacing: 8) {
-                    UDSegmented(selection: $kind, options: [
-                        (value: ForwardKind.local, label: String(localized: "本地 -L")),
-                        (value: ForwardKind.remote, label: String(localized: "远程 -R")),
-                        (value: ForwardKind.dynamic, label: String(localized: "动态 -D"))
-                    ])
-                    Text(kind.desc)
-                        .font(.system(size: 11.5))
-                        .foregroundStyle(UD.text3)
-                }
-            }
-
-            FormField(label: String(localized: "备注名称")) {
-                UDTextField(placeholder: String(localized: "例如：生产数据库"), text: $name)
-            }
-
-            // 监听段。
-            FormSection(title: kind.srcLabel, hint: kind.srcHint) {
-                FormRow {
-                    FormField(label: String(localized: "地址", comment: "端口转发：监听地址"), flex: 2) {
-                        UDTextField(placeholder: kind == .remote ? "0.0.0.0" : "127.0.0.1",
-                                    text: $listenHost, monospaced: true)
-                    }
-                    FormField(label: String(localized: "端口"), flex: 1) {
-                        UDTextField(placeholder: String(localized: "端口"),
-                                    text: portBinding($listenPortText),
-                                    errorMessage: listenPortError,
-                                    monospaced: true)
-                            .accessibilityValue(listenPortRangeError ?? (conflict != nil ? String(localized: "端口冲突") : ""))
-                    }
-                }
-                if let listenPortRangeError {
-                    dangerRow(listenPortRangeError)
-                } else if let conflict {
-                    conflictRow(conflict)
-                } else if privileged {
-                    privilegedRow
-                }
-            }
-
-            // 目标段（dynamic 隐藏）。
-            if needsDest, let dstLabel = kind.dstLabel {
-                FormSection(title: dstLabel, hint: kind.dstHint) {
-                    FormRow {
-                        FormField(label: String(localized: "主机", comment: "端口转发：目标主机"), flex: 2) {
-                            UDTextField(placeholder: kind == .remote ? "localhost" : "10.0.0.1",
-                                        text: $destHost, monospaced: true)
-                        }
-                        FormField(label: String(localized: "端口"), flex: 1) {
-                            UDTextField(placeholder: String(localized: "端口"),
-                                        text: portBinding($destPortText),
-                                        errorMessage: destPortRangeError,
-                                        monospaced: true)
-                                .accessibilityValue(destPortRangeError ?? "")
-                        }
-                    }
-                }
-            }
-
-            // autostart 行。
-            HStack(spacing: 12) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("连接时自动启动")
-                        .font(.system(size: 12.5, weight: .medium))
-                        .foregroundStyle(UD.text)
-                    Text("每次连接 \(hostName) 时自动建立")
-                        .font(.system(size: 11))
-                        .foregroundStyle(UD.text3)
-                }
-                Spacer(minLength: 0)
-                // 开关状态由 `UDToggle` 自己报（读屏里是系统开关）；不在设置行里，名字在这里给。
-                UDToggle($autostart, label: Text("连接时自动启动"))
-            }
-
-            commandPreview
-        }
-        .padding(.horizontal, 22)
-        .padding(.vertical, 20)
-    }
-
-    @ViewBuilder
-    private func conflictRow(_ conflict: PortConflictChecker.Conflict) -> some View {
-        HStack(spacing: 8) {
-            Image(systemName: "exclamationmark.triangle")
-                .font(.system(size: 11))
-                .foregroundStyle(UD.danger)
-            Text("端口 \(String(conflict.port)) 已被「\(conflict.occupant)」占用")
-                .font(.system(size: 11.5))
-                .foregroundStyle(UD.danger)
-            if let suggested = suggestedPort {
-                Button { listenPortText = String(suggested) } label: {
-                    Text("改用 \(String(suggested))")
-                        .font(UD.mono(11))
-                        .foregroundStyle(UD.accentInk)
-                        .padding(.horizontal, 8)
-                        .frame(height: 22)
-                        .background { RoundedRectangle(cornerRadius: 5).fill(UD.accentSoft) }
-                }
-                .buttonStyle(.udPlain)
-            }
-            Spacer(minLength: 0)
-        }
-    }
-
-    /// 通用危险提示行（端口范围错误等），UD.danger 主题感知。
-    private func dangerRow(_ text: String) -> some View {
-        HStack(spacing: 8) {
-            Image(systemName: "exclamationmark.triangle")
-                .font(.system(size: 11))
-                .foregroundStyle(UD.danger)
-            Text(text)
-                .font(.system(size: 11.5))
-                .foregroundStyle(UD.danger)
-            Spacer(minLength: 0)
-        }
-    }
-
-    private var privilegedRow: some View {
-        HStack(spacing: 8) {
-            Image(systemName: "exclamationmark.triangle")
-                .font(.system(size: 11))
-            Text("端口低于 1024，绑定可能需要管理员权限")
-                .font(.system(size: 11.5))
-            Spacer(minLength: 0)
-        }
-        .foregroundStyle(UD.caution)
-    }
-
-    private var commandPreview: some View {
-        HStack(spacing: 0) {
-            Text("$ ").foregroundStyle(UD.text4)
-            Text(previewCommand).foregroundStyle(UD.text2)
-            Spacer(minLength: 0)
-        }
-        .font(UD.mono(11.5))
-        .lineLimit(1)
-        .truncationMode(.tail)
-        .help(previewCommand)
-        .accessibilityLabel("命令预览：\(previewCommand)")
-        .padding(.horizontal, 12)
-        .padding(.vertical, 9)
-        .background { RoundedRectangle(cornerRadius: 8).fill(Self.commandPreviewBackground) }
-    }
-
-    private var footer: some View {
-        HStack(spacing: 8) {
-            if conflict != nil {
-                Text("端口冲突，改用其他端口后再保存")
-                    .font(.system(size: 11.5))
-                    .foregroundStyle(UD.danger)
-            }
-            Spacer(minLength: 0)
-            UDButton(title: String(localized: "取消"), style: .secondary, action: onCancel)
-            UDButton(title: existing == nil ? String(localized: "创建", comment: "创建端口转发规则") : String(localized: "保存"), style: .primary) {
-                guard valid else { return }
-                onSave(makeDraft())
-            }
-            .disabled(!valid)
-        }
-        .padding(.horizontal, 22)
-        .padding(.vertical, 14)
-    }
-
-    // MARK: - 预览 / 草稿
-
-    private var previewCommand: String {
-        let listenPortStr = listenPortText.isEmpty ? "?" : listenPortText
-        let listenAddr = listenHost.isEmpty ? (kind == .remote ? "0.0.0.0" : "127.0.0.1") : listenHost
-        if kind == .dynamic {
-            return "ssh -D \(listenAddr):\(listenPortStr) \(hostName)"
-        }
-        let destHostStr = destHost.isEmpty ? "?" : destHost
-        let destPortStr = destPortText.isEmpty ? "?" : destPortText
-        return "ssh \(kind.flag) \(listenAddr):\(listenPortStr):\(destHostStr):\(destPortStr) \(hostName)"
-    }
-
-    private func makeDraft() -> ForwardEditorDraft {
-        let trimmedHost = listenHost.trimmingCharacters(in: .whitespaces)
-        return ForwardEditorDraft(
-            editingID: existing?.id,
-            name: name.trimmingCharacters(in: .whitespaces),
-            kind: kind,
-            listenHost: trimmedHost.isEmpty ? (kind == .remote ? "0.0.0.0" : "127.0.0.1") : trimmedHost,
-            listenPort: portNum,
-            destHost: needsDest ? destHost.trimmingCharacters(in: .whitespaces) : nil,
-            destPort: needsDest ? (Int(destPortText) ?? 0) : 0,
-            autostart: autostart)
-    }
-
-    /// 端口框 Binding：只保留数字（仿设计稿 `replace(/\D/g, '')`），全角数字换成半角。
-    private func portBinding(_ source: Binding<String>) -> Binding<String> {
-        Binding(
-            get: { source.wrappedValue },
-            set: { source.wrappedValue = ForwardEditorDraft.portDigits($0) })
+    private var draft: ForwardEditorDraft {
+        let host = state.listenHost.trimmingCharacters(in: .whitespaces), needsDest = state.kind.needsDest
+        return ForwardEditorDraft(editingID: existing?.id, name: state.name.trimmingCharacters(in: .whitespaces), kind: state.kind,
+                                  listenHost: host.isEmpty ? defaultListenHost : host, listenPort: listenPort,
+                                  destHost: needsDest ? state.destHost.trimmingCharacters(in: .whitespaces) : nil,
+                                  destPort: needsDest ? destPort : 0, autostart: state.autostart)
     }
 }

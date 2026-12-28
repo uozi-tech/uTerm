@@ -8,8 +8,20 @@ nonisolated enum HighlightedText {
 
     static func attributed(_ source: String, highlighting query: String) -> AttributedString {
         var result = AttributedString(source)
-        guard !query.isEmpty, !source.isEmpty else { return result }
+        for range in ranges(of: query, in: source) {
+            // 把 String.Range<String.Index> 映射到 AttributedString 上。
+            if let attrRange = Range(range, in: result) {
+                result[attrRange].backgroundColor = UD.warning.opacity(0.35)
+                result[attrRange].foregroundColor = UD.warning
+            }
+        }
+        return result
+    }
 
+    /// `query` 在 `source` 里的每一处；空的都算没有。
+    static func ranges(of query: String, in source: String) -> [Range<String.Index>] {
+        guard !query.isEmpty, !source.isEmpty else { return [] }
+        var result: [Range<String.Index>] = []
         // 直接在 source 上找：先 lowercased() 再找会改变长度（如「İ」小写成两个标量），
         // 下标套回原文就错位。规则与筛选用的 localizedStandardContains 一致（忽略大小写与变音）。
         var searchStart = source.startIndex
@@ -17,11 +29,7 @@ nonisolated enum HighlightedText {
               let range = source.range(of: query, options: [.caseInsensitive, .diacriticInsensitive],
                                        range: searchStart..<source.endIndex, locale: .current),
               !range.isEmpty {
-            // 把 String.Range<String.Index> 映射到 AttributedString 上。
-            if let attrRange = Range(range, in: result) {
-                result[attrRange].backgroundColor = UD.warning.opacity(0.35)
-                result[attrRange].foregroundColor = UD.warning
-            }
+            result.append(range)
             searchStart = range.upperBound
         }
         return result

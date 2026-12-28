@@ -13,7 +13,7 @@ struct ProviderViewerWindow: View {
     let windowID: ProviderViewerWindowID?
 
     @Environment(ProviderDirectory.self) private var directory
-    @Environment(\.dismiss) private var dismiss
+    @Environment(\.closeWindow) private var closeWindow
     @State private var model: RemoteDesktopWindowModel?
     /// 打不开时给的一句话（目标不在了、暂不可用）。
     @State private var unavailable: String?
@@ -43,7 +43,7 @@ struct ProviderViewerWindow: View {
 
     private func start() async {
         guard let windowID else {
-            dismiss()
+            closeWindow()
             return
         }
         guard model == nil else { return }
@@ -62,7 +62,7 @@ struct ProviderViewerWindow: View {
             return
         }
         guard await directory.confirmOpening(row.target) else {
-            if !Task.isCancelled { dismiss() }
+            if !Task.isCancelled { closeWindow() }
             return
         }
         // 验证框还开着时窗口可能已经被关掉：这时不再开会话。

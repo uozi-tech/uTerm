@@ -1,15 +1,16 @@
 import AppKit
 import SwiftUI
 import XCTest
+import UDesignKit
 @testable import uTerm
 
-/// Code 标签页侧栏与右边之间那条可拖分隔线（`ColumnResizer`）。右边是跑着的会话：顶上一行标题（不带底色），
+/// Code 标签页侧栏与右边之间那条可拖分隔线（`ColumnDivider`）。右边是跑着的会话：顶上一行标题（不带底色），
 /// 下面是终端（Ghostty 的 NSView，从分隔线右边紧挨着开始）。
 ///
 /// 实测（2026-11-25）：悬停时线加粗到 3pt，但只有标题那一行是 3pt；往下终端的 NSView 盖住了右边那 1pt，
 /// 线变成 2pt、右缘往左缩 1pt，在标题行底下错一个台阶。真窗口里摆好，读像素判定。
 ///
-/// 悬停态用 `ColumnResizer.catalogHot` 点亮：合成鼠标事件在这个窗口里点 SwiftUI 的悬停时灵时不灵
+/// 悬停态用 `ColumnDivider.catalogHot` 点亮：合成鼠标事件在这个窗口里点 SwiftUI 的悬停时灵时不灵
 /// （同一串事件，有的轮次亮、有的轮次一次 `onHover` 都不来），拿它当前提的用例会时红时绿。
 @MainActor
 final class CodeTabDividerTests: XCTestCase {
@@ -18,7 +19,7 @@ final class CodeTabDividerTests: XCTestCase {
     private var cleanups: [@MainActor () async -> Void] = []
 
     override func tearDown() async throws {
-        ColumnResizer.catalogHot = nil
+        ColumnDivider.catalogHot = nil
         for c in cleanups { await c() }
         cleanups.removeAll()
         for w in windows { w.contentView = NSView(); w.orderOut(nil) }
@@ -30,7 +31,7 @@ final class CodeTabDividerTests: XCTestCase {
     /// SSH 终端窗口里的 Code 标签页，右边是跑着的会话的终端（画廊同款夹具，假后端，不连主机）。
     /// 返回整窗的一帧与终端容器在宿主里的位置（宿主是 flipped 的）。`hot`：分隔线按悬停 / 拖动时画。
     private func render(hot: Bool, size: CGSize = CGSize(width: 1180, height: 740)) async throws -> (Shot, NSRect) {
-        ColumnResizer.catalogHot = hot
+        ColumnDivider.catalogHot = hot
         NSApp.appearance = NSAppearance(named: .aqua)
         let render = try await UICatalog.codeTabRender(UICatalogStage(),
                                                        .init(running: ["c-login", "x-tests"], showsRun: "c-login"))
@@ -113,7 +114,7 @@ final class CodeTabDividerTests: XCTestCase {
         let header = hot.accentColumns(y: headerY, around: x)
         print("[divider] x=\(x) top=\(top) bottom=\(bottom) terminal=\(terminal) header(y=\(headerY))=\(header)")
         XCTAssertEqual(header, [x - 1, x, x + 1],
-                       "标题行旁边的 accent 线应当以静息的线为中线、宽 \(PaneDividerLine.hotThickness)pt")
+                       "标题行旁边的 accent 线应当以静息的线为中线、宽 \(UDPaneDividerHighlight.thickness)pt")
         for y in [Int(terminal.minY) - 1, Int(terminal.minY) + 1, Int(terminal.midY), bottom - 1] {
             let row = hot.accentColumns(y: y, around: x)
             print("[divider] y=\(y) accent=\(row)")

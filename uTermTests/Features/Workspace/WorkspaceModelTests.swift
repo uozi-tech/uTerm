@@ -1,5 +1,7 @@
 import UPaneGroups
 import UPaneTree
+import UniformTypeIdentifiers
+import AppKit
 import XCTest
 import SwiftData
 @testable import uTerm
@@ -186,8 +188,10 @@ final class WorkspaceModelTests: XCTestCase {
             return
         }
 
-        let provider = FileBufferDragPayload.itemProvider(bufferID: buffer.id)
-        XCTAssertTrue(ws.dropForeignPayload([provider], ontoGroup: groupID, zone: .bottom))
+        let pasteboard = NSPasteboard.withUniqueName()
+        defer { pasteboard.releaseGlobally() }
+        pasteboard.setData(Data(buffer.id.uuidString.utf8), forType: NSPasteboard.PasteboardType(UTType.utermFileBufferID.identifier))
+        XCTAssertTrue(ws.dropForeignPayload(pasteboard, ontoGroup: groupID, zone: .bottom))
         await waitUntil(.seconds(2)) {
             ws.terminalTabs.activeTab?.groups.groupCount == 2
                 && ws.terminalTabs.panes.filter { $0.payload.fileBuffer?.id == buffer.id }.count == 1

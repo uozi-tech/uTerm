@@ -52,9 +52,9 @@ struct AgentSessionModifier: ViewModifier {
             }
             .onChange(of: safety) { _, value in model.approvalMode = value }
             .onChange(of: model.providers.map(\.id), initial: true) { _, _ in
-                prefetchModels()
+                Self.prefetchModels(model)
             }
-            .onChange(of: missingModelSignature, initial: true) { _, _ in
+            .onChange(of: Self.missingModelSignature(model), initial: true) { _, _ in
                 AgentModelDirectory.fillMissingModels(model.providers)
             }
     }
@@ -62,7 +62,7 @@ struct AgentSessionModifier: ViewModifier {
     /// 预拉只拉有 Key 的服务（没 Key 拉也是「认证失败」）。服务列表还没灌进来（iOS 上它由
     /// 另一个 modifier 的 onAppear 注入，可能晚一拍）时什么都不做：`refresh` 会先
     /// `retainOnly` 当前列表，空列表等于把整份缓存清掉。
-    private func prefetchModels() {
+    static func prefetchModels(_ model: AssistantModel) {
         guard !model.providers.isEmpty else { return }
         let keyed = model.providers.filter { ProviderManagement.hasKey($0) }
         guard !keyed.isEmpty else { return }
@@ -70,7 +70,7 @@ struct AgentSessionModifier: ViewModifier {
     }
 
     /// 还没选模型的服务各自拉到了几个模型：列表一到（或又多一个这样的服务）就变。
-    private var missingModelSignature: [String] {
+    static func missingModelSignature(_ model: AssistantModel) -> [String] {
         model.providers.filter(\.model.isEmpty).map { provider in
             "\(provider.id.uuidString)|\(AgentModelDirectory.catalog.entry(for: provider.id)?.models.count ?? 0)"
         }

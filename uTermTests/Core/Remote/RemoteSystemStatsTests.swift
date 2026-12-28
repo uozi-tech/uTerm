@@ -153,7 +153,7 @@ final class RemoteSystemStatsTests: XCTestCase {
         let window = OcclusionWindow(contentRect: NSRect(x: -20_000, y: 0, width: 320, height: 300), styleMask: [.borderless],
                                      backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
-        window.contentView = NSHostingView(rootView: RemoteSystemStatsSection(mac: rig.mac).environment(rig.directory))
+        window.contentView = RemoteSystemStatsSection(mac: rig.mac, directory: rig.directory)
         window.orderFrontRegardless()
         defer { window.orderOut(nil) }
         let connected = await waitUntil { rig.server.authorizedConnectionCount == 1 }
