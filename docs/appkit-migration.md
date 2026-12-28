@@ -15,6 +15,21 @@
 - 编辑器、Markdown、图片预览的外层，两端或测试共用；里面本来就是 AppKit 视图。
 - 应用锁的盖板、主机表单和 VPN 表单的弹窗外壳，仅 DEBUG 的组件画廊。
 
+### 还是 SwiftUI 的
+
+2026-12-28 和「uTerm x tolo」那条线合并后，这些新界面还没迁，约 3600 行，都在 bot 窗口里（外壳已经是 AppKit，经 `LocalShellAreaPage.codeTab` 挂进来）：
+
+| 界面 | 文件 |
+|---|---|
+| bot 列表、bot 页的头和提示、新建 / 编辑 bot | `Bots/Views/BotBrowser`、`BotCodeTab`、`BotViewParts` |
+| 会话页（派出的任务、审批、提问、输入框） | `AgentSession/Views/AgentdSessionView`、`AgentTurnMenus` |
+| 会话总览（两端共用） | `AgentSession/Overview/AgentOverviewList` |
+| 右侧面板（会话、过程、文件、命令输出） | `ClaudeHistory/Views/CodePanel*`、`AgentRunOutputView` |
+| 过程、后台任务条（两端共用） | `ClaudeHistory/Views/AgentProcessViews` |
+| 聊天里的计划卡片、权限卡片、待处理数字 | `Console/Views/ConsoleCardViews`、`AttentionBadge` |
+
+`BotViewParts` 是只给这些用的旧控件，迁完一起删。两端共用的几份迁的时候，iOS 那一半要先挪到 `uTermMobile/`。
+
 ## 外壳的结构
 
 - 入口在 `UTermEntryPoint`，自己起 `NSApplication`；`UTermLifecycleDelegate` 管生命周期与链接。
@@ -55,6 +70,9 @@
 - `WindowCloseProxy` 挂在窗口的关联对象上：窗口只弱引用 delegate，没人留着它，关窗前的确认就不出来了。
 - 列表行自己处理按下的，要一起重写 `accessibilityPerformPress`，不然旁白点不动。
 - `draggingEntered` 和 `draggingUpdated` 要一起重写，只写前一个，拖着动一下就变成不接收。
+
+- `UDSettingsRowView` 右边放一排按钮时，按钮的字从短变长，行不会重新量宽，按钮会被挤没：这种行用 `setRows` 整行重建（见 `AgentdDaemonGroup`）。
+- 别的进程画的界面（Tolo）上面不能盖任何一层，卡片用 `CardView(_, hostsExtension: true)`。
 
 ## 每批都要检查
 
