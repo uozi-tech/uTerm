@@ -322,6 +322,7 @@ final class RemoteHostAgentService: NSObject, NSXPCListenerDelegate {
             relayRevocations: revocations,
             desktopEnvironment: environment.makeDesktopEnvironment(settings),
             relayRegistrationBlock: hello.relayRegistrationBlock.flatMap(RemoteRelayRegistrationBlock.init(rawValue:)))
+        server.desktopViewerMemory = RemoteDesktopViewerMemory(defaults: environment.settingsDefaults)
         server.onCustomPortSelected = { [weak self, weak settings] previous, selected in
             settings?.setCustomPort(selected)
             self?.persist(.customPortSelected(previous: previous, selected: selected))

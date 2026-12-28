@@ -280,6 +280,8 @@ nonisolated final class RemoteDesktopStreamer: @unchecked Sendable {
     /// 建出来的时刻与第一帧发没发（日志：开流到第一帧要多久）。
     let createdNanos = DispatchTime.now().uptimeNanoseconds
     var sentFirstFrame = false
+    /// 开流后各步的时刻，第一帧发出时写进日志。只在连接队列上碰。
+    var openTiming = RemoteDesktopOpenTiming()
     /// 雷电 RDMA 零编码发送通道。
     private let rdma: RemoteRDMASenderBox?
     var rdmaSender: RemoteRDMASenderChannel? { rdma?.current }
@@ -343,8 +345,10 @@ nonisolated final class RemoteDesktopStreamer: @unchecked Sendable {
         if encoder.isLowLatency, !encoder.chroma444 { encoder.setMaxQP(quality.maxQP) }
         // 旁路精修的编码器不在这里建：第一次精修时才建，闲 `stillEncoderIdleNanos` 就放掉（见 `stillEncoderForUse`）。
         // 异步挂上即可：`activate` 排在它后面，之前采到的帧只留着不编。
+        let encoderReadyNanos = DispatchTime.now().uptimeNanoseconds
         link.queue.async {
             self.encoder = encoder
+            self.openTiming.mark("编码器", at: encoderReadyNanos)
         }
         pacingState.appliedRate = rate.bitrate
         encoderState.frameRate = rate.frameRate
@@ -382,6 +386,8 @@ nonisolated final class RemoteDesktopStreamer: @unchecked Sendable {
                     self.onSourceStopped(error)
                 }
             })
+        let captureStartedNanos = DispatchTime.now().uptimeNanoseconds
+        link.queue.async { self.openTiming.mark("采集启动", at: captureStartedNanos) }
     }
 
     /// 在连接队列上发出「开流成功」并开始推流：保证手机先收到 `desktopStarted` 再收到第一帧。
@@ -404,6 +410,7 @@ nonisolated final class RemoteDesktopStreamer: @unchecked Sendable {
                 }
             )
             self.isLive = true
+            self.openTiming.mark("开始推流")
             self.refreshWindowChrome()
             self.sendGeometryIfNeeded()
             self.startCursorTimer()
@@ -599,6 +606,7 @@ nonisolated final class RemoteDesktopStreamer: @unchecked Sendable {
 
     func captured(_ frame: RemoteCapturedFrame) {
         guard !isStopped else { return }
+        if !sentFirstFrame { openTiming.mark("首张画面") }
         if let hold = windowChromeState.retargetHold {
             // 换尺寸途中的画面一张都不送（见 `holdForRetarget`）：过渡帧丢掉，等到第一张新尺寸的再接着走。
             guard hold == .awaitingFrame, CVPixelBufferGetWidth(frame.image) == width,
@@ -793,7 +801,8 @@ nonisolated final class RemoteDesktopStreamer: @unchecked Sendable {
                     if !self.sentFirstFrame {
                         self.sentFirstFrame = true
                         AppLogger.notice("远程桌面：首帧经雷电 RDMA 零编码发出（开流后 \((now &- self.createdNanos) / 1_000_000) ms，"
-                                         + "\(sent.transferredBytes / 1024) KB，对端收齐 \(sent.rxMicros) µs）",
+                                         + "\(sent.transferredBytes / 1024) KB，对端收齐 \(sent.rxMicros) µs；"
+                                         + "\(self.openTiming.summary)）",
                                          category: RemoteLog.category)
                     }
                     self.refineState.refined = true
