@@ -12,6 +12,11 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 [ $# -eq 4 ] && [ "$1" = --source ] && [ "$3" = --postgres ] || { sed -n '2,9p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
 [ -f "$2/tools/embedded-host/build.sh" ] || { echo "build-tolo: $2 里没有 tools/embedded-host/build.sh" >&2; exit 1; }
+# 连接器是先编好放在那里的：源码更新了、忘了重编，会把旧的打进包里（2026-12-28 出过一次）。
+wanted="$(cat "$2/backend/modules/connector/version.txt")"
+for built in "$2/dist-connectors/tolo-connect-darwin-arm64.version.json" ${HOSTS_DIRECTORY:+"$HOSTS_DIRECTORY/hosts.json"}; do
+  grep -q "\"version\":\"$wanted\"" "$built" || { echo "build-tolo: $built 不是 $wanted，先重编连接器" >&2; exit 1; }
+done
 sh "$2/tools/embedded-host/build.sh" "$PWD/build/tolo" "$4"
 # 界面是原生的（scripts/build-tolo-ui.sh），网页版的主程序不带。留下的是预览文档、图表、模拟器画面用的几个小网页和
 # 它们的脚本，原生界面里嵌着用。后端要求有 index.html。
