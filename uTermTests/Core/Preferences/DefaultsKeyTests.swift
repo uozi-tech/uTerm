@@ -37,6 +37,7 @@ final class DefaultsKeyTests: XCTestCase {
         // 本机设置
         (DefaultsKey.requireAuthAtLaunch, "requireAuthAtLaunch"),
         (DefaultsKey.terminalQuitBehavior, "terminalQuitBehavior"),
+        (DefaultsKey.terminalUsesKeeper, "terminalUsesKeeper"),
         (DefaultsKey.toloStartsByItself, "toloStartsByItself"),
         (DefaultsKey.toloUsesSSHHosts, "toloUsesSSHHosts"),
         (DefaultsKey.toloSSHHosts, "toloSSHHosts"),

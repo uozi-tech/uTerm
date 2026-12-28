@@ -25,6 +25,18 @@ final class HeldTerminalsStatusTests: XCTestCase {
         XCTAssertEqual(status.total, 3)
     }
 
+    /// 终端管家缺省关：正式版的命名空间都不用它；只有打开隐藏开关才用。
+    func testTheKeeperIsOffByDefault() throws {
+        let name = "keeper-preference-\(UUID())", defaults = try XCTUnwrap(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        for namespace in ["release", "release-ssh", "release-console"] { XCTAssertFalse(TerminalKeeperPreference.applies(to: namespace, in: defaults)) }
+        XCTAssertTrue(TerminalKeeperPreference.applies(to: "keeper-x", in: defaults))
+        defaults.set(true, forKey: DefaultsKey.terminalUsesKeeper)
+        XCTAssertTrue(TerminalKeeperPreference.applies(to: "release", in: defaults))
+        defaults.set(false, forKey: DefaultsKey.terminalUsesKeeper)
+        XCTAssertFalse(TerminalKeeperPreference.applies(to: "release", in: defaults))
+    }
+
     func testARequestToTheKeeperKeepsWorkingWhenFieldsAreAdded() throws {
         let newer = Data(#"{"version":9,"keeper":"/A/uterm-keeper","later":{"x":1}}"#.utf8)
         let request = try JSONDecoder().decode(KeeperRequest.self, from: newer)

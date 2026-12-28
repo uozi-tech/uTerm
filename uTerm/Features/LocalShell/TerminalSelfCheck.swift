@@ -2,7 +2,7 @@
 import AppKit
 
 /// 打包签名后的这份 App 自己开两个本机终端：`uTerm --check-terminal`（scripts/tolo-native-check.sh 一起跑）。
-/// 一个照这份包平时的方式，一个经终端管家（正式版的方式，`keeper-` 开头的命名空间：临时任务，不进「登录项与扩展」）。
+/// 一个照这份包平时的方式，一个经终端管家（缺省关着，见 `TerminalKeeperPreference`；`keeper-` 开头的命名空间：临时任务，不进「登录项与扩展」）。
 /// 都是新的会话，用完就关，不碰已经开着的终端。只看终端本身，不看窗口。
 @MainActor
 enum TerminalSelfCheck {

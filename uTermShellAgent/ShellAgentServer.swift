@@ -676,7 +676,7 @@ nonisolated final class ShellAgentServer: NSObject, NSXPCListenerDelegate, Local
         return String(decoding: spawned.output, as: UTF8.self)
     }
 
-    func openSession(namespace: String, id: String, directory shellDirectory: String?, columns: Int, rows: Int, ownsResponsibility: Bool,
+    func openSession(namespace: String, id: String, directory shellDirectory: String?, columns: Int, rows: Int, ownsResponsibility: Bool, usesKeeper: Bool,
                      reply: @escaping @Sendable (FileHandle?, String?) -> Void) {
         queue.async {
             do {
@@ -692,7 +692,7 @@ nonisolated final class ShellAgentServer: NSObject, NSXPCListenerDelegate, Local
                     workingDirectory: shellDirectory ?? NSHomeDirectory(), executable: shell,
                     argv0: "-" + (shell as NSString).lastPathComponent,
                     environment: Self.environment(shell: shell, sessionID: id), controlFD: nil,
-                    ownsResponsibility: ownsResponsibility)
+                    ownsResponsibility: ownsResponsibility, usesKeeper: usesKeeper)
                 reply(started, nil)
             } catch {
                 self.log.error("起会话失败：\(error.localizedDescription, privacy: .public)")
@@ -701,7 +701,7 @@ nonisolated final class ShellAgentServer: NSObject, NSXPCListenerDelegate, Local
         }
     }
 
-    func openSSHSession(namespace: String, id: String, columns: Int, rows: Int,
+    func openSSHSession(namespace: String, id: String, columns: Int, rows: Int, usesKeeper: Bool,
                         reply: @escaping @Sendable (FileHandle?, FileHandle?, String?) -> Void) {
         queue.async {
             do {
@@ -722,7 +722,7 @@ nonisolated final class ShellAgentServer: NSObject, NSXPCListenerDelegate, Local
                     namespace: namespace, directory: directory, name: name, columns: columns, rows: rows,
                     workingDirectory: NSHomeDirectory(), executable: try self.helper("uterm-ssh"),
                     argv0: "uterm-ssh", environment: Self.environment(shell: HolderSpawn.loginShell()) + ["UTERM_SSH_CONTROL_FD=\(Self.childControlFD)"],
-                    controlFD: pair[1], ownsResponsibility: true)
+                    controlFD: pair[1], ownsResponsibility: true, usesKeeper: usesKeeper)
                 reply(started, appEnd, nil)
             } catch {
                 self.log.error("起 SSH 会话失败：\(error.localizedDescription, privacy: .public)")
@@ -954,15 +954,15 @@ nonisolated final class ShellAgentServer: NSObject, NSXPCListenerDelegate, Local
         return path
     }
 
-    /// 起一个终端，等它开始监听。先交给终端管家（起出来的不算在 uTerm 名下），它用不了就自己起，终端总能开。
+    /// 起一个终端，等它开始监听。`usesKeeper`：先交给终端管家（起出来的不算在 uTerm 名下），它用不了就自己起，终端总能开。
     private func startHolder(namespace: String, directory: String, name: String, columns: Int, rows: Int, workingDirectory: String,
                              executable: String, argv0: String,
-                             environment: [String], controlFD: Int32?, ownsResponsibility: Bool = false) throws -> FileHandle {
+                             environment: [String], controlFD: Int32?, ownsResponsibility: Bool, usesKeeper: Bool) throws -> FileHandle {
         let arguments = [directory, name, String(max(1, columns)), String(max(1, rows)), workingDirectory, executable, argv0]
         let logPath = "\(directory)/holder.log", control = controlFD.map { ($0, Self.childControlFD) }
         let spawn = KeeperRequest.Spawn(arguments: arguments, environment: environment, logPath: logPath, ownsResponsibility: ownsResponsibility,
                                         controlFD: controlFD == nil ? nil : Self.childControlFD)
-        switch (try? keeper(for: namespace))?.spawn(spawn, control: controlFD) ?? .unavailable {
+        switch usesKeeper ? (try? keeper(for: namespace))?.spawn(spawn, control: controlFD) ?? .unavailable : .unavailable {
         case .started(let pid): return try waitForHolder(pid: pid, directory: directory, name: name)
         case .unknown:
             // 交过去了，没等到答复：可能已经起了，再起一个会把它的 socket 顶掉，留下没人管的。

@@ -80,19 +80,21 @@ nonisolated final class LocalShellAgentClient: LocalShellAgentXPCClient, @unchec
 
     /// 连上会话 `id`；还没有就在 `directory`（nil = 主目录）新起一个 shell。
     func openSession(namespace: String, id: UUID, directory: String? = nil, columns: Int, rows: Int,
-                     ownsResponsibility: Bool = false) async throws -> FileHandle {
-        try await callAgent { agent, once in
+                     ownsResponsibility: Bool = false, usesKeeper: Bool? = nil) async throws -> FileHandle {
+        let usesKeeper = usesKeeper ?? TerminalKeeperPreference.applies(to: namespace)
+        return try await callAgent { agent, once in
             agent.openSession(namespace: namespace, id: id.uuidString, directory: directory, columns: columns, rows: rows,
-                              ownsResponsibility: ownsResponsibility) { handle, error in
+                              ownsResponsibility: ownsResponsibility, usesKeeper: usesKeeper) { handle, error in
                 once.finish(handle, error: error)
             }
         }
     }
 
     /// 连上 SSH 会话 `id`；还没有就新起一个 `uterm-ssh`，这时 `control` 非 nil，连接参数要从它交过去。
-    func openSSHSession(namespace: String, id: UUID, columns: Int, rows: Int) async throws -> (holder: FileHandle, control: FileHandle?) {
+    func openSSHSession(namespace: String, id: UUID, columns: Int, rows: Int, usesKeeper: Bool? = nil) async throws -> (holder: FileHandle, control: FileHandle?) {
+        let usesKeeper = usesKeeper ?? TerminalKeeperPreference.applies(to: namespace)
         let box: LocalShellHandlePair = try await callAgent { agent, once in
-            agent.openSSHSession(namespace: namespace, id: id.uuidString, columns: columns, rows: rows) { holder, control, error in
+            agent.openSSHSession(namespace: namespace, id: id.uuidString, columns: columns, rows: rows, usesKeeper: usesKeeper) { holder, control, error in
                 if let holder {
                     once.resume(returning: LocalShellHandlePair(holder: holder, control: control))
                 } else {
@@ -264,6 +266,17 @@ nonisolated private extension LocalShellAgentXPCOnce where T == FileHandle {
 
 /// 一组会话的 socket 目录名。正式版一份；Debug 构建按 App 路径各一份：重编同一个工作树能接回，
 /// 不同 worktree、调试版和日常用的正式版都互不相通。
+/// 新开的终端要不要经终端管家起（docs/terminal-detach-plan.md）：起出来的不受强制退出 uTerm 影响，但会多登记一个后台项目。
+/// 还没在正式位置验完，缺省关，界面上也不提；试的人用 `defaults write` 打开。只管新开的，已经在跑的不管谁起的都照常接回。
+nonisolated enum TerminalKeeperPreference {
+    /// 测试用的命名空间，和辅助程序里的约定一致：临时任务，不进「登录项与扩展」。
+    static let testPrefix = "keeper-"
+
+    static func isOn(in defaults: UserDefaults = .standard) -> Bool { defaults.bool(forKey: DefaultsKey.terminalUsesKeeper) }
+
+    static func applies(to namespace: String, in defaults: UserDefaults = .standard) -> Bool { namespace.hasPrefix(testPrefix) || isOn(in: defaults) }
+}
+
 nonisolated enum LocalShellNamespace {
     static var current: String {
         #if DEBUG
