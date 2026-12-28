@@ -61,6 +61,8 @@ extension RemoteHostConnection {
         let clock = ContinuousClock()
         let started = clock.now
         func millis() -> Int { RemoteConnectTrace.millis(clock.now - started) }
+        // 显示器就绪之后到建好推流器的各步（见函数末尾那条「开流计时（续）」）。
+        var timing = RemoteDesktopOpenTiming()
         AppLogger.notice("远程桌面：收到 \(self.peerName) 的开流请求（连接接入后 \(RemoteConnectTrace.millis(clock.now - self.createdAt)) ms）",
                          category: RemoteLog.category)
         // 息屏要等显示器醒来（最多约 3 秒），和授权查询、准备显示器同时进行，不排在它们后面。
@@ -100,8 +102,9 @@ extension RemoteHostConnection {
             }
         } else if desktops.isEmpty || request.windowID == nil {
             // 已有活跃流时再开副窗口流，不要重设无头虚拟屏以免扰动现有画面。
-            server.rememberDesktopRequest(peerID: peerID, width: request.maxWidth, height: request.maxHeight,
-                                          pointScale: request.pointScale)
+            server.rememberDesktopRequest(peerID: peerID, .init(
+                width: request.maxWidth, height: request.maxHeight, pointScale: request.pointScale,
+                maxFrameRate: request.maxFrameRate))
             environment.setPreferredRefreshRate(request.maxFrameRate)
             await environment.prepareDisplays((request.maxWidth, request.maxHeight), request.pointScale)
         }
@@ -157,6 +160,7 @@ extension RemoteHostConnection {
                 }
             }
         }
+        timing.mark("锁屏检查")
         // 只看一个窗口：先把它提到最前（盖住的窗口点不到，有时也采不到），再按它此刻的位置和大小当采集目标。
         var windowTitle: String?
         // 停流宽限期内的还原任务：若这次还是同一个窗口且继续调大小，取消它的延时还原并沿用原位置；否则被替换的窗口立即还原。
@@ -216,6 +220,7 @@ extension RemoteHostConnection {
                                  + "先按当前尺寸出画面，解锁后再适配", category: RemoteLog.category)
             }
         }
+        if request.windowID != nil { timing.mark("窗口就绪") }
         let size = RemoteDesktopGeometry.streamSize(
             displayPixels: CGSize(width: display.pixelWidth, height: display.pixelHeight),
             maxWidth: request.maxWidth, maxHeight: request.maxHeight)
@@ -228,15 +233,18 @@ extension RemoteHostConnection {
         let sidecar = request.codec == .hevc && request.sidecarRefine == true
         let chroma444 = !origin.path.isInternet && request.codec == .hevc && request.chroma444 == true
             && environment.supportsChroma444 && RemoteVideoEncoder.supportsHEVC444HardwareEncode(tenBit: sidecar)
+        timing.mark("色度能力")
         if request.videoDatagrams == true, activeVideoDatagramChannel == nil, link.videoChannel == nil {
             await link.waitForCompanionVideo(limit: .milliseconds(80))
         }
+        timing.mark("数据报通道")
         // 本机那一路 RDMA 还没人用、或只被空闲连接占着：交给这条要推流的连接（两条都在推流时不抢）。
         server.requestRDMA(for: self, streaming: true)
         if rdmaNegotiating, let rdmaSender {
             // 正在协商：最多等 450 ms（覆盖约 250 ms 的 QP 建链），等不到先用 HEVC 开流，连上后由 `rdmaDidActivate` 热切。
             await Self.waitForRDMANegotiation(rdmaSender, limit: .milliseconds(450))
         }
+        timing.mark("RDMA 协商")
         // 上面几次等待期间可能又来了同一目标的开流、或连接断了：过时的请求到此为止，不登记槽位、不占桌面。
         guard isCurrentRequest() else { return }
         // 需要被这次开流替换的旧槽位：老客户端一律替换全部；多流客户端只替换同目标（整屏换整屏、虚拟屏换虚拟屏、同窗口换同窗口）。
@@ -270,6 +278,7 @@ extension RemoteHostConnection {
         let injector = canControl ? environment.makeInjector(display, independentInput) : nil
         // 按进程投递时 Mac 上的指针不动：主控端的指针跟着注入器自己记的位置走，形状也不取 Mac 上那个指针的。
         let ownsPointer = injector?.virtualPointer != nil
+        timing.mark("注入器")
         if display.windowID != nil, canControl {
             AppLogger.info("远程桌面：窗口模式的输入\(ownsPointer ? "直接投给窗口所在的进程（不动 Mac 上的指针）" : "走全局通道（会动 Mac 上的指针）")",
                            category: RemoteLog.category)
@@ -288,6 +297,7 @@ extension RemoteHostConnection {
         let negotiatedFrameRate = RemoteEncoderCapabilities.negotiatedFrameRate(
             codec: request.codec, width: size.width, height: size.height, tenBit: sidecar, chroma444: streamChroma444,
             requestedMax: pathCappedMaxFPS)
+        timing.mark("编码能力")
         let rdmaZeroCodec = rdmaSender?.isActive == true
             && RemoteRDMAGeometry.supportsZeroCodec(width: size.width, height: size.height)
         let captureOptions = RemoteCaptureOptions(tenBit: sidecar, chroma444: streamChroma444,
@@ -331,6 +341,8 @@ extension RemoteHostConnection {
                     }
                 }
             })
+        timing.mark("推流器")
+        AppLogger.notice("远程桌面开流计时（续）：\(timing.summary)", category: RemoteLog.category)
         let owner = display.windowID.flatMap { environment.windowOwner($0) }
         // 锁屏单窗口不再冻结首帧：立即发当前尺寸画面供按进程直操，解锁后由 `awaitWindowFit` 原地 retarget。
         let slot = DesktopStreamSlot(

@@ -202,6 +202,7 @@ extension RemoteHostServer {
         if let grant = identity.peer(id: peerID)?.relayGrant { revokeRelayGrant(grant) }
         try? identity.revoke(id: peerID, blocks: blocks)
         trustedPeers = identity.trustedPeers()
+        desktopViewerMemory.forget(peerID, persisting: Set(trustedPeers.map(\.id)))
         refreshCustomListener()
         refreshVouches(notify: false)
         for connection in connections.values where connection.peerID == peerID {
