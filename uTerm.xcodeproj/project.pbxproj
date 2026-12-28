@@ -373,6 +373,7 @@
 				Features/Tolo/ToloUIConnection.swift,
 				Features/Tolo/ToloWindowView.swift,
 				Features/AgentSession/AgentdDaemon.swift,
+				Features/LocalShell/TerminalSelfCheck.swift,
 				Features/LocalShell/LocalShellWindow.swift,
 				Features/LocalShell/LocalShellWorkspaces.swift,
 				Features/Markdown/MarkdownDocumentView.swift,
