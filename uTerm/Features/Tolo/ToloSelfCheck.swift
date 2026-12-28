@@ -9,7 +9,9 @@ import WebKit
 enum ToloSelfCheck {
     /// 两行：地址、密钥。
     private static let server = ProcessInfo.processInfo.environment["UTERM_TOLO_CHECK"]?.split(separator: "\n").map(String.init)
-    static let isAsked = ProcessInfo.processInfo.arguments.contains("--check-tolo") && server?.count == 2
+    /// 后端由 App 自己登记、拉起（scripts/tolo-launch-check.sh）。会登记后台项目，做完注销。
+    private static let launches = ProcessInfo.processInfo.arguments.contains("--check-tolo-launch")
+    static let isAsked = launches || ProcessInfo.processInfo.arguments.contains("--check-tolo") && server?.count == 2
 
     private final class HiddenWindow: NSWindow {
         override func order(_ place: NSWindow.OrderingMode, relativeTo other: Int) {
@@ -19,7 +21,7 @@ enum ToloSelfCheck {
     }
 
     private final class Delegate: NSObject, NSApplicationDelegate {
-        func applicationDidFinishLaunching(_ notification: Notification) { Task { await check() } }
+        func applicationDidFinishLaunching(_ notification: Notification) { Task { await launches ? checkLaunch() : check() } }
     }
 
     static func run() {
@@ -28,6 +30,40 @@ enum ToloSelfCheck {
         app.delegate = delegate
         app.setActivationPolicy(.prohibited)
         withExtendedLifetime(delegate) { app.run() }
+    }
+
+    /// 不打字、不发消息：这里的后端是真的，会用到用户的 Claude。
+    private static func checkLaunch() async {
+        let client = LocalShellService.shared.client
+        // 已经登记过的是用户在用的，不碰。
+        guard let before = try? await client.toloStatus(), !before.isInstalled, before.pid == nil else {
+            print("FAIL 这个标识已经登记过，或者问不到状态")
+            exit(1)
+        }
+        var live = ToloHost.Environment.live
+        (live.deliver, live.store, live.isNeededElsewhere, live.windowOpened) = ({ _ in }, .nonPersistent(), { false }, {})
+        let host = ToloHost(environment: live), window = open(host)
+        await wait("App 自己拉起后台，登录", seconds: 70) { host.phase == .ready }
+        if case .failed(let reason) = host.phase { print("没有启动：\(reason)") }
+        let running = try? await client.toloStatus()
+        report(running?.pid != nil && running?.isInstalled == true && running?.isDetached == true, "登记成了后台项目，由系统拉起")
+        report(running?.isOutdated == false, "后台和 App 是同一版")
+        await wait("原生界面起来") { host.isNative && host.native.isStarted }
+        for _ in 0..<20 where (await host.native.inspect(typing: nil))?.colors ?? 0 <= 20 { try? await Task.sleep(for: .milliseconds(500)) }
+        report((await host.native.inspect(typing: nil))?.colors ?? 0 > 20, "画面画出来了")
+        host.willStop()
+        try? await client.stopTolo(uninstalls: true)
+        let after = try? await client.toloStatus()
+        report(after?.pid == nil && after?.isInstalled == false, "停干净，也注销了")
+        withExtendedLifetime(window) {}
+        exit(0)
+    }
+
+    private static func open(_ host: ToloHost) -> NSWindow {
+        let window = HiddenWindow(contentRect: NSRect(x: 60, y: 60, width: 1180, height: 760), styleMask: [.titled, .resizable], backing: .buffered, defer: false)
+        window.contentView = NSHostingView(rootView: ToloWindowView(host: host))
+        window.orderFront(nil)
+        return window
     }
 
     private static func check() async {
@@ -40,10 +76,7 @@ enum ToloSelfCheck {
         live.connect = { .init(origin: origin, key: server[1]) }
         (live.presence, live.leave, live.stopBeforeQuit, live.deliver) = ({ .running }, {}, {}, { _ in })
         (live.store, live.isNeededElsewhere, live.windowOpened) = (.nonPersistent(), { false }, {})
-        let host = ToloHost(environment: live)
-        let window = HiddenWindow(contentRect: NSRect(x: 60, y: 60, width: 1180, height: 760), styleMask: [.titled, .resizable], backing: .buffered, defer: false)
-        window.contentView = NSHostingView(rootView: ToloWindowView(host: host))
-        window.orderFront(nil)
+        let host = ToloHost(environment: live), window = open(host)
         await wait("扩展的进程起来，是这份 App 里的") { host.native.isStarted }
         guard host.isNative, host.native.isStarted else {
             print("改用了网页：\(host.nativeProblem ?? "没有原因")")
@@ -76,11 +109,12 @@ enum ToloSelfCheck {
         await wait("扩展自己回来") { host.native.isStarted }
         report(host.isNative && host.nativeProblem == nil, "一直是原生界面")
         host.native.close()
+        withExtendedLifetime(window) {}
         exit(0)
     }
 
-    private static func wait(_ what: String, until done: () -> Bool) async {
-        for _ in 0..<300 where !done() { try? await Task.sleep(for: .milliseconds(100)) }
+    private static func wait(_ what: String, seconds: Int = 30, until done: () -> Bool) async {
+        for _ in 0..<seconds * 10 where !done() { try? await Task.sleep(for: .milliseconds(100)) }
         report(done(), what)
     }
 
