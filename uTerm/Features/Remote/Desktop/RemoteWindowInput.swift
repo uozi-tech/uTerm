@@ -78,6 +78,8 @@ nonisolated final class RemoteWindowInputTarget: @unchecked Sendable {
         var sleep: @Sendable (_ nanos: UInt64) -> Void
         /// 每块显示器的范围。
         var screens: @Sendable () -> [CGRect] = { RemoteDesktopWindows.screens() }
+        /// 这个进程自己认为键盘该给哪扇窗口；读不到是 nil。
+        var focusedWindow: @Sendable (_ pid: pid_t) -> UInt32? = { _ in nil }
 
         static func live(setWindowLocation: @escaping @Sendable (CGEvent, CGPoint) -> Void) -> Hooks {
             Hooks(windows: { RemoteDesktopWindows.windows(ofPID: $0) },
@@ -85,7 +87,8 @@ nonisolated final class RemoteWindowInputTarget: @unchecked Sendable {
                   post: { event, pid in event.postToPid(pid) },
                   setWindowLocation: setWindowLocation,
                   now: { DispatchTime.now().uptimeNanoseconds },
-                  sleep: { usleep(UInt32(min($0 / 1000, 1_000_000))) })
+                  sleep: { usleep(UInt32(min($0 / 1000, 1_000_000))) },
+                  focusedWindow: { RemoteDesktopWindows.focusedWindow(ofPID: $0) })
         }
     }
 
@@ -98,6 +101,8 @@ nonisolated final class RemoteWindowInputTarget: @unchecked Sendable {
     static let attachmentAreaLimit = 0.85
     /// 一次按键至少按住这么久才抬起（手机上的轻点是按下、抬起紧挨着发的）。在连接队列上等，所以取得很短。
     static let minimumPressNanos: UInt64 = 30_000_000
+    /// 停了这么久再打字，先看一眼键盘还在不在这扇窗口上（人可能在 Mac 上点了同一个 App 的另一扇）。
+    static let keyFocusRecheckNanos: UInt64 = 500_000_000
     /// 垫的那一下点在窗口内坐标的这里：窗口外面，谁也点不到。
     static let primerPoint = CGPoint(x: -1, y: -1)
 
@@ -128,6 +133,8 @@ nonisolated final class RemoteWindowInputTarget: @unchecked Sendable {
     private var primerCount: Int64 = 0
     /// 同进程存在另一扇普通窗口叠在上面时，上次已向目标窗口垫过窗口外点击的前台世代号。
     private var siblingKeyPrimedGeneration: UInt64?
+    /// 上次往这扇窗口按下、打字是什么时候。
+    private var lastFocusedInput: UInt64?
     private var observers: [NSObjectProtocol] = []
 
     init(windowID: UInt32, pid: pid_t, isFront: Bool, source: CGEventSource?, hooks: Hooks) {
@@ -265,6 +272,7 @@ nonisolated final class RemoteWindowInputTarget: @unchecked Sendable {
             window = resolved.window
             effectivePoint = resolved.point
             captured = window
+            lastFocusedInput = hooks.now()
             if window?.id == windowID {
                 siblingKeyPrimedGeneration = lock.withLock { frontGeneration }
             }
@@ -365,8 +373,10 @@ nonisolated final class RemoteWindowInputTarget: @unchecked Sendable {
     func deliverKey(_ event: CGEvent) {
         let justPrimed = primeIfNeeded()
         if !justPrimed, event.type == .keyDown {
+            forgetKeyIfTakenBySibling()
             primeWindowKeyIfSiblingAbove()
         }
+        lastFocusedInput = hooks.now()
         post(event)
     }
 
@@ -432,9 +442,12 @@ nonisolated final class RemoteWindowInputTarget: @unchecked Sendable {
     /// 在目标窗口外 `(-1, -1)` 垫一次无害点击，把该进程内部的 `keyWindow` 切回目标窗口，使未寻址的快捷键和打字准确落进本窗。
     private func primeWindowKeyIfSiblingAbove() {
         let table = windowTable(fresh: false)
-        let hasSibling = RemoteDesktopWindows.hasNonAttachmentSiblingAbove(
-            id: windowID, in: table.windows, attachmentAreaLimit: Self.attachmentAreaLimit
-        )
+        // 看的窗口停在别的桌面上、眼前还有这个 App 的别的窗口：键盘多半在那一扇上。
+        let isElsewhere = !table.windows.contains { $0.id == windowID } && !table.isAppFillingScreen
+        let hasSibling = isElsewhere ? table.windows.contains { $0.layer == 0 && $0.alpha > 0.01 }
+            : RemoteDesktopWindows.hasNonAttachmentSiblingAbove(
+                id: windowID, in: table.windows, attachmentAreaLimit: Self.attachmentAreaLimit
+            )
         if !hasSibling {
             siblingKeyPrimedGeneration = nil
             return
@@ -446,6 +459,18 @@ nonisolated final class RemoteWindowInputTarget: @unchecked Sendable {
         }
         siblingKeyPrimedGeneration = generation
         postPrimerClick(on: main)
+    }
+
+    /// 隔了一会儿又打字：Mac 前的人可能刚点过同一个 App 的另一扇窗口，前台 App 没变、窗口上下也没变，只有问 App 才知道。
+    /// 键盘真在另一扇独立窗口上就把「垫过」的记号去掉，接着重新垫；在它自己的 sheet、弹出面板上不动。
+    private func forgetKeyIfTakenBySibling() {
+        guard siblingKeyPrimedGeneration != nil else { return }
+        if let lastFocusedInput, hooks.now() &- lastFocusedInput < Self.keyFocusRecheckNanos { return }
+        guard let focused = hooks.focusedWindow(pid), focused != windowID else { return }
+        let table = windowTable(fresh: false)
+        if let main = table.main, let other = table.windows.first(where: { $0.id == focused }),
+           other.layer != 0 || RemoteDesktopWindows.isAttachedPanel(other, to: main, areaLimit: Self.attachmentAreaLimit) { return }
+        siblingKeyPrimedGeneration = nil
     }
 
     private func postPrimerClick(on main: Window) {
