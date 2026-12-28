@@ -17,6 +17,8 @@ nonisolated struct RemoteDirectKeys: Sendable {
 nonisolated final class RemoteDirectAttempt: @unchecked Sendable {
     /// 拨号时等多久。连不上时用户多等的就是这些时间，之后走中继。
     static let gatherLimit: Duration = .milliseconds(1200)
+    /// 拿到首个公网反射候选（`typ srflx`）后的收敛窗口：留出双栈/双网反射回包时间，不再为虚拟网卡 STUN 超时白等满 `gatherLimit`。
+    static let reflexiveGatherSettle: Duration = .milliseconds(80)
     static let connectLimit: Duration = .seconds(3)
     static let verifyLimit: Duration = .milliseconds(1500)
     /// Mac 等手机确认多久：覆盖手机的打通和确认，再留点信令的时间。
@@ -30,10 +32,12 @@ nonisolated final class RemoteDirectAttempt: @unchecked Sendable {
 
     private let lock = NSLock()
     private let queue = DispatchQueue(label: "com.uozi.uTerm.remote.direct", qos: .userInitiated)
+    private let hasStunServer: Bool
     private let pathHandlers = RemoteICEDatagramPath.Handlers()
     private var agent: RemoteICEAgent?
     private var phase = RemoteICEAgent.Phase.disconnected
     private var gatheringDone = false
+    private var firstReflexiveAt: ContinuousClock.Instant?
     private var checkCipher: RemoteDatagramCipher?
     private var answersChecks = false
     private var confirmed = false
@@ -45,12 +49,16 @@ nonisolated final class RemoteDirectAttempt: @unchecked Sendable {
     var firstConnected: ContinuousClock.Instant? { locked { connectedAt } }
 
     init?(stunHost: String?, stunPort: UInt16) {
+        self.hasStunServer = (stunHost?.isEmpty == false) && stunPort > 0
         let box = WeakBox()
         let pathHandlers = self.pathHandlers
         var handlers = RemoteICEAgent.Handlers()
         handlers.onPhase = { phase in
             box.attempt?.record(phase: phase)
             if phase == .failed { pathHandlers.fail() }
+        }
+        handlers.onCandidate = { candidate in
+            box.attempt?.recordCandidate(candidate)
         }
         handlers.onGatheringDone = { box.attempt?.recordGatheringDone() }
         // 交给传输层之后这个对象可能已经没了，业务数据不能跟着断。
@@ -85,9 +93,19 @@ nonisolated final class RemoteDirectAttempt: @unchecked Sendable {
         toClose?.close()
     }
 
-    /// 等收集完成或到时限。到时限时已经收集到的地址还能用：本机地址总是最先出来。
-    func waitForGathering(limit: Duration) async {
-        await poll(limit: limit) { locked { gatheringDone } }
+    /// 等收集完成、拿到 `srflx` 后收敛，或到时限。到时限时已经收集到的地址还能用：本机地址总是最先出来。
+    func waitForGathering(limit: Duration, reflexiveSettle: Duration? = reflexiveGatherSettle) async {
+        let clock = ContinuousClock()
+        await poll(limit: limit) {
+            locked {
+                if gatheringDone { return true }
+                if hasStunServer, let reflexiveSettle, let first = firstReflexiveAt,
+                   clock.now - first >= reflexiveSettle {
+                    return true
+                }
+                return false
+            }
+        }
     }
 
     /// 等 ICE 打通。失败了立刻返回，不用等满。
@@ -162,6 +180,17 @@ nonisolated final class RemoteDirectAttempt: @unchecked Sendable {
         locked {
             phase = newPhase
             if newPhase.isConnected, connectedAt == nil { connectedAt = .now }
+        }
+    }
+
+    nonisolated static func isServerReflexiveCandidate(_ candidate: String) -> Bool {
+        candidate.contains(" typ srflx")
+    }
+
+    private func recordCandidate(_ candidate: String) {
+        guard Self.isServerReflexiveCandidate(candidate) else { return }
+        locked {
+            if firstReflexiveAt == nil { firstReflexiveAt = .now }
         }
     }
 

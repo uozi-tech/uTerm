@@ -1,7 +1,7 @@
-import SwiftUI
+import AppKit
 import UDesignKit
 
-/// 设置 › 远程控制 › 我的设备：设备组（docs/remote-device-group-design.md §6）。
+/// 欢迎窗口「我的 Mac」› 我的设备：设备组（docs/remote-device-group-design.md §6）。
 ///
 /// - 还没进组：一句说明、这台设备一行带「加入」、你的其它设备（只显示）。
 /// - 点了「加入」：这一行下面大字显示 6 位数和「取消」，作废过就说一声；失败写原因。
@@ -12,233 +12,181 @@ import UDesignKit
 ///
 /// 状态在 App 级的 `RemoteDeviceGroupService`（全 App 一个、后台一直在读名册）；别的设备想加入时由
 /// `RemoteDeviceGroupPrompt` 单独弹面板输码，不在这一页。页面开着时轮询改快。
-struct RemoteMyDevicesGroup: View {
-    @Environment(RemoteDeviceGroupService.self) private var service
-    /// 等确认的移除（连带的设备可以取消勾选）。
-    @State private var removing: RemoteGroupRemovalPlan?
-    @State private var confirmingLeave = false
+final class RemoteMyDevicesGroup: SettingsSectionView {
+    private let service: RemoteDeviceGroupService
+    private var polling: Task<Void, Never>?
+    private var isAsking = false
 
-    private var model: RemoteDeviceGroup? { service.model }
-
-    var body: some View {
-        SettingsGroup(title: RemoteDeviceGroupCopy.title, footer: footer) {
-            if let model {
-                content(model)
-            } else {
-                SettingsEmptyRow(symbol: "exclamationmark.triangle", text: RemoteDeviceGroupCopy.unavailable)
+    init(service: RemoteDeviceGroupService) {
+        self.service = service
+        super.init()
+        let main = UDSettingsGroupView(title: RemoteDeviceGroupCopy.title, rows: [])
+        let pending = UDSettingsGroupView(title: RemoteDeviceGroupCopy.pendingHostsHeader, rows: [], footer: RemoteDeviceGroupCopy.pendingHostsFooter)
+        let removed = UDSettingsGroupView(title: RemoteDeviceGroupCopy.removedHeader, rows: [], footer: RemoteDeviceGroupCopy.removedFooter)
+        let outside = UDSettingsGroupView(title: RemoteDeviceGroupCopy.outsideHeader, rows: [], footer: RemoteDeviceGroupCopy.outsideFooter)
+        let invite = RemoteGroupInviteGroup(service: service)
+        install([main, pending, removed, outside, invite])
+        observe { [weak self] in
+            guard let self else { return }
+            guard let model = service.model else {
+                main.footer = RemoteDeviceGroupCopy.intro + RemoteDeviceGroupCopy.howToJoin
+                main.setRows([UDSettingsEmptyRowView(symbol: "exclamationmark.triangle", text: RemoteDeviceGroupCopy.unavailable)])
+                for group in [pending, removed, outside, invite] as [NSView] { group.isHidden = true }
+                return
+            }
+            let isMember = model.isInGroup && !model.isSelfRemoved
+            main.footer = isMember ? RemoteDeviceGroupCopy.groupFooter : RemoteDeviceGroupCopy.intro + RemoteDeviceGroupCopy.howToJoin
+            main.setRows(rows(model, isMember: isMember))
+            invite.isHidden = false
+            Self.show(isMember ? model.pendingHosts : [], in: pending) { host in
+                Self.row("desktopcomputer", host.name, trailing: RemoteDeviceGroupCopy.pendingHostStatus(host.status), isWarning: RemoteDeviceGroupCopy.isWarning(host.status))
+            }
+            Self.show(model.isSelfRemoved ? [] : model.removedDevices, in: removed) { Self.row("minus.circle", $0.name, trailing: RemoteDeviceGroupCopy.removedStatus($0)) }
+            Self.show(isMember ? model.otherDevices : [], in: outside) {
+                Self.row(settingsDeviceSymbol(for: $0), $0.name, subtitle: RemoteDeviceGroupCopy.outsideSubtitle($0, pairedHosts: model.pairedHostIDs))
             }
         }
-        .task {
-            service.ensureModel()
-            await service.keepActive()
-        }
-        .sheet(item: $removing) { plan in
-            // 验证本人通过、移除做了才关；验证没过单子留着，可以再点或取消。
-            RemoteGroupRemoveSheet(plan: plan, onCancel: { removing = nil }) { ids in
-                if await service.remove(ids) { removing = nil }
-            }
-        }
-        .alert(RemoteDeviceGroupCopy.leaveTitle, isPresented: $confirmingLeave) {
-            Button("取消", role: .cancel) {}
-            Button("离开", role: .destructive) { Task { await service.leave() } }
-        } message: {
-            Text(RemoteDeviceGroupCopy.leaveMessage)
-        }
-        .modifier(RemoteGroupInviteConfirmation())
-        if let model, model.isInGroup, !model.isSelfRemoved, !model.pendingHosts.isEmpty {
-            SettingsGroup(title: RemoteDeviceGroupCopy.pendingHostsHeader, footer: RemoteDeviceGroupCopy.pendingHostsFooter) {
-                ForEach(model.pendingHosts) { host in
-                    SettingsListRow(icon: "desktopcomputer", tint: UD.text3, title: host.name) {
-                        Text(RemoteDeviceGroupCopy.pendingHostStatus(host.status))
-                            .font(.system(size: 12))
-                            .foregroundStyle(RemoteDeviceGroupCopy.isWarning(host.status) ? UD.warning : UD.text3)
-                            .lineLimit(1)
-                    }
-                }
-            }
-        }
-        if let model, !model.isSelfRemoved, !model.removedDevices.isEmpty {
-            SettingsGroup(title: RemoteDeviceGroupCopy.removedHeader, footer: RemoteDeviceGroupCopy.removedFooter) {
-                ForEach(model.removedDevices) { device in
-                    SettingsListRow(icon: "minus.circle", tint: UD.text3, title: device.name) {
-                        Text(RemoteDeviceGroupCopy.removedStatus(device))
-                            .font(.system(size: 12))
-                            .foregroundStyle(UD.text3)
-                            .lineLimit(1)
-                    }
-                }
-            }
-        }
-        if let model, model.isInGroup, !model.isSelfRemoved, !model.otherDevices.isEmpty {
-            SettingsGroup(title: RemoteDeviceGroupCopy.outsideHeader, footer: RemoteDeviceGroupCopy.outsideFooter) {
-                ForEach(model.otherDevices) { device in
-                    SettingsListRow(icon: symbol(for: device), tint: UD.text3, title: device.name,
-                                    subtitle: RemoteDeviceGroupCopy.outsideSubtitle(device, pairedHosts: model.pairedHostIDs)) {
-                        EmptyView()
-                    }
-                }
-            }
-        }
-        if model != nil {
-            RemoteGroupInviteGroup()
-        }
+        observe({ service.pendingInvitation }, apply: { [weak self] _ in self?.confirmInvitation() })
     }
 
-    private var footer: String {
-        guard let model, model.isInGroup, !model.isSelfRemoved else {
-            return RemoteDeviceGroupCopy.intro + RemoteDeviceGroupCopy.howToJoin
-        }
-        return RemoteDeviceGroupCopy.groupFooter
+    /// 页面开着时轮询改快。
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        polling?.cancel()
+        guard window != nil else { return }
+        service.ensureModel()
+        polling = Task { [service] in await service.keepActive() }
+        DispatchQueue.main.async { [weak self] in self?.confirmInvitation() }
     }
 
-    @ViewBuilder
-    private func content(_ model: RemoteDeviceGroup) -> some View {
-        if let error = model.storageError {
-            SettingsInlineNote(tone: .danger, text: error)
-        }
-        if model.isSelfRemoved {
-            SettingsInlineNote(tone: .warning, text: RemoteDeviceGroupCopy.selfRemoved)
-        }
-        if model.isInGroup, !model.isSelfRemoved {
-            memberList(model)
-        } else {
-            if model.suggestsJoiningLocalMac {
-                SettingsInlineNote(tone: .neutral, text: RemoteDeviceGroupCopy.joinThisMacHint)
-            }
-            joinRow(model)
-            joinProgress(model)
-            ForEach(model.listedOtherDevices) { device in
-                SettingsListRow(icon: symbol(for: device), tint: UD.text3, title: device.name,
-                                subtitle: device.modelDetail) { EmptyView() }
-            }
-            if model.listedOtherDevices.isEmpty {
-                SettingsEmptyRow(symbol: "laptopcomputer.and.iphone", text: RemoteDeviceGroupCopy.noOtherDevices)
-            }
-        }
+    private static func show<Item>(_ items: [Item], in group: UDSettingsGroupView, row: (Item) -> NSView) {
+        group.isHidden = items.isEmpty
+        group.setRows(items.map(row))
     }
 
-    // MARK: 还没进组
-
-    private func joinRow(_ model: RemoteDeviceGroup) -> some View {
-        SettingsListRow(icon: symbol(for: model.local), tint: UD.accentInk, title: model.local.name,
-                        subtitle: [RemoteDeviceGroupCopy.thisDevice, RemoteDeviceGroupCopy.notJoined].joined(separator: " · ")) {
-            if !isShowingCode(model) {
-                UDButton(title: String(localized: "加入", comment: "加入设备组"), style: .secondary) {
-                    model.startJoin()
-                    service.poke()
-                }
-            }
-        }
+    private static func row(_ symbol: String, _ title: String, subtitle: String? = nil, trailing: String? = nil, isWarning: Bool = false) -> NSView {
+        let status = trailing.map { UDLabel($0, style: .note, color: isWarning ? UDNSColor.warning : UDNSColor.text3, lines: 1) }
+        return UDSettingsListRowView(icon: .symbol(symbol), tint: UDNSColor.text3, title: title, subtitle: subtitle, trailing: status.map { [$0] } ?? [])
     }
 
-    @ViewBuilder
-    private func joinProgress(_ model: RemoteDeviceGroup) -> some View {
+    // MARK: - 第一组
+
+    private func rows(_ model: RemoteDeviceGroup, isMember: Bool) -> [NSView] {
+        var rows: [NSView] = []
+        if let error = model.storageError { rows.append(UDSettingsNoteView(tone: .danger, text: error)) }
+        if model.isSelfRemoved { rows.append(UDSettingsNoteView(tone: .warning, text: RemoteDeviceGroupCopy.selfRemoved)) }
+        if isMember {
+            if let waiting = model.awaitingAcknowledgement { rows.append(UDSettingsNoteView(tone: .neutral, text: RemoteDeviceGroupCopy.awaiting(waiting))) }
+            return rows + model.members.map { member in
+                UDSettingsListRowView(icon: .symbol(settingsDeviceSymbol(for: member.device)), tint: UDNSColor.accentInk, title: member.device.name,
+                                      subtitle: RemoteDeviceGroupCopy.memberSubtitle(member), trailing: [UDMoreButtonView(help: String(localized: "更多")) { [weak self] in self?.menuItems(member, model) ?? [] }])
+            }
+        }
+        if model.suggestsJoiningLocalMac { rows.append(UDSettingsNoteView(tone: .neutral, text: RemoteDeviceGroupCopy.joinThisMacHint)) }
+        rows.append(joinRow(model))
+        if let progress = joinProgress(model) { rows.append(progress) }
+        rows += model.listedOtherDevices.map { Self.row(settingsDeviceSymbol(for: $0), $0.name, subtitle: $0.modelDetail) }
+        if model.listedOtherDevices.isEmpty { rows.append(UDSettingsEmptyRowView(symbol: "laptopcomputer.and.iphone", text: RemoteDeviceGroupCopy.noOtherDevices)) }
+        return rows
+    }
+
+    private func joinRow(_ model: RemoteDeviceGroup) -> NSView {
+        let isShowingCode = if case .showingCode = model.joinState { true } else { false }
+        let join = UDButtonView(String(localized: "加入", comment: "加入设备组"), style: .secondary) { [service] in
+            model.startJoin()
+            service.poke()
+        }
+        return UDSettingsListRowView(icon: .symbol(settingsDeviceSymbol(for: model.local)), tint: UDNSColor.accentInk, title: model.local.name,
+                                     subtitle: [RemoteDeviceGroupCopy.thisDevice, RemoteDeviceGroupCopy.notJoined].joined(separator: " · "), trailing: isShowingCode ? [] : [join])
+    }
+
+    private func joinProgress(_ model: RemoteDeviceGroup) -> NSView? {
         switch model.joinState {
         case .showingCode(let code, let attemptsLeft):
-            SettingsCenteredBlock(caption: model.invitation.map(RemoteDeviceGroupCopy.joiningVia)
-                                  ?? RemoteDeviceGroupCopy.codeCaption(attemptsLeft: attemptsLeft)) {
-                VStack(spacing: 10) {
-                    Text(RemoteDeviceGroupCopy.codeTitle)
-                        .font(.system(size: 13, weight: .semibold)).foregroundStyle(UD.text)
-                    Text(RemotePairingCode.grouped(code))
-                        .font(.system(size: 34, weight: .semibold, design: .monospaced))
-                        .foregroundStyle(UD.text)
-                        .textSelection(.enabled)
-                    UDButton(title: String(localized: "取消", comment: "取消操作的按钮"), style: .secondary) { model.cancelJoin() }
-                }
-            }
-            .settingsDivider(inset: nil)
+            let digits = UDLabel(RemotePairingCode.grouped(code), style: UDTextStyle(size: 34, line: 42, weight: .semibold, isMonospaced: true), lines: 1)
+            digits.isSelectable = true
+            return SettingsCenteredBlockView([
+                UDLabel(RemoteDeviceGroupCopy.codeTitle, style: .emphasis), digits,
+                UDButtonView(String(localized: "取消", comment: "取消操作的按钮"), style: .secondary) { model.cancelJoin() },
+            ], caption: model.invitation.map(RemoteDeviceGroupCopy.joiningVia) ?? RemoteDeviceGroupCopy.codeCaption(attemptsLeft: attemptsLeft))
         case .failed(let reason):
-            SettingsCenteredBlock(caption: reason) {
-                VStack(spacing: 10) {
-                    Text(RemoteDeviceGroupCopy.failedTitle)
-                        .font(.system(size: 13, weight: .semibold)).foregroundStyle(UD.text)
-                    UDButton(title: String(localized: "好", comment: "确认提示的按钮（OK）"), style: .secondary) { model.cancelJoin() }
+            return SettingsCenteredBlockView([
+                UDLabel(RemoteDeviceGroupCopy.failedTitle, style: .emphasis),
+                UDButtonView(String(localized: "好", comment: "确认提示的按钮（OK）"), style: .secondary) { model.cancelJoin() },
+            ], caption: reason)
+        case .joined, nil: return nil
+        }
+    }
+
+    private func menuItems(_ member: RemoteDeviceGroup.MemberRow, _ model: RemoteDeviceGroup) -> [UDMenuItem] {
+        guard !member.isLocal else {
+            return [UDMenuItem(label: String(localized: "离开…"), systemImage: "rectangle.portrait.and.arrow.right", danger: true) { [weak self, service] in
+                self?.confirm(RemoteDeviceGroupCopy.leaveTitle, RemoteDeviceGroupCopy.leaveMessage, action: String(localized: "离开"), destructive: true) {
+                    Task { await service.leave() }
                 }
+            }]
+        }
+        return [UDMenuItem(label: String(localized: "移除…"), systemImage: "minus.circle", danger: true) { [weak self, service] in
+            let plan = RemoteGroupRemovalPlan(target: member.device, cascade: model.devicesAdmitted(by: member.device.id))
+            RemoteGroupRemoveSheet(plan: plan) { await service.remove($0) }.present(on: self?.window)
+        }]
+    }
+
+    // MARK: - 打开了一份邀请
+
+    /// 「通过「X」的邀请加入设备组？」。确认后验证码就显示在这一页。
+    private func confirmInvitation() {
+        guard !isAsking, let window, window.attachedSheet == nil, let invitation = service.pendingInvitation else { return }
+        isAsking = true
+        let alert = NSAlert()
+        alert.messageText = RemoteDeviceGroupCopy.acceptTitle(invitation)
+        alert.informativeText = RemoteDeviceGroupCopy.acceptMessage(invitation, leavesCurrentGroup: service.model?.isInGroup ?? false)
+        alert.addButton(withTitle: String(localized: "加入", comment: "加入设备组"))
+        alert.addButton(withTitle: String(localized: "取消"))
+        present(alert) { [weak self] response in
+            guard let self else { return }
+            isAsking = false
+            guard response == .alertFirstButtonReturn else {
+                service.pendingInvitation = nil
+                return
             }
-            .settingsDivider(inset: nil)
-        case .joined, nil:
-            EmptyView()
-        }
-    }
-
-    private func isShowingCode(_ model: RemoteDeviceGroup) -> Bool {
-        if case .showingCode = model.joinState { return true }
-        return false
-    }
-
-    // MARK: 已进组
-
-    @ViewBuilder
-    private func memberList(_ model: RemoteDeviceGroup) -> some View {
-        if let waiting = model.awaitingAcknowledgement {
-            SettingsInlineNote(tone: .neutral, text: RemoteDeviceGroupCopy.awaiting(waiting))
-        }
-        ForEach(model.members) { row in
-            SettingsListRow(icon: symbol(for: row.device), tint: UD.accentInk, title: row.device.name,
-                            subtitle: RemoteDeviceGroupCopy.memberSubtitle(row)) {
-                SettingsMoreMenu(items: [menuItem(for: row, model: model)])
+            do throws(RemoteDeviceGroup.InvitationError) {
+                try service.acceptInvitation(invitation)
+            } catch {
+                explain(RemoteDeviceGroupCopy.failedTitle, RemoteDeviceGroupCopy.invitationError(error, inviter: invitation.inviter.name))
             }
         }
-    }
-
-    private func menuItem(for row: RemoteDeviceGroup.MemberRow, model: RemoteDeviceGroup) -> UDMenuItem {
-        if row.isLocal {
-            return UDMenuItem(label: String(localized: "离开…"), systemImage: "rectangle.portrait.and.arrow.right", danger: true) {
-                confirmingLeave = true
-            }
-        }
-        return UDMenuItem(label: String(localized: "移除…"), systemImage: "minus.circle", danger: true) {
-            removing = RemoteGroupRemovalPlan(target: row.device, cascade: model.devicesAdmitted(by: row.device.id))
-        }
-    }
-
-    private func symbol(for device: RemoteGroupDevice) -> String {
-        settingsDeviceSymbol(for: device)
     }
 }
 
-/// 移除前的确认：列出由它加进来的设备（默认一起移除，可以取消勾选）。「移除」交给 `onRemove`（先验证本人），
-/// 等它的时候按钮不再响应。
-struct RemoteGroupRemoveSheet: View {
-    @State var plan: RemoteGroupRemovalPlan
-    let onCancel: () -> Void
-    let onRemove: ([UUID]) async -> Void
-    @State private var isRemoving = false
+/// 移除前的确认：列出由它加进来的设备（默认一起移除，可以取消勾选）。先验证本人，移除做了才关；没过单子留着，
+/// 可以再点或取消。
+final class RemoteGroupRemoveSheet: SheetPage {
+    private var plan: RemoteGroupRemovalPlan
 
-    var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Text(RemoteDeviceGroupCopy.removeTitle(plan.target))
-                .font(.system(size: 15, weight: .semibold)).foregroundStyle(UD.text)
-            Text(RemoteDeviceGroupCopy.removeMessage + RemoteDeviceGroupCopy.removeRevokesMacs)
-                .font(.system(size: 12)).foregroundStyle(UD.text2)
-                .fixedSize(horizontal: false, vertical: true)
-            if !plan.cascade.isEmpty {
-                VStack(alignment: .leading, spacing: 8) {
-                    Text(RemoteDeviceGroupCopy.cascadeHeader)
-                        .font(.system(size: 12)).foregroundStyle(UD.text2)
-                    ForEach(plan.cascade) { device in
-                        UDCheckbox(device.name, isOn: $plan[included: device.id])
-                    }
-                }
-            }
-            HStack {
-                Spacer()
-                UDButton(title: String(localized: "取消", comment: "取消操作的按钮"), style: .secondary) { onCancel() }
-                    .keyboardShortcut(.cancelAction)
-                UDButton(title: String(localized: "移除", comment: "从设备组移除设备"), style: .danger) {
-                    guard !isRemoving else { return }
-                    isRemoving = true
-                    Task {
-                        await onRemove(plan.ids)
-                        isRemoving = false
-                    }
-                }
-                // 破坏性的「移除」不当默认按钮：回车不能直接把设备移出组。
+    /// - Parameter onRemove: 返回移除做了没有。
+    init(plan: RemoteGroupRemovalPlan, onRemove: @escaping ([UUID]) async -> Bool) {
+        self.plan = plan
+        super.init(width: 400)
+        var rows: [NSView] = [Self.title(RemoteDeviceGroupCopy.removeTitle(plan.target)),
+                              UDLabel(RemoteDeviceGroupCopy.removeMessage + RemoteDeviceGroupCopy.removeRevokesMacs, style: .note, color: UDNSColor.text2, yieldsWidth: true)]
+        if !plan.cascade.isEmpty {
+            rows.append(UDDialogStack.group([UDLabel(RemoteDeviceGroupCopy.cascadeHeader, style: .note, color: UDNSColor.text2, yieldsWidth: true)] + plan.cascade.map { device in
+                let box = UDCheckboxView(device.name, isOn: plan.includes(device.id))
+                box.onChange = { [weak self] in self?.plan.set(device.id, included: $0) }
+                return box
+            }, spacing: 8))
+        }
+        // 破坏性的「移除」不当默认按钮：回车不能直接把设备移出组。
+        let remove = UDButtonView(String(localized: "移除", comment: "从设备组移除设备"), style: .danger)
+        remove.onPress = { [weak self, weak remove] in
+            guard let self else { return }
+            remove?.isEnabled = false
+            Task {
+                if await onRemove(self.plan.ids) { self.dismiss() } else { remove?.isEnabled = true }
             }
         }
-        .padding(20)
-        .frame(width: 400)
-        .background(UD.bg)
+        rows.append(Self.buttons([cancelButton(), remove]))
+        setContent(rows)
     }
 }

@@ -17,9 +17,12 @@ final class AccentUsageLintTests: XCTestCase {
     private static let allowed: [(file: String, text: String)] = [
         ("MobileTheme.swift", "static var accent: Color { UD.accent }"),
         ("MComponents.swift", "case .primary: return ai ? M.aiAccent : M.accent"),
-        ("QuickCommandDetail.swift", "var runFill: Color"),
         ("ParallelRunChrome.swift", "systemImage: \"terminal\", tint: UD.accent"),
         ("DesignKitGallery.swift", "swatchRow([("),
+        // `DetailButton` 主操作的实心底，上面是白字。
+        ("HostDetailPanel.swift", "fill: NSColor(UD.accent)"),
+        ("QuickCommandDetail.swift", "run.fill ="),
+        ("RemoteMacsPane.swift", "fill: NSColor(UD.accent)"),
         // AppKit 画的勾选框实心底（`setFill`），上面是白勾。
         ("HostPickerList.swift", "NSColor(UD.accent)).setFill()"),
         // 输入框的光标与选区把手，和别的 `TextField` 从根视图 `.tint(M.accent)` 得到的一样。

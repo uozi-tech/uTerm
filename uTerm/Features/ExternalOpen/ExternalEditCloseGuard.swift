@@ -1,5 +1,4 @@
 import AppKit
-import SwiftUI
 
 /// 关窗 / 退出前检查「打开」出去的文件还有没有没上传的改动。
 ///
@@ -80,44 +79,12 @@ enum ExternalEditCloseGuard {
     }
 }
 
-/// 窗口级挂点：把窗口的 delegate 包一层，在 `windowShouldClose` 里先问
-/// `ExternalEditCloseGuard`。覆盖关闭按钮、⌘W、「文件 ▸ 关闭」——它们都走
-/// `performClose` → `windowShouldClose`。
-///
-/// 为什么是包一层而不是换掉：SwiftUI 的窗口 delegate 管着场景生命周期，这里只拦一个
-/// 方法，其余消息经 `forwardingTarget` 原样转给它。
-struct ExternalEditCloseGuardInstaller: NSViewRepresentable {
-    let coordinators: () -> [ExternalOpenCoordinator]
-
-    func makeNSView(context: Context) -> InstallerView {
-        let view = InstallerView()
-        view.coordinators = coordinators
-        return view
-    }
-
-    func updateNSView(_ nsView: InstallerView, context: Context) {
-        nsView.coordinators = coordinators
-    }
-
-    final class InstallerView: NSView {
-        var coordinators: () -> [ExternalOpenCoordinator] = { [] } {
-            didSet { proxy?.coordinators = coordinators }
-        }
-        private var proxy: WindowCloseProxy?
-
-        override func viewDidMoveToWindow() {
-            super.viewDidMoveToWindow()
-            guard let window else { return }
-            // SwiftUI 可能在我们之后重设 delegate；每次挂到窗口都确认一遍。
-            let proxy = WindowCloseProxy.installed(on: window)
-            proxy.coordinators = coordinators
-            self.proxy = proxy
-        }
-    }
-}
-
-/// 关窗前的检查都挂在这一个代理上。窗口的 delegate 是弱引用，由各个 installer 视图持有它。
+/// 关窗前的检查都挂在这一个代理上：把窗口的 delegate 包一层，在 `windowShouldClose` 里问。覆盖关闭按钮、⌘W、
+/// 「文件 ▸ 关闭」——它们都走 `performClose` → `windowShouldClose`。只拦这一个方法，其余消息原样转给原来的 delegate。
+/// 窗口只弱引用 delegate，代理挂在窗口上（关联对象）。
 final class WindowCloseProxy: NSObject, NSWindowDelegate {
+    private static var associationKey: UInt8 = 0
+
     private enum TerminalCheck { case notStarted, probing, approved }
     private enum EditorCheck { case notStarted, saving, approved }
 
@@ -150,6 +117,7 @@ final class WindowCloseProxy: NSObject, NSWindowDelegate {
     static func installed(on window: NSWindow) -> WindowCloseProxy {
         if let existing = window.delegate as? WindowCloseProxy { return existing }
         let proxy = WindowCloseProxy(original: window.delegate)
+        objc_setAssociatedObject(window, &associationKey, proxy, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
         window.delegate = proxy
         return proxy
     }

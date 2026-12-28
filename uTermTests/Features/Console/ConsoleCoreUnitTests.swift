@@ -25,11 +25,11 @@ final class ConsoleDropLayerTests: XCTestCase {
         defer { T.close(window) }
 
         T.assertNoSwiftUIDropTargets(in: host)
-        let layer = try XCTUnwrap(T.layers(accepting: [.fileURL], in: host).first, "整个对话一个收文件的落点")
+        let layer = try XCTUnwrap(T.descendants(of: host).first { $0 is FileDropView }, "整个对话一个收文件的落点")
         XCTAssertEqual(layer.convert(layer.bounds, to: nil).size, host.bounds.size, "落点铺满整个对话")
         let pasteboard = T.pasteboard(self, objects: [notes as NSURL])
         let middle = T.point(in: layer, y: 0.4)
-        XCTAssertTrue(AppKitDropProbe.destination(in: window, at: middle, pasteboard: pasteboard) === layer)
+        XCTAssertTrue(AppKitDropProbe.destination(in: window, at: middle, pasteboard: pasteboard)?.isDescendant(of: layer) == true)
         XCTAssertEqual(T.drop(in: window, at: middle, pasteboard: pasteboard),
                        .init(operation: .copy, accepted: true))
     }

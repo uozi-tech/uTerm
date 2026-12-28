@@ -95,6 +95,11 @@ nonisolated struct RemoteDesktopStartRequest: Codable, Equatable, Sendable {
     /// 只看一个窗口时全程固定使用 `desktopIndependentWindow` 独立窗口采集（跨屏拖拽 / 屏外角落停泊窗口专用）：
     /// 避免 `sourceRect` 按物理屏裁切产生黑块，并消除跨缝拖拽时频繁 `updateContentFilter` 导致的 30–200 ms 卡顿。
     var preferFollowWindowCapture: Bool? = nil
+    /// 外部 Provider 会话：主控端已在握手完成瞬间并发发起外部免密解锁，请被控端在启动 `ScreenCaptureKit` 抓首帧前
+    /// 先等待锁屏退场（上限约 2.5 秒），避免把锁屏画面采进首帧造成登录界面一闪而过。
+    var awaitExternalUnlock: Bool? = nil
+    /// 主控端期望的无头虚拟屏 / 虚拟扩展屏原生 HiDPI 界面文字放大倍率（1.25 / 1.5；nil 或 1.0 表示标准 100%）。
+    var displayTextScale: Double? = nil
 
     /// 画面最大一边（像素）、最高帧率。
     static let maxSide = 16_384
@@ -107,6 +112,9 @@ nonisolated struct RemoteDesktopStartRequest: Codable, Equatable, Sendable {
         next.maxHeight = min(max(maxHeight, 0), Self.maxSide)
         next.maxFrameRate = maxFrameRate.map { min(max($0, Self.frameRates.lowerBound), Self.frameRates.upperBound) }
         next.windowFit = windowFit?.sanitized()
+        if let ts = next.displayTextScale {
+            next.displayTextScale = ts.isFinite ? min(2.0, max(1.0, ts)) : nil
+        }
         return next
     }
 }

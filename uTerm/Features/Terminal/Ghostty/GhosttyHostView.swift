@@ -2,52 +2,6 @@ import AppKit
 import GhosttyTerminal
 import SwiftUI
 
-/// 把会话的 Ghostty 视图（`TerminalSession.ghostty.view`，会话持有、不随 SwiftUI 重建）挂进 SwiftUI。
-///
-/// 接了：挂载、焦点、内边距、深浅色、光标 / 历史 / 选中即复制设置、远控钉尺寸（`pinnedFrameSize`）、
-/// 「停稳再提交」的尺寸判定、滚动时浮现的滚动条。没接：滚动转发给外层 ScrollView、拖动滚动条。
-struct GhosttyHostView: NSViewRepresentable {
-    let session: TerminalSession
-    var isActive = true
-
-    @AppStorage(DefaultsKey.terminalCursorShape)  private var cursorShapeRaw: String = TerminalCursorPreference.defaultShape.rawValue
-    @AppStorage(DefaultsKey.terminalCursorBlink)  private var cursorBlink: Bool = TerminalCursorPreference.defaultBlink
-    @AppStorage(DefaultsKey.terminalScrollback)   private var scrollback: Int = TerminalSettings.defaultScrollback
-    @AppStorage(DefaultsKey.terminalCopyOnSelect) private var copyOnSelect: Bool = false
-    @Environment(\.colorScheme) private var appColorScheme
-
-    private var settings: TerminalSettings {
-        TerminalSettings(cursorShape: TerminalCursorPreference.shape(rawValue: cursorShapeRaw),
-                         cursorBlink: cursorBlink, scrollback: scrollback, copyOnSelect: copyOnSelect)
-    }
-
-    func makeNSView(context: Context) -> GhosttyContainerView {
-        apply()
-        let container = GhosttyContainerView(surface: session.ghostty.view)
-        container.identifier = .utermTerminalRegion
-        container.isActive = isActive
-        return container
-    }
-
-    func updateNSView(_ nsView: GhosttyContainerView, context: Context) {
-        nsView.attach(session.ghostty.view)
-        nsView.isActive = isActive
-        apply()
-    }
-
-    private func apply() {
-        let dark = appColorScheme == .dark
-        session.updateShadowColors(dark: dark)
-        GhosttyTerminalBridge.applyAppearance(dark: dark)
-        GhosttyTerminalBridge.apply(settings: settings)
-    }
-
-    static func dismantleNSView(_ nsView: GhosttyContainerView, coordinator: ()) {
-        nsView.detachSurface()
-        nsView.removeFromSuperview()
-    }
-}
-
 /// 摆放 Ghostty 视图：留内边距、远控钉尺寸时按 `pinnedFrame` 摆、成为活动面板时把键盘焦点交给终端。
 final class GhosttyContainerView: NSView {
     /// 顶边 0：终端凹槽紧贴在 40pt 标签条下方，条里 26pt 胶囊上下已各留 7pt。默认配色的终端底与卡面同色

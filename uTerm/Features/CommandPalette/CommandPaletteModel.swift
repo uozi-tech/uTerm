@@ -5,7 +5,7 @@ import Observation
 ///
 /// **`sections` / `results` 是「一次求值、存下来」而不是计算属性。**
 /// 改前三者互相嵌套（`results` 读一遍 `sections`、`selectedItemID` 又读一遍
-/// `results`），而 `CommandPaletteHost.paletteOverlay` 一次 body 就要读
+/// `results`），而 `CommandPaletteCard` 刷新一次 就要读
 /// `sections` + `selectedItemID` —— 于是每次击键跑**两遍**完整的
 /// filter + dedupe + group，按一次 ↑/↓ 再跑两遍。2200 项候选下这是每次击键
 /// 1.5ms 白花在重复求值上（读数与闸门见

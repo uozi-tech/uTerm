@@ -38,9 +38,9 @@ final class CodeFieldInputTests: XCTestCase {
     func test_key_view_takes_typing_delete_and_return() {
         let view = UCodeKeyView()
         var changes: [String] = []
-        var submits = 0
+        var completed: [String] = []
         view.onChange = { changes.append($0) }
-        view.onSubmit = { submits += 1 }
+        view.onComplete = { completed.append($0) }
 
         view.insertText("1")
         view.insertText("２")
@@ -53,9 +53,12 @@ final class CodeFieldInputTests: XCTestCase {
         view.doCommand(by: #selector(NSResponder.moveLeft(_:)))
         XCTAssertEqual(view.code, "1", "方向键不处理")
         view.doCommand(by: #selector(NSResponder.insertNewline(_:)))
-        XCTAssertEqual(submits, 1)
+        XCTAssertEqual(completed, [], "没输满，回车不算")
         view.doCommand(by: #selector(NSResponder.deleteToBeginningOfLine(_:)))
         XCTAssertEqual(view.code, "")
+        view.insertText("123456")
+        view.doCommand(by: #selector(NSResponder.insertNewline(_:)))
+        XCTAssertEqual(completed, ["123456", "123456"], "输满就回调，回车再核对一次")
     }
 
     /// 真的按键事件：数字键进 `insertText`、退格进 `deleteBackward`、回车进 `insertNewline`（AppKit 的键绑定这一段）。
@@ -64,26 +67,27 @@ final class CodeFieldInputTests: XCTestCase {
                               backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         defer { window.close() }
-        let view = UCodeKeyView(frame: NSRect(x: 0, y: 0, width: 300, height: 80))
+        let view = UCodeKeyView()
         window.contentView?.addSubview(view)
         XCTAssertTrue(window.makeFirstResponder(view))
-        var submits = 0
-        view.onSubmit = { submits += 1 }
+        var completed = 0
+        view.onComplete = { _ in completed += 1 }
+        view.insertText("12345")
 
         func key(_ characters: String, code: UInt16) throws -> NSEvent {
             try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
                                            windowNumber: window.windowNumber, context: nil, characters: characters,
                                            charactersIgnoringModifiers: characters, isARepeat: false, keyCode: code))
         }
+        view.keyDown(with: try key("\u{7F}", code: 51))
+        XCTAssertEqual(view.code, "1234", "退格删最后一位")
+        view.keyDown(with: try key("a", code: 0))
+        XCTAssertEqual(view.code, "1234", "字母不进")
         view.keyDown(with: try key("4", code: 21))
         view.keyDown(with: try key("2", code: 19))
-        XCTAssertEqual(view.code, "42")
-        view.keyDown(with: try key("a", code: 0))
-        XCTAssertEqual(view.code, "42", "字母不进")
-        view.keyDown(with: try key("\u{7F}", code: 51))
-        XCTAssertEqual(view.code, "4", "退格删最后一位")
+        XCTAssertEqual(view.code, "123442")
         view.keyDown(with: try key("\r", code: 36))
-        XCTAssertEqual(submits, 1, "回车回调")
+        XCTAssertEqual(completed, 2, "输满回调一次，回车再回调一次")
     }
 
     /// ⌘V：面板是 key 窗口而 App 不在前台时菜单接不到，视图自己在 `performKeyEquivalent` 里接。
@@ -92,7 +96,7 @@ final class CodeFieldInputTests: XCTestCase {
                               backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         defer { window.close() }
-        let view = UCodeKeyView(frame: NSRect(x: 0, y: 0, width: 300, height: 80))
+        let view = UCodeKeyView()
         let pasteboard = NSPasteboard.withUniqueName()
         defer { pasteboard.releaseGlobally() }
         view.pasteboard = pasteboard
@@ -120,8 +124,7 @@ final class CodeFieldInputTests: XCTestCase {
     }
 
     func test_key_view_stops_at_its_length() {
-        let view = UCodeKeyView()
-        view.length = 4
+        let view = UCodeKeyView(length: 4)
         view.insertText("123456")
         XCTAssertEqual(view.code, "1234")
     }

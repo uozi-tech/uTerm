@@ -1,566 +1,317 @@
+import AppKit
+import SwiftData
+import SwiftUI
+import UDesignKit
 import UPaneGroups
 import UPaneTree
-import UDesignKit
-import SwiftUI
-import SwiftData
 
-/// 一个工作区窗口：绑定单台服务器（由 `WorkspaceWindowID` 指定）。
-/// 三栏布局：左 SFTPSidebar（NavigationSplitView 的 sidebar）/ 中 WorkspaceCenter
-/// （NavigationSplitView 的 detail）/ 右 AgentSidebar（.inspector）。
+/// 工作区窗口的外壳：从环境里取几样东西交给 `WorkspaceWindowPage`。
 struct WorkspaceWindowView: View {
     let windowID: WorkspaceWindowID?
-
-    @Query private var profiles: [ServerProfile]
-    @Query(sort: \AIProvider.sortOrder) private var providers: [AIProvider]
-    @AppStorage(DefaultsKey.activeProviderID) private var activeProviderIDString: String = ""
-    @AppStorage(DefaultsKey.restoreTerminalSession) private var restoreTerminalSession = true
-    @State private var workspace: WorkspaceModel
-    @State private var didRestore = false
-    /// 大文件确认 / 阻断 sheet 的状态（Spec 2A §1.5 / §7）。
-    @State private var largeFileConfirm: LargeFileConfirm?
-    @State private var blockedFile: BlockedFile?
-    @State private var palette = CommandPaletteModel()
-    /// 用于把全局 CommandGroup 通知限定到当前 key window —— 多窗口下避免后台窗口
-    /// 也被切换。`.controlActiveState` 在窗口为 key 时为 `.key`。
-    @Environment(\.modelContext) private var modelContext
-    @Environment(\.controlActiveState) private var controlActiveState
-    @Environment(\.openWindow) private var openWindow
-    /// 全局端口转发协调器（由 App 根注入）。标题栏读活跃隧道数；打开管理窗用 openWindow。
-    @Environment(ForwardingCoordinator.self) private var forwarding
-
-    /// 界面画廊（`UICatalog`）注入的、已经摆好标签与假连接的模型。非 nil 时不恢复布局、不建连、
-    /// 不起遥测与 Agent 执行器，关窗也不 dispose（会话由画廊收尾）。App 里恒为 nil。
+    /// 界面画廊（`UICatalog`）注入的、已经摆好标签与假连接的模型：不恢复布局、不建连、不起遥测与 Agent 执行器，
+    /// 关窗也不释放（会话由画廊收尾）。App 里恒为 false。
     private let isCatalog: Bool
+    @State private var workspace: WorkspaceModel
 
-    /// 根视图（`workspaceBody`）求值的次数。只给 `WorkspaceLayoutDragCostTests` 数：拖分栏时根视图不该跟着每帧重算。
-    static var rootBodyEvaluations = 0
+    @Environment(\.modelContext) private var context
+    @Environment(\.closeWindow) private var closeWindow
+    @Environment(\.preferencesStore) private var store
+    @Environment(ForwardingCoordinator.self) private var forwarding
+    @Environment(TerminalSessionRegistry.self) private var registry
 
     init(windowID: WorkspaceWindowID?, catalogModel: WorkspaceModel? = nil) {
         self.windowID = windowID
-        self.isCatalog = catalogModel != nil
-        // @State 初值在 init 时构造一次；用 windowID 让 FilePreviewModel
-        // 拿到正确的 RecentFilesStore 命名（按服务器范围）。
+        isCatalog = catalogModel != nil
         let model = catalogModel ?? WorkspaceModel(windowID: windowID)
-        // 工作区窗口有预览区：终端里的程序（Claude Code 的 hook、`uterm-open`）请求预览的文件开在这里。
         if catalogModel == nil { model.acceptsTerminalFilePreviews = true }
-        self._workspace = State(initialValue: model)
-    }
-
-    private struct LargeFileConfirm: Identifiable {
-        let id = UUID()
-        let path: String
-        let size: Int64
-        let mtime: Date?
-        /// 确认后按原打开方式（单击预览 / 双击永久）继续。
-        let asPreview: Bool
-    }
-    /// 本窗口绑定的服务器（按 `windowID.serverID` 查；查不到 = 已删除）。
-    private var server: ServerProfile? {
-        guard let id = windowID?.serverID else { return nil }
-        return profiles.first { $0.id == id }
+        _workspace = State(initialValue: model)
     }
 
     var body: some View {
-        Group {
-            if let windowID {
-                if let server {
-                    workspaceBody(server: server, windowID: windowID)
-                } else {
-                    // 有窗口身份但查不到服务器 —— 该服务器已被删除。
-                    ContentUnavailableView("主机已删除", systemImage: "server.rack")
-                }
-            } else {
-                // windowID 尚未注入（macOS 窗口状态恢复过程中的瞬态）。
-                ContentUnavailableView("正在恢复…", systemImage: "clock")
-            }
+        AppKitHost {
+            WorkspaceWindowPage(windowID: windowID, workspace: workspace,
+                                services: WindowServices(context: context, forwarding: forwarding, registry: registry, store: store, close: { closeWindow() }), isCatalog: isCatalog)
         }
-        // .frame(minWidth:) 必须挂在 body 最外层，否则 ContentUnavailableView
-        // 路径（server 已删除 / windowID 恢复中）会渲染没有 min-size 约束，
-        // NSWindow.contentMinSize 从那一帧的 intrinsic content 推上去 → 远小于
-        // 1280×720，窗口可被拖到任意小。
-        //
-        // 1280pt 选定理由：sidebar.max(240) + detail.min(480) + inspector.max(360)
-        // = 1080，splitter + chrome 几十 pt，windowMin 1280 留 ~195pt 缓冲。
-        //
-        // 注意：不要再加 .windowResizability(.contentMinSize) on scene
-        //（macOS 26 实测它把 NSWindow.styleMask 的 .resizable 抹掉）。
-        .frame(minWidth: 1280, minHeight: 720)
-        // 一次性的恢复与关窗释放挂在外层 Group 上，不挂在 `if let server` 分支上：`@Query` 打开 store /
-        // CloudKit 导入的瞬间 server 可能短暂为 nil，挂在分支上会 dispose 掉全部会话，分支回来时
-        // didRestore 已是 true，用的是一个已释放的模型，窗口就死了。
-        .task(id: server?.id) {
-            guard let windowID, let server else { return }
-            await restoreOnce(server: server, windowID: windowID)
-        }
-        // 窗口关闭时释放资源（Fix #8）。WorkspaceModel.dispose 关闭 SFTP 会话
-        // 与所有终端 session。SwiftUI 在 view 离开层级时调 onDisappear，
-        // 而正常 re-render 不会触发，故此处是安全的窗口生命周期挂点。
-        .onDisappear {
-            if !isCatalog { workspace.dispose() }
+        // 最小宽度：文件树最宽 320 + 中栏至少 480 + Agent 最宽 420，加上卡片外边距和栏线，留一点余量。
+        .windowPageFrame(minWidth: 1280, minHeight: 720)
+    }
+}
+
+/// 一个工作区窗口：绑定一台主机（由 `WorkspaceWindowID` 指定）。三栏同在一张卡里：左边文件树，中间预览在上、终端在下，
+/// 右边 Agent；标题栏、状态栏画在画布上。
+final class WorkspaceWindowPage: WindowPage {
+    private enum Shown: Equatable { case restoring, missing, server(UUID) }
+
+    private let windowID: WorkspaceWindowID?
+    private let workspace: WorkspaceModel
+    private let services: WindowServices
+    private let isCatalog: Bool
+    private let profiles: ModelQuery<ServerProfile>
+    private let palette = CommandPaletteModel()
+    private let openWindow = AppWindowOpener()
+    private var didRestore = false
+    private var saving: Task<Void, Never>?
+
+    init(windowID: WorkspaceWindowID?, workspace: WorkspaceModel, services: WindowServices, isCatalog: Bool) {
+        self.windowID = windowID
+        self.workspace = workspace
+        self.services = services
+        self.isCatalog = isCatalog
+        profiles = ModelQuery(services.context)
+        super.init()
+        let slot = PageSlot()
+        fill(with: slot)
+        observe(distinct: { [weak self] in self?.shown ?? .restoring }, apply: { [weak self] in slot.show(self?.view($0)) })
+        fill(with: ExternalOpenLayer(target: { ExternalOpenLayer.Target(coordinator: workspace.externalOpen, files: workspace.fileBrowserModel) }, all: { [workspace.externalOpen] }))
+        fill(with: CommandPaletteLayer(model: palette, search: { await Self.searchFiles($0, workspace) }) { [weak self] in self?.commandItems() ?? [] })
+        connect()
+    }
+
+    /// 本窗口绑定的主机；查不到就是已经删了。
+    private var server: ServerProfile? { windowID.flatMap { id in profiles.items.first { $0.id == id.serverID } } }
+    private var title: String { server.map { ServerChromeTitle.serverTitle(serverName: $0.name, groupName: $0.group) } ?? "" }
+
+    private var shown: Shown {
+        if windowID == nil { return .restoring }
+        return server.map { .server($0.id) } ?? .missing
+    }
+
+    private func view(_ shown: Shown) -> NSView {
+        switch shown {
+        // 系统恢复窗口的那一瞬间还没有身份。
+        case .restoring: return StatusMessage.view(symbol: "clock", title: String(localized: "正在恢复…"))
+        case .missing: return StatusMessage.view(symbol: "server.rack", title: String(localized: "主机已删除"))
+        case .server(let id): return WorkspaceContent(workspace: workspace, server: { [weak self] in self?.server }, serverID: id, title: { [weak self] in self?.title ?? "" }, profiles: profiles, services: services,
+                                                      onRequestCloseTab: { [weak self] in self?.requestCloseTab($0) })
         }
     }
 
-    private func restoreOnce(server: ServerProfile, windowID: WorkspaceWindowID) async {
-        // 仅首次执行：载入本窗口的持久化布局，无则开一个默认终端标签。
-        // 在原 workspace 实例上 mutate（不再替换实例）—— SFTPSidebar 的
-        // .task(id: server.id) 持有的 fileBrowserModel 引用因此稳定，
-        // 修复「快照恢复后 SFTP 永久停在 .connecting」的卡死（Fix #1）。
-        //
-        // restoreTerminalSession (spec 02): false 时跳过 snapshot.load()，
-        // 直接开空白单 tab。但保存逻辑（onChange）不动——用户切回 ON 时
-        // 能复现最近一次状态。
-        guard !didRestore, !isCatalog else { return }
-        didRestore = true
-        let heldSessions = await SSHSessionRestorer.shared.claim(windowID: windowID.id)
-        if restoreTerminalSession, let snapshot = WorkspaceStore(windowID: windowID).load() {
-            // 白名单 = 当前真实存在的服务器。指向已删除（或历史上被写坏成随机
-            // UUID）的叶子在恢复时就被剪掉，不会变成一个卡在
-            // 「服务器配置已被删除」的死窗格。
-            workspace.restore(from: snapshot,
-                              knownServerIDs: Set(profiles.map(\.id)))
-        }
-        // 还活着的 SSH 会话不跟「恢复布局」这个开关走：里面的程序还在跑，不能丢。
-        workspace.adoptHeldSessions(heldSessions)
-        workspace.reattachHeldSessions(heldSessions, profiles: profiles, modelContainer: modelContext.container)
-        // 兜底：快照为空 / 关了自动恢复 / 叶子全被剪掉 —— 都必须留下一个
-        // 连本窗口服务器的可用终端。
-        if workspace.terminalTabs.isEmpty {
-            workspace.openServer(profileID: server.id, title: server.name)
-        }
-        // 连别的主机的终端里 ⌘ 点的路径开在终端区，按那个终端的主机读（侧栏那台的进预览区）。
-        workspace.makeFileProvider = WorkspaceModel.liveFileProvider(container: modelContext.container)
-        await workspace.connectSharedSFTP(profile: server, modelContainer: modelContext.container)
-        if workspace.fileBrowserModel.state == .browsing {
-            await workspace.filePreviewModel.loadRestoredBuffersIfNeeded()
-        }
-    }
+    // MARK: - 接线
 
-    @ViewBuilder
-    private func workspaceBody(server: ServerProfile,
-                               windowID: WorkspaceWindowID) -> some View {
-        let chromeTitle = serverChromeTitle(for: server)
-        let _ = Self.rootBodyEvaluations += 1
-        VStack(spacing: 0) {
-            // 自绘标题栏（替代系统 toolbar）：左「文件」开关 / 居中服务器名 + 状态
-            // 胶囊 / 右 Agent 开关。彻底脱离系统 toolbar 及其 Liquid Glass。
-            WorkspaceTitleBar(
-                serverName: chromeTitle,
-                session: workspace.focusedTerminalSession(),
-                activeForwardCount: forwarding.activeCount(forServer: server.id),
-                inspectorPresented: workspace.uiState.rightInspectorPresented,
-                onToggleSidebar: {
-                    withAnimation(.easeInOut(duration: 0.18)) { workspace.toggleLeftSidebar() }
-                },
-                onToggleInspector: {
-                    withAnimation(.easeInOut(duration: 0.18)) { workspace.toggleRightInspector() }
-                },
-                onOpenForwarding: {
-                    openWindow(value: PortForwardWindowID(id: UUID(), serverID: server.id))
-                },
-                onOpenSettings: { openWindow(id: SettingsWindow.id) })
+    private func connect() {
+        let workspace = workspace
+        wire([WorkspaceWindowChrome.ChromeView(background: WS.canvasNSColor), CloseShortcutMonitor { [weak self] in self?.handleCloseShortcut(window: $0) },
+              // 主机密钥征询挂在窗口上：文件树收着时也能弹。
+              HostKeySheetPresenter(relay: workspace.fileBrowserModel.hostKeyRelay),
+              // 关窗前先存编辑器里改了没存的文件（自动保存还没到点的那一秒也算），再问还有程序在跑的终端。
+              EditorCloseGuardView { [workspace.filePreviewModel] }, TerminalCloseGuardView { workspace.terminalSessions },
+              HostWindowProbe { [weak workspace] in workspace?.hostWindow = $0 }])
+        bindTitle { [weak self] in self?.title ?? "" }
+        observe(changes: { workspace.focusedTerminalSessionID }, apply: { _ in workspace.syncFocusedTerminalSession() })
+        // 打开 store / CloudKit 导入的瞬间主机可能短暂查不到，查得到了再恢复、接 Agent。
+        observe(distinct: { [weak self] in self?.server?.id }, apply: { [weak self] in if $0 != nil { self?.serverArrived() } })
+        // 快捷命令「AI 介入」：欢迎页把命令入队并打开本窗口；窗口已经开着时靠序号变化接。
+        observe({ QuickCommandInbox.shared.serial }, apply: { [weak self] _ in self?.takeQuickCommand() })
+        // 布局、Agent 输入框变了，停半秒存一次快照。
+        observe(changes: { workspace.autosaveStructureSnapshot() }, apply: { [weak self] _ in self?.scheduleSave() })
+        observe(changes: { workspace.assistantModel.input }, apply: { [weak self] _ in self?.scheduleSave() })
+        observe(changes: { workspace.fileBrowserModel.state == .browsing }, apply: { if $0 { Task { await workspace.filePreviewModel.loadRestoredBuffersIfNeeded() } } })
 
-            // 自绘三栏（替代 NavigationSplitView + .inspector）：列宽 / 折叠态进
-            // uiState 持久化。center 显式 minWidth(480) + 列宽 clamp 保证
-            // sidebar.max(320) + inspector.max(420) + 480 = 1220 ≤ windowMin(1280)，
-            // 永不 overflow 裁切（卡片左右各 8pt 外边距 + 两条 1pt 栏线也在余量内）。
-            //
-            // 分区方案 v3.2：三栏同在**一张主内容卡**里（文件树 | 预览 + 终端 | Agent），
-            // 卡距窗口左右 8pt；标题栏、状态栏画在画布上。
-            WorkspaceColumns(
-                sidebarVisible: workspace.uiState.leftSidebarVisible,
-                inspectorVisible: workspace.uiState.rightInspectorPresented,
-                sidebarWidth: workspace.uiState.sidebarWidth,
-                inspectorWidth: workspace.uiState.inspectorWidth,
-                // 拖动中的列宽写进 `layoutDrag`、只有分栏容器读，松手才写回 uiState：否则每个指针事件都让这个根视图重算一遍。
-                drag: workspace.layoutDrag,
-                onDragEnded: { workspace.commitLayoutDrag() }
-            ) {
-                SFTPSidebar(model: workspace.fileBrowserModel, server: server)
-            } center: {
-                WorkspaceCenter(workspace: workspace, server: server,
-                                onRequestCloseTab: { requestCloseTab($0) })
-                    .frame(minWidth: 480)
-            } inspector: {
-                AgentSidebar(
-                    model: workspace.assistantModel,
-                    serverContext: workspace.assistantContext(for: server),
-                    serverName: server.name,
-                    activeProviderIDString: $activeProviderIDString)
-            }
-            .udCard()
-            .padding(.horizontal, UD.Layout.cardInset)
-
-            // status bar 作为兄弟节点（非 safeAreaInset）—— 终端的 NSView 会渲染到
-            // inset 区域下面挡住末行（issue 反馈）。v3：坐在画布上，无分隔线。
-            StatusBarView(workspace: workspace)
-        }
-        // 让内容延伸到标题栏区域之下（配合 WorkspaceWindowChrome 的
-        // .fullSizeContentView）—— 否则 SwiftUI 顶部安全区 inset 会把自绘标题栏
-        // 顶到系统标题栏下方，形成「红绿灯一条 + 自绘标题栏一条」的双栏割裂。
-        // 忽略顶部安全区后，自绘 38px 标题栏占住标题栏区，红绿灯叠在其左侧留白上。
-        .ignoresSafeArea(.container, edges: .top)
-        // 分区方案 v3：窗口画布（最底层），内容卡浮在其上。
-        .background(UD.pageBg)
-        // 自绘窗口 chrome：透明标题栏 + full-size content + 不透明画布底 + 深色外观 +
-        // 标题栏（WindowDragHandle）可拖移窗口。无系统 toolbar / NavigationSplitView ⇒
-        // 不可能再有系统玻璃。
-        .background { WorkspaceWindowChrome(serverName: chromeTitle, background: WS.canvasNSColor) }
-        // ⌘W：仅工作区窗口接管，按焦点先关内容、最后关窗口（见 handleCloseShortcut）。
-        .background {
-            WorkspaceCloseShortcutInstaller { window in
-                handleCloseShortcut(window: window)
-            }
-        }
-        // host-key sheet 放在 NavigationSplitView 根，sidebar 折叠时也能弹（Fix #2）。
-        // SFTPSidebar 不再自挂 sheet —— 二处同名 sheet 会互相抢占。
-        .hostKeySheet(workspace.fileBrowserModel.hostKeyRelay)
-        .commandPalette(model: palette,
-                        searchProvider: workspaceFileSearch()) {
-            workspaceCommandItems(server: server)
-        }
-        // 遥测轮询：start() 幂等且独立于视图生命周期；窗口关闭 dispose→stop。
-        .task { if !isCatalog { workspace.telemetryModel.start() } }
-        // Agent run_command 真实执行器：每台服务器解析一次认证材料并注入。
-        // 解析失败（缺密码 / 私钥等）→ try? 吞掉、executor 留 nil → Agent 不提供工具。
-        .task(id: server.id) {
-            guard !isCatalog else { return }
-            workspace.assistantModel.executor = (try? WorkspaceCommandExecutorFactory.make(
-                server: server, container: modelContext.container))?.executor
-        }
-        // 快捷命令「AI 介入」运行入口：欢迎页把命令入队 QuickCommandInbox 并打开本窗口。
-        // 抽成独立 ViewModifier —— 内联 .task + .onChange 会把本就庞大的 body 推过类型检查上限。
-        .modifier(QuickCommandInboxConsumer(workspace: workspace, server: server))
-        // 快照防抖保存 + SFTP 进入 browsing 后恢复预览缓冲。抽成独立 ViewModifier ——
-        // 两个内联 .onChange 会把本就庞大的 body 推过类型检查上限。
-        .modifier(WorkspaceSnapshotAutosave(workspace: workspace, windowID: windowID))
-        // 把本窗口的终端会话接进跨窗口注册表（CLI 的 terminals / read / send）。
-        .modifier(TerminalRegistryBinding(
-            workspace: workspace,
-            windowID: windowID.id,
-            windowKind: TerminalWindowKind.workspace))
-        // 全局 CommandGroup 通知（分屏 / 折叠 sidebar/inspector / 新建终端标签）会广播到所有
-        // 打开的工作区窗口；内部用 controlActiveState == .key 守卫，只让前台窗口响应（Fix #6）。
-        // 抽成独立 ViewModifier —— 五个内联 .onReceive 会把本就庞大的 body 推过类型检查上限。
-        .modifier(WorkspaceGlobalCommandHandlers(workspace: workspace, server: server))
-        // SFTPSidebar 文件 tap → 通知 → 在 PreviewArea 打开。Spec 2A §3.1。
-        .onReceive(NotificationCenter.default.publisher(for: .openRemoteFile)) { note in
-            guard controlActiveState == .key,
-                  let info = note.userInfo,
-                  let path = info["path"] as? String else { return }
-            let size = info["size"] as? Int64
-            let mtime = info["mtime"] as? Date
-            let asPreview = (info["preview"] as? Bool) ?? false
-            switch WorkspaceRemoteFileOpenGate.decision(forPath: path, size: size) {
-            case .unsupportedType(let ext):
-                // 单击（预览）只是在浏览目录，逐个文件弹模态没法用 —— 照旧开一个
-                // 临时标签，由预览区就地显示「不支持」。双击 / 命令面板是**明确**
-                // 要打开它，那才值得一个能一键外部打开的 alert。
-                if asPreview {
-                    Task {
-                        await workspace.filePreviewModel.open(
-                            path: path, fileSize: size, mtime: mtime, asPreview: true)
-                    }
-                } else {
-                    blockedFile = BlockedFile(path: path, reason: .unsupportedType(ext: ext))
-                }
-            case .block:
-                guard let size else { return }
-                blockedFile = BlockedFile(path: path, reason: .tooLarge(size: size))
-            case .confirmLargeFile:
-                guard let size else { return }
-                largeFileConfirm = LargeFileConfirm(path: path, size: size, mtime: mtime,
-                                                    asPreview: asPreview)
-            case .openDirectly:
-                Task {
-                    await workspace.filePreviewModel.open(
-                        path: path, fileSize: size, mtime: mtime, asPreview: asPreview)
-                }
-            }
-        }
-        .onReceive(NotificationCenter.default.publisher(for: .savePreviewBuffer)) { note in
-            guard controlActiveState == .key else { return }
-            // 编辑器聚焦时由本地 keyDown 监听器带入正在编辑的 buffer id（分屏下精确保存它，
-            // 不被过期的 activeBufferID 误导）；菜单点击 / 非编辑器聚焦时回落到 activeBufferID。
-            let requested = note.userInfo?[SavePreviewBufferKey.bufferID] as? UUID
-            guard let id = requested ?? workspace.filePreviewModel.activeBufferID ?? workspace.activeTerminalFileBufferID else { return }
-            // 多窗口下通知会广播到所有工作区窗口：带入的 bufferID 只存在于来源窗口的模型里，
-            // 非来源窗口直接忽略（避免对不属于自己的 id 触发一次空保存路径）。
-            guard workspace.filePreviewModel.owns(id) else { return }
+        onCommand(.splitFocusedPaneVertical) { workspace.splitActivePane(direction: .vertical) }
+        onCommand(.splitFocusedPaneHorizontal) { workspace.splitActivePane(direction: .horizontal) }
+        onCommand(.toggleLeftSidebar) { workspace.toggleLeftSidebar() }
+        onCommand(.toggleRightInspector) { workspace.toggleRightInspector() }
+        onCommand(.newTerminalTab) { [weak self] in if let server = self?.server { workspace.openServer(profileID: server.id, title: server.name) } }
+        onKeyNotification(.openRemoteFile) { [weak self] in self?.openRemoteFile($0) }
+        // 编辑器聚焦时通知里带着正在编辑的那个（分屏下精确保存它）；菜单点击时回落到当前标签。
+        onKeyNotification(.savePreviewBuffer) { info in
+            let requested = info[SavePreviewBufferKey.bufferID] as? UUID
+            guard let id = requested ?? workspace.filePreviewModel.activeBufferID ?? workspace.activeTerminalFileBufferID, workspace.filePreviewModel.owns(id) else { return }
             Task { await workspace.filePreviewModel.saveInteractively(id) }
         }
-        .confirmationDialog(
-            "文件较大，可能卡顿。继续打开？",
-            item: $largeFileConfirm) { confirm in
-                Button("继续") {
-                    Task {
-                        await workspace.filePreviewModel.open(
-                            path: confirm.path, fileSize: confirm.size, mtime: confirm.mtime,
-                            asPreview: confirm.asPreview)
-                    }
-                }
-                Button("取消", role: .cancel) {}
-            } message: { confirm in
-                Text(UFormat.bytes(confirm.size))
-            }
-        // 「打不开」的两个 alert（类型不支持 / 太大）。抽成独立 ViewModifier ——
-        // 两串内联 .alert 会把本就庞大的 body 推过类型检查上限。
-        .modifier(BlockedFileAlerts(
-            blocked: $blockedFile,
-            open: { path in Task { await workspace.externalOpen.open(remotePath: path) } },
-            download: { path, size in
-                RemoteFileDownload.saveAs(remotePath: path, size: size,
-                                          using: workspace.fileBrowserModel)
-            }))
-        // 关窗前先存编辑器里改了没存的文件（自动保存还没到点的那一秒也算）。
-        .background { EditorWindowCloseGuardInstaller(models: { [workspace.filePreviewModel] }) }
-        .background { TerminalWindowCloseGuardInstaller(sessions: { workspace.terminalSessions }) }
-        // 「打开 / 下载…」命令接收 + toast 浮层 + 关窗前检查没上传的外部编辑改动。
-        .modifier(ExternalOpenWindowBinding(
-            coordinator: workspace.externalOpen,
-            fileBrowserModel: workspace.fileBrowserModel,
-            allCoordinators: { [workspace.externalOpen] }))
-        .modifier(AssistantBindingModifier(
-            assistant: workspace.assistantModel,
-            providers: providers,
-            activeProviderIDString: activeProviderIDString))
-        // .frame(minWidth:) 在 body 根（见上）。
     }
 
-    private func serverChromeTitle(for server: ServerProfile) -> String {
-        ServerChromeTitle.serverTitle(serverName: server.name, groupName: server.group)
+    override func appeared() {
+        if let windowID { workspace.attachSessionRegistry(services.registry, windowID: windowID.id, windowKind: TerminalWindowKind.workspace) }
+        workspace.syncFocusedTerminalSession()
+        if !isCatalog { workspace.telemetryModel.start() }
+        serverArrived()
     }
 
-    /// 工作区窗口的命令项：主机（连接=当前工作区开新 tab）/ 最近文件 / 命令 / 设置深链。
-    @MainActor
-    private func workspaceCommandItems(server: ServerProfile) -> [CommandPaletteItem] {
-        let workspace = self.workspace
-        let openWindow = self.openWindow
-        let profiles = self.profiles
-        return WorkspaceCommandPaletteFactory.items(
-            profiles: profiles,
-            workspace: workspace,
-            actions: WorkspaceCommandPaletteFactory.Actions(
-                openWelcome: { openWindow(id: "welcome") },
-                openGroups: { openWindow(id: "groups") },
-                openImport: { openWindow(id: "import") },
-                openSettings: { openWindow(id: SettingsWindow.id) }))
+    override func keyChanged() {
+        if let windowID { services.registry.setKeyWindow(windowID: windowID.id, isKey: isKey) }
     }
 
-    /// 注入命令面板的异步文件搜索：query → 远程 find → 命令项（文件→预览、目录→进浏览器）。
-    @MainActor
-    private func workspaceFileSearch() -> (@MainActor (String) async -> [CommandPaletteItem]) {
-        let workspace = self.workspace
-        return { query in
-            let browser = workspace.fileBrowserModel
-            guard let sftp = browser.sftpProvider else { return [] }
-            // SFTP 把 "." 解析为会话起始目录（通常是家目录）；失败回落当前浏览路径。
-            let home = (try? await sftp.realPath(".")) ?? browser.currentPath
-            let hits = (try? await RemoteFileSearch.search(query: query, home: home, provider: sftp)) ?? []
-            return hits.map { WorkspaceCommandPaletteFactory.mapHitToItem($0, workspace: workspace) }
+    override func closed() {
+        saving?.cancel()
+        // 拖着分栏关窗（没等到松手）：现值也存下来。
+        workspace.commitLayoutDrag()
+        save()
+        if !isCatalog { workspace.dispose() }
+    }
+
+    private func serverArrived() {
+        guard window != nil, let server, let windowID else { return }
+        takeQuickCommand()
+        guard !isCatalog, !didRestore else { return }
+        didRestore = true
+        // Agent run_command 真实执行器：解析一次认证材料并注入。解析失败（缺密码 / 私钥等）时留 nil，Agent 不提供工具。
+        workspace.assistantModel.executor = (try? WorkspaceCommandExecutorFactory.make(server: server, container: services.context.container))?.executor
+        Task { [weak self] in await self?.restore(server: server, windowID: windowID) }
+    }
+
+    /// 载入本窗口存下的布局，没有就开一个默认终端标签。在原来的模型上改，不换实例：文件树拿着它的 `fileBrowserModel`。
+    private func restore(server: ServerProfile, windowID: WorkspaceWindowID) async {
+        let container = services.context.container
+        let held = await SSHSessionRestorer.shared.claim(windowID: windowID.id)
+        let known = Set(profiles.items.map(\.id))
+        // 指向已删除主机的窗格恢复时就剪掉，不会变成一个卡住的死窗格。关了「恢复布局」只是不载入，照样存。
+        if services.store.object(forKey: DefaultsKey.restoreTerminalSession) as? Bool ?? true, let snapshot = WorkspaceStore(windowID: windowID).load() {
+            workspace.restore(from: snapshot, knownServerIDs: known)
         }
-    }
-
-    // MARK: 大文件 / 保存 helpers（Spec 2A §1.5）
-
-    /// 关闭一个文件标签。⌘W 与 chip 的 × 共用此入口；组件（`UPaneGroupArea`）只发「请求关闭」，真关由这里做。
-    ///
-    /// 参数是**标签** id。同一个文件可以在两个组里各有一个标签，只有关掉**最后一个**
-    /// 引用它的标签才会丢内容，所以只有那时才先存（自动保存开着）或问（关着），见 `closeAfterSaving`。
-    @MainActor
-    private func requestCloseTab(_ tabID: UUID) {
-        let model = workspace.filePreviewModel
-        guard let (buf, isLastReference) = model.closeContext(forTab: tabID) else { return }
-        guard isLastReference else {
-            model.closeTab(tabID)
-            return
-        }
-        model.closeAfterSaving(buf) { model.closeTab(tabID) }
-    }
-
-    /// ⌘W：按键盘焦点先关当前文件标签 / 终端活动标签；都没有可关时才关窗口。
-    @MainActor
-    private func handleCloseShortcut(window: NSWindow) {
-        let region = WorkspaceCloseShortcut.focusRegion(in: window)
-        switch workspace.closeIntent(focusedRegion: region) {
-        case .closeFileBuffer:
-            // 意图里带的是 activeBufferID，而它本来就是活动组前台标签的文档 ——
-            // 直接关那个标签，免得同一个文件开在两个组里时关错一个。
-            guard let tabID = workspace.filePreviewModel.activeTabID else { return }
-            requestCloseTab(tabID)
-        case .closeTerminalActiveTab:
-            // 前台是 Code 标签页、右边显示着它里面的会话时只结束那个会话；否则关活动组的前台标签，
-            // 组因此空掉就塌缩，最后一个组留着显示空态（工作区窗口不会因为终端区空掉而关闭）。
-            workspace.handleTerminalCloseShortcut(window: window)
-        case .closeWindow:
-            window.performClose(nil)
-        }
-    }
-}
-
-/// 被挡在编辑器之外的文件：要么类型本就不该进编辑器，要么太大。
-/// 两种都不能「预览」，只剩「打开 / 下载… / 取消」（叫法见 `RemoteFileAction`）。
-private struct BlockedFile: Identifiable {
-    enum Kind { case unsupportedType, tooLarge }
-    enum Reason: Equatable {
-        case unsupportedType(ext: String)
-        case tooLarge(size: Int64)
-
-        var kind: Kind {
-            switch self {
-            case .unsupportedType: return .unsupportedType
-            case .tooLarge:        return .tooLarge
-            }
-        }
-    }
-    let id = UUID()
-    let path: String
-    let reason: Reason
-}
-
-/// 「打不开」的两个 alert。**两个**而不是一个带分支标题的：`.alert` 的标题位置
-/// 只有写成字面量才会被抽进 `Localizable.xcstrings`，用变量（哪怕类型是
-/// `LocalizedStringKey`）这两句标题就从本地化里整个消失。
-private struct BlockedFileAlerts: ViewModifier {
-    @Binding var blocked: BlockedFile?
-    let open: (String) -> Void
-    let download: (String, Int64?) -> Void
-
-    func body(content: Content) -> some View {
-        content
-            .alert("不支持的文件类型",
-                   item: $blocked.only { $0.reason.kind == .unsupportedType }) { file in
-                actions(for: file)
-            } message: { file in
-                if case .unsupportedType(let ext) = file.reason {
-                    Text(".\(ext) 文件不是文本，无法预览。可以用本机应用打开（保存后自动上传回主机），或下载到本地。")
-                }
-            }
-            .alert("文件太大",
-                   item: $blocked.only { $0.reason.kind == .tooLarge }) { file in
-                actions(for: file)
-            } message: { file in
-                if case .tooLarge(let size) = file.reason {
-                    Text("文件大小 \(UFormat.bytes(size))，超过 50 MB 预览上限。可以用本机应用打开（保存后自动上传回主机），或下载到本地。")
-                }
-            }
-    }
-
-    @ViewBuilder
-    private func actions(for file: BlockedFile) -> some View {
-        // 「打开」对数据库文件会交给 uTable（ExternalOpenCoordinator 核文件头，本机没有能用的
-        // uTable 时退回下载到本地打开）。
-        Button("打开") { open(file.path) }
-        Button("下载…") {
-            if case .tooLarge(let size) = file.reason {
-                download(file.path, size)
-            } else {
-                download(file.path, nil)
-            }
-        }
-        Button("取消", role: .cancel) {}
-    }
-}
-
-/// 全局 CommandGroup 通知（分屏 / 折叠 sidebar/inspector / 新建终端标签）的接收端：广播到所有
-/// 打开的工作区窗口，用 `controlActiveState == .key` 守卫，只让前台 key 窗口响应（Fix #6）。
-/// 抽成独立 ViewModifier —— 一串内联 `.onReceive` 会把本就庞大的 `workspaceBody` 推过类型检查上限。
-/// 工作区快照防抖保存（500ms）+ SFTP 进入 `browsing` 后恢复上次会话的预览缓冲。
-/// 抽成独立 ViewModifier，避免内联 .onChange 撑爆 `WorkspaceWindowView.body` 的类型检查预算。
-private struct WorkspaceSnapshotAutosave: ViewModifier {
-    let workspace: WorkspaceModel
-    let windowID: WorkspaceWindowID
-    @State private var saveTask: Task<Void, Never>?
-
-    func body(content: Content) -> some View {
-        content
-            .onChange(of: workspace.autosaveStructureSnapshot()) { _, _ in scheduleSave() }
-            .onChange(of: workspace.assistantModel.input) { _, _ in scheduleSave() }
-            .onChange(of: workspace.fileBrowserModel.state) { _, state in
-                if case .browsing = state {
-                    Task { await workspace.filePreviewModel.loadRestoredBuffersIfNeeded() }
-                }
-            }
-            .onDisappear {
-                saveTask?.cancel()
-                // 拖着分栏关窗（没等到松手）：现值也存下来。
-                workspace.commitLayoutDrag()
-                let snapshot = workspace.snapshot()
-                let store = WorkspaceStore(windowID: windowID)
-                saveTask = Task {
-                    await Task.detached(priority: .utility) {
-                        try? store.save(snapshot)
-                    }.value
-                }
-            }
+        // 还活着的 SSH 会话不跟「恢复布局」这个开关走：里面的程序还在跑，不能丢。
+        workspace.adoptHeldSessions(held)
+        workspace.reattachHeldSessions(held, profiles: profiles.items, modelContainer: container)
+        if workspace.terminalTabs.isEmpty { workspace.openServer(profileID: server.id, title: server.name) }
+        // 连别的主机的终端里 ⌘ 点的路径开在终端区，按那个终端的主机读（侧栏那台的进预览区）。
+        workspace.makeFileProvider = WorkspaceModel.liveFileProvider(container: container)
+        await workspace.connectSharedSFTP(profile: server, modelContainer: container)
+        if workspace.fileBrowserModel.state == .browsing { await workspace.filePreviewModel.loadRestoredBuffersIfNeeded() }
     }
 
     private func scheduleSave() {
-        saveTask?.cancel()
-        saveTask = Task { @MainActor in
+        saving?.cancel()
+        saving = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(500))
-            guard !Task.isCancelled else { return }
-            let snapshot = workspace.snapshot()
-            let store = WorkspaceStore(windowID: windowID)
-            await Task.detached(priority: .utility) {
-                try? store.save(snapshot)
-            }.value
+            if !Task.isCancelled { self?.save() }
         }
     }
-}
 
-private struct WorkspaceGlobalCommandHandlers: ViewModifier {
-    let workspace: WorkspaceModel
-    let server: ServerProfile
-    @Environment(\.controlActiveState) private var controlActiveState
-
-    func body(content: Content) -> some View {
-        content
-            .onReceive(NotificationCenter.default.publisher(for: .splitFocusedPaneVertical)) { _ in
-                guard controlActiveState == .key else { return }
-                workspace.splitActivePane(direction: .vertical)
-            }
-            .onReceive(NotificationCenter.default.publisher(for: .splitFocusedPaneHorizontal)) { _ in
-                guard controlActiveState == .key else { return }
-                workspace.splitActivePane(direction: .horizontal)
-            }
-            .onReceive(NotificationCenter.default.publisher(for: .toggleLeftSidebar)) { _ in
-                guard controlActiveState == .key else { return }
-                withAnimation(.easeInOut(duration: 0.18)) { workspace.toggleLeftSidebar() }
-            }
-            .onReceive(NotificationCenter.default.publisher(for: .toggleRightInspector)) { _ in
-                guard controlActiveState == .key else { return }
-                withAnimation(.easeInOut(duration: 0.18)) { workspace.toggleRightInspector() }
-            }
-            .onReceive(NotificationCenter.default.publisher(for: .newTerminalTab)) { _ in
-                guard controlActiveState == .key else { return }
-                workspace.openServer(profileID: server.id, title: server.name)
-            }
-    }
-}
-
-/// 消费 `QuickCommandInbox`：欢迎页「AI 介入」命令运行 → 露出 Agent 检视器并把命令预填进输入框
-/// （用户复核后发送）。抽成独立 ViewModifier，避免内联 .task/.onChange 撑爆 `body` 类型检查。
-/// 首开走 `.task`；窗口已开则靠 `onChange(serial)` 消费（仿 `ImportInbox`→`SSHConfigImportView`）。
-private struct QuickCommandInboxConsumer: ViewModifier {
-    let workspace: WorkspaceModel
-    let server: ServerProfile
-
-    func body(content: Content) -> some View {
-        content
-            .task(id: server.id) { consume() }
-            .onChange(of: QuickCommandInbox.shared.serial) { _, _ in consume() }
+    private func save() {
+        guard let windowID else { return }
+        let snapshot = workspace.snapshot(), store = WorkspaceStore(windowID: windowID)
+        Task.detached(priority: .utility) { try? store.save(snapshot) }
     }
 
-    @MainActor
-    private func consume() {
-        guard let command = QuickCommandInbox.shared.take(for: server.id) else { return }
-        withAnimation(.easeInOut(duration: 0.18)) {
-            workspace.uiState.rightInspectorPresented = true
-        }
-        // 不覆盖用户在 Agent 输入框里正在写的内容：非空则换行追加。
+    /// 露出 Agent 并把命令填进输入框（用户看过再发）。不覆盖正在写的内容：有内容就换行追加。
+    private func takeQuickCommand() {
+        guard window != nil, let id = server?.id, let command = QuickCommandInbox.shared.take(for: id) else { return }
+        workspace.uiState.rightInspectorPresented = true
         let existing = workspace.assistantModel.input
-        workspace.assistantModel.input = existing.isEmpty
-            ? command
-            : existing + (existing.hasSuffix("\n") ? "" : "\n") + command
+        workspace.assistantModel.input = existing.isEmpty ? command : existing + (existing.hasSuffix("\n") ? "" : "\n") + command
+    }
+
+    // MARK: - 打开远程文件
+
+    /// 文件树里点了一个文件（或命令面板里选了一个）。
+    private func openRemoteFile(_ info: [AnyHashable: Any]) {
+        guard let path = info["path"] as? String else { return }
+        let size = info["size"] as? Int64, modified = info["mtime"] as? Date, asPreview = info["preview"] as? Bool ?? false, files = workspace.filePreviewModel
+        func open() { Task { await files.open(path: path, fileSize: size, mtime: modified, asPreview: asPreview) } }
+        switch WorkspaceRemoteFileOpenGate.decision(forPath: path, size: size) {
+        case .openDirectly:
+            open()
+        case .unsupportedType(let ext):
+            // 单击只是在浏览目录，逐个文件弹框没法用：照旧开一个临时标签，由预览区写「不支持」。双击、命令面板是明确要打开它。
+            guard !asPreview else { return open() }
+            offerExternalOpen(path, size: nil, title: String(localized: "不支持的文件类型"),
+                              message: String(localized: ".\(ext) 文件不是文本，无法预览。可以用本机应用打开（保存后自动上传回主机），或下载到本地。"))
+        case .block:
+            guard let size else { return }
+            offerExternalOpen(path, size: size, title: String(localized: "文件太大"),
+                              message: String(localized: "文件大小 \(UFormat.bytes(size))，超过 50 MB 预览上限。可以用本机应用打开（保存后自动上传回主机），或下载到本地。"))
+        case .confirmLargeFile:
+            guard let size else { return }
+            confirm(String(localized: "文件较大，可能卡顿。继续打开？"), UFormat.bytes(size), action: String(localized: "继续")) { open() }
+        }
+    }
+
+    /// 打不开的文件只剩「打开 / 下载… / 取消」（叫法见 `RemoteFileAction`）。「打开」对数据库文件会交给 uTable。
+    private func offerExternalOpen(_ path: String, size: Int64?, title: String, message: String) {
+        let alert = NSAlert()
+        alert.messageText = title
+        alert.informativeText = message
+        for button in [String(localized: "打开"), String(localized: "下载…"), String(localized: "取消")] { alert.addButton(withTitle: button) }
+        present(alert) { [workspace] in
+            switch $0 {
+            case .alertFirstButtonReturn: Task { await workspace.externalOpen.open(remotePath: path) }
+            case .alertSecondButtonReturn: RemoteFileDownload.saveAs(remotePath: path, size: size, using: workspace.fileBrowserModel)
+            default: break
+            }
+        }
+    }
+
+    // MARK: - 关闭
+
+    /// 关闭一个文件标签（标签上的 ×、⌘W）。参数是**标签** id：同一个文件可以在两个组里各有一个标签，只有关掉最后一个
+    /// 才会丢内容，所以只有那时才先存（自动保存开着）或问（关着）。
+    private func requestCloseTab(_ tabID: UUID) {
+        let model = workspace.filePreviewModel
+        guard let (buffer, isLastReference) = model.closeContext(forTab: tabID) else { return }
+        if isLastReference { model.closeAfterSaving(buffer) { model.closeTab(tabID) } } else { model.closeTab(tabID) }
+    }
+
+    /// ⌘W：按键盘焦点先关当前文件标签 / 终端活动标签；都没有可关时才关窗口。
+    private func handleCloseShortcut(window: NSWindow) {
+        switch workspace.closeIntent(focusedRegion: WorkspaceCloseShortcut.focusRegion(in: window)) {
+        case .closeFileBuffer: workspace.filePreviewModel.activeTabID.map(requestCloseTab)
+        // 关活动组的前台标签。终端区空掉不关窗口。
+        case .closeTerminalActiveTab: workspace.handleTerminalCloseShortcut(window: window)
+        case .closeWindow: window.performClose(nil)
+        }
+    }
+
+    // MARK: - 命令面板
+
+    /// 主机（在本窗口开新标签）、最近文件、命令、设置。
+    private func commandItems() -> [CommandPaletteItem] {
+        guard let server else { return [] }
+        let openWindow = openWindow, workspace = workspace, all = profiles.items
+        return WorkspaceCommandPaletteFactory.items(profiles: all, workspace: workspace, actions: .init(
+            openWelcome: { openWindow(id: "welcome") }, openGroups: { openWindow(id: "groups") }, openImport: { openWindow(id: "import") }, openSettings: { openWindow(id: SettingsWindow.id) }))
+    }
+
+    /// 按关键词在远端找文件：文件打开预览，目录进文件树。
+    private static func searchFiles(_ query: String, _ workspace: WorkspaceModel) async -> [CommandPaletteItem] {
+        let browser = workspace.fileBrowserModel
+        guard let sftp = browser.sftpProvider else { return [] }
+        // SFTP 把 "." 解析为会话起始目录（通常是家目录）；失败回落当前浏览路径。
+        let home = (try? await sftp.realPath(".")) ?? browser.currentPath
+        let hits = (try? await RemoteFileSearch.search(query: query, home: home, provider: sftp)) ?? []
+        return hits.map { WorkspaceCommandPaletteFactory.mapHitToItem($0, workspace: workspace) }
+    }
+}
+
+/// 工作区窗口里绑定着主机时的内容：标题栏、三栏、状态栏。
+private final class WorkspaceContent: SettingsSectionView {
+    /// Agent 第一次露出时才接：它一接上就去各服务拉模型列表。
+    private var agent: AgentPanelLink?
+
+    init(workspace: WorkspaceModel, server: @escaping () -> ServerProfile?, serverID: UUID, title: @escaping () -> String, profiles: ModelQuery<ServerProfile>, services: WindowServices,
+         onRequestCloseTab: @escaping (UUID) -> Void) {
+        let context = services.context
+        super.init()
+        let titleBar = WorkspaceTitleBar(workspace: workspace, title: title, forwardCount: { services.forwarding.activeCount(forServer: serverID) }) {
+            AppWindowOpener()(value: PortForwardWindowID(id: UUID(), serverID: serverID))
+        }
+        let preview = PreviewArea(model: workspace.filePreviewModel, onRequestClose: onRequestCloseTab)
+        let terminal = UDDialogStack.group([Self.terminalTabs(workspace, server: server, profiles: profiles),
+                                            TerminalAreaPage(workspace: workspace, host: { server().map { TerminalArea.Host(id: $0.id, name: $0.name) } },
+                                                             context: TerminalPaneContext(context: context, profiles: profiles, store: services.store))], spacing: 0)
+        let columns = WorkspaceColumns(workspace: workspace, sidebar: {
+            // 文件树第一次露出时才连。
+            if let server = server() { Task { await workspace.fileBrowserModel.connect(profile: server, modelContainer: context.container) } }
+            return FileSidebarPage(model: workspace.fileBrowserModel)
+        }, center: WorkspaceCenter(workspace: workspace, preview: preview, terminal: terminal), inspector: { [weak self] in
+            let link = AgentPanelLink(model: workspace.assistantModel, context: context, store: services.store, serverContext: { server().map(workspace.assistantContext) ?? "" }, serverName: { server()?.name ?? "" })
+            self?.agent = link
+            return AssistantPage(model: workspace.assistantModel, input: link.input, feed: AgentChatFeed(model: workspace.assistantModel), context: context)
+        })
+        let box = NSView()
+        box.setContentHuggingPriority(.init(1), for: .vertical)
+        box.fill(with: CardView(columns), insets: NSEdgeInsets(top: 0, left: UD.Layout.cardInset, bottom: 0, right: UD.Layout.cardInset))
+        fill(with: FillView(UDNSColor.pageBg))
+        fill(with: UDDialogStack.group([titleBar, box, StatusBarView(workspace: workspace, profiles: profiles)], spacing: 0))
+    }
+
+    /// 终端区卡片顶上的标签条。「＋」连本窗口绑定的那台。
+    private static func terminalTabs(_ workspace: WorkspaceModel, server: @escaping () -> ServerProfile?, profiles: ModelQuery<ServerProfile>) -> NSView {
+        func byID() -> [UUID: ServerProfile] { Dictionary(profiles.items.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first }) }
+        let split = WindowIconButton("rectangle.split.2x1", String(localized: "向右分屏")) { workspace.splitActivePane(direction: .horizontal) }
+        return TerminalTabBar(placement: .card, windowID: workspace.tabStripID, strip: workspace.terminalTabs.strip, descriptor: { id in
+            workspace.terminalTabs.stripDescriptor(id) { TerminalArea.descriptor(for: $0, profiles: byID()) } ?? UPaneTabDescriptor(title: "")
+        }, onRequestCloseTab: { workspace.requestCloseWindowTab($0) },
+        newTab: NewTabButton.make(String(localized: "新建终端标签页（⌘T）")) { if let server = server() { workspace.openServer(profileID: server.id, title: server.name) } },
+        trailing: split, tabMenu: { TerminalTabMenu.ssh(workspace, $0, profiles: byID()) })
     }
 }

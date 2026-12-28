@@ -88,31 +88,19 @@ enum EditorCloseGuard {
 }
 
 /// 把窗口里的编辑器交给 `WindowCloseProxy`：红灯、⌘W 关最后一个标签、「文件 ▸ 关闭」都走 `performClose`。
-struct EditorWindowCloseGuardInstaller: NSViewRepresentable {
-    let models: () -> [FilePreviewModel]
+final class EditorCloseGuardView: NSView {
+    private let models: () -> [FilePreviewModel]
 
-    func makeNSView(context: Context) -> InstallerView {
-        let view = InstallerView()
-        view.models = models
-        return view
+    init(models: @escaping () -> [FilePreviewModel]) {
+        self.models = models
+        super.init(frame: .zero)
     }
 
-    func updateNSView(_ nsView: InstallerView, context: Context) {
-        nsView.models = models
-    }
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
 
-    final class InstallerView: NSView {
-        var models: () -> [FilePreviewModel] = { [] } {
-            didSet { proxy?.editors = models }
-        }
-        private var proxy: WindowCloseProxy?
-
-        override func viewDidMoveToWindow() {
-            super.viewDidMoveToWindow()
-            guard let window else { return }
-            let proxy = WindowCloseProxy.installed(on: window)
-            proxy.editors = models
-            self.proxy = proxy
-        }
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if let window { WindowCloseProxy.installed(on: window).editors = models }
     }
 }

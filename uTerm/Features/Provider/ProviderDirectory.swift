@@ -278,6 +278,7 @@ final class ProviderDirectory {
     /// - 若目标未运行 `uTermRemoteHost` 或 Provider 回落到 `framed-ws-v1`，复用该份凭据无感退回 `ProviderDesktopSource`；
     /// - iOS 虚拟机（`ios-vm`）直接走 `ProviderDesktopSource`。
     func openDesktopSession(rowID: String, maxWidth: Int, maxHeight: Int, pointScale: Double? = nil,
+                            displayTextScale: Double = RemoteDesktopTextScale.stored(),
                             maxFrameRate: Int?, cursorImages: Bool = false,
                             adjustOptions: (@MainActor (ProviderStreamOptions) -> ProviderStreamOptions)? = nil) async -> RemoteDesktopSession? {
         guard let row = row(id: rowID), row.offers(.screen) else { return nil }
@@ -290,8 +291,10 @@ final class ProviderDirectory {
                    let coordinator = ProviderNativeDesktopCoordinator(target: row.target, grant: grant, broker: client) {
                     let session = RemoteDesktopSession(client: coordinator.client, maxWidth: maxWidth,
                                                        maxHeight: maxHeight, pointScale: pointScale,
+                                                       displayTextScale: displayTextScale,
                                                        maxFrameRate: maxFrameRate, cursorImages: cursorImages)
                     session.nativeLifecycle = coordinator
+                    session.providerUnlock = coordinator.makeUnlockHandler()
                     return session
                 }
                 if grant.transport == ProviderProtocol.framedWebSocket {

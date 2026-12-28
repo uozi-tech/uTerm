@@ -1,267 +1,142 @@
-#if os(macOS)
 import AppKit
 import SwiftUI
 import UDesignKit
 
 /// 「我的 Mac」详情里的跨屏拖拽窗口配置区：总开关（默认开）、是否允许对方的键鼠操作本机（默认允许）、
 /// 可交互双屏排布画布（4 向拖拽摆放 + 连续对齐偏移磁吸）+ 四向快捷切换 + 一键收回全部窗口。
-struct RemoteScreenBridgeSection: View {
+final class RemoteScreenBridgeSection: SettingsSectionView {
+    init(mac: RemoteMacDirectory.Mac, client: @escaping () -> RemoteMacClient?) {
+        super.init()
+        let store = RemoteScreenBridgeStore.shared, model = RemoteScreenBridgeArrangement(mac: mac)
+        let title = UDLabel(String(localized: "跨屏拖拽窗口"), style: .label, color: UDNSColor.text3)
+        title.markAsHeading()
+        let outdated = UDSettingsNoteView(tone: .warning, text: String(localized: "请将那台 Mac 上的 uTerm 更新到最新版以启用跨屏拖拽。"))
+        let main = row(String(localized: "与这台 Mac 跨屏拖拽窗口"), String(localized: "关掉后两个方向都停，借出的窗口会收回。"),
+                       toggle(get: { model.config.enabled }, set: { RemoteScreenBridgeCoordinator.shared.setEnabled($0, for: mac) }))
+        let pointer = row(String(localized: "允许用它的键鼠操作本机"),
+                          String(localized: "打开后，「\(mac.name)」的鼠标推过屏幕边缘就能操作这台 Mac，键盘也跟着过来。只在这里能改。"),
+                          toggle(get: { store.isPointerControlAllowed(model.peerIDString) }, set: { RemoteScreenBridgeCoordinator.shared.setPointerControlAllowed($0, for: mac) }))
+        let offOnPeer = UDSettingsNoteView(tone: .warning, text: String(localized: "「\(mac.name)」上关着跨屏拖拽，打开后两边才能用。"))
+
+        // 画的是两块屏幕在桌上的左右：从右到左的界面语言下也不能镜像。
+        let canvas = RemoteScreenBridgeCanvas(model: model).pinned(height: 148)
+        let edges = RemoteScreenEdge.allCases.map { edge in
+            EdgeButton(model.edgeLabel(edge), symbol: model.edgeSymbol(edge)) { model.selectEdge(edge) }
+        }
+        let picker = NSStackView(views: edges)
+        picker.distribution = .fillEqually
+        picker.spacing = 6
+        picker.userInterfaceLayoutDirection = .leftToRight
+
+        let center = UDButtonView(String(localized: "居中对齐"), style: .link) { model.centerAlignment() }
+        let offset = UDLabel(style: .metric, color: UDNSColor.text3, lines: 1)
+        let recall = UDButtonView(String(localized: "收回全部窗口"), style: .secondary, height: 28) { RemoteScreenBridgeCoordinator.shared.recallAll(for: mac) }
+        let transport = UDLabel(style: .label, color: UDNSColor.text2, yieldsWidth: true)
+        let help = UDLabel(String(localized: "需通过雷电线 / RDMA 直连（支持降级至局域网有线或 Wi-Fi）；拖到屏幕边缘即可无缝跨屏拼接，修改布局会自动同步到「\(mac.name)」。"),
+                           style: .label, color: UDNSColor.text3, yieldsWidth: true)
+        let arrangement = UDDialogStack.group([offOnPeer, canvas, picker, UDDialogStack.row([center, offset, UDDialogStack.spacer(), recall], spacing: 8), transport, help], spacing: 10)
+        fill(with: UDDialogStack.group([title, outdated, main, pointer, arrangement], spacing: 10))
+
+        observe {
+            let config = model.config, client = client()
+            outdated.isHidden = !(client?.state == .connected && client?.path == .localNetwork && client?.supportsScreenBridge == false)
+            pointer.isHidden = !config.enabled
+            arrangement.isHidden = !config.enabled
+            offOnPeer.isHidden = !config.isOffOnPeer
+            FormParts.show(Self.transportCaption(client), in: transport)
+        }
+        observe {
+            for (edge, button) in zip(RemoteScreenEdge.allCases, edges) { button.isSelected = model.displayedEdge == edge }
+            let isCentered = abs(model.displayedOffset - model.centeredOffset(for: model.displayedEdge)) < 1.5
+            center.isEnabled = !isCentered
+            offset.isHidden = isCentered
+            offset.text = String(format: "%+.0f pt", model.displayedOffset)
+        }
+    }
+
+    private func row(_ title: String, _ detail: String, _ toggle: UDToggleView) -> NSView {
+        toggle.setAccessibilityLabel(title)
+        return UDDialogStack.row([UDDialogStack.group([UDLabel(title, style: .note, yieldsWidth: true), UDLabel(detail, style: .label, color: UDNSColor.text3, yieldsWidth: true)], spacing: 2), toggle],
+                                 spacing: 12)
+    }
+
+    private static func transportCaption(_ client: RemoteMacClient?) -> String? {
+        guard let client, client.state == .connected, client.path == .localNetwork else { return nil }
+        guard client.isRDMAActive else { return String(localized: "当前通道：局域网直连（以太网 / Wi-Fi 降级）") }
+        if let gbps = client.rdmaLinkGbps, gbps > 0 { return String(localized: "当前通道：雷电 RDMA 直连（\(gbps) Gbps）") }
+        return String(localized: "当前通道：雷电 RDMA 直连")
+    }
+
+    private final class EdgeButton: BorderedRow {
+        private let icon: UDSymbolView
+        private let label: UDLabel
+
+        init(_ title: String, symbol: String, onPress: @escaping () -> Void) {
+            icon = UDSymbolView(symbol, size: 10, weight: .medium, color: UDNSColor.text2)
+            label = UDLabel(title, style: .label, color: UDNSColor.text2, lines: 1)
+            super.init(title, onPress: onPress)
+            radius = 6
+            label.setAccessibilityElement(false)
+            _ = pinned(height: 26)
+            let content = UDDialogStack.row([icon, label], spacing: 4)
+            content.translatesAutoresizingMaskIntoConstraints = false
+            addSubview(content)
+            NSLayoutConstraint.activate([content.centerXAnchor.constraint(equalTo: centerXAnchor), content.centerYAnchor.constraint(equalTo: centerYAnchor)])
+        }
+
+        override func stateChanged() {
+            super.stateChanged()
+            icon.color = isSelected ? UDNSColor.accentInk : UDNSColor.text2
+            label.color = isSelected ? UDNSColor.accentInk : UDNSColor.text2
+        }
+    }
+}
+
+/// 两块屏幕怎么摆：对端在哪一边、对齐偏多少，拖动时的临时值（松手才落盘并同步对端，避免高频写入）。
+@MainActor
+@Observable
+final class RemoteScreenBridgeArrangement {
     let mac: RemoteMacDirectory.Mac
-    let client: RemoteMacClient?
+    private let store = RemoteScreenBridgeStore.shared
+    private var dragEdge: RemoteScreenEdge?
+    private var dragOffset: Double?
 
-    @State private var store = RemoteScreenBridgeStore.shared
-    /// 拖拽双屏画布期间的临时预览态（松手才落盘并同步对端，避免高频写入）。
-    @State private var dragEdge: RemoteScreenEdge?
-    @State private var dragOffset: Double?
-    /// 拖拽起点相对对端屏卡片中心的偏移，避免点偏卡片中心 2–3 px 就跳出 38+ pt 错位。
-    @State private var dragGrabDelta: CGPoint?
+    init(mac: RemoteMacDirectory.Mac) { self.mac = mac }
 
-    private var peerIDString: String {
+    var peerIDString: String {
         (mac.deviceID ?? UUID(uuidString: mac.id))?.uuidString ?? mac.id
     }
 
-    private var config: RemoteScreenBridgeConfig {
+    var config: RemoteScreenBridgeConfig {
         store.config(for: peerIDString)
     }
 
-    private var displayedEdge: RemoteScreenEdge {
+    var displayedEdge: RemoteScreenEdge {
         dragEdge ?? config.peerEdge
     }
 
-    private var displayedOffset: Double {
+    var displayedOffset: Double {
         dragOffset ?? config.alignmentOffset
     }
 
-    private var localScreenSize: CGSize {
+    var localScreenSize: CGSize {
         let screens = RemoteScreenBridgeGeometry.physicalScreens()
         let seam = RemoteScreenBridgeGeometry.seamScreen(for: displayedEdge, in: screens) ?? screens.first
         return seam?.frame.size ?? CGSize(width: 1512, height: 982)
     }
 
-    private var peerScreenSize: CGSize {
+    var peerScreenSize: CGSize {
         config.effectivePeerBounds.frame.size
     }
 
-    private var macNeedsUpdate: Bool {
-        client?.state == .connected && client?.path == .localNetwork && client?.supportsScreenBridge == false
-    }
-
-    private var transportCaption: String? {
-        guard let client, client.state == .connected, client.path == .localNetwork else { return nil }
-        if client.isRDMAActive {
-            if let gbps = client.rdmaLinkGbps, gbps > 0 {
-                return String(localized: "当前通道：雷电 RDMA 直连（\(gbps) Gbps）")
-            }
-            return String(localized: "当前通道：雷电 RDMA 直连")
-        }
-        return String(localized: "当前通道：局域网直连（以太网 / Wi-Fi 降级）")
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("跨屏拖拽窗口")
-                .font(.system(size: 10.5))
-                .foregroundStyle(UD.text3)
-                .tracking(0.5)
-                .accessibilityAddTraits(.isHeader)
-
-            if macNeedsUpdate {
-                SettingsInlineNote(tone: .warning,
-                                   text: String(localized: "请将那台 Mac 上的 uTerm 更新到最新版以启用跨屏拖拽。"))
-            }
-            VStack(spacing: 0) {
-                toggleRow(String(localized: "与这台 Mac 跨屏拖拽窗口"),
-                          detail: String(localized: "关掉后两个方向都停，借出的窗口会收回。"),
-                          isOn: Binding(get: { config.enabled },
-                                        set: { RemoteScreenBridgeCoordinator.shared.setEnabled($0, for: mac) }))
-                if config.enabled {
-                    toggleRow(String(localized: "允许用它的键鼠操作本机"),
-                              detail: String(localized: "打开后，「\(mac.name)」的鼠标推过屏幕边缘就能操作这台 Mac，键盘也跟着过来。只在这里能改。"),
-                              isOn: Binding(get: { store.isPointerControlAllowed(peerIDString) },
-                                            set: { RemoteScreenBridgeCoordinator.shared.setPointerControlAllowed($0, for: mac) }))
-                }
-            }
-            if config.enabled { arrangement }
-        }
-    }
-
-    private func toggleRow(_ title: String, detail: String, isOn: Binding<Bool>) -> some View {
-        HStack(spacing: 12) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(.system(size: 12)).foregroundStyle(UD.text)
-                Text(detail).font(.system(size: 11)).foregroundStyle(UD.text4)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            Spacer(minLength: 0)
-            UDToggle(isOn).accessibilityLabel(Text(verbatim: title))
-        }
-        .padding(.vertical, 5)
-    }
-
-    private var arrangement: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            if config.isOffOnPeer {
-                SettingsInlineNote(tone: .warning, text: String(localized: "「\(mac.name)」上关着跨屏拖拽，打开后两边才能用。"))
-            }
-            // 画的是两块屏幕在桌上的左右：从右到左的界面语言下也不能镜像。
-            Group {
-                arrangementCanvas
-                edgePicker
-            }
-            .environment(\.layoutDirection, .leftToRight)
-            HStack(spacing: 8) {
-                UDButton(title: String(localized: "居中对齐"), style: .link) {
-                    centerAlignment()
-                }
-                .disabled(abs(displayedOffset - centeredOffset(for: displayedEdge)) < 1.5)
-                if abs(displayedOffset - centeredOffset(for: displayedEdge)) >= 1.5 {
-                    Text(String(format: "%+.0f pt", displayedOffset))
-                        .font(.system(size: 10.5, design: .monospaced))
-                        .foregroundStyle(UD.text4)
-                }
-                Spacer(minLength: 0)
-                UDButton(title: String(localized: "收回全部窗口"), style: .secondary) {
-                    RemoteScreenBridgeCoordinator.shared.recallAll(for: mac)
-                }
-            }
-            if let transportCaption {
-                Text(transportCaption)
-                    .font(.system(size: 11))
-                    .foregroundStyle(UD.text3)
-            }
-            Text("需通过雷电线 / RDMA 直连（支持降级至局域网有线或 Wi-Fi）；拖到屏幕边缘即可无缝跨屏拼接，修改布局会自动同步到「\(mac.name)」。")
-                .font(.system(size: 11))
-                .foregroundStyle(UD.text4)
-                .lineSpacing(2)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-    }
-
-    private var arrangementCanvas: some View {
-        GeometryReader { geo in
-            let layout = computeCanvasLayout(in: geo.size)
-            ZStack(alignment: .topLeading) {
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(UD.bg)
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .stroke(UD.border, lineWidth: 1)
-                    )
-
-                // 本机显示器（居中锚定）
-                displayCard(
-                    title: String(localized: "本机"),
-                    subtitle: "\(Int(localScreenSize.width))×\(Int(localScreenSize.height))",
-                    isPeer: false,
-                    rect: layout.localRect
-                )
-
-                // 对端显示器（可自由拖到四边并微调对齐偏移）
-                displayCard(
-                    title: mac.name,
-                    subtitle: "\(Int(peerScreenSize.width))×\(Int(peerScreenSize.height))",
-                    isPeer: true,
-                    rect: layout.peerRect
-                )
-                .gesture(
-                    DragGesture(minimumDistance: 2)
-                        .onChanged { value in
-                            if dragGrabDelta == nil {
-                                let dx = min(max(value.startLocation.x - layout.peerRect.midX, -layout.peerRect.width / 2), layout.peerRect.width / 2)
-                                let dy = min(max(value.startLocation.y - layout.peerRect.midY, -layout.peerRect.height / 2), layout.peerRect.height / 2)
-                                dragGrabDelta = CGPoint(x: dx, y: dy)
-                            }
-                            let grab = dragGrabDelta ?? .zero
-                            let cardCenter = CGPoint(x: value.location.x - grab.x, y: value.location.y - grab.y)
-                            updateArrangement(pointer: cardCenter, layout: layout)
-                        }
-                        .onEnded { _ in
-                            commitDragIfNeeded()
-                        }
-                )
-
-                // 发光接缝线
-                if let seamLine = layout.seamLine {
-                    Capsule()
-                        .fill(UD.accent)
-                        .frame(width: seamLine.width, height: seamLine.height)
-                        .position(x: seamLine.midX, y: seamLine.midY)
-                        .shadow(color: UD.accent.opacity(0.6), radius: 3)
-                        .allowsHitTesting(false)
-                }
-            }
-        }
-        .frame(height: 148)
-    }
-
-    private func displayCard(title: String, subtitle: String, isPeer: Bool, rect: CGRect) -> some View {
-        VStack(spacing: 2) {
-            Text(title)
-                .font(.system(size: 10.5, weight: .semibold))
-                .foregroundStyle(isPeer ? UD.text : UD.text2)
-                .lineLimit(1)
-                .truncationMode(.tail)
-            if rect.height >= 34 {
-                Text(subtitle)
-                    .font(.system(size: 8.5, design: .monospaced))
-                    .foregroundStyle(UD.text4)
-                    .lineLimit(1)
-            }
-        }
-        .padding(.horizontal, 4)
-        .frame(width: rect.width, height: rect.height)
-        .background(
-            RoundedRectangle(cornerRadius: 5, style: .continuous)
-                .fill(isPeer ? UD.accentSoft : Color.primary.opacity(0.06))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 5, style: .continuous)
-                .stroke(isPeer ? UD.accentLine : UD.border, lineWidth: isPeer ? 1.25 : 1)
-        )
-        .position(x: rect.midX, y: rect.midY)
-        .contentShape(Rectangle())
-    }
-
-    private var edgePicker: some View {
-        HStack(spacing: 6) {
-            ForEach(RemoteScreenEdge.allCases, id: \.self) { edge in
-                let active = displayedEdge == edge
-                Button {
-                    selectEdge(edge)
-                } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: edgeSymbol(edge))
-                            .font(.system(size: 10, weight: .medium))
-                        Text(edgeLabel(edge))
-                            .font(.system(size: 11, weight: active ? .semibold : .regular))
-                    }
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 5)
-                    .foregroundStyle(active ? UD.accentInk : UD.text2)
-                    .background(
-                        RoundedRectangle(cornerRadius: 6, style: .continuous)
-                            .fill(active ? UD.accentSoft : Color.primary.opacity(0.04))
-                    )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 6, style: .continuous)
-                            .stroke(active ? UD.accentLine : Color.clear, lineWidth: 1)
-                    )
-                }
-                .buttonStyle(.plain)
-            }
-        }
-    }
-
-    // MARK: - 交互逻辑
-
-    private struct CanvasLayout {
+    struct CanvasLayout {
         let scale: CGFloat
         let localRect: CGRect
         let peerRect: CGRect
         let seamLine: CGRect?
     }
 
-    private func computeCanvasLayout(in size: CGSize) -> CanvasLayout {
+    func computeCanvasLayout(in size: CGSize) -> CanvasLayout {
         let pad: CGFloat = 14
         let availW = max(40, size.width - pad * 2)
         let availH = max(40, size.height - pad * 2)
@@ -322,7 +197,7 @@ struct RemoteScreenBridgeSection: View {
         return CanvasLayout(scale: scale, localRect: localRect, peerRect: peerRect, seamLine: seamLine)
     }
 
-    private func updateArrangement(pointer: CGPoint, layout: CanvasLayout) {
+    func updateArrangement(pointer: CGPoint, layout: CanvasLayout) {
         let dx = pointer.x - layout.localRect.midX
         let dy = pointer.y - layout.localRect.midY
         // 结合本机宽高比判定拖拽落入哪条边（避免 16:10 宽屏误跳上下边）。
@@ -363,17 +238,16 @@ struct RemoteScreenBridgeSection: View {
         return offset.rounded()
     }
 
-    private func centeredOffset(for edge: RemoteScreenEdge) -> Double {
+    func centeredOffset(for edge: RemoteScreenEdge) -> Double {
         let localSpan = Double(edge.isHorizontal ? localScreenSize.height : localScreenSize.width)
         let peerSpan = Double(edge.isHorizontal ? peerScreenSize.height : peerScreenSize.width)
         return ((localSpan - peerSpan) / 2).rounded()
     }
 
-    private func commitDragIfNeeded() {
+    func commitDrag() {
         defer {
             dragEdge = nil
             dragOffset = nil
-            dragGrabDelta = nil
         }
         guard dragEdge != nil || dragOffset != nil else { return }
         var next = config
@@ -382,20 +256,20 @@ struct RemoteScreenBridgeSection: View {
         RemoteScreenBridgeCoordinator.shared.setConfig(next, for: mac)
     }
 
-    private func selectEdge(_ edge: RemoteScreenEdge) {
+    func selectEdge(_ edge: RemoteScreenEdge) {
         var next = config
         next.peerEdge = edge
         next.alignmentOffset = centeredOffset(for: edge)
         RemoteScreenBridgeCoordinator.shared.setConfig(next, for: mac)
     }
 
-    private func centerAlignment() {
+    func centerAlignment() {
         var next = config
         next.alignmentOffset = centeredOffset(for: next.peerEdge)
         RemoteScreenBridgeCoordinator.shared.setConfig(next, for: mac)
     }
 
-    private func edgeLabel(_ edge: RemoteScreenEdge) -> String {
+    func edgeLabel(_ edge: RemoteScreenEdge) -> String {
         switch edge {
         case .left: String(localized: "左侧", comment: "跨屏拖拽：另一台 Mac 位于本机屏幕的左侧")
         case .right: String(localized: "右侧", comment: "跨屏拖拽：另一台 Mac 位于本机屏幕的右侧")
@@ -404,7 +278,7 @@ struct RemoteScreenBridgeSection: View {
         }
     }
 
-    private func edgeSymbol(_ edge: RemoteScreenEdge) -> String {
+    func edgeSymbol(_ edge: RemoteScreenEdge) -> String {
         switch edge {
         case .left: "arrow.left"
         case .right: "arrow.right"
@@ -413,4 +287,80 @@ struct RemoteScreenBridgeSection: View {
         }
     }
 }
-#endif
+
+/// 本机居中，对端可以拖到四边并微调对齐。
+private final class RemoteScreenBridgeCanvas: NSView {
+    private let model: RemoteScreenBridgeArrangement
+    private var observation: UDObservation?
+
+    init(model: RemoteScreenBridgeArrangement) {
+        self.model = model
+        super.init(frame: .zero)
+        observation = UDObservation { [weak self] in
+            _ = (model.displayedEdge, model.displayedOffset, model.peerScreenSize)
+            self?.needsDisplay = true
+        }
+        setAccessibilityElement(true)
+        setAccessibilityRole(.image)
+        setAccessibilityLabel(String(localized: "两块屏幕的摆放"))
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override var isFlipped: Bool { true }
+    override var mouseDownCanMoveWindow: Bool { false }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        needsDisplay = true
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        let start = convert(event.locationInWindow, from: nil), peer = model.computeCanvasLayout(in: bounds.size).peerRect
+        guard peer.contains(start), let window else { return }
+        // 相对卡片中心的偏移：点偏几像素不会让卡片跳一下。
+        let grab = CGPoint(x: start.x - peer.midX, y: start.y - peer.midY)
+        while let next = window.nextEvent(matching: [.leftMouseDragged, .leftMouseUp]), next.type == .leftMouseDragged {
+            let point = convert(next.locationInWindow, from: nil)
+            model.updateArrangement(pointer: CGPoint(x: point.x - grab.x, y: point.y - grab.y), layout: model.computeCanvasLayout(in: bounds.size))
+            displayIfNeeded()
+        }
+        model.commitDrag()
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        func box(_ rect: CGRect, radius: CGFloat, fill: NSColor?, stroke: NSColor) {
+            let path = NSBezierPath(roundedRect: rect.insetBy(dx: 0.5, dy: 0.5), xRadius: radius, yRadius: radius)
+            fill?.setFill()
+            if fill != nil { path.fill() }
+            stroke.setStroke()
+            path.stroke()
+        }
+        let layout = model.computeCanvasLayout(in: bounds.size)
+        box(bounds, radius: 8, fill: nil, stroke: UDNSColor.border)
+        box(layout.localRect, radius: 5, fill: UDNSColor.panel, stroke: UDNSColor.border)
+        text(String(localized: "本机"), model.localScreenSize, in: layout.localRect, color: UDNSColor.text2)
+        box(layout.peerRect, radius: 5, fill: NSColor(UD.accentSoft), stroke: UDNSColor.accentLine)
+        text(model.mac.name, model.peerScreenSize, in: layout.peerRect, color: UDNSColor.text)
+        if let seam = layout.seamLine {
+            UDNSColor.accentInk.setFill()
+            NSBezierPath(roundedRect: seam, xRadius: 1.25, yRadius: 1.25).fill()
+        }
+    }
+
+    /// 名字，放得下时再写分辨率。
+    private func text(_ name: String, _ size: CGSize, in rect: CGRect, color: NSColor) {
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.alignment = .center
+        paragraph.lineBreakMode = .byTruncatingTail
+        let title = NSAttributedString(string: name, attributes: [.font: UDNSFont.font(11, weight: .semibold), .foregroundColor: color, .paragraphStyle: paragraph])
+        let detail = NSAttributedString(string: "\(Int(size.width))×\(Int(size.height))", attributes: [
+            .font: UDNSFont.digits(9), .foregroundColor: UDNSColor.text3, .paragraphStyle: paragraph,
+        ])
+        let showsDetail = rect.height >= 34, titleHeight = title.size().height, detailHeight = showsDetail ? detail.size().height + 1 : 0
+        let top = rect.midY - (titleHeight + detailHeight) / 2
+        title.draw(in: NSRect(x: rect.minX + 4, y: top, width: rect.width - 8, height: titleHeight))
+        if showsDetail { detail.draw(in: NSRect(x: rect.minX + 2, y: top + titleHeight + 1, width: rect.width - 4, height: detailHeight)) }
+    }
+}

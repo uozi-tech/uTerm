@@ -108,10 +108,11 @@ struct ProviderHomeSections: View {
             defer { opening = nil }
             guard await directory.confirmOpening(row.target) else { return nil }
             let rowID = row.id
-            let limits = ProviderViewerStream.screenLimits()
+            let req = ProviderViewerStream.desktopRequest()
             guard let session = await directory.openDesktopSession(
-                rowID: rowID, maxWidth: limits.long, maxHeight: limits.short,
-                maxFrameRate: limits.fps, cursorImages: false,
+                rowID: rowID, maxWidth: req.width, maxHeight: req.height,
+                pointScale: req.pointScale, displayTextScale: req.displayTextScale,
+                maxFrameRate: req.fps, cursorImages: false,
                 adjustOptions: { ProviderViewerStream.adjusted($0, expensive: ProviderNetworkPath.shared.isExpensive) }
             ) else { return nil }
             return MProviderViewerRequest(target: row.target, session: session)

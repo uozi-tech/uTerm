@@ -338,7 +338,7 @@ iPhone（配对的 Mac 的 Code 页）：看项目、会话和派出的任务，
 
 - **设备上跑的是同一套** `AgentdHost` / `AgentdSession` / `AgentdSessionFeed`：远控链路上转的就是 `agentd` 自己的协议。
   `AgentdRemoteLink` 给 `AgentdHost` 一对本机 socket 的一头，另一头在链路上搬。
-- **97 / 98 号消息**（`RemoteAgentLink.swift`，能力 `agent-sessions`）：`open` 开一条线，`send` 交几行，`poll` 等消息（最多挂 10 秒），
+- **98 / 99 号消息**（`RemoteAgentLink.swift`，能力 `agent-sessions-2`）：`open` 开一条线，`send` 交几行，`poll` 等消息（最多挂 10 秒），
   `close`。只有请求和回复：App 与远控进程之间照原样转（`RemoteHostAppRequest.agentRequest`），设备收得慢时 Mac 自然攒着。
 - **流量**（`AgentdRelayCodec.swift`）：同一轮的快照只留最新的，最快 200 毫秒一份，只发和上一份不同的那一段，再压缩。
 - **Mac 这头**（`AgentdRelay`）一台设备一条线、一个 `agentd` 连接。门禁同本机终端（「允许打开本机终端」）。只放行会话用得到的方法和

@@ -26,7 +26,7 @@ struct MTerminalReconnectBanner: View {
         .padding(.vertical, 6)
         // 浮在终端上的提示条（胶囊形、终端字号不随「文字大小」变）：到辅助功能档不再变大，免得盖掉半屏终端。
         .dynamicTypeSize(...M.barTextLimit)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: failure == nil ? 100 : 14, style: .continuous))
+        .mFloatingGlass(in: RoundedRectangle(cornerRadius: failure == nil ? 100 : 14, style: .continuous))
         .padding(.horizontal, 12)
         .padding(.top, 8)
         .allowsHitTesting(false)
@@ -62,7 +62,7 @@ struct MTerminalAttentionBanner: View {
         .padding(.horizontal, 14)
         .padding(.vertical, 2)
         .dynamicTypeSize(...M.barTextLimit)
-        .background(.regularMaterial, in: Capsule())
+        .mFloatingGlass(in: Capsule())
         .padding(.horizontal, 12)
         .padding(.top, 8)
     }
@@ -89,7 +89,7 @@ struct MTerminalDisconnectedBanner: View {
         }
         .padding(.horizontal, 14)
         .dynamicTypeSize(...M.barTextLimit)
-        .background(.regularMaterial, in: Capsule())
+        .mFloatingGlass(in: Capsule())
         .padding(.top, 8)
     }
 }

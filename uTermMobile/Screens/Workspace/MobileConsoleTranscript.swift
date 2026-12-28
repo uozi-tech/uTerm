@@ -105,8 +105,8 @@ struct MobileConsoleTranscript: View {
     }
 }
 
-/// 浮在聊天上的跳转胶囊（顶部「待你处理 ↑」，`ConsolePendingCardsJump`）：白底、细描边、投影，同聊天软件的惯例；
-/// 深色下是抬升一层的面（`M.overlay`）。
+/// 浮在聊天上的跳转胶囊（顶部「待你处理 ↑」，`ConsolePendingCardsJump`）：底见 `mFloatingPill`，
+/// 与会话记录的「有新消息」（`AgentNewMessagesPill`）同款。
 struct ConsoleJumpPill<Label: View>: View {
     let systemImage: String
     let action: () -> Void
@@ -122,12 +122,9 @@ struct ConsoleJumpPill<Label: View>: View {
             .foregroundStyle(M.text)
             .padding(.horizontal, 14)
             .frame(minHeight: 36)
-            .background(M.overlay, in: Capsule())
-            .overlay { Capsule().strokeBorder(M.border) }
-            .shadow(color: .black.opacity(0.12), radius: 10, y: 3)
-            .contentShape(Capsule())
+            .mFloatingPill()
         }
-        .buttonStyle(MPressStyle())
+        .buttonStyle(MGlassPressStyle())
     }
 
     private var icon: some View {

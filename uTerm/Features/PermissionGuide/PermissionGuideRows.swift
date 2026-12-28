@@ -15,111 +15,48 @@ enum PermissionGuideMetrics {
     static let buttonHeight: CGFloat = 26
 }
 
-/// 一组：小标题 + 若干行。
-struct PermissionGuideSection<Content: View>: View {
-    let title: String
-    @ViewBuilder let content: Content
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Text(title)
-                .font(.system(size: 11, weight: .medium))
-                .foregroundStyle(UD.text3)
-                .accessibilityAddTraits(.isHeader)
-                .padding(.top, 16)
-                .padding(.bottom, 2)
-            content
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
-}
-
-/// 一行：名称、可选的一句说明，右侧是开关、按钮或状态。
-struct PermissionGuideRow<Trailing: View>: View {
-    let title: String
-    var hint: String?
-    var nested = false
-    @ViewBuilder let trailing: Trailing
-
-    var body: some View {
-        HStack(alignment: .center, spacing: 12) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title)
-                    .font(.system(size: 13))
-                    .foregroundStyle(UD.text)
-                    .fixedSize(horizontal: false, vertical: true)
-                if let hint {
-                    Text(hint)
-                        .font(.system(size: 11.5))
-                        .foregroundStyle(UD.text3)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            }
-            Spacer(minLength: 8)
-            trailing
-        }
-        .frame(minHeight: PermissionGuideMetrics.buttonHeight)
-        .padding(.leading, nested ? PermissionGuideMetrics.nestedInset : 0)
-        .padding(.vertical, 6)
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel(title)
-    }
-}
-
-/// 行右侧的文字状态。检测中也只写字：本地网络在断网时会一直停在检测中，转圈会让整窗每帧重绘。
-struct PermissionStateLabel: View {
-    let text: String
-    var isGranted = false
-
-    var body: some View {
-        Text(text)
-            .font(.system(size: 12))
-            .foregroundStyle(isGranted ? UD.success : UD.text3)
-            .fixedSize()
-    }
-}
-
-/// 某一行下面就地展开的说明与操作。
-struct PermissionGuideNote<Content: View>: View {
-    enum Tone { case muted, warning }
-    var tone: Tone = .muted
-    @ViewBuilder let content: Content
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) { content }
-            .font(.system(size: 12))
-            .foregroundStyle(UD.text)
-            .fixedSize(horizontal: false, vertical: true)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 12)
-            .padding(.vertical, 10)
-            .background {
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(tone == .warning ? UD.caution.opacity(0.1) : UD.fillFaint)
-            }
-            .padding(.leading, PermissionGuideMetrics.nestedInset)
-            .padding(.bottom, 6)
-    }
-}
-
-/// 步骤里的一条：序号对齐，换行后文字不缩到序号下面。
-struct PermissionGuideStep: View {
-    let number: Int
-    let text: LocalizedStringKey
-
-    init(_ number: Int, _ text: LocalizedStringKey) {
-        self.number = number
-        self.text = text
-    }
-
-    var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 6) {
-            Text(verbatim: "\(number).")
-                .foregroundStyle(UD.text3)
-                .monospacedDigit()
-            Text(text)
+/// 一行：名称、可选的一句说明，右侧是开关、按钮或状态。没有自己名字的控件借这一行的。
+final class PermissionGuideRow: NSView {
+    var hint: String? {
+        didSet {
+            hintLabel.text = hint ?? ""
+            hintLabel.isHidden = hint == nil
         }
     }
+
+    private let hintLabel = UDLabel(style: .note, color: UDNSColor.text3, yieldsWidth: true)
+
+    init(_ title: String, hint: String? = nil, nested: Bool = false, trailing: NSView) {
+        self.hint = hint
+        super.init(frame: .zero)
+        hintLabel.text = hint ?? ""
+        hintLabel.isHidden = hint == nil
+        let text = UDDialogStack.group([UDLabel(title, yieldsWidth: true), hintLabel], spacing: 2)
+        text.setContentHuggingPriority(.init(1), for: .horizontal)
+        let row = UDDialogStack.row([text, trailing], spacing: 12)
+        row.heightAnchor.constraint(greaterThanOrEqualToConstant: PermissionGuideMetrics.buttonHeight).isActive = true
+        fill(with: row, insets: NSEdgeInsets(top: 6, left: nested ? PermissionGuideMetrics.nestedInset : 0, bottom: 6, right: 0))
+        if trailing is NSControl { trailing.setAccessibilityLabel(title) }
+        setAccessibilityElement(false)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+}
+
+/// 某一行下面就地展开的说明与操作。要留意的用淡黄底，普通说明只描细边。
+final class PermissionGuideNote: NSView {
+    init(_ content: [NSView], isWarning: Bool = false) {
+        super.init(frame: .zero)
+        let box = isWarning ? FillView(UDNSColor.caution.withAlphaComponent(0.1)) : BorderedBox(NSView())
+        box.wantsLayer = true
+        box.layer?.cornerRadius = 8
+        box.fill(with: UDDialogStack.group(content, spacing: 8), insets: NSEdgeInsets(top: 10, left: 12, bottom: 10, right: 12))
+        fill(with: box, insets: NSEdgeInsets(top: 0, left: PermissionGuideMetrics.nestedInset, bottom: 6, right: 0))
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
 }
 
 extension PermissionKind {
@@ -225,20 +162,5 @@ private struct TitleBarHeightReader: NSViewRepresentable {
             // 不在 AppKit / SwiftUI 布局过程中改 SwiftUI 状态。
             DispatchQueue.main.async { [onChange] in onChange(height) }
         }
-    }
-}
-
-
-/// 标题栏直接画在画布上：不铺底色、不画分隔线（分区方案 v3.3），和下面的内容卡靠底色差分开。
-struct PermissionGuideTitleBar: View {
-    var body: some View {
-        Text("授权引导")
-            .font(.system(size: 13, weight: .medium))
-            .foregroundStyle(UD.text)
-            // 纯展示，不参与命中测试：否则会截走标题栏空白处的双击（缩放）/ 拖动。
-            .allowsHitTesting(false)
-            .frame(height: 38)
-            .frame(maxWidth: .infinity)
-            .background { WindowDragHandle(fill: WS.canvasNSColor) }
     }
 }

@@ -358,10 +358,20 @@ nonisolated final class RemoteProviderHostBridge: @unchecked Sendable {
             Self.writeHTTP(fd: fd, status: "503 Service Unavailable", body: Data("{\"error\":\"stopped\"}".utf8))
             return
         }
-        let snapshot = await MainActor.run { () -> (macID: String, publicKey: String, tcpPort: Int, env: RemoteDesktopEnvironment)? in
+        let snapshot = await MainActor.run { () -> (macID: String, publicKey: String, tcpPort: Int, activeSessions: Int, env: RemoteDesktopEnvironment)? in
             guard let key = try? server.identity.localIdentity().publicKey.rawRepresentation.base64EncodedString(),
                   let port = server.port else { return nil }
-            return (server.localID.uuidString, key, Int(port), server.desktopEnvironment)
+            let now = Date()
+            let activeSessions = server.connections.values.reduce(into: 0) { count, conn in
+                guard conn.isAuthorized, !conn.isClosed, conn.isProviderSession else { return }
+                // 已开桌面流，或刚完成握手正在走 startDesktop 预解锁等待（15 秒内）的连接均计为活跃会话；
+                // 无桌面流的纯文件/命令空闲连接超过 15 秒后不阻止 90 秒自动回锁。
+                let startingDesktop = conn.authorizedAt.map { now.timeIntervalSince($0) < 15 } ?? false
+                if !conn.desktops.isEmpty || startingDesktop {
+                    count += 1
+                }
+            }
+            return (server.localID.uuidString, key, Int(port), activeSessions, server.desktopEnvironment)
         }
         guard let snapshot else {
             Self.writeHTTP(fd: fd, status: "503 Service Unavailable", body: Data("{\"error\":\"starting\"}".utf8))
@@ -374,6 +384,7 @@ nonisolated final class RemoteProviderHostBridge: @unchecked Sendable {
             "macId": snapshot.macID,
             "publicKey": snapshot.publicKey,
             "tcpPort": snapshot.tcpPort,
+            "activeSessions": snapshot.activeSessions,
             "screenRecording": screenRecording,
             "accessibility": accessibility,
         ]

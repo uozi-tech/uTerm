@@ -234,7 +234,7 @@ final class FilePreviewModel {
         editorFocusRequest = EditorFocusRequest(generation: next, bufferID: bufferID)
     }
 
-    /// SFTPSidebar 文件 tap → 通知 → 调用。`asPreview` = 以预览（临时）tab 打开：
+    /// 文件树里点一个文件 → 通知 → 调用。`asPreview` = 以预览（临时）tab 打开：
     /// 顶替现有预览 tab 而不是新增；永久打开（双击）同一路径会把预览 tab 转正。
     /// `focusEditor` 为 false 时不把键盘焦点交给编辑器（终端里的程序请求预览：用户还在终端里打字）。
     func open(path: String, fileSize: Int64?, mtime: Date?, asPreview: Bool = false,

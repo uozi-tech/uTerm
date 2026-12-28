@@ -162,26 +162,19 @@ enum HeldWindowStacking {
 }
 
 /// 把所在窗口交给 `HeldWindowTracker`。
-struct HeldWindowTrackerBinding: NSViewRepresentable {
-    let tracker: HeldWindowTracker
+final class HeldWindowTrackerProbe: NSView {
+    private let tracker: HeldWindowTracker
 
-    func makeNSView(context: Context) -> ProbeView { ProbeView(tracker: tracker) }
+    init(tracker: HeldWindowTracker) {
+        self.tracker = tracker
+        super.init(frame: .zero)
+    }
 
-    func updateNSView(_ nsView: ProbeView, context: Context) { tracker.attach(nsView.window) }
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
 
-    final class ProbeView: NSView {
-        let tracker: HeldWindowTracker
-
-        init(tracker: HeldWindowTracker) {
-            self.tracker = tracker
-            super.init(frame: .zero)
-        }
-
-        required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
-
-        override func viewDidMoveToWindow() {
-            super.viewDidMoveToWindow()
-            tracker.attach(window)
-        }
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        tracker.attach(window)
     }
 }

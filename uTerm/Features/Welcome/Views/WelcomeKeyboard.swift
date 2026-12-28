@@ -1,5 +1,4 @@
 import AppKit
-import SwiftUI
 
 // MARK: - 主列表键位映射（纯函数，便于单测）
 
@@ -16,13 +15,26 @@ nonisolated enum WelcomeListKey: Equatable, Sendable {
 
 /// 把一次按键（已拆成 keyCode / 字符 / 修饰键 / 是否在文本编辑）映射成主机列表动作。
 ///
-/// 纯函数、无副作用——所有 `event.window === key` / 面板开关等上下文判断留给调用方
-/// （`WelcomeView.handleListKey`），这里只做「键 → 语义」翻译，方便 `WelcomeKeymapTests` 覆盖。
+/// 纯函数、无副作用：命令面板开关、有没有选中等判断留给 `WelcomeModel.handleKey`，这里只做「键 → 语义」翻译。
 nonisolated enum WelcomeKeymap {
     // macOS 虚拟键码（HIToolbox `Events.h`）。
-    private static let upArrow: UInt16 = 126
-    private static let downArrow: UInt16 = 125
+    static let upArrow: UInt16 = 126
+    static let downArrow: UInt16 = 125
+    /// 主键盘与小键盘的回车。
+    static let returnKeys: Set<UInt16> = [36, 76]
     private static let deleteKey: UInt16 = 51   // ⌫ backspace
+
+    /// 回车打开选中的主机：↵ 工作区、⌥↵ 终端、⌘↵ SFTP；「仅 SFTP」的主机 ↵ 就是 SFTP，别的都不接。
+    @MainActor
+    static func openAction(_ modifiers: NSEvent.ModifierFlags, sftpOnly: Bool) -> WelcomeModel.HostAction? {
+        if sftpOnly { return modifiers.isEmpty ? .openSFTP : nil }
+        return switch modifiers {
+        case []: .connect
+        case .option: .openTerminalWindow
+        case .command: .openSFTP
+        default: nil
+        }
+    }
 
     static func listAction(keyCode: UInt16,
                            chars: String,
@@ -69,7 +81,7 @@ nonisolated enum WelcomeNavTarget: Hashable, Sendable {
     case vpns
 }
 
-/// 侧栏 ⌘1…⌘9 / ⌥↑↓ 的条目顺序——必须与 `WelcomeSidebar.body` 渲染顺序逐项对齐，
+/// 侧栏 ⌘1…⌘9 / ⌥↑↓ 的条目顺序——必须与 `WelcomeSidebar` 里各行的顺序逐项对齐，
 /// 否则数字提示与实际跳转会错位。抽成纯函数以便单测锁定顺序。
 nonisolated enum WelcomeSidebarNav {
     static func entries(pinnedCount: Int,
@@ -101,53 +113,30 @@ nonisolated enum WelcomeSidebarNav {
 
 // MARK: - 窗口级 keyDown 监听
 
-/// 给 Welcome 窗口装一个本地 keyDown monitor，把事件交给 `handle` 决定是否消费。
-/// 结构对齐 `WorkspaceCloseShortcutInstaller`：本地监听、handler 即主线程上下文、
-/// 只让本窗口（key window）的事件生效——sheet（编辑表单等）是独立子窗口，天然被排除。
-struct WelcomeKeyboardMonitor: NSViewRepresentable {
-    /// 返回 true 表示已处理并消费该事件（吞掉，不再下发）。
-    let handle: @MainActor (NSEvent) -> Bool
+/// 欢迎窗口的按键先交给 `handle`，返回 true 就不再往下发。不用先点中列表，焦点在搜索框里也管用；
+/// 只看本窗口的事件，弹窗（编辑表单等）是另一扇窗口，天然排除在外。
+final class WelcomeKeyMonitor: NSView {
+    private let handle: @MainActor (NSEvent) -> Bool
+    nonisolated(unsafe) private var monitor: Any?
 
-    func makeNSView(context: Context) -> MonitorView { MonitorView(handle) }
-
-    func updateNSView(_ nsView: MonitorView, context: Context) {
-        nsView.handle = handle
+    init(_ handle: @escaping @MainActor (NSEvent) -> Bool) {
+        self.handle = handle
+        super.init(frame: .zero)
     }
 
-    final class MonitorView: NSView {
-        var handle: @MainActor (NSEvent) -> Bool
-        // 只在主线程读写；让 deinit / viewDidMoveToWindow 都能安全 removeMonitor。
-        private nonisolated(unsafe) var monitor: Any?
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
 
-        init(_ handle: @escaping @MainActor (NSEvent) -> Bool) {
-            self.handle = handle
-            super.init(frame: .zero)
+    deinit { if let monitor { NSEvent.removeMonitor(monitor) } }
+
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if let monitor { NSEvent.removeMonitor(monitor) }
+        monitor = window == nil ? nil : NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            guard let self, let window, event.window === window else { return event }
+            return handle(event) ? nil : event
         }
-        required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
-
-        override func hitTest(_ point: NSPoint) -> NSView? { nil }
-
-        override func viewDidMoveToWindow() {
-            super.viewDidMoveToWindow()
-            if window != nil {
-                guard monitor == nil else { return }
-                monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-                    // handler 即主线程上下文（与 WorkspaceCloseShortcut 同款，直接访问 self / 调 @MainActor handle）。
-                    guard let self, let win = self.window, event.window === win else { return event }
-                    return self.handle(event) ? nil : event
-                }
-            } else {
-                removeMonitor()
-            }
-        }
-
-        private nonisolated func removeMonitor() {
-            if let monitor {
-                NSEvent.removeMonitor(monitor)
-                self.monitor = nil
-            }
-        }
-
-        deinit { removeMonitor() }
     }
 }

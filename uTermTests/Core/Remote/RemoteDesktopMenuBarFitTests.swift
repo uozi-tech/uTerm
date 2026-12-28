@@ -89,14 +89,6 @@ final class RemoteDesktopMenuBarFitTests: XCTestCase {
         XCTAssertEqual(v.source(at: CGPoint(x: Self.duo.width - 5, y: 10)).x, 1)
     }
 
-    /// 指针在菜单栏上不用再缩画面；程序坞那头照旧让开。
-    func test_pointer_on_the_menu_bar_does_not_shrink_the_picture() {
-        let logo = CGPoint(x: 20 / 1280, y: 15 / 900)
-        XCTAssertNotEqual(viewport(menuBar: 0).cornerPeek(for: logo), .zero)
-        XCTAssertEqual(viewport().cornerPeek(for: logo), .zero)
-        XCTAssertNotEqual(viewport().cornerPeek(for: CGPoint(x: 0.01, y: 0.99)), .zero)
-    }
-
     // MARK: 动画与放大
 
     func test_zooming_in_restores_the_bar_and_fitting_narrows_it_again() {

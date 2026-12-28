@@ -2007,7 +2007,7 @@ final class RemoteSingleFlight<Key: Hashable, Value: Sendable> {
 }
 #endif
 
-extension OpenWindowAction {
+extension AppWindowOpener {
     /// 把那台 Mac 上的一个窗口打开成独立的一扇：优先走独立 Dock / ⌘Tab 代理壳，开不起来或关了这个偏好时用 uTerm 自己的窗口。
     ///
     /// - Parameter forcesDockApp: 用户指名要代理壳，不看偏好。

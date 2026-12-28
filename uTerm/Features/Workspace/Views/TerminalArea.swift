@@ -1,14 +1,13 @@
+import AppKit
+import SwiftData
+import SwiftUI
 import UDesignKit
+import UniformTypeIdentifiers
 import UPaneGroups
 import UPaneTree
-import SwiftUI
-import SwiftData
-import UniformTypeIdentifiers
 
-/// 终端区的内容：当前标签的分屏树（`TerminalTabsArea`，一格一个窗格）。标签条另画（`TerminalAreaTabBar`）：
-/// 终端窗口画在标题栏里，工作区窗口画在终端区卡片的顶上。
-///
-/// 分屏树摊平定位、按下即激活的 NSEvent 探针、拖放与投放高亮，全部在组件里（uAppKit `UPaneGroups`）。
+/// 终端区的内容：当前标签的分屏树（`TerminalTabsAreaView`，一格一个窗格）。标签条另画（`TerminalTabBar`）：
+/// 终端窗口画在标题栏里，工作区窗口画在终端区卡片的顶上。这个外壳给测试、画廊用，窗口直接用 `TerminalAreaPage`。
 struct TerminalArea: View {
     /// 新建标签 / 空态按钮默认连的那台：SSH 主机，或 Provider 的目标（编号是 `ProviderHostID`）。
     struct Host: Equatable {
@@ -17,70 +16,16 @@ struct TerminalArea: View {
     }
 
     let workspace: WorkspaceModel
-    /// 工作区窗口是它绑定的那台；终端窗口是活动标签那台。
     let host: Host
-    /// 标签条的「＋」是否能挑**别的**主机开新标签。终端窗口的标签可连不同主机；工作区窗口
-    /// 的 SFTP 侧栏 / 预览 / Agent 都绑在一台服务器上，保持只开同一台。
-    var allowsOtherHosts = false
-
-    init(workspace: WorkspaceModel, host: Host, allowsOtherHosts: Bool = false) {
-        self.workspace = workspace
-        self.host = host
-        self.allowsOtherHosts = allowsOtherHosts
-    }
-
-    init(workspace: WorkspaceModel, server: ServerProfile, allowsOtherHosts: Bool = false) {
-        self.init(workspace: workspace, host: Host(id: server.id, name: server.name), allowsOtherHosts: allowsOtherHosts)
-    }
-
-    @Environment(\.colorScheme) private var appColorScheme
     @Environment(\.modelContext) private var modelContext
-    @Query private var profiles: [ServerProfile]
 
-    private var terminalAreaBG: Color {
-        Color(nsColor: TerminalColorScheme.resolve(dark: appColorScheme == .dark).backgroundColor)
+    init(workspace: WorkspaceModel, server: ServerProfile) {
+        self.workspace = workspace
+        host = Host(id: server.id, name: server.name)
     }
 
     var body: some View {
-        // **服务器配置在区域这一层解析一次、捕获进闭包。** 让每个面板自己在 body 里
-        // 扫 `@Query` 数组，就等于把所有面板挂到那个数组上——开 / 关任意一个标签都
-        // 要付全体重算（设计文档 §3.1）。
-        let profilesByID = Dictionary(profiles.map { ($0.id, $0) },
-                                      uniquingKeysWith: { first, _ in first })
-        let profileCount = profiles.count
-        let background = terminalAreaBG
-        TerminalTabsArea(
-            tabs: workspace.terminalTabs,
-            background: background,
-            content: { tab, _ in
-                paneView(tab.payload, profiles: profilesByID, profileCount: profileCount, background: background)
-                    // 开在终端旁边的文件：组标签条藏着，这一格自己带关闭（`PreviewPaneClose`）。
-                    .environment(\.previewPaneClose, tab.payload.fileBuffer == nil ? nil
-                        : PreviewPaneClose { workspace.requestCloseTerminalTab(tab.id) })
-            },
-            onRequestClose: { tab in
-                // 组件只发「请求关闭」，真关由 app 做：前台还有程序在跑时先确认。会话的释放走模型的 `onPaneRemoved`。
-                workspace.requestCloseTerminalTab(tab.id)
-            },
-            // 预览标签拖进终端区的某一格 —— 组件不认识的载荷转给 app。
-            foreignDropTypes: [.utermFileBufferID],
-            onForeignDrop: { providers, groupID, zone in
-                workspace.dropForeignPayload(providers, ontoGroup: groupID, zone: zone)
-            },
-            placeholder: { emptyState })
-        // 区域空掉时，新会话连本窗口绑定的这台服务器。
-        .task(id: host) { workspace.bindDefaultServer(id: host.id, title: host.name) }
-    }
-
-    private func paneView(_ pane: PaneModel, profiles: [UUID: ServerProfile], profileCount: Int,
-                          background: Color) -> some View {
-        PaneView(pane: pane,
-                 profile: profiles[pane.serverProfileID],
-                 profileCount: profileCount,
-                 background: background,
-                 onLoadMarkdownImage: { source, buffer in
-                     try await workspace.filePreviewModel.loadMarkdownImage(source: source, referencedBy: buffer)
-                 })
+        AppKitHost { TerminalAreaPage(workspace: workspace, host: { host }, context: TerminalPaneContext(context: modelContext, profiles: ModelQuery(modelContext))) }
     }
 
     /// 一枚 chip 怎么画。**在每个 chip 自己的 body 里求值**（组件保证），所以
@@ -124,150 +69,114 @@ struct TerminalArea: View {
 
     /// 见 `TerminalTitle.clippedForTab`（两端共用）。
     static func clippedTabTitle(_ title: String) -> String { TerminalTitle.clippedForTab(title) }
+}
 
-    /// 终端区的空态（一个标签都没有）。
-    ///
-    /// 空间不够时逐级退化（图标 → 文案），按钮留到最后；`minHeight: 0` 让它肯被压扁，
-    /// 否则组外壳装不下会整体居中溢出、把标签条顶出终端区上沿（同 `EmptyBody`）。
-    private var emptyState: some View {
-        ViewThatFits(in: .vertical) {
-            emptyStateStack(showsIcon: true, showsText: true)
-            emptyStateStack(showsIcon: false, showsText: true)
-            emptyStateStack(showsIcon: false, showsText: false)
-            Color.clear.frame(height: 0)
-        }
-        .frame(maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
-        .clipped()
-        .background(terminalAreaBG)
+final class TerminalAreaPage: SettingsSectionView {
+    private let workspace: WorkspaceModel
+    private let context: TerminalPaneContext
+
+    /// - Parameter host: 工作区窗口是它绑定的那台；终端窗口是活动标签那台。
+    init(workspace: WorkspaceModel, host: @escaping () -> TerminalArea.Host?, context: TerminalPaneContext) {
+        self.workspace = workspace
+        self.context = context
+        super.init()
+        fill(with: TerminalTabsAreaView(tabs: workspace.terminalTabs, content: { [weak self] tab, gate in self?.content(tab, gate) ?? NSView() },
+                                        // 组件只发「请求关闭」，真关由 app 做：前台还有程序在跑时先确认。会话的释放走模型的 `onPaneRemoved`。
+                                        onRequestClose: { workspace.requestCloseTerminalTab($0.id) },
+                                        // 预览标签拖进终端区的某一格 —— 组件不认识的载荷转给 app。
+                                        foreignDropTypes: [.utermFileBufferID], onForeignDrop: { workspace.dropForeignPayload($0, ontoGroup: $1, zone: $2) }, placeholder: { Self.emptyState { if let host = host() { workspace.openServer(profileID: host.id, title: host.name) } } }))
+        // 区域空掉时，新会话连本窗口绑定的这台服务器。
+        observe(distinct: host, apply: { if let host = $0 { workspace.bindDefaultServer(id: host.id, title: host.name) } })
     }
 
-    private func emptyStateStack(showsIcon: Bool, showsText: Bool) -> some View {
-        VStack(spacing: 8) {
-            if showsIcon {
-                Image(systemName: "terminal")
-                    .font(.system(size: 28, weight: .light))
-                    .foregroundStyle(UD.text3)
-            }
-            if showsText {
-                Text("没有打开的终端标签页")
-                    .font(.callout)
-                    .foregroundStyle(UD.text2)
-            }
-            UDButton(title: String(localized: "新建终端标签页"), systemImage: "plus") {
-                workspace.openServer(profileID: host.id, title: host.name)
-            }
+    private func content(_ tab: TerminalTab, _ gate: ActivePaneGate) -> NSView {
+        let pane = tab.payload, id = tab.id
+        if let buffer = pane.fileBuffer { return FilePane.view(buffer, files: workspace.filePreviewModel) { [workspace] in workspace.requestCloseTerminalTab(id) } }
+        return TerminalPanePage(pane: pane, gate: gate, context: context)
+    }
+
+    /// 一个标签都没有。高度不够时先不画图标，再不够连文字也不画，按钮留到最后。
+    private static func emptyState(_ open: @escaping () -> Void) -> NSView {
+        TerminalBackgroundView(EmptyTerminalArea(button: UDButtonView(String(localized: "新建终端标签页"), systemImage: "plus", onPress: open)))
+    }
+
+    private final class EmptyTerminalArea: NSView {
+        private let icon = UDSymbolView("terminal", size: 28, weight: .light, color: UDNSColor.text3)
+        private let label = UDLabel(String(localized: "没有打开的终端标签页"), color: UDNSColor.text2, lines: 1)
+
+        init(button: NSView) {
+            super.init(frame: .zero)
+            clipsToBounds = true
+            let stack = NSStackView(views: [icon, label, button])
+            stack.orientation = .vertical
+            stack.spacing = 8
+            stack.translatesAutoresizingMaskIntoConstraints = false
+            addSubview(stack)
+            NSLayoutConstraint.activate([stack.centerXAnchor.constraint(equalTo: centerXAnchor), stack.centerYAnchor.constraint(equalTo: centerYAnchor)])
+        }
+
+        @available(*, unavailable)
+        required init?(coder: NSCoder) { fatalError() }
+
+        override func layout() {
+            icon.isHidden = bounds.height < 120
+            label.isHidden = bounds.height < 70
+            super.layout()
         }
     }
 }
 
-/// 工作区窗口终端区卡片顶上的标签条：每个标签取它活动窗格的样子；后面是「＋」（点一下开同一台主机，按住出「打开 Code」），
-/// 右端是分屏按钮。终端窗口的标签条在标题栏里，见 `TerminalWindowTitleBar`。
-struct TerminalAreaTabBar: View {
-    let windowID: UUID
-    let workspace: WorkspaceModel
-    /// 新建标签连的主机：工作区窗口绑定的那台（侧栏 / 预览 / Agent 都绑在它上面）。
-    let server: ServerProfile
+/// 标签条后面那个「＋」。
+@MainActor
+enum NewTabButton {
+    /// 点一下出菜单。
+    static func menu(help: String, _ items: @escaping () -> NSMenu) -> NSView {
+        let button = make(help)
+        button.onPress = { [weak button] in if let button { items().popUp(positioning: nil, at: NSPoint(x: 0, y: button.bounds.height + 4), in: button) } }
+        return button
+    }
 
-    @Query private var profiles: [ServerProfile]
-
-    var body: some View {
-        let profilesByID = Dictionary(profiles.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        TerminalWindowTabBar(
-            placement: .card,
-            windowID: windowID,
-            strip: workspace.terminalTabs.strip,
-            descriptor: { id in
-                workspace.terminalTabs.stripDescriptor(id) { TerminalArea.descriptor(for: $0, profiles: profilesByID) }
-                    ?? UPaneTabDescriptor(title: "")
-            },
-            onRequestCloseTab: { workspace.requestCloseWindowTab($0) },
-            newTab: {
-                WSIconButton(systemName: "plus", help: String(localized: "新建终端标签页（⌘T）")) {
-                    workspace.openServer(profileID: server.id, title: server.name)
-                }
-            },
-            trailing: {
-                WSIconButton(systemName: "rectangle.split.2x1", help: String(localized: "向右分屏")) {
-                    workspace.splitActivePane(direction: .horizontal)
-                }
-            },
-            tabMenu: { tabID in
-                SSHTerminalTabMenu(workspace: workspace, windowTabID: tabID, profiles: profilesByID)
-            })
+    static func make(_ help: String, onPress: (() -> Void)? = nil) -> UDIconButtonView {
+        let button = UDIconButtonView(systemImage: "plus", side: 26, accessibilityName: String(localized: "新建终端标签页"), onPress: onPress)
+        button.toolTip = help
+        return button
     }
 }
 
-/// SSH 标签的右键菜单：拷贝标题、关闭标签页。
-struct SSHTerminalTabMenu: View {
-    let workspace: WorkspaceModel
-    let windowTabID: UUID
-    let profiles: [UUID: ServerProfile]
-    var onMoveToNewWindow: (() -> Void)? = nil
-
-    var body: some View {
-        if let tab = workspace.terminalTabs.tab(windowTabID)?.groups.activeTab {
-            TerminalTabContextMenu(
-                title: TerminalArea.copyableTitle(for: tab, profiles: profiles),
-                onMoveToNewWindow: onMoveToNewWindow,
-                onClose: { workspace.requestCloseWindowTab(windowTabID) })
-        }
-    }
-}
-
-extension View {
-    /// 标签条后面那个「＋」菜单的外观（终端窗口、工作区终端区、本机终端共用）。
-    func terminalNewTabMenuStyle(help: LocalizedStringKey) -> some View {
-        menuStyle(.borderlessButton)
-            .menuIndicator(.hidden)
-            .frame(width: 26, height: 26)
-            .contentShape(Rectangle())
-            .iconButtonHover(cornerRadius: 6)
-            .help(help)
-            .accessibilityLabel(Text("新建终端标签页"))
-    }
-}
-
-/// 终端标签的右键菜单，SSH 终端窗口与本机终端窗口共用。
-///
-/// 在 chip 自己的 body 里求值（组件保证），读到的标题跟着那一枚 chip 一起更新。
-struct TerminalTabContextMenu: View {
-    let title: String
-    /// shell 当前所在的目录；不知道（SSH 会话）时不出这一项。
-    var directory: String? = nil
-    /// 在 Tolo 里打开这个目录（本机终端）；nil = 不出这一项。
-    var onOpenTolo: (() -> Void)? = nil
-    /// 把标签拖出成新窗口；nil = 不出这一项（窗口里只有这一个标签）。
-    var onMoveToNewWindow: (() -> Void)? = nil
-    let onClose: () -> Void
-
-    var body: some View {
-        Button { Self.copy(title) } label: {
-            Label("拷贝标题", systemImage: "doc.on.clipboard")
-        }
-        if let directory {
-            Button { Self.copy(directory) } label: {
-                Label("拷贝当前目录", systemImage: "folder")
-            }
-        }
-        if let onOpenTolo {
-            Divider()
-            Button(action: onOpenTolo) {
-                Label("在 Tolo 中打开", systemImage: ToloEntry.icon)
-            }
-        }
-        Divider()
-        if let onMoveToNewWindow {
-            Button(action: onMoveToNewWindow) {
-                Label("移到新窗口", systemImage: "macwindow.badge.plus")
-            }
-        }
-        Button(action: onClose) {
-            Label("关闭标签页", systemImage: "xmark")
-        }
+/// 终端标签的右键菜单，SSH、本机、配对的 Mac 的标签共用。
+@MainActor
+enum TerminalTabMenu {
+    /// - Parameters:
+    ///   - directory: shell 当前所在的目录；不知道（SSH 会话）时不出这一项。
+    ///   - onOpenTolo: 在 Tolo 里打开这个目录（本机终端）；nil = 不出这一项。
+    ///   - onMoveToNewWindow: 把标签拖出成新窗口；nil = 不出这一项（窗口里只有这一个标签）。
+    static func make(title: String, directory: String? = nil, onOpenTolo: (() -> Void)? = nil, onMoveToNewWindow: (() -> Void)? = nil, onClose: @escaping () -> Void) -> NSMenu {
+        let menu = NSMenu()
+        menu.addItem(.run(String(localized: "拷贝标题"), symbol: "doc.on.clipboard") { Pasteboard.copy(title) })
+        if let directory { menu.addItem(.run(String(localized: "拷贝当前目录"), symbol: "folder") { Pasteboard.copy(directory) }) }
+        if let onOpenTolo { menu.items += [.separator(), .run(String(localized: "在 Tolo 中打开"), symbol: ToloEntry.icon) { onOpenTolo() }] }
+        menu.addItem(.separator())
+        if let onMoveToNewWindow { menu.addItem(.run(String(localized: "移到新窗口"), symbol: "macwindow.badge.plus") { onMoveToNewWindow() }) }
+        menu.addItem(.run(String(localized: "关闭标签页"), symbol: "xmark") { onClose() })
+        return menu
     }
 
-    private static func copy(_ text: String) {
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(text, forType: .string)
+    static func ssh(_ workspace: WorkspaceModel, _ tabID: UUID, profiles: [UUID: ServerProfile], onMoveToNewWindow: (() -> Void)? = nil) -> NSMenu? {
+        guard let tab = workspace.terminalTabs.tab(tabID)?.groups.activeTab else { return nil }
+        return make(title: TerminalArea.copyableTitle(for: tab, profiles: profiles), onMoveToNewWindow: onMoveToNewWindow) { workspace.requestCloseWindowTab(tabID) }
+    }
+
+    static func local(_ model: LocalShellWindowModel, _ tabID: UUID, onMoveToNewWindow: (() -> Void)? = nil) -> NSMenu? {
+        guard let pane = model.tabs.tab(tabID)?.groups.activeTab?.payload else { return nil }
+        return make(title: pane.isTerminal ? pane.session.shellTitle ?? pane.defaultTitle : pane.defaultTitle, directory: pane.isTerminal ? pane.workingDirectory : nil,
+                    onOpenTolo: pane.isTerminal && ToloEntry.isOffered ? { ToloEntry.open(directory: LocalShellWindowModel.projectDirectory(pane)) } : nil,
+                    onMoveToNewWindow: onMoveToNewWindow) { model.requestCloseTab(tabID) }
+    }
+
+    /// 关闭只断开，那台 Mac 上照常运行。这台 Mac 的标签整台一起搬，所以「移到新窗口」只在它只有这一个标签时给。
+    static func remote(_ model: RemoteMacWindowModel, macID: String, _ tabID: UUID, onMoveToNewWindow: (() -> Void)? = nil) -> NSMenu? {
+        guard let pane = model.tabs.tab(tabID)?.groups.activeTab?.payload else { return nil }
+        return make(title: pane.isStatus ? model.client.macName : pane.title(in: model.client.sessions),
+                    onMoveToNewWindow: model.tabs.tabs.count == 1 ? onMoveToNewWindow : nil) { model.closeTab(tabID) }
     }
 }

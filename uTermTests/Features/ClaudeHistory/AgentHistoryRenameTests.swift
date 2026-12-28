@@ -195,43 +195,4 @@ final class AgentHistoryRenameTests: XCTestCase {
         XCTAssertEqual(AgentHistoryText.sessionTitle(a, metadata: history.metadata[a.path]), "旧名字")
     }
 
-
-    /// 行上真的换成了输入框：里面是原来的名字、已经拿到焦点（右键之后直接打字），回车写回、行上换成新名字。
-    func testRowTurnsIntoAFocusedFieldInPlace() async throws {
-        let source = AgentHistoryFakeSource(tool: .claude, sessions: [session("a", title: "旧名字", ago: 60)])
-        let history = await start(source)
-        let a = try XCTUnwrap(history.visibleFiles.first)
-        let renaming = AgentHistoryRenaming()
-        let host = NSHostingView(rootView: AgentHistorySessionRow(history: history, file: a, metadata: history.metadata[a.path],
-                                                                  isSelected: false, renaming: renaming)
-            .frame(width: 300))
-        host.frame = NSRect(x: 0, y: 0, width: 300, height: 40)
-        let window = ProbeWindow.make(contentRect: host.frame, contentView: host, key: true, placement: .transparentOnScreen)
-        defer {
-            window.contentView = NSView()
-            window.orderOut(nil)
-        }
-        func field() -> NSTextField? {
-            var stack: [NSView] = [host]
-            while let view = stack.popLast() {
-                if let field = view as? NSTextField, field.isEditable { return field }
-                stack += view.subviews
-            }
-            return nil
-        }
-        XCTAssertNil(field(), "平常是名字，不是输入框")
-
-        renaming.start(a)
-        var editable: NSTextField?
-        for _ in 0..<100 {
-            host.layoutSubtreeIfNeeded()
-            editable = field()
-            if let editable, window.firstResponder === editable.currentEditor() { break }
-            try await Task.sleep(for: .milliseconds(10))
-        }
-        let input = try XCTUnwrap(editable, "换成了输入框")
-        XCTAssertEqual(input.stringValue, "旧名字")
-        XCTAssertTrue(window.firstResponder === input.currentEditor(), "已经拿到焦点，直接打字就是改名")
-    }
-
 }

@@ -1,92 +1,40 @@
-import UDesignKit
+import AppKit
 import SwiftUI
+import UDesignKit
 
-/// 递归删除进度条。删目录期间挂在文件列表上方（工作区侧栏 / 独立 SFTP 窗口共用）。
-///
-/// 枚举阶段总数未知 → 不定态条 + 「已找到 N 项」；删除阶段 → 确定态条 + 「M / N」。
-/// 右侧 ✕ 请求中止（已删掉的部分不回滚，SFTP 没有事务）。
-struct SFTPDeletionBar: View {
-    let progress: FileBrowserModel.DeletionProgress
-    let onCancel: () -> Void
+/// 删目录时挂在文件列表上面的进度：先数有多少项（总数未知），再逐项删；✕ 中止，已经删掉的不回滚。
+final class SFTPDeletionBar: NSView {
+    private let title = UDLabel(style: .note, color: UDNSColor.text2, lines: 1, truncation: .byTruncatingMiddle, yieldsWidth: true)
+    private let detail = UDLabel(style: .metric, color: UDNSColor.text3, lines: 1)
+    private let counting = UDIndeterminateBarView(height: 4)
+    private let progress = UDLinearBarView(height: 4)
+    private let cancel: UDIconButtonView
 
-    private var title: String {
-        if progress.isCancelling { return String(localized: "正在取消删除「\(RemoteName.isolated(progress.name))」…") }
-        return progress.phase == .counting
-            ? String(localized: "正在统计「\(RemoteName.isolated(progress.name))」…")
-            : String(localized: "正在删除「\(RemoteName.isolated(progress.name))」")
+    init(onCancel: @escaping () -> Void) {
+        cancel = UDIconButtonView(systemImage: "xmark", side: 20, accessibilityName: String(localized: "取消删除"), onPress: onCancel)
+        cancel.toolTip = String(localized: "取消删除")
+        super.init(frame: .zero)
+        let line = UDDialogStack.row([UDSymbolView("trash", size: 11, weight: .medium, color: UDNSColor.text3), title, detail, cancel], spacing: 6)
+        let content = NSView()
+        content.fill(with: UDDialogStack.group([line, counting, progress], spacing: 5), insets: NSEdgeInsets(top: 6, left: 10, bottom: 6, right: 6))
+        fill(with: UDDialogStack.group([content, FillView.hairline()], spacing: 0))
+        show(nil)
     }
 
-    private var detail: String {
-        switch progress.phase {
-        case .counting:
-            return String(localized: "已找到 \(UFormat.count(progress.count)) 项")
-        case .deleting:
-            let total = progress.total ?? progress.count
-            return "\(UFormat.count(progress.count)) / \(UFormat.count(total))"
-        }
-    }
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
 
-    var body: some View {
-        VStack(spacing: 5) {
-            HStack(spacing: 6) {
-                Image(systemName: "trash")
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(UD.text3)
-                Text(title)
-                    .font(.system(size: 11.5))
-                    .foregroundStyle(UD.text2)
-                    .lineLimit(1).truncationMode(.middle)
-                Spacer(minLength: 6)
-                Text(detail)
-                    .font(UD.mono(10.5))
-                    .foregroundStyle(UD.text3)
-                    .lineLimit(1)
-                    .layoutPriority(1)
-                UDIconButton(systemImage: "xmark", size: 20, action: onCancel)
-                    .disabled(progress.isCancelling)
-                    .help("取消删除")
-                    .accessibilityLabel("取消删除")
-            }
-            bar
-        }
-        .padding(.leading, 10)
-        .padding(.trailing, 6)
-        .padding(.vertical, 6)
-        .background(UD.panel)
-        .overlay(alignment: .bottom) {
-            Rectangle().fill(UD.border).frame(height: 1)
-        }
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel(title)
-        .accessibilityValue(detail)
+    func show(_ deletion: FileBrowserModel.DeletionProgress?) {
+        isHidden = deletion == nil
+        guard let deletion else { return }
+        let name = RemoteName.isolated(deletion.name), isCounting = deletion.phase == .counting
+        title.text = deletion.isCancelling ? String(localized: "正在取消删除「\(name)」…")
+            : isCounting ? String(localized: "正在统计「\(name)」…") : String(localized: "正在删除「\(name)」")
+        detail.text = isCounting ? String(localized: "已找到 \(UFormat.count(deletion.count)) 项")
+                                 : "\(UFormat.count(deletion.count)) / \(UFormat.count(deletion.total ?? deletion.count))"
+        counting.isHidden = !isCounting
+        progress.isHidden = isCounting
+        progress.progress = deletion.fraction
+        cancel.isEnabled = !deletion.isCancelling
     }
-
-    /// 统计阶段没有总数可言 → 不定态；删除阶段用确定态填充比例。
-    @ViewBuilder
-    private var bar: some View {
-        if progress.phase == .counting {
-            UDIndeterminateBar(height: 4)
-        } else {
-            UDLinearBar(progress: progress.fraction, height: 4)
-        }
-    }
-}
-
-#Preview("SFTPDeletionBar") {
-    VStack(spacing: 0) {
-        SFTPDeletionBar(
-            progress: .init(name: "node_modules", phase: .counting,
-                            count: 1_204, total: nil, isCancelling: false),
-            onCancel: {})
-        SFTPDeletionBar(
-            progress: .init(name: "node_modules", phase: .deleting,
-                            count: 3_180, total: 8_532, isCancelling: false),
-            onCancel: {})
-        SFTPDeletionBar(
-            progress: .init(name: "node_modules", phase: .deleting,
-                            count: 3_180, total: 8_532, isCancelling: true),
-            onCancel: {})
-    }
-    .frame(width: 320)
-    .background(UD.bg)
 }

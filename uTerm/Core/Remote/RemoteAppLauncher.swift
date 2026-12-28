@@ -1,6 +1,5 @@
 import Foundation
 import Observation
-import SwiftUI
 #if canImport(UIKit)
 import UIKit
 #elseif canImport(AppKit)
@@ -20,7 +19,7 @@ final class RemoteAppLauncher {
     @ObservationIgnored private var iconTask: Task<Void, Never>?
 
     private(set) var results: [RemoteDesktopApp] = []
-    private(set) var icons: [String: Image] = [:]
+    private(set) var icons: [String: RemotePlatformImage] = [:]
     private(set) var isLoading = false
     /// 列不出来、打不开的原因。
     private(set) var note: String?
@@ -104,20 +103,14 @@ final class RemoteAppLauncher {
                 wantedIcons = []
                 return
             }
-            for (id, png) in data { icons[id] = Image(remoteImage: png) }
+            for (id, png) in data { icons[id] = RemotePlatformImage(data: png) }
         }
     }
 }
 
-extension Image {
-    /// 那台 Mac 送来的图标（PNG）、缩略图（JPEG）；解不开返回 nil。
-    init?(remoteImage data: Data) {
-        #if canImport(UIKit)
-        guard let image = UIImage(data: data) else { return nil }
-        self.init(uiImage: image)
-        #elseif canImport(AppKit)
-        guard let image = NSImage(data: data) else { return nil }
-        self.init(nsImage: image)
-        #endif
-    }
-}
+/// 那台 Mac 送来的图标（PNG）、缩略图（JPEG）解出来的图。
+#if canImport(UIKit)
+typealias RemotePlatformImage = UIImage
+#elseif canImport(AppKit)
+typealias RemotePlatformImage = NSImage
+#endif

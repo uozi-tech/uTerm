@@ -130,7 +130,8 @@ final class GhosttyDisplayLinkTests: XCTestCase {
         XCTAssertGreaterThan(tab.view.uTermDisplayReports.count, count, "重建的 surface 没有把显示器报给引擎")
 
         // 视图离开窗口后不再理会屏幕通知。
-        GhosttyHostView.dismantleNSView(tab.container, coordinator: ())
+        tab.container.detachSurface()
+        tab.container.removeFromSuperview()
         let detached = tab.view.uTermDisplayReports.count
         workspace.post(name: NSWorkspace.screensDidWakeNotification, object: nil)
         XCTAssertEqual(tab.view.uTermDisplayReports.count, detached, "不在窗口里的视图不该再报")

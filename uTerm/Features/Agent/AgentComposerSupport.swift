@@ -280,6 +280,7 @@ extension AgentSafety {
     nonisolated static let byAutonomy: [AgentSafety] = [.confirm, .readAuto, .auto]
 }
 
+#if os(iOS)
 // MARK: - ⌘↵
 
 extension View {
@@ -296,3 +297,4 @@ extension View {
         }
     }
 }
+#endif

@@ -54,7 +54,7 @@ final class WorkspaceTerminalTitleTests: XCTestCase {
         XCTAssertEqual(registry.snapshots().first?.title, "生产 web")
     }
 
-    /// 切前台标签也顺手同步一次（`TerminalRegistryBinding` 的 `onChange` 走这条）。
+    /// 切前台标签也顺手同步一次（`WorkspaceWindowPage` 的观察 走这条）。
     func testSyncFocusedTerminalSessionAlsoSyncsTitles() {
         let registry = TerminalSessionRegistry()
         let workspace = makeWorkspace(registry)

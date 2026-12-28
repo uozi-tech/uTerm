@@ -1,88 +1,97 @@
-import SwiftUI
+import AppKit
 import UDesignKit
 
 /// 一台 SSH 主机在 Tolo 里的状态和能做的事。主机详情里、设置里是同一个。
-struct ToloHostControl: View {
-    let server: UUID
-    let name: String
-    var hosts: ToloSSHHosts = .shared
-    var title = "Tolo"
-    @State private var asking: Question?
-    @State private var failure: String?
-    @State private var isRemoving = false
+final class ToloHostControl: SettingsSectionView {
+    @MainActor @Observable
+    fileprivate final class State {
+        var failure: String?
+        var isWorking = false
+    }
 
-    private enum Question { case remove, update }
+    private let server: UUID
+    private let name: String
+    private let hosts: ToloSSHHosts
+    private let state = State()
 
     private var host: ToloSSHHost? { hosts.host(server) }
-    private var phase: ToloSSHHost.Phase { host?.phase ?? .idle }
 
-    var body: some View {
-        HStack(spacing: 8) {
-            Circle().fill(tint).frame(width: 7, height: 7)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(verbatim: title).font(.system(size: 12.5, weight: .medium)).foregroundStyle(UD.text)
-                Text(failure ?? phase.summary(isUpdateWaiting: host?.isUpdateWaiting == true))
-                    .font(.system(size: 11.5)).foregroundStyle(failure == nil && !phase.isProblem ? UD.text3 : UD.danger)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .textSelection(.enabled)
-            }
-            Spacer(minLength: 4)
-            if isRemoving { UDIndeterminateBar().frame(width: 40) } else { actions }
-        }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 9)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .overlay { RoundedRectangle(cornerRadius: 9).strokeBorder(UD.border, lineWidth: 1) }
-        .confirmationDialog(asking == .update ? String(localized: "更新「\(name)」上的 Tolo 连接器？") : String(localized: "从「\(name)」上移除 Tolo？"),
-                            isPresented: Binding { asking != nil } set: { if !$0 { asking = nil } }, presenting: asking) { question in
-            switch question {
-            case .update: Button(String(localized: "更新")) { run { try await host?.updateNow() } }
-            case .remove:
-                Button(String(localized: "移除"), role: .destructive) { run { try await hosts.remove(server, revokeOnly: false) } }
-                Button(String(localized: "只在这台 Mac 上撤销"), role: .destructive) { run { try await hosts.remove(server, revokeOnly: true) } }
-            }
-            Button(String(localized: "取消"), role: .cancel) {}
-        } message: { question in
-            Text(question == .update
-                ? String(localized: "这台主机上正在进行的会话会中断。")
-                : String(localized: "会停止连接器，删除主机上的 ~/.tolo-connect，并让它的登记和令牌失效。正在进行的会话会中断；项目文件和 Claude 的记录不会删除。\n\n主机连不上时，可以只在这台 Mac 上撤销：主机上的文件会留下，但再也连不上。"))
+    init(server: UUID, name: String, hosts: ToloSSHHosts = .shared, title: String = "Tolo") {
+        self.server = server
+        self.name = name
+        self.hosts = hosts
+        super.init()
+        let dot = UDStatusDotView(color: UDNSColor.text4, diameter: 7), status = UDLabel(style: .note, yieldsWidth: true), bar = UDIndeterminateBarView().pinned(width: 40)
+        status.isSelectable = true
+        let more = UDMoreButtonView(help: String(localized: "更多")) { [weak self] in self?.menuItems ?? [] }
+        let text = UDDialogStack.group([UDLabel(title, style: UDTextStyle(size: 12.5, line: 17, weight: .medium), yieldsWidth: true), status], spacing: 2)
+        fill(with: BorderedBox(UDDialogStack.row([dot, text, bar, more], spacing: 8), insets: NSEdgeInsets(top: 9, left: 12, bottom: 9, right: 8), radius: 9))
+        observe { [weak self] in
+            guard let self else { return }
+            let phase = host?.phase ?? .idle
+            dot.color = Self.tint(phase)
+            status.text = state.failure ?? phase.summary(isUpdateWaiting: host?.isUpdateWaiting == true)
+            status.color = state.failure == nil && !phase.isProblem ? UDNSColor.text3 : UDNSColor.danger
+            bar.isHidden = !state.isWorking
+            more.isHidden = state.isWorking
         }
     }
 
-    private var actions: some View {
-        Menu {
-            if phase == .connected { Button(String(localized: "打开 Tolo")) { ToloHost.openWindow?() } }
-            if host?.isUpdateWaiting == true { Button(String(localized: "更新")) { asking = .update } }
-            if host?.isActive == true {
-                Button(String(localized: "断开")) { run { await hosts.disconnect(server) } }
-            } else {
-                Button(String(localized: "重新连接")) { failure = nil; hosts.use(server) }
-            }
-            Divider()
-            Button(String(localized: "移除…")) { asking = .remove }
-        } label: { Image(systemName: "ellipsis").font(.system(size: 12, weight: .medium)).foregroundStyle(UD.text2) }
-            .menuStyle(.button)
-            .buttonStyle(.udPlain)
-            .menuIndicator(.hidden)
-            .fixedSize()
-            .accessibilityLabel(String(localized: "更多"))
+    private var menuItems: [UDMenuItem] {
+        var items: [UDMenuItem] = []
+        if host?.phase == .connected { items.append(UDMenuItem(label: String(localized: "打开 Tolo"), systemImage: ToloEntry.icon) { ToloHost.openWindow?() }) }
+        if host?.isUpdateWaiting == true {
+            items.append(UDMenuItem(label: String(localized: "更新"), systemImage: "arrow.down.circle") { [weak self] in self?.askToUpdate() })
+        }
+        if host?.isActive == true {
+            items.append(UDMenuItem(label: String(localized: "断开"), systemImage: "bolt.horizontal.circle") { [weak self, hosts, server] in self?.run { await hosts.disconnect(server) } })
+        } else {
+            items.append(UDMenuItem(label: String(localized: "重新连接"), systemImage: "arrow.clockwise") { [state, hosts, server] in
+                state.failure = nil
+                hosts.use(server)
+            })
+        }
+        items.append(UDMenuItem(label: String(localized: "移除…"), systemImage: "trash", danger: true) { [weak self] in self?.askToRemove() })
+        return items
     }
 
-    private var tint: Color {
+    private func askToUpdate() {
+        confirm(String(localized: "更新「\(name)」上的 Tolo 连接器？"), String(localized: "这台主机上正在进行的会话会中断。"), action: String(localized: "更新")) { [weak self] in
+            self?.run { [host = self?.host] in try await host?.updateNow() }
+        }
+    }
+
+    private func askToRemove() {
+        let alert = NSAlert()
+        alert.messageText = String(localized: "从「\(name)」上移除 Tolo？")
+        alert.informativeText = String(localized: "会停止连接器，删除主机上的 ~/.tolo-connect，并让它的登记和令牌失效。正在进行的会话会中断；项目文件和 Claude 的记录不会删除。\n\n主机连不上时，可以只在这台 Mac 上撤销：主机上的文件会留下，但再也连不上。")
+        for title in [String(localized: "移除"), String(localized: "只在这台 Mac 上撤销")] {
+            let button = alert.addButton(withTitle: title)
+            button.hasDestructiveAction = true
+            button.keyEquivalent = ""
+        }
+        alert.addButton(withTitle: String(localized: "取消")).keyEquivalent = "\r"
+        present(alert) { [weak self, hosts, server] response in
+            guard response != .alertThirdButtonReturn else { return }
+            self?.run { try await hosts.remove(server, revokeOnly: response == .alertSecondButtonReturn) }
+        }
+    }
+
+    private static func tint(_ phase: ToloSSHHost.Phase) -> NSColor {
         switch phase {
-        case .connected: UD.success
-        case .checking, .installing, .connecting, .reconnecting: UD.warning
-        case .idle: UD.text4
-        case .declined, .unsupported, .failed: UD.danger
+        case .connected: UDNSColor.success
+        case .checking, .installing, .connecting, .reconnecting: UDNSColor.warning
+        case .idle: UDNSColor.text4
+        case .declined, .unsupported, .failed: UDNSColor.danger
         }
     }
 
     private func run(_ action: @escaping () async throws -> Void) {
-        failure = nil
-        isRemoving = true
-        Task {
-            do { try await action() } catch { failure = error.localizedDescription }
-            isRemoving = false
+        state.failure = nil
+        state.isWorking = true
+        Task { [state] in
+            do { try await action() } catch { state.failure = error.localizedDescription }
+            state.isWorking = false
         }
     }
 }
@@ -112,39 +121,20 @@ extension ToloSSHHost.Phase {
 }
 
 /// 主机详情里的那一块：没用过是一个按钮，用过是状态。功能没开时什么都没有。
-struct ToloHostEntry: View {
-    let server: UUID
-    let name: String
-    var hosts: ToloSSHHosts = .shared
-    var isOffered = ToloSSHHosts.isOffered
-    @AppStorage(DefaultsKey.toloUsesSSHHosts) private var isOn = false
+final class ToloHostEntry: SettingsSectionView {
+    private enum Shown { case nothing, button, state }
 
-    var body: some View {
-        if isOffered, isOn {
-            if hosts.isKnown(server) {
-                ToloHostControl(server: server, name: name, hosts: hosts)
-            } else {
-                DetailActionButton(title: "在 Tolo 中使用", systemImage: "server.rack") { hosts.use(server) }
+    init(server: UUID, name: String, hosts: ToloSSHHosts = .shared, isOffered: Bool = ToloSSHHosts.isOffered, store: UserDefaults) {
+        super.init()
+        let slot = SlotView(), isOn = Preference(DefaultsKey.toloUsesSSHHosts, default: false, store: store)
+        fill(with: slot)
+        observe(distinct: { !isOffered || !isOn.value ? .nothing : hosts.isKnown(server) ? .state : .button }, apply: { [weak self] (shown: Shown) in
+            self?.isHidden = shown == .nothing
+            switch shown {
+            case .nothing: slot.show(nil)
+            case .button: slot.show(DetailButton(String(localized: "在 Tolo 中使用"), symbol: "server.rack") { hosts.use(server) })
+            case .state: slot.show(ToloHostControl(server: server, name: name, hosts: hosts))
             }
-        }
-    }
-}
-
-/// 设置里：开关，和用着的主机。主机已经从 uTerm 里删掉、还没撤销成的也在这里。
-struct ToloHostsSettings: View {
-    var hosts: ToloSSHHosts = .shared
-    @AppStorage(DefaultsKey.toloUsesSSHHosts) private var isOn = false
-
-    var body: some View {
-        SettingsRow(label: String(localized: "在 SSH 主机上使用 Tolo（试验）"),
-                    hint: String(localized: "打开后，主机详情里会有「在 Tolo 中使用」。安装前会先说明连接器能做什么，由你确认。")) {
-            UDToggle($isOn)
-        }
-        .onChange(of: isOn) { _, on in if !on { hosts.turnedOff() } }
-        if isOn {
-            ForEach(hosts.records.keys.sorted { $0.uuidString < $1.uuidString }, id: \.self) { id in
-                ToloHostControl(server: id, name: hosts.name(id), hosts: hosts, title: hosts.name(id)).padding(.horizontal, 12).padding(.bottom, 10)
-            }
-        }
+        })
     }
 }

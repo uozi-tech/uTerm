@@ -844,6 +844,10 @@ final class FakeDesktopMac {
     /// 被调过大小的窗口和要的尺寸、被还原的窗口和位置（按顺序）。
     private(set) var fittedWindows: [(id: UInt32, size: CGSize)] = []
     private(set) var restoredWindows: [(id: UInt32, frame: CGRect)] = []
+    /// 请它挪过的窗口和要的位置（按顺序，改不动的也记）。
+    private(set) var placedWindows: [(id: UInt32, frame: CGRect)] = []
+    /// 鼠标左键按着（正拖着窗口）。
+    var mouseDown = false
     /// App 的最小窗口尺寸：要的比它小时只能调到它。
     var minimumWindowSize = CGSize(width: 400, height: 350)
     /// 还原窗口要多久（真实环境里是异步的辅助功能调用，几十到几百毫秒）。
@@ -1047,6 +1051,20 @@ final class FakeDesktopMac {
             },
             isScreenLocked: { [weak self] in self?.screenLocked ?? false },
             menuBarHeight: { [weak self] id in self?.menuBarHeights[id] },
+            cornerScene: { [weak self] id in
+                guard let self, !self.mouseDown, id == self.display.id else { return nil }
+                let screen = self.display.bounds
+                return RemoteCornerScene(screen: screen,
+                                         usable: CGRect(x: screen.minX, y: screen.minY + 38, width: screen.width, height: screen.height - 38),
+                                         windows: self.windows.map { .init(id: $0.id, frame: $0.bounds) })
+            },
+            placeWindow: { [weak self] id, frame in
+                guard let self, let index = self.windows.firstIndex(where: { $0.id == id }) else { return nil }
+                self.placedWindows.append((id, frame))
+                if self.fitRefused || (self.fitRefusedWhileLocked && self.screenLocked) { return nil }
+                self.windows[index].bounds = frame
+                return frame
+            },
             isAudioEnabled: { [weak self] in self?.audioEnabled ?? false },
             makeAudioSource: { [weak self] _, windowAppOnly in
                 self?.audioRequests.append(windowAppOnly)

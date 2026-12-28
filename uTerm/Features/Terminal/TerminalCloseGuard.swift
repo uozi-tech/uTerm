@@ -127,31 +127,19 @@ extension TerminalClosePrompt {
 
 /// 把窗口里的终端交给 `WindowCloseProxy`：红灯、⌘W 关最后一个标签、「文件 ▸ 关闭」都走 `performClose`，
 /// 在那里统一确认。
-struct TerminalWindowCloseGuardInstaller: NSViewRepresentable {
-    let sessions: () -> [TerminalSession]
+final class TerminalCloseGuardView: NSView {
+    private let sessions: () -> [TerminalSession]
 
-    func makeNSView(context: Context) -> InstallerView {
-        let view = InstallerView()
-        view.sessions = sessions
-        return view
+    init(sessions: @escaping () -> [TerminalSession]) {
+        self.sessions = sessions
+        super.init(frame: .zero)
     }
 
-    func updateNSView(_ nsView: InstallerView, context: Context) {
-        nsView.sessions = sessions
-    }
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
 
-    final class InstallerView: NSView {
-        var sessions: () -> [TerminalSession] = { [] } {
-            didSet { proxy?.terminalSessions = sessions }
-        }
-        private var proxy: WindowCloseProxy?
-
-        override func viewDidMoveToWindow() {
-            super.viewDidMoveToWindow()
-            guard let window else { return }
-            let proxy = WindowCloseProxy.installed(on: window)
-            proxy.terminalSessions = sessions
-            self.proxy = proxy
-        }
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if let window { WindowCloseProxy.installed(on: window).terminalSessions = sessions }
     }
 }

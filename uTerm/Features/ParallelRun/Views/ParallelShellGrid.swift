@@ -1,113 +1,120 @@
-import UDesignKit
+import AppKit
 import SwiftUI
+import UDesignKit
 
-/// Shell 视图：每台一个迷你终端窗格的网格。N≤3 → N 列；N≥4 → 2 列。
-/// 同一条命令在各台并行下发，窗格各自独立展示输出 + 退出码。
-struct ParallelShellGrid: View {
-    let states: [ParallelServerState]
-    /// 某台「主机指纹未信任」时，用户点窗格内「信任并重试」的回调（serverID）。
-    var onTrustAndRetry: (UUID) -> Void = { _ in }
+/// 每台主机一格输出：三台以内并排，再多排两列。
+final class ParallelShellGrid: SettingsSectionView {
+    private var panes: [UUID: ParallelShellPane] = [:]
+    private var order: [UUID] = []
 
-    private var columns: Int { states.count <= 3 ? max(1, states.count) : 2 }
+    /// - Parameter states: 读 `@Observable` 里的各台状态，变了就跟着刷新。
+    init(states: @escaping () -> [ParallelServerState], onTrust: @escaping (UUID) -> Void) {
+        super.init()
+        observe { [weak self] in self?.show(states(), onTrust: onTrust) }
+    }
 
-    var body: some View {
-        GeometryReader { geo in
-            let cols = columns
-            let rows = Int(ceil(Double(states.count) / Double(cols)))
-            let cellW = geo.size.width / CGFloat(cols)
-            let cellH = rows > 0 ? geo.size.height / CGFloat(rows) : geo.size.height
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 0), count: cols), spacing: 0) {
-                ForEach(Array(states.enumerated()), id: \.element.id) { index, state in
-                    ParallelShellPane(state: state,
-                                      edgeRight: index % cols != cols - 1,
-                                      edgeBottom: index < states.count - cols,
-                                      onTrustAndRetry: onTrustAndRetry)
-                        .frame(width: cellW, height: cellH)
-                }
-            }
+    override var isFlipped: Bool { true }
+
+    private func show(_ states: [ParallelServerState], onTrust: @escaping (UUID) -> Void) {
+        if states.map(\.id) != order {
+            order = states.map(\.id)
+            panes.values.forEach { $0.removeFromSuperview() }
+            panes = Dictionary(uniqueKeysWithValues: order.map { id in (id, ParallelShellPane { onTrust(id) }) })
+            order.forEach { addSubview(panes[$0]!) }
+            needsLayout = true
         }
-        .background(ParTermSurface.bg)
+        for state in states { panes[state.id]?.show(state) }
+    }
+
+    override func layout() {
+        super.layout()
+        guard !order.isEmpty else { return }
+        let columns = order.count <= 3 ? order.count : 2, rows = (order.count + columns - 1) / columns
+        // 格子之间让出 1pt，露出底下的分隔线颜色。
+        func edges(_ length: CGFloat, _ count: Int, _ index: Int) -> (start: CGFloat, length: CGFloat) {
+            let start = (length * CGFloat(index) / CGFloat(count)).rounded(), end = (length * CGFloat(index + 1) / CGFloat(count)).rounded()
+            return (start, end - start - (index == count - 1 ? 0 : 1))
+        }
+        for (index, id) in order.enumerated() {
+            let column = userInterfaceLayoutDirection == .rightToLeft ? columns - 1 - index % columns : index % columns
+            let x = edges(bounds.width, columns, column), y = edges(bounds.height, rows, index / columns)
+            panes[id]?.frame = NSRect(x: x.start, y: y.start, width: x.length, height: y.length)
+        }
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        UDNSColor.border.setFill()
+        bounds.fill()
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        needsDisplay = true
     }
 }
 
-/// 单台迷你终端窗格：顶部 2px 状态色条 + header（状态点 / 名 / endpoint / 退出码或运行中）
-/// + 等宽逐行输出。
-struct ParallelShellPane: View {
-    let state: ParallelServerState
-    let edgeRight: Bool
-    let edgeBottom: Bool
-    var onTrustAndRetry: (UUID) -> Void = { _ in }
+/// 一台：顶上一条状态色，名字、端点、结果，下面是输出。
+final class ParallelShellPane: NSView {
+    private let onTrust: () -> Void
+    private let strip = FillView(.clear).pinned(height: 2)
+    private let dot = UDStatusDotView(color: .clear, diameter: 7)
+    private let name = UDLabel(style: UDTextStyle(size: 12, line: 17, weight: .medium), lines: 1, yieldsWidth: true)
+    private let endpoint = UDLabel(style: .metric, color: UDNSColor.text3, lines: 1, truncation: .byTruncatingMiddle, yieldsWidth: true)
+    private let result = UDLabel(style: .metric, color: UDNSColor.text3, lines: 1)
+    private let output = ParallelOutputHost(scrolls: true)
+    private let refused = SlotView()
+    private let refusedLines = ParallelOutputBlock()
+    private var challenge: HostKeyChallenge?
 
-    private var running: Bool { state.status == .running }
-    private var failed: Bool { state.status == .failed }
-    private var stateTint: Color {
-        running ? UD.accentInk : (failed ? UD.danger : UD.success)
+    init(onTrust: @escaping () -> Void) {
+        self.onTrust = onTrust
+        super.init(frame: .zero)
+        clipsToBounds = true
+        name.setContentHuggingPriority(.defaultHigh, for: .horizontal)
+        name.setContentCompressionResistancePriority(.init(260), for: .horizontal)
+        let header = NSView().pinned(height: 28)
+        header.fill(with: UDDialogStack.row([dot, name, endpoint, result], spacing: 8), insets: NSEdgeInsets(top: 0, left: 10, bottom: 0, right: 10))
+        let area = NSView()
+        area.setContentHuggingPriority(.init(1), for: .vertical)
+        area.fill(with: output)
+        area.fill(with: refused)
+        fill(with: FillView(UDNSColor.panel))
+        fill(with: UDDialogStack.group([strip, header, FillView.hairline(), area], spacing: 0))
     }
 
-    var body: some View {
-        VStack(spacing: 0) {
-            header
-            body_
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    func show(_ state: ParallelServerState) {
+        let isRunning = state.status == .running, hasFailed = state.status == .failed
+        let tint = isRunning ? UDNSColor.accentInk : hasFailed ? UDNSColor.danger : UDNSColor.success
+        // 跑着时淡一点，跑完才是实色。
+        strip.color = isRunning ? tint.withAlphaComponent(0.6) : tint
+        dot.color = tint
+        dot.pulses = isRunning
+        name.text = state.name
+        name.toolTip = state.name
+        endpoint.text = state.endpointDisplay
+        let duration = state.durationMs.map { UFormat.duration(milliseconds: Double($0)) } ?? UFormat.placeholder
+        result.color = hasFailed ? UDNSColor.danger : UDNSColor.text3
+        // 只有意图、没有命令的 AI 那种没有单一退出码，只说成败。
+        result.text = isRunning ? String(localized: "运行中")
+            : state.exitCode.map { String(localized: "退出码 \(String($0)) · \(duration)") }
+            ?? (hasFailed ? String(localized: "失败 · \(duration)", comment: "并行执行：单台结果 · 耗时") : String(localized: "成功 · \(duration)", comment: "并行执行：单台结果 · 耗时"))
+
+        guard case .hostKeyUntrusted(let challenge) = state.failure else {
+            refused.show(nil)
+            self.challenge = nil
+            output.isHidden = false
+            output.apply(lines: state.lines, showsCaret: isRunning, inset: NSSize(width: 11, height: 8))
+            return
         }
-        // 运行中顶条用淡化强调色，完成后才满饱和（对齐原型「运行=淡条 / 完成=实条」层次）。
-        .overlay(alignment: .top) { Rectangle().fill(running ? stateTint.opacity(0.6) : stateTint).frame(height: 2) }
-        .overlay(alignment: .trailing) { if edgeRight { Rectangle().fill(UD.border).frame(width: 1) } }
-        .overlay(alignment: .bottom) { if edgeBottom { Rectangle().fill(UD.border).frame(height: 1) } }
-    }
-
-    private var header: some View {
-        HStack(spacing: 8) {
-            Circle().fill(stateTint).frame(width: 7, height: 7)
-            Text(state.name)
-                .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(UD.text)
-                .lineLimit(1)
-            Text(state.endpointDisplay)
-                .font(.system(size: 10.5, design: .monospaced))
-                .foregroundStyle(UD.text4)
-                .lineLimit(1)
-                .truncationMode(.middle)
-            Spacer(minLength: 4)
-            if running {
-                HStack(spacing: 5) {
-                    ProgressView().controlSize(.mini).scaleEffect(0.7).frame(width: 10, height: 10)
-                    Text("运行中").font(.system(size: 10.5, design: .monospaced)).foregroundStyle(UD.text3)
-                }
-            } else {
-                // 有单条退出码（非 AI / AI 带初始命令）就显退出码；intent-only AI 无单一退出码 → 显成功/失败。
-                Text(state.exitCode.map { String(localized: "退出码 \(String($0)) · \(durationText)") }
-                     ?? (failed ? String(localized: "失败 · \(durationText)", comment: "并行执行：单台结果 · 耗时")
-                                : String(localized: "成功 · \(durationText)", comment: "并行执行：单台结果 · 耗时")))
-                    .font(.system(size: 10.5, design: .monospaced))
-                    .foregroundStyle(failed ? UD.danger : UD.text4)
-            }
-        }
-        .padding(.horizontal, 10)
-        .frame(height: 30)
-        .background(UD.panel)
-        .overlay(alignment: .bottom) { Rectangle().fill(UD.border).frame(height: 1) }
-    }
-
-    @ViewBuilder
-    private var body_: some View {
-        if case .hostKeyUntrusted(let challenge) = state.failure {
-            // 主机指纹未信任：命令没跑起来，只有一两行，下面接指纹卡 +「信任并重试」。
-            ScrollView {
-                VStack(alignment: .leading, spacing: 8) {
-                    ParallelOutputView(lines: state.lines, sizing: .fitsContent)
-                    HostKeyRetryCard(challenge: challenge) { onTrustAndRetry(state.id) }
-                }
-                .padding(EdgeInsets(top: 8, leading: 11, bottom: 8, trailing: 11))
-                .frame(maxWidth: .infinity, alignment: .leading)
-            }
-        } else {
-            ParallelOutputView(lines: state.lines, showsCaret: running, sizing: .scrolls,
-                               inset: NSSize(width: 11, height: 8))
-        }
-    }
-
-    private var durationText: String {
-        guard let ms = state.durationMs else { return UFormat.placeholder }
-        return UFormat.duration(milliseconds: Double(ms))
+        // 指纹没信任：命令没跑起来，只有一两行，下面接指纹卡。
+        output.isHidden = true
+        refusedLines.show(state.lines)
+        guard self.challenge?.newFingerprint != challenge.newFingerprint || self.challenge == nil else { return }
+        self.challenge = challenge
+        refused.show(ScrollColumn(UDDialogStack.group([refusedLines, HostKeyRetryCard(challenge: challenge, onTrust: onTrust)], spacing: 8),
+                                  insets: NSEdgeInsets(top: 8, left: 11, bottom: 8, right: 11)))
     }
 }

@@ -24,8 +24,14 @@ nonisolated struct ProviderNetworkLinkDialer: ProviderLinkDialer {
 
     func dial(_ endpoint: ProviderLinkEndpoint, secret: Data, exchangeICE: ProviderICEExchange) async throws -> any RemoteTransport {
         switch endpoint {
-        case .tcp(let host, let port, _):
-            return try await Self.connectTCP(addresses: try await ProviderAddressGuard.resolveAll(host), port: port)
+        case .tcp(let host, let port, let isLAN):
+            var addresses = try await ProviderAddressGuard.resolveAll(host)
+            if isLAN {
+                addresses = addresses.filter { ProviderLocalSubnet.isOnPhysicalLAN(ip: $0) }
+                if addresses.isEmpty { throw ProviderLinkError.timeout }
+            }
+            return try await Self.connectTCP(addresses: addresses, port: port,
+                                             prohibitTunnels: isLAN && !ProviderLocalState.isIsolated)
         case .relayWebSocket(let url, let subprotocols):
             // WebSocket 由 `URLSession` 自己解析，只能挡住字面量的地址。
             guard let host = url.host, ProviderAddressGuard.allowsName(host) else { throw ProviderLinkError.forbiddenAddress }
@@ -47,12 +53,13 @@ extension ProviderNetworkLinkDialer {
 
     /// 按解析出的先后一个个连，第一个连上的就用（AAAA 不通时还有 A）。连的是解析出来的地址本身，
     /// 不让 `NWConnection` 再解析一次（再解析就可能解到别处去）。
-    static func connectTCP(addresses: [String], port: UInt16) async throws -> any RemoteTransport {
+    static func connectTCP(addresses: [String], port: UInt16, prohibitTunnels: Bool = false) async throws -> any RemoteTransport {
         guard let nwPort = NWEndpoint.Port(rawValue: port), !addresses.isEmpty else { throw ProviderLinkError.forbiddenAddress }
         var lastError: Error = ProviderLinkError.timeout
         for address in addresses.prefix(ProviderAddressGuard.maxAddresses) {
             try Task.checkCancellation()
-            let connection = NWConnection(host: NWEndpoint.Host(address), port: nwPort, using: RemoteLink.parameters())
+            let connection = NWConnection(host: NWEndpoint.Host(address), port: nwPort,
+                                          using: RemoteLink.parameters(prohibitTunnels: prohibitTunnels))
             do {
                 try await RemoteDeadline.run(addressTimeout, timeoutError: ProviderLinkError.timeout) {
                     try await ready(connection)
@@ -180,6 +187,120 @@ nonisolated enum ProviderAddressGuard {
     }
 }
 
+/// 判断局域网地址是否真在本机物理网卡（Wi-Fi / 有线 / 雷电桥）的同子网内：
+/// 排除 `utun*` / `ipsec*` / `ppp*` / `pdp_ip*` 与点对点隧道，避免跨网时本机透明代理对不可达私网 IP 秒回伪造 TCP SYN-ACK，
+/// 拖慢建连或触发 `returnToLocalNetwork` 误判回切掐断在线连接。
+nonisolated enum ProviderLocalSubnet {
+    struct IPv4Subnet: Equatable, Sendable {
+        var address: UInt32
+        var netmask: UInt32
+    }
+
+    struct IPv6Subnet: Equatable, Sendable {
+        var address: [UInt8]
+        var netmask: [UInt8]
+    }
+
+    private static let excludedPrefixes = ["utun", "ipsec", "ppp", "gif", "stf", "pdp_ip", "awdl", "llw", "anpi"]
+
+    static func isPhysicalLANInterface(name: String, flags: UInt32) -> Bool {
+        guard (flags & UInt32(IFF_UP)) != 0,
+              (flags & UInt32(IFF_LOOPBACK)) == 0,
+              (flags & UInt32(IFF_POINTOPOINT)) == 0 else {
+            return false
+        }
+        let lower = name.lowercased()
+        return !excludedPrefixes.contains { lower.hasPrefix($0) }
+    }
+
+    static func matches(ip: String, v4Subnets: [IPv4Subnet], v6Subnets: [IPv6Subnet]) -> Bool {
+        var v4 = in_addr()
+        if inet_pton(AF_INET, ip, &v4) == 1 {
+            return matchesV4(UInt32(bigEndian: v4.s_addr), subnets: v4Subnets)
+        }
+        var v6 = in6_addr()
+        guard inet_pton(AF_INET6, ip, &v6) == 1 else { return false }
+        let bytes = withUnsafeBytes(of: v6) { Array($0) }
+        if bytes[0..<10].allSatisfy({ $0 == 0 }), bytes[10] == 0xFF, bytes[11] == 0xFF {
+            let mapped = bytes[12..<16].reduce(UInt32(0)) { ($0 << 8) | UInt32($1) }
+            return matchesV4(mapped, subnets: v4Subnets)
+        }
+        return v6Subnets.contains { subnet in
+            guard subnet.address.count == 16, subnet.netmask.count == 16,
+                  subnet.netmask[0] == 0xFF, subnet.netmask[1] == 0xFF else {
+                return false
+            }
+            for i in 0..<16 where (subnet.address[i] & subnet.netmask[i]) != (bytes[i] & subnet.netmask[i]) {
+                return false
+            }
+            return true
+        }
+    }
+
+    private static func matchesV4(_ target: UInt32, subnets: [IPv4Subnet]) -> Bool {
+        subnets.contains { subnet in
+            // 掩码至少 /8，避免异常 0.0.0.0/0 默认路由误判一切地址在同局域网。
+            subnet.netmask >= 0xFF00_0000 && (subnet.address & subnet.netmask) == (target & subnet.netmask)
+        }
+    }
+
+    static func localSubnets() -> (v4: [IPv4Subnet], v6: [IPv6Subnet]) {
+        var head: UnsafeMutablePointer<ifaddrs>?
+        guard getifaddrs(&head) == 0, let first = head else { return ([], []) }
+        defer { freeifaddrs(first) }
+        var v4: [IPv4Subnet] = []
+        var v6: [IPv6Subnet] = []
+        var cursor: UnsafeMutablePointer<ifaddrs>? = first
+        while let entry = cursor {
+            defer { cursor = entry.pointee.ifa_next }
+            guard let namePtr = entry.pointee.ifa_name,
+                  let addrPtr = entry.pointee.ifa_addr,
+                  let maskPtr = entry.pointee.ifa_netmask else { continue }
+            let name = String(cString: namePtr)
+            guard isPhysicalLANInterface(name: name, flags: entry.pointee.ifa_flags) else { continue }
+            let family = Int32(addrPtr.pointee.sa_family)
+            if family == AF_INET, Int32(maskPtr.pointee.sa_family) == AF_INET {
+                let addr = addrPtr.withMemoryRebound(to: sockaddr_in.self, capacity: 1) { UInt32(bigEndian: $0.pointee.sin_addr.s_addr) }
+                let mask = maskPtr.withMemoryRebound(to: sockaddr_in.self, capacity: 1) { UInt32(bigEndian: $0.pointee.sin_addr.s_addr) }
+                if mask >= 0xFF00_0000 { v4.append(IPv4Subnet(address: addr, netmask: mask)) }
+            } else if family == AF_INET6, Int32(maskPtr.pointee.sa_family) == AF_INET6 {
+                let addr = addrPtr.withMemoryRebound(to: sockaddr_in6.self, capacity: 1) {
+                    withUnsafeBytes(of: $0.pointee.sin6_addr) { Array($0) }
+                }
+                let mask = maskPtr.withMemoryRebound(to: sockaddr_in6.self, capacity: 1) {
+                    withUnsafeBytes(of: $0.pointee.sin6_addr) { Array($0) }
+                }
+                if mask.count == 16, mask[0] == 0xFF, mask[1] == 0xFF {
+                    v6.append(IPv6Subnet(address: addr, netmask: mask))
+                }
+            }
+        }
+        return (v4, v6)
+    }
+
+    static func isOnPhysicalLAN(ip: String) -> Bool {
+        if ProviderLocalState.isIsolated { return true }
+        var v4 = in_addr()
+        if inet_pton(AF_INET, ip, &v4) == 1, (UInt32(bigEndian: v4.s_addr) >> 24) == 127 {
+            return true
+        }
+        var v6 = in6_addr()
+        if inet_pton(AF_INET6, ip, &v6) == 1 {
+            let bytes = withUnsafeBytes(of: v6) { Array($0) }
+            if bytes[0..<15].allSatisfy({ $0 == 0 }), bytes[15] == 1 { return true }
+        }
+        let subnets = localSubnets()
+        return matches(ip: ip, v4Subnets: subnets.v4, v6Subnets: subnets.v6)
+    }
+
+    static func isOnPhysicalLAN(host: String) -> Bool {
+        if ProviderLocalState.isIsolated { return true }
+        let trimmed = host.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "."))
+        if trimmed.hasSuffix(".local") { return true }
+        return isOnPhysicalLAN(ip: host)
+    }
+}
+
 /// 打洞（协议 13.5）：地址经 Provider 交换，数据报用 `secret` 派生的密钥，可靠字节流是 KCP。
 /// 底下全用现成的 `RemoteDirectAttempt` / `RemoteP2PTransport`，线格式与它们一致。
 nonisolated enum ProviderICE {
@@ -232,6 +353,10 @@ nonisolated enum ProviderICE {
     }
 
     static func dial(stun: [ProviderHostPort], secret: Data, exchange: ProviderICEExchange) async throws -> any RemoteTransport {
+        try await dialP2P(stun: stun, secret: secret, exchange: exchange)
+    }
+
+    static func dialP2P(stun: [ProviderHostPort], secret: Data, exchange: ProviderICEExchange) async throws -> RemoteP2PTransport {
         var stunHost: String?
         var stunPort: UInt16 = 0
         if let server = stun.first {
@@ -243,7 +368,7 @@ nonisolated enum ProviderICE {
         }
         var handedOff = false
         defer { if !handedOff { direct.close() } }
-        // 不做 trickle：收集完（至多 1.2 秒）再一次交出去。
+        // 不做 trickle：收集完（拿到 `srflx` 后快速收敛，或至多 1.2 秒）再一次交出去。
         await direct.waitForGathering(limit: RemoteDirectAttempt.gatherLimit)
         guard let local = direct.localDescription() else { throw ProviderLinkError.timeout }
         let attempt = newAttempt()

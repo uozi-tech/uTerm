@@ -473,4 +473,32 @@ final class RemoteDatagramTests: XCTestCase {
         let mediaCount = firstEight.filter { $0 == .media }.count
         XCTAssertGreaterThanOrEqual(mediaCount, 6, "前 8 个发出包中实时视频应占至少 6 个（3:1 让位，不再被 KCP 旁路精修抢走 2/3 带宽）")
     }
+
+    /// 刚建连或微运动无积压时，单次 Wi-Fi 往返尖峰不能把节奏一把从 8 Mbps 砍到 0.25 Mbps 地板。
+    func test_unbacklogged_light_traffic_spike_does_not_collapse_pacing_to_floor() {
+        var estimator = RemoteLinkEstimator(now: 0)
+        var state: (sequence: UInt64, received: UInt64, bytes: UInt64) = (0, 0, 0)
+        // 每 50 ms 10 包 ≈ 240 KB/s（达到 initialRate * 0.20 门槛但未积压，steadyDelivery 远低于 pacingRate * 0.5）。
+        var now = feed(&estimator, seconds: 0.7, packetsPerReport: 10, trip: 12_000_000, start: 1_000_000_000,
+                       state: &state, backlog: false)
+        // 随后出现约 150 ms 的单次 Wi-Fi 往返尖峰（65 ms 排队），同时期间送达只有稀疏包（~36 KB/s）。
+        now = feed(&estimator, seconds: 0.2, packetsPerReport: 2, trip: 80_000_000, start: now,
+                   state: &state, backlog: false)
+        XCTAssertGreaterThanOrEqual(estimator.pacingRate, 500_000,
+                                    "无积压稀疏流量下的单次 Wi-Fi 尖峰最多折半，不应塌到 0.25 Mbps 地板（实得 \(estimator.pacingRate * 8 / 1e6) Mbps）")
+    }
+
+    /// 低往返（< 20 ms）零丢包直连在静默回落时保持 16 Mbps 地板，避免静止精修与再次运动被压回 8 Mbps。
+    func test_low_rtt_zero_loss_idle_decay_keeps_16mbps_floor() {
+        var estimator = RemoteLinkEstimator(now: 0)
+        var state: (sequence: UInt64, received: UInt64, bytes: UInt64) = (0, 0, 0)
+        var now = feed(&estimator, seconds: 3.0, packetsPerReport: 250, trip: 12_000_000, start: 1_000_000_000,
+                       state: &state, backlog: true)
+        XCTAssertGreaterThan(estimator.pacingRate, 2_500_000)
+        // 静默 15 秒，只发心跳（1 包 / 50 ms）。
+        now = feed(&estimator, seconds: 15.0, packetsPerReport: 1, trip: 12_000_000, start: now,
+                   state: &state, backlog: false)
+        XCTAssertGreaterThanOrEqual(estimator.pacingRate, 2_000_000,
+                                    "低往返零丢包直连静默后应保留至少 16 Mbps 地板（实得 \(estimator.pacingRate * 8 / 1e6) Mbps）")
+    }
 }

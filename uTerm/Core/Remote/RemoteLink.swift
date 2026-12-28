@@ -129,7 +129,9 @@ nonisolated final class RemoteLink: @unchecked Sendable {
     /// 终端流量很小又讲究回显延迟，远程桌面确认与键鼠输入同样走这条连接：关 Nagle（`noDelay`），
     /// 标 `interactiveVideo`（Wi-Fi WMM `AC_VI` 交互视频优先级，抑制无线驱动后台聚合延迟），并开 keepalive 及早发现对端消失。
     /// `requiredInterfaceType` 用于局域网有线 / 雷电桥（`.wiredEthernet`）优先试连，避免系统服务顺序把直连流量导回 Wi-Fi。
-    static func parameters(requiredInterfaceType: NWInterface.InterfaceType? = nil) -> NWParameters {
+    /// `prohibitTunnels` 为 true 时禁走蜂窝与虚拟隧道（`.other`，如本机透明代理 `utun`），防止异网段私网 IP 被假 SYN-ACK 劫持。
+    static func parameters(requiredInterfaceType: NWInterface.InterfaceType? = nil,
+                           prohibitTunnels: Bool = false) -> NWParameters {
         let tcp = NWProtocolTCP.Options()
         tcp.noDelay = true
         tcp.enableKeepalive = true
@@ -141,6 +143,9 @@ nonisolated final class RemoteLink: @unchecked Sendable {
         params.serviceClass = .interactiveVideo
         if let requiredInterfaceType {
             params.requiredInterfaceType = requiredInterfaceType
+        }
+        if prohibitTunnels {
+            params.prohibitedInterfaceTypes = [.cellular, .other]
         }
         return params
     }

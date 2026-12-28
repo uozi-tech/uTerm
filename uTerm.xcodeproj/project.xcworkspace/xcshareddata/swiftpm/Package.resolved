@@ -1,5 +1,5 @@
 {
-  "originHash" : "4926e0173df1025589b594768ef0e963f5846bab7b6e01033ad65f11fb31601b",
+  "originHash" : "1c5a6d5b5048c885c8ead26953f705d253fbf868818120195a52d1ad267b543e",
   "pins" : [
     {
       "identity" : "bigint",
@@ -15,8 +15,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/Lakr233/DisplayLink.git",
       "state" : {
-        "revision" : "41bea2661e04bebcb1c4f15fc0b6197850100fdd",
-        "version" : "3.0.1"
+        "revision" : "dbe72cc026bed8996c3a0c01f1ad12720770afbd",
+        "version" : "3.0.2"
       }
     },
     {
@@ -180,8 +180,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/uozi-tech/uAppKit.git",
       "state" : {
-        "revision" : "930c4fd64bb93727e08c876bd8ac094a7b5c350a",
-        "version" : "2.3.8"
+        "revision" : "6d2acb2565ab57bc89cc310b5c36d96c4415c0e5",
+        "version" : "2.5.4"
       }
     }
   ],

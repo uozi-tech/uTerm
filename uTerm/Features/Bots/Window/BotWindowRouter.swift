@@ -11,7 +11,7 @@ nonisolated struct BotWindowID: Codable, Hashable, Sendable, Identifiable {
     func hash(into hasher: inout Hasher) {}
 }
 
-/// bot 窗口的路由：整个 App 只有一扇。开着就带到前台、直接在里面做；没开就开一扇（`BotWindowID` 只能在 Scene 环境里开，
+/// bot 窗口的路由：整个 App 只有一扇。开着就带到前台、直接在里面做；没开就开一扇（`BotWindowID` 只能在 窗口入口里开，
 /// 开窗口的入口由 App 装进来），窗口准备好之后再做（`register`）。
 @MainActor
 final class BotWindowRouter {
@@ -20,7 +20,7 @@ final class BotWindowRouter {
     /// 窗口准备好之后要在它的模型上做的事。
     typealias Step = @MainActor (TerminalWindowModel) -> Void
 
-    /// 开窗口（App 在 Scene 环境里装）。
+    /// 开窗口（App 在 窗口入口里装）。
     var openWindow: (@MainActor (BotWindowID) -> Void)?
 
     private struct Entry {

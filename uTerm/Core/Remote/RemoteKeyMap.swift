@@ -22,6 +22,8 @@ nonisolated enum RemoteKeyMap {
         static let right: UInt16 = 0x7C
         static let down: UInt16 = 0x7D
         static let up: UInt16 = 0x7E
+        /// 左 ⌘。
+        static let command: UInt16 = 0x37
         /// 粘贴（⌘V）用。
         static let v: UInt16 = 0x09
         /// F1–F12。

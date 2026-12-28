@@ -4,12 +4,6 @@ import XCTest
 @testable import uTerm
 
 final class AssistantInputBarLayoutTests: XCTestCase {
-    /// 窄面板里模型名要给审批档位与主操作钮让位：收缩档必须明显比完整档窄。
-    func testModelLabelShrinksInCompactTier() {
-        XCTAssertLessThan(AgentComposerLayout.modelLabelCompactWidth,
-                          AgentComposerLayout.modelLabelMaxWidth / 2)
-    }
-
     /// 菜单按「从保守到放权」排，且三档一个不少。
     func testSafetyMenuListsEveryModeByAutonomy() {
         XCTAssertEqual(AgentSafety.byAutonomy, [.confirm, .readAuto, .auto])

@@ -1,316 +1,228 @@
-import UDesignKit
+import AppKit
 import SwiftUI
+import UDesignKit
 
-/// AI 视图：不堆 shell 输出，Agent 用自然语言逐台汇报（只报「成功 / 失败」，不单列自愈），
-/// 失败台被自动诊断并修复；末尾一段跨服务器 AI 汇总。居中收窄内容列（≈720）。
-struct ParallelAgentView: View {
-    let commandName: String
-    let aiAssisted: Bool
-    let states: [ParallelServerState]
-    let synthesis: String
-    let allDone: Bool
-    /// 某台「主机指纹未信任」时，用户点泳道内「信任并重试」的回调（serverID）。
-    let onTrustAndRetry: (UUID) -> Void
+/// AI 视图：不堆输出，逐台用自然语言说结果，最后一段跨主机汇总。内容列最宽 720、居中；停在底部时跟着新内容走。
+final class ParallelAgentPage: SettingsSectionView {
+    private var lanes: [UUID: ParallelLane] = [:]
+    private var order: [UUID] = []
+    private let laneStack = UDDialogStack.group([], spacing: 10)
 
-    @State private var followsTail = true
-    @State private var tailScroll = TailScrollCoalescer()
-
-    private var total: Int { states.count }
-    private var resolvedAll: Bool { states.allSatisfy { $0.tone != .running } }
-    /// 仍在执行/诊断中，或 AI 命令已落定但跨台汇总尚未回来——都显示「汇总中」指示。
-    private var showProgress: Bool {
-        !resolvedAll || (aiAssisted && allDone && synthesis.isEmpty)
-    }
-
-    /// 自动跟随到底部的锚点 id。
-    private static let bottomAnchor = "par-agent-bottom"
-
-    /// 内容增长的指纹：泳道落定 / 摘要 / 步骤数 / 汇总 / 进度指示变化即触发跟随滚动。
-    /// 不含步骤展开态（stepsOpen 属泳道局部、用户手动），避免完成后展开步骤被甩回底部。
-    private var scrollKey: String {
-        states.map { "\($0.tone == .running ? 0 : 1):\($0.summary.count):\($0.steps.count)" }
-            .joined(separator: "|") + "#\(synthesis.count)#\(showProgress ? 1 : 0)"
-    }
-
-    var body: some View {
-        ScrollViewReader { proxy in
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 14) {
-                    opening
-                    VStack(alignment: .leading, spacing: 10) {
-                        ForEach(states) { ParallelAILane(state: $0, onTrustAndRetry: onTrustAndRetry) }
-                    }
-                    .padding(.leading, 32)
-
-                    if allDone && !synthesis.isEmpty {
-                        synthesisCard
-                    }
-                    if showProgress {
-                        HStack(spacing: 9) {
-                            ProgressView().controlSize(.mini).scaleEffect(0.7).frame(width: 12, height: 12)
-                            Text(resolvedAll ? "正在生成跨主机汇总…" : "正在并行执行并汇总…")
-                                .font(.system(size: 11.5, design: .monospaced))
-                                .foregroundStyle(UD.text3)
-                        }
-                        .padding(.leading, 32)
-                    }
-                    // 跟随锚点（置于内容末，scrollTo 对齐到视口底）。
-                    Color.clear.frame(height: 1).id(Self.bottomAnchor)
-                }
-                .frame(maxWidth: 720, alignment: .leading)
-                .frame(maxWidth: .infinity)
-                .padding(EdgeInsets(top: 20, leading: 24, bottom: 24, trailing: 24))
-            }
-            .background(UD.bg)
-            .onScrollPhaseChange { _, phase, context in
-                if phase == .tracking || phase == .interacting {
-                    followsTail = false
-                    cancelPendingTailScroll()
-                }
-                if phase == .idle {
-                    followsTail = AgentScrollPolicy.isNearBottom(
-                        visibleMaxY: context.geometry.visibleRect.maxY,
-                        contentHeight: context.geometry.contentSize.height)
-                }
-            }
-            .onChange(of: scrollKey) { _, _ in
-                scheduleTailScroll(proxy)
-            }
-            // 切换屏幕（AI↔Shell 切回）后贴底：切走时累积的汇报，切回应看最新。
-            .onAppear {
-                Task { @MainActor in
-                    proxy.scrollTo(Self.bottomAnchor, anchor: .bottom)
-                }
-            }
-            .onDisappear { cancelPendingTailScroll() }
-        }
-    }
-
-    private func scheduleTailScroll(_ proxy: ScrollViewProxy) {
-        guard followsTail else { return }
-        tailScroll.schedule { proxy.scrollTo(Self.bottomAnchor, anchor: .bottom) }
-    }
-
-    private func cancelPendingTailScroll() {
-        tailScroll.cancel()
-    }
-
-    /// 「N 台」加粗强调，其余继承正文。用 AttributedString 避免 Text `+`（macOS 26 弃用）。
-    private var openingText: AttributedString {
+    init(model: ParallelRunModel) {
+        super.init()
         // 整句一个键（译者能调语序），再把其中的「N 台」那段找出来加粗。
-        let count = String(localized: "\(total) 台", comment: "并行执行开场白里加粗的主机数")
-        let sentence = String(localized: "正在 \(count)主机上并行执行「\(commandName)」。每台都会完成操作并验证结果，遇到异常时自动诊断并尝试修复；下面逐台给出简要结论，无需查看 shell 输出。",
-                              comment: "第一个参数是加粗的「N 台」，第二个是命令名")
-        var text = AttributedString(sentence)
-        if let range = text.range(of: count) {
-            text[range].font = .system(size: 13, weight: .semibold)
+        let count = String(localized: "\(model.total) 台", comment: "并行执行开场白里加粗的主机数")
+        let opening = UDLabel(String(localized: "正在 \(count)主机上并行执行「\(model.commandName)」。每台都会完成操作并验证结果，遇到异常时自动诊断并尝试修复；下面逐台给出简要结论，无需查看 shell 输出。",
+                                     comment: "第一个参数是加粗的「N 台」，第二个是命令名"), style: .reading, yieldsWidth: true)
+        let summary = UDLabel(style: .reading, yieldsWidth: true)
+        summary.isSelectable = true
+        let heading = UDDialogStack.row([UDSymbolView("sparkles", size: 12, color: QuickCommandTint.ai),
+                                         UDLabel(String(localized: "并行结果汇总"), style: UDTextStyle(size: 12, line: 17, weight: .semibold), color: QuickCommandTint.ai, yieldsWidth: true)], spacing: 7)
+        let synthesis = TintBox(UDDialogStack.group([heading, summary], spacing: 7), QuickCommandTint.ai.withAlphaComponent(0.08), radius: 11,
+                                insets: NSEdgeInsets(top: 12, left: 14, bottom: 12, right: 14))
+        let waiting = UDLabel(style: .note, color: UDNSColor.text3, lines: 1, yieldsWidth: true)
+        let progress = UDDialogStack.row([UDIndeterminateBarView().pinned(width: 48), waiting], spacing: 9)
+        let column = UDDialogStack.group([Self.indented(opening, avatar: true), Self.indented(laneStack), Self.indented(synthesis, avatar: true), Self.indented(progress)], spacing: 14)
+        fill(with: TailScrollView(ReadingColumn(column, maxWidth: 720), insets: NSEdgeInsets(top: 20, left: 24, bottom: 24, right: 24)))
+
+        observe { [weak self] in
+            let states = model.states
+            self?.show(states) { model.trustAndRetry(serverID: $0) }
+            let isResolved = states.allSatisfy { $0.tone != .running }
+            summary.text = model.synthesis
+            synthesis.superview?.isHidden = !model.allDone || model.synthesis.isEmpty
+            waiting.text = isResolved ? String(localized: "正在生成跨主机汇总…") : String(localized: "正在并行执行并汇总…")
+            progress.superview?.isHidden = isResolved && !(model.aiAssisted && model.allDone && model.synthesis.isEmpty)
         }
-        return text
     }
 
-    private var opening: some View {
-        HStack(alignment: .top, spacing: 10) {
-            ParAgentAvatar()
-            Text(openingText)
-                .font(.system(size: 13))
-                .foregroundStyle(UD.text)
-                .lineSpacing(4)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.top, 2)
-        }
-    }
-
-    private var synthesisCard: some View {
-        HStack(alignment: .top, spacing: 10) {
-            ParAgentAvatar()
-            VStack(alignment: .leading, spacing: 7) {
-                HStack(spacing: 7) {
-                    Image(systemName: "sparkles").font(.system(size: 12)).foregroundStyle(UD.aiAccent)
-                    Text("并行结果汇总").font(.system(size: 11.5, weight: .semibold)).foregroundStyle(UD.aiAccent)
-                }
-                Text(synthesis)
-                    .font(.system(size: 13))
-                    .foregroundStyle(UD.text)
-                    .lineSpacing(4)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .textSelection(.enabled)
+    private func show(_ states: [ParallelServerState], onTrust: @escaping (UUID) -> Void) {
+        if states.map(\.id) != order {
+            order = states.map(\.id)
+            laneStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
+            lanes = Dictionary(uniqueKeysWithValues: order.map { id in (id, ParallelLane { onTrust(id) }) })
+            for lane in order.compactMap({ lanes[$0] }) {
+                laneStack.addArrangedSubview(lane)
+                lane.widthAnchor.constraint(equalTo: laneStack.widthAnchor).isActive = true
             }
-            .padding(EdgeInsets(top: 12, leading: 14, bottom: 12, trailing: 14))
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background { RoundedRectangle(cornerRadius: 11, style: .continuous).fill(UD.aiAccent.opacity(0.08)) }
         }
-        .transition(.opacity)
+        for state in states { lanes[state.id]?.show(state) }
+    }
+
+    /// 左边留出头像的位置，各段对齐。
+    private static func indented(_ content: NSView, avatar: Bool = false) -> NSView {
+        let view = NSView()
+        view.fill(with: content, insets: NSEdgeInsets(top: 0, left: 36, bottom: 0, right: 0))
+        guard avatar else { return view }
+        let icon = SymbolTile("sparkles", side: 26, tint: QuickCommandTint.ai)
+        icon.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(icon)
+        NSLayoutConstraint.activate([icon.leadingAnchor.constraint(equalTo: view.leadingAnchor), icon.topAnchor.constraint(equalTo: view.topAnchor),
+                                     view.heightAnchor.constraint(greaterThanOrEqualTo: icon.heightAnchor)])
+        return view
     }
 }
 
-/// 单台自然语言泳道卡。执行/诊断中显 spinner；落定后显结论 + （自愈时）处理步骤。
-struct ParallelAILane: View {
-    let state: ParallelServerState
-    var onTrustAndRetry: (UUID) -> Void = { _ in }
-    @State private var stepsOpen = false
-    @State private var rawOpen = false
-
-    private var resolved: Bool { state.tone != .running }
-    private var tint: Color {
-        switch state.tone {
-        case .running: return UD.aiAccent
-        case .ok:      return UD.success
-        case .failed:  return UD.danger
-        }
-    }
-    private var emphasised: Bool { state.tone == .failed }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            header
-            if resolved {
-                body_
-            }
-        }
-        .background {
-            RoundedRectangle(cornerRadius: 11, style: .continuous)
-                .fill(emphasised ? tint.opacity(0.14) : UD.fillFaint)
-        }
+/// 居中、最宽 `maxWidth` 的一列。
+final class ReadingColumn: NSView {
+    init(_ content: NSView, maxWidth: CGFloat) {
+        super.init(frame: .zero)
+        content.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(content)
+        let full = content.widthAnchor.constraint(equalTo: widthAnchor)
+        full.priority = .init(700)
+        NSLayoutConstraint.activate([
+            content.topAnchor.constraint(equalTo: topAnchor), content.bottomAnchor.constraint(equalTo: bottomAnchor), content.centerXAnchor.constraint(equalTo: centerXAnchor),
+            content.widthAnchor.constraint(lessThanOrEqualToConstant: maxWidth), content.widthAnchor.constraint(lessThanOrEqualTo: widthAnchor), full,
+        ])
     }
 
-    private var header: some View {
-        HStack(spacing: 9) {
-            Circle().fill(tint).frame(width: 7, height: 7)
-            Text(state.name).font(.system(size: 12.5, weight: .medium)).foregroundStyle(UD.text)
-            Text(state.endpointDisplay)
-                .font(.system(size: 10.5, design: .monospaced))
-                .foregroundStyle(UD.text4)
-                .lineLimit(1)
-                .truncationMode(.middle)
-            Spacer(minLength: 4)
-            statusBadge
-        }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 9)
-        .overlay(alignment: .bottom) { if resolved { Rectangle().fill(UD.border).frame(height: 1) } }
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+}
+
+/// 停在底部时内容变高跟着到底；用户往上翻就不动，翻回底部再接上。
+final class TailScrollView: NSView {
+    private let scroll: ScrollColumn
+    private var followsTail = true
+    private var isAdjusting = false
+    nonisolated(unsafe) private var observers: [NSObjectProtocol] = []
+
+    init(_ content: NSView, insets: NSEdgeInsets) {
+        scroll = ScrollColumn(content, insets: insets)
+        super.init(frame: .zero)
+        fill(with: scroll)
+        scroll.contentView.postsBoundsChangedNotifications = true
+        scroll.documentView?.postsFrameChangedNotifications = true
+        let center = NotificationCenter.default
+        observers = [
+            center.addObserver(forName: NSView.boundsDidChangeNotification, object: scroll.contentView, queue: nil) { [weak self] _ in MainActor.assumeIsolated { self?.scrolled() } },
+            center.addObserver(forName: NSView.frameDidChangeNotification, object: scroll.documentView, queue: nil) { [weak self] _ in MainActor.assumeIsolated { self?.alignToTail() } },
+        ]
     }
 
-    private var statusBadge: some View {
-        HStack(spacing: 5) {
-            if !resolved {
-                ProgressView().controlSize(.mini).scaleEffect(0.7).frame(width: 10, height: 10)
-            }
-            Text(badgeText)
-                .font(.system(size: 10.5, weight: .medium))
-                .foregroundStyle(tint)
-                .padding(.horizontal, resolved ? 8 : 0)
-                .frame(height: resolved ? 20 : nil)
-                .background {
-                    if resolved {
-                        Capsule().fill(tint.opacity(0.14))
-                    }
-                }
-        }
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    deinit { observers.forEach(NotificationCenter.default.removeObserver) }
+
+    private func scrolled() {
+        guard !isAdjusting, let document = scroll.documentView else { return }
+        followsTail = AgentScrollPolicy.isNearBottom(visibleMaxY: scroll.contentView.bounds.maxY, contentHeight: document.frame.height)
     }
 
-    private var badgeText: String {
-        switch state.tone {
-        case .running: return state.laneStatusText
-        case .ok:      return String(localized: "✓ 成功")
-        case .failed:  return String(localized: "✕ 失败")
-        }
+    private func alignToTail() {
+        guard followsTail, let document = scroll.documentView else { return }
+        isAdjusting = true
+        scroll.contentView.scroll(to: NSPoint(x: 0, y: max(0, document.frame.height - scroll.contentView.bounds.height)))
+        scroll.reflectScrolledClipView(scroll.contentView)
+        isAdjusting = false
+    }
+}
+
+/// 一台主机的汇报：跑着时只有一行状态，跑完写结论，处理过程和原始输出点开再看。
+final class ParallelLane: NSView {
+    private let onTrust: () -> Void
+    private let dot = UDStatusDotView(color: .clear, diameter: 7)
+    private let name = UDLabel(style: UDTextStyle(size: 13, line: 18, weight: .medium), lines: 1)
+    private let endpoint = UDLabel(style: .metric, color: UDNSColor.text3, lines: 1, truncation: .byTruncatingMiddle, yieldsWidth: true)
+    private let status = SlotView()
+    private let summary = UDLabel(style: UDTextStyle(size: 13, line: 20), color: UDNSColor.text2, yieldsWidth: true)
+    private let hostKey = SlotView()
+    private let steps: Disclosure
+    private let raw: Disclosure
+    private let stepList = SlotView()
+    private let output = ParallelOutputBlock()
+    private let details: NSView
+    private var shownSteps: [String]?
+    private var challenge: HostKeyChallenge?
+
+    init(onTrust: @escaping () -> Void) {
+        self.onTrust = onTrust
+        steps = Disclosure(stepList)
+        raw = Disclosure(BorderedBox(output, insets: NSEdgeInsets(top: 9, left: 11, bottom: 9, right: 11)))
+        let body = NSView()
+        body.fill(with: UDDialogStack.group([summary, hostKey, steps, raw], spacing: 9), insets: NSEdgeInsets(top: 10, left: 12, bottom: 11, right: 12))
+        details = UDDialogStack.group([FillView.hairline(), body], spacing: 0)
+        super.init(frame: .zero)
+        summary.isSelectable = true
+        name.setContentHuggingPriority(.required, for: .horizontal)
+        status.setHuggingPriority(.required, for: .horizontal)
+        let header = NSView()
+        header.fill(with: UDDialogStack.row([dot, name, endpoint, status], spacing: 9), insets: NSEdgeInsets(top: 9, left: 12, bottom: 9, right: 12))
+        fill(with: BorderedBox(UDDialogStack.group([header, details], spacing: 0), radius: 11))
     }
 
-    private var body_: some View {
-        VStack(alignment: .leading, spacing: 9) {
-            Text(state.summary)
-                .font(.system(size: 12.5))
-                .foregroundStyle(UD.text2)
-                .lineSpacing(4)
-                .fixedSize(horizontal: false, vertical: true)
-                .textSelection(.enabled)
-                .frame(maxWidth: .infinity, alignment: .leading)
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
 
-            // 主机指纹未信任：内联展示指纹 +「信任并重试」。
-            if case .hostKeyUntrusted(let challenge) = state.failure {
-                HostKeyRetryCard(challenge: challenge) { onTrustAndRetry(state.id) }
-            }
-
-            if !state.steps.isEmpty {
-                stepsDisclosure
-            }
-            // 原始命令 + 原始输出（说人话之外，给用户看真实下发的命令与 shell 输出）。
-            if !state.lines.isEmpty {
-                rawDisclosure
-            }
+    func show(_ state: ParallelServerState) {
+        let tint = switch state.tone {
+        case .running: QuickCommandTint.ai
+        case .ok: UDNSColor.success
+        case .failed: UDNSColor.danger
         }
-        .padding(EdgeInsets(top: 10, leading: 12, bottom: 11, trailing: 12))
+        dot.color = tint
+        dot.pulses = state.tone == .running
+        name.text = state.name
+        endpoint.text = state.endpointDisplay
+        let badge: NSView = switch state.tone {
+        case .running: UDLabel(state.laneStatusText, style: .label, color: tint, lines: 1)
+        case .ok: UDBadgeView(chip: String(localized: "✓ 成功"), tint: tint)
+        case .failed: UDBadgeView(chip: String(localized: "✕ 失败"), tint: tint)
+        }
+        status.show(badge)
+        details.isHidden = state.tone == .running
+        summary.text = state.summary
+
+        if case .hostKeyUntrusted(let challenge) = state.failure {
+            if self.challenge?.newFingerprint != challenge.newFingerprint || self.challenge == nil {
+                self.challenge = challenge
+                hostKey.show(HostKeyRetryCard(challenge: challenge, onTrust: onTrust))
+            }
+        } else {
+            challenge = nil
+            hostKey.show(nil)
+        }
+        steps.isHidden = state.steps.isEmpty
+        steps.titles = (String(localized: "查看处理过程 · \(state.steps.count) 步"), String(localized: "收起处理过程"))
+        if state.steps != shownSteps {
+            shownSteps = state.steps
+            stepList.show(UDDialogStack.group(state.steps.enumerated().map { index, step in
+                let row = UDDialogStack.row([UDBadgeView(key: "\(index + 1)"), UDLabel(step, style: .note, color: UDNSColor.text2, yieldsWidth: true)], spacing: 9)
+                row.alignment = .top
+                return row
+            }, spacing: 6))
+        }
+        raw.isHidden = state.lines.isEmpty
+        raw.titles = (String(localized: "查看原始命令与输出"), String(localized: "收起原始命令与输出"))
+        output.show(state.lines)
     }
 
-    private var rawDisclosure: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Button { withAnimation(.easeOut(duration: 0.15)) { rawOpen.toggle() } } label: {
-                HStack(spacing: 6) {
-                    Image(systemName: "chevron.forward")
-                        .font(.system(size: 9, weight: .semibold))
-                        .foregroundStyle(UD.text3)
-                        .disclosureChevronRotation(rawOpen)
-                    Image(systemName: "terminal").font(.system(size: 10)).foregroundStyle(UD.text3)
-                    Text(rawOpen ? "收起原始命令与输出" : "查看原始命令与输出")
-                        .font(.system(size: 11))
-                        .foregroundStyle(UD.text3)
-                }
-                .padding(.leading, 7)
-                .padding(.trailing, 9)
-                .frame(height: 24)
-                .background { RoundedRectangle(cornerRadius: 7, style: .continuous).fill(UD.fillFaint) }
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.udPlain)
+    /// 一颗小按钮，点开才露出下面的内容。
+    private final class Disclosure: NSView {
+        var titles = (closed: "", open: "") { didSet { refresh() } }
+        private let button = UDButtonView("", style: .secondary, height: 24)
+        private let content: NSView
 
-            if rawOpen {
-                ParallelOutputView(lines: state.lines, sizing: .fitsContent)
-                    .padding(EdgeInsets(top: 9, leading: 11, bottom: 9, trailing: 11))
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background { RoundedRectangle(cornerRadius: 8, style: .continuous).fill(ParTermSurface.bg) }
+        init(_ body: NSView) {
+            content = NSView()
+            super.init(frame: .zero)
+            content.fill(with: body)
+            content.isHidden = true
+            button.onPress = { [weak self] in
+                self?.content.isHidden.toggle()
+                self?.refresh()
             }
+            fill(with: UDDialogStack.group([UDDialogStack.row([button, UDDialogStack.spacer()]), content], spacing: 8))
         }
-    }
 
-    private var stepsDisclosure: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Button { withAnimation(.easeOut(duration: 0.15)) { stepsOpen.toggle() } } label: {
-                HStack(spacing: 6) {
-                    Image(systemName: "chevron.forward")
-                        .font(.system(size: 9, weight: .semibold))
-                        .foregroundStyle(UD.text3)
-                        .disclosureChevronRotation(stepsOpen)
-                    Text(stepsOpen ? "收起处理过程" : "查看处理过程 · \(state.steps.count) 步")
-                        .font(.system(size: 11))
-                        .foregroundStyle(UD.text3)
-                }
-                .padding(.leading, 7)
-                .padding(.trailing, 9)
-                .frame(height: 24)
-                .background { RoundedRectangle(cornerRadius: 7, style: .continuous).fill(UD.fillFaint) }
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.udPlain)
+        @available(*, unavailable)
+        required init?(coder: NSCoder) { fatalError() }
 
-            if stepsOpen {
-                VStack(alignment: .leading, spacing: 6) {
-                    ForEach(Array(state.steps.enumerated()), id: \.offset) { idx, step in
-                        HStack(alignment: .top, spacing: 9) {
-                            Text("\(idx + 1)")
-                                .font(.system(size: 10, design: .monospaced))
-                                .foregroundStyle(UD.aiAccent)
-                                .frame(width: 16, height: 16)
-                                .background { Circle().fill(UD.aiAccent.opacity(0.15)) }
-                            Text(step)
-                                .font(.system(size: 12))
-                                .foregroundStyle(UD.text3)
-                                .lineSpacing(3)
-                                .fixedSize(horizontal: false, vertical: true)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                        }
-                    }
-                }
-            }
+        private func refresh() {
+            button.title = content.isHidden ? titles.closed : titles.open
+            button.systemImage = content.isHidden ? "chevron.down" : "chevron.up"
         }
     }
 }

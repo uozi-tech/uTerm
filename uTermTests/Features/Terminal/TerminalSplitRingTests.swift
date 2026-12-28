@@ -5,7 +5,7 @@ import UPaneGroups
 import XCTest
 @testable import uTerm
 
-/// 终端分屏不画活动格的强调色框（2026-11-30 用户定）：三个终端窗口（SSH、本机、远程 Mac）都经 `TerminalTabsArea`。
+/// 终端分屏不画活动格的强调色框（2026-11-30 用户定）：三个终端窗口（SSH、本机、远程 Mac）都经 `TerminalTabsAreaView`。
 @MainActor
 final class TerminalSplitRingTests: XCTestCase {
     func testSplitTerminalsHaveNoAccentRing() async throws {
@@ -15,16 +15,9 @@ final class TerminalSplitRingTests: XCTestCase {
         XCTAssertEqual(workspace.terminalTabs.panes.count, 2)
 
         for dark in [false, true] {
-            let fill: SwiftUI.Color = dark ? .black : .white
-            let area = TerminalTabsArea(
-                tabs: workspace.terminalTabs, background: fill,
-                content: { _, _ in fill },
-                onRequestClose: { _ in },
-                placeholder: { fill })
-                .background(fill)
-                .environment(\.colorScheme, dark ? .dark : .light)
-            let size = NSSize(width: 600, height: 300)
-            let host = NSHostingView(rootView: area)
+            let size = NSSize(width: 600, height: 300), host = NSView(frame: NSRect(origin: .zero, size: size))
+            host.fill(with: FillView(dark ? .black : .white))
+            host.fill(with: TerminalTabsAreaView(tabs: workspace.terminalTabs, content: { _, _ in FillView(dark ? .black : .white) }, onRequestClose: { _ in }))
             let window = ProbeWindow.make(contentRect: NSRect(origin: .zero, size: size),
                                           styleMask: [.borderless], contentView: host)
             window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)

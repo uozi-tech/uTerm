@@ -1,28 +1,30 @@
-import SwiftUI
+import AppKit
 import UDesignKit
 
 /// 「设置 › 终端 › 退出与重启」里：留在后台的终端有几个，全部结束。和 Code 会话的后台程序是两回事。
-struct HeldTerminalsRow: View {
-    @State var terminals = HeldTerminalsStatus()
-    @State private var asks = false
+final class HeldTerminalsRow: PollingView {
+    private let terminals: HeldTerminalsStatus
 
-    var body: some View {
-        SettingsRow(label: String(localized: "终端"), hint: detail) {
-            if terminals.total > 0 {
-                UDButton(title: String(localized: "全部结束"), style: .secondary) { asks = true }.disabled(terminals.isEnding)
-            }
+    init(terminals: HeldTerminalsStatus = HeldTerminalsStatus()) {
+        self.terminals = terminals
+        super.init()
+        let end = UDButtonView(String(localized: "全部结束"), style: .secondary) { [weak self] in self?.askToEnd() }
+        let row = UDSettingsRowView(String(localized: "终端"), hint: "", trailing: end)
+        install([row])
+        observe { [weak self, weak row] in
+            guard let self else { return }
+            row?.hint = detail
+            end.isHidden = terminals.total == 0
+            end.isEnabled = !terminals.isEnding
         }
-        .task {
-            while !Task.isCancelled {
-                await terminals.refresh()
-                try? await Task.sleep(for: .seconds(3))
-            }
-        }
-        .confirmationDialog(String(localized: "结束全部终端？"), isPresented: $asks) {
-            Button(String(localized: "全部结束"), role: .destructive) { Task { await terminals.endAll() } }
-            Button(String(localized: "取消"), role: .cancel) {}
-        } message: {
-            Text(verbatim: ([String(localized: "\(terminals.total) 个终端和里面运行的程序都会结束，包括没有打开窗口的。")] + terminals.names.prefix(8).map { "• " + $0 }).joined(separator: "\n"))
+    }
+
+    override func refresh() async { await terminals.refresh() }
+
+    private func askToEnd() {
+        let message = [String(localized: "\(terminals.total) 个终端和里面运行的程序都会结束，包括没有打开窗口的。")] + terminals.names.prefix(8).map { "• " + $0 }
+        confirm(String(localized: "结束全部终端？"), message.joined(separator: "\n"), action: String(localized: "全部结束"), destructive: true) { [terminals] in
+            Task { await terminals.endAll() }
         }
     }
 

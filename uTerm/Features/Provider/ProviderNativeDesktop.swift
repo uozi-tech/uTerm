@@ -7,6 +7,9 @@ import Foundation
 /// - 按租约有效期的 2/3 自动续期并刷新凭据；窗口关闭时断开连接并通知 Provider 结束会话。
 @MainActor
 final class ProviderNativeDesktopCoordinator: RemoteDesktopLifecycleOwner {
+    nonisolated static let defaultRelayStartDelay: Duration = .milliseconds(600)
+    nonisolated static let defaultDirectPriorityWindow: Duration = .milliseconds(1100)
+
     let target: ProviderTarget
     let client: RemoteMacClient
 
@@ -57,6 +60,17 @@ final class ProviderNativeDesktopCoordinator: RemoteDesktopLifecycleOwner {
                                      expectedPeer: expectedPeer)
         client.persistsPairedPeer = false
         client.persistentPairingToken = token
+        client.localNetworkLimit = .milliseconds(600)
+        // Provider 目标没有 Bonjour 发现，native.tcp 只是远端自报的内网 IP；若本机 Wi-Fi 碰巧与机房同属
+        // RFC1918 网段（如 192.168.2.0/24），后台 TCP-only 探测会误判“局域网可达”并在 1s/20s/80s 反复掐断公网 P2P。
+        client.holdsRoute = { true }
+        let prohibitTunnels = !ProviderLocalState.isIsolated
+        client.localTransportFactory = { endpoint, required in
+            RemoteNWTransport(connection: NWConnection(
+                to: endpoint,
+                using: RemoteLink.parameters(requiredInterfaceType: required, prohibitTunnels: prohibitTunnels)
+            ))
+        }
         self.client = client
 
         let lanEndpoint = Self.lanEndpoint(from: native)
@@ -73,6 +87,17 @@ final class ProviderNativeDesktopCoordinator: RemoteDesktopLifecycleOwner {
             let broker = self.broker
             let sessionID = self.sessionID
             Task { await broker.endSession(sessionID) }
+        }
+    }
+
+    func makeUnlockHandler() -> (@MainActor () async -> (outcome: String, note: String?)?)? {
+        let grant = grantBox.read()
+        guard target.has(.unlock), target.canControl, grant.privilege == "control" else { return nil }
+        let broker = self.broker
+        let sessionID = self.sessionID
+        return {
+            guard let result = try? await broker.unlock(session: sessionID) else { return nil }
+            return (result.outcome, ProviderCopy.unlock(result))
         }
     }
 
@@ -111,7 +136,8 @@ final class ProviderNativeDesktopCoordinator: RemoteDesktopLifecycleOwner {
                         self.client.persistentPairingToken = tok
                         let dialer = Self.makeInternetDialer(sessionID: self.sessionID, grantBox: self.grantBox,
                                                              broker: self.broker, connector: self.connector)
-                        self.client.updateRoutes(endpoint: Self.lanEndpoint(from: native), internetDialer: dialer)
+                        let endpoint = self.client.path == .localNetwork ? Self.lanEndpoint(from: native) : nil
+                        self.client.updateRoutes(endpoint: endpoint, internetDialer: dialer)
                     }
                 } catch {
                     // 续期偶发失败时稍后重试；若会话真被撤回，下次重连或心跳会感知。
@@ -124,49 +150,110 @@ final class ProviderNativeDesktopCoordinator: RemoteDesktopLifecycleOwner {
     private static func lanEndpoint(from native: ProviderNativeGrant) -> NWEndpoint? {
         for entry in native.tcp ?? [] {
             guard ProviderAddressGuard.allowsName(entry.host),
+                  ProviderLocalSubnet.isOnPhysicalLAN(host: entry.host),
                   let port = NWEndpoint.Port(rawValue: entry.port) else { continue }
             return NWEndpoint.hostPort(host: NWEndpoint.Host(entry.host), port: port)
         }
         return nil
     }
 
-    private static func makeInternetDialer(
+    typealias NativeICEDialer = @Sendable ([ProviderHostPort], Data, ProviderICEExchange) async throws -> RemoteP2PTransport
+
+    nonisolated static func makeInternetDialer(
         sessionID: String,
-        grantBox: GrantBox,
+        readGrant: @escaping @Sendable () -> ProviderSessionGrant,
         broker: any ProviderSessionBroker,
-        connector: any ProviderSocketConnector
+        connector: any ProviderSocketConnector,
+        relayStartDelay: Duration = defaultRelayStartDelay,
+        directPriorityWindow: Duration = defaultDirectPriorityWindow,
+        iceDialer: @escaping NativeICEDialer = ProviderICE.dialP2P
     ) -> RemoteMacClient.InternetDialer {
         { context in
-            let grant = grantBox.read()
+            let grant = readGrant()
             guard let native = grant.native else { throw ProviderLinkError.malformed }
 
-            var lastError: Error = ProviderLinkError.timeout
-            if let secret = Data(base64Encoded: native.secret), secret.count == 32 {
+            let iceSecret: Data? = {
+                guard let data = Data(base64Encoded: native.secret), data.count == 32 else { return nil }
+                return data
+            }()
+            let relayTarget: (url: URL, subprotocols: [String])? = {
+                guard let rawRelay = native.relayUrl,
+                      let url = URL(string: rawRelay),
+                      let host = url.host,
+                      ProviderAddressGuard.allowsName(host),
+                      !grant.subprotocols.isEmpty else { return nil }
+                return (url, grant.subprotocols)
+            }()
+
+            if let secret = iceSecret, let relayTarget {
+                let exchange = ProviderICEExchange { attempt, offer in
+                    try await broker.exchangeICE(session: sessionID, ticket: native.ticket,
+                                                 attempt: attempt, offer: offer)
+                }
+                let iceStep = context.trace.begin(.direct, detail: "ICE")
+                let directTask = Task<(transport: RemoteP2PTransport?, detail: String), Never> {
+                    do {
+                        let transport = try await iceDialer(native.stun ?? [], secret, exchange)
+                        return (transport, "ICE")
+                    } catch {
+                        return (nil, error.localizedDescription)
+                    }
+                }
+                let relayStep = context.trace.begin(.relayDial, detail: "WS")
+                let race = RemoteRelayRace {
+                    if relayStartDelay > .zero {
+                        try await Task.sleep(for: relayStartDelay)
+                    }
+                    let socket = try await connector.connect(to: relayTarget.url, subprotocols: relayTarget.subprotocols)
+                    return ProviderSocketTransport(socket: socket)
+                }
+                let early = try? await RemoteDeadline.run(directPriorityWindow, timeoutError: RemoteProtocolError.timeout) {
+                    await directTask.value
+                }
+                let pick: RemotePathPick
+                if let early, let transport = early.transport {
+                    pick = .direct(transport, detail: early.detail)
+                } else {
+                    pick = await RemotePathPick.first(direct: directTask, relay: race)
+                }
+                switch pick {
+                case .direct(let transport, let detail):
+                    race.abandon()
+                    context.trace.end(iceStep, ok: true, detail: detail)
+                    context.trace.end(relayStep, ok: false, detail: "ICE")
+                    return RemoteDialedPath(transport: transport, handshakeKeys: nil, path: .direct)
+                case .relay(let transport, let directDetail):
+                    context.trace.end(relayStep, ok: true, detail: "WS")
+                    context.trace.end(iceStep, ok: false, detail: directDetail ?? "WS")
+                    Task { if let late = await directTask.value.transport { late.cancel() } }
+                    return RemoteDialedPath(transport: transport, handshakeKeys: nil, path: .relay)
+                case .failed(let error, let directDetail):
+                    context.trace.end(iceStep, ok: false, detail: directDetail)
+                    context.trace.end(relayStep, ok: false, detail: error.localizedDescription)
+                    throw error
+                }
+            }
+
+            if let secret = iceSecret {
                 let iceStep = context.trace.begin(.direct, detail: "ICE")
                 do {
                     let exchange = ProviderICEExchange { attempt, offer in
                         try await broker.exchangeICE(session: sessionID, ticket: native.ticket,
                                                      attempt: attempt, offer: offer)
                     }
-                    let transport = try await ProviderICE.dial(stun: native.stun ?? [], secret: secret,
-                                                               exchange: exchange)
+                    let transport = try await iceDialer(native.stun ?? [], secret, exchange)
                     context.trace.end(iceStep, ok: true, detail: "ICE")
                     return RemoteDialedPath(transport: transport, handshakeKeys: nil, path: .direct)
                 } catch {
                     context.trace.end(iceStep, ok: false, detail: error.localizedDescription)
-                    if error is CancellationError { throw error }
-                    lastError = error
+                    throw error
                 }
             }
 
-            if let rawRelay = native.relayUrl,
-               let url = URL(string: rawRelay),
-               let host = url.host,
-               ProviderAddressGuard.allowsName(host),
-               !grant.subprotocols.isEmpty {
+            if let relayTarget {
                 let relayStep = context.trace.begin(.relayDial, detail: "WS")
                 do {
-                    let socket = try await connector.connect(to: url, subprotocols: grant.subprotocols)
+                    let socket = try await connector.connect(to: relayTarget.url, subprotocols: relayTarget.subprotocols)
                     context.trace.end(relayStep, ok: true, detail: "WS")
                     return RemoteDialedPath(transport: ProviderSocketTransport(socket: socket),
                                             handshakeKeys: nil, path: .relay)
@@ -175,7 +262,16 @@ final class ProviderNativeDesktopCoordinator: RemoteDesktopLifecycleOwner {
                     throw error
                 }
             }
-            throw lastError
+            throw ProviderLinkError.timeout
         }
+    }
+
+    private static func makeInternetDialer(
+        sessionID: String,
+        grantBox: GrantBox,
+        broker: any ProviderSessionBroker,
+        connector: any ProviderSocketConnector
+    ) -> RemoteMacClient.InternetDialer {
+        makeInternetDialer(sessionID: sessionID, readGrant: { grantBox.read() }, broker: broker, connector: connector)
     }
 }

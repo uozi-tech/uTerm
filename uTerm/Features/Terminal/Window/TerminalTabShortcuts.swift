@@ -3,7 +3,7 @@ import Carbon.HIToolbox
 import SwiftUI
 
 /// 终端窗口里切标签、关标签的快捷键（同浏览器）：⌘1…⌘8 第几个、⌘9 最后一个、⇧⌘] / ⌃⇥ 下一个、⇧⌘[ / ⌃⇧⇥ 上一个、
-/// ⇧⌘W 关整个标签。⌘W 只关当前那一格（`WorkspaceCloseShortcutInstaller`）。
+/// ⇧⌘W 关整个标签。⌘W 只关当前那一格（`CloseShortcutMonitor`）。
 ///
 /// 不进菜单栏：⌘1…⌘9 在欢迎窗口里另有用处（侧栏分区），菜单里的快捷键会盖过它。只在终端窗口是 key window 时接管。
 nonisolated enum TerminalTabShortcut: Equatable {
@@ -36,55 +36,38 @@ nonisolated enum TerminalTabShortcut: Equatable {
     }
 }
 
-/// 装一个只认本窗口按键的监听（同 `WorkspaceCloseShortcutInstaller`），把上面那几个快捷键交给 `perform`。
-struct TerminalTabShortcutInstaller: NSViewRepresentable {
-    let perform: @MainActor (TerminalTabShortcut, NSWindow) -> Void
+/// 装一个只认本窗口按键的监听（同 `CloseShortcutMonitor`），把上面那几个快捷键交给 `perform`。
+final class TerminalTabShortcutMonitor: NSView {
+    private let perform: @MainActor (TerminalTabShortcut, NSWindow) -> Void
+    private nonisolated(unsafe) var monitor: Any?
 
-    func makeNSView(context: Context) -> MonitorView { MonitorView(perform) }
-
-    func updateNSView(_ nsView: MonitorView, context: Context) { nsView.perform = perform }
-
-    final class MonitorView: NSView {
-        var perform: @MainActor (TerminalTabShortcut, NSWindow) -> Void
-        private nonisolated(unsafe) var monitor: Any?
-
-        init(_ perform: @escaping @MainActor (TerminalTabShortcut, NSWindow) -> Void) {
-            self.perform = perform
-            super.init(frame: .zero)
-        }
-
-        required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
-
-        override func hitTest(_ point: NSPoint) -> NSView? { nil }
-
-        override func viewDidMoveToWindow() {
-            super.viewDidMoveToWindow()
-            guard window != nil else {
-                removeMonitor()
-                return
-            }
-            guard monitor == nil else { return }
-            monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-                guard let self, let window = self.window, event.window === window,
-                      let action = TerminalTabShortcut.action(keyCode: Int(event.keyCode),
-                                                              modifiers: event.modifierFlags)
-                else { return event }
-                let perform = self.perform
-                // 下一拍做（关标签可能弹确认框，不在事件分发栈里弹）。
-                Task { @MainActor in perform(action, window) }
-                return nil
-            }
-        }
-
-        private nonisolated func removeMonitor() {
-            if let monitor {
-                NSEvent.removeMonitor(monitor)
-                self.monitor = nil
-            }
-        }
-
-        deinit { removeMonitor() }
+    init(_ perform: @escaping @MainActor (TerminalTabShortcut, NSWindow) -> Void) {
+        self.perform = perform
+        super.init(frame: .zero)
     }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        removeMonitor()
+        guard window != nil else { return }
+        monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            guard let self, let window, event.window === window, let action = TerminalTabShortcut.action(keyCode: Int(event.keyCode), modifiers: event.modifierFlags) else { return event }
+            let perform = perform
+            // 下一拍做（关标签可能弹确认框，不在事件分发栈里弹）。
+            Task { @MainActor in perform(action, window) }
+            return nil
+        }
+    }
+
+    private nonisolated func removeMonitor() {
+        if let monitor { NSEvent.removeMonitor(monitor) }
+        monitor = nil
+    }
+
+    deinit { removeMonitor() }
 }
 
 extension TerminalWindowModel {

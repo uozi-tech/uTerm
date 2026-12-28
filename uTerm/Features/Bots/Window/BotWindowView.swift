@@ -1,21 +1,18 @@
 import AppKit
+import SwiftData
 import SwiftUI
 import UDesignKit
-import UPaneGroups
 
-/// bot 窗口：只有一扇，里面整块是这台 Mac 上的 bot，没有标签条。模型是 `.bots` 角色的 `TerminalWindowModel`
-///（`TerminalWindowModel+Bots`），路由见 `BotWindowRouter`。
-///
-/// 自绘标题栏只写「Bot」（纯展示，不挡拖动与双击）。关窗口不影响 bot：它由 `agentd` 跑着。
+/// bot 窗口的外壳：从环境里取几样东西交给 `BotWindowPage`。
 struct BotWindowView: View {
     let windowID: BotWindowID?
-
-    @State private var model: TerminalWindowModel
-    @State private var didOpen = false
     private let isCatalog: Bool
+    @State private var model: TerminalWindowModel
 
-    @Environment(\.controlActiveState) private var controlActiveState
-    @Environment(\.dismiss) private var dismiss
+    @Environment(\.modelContext) private var context
+    @Environment(\.closeWindow) private var closeWindow
+    @Environment(\.preferencesStore) private var store
+    @Environment(ForwardingCoordinator.self) private var forwarding
     @Environment(TerminalSessionRegistry.self) private var registry
 
     /// 最小要放得下侧栏加右边的对话。
@@ -29,101 +26,76 @@ struct BotWindowView: View {
         self.windowID = windowID
         isCatalog = catalogModel != nil
         _model = State(initialValue: catalogModel ?? TerminalWindowModel(role: .bots))
-        if isCatalog { _didOpen = State(initialValue: true) }
     }
 
     var body: some View {
-        VStack(spacing: 0) {
-            titleBar
-            content
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .udCard()
-                .padding(.horizontal, UD.Layout.cardInset)
-                .padding(.bottom, UD.Layout.cardInset)
+        AppKitHost {
+            BotWindowPage(windowID: windowID, model: model,
+                          services: WindowServices(context: context, forwarding: forwarding, registry: registry, store: store, close: { closeWindow() }), isCatalog: isCatalog)
         }
-        .ignoresSafeArea(.container, edges: .top)
-        .background(UD.pageBg)
-        .uPaneSharedDragState(TerminalTabDrag.state)
-        .frame(minWidth: Self.minimumWidth, minHeight: Self.minimumHeight)
-        .modifier(BotWindowChromeBindings(model: model, windowID: windowID, isCatalog: isCatalog))
-        .task { open() }
-        .onChange(of: controlActiveState, initial: true) { _, state in
-            guard let windowID, !isCatalog else { return }
-            registry.setKeyWindow(windowID: windowID.id, isKey: state == .key)
-            if state == .key { LocalShellWindowRouter.shared.markActive(windowID: windowID.id) }
-        }
-        .onChange(of: model.focusedSessionID) { _, _ in model.syncFocus() }
-        // 窗格没了（关窗口之外不会发生）就关窗口。
-        .onChange(of: model.isEmpty) { _, empty in
-            if empty, didOpen, !isCatalog { dismiss() }
-        }
-        .onDisappear {
-            guard !isCatalog, let windowID else { return }
-            BotWindowRouter.shared.unregister(windowID: windowID.id)
-            model.dispose(registry: registry, windowID: windowID.id)
-        }
-    }
-
-    private var titleBar: some View {
-        Text(verbatim: Self.title)
-            .font(UD.mono(13))
-            .windowTitleForeground()
-            .allowsHitTesting(false)
-            .frame(height: 38)
-            .frame(maxWidth: .infinity)
-            .background { WindowDragHandle(fill: WS.canvasNSColor) }
-    }
-
-    @ViewBuilder
-    private var content: some View {
-        if model.botPaneID != nil {
-            LocalShellTerminalArea(model: model.local)
-        } else {
-            RemoteMacProgressView(text: String(localized: "正在打开…"))
-        }
-    }
-
-    /// 仅首次：接进注册表，开出窗格，登记进路由，做等着它的那些事。
-    private func open() {
-        guard !didOpen else { return }
-        guard let windowID else {
-            // 系统恢复的空窗口（值还没到就关）。
-            dismiss()
-            return
-        }
-        didOpen = true
-        model.attach(registry: registry, windowID: windowID.id)
-        model.openBots()
-        for step in BotWindowRouter.shared.register(windowID: windowID.id, window: model.hostWindow, model: model) { step(model) }
+        .windowPageFrame(minWidth: Self.minimumWidth, minHeight: Self.minimumHeight)
     }
 }
 
-/// bot 窗口外壳的接线（自绘标题栏、⌘W、关窗前存文件、路由登记、窗口标题）。同终端窗口的 `TerminalWindowChromeBindings`，
-/// 只是不登记成「开标签」的落点。
-private struct BotWindowChromeBindings: ViewModifier {
-    let model: TerminalWindowModel
-    let windowID: BotWindowID?
-    let isCatalog: Bool
+/// bot 窗口：只有一扇，里面整块是这台 Mac 上的 bot，没有标签条。模型是 `.bots` 角色的 `TerminalWindowModel`
+///（`TerminalWindowModel+Bots`），路由见 `BotWindowRouter`。
+///
+/// 自绘标题栏只写「Bot」。关窗口不影响 bot：它由 `agentd` 跑着。
+final class BotWindowPage: WindowPage {
+    private let windowID: BotWindowID?
+    private let model: TerminalWindowModel
+    private let services: WindowServices
+    private let isCatalog: Bool
+    private var didOpen = false
 
-    func body(content: Content) -> some View {
-        content
-            .background(WorkspaceWindowChrome(serverName: "", background: WS.canvasNSColor))
-            .background(WindowTitleBinding(title: BotWindowView.title))
-            .background(WorkspaceCloseShortcutInstaller { window in
-                model.handleCloseShortcut(window: window) { window.performClose(nil) }
-            })
-            .background(HeldWindowTrackerBinding(tracker: model.local.windowTracker))
-            // 关窗前先存旁边文件格里改了没存的。
-            .background(EditorWindowCloseGuardInstaller(models: { [model.local.filePreviewModel] }))
-            .background(HostWindowProbe { [weak model] window in
-                model?.hostWindow = window
-                if let windowID, !isCatalog { BotWindowRouter.shared.update(windowID: windowID.id, window: window) }
-            })
-            .background {
-                // 新开的本机 shell 不送进来。
-                if let windowID, !isCatalog {
-                    LocalShellWindowRouterBinding(windowID: windowID.id, model: model.local, acceptsNewTabs: false)
-                }
-            }
+    init(windowID: BotWindowID?, model: TerminalWindowModel, services: WindowServices, isCatalog: Bool) {
+        self.windowID = windowID
+        self.model = model
+        self.services = services
+        self.isCatalog = isCatalog
+        super.init()
+        didOpen = isCatalog
+        let content = PageSlot()
+        layOut(titleBar: Self.titleBar(BotWindowView.title), content: content)
+        observe(distinct: { model.botPaneID != nil }, apply: { isOpen in
+            content.show(isOpen ? LocalShellAreaPage(model: model.local, store: services.store) : CenteredView(RemoteMacProgress(String(localized: "正在打开…"))))
+        })
+        wire([WorkspaceWindowChrome.ChromeView(background: WS.canvasNSColor),
+              CloseShortcutMonitor { window in model.handleCloseShortcut(window: window) { window.performClose(nil) } },
+              HeldWindowTrackerProbe(tracker: model.local.windowTracker),
+              // 关窗前先存旁边文件格里改了没存的。
+              EditorCloseGuardView { [model.local.filePreviewModel] },
+              HostWindowProbe { [weak model] window in
+                  model?.hostWindow = window
+                  if let windowID, !isCatalog { BotWindowRouter.shared.update(windowID: windowID.id, window: window) }
+              }])
+        // 新开的本机 shell 不送进来。
+        if let windowID, !isCatalog { addSubview(LocalShellWindowRouterProbe(windowID: windowID.id, model: model.local, acceptsNewTabs: false)) }
+        bindTitle { BotWindowView.title }
+        observe(changes: { model.focusedSessionID }, apply: { _ in model.syncFocus() })
+        // 窗格没了（关窗口之外不会发生）就关窗口。
+        observe(changes: { model.isEmpty }, apply: { [weak self] in if $0, self?.didOpen == true, !isCatalog { services.close() } })
+    }
+
+    /// 仅首次：接进注册表，开出窗格，登记进路由，做等着它的那些事。
+    override func appeared() {
+        guard !didOpen else { return }
+        guard let windowID else { return services.close() }
+        didOpen = true
+        model.attach(registry: services.registry, windowID: windowID.id)
+        model.openBots()
+        for step in BotWindowRouter.shared.register(windowID: windowID.id, window: model.hostWindow, model: model) { step(model) }
+    }
+
+    override func closed() {
+        guard !isCatalog, let windowID else { return }
+        BotWindowRouter.shared.unregister(windowID: windowID.id)
+        model.dispose(registry: services.registry, windowID: windowID.id)
+    }
+
+    override func keyChanged() {
+        guard let windowID, !isCatalog else { return }
+        services.registry.setKeyWindow(windowID: windowID.id, isKey: isKey)
+        if isKey { LocalShellWindowRouter.shared.markActive(windowID: windowID.id) }
     }
 }

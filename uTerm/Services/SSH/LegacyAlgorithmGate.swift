@@ -260,7 +260,7 @@ nonisolated struct LegacyAlgorithmRefusal: Sendable, Equatable {
     }
 }
 
-/// 「连接方式变弱了」那一问的文案（Mac 的 `HostKeyPromptView`、iOS 的 `HostKeyTrustModal` 共用）。
+/// 「连接方式变弱了」那一问的文案（Mac 的 `HostKeyPromptSheet`、iOS 的 `HostKeyTrustModal` 共用）。
 /// 不出现 KEXINIT、hmac 这类词：说清以前怎样、这次怎样、可能是什么原因、选了会怎样。
 nonisolated enum WeakAlgorithmsCopy {
     static func title(_ challenge: HostKeyChallenge) -> String {

@@ -153,7 +153,7 @@ final class MarkdownHeaderSnapshotTests: XCTestCase {
         for (name, appearance) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
             try await shot(MarkdownBody(buffer: buffer).frame(width: 720, height: 220),
                            size: NSSize(width: 720, height: 220), appearance: appearance, name: "md-header-\(name)")
-            try await shot(MarkdownOutlineList(entries: entries) { _ in }
+            try await shot(AppKitHost { MarkdownOutlineList(entries: entries) { _ in } }
                                .background(Color(nsColor: .windowBackgroundColor)),
                            size: NSSize(width: 300, height: 200), appearance: appearance, name: "md-outline-\(name)")
         }

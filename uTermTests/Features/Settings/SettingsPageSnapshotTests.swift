@@ -161,7 +161,7 @@ final class SettingsPageSnapshotTests: XCTestCase {
     private func environment<Content: View>(_ content: Content, _ fixture: Fixture, dark: Bool) -> some View {
         content
             .modelContainer(fixture.container)
-            .defaultAppStorage(fixture.defaults)
+            .preferencesStore(fixture.defaults)
             .environment(fixture.updater)
             .environment(fixture.lanSync)
             .environment(fixture.cloudSync)
@@ -300,7 +300,10 @@ final class SettingsPageSnapshotTests: XCTestCase {
             fixture.remoteSettings.keepsAwakeForInternet = false
             fixture.remoteSettings.isInternetEnabled = true
             try await shoot("remote-internet", size: NSSize(width: 720, height: 760), dark: dark, into: dir) {
-                environment(RemoteInternetGroup().padding(24).environment(TerminalSessionRegistry()), fixture, dark: dark)
+                let context = RemoteSettingsContext(
+                    settings: fixture.remoteSettings, server: fixture.remoteServer, registry: TerminalSessionRegistry(),
+                    control: fixture.control, modelContext: fixture.container.mainContext, store: fixture.defaults)
+                environment(AppKitFittingHost { RemoteInternetGroup(context) }.padding(24), fixture, dark: dark)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                     .background(UD.bg)
             }
@@ -366,8 +369,9 @@ final class SettingsPageSnapshotTests: XCTestCase {
     private func shootGroup(_ name: String, _ model: RemoteDeviceGroup, height: CGFloat = 420, into dir: URL) async throws {
         for dark in [false, true] {
             let fixture = try groupFixture(model)
+            let service = try XCTUnwrap(fixture.deviceGroup)
             try await shoot(name, size: NSSize(width: 720, height: height), dark: dark, into: dir) {
-                environment(SettingsScroll { RemoteMyDevicesGroup() }, fixture, dark: dark)
+                environment(AppKitHost { UDSettingsPageView(sections: [RemoteMyDevicesGroup(service: service)]) }, fixture, dark: dark)
             }
         }
     }
@@ -418,7 +422,7 @@ final class SettingsPageSnapshotTests: XCTestCase {
         for dark in [false, true] {
             let fixture = try groupFixture(mini)
             try await shoot("my-devices-remove", size: NSSize(width: 400, height: 240), dark: dark, into: dir) {
-                environment(RemoteGroupRemoveSheet(plan: plan, onCancel: {}) { _ in }, fixture, dark: dark)
+                environment(AppKitFittingHost { RemoteGroupRemoveSheet(plan: plan) { _ in true } }, fixture, dark: dark)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                     .background(UD.bg)
             }
@@ -517,9 +521,10 @@ final class SettingsPageSnapshotTests: XCTestCase {
 
     private func shootPrompt(_ name: String, _ service: RemoteDeviceGroupService, _ id: UUID, into dir: URL) async throws {
         let fixture = try makeFixture(Options())
+        let request = try XCTUnwrap(service.pendingRequest.flatMap { $0.id == id ? $0 : nil })
         for dark in [false, true] {
             try await shoot(name, size: NSSize(width: 400, height: 220), dark: dark, into: dir) {
-                environment(RemoteDeviceGroupPromptView(service: service, candidateID: id), fixture, dark: dark)
+                environment(AppKitFittingHost { RemoteDeviceGroupPage(service: service, request: request) }, fixture, dark: dark)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                     .background(UD.panel)
             }

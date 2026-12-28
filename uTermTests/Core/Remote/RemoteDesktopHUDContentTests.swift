@@ -130,17 +130,12 @@ final class RemoteDesktopHUDContentTests: XCTestCase {
     }
 
     /// 关了再开还是上次那种。
-    func test_mode_binding_remembers_the_detail_level() {
-        var shown = false, expanded = false
-        let mode = Binding.hud(shown: Binding(get: { shown }, set: { shown = $0 }),
-                               expanded: Binding(get: { expanded }, set: { expanded = $0 }))
-        XCTAssertEqual(mode.wrappedValue, .off)
-        mode.wrappedValue = .full
-        XCTAssertEqual(mode.wrappedValue, .full)
-        mode.wrappedValue = .off
-        XCTAssertTrue(expanded)
-        shown = true
-        XCTAssertEqual(mode.wrappedValue, .full)
+    func test_mode_remembers_the_detail_level() {
+        for mode in RemoteDesktopHUDMode.allCases {
+            XCTAssertEqual(RemoteDesktopHUDMode(shown: mode.stored.shown, expanded: mode.stored.expanded ?? false), mode)
+        }
+        XCTAssertNil(RemoteDesktopHUDMode.off.stored.expanded, "关掉不改简单还是完整")
+        XCTAssertEqual(RemoteDesktopHUDMode(shown: true, expanded: true), .full)
     }
 
     func test_system_stats_rows_render_for_provider_and_native_sessions() {

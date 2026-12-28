@@ -4,7 +4,7 @@ import UAppKitBridge
 import UDesignKit
 import UniformTypeIdentifiers
 
-/// bot 的聊天：上面是记录（消息、计划卡片、权限确认），下面是输入框（能带附件）。
+/// bot 的聊天：上面是记录（消息、计划卡片、权限确认），下面是输入框（能带附件）。界面在 `ConsoleChatPage`。
 struct ConsoleChatView: View {
     let hub: ConsoleChatHub
     /// 用户停掉了：说一声排着几条。
@@ -20,139 +20,238 @@ struct ConsoleChatView: View {
     var runActions = AgentRunActions()
     /// 画廊 / 测试用：一出来输入框里就带着这些待发的附件。App 里恒为空。
     var catalogPendingFiles: [URL] = []
-    /// 测试注入的那一份聊天文档；App 里由视图自己建。
+    /// 测试注入的那一份聊天文档；App 里由界面自己建。
     var chatFeed: ConsoleChatFeed? = nil
-    /// 测试注入的文档控制（跳到某一条）；App 里由视图自己建。
+    /// 测试注入的文档控制（跳到某一条）；App 里由界面自己建。
     var chatControl: AgentTranscriptMetalControl? = nil
+    @Environment(\.consoleOpenFile) private var openFile
 
-    /// 要跳到的那张权限卡（请求的编号）。
-    @State private var jumpsTo: String?
-    @State private var draft = ""
-    @State private var pendingFiles: [URL] = []
-    @State private var sendError: String?
-    /// 附件正在主线程外读、存（`ConsoleChatHub.send(text:fileURLs:)`）：这期间不再发。
-    @State private var isSending = false
-    @State private var isDropTargeted = false
-    @FocusState private var composerFocused: Bool
+    static let columnWidth = ConsoleChatPage.columnWidth
+    /// 输入框、编辑框的字号，同聊天的正文（`MarkdownDocumentStyle.console`）。
+    static let textSize: CGFloat = 14
 
     var body: some View {
-        VStack(spacing: 0) {
-            banner
-            ConsoleTranscript(hub: hub, directory: directory, chatFeed: chatFeed, chatControl: chatControl, jumpsTo: $jumpsTo)
-            AgentBackgroundBar(runs: background, state: backgroundState, updateWaits: updateWaits)
-                .environment(\.agentRunActions, AgentRunActions(record: runActions.record, reveal: { slot in
-                    if case .approval(_, let id) = AgentdSessionFeed.Slot(id: slot) { jumpsTo = id }
-                }, opensRecord: runActions.opensRecord))
-                .frame(maxWidth: Self.columnWidth + 8)
-                .padding(.horizontal, 14)
-                .padding(.top, 4)
-            composer
-        }
-        .appKitDrop(of: [.fileURL], isTargeted: $isDropTargeted) { providers in
-            addDropped(providers)
-            return true
-        }
-        .onAppear {
-            if pendingFiles.isEmpty, !catalogPendingFiles.isEmpty { pendingFiles = catalogPendingFiles }
-        }
-        .overlay {
-            if isDropTargeted {
-                RoundedRectangle(cornerRadius: 10).strokeBorder(UD.accentLine, lineWidth: 2).padding(6)
-                    .allowsHitTesting(false)
+        AppKitHost {
+            ConsoleChatPage(hub: hub, directory: directory, openFile: openFile, pendingFiles: catalogPendingFiles, feed: chatFeed, control: chatControl)
+        } update: { page in
+            (page as? ConsoleChatPage)?.update(isStopped: isStopped, menus: menus) { jump in
+                guard !background.isEmpty else { return nil }
+                return AnyView(AgentBackgroundBar(runs: background, state: backgroundState, updateWaits: updateWaits)
+                    .environment(\.agentRunActions, AgentRunActions(record: runActions.record, reveal: { slot in
+                        if case .approval(_, let id) = AgentdSessionFeed.Slot(id: slot) { jump(id) }
+                    }, opensRecord: runActions.opensRecord)))
             }
         }
+        .id(ObjectIdentifier(hub))
     }
+}
 
-    // MARK: 顶部提示
+final class ConsoleChatPage: SettingsSectionView {
+    @MainActor @Observable
+    fileprivate final class State {
+        var files: [URL] = []
+        var error: String?
+        /// 附件正在主线程外读、存（`ConsoleChatHub.send(text:fileURLs:)`）：这期间不再发。
+        var isSending = false
+        var draft = ""
+        var isStopped = false
 
-    @ViewBuilder private var banner: some View {
-        if isStopped, hub.undeliveredCount > 0 {
-            ConsoleBanner(systemImage: "tray.full",
-                          text: String(localized: "\(hub.undeliveredCount) 条消息排着，启动后再交", comment: "Bot 聊天：没在运行时排着的消息"))
-        }
+        var canSend: Bool { !isSending && (!draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !files.isEmpty) }
     }
 
     /// 记录与输入框的最大宽度：窗口再宽，一行也不拉得太长。
     static let columnWidth: CGFloat = 760
-    /// 输入框、编辑框的字号，同聊天的正文（`MarkdownDocumentStyle.console`）。
-    static let textSize: CGFloat = 14
 
-    // MARK: 输入
+    private let hub: ConsoleChatHub
+    private let state = State()
+    private let composer = UDAgentComposerView(placeholder: "")
+    private var pasteMonitor: Any?
+    private let feed: ConsoleChatFeed
+    private let control: AgentTranscriptMetalControl
+    /// 还是 SwiftUI 的两块：后台任务条、输入框里的模型与审批方式。
+    private let backgroundSlot = SlotView(), attach: UDIconButtonView
+    private var backgroundHost: NSHostingView<AnyView>?, menusHost: NSHostingView<AnyView>?
 
-    private var composer: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            if let sendError {
-                Text(sendError).font(UD.caption).foregroundStyle(UD.danger)
-            }
-            UDAgentComposer(
-                text: $draft,
-                placeholder: String(localized: "给 \(hub.agentName) 发消息…", comment: "Code 会话输入框的占位；参数是 Claude Code / Codex"),
-                minLines: 2,
-                fontSize: Self.textSize,
-                canSend: canSend && !isSending,
-                focus: $composerFocused,
-                onSend: send,
-                toolbar: {
-                    Button(action: pickFiles) {
-                        Image(systemName: "paperclip")
-                    }
-                    .buttonStyle(UDComposerGhostIconStyle())
-                    .udHelp(String(localized: "添加附件", comment: "控制台聊天：附件按钮"))
-                    menus
-                })
-            // 待发的附件是卡片里、文字上面的一排缩略图（同 Claude / Codex 的桌面版）。原来是文字同一行的前缀，
-            // 一个附件就把文字挤到右边半截（2026-11-29 用户报）。
-            .attachmentTray(pendingFiles.isEmpty ? nil : pendingTray)
-            // 输入框里 ⌘V：剪贴板上是文件或图片时变成附件（输入框本身只会粘文字）。
-            .modifier(ConsolePasteAttachments(isActive: composerFocused) { add($0) })
-        }
-        .frame(maxWidth: Self.columnWidth + 8)
-        .padding(.horizontal, 14)
-        // 离底边 20（Mac 窗口边距的惯例）：输入框的投影往下要 20 左右，原来 12 时底下被卡片边裁掉一截（2026-11-29 用户报）。
-        .padding(.bottom, 20)
-        .padding(.top, 4)
-        .frame(maxWidth: .infinity)
+    init(hub: ConsoleChatHub, directory: String?, openFile: ConsoleFileOpener?, pendingFiles: [URL] = [], feed: ConsoleChatFeed? = nil, control: AgentTranscriptMetalControl? = nil) {
+        self.hub = hub
+        self.feed = feed ?? ConsoleChatFeed(items: { [weak hub] in hub?.items ?? [] }, agent: { [weak hub] in hub?.agentName ?? ConsoleCopy.defaultAgent })
+        self.control = control ?? AgentTranscriptMetalControl()
+        let addFile = String(localized: "添加附件", comment: "控制台聊天：附件按钮")
+        attach = UDIconButtonView(systemImage: "paperclip", side: 26, accessibilityName: addFile) {}
+        attach.toolTip = addFile
+        super.init()
+        state.files = pendingFiles
+        attach.onPress = { [weak self] in self?.pickFiles() }
+        let background = NSView()
+        background.fill(with: ReadingColumn(backgroundSlot, maxWidth: Self.columnWidth + 8), insets: NSEdgeInsets(top: 4, left: 14, bottom: 0, right: 14))
+        let drop = FileDropView(UDDialogStack.group([banner(), transcript(directory: directory, openFile: openFile), background, composerArea()], spacing: 0))
+        drop.onDrop = { [weak self] in self?.add($0) }
+        fill(with: drop)
+        observe(changes: { [hub] in hub.revealedCard }, apply: { [weak self, hub] card in
+            guard let self, let card else { return }
+            hub.revealedCard = nil
+            jump(toCard: card)
+        })
     }
 
-    private var pendingTray: some View {
-        ScrollView(.horizontal) {
-            HStack(spacing: 8) {
-                ForEach(pendingFiles, id: \.self) { url in
-                    ConsolePendingAttachmentTile(url: url) { pendingFiles.removeAll { $0 == url } }
-                }
-            }
+    isolated deinit { pasteMonitor.map(NSEvent.removeMonitor) }
+
+    // MARK: - 外壳给的
+
+    /// 外面的状态变了就来一次。
+    func update(isStopped: Bool, menus: AnyView?, background: (_ jump: @escaping (String) -> Void) -> AnyView?) {
+        if state.isStopped != isStopped { state.isStopped = isStopped }
+        Self.set(menus, in: &menusHost) { [composer, attach] host in
+            // 窄了先让模型、审批方式收短（里面按宽度挑一种排法）。
+            host?.setContentCompressionResistancePriority(.init(470), for: .horizontal)
+            composer.toolbarItems = [attach] + (host.map { [$0] } ?? [])
         }
-        .scrollIndicators(.hidden)
+        let bar = background { [weak self] request in
+            guard let self, let item = hub.items.last(where: { $0.permission?.requestID == request }) else { return }
+            jump(toCard: item.id)
+        }
+        Self.set(bar, in: &backgroundHost) { [backgroundSlot] in backgroundSlot.show($0) }
     }
 
-    private var canSend: Bool {
-        !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !pendingFiles.isEmpty
+    private static func set(_ view: AnyView?, in host: inout NSHostingView<AnyView>?, mount: (NSHostingView<AnyView>?) -> Void) {
+        if let view, let host {
+            host.rootView = view
+        } else if let view {
+            let new = NSHostingView(rootView: view)
+            new.sizingOptions = .intrinsicContentSize
+            host = new
+            mount(new)
+        } else if host != nil {
+            host = nil
+            mount(nil)
+        }
+    }
+
+    private func jump(toCard id: String) { feed.jump(toCard: id) { [control] in control.reveal(itemID: $0) } }
+
+    // MARK: - 顶部提示
+
+    /// 用分隔线和聊天分开，不铺灰底。
+    private func banner() -> NSView {
+        let slot = SlotView()
+        observe({ [hub, state] in state.isStopped ? hub.undeliveredCount : 0 }, apply: { count in
+            slot.show(count == 0 ? nil : Self.bannerRow("tray.full", UDNSColor.text3, String(localized: "\(count) 条消息排着，启动后再交", comment: "Bot 聊天：没在运行时排着的消息")))
+        })
+        return slot
+    }
+
+    private static func bannerRow(_ symbol: String, _ tint: NSColor, _ text: String, _ button: NSView? = nil) -> NSView {
+        let view = NSView()
+        view.fill(with: UDDialogStack.row([UDSymbolView(symbol, size: 12, color: tint), UDLabel(text, style: .note, color: UDNSColor.text2, yieldsWidth: true)] + (button.map { [$0] } ?? []), spacing: 8),
+                  insets: NSEdgeInsets(top: 8, left: 14, bottom: 8, right: 14))
+        return UDDialogStack.group([view, FillView.hairline()], spacing: 0)
+    }
+
+    // MARK: - 记录
+
+    /// 整段聊天一个 Metal 文档（`ConsoleChatFeed`）：几条消息的字能一起选；卡片、附件、你的消息下面那一行是嵌在文档里的
+    /// 原生视图（槽）。跟着末尾、「有新消息」归文档的协调器（停在底部时新来的跟到底，往上翻着不动，自己发的到底）。
+    private func transcript(directory: String?, openFile: ConsoleFileOpener?) -> NSView {
+        let feed = feed, control = control
+        feed.linksPaths = true
+        feed.slotView = { [weak self, hub, answers = feed.planAnswers] slot, item in
+            ConsoleChatSlots.content(slot, item: item, hub: hub, answers: answers) { item in
+                ConsoleMessageEditor(current: item.text, receipt: item.receipt, agent: hub.agentName) { text in try? hub.edit(messageID: item.id, text: text) }.present(on: self?.window)
+            }
+        }
+        let empty = EmptyStateView(symbol: "bubble.left.and.text.bubble.right", title: String(localized: "在这里和 \(hub.agentName) 对话", comment: "Bot 空聊天的标题；参数是 Claude / Codex"),
+                                   message: String(localized: "计划、提醒和需要你确认的操作也会出现在这里。可以拖入图片或文件。"))
+        let area = NSView()
+        area.setContentHuggingPriority(.init(1), for: .vertical)
+        area.fill(with: empty)
+        var document: NSView?
+        observe { [weak area, hub] in
+            let isEmpty = hub.items.isEmpty
+            empty.isHidden = !isEmpty
+            if !isEmpty, document == nil {
+                let host = NSHostingView(rootView: ConsoleTranscript(feed: feed, control: control, directory: directory, openFile: openFile))
+                host.sizingOptions = []
+                area?.fill(with: host)
+                document = host
+            }
+            document?.isHidden = isEmpty
+        }
+        return area
+    }
+
+    // MARK: - 输入
+
+    private func composerArea() -> NSView {
+        let error = FormParts.problem()
+        composer.toolbarItems = [attach]
+        composer.onChange = { [state] in state.draft = $0 }
+        composer.onSend = { [weak self] in self?.send() }
+        observe { [composer, state, hub] in
+            composer.placeholder = String(localized: "给 \(hub.agentName) 发消息…", comment: "Code 会话输入框的占位；参数是 Claude Code / Codex")
+            composer.text = state.draft
+            composer.canSend = state.canSend
+            FormParts.show(state.error, in: error)
+        }
+        // 待发的附件是卡片里、文字上面的一排缩略图。原来是文字同一行的前缀，一个附件就把文字挤到右边半截（2026-11-29 用户报）。
+        observe({ [state] in state.files }, apply: { [composer, state] files in
+            composer.attachmentView = files.isEmpty ? nil : Self.tray(files) { url in state.files.removeAll { $0 == url } }
+        })
+        let area = NSView()
+        // 离底边 20（Mac 窗口边距的惯例）：输入框的投影往下要 20 左右，不够时底下被卡片边裁掉一截（2026-11-29 用户报）。
+        area.fill(with: ReadingColumn(UDDialogStack.group([error, composer], spacing: 6), maxWidth: Self.columnWidth + 8), insets: NSEdgeInsets(top: 4, left: 14, bottom: 20, right: 14))
+        return area
+    }
+
+    private static func tray(_ files: [URL], onRemove: @escaping (URL) -> Void) -> NSView {
+        let tiles = NSStackView(views: files.map { url in ConsolePendingAttachmentTile(url: url) { onRemove(url) } })
+        tiles.spacing = 8
+        let scroll = NSScrollView()
+        scroll.drawsBackground = false
+        scroll.hasHorizontalScroller = false
+        scroll.documentView = tiles
+        tiles.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([tiles.leadingAnchor.constraint(equalTo: scroll.contentView.leadingAnchor), tiles.topAnchor.constraint(equalTo: scroll.contentView.topAnchor)])
+        let box = NSView().pinned(height: ConsolePendingAttachmentTile.side)
+        box.fill(with: scroll, insets: NSEdgeInsets(top: 0, left: 6, bottom: 0, right: 6))
+        box.widthAnchor.constraint(greaterThanOrEqualToConstant: 60).isActive = true
+        scroll.widthAnchor.constraint(equalTo: tiles.widthAnchor).withPriority(.init(300)).isActive = true
+        return box
+    }
+
+    /// 输入框有焦点时截住 ⌘V：剪贴板上有文件 / 图片就变成附件、不往输入框里粘；只有文字照常。
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        pasteMonitor.map(NSEvent.removeMonitor)
+        pasteMonitor = nil
+        guard window != nil else { return }
+        pasteMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            guard let self, event.window === window, composer.isFocused, event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command,
+                  event.charactersIgnoringModifiers?.lowercased() == "v", let files = ConsolePasteboard.attachments(from: .general) else { return event }
+            add(files)
+            return nil
+        }
     }
 
     /// 附件先看大小、再读、再存，都在主线程外（`ConsoleAttachmentImport`）；有一个不行整条不发，已经存下的删掉。
     private func send() {
-        guard canSend, !isSending else { return }
-        let text = draft
-        let files = Array(pendingFiles.prefix(ConsoleWire.maxFilesPerPost))
-        isSending = true
-        Task {
-            defer { isSending = false }
+        guard state.canSend else { return }
+        let text = state.draft, files = Array(state.files.prefix(ConsoleWire.maxFilesPerPost))
+        state.isSending = true
+        Task { [hub, state] in
+            defer { state.isSending = false }
             do {
                 try await hub.send(text: text, fileURLs: files)
                 // 读附件的这一会儿又打了字、加了附件：只清掉发出去的。
-                if draft == text { draft = "" }
-                pendingFiles.removeAll { files.contains($0) }
-                sendError = nil
+                if state.draft == text { state.draft = "" }
+                state.files.removeAll { files.contains($0) }
+                state.error = nil
             } catch let failure as ConsoleAttachmentImport.Failure {
-                switch failure.reason {
-                case .tooLarge:
-                    sendError = String(localized: "「\(failure.name)」太大（上限 \(Int(ConsoleWire.maxAttachmentBytes / 1024 / 1024)) MB）",
-                                       comment: "控制台聊天：附件超过上限")
-                default:
-                    sendError = String(localized: "读不出「\(failure.name)」", comment: "控制台聊天：附件读取失败")
+                state.error = switch failure.reason {
+                case .tooLarge: String(localized: "「\(failure.name)」太大（上限 \(Int(ConsoleWire.maxAttachmentBytes / 1024 / 1024)) MB）", comment: "控制台聊天：附件超过上限")
+                default: String(localized: "读不出「\(failure.name)」", comment: "控制台聊天：附件读取失败")
                 }
             } catch {
-                sendError = error.localizedDescription
+                state.error = error.localizedDescription
             }
         }
     }
@@ -162,24 +261,14 @@ struct ConsoleChatView: View {
         panel.allowsMultipleSelection = true
         panel.canChooseDirectories = false
         panel.canChooseFiles = true
-        guard panel.runModal() == .OK else { return }
-        add(panel.urls)
-    }
-
-    private func addDropped(_ providers: [NSItemProvider]) {
-        for provider in providers {
-            _ = provider.loadObject(ofClass: URL.self) { url, _ in
-                guard let url else { return }
-                Task { @MainActor in add([url]) }
-            }
-        }
+        if panel.runModal() == .OK { add(panel.urls) }
     }
 
     private func add(_ urls: [URL]) {
-        for url in urls where !pendingFiles.contains(url) && pendingFiles.count < ConsoleWire.maxFilesPerPost {
+        for url in urls where !state.files.contains(url) && state.files.count < ConsoleWire.maxFilesPerPost {
             var isDirectory: ObjCBool = false
             guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory), !isDirectory.boolValue else { continue }
-            pendingFiles.append(url)
+            state.files.append(url)
         }
     }
 }
@@ -252,116 +341,22 @@ enum ConsolePasteboard {
     }
 }
 
-/// 输入框有焦点时截住 ⌘V：剪贴板上有文件 / 图片就交给 `onFiles`、不往输入框里粘；只有文字照常。
-/// SwiftUI 的 `TextField` 自己处理粘贴（`onPasteCommand` 收不到），所以用本窗口的按键监听。
-struct ConsolePasteAttachments: ViewModifier {
-    let isActive: Bool
-    let onFiles: ([URL]) -> Void
-    @State private var monitor = Monitor()
-
-    final class Monitor {
-        var token: Any?
-        var isActive = false
-        var onFiles: ([URL]) -> Void = { _ in }
-    }
-
-    func body(content: Content) -> some View {
-        content
-            .onAppear {
-                monitor.onFiles = onFiles
-                guard monitor.token == nil else { return }
-                let box = monitor
-                box.token = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
-                    guard box.isActive,
-                          event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command,
-                          event.charactersIgnoringModifiers?.lowercased() == "v",
-                          let files = ConsolePasteboard.attachments(from: .general) else { return event }
-                    box.onFiles(files)
-                    return nil
-                }
-            }
-            .onChange(of: isActive, initial: true) { _, active in monitor.isActive = active }
-            .onDisappear {
-                if let token = monitor.token { NSEvent.removeMonitor(token) }
-                monitor.token = nil
-            }
-    }
-}
-
-/// 控制台聊天的记录。单独一个视图：输入框里每敲一个字 `ConsoleChatView` 都重算，这里的输入没变就不跟着重算。
+/// 控制台聊天的记录：文档两端共用（`AgentTranscriptMetalMessages`）。消息里的网址、文件路径都能点（`MarkdownAutolink` 写成链接）：
+/// 路径按控制台的目录解析，交给本机打开（`ConsoleLinkOpener`）。
 private struct ConsoleTranscript: View {
-    let hub: ConsoleChatHub
+    let feed: ConsoleChatFeed
+    let control: AgentTranscriptMetalControl
     let directory: String?
-    let chatFeed: ConsoleChatFeed?
-    let chatControl: AgentTranscriptMetalControl?
-    @Binding var jumpsTo: String?
-
-    @State private var feeds = ChatFeedCache { (hub: ConsoleChatHub) in
-        ConsoleChatFeed(items: { [weak hub] in hub?.items ?? [] }, agent: { [weak hub] in hub?.agentName ?? ConsoleCopy.defaultAgent })
-    }
-    @State private var control = AgentTranscriptMetalControl()
-    /// 正在改的那一条。编辑的单子挂在这里，不挂在它那一行上：那一行滚远了会拆掉、换给别的消息用。
-    @State private var editing: ConsoleChatItem?
-    @Environment(\.consoleOpenFile) private var openFile
-
-    /// 整段聊天一个 Metal 文档（`ConsoleChatFeed`）：几条消息的字能一起选；卡片、附件、你的消息下面那一行是嵌在文档里的
-    /// 原生视图（槽）。跟着末尾、「有新消息」归文档的协调器（停在底部时新来的跟到底，往上翻着不动，自己发的到底）。
-    private var feed: ConsoleChatFeed {
-        let feed = chatFeed ?? feeds.feed(for: hub)
-        feed.linksPaths = true
-        feed.slotView = { [hub, answers = feed.planAnswers, editing = $editing] slot, item in
-            ConsoleChatSlots.content(slot, item: item, hub: hub, answers: answers) { editing.wrappedValue = $0 }
-        }
-        return feed
-    }
+    let openFile: ConsoleFileOpener?
 
     var body: some View {
-        content
-        .onChange(of: jumpsTo) { _, request in
-            guard let request else { return }
-            jumpsTo = nil
-            guard let item = hub.items.last(where: { $0.permission?.requestID == request }) else { return }
-            feed.jump(toCard: item.id) { (chatControl ?? control).reveal(itemID: $0) }
-        }
-        .onChange(of: hub.revealedCard) { _, card in
-            guard let card else { return }
-            hub.revealedCard = nil
-            feed.jump(toCard: card) { (chatControl ?? control).reveal(itemID: $0) }
-        }
-        // 消息里的网址、文件路径都能点（`MarkdownAutolink` 写成链接）：路径按控制台的目录解析，交给本机打开（`ConsoleLinkOpener`）。
-        .environment(\.openURL, OpenURLAction { url in ConsoleLinkOpener.open(url, directory: directory, inApp: openFile) })
-        .sheet(item: $editing) { item in
-            ConsoleMessageEditor(current: item.text, receipt: item.receipt, agent: hub.agentName) { text in
-                try? hub.edit(messageID: item.id, text: text)
+        AgentTranscriptMetalMessages(transcript: feed, style: .console, behavior: .chat(followTolerance: AgentScrollPolicy.bottomTolerance), control: control)
+            // 上面还有等你处理的卡片（计划没批完、权限没答）：顶部给个「待你处理 ↑」，点一下到最近的那张。
+            .overlay(alignment: .top) {
+                ConsolePendingCardsJump(feed: feed) { id in feed.jump(toCard: id) { control.reveal(itemID: $0) } }
             }
-        }
-    }
-
-    @ViewBuilder private var content: some View {
-        if hub.items.isEmpty {
-            emptyState.frame(maxHeight: .infinity, alignment: .top)
-        } else {
-            let feed = feed
-            AgentTranscriptMetalMessages(transcript: feed, style: .console,
-                                         behavior: .chat(followTolerance: AgentScrollPolicy.bottomTolerance),
-                                         control: chatControl ?? control)
-                .frame(maxHeight: .infinity)
-                // 上面还有等你处理的卡片（计划没批完、权限没答）：顶部给个「待你处理 ↑」，点一下到最近的那张。
-                .overlay(alignment: .top) {
-                    ConsolePendingCardsJump(feed: feed) { id in feed.jump(toCard: id) { (chatControl ?? control).reveal(itemID: $0) } }
-                }
-        }
-    }
-
-    private var emptyState: some View {
-        VStack(spacing: 8) {
-            Image(systemName: "bubble.left.and.text.bubble.right").font(.system(size: 28)).foregroundStyle(UD.text4)
-            Text("在这里和 \(hub.agentName) 对话", comment: "Bot 空聊天的标题；参数是 Claude / Codex").font(UD.body).foregroundStyle(UD.text2)
-            Text("计划、提醒和需要你确认的操作也会出现在这里。可以拖入图片或文件。")
-                .font(UD.caption).foregroundStyle(UD.text3).multilineTextAlignment(.center)
-        }
-        .frame(maxWidth: .infinity)
-        .padding(.top, 60)
+            .environment(\.consoleOpenFile, openFile)
+            .environment(\.openURL, OpenURLAction { url in ConsoleLinkOpener.open(url, directory: directory, inApp: openFile) })
     }
 }
 
@@ -401,106 +396,67 @@ struct ConsoleJumpPill<Label: View>: View {
     }
 }
 
-/// 聊天上方的一行提示。
-struct ConsoleBanner: View {
-    let systemImage: String
-    var tint: Color = UD.text3
-    let text: String
-    var actionTitle: String? = nil
-    var action: () -> Void = {}
-    /// 第二个按钮：不要。
-    var otherTitle: String? = nil
-    var other: () -> Void = {}
-
-    var body: some View {
-        HStack(spacing: 8) {
-            Image(systemName: systemImage).foregroundStyle(tint)
-            Text(text).font(UD.caption).foregroundStyle(UD.text2).fixedSize(horizontal: false, vertical: true)
-            Spacer(minLength: 8)
-            if let otherTitle { UDButton(title: otherTitle, style: .secondary, height: 24, action: other) }
-            if let actionTitle {
-                UDButton(title: actionTitle, style: .secondary, height: 24, action: action)
-            }
-        }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 8)
-        // 用分隔线和聊天分开，不铺灰底（2026-11-29 用户定：控制台里少用灰底，用线分区）。
-        .overlay(alignment: .bottom) { Rectangle().fill(UD.border).frame(height: 1) }
-    }
-}
-
 /// 输入框里待发的一个附件：一块方的缩略图。图片画图（铺满、裁成方的），别的文件画图标、文件名与扩展名。
 /// 悬停时右上角出移除钮。
-struct ConsolePendingAttachmentTile: View {
-    let url: URL
-    let onRemove: () -> Void
-    @State private var hovering = false
-
+final class ConsolePendingAttachmentTile: NSView {
     /// 边长。
     static let side: CGFloat = 76
+    private static let radius: CGFloat = 9
 
-    private var isImage: Bool {
-        ConsoleWire.attachmentKind(forMime: ConsoleWire.mimeType(forName: url.lastPathComponent)) == ConsoleWire.AttachmentKind.image
+    private let remove: UDIconButtonView
+    private let picture = CALayer()
+
+    init(url: URL, onRemove: @escaping () -> Void) {
+        remove = UDIconButtonView(systemImage: "xmark.circle.fill", side: 22, accessibilityName: String(localized: "移除「\(url.lastPathComponent)」", comment: "控制台聊天：移除待发的附件"), onPress: onRemove)
+        super.init(frame: .zero)
+        _ = pinned(width: Self.side, height: Self.side)
+        wantsLayer = true
+        toolTip = url.lastPathComponent
+        setAccessibilityElement(true)
+        setAccessibilityRole(.group)
+        setAccessibilityLabel(url.lastPathComponent)
+
+        let isImage = ConsoleWire.attachmentKind(forMime: ConsoleWire.mimeType(forName: url.lastPathComponent)) == ConsoleWire.AttachmentKind.image
+        let face = fileFace(url, symbol: isImage ? "photo" : "doc.text")
+        fill(with: BorderedBox(face, insets: NSEdgeInsets(top: 8, left: 8, bottom: 8, right: 8), radius: Self.radius))
+        remove.toolTip = String(localized: "移除附件")
+        remove.alphaValue = 0
+        remove.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(remove)
+        NSLayoutConstraint.activate([remove.topAnchor.constraint(equalTo: topAnchor, constant: 3), remove.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -3)])
+        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeInActiveApp, .inVisibleRect], owner: self))
+        guard isImage else { return }
+        Task { [weak self, weak face] in
+            guard let image = await ConsoleDecodedImage.cached(url), let self else { return }
+            face?.isHidden = true
+            picture.contents = image.image
+            picture.contentsGravity = .resizeAspectFill
+            picture.masksToBounds = true
+            picture.cornerRadius = Self.radius - 1
+            picture.cornerCurve = .continuous
+            layer?.insertSublayer(picture, at: 0)
+            needsLayout = true
+        }
     }
 
-    var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 9, style: .continuous)
-        Group {
-            if isImage {
-                ConsoleAttachmentImage(url: url, fill: true) { fileFace }
-            } else {
-                fileFace
-            }
-        }
-        .frame(width: Self.side, height: Self.side)
-        .clipShape(shape)
-        .overlay { shape.strokeBorder(UD.border) }
-        .overlay(alignment: .topTrailing) {
-            Button(action: onRemove) {
-                Image(systemName: "xmark")
-                    .font(.system(size: 8.5, weight: .bold))
-                    .foregroundStyle(.white)
-                    .frame(width: 18, height: 18)
-                    .background { Circle().fill(.black.opacity(0.62)) }
-                    .contentShape(Circle())
-            }
-            .buttonStyle(.plain)
-            .padding(5)
-            .opacity(hovering ? 1 : 0)
-            .help(String(localized: "移除附件"))
-            .accessibilityLabel(Text("移除「\(url.lastPathComponent)」", comment: "控制台聊天：移除待发的附件"))
-        }
-        .contentShape(shape)
-        .onHover { hovering = $0 }
-        .animation(.easeOut(duration: 0.12), value: hovering)
-        .help(url.lastPathComponent)
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel(Text(verbatim: url.lastPathComponent))
-    }
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
 
     /// 不是图片（或图片解不开）时：图标在上，文件名在下，最底下一行扩展名。
-    private var fileFace: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Image(systemName: isImage ? "photo" : "doc.text")
-                .font(.system(size: 15))
-                .foregroundStyle(UD.text3)
-            Spacer(minLength: 4)
-            Text(url.deletingPathExtension().lastPathComponent)
-                .font(.system(size: 10.5))
-                .foregroundStyle(UD.text)
-                .lineLimit(2)
-                .truncationMode(.middle)
-            if !url.pathExtension.isEmpty {
-                Text(verbatim: url.pathExtension.uppercased())
-                    .font(.system(size: 9.5, weight: .medium))
-                    .foregroundStyle(UD.text4)
-                    .lineLimit(1)
-                    .padding(.top, 1)
-            }
-        }
-        .padding(8)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    private func fileFace(_ url: URL, symbol: String) -> NSView {
+        let name = UDLabel(url.deletingPathExtension().lastPathComponent, style: .label, lines: 1, truncation: .byTruncatingMiddle, yieldsWidth: true)
+        var rows: [NSView] = [UDDialogStack.row([UDSymbolView(symbol, size: 15, color: UDNSColor.text3), UDDialogStack.spacer()]), UDDialogStack.spacer(), name]
+        if !url.pathExtension.isEmpty { rows.append(UDLabel(url.pathExtension.uppercased(), style: .label, color: UDNSColor.text3, lines: 1, yieldsWidth: true)) }
+        return UDDialogStack.group(rows, spacing: 1)
     }
+
+    override func layout() {
+        super.layout()
+        picture.frame = bounds.insetBy(dx: 1, dy: 1)
+    }
+
+    override func mouseEntered(with event: NSEvent) { remove.animator().alphaValue = 1 }
+    override func mouseExited(with event: NSEvent) { remove.animator().alphaValue = 0 }
 }
 
 // MARK: - 嵌在聊天文档里的几样
@@ -512,8 +468,7 @@ enum ConsoleChatSlots {
                         answers: ConsolePlanAnswers, edit: @escaping (ConsoleChatItem) -> Void) -> AnyView {
         switch slot {
         case .plan:
-            return AnyView(ConsolePlanCardView(item: item, hub: hub, answers: answers).padding(.vertical, 2)
-                .environment(\.consoleAgent, hub.agentName))
+            return AnyView(ConsolePlanCardView(item: item, hub: hub, answers: answers).padding(.vertical, 2).environment(\.consoleAgent, hub.agentName))
         case .permission:
             return AnyView(ConsolePermissionView(item: item, hub: hub).padding(.vertical, 2))
         case .attachments:
@@ -618,36 +573,22 @@ private struct ConsoleUserMessageFooter: View {
 }
 
 /// 改自己发过的一条消息。
-private struct ConsoleMessageEditor: View {
-    let current: String
-    let receipt: String?
-    let agent: String
-    let onSubmit: (String) -> Void
-    @State private var text = ""
-    @Environment(\.dismiss) private var dismiss
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text(ConsoleCopy.editTitle).font(.headline)
-            PlainTextEditor(text: $text, font: .systemFont(ofSize: ConsoleChatView.textSize), textColor: UD.text)
-                .frame(minWidth: 520, minHeight: 200)
-                .padding(6)
-                .background(UD.inputBg, in: RoundedRectangle(cornerRadius: 8))
-            Text(ConsoleCopy.editHint(receipt: receipt, agent: agent))
-                .font(UD.caption).foregroundStyle(UD.text3)
-            HStack {
-                Spacer()
-                UDButton(title: String(localized: "取消"), style: .secondary) { dismiss() }
-                    .keyboardShortcut(.cancelAction)
-                UDButton(title: ConsoleCopy.saveEdit) {
-                    onSubmit(text)
-                    dismiss()
-                }
-                .disabled(!ConsoleDraftEdit.isSubmittable(text, current: current))
-            }
+private final class ConsoleMessageEditor: SheetPage {
+    init(current: String, receipt: String?, agent: String, onSubmit: @escaping (String) -> Void) {
+        super.init(width: 560)
+        let editor = UDTextAreaView(text: current)
+        editor.minHeight = 200
+        editor.maxHeight = 360
+        editor.setAccessibilityLabel(ConsoleCopy.editTitle)
+        let save = UDButtonView(ConsoleCopy.saveEdit) { [weak self] in
+            onSubmit(editor.text)
+            self?.dismiss()
         }
-        .padding(18)
-        .onAppear { text = current }
+        save.isEnabled = false
+        editor.onChange = { [weak save] in save?.isEnabled = ConsoleDraftEdit.isSubmittable($0, current: current) }
+        setContent([Self.title(ConsoleCopy.editTitle), editor, UDLabel(ConsoleCopy.editHint(receipt: receipt, agent: agent), style: .note, color: UDNSColor.text2, yieldsWidth: true),
+                    Self.buttons([cancelButton(), save])], spacing: 12, padding: 18)
+        DispatchQueue.main.async { [weak editor] in editor?.focus() }
     }
 }
 
@@ -712,28 +653,19 @@ struct ConsoleAttachmentsView: View {
 /// 画 `placeholder`（文件卡片）。解过的按路径缓存，懒栈里的行回收再建时不再读盘。
 private struct ConsoleAttachmentImage<Placeholder: View>: View {
     let url: URL
-    /// 铺满调用方给的框、裁掉多出来的（输入框里的方形缩略图）；false 时按原比例、不放大小图。
-    var fill = false
     @ViewBuilder let placeholder: () -> Placeholder
 
     @State private var decoded: ConsoleDecodedImage?
 
-    init(url: URL, fill: Bool = false, @ViewBuilder placeholder: @escaping () -> Placeholder) {
+    init(url: URL, @ViewBuilder placeholder: @escaping () -> Placeholder) {
         self.url = url
-        self.fill = fill
         self.placeholder = placeholder
         _decoded = State(initialValue: ConsoleDecodedImage.cache.object(forKey: url as NSURL))
     }
 
     var body: some View {
         Group {
-            if let decoded, fill {
-                Image(decorative: decoded.image, scale: 1)
-                    .resizable()
-                    .aspectRatio(contentMode: .fill)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .clipped()
-            } else if let decoded {
+            if let decoded {
                 // 不放大小图：上限 280 × 220，小于它就按原尺寸。
                 Image(decorative: decoded.image, scale: 1)
                     .resizable()
@@ -747,9 +679,7 @@ private struct ConsoleAttachmentImage<Placeholder: View>: View {
         }
         .task(id: url) {
             guard decoded == nil else { return }
-            guard let image = await ConsoleDecodedImage.load(url) else { return }
-            ConsoleDecodedImage.cache.setObject(image, forKey: url as NSURL)
-            decoded = image
+            decoded = await ConsoleDecodedImage.cached(url)
         }
     }
 }
@@ -770,6 +700,13 @@ nonisolated private final class ConsoleDecodedImage: @unchecked Sendable {
         cache.countLimit = 64
         return cache
     }()
+
+    @MainActor static func cached(_ url: URL) async -> ConsoleDecodedImage? {
+        if let hit = cache.object(forKey: url as NSURL) { return hit }
+        guard let image = await load(url) else { return nil }
+        cache.setObject(image, forKey: url as NSURL)
+        return image
+    }
 
     /// 缩到长边 560 像素：最大 280 点宽，Retina 上也清楚。
     @concurrent

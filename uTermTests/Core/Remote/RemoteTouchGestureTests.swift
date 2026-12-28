@@ -136,6 +136,25 @@ final class RemoteTouchGestureTests: XCTestCase {
                                .scrollMoved(CGSize(width: 0, height: -20))])
     }
 
+    /// 放大后双指拖动平移画面：单指已经管滚动了。两指张开照样接着缩放。
+    func test_two_finger_drag_pans_the_zoomed_picture() {
+        gesture.twoFingerDragPans = true
+        _ = gesture.update([touch(1, 100, 300), touch(2, 140, 300)], at: 0)
+        XCTAssertEqual(gesture.update([touch(1, 100, 280), touch(2, 140, 280)], at: 0.05), [.panned(CGSize(width: 0, height: -20))])
+        XCTAssertEqual(gesture.update([touch(1, 100, 270), touch(2, 140, 270)], at: 0.07), [.panned(CGSize(width: 0, height: -10))])
+        XCTAssertEqual(gesture.update([touch(1, 90, 270), touch(2, 150, 270)], at: 0.09),
+                       [.zoomed(by: 1.5, anchor: CGPoint(x: 120, y: 270))])
+        XCTAssertEqual(gesture.update([], at: 0.1), [])
+    }
+
+    /// 触控板模式放大后双指照旧滚动（2026-11-04 user 定）。
+    func test_trackpad_mode_still_scrolls_when_zoomed() {
+        gesture.mode = .trackpad
+        gesture.twoFingerDragPans = true
+        _ = gesture.update([touch(1, 100, 300), touch(2, 140, 300)], at: 0)
+        XCTAssertEqual(gesture.update([touch(1, 100, 280), touch(2, 140, 280)], at: 0.05).first, .scrollBegan)
+    }
+
     func test_cancel_ends_one_finger_scroll_without_momentum() {
         _ = gesture.update([touch(1, 100, 300)], at: 0)
         _ = gesture.update([touch(1, 100, 280)], at: 0.05)

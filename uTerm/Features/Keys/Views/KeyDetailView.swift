@@ -1,63 +1,60 @@
-import UDesignKit
-import SwiftUI
 import AppKit
+import SwiftUI
+import UDesignKit
 import USSHKit
 
-/// 单把密钥的详情面板（设计稿 `keys.jsx` 的 `KeyDetail`）：头部（头像 + 可重命名
-/// 名称 + 算法/创建时间）、指纹、公钥、元信息三宫格、使用此密钥的主机、危险区删除。
-struct KeyDetailView: View {
-    static let publicKeyBlockBackground = UD.panelHi
+/// 单把密钥的详情（设计稿 `keys.jsx` 的 `KeyDetail`）：头部（头像 + 可重命名
+/// 名称 + 算法/创建时间）、指纹、公钥、元信息三格、使用此密钥的主机、危险区删除。
+final class KeyDetailPage: SettingsSectionView {
+    private let key: SSHKey
+    private let profiles: ModelQuery<ServerProfile>
+    private let onRename: (String) -> Void
 
-    let key: SSHKey
-    /// 使用这把密钥的主机（已按名称排好）。传主机本身而不是名字：标签按主机 ID 区分，两台同名主机各画一个。
-    let usedBy: [ServerProfile]
-    let onRename: (String) -> Void
-    let onDelete: () -> Void
+    init(key: SSHKey, profiles: ModelQuery<ServerProfile>, onRename: @escaping (String) -> Void, onDelete: @escaping () -> Void) {
+        self.key = key
+        self.profiles = profiles
+        self.onRename = onRename
+        super.init()
+        fill(with: FormParts.page([header(), fingerprintBlock(), publicKeyBlock(), metaGrid(), usageBlock(), dangerZone(onDelete)]))
+    }
 
-    @State private var renaming = false
-    @State private var draftName = ""
-
-    var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 22) {
-                header
-                fingerprintBlock
-                publicKeyBlock
-                metaGrid
-                usageBlock
-                dangerZone
-            }
-            .padding(.horizontal, 28).padding(.vertical, 24)
-        }
+    /// 用这把密钥的主机，按名称排好。
+    private var users: [ServerProfile] {
+        SSHKeyLibrary.users(of: key, in: profiles.items).sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
     }
 
     // MARK: - 头部
 
-    private var header: some View {
-        HStack(alignment: .top, spacing: 14) {
-            KeyAvatarLarge(type: key.type)
-            VStack(alignment: .leading, spacing: 4) {
-                if renaming {
-                    UDTextField(placeholder: String(localized: "名称"), text: $draftName)
-                        .frame(maxWidth: 260)
-                        .onSubmit(commitRename)
-                } else {
-                    Text(key.name)
-                        .font(.system(size: 17, weight: .medium))
-                        .foregroundStyle(UD.text)
-                }
-                Text(metaLine).font(UD.mono(12)).foregroundStyle(UD.text3)
-            }
-            Spacer(minLength: 0)
-            UDButton(title: renaming ? String(localized: "完成", comment: "结束重命名")
-                                     : String(localized: "重命名"), style: .secondary) {
-                if renaming {
-                    commitRename()
-                } else {
-                    startRename()
-                }
-            }
+    private func header() -> NSView {
+        let name = UDLabel(style: FormParts.pageTitle, lines: 1, yieldsWidth: true)
+        observe { [key] in name.text = key.name }
+        let field = UDTextFieldView(placeholder: String(localized: "名称")).pinned(width: 260)
+        field.isHidden = true
+        let rename = UDButtonView(String(localized: "重命名"), style: .secondary)
+        let finish = { [weak self] in
+            let trimmed = field.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty { self?.onRename(trimmed) }
+            field.isHidden = true
+            name.isHidden = false
+            rename.title = String(localized: "重命名")
         }
+        rename.onPress = { [key] in
+            guard field.isHidden else { return finish() }
+            field.text = key.name
+            field.isHidden = false
+            name.isHidden = true
+            rename.title = String(localized: "完成", comment: "结束重命名")
+            field.focus()
+        }
+        field.onSubmit = finish
+        let avatar = SymbolTile("key.fill", side: 32)
+        avatar.tint = key.type.tint
+        let row = UDDialogStack.row([avatar, UDDialogStack.group([
+            UDDialogStack.row([name, field, UDDialogStack.spacer()], spacing: 0),
+            UDLabel(metaLine, style: .code, color: UDNSColor.text3, lines: 1, yieldsWidth: true),
+        ], spacing: 4), rename], spacing: 14)
+        row.alignment = .top
+        return row
     }
 
     private var metaLine: String {
@@ -72,175 +69,83 @@ struct KeyDetailView: View {
                       comment: "密钥详情：算法与位数 · 创建时间")
     }
 
-    private func startRename() { draftName = key.name; renaming = true }
-    private func commitRename() {
-        let trimmed = draftName.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !trimmed.isEmpty { onRename(trimmed) }
-        renaming = false
+    // MARK: - 指纹与公钥
+
+    private func fingerprintBlock() -> NSView {
+        let value = UDLabel(key.fingerprint.isEmpty ? "—" : key.fingerprint, style: .code, color: UDNSColor.text2, lines: 1,
+                            truncation: .byTruncatingMiddle, yieldsWidth: true)
+        value.isSelectable = true
+        if !key.fingerprint.isEmpty { value.toolTip = key.fingerprint }
+        let copy = UDButtonView.copy(style: .ghost) { [key] in key.fingerprint }
+        return block(String(localized: "指纹", comment: "SSH 密钥指纹"),
+                     BorderedBox(UDDialogStack.row([value, copy], spacing: 10), insets: NSEdgeInsets(top: 4, left: 12, bottom: 4, right: 6)))
     }
 
-    // MARK: - 指纹
-
-    private var fingerprintBlock: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            sectionLabel(String(localized: "指纹", comment: "SSH 密钥指纹"))
-            HStack(spacing: 10) {
-                Text(key.fingerprint.isEmpty ? "—" : key.fingerprint)
-                    .font(UD.mono(11.5)).foregroundStyle(UD.text2)
-                    .lineLimit(1).truncationMode(.middle)
-                    .help(key.fingerprint.isEmpty ? "" : key.fingerprint)
-                Spacer(minLength: 0)
-                CopyButton(text: key.fingerprint)
-            }
-            .padding(.horizontal, 12).padding(.vertical, 9)
-            .background { RoundedRectangle(cornerRadius: 7).fill(UD.fillFaint) }
-        }
+    private func publicKeyBlock() -> NSView {
+        let value = UDLabel(key.publicKey.isEmpty ? "—" : key.publicKey, style: .code, color: UDNSColor.text2, yieldsWidth: true)
+        value.isSelectable = true
+        value.lineBreakMode = .byCharWrapping
+        return block(String(localized: "公钥"), BorderedBox(value, insets: NSEdgeInsets(top: 10, left: 12, bottom: 10, right: 12)),
+                     trailing: .copy(title: String(localized: "拷贝公钥")) { [key] in key.publicKey })
     }
 
-    // MARK: - 公钥
-
-    private var publicKeyBlock: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack {
-                sectionLabel(String(localized: "公钥"))
-                Spacer()
-                CopyButton(text: key.publicKey, label: String(localized: "拷贝公钥"), bordered: true)
-            }
-            Text(key.publicKey.isEmpty ? "—" : key.publicKey)
-                .font(UD.mono(11.5)).foregroundStyle(UD.text2)
-                .textSelection(.enabled)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 12).padding(.vertical, 10)
-                .background { RoundedRectangle(cornerRadius: 7).fill(Self.publicKeyBlockBackground) }
-        }
+    private func block(_ title: String, _ content: NSView, trailing: UDButtonView? = nil) -> NSView {
+        let label = UDLabel(title.uppercased(), style: FormParts.sectionTitle, color: UDNSColor.text3, lines: 1, yieldsWidth: true)
+        label.markAsHeading()
+        return UDDialogStack.group([UDDialogStack.row([label] + (trailing.map { [$0] } ?? [])), content], spacing: 6)
     }
 
-    // MARK: - 三宫格
+    // MARK: - 元信息
 
-    private var metaGrid: some View {
-        HStack(spacing: 1) {
-            metaCell(String(localized: "注释", comment: "SSH 密钥的注释字段"), key.comment.isEmpty ? "—" : key.comment, mono: true)
-            metaCell(String(localized: "口令", comment: "私钥口令"),
-                     key.hasPassphrase ? String(localized: "已设置", comment: "私钥口令已设置")
-                                       : String(localized: "未设置", comment: "私钥口令未设置"))
-            metaCell(String(localized: "上次使用"), UTermFormat.relative(key.lastUsedAt))
-        }
-        .background(UD.border)
-        .clipShape(RoundedRectangle(cornerRadius: 10))
-        .overlay { RoundedRectangle(cornerRadius: 10).strokeBorder(UD.border, lineWidth: 1) }
+    private func metaGrid() -> NSView {
+        let cells = [
+            cell(String(localized: "注释", comment: "SSH 密钥的注释字段"), key.comment.isEmpty ? "—" : key.comment, style: .code),
+            cell(String(localized: "口令", comment: "私钥口令"),
+                 key.hasPassphrase ? String(localized: "已设置", comment: "私钥口令已设置") : String(localized: "未设置", comment: "私钥口令未设置")),
+            cell(String(localized: "上次使用"), UTermFormat.relative(key.lastUsedAt)),
+        ]
+        let row = NSStackView(views: [cells[0], FillView.hairline(vertical: true), cells[1], FillView.hairline(vertical: true), cells[2]])
+        row.spacing = 0
+        row.distribution = .fill
+        for view in row.arrangedSubviews { view.heightAnchor.constraint(equalTo: row.heightAnchor).isActive = true }
+        for other in cells.dropFirst() { other.widthAnchor.constraint(equalTo: cells[0].widthAnchor).isActive = true }
+        return BorderedBox(row, radius: 10)
     }
 
-    private func metaCell(_ label: String, _ value: String, mono: Bool = false) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(label.uppercased()).font(.system(size: 10.5)).tracking(0.5).foregroundStyle(UD.text4)
-            Text(value).font(mono ? UD.mono(13) : .system(size: 13)).foregroundStyle(UD.text)
-                .lineLimit(1)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, 14).padding(.vertical, 12)
-        .background(UD.bg)
+    private func cell(_ title: String, _ value: String, style: UDTextStyle = .body) -> NSView {
+        let label = UDLabel(value, style: style, lines: 1, yieldsWidth: true)
+        label.toolTip = value
+        let view = NSView()
+        view.fill(with: UDDialogStack.group([UDLabel(title.uppercased(), style: .label, color: UDNSColor.text3, lines: 1, yieldsWidth: true), label],
+                                            spacing: 4), insets: NSEdgeInsets(top: 12, left: 14, bottom: 12, right: 14))
+        return view
     }
 
     // MARK: - 使用此密钥的主机
 
-    private var usageBlock: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            sectionLabel(String(localized: "使用此密钥的主机 · \(usedBy.count)"))
-            if usedBy.isEmpty {
-                Text("暂未被任何主机使用")
-                    .font(.system(size: 12)).foregroundStyle(UD.text4)
-                    .frame(maxWidth: .infinity).padding(.vertical, 14)
-                    .overlay { RoundedRectangle(cornerRadius: 8)
-                        .strokeBorder(style: StrokeStyle(lineWidth: 1, dash: [4]))
-                        .foregroundStyle(UD.border) }
-            } else {
-                WrapChips(hosts: usedBy)
-            }
-        }
+    private func usageBlock() -> NSView {
+        let title = UDLabel(style: FormParts.sectionTitle, color: UDNSColor.text3, lines: 1)
+        title.markAsHeading()
+        let empty = UDLabel(String(localized: "暂未被任何主机使用"), style: .note, color: UDNSColor.text3)
+        let chips = FlowView([])
+        observe({ [weak self] in self?.users.map(\.name) ?? [] }, apply: { names in
+            title.text = String(localized: "使用此密钥的主机 · \(names.count)").uppercased()
+            chips.show(names.map { UDBadgeView(chip: $0, tint: UDNSColor.accentInk) })
+            chips.isHidden = names.isEmpty
+            empty.isHidden = !names.isEmpty
+        })
+        return UDDialogStack.group([title, empty, chips], spacing: 8)
     }
 
     // MARK: - 危险区
 
-    private var dangerZone: some View {
-        let danger = UD.danger   // 主题 token：日间跟随低饱和红
-        return HStack(alignment: .top, spacing: 14) {
-            VStack(alignment: .leading, spacing: 4) {
-                Text("删除此密钥").font(.system(size: 13, weight: .medium)).foregroundStyle(danger)
-                Text("密钥将从钥匙串删除，使用它的 \(usedBy.count) 台主机将无法连接，需重新选择密钥。")
-                    .font(.system(size: 11.5)).foregroundStyle(UD.text2).fixedSize(horizontal: false, vertical: true)
-            }
-            Spacer(minLength: 0)
-            UDButton(title: String(localized: "删除"), style: .danger, action: onDelete)
+    private func dangerZone(_ onDelete: @escaping () -> Void) -> NSView {
+        let detail = UDLabel(style: .note, color: UDNSColor.text2, yieldsWidth: true)
+        observe { [weak self] in
+            detail.text = String(localized: "密钥将从钥匙串删除，使用它的 \(self?.users.count ?? 0) 台主机将无法连接，需重新选择密钥。")
         }
-        .padding(.horizontal, 16).padding(.vertical, 14)
-        .background { RoundedRectangle(cornerRadius: 8).fill(danger.opacity(0.06)) }
-        .overlay { RoundedRectangle(cornerRadius: 8).strokeBorder(danger.opacity(0.22), lineWidth: 1) }
-    }
-
-    private func sectionLabel(_ t: String) -> some View {
-        Text(t.uppercased()).font(.system(size: 10.5, weight: .medium)).tracking(0.6).foregroundStyle(UD.text4)
-            .accessibilityAddTraits(.isHeader)
-    }
-}
-
-// MARK: - 复制按钮
-
-private struct CopyButton: View {
-    let text: String
-    var label: String = String(localized: "拷贝")
-    var bordered: Bool = false
-    @State private var copied = false
-    /// 每拷贝一次加一：复位计时挂在 `.task(id:)` 上，连点时上一次的计时被取消，不会提前把「已拷贝」复位。
-    @State private var copyToken = 0
-
-    var body: some View {
-        UDButton(title: copied ? String(localized: "已拷贝") : label, style: bordered ? .secondary : .ghost) {
-            guard !text.isEmpty else { return }
-            NSPasteboard.general.clearContents()
-            NSPasteboard.general.setString(text, forType: .string)
-            copied = true
-            AccessibilityNotification.Announcement(String(localized: "已拷贝")).post()
-            copyToken += 1
-        }
-        .accessibilityLabel(label)
-        .help(label)
-        .task(id: copyToken) {
-            guard copyToken > 0 else { return }
-            try? await Task.sleep(for: .seconds(1.2))
-            guard !Task.isCancelled else { return }
-            copied = false
-        }
-    }
-}
-
-private struct WrapChips: View {
-    let hosts: [ServerProfile]
-    var body: some View {
-        FlowLayout(spacing: 6) {
-            // 按主机 ID：同名的两台主机各画一个标签，增删主机时标签也不会按位置错位。
-            ForEach(hosts, id: \.id) { host in
-                HStack(spacing: 5) {
-                    Circle().fill(UD.accentInk).frame(width: 6, height: 6)
-                    Text(host.name).font(UD.mono(11.5)).foregroundStyle(UD.text2)
-                }
-                .padding(.leading, 8).padding(.trailing, 9).padding(.vertical, 4)
-                .background { Capsule().fill(UD.fillFaint) }
-            }
-        }
-    }
-}
-
-private struct KeyAvatarLarge: View {
-    let type: SSHKeyKind
-    var body: some View {
-        let tint: Color = switch type {
-        case .ed25519: UD.accentInk
-        case .rsa: Color(hex: 0xFBBF24)
-        case .ecdsaP256, .ecdsaP384, .ecdsaP521: Color(hex: 0x34D399)
-        }
-        RoundedRectangle(cornerRadius: 8)
-            .fill(tint.opacity(0.14))
-            .frame(width: 32, height: 32)
-            .overlay { Image(systemName: "key.fill").font(.system(size: 15)).foregroundStyle(tint) }
+        let text = UDDialogStack.group([UDLabel(String(localized: "删除此密钥"), style: .emphasis, color: UDNSColor.danger), detail], spacing: 4)
+        return BorderedBox(UDDialogStack.row([text, UDButtonView(String(localized: "删除"), style: .danger, onPress: onDelete)], spacing: 14),
+                           insets: NSEdgeInsets(top: 14, left: 16, bottom: 14, right: 16), border: UDNSColor.danger.withAlphaComponent(0.3))
     }
 }

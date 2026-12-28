@@ -530,4 +530,30 @@ final class RemoteVideoDatagramTests: XCTestCase {
         XCTAssertEqual(recovered.lost, [2, 3, 4, 5])
         XCTAssertEqual(recovered.frames, [sixth])
     }
+
+    /// 跨线程或非单调时钟下 `now < earliest` / `now < since` 时，乱序统计不得发生无符号减法回绕或加法溢出崩溃。
+    func test_reassembler_survives_non_monotonic_arrival_timestamps() {
+        var assembler = RemoteVideoReassembler()
+        let frame1 = payload(2600, seed: 11)
+        let frame2 = payload(1200, seed: 12)
+        let frame3 = payload(1200, seed: 13)
+
+        let frags1 = packets(frame1, sequence: 1, deadline: 400, roundTrip: 20)
+        XCTAssertGreaterThanOrEqual(frags1.count, 2)
+        // 先到后面的分片，再到首分片且时间戳倒挂 5 ms。
+        _ = assembler.receive(frags1[1], now: 100 * ms)
+        var out = assembler.receive(frags1[0], now: 95 * ms)
+        for p in frags1.dropFirst(2) {
+            out.frames += assembler.receive(p, now: 101 * ms).frames
+        }
+        XCTAssertEqual(out.frames, [frame1])
+
+        // 先到第 3 帧标记第 2 帧缺失（since = 200 ms），再以更早时间戳 190 ms 收到第 2 帧。
+        let frags3 = packets(frame3, sequence: 3, deadline: 400, roundTrip: 20)
+        let frags2 = packets(frame2, sequence: 2, deadline: 400, roundTrip: 20)
+        var delivered: [Data] = []
+        for p in frags3 { delivered += assembler.receive(p, now: 200 * ms).frames }
+        for p in frags2 { delivered += assembler.receive(p, now: 190 * ms).frames }
+        XCTAssertEqual(delivered, [frame2, frame3])
+    }
 }

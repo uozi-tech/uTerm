@@ -29,6 +29,9 @@ enum MHaptics {
     /// 马上要用（比如手指刚按下、还没松开）：先把引擎叫醒。
     static func prepare() { light.prepare() }
 
+    /// 手指按下、可能按成长按：先叫醒长按用的那一档，到点震得及时。
+    static func prepareEmphasis() { medium.prepare() }
+
     private static func impact(_ generator: UIImpactFeedbackGenerator, intensity: CGFloat) {
         DispatchQueue.main.async {
             generator.impactOccurred(intensity: intensity)

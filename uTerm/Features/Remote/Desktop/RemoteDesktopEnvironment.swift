@@ -32,6 +32,7 @@ struct RemoteDesktopEnvironment {
     var display: @MainActor (_ requested: UInt32?) -> RemoteDesktopDisplay?
     /// 同步主控端期望的最高刷新率给无头虚拟屏与窗口模式虚拟屏（`RemoteHeadlessDisplay` / `RemoteWindowStage` 共用 120Hz/60Hz 建屏逻辑）。
     var setPreferredRefreshRate: @MainActor (_ maxFrameRate: Int?) -> Void = { _ in }
+    var setPreferredTextScale: @MainActor (_ textScale: Double?) -> Void = { _ in }
     /// 开流前整理显示器：无显示器的 Mac 建一块按看的设备像素（与方向无关）和它的像素倍数来的 2 倍虚拟屏
     ///（`RemoteHeadlessDisplay`）。`pointScale` 为 nil 是老的主控端没报。
     var prepareDisplays: @MainActor (_ viewerPixels: (width: Int, height: Int), _ pointScale: Double?) async -> Void
@@ -115,6 +116,10 @@ struct RemoteDesktopEnvironment {
     var isScreenLocked: @MainActor () -> Bool = { false }
     /// 这块显示器顶上此刻显示着的菜单栏多高（点）；没显示返回 nil。
     var menuBarHeight: @MainActor (_ displayID: UInt32) -> Double? = { _ in nil }
+    /// 这块屏上此刻能单独挪的窗口；正拖着东西、屏不在了返回 nil（见 `RemoteWindowCornerKeeper`）。
+    var cornerScene: @MainActor (_ displayID: UInt32) async -> RemoteCornerScene? = { _ in nil }
+    /// 把窗口挪到（必要时缩到）这里，返回它实际到的位置；改不动返回 nil。
+    var placeWindow: @MainActor (_ id: UInt32, _ frame: CGRect) async -> CGRect? = { _, _ in nil }
     /// 用户是否打开了「允许传输声音」。
     var isAudioEnabled: @MainActor () -> Bool = { false }
     /// 系统声音的来源。nil = 这台 Mac 不送声音。
@@ -156,6 +161,9 @@ struct RemoteDesktopEnvironment {
             display: { requested in RemoteDesktopEnvironment.display(id: requested ?? CGMainDisplayID()) },
             setPreferredRefreshRate: { maxFrameRate in
                 RemoteHeadlessDisplay.setPreferredFrameRate(maxFrameRate)
+            },
+            setPreferredTextScale: { textScale in
+                RemoteHeadlessDisplay.setPreferredTextScale(textScale)
             },
             prepareDisplays: { viewer, scale in
                 await RemoteHeadlessDisplay.ensureHiDPI(viewerPixels: viewer, pointScale: scale)
@@ -238,6 +246,8 @@ struct RemoteDesktopEnvironment {
             wakeDisplay: { id in await RemoteDisplayWake.wake(display: id) },
             isScreenLocked: { RemoteScreenLock.isLocked() },
             menuBarHeight: { id in RemoteDesktopWindows.menuBarHeight(displayID: id) },
+            cornerScene: { id in await RemoteDesktopWindows.cornerScene(displayID: id) },
+            placeWindow: { id, frame in await RemoteDesktopWindows.placed(id: id, at: frame) },
             isAudioEnabled: { settings.isDesktopAudioEnabled },
             makeAudioSource: { display, windowAppOnly in
                 ScreenCaptureAudioSource(displayID: display.id, windowID: windowAppOnly ? display.windowID : nil)

@@ -41,7 +41,7 @@ nonisolated struct ControlFailure: Error, Sendable {
 @MainActor
 final class ControlHandler {
 
-    /// handler 运行所需的一切。全部由 app 在启动时注入（`uTermApp`），
+    /// handler 运行所需的一切。全部由 app 在启动时注入（`AppController`），
     /// 这样测试可以塞 mock，`shared` 也不会自己去建第二个 `ModelContainer`。
     struct Dependencies {
         let settings: ControlSettings

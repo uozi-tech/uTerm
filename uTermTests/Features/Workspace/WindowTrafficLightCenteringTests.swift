@@ -16,7 +16,7 @@ final class WindowTrafficLightCenteringTests: XCTestCase {
     /// `DispatchQueue.main.async` 的居中永远等不到。
     private func openWindow() {
         let content = NSView(frame: NSRect(x: 0, y: 0, width: 480, height: 300))
-        let chrome = WorkspaceWindowChrome.ChromeView(frame: .zero)
+        let chrome = WorkspaceWindowChrome.ChromeView()
         content.addSubview(chrome)
         window = ProbeWindow.make(
             contentRect: content.frame,
@@ -100,7 +100,7 @@ final class WindowTrafficLightCenteringTests: XCTestCase {
         }
 
         let content = NSView(frame: NSRect(x: 0, y: 0, width: 480, height: 300))
-        let chrome = WorkspaceWindowChrome.ChromeView(frame: .zero)
+        let chrome = WorkspaceWindowChrome.ChromeView()
         content.addSubview(chrome)
         let simWindow = SimulatedFullScreenWindow(
             contentRect: content.frame,

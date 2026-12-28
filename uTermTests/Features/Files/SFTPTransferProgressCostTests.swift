@@ -88,15 +88,8 @@ final class SFTPTransferProgressCostTests: XCTestCase {
         let model: FileBrowserModel
         var body: some View {
             VStack(spacing: 0) {
-                SFTPTransfersDock(transfers: model.transfers,
-                                  onCancel: { _ in }, onCancelAll: {},
-                                  onClearFinished: {}, onRetry: { _ in })
-                    .frame(height: 28)
-                SFTPTransfersPanel(transfers: model.transfers,
-                                   aggSpeed: 0,
-                                   activeCount: 0, doneCount: 0,
-                                   onCancel: { _ in }, onCancelAll: {},
-                                   onClearFinished: {}, onRetry: { _ in })
+                SFTPTransfersDock(model: model).frame(height: 28)
+                AppKitHost { TransfersPanel(model: model) }
             }
             .background(UD.bg)
         }
@@ -222,43 +215,16 @@ final class SFTPTransferProgressCostTests: XCTestCase {
 
     // MARK: - ③ 浮层列表滚动
 
-    /// 传输浮层 1000 行的挂载 / 滚动 / hitTest / NSView。
-    func testTransfersPanelScrollCostAtOneThousandRows() async throws {
-        defer { closeAllWindows() }
-        let rows = 1000
-        let statuses: [FileBrowserModel.TransferItem.Status] = [.active, .queued, .done, .failed]
-        var items: [FileBrowserModel.TransferItem] = []
-        items.reserveCapacity(rows)
-        for i in 0..<rows {
-            let done: Int64 = Int64(i % 97) * 1_048_576
-            let total: Int64 = 128 * 1_048_576
-            let speed = Double(i % 13) * 1_400_000
-            let direction: FileBrowserModel.TransferDirection = i % 3 == 0 ? .down : .up
-            items.append(FileBrowserModel.TransferItem(
-                id: UUID(),
-                fileName: String(format: "release-bundle-%04d.tar.zst", i),
-                direction: direction,
-                bytesDone: done,
-                bytesTotal: total,
-                speedBytesPerSec: speed,
-                status: statuses[i % 4]))
-        }
-        let view = AnyView(
-            SFTPTransfersPanel(transfers: items, aggSpeed: 1_234_567,
-                               activeCount: rows / 4, doneCount: rows / 4,
-                               onCancel: { _ in }, onCancelAll: {},
-                               onClearFinished: {}, onRetry: { _ in })
-                .frame(maxHeight: .infinity))
-        let mounted = try mount(view, size: NSSize(width: 420, height: 480))
-        let reading = await ForwardingProbeFixture.measure(
-            label: "panel/\(rows)", rows: rows, mounted: mounted)
-        print("[sftp-panel] \(reading.oneLine)")
-        print("[sftp-panel-views] \(reading.histogram)")
-
-        XCTAssertGreaterThan(reading.scrollableHeight, 0, "1000 行必须超过一屏")
-        XCTAssertLessThan(reading.views, 400,
-                          "懒栈下 NSView 数不该跟着 1000 行长：实测 \(reading.views)")
-        closeAllWindows()
+    /// 传输列表几百行时也只建看得见的几行。
+    func testTransfersPanelBuildsOnlyVisibleRows() async throws {
+        let model = await makeAgedQueue(finished: 1000, active: 2)
+        defer { model.dispose() }
+        let panel = TransfersPanel(model: model)
+        _ = WelcomeFixture.mount(panel, size: NSSize(width: 372, height: 420), self)
+        let views = WelcomeServerListCostTests.viewCount(in: panel)
+        print("[sftp-panel] transfers=\(model.transfers.count) views=\(views)")
+        XCTAssertGreaterThan(model.transfers.count, 900)
+        XCTAssertLessThan(views, 500)
     }
 
     // MARK: - ④ 状态栏芯片的派生扫描

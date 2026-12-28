@@ -1,6 +1,6 @@
 import Foundation
 
-// 设备经远控链路用 Mac 上的 `agentd`（见 `docs/agent-session.md`「远程」）：97 号是设备的请求，98 号是 Mac 的回复。
+// 设备经远控链路用 Mac 上的 `agentd`（见 `docs/agent-session.md`「远程」）：98 号是设备的请求，99 号是 Mac 的回复。
 //
 // 设备开一条「线」（`link`），线上来回的是 `agentd` 自己的协议，所以设备上跑的是和 Mac 同一套 `AgentdHost` / `AgentdSession`。
 // 收事件靠设备一直挂着一个 `poll`：Mac 有东西就回，没有就到点回空的。不另开推送：App 与远控进程之间也只有请求和回复，

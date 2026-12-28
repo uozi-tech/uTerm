@@ -318,7 +318,7 @@ final class GhosttyTerminalBridge {
 
     // MARK: 外观
 
-    // `GhosttyHostView` 每次 SwiftUI 更新都会调下面两个；值没变就不动，免得每次更新都整份重载配置。
+    // `TerminalSurfacePage` 设置、外观一变就调下面两个；值没变就不动，免得每次更新都整份重载配置。
     private static var appliedDark: Bool?
     private static var appliedSettings: TerminalSettings?
 

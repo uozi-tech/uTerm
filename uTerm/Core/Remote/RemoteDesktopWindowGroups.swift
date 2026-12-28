@@ -11,13 +11,6 @@ nonisolated struct RemoteDesktopWindowGroup: Equatable, Identifiable, Sendable {
 }
 
 nonisolated enum RemoteDesktopWindowGrouping {
-    /// 窗口多于这个数才给搜索框。
-    static let searchThreshold = 6
-
-    static func needsSearch(_ windows: [RemoteDesktopWindowSummary]) -> Bool {
-        windows.count > searchThreshold
-    }
-
     /// 按 App 分组。组的顺序 = 各 App 最前面那个窗口的顺序（Mac 给的列表最前的窗口在前）；组内顺序不变。
     /// `query` 按 App 名和窗口标题过滤，不分大小写、不分全半角与变音符；空白查询不过滤。
     static func groups(_ windows: [RemoteDesktopWindowSummary], matching query: String = "") -> [RemoteDesktopWindowGroup] {
@@ -43,7 +36,7 @@ extension RemoteDesktopWindowSummary {
     nonisolated var sizeText: String { "\(Int(width))×\(Int(height))" }
 }
 
-/// 「打开窗口」窗口墙上摆什么：窗口在前，没有窗口的 App 在后（照 AltTab）。
+/// 「打开窗口」窗口墙上摆什么：窗口在前，没有窗口的 App 在后（照 AltTab）。iOS 窗口列表的搜索结果也按它来。
 nonisolated struct RemoteWindowWallContent: Equatable, Sendable {
     enum Item: Hashable, Sendable {
         case window(UInt32)

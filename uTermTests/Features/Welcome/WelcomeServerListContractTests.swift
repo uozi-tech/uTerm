@@ -1,240 +1,139 @@
 import AppKit
-import SwiftUI
-import UDesignKit
 import XCTest
 @testable import uTerm
 
-/// 欢迎页服务器列表的**行为闸门**：`ServerRow` 从 `Button` 换成
-/// `onTapGesture + 手工 AX` 之后，选中 / 双击打开 / 无障碍 / 右键 / 拖拽 /
-/// 键盘导航六条契约一条都不能少。
-///
-/// **为什么走 AX 而不是合成 `NSEvent`**：SwiftUI 的手势只认真实光标 ——
-/// `window.sendEvent` / `NSHostingView.mouseDown` / 命中视图 `mouseDown`
-/// 三条路都驱动不了 `onTapGesture`，而且**改前那版 `Button` 同样点不动**
-/// （uTable playbook §五·八·④ 已用对照臂证明这是夹具边界，不是改动回归）。
-/// `accessibilityPerformPress` 是 VoiceOver 与「全键盘控制」按下一行走的
-/// 真实路径，不是后门。
-///
-/// **鼠标那条路 2026-09-08 起量得到了**：单 / 双击已搬到 `ServerList` 的容器级
-/// AppKit 点击层，合成 `NSEvent` 走 `NSApp.sendEvent` 就能驱动它 ——
-/// 见 `ClickSelectActivateTests`。这里保留的是 AX 那条路的契约。
+/// 主机列表的行为：选中、打开、读屏、右键、拖动、键盘，一条都不能少。
 @MainActor
 final class WelcomeServerListContractTests: XCTestCase {
-    override func setUp() async throws {
-        AccessibilityTreeForTests.enable(for: self)
+    private final class Log { var actions: [(WelcomeModel.HostAction, String)] = [] }
+
+    private func mount(_ hosts: [ServerProfile], groups: [String] = []) throws -> (model: WelcomeModel, list: ServerList, window: NSWindow, log: Log) {
+        let model = try WelcomeFixture.model(hosts: hosts, groups: groups), log = Log()
+        let list = ServerList(model: model) { log.actions.append(($0, $1.name)) }
+        return (model, list, WelcomeFixture.mount(list, size: NSSize(width: 900, height: 620), self), log)
     }
 
-
-    private var windows: [NSWindow] = []
-
-    private func closeAllWindows() {
-        for window in windows {
-            window.contentView = NSView()
-            window.orderOut(nil)
-        }
-        windows.removeAll()
+    private func mount(count: Int = 12) throws -> (model: WelcomeModel, list: ServerList, window: NSWindow, log: Log) {
+        try mount(WelcomeServerListCostTests.makeProfiles(count: count, groups: 2), groups: ["group-0", "group-1"])
     }
 
-    // MARK: - 夹具
+    // MARK: - 读屏
 
-    private final class Recorder {
-        var tapped: [String] = []
-        var opened: [String] = []
+    func testRowIsAButtonThatReadsNameAndEndpoint() throws {
+        let (model, list, window, _) = try mount()
+        let host = model.visibleHosts[3], row = WelcomeFixture.rows(in: list)[3]
+        XCTAssertTrue(row.isAccessibilityElement())
+        XCTAssertEqual(row.accessibilityRole(), .button)
+        let label = try XCTUnwrap(row.accessibilityLabel())
+        XCTAssertTrue(label.contains(host.name) && label.contains(host.displayEndpoint), label)
+        XCTAssertTrue(row.accessibilityPerformPress())
+        XCTAssertEqual(model.selectedID, host.id)
+        WelcomeFixture.settle(window)
+        XCTAssertTrue(row.isAccessibilitySelected(), "选中态要念得出来")
     }
 
-    private struct RowHarness: View {
-        let profiles: [ServerProfile]
-        let recorder: Recorder
-        @State private var selectedID: UUID?
-
-        var body: some View {
-            ScrollView {
-                LazyVStack(spacing: 0) {
-                    ForEach(profiles) { profile in
-                        ServerRow(profile: profile,
-                                  query: "",
-                                  isSelected: selectedID == profile.id,
-                                  groupColor: nil,
-                                  onTap: {
-                                      selectedID = profile.id
-                                      recorder.tapped.append(profile.name)
-                                  },
-                                  onDoubleTap: { recorder.opened.append(profile.name) })
-                    }
-                }
-            }
-            .frame(width: 520, height: 400)
-        }
+    /// 双击在读屏下也要按得到。
+    func testRowOffersOpenAsANamedAction() throws {
+        let (model, list, _, log) = try mount()
+        let open = try XCTUnwrap(WelcomeFixture.rows(in: list)[5].accessibilityCustomActions()?.first { $0.name == "打开" })
+        XCTAssertEqual(open.handler?(), true)
+        XCTAssertEqual(log.actions.map(\.0), [.connect])
+        XCTAssertEqual(log.actions.map(\.1), [model.visibleHosts[5].name])
     }
 
-    private func mount(_ profiles: [ServerProfile], recorder: Recorder) throws -> NSHostingView<AnyView> {
-        let size = NSSize(width: 520, height: 400)
-        let host = NSHostingView(rootView: AnyView(RowHarness(profiles: profiles, recorder: recorder)))
-        host.frame = NSRect(origin: .zero, size: size)
-        // 判据是结构 / 行为，不是时间 —— 走屏外档。
-        let window = ProbeWindow.make(contentRect: NSRect(origin: .zero, size: size),
-                                      styleMask: [.titled],
-                                      contentView: host,
-                                      key: true,
-                                      placement: .offScreen)
-        windows.append(window)
-        ProbeWindow.isolateHostWindows(keeping: windows)
-        host.layoutSubtreeIfNeeded()
-        host.displayIfNeeded()
-        return host
+    // MARK: - 选中
+
+    func testFirstHostIsSelectedAndSelectionFollowsTheFilter() throws {
+        let (model, _, window, _) = try mount()
+        XCTAssertEqual(model.selectedID, model.visibleHosts.first?.id, "默认选中第一台")
+        model.selectedID = model.visibleHosts[2].id
+        model.filter.query = "web"
+        WelcomeFixture.settle(window)
+        XCTAssertEqual(model.selectedID, model.visibleHosts.first?.id, "选中的被筛掉了就落到第一台")
+        model.filter.query = "没有这台"
+        WelcomeFixture.settle(window)
+        XCTAssertNil(model.selectedID)
     }
 
-    private static func profiles(_ n: Int) -> [ServerProfile] {
-        WelcomeServerListCostTests.makeProfiles(count: n, groups: 2)
+    /// 没有命中时详情栏收起，显示一句说明。
+    func testNoMatchHidesTheDetail() throws {
+        let (model, list, window, _) = try mount()
+        XCTAssertFalse(try XCTUnwrap(WelcomeFixture.views(HostDetailPanel.self, in: list).first).isHiddenOrHasHiddenAncestor)
+        model.filter.query = "没有这台"
+        WelcomeFixture.settle(window)
+        XCTAssertTrue(WelcomeFixture.views(HostDetailPanel.self, in: list).allSatisfy(\.isHiddenOrHasHiddenAncestor))
+        XCTAssertTrue(WelcomeFixture.views(EmptyStateView.self, in: list).contains { !$0.isHiddenOrHasHiddenAncestor })
     }
 
-    /// 在真 AX 树里按 label 找元素。**必须走 `AnyObject` 动态派发**：SwiftUI 的
-    /// 懒栈把行挂在 `AccessibilityLazyLayoutNode` 下，那是个只实现 informal
-    /// protocol 的 ObjC 对象，`as? any NSAccessibilityProtocol` 转不过去。
-    private func axElement(_ label: String, in root: NSView) throws -> AnyObject {
-        var out: AnyObject?
-        var visited = 0
-        func find(_ node: Any) {
-            guard out == nil, visited < 20_000 else { return }
-            visited += 1
-            let element = node as AnyObject
-            if element.accessibilityLabel?()?.contains(label) == true { out = element; return }
-            for child in (element.accessibilityChildren?() ?? []) { find(child) }
-            if out == nil, let view = node as? NSView {
-                for child in view.subviews { find(child) }
-            }
-        }
-        find(root)
-        return try XCTUnwrap(out, "真实 AX 树找不到 \(label)")
+    /// 选中变了不重建行：正接着鼠标的那一行被拆掉，双击的第二下和拖动就断了。
+    func testSelectingKeepsTheSameRowViews() throws {
+        let (model, list, window, _) = try mount()
+        let before = WelcomeFixture.rows(in: list).map(ObjectIdentifier.init)
+        model.selectedID = model.visibleHosts[4].id
+        WelcomeFixture.settle(window)
+        XCTAssertEqual(WelcomeFixture.rows(in: list).map(ObjectIdentifier.init), before)
     }
 
-    private func settle(_ host: NSView) {
-        for _ in 0..<20 { _ = RunLoop.current.run(mode: .default, before: .distantPast) }
-        host.layoutSubtreeIfNeeded()
+    // MARK: - 右键菜单
+
+    func testContextMenu() throws {
+        let hosts = WelcomeServerListCostTests.makeProfiles(count: 6, groups: 2)
+        let (_, list, _, log) = try mount(hosts, groups: ["group-0", "group-1"])
+        let titles = list.menu(for: hosts[0]).items.map(\.title)
+        XCTAssertEqual(titles.first, "在工作区打开")
+        XCTAssertFalse(titles.contains { $0.contains("复制 SSH 连接") })
+        // 「仅 SFTP」的主机不给终端入口。
+        let filesOnly = try XCTUnwrap(hosts.first(where: \.sftpOnly))
+        XCTAssertEqual(list.menu(for: filesOnly).items.first?.title, "在 SFTP 中打开")
+
+        let move = try XCTUnwrap(list.menu(for: hosts[0]).items.first { $0.title == "移动到分组" }?.submenu)
+        XCTAssertEqual(move.items.map(\.title), ["group-0", "group-1", "", "未分组", "新分组…"])
+        let target = move.items[1]
+        _ = target.target?.perform(try XCTUnwrap(target.action))
+        XCTAssertEqual(log.actions.map(\.0), [.moveToGroup("group-1")])
     }
 
-    // MARK: - ① AX：label / trait / 默认动作
+    // MARK: - 键盘
 
-    /// 行不再是 `Button`，AX 语义必须完整补回：label 念得出「名称，端点」，
-    /// 带 `AXButton` 角色，且默认动作（press）真的能选中。
-    func testRowExposesAccessibilityLabelRoleAndPressAction() throws {
-        defer { closeAllWindows() }
-        let recorder = Recorder()
-        let list = Self.profiles(12)
-        let host = try mount(list, recorder: recorder)
-
-        let target = list[3]
-        let element = try axElement(target.name, in: host)
-
-        let label = try XCTUnwrap(element.accessibilityLabel?() as String?)
-        XCTAssertTrue(label.contains(target.name), "AX label 必须念出主机名：\(label)")
-        XCTAssertTrue(label.contains(target.displayEndpoint),
-                      "AX label 必须念出端点（换掉 Button 后 children:.combine 的内容不会自动回来）：\(label)")
-        XCTAssertEqual(element.accessibilityRole?(), .button,
-                       "行必须仍然是 AXButton —— VoiceOver 靠它决定「可按」")
-
-        let pressed = element.accessibilityPerformPress?() ?? false
-        settle(host)
-        XCTAssertTrue(pressed, "AX 默认动作必须被实现（换掉 Button 后要手工补 accessibilityAction）")
-        XCTAssertEqual(recorder.tapped, [target.name],
-                       "AX press 必须走到 onTap（= 选中这一行）")
+    func testKeysMoveTheSelectionAndRouteActions() throws {
+        let (model, _, _, _) = try mount()
+        let hosts = model.visibleHosts
+        XCTAssertTrue(model.handleKey(try WelcomeFixture.key(125)))
+        XCTAssertEqual(model.selectedID, hosts[1].id)
+        XCTAssertTrue(model.handleKey(try WelcomeFixture.key(125, "", .command)))
+        XCTAssertEqual(model.selectedID, hosts.last?.id)
+        XCTAssertTrue(model.handleKey(try WelcomeFixture.key(125)))
+        XCTAssertEqual(model.selectedID, hosts.last?.id, "到头不回绕")
+        XCTAssertTrue(model.handleKey(try WelcomeFixture.key(126, "", .command)))
+        XCTAssertEqual(model.selectedID, hosts[0].id)
+        XCTAssertTrue(model.handleKey(try WelcomeFixture.key(14, "e", .command)))
+        guard case .edit(let edited)? = model.formRoute else { return XCTFail("⌘E 打开编辑表单") }
+        XCTAssertEqual(edited.id, hosts[0].id)
+        XCTAssertTrue(model.handleKey(try WelcomeFixture.key(51, "\u{7f}", .command)))
+        XCTAssertEqual(model.pendingDelete?.id, hosts[0].id, "⌘⌫ 先问再删")
     }
 
-    /// 双击「打开」在 AX 下也要按得到 —— 否则全键盘控制的用户永远连不上主机。
-    func testRowExposesNamedOpenAccessibilityAction() throws {
-        defer { closeAllWindows() }
-        let recorder = Recorder()
-        let list = Self.profiles(12)
-        let host = try mount(list, recorder: recorder)
-
-        let target = list[5]
-        let element = try axElement(target.name, in: host)
-        print("[ax-dump] class=\(type(of: element)) "
-              + "actionNames=\(AccessibilityTreeForTests.legacyActionNames(of: element)) "
-              + "custom=\((element.accessibilityCustomActions?() ?? []).map(\.name))")
-
-        // SwiftUI 的 `.accessibilityAction(named:)` 在 AppKit 侧落成
-        // `NSAccessibilityCustomAction`（不是 `accessibilityActionNames` 里的
-        // 标准动作名 —— 那里只有 AXPress / AXScrollToVisible）。
-        let custom = element.accessibilityCustomActions?() ?? []
-        let open = try XCTUnwrap(custom.first { $0.name.contains("打开") },
-                                 "行必须暴露「打开」这个具名 AX 动作（双击的等价路径）："
-                                 + "custom=\(custom.map(\.name)) "
-                                 + "standard=\(AccessibilityTreeForTests.legacyActionNames(of: element))")
-
-        _ = open.handler?()
-        settle(host)
-        XCTAssertEqual(recorder.opened, [target.name],
-                       "具名动作「打开」必须走到 onDoubleTap")
+    func testReturnOpensTheHostInDifferentPlaces() {
+        XCTAssertEqual(WelcomeKeymap.openAction([], sftpOnly: false), .connect)
+        XCTAssertEqual(WelcomeKeymap.openAction(.option, sftpOnly: false), .openTerminalWindow)
+        XCTAssertEqual(WelcomeKeymap.openAction(.command, sftpOnly: false), .openSFTP)
+        XCTAssertNil(WelcomeKeymap.openAction(.shift, sftpOnly: false))
+        XCTAssertEqual(WelcomeKeymap.openAction([], sftpOnly: true), .openSFTP)
+        XCTAssertNil(WelcomeKeymap.openAction(.option, sftpOnly: true), "「仅 SFTP」的主机没有终端")
     }
 
-    /// 选中态必须进 AX（`.isSelected`）—— 视觉上的底色对 VoiceOver 不存在。
-    func testSelectedRowIsMarkedSelectedInAccessibilityTree() throws {
-        defer { closeAllWindows() }
-        let recorder = Recorder()
-        let list = Self.profiles(12)
-        let host = try mount(list, recorder: recorder)
-
-        let target = list[2]
-        _ = try axElement(target.name, in: host).accessibilityPerformPress?()
-        settle(host)
-
-        let element = try axElement(target.name, in: host)
-        XCTAssertTrue(element.isAccessibilitySelected?() ?? false,
-                      "选中的行必须带 AX selected 标记")
-    }
-
-    // MARK: - ② 源码形态闸门
-
-    /// 换掉 `Button` 是有账的（每行一个 `_FocusRingView` + `KeyViewProxy`，
-    /// 见 `WelcomeServerListCostTests`）。这条闸门守住形态不回退，
-    /// 同时守住「换掉之后必须补 AX」这条配套义务。
-    ///
-    /// **单 / 双击这一条改成钉行为，不钉源码字符串**：鼠标点击已从行里搬到
-    /// `ServerList` 的容器级 `clickToSelect` —— 行里两个 `onTapGesture` 链式会让
-    /// SwiftUI 等满系统双击间隔才发单击（实测点一行 390~510ms 才高亮，用户报的
-    /// 就是这个）。行里因此**不该**再有任何 `onTapGesture`；「按下即选中、第二下
-    /// 才连接」由 `ClickSelectActivateTests` 用真 `NSEvent` 断言。
-    func testServerRowKeepsHandWrittenAccessibilityAndNoTapGesture() throws {
-        let source = try String(contentsOf: Self.repoRoot.appendingPathComponent(
-            "uTerm/Features/Welcome/Views/ServerRow.swift"), encoding: .utf8)
-
-        XCTAssertFalse(source.contains("Button(action: onTap)"),
-                       "行不能包回 Button —— 每行会多出一个 _FocusRingView + KeyViewProxy")
-        XCTAssertFalse(source.contains(".onTapGesture"),
-                       "行里不能再挂点击手势 —— 单 / 双击互斥消歧会让单击延迟半秒；"
-                       + "鼠标点击走 ServerList 的 clickToSelect 容器层")
-        XCTAssertTrue(source.contains(".accessibilityAction { onTap() }"),
-                      "不是 Button 就必须手工补默认动作")
-        XCTAssertTrue(source.contains("accessibilityAddTraits(isSelected ? [.isButton, .isSelected]"),
-                      "AX 角色与选中态必须手工补")
-        XCTAssertFalse(source.contains("@FocusState"))
-        XCTAssertFalse(source.contains(".focusable("))
-    }
-
-    /// 容器层接线仍在：`ServerList` 必须给整个 `LazyVStack` 装上点击层，
-    /// 且第二下真的走「连接」。
-    func testServerListWiresContainerClickLayer() throws {
-        let source = try String(contentsOf: Self.repoRoot.appendingPathComponent(
-            "uTerm/Features/Welcome/Views/ServerList.swift"), encoding: .utf8)
-
-        XCTAssertTrue(source.contains(".clickToSelect("), "整列表一个容器级点击层")
-        XCTAssertTrue(source.contains("onContextAction(.connect, profile)"),
-                      "第二下必须走连接")
-    }
-
-    /// 常驻 `.help` 收成悬停门控（`NSToolTipManager` 每个滚动 tick 全量重算全窗
-    /// tooltip 区域）。注意：这一刀在 `WelcomeServerListCostTests` 里量不到收益 ——
-    /// 合成事件驱动不了 tooltip 管理器，理由写在那个探针的类注释里。
-    func testServerRowTooltipsAreHoverGated() throws {
-        let source = try String(contentsOf: Self.repoRoot.appendingPathComponent(
-            "uTerm/Features/Welcome/Views/ServerRow.swift"), encoding: .utf8)
-
-        // 行体读的是抄好的 `info`（`ServerRowInfo`），不是 `ServerProfile`。
-        XCTAssertFalse(source.contains(".help(info.name)"))
-        XCTAssertFalse(source.contains(".help(info.displayEndpoint)"))
-        XCTAssertTrue(source.contains(".help(whenHovering: hover, info.name)"))
-        XCTAssertTrue(source.contains(".help(whenHovering: hover, info.displayEndpoint)"))
+    func testSidebarKeysJumpAndStep() throws {
+        let (model, _, _, _) = try mount()
+        let targets = model.navTargets()
+        XCTAssertTrue(model.handleKey(try WelcomeFixture.key(20, "3", .command)))
+        XCTAssertEqual(model.currentTarget, targets[2])
+        XCTAssertTrue(model.handleKey(try WelcomeFixture.key(125, "", .option)))
+        XCTAssertEqual(model.currentTarget, targets[3])
+        XCTAssertTrue(model.handleKey(try WelcomeFixture.key(126, "", .option)))
+        XCTAssertEqual(model.currentTarget, targets[2])
+        // 命令面板开着时按键全归它。
+        model.palette.open(items: [])
+        XCTAssertFalse(model.handleKey(try WelcomeFixture.key(125)))
     }
 
     /// 相对时间是纯函数：`ServerRow` 逐行调用它，不能现建任何 formatter。
@@ -252,20 +151,6 @@ final class WelcomeServerListContractTests: XCTestCase {
         XCTAssertNotNil(source)
         XCTAssertFalse(source?.contains("RelativeDateTimeFormatter()") ?? true,
                        "别在 relative(_:) 里现建格式化器 —— 它是逐行调用的")
-    }
-
-    // MARK: - ③ 右键 / 拖拽 / 键盘导航契约仍在
-
-    /// 右键菜单、行拖拽、重排 drop delegate 三样在 `ServerList` 里的接线不能掉。
-    func testServerListKeepsContextMenuDragAndReorderWiring() throws {
-        let source = try String(contentsOf: Self.repoRoot.appendingPathComponent(
-            "uTerm/Features/Welcome/Views/ServerList.swift"), encoding: .utf8)
-
-        XCTAssertTrue(source.contains(".contextMenu { contextMenu(for: profile) }"), "右键菜单")
-        XCTAssertTrue(source.contains("ServerRowDragModifier"), "行拖拽")
-        XCTAssertTrue(source.contains("ServerRowReorderDropDelegate"), "拖拽重排")
-        XCTAssertTrue(source.contains("content.onDrag {"), "onDrag 仍是拖拽入口")
-        XCTAssertTrue(source.contains("LazyVStack"), "列表必须是懒栈")
     }
 
     /// 键盘导航（↑↓ / ⌘↑↓ / ⌘E / ⌘⌫ / ⌘D）的键位映射不受行渲染方式影响 ——

@@ -58,7 +58,7 @@ extension UICatalog {
             },
             // 终端窗口里的配对的 Mac：本机标签之后是那台 Mac 的标签（显示器图标），第一个左右分屏；右端是 Mac 名字、分屏。
             UICatalogEntry("终端窗口/配对的 Mac", source: "uTerm/Features/Remote/Controller/RemoteMacTabViews.swift",
-                           symbol: "RemoteMacTabArea", size: CGSize(width: 1100, height: 680), live: true) { stage in
+                           symbol: "RemoteMacAreaPage", size: CGSize(width: 1100, height: 680), live: true) { stage in
                 try await remoteMacRender(stage, connected: true)
             },
             // 刚加进来、还在连：一枚以 Mac 名字为题的占位标签。

@@ -43,7 +43,7 @@ actor ControlConnectionPool: ControlConnectionPooling {
         }
     }
 
-    /// app 级单例。`uTermApp` 注入给 `ControlHandler`。
+    /// app 级单例。`AppController` 注入给 `ControlHandler`。
     static let shared = ControlConnectionPool()
 
     /// 空闲多久后自动关闭一台主机的持有。

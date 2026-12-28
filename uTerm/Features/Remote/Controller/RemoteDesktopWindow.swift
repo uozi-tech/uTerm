@@ -46,11 +46,14 @@ final class RemoteDesktopWindowModel {
         self.client = client
         self.isStandaloneWindow = windowID != nil
         self.isStandaloneVirtualDisplay = virtualDisplay && windowID == nil
-        let size = Self.requestedPixels()
+        let size = (windowID == nil && !virtualDisplay)
+            ? Self.initialRequestedPixels(defaultWindowCanvas: CGSize(width: 1280, height: 802))
+            : Self.requestedPixels()
         let maxFPS = NSScreen.screens.map(\.maximumFramesPerSecond).max() ?? 60
         self.session = session ?? RemoteDesktopSession(
             client: client, maxWidth: size.width, maxHeight: size.height,
-            pointScale: size.scale, maxFrameRate: maxFPS,
+            pointScale: size.scale, displayTextScale: RemoteDesktopTextScale.stored(),
+            maxFrameRate: maxFPS,
             virtualDisplay: virtualDisplay,
             windowID: windowID, windowFit: windowFit,
             windowIndependentInput: windowIndependentInput,
@@ -60,8 +63,8 @@ final class RemoteDesktopWindowModel {
     /// 连上（第一次时在那台 Mac 上核对配对数字），再开流。已经在放就什么也不做。
     func start() async {
         closed = false
-        // 外部画面源的会话没有要连的 Mac（`client` 只是个名字），直接开流。
-        if !session.isExternal { await client.connect() }
+        // 外部画面源的会话没有要连的 Mac；原生 Provider 会话由 `session.start()` 自己建连以便在握手完成瞬间触发预解锁。
+        if !session.isExternal, session.nativeLifecycle == nil { await client.connect() }
         await startStreamIfConnected()
     }
 
@@ -100,6 +103,19 @@ final class RemoteDesktopWindowModel {
     /// 要多大的画面：按本机最大那块屏幕的像素（见 `RemoteDesktopSession.requestedSize`）。那台 Mac 会按自己
     /// 显示器的比例套进这个框里；它没接显示器时按这些像素除以 `scale` 的点数建虚拟屏（和这块屏一样大）。
     /// `scale` 取像素最多的那块屏的。
+    /// 首次打开整屏桌面窗口时的请求像素：开启「适应窗口」时直接按默认窗口画布尺寸起步，免去首帧后再重配一次虚拟屏。
+    static func initialRequestedPixels(defaultWindowCanvas: CGSize = CGSize(width: 1180, height: 742),
+                                       defaults: UserDefaults = RemoteLocalState.defaults) -> (width: Int, height: Int, scale: Double) {
+        if defaults.bool(forKey: DefaultsKey.remoteDesktopFitCanvas),
+           defaultWindowCanvas.width >= 320, defaultWindowCanvas.height >= 240 {
+            let backing = NSScreen.main?.backingScaleFactor ?? 2.0
+            let w = max(640, Int((defaultWindowCanvas.width * backing).rounded()) & ~1)
+            let h = max(480, Int((defaultWindowCanvas.height * backing).rounded()) & ~1)
+            return (w, h, RemoteDesktopRequestSize.pointScale(displayScale: backing))
+        }
+        return requestedPixels()
+    }
+
     static func requestedPixels(screens: [NSScreen] = NSScreen.screens) -> (width: Int, height: Int, scale: Double) {
         requestedPixels(screens: screens.map { (size: $0.frame.size, scale: $0.backingScaleFactor) })
     }
@@ -123,8 +139,8 @@ struct RemoteDesktopWindowView: View {
     let windowID: RemoteDesktopWindowID?
 
     @Environment(RemoteMacDirectory.self) private var directory
-    @Environment(\.dismiss) private var dismiss
-    @Environment(\.openWindow) private var openWindow
+    @Environment(\.closeWindow) private var closeWindow
+    private let openWindow = AppWindowOpener()
     @State private var model: RemoteDesktopWindowModel?
     @State private var missing = false
     /// 在 `RemoteDesktopWatchRouter` 登记时拿到的令牌（关窗口时交回）。
@@ -141,7 +157,7 @@ struct RemoteDesktopWindowView: View {
                 RemoteDesktopContent(model: model, macID: windowID?.macID,
                                      nativeWindowMode: usesNativeWindowChrome,
                                      onToggleNativeMode: { nativeWindowModePref.toggle() },
-                                     onDismissWindow: { dismiss() },
+                                     onDismissWindow: { closeWindow() },
                                      onDiagnose: windowID.map { id in
                     { openWindow(value: RemoteDiagnosticsWindowID(macID: id.macID)) }
                 })
@@ -183,7 +199,7 @@ struct RemoteDesktopWindowView: View {
 
     private func start() async {
         guard let windowID else {
-            dismiss()
+            closeWindow()
             return
         }
         guard model == nil else { return }
@@ -206,8 +222,8 @@ struct RemoteDesktopWindowView: View {
             await model.start()
         } else {
             // 授权面板上点「允许并观看」开的：从旁观起步；授权结束时由 router 关掉（还在旁观的话）。
-            let dismiss = self.dismiss
-            let registered = RemoteDesktopWatchRouter.shared.windowOpened(macID: windowID.macID) { dismiss() }
+            let closeWindow = self.closeWindow
+            let registered = RemoteDesktopWatchRouter.shared.windowOpened(macID: windowID.macID) { closeWindow() }
             watchToken = registered.token
             let model = RemoteDesktopWindowModel(client: acquired)
             model.session.setWatchOnly(registered.watching)
@@ -224,17 +240,15 @@ struct RemoteDesktopEmptyWindow: View {
     var message: String?
 
     var body: some View {
-        VStack(spacing: 0) {
-            RemoteDesktopTitleBar { Text(verbatim: title).foregroundStyle(.white.opacity(0.9)) }
-            Color.black.overlay {
-                if let message {
-                    Text(verbatim: message)
-                        .font(.system(size: 12.5)).foregroundStyle(.white.opacity(0.7))
-                        .multilineTextAlignment(.center)
-                        .padding(24)
-                }
-            }
+        AppKitHost {
+            let content = message.map { message in
+                let label = UDLabel(message, color: .white.withAlphaComponent(0.7), yieldsWidth: true)
+                label.alignment = .center
+                return label
+            } ?? NSView()
+            return UDDialogStack.group([RemoteDesktopTitleBar(title).pinned(height: RemoteDesktopTitleBar.height), RemoteDesktopCover(content, opacity: 1)], spacing: 0)
         }
+        .id(title + (message ?? ""))
     }
 }
 
@@ -252,13 +266,9 @@ extension View {
             .background { WindowTitleBinding(title: title) }
             // 「发送系统快捷键」关闭或旁观/临时释放捕获时，⌘W 关本机窗口；开启且画布可控聚焦时放行给画布发往远端。
             .background {
-                WorkspaceCloseShortcutInstaller(
-                    shouldIntercept: { window in
-                        guard let canvas = RemoteDesktopCanvasNSView.activeCanvas(in: window) else { return true }
-                        return !canvas.interceptsCloseShortcut
-                    },
-                    onCloseShortcut: { window in window.performClose(nil) }
-                )
+                AppKitHost {
+                    CloseShortcutMonitor(shouldIntercept: { RemoteDesktopCanvasNSView.activeCanvas(in: $0)?.interceptsCloseShortcut != true }) { $0.performClose(nil) }
+                }
             }
             .frame(minWidth: minWidth, minHeight: minHeight)
     }

@@ -49,7 +49,7 @@ final class RemoteDesktopKeyboardLiftTests: XCTestCase {
     }
 
     /// 挂在宿主 App 的主窗口上（软键盘只给 key window 弹），返回窗口与画布。
-    private func mount(keyBar: Bool, window windowID: UInt32?,
+    private func mount(keyBar: Bool, window windowID: UInt32?, toolbar: Bool = false,
                        fitWindow: Bool = false) async throws -> (UIWindow, RemoteDesktopCanvasView) {
         restore?()
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
@@ -62,7 +62,7 @@ final class RemoteDesktopKeyboardLiftTests: XCTestCase {
         session.showGalleryWindow(try picture(width: Int(size.width), height: Int(size.height)), windowID: windowID,
                                   title: windowID == nil ? nil : "prod-web-01", pointSize: size)
         window.rootViewController = UIHostingController(rootView: RemoteDesktopScreen(
-            client: client, started: session, initialWindow: windowID, keyBar: keyBar, onClose: {}))
+            client: client, started: session, initialWindow: windowID, keyBar: keyBar, toolbar: toolbar, gestureIntro: false, onClose: {}))
         window.makeKeyAndVisible()
         restore = {
             window.endEditing(true)
@@ -83,25 +83,56 @@ final class RemoteDesktopKeyboardLiftTests: XCTestCase {
         XCTAssertEqual(frame.width, window.bounds.width, accuracy: 1)
     }
 
-    func testWholeScreenToolbarFloatsOnlyInLandscape() async throws {
+    /// 没有常驻的顶栏和底栏：看整个屏幕时，横竖握画布都占满整块屏幕（2026-12-25 user 定）。
+    func testWholeScreenCanvasFillsTheScreen() async throws {
         let (window, canvas) = try await mount(keyBar: false, window: nil)
-        let scene = try XCTUnwrap(window.windowScene)
-        guard window.traitCollection.userInterfaceIdiom == .phone, window.bounds.height > window.bounds.width else {
-            throw XCTSkip("需要竖握的 iPhone")
+        let frame = canvas.convert(canvas.bounds, to: window)
+        XCTAssertEqual(frame.minY, window.bounds.minY, accuracy: 1)
+        XCTAssertEqual(frame.height, window.bounds.height, accuracy: 1)
+        XCTAssertEqual(frame.width, window.bounds.width, accuracy: 1)
+        XCTAssertEqual(canvas.coveredBottom, 0)
+    }
+
+    /// 画面里亮着的像素的范围（胶囊的底色比黑亮；截图里画面本身是黑的）。去掉正中那块：指针在那里。
+    private func litArea(in window: UIWindow, above limit: CGFloat) throws -> CGRect {
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let image = try XCTUnwrap(UIGraphicsImageRenderer(bounds: window.bounds, format: format).image { _ in
+            window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
+        }.cgImage)
+        let width = image.width, height = image.height
+        var pixels = [UInt8](repeating: 0, count: width * height)
+        let context = try XCTUnwrap(CGContext(data: &pixels, width: width, height: height, bitsPerComponent: 8,
+                                              bytesPerRow: width, space: CGColorSpaceCreateDeviceGray(),
+                                              bitmapInfo: CGImageAlphaInfo.none.rawValue))
+        context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+        var area = CGRect.null
+        for y in 0..<min(height, Int(limit)) {
+            for x in 0..<width where pixels[y * width + x] > 28 && abs(x - width / 2) > 40 {
+                area = area.union(CGRect(x: x, y: y, width: 1, height: 1))
+            }
         }
-        let portraitTop = canvas.convert(canvas.bounds, to: window).minY
-        XCTAssertGreaterThan(portraitTop, window.safeAreaInsets.top)
+        return area
+    }
 
-        scene.requestGeometryUpdate(.iOS(interfaceOrientations: .landscapeRight))
-        try await Task.sleep(for: .seconds(1))
-        guard window.bounds.width > window.bounds.height else { throw XCTSkip("系统未允许转到横屏") }
-        let landscape = canvas.convert(canvas.bounds, to: window)
-        XCTAssertEqual(landscape.minY, window.bounds.minY, accuracy: 1)
-        XCTAssertEqual(landscape.height, window.bounds.height, accuracy: 1)
+    /// 点「…」胶囊就地长成一竖列图标，没有横在画面上的工具卡（2026-12-25 user 定）；画面不跟着挪。
+    func testToolsUnfoldAsAColumnAtTheEdge() async throws {
+        let button = RemoteDesktopFloatingControls.buttonSize
+        let (window, canvas) = try await mount(keyBar: false, window: nil, toolbar: true)
+        let area = try litArea(in: window, above: window.bounds.height)
+        XCTAssertLessThanOrEqual(area.width, button + 2, "只有一列：\(area)")
+        XCTAssertGreaterThanOrEqual(area.height, 4 * button)
+        XCTAssertTrue(area.minX > window.bounds.width * 0.75 || area.maxX < window.bounds.width * 0.25, "贴着一侧：\(area)")
+        XCTAssertEqual(canvas.coveredBottom, 0)
 
-        scene.requestGeometryUpdate(.iOS(interfaceOrientations: .portrait))
-        try await Task.sleep(for: .seconds(1))
-        XCTAssertEqual(canvas.convert(canvas.bounds, to: window).minY, portraitTop, accuracy: 1)
+        let (lifted, liftedCanvas) = try await mount(keyBar: true, window: nil, toolbar: true)
+        try await Task.sleep(for: .milliseconds(600))
+        lifted.layoutIfNeeded()
+        let keyBarTop = liftedCanvas.convert(liftedCanvas.bounds, to: lifted).maxY - liftedCanvas.coveredBottom
+        let above = try litArea(in: lifted, above: keyBarTop)
+        XCTAssertGreaterThanOrEqual(above.minY, 0)
+        XCTAssertLessThan(above.maxY, keyBarTop, "整列都在键盘条上面：\(above)")
+        XCTAssertGreaterThanOrEqual(above.height, 3 * button)
     }
 
     private func checkLifted(window windowID: UInt32?) async throws {
@@ -130,7 +161,11 @@ final class RemoteDesktopKeyboardLiftTests: XCTestCase {
         XCTAssertEqual(frame.width, restingSize.width, accuracy: 1, "画面宽度不变")
         XCTAssertEqual(frame.height, restingSize.height, accuracy: 1,
                        "弹出键盘画面不缩小（收着 \(restingSize)，弹着 \(frame.size)）")
-        let canvas = lifted.convert(lifted.bounds, to: window)
+        // 键盘条浮在画布底边上：看得全的是它上面那块。
+        XCTAssertGreaterThan(lifted.coveredBottom, 20)
+        var canvas = lifted.convert(lifted.bounds, to: window)
+        XCTAssertEqual(canvas.maxY, keyboardTop, accuracy: 1, "画布一直到键盘上沿")
+        canvas.size.height -= lifted.coveredBottom
         XCTAssertLessThanOrEqual(frame.maxY, keyboardTop - 20, "画面下沿在键盘条上面（键盘上沿 \(keyboardTop)，画面 \(frame)）")
         if frame.height > canvas.height + 1 {
             // 放不下（Duo 横屏铺满）：底边贴着键盘条，上面那截藏在画布外。

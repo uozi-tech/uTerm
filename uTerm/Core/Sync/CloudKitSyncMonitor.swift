@@ -16,7 +16,7 @@ import UDesignKit
 /// 2. 暴露 `@Observable` 的实时状态（`phase` / `lastError` / `lastSyncedAt`）给设置页展示；
 /// 3. 留一份最近事件环形缓冲（`recentEvents`）供 app 内诊断 / 复制——iOS 无 Console 时尤有用。
 ///
-/// 启动一次即可（`start()` 幂等）：macOS 在 `uTermApp`、iOS 在 `MobileApp` 注入并 `start()`。
+/// 启动一次即可（`start()` 幂等）：macOS 在 `AppController`、iOS 在 `MobileApp` 注入并 `start()`。
 @MainActor @Observable
 final class CloudKitSyncMonitor {
     /// 当前同步阶段。`.idle` = 空闲（含从未同步）；其余为某类事件正在进行 / 最近失败。

@@ -283,10 +283,12 @@ struct SFTPRow: View {
 }
 
 /// 递归删除进度提示：浮在文件列表底部。枚举阶段总数未知 → 不定态；删除阶段 → done/total。
-private struct FilesDeletionBanner: View {
+struct FilesDeletionBanner: View {
     let progress: RemoteDeletionProgress
     var onCancel: () -> Void
     @Environment(\.mAccent) private var accent
+
+    private var shape: RoundedRectangle { RoundedRectangle(cornerRadius: MRadius.list) }
 
     private var detail: String {
         switch progress.phase {
@@ -317,8 +319,10 @@ private struct FilesDeletionBanner: View {
                 .fixedSize()
         }
         .padding(14)
-        .background(M.card, in: RoundedRectangle(cornerRadius: MRadius.list))
-        .shadow(color: .black.opacity(0.18), radius: 12, y: 4)
+        .mGlass(in: shape) {
+            $0.background(M.card, in: shape)
+                .shadow(color: .black.opacity(0.18), radius: 12, y: 4)
+        }
         .accessibilityElement(children: .contain)
     }
 }

@@ -503,15 +503,14 @@ final class ManagementListScrollCostTests: XCTestCase {
 
     // MARK: - AX 小工具
 
+    /// 不用 KVC 兜底：表格的行代理（NSTableRow）没有这些键，会抛 ObjC 异常，在异步用例里就是整个进程退出。
     private func axLabel(_ element: Any) -> String {
         ((element as AnyObject).accessibilityLabel?() as String?)
-            ?? ((element as AnyObject).value(forKey: "accessibilityLabel") as? String)
             ?? ""
     }
 
     private func axRole(_ element: Any) -> String {
         ((element as AnyObject).accessibilityRole?()?.rawValue)
-            ?? ((element as AnyObject).value(forKey: "accessibilityRole") as? String)
             ?? ""
     }
 
@@ -528,7 +527,12 @@ final class ManagementListScrollCostTests: XCTestCase {
             guard visited < 5000 else { return }
             visited += 1
             if match(axLabel(node), axRole(node)) { out.append(node) }
-            let children = ((node as AnyObject).accessibilityChildren?() as [Any]?) ?? []
+            var children = ((node as AnyObject).accessibilityChildren?() as [Any]?) ?? []
+            // 表格交出来的是行代理，进程内问不到它的下级；直接走屏上的行视图。
+            if let table = node as? NSTableView {
+                children = []
+                table.enumerateAvailableRowViews { row, _ in children.append(contentsOf: row.accessibilityChildren() ?? []) }
+            }
             for child in children { walk(child) }
         }
         walk(root)

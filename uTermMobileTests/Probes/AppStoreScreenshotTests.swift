@@ -157,7 +157,7 @@ final class AppStoreScreenshotTests: XCTestCase {
             try await present("3-remote-desktop", settle: .milliseconds(1_400), before: {
                 session.showGalleryWindow(desktop, windowID: nil, title: nil, pointSize: CGSize(width: 1512, height: 982))
             }) {
-                RemoteDesktopScreen(client: client, started: session, onClose: {})
+                RemoteDesktopScreen(client: client, started: session, gestureIntro: false, onClose: {})
                     .environment(subscriptions)
             }
             session.stop()
@@ -173,7 +173,7 @@ final class AppStoreScreenshotTests: XCTestCase {
             try await present("4-remote-window", settle: .milliseconds(1_400), before: {
                 session.showGalleryWindow(frame, windowID: 1, title: "prod-web-01", pointSize: canvas)
             }) {
-                RemoteDesktopScreen(client: client, started: session, initialWindow: 1, onClose: {})
+                RemoteDesktopScreen(client: client, started: session, initialWindow: 1, gestureIntro: false, onClose: {})
                     .environment(subscriptions)
             }
             session.stop()

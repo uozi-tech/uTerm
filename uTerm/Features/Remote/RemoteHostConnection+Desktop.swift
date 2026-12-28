@@ -4,6 +4,9 @@ import Foundation
 // MARK: - 桌面
 
 extension RemoteHostConnection {
+    private static let providerPreCaptureUnlockWait: Duration = .milliseconds(2500)
+    private static let providerPreCaptureUnlockPoll: Duration = .milliseconds(40)
+
     var desktopStats: RemoteDesktopStreamerStats? {
         (desktops.values.first { $0.windowID == nil } ?? desktops.values.first)?.streamer.stats
     }
@@ -88,6 +91,7 @@ extension RemoteHostConnection {
             }
         }
         var requestedDisplayID = request.displayID
+        environment.setPreferredTextScale(request.displayTextScale)
         if wantsVirtualDisplay {
             let ownerID = UUID()
             if let virtualID = await environment.acquireVirtualDisplay(
@@ -131,11 +135,21 @@ extension RemoteHostConnection {
                 server.releaseCurtainHolder(curtainHolderID)
             }
         }
+        // 锁屏免密码直操：原生配对走本地授权插件与幕帘；外部 Provider 声明 awaitExternalUnlock 时在开采首帧前
+        // 同步等待并发发起的外部免密解锁把锁屏退掉（上限 2.5 秒），使首帧直接进入桌面、不闪出登录界面。
         if canControl, !watching {
             let wasLocked = environment.isScreenLocked()
-            heldCurtain = await server.acquireAutoUnlockIfNeeded(holderID: curtainHolderID, controllerName: peerName)
-            guard isCurrentRequest() else { return }
-            if wasLocked {
+            if !isProviderSession {
+                heldCurtain = await server.acquireAutoUnlockIfNeeded(holderID: curtainHolderID, controllerName: peerName)
+                guard isCurrentRequest() else { return }
+            } else if wasLocked, request.awaitExternalUnlock == true {
+                let unlockDeadline = clock.now + Self.providerPreCaptureUnlockWait
+                while environment.isScreenLocked(), clock.now < unlockDeadline {
+                    try? await Task.sleep(for: Self.providerPreCaptureUnlockPoll)
+                    guard isCurrentRequest() else { return }
+                }
+            }
+            if wasLocked, !environment.isScreenLocked() || !isProviderSession {
                 // 无头 Mac 上上一代远控进程遗留的孤儿虚拟屏在锁屏时可能暂未撤回，等自动解锁或亮屏脉冲后才被系统撤掉；
                 // 此处重新核对一次虚拟屏与目标 display，避免拿着刚被撤掉的旧 displayID 去开采集报「找不到显示器」。
                 if !wantsVirtualDisplay, (desktops.isEmpty || request.windowID == nil) {
@@ -764,6 +778,7 @@ extension RemoteHostConnection {
                      handsOff: Bool = false) {
         guard let slot = desktops.removeValue(forKey: channel) else { return }
         slot.cancelTasks()
+        server.windowCorners.release(.init(connection: id, channel: channel))
         shareStreamStopped()
         if restoresWindow, let windowID = slot.windowID, suppressedRestoreWindowIDs.remove(windowID) != nil {
             // 已由跨屏归还（`.returnCommit`）或一键收回主动落位：保留落位坐标，不再用旧位置覆盖。

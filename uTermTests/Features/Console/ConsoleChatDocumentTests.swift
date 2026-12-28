@@ -46,7 +46,8 @@ final class ConsoleChatDocumentTests: XCTestCase {
         await waitUntil {
             host.layoutSubtreeIfNeeded()
             found = host.metalDocuments().first
-            return found?.hasDocument == true
+            // 视图建好时还没有大小，等排过一遍再交出去。
+            return found?.hasDocument == true && (found?.pageFrame.height ?? 0) > 0
         }
         return try XCTUnwrap(found, "聊天区不是一个 Metal 文档")
     }
@@ -164,7 +165,7 @@ final class ConsoleChatDocumentTests: XCTestCase {
         scroll.contentView.scroll(to: NSPoint(x: 0, y: view.pageFrame.minY))
         scroll.reflectScrolledClipView(scroll.contentView)
         try hub.post(ConsolePost(kind: ConsoleWire.PostKind.planCard, plan: plan("P1")), files: [])
-        await waitUntil { !feed.visibleRows.ids.isEmpty }
+        await waitUntil { feed.visibleRows.ids.contains(hub.items[0].id) }
         XCTAssertTrue(feed.visibleRows.ids.contains(hub.items[0].id), "停在最上面，看得见的是第一条")
         XCTAssertEqual(feed.pendingAbove, [], "卡片在下面，不是上面")
     }
@@ -437,7 +438,8 @@ final class ConsoleChatDocumentTests: XCTestCase {
         var readings: [String] = []
         for count in [500, 2000] {
             defer { closeAllWindows() }
-            let hub = makeHub()
+            // 各用各的目录：上一轮的存档晚一步落盘，同一个目录下一轮会读进来。
+            let hub = ConsoleChatHub(consoleID: UUID(), storage: ConsoleChatStorage(directory: directory.appending(path: "\(count)")))
             for index in 0 ..< count / 2 {
                 try hub.send(text: "看一下第 \(index) 项", files: [])
                 try hub.post(ConsolePost(kind: ConsoleWire.PostKind.reply,

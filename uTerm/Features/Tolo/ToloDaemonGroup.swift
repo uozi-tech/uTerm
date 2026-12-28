@@ -1,39 +1,56 @@
-import SwiftUI
+import AppKit
 import UDesignKit
 
 /// 「设置 › 终端」里内嵌 Tolo 的后台：看得到在不在跑，能停，能从登录项里去掉。
-struct ToloDaemonGroup: View {
-    var daemon: ToloDaemon = .shared
-    @AppStorage(DefaultsKey.toloStartsByItself) private var startsByItself = true
-    @State private var isAsking = false
+final class ToloDaemonGroup: PollingView {
+    private let daemon: ToloDaemon
+    private let hosts: ToloSSHHosts
 
-    var body: some View {
-        SettingsGroup(title: "Tolo") {
-            SettingsRow(label: String(localized: "后台程序", comment: "设置分组：跑 Code 会话和 bot 的程序"), hint: daemon.failure ?? daemon.detail) {
-                if daemon.isRunning || daemon.isStopping {
-                    UDButton(title: daemon.isStopping ? String(localized: "正在停止…") : String(localized: "停止"), style: .secondary) {
-                        Task { if await daemon.needsConfirmation() { isAsking = true } else { await daemon.stop() } }
-                    }
-                    .disabled(daemon.isStopping)
-                } else if daemon.report.isInstalled {
-                    UDButton(title: String(localized: "从登录项中移除"), style: .secondary) { Task { await daemon.stop(uninstalls: true) } }
-                }
-            }
-            SettingsRow(label: String(localized: "打开 uTerm 时恢复定时任务"),
-                        hint: String(localized: "只在 Tolo 里有启用的定时任务或连着聊天渠道时才启动后台，约占 130 MB 内存。在这里停止之后，要再打开 Tolo 才会恢复。")) {
-                UDToggle($startsByItself)
-            }
-            if ToloSSHHosts.isOffered { ToloHostsSettings() }
+    /// `offersHosts`：带不带「在 SSH 主机上使用」那几行。
+    init(daemon: ToloDaemon = .shared, hosts: ToloSSHHosts = .shared, offersHosts: Bool = ToloSSHHosts.isOffered, store: UserDefaults) {
+        self.daemon = daemon
+        self.hosts = hosts
+        super.init()
+        let stop = UDButtonView("", style: .secondary) { [weak self] in self?.askToStop() }
+        let uninstall = UDButtonView(String(localized: "从登录项中移除"), style: .secondary) { Task { await daemon.stop(uninstalls: true) } }
+        let state = UDSettingsRowView(String(localized: "后台程序", comment: "设置分组：跑 Code 会话和 bot 的程序"), hint: "", trailing: UDDialogStack.row([stop, uninstall], spacing: 8))
+        let rows: [NSView] = [
+            state,
+            UDSettingsRowView(String(localized: "打开 uTerm 时恢复定时任务"),
+                              hint: String(localized: "只在 Tolo 里有启用的定时任务或连着聊天渠道时才启动后台，约占 130 MB 内存。在这里停止之后，要再打开 Tolo 才会恢复。"),
+                              trailing: toggle(Preference(DefaultsKey.toloStartsByItself, default: true, store: store))),
+        ]
+        let group = UDSettingsGroupView(title: "Tolo", rows: rows)
+        install([group])
+        observe { [weak state] in
+            let isRunning = daemon.isRunning || daemon.isStopping
+            state?.hint = daemon.failure ?? daemon.detail
+            stop.title = daemon.isStopping ? String(localized: "正在停止…") : String(localized: "停止")
+            stop.isHidden = !isRunning
+            stop.isEnabled = !daemon.isStopping
+            uninstall.isHidden = isRunning || !daemon.report.isInstalled
         }
-        .task {
-            while !Task.isCancelled {
-                await daemon.refresh()
-                try? await Task.sleep(for: .seconds(3))
-            }
+        guard offersHosts else { return }
+        let isOn = Preference(DefaultsKey.toloUsesSSHHosts, default: false, store: store)
+        let use = UDSettingsRowView(String(localized: "在 SSH 主机上使用 Tolo（试验）"),
+                                    hint: String(localized: "打开后，主机详情里会有「在 Tolo 中使用」。安装前会先说明连接器能做什么，由你确认。"), trailing: toggle(isOn))
+        observe(changes: { isOn.value }, apply: { if !$0 { hosts.turnedOff() } })
+        // 用着的主机；已经从 uTerm 里删掉、还没撤销成的也在这里。
+        observe(distinct: { isOn.value ? hosts.records.keys.sorted { $0.uuidString < $1.uuidString } : [] }, apply: { [weak group] ids in
+            group?.setRows(rows + [use] + ids.map { id in
+                let row = NSView()
+                row.fill(with: ToloHostControl(server: id, name: hosts.name(id), hosts: hosts, title: hosts.name(id)), insets: NSEdgeInsets(top: 0, left: 12, bottom: 10, right: 12))
+                return row
+            })
+        })
+    }
+
+    override func refresh() async { await daemon.refresh() }
+
+    private func askToStop() {
+        Task { [weak self, daemon] in
+            guard await daemon.needsConfirmation() else { return await daemon.stop() }
+            self?.confirm(String(localized: "停止后台程序？"), daemon.warning, action: String(localized: "停止"), destructive: true) { Task { await daemon.stop() } }
         }
-        .confirmationDialog(String(localized: "停止后台程序？"), isPresented: $isAsking) {
-            Button(String(localized: "停止"), role: .destructive) { Task { await daemon.stop() } }
-            Button(String(localized: "取消"), role: .cancel) {}
-        } message: { Text(verbatim: daemon.warning) }
     }
 }

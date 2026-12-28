@@ -686,9 +686,82 @@ final class RemoteTrackpadGestureTests: XCTestCase {
         XCTAssertEqual(gesture.update([], at: 0.15), [])
     }
 
-    func test_four_fingers_do_not_swipe() {
-        _ = gesture.update(three(0) + [touch(4, 250, 300)], at: 0)
-        XCTAssertEqual(gesture.update(three(-80) + [touch(4, 170, 300)], at: 0.1), [])
+    // MARK: - 三指轻点、四指扫动
+
+    func test_three_finger_tap_fires_once_after_all_fingers_lift() {
+        _ = gesture.update(three(0), at: 0)
+        XCTAssertEqual(gesture.update(three(4, 3), at: 0.05), [], "手指晃几个点不算动")
+        XCTAssertEqual(gesture.update(Array(three(4, 3).prefix(2)), at: 0.1), [])
+        XCTAssertEqual(gesture.update(Array(three(4, 3).prefix(1)), at: 0.12), [])
+        XCTAssertEqual(gesture.update([], at: 0.14), [.threeFingerTapped])
+        _ = gesture.update(three(0, ids: [4, 5, 6]), at: 1)
+        XCTAssertEqual(gesture.update([], at: 1.1), [.threeFingerTapped], "三根一起抬起也算")
+        _ = gesture.update([touch(9, 100)], at: 2)
+        XCTAssertEqual(gesture.update([], at: 2.05), [.click(.left)], "之后照常接受新手势")
+    }
+
+    func test_three_finger_tap_needs_to_be_quick_and_still() {
+        _ = gesture.update(three(0), at: 0)
+        XCTAssertEqual(gesture.update([], at: 0.6), [], "放久了")
+        _ = gesture.update(three(0), at: 1)
+        _ = gesture.update(three(25), at: 1.05)
+        _ = gesture.update(three(0), at: 1.1)
+        XCTAssertEqual(gesture.update([], at: 1.15), [], "动过又回到原处")
+        _ = gesture.update(three(0), at: 2)
+        _ = gesture.update(Array(three(0).prefix(2)), at: 2.05)
+        _ = gesture.update(three(0, ids: [1, 2, 8]), at: 2.1)
+        XCTAssertEqual(gesture.update([], at: 2.15), [], "抬起一根又落下一根")
+        gesture.suppressNextTap()
+        _ = gesture.update(three(0), at: 3)
+        XCTAssertEqual(gesture.update([], at: 3.1), [], "用来停住惯性的那一下")
+    }
+
+    private func four(_ dx: CGFloat, _ dy: CGFloat = 0) -> [RemoteTrackpadTouch] {
+        three(dx, dy) + [touch(4, 250 + dx, 300 + dy)]
+    }
+
+    func test_four_finger_swipe_fires_once_and_is_not_a_three_finger_swipe() {
+        let cases: [(CGFloat, CGFloat, RemoteSwipeDirection)] = [
+            (-60, 5, .left), (60, -5, .right), (4, -60, .up), (-4, 60, .down),
+        ]
+        for (dx, dy, direction) in cases {
+            var gesture = RemoteTrackpadGesture()
+            XCTAssertEqual(gesture.update(four(0), at: 0), [])
+            XCTAssertEqual(gesture.update(four(dx, dy), at: 0.1), [.fourFingerSwiped(direction)])
+            XCTAssertEqual(gesture.update(four(dx * 3, dy * 3), at: 0.15), [])
+            XCTAssertEqual(gesture.update([], at: 0.2), [])
+        }
+    }
+
+    func test_fourth_finger_landing_late_makes_it_four() {
+        _ = gesture.update([touch(1, 100, 300)], at: 0)
+        _ = gesture.update(three(1), at: 0.02)
+        XCTAssertEqual(gesture.update(four(8), at: 0.04), [])
+        XCTAssertEqual(gesture.update(four(-60), at: 0.1), [.fourFingerSwiped(.left)])
+    }
+
+    func test_four_finger_tap_and_five_fingers_do_nothing() {
+        _ = gesture.update(four(0), at: 0)
+        XCTAssertEqual(gesture.update([], at: 0.1), [])
+        _ = gesture.update(four(0) + [touch(5, 300, 300)], at: 1)
+        XCTAssertEqual(gesture.update(four(-80) + [touch(5, 220, 300)], at: 1.1), [])
+        XCTAssertEqual(gesture.update([], at: 1.2), [])
+    }
+
+    /// 每个按下都要有对应的抬起，⌘ 最后松开：App 切换器等它松开才切过去。
+    func test_four_finger_strokes_leave_no_key_down() {
+        for direction in [RemoteSwipeDirection.left, .right, .up, .down] {
+            var held: Set<UInt16> = []
+            for stroke in direction.fourFingerStrokes {
+                if stroke.down { XCTAssertTrue(held.insert(stroke.code).inserted) } else { XCTAssertNotNil(held.remove(stroke.code)) }
+            }
+            XCTAssertTrue(held.isEmpty, "\(direction)")
+        }
+        XCTAssertEqual(RemoteSwipeDirection.left.fourFingerStrokes.last,
+                       RemoteKeyStroke(code: RemoteKeyMap.Key.command, down: false, modifiers: []))
+        XCTAssertEqual(RemoteSwipeDirection.up.fourFingerStrokes.first,
+                       RemoteKeyStroke(code: RemoteKeyMap.Key.space, down: true, modifiers: .command))
+        XCTAssertEqual(RemoteSwipeDirection.down.fourFingerStrokes.first?.code, 0x67, "F11")
     }
 
     func test_swipe_maps_to_mission_control_shortcuts() {

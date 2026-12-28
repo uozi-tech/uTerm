@@ -307,6 +307,10 @@ struct RemoteMacSheet: View {
             .navigationTitle(client.macName)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
+                ToolbarItem(placement: .principal) { titleView }
+                if case .connected = client.state {
+                    ToolbarItem(placement: .topBarLeading) { moreMenu }
+                }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("完成") { dismiss() }
                 }
@@ -358,24 +362,57 @@ struct RemoteMacSheet: View {
         }
     }
 
-    /// 这条连接走哪条路、延迟多少。中继上卡顿时用户一眼能看出原因。
-    @ViewBuilder private var pathBadge: some View {
-        if let path = client.path {
-            VStack(spacing: 2) {
+    /// 标题下面一行是这条连接走哪条路、延迟多少：中继上卡顿时用户一眼能看出原因。
+    private var titleView: some View {
+        VStack(spacing: 1) {
+            Text(verbatim: client.macName).font(.headline).foregroundStyle(M.text)
+            if case .connected = client.state, let path = client.path {
                 HStack(spacing: 6) {
                     Text(path.label)
-                    if let millis = client.roundTripMillis { Text("\(millis) ms") }
+                    if let millis = client.roundTripMillis { Text("\(millis) ms").monospacedDigit() }
                 }
-                // 填了自定义地址却走了别的路：说一声，不然用户以为直连生效了。
-                if let note = client.routeNote {
-                    Text(verbatim: note).foregroundStyle(M.warning).multilineTextAlignment(.center)
-                }
+                .font(M.sans(11.5)).foregroundStyle(M.text3)
             }
-            .font(M.sans(12))
-            .foregroundStyle(M.text3)
-            .frame(maxWidth: .infinity)
-            .padding(.horizontal, 16)
         }
+        .lineLimit(1)
+        .dynamicTypeSize(...M.barTextLimit)
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isHeader)
+    }
+
+    /// 不常用、点错了要重新配对的动作收在这里，不在列表里占一行。
+    private var moreMenu: some View {
+        MMenu {
+            Button(role: .destructive) {
+                endTakeover()
+                if let onForget { onForget() } else { client.forget() }
+                dismiss()
+            } label: { Label("忘记这台 Mac", systemImage: "trash") }
+        } label: {
+            Image(systemName: "ellipsis")
+        }
+        .accessibilityLabel(Text("更多"))
+    }
+
+    private var actions: [RemoteMacActionBar.Action] {
+        var actions = [
+            RemoteMacActionBar.Action(id: .terminal,
+                                      title: openingShell ? String(localized: "正在打开…") : String(localized: "新建终端"),
+                                      hint: String(localized: "Mac 本机的 shell"),
+                                      supported: client.supportsLocalShell, busy: openingShell) {
+                guard !openingShell else { return }
+                Task { await chooseWorkspace() }
+            },
+            RemoteMacActionBar.Action(id: .screen, title: String(localized: "查看并控制屏幕"),
+                                      supported: client.supportsDesktop) { openDesktop() },
+        ]
+        if client.supportsDesktop, client.supportsDesktopWindows {
+            actions.append(RemoteMacActionBar.Action(id: .window, title: String(localized: "窗口模式"),
+                                                     hint: String(localized: "只看一个窗口")) { choosingWindow = true })
+        }
+        actions.append(RemoteMacActionBar.Action(id: .files, title: String(localized: "浏览文件"),
+                                                 supported: client.supportsFiles) { openFiles() })
+        return actions
     }
 
     private func scrolling(@ViewBuilder _ content: () -> some View) -> some View {
@@ -421,51 +458,11 @@ struct RemoteMacSheet: View {
     // List 而不是 MInsetGroup：swipeActions 只在 List 里生效。
     private var sessions: some View {
         List {
-            // 版本过旧时行里写「需要更新 Mac 上的 uTerm」。走哪条路、延迟多少放在第一组的组头上面，跟着列表一起滚、不钉在顶上：
-            // 单独占一行的话，列表顶上的留白加一整行再加组间距，空出一大块（2026-11-29 用户反馈）。
-            section(String(localized: "这台 Mac"), badge: true) {
-                if client.supportsLocalShell {
-                    MInsetRow(icon: "term", label: openingShell ? String(localized: "正在打开…") : String(localized: "新建终端"),
-                              sub: String(localized: "Mac 本机的 shell"), chevron: !openingShell, last: true) {
-                        guard !openingShell else { return }
-                        Task { await chooseWorkspace() }
-                    }
-                    .macWorkspaceDialog($workspaceChoices) { directory in
-                        Task { await openLocalShell(directory: directory) }
-                    }
-                } else {
-                    MInsetRow(icon: "term", iconColor: M.text3, label: String(localized: "新建终端"), sub: String(localized: "需要更新 Mac 上的 uTerm"), last: true)
-                }
-            }
-            section(String(localized: "屏幕", comment: "Mac 面板分组：远程桌面")) {
-                if client.supportsDesktop {
-                    // 分隔线交给 List（`last: true` 关掉行自带的）。
-                    MInsetRow(icon: "display", label: String(localized: "查看并控制屏幕"),
-                              chevron: true, last: true) {
-                        openDesktop()
-                    }
-                    if client.supportsDesktopWindows {
-                        MInsetRow(icon: "window", label: String(localized: "窗口模式"), sub: String(localized: "只看一个窗口"),
-                                  chevron: true, last: true) {
-                            choosingWindow = true
-                        }
-                    }
-                } else {
-                    MInsetRow(icon: "display", iconColor: M.text3, label: String(localized: "查看并控制屏幕"), sub: String(localized: "需要更新 Mac 上的 uTerm"), last: true)
-                }
-            }
-            section(String(localized: "文件", comment: "Mac 面板分组：浏览文件")) {
-                if client.supportsFiles {
-                    MInsetRow(icon: "folder", label: String(localized: "浏览文件"), chevron: true, last: true) {
-                        openFiles()
-                    }
-                } else {
-                    MInsetRow(icon: "folder", iconColor: M.text3, label: String(localized: "浏览文件"), sub: String(localized: "需要更新 Mac 上的 uTerm"), last: true)
-                }
-            }
             section(String(localized: "Mac 上的终端")) {
                 if client.sessions.isEmpty {
-                    MInsetRow(icon: "term", label: String(localized: "Mac 上没有已连接的终端"), last: true)
+                    Text("Mac 上没有已连接的终端")
+                        .font(M.sans(14)).foregroundStyle(M.text3)
+                        .frame(maxWidth: .infinity, minHeight: 50)
                 } else {
                     ForEach(client.sessions) { session in
                         // 分隔线交给 List（`last: true` 关掉行自带的），滑动时才会跟着行走。
@@ -488,29 +485,24 @@ struct RemoteMacSheet: View {
                     }
                 }
             }
-            section(nil) {
-                MInsetRow(icon: "x", label: String(localized: "忘记这台 Mac"), danger: true, last: true) {
-                    endTakeover()
-                    if let onForget { onForget() } else { client.forget() }
-                    dismiss()
-                }
-            }
         }
         .scrollContentBackground(.hidden)
         .animation(.default, value: client.sessions.map(\.id))
+        .contentMargins(.top, 4, for: .scrollContent)
+        .remoteMacActionBar {
+            RemoteMacActionBar(actions: actions, workspaceChoices: $workspaceChoices, routeNote: client.routeNote) { directory in
+                Task { await openLocalShell(directory: directory) }
+            }
+        }
     }
 
-    /// `badge`：组头上面先放一行走哪条路、延迟多少（`pathBadge`，只放在第一组）。
-    private func section(_ header: String?, badge: Bool = false, @ViewBuilder rows: () -> some View) -> some View {
+    private func section(_ header: String, @ViewBuilder rows: () -> some View) -> some View {
         Section {
             rows()
                 .listRowInsets(EdgeInsets())
                 .listRowBackground(M.card)
         } header: {
-            VStack(alignment: .leading, spacing: 8) {
-                if badge { pathBadge.textCase(nil) }
-                if let header { Text(header) }
-            }
+            Text(header)
         }
     }
 
@@ -642,20 +634,26 @@ extension RemoteMacClient {
     }
 }
 
-/// 新建终端抽屉里的「这台 Mac 的本机终端」：每台配对过的 Mac 一行，点一下在 Mac 上开一个新的登录 shell。
-/// Mac 面板里的「窗口模式」页：进来时向 Mac 要一次窗口列表（下拉再要一次），点一行直接只看那个窗口。
+/// Mac 面板里的「窗口模式」页：点一行直接只看那个窗口。列表和搜索见 `RemoteWindowPickerList`。
 struct MacWindowListPage: View {
     let client: RemoteMacClient
     let onOpen: (UInt32) -> Void
 
-    @State private var windows: [RemoteDesktopWindowSummary] = []
-    @State private var note: String?
-    @State private var loading = true
-    @State private var query = ""
-    @State private var icons = RemoteDesktopWindowIcons()
+    @State private var model: RemoteWindowPickerModel
+
+    init(client: RemoteMacClient, onOpen: @escaping (UInt32) -> Void) {
+        self.init(model: RemoteWindowPickerModel(client: client, offersApps: { client.supportsDesktopApps }),
+                  client: client, onOpen: onOpen)
+    }
+
+    init(model: RemoteWindowPickerModel, client: RemoteMacClient, onOpen: @escaping (UInt32) -> Void) {
+        self.client = client
+        self.onOpen = onOpen
+        _model = State(initialValue: model)
+    }
 
     var body: some View {
-        List {
+        RemoteWindowPickerList(model: model, selectedID: nil, onPick: onOpen) {
             Section {
                 NavigationLink {
                     RemoteWindowOptionsPage(supportsInput: client.supportsDesktopWindowInput)
@@ -671,32 +669,13 @@ struct MacWindowListPage: View {
                 }
             }
             .listRowBackground(M.card)
-            RemoteWindowGroupSections(windows: windows, query: query, selectedID: nil,
-                                      loading: loading, note: note, icons: icons, onPick: onOpen)
         }
-        .remoteWindowSearch($query, enabled: RemoteDesktopWindowGrouping.needsSearch(windows))
-        .scrollContentBackground(.hidden)
-        .background(M.canvas)
         .navigationTitle("窗口模式")
         .navigationBarTitleDisplayMode(.inline)
-        .refreshable { await load() }
-        .task { await load() }
-    }
-
-    private func load() async {
-        loading = true
-        defer { loading = false }
-        do {
-            let list = try await client.desktopWindows()
-            windows = list.windows
-            note = list.message
-            icons = RemoteDesktopWindowIcons(list)
-        } catch {
-            note = error.localizedDescription
-        }
     }
 }
 
+/// 新建终端抽屉里的「这台 Mac 的本机终端」：每台配对过的 Mac 一行，点一下在 Mac 上开一个新的登录 shell。
 struct MacTerminalRows: View {
     let directory: RemoteMacDirectory
     var minColumnWidth: CGFloat = M.cardMinColumnWidth

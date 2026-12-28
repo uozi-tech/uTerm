@@ -45,19 +45,15 @@ struct ProviderFilesWindowView: View {
     let windowID: ProviderFilesWindowID?
 
     @Environment(ProviderDirectory.self) private var directory
-    @Environment(\.dismiss) private var dismiss
+    @Environment(\.closeWindow) private var closeWindow
     @State private var model: ProviderFilesWindowModel?
     /// 目标叫什么：窗口开着时目标可能从目录里没了，标题照旧。
     @State private var name: String?
     @State private var readOnly = false
 
     var body: some View {
-        RemoteFilesWindowFrame(title: title, badge: readOnly ? ProviderCopy.readOnly : nil) {
-            if let model {
-                SFTPBrowserView(model: model.browser)
-            } else {
-                Color.clear
-            }
+        RemoteFilesWindowFrame(title: title, badge: readOnly ? ProviderCopy.readOnly : nil, contentID: model != nil) {
+            model.map { SFTPBrowserPage(model: $0.browser, externalOpen: nil, openWorkspace: nil, openTerminal: nil) } ?? NSView()
         }
         .task { await start() }
         .onDisappear { model?.dispose() }
@@ -70,7 +66,7 @@ struct ProviderFilesWindowView: View {
 
     private func start() async {
         guard let windowID else {
-            dismiss()
+            closeWindow()
             return
         }
         guard model == nil else { return }
@@ -79,7 +75,7 @@ struct ProviderFilesWindowView: View {
         readOnly = row?.target.isReadOnly ?? false
         // 能改目标上的东西：和屏幕、终端一样先验本机的主人。
         if let row, !(await directory.confirmOpening(row.target, for: .files)) {
-            if !Task.isCancelled { dismiss() }
+            if !Task.isCancelled { closeWindow() }
             return
         }
         guard !Task.isCancelled, model == nil else { return }

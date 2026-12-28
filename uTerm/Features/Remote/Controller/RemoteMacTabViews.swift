@@ -81,263 +81,231 @@ enum RemoteMacTabs {
     }
 }
 
-/// 远程 Mac 标签的右键菜单：拷贝标题、关闭标签页（只断开，那台 Mac 上照常运行）。
-struct RemoteMacTabMenu: View {
-    let model: RemoteMacWindowModel
-    let macID: String
-    let windowTabID: UUID
-    /// 「移到新窗口」。这台 Mac 的标签整台一起搬，所以只在它只有这一个标签时给（否则名不副实）。
-    var onMoveToNewWindow: (() -> Void)? = nil
+/// 当前标签是一台远程 Mac 的：连接断了的提示 + 它的分屏树。目录选择、新建失败的提示也在这里。
+final class RemoteMacAreaPage: SettingsSectionView {
+    init(model: RemoteMacWindowModel, macID: String, store: UserDefaults) {
+        super.init()
+        let notice = SlotView(), newShell = model.newShell
+        let area = TerminalTabsAreaView(tabs: model.tabs, content: { tab, gate in Self.content(tab.payload, gate, model: model, macID: macID, store: store) }, onRequestClose: { model.close($0.id) })
+        area.setContentHuggingPriority(.init(1), for: .vertical)
+        fill(with: UDDialogStack.group([notice, area], spacing: 0))
+        observe(distinct: { model.active?.isStatus != true }, apply: { notice.show($0 ? RemoteMacConnectionNoticeView(client: model.client) : nil) })
+        observe({ newShell.choices }, apply: { [weak self] choices in
+            guard let choices else { return }
+            newShell.choices = nil
+            self?.chooseDirectory(choices) { newShell.open(model, in: $0) }
+        })
+        observe({ newShell.error }, apply: { [weak self] message in
+            guard let message else { return }
+            newShell.error = nil
+            self?.explain(String(localized: "无法新建终端"), message)
+        })
+    }
 
-    var body: some View {
-        if let pane = model.tabs.tab(windowTabID)?.groups.activeTab?.payload {
-            TerminalTabContextMenu(
-                title: pane.isStatus ? model.client.macName : pane.title(in: model.client.sessions),
-                onMoveToNewWindow: model.tabs.tabs.count == 1 ? onMoveToNewWindow : nil,
-                onClose: { model.closeTab(windowTabID) })
+    /// 新终端开在那台 Mac 的哪个目录。
+    private func chooseDirectory(_ workspaces: RemoteLocalWorkspaces, onPick: @escaping (String?) -> Void) {
+        let alert = NSAlert()
+        alert.messageText = String(localized: "在哪个目录打开？")
+        let picker = NSPopUpButton(frame: NSRect(x: 0, y: 0, width: 300, height: 26))
+        picker.menu?.items = ([nil] + workspaces.directories).map { directory in
+            let item = NSMenuItem(title: directory.map { RemoteLocalWorkspaces.displayPath($0, home: workspaces.home) } ?? String(localized: "主目录"), action: nil, keyEquivalent: "")
+            item.representedObject = directory
+            return item
         }
+        picker.selectItem(at: 0)
+        alert.accessoryView = picker
+        alert.addButton(withTitle: String(localized: "打开"))
+        alert.addButton(withTitle: String(localized: "取消"))
+        present(alert) { if $0 == .alertFirstButtonReturn { onPick(picker.selectedItem?.representedObject as? String) } }
+    }
+
+    /// 占位标签（连接中 / 核对配对数字 / 连不上 / 没有终端）、终端。
+    static func content(_ pane: RemoteTerminalPane, _ gate: ActivePaneGate?, model: RemoteMacWindowModel, macID: String, store: UserDefaults) -> NSView {
+        if pane.isStatus { return RemoteMacStatusPage(model: model, macID: macID) }
+        return RemoteTerminalPanePage(pane: pane, gate: gate, store: store)
     }
 }
 
-/// 当前标签是一台远程 Mac 的：连接断了的提示 + 它的分屏树。目录选择、新建失败的提示也挂在这里。
-struct RemoteMacTabArea: View {
-    let model: RemoteMacWindowModel
-    let macID: String
+/// 一页状态里写什么；没变就不重建。
+enum RemoteMacStatus: Equatable {
+    enum Button: Equatable {
+        case retry, diagnose, newShell(isPreparing: Bool, isEnabled: Bool), screen, files
 
-    @Environment(\.colorScheme) private var colorScheme
-
-    var body: some View {
-        let background = SwiftUI.Color(
-            nsColor: TerminalColorScheme.resolve(dark: colorScheme == .dark).backgroundColor)
-        let newShell = model.newShell
-        VStack(spacing: 0) {
-            if model.active?.isStatus != true { RemoteMacConnectionNotice(client: model.client) }
-            TerminalTabsArea(
-                tabs: model.tabs,
-                background: background,
-                content: { tab, _ in RemoteMacPaneContent(model: model, macID: macID, pane: tab.payload, background: background) },
-                onRequestClose: { tab in model.close(tab.id) },
-                placeholder: { background })
-        }
-        .macWorkspaceDialog(Binding(get: { newShell.choices }, set: { newShell.choices = $0 })) {
-            newShell.open(model, in: $0)
-        }
-        .alert("无法新建终端", isPresented: Binding(get: { newShell.error != nil }, set: { if !$0 { newShell.error = nil } })) {
-            Button("好", role: .cancel) {}
-        } message: {
-            Text(newShell.error ?? "")
+        var title: String {
+            switch self {
+            case .retry: String(localized: "重试")
+            case .diagnose: String(localized: "网络诊断")
+            case .newShell(let isPreparing, _): isPreparing ? String(localized: "正在打开…") : String(localized: "新建终端")
+            case .screen: String(localized: "查看屏幕")
+            case .files: String(localized: "浏览文件")
+            }
         }
     }
-}
 
-/// 一格里画什么：占位标签（连接中 / 核对配对数字 / 连不上 / 没有终端）、终端。
-struct RemoteMacPaneContent: View {
-    let model: RemoteMacWindowModel
-    let macID: String
-    let pane: RemoteTerminalPane
-    let background: SwiftUI.Color
+    case working(String, detail: String?), pairing(String)
+    case message(symbol: String, title: String, detail: String, buttons: [Button])
 
-    var body: some View {
-        if pane.isStatus {
-            RemoteMacStatusView(model: model, macID: macID)
-        } else {
-            RemoteTerminalPaneView(pane: pane, background: background)
+    /// 连不上：原因、网络诊断给的补充，和「重试」「网络诊断」。
+    @MainActor static func unreachable(_ message: String, _ client: RemoteMacClient) -> Self {
+        .message(symbol: "exclamationmark.triangle", title: String(localized: "无法连接"), detail: [message, client.failureContext].compactMap(\.self).joined(separator: "\n"),
+                 buttons: [.retry, .diagnose])
+    }
+
+    @MainActor static func connecting(_ client: RemoteMacClient) -> Self {
+        .working(client.connectProgress?.title ?? "", detail: client.connectProgress?.detail)
+    }
+
+    @MainActor func view(macName: String, perform: @escaping (Button) -> Void) -> NSView {
+        switch self {
+        case .working(let text, let detail): RemoteMacProgress(text, detail: detail)
+        case .pairing(let code): CenteredView(RemoteMacPairingCode.content(macName: macName, code: code))
+        case .message(let symbol, let title, let detail, let buttons):
+            StatusMessage.view(symbol: symbol, title: title, detail: detail, buttons: buttons.enumerated().map { index, button in
+                let view = UDButtonView(button.title, style: index == 0 ? .primary : .secondary) { perform(button) }
+                if case .newShell(_, let isEnabled) = button { view.isEnabled = isEnabled }
+                return view
+            })
         }
     }
 }
 
 /// 占位标签里：按连接状态显示连接中 / 核对配对数字 / 失败；连上之后是「正在打开终端」或「没有打开的终端」的空态。
-struct RemoteMacStatusView: View {
-    let model: RemoteMacWindowModel
-    let macID: String
-    @Environment(\.openWindow) private var openWindow
+final class RemoteMacStatusPage: SettingsSectionView {
+    init(model: RemoteMacWindowModel, macID: String) {
+        super.init()
+        let client = model.client, openWindow = AppWindowOpener()
+        let slot = PageSlot()
+        fill(with: slot)
+        var shown: RemoteMacStatus?
+        observe({ Self.status(model) }, apply: { status in
+            guard status != shown else { return }
+            shown = status
+            slot.show(status.view(macName: client.macName) { button in
+                switch button {
+                case .retry: Task { await client.connectInteractively() }
+                case .diagnose: openWindow(value: RemoteDiagnosticsWindowID(macID: macID))
+                case .newShell: model.newShell.start(model)
+                case .screen: openWindow(value: RemoteDesktopWindowID(macID: macID))
+                case .files: openWindow(value: RemoteMacFilesWindowID(macID: macID))
+                }
+            })
+        })
+    }
 
-    var body: some View {
+    private static func status(_ model: RemoteMacWindowModel) -> RemoteMacStatus {
         let client = model.client
-        let newShell = model.newShell
         switch client.state {
-        case .awaitingApproval(let code):
-            RemoteMacPairingCodeView(macName: client.macName, code: code)
-        case .failed(let message) where !client.isAutoRetrying:
-            RemoteMacStateView(systemImage: "exclamationmark.triangle", title: String(localized: "无法连接"),
-                               detail: [message, client.failureContext].compactMap { $0 }.joined(separator: "\n")) {
-                HStack(spacing: 8) {
-                    UDButton(title: String(localized: "重试")) { Task { await client.connectInteractively() } }
-                    UDButton(title: String(localized: "网络诊断"), style: .secondary) {
-                        openWindow(value: RemoteDiagnosticsWindowID(macID: macID))
-                    }
-                }
-            }
-        case .connected where model.isPreparingFirstShell:
-            RemoteMacProgressView(text: String(localized: "正在打开终端…"))
+        case .awaitingApproval(let code): return .pairing(code)
+        case .failed(let message) where !client.isAutoRetrying: return .unreachable(message, client)
+        case .connected where model.isPreparingFirstShell: return .working(String(localized: "正在打开终端…"), detail: nil)
         case .connected:
-            RemoteMacStateView(systemImage: "terminal", title: String(localized: "这台 Mac 上没有打开的终端"),
-                               detail: String(localized: "新建后，那台 Mac 上会打开对应的终端窗口。")) {
-                HStack(spacing: 8) {
-                    UDButton(title: newShell.preparing ? String(localized: "正在打开…") : String(localized: "新建终端")) {
-                        newShell.start(model)
-                    }
-                    .disabled(!newShell.canOpen(model))
-                    if client.supportsDesktop {
-                        UDButton(title: String(localized: "查看屏幕"), style: .secondary) {
-                            openWindow(value: RemoteDesktopWindowID(macID: macID))
-                        }
-                    }
-                    if client.supportsFiles {
-                        UDButton(title: String(localized: "浏览文件"), style: .secondary) {
-                            openWindow(value: RemoteMacFilesWindowID(macID: macID))
-                        }
-                    }
-                }
-            }
-        default:
-            RemoteMacProgressView(text: client.connectProgress?.title ?? "", detail: client.connectProgress?.detail)
+            return .message(symbol: "terminal", title: String(localized: "这台 Mac 上没有打开的终端"), detail: String(localized: "新建后，那台 Mac 上会打开对应的终端窗口。"),
+                            buttons: [.newShell(isPreparing: model.newShell.preparing, isEnabled: model.newShell.canOpen(model))]
+                                + (client.supportsDesktop ? [.screen] : []) + (client.supportsFiles ? [.files] : []))
+        default: return .connecting(client)
         }
     }
 }
 
 /// 连着的过程中断了：标签留着（各自在后台重连），顶上一行说一声。
-struct RemoteMacConnectionNotice: View {
-    let client: RemoteMacClient
-
-    var body: some View {
-        switch client.state {
-        case .connecting:
-            bar { SettingsInlineNote(tone: .neutral, text: String(localized: "连接断开，正在重新连接…")) }
-        case .failed(let message):
-            bar {
-                HStack(spacing: 8) {
-                    SettingsInlineNote(tone: .warning, text: message)
-                    UDButton(title: String(localized: "重试"), style: .secondary) { Task { await client.connectInteractively() } }
-                        .padding(.trailing, 10)
-                }
+final class RemoteMacConnectionNoticeView: SettingsSectionView {
+    init(client: RemoteMacClient) {
+        super.init()
+        let slot = SlotView()
+        fill(with: slot)
+        observe({ client.state }, apply: { state in
+            let content: NSView? = switch state {
+            case .connecting: UDSettingsNoteView(tone: .neutral, text: String(localized: "连接断开，正在重新连接…"))
+            case .failed(let message):
+                UDDialogStack.row([UDSettingsNoteView(tone: .warning, text: message),
+                                   UDButtonView(String(localized: "重试"), style: .secondary, height: 26) { Task { await client.connectInteractively() } }, NSView().pinned(width: 2)], spacing: 8)
+            default: nil
             }
-        default:
-            EmptyView()
-        }
-    }
-
-    private func bar(@ViewBuilder _ content: () -> some View) -> some View {
-        content()
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .overlay(alignment: .bottom) { Rectangle().fill(UD.border).frame(height: 1) }
+            slot.show(content.map { UDDialogStack.group([$0, FillView.hairline()], spacing: 0) })
+        })
     }
 }
 
 /// 跟着那台 Mac 走：连上就接管它的全部终端，之后它的终端列表变了就跟着增减、排序；用户在这边拖过标签
 /// 就让那台 Mac 跟着排。看不见，挂在窗口上。
-struct RemoteMacFollower: View {
-    let model: RemoteMacWindowModel
-    let macID: String
-
-    var body: some View {
+final class RemoteMacFollower: SettingsSectionView {
+    init(model: RemoteMacWindowModel, macID: String) {
+        super.init()
         let client = model.client
-        Color.clear
-            .frame(width: 0, height: 0)
-            .allowsHitTesting(false)
-            .onChange(of: client.state, initial: true) { _, state in
-                guard state == .connected else { return }
-                model.takeOver()
-            }
-            .onChange(of: client.listedSessionIDs) { _, ids in model.follow(ids, order: client.sessions.macTabOrder) }
-            // 用户拖过标签就马上让那台 Mac 跟着排（只看布局变没变，拖动排序没有单独的回调）。
-            .onChange(of: model.layout) { _, _ in model.layoutChanged() }
+        observe(distinct: { client.state }, apply: { if $0 == .connected { model.takeOver() } })
+        observe(changes: { client.listedSessionIDs }, apply: { model.follow($0, order: client.sessions.macTabOrder) })
+        // 用户拖过标签就马上让那台 Mac 跟着排（只看布局变没变，拖动排序没有单独的回调）。
+        observe(changes: { model.layout }, apply: { _ in model.layoutChanged() })
     }
 }
 
-/// 一个远程终端标签的内容。
-struct RemoteTerminalPaneView: View {
-    let pane: RemoteTerminalPane
-    let background: SwiftUI.Color
-    @Environment(\.activePaneGate) private var activePaneGate
+/// 一扇窗口里每台配对的 Mac 各一个 `RemoteMacFollower`，随 `model.remotes` 增减。
+@MainActor
+final class RemoteMacFollowers {
+    private var views: [String: RemoteMacFollower] = [:]
 
-    var body: some View {
-        Group {
-            switch pane.session.connectionState {
-            case .idle, .connecting:
-                RemoteMacProgressView(text: String(localized: "正在接入…"))
-            case .connected:
-                GhosttyHostView(session: pane.session, isActive: activePaneGate?.isActive ?? true)
-                    .overlay(alignment: .topTrailing) { TerminalFindBarSlot(session: pane.session) }
-            case .failed(let message):
-                RemoteMacStateView(systemImage: "exclamationmark.triangle", title: String(localized: "无法接入这个终端"),
-                                   detail: message) {
-                    UDButton(title: String(localized: "重试")) { Task { await pane.start() } }
-                }
-            case .disconnected:
-                RemoteMacStateView(systemImage: "checkmark.circle", title: String(localized: "终端已结束"), detail: "")
-            }
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(background)
+    init(model: TerminalWindowModel, in page: WindowPage) {
+        page.observe(distinct: { model.remotes.map(\.macID) }, apply: { [weak self, weak page] ids in self?.sync(ids, model, page) })
+        sync(model.remotes.map(\.macID), model, page)
     }
+
+    private func sync(_ ids: [String], _ model: TerminalWindowModel, _ page: WindowPage?) {
+        for (id, view) in views where !ids.contains(id) {
+            view.removeFromSuperview()
+            views[id] = nil
+        }
+        for id in ids where views[id] == nil {
+            guard let remote = model.remote(id) else { continue }
+            let view = RemoteMacFollower(model: remote, macID: id)
+            views[id] = view
+            page?.addSubview(view)
+        }
+    }
+}
+
+/// 居中放一块内容，比它窄时收着放。
+final class CenteredView: NSView {
+    init(_ content: NSView, maxWidth: CGFloat = 460) {
+        super.init(frame: .zero)
+        content.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(content)
+        NSLayoutConstraint.activate([content.centerXAnchor.constraint(equalTo: centerXAnchor), content.centerYAnchor.constraint(equalTo: centerYAnchor),
+                                     content.widthAnchor.constraint(lessThanOrEqualTo: widthAnchor, constant: -32), content.widthAnchor.constraint(lessThanOrEqualToConstant: maxWidth)])
+        for axis in [NSLayoutConstraint.Orientation.horizontal, .vertical] { setContentHuggingPriority(.init(1), for: axis) }
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
 }
 
 /// 第一次连：本机显示 6 位数，在那台 Mac 弹出的输入框里输入。
-struct RemoteMacPairingCodeView: View {
-    let macName: String
-    let code: String
-
-    var body: some View {
-        VStack(spacing: 14) {
-            Text(RemotePairingCopy.controllerTitle(macName)).font(.system(size: 17, weight: .semibold)).foregroundStyle(UD.text)
-            Text(RemotePairingCode.grouped(code))
-                .font(.system(size: 40, weight: .semibold, design: .monospaced))
-                .foregroundStyle(UD.text)
-                .textSelection(.enabled)
-            Text(RemotePairingCopy.controllerDetail)
-                .font(.system(size: 12.5)).foregroundStyle(UD.text3)
-                .multilineTextAlignment(.center)
-                .frame(maxWidth: 380)
-            UDIndeterminateBar().frame(width: 140).padding(.top, 4)
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .padding()
+@MainActor
+enum RemoteMacPairingCode {
+    static func content(macName: String, code: String) -> NSView {
+        let digits = UDLabel(RemotePairingCode.grouped(code), style: UDTextStyle(size: 40, line: 48, weight: .semibold, isMonospaced: true), lines: 1)
+        digits.isSelectable = true
+        let title = UDLabel(RemotePairingCopy.controllerTitle(macName), style: UDTextStyle(size: 15, line: 20, weight: .semibold), yieldsWidth: true)
+        let detail = UDLabel(RemotePairingCopy.controllerDetail, style: UDTextStyle(size: 13, line: 20), color: UDNSColor.text2, yieldsWidth: true)
+        for label in [title, digits, detail] { label.alignment = .center }
+        let stack = NSStackView(views: [title, digits, detail, UDIndeterminateBarView().pinned(width: 140)])
+        stack.orientation = .vertical
+        stack.spacing = 14
+        return stack
     }
 }
 
-struct RemoteMacProgressView: View {
-    let text: String
-    var detail: String? = nil
-
-    var body: some View {
-        VStack(spacing: 10) {
-            UDIndeterminateBar().frame(width: 140)
-            Text(text).font(UD.caption).foregroundStyle(UD.text3)
-            if let detail, !detail.isEmpty {
-                Text(detail).font(.system(size: 11.5)).foregroundStyle(UD.text4)
-                    .multilineTextAlignment(.center)
-                    .frame(maxWidth: 380)
-            }
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+final class RemoteMacProgress: NSView {
+    init(_ text: String, detail: String? = nil) {
+        super.init(frame: .zero)
+        var views: [NSView] = [UDIndeterminateBarView().pinned(width: 140), UDLabel(text, style: .note, color: UDNSColor.text2, yieldsWidth: true)]
+        if let detail, !detail.isEmpty { views.append(UDLabel(detail, style: .label, color: UDNSColor.text3, yieldsWidth: true)) }
+        for case let label as UDLabel in views { label.alignment = .center }
+        let stack = NSStackView(views: views)
+        stack.orientation = .vertical
+        stack.spacing = 10
+        fill(with: CenteredView(stack))
     }
-}
 
-struct RemoteMacStateView<Actions: View>: View {
-    let systemImage: String
-    let title: String
-    let detail: String
-    @ViewBuilder var actions: () -> Actions
-
-    var body: some View {
-        VStack(spacing: 12) {
-            Image(systemName: systemImage).font(.largeTitle).foregroundStyle(UD.text3)
-            Text(title).font(.headline).foregroundStyle(UD.text)
-            if !detail.isEmpty {
-                Text(detail).font(.caption).foregroundStyle(UD.text3)
-                    .multilineTextAlignment(.center).textSelection(.enabled)
-                    .frame(maxWidth: 420)
-            }
-            actions()
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .padding()
-    }
-}
-
-extension RemoteMacStateView where Actions == EmptyView {
-    init(systemImage: String, title: String, detail: String) {
-        self.init(systemImage: systemImage, title: title, detail: detail) { EmptyView() }
-    }
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
 }

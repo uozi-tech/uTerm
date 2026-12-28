@@ -260,17 +260,8 @@ extension View {
     /// 不加 `.interactive()`：按住时系统会把玻璃放大一大圈跟着手指走，那是给浮在内容上面、四周有余量的系统条栏用的。
     /// 标签条贴着屏幕边、下面紧挨着正文，放大的那一圈伸出屏幕、又被正文盖掉一截（实机：长按返回钮被截断）。
     /// 按下的反馈由按钮样式给（`MPressStyle`：略缩、变淡、震一下）。
-    @ViewBuilder
     func mWorkspaceGlass<S: Shape>(in shape: S, tint: Color? = nil) -> some View {
-        if #available(iOS 26.0, *) {
-            if let tint {
-                glassEffect(.regular.tint(tint), in: shape)
-            } else {
-                glassEffect(.regular, in: shape)
-            }
-        } else {
-            background(tint ?? M.button, in: shape)
-        }
+        mGlass(in: shape, tint: tint) { $0.background(tint ?? M.button, in: shape) }
     }
 }
 

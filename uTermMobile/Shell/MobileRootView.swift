@@ -103,7 +103,6 @@ struct MobileRootView: View {
                 store.providerViewer = nil
             }
                 .task {
-                    if !request.session.isExternal { await request.session.client.connect() }
                     await request.session.start()
                 }
                 .environment(\.mAccent, M.accentInk)

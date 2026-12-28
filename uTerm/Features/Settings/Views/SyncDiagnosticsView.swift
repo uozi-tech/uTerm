@@ -1,6 +1,6 @@
-import UDesignKit
-import SwiftUI
 import AppKit
+import SwiftUI
+import UDesignKit
 
 /// 设置 · 同步 →「查看事件…」弹出的同步诊断：CloudKit 最近事件（新→旧）+ 复制日志。
 /// 排版与文案和 iOS `SyncDiagnosticsSheet` 共用 `SyncDiagnosticsPresentation`；
@@ -10,74 +10,60 @@ struct SyncDiagnosticsView: View {
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        let rows = SyncDiagnosticsPresentation.rows(sync.recentEvents)
-        VStack(spacing: 0) {
-            HStack {
-                Text(SyncDiagnosticsPresentation.title)
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(UD.text)
-                Spacer()
-                UDCountBadge(rows.count)
-            }
-            .padding(.horizontal, 20)
-            .padding(.top, 18)
-            .padding(.bottom, 12)
-            Rectangle().fill(UD.border).frame(height: 1)
+        AppKitHost { SyncDiagnosticsPanel(sync: sync) { dismiss() } }
+            .frame(width: 520, height: 420)
+    }
+}
 
-            ScrollView {
-                VStack(alignment: .leading, spacing: 0) {
-                    if rows.isEmpty {
-                        SettingsEmptyRow(symbol: "clock.arrow.circlepath",
-                                         text: SyncDiagnosticsPresentation.emptyMessage)
-                    } else {
-                        // 事件最多 80 条，按设置页卡片的样式手画分隔线（时间列之后对齐）。
-                        ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
-                            if index > 0 {
-                                Rectangle().fill(SettingsLine.row).frame(height: 1)
-                                    .padding(.leading, SettingsMetrics.rowInset)
-                            }
-                            HStack(alignment: .firstTextBaseline, spacing: 10) {
-                                Text(row.time)
-                                    .font(UD.mono(11))
-                                    .foregroundStyle(UD.text3)
-                                    .frame(width: 62, alignment: .leading)
-                                Text(row.text)
-                                    .font(UD.mono(11.5))
-                                    .foregroundStyle(UD.text)
-                                    .textSelection(.enabled)
-                                    .fixedSize(horizontal: false, vertical: true)
-                                Spacer(minLength: 0)
-                            }
-                            .padding(.horizontal, SettingsMetrics.rowInset)
-                            .padding(.vertical, 8)
-                        }
-                    }
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .settingsCard()
-                .padding(.horizontal, 20)
-                .padding(.vertical, 14)
-            }
-            .frame(maxHeight: .infinity)
-            .background(UD.bg)
+private final class SyncDiagnosticsPanel: NSView {
+    private let onClose: () -> Void
+    private var observation: UDObservation?
 
-            Rectangle().fill(UD.border).frame(height: 1)
-            HStack(spacing: 8) {
-                UDButton(title: SyncDiagnosticsPresentation.copyButtonTitle, style: .secondary,
-                         systemImage: "doc.on.doc") {
-                    let board = NSPasteboard.general
-                    board.clearContents()
-                    board.setString(sync.exportText(), forType: .string)
-                }
-                Spacer()
-                UDButton(title: String(localized: "完成", comment: "关闭面板的按钮"), style: .primary) { dismiss() }
-                    .keyboardShortcut(.defaultAction)
-            }
-            .padding(.horizontal, 20)
-            .padding(.vertical, 14)
+    init(sync: CloudKitSyncMonitor, onClose: @escaping () -> Void) {
+        self.onClose = onClose
+        super.init(frame: .zero)
+        let count = UDBadgeView(count: 0)
+        let header = NSView()
+        header.fill(with: UDDialogStack.row([UDLabel(SyncDiagnosticsPresentation.title, style: .section, lines: 1), UDDialogStack.spacer(), count]),
+                    insets: NSEdgeInsets(top: 18, left: 20, bottom: 12, right: 20))
+
+        let group = UDSettingsGroupView(rows: [])
+        let list = ScrollColumn(group, insets: NSEdgeInsets(top: 14, left: 20, bottom: 14, right: 20))
+
+        let copy = UDButtonView(SyncDiagnosticsPresentation.copyButtonTitle, style: .secondary, systemImage: "doc.on.doc") {
+            Pasteboard.copy(sync.exportText())
         }
-        .frame(width: 520, height: 420)
-        .background(UD.bg)
-        .onExitCommand { dismiss() }
+        let done = UDButtonView(String(localized: "完成", comment: "关闭面板的按钮"), style: .primary, onPress: onClose)
+        done.keyEquivalent = "\r"
+        let footer = NSView()
+        footer.fill(with: UDDialogStack.row([copy, UDDialogStack.spacer(), done], spacing: 8),
+                    insets: NSEdgeInsets(top: 14, left: 20, bottom: 14, right: 20))
+
+        fill(with: FillView(UDNSColor.bg))
+        fill(with: UDDialogStack.group([header, FillView.hairline(), list, FillView.hairline(), footer], spacing: 0))
+
+        // 事件最多 80 条。时间列已经把每条分开，不再画线。
+        observation = UDObservation(reading: { SyncDiagnosticsPresentation.rows(sync.recentEvents) }, apply: { [weak group, weak count] rows in
+            count?.text = String(rows.count)
+            group?.setRows(rows.isEmpty
+                ? [UDSettingsEmptyRowView(symbol: "clock.arrow.circlepath", text: SyncDiagnosticsPresentation.emptyMessage)]
+                : rows.map { Self.row(time: $0.time, text: $0.text) })
+        })
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    /// esc 关闭。
+    override func cancelOperation(_ sender: Any?) { onClose() }
+
+    private static func row(time: String, text: String) -> NSView {
+        let message = UDLabel(text, style: .code, yieldsWidth: true)
+        message.isSelectable = true
+        let line = UDDialogStack.row([UDLabel(time, style: .metric, color: UDNSColor.text3, lines: 1).pinned(width: 62), message], spacing: 10)
+        line.alignment = .firstBaseline
+        let row = NSView()
+        row.fill(with: line, insets: NSEdgeInsets(top: 6, left: UDSettingsMetrics.rowInset, bottom: 6, right: UDSettingsMetrics.rowInset))
+        return row
     }
 }

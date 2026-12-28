@@ -91,7 +91,7 @@ final class TerminalSessionRegistry {
 
     /// 给一台主机开一个终端标签：有终端窗口就加进去，没有才开窗口。返回**会话** id（预先定好的），拿不到时 nil。
     ///
-    /// 由 app 在 Welcome 场景的 `.task` 里捕获 `openWindow` 后注入（`uTermApp` 里
+    /// 由 app 启动时注入（`AppController` 里
     /// 既有的 `let open = openWindow` 写法同款）。`TerminalWindowID` 只能在 Scene
     /// 环境里开，所以注册表自己不能直接调。
     ///
@@ -441,60 +441,20 @@ struct TerminalSessionRegistrar {
     }
 }
 
-// MARK: - 窗口接线
-
-/// 把一个窗口的 `WorkspaceModel` 接到全局注册表上：注入凭条、跟踪 key window、
-/// 跟踪活动标签。
-///
-/// 抽成 `ViewModifier` 而不是内联三个 `.task` / `.onChange`：
-/// `WorkspaceWindowView.body` 已经贴着类型检查上限（文件里多处注释记着这件事），
-/// 内联会把它推过去。
-struct TerminalRegistryBinding: ViewModifier {
-    let workspace: WorkspaceModel
-    let windowID: UUID
-    let windowKind: String
-
-    @Environment(TerminalSessionRegistry.self) private var registry
-    @Environment(\.controlActiveState) private var controlActiveState
-
-    func body(content: Content) -> some View {
-        content
-            .task {
-                workspace.attachSessionRegistry(registry, windowID: windowID, windowKind: windowKind)
-                registry.setKeyWindow(windowID: windowID, isKey: controlActiveState == .key)
-                workspace.syncFocusedTerminalSession()
-            }
-            .onChange(of: controlActiveState) { _, state in
-                registry.setKeyWindow(windowID: windowID, isKey: state == .key)
-            }
-            .onChange(of: workspace.focusedTerminalSessionID) { _, _ in
-                workspace.syncFocusedTerminalSession()
-            }
-            .background { HostWindowProbe { [weak workspace] window in workspace?.hostWindow = window } }
-    }
-}
-
 /// 把所在的 NSWindow 交出去（挂上、换窗口、摘下都报一次）。
-struct HostWindowProbe: NSViewRepresentable {
-    let report: @MainActor (NSWindow?) -> Void
+final class HostWindowProbe: NSView {
+    private let report: @MainActor (NSWindow?) -> Void
 
-    func makeNSView(context: Context) -> ProbeView { ProbeView(report: report) }
+    init(report: @escaping @MainActor (NSWindow?) -> Void) {
+        self.report = report
+        super.init(frame: .zero)
+    }
 
-    func updateNSView(_ nsView: ProbeView, context: Context) {}
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
 
-    final class ProbeView: NSView {
-        let report: @MainActor (NSWindow?) -> Void
-
-        init(report: @escaping @MainActor (NSWindow?) -> Void) {
-            self.report = report
-            super.init(frame: .zero)
-        }
-
-        required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
-
-        override func viewDidMoveToWindow() {
-            super.viewDidMoveToWindow()
-            report(window)
-        }
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        report(window)
     }
 }

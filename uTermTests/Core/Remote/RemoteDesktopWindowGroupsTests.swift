@@ -34,13 +34,6 @@ final class RemoteDesktopWindowGroupsTests: XCTestCase {
         XCTAssertTrue(RemoteDesktopWindowGrouping.groups(windows, matching: "没有这个").isEmpty)
     }
 
-    func test_search_appears_only_for_long_lists() {
-        // 2026-12-15 user 定：多于 6 个窗口就给搜索框（原来是 8）。
-        let six = (1...6).map { window(UInt32($0), "App") }
-        XCTAssertFalse(RemoteDesktopWindowGrouping.needsSearch(six))
-        XCTAssertTrue(RemoteDesktopWindowGrouping.needsSearch(six + [window(7, "App")]))
-    }
-
     func test_row_shows_size_without_repeating_the_app() {
         XCTAssertEqual(window(1, "Xcode", "main.swift").sizeText, "800×600")
     }

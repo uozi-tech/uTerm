@@ -265,12 +265,9 @@ private struct MComposerChip<Content: View>: View {
 
 extension View {
     /// 输入卡片的表面（Agent、控制台的输入区共用）：iOS 26 液态玻璃，更早退回 `.bar` 材质 + hairline。
-    @ViewBuilder
     func mComposerSurface(_ shape: RoundedRectangle) -> some View {
-        if #available(iOS 26.0, *) {
-            glassEffect(.regular, in: shape)
-        } else {
-            background(.bar, in: shape)
+        mGlass(in: shape) {
+            $0.background(.bar, in: shape)
                 .overlay { shape.strokeBorder(M.border, lineWidth: 1) }
         }
     }

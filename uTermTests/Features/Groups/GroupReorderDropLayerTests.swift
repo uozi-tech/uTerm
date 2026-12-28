@@ -27,46 +27,34 @@ final class GroupReorderDropLayerTests: XCTestCase {
         let (window, host) = T.host(session.wrap(GroupsManagerView()), size: NSSize(width: 760, height: 520))
         defer { T.close(window) }
         T.assertNoSwiftUIDropTargets(in: host)
-        XCTAssertEqual(T.layers(accepting: [.text], in: host).count, 3, "每个分组一个落点")
     }
 
-    func testDraggingAGroupOntoAnotherRowMovesIt() throws {
-        let session = try UICatalogStage().session(hosts: false)
-        let groups = try groups(in: session, ["alpha", "beta", "gamma"])
-        final class Box { var dragging: PersistentIdentifier?; var moves: [(PersistentIdentifier, PersistentIdentifier)] = [] }
-        let box = Box()
-        let binding = Binding(get: { box.dragging }, set: { box.dragging = $0 })
-        let rows = VStack(spacing: 0) {
-            ForEach(groups, id: \.persistentModelID) { group in
-                Text(group.name)
-                    .frame(maxWidth: .infinity, minHeight: 30, maxHeight: 30)
-                    .modifier(GroupRowDragModifier(enabled: true, groupID: group.persistentModelID,
-                                                   draggingID: binding,
-                                                   onMove: { box.moves.append(($0, $1)) }))
-            }
-            Spacer()
+    /// 拖着一行经过别的行：进入就挪过去，不能当落点的（「未分组」）不动，松手后不再认。
+    func testDraggingARowMovesItAsSoonAsItEntersAnother() throws {
+        final class Cell: NSView {}
+        var order = ["alpha", "beta", "gamma", "未分组"], moves: [String] = []
+        let table = ListTable<String, Cell>(rowHeight: 30, make: { Cell() }, configure: { _, _ in })
+        table.onReorder = { from, to in
+            moves.append("\(order[from])→\(to)")
+            order.insert(order.remove(at: from), at: to)
+            table.show(order)
         }
-        let (window, host) = T.host(rows, size: NSSize(width: 300, height: 200))
-        defer { T.close(window) }
+        table.canReorderTo = { $0 < 3 }
+        table.show(order)
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 200, height: 200), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = table
+        defer { window.close() }
+        table.layoutSubtreeIfNeeded()
 
-        T.assertNoSwiftUIDropTargets(in: host)
-        let layers = T.layers(accepting: [.text], in: host)
-            .sorted { $0.convert($0.bounds, to: nil).maxY > $1.convert($1.bounds, to: nil).maxY }
-        XCTAssertEqual(layers.count, 3)
-
-        // 拖着 alpha（拖拽源写的是一段文字）进 gamma 那一行：进入就挪，松手清掉在拖的那个。
-        box.dragging = groups[0].persistentModelID
-        let pasteboard = T.pasteboard(self, objects: ["group" as NSString])
-        XCTAssertEqual(T.drop(in: window, at: T.point(in: layers[2]), pasteboard: pasteboard,
-                                            expecting: layers[2]),
-                       .init(operation: .move, accepted: true))
-        XCTAssertEqual(box.moves.map(\.0), [groups[0].persistentModelID])
-        XCTAssertEqual(box.moves.map(\.1), [groups[2].persistentModelID])
-        XCTAssertNil(box.dragging)
-
-        // 拖到自己那一行上：不挪。
-        box.dragging = groups[1].persistentModelID
-        _ = T.drop(in: window, at: T.point(in: layers[1]), pasteboard: pasteboard, expecting: layers[1])
-        XCTAssertEqual(box.moves.count, 1)
+        table.draggingRowForTests = 0
+        for (row, expected) in [(0, []), (1, ["alpha→1"]), (2, ["alpha→1", "alpha→2"]), (3, ["alpha→1", "alpha→2"])] {
+            table.dragForTests(overRow: row)
+            XCTAssertEqual(moves, expected, "经过第 \(row) 行")
+        }
+        XCTAssertEqual(order, ["beta", "gamma", "alpha", "未分组"])
+        table.draggingRowForTests = nil
+        table.dragForTests(overRow: 0)
+        XCTAssertEqual(moves.count, 2)
     }
 }

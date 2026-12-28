@@ -1,5 +1,4 @@
 import AppKit
-import SwiftUI
 import UDesignKit
 
 /// 命令行里的程序第一次要看 / 操作某台配对过的 Mac 的屏幕时弹的面板：「允许 claude 查看并操作「工作室 Mac」的屏幕？」。
@@ -40,11 +39,11 @@ final class ControlScreenGrantPanel {
         close()
         shown = request.id
         let grants = self.grants
-        let hosting = NSHostingView(rootView: ControlScreenGrantView(request: request) { answer in
+        let page = ControlScreenGrantView(request: request) { answer in
             await grants.respond(request.id, allow: answer != .deny, watch: answer == .allowAndWatch)
-        })
-        hosting.frame.size = hosting.fittingSize
-        let panel = NSPanel(contentRect: NSRect(origin: .zero, size: hosting.fittingSize),
+        }
+        page.layoutSubtreeIfNeeded()
+        let panel = NSPanel(contentRect: NSRect(origin: .zero, size: page.fittingSize),
                             styleMask: [.titled, .fullSizeContentView, .nonactivatingPanel],
                             backing: .buffered, defer: false)
         panel.titleVisibility = .hidden
@@ -54,7 +53,7 @@ final class ControlScreenGrantPanel {
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         panel.hidesOnDeactivate = false
         panel.isReleasedWhenClosed = false
-        panel.contentView = hosting
+        panel.contentView = page
         panel.center()
         panel.orderFrontRegardless()
         self.panel = panel
@@ -67,7 +66,7 @@ final class ControlScreenGrantPanel {
     }
 }
 
-struct ControlScreenGrantView: View {
+final class ControlScreenGrantView: SheetPage {
     /// 面板上点了哪个按钮。「允许并观看」只出现在开会话的授权上。
     enum Answer: Equatable {
         case deny
@@ -76,113 +75,70 @@ struct ControlScreenGrantView: View {
         case allowAndWatch
     }
 
-    let request: ControlScreenGrants.Request
-    let respond: (Answer) async -> Void
-    @State private var answered = false
+    private let respond: (Answer) async -> Void
+    private var hasAnswered = false
 
-    var body: some View {
+    init(request: ControlScreenGrants.Request, respond: @escaping (Answer) async -> Void) {
+        self.respond = respond
+        let isSession = if case .session = request.kind { true } else { false }
+        super.init(width: isSession ? 460 : 420)
+        let caller = request.caller.name, mac = request.macName
+        func button(_ title: String, _ style: UDButtonView.Style, _ answer: Answer) -> UDButtonView {
+            UDButtonView(title, style: style) { [weak self] in self?.answer(answer) }
+        }
+        let deny = button(String(localized: "拒绝", comment: "拒绝让程序操作远程 Mac 的屏幕"), .secondary, .deny)
         switch request.kind {
-        case .session: sessionBody
-        case .consent(let action, let image): consentBody(action: action, image: image)
+        case .session:
+            let watch = button(String(localized: "允许并观看", comment: "允许程序操作远程 Mac 的屏幕，并在本机打开那台 Mac 的屏幕旁观"), .secondary, .allowAndWatch)
+            watch.toolTip = String(localized: "允许，并在这台 Mac 上旁观。点「接管」可自行操作。")
+            setContent([
+                Self.header("cursorarrow.motionlines", UDNSColor.accentInk, String(localized: "允许「\(caller)」查看并操作「\(mac)」的屏幕？"),
+                            [(String(localized: "它可截取屏幕并操作键盘鼠标，直到退出、闲置 15 分钟或你点「停止」。"), UDNSColor.text2), (Self.callerLine(request), UDNSColor.text3)]),
+                Self.buttons([deny, watch, button(String(localized: "允许", comment: "允许程序操作远程 Mac 的屏幕"), .primary, .allow)]),
+            ])
+        // 屏上有系统授权框：确认程序的这一个动作。
+        case .consent(let action, let image):
+            var rows = [Self.header("exclamationmark.shield", UDNSColor.warning, String(localized: "确认让「\(caller)」操作「\(mac)」上的系统授权框？"),
+                                    [(String(localized: "要做的操作：\(action)"), UDNSColor.text), (String(localized: "此操作会更改那台 Mac 的隐私设置。仅允许这一次。"), UDNSColor.text2),
+                                     (Self.callerLine(request), UDNSColor.text3)])]
+            if let picture = image.flatMap(NSImage.init(data:)), picture.size.width > 0, picture.size.height > 0 { rows.append(Self.picture(picture)) }
+            rows.append(Self.buttons([deny, button(String(localized: "允许这一次", comment: "确认程序在远程 Mac 的系统授权框上做这一次操作"), .primary, .allow)]))
+            setContent(rows)
         }
     }
 
-    private var sessionBody: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack(alignment: .top, spacing: 10) {
-                Image(systemName: "cursorarrow.motionlines")
-                    .font(.system(size: 22))
-                    .foregroundStyle(UD.accentInk)
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("允许「\(request.caller.name)」查看并操作「\(request.macName)」的屏幕？")
-                        .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(UD.text)
-                        .fixedSize(horizontal: false, vertical: true)
-                    Text("它可截取屏幕并操作键盘鼠标，直到退出、闲置 15 分钟或你点「停止」。")
-                        .font(.system(size: 12))
-                        .foregroundStyle(UD.text2)
-                        .fixedSize(horizontal: false, vertical: true)
-                    Text(callerLine)
-                        .font(.system(size: 11.5))
-                        .foregroundStyle(UD.text3)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            }
-            HStack {
-                Spacer()
-                UDButton(title: String(localized: "拒绝", comment: "拒绝让程序操作远程 Mac 的屏幕"), style: .secondary) { answer(.deny) }
-                UDButton(title: String(localized: "允许并观看", comment: "允许程序操作远程 Mac 的屏幕，并在本机打开那台 Mac 的屏幕旁观"),
-                         style: .secondary) { answer(.allowAndWatch) }
-                    .help(String(localized: "允许，并在这台 Mac 上旁观。点「接管」可自行操作。"))
-                UDButton(title: String(localized: "允许", comment: "允许程序操作远程 Mac 的屏幕"), style: .primary) { answer(.allow) }
-            }
-        }
-        .padding(20)
-        .frame(width: 460)
-        .background(UD.panel)
+    private static func header(_ symbol: String, _ tint: NSColor, _ title: String, _ lines: [(text: String, color: NSColor)]) -> NSView {
+        let labels = [UDLabel(title, style: UDTextStyle(size: 14, line: 20, weight: .semibold), yieldsWidth: true)] + lines.map { UDLabel($0.text, style: .note, color: $0.color, yieldsWidth: true) }
+        let row = UDDialogStack.row([UDSymbolView(symbol, size: 22, color: tint), UDDialogStack.group(labels, spacing: 4)], spacing: 10)
+        row.alignment = .top
+        return row
     }
 
-    /// 屏上有系统授权框：确认程序的这一个动作。
-    private func consentBody(action: String, image: Data?) -> some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack(alignment: .top, spacing: 10) {
-                Image(systemName: "exclamationmark.shield")
-                    .font(.system(size: 22))
-                    .foregroundStyle(UD.warning)
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("确认让「\(request.caller.name)」操作「\(request.macName)」上的系统授权框？")
-                        .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(UD.text)
-                        .fixedSize(horizontal: false, vertical: true)
-                    Text("要做的操作：\(action)")
-                        .font(.system(size: 12))
-                        .foregroundStyle(UD.text)
-                        .fixedSize(horizontal: false, vertical: true)
-                    Text("此操作会更改那台 Mac 的隐私设置。仅允许这一次。")
-                        .font(.system(size: 12))
-                        .foregroundStyle(UD.text2)
-                        .fixedSize(horizontal: false, vertical: true)
-                    Text(callerLine)
-                        .font(.system(size: 11.5))
-                        .foregroundStyle(UD.text3)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            }
-            if let image, let picture = NSImage(data: image) {
-                Image(nsImage: picture)
-                    .resizable()
-                    .interpolation(.high)
-                    .scaledToFit()
-                    .frame(maxWidth: 380, maxHeight: 300)
-                    .clipShape(RoundedRectangle(cornerRadius: 6))
-                    .frame(maxWidth: .infinity)
-                    .accessibilityLabel(Text("那台 Mac 屏上的系统授权框"))
-            }
-            HStack {
-                Spacer()
-                UDButton(title: String(localized: "拒绝", comment: "拒绝让程序操作远程 Mac 的屏幕"), style: .secondary) { answer(.deny) }
-                UDButton(title: String(localized: "允许这一次", comment: "确认程序在远程 Mac 的系统授权框上做这一次操作"),
-                         style: .primary) { answer(.allow) }
-            }
-        }
-        .padding(20)
-        .frame(width: 420)
-        .background(UD.panel)
+    private static func picture(_ image: NSImage) -> NSView {
+        let scale = min(1, 380 / image.size.width, 300 / image.size.height)
+        let view = NSImageView(image: image).pinned(width: image.size.width * scale, height: image.size.height * scale)
+        view.imageScaling = .scaleProportionallyUpOrDown
+        view.setAccessibilityLabel(String(localized: "那台 Mac 屏上的系统授权框"))
+        let box = NSView()
+        view.translatesAutoresizingMaskIntoConstraints = false
+        box.addSubview(view)
+        NSLayoutConstraint.activate([view.centerXAnchor.constraint(equalTo: box.centerXAnchor), view.topAnchor.constraint(equalTo: box.topAnchor), view.bottomAnchor.constraint(equalTo: box.bottomAnchor)])
+        return box
     }
 
-    private var callerLine: String {
+    private static func callerLine(_ request: ControlScreenGrants.Request) -> String {
         let base = String(localized: "发起的程序：\(request.caller.name)（进程 \(String(request.caller.pid))）")
         guard let claimed = request.caller.claimedName, !claimed.isEmpty, claimed != request.caller.name else { return base }
         return base + "\n" + String(localized: "它自称「\(claimed)」，仅供参考")
     }
 
     private func answer(_ answer: Answer) {
-        guard !answered else { return }
-        answered = true
+        guard !hasAnswered else { return }
+        hasAnswered = true
         // 解锁没过（应用锁）时请求还在：放开按钮，可以再点。
         Task {
             await respond(answer)
-            answered = false
+            hasAnswered = false
         }
     }
 }

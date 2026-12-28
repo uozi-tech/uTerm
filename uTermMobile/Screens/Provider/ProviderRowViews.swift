@@ -69,6 +69,31 @@ enum ProviderViewerStream {
         return (long, short, screen?.maximumFramesPerSecond ?? 60)
     }
 
+    /// 打开 Provider 桌面目标时的画布像素、`pointScale` 与文字缩放档位：与原生 `RemoteDesktopScreen` 一致，
+    /// 避免漏传 `pointScale` 退回 1920×1080 老下限导致手机上字号偏小。
+    @MainActor
+    static func desktopRequest() -> (width: Int, height: Int, pointScale: Double, displayTextScale: Double, fps: Int) {
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        let activeScene = scenes.first { $0.activationState == .foregroundActive } ?? scenes.first
+        let window = activeScene?.keyWindow ?? scenes.compactMap(\.keyWindow).first
+        let screen = window?.screen ?? activeScene?.screen
+        let displayScale = screen?.scale ?? 2
+        let fps = max(screen?.maximumFramesPerSecond ?? 60,
+                      scenes.map(\.screen.maximumFramesPerSecond).max() ?? 60)
+        let pointScale = RemoteDesktopRequestSize.pointScale(displayScale: displayScale)
+        let textScale = RemoteDesktopTextScale.stored()
+        if let window, let remembered = RemoteDesktopRequestSizeMemory.load(screen: window.bounds.size, scale: displayScale) {
+            return (remembered.width, remembered.height, pointScale, textScale, fps)
+        }
+        if let window, window.bounds.width > 0, window.bounds.height > 0 {
+            let fitted = RemoteDesktopRequestSize.fitting(screen: window.bounds.size, scale: displayScale,
+                                                          barHeight: 52, topInset: 16)
+            return (fitted.width, fitted.height, pointScale, textScale, fps)
+        }
+        let limits = screenLimits()
+        return (limits.long, limits.short, pointScale, textScale, fps)
+    }
+
     /// 蜂窝网络、个人热点这类按流量计费的路上降帧率、限码率，免得看一会儿就用掉大把流量。
     nonisolated static func adjusted(_ options: ProviderStreamOptions, expensive: Bool) -> ProviderStreamOptions {
         guard expensive else { return options }

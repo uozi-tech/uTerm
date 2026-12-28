@@ -1,32 +1,8 @@
-import UDesignKit
+import AppKit
 import SwiftUI
+import UDesignKit
 
-/// 快捷命令的 macOS 小件（复刻原型 `pages/quick-commands.jsx`）。纯展示组件只读 `UD` token；
-/// 两端共用的纯逻辑（主机引用 / 目标解析 / 校验与文案）在 `QuickCommandLogic.swift`。
-
-// MARK: - AI 介入开关行（详情 / 表单共用 chrome）
-
-/// 「AI 介入」开关行：sparkles + 调用方内容 + 紫色 `UDToggle`，开启时紫色高亮底/边。
-/// 详情与表单共用此 chrome，仅内容文案不同（消除两处近乎一致的重复）。
-struct QCAiToggleRow<Content: View>: View {
-    @Binding var isOn: Bool
-    @ViewBuilder var content: Content
-
-    var body: some View {
-        HStack(spacing: 10) {
-            Image(systemName: "sparkles")
-                .font(.system(size: 13))
-                .foregroundStyle(isOn ? UD.aiAccent : UD.text3)
-            content
-                .frame(maxWidth: .infinity, alignment: .leading)
-            UDToggle($isOn, tint: UD.aiAccent)
-        }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 10)
-        .background { RoundedRectangle(cornerRadius: 9, style: .continuous)
-            .fill(isOn ? UD.aiAccent.opacity(0.11) : UD.fillFaint) }
-    }
-}
+/// 快捷命令几页共用的小件。两端共用的纯逻辑（主机引用 / 目标解析 / 校验与文案）在 `QuickCommandLogic.swift`。
 
 // MARK: - 图标 Shapes（复刻原型自绘 SVG）
 
@@ -58,119 +34,109 @@ struct ParallelArrowsShape: Shape {
     }
 }
 
-/// 并行图标视图（描边）。
-struct QCParallelIcon: View {
-    var size: CGFloat = 11
-    var color: Color = UD.success
-    var body: some View {
-        ParallelArrowsShape()
-            .stroke(color, style: StrokeStyle(lineWidth: size * 1.2 / 14, lineCap: .round, lineJoin: .round))
-            .frame(width: size, height: size)
+/// 把上面的描边图形画成一个 `NSView`。
+final class StrokeIcon: NSView {
+    var color: NSColor { didSet { needsDisplay = true } }
+    private let path: (CGRect) -> Path
+    private let lineWidth: CGFloat
+
+    init(_ shape: some Shape, size: CGFloat, lineWidth: CGFloat, color: NSColor) {
+        path = { shape.path(in: $0) }
+        self.lineWidth = lineWidth
+        self.color = color
+        super.init(frame: .zero)
+        _ = pinned(width: size, height: size)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    static func parallel(size: CGFloat = 11) -> StrokeIcon {
+        StrokeIcon(ParallelArrowsShape(), size: size, lineWidth: size * 1.2 / 14, color: UDNSColor.success)
+    }
+
+    override var isFlipped: Bool { true }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        needsDisplay = true
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let line = NSBezierPath(cgPath: path(bounds).cgPath)
+        line.lineWidth = lineWidth
+        line.lineCapStyle = .round
+        line.lineJoinStyle = .round
+        color.setStroke()
+        line.stroke()
     }
 }
 
-// MARK: - 提示符字形图标 PromptGlyph
+/// 圆角方块里的 `>_`。AI 介入时是固定的紫色，否则跟强调色。
+final class PromptGlyph: NSView {
+    var isAI = false { didSet { if isAI != oldValue { needsDisplay = true } } }
+    private let size: CGFloat
+    private let icon: StrokeIcon
 
-/// `>_` 字形图标块。AI 介入时染固定紫 `UD.aiAccent`，否则用强调色 `UD.accentInk`。
-/// 圆角方块（tint 14% 底 + tint 字形），用于列表行 / 详情头 / 空态。
-struct QCPromptGlyph: View {
-    var size: CGFloat = 30
-    var ai: Bool = false
+    init(size: CGFloat, isAI: Bool = false) {
+        self.size = size
+        self.isAI = isAI
+        icon = StrokeIcon(PromptChevronShape(), size: size * 14 / 30, lineWidth: size * 1.5 / 30, color: UDNSColor.accentInk)
+        super.init(frame: .zero)
+        _ = pinned(width: size, height: size)
+        icon.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(icon)
+        NSLayoutConstraint.activate([icon.centerXAnchor.constraint(equalTo: centerXAnchor), icon.centerYAnchor.constraint(equalTo: centerYAnchor)])
+    }
 
-    private var tint: Color { ai ? UD.aiAccent : UD.accentInk }
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
 
-    var body: some View {
-        RoundedRectangle(cornerRadius: size * 8 / 30, style: .continuous)
-            .fill(tint.opacity(0.14))
-            .overlay {
-                PromptChevronShape()
-                    .stroke(tint, style: StrokeStyle(lineWidth: size * 1.5 / 30,
-                                                     lineCap: .round, lineJoin: .round))
-                    .frame(width: size * 14 / 30, height: size * 14 / 30)
-            }
-            .frame(width: size, height: size)
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        needsDisplay = true
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let tint = isAI ? QuickCommandTint.ai : UDNSColor.accentInk
+        if icon.color != tint { icon.color = tint }
+        tint.withAlphaComponent(0.14).setFill()
+        NSBezierPath(roundedRect: bounds, xRadius: size * 8 / 30, yRadius: size * 8 / 30).fill()
     }
 }
 
-// MARK: - AI 介入徽标
+@MainActor
+enum QuickCommandTint {
+    /// 「AI 介入」固定的紫。
+    static let ai = NSColor(UD.aiAccent)
 
-/// 「AI 介入」徽标（固定紫 tint 底 + sparkles）。`compact` 为列表行用的更小尺寸。
-struct QCAiBadge: View {
-    var compact: Bool = false
+    static func aiBadge() -> NSView { chip(UDSymbolView("sparkles", size: 9, color: ai), String(localized: "AI 介入"), ai) }
 
-    var body: some View {
-        HStack(spacing: 4) {
-            Image(systemName: "sparkles")
-                .font(.system(size: compact ? 9 : 10))
-            Text("AI 介入")
-                .font(.system(size: compact ? 10.5 : 11, weight: .medium))
-                .tracking(0.2)
-        }
-        .foregroundStyle(UD.aiAccent)
-        .padding(.horizontal, compact ? 6 : 9)
-        .padding(.vertical, compact ? 2 : 3)
-        .background {
-            RoundedRectangle(cornerRadius: 5, style: .continuous)
-                .fill(UD.aiAccent.opacity(0.13))
-        }
-        .fixedSize()
+    /// 一台写名字，多台写「N 台并行」。
+    static func hostsBadge(count: Int, firstName: String?) -> NSView? {
+        if count > 1 { return chip(StrokeIcon.parallel(), String(localized: "\(count) 台并行"), UDNSColor.success, text: UDNSColor.text2) }
+        return firstName.map { chip(UDStatusDotView(color: UDNSColor.success, diameter: 5), $0, nil, text: UDNSColor.text3) }
     }
-}
 
-// MARK: - 服务器徽标
-
-/// 服务器徽标：单台 = 名称芯片（绿点 + 名）；多台 = 绿色「⇄ N 台并行」。
-struct QCServersBadge: View {
-    let count: Int
-    let firstName: String?
-
-    var body: some View {
-        if count <= 1, let firstName {
-            HStack(spacing: 6) {
-                Circle().fill(UD.success).frame(width: 5, height: 5)
-                Text(firstName)
-                    .font(.system(size: 11))
-                    .foregroundStyle(UD.text3)
-                    .lineLimit(1)
-            }
-            .padding(.leading, 7)
-            .padding(.trailing, 9)
-            .padding(.vertical, 2)
-            .background {
-                RoundedRectangle(cornerRadius: 4, style: .continuous)
-                    .fill(UD.fillFaint)
-            }
-            .fixedSize()
-        } else if count > 1 {
-            HStack(spacing: 6) {
-                QCParallelIcon(size: 11, color: UD.success)
-                Text("\(count) 台并行")
-                    .font(.system(size: 11))
-                    .foregroundStyle(UD.text2)
-            }
-            .padding(.leading, 8)
-            .padding(.trailing, 9)
-            .padding(.vertical, 2)
-            .background {
-                RoundedRectangle(cornerRadius: 4, style: .continuous)
-                    .fill(UD.success.opacity(0.14))
-            }
-            .fixedSize()
-        }
+    /// - Parameter tint: 底色取它的 13%；nil 画细边框。
+    static func chip(_ icon: NSView, _ title: String, _ tint: NSColor?, text: NSColor? = nil) -> NSView {
+        let label = UDLabel(title, style: .label, color: text ?? tint ?? UDNSColor.text3, lines: 1)
+        label.widthAnchor.constraint(lessThanOrEqualToConstant: 140).isActive = true
+        label.setContentHuggingPriority(.required, for: .horizontal)
+        let row = UDDialogStack.row([icon, label], spacing: 5)
+        let insets = NSEdgeInsets(top: 2, left: 7, bottom: 2, right: 8)
+        let view: NSView = tint.map { TintBox(row, $0.withAlphaComponent(0.13), radius: 5, insets: insets) } ?? BorderedBox(row, insets: insets, radius: 5)
+        view.setContentHuggingPriority(.required, for: .horizontal)
+        return view
     }
-}
 
-/// 「并行执行」小标记（详情目标服务器区，多台时显示）。
-struct QCParallelTag: View {
-    var body: some View {
-        HStack(spacing: 4) {
-            QCParallelIcon(size: 10, color: UD.success)
-            Text("并行执行")
-                .font(.system(size: 10.5))
-                .foregroundStyle(UD.success)
-        }
-        .padding(.horizontal, 7)
-        .padding(.vertical, 1)
-        .background { Capsule().fill(UD.success.opacity(0.14)) }
+    /// 「AI 介入」开关一行：火花、说明、开关，打开时淡紫底，关着时细边框。返回的闭包换样子。
+    static func toggleRow(_ content: NSView, toggle: UDToggleView) -> (view: NSView, show: (Bool) -> Void) {
+        let icon = UDSymbolView("sparkles", size: 13, color: UDNSColor.text3)
+        let box = TintBox(UDDialogStack.row([icon, content, toggle], spacing: 10), .clear, radius: 9, insets: NSEdgeInsets(top: 10, left: 12, bottom: 10, right: 12))
+        return (box, { isOn in
+            box.color = isOn ? ai.withAlphaComponent(0.11) : .clear
+            icon.color = isOn ? ai : UDNSColor.text3
+        })
     }
 }

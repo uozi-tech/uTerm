@@ -1,228 +1,191 @@
-import UDesignKit
+import AppKit
 import SwiftUI
+import UDesignKit
 
-/// 执行日志区（复刻原型 `QcRunLog` / `QcLogEntry`）：保留近 30 天，每条可展开看
-/// 逐台退出码/耗时；若该次启用过 AI 介入，附紫色「AI 介入记录」块（诊断摘要 + 处置步骤）。
+/// 执行日志：近 30 天，每条可以展开看逐台的退出码和耗时，用过 AI 的附上诊断记录。
 ///
-/// **渲染成本形态（见 `docs/scroll-perf-findings.md`「快捷命令执行日志」）**：
-/// 行数 = 近 30 天的执行记录数，**没有上限**（`QuickCommandStore.runs(for:)`
-/// 只按时间过滤、不 `fetchLimit`；每 10 分钟一次的巡检命令 30 天就是 4320 条）。
-/// 改动时请守住三条：
-///
-/// 1. **列表保持 `LazyVStack`**（外层 `QuickCommandDetail` 已经是 `ScrollView`）。
-/// 2. **行不要包回 `Button`**：展开走 `onTapGesture` + 手工 AX（`.isButton` +
-///    展开态进 AX value + 默认动作）。
-/// 3. **一次 body 只取一次 `results` / `aiRecord`**。它们背后是
-///    `JSONDecoder`（模型侧已加 `@Transient` 解码缓存，但别再退回「随手多取几次」）。
-struct QuickCommandRunLog: View {
-    let runs: [QuickCommandRun]
+/// 条数没有上限（每 10 分钟一次的巡检一个月就是四千多条），用 `NSTableView` 只建看得见的几行。
+/// 详情的其余内容是第一行，和日志一起滚。
+final class QuickCommandRunLog: NSScrollView, NSTableViewDataSource, NSTableViewDelegate {
+    private let table = NSTableView()
+    private let header: NSView
+    private let count = UDLabel(style: .metric, color: UDNSColor.text3, lines: 1)
+    private let empty: NSView
+    private let footer: NSView
+    private(set) var runs: [QuickCommandRun] = []
+    private var expanded: Set<UUID> = []
 
-    var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 8) {
-                Text("执行日志")
-                    .font(.system(size: 10.5))
-                    .tracking(0.5)
-                    .foregroundStyle(UD.text4)
-                Text("保留近 30 天")
-                    .font(.system(size: 10))
-                    .foregroundStyle(UD.text3)
-                    .padding(.horizontal, 7)
-                    .padding(.vertical, 1)
-                    .background { Capsule().fill(UD.fillFaint) }
-                Spacer()
-                Text("\(runs.count) 条")
-                    .font(.system(size: 11, design: .monospaced))
-                    .foregroundStyle(UD.text4)
-            }
+    private static let sideInset: CGFloat = 20
 
-            if runs.isEmpty {
-                VStack(spacing: 2) {
-                    Text("暂无执行记录")
-                    Text("运行后将在此保留近 30 天")
-                }
-                .font(.system(size: 11.5))
-                .foregroundStyle(UD.text4)
-                .multilineTextAlignment(.center)
-                .lineSpacing(4)
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 16)
-                .padding(.horizontal, 12)
-                .overlay { RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .strokeBorder(style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
-                    .foregroundStyle(UD.border) }
-            } else {
-                LazyVStack(spacing: 7) {
-                    ForEach(runs) { run in
-                        QuickCommandLogEntry(run: run)
-                    }
-                }
-                HStack(spacing: 6) {
-                    Image(systemName: "clock")
-                        .font(.system(size: 10))
-                    Text("超过 30 天的执行记录与 AI 对话会自动清理")
-                        .font(.system(size: 10.5))
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                .foregroundStyle(UD.text4)
-                .padding(.top, 2)
+    /// - Parameter header: 日志上面的内容。
+    init(header content: NSView) {
+        let caption = QuickCommandDetail.caption(String(localized: "执行日志"))
+        let title = UDDialogStack.row([caption, UDLabel(String(localized: "保留近 30 天"), style: .label, color: UDNSColor.text3, lines: 1, yieldsWidth: true), count], spacing: 8)
+        let none = UDLabel("\(String(localized: "暂无执行记录"))\n\(String(localized: "运行后将在此保留近 30 天"))", style: .note, color: UDNSColor.text3, yieldsWidth: true)
+        none.alignment = .center
+        empty = BorderedBox(none, insets: NSEdgeInsets(top: 16, left: 12, bottom: 16, right: 12))
+        let stack = UDDialogStack.group([content, title, empty], spacing: 10)
+        stack.setCustomSpacing(18, after: content)
+        header = Self.padded(stack, top: 22, bottom: 10)
+        footer = Self.padded(UDDialogStack.row([
+            UDSymbolView("clock", size: 10, color: UDNSColor.text3),
+            UDLabel(String(localized: "超过 30 天的执行记录与 AI 对话会自动清理"), style: .label, color: UDNSColor.text3, yieldsWidth: true),
+        ], spacing: 6), top: 5, bottom: 12)
+        super.init(frame: .zero)
+        let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("row"))
+        column.resizingMask = .autoresizingMask
+        table.addTableColumn(column)
+        table.headerView = nil
+        table.style = .plain
+        table.backgroundColor = .clear
+        table.selectionHighlightStyle = .none
+        table.intercellSpacing = .zero
+        table.rowHeight = 53
+        table.usesAutomaticRowHeights = true
+        table.columnAutoresizingStyle = .uniformColumnAutoresizingStyle
+        table.refusesFirstResponder = true
+        table.dataSource = self
+        table.delegate = self
+        documentView = table
+        drawsBackground = false
+        borderType = .noBorder
+        hasVerticalScroller = true
+        autohidesScrollers = true
+        scrollerStyle = .overlay
+        automaticallyAdjustsContentInsets = false
+        setContentHuggingPriority(.init(1), for: .vertical)
+        setContentCompressionResistancePriority(.init(1), for: .vertical)
+        show([])
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    private static func padded(_ content: NSView, top: CGFloat, bottom: CGFloat) -> NSView {
+        let view = NSView()
+        view.fill(with: content, insets: NSEdgeInsets(top: top, left: sideInset, bottom: bottom, right: sideInset))
+        return view
+    }
+
+    func show(_ runs: [QuickCommandRun]) {
+        self.runs = runs
+        count.text = String(localized: "\(runs.count) 条")
+        empty.isHidden = !runs.isEmpty
+        table.reloadData()
+    }
+
+    /// 「退出码 0 · 1.2 秒」；没有退出码就是没连上或超时。
+    static func outcome(code: Int?, milliseconds: Int) -> String {
+        let duration = UFormat.duration(milliseconds: Double(milliseconds))
+        return code.map { String(localized: "退出码 \(String($0)) · \(duration)") } ?? String(localized: "连接失败或超时 · \(duration)")
+    }
+
+    // MARK: - 表格
+
+    /// 头一行是详情，有记录时最后一行是「自动清理」的说明。
+    func numberOfRows(in tableView: NSTableView) -> Int { runs.isEmpty ? 1 : runs.count + 2 }
+
+    func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
+        if row == 0 { return header }
+        if row > runs.count { return footer }
+        let id = NSUserInterfaceItemIdentifier("entry")
+        let cell = tableView.makeView(withIdentifier: id, owner: nil) as? QuickCommandLogEntry ?? QuickCommandLogEntry(sideInset: Self.sideInset)
+        cell.identifier = id
+        let run = runs[row - 1]
+        cell.show(run, isOpen: expanded.contains(run.id))
+        cell.onToggle = { [weak self, weak cell] in
+            guard let self, let cell else { return }
+            let isOpen = !expanded.contains(run.id)
+            if isOpen { expanded.insert(run.id) } else { expanded.remove(run.id) }
+            cell.show(run, isOpen: isOpen)
+            // 默认带动画，行高要过一会儿才跟上。
+            NSAnimationContext.runAnimationGroup { context in
+                context.duration = 0
+                table.noteHeightOfRows(withIndexesChanged: [table.row(for: cell)])
             }
         }
+        return cell
     }
+
+    func tableView(_ tableView: NSTableView, shouldSelectRow row: Int) -> Bool { false }
 }
 
-/// 单条执行日志（可展开）。
-///
-/// 行体里 `results` / `aiRecord` **各只取一次值**（它们背后是 `JSONDecoder`），
-/// 取出来的值往下传；别改回「行体里逐处再取一次」。
-struct QuickCommandLogEntry: View {
-    let run: QuickCommandRun
-    @State private var open = false
+/// 一条执行日志。
+final class QuickCommandLogEntry: NSView {
+    var onToggle: (() -> Void)?
+    private let dot = UDStatusDotView(color: .clear, diameter: 7)
+    private let time = UDLabel(style: UDTextStyle(size: 12, line: 16, weight: .medium), lines: 1, yieldsWidth: true)
+    private let summary = UDLabel(style: .label, color: UDNSColor.text3, lines: 1, yieldsWidth: true)
+    private let aiMark = QuickCommandTint.chip(UDSymbolView("sparkles", size: 8, color: QuickCommandTint.ai), String(localized: "AI 记录"), QuickCommandTint.ai)
+    private let chevron = SlotView()
+    private let button = HoverRow("")
+    private let line = FillView.hairline()
+    private let details = SlotView()
 
-    var body: some View {
-        // 一次 body 只解一次 —— 下面所有派生量都从这两个局部量算。
-        let results = run.results
-        let aiRecord = run.aiRecord
-        let failCount = results.reduce(0) { $0 + ($1.ok ? 0 : 1) }
-        let allOK = !results.isEmpty && failCount == 0
-        let statusColor = allOK ? UD.success : UD.danger
-        let summary = overview(results: results, failCount: failCount)
-
-        VStack(spacing: 0) {
-            HStack(spacing: 9) {
-                Circle().fill(statusColor).frame(width: 7, height: 7)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(UTermFormat.logTimestamp(run.startedAt))
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(UD.text)
-                    Text(summary)
-                        .font(.system(size: 10.5))
-                        .foregroundStyle(UD.text4)
-                }
-                Spacer(minLength: 4)
-                if aiRecord != nil { aiRecordTag }
-                Image(systemName: "chevron.forward")
-                    .font(.system(size: 9, weight: .semibold))
-                    .foregroundStyle(UD.text4)
-                    .disclosureChevronRotation(open)
-            }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 8)
-            .contentShape(Rectangle())
-            // 展开头不再是 `Button`（每行一个 plain Button 会常驻一个
-            // `_FocusRingView` + 一个 `KeyViewProxy`），AX 语义手工补回。
-            .onTapGesture { toggle() }
-            .accessibilityElement(children: .combine)
-            .accessibilityLabel("\(UTermFormat.logTimestamp(run.startedAt))，\(summary)")
-            .accessibilityValue(open ? "已展开" : "已折叠")
-            .accessibilityAddTraits(.isButton)
-            .accessibilityAction { toggle() }
-
-            if open {
-                VStack(alignment: .leading, spacing: 6) {
-                    ForEach(results) { result in
-                        serverResultRow(result)
-                    }
-                    if let aiRecord { aiRecordBlock(aiRecord) }
-                }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 8)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .overlay(alignment: .top) { Rectangle().fill(UD.border).frame(height: 1) }
-            }
-        }
-        .background { RoundedRectangle(cornerRadius: 9, style: .continuous).fill(UD.fillFaint) }
+    init(sideInset: CGFloat) {
+        super.init(frame: .zero)
+        button.radius = 9
+        button.onPress = { [weak self] in self?.onToggle?() }
+        for label in [time, summary] { label.setAccessibilityElement(false) }
+        chevron.setHuggingPriority(.required, for: .horizontal)
+        button.fill(with: UDDialogStack.row([dot, UDDialogStack.group([time, summary], spacing: 0), aiMark, chevron], spacing: 9),
+                    insets: NSEdgeInsets(top: 7, left: 10, bottom: 7, right: 10))
+        // 自动行高只在内容自己贴紧时才会变矮：收起后表格不会主动把行压回去。
+        let column = UDDialogStack.group([button.pinned(height: 45), line, details], spacing: 0)
+        column.setHuggingPriority(.required, for: .vertical)
+        details.setHuggingPriority(.required, for: .vertical)
+        fill(with: BorderedBox(column, radius: 9),
+             insets: NSEdgeInsets(top: 0, left: sideInset, bottom: 7, right: sideInset))
     }
 
-    private func toggle() {
-        withAnimation(.easeOut(duration: 0.15)) { open.toggle() }
-    }
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
 
-    private func overview(results: [QuickCommandServerResult], failCount: Int) -> String {
-        let ok = results.count - failCount
-        var parts = [String(localized: "\(results.count) 台"), String(localized: "成功 \(ok)", comment: "执行日志：成功的台数")]
-        if failCount > 0 { parts.append(String(localized: "失败 \(failCount)", comment: "执行日志：失败的台数")) }
+    func show(_ run: QuickCommandRun, isOpen: Bool) {
+        // 这两项背后是 JSON 解码，一次取好往下传。
+        let results = run.results, record = run.aiRecord
+        let failed = results.count { !$0.ok }
+        dot.color = !results.isEmpty && failed == 0 ? UDNSColor.success : UDNSColor.danger
+        time.text = UTermFormat.logTimestamp(run.startedAt)
+        var parts = [String(localized: "\(results.count) 台"), String(localized: "成功 \(results.count - failed)", comment: "执行日志：成功的台数")]
+        if failed > 0 { parts.append(String(localized: "失败 \(failed)", comment: "执行日志：失败的台数")) }
         parts.append(UFormat.duration(milliseconds: Double(run.durationMs)))
-        return parts.joined(separator: " · ")
+        summary.text = parts.joined(separator: " · ")
+        aiMark.isHidden = record == nil
+        chevron.show(UDSymbolView(isOpen ? "chevron.down" : "chevron.forward", size: 9, weight: .semibold, color: UDNSColor.text3).pinned(width: 10))
+        button.setAccessibilityLabel(String(localized: "\(time.text)，\(summary.text)"))
+        button.setAccessibilityValue(isOpen ? String(localized: "已展开") : String(localized: "已折叠"))
+        line.isHidden = !isOpen
+        details.show(isOpen ? Self.makeDetails(results, record) : nil)
     }
 
-    private var aiRecordTag: some View {
-        HStack(spacing: 3) {
-            Image(systemName: "sparkles").font(.system(size: 8))
-            Text("AI 记录").font(.system(size: 10))
+    private static func makeDetails(_ results: [QuickCommandServerResult], _ record: QuickCommandAIRecord?) -> NSView {
+        var rows = results.map { result -> NSView in
+            let name = UDLabel(result.serverName, style: UDTextStyle(size: 12, line: 16, weight: .medium), lines: 1, yieldsWidth: true)
+            name.setContentHuggingPriority(.defaultHigh, for: .horizontal)
+            // 用命令行 `quick-run --sudo` 跑的；命令名不翻译。
+            let sudo = result.sudo == true ? [UDBadgeView(chip: "sudo")] : []
+            let outcome = UDLabel(QuickCommandRunLog.outcome(code: result.exitCode, milliseconds: result.durationMs), style: .metric,
+                                  color: result.ok ? UDNSColor.text3 : UDNSColor.danger, lines: 1)
+            return UDDialogStack.row([UDStatusDotView(color: result.ok ? UDNSColor.success : UDNSColor.danger, diameter: 5), name] + sudo
+                                     + [UDDialogStack.spacer(), outcome], spacing: 8)
         }
-        .foregroundStyle(UD.aiAccent)
-        .padding(.horizontal, 6)
-        .padding(.vertical, 2)
-        .background { RoundedRectangle(cornerRadius: 4, style: .continuous).fill(UD.aiAccent.opacity(0.12)) }
+        if let record { rows.append(recordBlock(record)) }
+        let view = NSView()
+        view.fill(with: UDDialogStack.group(rows, spacing: 6), insets: NSEdgeInsets(top: 8, left: 10, bottom: 8, right: 10))
+        return view
     }
 
-    private func serverResultRow(_ result: QuickCommandServerResult) -> some View {
-        HStack(spacing: 8) {
-            Circle().fill(result.ok ? UD.success : UD.danger).frame(width: 5, height: 5)
-            HStack(spacing: 6) {
-                Text(result.serverName)
-                    .font(.system(size: 11.5, weight: .medium))
-                    .foregroundStyle(UD.text)
-                    .lineLimit(1)
-                if result.sudo == true { sudoTag }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            Text(resultDetail(result))
-                .font(.system(size: 11, design: .monospaced))
-                .foregroundStyle(result.ok ? UD.text4 : UD.danger)
-                .lineLimit(1)
+    private static func recordBlock(_ record: QuickCommandAIRecord) -> NSView {
+        let title = UDLabel(String(localized: "AI 介入记录"), style: UDTextStyle(size: 11, line: 15, weight: .semibold), color: QuickCommandTint.ai, lines: 1, yieldsWidth: true)
+        let steps = record.steps.enumerated().map { index, step -> NSView in
+            let row = UDDialogStack.row([UDLabel("\(index + 1).", style: .metric, color: QuickCommandTint.ai, lines: 1),
+                                         UDLabel(step, style: .label, color: UDNSColor.text3, yieldsWidth: true)], spacing: 6)
+            row.alignment = .top
+            return row
         }
-    }
-
-    /// 这台是命令行用 sudo 跑的（`quick-run --sudo`）。命令名不翻译。
-    private var sudoTag: some View {
-        Text(verbatim: "sudo")
-            .font(.system(size: 10, design: .monospaced))
-            .foregroundStyle(UD.text3)
-            .padding(.horizontal, 5)
-            .padding(.vertical, 1)
-            .background { RoundedRectangle(cornerRadius: 4, style: .continuous).fill(UD.text4.opacity(0.15)) }
-    }
-
-    private func resultDetail(_ result: QuickCommandServerResult) -> String {
-        let duration = UFormat.duration(milliseconds: Double(result.durationMs))
-        guard let code = result.exitCode else { return String(localized: "连接失败或超时 · \(duration)") }
-        return String(localized: "退出码 \(String(code)) · \(duration)")
-    }
-
-    private func aiRecordBlock(_ ai: QuickCommandAIRecord) -> some View {
-        VStack(alignment: .leading, spacing: 5) {
-            HStack(spacing: 6) {
-                Image(systemName: "sparkles").font(.system(size: 11))
-                Text("AI 介入记录").font(.system(size: 11, weight: .semibold))
-            }
-            .foregroundStyle(UD.aiAccent)
-
-            Text(ai.summary)
-                .font(.system(size: 11.5))
-                .foregroundStyle(UD.text2)
-                .fixedSize(horizontal: false, vertical: true)
-
-            if !ai.steps.isEmpty {
-                VStack(alignment: .leading, spacing: 3) {
-                    ForEach(Array(ai.steps.enumerated()), id: \.offset) { idx, step in
-                        HStack(alignment: .top, spacing: 6) {
-                            Text("\(idx + 1).")
-                                .font(.system(size: 11, design: .monospaced))
-                                .foregroundStyle(UD.aiAccent)
-                            Text(step)
-                                .font(.system(size: 11))
-                                .foregroundStyle(UD.text3)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-                    }
-                }
-            }
-        }
-        .padding(.top, 4)
-        .padding(EdgeInsets(top: 8, leading: 10, bottom: 8, trailing: 10))
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background { RoundedRectangle(cornerRadius: 8, style: .continuous).fill(UD.aiAccent.opacity(0.10)) }
+        return TintBox(UDDialogStack.group([UDDialogStack.row([UDSymbolView("sparkles", size: 11, color: QuickCommandTint.ai), title], spacing: 6),
+                                            UDLabel(record.summary, style: .note, color: UDNSColor.text2, yieldsWidth: true)] + steps, spacing: 5),
+                       QuickCommandTint.ai.withAlphaComponent(0.10), radius: 8, insets: NSEdgeInsets(top: 8, left: 10, bottom: 8, right: 10))
     }
 }

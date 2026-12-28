@@ -736,8 +736,8 @@ private struct ToloHostSample: View {
 
     var body: some View {
         VStack(spacing: 9) {
-            DetailActionButton(title: "在 Tolo 中使用", systemImage: "server.rack") {}
-            ForEach(Self.ids, id: \.self) { ToloHostControl(server: $0, name: "web-1", hosts: hosts) }
+            AppKitFittingHost { DetailButton("在 Tolo 中使用", symbol: "server.rack") {} }
+            ForEach(Self.ids, id: \.self) { id in AppKitFittingHost { ToloHostControl(server: id, name: "web-1", hosts: hosts) } }
             Spacer(minLength: 0)
         }
     }
@@ -752,7 +752,7 @@ private struct ToloDaemonGroupSample: View {
     @State private var stopped = daemon(.init(isInstalled: true))
 
     var body: some View {
-        VStack { ToloDaemonGroup(daemon: busy); ToloDaemonGroup(daemon: stopped); Spacer(minLength: 0) }.task { await busy.refresh(); await stopped.refresh() }
+        VStack(spacing: 24) { ForEach([ObjectIdentifier(busy), ObjectIdentifier(stopped)], id: \.self) { id in AppKitFittingHost { ToloDaemonGroup(daemon: id == ObjectIdentifier(busy) ? busy : stopped, store: UserDefaults(suiteName: "tolo-gallery")!) } }; Spacer(minLength: 0) }.task { await busy.refresh(); await stopped.refresh() }
     }
 }
 
@@ -766,6 +766,6 @@ private struct DaemonGroupSample: View {
     }()
 
     var body: some View {
-        VStack { SettingsGroup(title: "退出与重启") { HeldTerminalsRow(terminals: HeldTerminalsStatus(environment: .init(status: { (5, 2) }, endAll: {}, names: { ["npm run dev", "web-1"] }))) }; AgentdDaemonGroup(daemon: daemon); Spacer(minLength: 0) }.task { await daemon.host.start() }
+        VStack(spacing: 24) { AppKitFittingHost { UDSettingsGroupView(title: "退出与重启", rows: [HeldTerminalsRow(terminals: HeldTerminalsStatus(environment: .init(status: { (5, 2) }, endAll: {}, names: { ["npm run dev", "web-1"] })))]) }; AppKitFittingHost { AgentdDaemonGroup(daemon: daemon) }; Spacer(minLength: 0) }.task { await daemon.host.start() }
     }
 }

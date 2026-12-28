@@ -288,7 +288,7 @@ struct AgentdComposer: View {
         ScrollView(.horizontal) {
             HStack(spacing: 8) {
                 ForEach(files) { file in
-                    ConsolePendingAttachmentTile(url: file.previewURL) { files.removeAll { $0.id == file.id } }
+                    AppKitInlineHost { ConsolePendingAttachmentTile(url: file.previewURL) { files.removeAll { $0.id == file.id } } }
                 }
             }
         }
