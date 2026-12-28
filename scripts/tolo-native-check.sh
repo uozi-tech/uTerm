@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # 用打包签好名的同一份 App 走一遍原生界面：看得到扩展 → 扩展的进程起来 → 登录 → 画出来 → 能输入 → 换界面 → 强杀后回来。交试验包之前必跑。
-#   scripts/tolo-native-check.sh <App> [画面存到哪.png]
+# 之后用造的 bot 走一遍 bot 窗口（BotSelfCheck.swift）。
+#   scripts/tolo-native-check.sh <App> [画面存到哪.png]（bot 窗口的存成 ….bots.png）
 # 窗口在屏幕外面，看不到，不抢焦点；不登记后台，不碰用户的数据，不影响正开着的 uTerm（ToloSelfCheck.swift，只有调试版带着）。
 # 系统要先认得这份 App 才找得到它的扩展，所以会登记这个扩展，和打开 App 时系统做的一样。
 # 后端：设了 UTERM_TOLO_CHECK（两行：地址、密钥）就用它，否则用包里的起一个临时的。
@@ -29,4 +30,9 @@ wait $check || status=$?
 grep -vE '^(PNG |KILL)' "$out" || true
 [ -z "$picture" ] || sed -n 's/^PNG //p' "$out" | base64 -d > "$picture"
 [ $status -eq 0 ] || echo "FAIL 没有走完（退出码 $status）"
-[ $status -eq 0 ] && ! grep -q '^FAIL' "$out"
+bots="$(mktemp)" bot_status=0
+perl -e 'alarm 90; exec @ARGV' "$app/Contents/MacOS/uTerm" --check-bots >"$bots" 2>/dev/null || bot_status=$?
+echo "bot 窗口："; grep -v '^PNG ' "$bots" || true
+[ -z "$picture" ] || sed -n 's/^PNG //p' "$bots" | base64 -d > "${picture%.png}.bots.png"
+[ $bot_status -eq 0 ] || echo "FAIL bot 窗口没有走完（退出码 $bot_status）"
+[ $status -eq 0 ] && [ $bot_status -eq 0 ] && ! grep -q '^FAIL' "$out" "$bots"

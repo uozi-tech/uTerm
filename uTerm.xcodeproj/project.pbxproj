@@ -296,6 +296,7 @@
 				"Features/ClaudeHistory/Views/CodeTabModel+Panel.swift",
 				Features/ClaudeHistory/Views/CodeTabModel.swift,
 				"Features/ClaudeHistory/Views/CodeTabModel+Chat.swift",
+				Features/Bots/Window/BotSelfCheck.swift,
 				Features/Bots/Window/BotWindowRouter.swift,
 				Features/Bots/Window/BotWindowView.swift,
 				"Features/Bots/Window/TerminalWindowModel+Bots.swift",
