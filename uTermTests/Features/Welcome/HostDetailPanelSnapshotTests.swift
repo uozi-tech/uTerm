@@ -72,7 +72,7 @@ final class HostDetailPanelSnapshotTests: XCTestCase {
             for (name, profile) in [("host-detail", normal), ("host-detail-sftp-only", filesOnly)] {
                 try await shoot(name, size: NSSize(width: 320, height: 420), dark: dark, into: dir) {
                     HostDetailPanel(profile: profile, groupColor: UD.accent,
-                                    onConnect: {}, onOpenTerminal: {}, onBrowseSFTP: {}, onOpenCode: {})
+                                    onConnect: {}, onOpenTerminal: {}, onBrowseSFTP: {})
                         .background(UD.panel)
                 }
             }

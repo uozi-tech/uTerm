@@ -401,13 +401,9 @@ final class LocalShellWindowModel {
     /// 开出（已经有就切过去）bot 窗格。只在 bot 窗口里用（`BotWindowRouter`）。
     func openCodeTab() {
         if let pane = tabs.panes.first(where: { $0.payload.codeTab != nil }) { return tabs.activatePane(pane.id) }
-        let code = CodeTabModel(hostName: LocalShellIdentity.serverName, directory: nil, directoryChooser: .localFolder,
-                                recentDirectories: {
-                                    LocalShellWorkspaces.shared.list(open: LocalShellWindowRouter.shared.openDirectories)
-                                })
+        let code = CodeTabModel()
         code.chatHost = .live
         code.bots = .live
-        code.openTerminal = { [weak self] directory in _ = self?.registrar?.registry.openLocalShell?(directory, .local) }
         let pane = LocalShellPane(ordinal: 0, codeTab: code)
         tabs.openPane(UPaneTab(id: pane.id, payload: pane))
     }
@@ -799,14 +795,13 @@ struct LocalShellTerminalArea: View {
 
     /// Code：读这台 Mac 上的记录（App 带沙盒，经包内的辅助程序读，同独立历史窗口）。
     private func codeTab(_ code: CodeTabModel, tabID: UUID) -> some View {
-        CodeTabView(
-            code: code,
+        BotBrowser(
+            code: code, bots: .live,
             makeConnection: {
-                AgentHistoryConnection(preferredDirectory: code.newSessionDirectory, tools: AgentHistoryTool.allCases,
+                AgentHistoryConnection(preferredDirectory: nil, tools: AgentHistoryTool.allCases,
                                        followsCurrentProject: false, pinHost: { .local },
                                        connect: { _ in RemoteMacFileProvider.localShellAgent() })
-            },
-            bots: .live)
+            })
         // bot 的聊天里点的 Markdown、图片（附件、消息里的路径）开在右侧面板（`ConsoleFileOpening`）。
         .environment(\.consoleOpenFile, ConsoleFileOpener { path in Task { await model.openFile(path, besidePane: tabID) } })
         .environment(\.codePanelFileHost, model.panelFileHost(for: code, codePane: tabID))

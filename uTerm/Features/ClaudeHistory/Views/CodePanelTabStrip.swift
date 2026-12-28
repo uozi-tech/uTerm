@@ -40,7 +40,7 @@ struct CodePanelTabStrip: View {
             iconButton("xmark", String(localized: "收起", comment: "Code 右侧面板：关掉面板")) { panel.close() }
         }
         .padding(.horizontal, 8)
-        .frame(height: AgentHistorySessionListMetrics.headerHeight)
+        .frame(height: CodeTabLayout.headerHeight)
         .background { shortcuts }
         .accessibilityElement(children: .contain)
         .accessibilityLabel(Text("标签页", comment: "Code 右侧面板最上面那一排（读屏）"))

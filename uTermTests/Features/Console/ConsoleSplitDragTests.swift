@@ -7,7 +7,7 @@ import XCTest
 ///
 /// 聊天整段是一个 Metal 文档，宽一变要按新宽重排；计划卡片、你的消息下面那一行是嵌在文档里的 SwiftUI 视图（槽），
 /// 高度跟着宽走。拖动时每个鼠标事件都换一次宽，这些活都在主线程上：一步超过一帧，分隔条就跟不上指针。
-/// 用例挂真的 `CodeTabView`，面板开着，一步步改它的宽（拖动时分隔条做的就是这个），量每一步主线程忙多久。
+/// 用例挂真的 `BotBrowser`，面板开着，一步步改它的宽（拖动时分隔条做的就是这个），量每一步主线程忙多久。
 @MainActor
 final class ConsoleSplitDragTests: XCTestCase {
     private var fixture: ConsoleCatalogFixture!
@@ -66,14 +66,14 @@ final class ConsoleSplitDragTests: XCTestCase {
         try fill(hub, turns: 120)
         // 右侧开着「过程」：并排的样子。
         fixture.markRunning()
-        let code = CodeTabModel(hostName: "Mac", directory: "/")
+        let code = CodeTabModel()
         code.install(AgentHistoryConnection(history: await UICatalogCodeMode.model(.init(selects: false))))
         code.selectBot(id)
         code.bots = fixture.bots
         code.panel.open(.process, in: try XCTUnwrap(code.panelScope))
 
         let rect = NSRect(x: 0, y: 0, width: 1500, height: 1000)
-        let host = NSHostingView(rootView: CodeTabView(code: code, makeConnection: { fatalError() }, bots: fixture.bots))
+        let host = NSHostingView(rootView: BotBrowser(code: code, bots: fixture.bots, makeConnection: { fatalError() }))
         host.frame = rect
         let window = ProbeWindow.make(contentRect: rect, contentView: host, placement: .transparentOnScreen, keepsDrawing: true)
         defer { window.orderOut(nil) }

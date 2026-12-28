@@ -39,6 +39,7 @@ final class AgentdSSHHost {
     @ObservationIgnored private let environment: Environment
     @ObservationIgnored private var users: Set<ObjectIdentifier> = []
     @ObservationIgnored private var preparing: Task<Void, Never>?
+    @ObservationIgnored private var isAsking = false
 
     init(environment: Environment, writers: AgentSessionWriters = AgentSessionWriters(), retryDelays: [Duration] = [1, 3, 10, 30, 60, 120, 300].map { .seconds($0) }) {
         self.environment = environment
@@ -81,6 +82,19 @@ final class AgentdSSHHost {
 
     /// 用户要继续、新开一个会话：这时才问要不要装。
     func offerInstall() async { await prepare(asking: true) }
+
+    /// 手机经这台 Mac 用这台主机、还没装：在这台 Mac 上弹出来问（`RemoteInstallConsentAlert`）。不等回答：人可能不在 Mac 跟前，
+    /// 手机那边先回一句说明。同意了接着装好，手机再试一次就能用；问着的时候再来不重复问。先问后连：回答可能很久才来，
+    /// 不让一条连接一直等着。
+    func offerInstallInBackground() {
+        guard needsInstall, !isAsking else { return }
+        isAsking = true
+        Task {
+            let answer = await environment.consent.decide(.agentRunner, on: environment.host())
+            isAsking = false
+            if answer != nil { await prepare(asking: false) }
+        }
+    }
 
     private func prepare(asking: Bool) async {
         if let preparing { await preparing.value }

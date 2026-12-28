@@ -359,40 +359,4 @@ final class RemoteAgentSessionTests: XCTestCase {
         XCTAssertNil(agentd.params("session.resume")?[AgentSessionUse.ignoresSuspicion])
     }
 
-    /// 控制着这台 Mac 的另一台 Mac 的 Code 窗口：和本机一样在记录下面直接接着聊；这台 Mac 不让的，字留着、说原因。
-    func testTheOtherMacsCodeWindowUsesTheSameChat() async throws {
-        try await connect()
-        let history = AgentHistoryModel(source: AgentHistoryFakeSource(tool: .claude, sessions: [
-            .init(id: "a", projectID: ClaudeProjectPath.encode("/srv/shop"), resumeDirectory: "/srv/shop", title: "会话 a", modifiedAt: Date(), isListed: true)]),
-            preferredDirectory: "/srv/shop", followsCurrentProject: false)
-        await history.start()
-        let code = CodeTabModel(hostName: "mac", directory: "/srv/shop")
-        code.chatHost = .pairedMac(client)
-        code.install(AgentHistoryConnection(history: history))
-        XCTAssertFalse(code.canChat(with: .claude), "还没接上")
-        await code.connectChats()
-        XCTAssertTrue(code.canChat(with: .claude))
-        XCTAssertTrue(code.canChat(with: .antigravity), "那台 Mac 的 `agentd` 有什么能力，这边知道")
-        let listed = await reached { !history.files.isEmpty && !history.isListing }
-        XCTAssertTrue(listed)
-        let file = try XCTUnwrap(history.files.first)
-        history.select(file)
-        XCTAssertTrue(code.continuesInline(file))
-
-        use = .open(.init(app: "Terminal", pid: 1234))
-        var accepted = await code.continueRecord(file, prompt: "接着", options: .init())
-        XCTAssertFalse(accepted)
-        XCTAssertEqual(code.notice, AgentSessionText.open(at: .init(app: "Terminal", pid: 1234)))
-        XCTAssertTrue(code.chats.isEmpty)
-
-        use = .free
-        accepted = await code.continueRecord(file, prompt: "接着", options: .init(approvalMode: .auto))
-        XCTAssertTrue(accepted)
-        XCTAssertEqual(agentd.params("session.resume")?["approvalMode"] as? String, "auto")
-        XCTAssertEqual(code.selectedChatID, code.chats.first?.id)
-        XCTAssertNil(agentd.params("session.resume")?[AgentSessionUse.ignoresSuspicion])
-        code.startNewSession(tool: .codex, in: "/srv/shop")
-        XCTAssertEqual(code.chats.last?.tool, .codex, "新开的也在这里聊")
-        code.close()
-    }
 }

@@ -128,7 +128,7 @@ final class AgentOverviewTests: XCTestCase {
         let history = AgentHistoryModel(source: AgentHistoryFakeSource(tool: .claude, sessions: sessions), preferredDirectory: Self.shop, followsCurrentProject: false)
         history.overviewMarks = makeMarks(now: 0)
         await history.start()
-        let code = CodeTabModel(hostName: "mac", directory: Self.shop)
+        let code = CodeTabModel()
         let host = AgentdHost(writers: AgentSessionWriters(), retryDelays: [], connect: { [agentd] in try agentd.connect() })
         self.host = host
         code.chatHost = CodeTabChatHost(isAvailable: { true }, host: host, use: { _ in .free }, defaults: defaults)
@@ -176,10 +176,8 @@ final class AgentOverviewTests: XCTestCase {
         XCTAssertFalse(dispatched.canResolve)
         XCTAssertEqual(task.digest.progress, "等审批：运行命令 git push")
 
-        // 从历史里打开的也是同一个项目。
-        code.history?.select(try XCTUnwrap(code.history?.files.first { $0.sessionID == "a" }))
-        code.historySelectionChanged()
-        XCTAssertEqual(code.overviewScope(bots: nil)?.id, scope.id)
+        // 历史里的也归同一个项目。
+        XCTAssertEqual(code.overviewScope(of: try XCTUnwrap(code.history?.files.first { $0.sessionID == "a" })).id, scope.id)
 
         // 标了已解决，它又开始跑就回来。
         let key = try XCTUnwrap(shown.key)
@@ -276,7 +274,7 @@ final class AgentOverviewTests: XCTestCase {
     func testOverlayCoversTheConversationWithoutMovingIt() async throws {
         let code = await makeCode([record("a")], states: [FakeAgentd.state("s1", ["nativeSessionId": "main-1", "turn": done("好")])])
         code.selectChat(try XCTUnwrap(code.chats.first).id)
-        let view = NSHostingView(rootView: CodeTabView(code: code, makeConnection: { fatalError() }).frame(width: 820, height: 700))
+        let view = NSHostingView(rootView: BotBrowser(code: code, bots: try ConsoleCatalogFixture(empty: true).bots, makeConnection: { AgentHistoryConnection(history: code.history!) }).frame(width: 820, height: 700))
         view.frame = NSRect(x: 0, y: 0, width: 820, height: 700)
         window = ProbeWindow.make(contentRect: view.frame, contentView: view, placement: .transparentOnScreen)
         ProbeWindow.isolateHostWindows(keeping: [window!])
@@ -349,7 +347,7 @@ final class AgentOverviewTests: XCTestCase {
         let listing = median(listings)
         XCTAssertEqual(code.overviewEntries(in: scope).count, 300)
 
-        let view = NSHostingView(rootView: CodeTabView(code: code, makeConnection: { fatalError() }).frame(width: 1240, height: 800))
+        let view = NSHostingView(rootView: BotBrowser(code: code, bots: try ConsoleCatalogFixture(empty: true).bots, makeConnection: { AgentHistoryConnection(history: code.history!) }).frame(width: 1240, height: 800))
         view.frame = NSRect(x: 0, y: 0, width: 1240, height: 800)
         window = ProbeWindow.make(contentRect: view.frame, contentView: view, placement: .transparentOnScreen)
         ProbeWindow.isolateHostWindows(keeping: [window!])

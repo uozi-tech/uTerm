@@ -4,23 +4,23 @@ import UDesignKit
 import XCTest
 @testable import uTerm
 
-/// bot 在这台 Mac 的 Code 窗口里：侧栏顶上 bot 一组，选中后右边是聊天。聊天是假的（临时目录里的记录，
-/// 事件不发给任何人），不起会话、不连执行程序；历史列表是 Code 窗口画廊同一份假数据。
+/// bot 窗口：侧栏是 bot，选中后右边是聊天。聊天是假的（临时目录里的记录，
+/// 事件不发给任何人），不起会话、不连执行程序；历史记录是会话画廊同一份假数据。
 extension UICatalog {
     /// 编辑面板要一个标签页读模型列表；画廊里没有执行程序，读不到。
-    private static func editorCode() -> CodeTabModel { CodeTabModel(hostName: "Mac", directory: "/Users/demo") }
+    private static func editorCode() -> CodeTabModel { CodeTabModel() }
 
     static var console: [UICatalogEntry] {
         let src = "uTerm/Features/Bots/Views/BotCodeTab.swift"
         let size = CGSize(width: 1180, height: 780)
         return [
-            UICatalogEntry("Code 窗口/bot_聊天", source: src, symbol: "BotDetailView", size: size) { stage in
+            UICatalogEntry("Bot 窗口/bot_聊天", source: src, symbol: "BotDetailView", size: size) { stage in
                 let fixture = try ConsoleCatalogFixture()
                 return try await localCodeTabRender(stage, .init(selects: false, consoles: fixture,
                                                                  showsConsole: fixture.selected))
             },
             // 跑着、Claude 连着聊天：用户的消息都送到了（宣传用图也取这一张）。
-            UICatalogEntry("Code 窗口/bot_聊天_运行中", source: src, symbol: "BotDetailView",
+            UICatalogEntry("Bot 窗口/bot_聊天_运行中", source: src, symbol: "BotDetailView",
                            size: CGSize(width: 1180, height: 900)) { stage in
                 let fixture = try ConsoleCatalogFixture()
                 fixture.markRunning()
@@ -28,18 +28,18 @@ extension UICatalog {
                                                                  showsConsole: fixture.selected))
             },
             // 计划卡片和权限确认之后又来了一串消息，卡片被顶到视口上面：顶部出「待你处理 ↑」。
-            UICatalogEntry("Code 窗口/bot_聊天_上面有待处理", source: "uTerm/Features/Console/Views/ConsoleChatView.swift",
+            UICatalogEntry("Bot 窗口/bot_聊天_上面有待处理", source: "uTerm/Features/Console/Views/ConsoleChatView.swift",
                            symbol: "ConsolePendingCards", size: size) { stage in
                 let fixture = try ConsoleCatalogFixture(trailingReplies: 8)
                 return try await localCodeTabRender(stage, .init(selects: false, consoles: fixture,
                                                                  showsConsole: fixture.selected))
             },
             // 有 bot、选的是历史会话：bot 一组在列表上面，历史照常。
-            UICatalogEntry("Code 窗口/bot_侧栏", source: src, symbol: "BotSidebarSection", size: size) { stage in
+            UICatalogEntry("Bot 窗口/bot_侧栏", source: src, symbol: "BotSidebarSection", size: size) { stage in
                 try await localCodeTabRender(stage, .init(consoles: try ConsoleCatalogFixture()))
             },
             // 会话还被旧控制台占着：横幅说清楚，话排着。
-            UICatalogEntry("Code 窗口/bot_会话被占着", source: src, symbol: "BotDetailView", size: size) { stage in
+            UICatalogEntry("Bot 窗口/bot_会话被占着", source: src, symbol: "BotDetailView", size: size) { stage in
                 let fixture = try ConsoleCatalogFixture()
                 if let selected = fixture.selected { fixture.runtime.catalogStates[selected] = .occupied }
                 return try await localCodeTabRender(stage, .init(selects: false, consoles: fixture, showsConsole: fixture.selected))
@@ -60,7 +60,7 @@ extension UICatalog {
                 }.padding(20)))
             },
             // 从旧控制台迁来的：审批方式变了（菜单按钮上有个点）、自动运行没开（顶上问一次）。
-            UICatalogEntry("Code 窗口/bot_迁移后的提示", source: src, symbol: "BotDetailView", size: size) { stage in
+            UICatalogEntry("Bot 窗口/bot_迁移后的提示", source: src, symbol: "BotDetailView", size: size) { stage in
                 let fixture = try ConsoleCatalogFixture()
                 fixture.markRunning()
                 if let selected = fixture.selected {
@@ -121,7 +121,7 @@ extension UICatalog {
                                        cleanup: { fixture.cleanup() })
             },
             // 一个 bot 都没有：侧栏顶上没有这一组。
-            UICatalogEntry("Code 窗口/bot_空", source: src, symbol: "BotSidebarSection", size: size) { stage in
+            UICatalogEntry("Bot 窗口/bot_空", source: src, symbol: "BotSidebarSection", size: size) { stage in
                 try await localCodeTabRender(stage, .init(selects: false))
             },
         ]

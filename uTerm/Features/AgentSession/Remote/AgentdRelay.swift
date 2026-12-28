@@ -363,9 +363,9 @@ extension AgentdRelay.Server {
         return AgentdRelay.Server(prepare: { user in
             await ssh.start(for: user)
             if ssh.isAvailable { return nil }
-            return ssh.needsInstall
-                ? String(localized: "这台主机还没有安装执行程序。先在 Mac 上打开它的 Code，新开一个会话并同意安装。", comment: "手机经 Mac 用 SSH 主机上的 Code")
-                : ssh.note ?? String(localized: "Mac 连不上这台主机", comment: "手机经 Mac 用 SSH 主机上的 Code")
+            guard ssh.needsInstall else { return ssh.note ?? String(localized: "Mac 连不上这台主机", comment: "手机经 Mac 用 SSH 主机上的 Code") }
+            ssh.offerInstallInBackground()
+            return String(localized: "这台主机还没有安装执行程序。Mac 上已弹出询问，同意并装好之后再试一次。", comment: "手机经 Mac 用 SSH 主机上的 Code")
         }, release: { ssh.stop(for: $0) }, host: ssh.host, connect: { try await ssh.open() },
            use: { await ssh.use(of: $0) }, files: { try await files.provider() })
     }

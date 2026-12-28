@@ -119,7 +119,7 @@ struct AgentdSessionView: View {
         }
         .padding(.leading, 12)
         .padding(.trailing, 8)
-        .frame(height: AgentHistorySessionListMetrics.headerHeight)
+        .frame(height: CodeTabLayout.headerHeight)
     }
 
     private var endTitle: String {

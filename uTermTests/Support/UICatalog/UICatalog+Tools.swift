@@ -127,43 +127,6 @@ extension UICatalog {
                            symbol: "ParallelAgentView", size: CGSize(width: 1180, height: 760)) { stage in
                 try parallelRender(stage, command: 2)
             },
-            // Claude 历史会话：假的 ~/.claude/projects（MockSFTP），三条命令行会话 + 一条桌面版（不列出）。
-            UICatalogEntry("Claude 历史会话", source: "uTerm/Features/ClaudeHistory/Views/ClaudeHistoryWindow.swift",
-                           symbol: "ClaudeHistoryWindowView", size: CGSize(width: 1100, height: 720)) { stage in
-                let s = try stage.session()
-                let server = s.host("prod-web-01")
-                let history = await UICatalogClaudeHistory.model()
-                let windowID = ClaudeHistoryWindowID(host: .server(server.id), directory: UICatalogClaudeHistory.directory)
-                let window = ClaudeHistoryWindowModel(windowID: windowID, hostName: server.name, history: history)
-                return UICatalogRender(s.wrap(ClaudeHistoryWindowView(windowID: windowID, catalogModel: window)))
-            },
-            // 派了子代理的对话：调用下面有「查看子代理的记录」的入口。
-            UICatalogEntry("Claude 历史会话/子代理入口", source: "uTerm/Features/ClaudeHistory/Views/AgentTranscriptArtDrawing.swift",
-                           symbol: "AgentTranscriptArtDrawing", size: CGSize(width: 1100, height: 720)) { stage in
-                try await claudeHistoryRender(stage, opening: .subagents)
-            },
-            // 会话还开着：标题旁「正在更新」，往上翻着时末尾来了新内容，底部「有新消息」。
-            // 往上翻用的是真的滚轮事件，窗口要在屏上（`live`）才收得到。
-            UICatalogEntry("Claude 历史会话/实时跟随", source: "uTerm/Features/ClaudeHistory/Views/AgentHistoryBrowser.swift",
-                           symbol: "AgentNewMessagesPill", size: CGSize(width: 1100, height: 720),
-                           live: true) { stage in
-                try await claudeHistoryRender(stage, opening: .live)
-            },
-            // 点进一个子代理：标题处是它的描述与类型，左上角返回上一层；它又派了一个子代理，同样有入口。
-            UICatalogEntry("Claude 历史会话/子代理的记录", source: "uTerm/Features/ClaudeHistory/Views/AgentHistoryBrowser.swift",
-                           symbol: "AgentTranscriptPane", size: CGSize(width: 1100, height: 720)) { stage in
-                try await claudeHistoryRender(stage, opening: .subagentTranscript)
-            },
-            // 搜索：列表顶上搜「订单」，结果按会话分组（谁说的 + 前后文，命中的字加粗着色）。
-            UICatalogEntry("Claude 历史会话/搜索结果", source: "uTerm/Features/ClaudeHistory/Views/AgentHistoryBrowser.swift",
-                           symbol: "AgentHistorySearchResults", size: CGSize(width: 1100, height: 720)) { stage in
-                try await claudeHistoryRender(stage, opening: .search)
-            },
-            // 点开一条命中：对话停在那一条上（整条底色 + 左边一道线），顶上「跳到最新」，底下「加载更晚的消息」。
-            UICatalogEntry("Claude 历史会话/从命中处打开", source: "uTerm/Features/ClaudeHistory/Views/AgentHistoryBrowser.swift",
-                           symbol: "AgentTranscriptPane", size: CGSize(width: 1100, height: 720)) { stage in
-                try await claudeHistoryRender(stage, opening: .searchHit)
-            },
             UICatalogEntry("授权引导", source: "uTerm/Features/PermissionGuide/PermissionGuideView.swift",
                            symbol: "PermissionGuideView", size: CGSize(width: 780, height: 640)) { stage in
                 let s = try stage.session()
@@ -206,26 +169,6 @@ extension UICatalog {
             s.context.insert(host)
         }
         try? s.context.save()
-    }
-
-    private static func claudeHistoryRender(_ stage: UICatalogStage,
-                                            opening: UICatalogClaudeHistory.Opening) async throws -> UICatalogRender {
-        let s = try stage.session()
-        let server = s.host("prod-web-01")
-        let history = await UICatalogClaudeHistory.model(opening: opening)
-        let windowID = ClaudeHistoryWindowID(host: .server(server.id), directory: UICatalogClaudeHistory.directory)
-        let window = ClaudeHistoryWindowModel(windowID: windowID, hostName: server.name, history: history)
-        let view = s.wrap(ClaudeHistoryWindowView(windowID: windowID, catalogModel: window))
-        guard opening == .live else { return UICatalogRender(view) }
-        // 用户往上翻着（真的滚轮事件），末尾来了新内容：位置不动，底部亮「有新消息」。
-        return UICatalogRender(view, after: { root in
-            guard let scroll = root.firstScrollView() else { return }
-            try? await scroll.simulateTrackpadScroll(up: 360)
-            try? await Task.sleep(for: .milliseconds(400))
-            await UICatalogClaudeHistory.appendLiveTurn(history)
-            try? await Task.sleep(for: .milliseconds(400))
-            try? await Task.sleep(for: .milliseconds(400))
-        })
     }
 
     private static func parallelRender(_ stage: UICatalogStage, command index: Int) throws -> UICatalogRender {

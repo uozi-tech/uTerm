@@ -92,11 +92,21 @@ final class BotWindowRouter {
         open { $0.showBot(target) }
     }
 
-    /// 点了会话的通知：切到它。
+    /// 点了会话的通知：bot 和它派出的任务在这里看；别的会话（iPhone 起的、升级前留下的）这台 Mac 上没有界面了，说一声。
     func showChat(_ remoteID: String) {
-        open { model in
-            guard let code = model.openBots() else { return }
-            Task { await code.showChat(remoteID: remoteID) }
+        let chats = CodeTabChatHost.live
+        Task {
+            // App 刚启动时还没连上。
+            if chats.isAvailable() { await chats.host.start() }
+            guard let chat = chats.host.sessions.first(where: { $0.remoteID == remoteID }) else { return OldSessionNotice.show() }
+            let bot = chat.botID ?? BotStore.shared.profiles.first { profile in
+                BotRuntime.shared.driver(for: profile.id)?.tasks.contains { $0 === chat } == true
+            }?.id
+            guard let bot else { return OldSessionNotice.show() }
+            open { model in
+                model.showBot(bot)
+                if chat.task != nil { model.bots?.openBeside(chat) }
+            }
         }
     }
 }

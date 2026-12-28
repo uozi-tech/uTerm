@@ -31,7 +31,7 @@ final class CodePanelTests: XCTestCase {
         ])
         let history = AgentHistoryModel(source: source, preferredDirectory: Self.shop, followsCurrentProject: false)
         await history.start()
-        let code = CodeTabModel(hostName: "mac", directory: Self.shop)
+        let code = CodeTabModel()
         let host = AgentdHost(writers: AgentSessionWriters(), retryDelays: [], connect: { [agentd] in try agentd.connect() })
         code.chatHost = CodeTabChatHost(isAvailable: { true }, host: host, use: { _ in .free }, defaults: defaults)
         code.install(AgentHistoryConnection(history: history))
@@ -158,12 +158,17 @@ final class CodePanelTests: XCTestCase {
         XCTAssertEqual(code.record(forPanel: item.ref)?.path, old.path)
         XCTAssertEqual(code.panelTitle(item), "旧的")
         XCTAssertFalse(code.isGone(item))
+        // 在记录下面接着说一句：开在右侧，中间不动。
+        let main = code.detail
+        let sent = await code.continueRecord(old, prompt: "接着", options: .init())
+        XCTAssertTrue(sent)
+        XCTAssertEqual(code.detail, main)
+        XCTAssertNotNil(code.chat(forPanel: try XCTUnwrap(code.shownPanelItem).ref))
+        code.endChat(try XCTUnwrap(code.chats.last).id)
         // 主会话在 `agentd` 里没了，还有记录：标签还在，换成看记录。
         code.openBeside(try XCTUnwrap(code.chats.first))
         agentd.send("session.closed", session: "s1")
         await waitFor("没了") { code.chats.isEmpty }
-        code.history?.select(old)
-        code.historySelectionChanged()
         code.prunePanel(in: Self.scope)
         XCTAssertEqual(code.panel.stack(in: Self.scope).items.map(\.ref), ["claude:old", "claude:main-1"])
     }
@@ -177,7 +182,7 @@ final class CodePanelTests: XCTestCase {
         code.selectChat(try XCTUnwrap(code.chats.first).id)
         XCTAssertEqual(code.panel.stack(in: Self.scope).items.count, 5)
         XCTAssertEqual(code.panelTitle(CodePanelItem(kind: .chat, ref: "task:gone", name: "旧名字")), "旧名字")
-        let ready = CodeTabModel(hostName: "mac", directory: Self.shop)
+        let ready = CodeTabModel()
         // 不给就读这台 Mac 上真 App 的设置：用户开着面板时会对不上。
         let other = try XCTUnwrap(UserDefaults(suiteName: suite + "-ready"))
         defer { other.removePersistentDomain(forName: suite + "-ready") }
@@ -207,28 +212,28 @@ final class CodePanelTests: XCTestCase {
 
     /// ⌘W：焦点在面板里只关标签；「会话」关不掉，也不关窗口。
     func testCloseShortcutClosesOnlyTheTab() async throws {
-        let window = TerminalWindowModel(local: LocalShellWindowModel(fileProvider: { MockSFTP() }, startShell: { _ in }), role: .code(.local))
+        let window = TerminalWindowModel(local: LocalShellWindowModel(fileProvider: { MockSFTP() }, startShell: { _ in }), role: .bots)
         defer { window.dispose(registry: nil, windowID: nil) }
-        let code = try XCTUnwrap(window.openCode(directory: Self.shop))
+        let code = try XCTUnwrap(window.openBots())
         code.chatHost = CodeTabChatHost(isAvailable: { true }, host: AgentdHost(writers: AgentSessionWriters(), retryDelays: [], connect: { [agentd] in try agentd.connect() }),
                                         use: { _ in .free }, defaults: defaults)
         let chat = try XCTUnwrap(code.startChat(tool: .claude, in: Self.shop)), scope = try XCTUnwrap(code.panelScope)
         code.openBeside(chat)
         var closes = 0
         code.panel.isFocused = { true }
-        window.handleCodeCloseShortcut(window: nil) { closes += 1 }
+        window.handleBotCloseShortcut(window: nil) { closes += 1 }
         XCTAssertEqual(code.panel.stack(in: scope).items, [])
-        window.handleCodeCloseShortcut(window: nil) { closes += 1 }
+        window.handleBotCloseShortcut(window: nil) { closes += 1 }
         XCTAssertEqual(closes, 0)
         code.panel.isFocused = { false }
-        window.handleCodeCloseShortcut(window: nil) { closes += 1 }
+        window.handleBotCloseShortcut(window: nil) { closes += 1 }
         XCTAssertEqual(closes, 1, "焦点不在面板里：照旧关窗口")
     }
 
     // MARK: 画出来
 
     private func show(_ code: CodeTabModel, width: CGFloat = 1500) -> NSHostingView<some View> {
-        let view = NSHostingView(rootView: CodeTabView(code: code, makeConnection: { fatalError() }).frame(width: width, height: 800))
+        let view = NSHostingView(rootView: BotBrowser(code: code, bots: try! ConsoleCatalogFixture(empty: true).bots, makeConnection: { AgentHistoryConnection(history: code.history!) }).frame(width: width, height: 800))
         view.frame = NSRect(x: 0, y: 0, width: width, height: 800)
         window = ProbeWindow.make(contentRect: view.frame, contentView: view, placement: .transparentOnScreen)
         ProbeWindow.isolateHostWindows(keeping: [window!])

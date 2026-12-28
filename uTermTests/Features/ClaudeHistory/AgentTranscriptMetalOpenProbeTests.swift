@@ -7,9 +7,6 @@ import XCTest
 ///
 /// - `TEST_RUNNER_UTERM_CLAUDE_HISTORY_LOCAL=1` 才跑。
 ///
-/// 两个用例：
-/// - `testClickTimeline`：真的 `CodeTabView`，合成的鼠标点侧栏的行，量「松手 → 新记录的字出现」（字出现 = 记录的文字视图 /
-///   Metal 文档的第一帧画完、那一轮主线程跑完）。`UTERM_PROBE_ROWS` 点几行（默认 14）。
 /// - `testSurvey`：逐份打开（`model.select`），量打开后 300 ms 内主线程的 CPU、最长的一段，和「选中 → 出字」。
 ///   `UTERM_PROBE_TOOL`（`antigravity`…）只开某一种，`UTERM_PROBE_ROWS` 开几份（默认 40），`UTERM_PROBE_SIZE`（逗号分隔的
 ///   文件大小）只开这几份，`UTERM_PROBE_BREAKDOWN=1` 再把 Metal 这条路的主线程开销拆开（排行、拼文档、解析、排版加第一帧）。
@@ -80,34 +77,9 @@ final class AgentTranscriptMetalOpenProbeTests: XCTestCase {
         views(AgentTranscriptMetalView.self, in: host).contains { ($0.firstFrameTime ?? 0) > watch.since && $0.window != nil }
     }
 
-    private func sendMouse(_ type: NSEvent.EventType, window: NSWindow, at point: NSPoint) throws {
-        let event = try XCTUnwrap(NSEvent.mouseEvent(
-            with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
-            windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1,
-            pressure: type == .leftMouseUp ? 0 : 1))
-        NSApp.sendEvent(event)
-    }
-
     private struct Target {
         let file: AgentHistorySessionFile
         let point: NSPoint
-    }
-
-    private func targets(in host: NSView, limit: Int) -> [Target] {
-        guard let layer = views(AgentHistoryRowDragLayerView.self, in: host).first else { return [] }
-        var found: [Target] = []
-        var y: CGFloat = 4
-        let visible = layer.visibleRect
-        while y < layer.bounds.height, found.count < limit {
-            if let hit = layer.hitTestRow?(y, layer.bounds.width), !found.contains(where: { $0.file.path == hit.file.path }) {
-                let local = NSPoint(x: min(90, layer.bounds.width / 2), y: hit.rowRect.midY)
-                if visible.contains(local) {
-                    found.append(Target(file: hit.file, point: layer.convert(local, to: nil)))
-                }
-            }
-            y += 8
-        }
-        return found
     }
 
     private func textStats(_ transcript: AgentTranscriptModel) -> String {
@@ -123,7 +95,6 @@ final class AgentTranscriptMetalOpenProbeTests: XCTestCase {
         }
         return "chars=\(total) longest=\(longest)"
     }
-
     private func waitForStableList(_ model: AgentHistoryModel) async throws {
         var count = -1
         var stableSince = ContinuousClock.now
@@ -135,83 +106,6 @@ final class AgentTranscriptMetalOpenProbeTests: XCTestCase {
                 stableSince = ContinuousClock.now
             }
         }
-    }
-
-    func testClickTimeline() async throws {
-        guard ProcessInfo.processInfo.environment["UTERM_CLAUDE_HISTORY_LOCAL"] == "1" else {
-            throw XCTSkip("没设 UTERM_CLAUDE_HISTORY_LOCAL=1")
-        }
-        let env = ProcessInfo.processInfo.environment
-        let limit = Int(env["UTERM_PROBE_ROWS"] ?? "") ?? 14
-        let client = LocalShellAgentClient()
-        defer { client.invalidate() }
-        let source = AgentHistorySources.make(tools: AgentHistoryTool.allCases,
-                                              provider: RemoteMacFileProvider.localShellAgent(client: client))
-        let model = AgentHistoryModel(source: source, preferredDirectory: nil, followsCurrentProject: false)
-        // 置顶存进一份一次性的设置，不动正式版的。
-        let suite = "transcript-metal-probe-\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
-        model.pins = AgentHistoryPins(host: .local, defaults: defaults)
-        await model.start()
-        XCTAssertEqual(model.phase, .ready)
-
-        let code = CodeTabModel(hostName: "probe", directory: nil)
-        code.install(AgentHistoryConnection(history: model))
-        let rect = NSRect(x: 0, y: 0, width: 1400, height: 900)
-        let host = NSHostingView(rootView: CodeTabView(code: code, makeConnection: { AgentHistoryConnection(history: model) })
-            .frame(width: rect.width, height: rect.height))
-        host.frame = rect
-        let window = ProbeWindow.make(contentRect: rect, contentView: host, key: true, placement: .transparentOnScreen)
-        defer { window.orderOut(nil) }
-        try await waitForStableList(model)
-        let found = targets(in: host, limit: limit)
-        print("[click-probe:\(rendererName)] 列表 \(model.visibleFiles.count) 行，点 \(found.count) 份")
-        try XCTSkipIf(found.count < 2, "侧栏里找不到两行会话")
-        try await Task.sleep(for: .seconds(1))
-
-        let recorder = LoopRecorder()
-        defer { recorder.stop() }
-        var results: [(label: String, ms: Double?)] = []
-
-        func click(_ target: Target, label: String) async throws {
-            let now = targets(in: host, limit: 60).first { $0.file.path == target.file.path } ?? target
-            var firstVisible: Double?
-            let down = CACurrentMediaTime()
-            let watch = TextWatch(host: host, since: down, finder: textViews)
-            recorder.spans.removeAll()
-            recorder.spanEnded = { [unowned self] in
-                guard firstVisible == nil, model.selectedFile?.path == now.file.path, model.transcript?.hasFirstPage == true,
-                      self.textShown(in: host, watch: watch) else { return }
-                firstVisible = CACurrentMediaTime()
-            }
-            try sendMouse(.leftMouseDown, window: window, at: now.point)
-            try await Task.sleep(for: .milliseconds(80))
-            let up = CACurrentMediaTime()
-            let cpu0 = ProbeMetrics.threadCPUSeconds()
-            try sendMouse(.leftMouseUp, window: window, at: now.point)
-            try await Task.sleep(for: .milliseconds(900))
-            let cpu = ProbeMetrics.threadCPUSeconds() - cpu0
-            let longest = recorder.spans.filter { $0.end > up }.map { ($0.end - $0.start) * 1000 }.max() ?? 0
-            let visible = firstVisible.map { ($0 - up) * 1000 }
-            results.append((label, visible))
-            print(String(format: "[click-probe:%@] %@ %@ size=%lld items=%d · 松手→出字 %@ms · 900ms 内主线程 CPU %.0fms · 最长一段 %.0fms · %@",
-                         rendererName, label, now.file.tool.rawValue, Int64(now.file.size), model.transcript?.items.count ?? -1,
-                         visible.map { String(format: "%.0f", $0) } ?? "—", cpu * 1000, longest,
-                         model.transcript.map(textStats) ?? ""))
-            recorder.spanEnded = {}
-        }
-
-        for (index, target) in found.enumerated() {
-            try await click(target, label: "冷 #\(index)")
-        }
-        for (index, target) in found.enumerated().reversed() {
-            try await click(target, label: "再 #\(index)")
-        }
-        let times = results.compactMap(\.ms).sorted()
-        print(String(format: "[click-probe:%@] n=%d p50=%.0f p90=%.0f max=%.0f ms（没出字的 %d 次）", rendererName, times.count,
-                     ProbeMetrics.percentile(times, 0.5), ProbeMetrics.percentile(times, 0.9), times.last ?? 0,
-                     results.count - times.count))
     }
 
     func testSurvey() async throws {
@@ -230,7 +124,7 @@ final class AgentTranscriptMetalOpenProbeTests: XCTestCase {
         var waited = 0
         while model.files.isEmpty, waited < 200 { try await Task.sleep(for: .milliseconds(50)); waited += 1 }
         let rect = NSRect(x: 0, y: 0, width: 1100, height: 860)
-        let host = NSHostingView(rootView: AgentHistoryTranscriptStack(history: model, onResume: { _ in })
+        let host = NSHostingView(rootView: SelectedTranscript(history: model)
             .frame(width: rect.width, height: rect.height))
         host.frame = rect
         let window = ProbeWindow.make(contentRect: rect, contentView: host, placement: .transparentOnScreen)

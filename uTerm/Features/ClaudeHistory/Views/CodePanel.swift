@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 import UDesignKit
 
-/// 窗口交给右侧面板的：文件怎么画、怎么关。没有的窗口（SSH 主机、另一台 Mac 的）不能在面板里开文件。
+/// 窗口交给右侧面板的：文件怎么画、怎么关。没有时不能在面板里开文件。
 struct CodePanelFileHost {
     let content: @MainActor (FileBuffer) -> AnyView
     /// 存好、关掉，标签跟着没了。
@@ -23,7 +23,7 @@ extension CodePanelFileHost? {
 
 extension EnvironmentValues {
     @Entry var codePanelFileHost: CodePanelFileHost? = nil
-    /// 会话、bot、记录的顶栏最右边放它的开关（`CodePanelToggle`）。独立的历史窗口没有。
+    /// 会话、bot 的顶栏最右边放它的开关（`CodePanelToggle`）。
     @Entry var codePanel: CodePanelModel? = nil
 }
 
@@ -154,9 +154,7 @@ private struct CodePanelContent: View {
                 code.selectChat(id)
                 panel.dismissOverlay()
             case .run: code.openBeside(target)
-            case .record(let path):
-                code.history?.file(at: path).map { code.history?.select($0) }
-                panel.dismissOverlay()
+            case .record: code.openBeside(target)
             }
         }, onOpenBeside: { code.openBeside($0) })
     }
@@ -196,17 +194,15 @@ extension CodeTabModel: AgentOverviewSource {
     var overviewSelection: AgentOverviewEntry.Target? {
         switch detail {
         case .chat(let id): .chat(id)
-        case .transcript: history?.selectedFile.map { .record($0.path) }
         case .bot, .empty: nil
         }
     }
 
-    /// 右边此刻看着的归哪个范围；起始页没有。
+    /// 右边此刻看着的归哪个范围；什么都没选时没有。
     func overviewScope(bots: CodeTabBots?) -> AgentOverviewScope? {
         let known = (bots?.store.profiles ?? []).map { (id: $0.id, name: $0.name, sessionIDs: Set(bots?.runtime.hub(for: $0.id)?.sessionIDs ?? [])) }
         switch detail {
         case .empty: return nil
-        case .transcript: return history?.selectedFile.map { overviewScope(of: $0) }
         case .bot(let id): return known.first { $0.id == id }.map { .bot(id: $0.id, name: $0.name, sessionIDs: $0.sessionIDs) }
         case .chat(let id): return chat(id).flatMap { overviewScope(of: $0, bots: known) }
         }

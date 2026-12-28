@@ -195,7 +195,7 @@ final class ClaudeTranscriptOpenAtEndTests: XCTestCase {
             await model.start()
             for _ in 0..<400 where model.visibleFiles.isEmpty { try? await Task.sleep(for: .milliseconds(10)) }
             // 没选会话时这一层是空的，给它定好尺寸（App 里外面那层撑满；不定的话宿主视图缩成 0，量什么都是 0）。
-            host = NSHostingView(rootView: AgentHistoryTranscriptStack(history: model, onResume: { _ in })
+            host = NSHostingView(rootView: SelectedTranscript(history: model)
                 .frame(width: size.width, height: size.height))
             history = model
         case .firstPageAfterMount, .mountedWithContent:
@@ -206,7 +206,7 @@ final class ClaudeTranscriptOpenAtEndTests: XCTestCase {
                                                path: path, size: 0, modifiedAt: Date())
             let transcript = AgentTranscriptModel(file: file, pager: ClaudeTranscriptPager(provider: sftp, path: path))
             if opening == .mountedWithContent { await transcript.loadEarlier() }
-            host = NSHostingView(rootView: AgentTranscriptPane(transcript: transcript, metadata: nil, canResume: false, onResume: {})
+            host = NSHostingView(rootView: AgentTranscriptMetalMessages(transcript: transcript)
                 .frame(width: size.width, height: size.height))
             if opening == .firstPageAfterMount {
                 Task {
@@ -289,7 +289,7 @@ final class ClaudeTranscriptOpenAtEndTests: XCTestCase {
                                               opensAt: "\(offset).0")
         let size = NSSize(width: 1200, height: 700)
         let rect = NSRect(origin: .zero, size: size)
-        let host = NSHostingView(rootView: AgentTranscriptPane(transcript: transcript, metadata: nil, canResume: false, onResume: {})
+        let host = NSHostingView(rootView: AgentTranscriptMetalMessages(transcript: transcript)
             .frame(width: size.width, height: size.height))
         host.frame = rect
         let window = ProbeWindow.make(contentRect: rect, contentView: host, placement: .transparentOnScreen)

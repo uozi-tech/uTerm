@@ -178,16 +178,14 @@ final class AgentHistoryTransientFailureTests: XCTestCase {
         history.pins?.toggle(try XCTUnwrap(history.files.first { $0.sessionID == Self.pinned }))
         await settle(history)
 
-        let code = CodeTabModel(hostName: "Mac", directory: Self.shop)
+        let code = CodeTabModel()
         defer { code.close() }
         code.install(AgentHistoryConnection(history: history))
         let listed = Set(history.visibleFiles.map(\.sessionID))
         XCTAssertEqual(listed, [Self.running, Self.pinned, Self.draft, "x1", "g1"])
 
-        // 辅助程序断了一下的时候点了「＋」，标签页整个重列。
+        // 辅助程序断了一下的时候整个重列。
         await host.setUnreachable([Self.home])
-        code.showNewSessionPage()
-        code.chooseNewSessionDirectory(Self.blog)
         await code.refreshList()
         await settle(history)
         XCTAssertNotNil(history.toolFailures[.claude], "这一趟 Claude Code 的记录列不出来：报错，不当成没用过")

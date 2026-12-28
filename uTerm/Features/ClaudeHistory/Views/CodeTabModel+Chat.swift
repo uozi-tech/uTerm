@@ -44,21 +44,11 @@ extension CodeTabModel {
     /// 经 `agentd` 跑的全部会话，含派出的任务。
     var chats: [AgentdSession] { agentd?.sessions ?? [] }
 
-    /// 点了通知：等连上（App 刚启动时）再切到那个会话。它已经结束了的什么也不做。
-    func showChat(remoteID: String) async {
-        await connectChats()
-        if let chat = chats.first(where: { $0.remoteID == remoteID }) { selectChat(chat.id) }
-    }
-
     func chat(_ id: UUID) -> AgentdSession? { chats.first { $0.id == id } }
 
     var chatPlacement: AgentChatPlacement {
         AgentChatPlacement(chats: chats, botSessionIDs: botSessionIDs, parentRecord: { [weak self] in self?.parentRecord(of: $0) })
     }
-
-    var topLevelChats: [AgentdSession] { chatPlacement.topLevel }
-
-    var busyChatCount: Int { chats.reduce(0) { $0 + ($1.isBusy ? 1 : 0) } }
 
     // MARK: 记录
 
@@ -72,13 +62,6 @@ extension CodeTabModel {
         guard let tool = task.parentTool, let id = task.parentNativeSessionID else { return nil }
         return history?.file(tool: tool, sessionID: id)
     }
-
-    /// 跑着的会话的记录：很久没动过也留在列表里。
-    var activeRecordPaths: Set<String> {
-        Set(topLevelChats.compactMap { record(of: $0)?.path })
-    }
-
-    var taskSessionIDs: Set<String> { chatPlacement.taskSessionIDs }
 
     /// 记录里的名字（编码工具起的、用户改的）优先，没有才用第一句话。
     func title(of chat: AgentdSession) -> String {
@@ -114,31 +97,8 @@ extension CodeTabModel {
 
     // MARK: 新开、续接
 
-    /// 打开标签页时连上 `agentd`：上次留着的会话、任务随之出现在侧栏里。
-    func connectChats() async {
-        if let ssh = chatHost?.ssh { return await ssh.start(for: self) }
-        guard let remote = chatHost?.remote else { await agentd?.start(); return }
-        await remote.start()
-        // 那台 Mac 说了哪些会话要列出来。
-        if remote.isAvailable { await chatRecordsChanged() }
-    }
-
-    var canReachChats: Bool { chatHost?.isReachable() ?? true }
-
-    /// 跑不了会话的原因（那台 Mac 版本旧、主机装不了执行程序、用户没同意装）。能跑、还不知道为 nil。
-    var chatFallbackReason: String? { chatHost?.fallbackReason }
-
-    /// SSH 主机上还没装执行程序：先问用户、装好，再做 `action`（没装成的说明原因）。不用问的为 false。
-    func offersInstall(for tool: AgentHistoryTool, then action: @escaping @MainActor () -> Void) -> Bool {
-        guard let ssh = chatHost?.ssh, ssh.needsInstall, !isOfferingInstall else { return false }
-        isOfferingInstall = true
-        Task {
-            await ssh.offerInstall()
-            action()
-            isOfferingInstall = false
-        }
-        return true
-    }
+    /// 打开窗口时连上 `agentd`：上次留着的会话、任务随之出现在侧栏里。
+    func connectChats() async { await agentd?.start() }
 
     var takesAttachments: Bool { agentd?.takesAttachments ?? true }
 
@@ -165,17 +125,6 @@ extension CodeTabModel {
 
     func loadModels(for tool: AgentHistoryTool) async { await agentd?.loadModels(for: tool) }
 
-    /// 起始页「开始」。说第一句话时才真的起。
-    @discardableResult
-    func startChat(tool: AgentHistoryTool, in directory: String) -> AgentdSession? {
-        guard canChat(with: tool), let agentd else { return nil }
-        chooseNewSessionDirectory(directory)
-        let chat = agentd.makeSession(tool: tool, directory: directory)
-        chatHost?.applyStartingApproval(to: chat)
-        selectChat(chat.id)
-        return chat
-    }
-
     /// 这份记录下面放不放输入框：能续接。
     func continuesInline(_ file: AgentHistorySessionFile) -> Bool {
         canChat(with: file.tool) && history?.resumeDirectory(for: file) != nil
@@ -201,7 +150,7 @@ extension CodeTabModel {
         do {
             let chat = try await chatHost.resume(file, in: directory, title: title, history: history,
                                                  prompt: prompt, files: files, options: options, confirm: usePrompt.ask)
-            if history.selectedFile?.path == file.path { selectChat(chat.id) }
+            openBeside(chat)
             return true
         } catch is CancellationError {
             return false
@@ -211,35 +160,19 @@ extension CodeTabModel {
         }
     }
 
-    /// 这个会话已经在跑着：切到它那里，说一句。
-    func isHeldByChat(_ key: AgentHistoryPinKey) -> Bool {
-        guard let agentd, let holder = agentd.writers.chat(holding: .init(key)) else { return false }
-        if chat(holder) != nil { selectChat(holder) } else { notice = AgentSessionText.busyElsewhere }
-        return true
-    }
-
     // MARK: 选择、结束
 
     func selectChat(_ id: UUID) {
         guard selectedChatID != id else { return }
         if let bot = chat(id)?.botID { return selectBot(bot) }
-        showNewSessionPage() // 别的选中都清掉。
+        selectedBotID = nil
         selectedChatID = id
     }
 
-    /// 离开了一个什么都没说过的新会话：不在侧栏里留着。
-    func dropBlankChat(_ id: UUID) {
-        if let chat = chat(id), chat.isBlank { agentd?.close(chat) }
-    }
-
-    /// 结束一个会话（派出的任务是取消、移除）。有记录的右边换成它的记录。
+    /// 结束一个会话（派出的任务是取消、移除）。
     func endChat(_ id: UUID) {
         guard let agentd, let chat = chat(id) else { return }
-        let wasSelected = selectedChatID == id
-        let record = chat.task == nil ? record(of: chat) : nil
         agentd.close(chat)
-        guard wasSelected, self.chat(id) == nil else { return }
-        selectedChatID = nil
-        if let record { history?.select(record) }
+        if selectedChatID == id, self.chat(id) == nil { selectedChatID = nil }
     }
 }

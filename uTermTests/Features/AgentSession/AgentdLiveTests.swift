@@ -31,7 +31,7 @@ final class AgentdLiveTests: XCTestCase {
 
         let connection = AgentHistoryConnection(preferredDirectory: directory, tools: [tool], followsCurrentProject: false,
                                                 cacheKey: suite, connect: { _ in shell })
-        let code = CodeTabModel(hostName: "mac", directory: directory)
+        let code = CodeTabModel()
         var chatHost = CodeTabChatHost.live
         chatHost.isAvailable = { true }
         chatHost.host = AgentdHost(writers: AgentSessionWriters(), connect: { try agentd.connect() })

@@ -1,8 +1,7 @@
 import XCTest
 @testable import uTerm
 
-/// bot 并进 Code 标签页之后的规则：选中bot 时右边是它（不打断跑着的会话、⌘W 不去结束会话），点别的会话 / 「＋」/
-/// 新开会话就回去；bot 被删了回到起始页；bot 自己的 Claude 会话不在历史列表里重复出现。终端都是假的。
+/// bot 窗口：右边是选中的 bot；bot 被删了就空着；bot 自己的 Claude 会话能从历史列表里藏掉（iPhone 的 Code 用）。
 @MainActor
 final class BotCodeTabTests: XCTestCase {
     private typealias Session = AgentHistoryFakeSource.Session
@@ -21,32 +20,12 @@ final class BotCodeTabTests: XCTestCase {
         for _ in 0..<200 where history.hasMore || history.isListing {
             try? await Task.sleep(for: .milliseconds(10))
         }
-        let code = CodeTabModel(hostName: "Mac", directory: Self.shop)
+        let code = CodeTabModel()
         code.install(AgentHistoryConnection(history: history))
         return (code, history)
     }
 
-    func testSelectingABotAndLeavingIt() async throws {
-        let (code, history) = await makeCode()
-        let a = try XCTUnwrap(history.files.first { $0.sessionID == "a" })
-        code.resume(a)
-        let bot = UUID()
-
-        code.selectBot(bot)
-        XCTAssertEqual(code.detail, .bot(bot))
-        XCTAssertNil(history.selectedFile, "列表的选中清掉：之后点回原来那一行也算一次换选中")
-        XCTAssertEqual(code.displayedSessionID, bot)
-
-        history.select(a)
-        code.historySelectionChanged()
-        XCTAssertEqual(code.detail, .transcript, "点列表里一行：看那个会话")
-
-        code.selectBot(bot)
-        code.showNewSessionPage()
-        XCTAssertEqual(code.detail, .empty, "「＋」：起始页")
-    }
-
-    func testRemovingTheShownBotFallsBackToTheStartPage() async {
+    func testRemovingTheShownBotLeavesNothingSelected() async {
         let (code, _) = await makeCode()
         let shown = UUID()
         code.selectBot(shown)

@@ -17,7 +17,7 @@ struct CodePanelChatPage: View {
                 .id(chat.id)
                 .task { await code.prepareRecord(of: chat) }
         } else if let file = code.record(forPanel: item.ref), let history = code.history {
-            CodePanelRecordPage(code: code, history: history, file: file, state: state, onBack: onBack, onCenter: { code.openInCenter(item) }).id(file.path)
+            CodePanelRecordPage(code: code, history: history, file: file, state: state, onBack: onBack).id(file.path)
         } else {
             CodePanelEmpty(symbol: "bubble.left", text: String(localized: "正在读取…"))
         }
@@ -30,11 +30,10 @@ private struct CodePanelRecordPage: View {
     let file: AgentHistorySessionFile
     let state: CodePanelItemState
     let onBack: () -> Void
-    let onCenter: () -> Void
 
     var body: some View {
         VStack(spacing: 0) {
-            CodePanelPageHeader(onBack: onBack, onCenter: onCenter) {
+            CodePanelPageHeader(onBack: onBack, onCenter: nil) {
                 AgentHistoryToolBadge(tool: file.tool, size: 15)
                 Text(verbatim: AgentHistoryText.sessionTitle(file, metadata: history.metadata[file.path])).font(.system(size: 12.5, weight: .semibold)).lineLimit(1)
             }

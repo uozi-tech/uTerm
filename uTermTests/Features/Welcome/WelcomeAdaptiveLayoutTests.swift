@@ -153,7 +153,7 @@ final class WelcomeAdaptiveLayoutTests: XCTestCase {
         let profile = makeProfile(group: "阿里")
         func actionsHeight(width: CGFloat) -> CGFloat {
             let panel = HostDetailPanel(profile: profile, width: width,
-                                        onConnect: {}, onOpenTerminal: {}, onBrowseSFTP: {}, onOpenCode: {})
+                                        onConnect: {}, onOpenTerminal: {}, onBrowseSFTP: {})
             let host = NSHostingView(rootView: panel)
             host.layoutSubtreeIfNeeded()
             return host.fittingSize.height

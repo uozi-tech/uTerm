@@ -2,8 +2,7 @@ import AppKit
 import SwiftUI
 import UDesignKit
 
-/// 本机 Code 标签页里的 bot：侧栏顶上一组（`BotSidebarSection`），选中后右边是它的聊天（`BotDetailView`）。
-/// 只有本机的 Code 标签页带它。
+/// 这台 Mac 上的 bot：侧栏一组（`BotSidebarSection`），选中后右边是它的聊天（`BotDetailView`）。
 struct CodeTabBots {
     let store: BotStore
     let runtime: BotRuntime
@@ -13,14 +12,13 @@ struct CodeTabBots {
     /// 界面画廊换成假的：测试宿主和正式版共用一份偏好，不能读到用户真的 bot。App 里永远是 nil。
     static var catalog: CodeTabBots?
 
-    /// bot 用过的会话：历史列表里藏掉，不和侧栏顶上重复（`AgentHistoryModel.hiddenSessionIDs`）。
+    /// bot 用过的会话：它们派出的任务归在 bot 下面（`CodeTabModel.botSessionIDs`）。
     var sessionIDs: Set<String> {
         Set(store.profiles.flatMap { runtime.hub(for: $0.id)?.sessionIDs ?? [] })
     }
 }
 
-/// 侧栏顶上 bot 那一组（有 bot 才出）：一个一行，派出的任务缩进在下面。点一行右边换成它的聊天，右键编辑 / 删除。
-/// 新建在「＋」起始页与「≡」菜单里（`CodeTabModel.newBot`）。
+/// 侧栏里的 bot：一个一行，派出的任务缩进在下面。点一行右边换成它的聊天，右键编辑 / 删除。
 struct BotSidebarSection: View {
     let bots: CodeTabBots
     let code: CodeTabModel
@@ -28,11 +26,6 @@ struct BotSidebarSection: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 1) {
-            Text("Bot", comment: "Code 列表：bot 那一组的标题；bot 是长期驻留的 Claude / Codex 会话")
-                .font(.system(size: 11, weight: .semibold))
-                .foregroundStyle(UD.text3)
-                .padding(.leading, 10)
-                .frame(height: 24, alignment: .center)
             ForEach(bots.store.profiles) { profile in
                 let isSelected = code.detail == .bot(profile.id)
                 let driver = bots.runtime.driver(for: profile.id)
@@ -70,7 +63,6 @@ struct BotSidebarSection: View {
         .padding(.horizontal, 6)
         .padding(.top, 6)
         .padding(.bottom, 6)
-        .overlay(alignment: .bottom) { Rectangle().fill(UD.border).frame(height: 1).padding(.horizontal, 10) }
         .botDeleteConfirmation(profile: $deleting) { profile in
             bots.runtime.remove(profile.id)
             code.botRemoved(profile.id)
@@ -306,7 +298,7 @@ struct BotDetailView: View {
         .padding(.leading, 12)
         .padding(.trailing, 8)
         .padding(.vertical, 6)
-        .frame(minHeight: AgentHistorySessionListMetrics.headerHeight)
+        .frame(minHeight: CodeTabLayout.headerHeight)
     }
 
     private func menu(_ driver: BotDriver) -> [UDMenuItem] {

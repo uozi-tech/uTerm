@@ -9,7 +9,7 @@ import XCTest
 /// 不碰 holder：会话的归属直接交给恢复器（`distribute` / `ingest`），shell 不起、SSH 不连。真的接一遍见
 /// `CodeTabHolderRestoreTests`。
 @MainActor
-final class CodeWindowRestoreTests: XCTestCase {
+final class OldCodeSessionRestoreTests: XCTestCase {
     private func run(_ session: UUID, id: String?, preset: String? = nil) -> CodeRunRecord {
         CodeRunRecord(session: session, tool: .claude, sessionID: id, directory: "/Users/me/shop",
                       startedAt: Date(timeIntervalSince1970: 1_800_000_000), marker: "abcd1234", presetSessionID: preset)
@@ -93,8 +93,8 @@ final class CodeWindowRestoreTests: XCTestCase {
 
     /// 旧布局里的 `codeTabs` 只读：新写的布局里没有 Code 会话。
     func testNewLayoutsCarryNoCodeSessions() throws {
-        let window = TerminalWindowModel(role: .code(.local))
-        window.local.openCodeTab(directory: "/tmp")
+        let window = TerminalWindowModel(role: .bots)
+        window.openBots()
         XCTAssertNil(window.local.tabs.panes.first.flatMap(LocalShellWindowModel.layoutTabID))
         window.dispose(registry: nil, windowID: nil)
     }

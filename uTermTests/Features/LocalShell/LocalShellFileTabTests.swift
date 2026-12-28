@@ -180,8 +180,9 @@ final class LocalShellFileTabTests: XCTestCase {
     /// Code 标签页里开两个会话（视图在右边换会话时调 `codeTabShowsSession`，这里直接调）。
     private func codeTabWithTwoSessions(_ model: LocalShellWindowModel) throws
         -> (codeID: UUID, code: CodeTabModel, first: UUID, second: UUID) {
-        let codeID = model.openCodeTab(directory: "/Users/me/repo")
-        let code = try XCTUnwrap(model.tabs.pane(codeID)?.payload.codeTab)
+        model.openCodeTab()
+        let pane = try XCTUnwrap(model.tabs.panes.first { $0.payload.codeTab != nil }), codeID = pane.id
+        let code = try XCTUnwrap(pane.payload.codeTab)
         code.chatHost = CodeTabChatHost(isAvailable: { true }, host: AgentdHost(writers: AgentSessionWriters(), retryDelays: [], connect: { [agentd] in try agentd.connect() }),
                                         use: { _ in .free }, defaults: .standard)
         // 打了字的会话切走也留着。

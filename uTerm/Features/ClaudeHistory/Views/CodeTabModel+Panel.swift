@@ -2,7 +2,7 @@ import Foundation
 
 /// 在右侧面板里打开：派出的任务、子代理、别的会话、文件各占一个标签，中间看着的那个不动。
 extension CodeTabModel {
-    /// 此刻右侧面板归哪个项目、bot；起始页没有。
+    /// 此刻右侧面板归哪个项目、bot；什么都没选时没有。
     var panelScope: AgentOverviewScope? { overviewScope(bots: bots) }
 
     /// 面板里现在看着的那个标签；面板收着为 nil。
@@ -48,7 +48,7 @@ extension CodeTabModel {
 
     // MARK: 打开
 
-    /// 右边打开一个会话。没有面板的地方（起始页）照旧换中间。
+    /// 右边打开一个会话。没有面板时换中间。
     func openBeside(_ chat: AgentdSession) {
         guard let scope = panelScope else { return selectChat(chat.id) }
         panel.open(panelItem(of: chat), in: scope)
@@ -92,19 +92,15 @@ extension CodeTabModel {
             if detail != .bot(bot.id) { selectBot(bot.id) }
         } else if let parent = placement.parent(of: chat) {
             if detail != .chat(parent.id) { selectChat(parent.id) }
-        } else if let record = chat.task.flatMap(placement.parentRecord) {
-            history?.select(record)
-            historySelectionChanged()
         } else {
             return selectChat(chat.id)
         }
         openBeside(chat)
-        sidebarOverlayShown = false
     }
 
     /// 「在中间打开」。
     func openInCenter(_ item: CodePanelItem) {
-        if let chat = chat(forPanel: item.ref) { selectChat(chat.id) } else if let file = record(forPanel: item.ref) { history?.select(file) }
+        if let chat = chat(forPanel: item.ref) { selectChat(chat.id) }
         panel.dismissOverlay()
     }
 

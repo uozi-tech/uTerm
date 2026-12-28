@@ -142,30 +142,25 @@ final class AgentdSSHHostTests: XCTestCase {
         XCTAssertEqual(offline.availability, .unknown, "没连上不下结论")
     }
 
-    /// 还没装时点了「开始」：问完、装好，开出来的就是聊天。拒绝了什么都不开，说明原因，给「打开终端」的路。
-    func testStartingASessionOffersTheInstall() async throws {
+    /// 手机经这台 Mac 用它、还没装：马上返回，在 Mac 上问一次；同意了自己装好，拒绝了说明原因。
+    func testAPhoneAsksOnThisMacWithoutWaiting() async throws {
         for allowed in [true, false] {
+            asked = []
             consent.store.forget(target)
+            consent.presentHandler = { [unowned self] in asked.append($0) }
             connection.inspection = "Linux x86_64\nagentd-build 0\n"
-            answer(allowed)
-            let host = makeHost()
-            let history = AgentHistoryModel(source: AgentHistoryFakeSource(tool: .claude, sessions: [
-                .init(id: "a", projectID: ClaudeProjectPath.encode("/srv/shop"), resumeDirectory: "/srv/shop", title: "会话 a", modifiedAt: Date(), isListed: true)]),
-                preferredDirectory: "/srv/shop", followsCurrentProject: false)
-            await history.start()
-            var terminals = 0
-            let code = CodeTabModel(hostName: "web-1", directory: "/srv/shop")
-            code.openTerminal = { _ in terminals += 1 }
-            code.chatHost = .server(host)
-            code.install(AgentHistoryConnection(history: history))
-            await code.connectChats()
-            code.startNewSession(tool: .claude, in: "/srv/shop")
-            await waitFor("问完") { allowed ? !code.chats.isEmpty : code.chatFallbackReason != nil }
-            XCTAssertEqual(code.chats.count, allowed ? 1 : 0)
-            XCTAssertEqual(terminals, 0, "终端只在用户点了之后才开")
-            XCTAssertEqual(code.chatFallbackReason == nil, allowed)
-            code.close()
-            XCTAssertFalse(host.host.isConnected, "没有标签页看着了就断开")
+            let host = makeHost(), uploads = connection.uploads
+            await host.start(for: self)
+            host.offerInstallInBackground()
+            host.offerInstallInBackground()
+            await waitFor("问") { !self.asked.isEmpty }
+            await host.start(for: self)
+            XCTAssertEqual(asked.count, 1, "手机再试也不重复问")
+            XCTAssertEqual(connection.uploads, uploads, "没回答之前不放东西")
+            consent.resolve(allowed, for: asked[0])
+            await waitFor("答完") { host.availability == (allowed ? .available : .declined) }
+            XCTAssertEqual(connection.uploads, uploads + (allowed ? 1 : 0))
+            host.stop(for: self)
         }
     }
 

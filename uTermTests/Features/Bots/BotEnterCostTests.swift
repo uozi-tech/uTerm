@@ -76,11 +76,11 @@ final class BotEnterCostTests: XCTestCase {
         CodeTabBots.catalog = CodeTabBots(store: store, runtime: runtime)
         let history = AgentHistoryModel(source: AgentHistoryFakeSource(tool: .claude, sessions: []), preferredDirectory: "/srv", followsCurrentProject: false)
         await history.start()
-        let code = CodeTabModel(hostName: "Mac", directory: "/srv")
+        let code = CodeTabModel()
         code.chatHost = CodeTabChatHost(isAvailable: { true }, host: host, use: { _ in .free }, defaults: UserDefaults(suiteName: suite)!)
         code.install(AgentHistoryConnection(history: history))
         let rect = NSRect(x: 0, y: 0, width: 1180, height: 780)
-        let view = NSHostingView(rootView: CodeTabView(code: code, makeConnection: { AgentHistoryConnection(history: history) }, bots: .live))
+        let view = NSHostingView(rootView: BotBrowser(code: code, bots: .live, makeConnection: { AgentHistoryConnection(history: history) }))
         view.frame = rect
         let window = ProbeWindow.make(contentRect: rect, contentView: view, placement: .transparentOnScreen, keepsDrawing: true)
         self.window = window
@@ -231,7 +231,7 @@ final class BotEnterCostTests: XCTestCase {
         _ = try await measure("什么都不点", rig) {}
         for round in 1...(Int(ProcessInfo.processInfo.environment["BOT_ENTER_ROUNDS"] ?? "") ?? 3) {
             _ = try await measure("第 \(round) 次进入，没连 agentd", rig) { rig.code.selectBot(rig.bot.id) }
-            _ = try await measure("离开", rig) { rig.code.showNewSessionPage() }
+            _ = try await measure("离开", rig) { rig.code.selectedBotID = nil }
         }
         for round in 1...3 {
             for bot in [rig.bot, rig.other] { _ = try await measure("两个 bot 来回切，第 \(round) 轮", rig) { rig.code.selectBot(bot.id) } }
@@ -240,7 +240,7 @@ final class BotEnterCostTests: XCTestCase {
         try await Task.sleep(for: .milliseconds(300))
         let feedView = try XCTUnwrap(all(AgentTranscriptMetalView.self, in: rig.view).first)
         for round in 1...3 { _ = try await measure("往前接第 \(round) 页", rig) { feedView.onNearTop?() } }
-        rig.code.showNewSessionPage()
+        rig.code.selectedBotID = nil
         rig.runtime.start(rig.bot.id)
         await waitFor("连上") { rig.runtime.state(for: rig.bot.id) == .running }
         _ = try await measure("连着 agentd 再进入", rig) { rig.code.selectBot(rig.bot.id) }

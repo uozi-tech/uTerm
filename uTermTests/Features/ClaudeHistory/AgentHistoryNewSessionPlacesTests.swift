@@ -1,11 +1,10 @@
 import XCTest
 @testable import uTerm
 
-/// Code 标签页新开会话前选目录：候选目录（排序、去重、上限、主目录、当前目录在前）、主目录缩写、上一次用的工具、
-/// 手输路径的展开与核对（经假的文件通道），以及 `CodeTabModel` 的起始页（「＋」→ 起始页、选目录写回、在选的目录里起、
-/// 起始页上点记录、目录不知道的标签页选了目录就能起）。数据全是手写的假数据，
+/// 新开会话前选目录（iPhone 的 Code 用）：候选目录（排序、去重、上限、主目录、当前目录在前）、主目录缩写、上一次用的工具、
+/// 手输路径的展开与核对（经假的文件通道）。数据全是手写的假数据。
 @MainActor
-final class CodeTabNewSessionTests: XCTestCase {
+final class AgentHistoryNewSessionPlacesTests: XCTestCase {
     private typealias Session = AgentHistoryFakeSource.Session
     private typealias Places = AgentHistoryNewSessionPlaces
 
@@ -30,13 +29,6 @@ final class CodeTabNewSessionTests: XCTestCase {
         await history.start()
         for _ in 0..<200 where history.hasMore || history.isListing { try? await Task.sleep(for: .milliseconds(10)) }
         return history
-    }
-
-    private func code(directory: String?, history: AgentHistoryModel, provider: (any SFTPProviding)? = nil,
-                      recent: [String] = []) -> CodeTabModel {
-        let code = CodeTabModel(hostName: "prod-web-01", directory: directory, recentDirectories: { recent })
-        code.install(AgentHistoryConnection(history: history, provider: provider, home: Self.home))
-        return code
     }
 
     // MARK: 候选目录
@@ -130,51 +122,6 @@ final class CodeTabNewSessionTests: XCTestCase {
         XCTAssertEqual(path, Self.infra)
     }
 
-    // MARK: CodeTabModel 的起始页
-
-    func testPlusShowsTheStartPageAndClickingARecordStillOpensIt() async throws {
-        let history = await history([session("a", in: Self.shop, ago: 60)])
-        let code = code(directory: Self.shop, history: history)
-        XCTAssertEqual(code.detail, .empty, "刚打开：起始页")
-
-        let a = try XCTUnwrap(history.files.first)
-        history.select(a)
-        XCTAssertEqual(code.detail, .transcript)
-        code.sidebarOverlayShown = true
-        code.showNewSessionPage()
-        XCTAssertEqual(code.detail, .empty, "「＋」：清掉列表的选中，右边换成起始页")
-        XCTAssertNil(history.selectedFile)
-        XCTAssertFalse(code.sidebarOverlayShown, "窄的时候盖着的侧栏收回去")
-        XCTAssertTrue(code.chats.isEmpty, "「＋」不直接起会话")
-
-        history.select(a)
-        code.historySelectionChanged()
-        XCTAssertEqual(code.detail, .transcript, "起始页开着时点列表里的一行照常看那份记录")
-    }
-
-    func testChoosingADirectoryWritesItBackAndStartsThere() async throws {
-        let history = await history([session("a", in: Self.shop, ago: 60), session("b", in: Self.infra, ago: 600)])
-        let code = code(directory: Self.shop, history: history, recent: ["/Users/demo/notes"])
-        XCTAssertEqual(code.newSessionDirectoryChoices, [Self.shop, Self.infra, "/Users/demo/notes", Self.home])
-
-        code.chooseNewSessionDirectory(Self.infra + "/")
-        XCTAssertEqual(code.newSessionDirectory, Self.infra, "写回（规整过）")
-        XCTAssertEqual(code.newSessionDirectoryChoices.first, Self.infra, "选的排第一")
-    }
-
-    func testTabWithoutADirectoryCanStartOnceOneIsChosen() async throws {
-        let history = await history([session("a", in: Self.shop, ago: 60)])
-        let code = code(directory: nil, history: history)
-        XCTAssertEqual(history.newSessionTools(directory: code.newSessionDirectory), [], "目录不知道：开始不了")
-        XCTAssertEqual(AgentHistoryText.newSessionBlockedReason(directory: nil, tools: []),
-                       AgentHistoryText.newSessionBlockedReason(directory: nil, tools: [.claude]), "说明是「先选一个目录」")
-        XCTAssertEqual(code.newSessionDirectoryChoices, [Self.shop, Self.home], "没有当前目录：记录的项目、主目录")
-
-        code.chooseNewSessionDirectory(Self.home)
-        XCTAssertEqual(history.newSessionTools(directory: code.newSessionDirectory), [.claude])
-        XCTAssertNil(AgentHistoryText.newSessionBlockedReason(directory: Self.home, tools: [.claude]))
-    }
-
     func testStartTitleNamesTheOnlyTool() {
         XCTAssertEqual(AgentHistoryText.newSessionStartTitle(tool: .codex, toolCount: 1),
                        String(localized: "用 \(AgentHistoryTool.codex.displayName) 开始"))
@@ -182,14 +129,4 @@ final class CodeTabNewSessionTests: XCTestCase {
         XCTAssertEqual(AgentHistoryText.newSessionStartTitle(tool: nil, toolCount: 0), String(localized: "开始"))
     }
 
-    func testLocalShellWindowCodeTabPicksFoldersLocallyAndSSHTypesPaths() throws {
-        let model = LocalShellWindowModel(startShell: { _ in })
-        let local = try XCTUnwrap(model.tabs.pane(model.openCodeTab(directory: "/Users/demo"))?.payload.codeTab)
-        XCTAssertEqual(local.directoryChooser, .localFolder)
-        let workspace = WorkspaceModel()
-        let codeID = workspace.openCodeTab(serverID: UUID(), hostName: "h", directory: nil)
-        XCTAssertEqual(workspace.terminalTabs.pane(codeID)?.payload.codeTab?.directoryChooser, .typedPath)
-        model.disposeAll()
-        workspace.dispose()
-    }
 }

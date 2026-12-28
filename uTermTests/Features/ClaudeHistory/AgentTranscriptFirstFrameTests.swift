@@ -155,7 +155,7 @@ final class AgentTranscriptFirstFrameTests: XCTestCase {
         MarkdownDocumentMetalLayer.readableForTests = true
         defer { MarkdownDocumentMetalLayer.readableForTests = false }
         let rect = NSRect(x: 0, y: 0, width: 1000, height: 700)
-        let host = NSHostingView(rootView: AgentHistoryTranscriptStack(history: model, onResume: { _ in })
+        let host = NSHostingView(rootView: SelectedTranscript(history: model)
             .frame(width: rect.width, height: rect.height))
         host.frame = rect
         let window = ProbeWindow.make(contentRect: rect, contentView: host, placement: .transparentOnScreen)

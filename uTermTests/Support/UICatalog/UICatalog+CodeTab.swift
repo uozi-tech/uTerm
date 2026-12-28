@@ -5,117 +5,85 @@ import XCTest
 import UPaneGroups
 @testable import uTerm
 
-/// Code 窗口（每台主机一扇，`CodeWindowView`）：标题栏「Code · 主机」，下面左边一直在的会话侧栏（置顶、分组；一组里混着
-/// 几种工具时行上写工具名），右边看记录或者接着聊，没有标签条。
-/// 数据是内存里的假数据源（`AgentHistoryFakeSource`），Claude Code 与 Codex 混排，内容全是手写的；执行程序是假的。
+/// bot 窗口（`BotWindowView`）里的会话、任务、审批和右侧面板。数据是内存里的假数据源（`AgentHistoryFakeSource`），内容全是手写的；
+/// 执行程序是假的。
 @MainActor
 extension UICatalog {
     static var codeTab: [UICatalogEntry] {
-        let src = "uTerm/Features/ClaudeHistory/Views/CodeTabView.swift"
-        let page = "uTerm/Features/ClaudeHistory/Views/CodeTabNewSessionPage.swift"
-        let window = "uTerm/Features/CodeWindow/CodeWindowView.swift"
         let chat = "uTerm/Features/AgentSession/Views/AgentdSessionView.swift"
         let process = "uTerm/Features/ClaudeHistory/Views/AgentProcessViews.swift"
         let panel = "uTerm/Features/ClaudeHistory/Views/CodePanel.swift"
-        let size = CGSize(width: 1180, height: 760)
         let localSize = CGSize(width: 1100, height: 700)
-        let minimum = CGSize(width: CodeWindowView.minimumWidth, height: CodeWindowView.minimumHeight)
         return [
-            // 按项目分组：同一个目录下 Claude Code 与 Codex 的会话在一组里，行上第二行最前面写工具名；只有一种工具的组不写。
-            // 没有置顶：顶上不多出东西。记录下面就是输入框，直接说话就能续接。
-            UICatalogEntry("Code 窗口/SSH 主机", source: window, symbol: "CodeWindowView", size: size) { stage in
-                try await codeTabRender(stage, .init())
-            },
-            // 置顶了两个（一个 Codex、一个 Claude Code）：最上面一组「置顶」，原来那几组里不再出现；组里混着两种工具，写工具名。
-            UICatalogEntry("Code 窗口/SSH 主机_置顶", source: src, symbol: "AgentHistorySessionList", size: size) { stage in
-                try await codeTabRender(stage, .init(fixtures: .init(pinned: ["x-502", "c-nginx"])))
-            },
-            // 拖动中（拍成静态）：还没有置顶的会话时，列表顶上出一条「拖到这里置顶」，悬在上面时高亮。
-            UICatalogEntry("Code 窗口/SSH 主机_拖到置顶", source: src, symbol: "AgentHistoryPinDropStrip", size: size) { stage in
-                try await codeTabRender(stage, .init(pinDrag: ("c-blog", .pin(index: 0))))
-            },
-            // 拖动中（拍成静态）：在「置顶」一组里把第一个拖到最后，被拖的那一行藏起来、后面的往上补，最后一格是浅灰空档。
-            UICatalogEntry("Code 窗口/SSH 主机_置顶组内拖动", source: src, symbol: "AgentHistoryPinShift",
-                           size: size) { stage in
-                try await codeTabRender(stage, .init(fixtures: .init(pinned: ["c-page", "x-502", "c-nginx"]),
-                                                     pinDrag: ("c-page", .pin(index: 2))))
-            },
-            UICatalogEntry("Code 窗口/SSH 主机_按工具分组", source: src, symbol: "AgentHistorySessionList", size: size) { stage in
-                try await codeTabRender(stage, .init(grouping: .tool))
-            },
-            // 这台主机上只有 Claude Code：不出工具标记、「工具」分组和「显示」。
-            UICatalogEntry("Code 窗口/SSH 主机_只有一种工具", source: src, symbol: "CodeTabView", size: size) { stage in
-                try await codeTabRender(stage, .init(fixtures: .init(tools: [.claude])))
-            },
             // 主会话派出三个任务：侧栏里缩进在它下面，行尾是工具与状态；右边派活的地方是任务卡，最下面是一个任务的审批。
-            UICatalogEntry("Code 窗口/本机_主会话_任务与审批", source: chat, symbol: "AgentdSessionView", size: localSize, live: true) { stage in
+            UICatalogEntry("Bot 窗口/本机_主会话_任务与审批", source: chat, symbol: "AgentdSessionView", size: localSize, live: true) { stage in
                 try await localCodeTabRender(stage, .init(chat: .tasks))
             },
             // 点开一个任务：看得到过程，能说话；顶上能回主会话。
             // 过程：进行中（做完的并成一句，五种状态的子代理）；一轮结束后收成一行，后台还有活时输入框上面有一条。
-            UICatalogEntry("Code 窗口/本机_会话_过程_进行中", source: process, symbol: "AgentLiveRows", size: localSize, live: true) { stage in
+            UICatalogEntry("Bot 窗口/本机_会话_过程_进行中", source: process, symbol: "AgentLiveRows", size: localSize, live: true) { stage in
                 try await localCodeTabRender(stage, .init(chat: .working))
             },
-            UICatalogEntry("Code 窗口/本机_会话_过程_结束", source: process, symbol: "AgentBackgroundBar", size: localSize, live: true) { stage in
+            UICatalogEntry("Bot 窗口/本机_会话_过程_结束", source: process, symbol: "AgentBackgroundBar", size: localSize, live: true) { stage in
                 try await localCodeTabRender(stage, .init(chat: .finished))
             },
-            UICatalogEntry("Code 窗口/本机_会话_过程_展开", source: process, symbol: "AgentProcessSteps", size: CGSize(width: 620, height: 760)) { stage in
+            UICatalogEntry("Bot 窗口/本机_会话_过程_展开", source: process, symbol: "AgentProcessSteps", size: CGSize(width: 620, height: 760)) { stage in
                 let s = try stage.session()
                 return UICatalogRender(s.wrap(ProcessSample().padding(20).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top).background(UD.bg)))
             },
-            UICatalogEntry("Code 窗口/本机_会话_过程_展开_窄", source: process, symbol: "AgentProcessSteps", size: CGSize(width: 330, height: 760)) { stage in
+            UICatalogEntry("Bot 窗口/本机_会话_过程_展开_窄", source: process, symbol: "AgentProcessSteps", size: CGSize(width: 330, height: 760)) { stage in
                 let s = try stage.session()
                 return UICatalogRender(s.wrap(ProcessSample().padding(12).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top).background(UD.bg)))
             },
             // 模型按钮：没选、选了、实际用的不一样、不分强度、问不到，和两份菜单；窄的时候强度还看得到。
-            UICatalogEntry("Code 窗口/模型和强度", source: "uTerm/Features/AgentSession/Views/AgentTurnMenus.swift", symbol: "AgentTurnModelMenu", size: CGSize(width: 620, height: 760)) { stage in
+            UICatalogEntry("Bot 窗口/模型和强度", source: "uTerm/Features/AgentSession/Views/AgentTurnMenus.swift", symbol: "AgentTurnModelMenu", size: CGSize(width: 620, height: 760)) { stage in
                 let s = try stage.session()
                 let sample = await ModelSample.make()
                 return UICatalogRender(s.wrap(sample.padding(20).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top).background(UD.bg)))
             },
             // 审批卡：能放行一个会话的、规则很长的、能写意见退回的计划；在重试的那一行。
-            UICatalogEntry("Code 窗口/本机_会话_审批", source: chat, symbol: "AgentApprovalCard", size: CGSize(width: 620, height: 860)) { stage in
+            UICatalogEntry("Bot 窗口/本机_会话_审批", source: chat, symbol: "AgentApprovalCard", size: CGSize(width: 620, height: 860)) { stage in
                 let s = try stage.session()
                 return UICatalogRender(s.wrap(ApprovalSample().padding(20).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top).background(UD.bg)))
             },
-            UICatalogEntry("Code 窗口/本机_会话_审批_窄", source: chat, symbol: "AgentApprovalCard", size: CGSize(width: 330, height: 1000)) { stage in
+            UICatalogEntry("Bot 窗口/本机_会话_审批_窄", source: chat, symbol: "AgentApprovalCard", size: CGSize(width: 330, height: 1000)) { stage in
                 let s = try stage.session()
                 return UICatalogRender(s.wrap(ApprovalSample().padding(12).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top).background(UD.bg)))
             },
             // 右侧面板：这个项目的会话和派出的任务；窄窗口里浮在对话上；bot 没派过任务、打开的文件。
-            UICatalogEntry("Code 窗口/本机_面板_会话", source: panel, symbol: "CodePanelContainer", size: CGSize(width: 1240, height: 800), live: true) { stage in
+            UICatalogEntry("Bot 窗口/本机_面板_会话", source: panel, symbol: "CodePanelContainer", size: CGSize(width: 1240, height: 800), live: true) { stage in
                 try await localCodeTabRender(stage, .init(panel: .sessions, chat: .tasks))
             },
             // 右侧开着一个派出的任务：和普通会话一样能用，中间的主会话不动；子代理没有输入框，等它批准的卡在下面。
-            UICatalogEntry("Code 窗口/本机_面板_任务", source: panel, symbol: "CodePanelChatPage", size: CGSize(width: 1360, height: 800), live: true) { stage in
+            UICatalogEntry("Bot 窗口/本机_面板_任务", source: panel, symbol: "CodePanelChatPage", size: CGSize(width: 1360, height: 800), live: true) { stage in
                 try await localCodeTabRender(stage, .init(panel: .task, chat: .tasks))
             },
-            UICatalogEntry("Code 窗口/本机_面板_子代理", source: panel, symbol: "CodePanelAgentPage", size: CGSize(width: 1240, height: 800), live: true) { stage in
+            UICatalogEntry("Bot 窗口/本机_面板_子代理", source: panel, symbol: "CodePanelAgentPage", size: CGSize(width: 1240, height: 800), live: true) { stage in
                 try await localCodeTabRender(stage, .init(panel: .agent, chat: .working))
             },
-            UICatalogEntry("Code 窗口/本机_面板_浮层", source: panel, symbol: "CodePanelContainer", size: CGSize(width: 860, height: 720)) { stage in
+            UICatalogEntry("Bot 窗口/本机_面板_浮层", source: panel, symbol: "CodePanelContainer", size: CGSize(width: 860, height: 720)) { stage in
                 // 对话是 Metal 画的，截图时最后贴上去，会盖住浮层：右边用一个空会话。
                 try await localCodeTabRender(stage, .init(panel: .sessions, startsBlank: true, chat: .tasks))
             },
-            UICatalogEntry("Code 窗口/bot_面板_没有任务", source: panel, symbol: "CodePanelContainer", size: CGSize(width: 1240, height: 800)) { stage in
+            UICatalogEntry("Bot 窗口/bot_面板_没有任务", source: panel, symbol: "CodePanelContainer", size: CGSize(width: 1240, height: 800)) { stage in
                 let fixture = try ConsoleCatalogFixture()
                 fixture.markRunning()
                 return try await localCodeTabRender(stage, .init(panel: .sessions, selects: false, consoles: fixture, showsConsole: fixture.selected))
             },
-            UICatalogEntry("Code 窗口/bot_面板_文件", source: panel, symbol: "CodePanelContainer", size: CGSize(width: 1240, height: 800), live: true) { stage in
+            UICatalogEntry("Bot 窗口/bot_面板_文件", source: panel, symbol: "CodePanelContainer", size: CGSize(width: 1240, height: 800), live: true) { stage in
                 let fixture = try ConsoleCatalogFixture()
                 fixture.markRunning()
                 return try await localCodeTabRender(stage, .init(panelFile: ("/Users/demo/code/shop-api/plan.md", "# 上线计划\n\n1. 先在测试环境跑一遍迁移\n2. 观察十分钟\n3. 再上生产\n\n| 步骤 | 谁 |\n|---|---|\n| 迁移 | 甲 |\n"),
                                                                  selects: false, consoles: fixture, showsConsole: fixture.selected))
             },
-            UICatalogEntry("Code 窗口/会话总览_各种行", source: "uTerm/Features/AgentSession/Overview/AgentOverviewList.swift", symbol: "AgentOverviewList",
+            UICatalogEntry("Bot 窗口/会话总览_各种行", source: "uTerm/Features/AgentSession/Overview/AgentOverviewList.swift", symbol: "AgentOverviewList",
                            size: CGSize(width: 330, height: 900)) { stage in
                 let s = try stage.session()
                 let sample = try await OverviewSample.make(defaults: s.defaults)
                 return UICatalogRender(s.wrap(sample.background(UD.card)))
             },
             // 在卡片上点的几下、自己写的答复、改过的话：过程里写成人话；最上面一条是找不到卡片的，展开看原文。
-            UICatalogEntry("Code 窗口/后台命令的输出", source: "uTerm/Features/ClaudeHistory/Views/AgentRunOutputView.swift", symbol: "AgentRunOutputView",
+            UICatalogEntry("Bot 窗口/后台命令的输出", source: "uTerm/Features/ClaudeHistory/Views/AgentRunOutputView.swift", symbol: "AgentRunOutputView",
                            size: CGSize(width: 420, height: 760)) { stage in UICatalogRender(try stage.session().wrap(RunOutputSample().padding(16).background(UD.card))) },
             UICatalogEntry("设置/终端/后台程序", source: "uTerm/Features/Settings/Views/AgentdDaemonGroup.swift", symbol: "AgentdDaemonGroup",
                            size: CGSize(width: 640, height: 290)) { stage in UICatalogRender(try stage.session().wrap(DaemonGroupSample().padding(16).background(UD.card))) },
@@ -123,113 +91,29 @@ extension UICatalog {
                            size: CGSize(width: 640, height: 420)) { stage in UICatalogRender(try stage.session().wrap(ToloDaemonGroupSample().padding(16).background(UD.card))) },
             UICatalogEntry("主机/详情/Tolo", source: "uTerm/Features/Tolo/SSH/ToloHostControl.swift", symbol: "ToloHostControl",
                            size: CGSize(width: 320, height: 720)) { stage in UICatalogRender(try stage.session().wrap(ToloHostSample().padding(16).background(UD.panel))) },
-            UICatalogEntry("Code 窗口/点过的卡片", source: "uTerm/Features/AgentSession/AgentSentText.swift", symbol: "AgentSentNote",
+            UICatalogEntry("Bot 窗口/点过的卡片", source: "uTerm/Features/AgentSession/AgentSentText.swift", symbol: "AgentSentNote",
                            size: CGSize(width: 460, height: 900), live: true) { stage in
                 let s = try stage.session()
                 let sample = try await PressesSample.make()
                 return UICatalogRender(s.wrap(sample.background(UD.card)))
             },
-            UICatalogEntry("Code 窗口/本机_任务", source: chat, symbol: "AgentdSessionView", size: localSize, live: true) { stage in
+            UICatalogEntry("Bot 窗口/本机_任务", source: chat, symbol: "AgentdSessionView", size: localSize, live: true) { stage in
                 try await localCodeTabRender(stage, .init(chat: .task))
             },
             // Agent 提问：单选、多选，也能自己写。
-            UICatalogEntry("Code 窗口/本机_会话_提问", source: chat, symbol: "AgentdQuestionCard", size: localSize, live: true) { stage in
+            UICatalogEntry("Bot 窗口/本机_会话_提问", source: chat, symbol: "AgentdQuestionCard", size: localSize, live: true) { stage in
                 try await localCodeTabRender(stage, .init(chat: .question))
             },
             // 计划模式：计划在卡片里，输入框下面写着模型、强度和「计划模式」。
-            UICatalogEntry("Code 窗口/本机_会话_计划", source: chat, symbol: "AgentdSessionView", size: localSize, live: true) { stage in
+            UICatalogEntry("Bot 窗口/本机_会话_计划", source: chat, symbol: "AgentdSessionView", size: localSize, live: true) { stage in
                 try await localCodeTabRender(stage, .init(chat: .plan))
             },
             // 和执行程序断开：顶上一条原因和「重新连接」，做到一半的留着。
-            UICatalogEntry("Code 窗口/本机_会话_排队与附件", source: chat, symbol: "AgentdSessionView", size: localSize, live: true) { stage in
+            UICatalogEntry("Bot 窗口/本机_会话_排队与附件", source: chat, symbol: "AgentdSessionView", size: localSize, live: true) { stage in
                 try await localCodeTabRender(stage, .init(chat: .queued))
             },
-            UICatalogEntry("Code 窗口/本机_会话_断开", source: chat, symbol: "AgentdSessionView", size: localSize, live: true) { stage in
+            UICatalogEntry("Bot 窗口/本机_会话_断开", source: chat, symbol: "AgentdSessionView", size: localSize, live: true) { stage in
                 try await localCodeTabRender(stage, .init(chat: .disconnected))
-            },
-            // 什么都没选：右边是「新会话」起始页（目录选择器、几种工具可选、开始）。
-            UICatalogEntry("Code 窗口/SSH 主机_新会话起始页", source: page, symbol: "CodeTabNewSessionPage",
-                           size: size) { stage in
-                try await codeTabRender(stage, .init(selects: false))
-            },
-            // 这台主机上跑不了会话：写着原因，给一个「打开终端」。
-            UICatalogEntry("Code 窗口/SSH 主机_新会话起始页_跑不了", source: page, symbol: "CodeTabNewSessionPage",
-                           size: size) { stage in
-                try await codeTabRender(stage, .init(selects: false, chat: .unavailable))
-            },
-            // 只有一种工具：不出工具选择，开始按钮上写明是哪种。
-            UICatalogEntry("Code 窗口/SSH 主机_新会话起始页_一种工具", source: page, symbol: "CodeTabNewSessionPage",
-                           size: size) { stage in
-                try await codeTabRender(stage, .init(fixtures: .init(tools: [.claude]), selects: false))
-            },
-            // 打开它的终端不知道目录（没有 OSC 7）：目录选择器上写「选择一个目录」，开始按钮灰着、下面说明。
-            UICatalogEntry("Code 窗口/SSH 主机_新会话起始页_没有目录", source: page, symbol: "CodeTabNewSessionPage",
-                           size: size) { stage in
-                try await codeTabRender(stage, .init(selects: false, directory: .some(nil)))
-            },
-            // SSH 主机上「选择文件夹…」：输入路径的小面板，核对不过的那一句。
-            UICatalogEntry("Code 窗口/SSH 主机_输入路径", source: page, symbol: "CodeTabPathSheet",
-                           size: CGSize(width: 420, height: 170)) { stage in
-                let s = try stage.session()
-                let entry = AgentHistoryPathEntry(text: "~/shop-api/docs",
-                                                  problem: .missing(UICatalogCodeMode.shop + "/docs"))
-                return UICatalogRender(s.wrap(CodeTabPathSheet(entry: entry, connection: nil, onChoose: { _ in },
-                                                               onCancel: {})))
-            },
-            UICatalogEntry("Code 窗口/SSH 主机_输入路径_空", source: page, symbol: "CodeTabPathSheet",
-                           size: CGSize(width: 420, height: 170)) { stage in
-                let s = try stage.session()
-                return UICatalogRender(s.wrap(CodeTabPathSheet(entry: AgentHistoryPathEntry(), connection: nil,
-                                                               onChoose: { _ in }, onCancel: {})))
-            },
-            // 搜「订单」：Codex 那一种假设不能在主机上搜，结果上方说一句。
-            UICatalogEntry("Code 窗口/SSH 主机_搜索结果", source: src, symbol: "AgentHistorySearchResults", size: size) { stage in
-                try await codeTabRender(stage, .init(fixtures: .init(search: "订单", codexSearches: false)))
-            },
-            // 窗口能缩到的最小：放得下侧栏加右边的对话。
-            UICatalogEntry("Code 窗口/SSH 主机_最小窗口", source: window, symbol: "CodeWindowView", size: minimum) { stage in
-                try await codeTabRender(stage, .init())
-            },
-            UICatalogEntry("Code 窗口/SSH 主机_侧栏收起", source: src, symbol: "CodeTabRail", size: size,
-                           live: true) { stage in
-                try await codeTabRender(stage, .init(sidebarHidden: true))
-            },
-            // 这台 Mac 的 Code 窗口：列这台 Mac 上的记录；侧栏顶上是控制台（这里一个都没有）。
-            UICatalogEntry("Code 窗口/本机", source: window, symbol: "CodeWindowView", size: localSize) { stage in
-                try await localCodeTabRender(stage, .init())
-            },
-            UICatalogEntry("Code 窗口/本机_置顶", source: window, symbol: "CodeWindowView", size: localSize) { stage in
-                try await localCodeTabRender(stage, .init(fixtures: .init(pinned: ["c-login", "c-dots"])))
-            },
-            UICatalogEntry("Code 窗口/本机_新会话起始页", source: page, symbol: "CodeTabNewSessionPage",
-                           size: localSize) { stage in
-                try await localCodeTabRender(stage, .init(selects: false))
-            },
-            // Code 窗口最小尺寸下的起始页。
-            UICatalogEntry("Code 窗口/本机_新会话起始页_最小窗口", source: page, symbol: "CodeTabNewSessionPage",
-                           size: minimum) { stage in
-                try await localCodeTabRender(stage, .init(selects: false))
-            },
-            // Code 窗口的最小尺寸：侧栏照常在左边。
-            UICatalogEntry("Code 窗口/本机_最小窗口", source: window, symbol: "CodeWindowView",
-                           size: minimum, live: true) { stage in
-                try await localCodeTabRender(stage, .init())
-            },
-            // 最小尺寸下收起侧栏：一条窄轨，点开盖在右边上面。
-            UICatalogEntry("Code 窗口/本机_最小窗口_侧栏展开", source: src, symbol: "CodeTabBrowser",
-                           size: minimum, live: true) { stage in
-                try await localCodeTabRender(stage, .init(sidebarHidden: true,
-                                                          overlay: true))
-            },
-            // 独立的历史会话窗口（只剩老版本配对的 Mac 还开它，它不报 Code）：同一套列表与对话。
-            UICatalogEntry("历史会话/多种工具", source: "uTerm/Features/ClaudeHistory/Views/ClaudeHistoryWindow.swift",
-                           symbol: "ClaudeHistoryWindowView", size: CGSize(width: 1100, height: 720)) { stage in
-                let s = try stage.session()
-                let server = s.host("prod-web-01")
-                let history = await UICatalogCodeMode.model(.init())
-                let windowID = ClaudeHistoryWindowID(host: .server(server.id), directory: UICatalogCodeMode.shop)
-                let window = ClaudeHistoryWindowModel(windowID: windowID, hostName: server.name, history: history)
-                return UICatalogRender(s.wrap(ClaudeHistoryWindowView(windowID: windowID, catalogModel: window)))
             },
         ]
     }
@@ -242,14 +126,8 @@ extension UICatalog {
         /// 「文件」标签里开着这个（路径 → 内容）。
         var panelFile: (path: String, text: String)?
         var fixtures = UICatalogCodeMode.Setup()
-        var grouping: AgentHistoryGrouping = .project
         var selects = true
         var sidebarHidden = false
-        var overlay = false
-        /// 摆成「正拖着这个会话（会话 ID）、落在这里」的样子。
-        var pinDrag: (session: String, target: AgentHistoryPinDrop)?
-        /// Code「新会话」的目录；nil = 照默认（项目 shop-api），`.some(nil)` = 不知道。
-        var directory: String?? = nil
         /// 本机 Code 侧栏顶上的控制台（假的，见 `UICatalog+Console`）；nil = 一个控制台都没有。
         var consoles: ConsoleCatalogFixture? = nil
         /// 右边显示这个控制台（`consoles` 里的 id）。
@@ -265,8 +143,6 @@ extension UICatalog {
     }
 
     enum ChatStage {
-        /// 这台主机上跑不了。
-        case unavailable
         /// 还没说话：看着一份记录。
         case offered
         /// 主会话派出了任务，其中一个等审批。
@@ -289,9 +165,7 @@ extension UICatalog {
 
     /// 接着选中的那份记录说一句，照着协议演到 `stage` 那一步。
     private static func prepareChat(_ code: CodeTabModel, _ stage: ChatStage, defaults: UserDefaults) async {
-        code.openTerminal = { _ in }
         code.chatHost = nil // 不碰真的执行程序。
-        guard stage != .unavailable else { return }
         let agentd = FakeAgentd()
         agentd.capabilities += [AgentdWire.queueCapability, AgentdWire.attachmentsCapability, AgentdWire.turnOptionsCapability]
         // 「断开」那一张：之后再连也连不上，不然标签页一出来就自己接上了。
@@ -406,45 +280,17 @@ extension UICatalog {
         if stage == .task, let running = chat.tasks.first { code.selectChat(running.id) }
     }
 
-    /// SSH 主机（prod-web-01）的 Code 窗口。
-    static func codeTabRender(_ stage: UICatalogStage, _ setup: CodeTabSetup) async throws -> UICatalogRender {
-        let s = try stage.session()
-        let server = s.host("prod-web-01")
-        s.defaults.set(setup.grouping.rawValue, forKey: DefaultsKey.agentHistoryGrouping)
-        let host = CodeWindowHost.server(server.id)
-        let window = TerminalWindowModel(role: .code(host))
-        let workspace = window.ssh
-        workspace.bindDefaultServer(id: server.id, title: server.name)
-        let codeID = workspace.openCodeTab(serverID: server.id, hostName: server.name,
-                                           directory: setup.directory ?? UICatalogCodeMode.shop)
-        guard let code = workspace.terminalTabs.pane(codeID)?.payload.codeTab else { throw CancellationError() }
-        var fixtures = setup.fixtures
-        fixtures.pinDefaults = s.defaults
-        await prepare(code, setup, fixtures: fixtures, home: UICatalogCodeMode.sshRoot)
-        await prepareChat(code, setup.chat, defaults: s.defaults)
-        let view = s.wrap(CodeWindowView(windowID: CodeWindowID(host: host), catalogModel: window))
-        return UICatalogRender(view, cleanup: {
-            AgentHistoryPinDragModel.catalogPreset = nil
-            window.dispose(registry: nil, windowID: nil)
-        })
-    }
-
-    /// 这台 Mac 的 Code 窗口。
+    /// bot 窗口。
     static func localCodeTabRender(_ stage: UICatalogStage, _ setup: CodeTabSetup) async throws -> UICatalogRender {
         let s = try stage.session()
-        s.defaults.set(setup.grouping.rawValue, forKey: DefaultsKey.agentHistoryGrouping)
         let files = MockSFTP()
-        let window = TerminalWindowModel(local: LocalShellWindowModel(fileProvider: { files }, startShell: { _ in }), role: .code(.local))
+        let window = TerminalWindowModel(local: LocalShellWindowModel(fileProvider: { files }, startShell: { _ in }), role: .bots)
         let model = window.local
         let consoles = try setup.consoles ?? ConsoleCatalogFixture(empty: true)
         CodeTabBots.catalog = consoles.bots
-        let codeID = model.openCodeTab(directory: UICatalogCodeMode.localShop)
-        guard let code = model.tabs.pane(codeID)?.payload.codeTab else { throw CancellationError() }
+        guard let code = window.openBots(), let codeID = window.botPaneID else { throw CancellationError() }
         var fixtures = setup.fixtures
         fixtures.root = UICatalogCodeMode.localRoot
-        fixtures.pinDefaults = s.defaults
-        // 本机最近待过的目录换成假的（真的那份是这台 Mac 上的路径）。
-        code.recentDirectories = { [UICatalogCodeMode.localHome + "/notes", UICatalogCodeMode.localHome + "/Downloads"] }
         await prepare(code, setup, fixtures: fixtures, home: UICatalogCodeMode.localHome)
         if let console = setup.showsConsole { code.selectBot(console) }
         await prepareChat(code, setup.chat, defaults: s.defaults)
@@ -466,9 +312,8 @@ extension UICatalog {
             }
             if let item { code.panel.catalogOpen(item, in: scope) }
         }
-        let view = s.wrap(CodeWindowView(windowID: CodeWindowID(host: .local), catalogModel: window))
+        let view = s.wrap(BotWindowView(windowID: BotWindowID(), catalogModel: window))
         return UICatalogRender(view, cleanup: {
-            AgentHistoryPinDragModel.catalogPreset = nil
             CodeTabBots.catalog = nil
             consoles.cleanup()
             window.dispose(registry: nil, windowID: nil)
@@ -481,28 +326,17 @@ extension UICatalog {
         fixtures.selects = setup.selects
         let history = await UICatalogCodeMode.model(fixtures)
         code.install(AgentHistoryConnection(history: history, home: home))
-        AgentHistoryPinDragModel.catalogPreset = setup.pinDrag.flatMap { drag in
-            history.files.first { $0.sessionID == drag.session }.map { (AgentHistoryPinKey($0), drag.target) }
-        }
         code.sidebarHidden = setup.sidebarHidden
-        code.sidebarOverlayShown = setup.overlay
     }
 }
 
 @MainActor
 enum UICatalogCodeMode {
     struct Setup {
-        var grouping: AgentHistoryGrouping = .project
         var tools: [AgentHistoryTool] = [.claude, .codex]
         var selects = true
-        var search: String?
-        var codexSearches = true
         /// 记录里的项目都在这个目录下（SSH 主机是 `/home/deploy`，本机是一个假的用户目录）。
         var root = UICatalogCodeMode.sshRoot
-        /// 置顶的会话（会话 ID，按这个顺序）。
-        var pinned: [String] = []
-        /// 置顶存在哪（画廊那一次的一次性设置）；nil = 这个列表不能置顶。
-        var pinDefaults: UserDefaults?
     }
 
     nonisolated static let sshRoot = "/home/deploy"
@@ -544,7 +378,7 @@ enum UICatalogCodeMode {
                     title: "排查 502", modifiedAt: ago(86_400 * 5), branch: "main"),
             Session(id: "x-cert", projectID: "2026-11-15", projectDirectory: infra, resumeDirectory: infra,
                     title: "证书续期脚本", modifiedAt: ago(86_400 * 8), branch: nil),
-        ], supportsSearch: setup.codexSearches)
+        ])
         // 侧栏底部的账号额度：Claude Code 经状态栏转接存下的 5 小时 / 每周。
         await claude.setStatusLine(AgentStatusLineSnapshot(rateLimits: AgentRateLimits(
             primary: .init(usedPercent: 16, windowMinutes: 300, resetsAt: Date().addingTimeInterval(3600 * 3)),
@@ -565,20 +399,6 @@ enum UICatalogCodeMode {
         await history.prepareStatusLines()
         for _ in 0..<100 where history.hasMore || history.isListing {
             try? await Task.sleep(for: .milliseconds(10))
-        }
-        if let defaults = setup.pinDefaults {
-            let pins = AgentHistoryPins(host: .local, defaults: defaults)
-            for id in setup.pinned {
-                if let file = history.files.first(where: { $0.sessionID == id }) { pins.pin(AgentHistoryPinKey(file)) }
-            }
-            history.pins = pins
-        }
-        if let query = setup.search {
-            history.searchText = query
-            history.submitSearch()
-            for _ in 0..<200 where history.search?.isRunning == true {
-                try? await Task.sleep(for: .milliseconds(10))
-            }
         }
         if setup.selects, let first = history.visibleFiles.first {
             history.select(first)
@@ -741,7 +561,7 @@ private struct OverviewSample: View {
         let history = await UICatalogCodeMode.model(.init())
         let marks = AgentOverviewMarks(host: .local, defaults: defaults, now: { Date().addingTimeInterval(-3600) })
         history.overviewMarks = marks
-        let code = CodeTabModel(hostName: "Mac", directory: nil)
+        let code = CodeTabModel()
         let host = AgentdHost(writers: AgentSessionWriters(), retryDelays: [], connect: { try agentd.connect() })
         code.chatHost = CodeTabChatHost(isAvailable: { true }, host: host, use: { _ in .free }, defaults: defaults)
         code.install(AgentHistoryConnection(history: history))
@@ -773,7 +593,7 @@ private struct ModelSample: View {
             return ["model": params["model"] ?? "claude-opus-5-6", "reasoningEffort": params["reasoningEffort"] ?? "high"]
         }
         let host = AgentdHost(writers: AgentSessionWriters(), retryDelays: [], connect: { try agentd.connect() })
-        let code = CodeTabModel(hostName: "Mac", directory: nil)
+        let code = CodeTabModel()
         code.chatHost = CodeTabChatHost(isAvailable: { true }, host: host, use: { _ in .free })
         await host.start()
         await host.loadModels(for: .claude)
@@ -916,7 +736,6 @@ private struct ToloHostSample: View {
 
     var body: some View {
         VStack(spacing: 9) {
-            DetailActionButton(title: "在 Code 中打开", systemImage: CodeTabButton.icon, shortcutHint: "⇧↵") {}
             DetailActionButton(title: "在 Tolo 中使用", systemImage: "server.rack") {}
             ForEach(Self.ids, id: \.self) { ToloHostControl(server: $0, name: "web-1", hosts: hosts) }
             Spacer(minLength: 0)
