@@ -146,6 +146,31 @@ final class ToloDaemonTests: XCTestCase {
         XCTAssertEqual(server.loads, 2, "只换一次")
     }
 
+    /// 守护程序单独被强制结束，网页还能用：窗口开着就再起一次；还在跑、用户停过的不动。
+    func testAKilledSupervisorIsStartedAgain() async throws {
+        let server = try FakeToloServer(page: "<script>window.toloPage = { release: async () => ({ ready: true }), save: async () => true }</script>")
+        defer { server.stop() }
+        var presence = ToloHost.Presence.running, connects = 0
+        let host = ToloHost(environment: .init(connect: { connects += 1; presence = .running; return .init(origin: server.origin, key: "\(connects)") }, presence: { presence }, leave: {},
+                                               stopBeforeQuit: {}, deliver: { _ in }, store: .nonPersistent(), checkInterval: .milliseconds(50)))
+        host.windowOpened()
+        host.page.setShown(true)
+        try await wait("加载") { host.phase == .ready && server.loads == 1 }
+        let before = connects, web = host.page.web
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertEqual(connects, before, "还在跑就不动")
+        presence = .absent
+        try await wait("再起一次") { connects == before + 1 }
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertEqual(connects, before + 1, "只起一次")
+        XCTAssertTrue(host.page.web === web, "网页不重新加载")
+        host.willStop()
+        presence = .absent
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertEqual(connects, before + 1, "用户停的不拉起来")
+        host.windowClosed()
+    }
+
     private func wait(_ what: String, seconds: Double = 10, until done: () -> Bool) async throws {
         let deadline = Date().addingTimeInterval(seconds)
         while !done() {

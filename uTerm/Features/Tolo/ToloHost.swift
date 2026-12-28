@@ -37,6 +37,7 @@ final class ToloHost: NSObject {
         var store: WKWebsiteDataStore
         var isInUse: @MainActor (NSWindow?) -> Bool = { NSApp.isActive && $0?.isKeyWindow == true }
         var refreshDelay: Duration = .seconds(30)
+        var checkInterval: Duration = .seconds(30)
         /// 有 SSH 主机接着。
         var isNeededElsewhere: @MainActor () -> Bool = { false }
         var windowOpened: @MainActor () -> Void = {}
@@ -69,6 +70,7 @@ final class ToloHost: NSObject {
     @ObservationIgnored private var version: String?
     @ObservationIgnored private var pageVersion: String?
     @ObservationIgnored private var refreshing: Task<Void, Never>?
+    @ObservationIgnored private var checking: Task<Void, Never>?
     /// 五分钟里起了这么多次还不行就不接着起，等用户点。
     nonisolated static let startLimit = 4
 
@@ -92,11 +94,22 @@ final class ToloHost: NSObject {
         if phase == .stopped { phase = .opening }
         if page.web != nil { retry() }
         environment.windowOpened()
+        checking?.cancel()
+        checking = Task { [weak self, interval = environment.checkInterval] in
+            while (try? await Task.sleep(for: interval)) != nil { await self?.checkSupervisor() }
+        }
+    }
+
+    /// `uterm-tolo` 单独被强制结束时，后端还在，网页察觉不到，但没有人再管它们的起停。再起一次，它会先收走留下的。
+    private func checkSupervisor() async {
+        guard phase == .ready, await environment.presence() != .running, phase == .ready else { return }
+        _ = try? await login.signIn()
     }
 
     /// 没做完的照做，做完了照样通知；闲下来后台自己退出。
     func windowClosed() {
         isWindowOpen = false
+        checking?.cancel()
         leaveIfUnused()
     }
 
