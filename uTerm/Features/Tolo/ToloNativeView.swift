@@ -211,7 +211,9 @@ extension ToloNativeView: @preconcurrency EXHostViewControllerDelegate {
 
     private func begin(_ start: Start) {
         isStarted = true
-        let options = ["origin": start.origin.absoluteString, "locale": start.locale, "appearance": appearanceName]
+        // `hosts`：能把 SSH 主机接进来；`terminal`：能替它开终端。
+        let params = ["app": "uTerm", "hosts": ToloSSHHosts.isOffered ? "on" : "", "terminal": "on"]
+        let options: [String: Any] = ["origin": start.origin.absoluteString, "locale": start.locale, "appearance": appearanceName, "params": params]
         remote?.start(options: (try? JSONSerialization.data(withJSONObject: options)) ?? Data())
         sendPending()
     }
@@ -233,6 +235,7 @@ extension ToloNativeView: @preconcurrency EXHostViewControllerDelegate {
         private weak var view: ToloNativeView?
         init(view: ToloNativeView) { self.view = view }
         func signIn(reply: @escaping @Sendable (String?) -> Void) { Task { @MainActor in reply(await view?.signIn()) } }
+        func call(_ name: String, data: Data, reply: @escaping @Sendable (Bool) -> Void) { Task { @MainActor in reply(ToloAppCall.perform(name, data)) } }
         func pressed(_ characters: String, modifiers: UInt, keyCode: UInt16) {
             Task { @MainActor in view?.pressed(characters, .init(rawValue: modifiers), keyCode) }
         }

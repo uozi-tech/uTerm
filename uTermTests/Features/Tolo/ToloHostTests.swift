@@ -83,6 +83,19 @@ final class ToloHostTests: XCTestCase {
         XCTAssertEqual(left, 1)
     }
 
+    /// 界面只能点名做哪一件；它给的字不会变成命令。
+    func testTheInterfaceCannotChooseTheCommand() {
+        XCTAssertEqual(ToloAppCall.command(for: "signIn:codex"), "codex login")
+        for bad in ["", "signIn", "signIn:codex; rm -rf /", "codex login", "update:codex && x"] { XCTAssertNil(ToloAppCall.command(for: bad), bad) }
+        var shells = 0
+        ToloAppCall.openShell = { shells += 1; return nil }
+        defer { ToloAppCall.openShell = nil }
+        for (name, data) in [("openTerminal", #"{"action":"rm -rf /"}"#), ("openTerminal", "null"), ("openLog", #"{"name":"../../x"}"#), ("runCommand", #"{"command":"ls"}"#)] {
+            XCTAssertFalse(ToloAppCall.perform(name, Data(data.utf8)), name)
+        }
+        XCTAssertEqual(shells, 0)
+    }
+
     private func wait(_ what: String, seconds: Double = 10, until done: () -> Bool) async throws {
         let deadline = Date().addingTimeInterval(seconds)
         while !done() {

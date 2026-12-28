@@ -374,6 +374,9 @@ struct uTermApp: App {
             open(value: windowID)
         }
         ToloSSHHosts.container = modelContainer
+        ToloAppCall.openWelcome = { open(id: "welcome") }
+        ToloAppCall.openSettings = { open(id: SettingsWindow.id) }
+        ToloAppCall.openShell = { open.newLocalShell() }
         ToloHost.openWindow = {
             UTermLifecycleDelegate.revealForNewWindow()
             open(value: ToloWindowID())

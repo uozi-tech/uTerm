@@ -1,6 +1,7 @@
 import Foundation
 
-/// 在本机的 Tolo 后端登记、撤销一台电脑。用的是它给网页的那套接口，登录同 `ToloLogin`，但不碰网页的登录状态。
+/// 在本机的 Tolo 后端登记、撤销一台电脑。用的是它给界面的那套接口，登录同 `ToloLogin`，但不碰界面的登录状态；
+/// 登记只认本机密钥，登录了也不行：界面里不能替这台 Mac 加电脑。
 @MainActor
 struct ToloServerClient {
     /// 接上后端，没在跑就拉起来。
@@ -15,9 +16,9 @@ struct ToloServerClient {
     func register(name: String) async throws -> Registration {
         struct Ticket: Decodable { let command: String }
         struct Claim: Decodable { let runtimeId: String }
-        let session = try await signIn()
+        let server = try await connect(), session = Session(origin: server.origin)
         defer { session.end() }
-        let ticket: Ticket = try await session.send("POST", "/api/connector/install-ticket", ["platform": "darwin-arm64"])
+        let ticket: Ticket = try await session.send("POST", "/api/connector/install-ticket", ["platform": "darwin-arm64"], key: server.key)
         guard let match = ticket.command.firstMatch(of: /Tolo-Setup ([0-9a-f]{64})/) else { throw URLError(.cannotParseResponse) }
         let setup = String(match.1), client = Self.secret(), device = Self.secret()
         // 名字最多 80 字节。

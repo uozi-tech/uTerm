@@ -48,18 +48,18 @@ final class Interface: NSObject {
         try? FileManager.default.createDirectory(at: data, withIntermediateDirectories: true)
         all["resources"] = resources.appending(path: "tolo").path
         all["data"] = data.path
-        all["params"] = ["origin": all["origin"]]
+        all["params"] = (all["params"] as? [String: Any] ?? [:]).merging(["origin": all["origin"] ?? ""]) { $1 }
         guard let text = try? JSONSerialization.data(withJSONObject: all) else { return }
         var view: UnsafeMutableRawPointer?
-        ui = toloui_open(String(decoding: text, as: UTF8.self), { context, id, name, _ in
+        ui = toloui_open(String(decoding: text, as: UTF8.self), { context, id, name, data in
             // 在界面自己的线程上来的。
             guard let context, let name else { return }
-            let interface = Unmanaged<Interface>.fromOpaque(context).takeUnretainedValue(), asked = String(cString: name)
-            Task { @MainActor in interface.asked(id, asked) }
+            let interface = Unmanaged<Interface>.fromOpaque(context).takeUnretainedValue(), asked = String(cString: name), data = data.map { String(cString: $0) } ?? "null"
+            Task { @MainActor in interface.asked(id, asked, data) }
         }, Unmanaged.passRetained(self).toOpaque(), &view) // 界面一直在，直到进程结束；uTerm 先走了也不能放掉。
         guard ui != nil, let view else {
             FileHandle.standardError.write(Data("ToloUI: 界面没有起来\n".utf8))
-            exit(1) // uTerm 看到扩展退出，会重试或改用网页。
+            exit(1) // uTerm 看到扩展退出，会重试，再不行就说明。
         }
         let shown = Unmanaged<NSView>.fromOpaque(view).takeUnretainedValue()
         shown.frame = container.bounds
@@ -74,18 +74,19 @@ final class Interface: NSObject {
         }
     }
 
-    private func asked(_ id: UInt64, _ name: String) {
+    private func asked(_ id: UInt64, _ name: String, _ data: String) {
         if name == "saved" {
             answer(id, nil)
             saving.forEach { $0() }
             saving = []
             return
         }
-        guard name == "signIn", let owner = owner?.remoteObjectProxyWithErrorHandler({ _ in Task { @MainActor in self.answer(id, nil) } }) as? ToloUIOwner else { return answer(id, nil) }
-        owner.signIn { cookie in Task { @MainActor in self.answer(id, cookie) } }
+        guard let owner = owner?.remoteObjectProxyWithErrorHandler({ _ in Task { @MainActor in self.answer(id, nil) } }) as? ToloUIOwner else { return answer(id, nil) }
+        if name == "signIn" { return owner.signIn { cookie in Task { @MainActor in self.answer(id, cookie) } } }
+        owner.call(name, data: Data(data.utf8)) { done in Task { @MainActor in self.answer(id, done) } }
     }
 
-    private func answer(_ id: UInt64, _ value: String?) {
+    private func answer(_ id: UInt64, _ value: Any?) {
         guard let ui else { return }
         let text = value.flatMap { try? JSONSerialization.data(withJSONObject: $0, options: .fragmentsAllowed) }.map { String(decoding: $0, as: UTF8.self) }
         toloui_answer(ui, id, text)

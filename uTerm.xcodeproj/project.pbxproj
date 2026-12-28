@@ -360,6 +360,7 @@
 				Features/Tolo/SSH/ToloServerClient.swift,
 				Features/Tolo/SSH/ToloHostControl.swift,
 				Features/Tolo/OldSessionNotice.swift,
+				Features/Tolo/ToloAppCalls.swift,
 				Features/Tolo/ToloAttentionFeed.swift,
 				Features/Tolo/ToloDaemon.swift,
 				Features/Tolo/ToloDaemonGroup.swift,

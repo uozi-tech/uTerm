@@ -3,7 +3,7 @@ import Network
 
 /// 一问一答的本机 HTTP，给假后端用。
 nonisolated final class TinyHTTPServer: @unchecked Sendable {
-    struct Request { var method, path: String; var body: Data }
+    struct Request { var method, path: String; var body: Data; var authorization = "" }
     let origin: URL
     private let listener: NWListener
 
@@ -40,7 +40,8 @@ nonisolated final class TinyHTTPServer: @unchecked Sendable {
             let body = all[end.upperBound...]
             guard body.count >= length || isComplete || error != nil else { return read(connection, all, done: done) }
             let words = (head.first ?? "").split(separator: " ").map(String.init)
-            if words.count > 1 { done(Request(method: words[0], path: words[1], body: Data(body))) }
+            let authorization = head.first { $0.lowercased().hasPrefix("authorization:") }.map { $0.dropFirst(14).trimmingCharacters(in: .whitespaces) } ?? ""
+            if words.count > 1 { done(Request(method: words[0], path: words[1], body: Data(body), authorization: authorization)) }
         }
     }
 }
@@ -85,6 +86,8 @@ nonisolated final class FakeToloAPI: @unchecked Sendable {
                 switch (request.method, request.path.split(separator: "?").first.map(String.init) ?? "") {
                 case ("POST", "/api/auth/local/ticket"): return ("200 OK", #"{"ticket":"t"}"#)
                 case ("GET", "/api/auth/local"): return ("200 OK\r\nSet-Cookie: tolo_session=x; Path=/", "")
+                // 只认本机密钥，登录了也不给。
+                case ("POST", "/api/connector/install-ticket") where !request.authorization.hasPrefix("Bearer "): return ("403 Forbidden", "{}")
                 case ("POST", "/api/connector/install-ticket"): return ("200 OK", #"{"command":"curl -H 'Authorization: Tolo-Setup \#(Self.setup)' x"}"#)
                 case ("POST", "/api/connect/claim"):
                     state.computers.append("pc1")
