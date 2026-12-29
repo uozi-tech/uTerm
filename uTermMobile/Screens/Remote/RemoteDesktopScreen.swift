@@ -75,7 +75,7 @@ struct RemoteDesktopScreen: View {
     /// 画面那一格（全局坐标）与窗口底边：键盘条、软键盘弹起时画面按它们算出的高度适配（`RemoteDesktopKeyboardLift`）。
     @State private var canvasSlot = CGRect.zero
     /// 浮着的键盘条上沿（全局坐标），没开着时为 nil。
-    @State private var keyBarTop: CGFloat?
+    @State private var keyBarFrame: CGRect?
     @State private var windowBottom: CGFloat = 0
     @State private var refitTask: Task<Void, Never>?
     @AppStorage(DefaultsKey.remoteDesktopWindowTextScale) private var windowTextScale = RemoteDesktopWindowFit.defaultTextScale
@@ -233,8 +233,8 @@ struct RemoteDesktopScreen: View {
                                         onIdle: { keyBarShown = false }) {
                         session.send($0)
                     }
-                    .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: { keyBarTop = $0 }
-                    .onDisappear { keyBarTop = nil }
+                    .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { keyBarFrame = $0 }
+                    .onDisappear { keyBarFrame = nil }
                     .frame(maxWidth: Self.keyBarMaxWidth)
                     .padding(.horizontal, 8)
                     .padding(.bottom, 6)
@@ -474,7 +474,7 @@ struct RemoteDesktopScreen: View {
 
     /// 键盘条盖住画面底边多高（含它和画面之间留的缝）。
     private var keyBarCover: CGFloat {
-        guard keyBarShown, let keyBarTop, canvasSlot.height > 0 else { return 0 }
+        guard keyBarShown, let keyBarTop = keyBarFrame?.minY, canvasSlot.height > 0 else { return 0 }
         return min(canvasSlot.height, max(0, canvasSlot.maxY - keyBarTop + 6))
     }
 
@@ -502,12 +502,14 @@ struct RemoteDesktopScreen: View {
             // 像呼吸灯（2026-11-27 Duo）。
             tools: tools, menu: hasMoreActions ? { AnyView(moreActions) } : nil,
             cutouts: topInsets.cutouts,
+            // 弹着键盘时底边是键盘条，不是屏幕圆角：不用再让，高度留给那一列图标。
+            insets: (top: barInsets.top, bottom: keyBarCover > 0 ? keyBarCover : barInsets.top),
+            spare: keyBarCover > 0 ? keyBarFrame.map {
+                .beside(keyBar: $0, slot: canvasSlot, cover: keyBarCover, insets: topInsets)
+            } ?? .init() : .init(),
             toolsShown: $toolsShown, onFrame: { controlsFrame = $0 },
             onHold: quickItems.isEmpty ? nil : { handleHold($0, at: $1) },
             perform: { session?.perform($0) }, toggleKeyboard: toggleKeyBar)
-            .padding(.top, barInsets.top)
-            // 弹着键盘时底边是键盘条，不是屏幕圆角：不用再让，高度留给那一列图标。
-            .padding(.bottom, keyBarCover > 0 ? keyBarCover : barInsets.top)
     }
 
     // MARK: - 快捷面板
@@ -1366,6 +1368,8 @@ struct RemoteDesktopNoticeCard<Buttons: View>: View {
 /// 画布不使用这些边距。只看一个窗口时窗口要让多少另算（`RemoteDesktopWindowRoom`），灵动岛活动同样不会触发 Mac 窗口重调。
 nonisolated struct RemoteDesktopTopInsets: Equatable, Sendable {
     var bar: EdgeInsets
+    /// 只避开屏幕圆角、不避开顶边正中的灵动岛时的顶边距。
+    var corner: CGFloat = cornerClearanceTop
     /// 摄像头开孔（全局坐标）。
     var cutouts: [CGRect] = []
 
@@ -1471,7 +1475,7 @@ nonisolated struct RemoteDesktopTopInsets: Equatable, Sendable {
                              leading: max(safe.left, leadingClearance),
                              bottom: 0,
                              trailing: max(safe.right, trailingClearance))
-        return RemoteDesktopTopInsets(bar: bar)
+        return RemoteDesktopTopInsets(bar: bar, corner: topClearance)
     }
 }
 

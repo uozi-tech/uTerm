@@ -2,6 +2,11 @@
 
 每个发布版本面向用户的改动。macOS 版是 `uTerm`，iOS / iPadOS 版是 `uTermMobile`，两者版本号前两段一致、各自递增 patch。
 
+## 未发布（uTermMobile）
+
+改进
+- 远程桌面弹出键盘时，展开的功能图标会用上状态栏那一块，尽量全部露出来；实在放不下时滚动，不再露出半个图标。iPhone Duo 外屏上不再往画面中间偏。
+
 ## uTerm 3.3.0 (build 2463) - 2026-12-29
 
 手机和 Mac 都请更新到 3.3：Code、bot 和远程桌面有几项要两端都是这一版才能用。iPhone、iPad 版审核通过后会在 App Store 提供。

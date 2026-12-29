@@ -32,6 +32,10 @@ struct RemoteDesktopFloatingControls: View {
     /// 屏幕上的摄像头开孔（全局坐标）。只躲开它们本身，不按整条侧边安全区让：Duo 外屏那一条 84pt 宽，
     /// 摄像头只占顶上一小块，照安全区让的话一展开整列就往里跳（2026-12-26 user）。
     var cutouts: [CGRect] = []
+    /// 平时上下各让出多少（屏幕圆角、灵动岛、键盘条）。
+    var insets: (top: CGFloat, bottom: CGFloat) = (0, 0)
+    /// 弹着键盘、放不下整列时还能多用的地方。
+    var spare = Spare()
     @Binding var toolsShown: Bool
     /// 胶囊此刻的框（全局坐标），给性能读数让位用。
     var onFrame: (CGRect) -> Void = { _ in }
@@ -58,6 +62,7 @@ struct RemoteDesktopFloatingControls: View {
 
     init(actions: [RemoteDesktopExternalAction] = [], keyboardShown: Bool, showsKeyboard: Bool = true, open: Bool = false,
          tools: [Tool] = [], menu: (() -> AnyView)? = nil, cutouts: [CGRect] = [],
+         insets: (top: CGFloat, bottom: CGFloat) = (0, 0), spare: Spare = Spare(),
          toolsShown: Binding<Bool> = .constant(false), onFrame: @escaping (CGRect) -> Void = { _ in },
          onHold: ((RemoteDesktopHoldGesture.Phase, CGPoint) -> Void)? = nil,
          perform: @escaping (RemoteDesktopExternalAction) -> Void = { _ in }, toggleKeyboard: @escaping () -> Void) {
@@ -69,6 +74,8 @@ struct RemoteDesktopFloatingControls: View {
         self.tools = tools
         self.menu = menu
         self.cutouts = cutouts
+        self.insets = insets
+        self.spare = spare
         _toolsShown = toolsShown
         self.onFrame = onFrame
         self.onHold = onHold
@@ -77,7 +84,8 @@ struct RemoteDesktopFloatingControls: View {
 
     var body: some View {
         GeometryReader { geometry in
-            let size = geometry.size
+            // 下面都按去掉上下边距的这一块算，画的时候再挪回去；视图本身铺满，多用的地方也点得到。
+            let size = CGSize(width: geometry.size.width, height: max(0, geometry.size.height - insets.top - insets.bottom))
             ZStack {
                 if open {
                     // 点面板外面收起；这一下不落到目标上。
@@ -86,13 +94,13 @@ struct RemoteDesktopFloatingControls: View {
                         .onTapGesture { setOpen(false) }
                         .accessibilityHidden(true)
                     panel(in: size)
-                        .position(x: size.width / 2, y: size.height / 2)
+                        .position(x: size.width / 2, y: insets.top + size.height / 2)
                         .transition(reduceMotion ? .opacity : .scale(scale: 0.85).combined(with: .opacity))
                 } else {
                     let origin = geometry.frame(in: .global).origin
-                    let placement = placement(in: size, cutouts: cutouts.map { $0.offsetBy(dx: -origin.x, dy: -origin.y) })
+                    let placement = placement(in: size, cutouts: cutouts.map { $0.offsetBy(dx: -origin.x, dy: -origin.y - insets.top) })
                     capsule(placement)
-                        .position(x: placement.frame.midX, y: placement.frame.midY)
+                        .position(x: placement.frame.midX, y: insets.top + placement.frame.midY)
                         // 展开着不拖：那一列高，从哪一格起手都像要点它。
                         .gesture(toolsShown ? nil : drag(in: size))
                         .gesture(RemoteDesktopHoldGesture(isEnabled: onHold != nil && !toolsShown) { phase, point in
@@ -137,12 +145,37 @@ struct RemoteDesktopFloatingControls: View {
     struct Placement: Equatable {
         var frame: CGRect
         var rowHeight: CGFloat
-        /// 收到最紧仍放不下：上半截滚动，最下面几个固定。
+        /// 收到最紧仍放不下：上半截滚动，最下面几个固定。高度是整数格，不露半个图标。
         var scrolls = false
     }
 
+    /// 弹着键盘时，去掉边距的那一块以外还能用多少。状态栏这时藏着，它那一条空着：普通 iPhone 在灵动岛两旁，Duo 外屏是
+    /// 摄像头那一侧、键盘条没有铺到的一整条（2026-12-29 user：「应该用上状态栏的区域」）。
+    struct Spare: Equatable {
+        /// 贴着边时往上能多用多少（到屏幕圆角为止）。
+        var top: CGFloat = 0
+        /// 已经往里让、不在圆角下面时往上能多用多少。
+        var innerTop: CGFloat = 0
+        /// 键盘条没铺到的那一侧，往下能多用多少（和键盘条底边对齐）；0 = 铺到了。
+        var left: CGFloat = 0
+        var right: CGFloat = 0
+
+        /// - Parameters:
+        ///   - keyBar: 键盘条的框，和 `slot`（画面那一格）都是全局坐标。
+        ///   - cover: 键盘条盖住画面底边多高，浮动控件的底边就在它上面。
+        static func beside(keyBar: CGRect, slot: CGRect, cover: CGFloat, insets: RemoteDesktopTopInsets) -> Spare {
+            let margin = RemoteDesktopHUDPosition.margin, needed = 2 * margin + RemoteDesktopFloatingControls.buttonSize
+            let below = max(0, keyBar.maxY - (slot.maxY - cover))
+            return Spare(top: max(0, insets.bar.top - insets.corner), innerTop: max(0, insets.bar.top),
+                         left: keyBar.minX - slot.minX >= needed ? below : 0,
+                         right: slot.maxX - keyBar.maxX >= needed ? below : 0)
+        }
+    }
+
     /// 高度不够时图标最多收到多矮。
-    static let minRowHeight: CGFloat = 36
+    static let minRowHeight: CGFloat = 33
+    /// 反正要滚动时每格至少这么高。
+    static let scrollRowHeight: CGFloat = 36
 
     /// 开孔四周留的空。
     private static let cutoutGap: CGFloat = 4
@@ -150,7 +183,9 @@ struct RemoteDesktopFloatingControls: View {
     /// 收着压住开孔就上下挪开。展开时底边和收着时对齐，上面放不下往下挪；整块高度都不够（横握又弹着键盘）先把图标排紧，
     /// 再不够才滚动。那一列会碰到开孔时先贴着边上下挪、排紧（Duo 外屏，摄像头在角上）；开孔上下都放不下整列（普通 iPhone 横握，
     /// 灵动岛在侧边正中）才往里让，收着时也停在同一条竖线上：展开、收起横向不动。
-    static func placement(collapsed: CGRect, count: Int, expanded: Bool = true, in size: CGSize, cutouts: [CGRect]) -> Placement {
+    /// 这样还要滚动或往里让时，弹着键盘的再用上 `spare`（见 `squeezed`）。
+    static func placement(collapsed: CGRect, count: Int, expanded: Bool = true, in size: CGSize, cutouts: [CGRect],
+                          spare: Spare = Spare()) -> Placement {
         let margin = RemoteDesktopHUDPosition.margin
         let cutouts = cutouts.map { $0.insetBy(dx: -cutoutGap, dy: -cutoutGap) }
         var collapsed = collapsed
@@ -177,11 +212,50 @@ struct RemoteDesktopFloatingControls: View {
         for hole in cutouts where hole.intersects(column) {
             column.origin.x = column.midX >= size.width / 2 ? hole.minX - buttonSize : hole.maxX
         }
+        var placed = Placement(frame: column, rowHeight: rowHeight, scrolls: full > room + 0.5)
+        if placed.scrolls || (column.minX != collapsed.minX && spare != Spare()) {
+            placed = squeezed(column, edge: collapsed.minX, count: count, in: size, cutouts: cutouts, spare: spare)
+            // 收起键往下挪了，收着时的「…」也停在那里，手不用跟着找。停在上半截的不动。
+            if spare != Spare(), collapsed.midY > size.height / 2 { collapsed.origin.y = placed.frame.maxY - collapsed.height }
+        }
         guard expanded else {
-            collapsed.origin.x = column.minX
+            collapsed.origin.x = placed.frame.minX
             return Placement(frame: collapsed, rowHeight: buttonSize)
         }
-        return Placement(frame: column, rowHeight: rowHeight, scrolls: full > room + 0.5)
+        return placed
+    }
+
+    /// 平时那一块放不下整列时怎么放：先贴着边，再往里让（避开开孔），哪边放得下整列就放哪边；都放不下就滚动，取露出图标多的。
+    private static func squeezed(_ column: CGRect, edge: CGFloat, count: Int, in size: CGSize, cutouts: [CGRect],
+                                 spare: Spare) -> Placement {
+        let margin = RemoteDesktopHUDPosition.margin, icons = CGFloat(max(1, count))
+        let below = edge + buttonSize / 2 >= size.width / 2 ? spare.right : spare.left
+        // 贴着边：开孔把这一条切成几截，用最长的一截。
+        let blocking = cutouts.filter { $0.minX < edge + buttonSize && $0.maxX > edge }.sorted { $0.minY < $1.minY }
+        var top = margin - spare.top, longest: ClosedRange<CGFloat> = top...top
+        let bottom = below > 0 ? size.height + below : size.height - margin
+        for (low, high) in blocking.map({ ($0.minY, $0.maxY) }) + [(bottom, bottom)] {
+            let end = min(low, bottom)
+            if end - top > longest.upperBound - longest.lowerBound { longest = top...end }
+            top = max(top, high)
+        }
+        var places = [(x: edge, room: longest)]
+        if column.minX != edge {
+            places.append((column.minX, (margin - spare.innerTop)...max(margin - spare.innerTop, size.height - margin)))
+        }
+        func place(_ x: CGFloat, _ room: ClosedRange<CGFloat>, rows: Int, scrolls: Bool) -> Placement {
+            let row = min(buttonSize, (room.upperBound - room.lowerBound) / CGFloat(rows)), height = row * CGFloat(rows)
+            let y = max(room.lowerBound, min(column.maxY, room.upperBound) - height)
+            return Placement(frame: CGRect(x: x, y: y, width: buttonSize, height: height), rowHeight: row, scrolls: scrolls)
+        }
+        func length(_ room: ClosedRange<CGFloat>) -> CGFloat { room.upperBound - room.lowerBound }
+        if let whole = places.first(where: { length($0.room) >= minRowHeight * icons }) {
+            return place(whole.x, whole.room, rows: max(1, count), scrolls: false)
+        }
+        func rows(_ room: ClosedRange<CGFloat>) -> Int { max(1, Int(length(room) / scrollRowHeight)) }
+        var best = places[0]
+        for other in places.dropFirst() where rows(other.room) > rows(best.room) { best = other }
+        return place(best.x, best.room, rows: rows(best.room), scrolls: true)
     }
 
     /// 不离开边、整列放进开孔上面或下面那一截（图标可以排紧，不滚动），取挪得少的；都放不下是 nil。
@@ -206,7 +280,8 @@ struct RemoteDesktopFloatingControls: View {
                                width: capsuleSize.width, height: capsuleSize.height)
         // 拖着的时候跟手，不躲。
         guard dragged == nil else { return Placement(frame: collapsed, rowHeight: Self.buttonSize) }
-        return Self.placement(collapsed: collapsed, count: slots(expanded: true).count, expanded: toolsShown, in: size, cutouts: cutouts)
+        return Self.placement(collapsed: collapsed, count: slots(expanded: true).count, expanded: toolsShown, in: size, cutouts: cutouts,
+                              spare: spare)
     }
 
     private func capsule(_ placement: Placement) -> some View {
@@ -218,8 +293,11 @@ struct RemoteDesktopFloatingControls: View {
             if placement.scrolls {
                 ScrollView(.vertical) {
                     VStack(spacing: 0) { ForEach(slots.dropLast(pinned.count), id: \.self) { slotButton($0) } }
+                        .scrollTargetLayout()
                 }
-                .scrollIndicators(.hidden)
+                // 停在整格上；上面还有的，展开时闪一下滚动条告诉人。
+                .scrollTargetBehavior(.viewAligned)
+                .scrollIndicatorsFlash(onAppear: true)
                 .scrollBounceBehavior(.basedOnSize)
                 .defaultScrollAnchor(.bottom)
             }
@@ -293,13 +371,13 @@ struct RemoteDesktopFloatingControls: View {
         DragGesture(minimumDistance: 6, coordinateSpace: .named(Self.space))
             .onChanged { value in
                 guard !holding else { return }
-                dragged = value.location
+                dragged = CGPoint(x: value.location.x, y: value.location.y - insets.top)
                 wake()
             }
             .onEnded { value in
                 guard !holding, dragged != nil else { return }
                 withAnimation(reduceMotion ? nil : .spring(duration: 0.3)) {
-                    savedPosition = Self.settled(value.predictedEndLocation, control: capsuleSize, in: size)
+                    savedPosition = Self.settled(CGPoint(x: value.predictedEndLocation.x, y: value.predictedEndLocation.y - insets.top), control: capsuleSize, in: size)
                     dragged = nil
                 }
                 wake()

@@ -98,6 +98,135 @@ final class RemoteDesktopTouchTargetTests: XCTestCase {
         }
     }
 
+    /// 弹着键盘、平时那一块放不下整列（2026-12-29 user：「应该用上状态栏的区域」）。Duo 外屏竖握实机：键盘条右边到屏幕边
+    /// 空着一整条，整列贴着边从摄像头下面一直排到键盘条底边，八个图标都露出来。
+    func testTheColumnUsesTheStatusBarStripAboveTheKeyboard() {
+        let slot = CGRect(x: 0, y: 0, width: 466, height: 354), cover: CGFloat = 60, top: CGFloat = 16
+        let insets = RemoteDesktopTopInsets(bar: EdgeInsets(top: top, leading: 24, bottom: 0, trailing: 84), corner: top)
+        let spare = RemoteDesktopFloatingControls.Spare.beside(keyBar: CGRect(x: 8, y: 300, width: 366, height: 48), slot: slot,
+                                                               cover: cover, insets: insets)
+        XCTAssertEqual(spare, .init(top: 0, innerTop: 16, left: 0, right: 54))
+        let area = CGSize(width: 466, height: slot.height - top - cover), control = CGSize(width: 44, height: 88)
+        let camera = CGRect(x: 399.7, y: 29.3 - top, width: 37, height: 37)
+        for x in [0.0, 1.0] {
+            for y in stride(from: 0.0, through: 1.0, by: 0.1) {
+                let collapsed = CGRect(origin: RemoteDesktopHUDPosition(x: x, y: y).origin(hud: control, container: area), size: control)
+                let place = { RemoteDesktopFloatingControls.placement(collapsed: collapsed, count: 8, expanded: $0, in: area,
+                                                                      cutouts: [camera], spare: spare) }
+                let opened = place(true), closed = place(false), label = "\(x) \(y)"
+                XCTAssertFalse(opened.scrolls, label)
+                XCTAssertEqual(opened.frame.minX, collapsed.minX, "贴着边：\(label)")
+                XCTAssertEqual(closed.frame.minX, collapsed.minX, label)
+                XCTAssertEqual(opened.frame.height, opened.rowHeight * 8, accuracy: 0.01)
+                XCTAssertGreaterThanOrEqual(opened.rowHeight, RemoteDesktopFloatingControls.minRowHeight)
+                XCTAssertFalse(opened.frame.intersects(camera), label)
+                XCTAssertFalse(closed.frame.intersects(camera), label)
+                XCTAssertGreaterThanOrEqual(opened.frame.minY + top, top, "不进屏幕圆角：\(label)")
+                XCTAssertLessThanOrEqual(opened.frame.maxY + top, x == 0 ? 294 : 348.01, "不压键盘条、键盘：\(label)")
+                if x == 1, y > 0.6 { XCTAssertEqual(closed.frame.maxY, opened.frame.maxY, accuracy: 0.01, "「…」和收起键在同一处") }
+            }
+        }
+    }
+
+    #if targetEnvironment(simulator)
+    @Observable final class TapModel {
+        var shown = true
+        var tapped: [String] = []
+        var frame = CGRect.zero
+    }
+
+    private struct TapHost: View {
+        @Bindable var model: TapModel
+        var body: some View {
+            RemoteDesktopFloatingControls(
+                keyboardShown: true,
+                tools: (0..<6).map { index in .init(id: "\(index)", symbol: "circle", title: "关闭") { model.tapped.append("\(index)") } },
+                cutouts: [], insets: (top: 60, bottom: 60), spare: .init(top: 40, innerTop: 60, left: 0, right: 54),
+                toolsShown: $model.shown, onFrame: { model.frame = $0 }, toggleKeyboard: { model.tapped.append("keyboard") })
+                .frame(width: 402, height: 330)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                .ignoresSafeArea()
+        }
+    }
+
+    /// 伸出平时那一块的图标也点得到：Duo 外屏竖握弹着键盘的尺寸，从上到下逐个位置问系统
+    /// 那里是哪个控件，再触发它（合成触摸点不到 SwiftUI 的 Button，见 `LaunchTabRestoreTests`）。
+    func testEveryIconInTheStatusBarStripCanBeTapped() async throws {
+        let suite = "assist-tap-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        // SwiftUI 只在有人要辅助功能信息时才建那棵树；和 UI 测试一样打开自动化开关（KIF 的做法），用完还原。
+        let library = try XCTUnwrap(dlopen("/usr/lib/libAccessibility.dylib", RTLD_NOW))
+        let setAutomation = unsafeBitCast(try XCTUnwrap(dlsym(library, "_AXSSetAutomationEnabled")), to: (@convention(c) (Int32) -> Void).self)
+        let automation = unsafeBitCast(try XCTUnwrap(dlsym(library, "_AXSAutomationEnabled")), to: (@convention(c) () -> Int32).self)()
+        setAutomation(1)
+        defer { setAutomation(automation) }
+        let model = TapModel()
+        let (window, _) = MobileProbeWindow.make(size: CGSize(width: 402, height: 700), placement: .visibleOnScreen,
+                                                 rootView: TapHost(model: model).defaultAppStorage(defaults))
+        defer { MobileProbeWindow.close(window) }
+        try await Task.sleep(for: .milliseconds(500))
+        let frame = model.frame, row = frame.height / 8
+        XCTAssertLessThan(frame.minY, 60, "用上了上面那一条")
+        XCTAssertGreaterThan(frame.maxY, 270, "用上了键盘条旁边那一截")
+        for index in 0..<8 {
+            let point = CGPoint(x: frame.midX, y: frame.minY + row * (CGFloat(index) + 0.5))
+            let element = try XCTUnwrap(window.accessibilityHitTest(point, event: nil) as? NSObject, "第 \(index) 格没有控件")
+            XCTAssertTrue(element.accessibilityActivate(), "第 \(index) 格：\(element)")
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        XCTAssertEqual(model.tapped, ["0", "1", "2", "3", "4", "5", "keyboard"])
+        XCTAssertFalse(model.shown, "最下面一格是收起")
+    }
+    #endif
+
+    /// 键盘条铺满时这一侧没有空，不往下；普通 iPhone 竖握只让开圆角，灵动岛两旁能用。
+    func testSpareRoomBesideTheKeyBar() {
+        let slot = CGRect(x: 0, y: 0, width: 402, height: 530)
+        let insets = RemoteDesktopTopInsets(bar: EdgeInsets(top: 62, leading: 26, bottom: 0, trailing: 26), corner: 18)
+        XCTAssertEqual(RemoteDesktopFloatingControls.Spare.beside(keyBar: CGRect(x: 8, y: 476, width: 386, height: 48), slot: slot,
+                                                                  cover: 60, insets: insets),
+                       .init(top: 44, innerTop: 62, left: 0, right: 0))
+        // 灵动岛两旁：图标更多、键盘更高时那一列往上伸到圆角为止，碰不到岛。
+        let area = CGSize(width: 402, height: 250), island = CGRect(x: 142, y: -62, width: 118, height: 62)
+        let tall = RemoteDesktopFloatingControls.placement(collapsed: CGRect(x: 352, y: 150, width: 44, height: 88), count: 8, in: area,
+                                                           cutouts: [island], spare: .init(top: 44, innerTop: 62))
+        XCTAssertFalse(tall.scrolls)
+        XCTAssertEqual(tall.frame.minX, 352)
+        XCTAssertGreaterThanOrEqual(tall.frame.minY, 6 - 44)
+        XCTAssertLessThan(tall.frame.minY, 0, "用上了状态栏那一条")
+    }
+
+    /// 各种高度：键盘收着时和原来一样；放不下就滚动，露出来的总是整格；没有一处出界、压住摄像头或灵动岛。
+    func testShortAreasScrollByWholeRows() {
+        let cases: [(name: String, width: CGFloat, holes: [CGRect])] = [
+            ("iPhone 横握", 874, [CGRect(x: 826, y: 124, width: 48, height: 118)]),
+            ("Duo 外屏横握", 678, [CGRect(x: 29.3, y: 13.3, width: 37, height: 37)]),
+            ("Duo 内屏横握", 951, []), ("iPad 横握", 1158, []),
+        ]
+        for (name, width, holes) in cases {
+            for height in stride(from: CGFloat(120), through: 420, by: 10) {
+                for x in [0.0, 1.0] {
+                    for spare in [RemoteDesktopFloatingControls.Spare(), .init(top: 0, innerTop: 16, left: 54, right: 54)] {
+                        let size = CGSize(width: width, height: height), control = CGSize(width: 44, height: 88)
+                        let collapsed = CGRect(origin: RemoteDesktopHUDPosition(x: x, y: 0.9).origin(hud: control, container: size), size: control)
+                        let place = { RemoteDesktopFloatingControls.placement(collapsed: collapsed, count: 8, expanded: $0, in: size,
+                                                                              cutouts: holes, spare: spare) }
+                        let opened = place(true), closed = place(false), label = "\(name) \(height) \(x) \(spare)"
+                        let rows = opened.frame.height / opened.rowHeight
+                        XCTAssertEqual(rows, rows.rounded(), accuracy: 0.001, "露出半个图标：\(label)")
+                        XCTAssertEqual(opened.scrolls, rows.rounded() < 8, label)
+                        XCTAssertGreaterThanOrEqual(opened.rowHeight, RemoteDesktopFloatingControls.minRowHeight, label)
+                        XCTAssertEqual(opened.frame.minX, closed.frame.minX, label)
+                        XCTAssertFalse(holes.contains { $0.intersects(opened.frame) }, label)
+                        XCTAssertGreaterThanOrEqual(opened.frame.minY, -spare.innerTop, label)
+                        XCTAssertLessThanOrEqual(opened.frame.maxY, height + spare.left + 0.01, label)
+                    }
+                }
+            }
+        }
+    }
+
     /// 普通 iPhone 横握，系统报的灵动岛贴着屏幕边（2026-12-29 iPhone 18 Pro 模拟器读数）：不能当成状态栏丢掉，
     /// 不然展开的那一列正好压在岛上。
     func testTheIslandReportedAtTheScreenEdgeStillCounts() {
@@ -148,8 +277,8 @@ final class RemoteDesktopTouchTargetTests: XCTestCase {
             collapsed: CGRect(x: 6, y: 50, width: 44, height: 88), count: 8, in: short,
             cutouts: [CGRect(x: 11, y: 12, width: 37, height: 126)])
         XCTAssertTrue(scrolled.scrolls)
-        XCTAssertEqual(scrolled.rowHeight, 36)
-        XCTAssertEqual(scrolled.frame, CGRect(x: 52, y: 6, width: 44, height: 138))
+        XCTAssertEqual(scrolled.frame, CGRect(x: 52, y: 12, width: 44, height: 132), "正好三格，不露半个图标")
+        XCTAssertEqual(scrolled.rowHeight, 44)
     }
 
     func testPanelIsWiderWhenThePictureIsLandscape() {

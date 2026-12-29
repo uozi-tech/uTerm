@@ -8,6 +8,8 @@ import XCTest
 /// （模拟器 `xcrun simctl io <udid> screenshot`）。每换一幕打印一行 `玻璃探针：<名字>`。
 ///
 /// 跑法：`TEST_RUNNER_UTERM_GLASS_HOLD=3 xcodebuild test … -only-testing:uTermMobileTests/RemoteDesktopGlassProbe`。
+/// 只看几幕：`TEST_RUNNER_UTERM_GLASS_SHOTS=keyboard,keyboard-zoomed-tools`；胶囊放左边：`TEST_RUNNER_UTERM_GLASS_SIDE=left`；
+/// 键盘再高一截（第三方输入法顶上的工具条）：`TEST_RUNNER_UTERM_GLASS_KEYBOARD_EXTRA=58`。
 @MainActor
 final class RemoteDesktopGlassProbe: XCTestCase {
     func testHoldGlassControlsOnScreen() async throws {
@@ -22,13 +24,28 @@ final class RemoteDesktopGlassProbe: XCTestCase {
             window.rootViewController = original
             scene.requestGeometryUpdate(.iOS(interfaceOrientations: .portrait))
         }
-        for (name, orientation) in [("portrait", UIInterfaceOrientationMask.portrait), ("landscape", .landscapeRight)] {
+        let environment = ProcessInfo.processInfo.environment
+        let suite = "glass-probe-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set(RemoteDesktopHUDPosition(x: environment["UTERM_GLASS_SIDE"] == "left" ? 0 : 1, y: 0.9).rawValue,
+                     forKey: DefaultsKey.remoteDesktopAssistPosition)
+        if let extra = environment["UTERM_GLASS_KEYBOARD_EXTRA"].flatMap(Double.init) {
+            let bar = UIView(frame: CGRect(x: 0, y: 0, width: 100, height: extra))
+            let getter: @convention(block) (AnyObject) -> UIView? = { _ in bar }
+            class_addMethod(RemoteKeyInputView.self, #selector(getter: UIResponder.inputAccessoryView), imp_implementationWithBlock(getter), "@@:")
+        }
+        let shots = environment["UTERM_GLASS_SHOTS"]?.split(separator: ",").map(String.init)
+            ?? ["controls", "tools", "keyboard", "keyboard-tools", "keyboard-zoomed-tools", "intro-0", "intro-1", "intro-3", "intro-4"]
+        for (name, orientation) in [("portrait", UIInterfaceOrientationMask.portrait), ("landscape", .landscapeRight),
+                                    ("landscapeLeft", .landscapeLeft)] {
             scene.requestGeometryUpdate(.iOS(interfaceOrientations: orientation))
             try await Task.sleep(for: .seconds(1.2))
             let size = CGSize(width: 1512, height: 982)
-            for shot in ["controls", "tools", "keyboard", "keyboard-tools", "intro-0", "intro-1", "intro-3", "intro-4"] {
+            for shot in shots {
                 let client = RemoteMacClient(macName: "MacBook Pro", endpoint: .hostPort(host: "127.0.0.1", port: 9),
                                              identity: RemoteIdentityStore(role: .hosts, storage: RemoteMemoryStorage()))
+                client.adoptFeaturesForTesting([RemoteFeature.desktopWindows, RemoteFeature.desktopAudio])
                 let session = RemoteDesktopSession(client: client, maxWidth: 3024, maxHeight: 1964)
                 session.showGalleryWindow(try desktop(size), windowID: nil, title: nil, pointSize: size)
                 let screen = RemoteDesktopScreen(client: client, started: session, keyBar: shot.hasPrefix("keyboard"), hud: shot == "tools",
@@ -40,18 +57,27 @@ final class RemoteDesktopGlassProbe: XCTestCase {
                         RemoteDesktopGestureIntro(touchMode: false, wholeScreen: true, startAt: step) {}
                             .environment(\.colorScheme, .dark)
                     }
-                })
+                }.defaultAppStorage(defaults))
                 window.makeKeyAndVisible()
                 // 画布挂上之后再送一次画面：挂上之前送的那张它收不到。
                 try await Task.sleep(for: .milliseconds(300))
                 session.showGalleryWindow(try desktop(size), windowID: nil, title: nil, pointSize: size)
                 try await Task.sleep(for: .milliseconds(shot.hasPrefix("keyboard") ? 1_500 : 900))
+                if shot.contains("zoomed") {
+                    // 放大着时多一个「适配屏幕」，图标最多。
+                    canvas(in: window)?.onZoomedChange?(true)
+                    try await Task.sleep(for: .milliseconds(600))
+                }
                 print("玻璃探针：\(name)-\(shot)")
                 try await Task.sleep(for: .seconds(hold))
                 window.endEditing(true)
                 session.stop()
             }
         }
+    }
+
+    private func canvas(in view: UIView) -> RemoteDesktopCanvasView? {
+        (view as? RemoteDesktopCanvasView) ?? view.subviews.lazy.compactMap { self.canvas(in: $0) }.first
     }
 
     /// 停在远程桌面页上给人（或模拟器的合成触摸）操作：按住胶囊呼出快捷面板。
