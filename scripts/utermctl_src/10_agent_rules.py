@@ -633,6 +633,8 @@ def evaluate_claude_pretool_hook(payload, home_dir=None, discover_mac_fn=None):
             return None
 
     preferred = (reg_entry or {}).get("macID")
+    if preferred and preferred.lower() in compute_mac_policy()[0]:
+        preferred = None
     if discover_mac_fn is not None:
         mac = discover_mac_fn(preferred)
     else:

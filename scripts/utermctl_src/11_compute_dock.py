@@ -87,7 +87,7 @@ def _do_workspace_agent_rules(args):
 def _do_workspace_status(args):
     reg_entry, local_dir, remote_dir = resolve_registered_workspace(args.local)
     require_remote_path(local_dir, remote_dir)
-    preferred = args.mac or (reg_entry or {}).get("macID")
+    preferred = wanted_compute_mac(args, reg_entry)
     mac = discover_compute_mac(preferred)
     status = {
         "localPath": local_dir,
@@ -123,7 +123,7 @@ def _do_workspace_status(args):
 def _do_workspace_sync(args):
     reg_entry, local_dir, remote_dir = resolve_registered_workspace(args.local)
     require_remote_path(local_dir, remote_dir)
-    preferred = args.mac or (reg_entry or {}).get("macID")
+    preferred = wanted_compute_mac(args, reg_entry)
     excludes = list((reg_entry or {}).get("exclude") or []) + list(args.exclude or [])
     if not args.watch:
         mac = discover_compute_mac(preferred)
@@ -197,7 +197,7 @@ def _sync_git_bundle_to_remote(local_dir, mac_id, remote_dir):
 def _do_workspace_spawn_agent(args):
     reg_entry, local_dir, remote_dir = resolve_registered_workspace(args.repo)
     require_remote_path(local_dir, remote_dir)
-    preferred = args.mac or (reg_entry or {}).get("macID")
+    preferred = wanted_compute_mac(args, reg_entry)
     mac = discover_compute_mac(preferred)
     if mac is None:
         fail(_("算力 Mac 不在线，没法在那边建 Agent Worktree"))
@@ -553,7 +553,7 @@ def wrap_remote_developer_dir(cmd):
 def do_offload(args):
     cmd = command_string(args)
     reg_entry, local_dir, remote_dir = resolve_registered_workspace(args.dir)
-    preferred = args.mac or (reg_entry or {}).get("macID")
+    preferred = wanted_compute_mac(args, reg_entry)
     mac = discover_compute_mac(preferred, require_rdma=args.require_rdma)
     t0 = time.time()
 
@@ -561,6 +561,9 @@ def do_offload(args):
         if args.require_remote:
             return {"id": None, "ok": False, "code": "connect_failed",
                     "message": _("没有在线的算力 Mac，且指定了 --require-remote：不在本机执行")}
+        if compute_mac_policy()[1]:
+            return {"id": None, "ok": False, "code": "connect_failed",
+                    "message": _("没有可用的算力 Mac，按 compute-macs.json 的设置不在本机执行")}
         # 拔线或那台 Mac 不在：命令还没在任何地方跑过，原样在本机执行
         env = dict(os.environ)
         env["TEST_RUNNER_UTERM_REPO_ROOT"] = local_dir

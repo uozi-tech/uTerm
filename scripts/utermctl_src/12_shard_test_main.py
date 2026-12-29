@@ -81,11 +81,14 @@ def do_shard_test(args):
     timings = load_json_file(timings_path, {})
     if not isinstance(timings, dict):
         timings = {}
-    preferred = args.mac or (reg_entry or {}).get("macID")
+    preferred = wanted_compute_mac(args, reg_entry)
     mac = discover_compute_mac(preferred)
     if mac is not None:
         require_remote_path(local_dir, remote_dir)
 
+    if mac is None and compute_mac_policy()[1]:
+        return {"id": None, "ok": False, "code": "connect_failed",
+                "message": _("没有可用的算力 Mac，按 compute-macs.json 的设置不在本机执行")}
     if mac is None:
         remote_classes, local_classes = [], list(classes)
         remote_w, local_w = 0.0, sum(float(timings.get(c, 1.0)) for c in classes)

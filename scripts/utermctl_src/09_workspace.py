@@ -225,6 +225,31 @@ def maybe_auto_reconcile_agent_rules(macs):
         pass
 
 
+def compute_mac_policy():
+    """`<状态目录>/compute-macs.json`：哪些 Mac 不参与自动选择，没有算力 Mac 时怎么办。
+
+    `{"autoSelectExclude": [{"id": "…", "name": "…"}], "whenOffline": "error"}`。没有这个文件就照旧。
+    文件在但读不懂时报错，不能当成没有名单：名单里的可能是线上机器，漏掉一次就会把编译跑上去。"""
+    path = os.path.join(uterm_state_dir(), "compute-macs.json")
+    if not os.path.lexists(path):
+        return set(), False
+    policy = load_json_file(path, None)
+    items = policy.get("autoSelectExclude", []) if isinstance(policy, dict) else None
+    ids = [i.get("id") if isinstance(i, dict) else i for i in items] if isinstance(items, list) else [None]
+    offline = policy.get("whenOffline", "local") if isinstance(policy, dict) else None
+    if not all(isinstance(i, str) and i.strip() for i in ids) or offline not in ("local", "error"):
+        fail(_("{path} 读不懂，没有选择算力 Mac。修好它，或用 -M 指定").format(path=path))
+    return {i.strip().lower() for i in ids}, offline == "error"
+
+
+def wanted_compute_mac(args, reg_entry):
+    """用户用 -M 指定的那台；没指定时是工作区登记的那台，除非它不参与自动选择。"""
+    if args.mac:
+        return args.mac
+    pinned = (reg_entry or {}).get("macID")
+    return pinned if pinned and pinned.lower() not in compute_mac_policy()[0] else None
+
+
 def registered_compute_mac_counts():
     counts = {}
     for entry in load_workspace_registry():
@@ -261,7 +286,9 @@ def discover_compute_mac(preferred=None, require_rdma=False):
         candidates = exact or ci or (pref if len(pref) == 1 else [])
         chosen = candidates[0] if candidates else None
     else:
-        online = [m for m in macs if m.get("rdmaActive") or m.get("connected") or m.get("onLocalNetwork")]
+        excluded = compute_mac_policy()[0]
+        online = [m for m in macs if (m.get("rdmaActive") or m.get("connected") or m.get("onLocalNetwork"))
+                  and (m.get("id") or "").lower() not in excluded]
         if online:
             reg_counts = registered_compute_mac_counts()
             online.sort(key=lambda m: (
