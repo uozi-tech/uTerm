@@ -379,6 +379,7 @@
 				Features/Tolo/ToloLogin.swift,
 				Features/Tolo/ToloNativeView.swift,
 				Features/Tolo/ToloSelfCheck.swift,
+				Features/Tolo/ToloSpeedCheck.swift,
 				Features/Tolo/ToloShortcut.swift,
 				Features/Tolo/ToloUIConnection.swift,
 				Features/Tolo/ToloWindowView.swift,

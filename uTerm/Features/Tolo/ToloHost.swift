@@ -41,7 +41,10 @@ final class ToloHost: NSObject {
         /// 有 SSH 主机接着。
         var isNeededElsewhere: @MainActor () -> Bool = { false }
         var windowOpened: @MainActor () -> Void = {}
+        var prepare: @MainActor (ToloNativeView) -> Void = { $0.prepare() }
         var show: @MainActor (ToloNativeView, ToloNativeView.Start) -> Void = { $0.show($1) }
+        /// 界面开着，后台换成了新起的一份。
+        var restarted: @MainActor (ToloNativeView) -> Void = { $0.reconnect() }
 
         static var live: Environment {
             let client = LocalShellService.shared.client
@@ -74,6 +77,8 @@ final class ToloHost: NSObject {
     /// 最近几次启动，按密钥换没换认。
     @ObservationIgnored private var starts: [Date] = []
     @ObservationIgnored private var key = ""
+    /// 告诉过界面的是哪一次启动。
+    @ObservationIgnored private var announced = ""
     @ObservationIgnored private var checking: Task<Void, Never>?
     /// 五分钟里起了这么多次还不行就不接着起，等用户点。
     nonisolated static let startLimit = 4
@@ -105,7 +110,7 @@ final class ToloHost: NSObject {
     /// `uterm-tolo` 单独被强制结束时，后端还在，界面察觉不到，但没有人再管它们的起停。再起一次，它会先收走留下的。
     private func checkSupervisor() async {
         guard phase == .ready, await environment.presence() != .running, phase == .ready else { return }
-        _ = try? await login.signIn()
+        _ = try? await signIn()
     }
 
     /// 没做完的照做，做完了照样通知；闲下来后台自己退出。
@@ -124,9 +129,10 @@ final class ToloHost: NSObject {
     func retry() {
         starts = []
         if phase != .ready { phase = .opening }
+        if isWindowOpen { environment.prepare(interface) }
         Task {
             do {
-                let origin = try await login.signIn()
+                let origin = try await signIn()
                 guard isWindowOpen, phase != .stopped else { return }
                 environment.show(interface, .init(origin: origin, locale: Bundle.main.preferredLocalizations.first ?? "en"))
                 phase = .ready
@@ -167,10 +173,10 @@ final class ToloHost: NSObject {
     private func reconnect() async -> ToloAttentionFeed.Reconnection {
         guard phase != .stopped else { return .giveUp }
         // 窗口开着：没在跑就拉起来，登录失效就再登；起不来时窗口里说明，不接着试。
-        if isWindowOpen { return (try? await login.signIn()) == nil ? .giveUp : .connected }
+        if isWindowOpen { return (try? await signIn()) == nil ? .giveUp : .connected }
         let presence = await environment.presence()
         guard presence != .absent else { return .missing }
-        let signedIn = (try? await login.signIn()) != nil
+        let signedIn = (try? await signIn()) != nil
         leaveIfUnused() // 只是听着，不让它因此留下。
         return signedIn ? .connected : presence == .wanted ? .giveUp : .missing
     }
@@ -180,6 +186,16 @@ final class ToloHost: NSObject {
         phase = .stopped
         if hasInterface { interface.close() }
         feed?.stop()
+    }
+
+    /// 登录；后台是新起的，就叫开着的界面马上接上：窗口关着时后台闲置退出过，再打开就是这样。
+    private func signIn() async throws -> URL {
+        let origin = try await login.signIn()
+        if key != announced {
+            announced = key
+            if hasInterface { environment.restarted(interface) }
+        }
+        return origin
     }
 
     private func connect() async throws -> ToloLogin.Server {
@@ -200,6 +216,7 @@ final class ToloHost: NSObject {
     }
 
     private func fail(_ error: Error) {
+        if hasInterface, !interface.isStarted { interface.close() } // 先起好了、没用上的扩展不留着。
         if phase != .stopped { phase = .failed(error.localizedDescription) }
     }
 

@@ -10,7 +10,7 @@ enum ToloSelfCheck {
     private static let server = ProcessInfo.processInfo.environment["UTERM_TOLO_CHECK"]?.split(separator: "\n").map(String.init)
     /// 后端由 App 自己登记、拉起（scripts/tolo-launch-check.sh）。会登记后台项目，做完注销。
     private static let launches = ProcessInfo.processInfo.arguments.contains("--check-tolo-launch")
-    static let isAsked = launches || ToloButtonCheck.isAsked || BotSelfCheck.isAsked || TerminalSelfCheck.isAsked || ProcessInfo.processInfo.arguments.contains("--check-tolo") && server?.count == 2
+    static let isAsked = launches || ToloButtonCheck.isAsked || BotSelfCheck.isAsked || TerminalSelfCheck.isAsked || ToloSpeedCheck.isAsked || ProcessInfo.processInfo.arguments.contains("--check-tolo") && server?.count == 2
 
     /// 在所有屏幕外面。放在桌面底下不行：扩展的窗口照样会接住用户在那个位置的点击。
     final class HiddenWindow: NSWindow {
@@ -18,7 +18,7 @@ enum ToloSelfCheck {
     }
 
     private final class Delegate: NSObject, NSApplicationDelegate {
-        func applicationDidFinishLaunching(_ notification: Notification) { Task { await ToloButtonCheck.isAsked ? ToloButtonCheck.check() : BotSelfCheck.isAsked ? BotSelfCheck.check() : TerminalSelfCheck.isAsked ? TerminalSelfCheck.check() : launches ? checkLaunch() : check() } }
+        func applicationDidFinishLaunching(_ notification: Notification) { Task { await ToloSpeedCheck.isAsked ? ToloSpeedCheck.check() : ToloButtonCheck.isAsked ? ToloButtonCheck.check() : BotSelfCheck.isAsked ? BotSelfCheck.check() : TerminalSelfCheck.isAsked ? TerminalSelfCheck.check() : launches ? checkLaunch() : check() } }
     }
 
     static func run() {
@@ -56,7 +56,7 @@ enum ToloSelfCheck {
         exit(0)
     }
 
-    private static func open(_ host: ToloHost) -> NSWindow {
+    static func open(_ host: ToloHost) -> NSWindow {
         let window = HiddenWindow(contentRect: NSRect(x: 20000, y: 60, width: 1180, height: 760), styleMask: [.titled, .resizable], backing: .buffered, defer: false)
         window.contentView = NSHostingView(rootView: ToloWindowView(host: host))
         window.orderFront(nil)
