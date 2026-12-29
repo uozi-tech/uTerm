@@ -781,6 +781,7 @@
 				Core/Remote/RemoteDesktopPasteProtocol.swift,
 				Core/Remote/RemoteDesktopProtocol.swift,
 				Core/Remote/RemoteDesktopSecurityProtocol.swift,
+				Core/Remote/RemoteDesktopWindowRoom.swift,
 				Core/Remote/RemoteDesktopWireCodec.swift,
 				Core/Remote/RemotePixelBufferMetalSupport.swift,
 				Core/Remote/RemoteRDMAProtocol.swift,
