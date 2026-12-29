@@ -142,9 +142,10 @@ nonisolated final class ToloLauncher: @unchecked Sendable {
     private func report() -> ToloReport {
         var report = ToloReport(isInstalled: job.isInstalled)
         let files = FileManager.default
+        report.isStopped = files.fileExists(atPath: path("stopped"))
         guard isRunning, let pid else {
             // 有定时任务、聊天渠道开着（它自己记的），用户也没有停过它。
-            report.startsByItself = files.fileExists(atPath: path("starts-by-itself")) && !files.fileExists(atPath: path("stopped"))
+            report.startsByItself = files.fileExists(atPath: path("starts-by-itself")) && !report.isStopped
             return report
         }
         let bundled = try? String(contentsOfFile: (executable as NSString).deletingLastPathComponent + "/version", encoding: .utf8)

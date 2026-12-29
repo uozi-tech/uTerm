@@ -298,7 +298,13 @@ final class AppController {
         // bot：旧控制台迁过来，把还在 `agentd` 里跑着的接回来（不开窗口）。
         BotRuntime.shared.startIfNeeded()
         Task { await AgentdDaemon.shared.resumeIfRunning() }
-        if ToloHost.isBundled, !BackgroundLaunchMode.isRunningInTestHost { Task { await ToloHost.shared.resume() } }
+        if ToloHost.isBundled, !BackgroundLaunchMode.isRunningInTestHost {
+            Task {
+                await ToloHost.shared.resume()
+                try? await Task.sleep(for: .seconds(3)) // 让开 uTerm 自己启动的那一会儿。
+                await ToloHost.shared.warmUp()
+            }
+        }
         ConsoleNotifier.shared.start()
     }
 

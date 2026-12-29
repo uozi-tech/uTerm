@@ -43,15 +43,25 @@ final class ToloHost: NSObject {
         var windowOpened: @MainActor () -> Void = {}
         var prepare: @MainActor (ToloNativeView) -> Void = { $0.prepare() }
         var show: @MainActor (ToloNativeView, ToloNativeView.Start) -> Void = { $0.show($1) }
-        /// 界面开着，后台换成了新起的一份。
-        var restarted: @MainActor (ToloNativeView) -> Void = { $0.reconnect() }
+        /// 后台好了；换了一份时为 true。
+        var ready: @MainActor (ToloNativeView, Bool) -> Void = { $0.serverReady(isNew: $1) }
+        /// uTerm 启动后先把界面准备好：最近用过，用户也没有停过它。
+        var warmsUp: @MainActor () async -> Bool = { false }
 
         static var live: Environment {
             let client = LocalShellService.shared.client
             return Environment(connect: { try await client.openTolo() }, presence: { Presence(try? await client.toloStatus(), startsByItself: ToloDaemon.startsByItself) },
                                leave: { client.leaveTolo() }, stopBeforeQuit: { client.stopToloBeforeQuit() },
                                deliver: AgentChatNotifier.shared.deliver,
-                               isNeededElsewhere: { ToloSSHHosts.shared.isInUse }, windowOpened: { ToloSSHHosts.shared.resume() })
+                               isNeededElsewhere: { ToloSSHHosts.shared.isInUse },
+                               windowOpened: {
+                                   UserDefaults.standard.set(Date(), forKey: DefaultsKey.toloLastOpened)
+                                   ToloSSHHosts.shared.resume()
+                               },
+                               warmsUp: {
+                                   guard let last = UserDefaults.standard.object(forKey: DefaultsKey.toloLastOpened) as? Date, last.timeIntervalSinceNow > -warmUpDays * 86400 else { return false }
+                                   return (try? await client.toloStatus())?.isStopped == false
+                               })
         }
     }
 
@@ -99,6 +109,7 @@ final class ToloHost: NSObject {
 
     func windowOpened() {
         isWindowOpen = true
+        if hasInterface { interface.isOpen = true }
         retry()
         environment.windowOpened()
         checking?.cancel()
@@ -116,6 +127,7 @@ final class ToloHost: NSObject {
     /// 没做完的照做，做完了照样通知；闲下来后台自己退出。
     func windowClosed() {
         isWindowOpen = false
+        if hasInterface { interface.isOpen = false }
         checking?.cancel()
         leaveIfUnused()
     }
@@ -124,6 +136,20 @@ final class ToloHost: NSObject {
     func leaveIfUnused() {
         if !isWindowOpen, !environment.isNeededElsewhere() { environment.leave() }
     }
+
+    /// 几天没开过就不提前准备。
+    nonisolated static let warmUpDays = 7.0
+
+    /// uTerm 启动后，用户还没开窗口：先把后台和界面起好，开的时候就在那里。后台照样闲置后自己退出，留下的只有界面。
+    func warmUp() async {
+        guard !isWindowOpen, phase != .stopped, !(hasInterface && interface.isStarted), await environment.warmsUp() else { return }
+        guard let origin = try? await signIn(), !isWindowOpen, phase != .stopped else { return leaveIfUnused() }
+        environment.show(interface, start(at: origin))
+        phase = .ready
+        leaveIfUnused()
+    }
+
+    private func start(at origin: URL) -> ToloNativeView.Start { .init(origin: origin, locale: Bundle.main.preferredLocalizations.first ?? "en") }
 
     /// 接上后台，把界面放出来。界面还在就不重来，没写完的留着。
     func retry() {
@@ -134,7 +160,7 @@ final class ToloHost: NSObject {
             do {
                 let origin = try await signIn()
                 guard isWindowOpen, phase != .stopped else { return }
-                environment.show(interface, .init(origin: origin, locale: Bundle.main.preferredLocalizations.first ?? "en"))
+                environment.show(interface, start(at: origin))
                 phase = .ready
                 feed?.start()
             } catch { fail(error) }
@@ -191,10 +217,8 @@ final class ToloHost: NSObject {
     /// 登录；后台是新起的，就叫开着的界面马上接上：窗口关着时后台闲置退出过，再打开就是这样。
     private func signIn() async throws -> URL {
         let origin = try await login.signIn()
-        if key != announced {
-            announced = key
-            if hasInterface { environment.restarted(interface) }
-        }
+        if hasInterface { environment.ready(interface, key != announced) }
+        announced = key
         return origin
     }
 
@@ -216,13 +240,16 @@ final class ToloHost: NSObject {
     }
 
     private func fail(_ error: Error) {
-        if hasInterface, !interface.isStarted { interface.close() } // 先起好了、没用上的扩展不留着。
+        if hasInterface {
+            if interface.isStarted { interface.serverReady(isNew: false) } else { interface.close() } // 先起好了、没用上的扩展不留着。
+        }
         if phase != .stopped { phase = .failed(error.localizedDescription) }
     }
 
     private func makeInterface() -> ToloNativeView {
         let view = ToloNativeView()
         hasInterface = true
+        view.isOpen = isWindowOpen
         view.signIn = { [weak self] in
             guard let self, (try? await self.login.signIn()) != nil else { return nil }
             return self.login.cookie

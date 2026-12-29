@@ -80,25 +80,70 @@ final class ToloHostTests: XCTestCase {
         defer { server.stop() }
         var steps: [String] = [], key = "1"
         var environment = ToloHost.Environment(connect: { steps.append("connect"); return .init(origin: server.origin, key: key) }, presence: { .running }, leave: {}, stopBeforeQuit: {}, deliver: { _ in })
-        (environment.prepare, environment.show, environment.restarted) = ({ _ in steps.append("prepare") }, { _, _ in steps.append("show") }, { _ in steps.append("restarted") })
+        (environment.prepare, environment.show, environment.ready) = ({ _ in steps.append("prepare") }, { _, _ in steps.append("show") }, { steps.append($1 ? "new server" : "same server") })
         let host = ToloHost(environment: environment)
         host.windowOpened()
         try await wait("打开") { host.phase == .ready }
-        XCTAssertEqual(steps, ["prepare", "connect", "restarted", "show"])
+        XCTAssertEqual(steps, ["prepare", "connect", "new server", "show"])
 
         // 后台还是那一份：不打扰界面。
         (steps, key) = ([], "1")
         host.windowClosed()
         host.windowOpened()
         try await wait("再打开") { steps.last == "show" }
-        XCTAssertEqual(steps, ["prepare", "connect", "show"])
+        XCTAssertEqual(steps, ["prepare", "connect", "same server", "show"], "也要说一声：界面在等")
 
         // 窗口关着时后台闲置退出，再打开是新的一份。
         (steps, key) = ([], "2")
         host.windowClosed()
         host.windowOpened()
         try await wait("又打开") { steps.last == "show" }
-        XCTAssertEqual(steps, ["prepare", "connect", "restarted", "show"])
+        XCTAssertEqual(steps, ["prepare", "connect", "new server", "show"])
+        host.windowClosed()
+        host.willStop()
+    }
+
+    /// uTerm 启动后先准备好：起后台、放出界面，再让后台自己闲置退出；没用过、停过、窗口已经开着的都不动。
+    func testTheInterfaceIsReadyBeforeTheWindowOpens() async throws {
+        let server = try FakeToloServer()
+        defer { server.stop() }
+        var steps: [String] = [], isWanted = false
+        var environment = ToloHost.Environment(connect: { steps.append("connect"); return .init(origin: server.origin, key: "1") }, presence: { .running }, leave: { steps.append("leave") }, stopBeforeQuit: {}, deliver: { _ in })
+        (environment.prepare, environment.show, environment.ready) = ({ _ in }, { _, _ in steps.append("show") }, { _, _ in })
+        environment.warmsUp = { isWanted }
+        let host = ToloHost(environment: environment)
+        await host.warmUp()
+        XCTAssertEqual(steps, [])
+        isWanted = true
+        await host.warmUp()
+        XCTAssertEqual(steps, ["connect", "show", "leave"])
+        XCTAssertEqual(host.phase, .ready, "窗口一开就是界面，不转圈")
+        XCTAssertFalse(host.interface.isOpen)
+        host.windowOpened()
+        XCTAssertTrue(host.interface.isOpen)
+        try await wait("打开") { steps.count == 5 }
+        await host.warmUp()
+        XCTAssertEqual(steps, ["connect", "show", "leave", "connect", "show"], "开着就不用准备")
+        host.windowClosed()
+        XCTAssertFalse(host.interface.isOpen)
+        host.willStop()
+        isWanted = true
+        await host.warmUp()
+        XCTAssertEqual(steps.count, 6, "停过的不起")
+    }
+
+    /// 准备时起不来，不耽误之后正常打开。
+    func testAFailedWarmUpIsForgotten() async throws {
+        let server = try FakeToloServer()
+        defer { server.stop() }
+        var works = false
+        var environment = ToloHost.Environment(connect: { if works { return .init(origin: server.origin, key: "1") } else { throw ToloFailure(what: "端口被占") } }, presence: { .absent }, leave: {}, stopBeforeQuit: {}, deliver: { _ in })
+        (environment.prepare, environment.show, environment.ready, environment.warmsUp) = ({ _ in }, { _, _ in }, { _, _ in }, { true })
+        let host = ToloHost(environment: environment)
+        await host.warmUp()
+        works = true
+        host.windowOpened()
+        try await wait("打开") { host.phase == .ready }
         host.windowClosed()
         host.willStop()
     }

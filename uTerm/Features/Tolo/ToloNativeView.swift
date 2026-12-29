@@ -90,9 +90,17 @@ final class ToloNativeView: NSView {
         if isWaiting { begin(start) }
     }
 
-    /// 后台重新起来了。界面自己重试的间隔越等越长，最多要多等十秒。
-    func reconnect() {
-        if isStarted { remote?.reconnect() }
+    /// 窗口开着没有。关着时后台会自己退出，界面不把连不上当回事；再开时先等后台，不报错，这时发出去的也等着。
+    var isOpen = false {
+        didSet { if isOpen != oldValue { tell(isOpen ? "windowOpened" : "windowClosed") } }
+    }
+
+    /// 后台好了（或者起不来，不用再等）。`isNew`：换了一份，马上重新接上，不等界面自己下一次重试。
+    func serverReady(isNew: Bool) { tell("serverReady", ["restarted": isNew]) }
+
+    private func tell(_ event: String, _ data: [String: Bool] = [:]) {
+        guard isStarted else { return }
+        remote?.tell(event, data: (try? JSONEncoder().encode(data)) ?? Data("{}".utf8))
     }
 
     /// 每次都重新找：App 换了位置、更新了，之前找到的那份就不能用了；系统刚改完登记的一小会儿里也可能找不到。
@@ -346,6 +354,7 @@ extension ToloNativeView: @preconcurrency EXHostViewControllerDelegate {
         wasStarted = true
         let options: [String: Any] = ["origin": start.origin.absoluteString, "locale": start.locale, "appearance": appearanceName, "params": params]
         remote?.start(options: (try? JSONSerialization.data(withJSONObject: options)) ?? Data())
+        if !isOpen { tell("windowClosed") }
         showServers()
         sendPending()
         watch()
