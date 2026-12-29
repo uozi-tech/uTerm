@@ -3,7 +3,7 @@ import CoreGraphics
 /// 手机上只看一个窗口时（窗口模式），窗口在屏幕长边的两端各让出一截：窗口的四个角不进屏幕圆角，也不被摄像头开孔压住。
 ///
 /// 竖握收上下，左右照旧铺满（本来就窄）；横握收左右，上下也各让一小截（2026-12-28 user：先定只收长边，Duo 上看过之后
-/// 「上下也得补」）。让出来的地方用窗口边缘的颜色补满（`RemoteDesktopWindowEdgeFill`），不留黑边；窗口按收短后的大小请
+/// 「上下也得补」）。让出来的地方铺一层窗口边缘颜色的毛玻璃（`RemoteDesktopWindowEdgeFill`），不留黑边；窗口按收短后的大小请
 /// Mac 去调，不缩放画面，「最清晰」仍是一比一。
 nonisolated enum RemoteDesktopWindowRoom {
     /// 窗口自己的角也是圆的（带工具栏的窗口 26 点，按「最清晰」画到手机上约 17 点），角尖那一点空白不用让。
@@ -83,97 +83,71 @@ nonisolated enum RemoteDesktopWindowRoom {
     }
 }
 
-/// 窗口四周让出来的地方怎么补：把画面最边上那一截拉开，盖满空出来的部分，看起来窗口一直伸到屏幕边。
+/// 窗口四周让出来的地方怎么补：垫一层毛玻璃，颜色取自窗口最边上那一圈，沿着边揉匀，看起来窗口一直伸到屏幕边。
 ///
-/// 几何都是视图坐标。每一段都是「露出 `clip` 这一块，整张画面拉成 `picture` 那么大」，和菜单栏收窄（`RemoteDesktopMenuBarFit`）
-/// 同一种画法。窗口的四个角在画面里是黑的（采集的是不透明的画面，圆角外面没有东西），所以：
+/// 先前是把最边上 4 点直接拉开，边上正好是文字时会拉成长条（2026-12-29 user：「文字都变形了」，改成玻璃效果）。
 ///
-/// - 画面自己切成圆角（`cornerRadius`），露出垫在下面的 `corners`；
-/// - `corners` 四块取的是离角 `cornerBlock` 远的颜色，不取角上那点黑；
-/// - `edges` 四段取中间那一长截，盖在画面上面、压住画面边缘一点点（窗口最外圈有一道细线）。
+/// 这里只算几何，画在 `RemoteDesktopWindowEdgeGlass`。取色的那几圈（`ring`）是窗口往里收一点的圆角矩形，屏幕上每一处取离它
+/// 最近的一点：直边上就是垂直过去的那一点，角上绕着圆弧走，所以取不到窗口圆角外面的黑色（采集的是不透明的画面），角上也
+/// 没有接缝。画面自己收掉最外圈的描边、切成圆角（`visible`、`cornerRadius`），盖在玻璃上面，不变糊也不被挡住。
 nonisolated struct RemoteDesktopWindowEdgeFill: Equatable {
-    struct Piece: Equatable {
-        var clip: CGRect
-        var picture: CGRect
-
-        static let none = Piece(clip: .zero, picture: .zero)
-    }
-
-    /// 左、上、右、下。没空出来的那边 `clip` 是空的。
-    var edges: [Piece]
-    /// 左上、右上、左下、右下。挨着的两边都没空出来的那个是空的。
-    var corners: [Piece]
+    /// 整个窗口此刻画在哪（视图坐标，可能放大着）。
+    var picture: CGRect
+    /// 画面露出来的部分：空出来的那几边收掉描边，没空出来的照旧。
+    var visible: CGRect
     /// 画面自己的圆角（视图点）。
     var cornerRadius: CGFloat
+    /// Mac 的一点在视图里多长。
+    var scale: CGFloat
 
     // 以下都是 Mac 的点。
-    /// 从离画面边这么远的地方开始取色：最外圈是窗口的描边。
-    static let sampleStart: CGFloat = 3
-    /// 取这么宽的一截拉开。
-    static let sampleLength: CGFloat = 4
-    /// 取色的那一截上，离角这么近还可能是黑的（窗口圆角 26 点，离边 3 点处黑到约 15 点）。
-    static let cornerBlock: CGFloat = 16
-    /// 画面切多大的圆角：比系统里最大的窗口圆角（26 点）再大一点，窗口最外圈的描边也一起切掉，不留一道弧线。再大就会切到
-    /// 没有工具栏的小标题栏里的关闭按钮。圆角小的窗口多切掉的一点由垫在下面的颜色补上。
-    static let windowRadius: CGFloat = 30
-    /// 补的颜色压住画面边缘多少。
-    static let overlap: CGFloat = 2
-
-    /// 一个方向上的一段：从 `clip` 起露出 `size` 长，整张画面从 `picture` 起拉成 `total` 长。
-    private struct Span {
-        var clip: CGFloat, size: CGFloat, picture: CGFloat, total: CGFloat
-    }
-
-    /// 一个方向（横或竖）上画面在视图里的位置，和它在 Mac 上有多长。
-    private struct Axis {
-        var start: CGFloat, length: CGFloat, points: CGFloat, view: CGFloat
-        var scale: CGFloat { length / points }
-        var end: CGFloat { start + length }
-        func gap(low: Bool) -> CGFloat { low ? start : view - end }
-
-        /// 露出来的 [clip, clip + size] 正好是画面上从 `sample`（Mac 点）起 `sampleLength` 那一截。
-        private func stretched(clip: CGFloat, size: CGFloat, sample: CGFloat) -> Span {
-            let factor = size / sampleLength
-            return Span(clip: clip, size: size, picture: clip - sample * factor, total: points * factor)
-        }
-
-        /// 从视图边（没空出来就从画面边）盖到画面里 `inside` 点深，颜色取离边 `sample` 点的那一截。
-        func outside(low: Bool, inside: CGFloat, sample: CGFloat) -> Span {
-            let size = max(0, gap(low: low)) + inside * scale
-            return stretched(clip: low ? min(start, 0) : end - inside * scale, size: size,
-                             sample: low ? sample : points - sample - sampleLength)
-        }
-
-        /// 去掉两头各 `cornerBlock`，中间不拉伸：分隔线、标题栏的下沿接得上。
-        var middle: Span {
-            Span(clip: start + cornerBlock * scale, size: length - 2 * cornerBlock * scale, picture: start, total: length)
-        }
-    }
+    /// 从离窗口边多深的地方取色，和各占多少：最外 3 点是描边和它的抗锯齿；取得深一点，才分得清哪是底色、哪是滚过边缘的文字，
+    /// 又不能深到越过一条状态栏（约 22 点）。
+    static let rings: [(depth: CGFloat, weight: CGFloat)] = [(3.5, 9), (5.5, 8), (7.5, 7), (9.5, 6), (11.5, 5), (13.5, 4), (15.5, 3), (17.5, 2), (19.5, 1)]
+    /// 按系统里最大的窗口圆角（26 点）避开角上的黑色；圆角小的窗口只是取得再靠里一点。
+    static let windowRadius: CGFloat = 26
+    /// 画面切多大的圆角：比最大的窗口圆角再大一点，描边也一起切掉，不留一道弧线。再大就会切到没有工具栏的小标题栏里的关闭按钮。
+    static let pictureRadius: CGFloat = 28
+    /// 收掉的描边多宽。
+    static let border: CGFloat = 2
 
     /// - Parameters:
     ///   - picture: 画面此刻在视图里的位置（可能放大着）。
     ///   - content: 窗口多大（Mac 的点）。
     init?(picture: CGRect, content: CGSize, view: CGSize) {
-        guard min(content.width, content.height) > Self.windowRadius * 4, picture.width > 0, picture.height > 0 else { return nil }
-        let x = Axis(start: picture.minX, length: picture.width, points: content.width, view: view.width)
-        let y = Axis(start: picture.minY, length: picture.height, points: content.height, view: view.height)
-        func piece(_ x: Span, _ y: Span) -> Piece {
-            Piece(clip: CGRect(x: x.clip, y: y.clip, width: x.size, height: y.size),
-                  picture: CGRect(x: x.picture, y: y.picture, width: x.total, height: y.total))
+        guard min(content.width, content.height) > Self.pictureRadius * 4, picture.width > 0, picture.height > 0 else { return nil }
+        func open(_ gap: CGFloat) -> Bool { gap > 0.5 }
+        let left = open(picture.minX), top = open(picture.minY)
+        let right = open(view.width - picture.maxX), bottom = open(view.height - picture.maxY)
+        guard left || top || right || bottom else { return nil }
+        self.picture = picture
+        scale = picture.width / content.width
+        cornerRadius = Self.pictureRadius * scale
+        let border = Self.border * scale
+        visible = CGRect(x: picture.minX + (left ? border : 0), y: picture.minY + (top ? border : 0),
+                         width: picture.width - (left ? border : 0) - (right ? border : 0),
+                         height: picture.height - (top ? border : 0) - (bottom ? border : 0))
+    }
+
+    /// 往里收 `depth`（Mac 点）的那一圈：圆角矩形的外框和圆角（视图点）。
+    func ring(depth: CGFloat) -> (rect: CGRect, radius: CGFloat) {
+        (picture.insetBy(dx: depth * scale, dy: depth * scale), (Self.windowRadius - depth) * scale)
+    }
+
+    /// 视图里的 `point` 从那一圈上的哪一点取色。着色器里是同一个算法（`RemoteDesktopWindowEdgeGlass`）。
+    func source(of point: CGPoint, depth: CGFloat) -> CGPoint {
+        let (rect, radius) = ring(depth: depth)
+        let core = rect.insetBy(dx: radius, dy: radius)
+        let near = CGPoint(x: min(max(point.x, core.minX), core.maxX), y: min(max(point.y, core.minY), core.maxY))
+        let dx = point.x - near.x, dy = point.y - near.y, length = hypot(dx, dy)
+        if length > 0.001 { return CGPoint(x: near.x + dx / length * radius, y: near.y + dy / length * radius) }
+        // 在里面：走到最近的那条边。
+        let sides = [point.x - rect.minX, rect.maxX - point.x, point.y - rect.minY, rect.maxY - point.y]
+        switch sides.indices.min(by: { sides[$0] < sides[$1] }) {
+        case 0: return CGPoint(x: rect.minX, y: point.y)
+        case 1: return CGPoint(x: rect.maxX, y: point.y)
+        case 2: return CGPoint(x: point.x, y: rect.minY)
+        default: return CGPoint(x: point.x, y: rect.maxY)
         }
-        func open(_ axis: Axis, _ low: Bool) -> Bool { axis.gap(low: low) > 0.5 }
-        func edge(_ axis: Axis, _ low: Bool) -> Span { axis.outside(low: low, inside: Self.overlap, sample: Self.sampleStart) }
-        edges = [open(x, true) ? piece(edge(x, true), y.middle) : .none,
-                 open(y, true) ? piece(x.middle, edge(y, true)) : .none,
-                 open(x, false) ? piece(edge(x, false), y.middle) : .none,
-                 open(y, false) ? piece(x.middle, edge(y, false)) : .none]
-        guard edges.contains(where: { $0 != .none }) else { return nil }
-        // 角上的颜色横着取得离边近、竖着取得离角远：多半是标题栏、状态栏自己的底色。
-        corners = [(true, true), (false, true), (true, false), (false, false)].map { left, top in
-            guard open(x, left) || open(y, top) else { return .none }
-            return piece(x.outside(low: left, inside: Self.windowRadius, sample: Self.sampleStart),
-                         y.outside(low: top, inside: Self.windowRadius, sample: Self.cornerBlock))
-        }
-        cornerRadius = Self.windowRadius * x.scale
     }
 }

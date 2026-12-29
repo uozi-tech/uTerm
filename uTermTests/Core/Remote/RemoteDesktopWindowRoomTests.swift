@@ -117,7 +117,6 @@ final class RemoteDesktopWindowRoomTests: XCTestCase {
                                       corners: .init(all: 62), bleedsIntoCorners: true)
         XCTAssertEqual(v.contentFrame.width, 874, accuracy: 0.5)
         XCTAssertNil(v.windowEdgeFill)
-        XCTAssertFalse(v.needsWindowEdgeFill)
     }
 
     /// 窗口调不成要的比例（横窗口在竖屏上）：整个画面居中，空出来的一大片照旧是黑的，不拿边缘颜色去糊。
@@ -148,7 +147,7 @@ final class RemoteDesktopWindowRoomTests: XCTestCase {
         var v = try window(on: phone, radius: 62, insets: RemoteDesktopEdgeInsets(left: 0, top: 62, right: 0, bottom: 49))
         v.resize(to: CGSize(width: 402, height: 820), fitting: phone)
         XCTAssertEqual(v.contentFrame.maxY, 820, accuracy: 0.7)
-        XCTAssertEqual(v.windowEdgeFill?.edges[3], RemoteDesktopWindowEdgeFill.Piece.none)
+        XCTAssertEqual(v.windowEdgeFill?.visible.maxY ?? 0, v.contentFrame.maxY, accuracy: 0.001, "底边没空出来，不收")
     }
 
     /// 捏合放大一路连续，不会在画面刚好盖满屏幕的那一刻跳一下；放大后角上的东西能拖出圆角。
@@ -167,67 +166,62 @@ final class RemoteDesktopWindowRoomTests: XCTestCase {
         XCTAssertEqual(v.contentFrame.minY, 14, accuracy: 0.5)
     }
 
-    // MARK: 补边
+    // MARK: 毛玻璃补边
 
-    /// 露出来的那块对应画面上的哪儿（Mac 的点）。
-    private func sampled(_ piece: RemoteDesktopWindowEdgeFill.Piece, _ content: CGSize) -> CGRect {
-        let kx = content.width / piece.picture.width, ky = content.height / piece.picture.height
-        return CGRect(x: (piece.clip.minX - piece.picture.minX) * kx, y: (piece.clip.minY - piece.picture.minY) * ky,
-                      width: piece.clip.width * kx, height: piece.clip.height * ky)
-    }
-
-    /// 每一段露出来的正好是画面最边上那一小截，几段合起来把空处盖满，也不取窗口圆角外面的黑色。
-    func testEdgeFillCoversEveryGapWithTheWindowsOwnEdge() throws {
+    /// 屏幕上空出来的每一处，取色的那一点都落在窗口里、不在描边上，也不在窗口圆角外面（那里在画面里是黑的）。
+    func testGlassNeverSamplesTheBlackCornersOrTheBorder() throws {
         for (screen, insets) in [(phone, RemoteDesktopEdgeInsets(left: 0, top: 62, right: 0, bottom: 49)),
                                  (phoneLandscape, RemoteDesktopEdgeInsets(left: 62, top: 14, right: 49, bottom: 14)),
                                  (duo, RemoteDesktopEdgeInsets(left: 41, top: 14, right: 41, bottom: 14))] {
             let v = try window(on: screen, radius: 55, insets: insets)
-            let fill = try XCTUnwrap(v.windowEdgeFill), frame = v.contentFrame, content = v.contentSize
-            XCTAssertEqual(fill.cornerRadius, 30 * frame.width / content.width, accuracy: 0.01)
-            XCTAssertEqual(fill.edges.map { !$0.clip.isEmpty }, [insets.left > 0, true, insets.right > 0, true])
-
-            // 离窗口左上角、右上角……这么近的地方在画面里是黑的，哪一段都不能取到（圆角外面：横竖都不到 16 点，且不在 3…7 点外）。
-            let inner = CGRect(origin: .zero, size: content)
-            for piece in (fill.edges + fill.corners) where !piece.clip.isEmpty {
-                let area = sampled(piece, content)
-                XCTAssertTrue(inner.insetBy(dx: 2.9, dy: 2.9).contains(area), "\(screen) 取到了画面外或描边上：\(area)")
-                let nearX = min(area.minX, content.width - area.maxX), nearY = min(area.minY, content.height - area.maxY)
-                XCTAssertGreaterThanOrEqual(max(nearX, nearY), 16 - 0.05, "角上是黑的：\(area)")
-            }
-            // 边上那几段沿着边不拉伸：侧栏的分隔线、标题栏的下沿接得上。
-            let left = sampled(fill.edges[0], content), top = sampled(fill.edges[1], content)
-            if insets.left > 0 {
-                XCTAssertEqual(left.minY, 16, accuracy: 0.05)
-                XCTAssertEqual(left.height, content.height - 32, accuracy: 0.05)
-            }
-            XCTAssertEqual(top.minX, 16, accuracy: 0.05)
-            XCTAssertEqual(top.width, content.width - 32, accuracy: 0.05)
-
-            // 画面（切成圆角，角上按方块算）以外的每一处都有东西盖着。
-            let covers = (fill.edges + fill.corners).filter { !$0.clip.isEmpty }.map { $0.clip.insetBy(dx: -0.4, dy: -0.4) }
-            let r = fill.cornerRadius * 0.29
-            for i in 0..<120 {
-                for j in 0..<120 {
-                    // 取格子正中：正好落在边线上的点不算在矩形里。
-                    let p = CGPoint(x: screen.width * (CGFloat(i) + 0.5) / 120, y: screen.height * (CGFloat(j) + 0.5) / 120)
-                    let corner = min(p.x - frame.minX, frame.maxX - p.x) < r && min(p.y - frame.minY, frame.maxY - p.y) < r
-                    guard corner || !frame.contains(p) else { continue }
-                    XCTAssertTrue(covers.contains { $0.contains(p) }, "\(screen) \(p) 没盖住")
+            let fill = try XCTUnwrap(v.windowEdgeFill), frame = v.contentFrame, scale = fill.scale
+            XCTAssertEqual(scale, frame.width / v.contentSize.width, accuracy: 0.0001)
+            let radius = RemoteDesktopWindowEdgeFill.windowRadius * scale
+            for i in 0..<100 {
+                for j in 0..<100 {
+                    let p = CGPoint(x: screen.width * (CGFloat(i) + 0.5) / 100, y: screen.height * (CGFloat(j) + 0.5) / 100)
+                    for ring in RemoteDesktopWindowEdgeFill.rings {
+                        let at = fill.source(of: p, depth: ring.depth)
+                        XCTAssertTrue(frame.insetBy(dx: ring.depth * scale - 0.01, dy: ring.depth * scale - 0.01).contains(at), "\(screen) \(p) 取到 \(at)")
+                        let dx = radius - min(at.x - frame.minX, frame.maxX - at.x), dy = radius - min(at.y - frame.minY, frame.maxY - at.y)
+                        guard dx > 0, dy > 0 else { continue }
+                        XCTAssertLessThanOrEqual(hypot(dx, dy), radius - ring.depth * scale + 0.01, "\(screen) \(p) 取到了圆角外面：\(at)")
+                    }
                 }
             }
         }
     }
 
+    /// 直边外面取的是垂直过去的那一点：侧栏的分隔线、标题栏的下沿接得上。
+    func testGlassContinuesStraightOutFromTheEdges() throws {
+        let v = try window(on: duo, radius: 55, insets: RemoteDesktopEdgeInsets(left: 41, top: 14, right: 41, bottom: 14))
+        let fill = try XCTUnwrap(v.windowEdgeFill), frame = v.contentFrame
+        let left = fill.source(of: CGPoint(x: 5, y: 300), depth: 5)
+        XCTAssertEqual(left.y, 300, accuracy: 0.001)
+        XCTAssertEqual(left.x, frame.minX + 5 * fill.scale, accuracy: 0.001)
+        let bottom = fill.source(of: CGPoint(x: 400, y: duo.height - 3), depth: 5)
+        XCTAssertEqual(bottom.x, 400, accuracy: 0.001)
+        XCTAssertEqual(bottom.y, frame.maxY - 5 * fill.scale, accuracy: 0.001)
+    }
+
+    /// 画面只在空出来的那几边收掉描边，别的边照旧；圆角比系统最大的窗口圆角大，角上的黑色和描边都切得掉。
+    func testPictureLosesOnlyTheBorderOnOpenSides() throws {
+        let v = try window(on: phone, radius: 62, insets: RemoteDesktopEdgeInsets(left: 0, top: 62, right: 0, bottom: 49))
+        let fill = try XCTUnwrap(v.windowEdgeFill), frame = v.contentFrame
+        XCTAssertEqual(fill.visible.minX, frame.minX)
+        XCTAssertEqual(fill.visible.maxX, frame.maxX, accuracy: 0.001)
+        XCTAssertEqual(fill.visible.minY, frame.minY + 2 * fill.scale, accuracy: 0.001)
+        XCTAssertEqual(fill.visible.maxY, frame.maxY - 2 * fill.scale, accuracy: 0.001)
+        XCTAssertGreaterThan(fill.cornerRadius, RemoteDesktopWindowEdgeFill.windowRadius * fill.scale)
+    }
+
     /// Mac 的屏幕放不下要的那么高：窗口矮一截，多空出来的上下也补上，不留黑边。
     func testShorterWindowIsFilledAboveAndBelow() throws {
-        let insets = RemoteDesktopEdgeInsets(left: 41, top: 14, right: 41, bottom: 14)
         var v = RemoteDesktopViewport(contentSize: CGSize(width: 1303, height: 920), viewSize: duo, corners: .init(all: 55), bleedsIntoCorners: true)
-        v.windowInsets = insets
-        let fill = try XCTUnwrap(v.windowEdgeFill), frame = v.contentFrame
-        XCTAssertEqual(frame.minX, 41, accuracy: 0.5)
-        XCTAssertGreaterThan(frame.minY, 20)
-        XCTAssertEqual(fill.edges[1].clip.minY, 0)
-        XCTAssertGreaterThan(fill.edges[1].clip.maxY, frame.minY)
-        XCTAssertEqual(fill.edges[3].clip.maxY, duo.height, accuracy: 0.01)
+        v.windowInsets = RemoteDesktopEdgeInsets(left: 41, top: 14, right: 41, bottom: 14)
+        let fill = try XCTUnwrap(v.windowEdgeFill)
+        XCTAssertGreaterThan(v.contentFrame.minY, 20)
+        XCTAssertGreaterThan(fill.visible.minY, v.contentFrame.minY)
+        XCTAssertLessThan(fill.visible.maxY, v.contentFrame.maxY)
     }
 }

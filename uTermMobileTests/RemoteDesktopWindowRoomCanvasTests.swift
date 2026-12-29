@@ -29,8 +29,8 @@ final class RemoteDesktopWindowRoomCanvasTests: XCTestCase {
         XCTAssertEqual(screen.height - canvas.pictureFrame.maxY, 49, accuracy: 0.7)
         XCTAssertEqual(canvas.pictureFrame.width, 402, accuracy: 0.7, "短边铺满")
         let fill = try XCTUnwrap(canvas.windowEdgeFill)
-        XCTAssertEqual(fill.edges[1].clip.minY, 0)
-        XCTAssertEqual(fill.edges[3].clip.maxY, screen.height, accuracy: 0.01)
+        XCTAssertGreaterThan(fill.visible.minY, canvas.pictureFrame.minY, "描边收掉")
+        XCTAssertLessThan(fill.visible.maxY, canvas.pictureFrame.maxY)
     }
 
     func testBackToTheWholeScreenRemovesEverything() {

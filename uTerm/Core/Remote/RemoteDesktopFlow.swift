@@ -1091,9 +1091,6 @@ nonisolated struct RemoteDesktopViewport: Equatable {
         return RemoteDesktopWindowEdgeFill(picture: contentFrame, content: contentSize, view: viewSize)
     }
 
-    /// 补边此刻用不用得上（放大到两端都不空时也算，回到适配马上要用）。
-    var needsWindowEdgeFill: Bool { windowInsets != .zero && windowFillsRoom }
-
     // MARK: 菜单栏让开圆角（贴边铺满时）
 
     /// Mac 顶上此刻显示着的菜单栏多高（显示器的点），0 = 没有（只看一个窗口、App 全屏、老 Mac 不报）。

@@ -128,8 +128,8 @@ final class RemoteDesktopCanvasView: UIView, UIPointerInteractionDelegate {
     private let regionSpace = CALayer()
     /// 菜单栏让开屏幕圆角时盖在画面顶上的那一条。
     private let menuBarStage = RemoteDesktopMenuBarStage()
-    /// 只看一个窗口时补在窗口四周的颜色。
-    private let windowEdgeStage = RemoteDesktopWindowEdgeStage()
+    /// 只看一个窗口时垫在窗口四周的毛玻璃。
+    private let windowEdgeGlass = RemoteDesktopWindowEdgeGlass()
     /// 画面的像素比屏幕上要显示的少时（窗口模式：Mac 每点 2 像素，手机 3 像素；或捏合放大超过源像素密度）先经 MetalFX+CAS 超分再显示。
     private let upscaler = RemoteDesktopUpscaler()
     private let zoomViewport = RemoteZoomViewport()
@@ -237,8 +237,7 @@ final class RemoteDesktopCanvasView: UIView, UIPointerInteractionDelegate {
         pictureView.layer.addSublayer(menuBarStage.layer)
         pictureView.layer.cornerCurve = .continuous
         addSubview(pictureView)
-        layer.insertSublayer(windowEdgeStage.below, below: pictureView.layer)
-        layer.insertSublayer(windowEdgeStage.above, above: pictureView.layer)
+        layer.insertSublayer(windowEdgeGlass.layer, below: pictureView.layer)
         cursorLayer.path = RemoteDesktopArrowCursor.path()
         cursorLayer.fillColor = UIColor.black.cgColor
         cursorLayer.strokeColor = UIColor.white.cgColor
@@ -264,11 +263,11 @@ final class RemoteDesktopCanvasView: UIView, UIPointerInteractionDelegate {
         keyInput.onPaste = { [weak self] in self?.onSystemPaste?() }
         keyInput.movePointer = { [weak self] delta, speed in self?.moveWithKeyboardTrackpad(by: delta, speed: speed) }
         let gate = proMotionGate
-        let menuBarStage = self.menuBarStage, windowEdgeStage = self.windowEdgeStage
+        let menuBarStage = self.menuBarStage, windowEdgeGlass = self.windowEdgeGlass
         session.attachCanvas(displayLayer, regionSpace: regionSpace, upscaler: upscaler, zoomViewport: zoomViewport,
                              onWhole: {
                                  menuBarStage.present($0)
-                                 windowEdgeStage.present($0)
+                                 windowEdgeGlass.present($0)
                              },
                              onPresent: { [weak self] in
             guard gate.shouldNotify(now: DispatchTime.now().uptimeNanoseconds) else { return }
@@ -402,7 +401,7 @@ final class RemoteDesktopCanvasView: UIView, UIPointerInteractionDelegate {
     func updateSizeTransition(active: Bool, token: Int) {
         if active, transitionSnapshot == nil, pictureView.bounds.width > 0, pictureView.bounds.height > 0,
            let captured = pictureView.snapshotView(afterScreenUpdates: false) {
-            let holder = UIView(frame: viewport.contentFrame)
+            let holder = UIView(frame: pictureView.frame)
             holder.isUserInteractionEnabled = false
             holder.clipsToBounds = true
             captured.frame = holder.bounds
@@ -425,7 +424,7 @@ final class RemoteDesktopCanvasView: UIView, UIPointerInteractionDelegate {
         appliedTransitionToken = token
         guard !active, let snapshot = transitionSnapshot else { return }
         transitionSnapshot = nil
-        let targetFrame = viewport.contentFrame
+        let targetFrame = viewport.windowEdgeFill?.visible ?? viewport.contentFrame
         UIView.animate(withDuration: 0.18, delay: 0, options: [.curveEaseOut, .allowUserInteraction], animations: {
             snapshot.frame = targetFrame
             snapshot.alpha = 0
@@ -566,17 +565,20 @@ final class RemoteDesktopCanvasView: UIView, UIPointerInteractionDelegate {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         let frame = viewport.contentFrame
-        pictureView.frame = frame
-        let videoWidth = pictureView.bounds.width / contentFraction.width
-        let videoHeight = pictureView.bounds.height / contentFraction.height
+        let edgeFill = viewport.windowEdgeFill
+        // 看窗口时画面收掉最外圈的描边：只露出 `visible`，里面的东西照旧按整个画面（`picture`）摆。
+        let visible = edgeFill?.visible ?? frame
+        let picture = CGRect(origin: .zero, size: frame.size)
+        pictureView.frame = visible
+        pictureView.bounds = visible.offsetBy(dx: -frame.minX, dy: -frame.minY)
+        let videoWidth = picture.width / contentFraction.width
+        let videoHeight = picture.height / contentFraction.height
         displayLayer.frame = CGRect(x: -contentOrigin.x * videoWidth, y: -contentOrigin.y * videoHeight,
                                     width: videoWidth, height: videoHeight)
         displayLayer.applyRemoteDesktopCorners(viewport.pictureCorners)
-        RemoteDesktopRegionPlacement.layout(regionSpace, in: pictureView.bounds)
-        let edgeFill = viewport.windowEdgeFill
-        windowEdgeStage.layout(edgeFill, needed: viewport.needsWindowEdgeFill,
-                               contentFraction: contentFraction, contentOrigin: contentOrigin)
-        // 窗口自己的圆角外面在画面里是黑的：切掉，露出垫在下面的颜色。
+        RemoteDesktopRegionPlacement.layout(regionSpace, in: picture)
+        windowEdgeGlass.layout(edgeFill, view: openSize, contentFraction: contentFraction, contentOrigin: contentOrigin)
+        // 窗口自己的圆角外面在画面里是黑的：切掉，露出垫在下面的玻璃。
         pictureView.layer.cornerRadius = edgeFill?.cornerRadius ?? 0
         pictureView.clipsToBounds = edgeFill != nil || contentFraction.width < 1 || contentFraction.height < 1 || contentOrigin != .zero
         menuBarStage.layout(viewport.menuBarFit, size: frame.size, needed: viewport.menuBarRestFit != nil,

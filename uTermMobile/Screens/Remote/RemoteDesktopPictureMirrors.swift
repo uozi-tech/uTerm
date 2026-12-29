@@ -1,8 +1,8 @@
 import AVFoundation
 import CoreVideo
 
-/// 几个显示层都放同一张整块画面，各自拉伸、裁掉不同的地方：菜单栏让开圆角（`RemoteDesktopMenuBarStage`）、窗口四周补边
-/// （`RemoteDesktopWindowEdgeStage`）共用。和底图走同一种显示层，颜色、HDR、10 位都和底图一模一样，不用自己转换。
+/// 几个显示层都放同一张整块画面，各自拉伸、裁掉不同的地方：菜单栏让开圆角（`RemoteDesktopMenuBarStage`）用。
+/// 和底图走同一种显示层，颜色、HDR、10 位都和底图一模一样，不用自己转换。
 ///
 /// 送画面在送显示的队列上（`present`），排版在主线程。没在用时只记着最近一张，不送、不占显示。
 nonisolated final class RemoteDesktopPictureMirrors: @unchecked Sendable {
