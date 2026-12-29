@@ -890,6 +890,9 @@ final class FakeDesktopMac {
     var fitDelay: Duration = .zero
     /// Mac 停在锁屏界面（窗口模式判断要不要等着调大小用；手机那头的锁屏遮罩看 `screen.locked`）。
     var screenLocked = false
+    /// true = 锁没锁也看 `screen`（免密解锁、停流锁屏改的是它），用来测锁屏和调窗口大小撞在一起。
+    var lockFollowsScreen = false
+    private var lockedNow: Bool { screenLocked || (lockFollowsScreen && screen.locked) }
     /// 锁屏时辅助功能改不动别的 App 的窗口（2026-11-25 真机）：锁着时调大小、还原一律不生效。
     var fitRefusedWhileLocked = false
     /// 放回窗口一律不成（App 不让改）。
@@ -1051,7 +1054,7 @@ final class FakeDesktopMac {
                 if let delay = self?.fitDelay, delay > .zero { try? await Task.sleep(for: delay) }
                 guard let self, let index = self.windows.firstIndex(where: { $0.id == id }) else { return nil }
                 if self.fitRefused || self.windowsOutOfReach.contains(id)
-                    || (self.fitRefusedWhileLocked && self.screenLocked) {
+                    || (self.fitRefusedWhileLocked && self.lockedNow) {
                     self.refusedFits.append((id, size))
                     return nil
                 }
@@ -1072,7 +1075,7 @@ final class FakeDesktopMac {
                 if let delay = self?.restoreDelay, delay > .zero { try? await Task.sleep(for: delay) }
                 guard let self else { return true }
                 guard let index = self.windows.firstIndex(where: { $0.id == id }) else { return true }
-                if self.restoreRefused || (self.fitRefusedWhileLocked && self.screenLocked) {
+                if self.restoreRefused || (self.fitRefusedWhileLocked && self.lockedNow) {
                     self.refusedRestores.append((id, frame))
                     return false
                 }
@@ -1109,7 +1112,7 @@ final class FakeDesktopMac {
                 guard let self, id == self.display.id, self.displayAfterWake != nil else { return }
                 self.mainReplaced = true
             },
-            isScreenLocked: { [weak self] in self?.screenLocked ?? false },
+            isScreenLocked: { [weak self] in self?.lockedNow ?? false },
             menuBarHeight: { [weak self] id in self?.menuBarHeights[id] },
             systemShortcuts: { [weak self] in self?.systemShortcuts },
             cornerScene: { [weak self] id in
@@ -1122,7 +1125,7 @@ final class FakeDesktopMac {
             placeWindow: { [weak self] id, frame in
                 guard let self, let index = self.windows.firstIndex(where: { $0.id == id }) else { return nil }
                 self.placedWindows.append((id, frame))
-                if self.fitRefused || (self.fitRefusedWhileLocked && self.screenLocked) { return nil }
+                if self.fitRefused || (self.fitRefusedWhileLocked && self.lockedNow) { return nil }
                 self.windows[index].bounds = frame
                 return frame
             },
