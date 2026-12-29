@@ -24,6 +24,11 @@ private final class ProvidersSettingsPage: SettingsSectionView {
         var selectedID: UUID?
     }
 
+    private struct Shown: Equatable {
+        let id: UUID?
+        let isEmpty: Bool
+    }
+
     private let context: ModelContext
     private let providers: ModelQuery<AIProvider>
     private let state = State()
@@ -56,7 +61,10 @@ private final class ProvidersSettingsPage: SettingsSectionView {
             _ = providers.items
             for (id, row) in rows { row.isSelected = id == state.selectedID }
         }
-        observe({ [providers, state] in (state.selectedID, providers.items.isEmpty) }, apply: { [weak self] in self?.showDetail($0, isEmpty: $1) })
+        // 同步导入也会让这里重算：选中的没变就不重建右边，正在填的内容不能丢。
+        observe(distinct: { [providers, state] in
+            Shown(id: providers.items.contains { $0.id == state.selectedID } ? state.selectedID : nil, isEmpty: providers.items.isEmpty)
+        }, apply: { [weak self] in self?.showDetail($0.id, isEmpty: $0.isEmpty) })
     }
 
     // MARK: - 左列

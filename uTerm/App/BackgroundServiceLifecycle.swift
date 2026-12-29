@@ -188,9 +188,19 @@ final class UTermLifecycleDelegate: NSObject, NSApplicationDelegate {
 
     /// 后台唤起不开窗口，用户打开 uTerm 时再开；系统恢复了上次的窗口也不另开欢迎窗。
     func applicationDidFinishLaunching(_ notification: Notification) {
+        // iCloud 靠静默推送告诉开着的 App 有改动，收到后系统自己去拉（iOS 端同，见 `MobileAppDelegate`）。不弹授权。
+        if !BackgroundLaunchMode.isRunningInTestHost { NSApp.registerForRemoteNotifications() }
         if !BackgroundLaunchMode.shouldStartHidden, controller?.windows.isEmpty == true {
             Self.openWelcome?()
         }
+    }
+
+    func application(_ application: NSApplication, didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data) {
+        AppLogger.info("远程通知已注册，CloudKit 同步推送就绪", category: "sync")
+    }
+
+    func application(_ application: NSApplication, didFailToRegisterForRemoteNotificationsWithError error: Error) {
+        AppLogger.warn("远程通知注册失败，iCloud 只在启动和切回前台时同步：\(error.localizedDescription)", category: "sync")
     }
 
     func applicationSupportsSecureRestorableState(_ app: NSApplication) -> Bool { true }

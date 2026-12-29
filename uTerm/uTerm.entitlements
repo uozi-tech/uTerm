@@ -59,6 +59,11 @@
 	     → CloudKit Console 部署到 Production。详见该脚本头注释与 CLAUDE.md「CloudKit schema」。 -->
 	<key>com.apple.developer.icloud-container-environment</key>
 	<string>$(UTERM_ICLOUD_ENVIRONMENT)</string>
+	<!-- 推送：iCloud 靠它告诉开着的 App「别的设备改了主机」。没有这一条，只在启动和切回前台时拉一次。
+	     写 development 即可，Developer ID 导出时按描述文件换成 production（和 iOS 一样）。
+	     App ID 要开着 Push Notifications，描述文件里才有这一项。 -->
+	<key>com.apple.developer.aps-environment</key>
+	<string>development</string>
 	<key>com.apple.developer.ubiquity-kvstore-identifier</key>
 	<string>$(TeamIdentifierPrefix)$(UTERM_BUNDLE_ID)</string>
 	<!-- 技能安装：在用户**真实**家目录（非沙盒容器）下的 AI CLI 配置目录里建符号链接。

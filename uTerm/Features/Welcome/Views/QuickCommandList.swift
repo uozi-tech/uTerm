@@ -27,6 +27,7 @@ final class QuickCommandList: SettingsSectionView {
     private let state = State()
     private let panel = NSView()
     private var panelWidth: NSLayoutConstraint!
+    private var shown: (selected: UUID?, mode: Mode)?
     private var store: QuickCommandStore { QuickCommandStore(context: model.context) }
     private var commands: [QuickCommand] { model.commands.items }
     private var selected: QuickCommand? { commands.first { $0.id == state.selectedID } }
@@ -50,7 +51,11 @@ final class QuickCommandList: SettingsSectionView {
         }
         observe({ [state] in (model.commands.items.map(\.id), state.selectedID, state.mode) }, apply: { [weak self] ids, selected, mode in
             guard let self else { return }
-            if selected.map(ids.contains) != true, selected != ids.first { state.selectedID = ids.first } else { showPanel(mode) }
+            if selected.map(ids.contains) != true, selected != ids.first { return state.selectedID = ids.first }
+            // 同步导入也会走到这里：正在填的表单不能重建，填了一半的内容会丢。
+            if mode != .view, let shown, shown.selected == selected, shown.mode == mode { return }
+            shown = (selected, mode)
+            showPanel(mode)
         })
     }
 

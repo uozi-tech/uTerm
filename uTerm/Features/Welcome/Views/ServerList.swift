@@ -68,6 +68,7 @@ final class ServerList: SettingsSectionView {
     private let separator = FillView.hairline(vertical: true)
     private var detailWidth: NSLayoutConstraint!
     private var shownDetail: ServerProfile?
+    private var shownRevision = 0
     private var selectedRow: ServerProfile?
 
     /// - Parameter perform: 行上的动作交给谁；测试里换成记录，免得真的开窗口。
@@ -130,8 +131,11 @@ final class ServerList: SettingsSectionView {
         detail.isHidden = selected == nil
         if let position, selected?.profile !== selectedRow { table.scrollTo(row: position) }
         selectedRow = selected?.profile
-        guard selected?.profile !== shownDetail else { return }
+        // 导入改了主机的属性不发观察通知，详情整个重建。
+        let revision = model.profiles.importRevision
+        guard selected?.profile !== shownDetail || revision != shownRevision else { return }
         shownDetail = selected?.profile
+        shownRevision = revision
         detail.subviews.forEach { $0.removeFromSuperview() }
         if let profile = shownDetail { detail.fill(with: HostDetailPanel(profile: profile, model: model)) }
     }

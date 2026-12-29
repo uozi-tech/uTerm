@@ -21,7 +21,8 @@ struct SettingsScreen: View {
     ]
 
     /// 行尾的数量徽标。走 `fetchCount` 不物化对象（见 `LibraryCounts`），代价是没有自动订阅，
-    /// 所以在 `onAppear`（切进标签 / 从二级页返回）和 `ModelContext.didSave`（本机任何一次写）两处刷新。
+    /// 所以在 `onAppear`（切进标签 / 从二级页返回）、
+    /// `ModelContext.didSave`（本机任何一次写）和 `NSPersistentStoreRemoteChange`（iCloud 导入，不经 `ModelContext`）时刷新。
     @State private var counts = LibraryCounts()
     @State private var path: NavigationPath
 
@@ -52,6 +53,7 @@ struct SettingsScreen: View {
             .onAppear(perform: refreshCounts)
             // 局域网覆盖在后台上下文里保存，`didSave` 会在那条线程上发出；回主线程再刷新。
             .onReceive(NotificationCenter.default.publisher(for: ModelContext.didSave)
+                .merge(with: NotificationCenter.default.publisher(for: .NSPersistentStoreRemoteChange))
                 .receive(on: DispatchQueue.main)) { _ in
                 refreshCounts()
             }

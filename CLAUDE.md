@@ -80,6 +80,8 @@ uTerm 是**原生多语言**项目：源语言简体中文（`zh-Hans`），App 
 
 Mac 主程序必须**直接链接 CloudKit**（uTerm target 的 `OTHER_LDFLAGS`，构建时 `scripts/check-cloudkit-link.sh` 会查）。沙盒只给链接了它的 App 放行 `com.apple.cloudd`；我们只经 SwiftData 用它，不写明就不会链接，签名和权限都对，同步却一直连不上（`CKErrorDomain` 6，launchd 日志里 `denied lookup: name = com.apple.cloudd … Sandbox restriction`）。
 
+运行中同步靠推送：两端 entitlements 都要有推送权限（Mac 是 `com.apple.developer.aps-environment`，iOS 是 `aps-environment`），启动时调 `registerForRemoteNotifications()`。缺了只在启动和切回前台时拉一次，看上去就是「重启才同步」。导入写库不经 `ModelContext`，没有 `didSave`，也不发属性变化的观察通知：AppKit 界面取数一律走 `ModelQuery`（它经 `StoreImports` 听导入）；另存属性值、或只拿着一个模型对象的视图要读 `importRevision`；正在填的表单不能因为导入重建（`ImportedHostRefreshTests`）。
+
 报漂移时修复流程（需先 `xcrun cktool save-token --type management`）：
 ```sh
 python3 scripts/check-cloudkit-schema.py --emit-schema /tmp/uTerm.ckdb
