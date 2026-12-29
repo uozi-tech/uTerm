@@ -1,7 +1,7 @@
 import Foundation
 @testable import uTermMobile
 
-/// 假的「配对的 Mac 上的 `agentd`」：直接答设备的 97 号请求，不经网络。流的格式用 App 自己的编码（`AgentdRelayOutbox`），
+/// 假的「配对的 Mac 上的 `agentd`」：直接答设备的 101 号请求，不经网络。流的格式用 App 自己的编码（`AgentdRelayOutbox`），
 /// 所以设备这头从还原、解协议到会话都是真的。
 @MainActor
 final class FakeRemoteAgentd {

@@ -189,6 +189,10 @@ final class RemoteHostConnection {
     var unlockInFlight = false
     /// 对端认得屏上验证框的报告与回应（`desktop-auth-prompt`）。
     var peerSupportsAuthPrompt = false
+    var peerSupportsNativeTouch = false
+    var nativeTouchOpening = false
+    /// 正在送原生触摸的桌面通道。
+    var nativeTouchChannels: Set<UInt32> = []
     /// 主控端认得窗口列表里的 App 图标（`desktop-window-icons`）。
     var peerSupportsWindowIcons = false
     /// 主控端支持同一连接并发多路窗口流（`desktop-multi-stream`）。
@@ -232,6 +236,9 @@ final class RemoteHostConnection {
     var lastSecureInput = false
     /// 各桌面通道上次报出去的菜单栏高度（没显示的不在里面）。
     var lastMenuBarHeights: [UInt32: Double] = [:]
+    var lastShortcuts: [String: RemoteSystemShortcut]?
+    /// 上次推给主控端的「帘幕盖没盖着这块屏」，按通道。
+    var lastCurtainCovers: [UInt32: Bool] = [:]
     /// 试过、发现不收密码的框（窗口号）：不再报给主控端。进程名认不出框里有没有密码框（沙盒里 AX 读不到），
     /// 只有叫到前台、改用密码之后才知道。
     var nonPasswordAuthPrompts: Set<UInt32> = []
@@ -374,6 +381,7 @@ final class RemoteHostConnection {
             peerSupportsUnlock = peer.supports(RemoteFeature.desktopUnlock)
             peerSupportsUnlockOutcomes = peer.supports(RemoteFeature.desktopUnlockOutcomes)
             peerSupportsAuthPrompt = peer.supports(RemoteFeature.desktopAuthPrompt)
+            peerSupportsNativeTouch = peer.supports(RemoteFeature.desktopNativeTouch)
             peerSupportsWindowIcons = peer.supports(RemoteFeature.desktopWindowIcons)
             peerSupportsMultiStream = peer.supports(RemoteFeature.desktopMultiStream)
             peerSupportsRDMARaw = peer.supports(RemoteFeature.rdmaRaw)
@@ -873,6 +881,11 @@ final class RemoteHostConnection {
             let password = request.password
             request.password = ""
             handleUnlock(requestID: request.requestID, password: password, channel: message.channel)
+        case .desktopNativeTouch:
+            guard var request = try? RemoteJSON.decode(RemoteNativeTouchRequest.self, from: message.payload) else { return }
+            let password = request.password
+            request.password = nil
+            openNativeTouch(requestID: request.requestID, password: password, channel: message.channel)
         case .desktopCurtain:
             guard let request = try? RemoteJSON.decode(RemoteDesktopCurtainRequest.self, from: message.payload) else { return }
             setCurtain(request.on, channel: message.channel)
@@ -948,12 +961,12 @@ final class RemoteHostConnection {
                   let event = try? RemoteJSON.decode(RemoteScreenBridgeDragEvent.self, from: message.payload).sanitized() else { return }
             server.screenBridge.handleIncomingDrag(event, from: self)
         case .desktopAck, .desktopInput, .desktopKeyframe, .desktopPaste, .desktopPasteChunk, .desktopVideoLost,
-             .desktopPause, .desktopRegion, .desktopPasteFile:
+             .desktopPause, .desktopRegion, .desktopPasteFile, .desktopTouches:
             // 已在连接队列上交给发送端（`RemoteDesktopRoute`），不会走到这里。
             break
         case .keyConfirm, .relayConfig, .sessions, .attached, .output, .closed, .pong, .pairing, .desktopStarted, .desktopFrame,
              .desktopCursor, .desktopClipboard, .desktopLatency, .localShellOpened, .terminalImageResult, .localWorkspaces,
-             .desktopScreenState, .desktopUnlockResult, .desktopCursorImage, .desktopAudioFormat, .desktopAudioFrame,
+             .desktopScreenState, .desktopUnlockResult, .desktopNativeTouchResult, .desktopCursorImage, .desktopAudioFormat, .desktopAudioFrame,
              .linkAck, .linkFragment, .programStatus, .terminalSnapshot, .fileReply, .vouchResult, .revokeSiblingResult,
              .desktopWindowList, .desktopAppList, .desktopAppLaunchResult, .desktopGeometry, .desktopMenuSnapshot, .desktopPopupOverlay, .desktopWindowTopology, .desktopAuthPromptResult, .codeTabs, .codeTabActionResult,
              .consoles, .consoleReply, .agentReply, .lanDatagramPort, .computerUseOpened, .computerUseReply, .systemStats:

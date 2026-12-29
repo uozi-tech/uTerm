@@ -332,7 +332,7 @@ nonisolated enum RemoteHostAppRequest: Codable, Sendable {
     /// 设备对控制台的请求（67 号消息）：App 办（`RemoteHostServer.consoleActions`），回复放在 `console`。
     /// 不认这个请求的旧 App 解不开，远控进程当 App 不在。
     case consoleRequest(RemoteConsoleRequest)
-    /// 设备用 Mac 上的 `agentd`（97 号消息），回复放在 `agent`。不认这个请求的旧 App 解不开，远控进程当 App 不在。
+    /// 设备用 Mac 上的 `agentd`（101 号消息），回复放在 `agent`。不认这个请求的旧 App 解不开，远控进程当 App 不在。
     case agentRequest(RemoteAgentRequest)
     /// 对端发来了新的跨屏拖拽布局（94 号消息）：远控进程写回 App 持久化并刷新「我的 Mac」界面与协调器。
     case persistScreenBridge(Data)

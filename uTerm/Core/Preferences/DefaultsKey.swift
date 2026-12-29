@@ -192,9 +192,15 @@ nonisolated enum DefaultsKey {
     static let remoteDesktopWindowTouchMode = "remote.desktop.windowTouchMode"
     /// iOS：看整个屏幕时用触摸屏的方式操作，和窗口模式的那个开关分开记。默认关。只存本机。
     static let remoteDesktopTouchMode = "remote.desktop.touchMode"
+    /// iOS：打开原生触摸要登录密码，用户关掉过密码框的 Mac（设备 ID 列表，`RemoteNativeTouchMemory`）。只存本机。
+    static let remoteDesktopNativeTouchDeclined = "remote.desktop.nativeTouchDeclined"
+    /// iOS：说过「没开屏幕共享，用不了原生触摸」的 Mac（设备 ID 列表）。只存本机。
+    static let remoteDesktopNativeTouchSharingTold = "remote.desktop.nativeTouchSharingTold"
     /// iOS：触控板模式、触摸屏模式的手势引导各看过没有（`RemoteDesktopGestureIntro`）。只存本机。
     static let remoteDesktopTrackpadIntroSeen = "remote.desktop.gestureIntro.trackpad"
     static let remoteDesktopTouchIntroSeen = "remote.desktop.gestureIntro.touch"
+    /// iOS：手势引导里「快捷面板」那一步看过没有（比前两个晚加，看过前面的只补这一步）。只存本机。
+    static let remoteDesktopPanelIntroSeen = "remote.desktop.gestureIntro.panel"
     /// 窗口模式下鼠标键盘直接投给那个窗口所在的进程，不动 Mac 上的指针、不占 Mac 的键鼠。默认开；个别 App
     /// 不吃这样投来的事件时关掉。只存本机。
     static let remoteDesktopWindowIndependentInput = "remote.desktop.windowIndependentInput"

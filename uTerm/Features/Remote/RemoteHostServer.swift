@@ -132,7 +132,7 @@ final class RemoteHostServer {
     @ObservationIgnored var localShellOpener: RemoteLocalShellOpener = .unavailable
     /// 设备对控制台的请求（67 号消息）。App 里接控制台，远控进程里转给 App。
     @ObservationIgnored var consoleActions: RemoteConsoleActor = .unavailable
-    /// 设备用这台 Mac 上的 `agentd`（97 号消息）。App 里接上，远控进程里转给 App。
+    /// 设备用这台 Mac 上的 `agentd`（101 号消息）。App 里接上，远控进程里转给 App。
     @ObservationIgnored var agentActions: RemoteAgentActor = .unavailable
     /// 远控文件请求（列目录、读写、搜索、跑命令）的落点。和 `localShellOpener` 一样由 app 在启动时接上。
     @ObservationIgnored var fileAccess: RemoteFileAccess = .unavailable
@@ -390,6 +390,7 @@ final class RemoteHostServer {
         port = nil
         for connection in connections.values { connection.close() }
         windowCorners.stop()
+        nativeTouch.closeAll()
         windowRestoreRetry?.cancel()
         windowRestoreRetry = nil
         // 不再有人替这些窗口等解锁了：为它们留着的虚拟屏交还。
@@ -627,6 +628,13 @@ final class RemoteHostServer {
     @ObservationIgnored let windowMoves = RemoteWindowMoveQueue()
     /// 手机看着整块屏时把落在屏幕圆角里的窗口挪开，结束后放回去。
     @ObservationIgnored private(set) lazy var windowCorners = RemoteWindowCornerKeeper(server: self)
+    @ObservationIgnored private(set) lazy var nativeTouch = {
+        let host = RemoteNativeTouchHost()
+        host.onLost = { [weak self] peer in
+            for connection in self?.connections.values ?? [:].values where connection.peerID == peer { connection.nativeTouchLost() }
+        }
+        return host
+    }()
 
     /// 当前这一轮观察链的代次。`start()` 每次挂新链时加一，旧链醒来对不上就自行结束。
     var observationGeneration = 0

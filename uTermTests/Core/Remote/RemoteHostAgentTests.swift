@@ -511,7 +511,7 @@ final class RemoteHostAgentTests: XCTestCase {
         client.disconnect()
     }
 
-    /// 设备用 Mac 上的 `agentd`（97 号）：经远控进程转给 App，回复原样带回来；挂着的 `poll` 不挡住别的请求。
+    /// 设备用 Mac 上的 `agentd`（101 号）：经远控进程转给 App，回复原样带回来；挂着的 `poll` 不挡住别的请求。
     func test_agentd_requests_pass_through_the_agent() async throws {
         let rig = await Rig(grace: .seconds(30))
         defer { rig.tearDown() }

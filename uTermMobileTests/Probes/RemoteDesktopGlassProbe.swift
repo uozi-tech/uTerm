@@ -37,7 +37,7 @@ final class RemoteDesktopGlassProbe: XCTestCase {
                 window.rootViewController = UIHostingController(rootView: ZStack {
                     screen
                     if let step {
-                        RemoteDesktopGestureIntro(touchMode: false, wholeScreen: true, brief: false, startAt: step) {}
+                        RemoteDesktopGestureIntro(touchMode: false, wholeScreen: true, startAt: step) {}
                             .environment(\.colorScheme, .dark)
                     }
                 })
@@ -52,6 +52,46 @@ final class RemoteDesktopGlassProbe: XCTestCase {
                 session.stop()
             }
         }
+    }
+
+    /// 停在远程桌面页上给人（或模拟器的合成触摸）操作：按住胶囊呼出快捷面板。
+    ///
+    /// 跑法：`TEST_RUNNER_UTERM_PANEL_HOLD=60 xcodebuild test … -only-testing:…/testHoldForQuickPanel`，横屏加 `TEST_RUNNER_UTERM_PANEL_LANDSCAPE=1`。
+    func testHoldForQuickPanel() async throws {
+        let environment = ProcessInfo.processInfo.environment
+        guard let hold = environment["UTERM_PANEL_HOLD"].flatMap(Double.init) else { throw XCTSkip("只在手动操作时跑") }
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = try XCTUnwrap(scene.windows.first { $0.isKeyWindow } ?? scene.windows.first)
+        let original = window.rootViewController
+        defer {
+            window.endEditing(true)
+            window.rootViewController = original
+            scene.requestGeometryUpdate(.iOS(interfaceOrientations: .portrait))
+        }
+        scene.requestGeometryUpdate(.iOS(interfaceOrientations: environment["UTERM_PANEL_LANDSCAPE"] == nil ? .portrait : .landscapeRight))
+        try await Task.sleep(for: .seconds(1.2))
+        // `UTERM_PANEL_INTRO=1`：先放一遍引导里「快捷面板」那一步，看完再操作（2026-12-26 真机上看完引导后推边没反应）。
+        let intro = environment["UTERM_PANEL_INTRO"] != nil
+        if intro {
+            UserDefaults.standard.set(true, forKey: DefaultsKey.remoteDesktopTrackpadIntroSeen)
+            UserDefaults.standard.removeObject(forKey: DefaultsKey.remoteDesktopPanelIntroSeen)
+        }
+        let size = CGSize(width: 1512, height: 982)
+        let client = RemoteMacClient(macName: "MacBook Pro", endpoint: .hostPort(host: "127.0.0.1", port: 9),
+                                     identity: RemoteIdentityStore(role: .hosts, storage: RemoteMemoryStorage()))
+        let session = RemoteDesktopSession(client: client, maxWidth: 3024, maxHeight: 1964)
+        session.showGalleryWindow(try desktop(size), windowID: nil, title: nil, pointSize: size)
+        window.rootViewController = UIHostingController(rootView: RemoteDesktopScreen(client: client, started: session,
+                                                                                      gestureIntro: intro, onClose: {}))
+        window.makeKeyAndVisible()
+        try await Task.sleep(for: .milliseconds(500))
+        session.showGalleryWindow(try desktop(size), windowID: nil, title: nil, pointSize: size)
+        if #available(iOS 27.1, *), let view = window.rootViewController?.view {
+            print("系统报的遮挡区 \(view.reservedRegions(kind: .occlusion, options: .includeInactive).map { ($0.frame, $0.isActive) })")
+        }
+        print("快捷面板探针：可以操作了；窗口 \(window.bounds.size)，安全区 \(window.safeAreaInsets)")
+        try await Task.sleep(for: .seconds(hold))
+        session.stop()
     }
 
     /// 彩色壁纸上一大扇白窗口：玻璃底下最难看清图标的一种。

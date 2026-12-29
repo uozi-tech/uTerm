@@ -41,6 +41,8 @@ struct RemoteDesktopCanvas: UIViewRepresentable {
     var contentOrigin = CGPoint.zero
     /// 触摸屏模式：点哪里就是哪里、不画指针（见 `RemoteTrackpadGesture.Mode.touch`）。
     var touchMode = false
+    /// 手指此刻原样送给 Mac（Mac 准备好了：`RemoteDesktopSession.usesNativeTouch`）。
+    var nativeTouch = false
     /// 键盘触控板（长按空格键滑动）移动什么。触摸屏模式下没有指针，一律移动文字光标。
     var keyboardTrackpad: RemoteKeyboardTrackpadMode = .defaultValue
     /// 视频帧的像素尺寸（开流后才有）。画面接近一比一时按它排（`RemoteDesktopViewport.nativeSize`）。
@@ -86,6 +88,7 @@ struct RemoteDesktopCanvas: UIViewRepresentable {
         view.updateCursorImage(cursorImage ?? session.cursorImage)
         view.setExpectsPassword(expectsPassword)
         view.setTouchMode(touchMode)
+        view.nativeTouch = nativeTouch && touchMode
         view.setKeyboardTrackpad(touchMode ? .caret : keyboardTrackpad)
         if view.fitHeight != fitHeight || view.coveredBottom != coveredBottom {
             view.fitHeight = fitHeight
@@ -181,11 +184,23 @@ final class RemoteDesktopCanvasView: UIView, UIPointerInteractionDelegate {
     private var videoActiveUntil: CFTimeInterval = 0
     private let proMotionGate = ProMotionVoteGate()
     private var gesture = RemoteTrackpadGesture()
+    /// 见 `RemoteDesktopCanvas.nativeTouch`。
+    var nativeTouch = false {
+        didSet { if nativeTouch, !oldValue { adoptHeldTouches() } }
+    }
+    private var nativeTracker = RemoteNativeTouchTracker()
+    /// 这一组手指（从第一根落下到全部抬起）走原生触摸。只有按着没动时会中途换过来（`adoptHeldTouches`）。
+    ///
+    /// Mac 的指针动过之后 2 秒内系统会丢掉触摸，但也不能趁这段时间退回模拟鼠标：那会让指针又动一次，接连几下就永远换不过来。
+    /// 按着的手指被控端一直在重发，过了 2 秒系统自己会接上。
+    private var nativeStroke = false
+    /// 有手指在画布上。
+    private var touching = false
     /// 这次按住到点时已经震过（触摸屏模式的悬停）。
     private var holdSignalled = false
     /// 长按到点的震动；测试里换成计数。
     var signalHold: () -> Void = { MHaptics.emphasis() }
-    /// 正在等按住时长的手指（一根或两根）：计时到点前先看是不是其实已经抬起（抬起事件可能晚到，见 `tick`）。
+    /// 按着没动的手指（一根或两根）：计时到点前先看是不是其实已经抬起（抬起事件可能晚到，见 `tick`）。
     private let holdTouches = NSHashTable<UITouch>.weakObjects()
     /// 正按着的键：拖拽是左键，两指按住是右键。
     private var pressedButton: RemoteMouseButton?
@@ -267,7 +282,7 @@ final class RemoteDesktopCanvasView: UIView, UIPointerInteractionDelegate {
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
     func teardown() {
-        apply(gesture.cancel())
+        cancelTouches()
         stopMomentum()
         transitionSnapshot?.removeFromSuperview()
         transitionSnapshot = nil
@@ -471,7 +486,7 @@ final class RemoteDesktopCanvasView: UIView, UIPointerInteractionDelegate {
     func setTouchMode(_ enabled: Bool) {
         gesture.holdHovers = !session.prefersDirectTouch
         guard enabled != touchMode else { return }
-        apply(gesture.cancel())
+        cancelTouches()
         gesture.mode = enabled ? .touch : .trackpad
         layoutContent()
     }
@@ -608,6 +623,7 @@ final class RemoteDesktopCanvasView: UIView, UIPointerInteractionDelegate {
     fileprivate func tick(_ link: CADisplayLink) {
         let lifted = holdTouches.allObjects.contains { $0.phase == .ended || $0.phase == .cancelled }
         apply(gesture.tick(at: link.timestamp, fingerLifted: lifted))
+        if nativeStroke { sendNative(nativeTracker.tick(at: CACurrentMediaTime())) }
         let duration = link.targetTimestamp - link.timestamp
         flushScrollDelta(at: link.targetTimestamp)
         if momentumActive { stepMomentum(duration: duration, at: link.targetTimestamp) }
@@ -623,7 +639,7 @@ final class RemoteDesktopCanvasView: UIView, UIPointerInteractionDelegate {
         let videoActive = now < videoActiveUntil
         let inputActive = now - lastLocalInput < Self.inputKeepAlive
         if !momentumActive && !scrolling && pendingScrollDelta == .zero && !videoActive && !inputActive && !edgeMoving
-            && !menuBarMoving && !gesture.needsTick && lastSentPointer == pointer {
+            && !menuBarMoving && !gesture.needsTick && !nativeTracker.needsTick && lastSentPointer == pointer {
             link.isPaused = true
         }
     }
@@ -695,7 +711,24 @@ final class RemoteDesktopCanvasView: UIView, UIPointerInteractionDelegate {
 
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
         noteLocalInput()
+        cancelTouches()
+    }
+
+    private func cancelTouches() {
+        sendNative(nativeTracker.cancel())
+        nativeStroke = false
+        touching = false
         apply(gesture.cancel())
+    }
+
+    private func sendNative(_ outputs: [RemoteNativeTouchTracker.Output]) {
+        for case .send(let fingers) in outputs {
+            session.sendTouches(RemoteTouchFrame(contacts: fingers.map { finger in
+                let point = viewport.source(at: finger.location)
+                func scaled(_ value: CGFloat) -> UInt16 { UInt16((min(1, max(0, value)) * 65535).rounded()) }
+                return RemoteTouchContact(id: finger.slot, x: scaled(point.x), y: scaled(point.y), down: finger.down)
+            }))
+        }
     }
 
     /// 时间一律取送达画布的这一刻，和 `tick` 的 `CADisplayLink` 同一个时钟（与 Moonlight 从
@@ -707,14 +740,35 @@ final class RemoteDesktopCanvasView: UIView, UIPointerInteractionDelegate {
         let touches = active.map {
             RemoteTrackpadTouch(id: Int(bitPattern: ObjectIdentifier($0)), location: $0.location(in: self))
         }
+        let now = CACurrentMediaTime()
+        if !touching, !touches.isEmpty {
+            nativeStroke = nativeTouch
+        }
+        touching = !touches.isEmpty
+        if nativeStroke {
+            let outputs = nativeTracker.update(touches, at: now)
+            sendNative(outputs)
+            if touches.isEmpty { nativeStroke = false }
+            guard outputs.contains(.gesture) else { return }
+        }
         gesture.twoFingerDragPans = viewport.zoom > 1.001 && !session.prefersDirectTouch
-        apply(gesture.update(touches, at: CACurrentMediaTime()))
+        apply(gesture.update(touches, at: now))
         if touches.isEmpty { holdSignalled = false }
         holdTouches.removeAllObjects()
-        if gesture.needsTick {
-            active.forEach(holdTouches.add)
-            MHaptics.prepareEmphasis()
-        }
+        if gesture.isHolding { active.forEach(holdTouches.add) }
+        if gesture.needsTick { MHaptics.prepareEmphasis() }
+    }
+
+    /// 按着的时候 Mac 才准备好（刚连上要登录几秒）：接着按原生触摸送，不用松手重按。
+    private func adoptHeldTouches() {
+        let held = holdTouches.allObjects.filter { $0.phase != .ended && $0.phase != .cancelled }
+        guard touching, !nativeStroke, gesture.isHolding, !held.isEmpty else { return }
+        apply(gesture.cancel())
+        nativeStroke = true
+        sendNative(nativeTracker.update(held.map {
+            RemoteTrackpadTouch(id: Int(bitPattern: ObjectIdentifier($0)), location: $0.location(in: self))
+        }, at: CACurrentMediaTime()))
+        wake()
     }
 
     func apply(_ actions: [RemoteTrackpadAction]) {
@@ -985,20 +1039,20 @@ final class RemoteDesktopCanvasView: UIView, UIPointerInteractionDelegate {
     }
 
     /// 点击 / 拖拽前先把最新的指针位置发出去（不等下一帧合并），保证点在手指看到的位置上。
-    /// 三指扫动 = Mac 触控板的三指扫动：按对应的系统快捷键（见 `RemoteSwipeDirection.shortcut`）。
+    /// 三指扫动 = Mac 触控板的三指扫动：按对应的系统快捷键（见 `RemoteSwipeDirection.action`）。
     /// 不吃键盘条上了膛的修饰键：再叠一个 ⌥ / ⌘ 就不是那个快捷键了。
     private func swipe(_ direction: RemoteSwipeDirection) {
         guard session.canControl else { return }
-        let (code, modifiers) = direction.shortcut
-        send(.key(code: code, down: true, modifiers: modifiers))
-        send(.key(code: code, down: false, modifiers: modifiers))
+        guard let strokes = session.strokes(for: direction.action) else { return }
+        for stroke in strokes { send(.key(code: stroke.code, down: stroke.down, modifiers: stroke.modifiers)) }
         MHaptics.press(intensity: 0.5)
     }
 
     /// 四指扫动：切 App、聚焦搜索、显示桌面都是整台 Mac 的事，只看一个窗口时不做；目标本身是手机时也没有这些。
     private func fourFingerSwipe(_ direction: RemoteSwipeDirection) {
         guard session.canControl, session.info?.windowID == nil, !session.prefersDirectTouch else { return }
-        for stroke in direction.fourFingerStrokes {
+        let strokes = direction.fourFingerAction.map { session.strokes(for: $0) ?? [] } ?? RemoteSwipeDirection.appSwitchStrokes
+        for stroke in strokes {
             send(.key(code: stroke.code, down: stroke.down, modifiers: stroke.modifiers))
         }
         MHaptics.press(intensity: 0.5)

@@ -766,9 +766,43 @@ final class SilentAudioOutput: RemoteAudioOutput {
     }
 }
 
+nonisolated final class FakeTouchSink: RemoteNativeTouchSink, @unchecked Sendable {
+    struct State {
+        var frames: [RemoteTouchFrame] = []
+        var displays: Set<UInt32> = []
+        var releases = 0
+        var closed = false
+    }
+    let state = OSAllocatedUnfairLock(initialState: State())
+    let onClosed: @Sendable () -> Void
+    init(onClosed: @escaping @Sendable () -> Void) { self.onClosed = onClosed }
+    func send(_ frame: RemoteTouchFrame, display: UInt32) {
+        state.withLock {
+            $0.frames.append(frame)
+            $0.displays.insert(display)
+        }
+    }
+    func releaseAll() { state.withLock { $0.releases += 1 } }
+    func close() { state.withLock { $0.closed = true } }
+}
+
 /// 一个可变的「Mac 环境」：开关与授权可在用例里随时改。
 @MainActor
 final class FakeDesktopMac {
+    /// 假装的屏幕共享：开没开、登录密码、登录成功后建的通道。
+    var screenSharing = true
+    static let loginPassword = "test-login"
+    private(set) var touchSinks: [FakeTouchSink] = []
+
+    private func openNativeTouch(password: String?, onClosed: @escaping @Sendable () -> Void) -> RemoteNativeTouchOpening {
+        guard screenSharing else { return .failed(.sharingOff) }
+        guard let password else { return .failed(.needsPassword) }
+        guard password == Self.loginPassword else { return .failed(.rejected) }
+        let sink = FakeTouchSink(onClosed: onClosed)
+        touchSinks.append(sink)
+        return .opened(sink)
+    }
+
     var audioEnabled = true
     private(set) var audioSources: [SyntheticAudioSource] = []
     /// 每次开声音要的是不是只有窗口所属 App 的。
@@ -905,6 +939,8 @@ final class FakeDesktopMac {
     var authPromptShown = false
     /// 顶上显示着的菜单栏多高（按显示器号），没有的就是没显示。
     var menuBarHeights: [UInt32: Double] = [:]
+    /// 系统操作绑着的快捷键；nil = 老 Mac，不报。
+    var systemShortcuts: [String: RemoteSystemShortcut]?
     /// 屏上系统授权框（TCC）的全局坐标范围；nil = 没有。
     var consentPromptBounds: CGRect?
     /// 程序用的注入器（和人的远程桌面的 `injector` 分开，同生产）。
@@ -1075,6 +1111,7 @@ final class FakeDesktopMac {
             },
             isScreenLocked: { [weak self] in self?.screenLocked ?? false },
             menuBarHeight: { [weak self] id in self?.menuBarHeights[id] },
+            systemShortcuts: { [weak self] in self?.systemShortcuts },
             cornerScene: { [weak self] id in
                 guard let self, !self.mouseDown, id == self.display.id else { return nil }
                 let screen = self.display.bounds
@@ -1088,6 +1125,10 @@ final class FakeDesktopMac {
                 if self.fitRefused || (self.fitRefusedWhileLocked && self.screenLocked) { return nil }
                 self.windows[index].bounds = frame
                 return frame
+            },
+            openNativeTouch: { [weak self] password, onClosed in
+                guard let self else { return .failed(.failed) }
+                return self.openNativeTouch(password: password, onClosed: onClosed)
             },
             isAudioEnabled: { [weak self] in self?.audioEnabled ?? false },
             makeAudioSource: { [weak self] _, windowAppOnly in
@@ -1176,6 +1217,9 @@ final class FakeScreenController: RemoteScreenController {
 
     var isLocked: Bool { locked }
     private(set) var isCurtained = false
+    /// false = 没接显示器：帘幕只拦本机键鼠，没有黑窗口。
+    var hasPhysicalScreen = true
+    func curtainCovers(_ display: UInt32) -> Bool { isCurtained && hasPhysicalScreen }
     var passwordlessUnlockState: RemoteLockUnlockInstallState? {
         get async { passwordlessState }
     }

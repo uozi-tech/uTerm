@@ -2,7 +2,7 @@ import XCTest
 @preconcurrency import Network
 @testable import uTerm
 
-/// 设备经远控链路用 Mac 上的 `agentd`（98 / 99 号消息）：真的 `RemoteMacClient` 对真的 `RemoteHostServer`，两头跑的都是 App 里
+/// 设备经远控链路用 Mac 上的 `agentd`（101 / 102 号消息）：真的 `RemoteMacClient` 对真的 `RemoteHostServer`，两头跑的都是 App 里
 /// 那一套，只有 `agentd` 是假的。
 @MainActor
 final class RemoteAgentSessionTests: XCTestCase {

@@ -922,6 +922,7 @@ extension RemoteHostConnection {
         if activeVideoDatagramChannel == channel {
             activeVideoDatagramChannel = nil
         }
+        releaseNativeTouch(channel: channel)
         desktopRoute.remove(channel: channel)
         slot.streamer.stop()
         if let virtualOwnerID = slot.virtualDisplayOwnerID {

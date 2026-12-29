@@ -164,6 +164,27 @@ extension RemoteDesktopSession {
         }
     }
 
+    /// 打开原生触摸。先不带密码问一次，回 `needsPassword` 再带上密码。登录和等系统就绪要几秒。
+    /// 等的时候流换了（重连、关掉）返回 nil。
+    func openNativeTouch(password: String?) async -> RemoteNativeTouchResult.Outcome? {
+        guard let attachment, client.supportsNativeTouch, canControl, windowID == nil else { return .notAllowed }
+        let requestID = UUID()
+        attachment.link.send(RemoteMessage(.desktopNativeTouch, channel: attachment.channel, payload: RemoteJSON.encode(
+            RemoteNativeTouchRequest(requestID: requestID, password: password))))
+        return await withCheckedContinuation { continuation in
+            nativeTouchWaiters[requestID] = continuation
+            Task { [weak self] in
+                try? await Task.sleep(for: .seconds(20))
+                self?.nativeTouchWaiters.removeValue(forKey: requestID)?.resume(returning: .failed)
+            }
+        }
+    }
+
+    func sendTouches(_ frame: RemoteTouchFrame) {
+        guard usesNativeTouch, let attachment else { return }
+        attachment.link.send(RemoteMessage(.desktopTouches, channel: attachment.channel, payload: frame.encoded()))
+    }
+
     /// 开 / 关帘幕（手机顶栏手动控制）。
     func setCurtain(_ on: Bool) {
         // 2026-12-11：解锁后帘幕关不掉、重连才关得上，Mac 那边一条请求都没收到；记下手机这头发没发、发在哪条通道上。

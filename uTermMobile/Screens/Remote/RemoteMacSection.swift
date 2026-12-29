@@ -460,9 +460,7 @@ struct RemoteMacSheet: View {
         List {
             section(String(localized: "Mac 上的终端")) {
                 if client.sessions.isEmpty {
-                    Text("Mac 上没有已连接的终端")
-                        .font(M.sans(14)).foregroundStyle(M.text3)
-                        .frame(maxWidth: .infinity, minHeight: 50)
+                    MacNoTerminalsRow()
                 } else {
                     ForEach(client.sessions) { session in
                         // 分隔线交给 List（`last: true` 关掉行自带的），滑动时才会跟着行走。
@@ -672,6 +670,17 @@ struct MacWindowListPage: View {
         }
         .navigationTitle("窗口模式")
         .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+/// 「Mac 上的终端」一个都没有时占的那一行。
+struct MacNoTerminalsRow: View {
+    var body: some View {
+        Text("Mac 上没有已连接的终端")
+            .font(M.sans(14)).foregroundStyle(M.text3)
+            .frame(maxWidth: .infinity, minHeight: 50)
+            // List 的分隔线默认跟着文字起头，字居中时线就从中间开始（2026-12-26 user：「怎么分割线断开了」）。
+            .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
     }
 }
 

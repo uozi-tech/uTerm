@@ -24,6 +24,8 @@ extension RemoteHostConnection {
         lastAuthPrompt = peerSupportsAuthPrompt ? reportableAuthPrompt(controller) : nil
         lastSecureInput = controller.isSecureInputActive
         lastMenuBarHeights = menuBarHeights(controller)
+        lastShortcuts = server.desktopEnvironment.systemShortcuts()
+        lastCurtainCovers = curtainCovers(controller)
         authPromptWatch = Task { [weak self, weak controller] in
             while !Task.isCancelled {
                 try? await Task.sleep(for: Self.authPromptPollInterval)
@@ -31,7 +33,9 @@ extension RemoteHostConnection {
                 let prompt = self.peerSupportsAuthPrompt ? self.reportableAuthPrompt(controller) : nil
                 let secure = controller.isSecureInputActive
                 guard prompt != self.lastAuthPrompt || secure != self.lastSecureInput
-                    || self.menuBarHeights(controller) != self.lastMenuBarHeights else { continue }
+                    || self.menuBarHeights(controller) != self.lastMenuBarHeights
+                    || self.server.desktopEnvironment.systemShortcuts() != self.lastShortcuts
+                    || self.curtainCovers(controller) != self.lastCurtainCovers else { continue }
                 if prompt != self.lastAuthPrompt, let prompt {
                     AppLogger.notice("远程桌面：Mac 上出现验证框（\(prompt.kind.rawValue)）", category: RemoteLog.category)
                 }
@@ -56,12 +60,20 @@ extension RemoteHostConnection {
             .compactMapValues { server.desktopEnvironment.menuBarHeight($0.displayID) }
     }
 
+    /// 帘幕开着时，各路桌面流看的那块屏上盖没盖黑窗口。插拔显示器会变。
+    private func curtainCovers(_ controller: any RemoteScreenController) -> [UInt32: Bool] {
+        guard controller.isCurtained else { return [:] }
+        return desktops.mapValues { controller.curtainCovers($0.displayID) }
+    }
+
     func teardownScreenControl() {
         authPromptWatch?.cancel()
         authPromptWatch = nil
         lastAuthPrompt = nil
         lastSecureInput = false
         lastMenuBarHeights = [:]
+        lastShortcuts = nil
+        lastCurtainCovers = [:]
         nonPasswordAuthPrompts.removeAll()
         for observer in lockObservers { DistributedNotificationCenter.default().removeObserver(observer) }
         lockObservers.removeAll()
@@ -92,6 +104,8 @@ extension RemoteHostConnection {
             locked: controller.isLocked, curtained: controller.isCurtained,
             unlockAvailable: server.desktopEnvironment.isUnlockEnabled() && (server.desktopViewer?.canControl ?? false),
             secureInput: secure ? true : nil)
+        state.shortcuts = server.desktopEnvironment.systemShortcuts()
+        lastShortcuts = state.shortcuts
         if state.locked, state.unlockAvailable { state.autoUnlockIssue = server.autoUnlockIssue }
         if peerSupportsAuthPrompt {
             // 锁屏上不会有这类框；即使有也先解锁。
@@ -101,7 +115,11 @@ extension RemoteHostConnection {
         let menuBars = menuBarHeights(controller)
         // 已经停掉的通道不留着：留着就一直和现状对不上，每半秒白推一次。
         lastMenuBarHeights = lastMenuBarHeights.filter { desktops[$0.key] != nil }
+        let covers = curtainCovers(controller)
+        lastCurtainCovers = lastCurtainCovers.filter { desktops[$0.key] != nil }
         for ch in channels {
+            state.curtainCovers = covers[ch]
+            lastCurtainCovers[ch] = covers[ch]
             state.menuBarHeight = menuBars[ch]
             lastMenuBarHeights[ch] = menuBars[ch]
             link.send(RemoteMessage(.desktopScreenState, channel: ch, payload: RemoteJSON.encode(state)))

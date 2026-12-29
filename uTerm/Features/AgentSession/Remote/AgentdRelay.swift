@@ -1,7 +1,7 @@
 import Foundation
 import SwiftData
 
-/// Mac 这头：替远控设备接上 `agentd`，一台设备一条线、一个连接（98 / 99 号消息，`RemoteAgentLink.swift`）。
+/// Mac 这头：替远控设备接上 `agentd`，一台设备一条线、一个连接（101 / 102 号消息，`RemoteAgentLink.swift`）。
 ///
 /// 设备说的是 `agentd` 自己的协议，但不是什么都放过去：只认会话用得到的几个请求和参数（能在这台 Mac 上起任意进程的
 /// `mcpServers` 之类不在里面），bot 的会话不许动，续接之前照 Mac 自己的规矩查一遍有没有别处正写着。

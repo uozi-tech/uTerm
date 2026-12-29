@@ -68,7 +68,7 @@ nonisolated enum RemoteConstants {
                                   RemoteFeature.desktopWindowMenu,
                                   RemoteFeature.desktopWindowTopology,
                                   RemoteFeature.desktopAuthPrompt, RemoteFeature.desktopApps,
-                                  RemoteFeature.desktopWindowCorners,
+                                  RemoteFeature.desktopWindowCorners, RemoteFeature.desktopNativeTouch,
                                   RemoteFeature.arrangeSessions, RemoteFeature.terminalReplay,
                                   RemoteFeature.codeTabs, RemoteFeature.codeTabActions,
                                   RemoteFeature.codeTabHosts, RemoteFeature.consoles, RemoteFeature.agentSessions, RemoteFeature.agentServers,
@@ -250,6 +250,9 @@ nonisolated enum RemoteFeature {
     /// 看整块屏时把落在主控端屏幕圆角里的窗口挪开：Mac 认得 `desktopCorners`（97 号）。老 Mac 收到会断开整条连接，
     /// 所以主控端只对声明了的 Mac 发。
     static let desktopWindowCorners = "desktop-window-corners"
+    /// 原生触摸：两端认得 `desktopNativeTouch` / `desktopNativeTouchResult` / `desktopTouches`（98–100）。能不能用要问了才知道
+    ///（系统版本、开没开屏幕共享），见 `RemoteNativeTouchResult`。
+    static let desktopNativeTouch = "desktop-native-touch"
     /// 列出 Mac 上装着的 App 并打开一个（窗口模式里的「打开 App」）：Mac 认得 `desktopApps` / `desktopAppLaunch`。
     /// 老 Mac 收到会断开整条连接，所以主控端只对声明了的 Mac 发，也据此决定显不显示入口。
     static let desktopApps = "desktop-apps"
@@ -272,11 +275,11 @@ nonisolated enum RemoteFeature {
     static let consoles = "consoles"
     /// Mac 上 Code 里不进终端的会话（`docs/agent-session.md`「远程」）：Mac 认得设备的请求（98）、回 99。
     /// 设备只对声明了的 Mac 发：老 Mac 收到 98 会断开整条连接；对老 Mac 照旧请它在终端里开。
-    /// 试用包里先前用过 97 / 98 号（能力 `agent-sessions`），和 `desktopCorners` 撞号后改成 98 / 99；能力名一起换，新旧混着连时退回终端，不会认错。
-    static let agentSessions = "agent-sessions-2"
+    /// 试用包里先前用过 97 / 98 号、98 / 99 号，和 `desktopCorners`、原生触摸撞号后改成 101 / 102；能力名一起换，新旧混着连时退回终端，不会认错。
+    static let agentSessions = "agent-sessions-3"
     /// 98 号还能指明是 Mac 上的哪台 SSH 主机（`RemoteAgentRequest.server`）。之前的 Mac 不读它，会当成自己的做，
     /// 所以只对声明了的 Mac 发。
-    static let agentServers = "agent-servers-2"
+    static let agentServers = "agent-servers-3"
     /// 局域网 TCP 控制连接旁边的伴随 UDP 媒体通道：两端都声明时，`RemoteLink` 在握手完成后交换本机临时 UDP 端口（69）、
     /// 跑双向带认证探测，通了就把桌面视频与声音切到 UDP 数据报（启用长期参考帧 LTR、选择性重传与 ECN），不通静默退回 TCP。
     static let lanMediaDatagrams = "lan-media-datagrams"
@@ -574,10 +577,17 @@ nonisolated struct RemoteMessage: Equatable, Sendable {
         /// 主控端 → Mac（桌面通道）：画面的四个角各被主控端的屏幕圆角切掉多大。负载 = `RemoteDesktopCornerCuts`（JSON）。
         /// 只发给声明了 `desktop-window-corners` 的 Mac。
         case desktopCorners = 97
+        /// 主控端 → Mac（桌面通道）：打开原生触摸。负载 = `RemoteNativeTouchRequest`（JSON）。
+        /// 98–100 只发给声明了 `desktop-native-touch` 的对端。
+        case desktopNativeTouch = 98
+        /// Mac → 主控端（桌面通道）：打开的结果，或用着用着断了。负载 = `RemoteNativeTouchResult`（JSON）。
+        case desktopNativeTouchResult = 99
+        /// 主控端 → Mac（桌面通道）：此刻屏上的手指。负载 = `RemoteTouchFrame`。
+        case desktopTouches = 100
         /// 设备 → Mac（通道 0）：用 Mac 上的 `agentd`。负载 = `RemoteAgentRequest`（JSON）。只发给声明了 `agent-sessions` 的 Mac。
-        case agentRequest = 98
+        case agentRequest = 101
         /// Mac → 设备（通道 0）：`agentRequest` 的回复。负载 = `RemoteAgentReply`（JSON）。
-        case agentReply = 99
+        case agentReply = 102
     }
 
     var kind: Kind

@@ -749,28 +749,29 @@ final class RemoteTrackpadGestureTests: XCTestCase {
     }
 
     /// 每个按下都要有对应的抬起，⌘ 最后松开：App 切换器等它松开才切过去。
-    func test_four_finger_strokes_leave_no_key_down() {
-        for direction in [RemoteSwipeDirection.left, .right, .up, .down] {
+    func test_system_action_strokes_leave_no_key_down() {
+        for strokes in RemoteSystemAction.allCases.compactMap({ $0.defaultShortcut.strokes }) + [RemoteSwipeDirection.appSwitchStrokes] {
             var held: Set<UInt16> = []
-            for stroke in direction.fourFingerStrokes {
+            for stroke in strokes {
                 if stroke.down { XCTAssertTrue(held.insert(stroke.code).inserted) } else { XCTAssertNotNil(held.remove(stroke.code)) }
             }
-            XCTAssertTrue(held.isEmpty, "\(direction)")
+            XCTAssertTrue(held.isEmpty)
         }
-        XCTAssertEqual(RemoteSwipeDirection.left.fourFingerStrokes.last,
+        XCTAssertEqual(RemoteSwipeDirection.appSwitchStrokes.last,
                        RemoteKeyStroke(code: RemoteKeyMap.Key.command, down: false, modifiers: []))
-        XCTAssertEqual(RemoteSwipeDirection.up.fourFingerStrokes.first,
-                       RemoteKeyStroke(code: RemoteKeyMap.Key.space, down: true, modifiers: .command))
-        XCTAssertEqual(RemoteSwipeDirection.down.fourFingerStrokes.first?.code, 0x67, "F11")
     }
 
-    func test_swipe_maps_to_mission_control_shortcuts() {
-        XCTAssertEqual(RemoteSwipeDirection.left.shortcut.code, RemoteKeyMap.Key.right, "手指往左 = 去右边的桌面")
-        XCTAssertEqual(RemoteSwipeDirection.right.shortcut.code, RemoteKeyMap.Key.left)
-        XCTAssertEqual(RemoteSwipeDirection.up.shortcut.code, RemoteKeyMap.Key.up)
-        XCTAssertEqual(RemoteSwipeDirection.down.shortcut.code, RemoteKeyMap.Key.down)
-        for direction in [RemoteSwipeDirection.left, .right, .up, .down] {
-            XCTAssertEqual(direction.shortcut.modifiers, .control)
-        }
+    func test_swipes_map_to_system_actions() {
+        XCTAssertEqual(RemoteSwipeDirection.left.action, .desktopRight, "手指往左 = 去右边的桌面")
+        XCTAssertEqual(RemoteSwipeDirection.right.action, .desktopLeft)
+        XCTAssertEqual(RemoteSwipeDirection.up.action, .missionControl)
+        XCTAssertEqual(RemoteSwipeDirection.down.action, .appWindows)
+        XCTAssertEqual(RemoteSwipeDirection.up.fourFingerAction, .spotlight)
+        XCTAssertEqual(RemoteSwipeDirection.down.fourFingerAction, .showDesktop)
+        XCTAssertNil(RemoteSwipeDirection.left.fourFingerAction)
+        XCTAssertEqual(RemoteSystemAction.spotlight.defaultShortcut,
+                       RemoteSystemShortcut(code: RemoteKeyMap.Key.space, modifiers: RemoteKeyModifiers.command.rawValue))
+        XCTAssertEqual(RemoteSystemAction.showDesktop.defaultShortcut.code, 0x67, "F11")
+        XCTAssertNil(RemoteSystemShortcut(code: 49, modifiers: 0, enabled: false).strokes, "关掉了的不按")
     }
 }

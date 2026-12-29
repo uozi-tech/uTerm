@@ -33,6 +33,13 @@ final class RemoteCurtain {
         excludedIDsLock.withLock { $0 }
     }
 
+    private nonisolated static let coveredDisplaysLock = OSAllocatedUnfairLock<Set<CGDirectDisplayID>>(initialState: [])
+
+    /// 这块屏上此刻盖着幕帘窗口。没盖时远端的触摸能直接落到 App 上；触摸不经过本机输入拦截，不会被当成本机的点击。
+    nonisolated static func covers(_ display: CGDirectDisplayID) -> Bool {
+        coveredDisplaysLock.withLock { $0.contains(display) }
+    }
+
     /// 当前是否处于隐私幕帘本机输入拦截期（供同进程跨屏键鼠注入器直接短路拦截并响应点击/按键解除幕帘）。
     nonisolated static var isBlockingLocalInput: Bool {
         blockingLocalInputLock.withLock { $0 }
@@ -396,6 +403,8 @@ final class RemoteCurtain {
             return num > 0 ? UInt32(num) : nil
         })
         Self.excludedIDsLock.withLock { $0 = ids }
+        let displays = Set(panels.keys)
+        Self.coveredDisplaysLock.withLock { $0 = displays }
         NotificationCenter.default.post(name: Self.windowsDidChangeNotification, object: nil)
     }
 
