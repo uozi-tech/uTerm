@@ -3,7 +3,7 @@
 
   scripts/tolo-speed-check.py <App> [--steps cold,reopen,stop] [--runs 3] [--data <现成的数据目录>] [--programs <后台程序目录>]
 
-步骤：cold 刚启动后第一次开；reopen 关掉马上再开；stop 关掉、后台退出后再开；wait 关掉 12 秒再开；live 后台在跑、App 刚启动。
+步骤：cold 刚启动后第一次开；warm 启动后先准备好再开；warmstop 准备好、后台又闲置退出后再开；reopen 关掉马上再开；stop 关掉、后台退出后再开；wait 关掉 12 秒再开；live 后台在跑、App 刚启动。
 界面要用 TOLO_UI_CHECK=1 编。标识只收 com.uozi.uTermToloSpeed2：登记、撤登记都按标识来，别的 App 会遭殃。"""
 import argparse, http.server, json, os, pathlib, plistlib, re, shutil, signal, subprocess, sys, tempfile, threading, time
 
@@ -73,7 +73,7 @@ def read(run, lines):
     steps, shown = [], set()
     for line in lines:
         step, at, what = line.split("\t", 2)
-        if what.startswith("phase opening") or not steps or steps[-1]["ended"]: steps.append(dict(step=step, seen=None, usable=None, ended=False)); shown = set()
+        if what == "window" or not steps or steps[-1]["ended"]: steps.append(dict(step=step, seen=None, usable=None, ended=False)); shown = set()
         now = steps[-1]
         if what.startswith("texts "):
             added, removed = re.fullmatch(r"texts \+(\[.*\]) -(\[.*\])", what, re.S).groups()
@@ -81,8 +81,9 @@ def read(run, lines):
             now["seen"] = now["seen"] or int(at)
             if WAITING & shown or "发送" not in shown: now["usable"] = None
             elif now["usable"] is None: now["usable"] = int(at)
+        if what in ("painted", "sent"): now[what] = int(at)
         if what == "closed": now["ended"] = True
-    for one in steps: print(f"{run}\t{one['step']}\t看得见 {one['seen']} ms\t能用 {one['usable']} ms", flush=True)
+    for one in steps: print(f"{run}\t{one['step']}\t看得见 {one['seen']} ms\t能用 {one['usable']} ms\t屏幕上有画面 {one.get('painted')} ms", flush=True)
 
 
 try:

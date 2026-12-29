@@ -39,6 +39,7 @@ final class DefaultsKeyTests: XCTestCase {
         (DefaultsKey.terminalQuitBehavior, "terminalQuitBehavior"),
         (DefaultsKey.terminalUsesKeeper, "terminalUsesKeeper"),
         (DefaultsKey.toloStartsByItself, "toloStartsByItself"),
+        (DefaultsKey.toloLastOpened, "toloLastOpened"),
         (DefaultsKey.toloUsesSSHHosts, "toloUsesSSHHosts"),
         (DefaultsKey.toloSSHHosts, "toloSSHHosts"),
         (DefaultsKey.toloServers, "toloServers"),

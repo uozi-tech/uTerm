@@ -16,4 +16,6 @@ nonisolated struct ToloReport: Codable, Equatable, Sendable {
     var isInstalled = false
     /// 没在跑，但有定时任务或聊天渠道开着，用户也没有停过它。
     var startsByItself = false
+    /// 用户在设置里停过，之后没再打开。
+    var isStopped = false
 }
