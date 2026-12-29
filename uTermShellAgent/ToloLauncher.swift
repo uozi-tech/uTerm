@@ -52,13 +52,16 @@ nonisolated final class ToloLauncher: @unchecked Sendable {
         enum Stage { case waiting, job, child }
     }
 
-    /// 一次只占 `queue` 一下，停止不用等它起完。
+    /// 一次只占 `queue` 一下，停止不用等它起完。平时不到一秒就起来，前三秒看得勤一些。
     private func step(_ start: Start, _ reply: @escaping Reply) {
         var start = start
         if isRunning {
             start.hasRun = start.stage != .waiting
-            let report = report()
-            if report.address != nil, report.key != nil { return reply(report, nil) }
+            // 有地址了才细看：`report` 要起一次 launchctl。
+            if FileManager.default.fileExists(atPath: path("address")) {
+                let report = report()
+                if report.address != nil, report.key != nil { return reply(report, nil) }
+            }
         } else if start.hasRun {
             return fail(reply)
         } else if Date() >= start.patience, pid == nil {
@@ -66,7 +69,7 @@ nonisolated final class ToloLauncher: @unchecked Sendable {
             do { try launch(&start) } catch { return reply(nil, error.localizedDescription) }
         }
         guard Date() < start.deadline else { return fail(reply) }
-        queue.asyncAfter(deadline: .now() + 0.1) { [start] in self.step(start, reply) }
+        queue.asyncAfter(deadline: .now() + (Date() < start.deadline.addingTimeInterval(3 - waitSeconds) ? 0.02 : 0.1)) { [start] in self.step(start, reply) }
     }
 
     private func fail(_ reply: Reply) {
@@ -76,6 +79,7 @@ nonisolated final class ToloLauncher: @unchecked Sendable {
 
     private func launch(_ start: inout Start) throws {
         start.patience = Date().addingTimeInterval(4)
+        try? FileManager.default.removeItem(atPath: path("address")) // 上次被强制结束留下的。
         if start.stage == .waiting {
             do {
                 try job.start(executable, options, environment: environment, logPath: resetLog())

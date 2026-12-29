@@ -9,6 +9,8 @@ import Foundation
     func openSession(_ id: String)
     /// 选中包含这个目录的项目，新会话开在那里；没有对应的项目就什么也不做。
     func openDirectory(_ path: String)
+    /// 后台重新起来了：马上接上，不等下一次重试。
+    func reconnect()
     /// 登录过的服务器（JSON：`[{id, name}]`），头像菜单里列。
     func showServers(_ list: Data)
     /// 把没发出去的存好；存好了才回。

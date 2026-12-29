@@ -43,6 +43,8 @@ final class ToloNativeView: NSView {
     private let host = EXHostViewController()
     private var connection: NSXPCConnection?
     private var start: Start?
+    /// 核对过是这份 App 里的扩展，在等 `show` 给地址。
+    private var isWaiting = false
     private var losses: [Date] = []
     /// 界面还没起来时要打开的会话、目录；后来的顶掉先前的。
     private var session: String?
@@ -73,11 +75,24 @@ final class ToloNativeView: NSView {
         return view
     }
 
+    /// 先把扩展的进程起好，不等后台：两边各要零点几秒，一起起就不用加在一起等。
+    func prepare() {
+        guard start == nil, !isActive, opening == nil else { return }
+        launch()
+    }
+
     /// 同样的地址、界面还连着就什么也不做；地址变了、界面没了就换一个新的扩展进程。
     func show(_ start: Start) {
         guard start != self.start || !isActive && opening == nil else { return }
+        let isPrepared = self.start == nil && (isActive || opening != nil || host.configuration != nil)
         self.start = start
-        launch()
+        guard isPrepared else { return launch() }
+        if isWaiting { begin(start) }
+    }
+
+    /// 后台重新起来了。界面自己重试的间隔越等越长，最多要多等十秒。
+    func reconnect() {
+        if isStarted { remote?.reconnect() }
     }
 
     /// 每次都重新找：App 换了位置、更新了，之前找到的那份就不能用了；系统刚改完登记的一小会儿里也可能找不到。
@@ -109,13 +124,13 @@ final class ToloNativeView: NSView {
         let old = connection
         connection = nil
         old?.invalidate()
-        (isActive, isStarted) = (false, false)
+        (isActive, isStarted, isWaiting) = (false, false, false)
         host.configuration = nil
     }
 
     /// 不是自己收的，界面没了：崩溃、被系统结束（更新、注销扩展时是正常结束，不带错误）、画面空白。
     private func lost(_ why: String, isStuck: Bool = false) {
-        guard start != nil else { return }
+        guard start != nil else { return disconnect() } // 还没用上；`show` 时重新起。
         let stuck = isStuck ? connection?.processIdentifier : nil
         AppLogger.notice("Tolo 的界面断开：\(why)", category: "tolo")
         losses.removeAll { $0.timeIntervalSinceNow < -60 }
@@ -259,8 +274,9 @@ final class ToloNativeView: NSView {
     }
 
     private func giveUp(_ reason: String) {
+        let isWanted = start != nil // 只是先起着的，等 `show` 时再试、再说明。
         close()
-        onGiveUp(reason)
+        if isWanted { onGiveUp(reason) }
     }
 
     private var remote: ToloUIRemote? { connection?.remoteObjectProxyWithErrorHandler { @Sendable _ in } as? ToloUIRemote } // 出错回调在 XPC 的线程上。
@@ -283,7 +299,7 @@ final class ToloNativeView: NSView {
 
 extension ToloNativeView: @preconcurrency EXHostViewControllerDelegate {
     func hostViewControllerDidActivate(_ controller: EXHostViewController) {
-        guard let start, let connection = try? controller.makeXPCConnection() else { return }
+        guard let connection = try? controller.makeXPCConnection() else { return }
         connection.remoteObjectInterface = NSXPCInterface(with: ToloUIRemote.self)
         connection.exportedInterface = NSXPCInterface(with: ToloUIOwner.self)
         connection.exportedObject = Owner(view: self)
@@ -312,7 +328,7 @@ extension ToloNativeView: @preconcurrency EXHostViewControllerDelegate {
             Task { @MainActor in
                 guard let self, self.connection.map(ObjectIdentifier.init) == current else { return }
                 guard Self.isInside(path, Bundle.main.bundleURL) else { return self.giveUp(Self.wrongCopy) }
-                self.begin(start)
+                if let start = self.start { self.begin(start) } else { self.isWaiting = true }
             }
         }
     }
@@ -324,7 +340,7 @@ extension ToloNativeView: @preconcurrency EXHostViewControllerDelegate {
     private static var wrongCopy: String { String(localized: "系统打开的是另一份 App 里的 Tolo 界面，请退出并删掉旧的那份") }
 
     private func begin(_ start: Start) {
-        isStarted = true
+        (isStarted, isWaiting) = (true, false)
         // `hosts`：能把 SSH 主机接进来；`terminal`：能替它开终端。
         let params = ["app": "uTerm", "hosts": ToloSSHHosts.isOffered ? "on" : "", "terminal": "on", "servers": "on", "resume": wasStarted ? "on" : ""]
         wasStarted = true
@@ -337,7 +353,7 @@ extension ToloNativeView: @preconcurrency EXHostViewControllerDelegate {
 
     func hostViewControllerWillDeactivate(_ controller: EXHostViewController, error: Error?) {
         // 还没连上就断了（起不来）的在这里；连上之后断的，连接那边先知道。自己收的不带错误。
-        guard let error, start != nil, opening == nil else { return }
+        guard let error, opening == nil else { return }
         lost(error.localizedDescription)
     }
 

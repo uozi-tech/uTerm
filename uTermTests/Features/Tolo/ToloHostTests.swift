@@ -74,6 +74,35 @@ final class ToloHostTests: XCTestCase {
         try await wait("用户点了重试才再起") { calls == ToloHost.startLimit + 1 }
     }
 
+    /// 界面不等后台，先起；后台换了一份才叫开着的界面马上接上。
+    func testTheInterfaceStartsFirstAndHearsAboutANewServer() async throws {
+        let server = try FakeToloServer()
+        defer { server.stop() }
+        var steps: [String] = [], key = "1"
+        var environment = ToloHost.Environment(connect: { steps.append("connect"); return .init(origin: server.origin, key: key) }, presence: { .running }, leave: {}, stopBeforeQuit: {}, deliver: { _ in })
+        (environment.prepare, environment.show, environment.restarted) = ({ _ in steps.append("prepare") }, { _, _ in steps.append("show") }, { _ in steps.append("restarted") })
+        let host = ToloHost(environment: environment)
+        host.windowOpened()
+        try await wait("打开") { host.phase == .ready }
+        XCTAssertEqual(steps, ["prepare", "connect", "restarted", "show"])
+
+        // 后台还是那一份：不打扰界面。
+        (steps, key) = ([], "1")
+        host.windowClosed()
+        host.windowOpened()
+        try await wait("再打开") { steps.last == "show" }
+        XCTAssertEqual(steps, ["prepare", "connect", "show"])
+
+        // 窗口关着时后台闲置退出，再打开是新的一份。
+        (steps, key) = ([], "2")
+        host.windowClosed()
+        host.windowOpened()
+        try await wait("又打开") { steps.last == "show" }
+        XCTAssertEqual(steps, ["prepare", "connect", "restarted", "show"])
+        host.windowClosed()
+        host.willStop()
+    }
+
     func testClosingTheWindowLetsItEndByItself() {
         var left = 0
         let host = ToloHost(environment: .init(connect: { throw CancellationError() }, presence: { .absent }, leave: { left += 1 }, stopBeforeQuit: {}, deliver: { _ in }))
