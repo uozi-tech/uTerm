@@ -48,6 +48,10 @@ final class RemoteDesktopSession {
     /// 正在开的这一路流的时间线（请求、回复、第一帧）。
     @ObservationIgnored var openTrace: RemoteConnectTrace?
     @ObservationIgnored private var openAttempt = 0
+    /// 第几次 `start()`。连着换窗口、换显示器时上一次的还没走完，醒来发现不是自己这一次了就什么都别再动。
+    @ObservationIgnored private var startRun = 0
+    /// 等着 Mac 回话的那次开流。停流、再开一次都先取消它：等一个没人要的回话，等满时限会把整条连接断开。
+    @ObservationIgnored private var openRequest: Task<(attachment: RemoteAttachment, info: RemoteDesktopInfo), Error>?
     /// 最近一次开流成功时 Mac 报的信息（显示器尺寸、能不能控制）。
     var info: RemoteDesktopInfo?
     /// 每秒刷新一次的读数（帧率、码率、解码耗时），给界面上的小字用。
@@ -340,6 +344,8 @@ final class RemoteDesktopSession {
     /// 期间停在「正在连接」并显示上次的原因；Mac 明确拒绝、版本太旧、配对被拒时不重试。
     func start() async {
         isStopped = false
+        startRun &+= 1
+        let run = startRun
         if workActivity == nil { workActivity = WorkActivity("uTerm 远程屏幕") }
         reconnectTask?.cancel()
         reconnectTask = nil
@@ -352,16 +358,23 @@ final class RemoteDesktopSession {
             return
         }
         var delays = RemoteMacClient.interactiveRetryDelays[...]
-        while !isStopped {
+        while !isStopped, run == startRun {
             do {
                 try await open()
+                guard run == startRun else { return }
                 retryReason = nil
                 return
-            } catch RemoteDesktopError.macTooOld {
-                state = .unsupported
-            } catch RemoteAttachError.rejected(let message) {
-                if !isStopped { state = .failed(message) }
             } catch {
+                // 等的时候又开了一次：状态归那一次管。
+                guard run == startRun else { return }
+                if case RemoteDesktopError.macTooOld = error {
+                    state = .unsupported
+                    break
+                }
+                if case RemoteAttachError.rejected(let message) = error {
+                    if !isStopped { state = .failed(message) }
+                    break
+                }
                 guard !isStopped else { break }
                 if client.canAutoReconnect, let delay = delays.popFirst() {
                     retryReason = error.localizedDescription
@@ -374,6 +387,7 @@ final class RemoteDesktopSession {
             }
             break
         }
+        guard run == startRun else { return }
         // 没打开、停在错误页上时不用占着。中途关了又重开的不归这里管：那一份是新一次 start 的。
         switch state {
         case .failed, .unsupported: workActivity = nil
@@ -405,6 +419,8 @@ final class RemoteDesktopSession {
         providerUnlockTask = nil
         isProviderUnlocking = false
         generation += 1
+        openRequest?.cancel()
+        openRequest = nil
         if let attachment {
             client.stopDesktop(attachment)
         }
@@ -645,6 +661,7 @@ final class RemoteDesktopSession {
     private func open() async throws {
         generation += 1
         let current = generation
+        openRequest?.cancel()
         openAttempt += 1
         finishOpenTrace(ok: false, outcome: String(localized: "被新的请求取代"))
         let trace = RemoteConnectTrace(kind: .desktop, macName: client.macName, attempt: openAttempt)
@@ -808,24 +825,31 @@ final class RemoteDesktopSession {
             // 视频走数据报时声音也走数据报（Mac 那边同样按这条路选）。
             video.startAudioReceiving { payload, _ in audioReceiver.receive(frame: payload) }
         } : nil
-        do {
-            (attached, info) = try await client.startDesktop(request, sink: sink, onConnected: { [weak self] in
+        let client = self.client
+        let opening = Task { @MainActor [weak self] in
+            try await client.startDesktop(request, sink: sink, onConnected: {
                 self?.beginProviderUnlock(generation: current)
             }, prepareVideo: prepareVideo)
+        }
+        openRequest = opening
+        do {
+            (attached, info) = try await opening.value
         } catch {
+            trace.end(startStep, ok: false, detail: error.localizedDescription)
+            // 已经不是这一次了：接收端、数据报通道、时间线都归新的那次，碰了会把它正放着的画面停住。
+            guard current == generation else { throw error }
+            openRequest = nil
             receiver.detach()
             if ownsDatagrams { client.releaseVideoDatagram(owner: datagramOwnerID) }
-            trace.end(startStep, ok: false, detail: error.localizedDescription)
             finishOpenTrace(ok: false, outcome: error.localizedDescription)
             throw error
         }
         trace.end(startStep, ok: info.failure == nil, detail: client.path?.label)
         guard current == generation, !isStopped else {
-            receiver.detach()
-            if ownsDatagrams { client.releaseVideoDatagram(owner: datagramOwnerID) }
             if info.failure == nil { client.stopDesktop(attached) }
             return
         }
+        openRequest = nil
         if info.failure != nil {
             receiver.detach()
             if ownsDatagrams { client.releaseVideoDatagram(owner: datagramOwnerID) }
@@ -1060,17 +1084,22 @@ final class RemoteDesktopSession {
             do {
                 try await open()
                 break
-            } catch RemoteAttachError.rejected(let message) {
-                state = .failed(message)
-                break
-            } catch RemoteDesktopError.macTooOld {
-                state = .unsupported
-                break
             } catch {
+                // 取消了（人关了、又开了一次）：状态和 `reconnectTask` 都已经归别人。
+                guard !Task.isCancelled else { return }
+                if case RemoteAttachError.rejected(let message) = error {
+                    state = .failed(message)
+                    break
+                }
+                if case RemoteDesktopError.macTooOld = error {
+                    state = .unsupported
+                    break
+                }
                 state = .reconnecting(error.localizedDescription)
                 delay = min(delay * 2, .seconds(4))
             }
         }
+        guard !Task.isCancelled else { return }
         reconnectTask = nil
     }
 

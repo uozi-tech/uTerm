@@ -106,8 +106,12 @@ extension RemoteMacClient {
                 waiter.resume(returning: message.channel)
             }
         case .desktopStarted:
-            guard let info = try? RemoteJSON.decode(RemoteDesktopInfo.self, from: message.payload),
-                  let waiter = desktopWaiters.removeValue(forKey: info.requestID) else { return }
+            guard let info = try? RemoteJSON.decode(RemoteDesktopInfo.self, from: message.payload) else { return }
+            guard let waiter = desktopWaiters.removeValue(forKey: info.requestID) else {
+                // 等它的那次已经不要了（又换了别的窗口、关了）：流开起来没人看，请 Mac 停掉。
+                if info.failure == nil { link?.send(RemoteMessage(.desktopStop, channel: message.channel)) }
+                return
+            }
             if info.failure != nil { table.cancel(sessionID: info.requestID) }
             waiter.resume(returning: (message.channel, info))
         case .localShellOpened:

@@ -111,6 +111,17 @@
 
 看样子：`RemoteDesktopWindowRoomProbe`（`TEST_RUNNER_UTERM_WINDOWROOM_HOLD=8`，竖握、两种横握各停住供截图）。
 
+### 连着快速切换（2026-12-29）
+
+换窗口、换显示器都是停旧流、开新流。手机上点得比 Mac 开得快时，前一次开流还没回话，后一次已经开始：
+
+- **不要的开流当场取消**（`RemoteDesktopSession.openRequest`）。同一个目标的后一次请求会顶掉前一次，被顶掉的 Mac 不回话；以前主控端一直等着，
+  满 15 秒（`desktopReplyTimeout`）当成连接假死，把正在看的整条连接断开重连。取消之后 Mac 才回「开好了」的，由 `RemoteMacClient` 请它停掉。
+- **过时的那次醒来后什么都别碰**：接收端、数据报通道、开屏时间线、`state` 都已经归新的那次。以前它收尾时会解绑接收端，新画面就一直黑着。
+- **被顶掉的请求 Mac 仍然不回话，这是有意的**：3.3.0 及更早的主控端一收到这样的回话就会解绑正在放的画面，变成一直黑屏，比断开重连更糟。
+
+用例在 `RemoteRapidSwitchTests`：假 Mac 按真机的脾气设了延时，另有固定种子的随机乱点（`TEST_RUNNER_UTERM_SWITCH_SEEDS=1-66` 多跑几组，可以分段同时跑）。
+
 ### 窗口模式：窗口在后面也照样用
 
 输入直接投给窗口所在的进程（`RemoteWindowInputTarget`），不动 Mac 的指针、不切前台。光有这一层不够：窗口被整个盖住、

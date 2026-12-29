@@ -1217,6 +1217,9 @@ final class FakeScreenController: RemoteScreenController {
     private(set) var lockScreenCalls = 0
     /// 锁屏过多久才生效（真机约 0.1–0.25 秒）；nil = 立刻。
     var lockDelay: Duration?
+    private var lockLanding = false
+    /// 免密解锁要多久（真机按下回车到解开约 70 毫秒以上）。
+    var autoUnlockDelay: Duration = .zero
     private(set) var wakeCalls = 0
     var onLocalCurtainRelease: (() -> Void)?
 
@@ -1251,6 +1254,7 @@ final class FakeScreenController: RemoteScreenController {
         autoUnlockCalls += 1
         beforeTrigger()
         curtainedAtAutoUnlockTrigger.append(isCurtained)
+        if autoUnlockDelay > .zero { try? await Task.sleep(for: autoUnlockDelay) }
         if autoUnlockSucceeds { locked = false }
         return autoUnlockSucceeds ? .unlocked : .stillLocked
     }
@@ -1261,8 +1265,12 @@ final class FakeScreenController: RemoteScreenController {
             locked = true
             return
         }
+        // 上一次还没落下来时再锁一次，还是同一次锁屏。
+        guard !lockLanding else { return }
+        lockLanding = true
         Task {
             try? await Task.sleep(for: lockDelay)
+            lockLanding = false
             locked = true
         }
     }
