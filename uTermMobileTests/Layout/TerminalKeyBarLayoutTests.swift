@@ -150,8 +150,8 @@ final class TerminalKeyBarLayoutTests: XCTestCase {
         let text = try String(contentsOf: source, encoding: .utf8)
         let code = text.split(separator: "\n", omittingEmptySubsequences: false)
             .map { line in line.range(of: "//").map { String(line[..<$0.lowerBound]) } ?? String(line) }
-        XCTAssertTrue(code.contains { $0.contains("glassEffect(") }, "没找到玻璃效果，核对文件是不是挪了")
-        XCTAssertFalse(code.contains { $0.contains(".interactive()") }, "标签条的玻璃不能带 .interactive()")
+        XCTAssertTrue(code.contains { $0.contains("mGlass(") }, "没找到玻璃效果，核对文件是不是挪了")
+        XCTAssertFalse(code.contains { $0.contains(".interactive()") || $0.contains("interactive: true") }, "标签条的玻璃不能带 .interactive()")
     }
 
     /// 键盘条里的键都用 `MKeyPressStyle`（挡掉松手那一拍继承来的动画），不直接用 `MPressStyle`。
