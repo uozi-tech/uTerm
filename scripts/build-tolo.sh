@@ -24,5 +24,7 @@ web="$PWD/build/tolo/web"
 rm -rf "$web"/app.*.js "$web"/browser.* "$web"/nsh*.js "$web"/nsh*.wasm "$web"/nsh*.bin "$web"/nsh*.css "$web/icons" "$web/facades" "$web/assets/artwork" "$web/assets/desktop" "$web/manifest.webmanifest"
 for page in document mermaid simulator; do [ -f "$web/native-$page.html" ] || { echo "build-tolo: 少了 native-$page.html" >&2; exit 1; }; done
 echo '<!doctype html><meta charset="utf-8"><title>Tolo</title><p>请在 uTerm 里使用 Tolo。 Open Tolo in uTerm.' > "$web/index.html"
+# 随包带上第三方组件的许可原文。界面的依赖在 CARGO_HOME 里，和 build-tolo-ui.sh 用同一个。
+python3 scripts/tolo-licenses.py "$2" build/tolo $([ -x build/agentd/uterm-agentd ] && echo build/agentd/uterm-agentd)
 python3 scripts/check-case-names.py build/tolo
 echo "build/tolo 准备好了（$(du -sh build/tolo | cut -f1)）"

@@ -44,6 +44,15 @@ markdown-core 及其内含组件（上表后六行）的许可原文随 macOS Ap
 | PostgreSQL 18 | postgresql.org | PostgreSQL License，原文随包在 `Contents/Resources/tolo/postgresql/COPYRIGHT` |
 | yamux（连 SSH 主机的通道） | github.com/hashicorp/yamux | MPL-2.0，源码未修改 |
 
-tolo 自己用到的其余组件以它的依赖清单为准，正式发布前要补齐。
+其余 700 多个组件（Go、Rust、npm）的名称、版本和许可原文由 `scripts/tolo-licenses.py` 从产物里列出来，随包在
+`Contents/Resources/tolo/THIRD_PARTY_LICENSES.txt`。要留意的几个：
+
+| 组件 | 许可 |
+|---|---|
+| elkjs（Mermaid 的布局） | EPL-2.0 OR GPL-3.0-or-later，取 EPL-2.0，未修改，源码见 github.com/kieler/elkjs |
+| jszip | MIT OR GPL-3.0-or-later，取 MIT |
+| Bun 运行时（连接器里的辅助程序） | MIT，含 LGPL-2.1 的 JavaScriptCore，源码见 github.com/oven-sh/bun |
+| Claude Agent SDK（连接器里） | 专有，按 Anthropic 的条款使用 |
+| Cursor SDK（连接器里） | 专有，按 Cursor 的服务条款使用 |
 
 许可证以各上游仓库为准；这张表只是索引。
