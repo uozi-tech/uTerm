@@ -211,3 +211,24 @@ nonisolated final class RemoteRDMASenderBox: @unchecked Sendable {
         set { lock.withLock { sender = newValue } }
     }
 }
+
+/// 开流各步走到的时刻（日志用）：每步记的是「距开始多少毫秒」，不是这一步自己花的——采集和编码器有一段是并着走的。
+/// 自己不加锁，由持有它的一方保证只在一条线程 / 队列上碰。
+nonisolated struct RemoteDesktopOpenTiming: Sendable {
+    private let startNanos: UInt64
+    private(set) var steps: [(name: String, millis: Int)] = []
+
+    init(startNanos: UInt64 = DispatchTime.now().uptimeNanoseconds) {
+        self.startNanos = startNanos
+    }
+
+    /// 同名的只认第一次。
+    mutating func mark(_ name: String, at nanos: UInt64 = DispatchTime.now().uptimeNanoseconds) {
+        guard !steps.contains(where: { $0.name == name }) else { return }
+        steps.append((name, nanos > startNanos ? Int((nanos - startNanos) / 1_000_000) : 0))
+    }
+
+    var summary: String {
+        steps.map { "\($0.name) \($0.millis) ms" }.joined(separator: " · ")
+    }
+}

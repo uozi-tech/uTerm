@@ -37,6 +37,8 @@ struct RemoteDesktopEnvironment {
     ///（`RemoteHeadlessDisplay`）。`pointScale` 为 nil 是老的主控端没报。
     var prepareDisplays: @MainActor (_ viewerPixels: (width: Int, height: Int), _ pointScale: Double?) async -> Void
         = { _, _ in }
+    /// 提前把硬件编码器热好（`RemoteVideoEncoder.prewarm`）。测试里缺省什么都不做。
+    var prewarmEncoder: @Sendable () async -> Void = {}
     /// 看过屏幕的设备连上来时先把显示器准备好（无显示器的 Mac 预建虚拟屏，见 `RemoteHeadlessDisplay.prewarm`）。
     var prewarmDisplays: @MainActor (_ viewerPixels: (width: Int, height: Int), _ pointScale: Double?) async -> Void
         = { _, _ in }
@@ -173,6 +175,7 @@ struct RemoteDesktopEnvironment {
             prepareDisplays: { viewer, scale in
                 await RemoteHeadlessDisplay.ensureHiDPI(viewerPixels: viewer, pointScale: scale)
             },
+            prewarmEncoder: { await RemoteVideoEncoder.prewarm() },
             prewarmDisplays: { viewer, scale in
                 await RemoteHeadlessDisplay.prewarm(viewerPixels: viewer, pointScale: scale)
             },
