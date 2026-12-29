@@ -136,7 +136,9 @@
 - 性能读数简单、完整两种都用 `RemoteDesktopHUD` 浮在画面上，和 Mac 同一份。
 - 键盘条（`RemoteDesktopKeyBar`，`MKeyBar` 的 `floating` 样式）浮在键盘上沿，键盘和面板都收了就自己撤掉。画布一直画到键盘上沿，
   被它盖住的高度经 `coveredBottom` 告诉画布：排版、跟指针按没盖住的那块算，画面不缩（2026-11-30 user 定）。
-- 胶囊只躲摄像头开孔本身（系统报的遮挡区，`RemoteDesktopTopInsets.cutouts`），不按整条侧边安全区让：Duo 外屏那条 84pt 宽，摄像头只占一小块。
+- 胶囊只躲摄像头开孔本身（系统报的遮挡区，`RemoteDesktopTopInsets.cutouts`），不按整条侧边安全区让：Duo 外屏那条 84pt 宽，摄像头只占一小块。占着屏幕角的遮挡区是状态栏，不算；
+  只贴一条边的是普通 iPhone 横握时的灵动岛，要算，深度封顶 48pt。
+  会碰上时先贴着边上下挪、把图标排紧，上下都放不下整列才往里让。各设备、横竖握、左右两侧的实际位置用 `RemoteDesktopFloatingControlsProbe` 核对。
   收着和展开停在同一条竖线上，展开时横向不动（2026-12-26 user）。
 - 触摸屏模式看整个屏幕时也能开，和窗口模式各记一个开关（`remoteDesktopTouchMode` / `remoteDesktopWindowTouchMode`）。
   放大后双指拖动平移画面，**只在触摸屏模式这样**：那里单指已经管滚动。触控板模式放大后双指照旧滚动（2026-11-04 user 定）。

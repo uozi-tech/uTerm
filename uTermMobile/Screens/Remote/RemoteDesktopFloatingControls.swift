@@ -148,8 +148,8 @@ struct RemoteDesktopFloatingControls: View {
     private static let cutoutGap: CGFloat = 4
 
     /// 收着压住开孔就上下挪开。展开时底边和收着时对齐，上面放不下往下挪；整块高度都不够（横握又弹着键盘）先把图标排紧，
-    /// 再不够才滚动。那一列会碰到开孔（普通 iPhone 横握，灵动岛在侧边正中）时往里让，收着时也停在同一条竖线上：
-    /// 展开、收起横向不动。
+    /// 再不够才滚动。那一列会碰到开孔时先贴着边上下挪、排紧（Duo 外屏，摄像头在角上）；开孔上下都放不下整列（普通 iPhone 横握，
+    /// 灵动岛在侧边正中）才往里让，收着时也停在同一条竖线上：展开、收起横向不动。
     static func placement(collapsed: CGRect, count: Int, expanded: Bool = true, in size: CGSize, cutouts: [CGRect]) -> Placement {
         let margin = RemoteDesktopHUDPosition.margin
         let cutouts = cutouts.map { $0.insetBy(dx: -cutoutGap, dy: -cutoutGap) }
@@ -164,11 +164,16 @@ struct RemoteDesktopFloatingControls: View {
             }
         }
         let room = max(buttonSize, size.height - 2 * margin)
-        let rowHeight = min(buttonSize, max(minRowHeight, room / CGFloat(max(1, count))))
+        var rowHeight = min(buttonSize, max(minRowHeight, room / CGFloat(max(1, count))))
         let full = rowHeight * CGFloat(count)
         let height = min(room, full)
         var column = CGRect(x: collapsed.minX, y: max(margin, min(collapsed.maxY, size.height - margin) - height),
                             width: buttonSize, height: height)
+        if cutouts.contains(where: { $0.intersects(column) }),
+           let beside = besideCutouts(column, count: count, in: size, cutouts: cutouts) {
+            column = beside
+            rowHeight = beside.height / CGFloat(max(1, count))
+        }
         for hole in cutouts where hole.intersects(column) {
             column.origin.x = column.midX >= size.width / 2 ? hole.minX - buttonSize : hole.maxX
         }
@@ -177,6 +182,22 @@ struct RemoteDesktopFloatingControls: View {
             return Placement(frame: collapsed, rowHeight: buttonSize)
         }
         return Placement(frame: column, rowHeight: rowHeight, scrolls: full > room + 0.5)
+    }
+
+    /// 不离开边、整列放进开孔上面或下面那一截（图标可以排紧，不滚动），取挪得少的；都放不下是 nil。
+    private static func besideCutouts(_ column: CGRect, count: Int, in size: CGSize, cutouts: [CGRect]) -> CGRect? {
+        let margin = RemoteDesktopHUDPosition.margin, icons = CGFloat(max(1, count))
+        let blocking = cutouts.filter { $0.minX < column.maxX && $0.maxX > column.minX }
+        let tops = [margin] + blocking.map(\.maxY), bottoms = [size.height - margin] + blocking.map(\.minY)
+        return tops.flatMap { top in
+            bottoms.compactMap { bottom -> CGRect? in
+                guard bottom - top >= minRowHeight * icons else { return nil }
+                let height = min(buttonSize * icons, bottom - top)
+                let y = max(top, min(column.maxY, bottom) - height)
+                let frame = CGRect(x: column.minX, y: y, width: column.width, height: height)
+                return blocking.contains { $0.intersects(frame) } ? nil : frame
+            }
+        }.min { abs($0.maxY - column.maxY) < abs($1.maxY - column.maxY) }
     }
 
     private func placement(in size: CGSize, cutouts: [CGRect]) -> Placement {

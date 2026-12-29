@@ -74,6 +74,44 @@ final class RemoteDesktopTouchTargetTests: XCTestCase {
         XCTAssertEqual(RemoteDesktopTopInsets.cutouts(among: [camera, CGRect(x: 382, y: 0, width: 84, height: 174)], screen: screen), [camera])
     }
 
+    /// Duo 外屏的摄像头在角上：那一列贴着边挪到它下面、排紧些就放得下，不往画面中间让。
+    func testTheColumnStaysAtTheEdgeBesideACornerCamera() {
+        let control = CGSize(width: 44, height: 88)
+        // 去掉上下 16pt 边距后的控件区域；最后一种是竖握弹着键盘。
+        let cases = [(CGSize(width: 466, height: 646), CGRect(x: 399.7, y: 13.3, width: 37, height: 37), 1.0),
+                     (CGSize(width: 678, height: 434), CGRect(x: 29.3, y: 13.3, width: 37, height: 37), 0.0),
+                     (CGSize(width: 678, height: 434), CGRect(x: 611.7, y: 383.7, width: 37, height: 37), 1.0),
+                     (CGSize(width: 466, height: 323), CGRect(x: 399.7, y: 13.3, width: 37, height: 37), 1.0)]
+        for (size, camera, x) in cases {
+            for y in stride(from: 0.0, through: 1.0, by: 0.05) {
+                let collapsed = CGRect(origin: RemoteDesktopHUDPosition(x: x, y: y).origin(hud: control, container: size), size: control)
+                let place = { RemoteDesktopFloatingControls.placement(collapsed: collapsed, count: 7, expanded: $0, in: size, cutouts: [camera]) }
+                let opened = place(true)
+                XCTAssertEqual(opened.frame.minX, collapsed.minX, "\(size) \(y)")
+                XCTAssertEqual(place(false).frame.minX, collapsed.minX, "\(size) \(y)")
+                XCTAssertFalse(opened.frame.intersects(camera), "\(size) \(y)")
+                XCTAssertFalse(opened.scrolls)
+                XCTAssertGreaterThanOrEqual(opened.rowHeight, RemoteDesktopFloatingControls.minRowHeight)
+                XCTAssertEqual(opened.frame.height, opened.rowHeight * 7, accuracy: 0.01)
+                XCTAssertTrue(CGRect(origin: .zero, size: size).contains(opened.frame), "\(size) \(y)")
+            }
+        }
+    }
+
+    /// 普通 iPhone 横握，系统报的灵动岛贴着屏幕边（2026-12-29 iPhone 18 Pro 模拟器读数）：不能当成状态栏丢掉，
+    /// 不然展开的那一列正好压在岛上。
+    func testTheIslandReportedAtTheScreenEdgeStillCounts() {
+        let screen = CGRect(x: 0, y: 0, width: 874, height: 402)
+        let right = RemoteDesktopTopInsets.cutouts(among: [CGRect(x: 812, y: 142, width: 62, height: 118)], screen: screen)
+        XCTAssertEqual(right, [CGRect(x: 826, y: 142, width: 48, height: 118)])
+        XCTAssertEqual(RemoteDesktopTopInsets.cutouts(among: [CGRect(x: 0, y: 100, width: 96, height: 200)], screen: screen),
+                       [CGRect(x: 0, y: 100, width: 48, height: 200)], "岛上有活动时不多让")
+        XCTAssertEqual(RemoteDesktopTopInsets.cutouts(among: [CGRect(x: 0, y: 0, width: 874, height: 24)], screen: screen), [], "整条状态栏")
+        let column = RemoteDesktopFloatingControls.placement(collapsed: CGRect(x: 824, y: 270, width: 44, height: 88), count: 7,
+                                                             in: screen.size, cutouts: right).frame
+        XCTAssertLessThanOrEqual(column.maxX, 826)
+    }
+
     /// 展开始终是一列（2026-12-25 user：「尽量不要做成两栏」）：底边不动（「…」的位置换成收起键），放不下时整体往下，
     /// 再不够先把图标排紧，最后才滚动。
     func testToolColumnGrowsUpFromTheCapsule() {

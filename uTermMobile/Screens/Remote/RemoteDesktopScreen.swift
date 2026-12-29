@@ -1369,18 +1369,31 @@ nonisolated struct RemoteDesktopTopInsets: Equatable, Sendable {
     /// 摄像头开孔（全局坐标）。
     var cutouts: [CGRect] = []
 
-    /// 从系统报的遮挡区里挑出开孔：贴着屏幕边的是状态栏（这一屏藏着它，不用让）。
+    /// 灵动岛那一侧离屏幕边多深算被它占着：岛本身 37pt 宽、离边 11pt。
+    static let islandDepth: CGFloat = 48
+
+    /// 从系统报的遮挡区里挑出开孔。占着屏幕角的是状态栏（这一屏藏着它，不用让）。只贴一条边的是灵动岛：系统从屏幕边一直报到
+    /// 安全区那么深（iPhone 18 Pro 横握 62 × 117），岛上有活动时更深，只算岛本身那么深。
     static func cutouts(among regions: [CGRect], screen: CGRect) -> [CGRect] {
-        regions.filter { region in
-            region.width > 0 && region.height > 0 && region.minX > screen.minX + 1 && region.maxX < screen.maxX - 1
-                && region.minY > screen.minY + 1 && region.maxY < screen.maxY - 1
+        regions.compactMap { region in
+            guard region.width > 0, region.height > 0 else { return nil }
+            let left = region.minX <= screen.minX + 1, right = region.maxX >= screen.maxX - 1
+            let top = region.minY <= screen.minY + 1, bottom = region.maxY >= screen.maxY - 1
+            switch (left || right, top || bottom) {
+            case (true, true): return nil
+            case (false, _): return region
+            case (true, false):
+                guard left != right else { return nil }
+                let depth = min(islandDepth, region.width)
+                return CGRect(x: left ? region.minX : region.maxX - depth, y: region.minY, width: depth, height: region.height)
+            }
         }
     }
 
     /// 系统不报开孔时（iOS 27.1 以前）：手机横握、两侧都有安全区，灵动岛在其中一侧的正中，分不清哪一侧就都算。
     static func assumedCutouts(screen: CGRect, safe: UIEdgeInsets) -> [CGRect] {
         guard safe.left > 0, safe.right > 0, screen.width > screen.height else { return [] }
-        let size = CGSize(width: 48, height: 140), y = screen.midY - size.height / 2
+        let size = CGSize(width: islandDepth, height: 140), y = screen.midY - size.height / 2
         return [CGRect(origin: CGPoint(x: screen.minX, y: y), size: size),
                 CGRect(origin: CGPoint(x: screen.maxX - size.width, y: y), size: size)]
     }
