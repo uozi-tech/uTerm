@@ -170,6 +170,7 @@ extension RemoteHostServer {
     func acquireAutoUnlockIfNeeded(holderID: UUID, controllerName: String) async -> Bool {
         guard let controller = screenController else { return false }
         ensureScreenControlWired()
+        await waitForPendingSelfLock()
 
         func awaitInFlight(_ task: Task<RemoteUnlockAttempt, Never>) async -> Bool {
             inFlightAutoUnlockWaiters += 1
@@ -245,8 +246,29 @@ extension RemoteHostServer {
     }
 
     func lockAndDisableCurtainFromServer(_ controller: any RemoteScreenController) {
-        lastSelfLockInitiatedAt = ContinuousClock().now
+        let now = ContinuousClock().now
+        lastSelfLockInitiatedAt = now
+        pendingSelfLockSince = now
         controller.lockAndDisableCurtain()
+    }
+
+    /// 自己刚发出的锁屏还没生效时，等它生效再判断锁没锁。
+    ///
+    /// 换显示器时主控端先停旧流再开新流：停流让最后一个持有者离开，Mac 开始锁屏，约 0.1 秒后才真的锁上；新流几毫秒就到，
+    /// 看到「没锁」便跳过免密解锁，紧接着锁屏生效，人就被要求输密码（2026-12-29 实测：锁屏发出 5 ms 后收到开流）。
+    /// 只是等，不取消也不推迟锁屏。
+    func waitForPendingSelfLock() async {
+        guard let since = pendingSelfLockSince, let controller = screenController else { return }
+        let clock = ContinuousClock()
+        let asked = clock.now
+        let deadline = since + Self.selfLockSettleLimit
+        while pendingSelfLockSince == since, !controller.isLocked, clock.now < deadline, !Task.isCancelled {
+            try? await Task.sleep(for: Self.selfLockSettlePoll)
+        }
+        guard !Task.isCancelled else { return }
+        if pendingSelfLockSince == since { pendingSelfLockSince = nil }
+        AppLogger.notice("远程桌面：等刚发出的锁屏生效 \(RemoteConnectTrace.millis(clock.now - asked)) ms，\(controller.isLocked ? "已锁上" : "没锁上")",
+                         category: RemoteLog.category)
     }
 
     /// 服务端级本机解除幕帘广播：记冷却、断开全部连接的桌面流并终止全部活跃 Computer Use 会话。
@@ -272,6 +294,7 @@ extension RemoteHostServer {
     /// 监听外部锁屏通知（如 Apple Silicon 实体 Touch ID 锁屏键）：若在远控存活期间收到非本进程发起的锁屏，
     /// 立即安全撤掉幕帘并记入 15 秒冷却期，防止黑屏挡住系统登录界面或远端重连立即再次自动解锁。
     private func handleExternalScreenLocked() {
+        pendingSelfLockSince = nil
         guard let controller = _screenController else { return }
         let selfInitiated = lastSelfLockInitiatedAt.map { ContinuousClock().now - $0 < Self.selfLockSuppressionWindow } ?? false
         guard !selfInitiated else { return }

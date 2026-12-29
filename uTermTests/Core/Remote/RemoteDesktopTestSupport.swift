@@ -1212,6 +1212,8 @@ final class FakeScreenController: RemoteScreenController {
     private(set) var unlockCalls = 0
     private(set) var curtainHistory: [Bool] = []
     private(set) var lockScreenCalls = 0
+    /// 锁屏过多久才生效（真机约 0.1–0.25 秒）；nil = 立刻。
+    var lockDelay: Duration?
     private(set) var wakeCalls = 0
     var onLocalCurtainRelease: (() -> Void)?
 
@@ -1252,7 +1254,14 @@ final class FakeScreenController: RemoteScreenController {
 
     func lockScreen() {
         lockScreenCalls += 1
-        locked = true
+        guard let lockDelay else {
+            locked = true
+            return
+        }
+        Task {
+            try? await Task.sleep(for: lockDelay)
+            locked = true
+        }
     }
 
     func setCurtain(_ on: Bool) {

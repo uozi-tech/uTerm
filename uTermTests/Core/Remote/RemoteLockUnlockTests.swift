@@ -252,6 +252,75 @@ final class RemoteLockUnlockTests: XCTestCase {
         XCTAssertTrue(relocked, "断开后应自动锁屏并撤掉幕帘")
     }
 
+    /// 换显示器是先停旧流再开新流：锁屏要过一会儿才生效，新流赶在前面到时也得等它锁上、再走插件解锁，不能让人输密码。
+    @MainActor
+    func test_switching_display_waits_for_relock_then_unlocks_without_password() async throws {
+        let mac = FakeDesktopMac()
+        mac.unlockEnabled = true
+        mac.screen.locked = true
+        mac.screen.passwordlessUnlockAvailable = true
+        mac.screen.lockDelay = .milliseconds(200)
+        mac.hasSecondDisplay = true
+
+        let server = RemoteHostServer(
+            registry: TerminalSessionRegistry(),
+            identity: RemoteIdentityStore(role: .controllers, storage: RemoteMemoryStorage()),
+            localName: "Studio", localID: UUID(), advertises: false,
+            desktopEnvironment: mac.environment()
+        )
+        server.start()
+        defer { server.stop() }
+        let ready = await waitUntil { server.port != nil }
+        XCTAssertTrue(ready)
+
+        let client = try await pairAndConnect(server: server, name: "iPhone Duo")
+        defer { client.disconnect() }
+
+        let session = RemoteDesktopSession(client: client, maxWidth: 800, maxHeight: 600)
+        await session.start()
+        XCTAssertEqual(mac.screen.autoUnlockCalls, 1)
+
+        await session.switchDisplay(to: 9)
+        XCTAssertEqual(session.state, .streaming)
+        XCTAssertEqual(mac.screen.lockScreenCalls, 1, "换显示器时照旧先锁屏")
+        XCTAssertEqual(mac.screen.autoUnlockCalls, 2, "锁屏生效后应再用插件解开")
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertFalse(mac.screen.isLocked, "晚到的锁屏不能把 Mac 留在密码框")
+        XCTAssertTrue(mac.screen.isCurtained)
+        XCTAssertEqual(session.lockPrompt(macName: "Studio"), .none)
+
+        // 真的结束时照样锁回去。
+        session.stop()
+        let relocked = await waitUntil { mac.screen.isLocked && !mac.screen.isCurtained }
+        XCTAssertTrue(relocked)
+        XCTAssertEqual(mac.screen.lockScreenCalls, 2)
+    }
+
+    /// 锁屏一直没生效：等到上限就继续开流，不能卡住。
+    @MainActor
+    func test_pending_relock_wait_gives_up_when_lock_never_lands() async throws {
+        let mac = FakeDesktopMac()
+        mac.screen.locked = false
+        mac.screen.lockDelay = .seconds(60)
+        let server = RemoteHostServer(
+            registry: TerminalSessionRegistry(),
+            identity: RemoteIdentityStore(role: .controllers, storage: RemoteMemoryStorage()),
+            localName: "Studio", localID: UUID(), advertises: false,
+            desktopEnvironment: mac.environment()
+        )
+        let clock = ContinuousClock()
+        let idle = clock.now
+        await server.waitForPendingSelfLock()
+        XCTAssertLessThan(clock.now - idle, .milliseconds(200), "没在锁屏时不用等")
+
+        server.lockAndDisableCurtainFromServer(mac.screen)
+        let started = clock.now
+        await server.waitForPendingSelfLock()
+        XCTAssertGreaterThanOrEqual(clock.now - started, .milliseconds(1500))
+        XCTAssertLessThan(clock.now - started, .seconds(5))
+        XCTAssertNil(server.pendingSelfLockSince, "等过一次就清掉，下次开流不再等")
+    }
+
     @MainActor
     func test_concurrent_streams_coalesce_auto_unlock_and_keep_curtain_until_last_stream_stops() async throws {
         let mac = FakeDesktopMac()

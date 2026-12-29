@@ -141,6 +141,9 @@ extension RemoteHostConnection {
         // 锁屏免密码直操：原生配对走本地授权插件与幕帘；外部 Provider 声明 awaitExternalUnlock 时在开采首帧前
         // 同步等待并发发起的外部免密解锁把锁屏退掉（上限 2.5 秒），使首帧直接进入桌面、不闪出登录界面。
         if canControl, !watching {
+            // 换显示器、换窗口：上一路刚停、Mac 正在锁屏时，等锁上了再看，否则会漏掉免密解锁。
+            await server.waitForPendingSelfLock()
+            guard isCurrentRequest() else { return }
             let wasLocked = environment.isScreenLocked()
             if !isProviderSession {
                 heldCurtain = await server.acquireAutoUnlockIfNeeded(holderID: curtainHolderID, controllerName: peerName)

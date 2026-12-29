@@ -207,6 +207,12 @@ final class RemoteHostServer {
     @ObservationIgnored var externalLockObserver: NSObjectProtocol?
     @ObservationIgnored var lastSelfLockInitiatedAt: ContinuousClock.Instant?
     static let selfLockSuppressionWindow: Duration = .seconds(3)
+    /// 自己发出的锁屏还没生效（收到 `com.apple.screenIsLocked` 清掉）。换显示器、换窗口是先停旧流再开新流，
+    /// 新流会赶在锁屏生效之前到，见 `waitForPendingSelfLock`。
+    @ObservationIgnored var pendingSelfLockSince: ContinuousClock.Instant?
+    /// 锁屏一般 0.1–0.25 秒生效；等这么久还没锁上就照没锁处理。
+    static let selfLockSettleLimit: Duration = .seconds(2)
+    static let selfLockSettlePoll: Duration = .milliseconds(20)
 
     var isAutoUnlockInFlight: Bool { inFlightAutoUnlock != nil }
     var hasActiveCurtainHolders: Bool { !curtainHolders.isEmpty }
