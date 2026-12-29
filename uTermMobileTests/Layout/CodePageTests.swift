@@ -191,6 +191,7 @@ final class CodePageTests: XCTestCase {
 
     /// bot 一轮结束了还有后台的活：列在输入框上面，点标题收起来就矮一截。`UTERM_STYLE_SHOTS_DIR` 存图。
     func testConsoleListsWhatStillRuns() async throws {
+        try enableAccessibilityElements()
         let start = Date().addingTimeInterval(-85)
         let runs = [RemoteConsoleInfo.Run(id: "a", name: "查登录接口的 500", step: "运行测试 integration", isWaiting: false, startedAt: start),
                     RemoteConsoleInfo.Run(id: "b", name: "给证书签发加测试", step: "运行命令 git push", isWaiting: true, startedAt: start, approval: "q")]
@@ -212,6 +213,13 @@ final class CodePageTests: XCTestCase {
             let labels = accessibilityLabels(in: window)
             XCTAssertEqual(labels.contains { $0.contains("查登录接口的 500") }, runs != nil, "\(labels)")
         }
+    }
+
+    /// SwiftUI 只在有读屏或自动化在用时才建朗读元素，模拟器里默认没有：按界面测试的办法打开。
+    private func enableAccessibilityElements() throws {
+        let library = try XCTUnwrap(dlopen("/usr/lib/libAccessibility.dylib", RTLD_NOW))
+        let symbol = try XCTUnwrap(dlsym(library, "_AXSSetAutomationEnabled"))
+        unsafeBitCast(symbol, to: (@convention(c) (Int32) -> Void).self)(1)
     }
 
     private func accessibilityLabels(in root: NSObject, depth: Int = 0) -> [String] {
