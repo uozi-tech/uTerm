@@ -89,6 +89,8 @@ extension UICatalog {
                            size: CGSize(width: 640, height: 290)) { stage in UICatalogRender(try stage.session().wrap(DaemonGroupSample().padding(16).background(UD.card))) },
             UICatalogEntry("设置/终端/内嵌 Tolo 的后台", source: "uTerm/Features/Tolo/ToloDaemonGroup.swift", symbol: "ToloDaemonGroup",
                            size: CGSize(width: 640, height: 420)) { stage in UICatalogRender(try stage.session().wrap(ToloDaemonGroupSample().padding(16).background(UD.card))) },
+            UICatalogEntry("Tolo/登录服务器", source: "uTerm/Features/Tolo/Servers/ToloServerWindow.swift", symbol: "ToloServerFormPage",
+                           size: CGSize(width: 760, height: 480)) { stage in UICatalogRender(try stage.session().wrap(AppKitHost { ToloServerFormPage(servers: toloServersSample, close: {}) }.windowPageFrame(minWidth: 760, minHeight: 460))) },
             UICatalogEntry("主机/详情/Tolo", source: "uTerm/Features/Tolo/SSH/ToloHostControl.swift", symbol: "ToloHostControl",
                            size: CGSize(width: 320, height: 720)) { stage in UICatalogRender(try stage.session().wrap(ToloHostSample().padding(16).background(UD.panel))) },
             UICatalogEntry("Bot 窗口/点过的卡片", source: "uTerm/Features/AgentSession/AgentSentText.swift", symbol: "AgentSentNote",
@@ -769,3 +771,13 @@ private struct DaemonGroupSample: View {
         VStack(spacing: 24) { AppKitFittingHost { UDSettingsGroupView(title: "退出与重启", rows: [HeldTerminalsRow(terminals: HeldTerminalsStatus(environment: .init(status: { (5, 2) }, endAll: {}, names: { ["npm run dev", "web-1"] })))]) }; AppKitFittingHost { AgentdDaemonGroup(daemon: daemon) }; Spacer(minLength: 0) }.task { await daemon.host.start() }
     }
 }
+
+/// 登录着一台，另一台退出了没移除。
+@MainActor private let toloServersSample: ToloServers = {
+    let defaults = UserDefaults(suiteName: "tolo-gallery-servers")!
+    defaults.removePersistentDomain(forName: "tolo-gallery-servers")
+    let servers = ToloServers(defaults: defaults)
+    servers.setSignedIn(servers.add(URL(string: "https://tolo.example.com")!).id, true)
+    _ = servers.add(URL(string: "http://192.168.1.20:8088")!)
+    return servers
+}()

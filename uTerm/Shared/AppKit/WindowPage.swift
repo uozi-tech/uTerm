@@ -86,11 +86,22 @@ class WindowPage: SettingsSectionView {
     var showsFooter: Bool { true }
 
     /// 只写一行标题的标题栏（纯展示，不挡拖动与双击），左右让开红绿灯。
-    static func titleBar(_ text: String) -> NSView {
+    /// `badge`：标题右边的一个小标记。
+    static func titleBar(_ text: String, badge: String? = nil) -> NSView {
         let title = WindowTitleLabel(monospaced: true), bar = NSView().pinned(height: WindowTitleBarView.height)
         title.text = text
         bar.fill(with: WindowDragHandle.DragView(fill: WS.canvasNSColor))
-        bar.fill(with: title, insets: NSEdgeInsets(top: 0, left: 80, bottom: 0, right: 80))
+        guard let badge else {
+            bar.fill(with: title, insets: NSEdgeInsets(top: 0, left: 80, bottom: 0, right: 80))
+            return bar
+        }
+        let row = PassthroughView()
+        let label = UDLabel(text, style: UDTextStyle(size: 13, line: 18, weight: .medium), lines: 1, truncation: .byTruncatingMiddle, yieldsWidth: true)
+        row.fill(with: UDDialogStack.row([label, UDBadgeView(chip: badge, tint: nil)], spacing: 8))
+        row.translatesAutoresizingMaskIntoConstraints = false
+        bar.addSubview(row)
+        NSLayoutConstraint.activate([row.centerXAnchor.constraint(equalTo: bar.centerXAnchor), row.centerYAnchor.constraint(equalTo: bar.centerYAnchor),
+                                     row.widthAnchor.constraint(lessThanOrEqualTo: bar.widthAnchor, constant: -160)])
         return bar
     }
 }

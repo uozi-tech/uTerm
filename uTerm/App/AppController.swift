@@ -365,6 +365,10 @@ final class AppController {
             open(value: windowID)
         }
         ToloSSHHosts.container = modelContainer
+        ToloServerWindowID.open = {
+            UTermLifecycleDelegate.revealForNewWindow()
+            open(value: $0)
+        }
         ToloAppCall.openWelcome = { open(id: "welcome") }
         ToloAppCall.openSettings = { open(id: SettingsWindow.id) }
         ToloAppCall.openShell = { open.newLocalShell() }

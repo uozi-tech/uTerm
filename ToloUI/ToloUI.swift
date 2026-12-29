@@ -97,6 +97,8 @@ final class Interface: NSObject {
     fileprivate func openSession(_ id: String) { send("openSession", ["id": id]) }
     fileprivate func openDirectory(_ path: String) { send("openDirectory", ["path": path]) }
 
+    fileprivate func showServers(_ list: Data) { if let ui { toloui_send(ui, "servers", String(decoding: list, as: UTF8.self)) } }
+
     private func send(_ name: String, _ values: [String: String]) {
         guard let ui, let text = try? JSONSerialization.data(withJSONObject: values) else { return }
         toloui_send(ui, name, String(decoding: text, as: UTF8.self))
@@ -190,6 +192,7 @@ private nonisolated final class Incoming: NSObject, ToloUIRemote, Sendable {
     func set(_ name: String, value: String?) { Task { @MainActor in interface.set(name, value) } }
     func openSession(_ id: String) { Task { @MainActor in interface.openSession(id) } }
     func openDirectory(_ path: String) { Task { @MainActor in interface.openDirectory(path) } }
+    func showServers(_ list: Data) { Task { @MainActor in interface.showServers(list) } }
     func save(reply: @escaping @Sendable () -> Void) { Task { @MainActor in interface.save(reply) } }
     func location(reply: @escaping @Sendable (String) -> Void) { reply(Bundle.main.bundlePath) }
     func isDrawn(reply: @escaping @Sendable (Bool) -> Void) { Task { @MainActor in reply(interface.isDrawn) } }

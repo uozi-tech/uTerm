@@ -59,6 +59,7 @@ nonisolated enum DefaultsKey {
     /// 内嵌的 Tolo 能不能用 SSH 主机（试验，缺省关），和用着的主机在它那里登记成了哪台电脑。只存本机。
     static let toloUsesSSHHosts = "toloUsesSSHHosts"
     static let toloSSHHosts = "toloSSHHosts"
+    static let toloServers = "toloServers"
     static let settingsTabSelection = "settingsTabSelection"
     static let trueColorOfferDismissedHosts = "trueColorOfferDismissedHosts"
     /// 同意过用 SHA-1 时代的旧算法连的主机（`host:port` 的字符串数组，`LegacyAlgorithmConsent`）。只存本机。

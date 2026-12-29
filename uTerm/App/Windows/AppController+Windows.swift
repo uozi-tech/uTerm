@@ -140,6 +140,12 @@ extension AppController {
                                        isRestorable: false)) { [self] _, window in
             root(window) { ToloWindowView(host: .shared) }
         }
+        // 登录别处的 Tolo 服务器：填地址的一扇，每台服务器各一扇。
+        windows.register(ToloServerWindowID.self,
+                         AppWindowKind(id: "ToloServerWindowID", title: "uTerm", size: CGSize(width: 1180, height: 780),
+                                       isRestorable: false)) { [self] id, window in
+            root(window) { ToloServerWindow(id: id) }
+        }
         windows.register(PortForwardWindowID.self, AppWindowKind(id: "PortForwardWindowID", title: "uTerm")) { [self] id, window in
             root(window) { PortForwardWindowView(windowID: id) }
                 .environment(forwardingCoordinator)
