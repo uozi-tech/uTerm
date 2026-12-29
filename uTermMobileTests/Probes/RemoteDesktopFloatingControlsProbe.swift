@@ -28,9 +28,8 @@ final class RemoteDesktopFloatingControlsProbe: XCTestCase {
                         tools: ["xmark", "macwindow", "hand.tap", "speaker.slash"].map { .init(id: $0, symbol: $0, title: "关闭") {} },
                         menu: { AnyView(EmptyView()) },
                         cutouts: model.insets.cutouts,
+                        insets: (top: model.insets.bar.top, bottom: model.bottom ?? model.insets.bar.top),
                         toolsShown: $model.shown, onFrame: { model.frame = $0 }, toggleKeyboard: {})
-                        .padding(.top, model.insets.bar.top)
-                        .padding(.bottom, model.bottom ?? model.insets.bar.top)
                 }
                 .ignoresSafeArea()
                 .background {
