@@ -50,7 +50,7 @@ final class RemoteDesktopKeyboardLiftTests: XCTestCase {
 
     /// 挂在宿主 App 的主窗口上（软键盘只给 key window 弹），返回窗口与画布。
     private func mount(keyBar: Bool, window windowID: UInt32?, toolbar: Bool = false,
-                       fitWindow: Bool = false) async throws -> (UIWindow, RemoteDesktopCanvasView) {
+                       pointSize: CGSize? = nil) async throws -> (UIWindow, RemoteDesktopCanvasView) {
         restore?()
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let window = try XCTUnwrap(scene.windows.first { $0.isKeyWindow } ?? scene.windows.first)
@@ -58,7 +58,7 @@ final class RemoteDesktopKeyboardLiftTests: XCTestCase {
         let client = RemoteMacClient(macName: "MacBook Pro", endpoint: .hostPort(host: "127.0.0.1", port: 9),
                                      identity: RemoteIdentityStore(role: .hosts, storage: RemoteMemoryStorage()))
         let session = RemoteDesktopSession(client: client, maxWidth: 3024, maxHeight: 1964)
-        let size = fitWindow ? window.bounds.size : CGSize(width: 1512, height: 982)
+        let size = pointSize ?? CGSize(width: 1512, height: 982)
         session.showGalleryWindow(try picture(width: Int(size.width), height: Int(size.height)), windowID: windowID,
                                   title: windowID == nil ? nil : "prod-web-01", pointSize: size)
         window.rootViewController = UIHostingController(rootView: RemoteDesktopScreen(
@@ -74,13 +74,24 @@ final class RemoteDesktopKeyboardLiftTests: XCTestCase {
         return (window, try XCTUnwrap(canvas(in: window), "远程桌面画布"))
     }
 
-    /// 直板 iPhone 竖握时，灵动岛或刘海只影响工具栏，按设备比例适配的窗口画面应贴到上下边缘。
-    func testFittedWindowFillsScreenWithKeyboardHidden() async throws {
-        let (window, canvas) = try await mount(keyBar: false, window: 1, fitWindow: true)
-        let frame = canvas.convert(canvas.pictureFrame, to: window)
-        XCTAssertEqual(frame.minY, window.bounds.minY, accuracy: 1)
-        XCTAssertEqual(frame.maxY, window.bounds.maxY, accuracy: 1)
-        XCTAssertEqual(frame.width, window.bounds.width, accuracy: 1)
+    /// 只看一个窗口、按设备调过大小：竖握左右铺满，上下让开屏幕圆角和灵动岛（横握四周都让），空处补窗口边缘的颜色，不留黑边
+    /// （2026-12-28 user 定；之前是整个铺满、角被屏幕切掉）。
+    func testFittedWindowFillsTheShortSideAndClearsTheCorners() async throws {
+        let (_, first) = try await mount(keyBar: false, window: 1)
+        let insets = first.windowInsets
+        let room = RemoteDesktopWindowRoom.room(first.bounds.size, insets: insets)
+        let (window, canvas) = try await mount(keyBar: false, window: 1, pointSize: room)
+        XCTAssertEqual(canvas.windowInsets, insets)
+        let frame = canvas.convert(canvas.pictureFrame, to: window), screen = window.bounds
+        XCTAssertEqual(frame.minX, screen.minX + insets.left, accuracy: 1)
+        XCTAssertEqual(frame.maxX, screen.maxX - insets.right, accuracy: 1)
+        XCTAssertEqual(frame.minY, screen.minY + insets.top, accuracy: 1)
+        XCTAssertEqual(frame.maxY, screen.maxY - insets.bottom, accuracy: 1)
+        XCTAssertEqual(canvas.windowEdgeFill != nil, insets != .zero, "让出来的地方不留黑")
+        if window.safeAreaInsets.top > 40, screen.height > screen.width {
+            XCTAssertGreaterThan(insets.top, 40, "竖握让开灵动岛")
+            XCTAssertGreaterThan(insets.bottom, 40)
+        }
     }
 
     /// 没有常驻的顶栏和底栏：看整个屏幕时，横竖握画布都占满整块屏幕（2026-12-25 user 定）。

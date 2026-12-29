@@ -60,6 +60,25 @@
 
 看样子：`RemoteDesktopMenuBarProbe`（`TEST_RUNNER_UTERM_MENUBAR_HOLD=20`，横屏停住供截图）。
 
+### 窗口模式让开屏幕圆角（2026-12-28 user 定）
+
+只看一个窗口时没有菜单栏可收、也没有别的窗口要挪，办法是窗口本身短一截：竖握收上下、左右照旧铺满；横握收左右，
+上下也各让 14 点（先定的是只收长边，Duo 上看过之后 user：「上下也得补」）。规则在
+`RemoteDesktopWindowRoom`（纯函数，`uTerm/Core/Remote/RemoteDesktopWindowRoom.swift`），边距由 `ScreenCornerInsetsReader` 量。
+
+- **让多少**：每头取「让开圆角」和「让开摄像头开孔」里大的那个。圆角按屏幕半径减去窗口自己的圆角算（半径 62 让 49 点，Duo 内屏
+  55 让 41 点）；开孔读系统的遮挡保留区（iOS 27.1 起），更早的系统按安全区猜，横握时不知道岛在哪头，两头都让。
+  直角屏、iPad 的小圆角切不到窗口里的东西，不让。
+- **岛上有活动时不跟着变**：系统报的区域会变大，跟着变就得一次次请 Mac 重调窗口，所以封顶（`islandLimit`、`holeLimit`）。
+- **窗口大小**：请 Mac 按去掉两头之后的大小调（`RemoteDesktopScreen.windowRoom`），不缩放画面，「最清晰」仍是一比一。
+- **空出来的地方不留黑**：把画面最边上 4 点拉开补满（`RemoteDesktopWindowEdgeFill` 算几何，`RemoteDesktopWindowEdgeStage` 画，
+  和菜单栏收窄共用 `RemoteDesktopPictureMirrors`）。窗口圆角外面在采集的画面里是黑的，所以画面切成 30 点圆角（窗口圆角最大 26 点，多出来的切掉描边），四个角的颜色另取离角
+  16 点处的。边缘是图片、滚动条时补出来的颜色会有拉伸的条纹。
+- 窗口调不到那么大（Mac 的屏幕放不下、App 按步长改大小）时多空出来的也一起补；比该让的多出 60 点以上才不补，照旧居中留黑。
+- 弹出键盘时底边是键盘条，不用让；光标往上顶时窗口上沿能拖到圆角和灵动岛下面。放大后拖到长边两头，同样能多拖出这么多。
+
+看样子：`RemoteDesktopWindowRoomProbe`（`TEST_RUNNER_UTERM_WINDOWROOM_HOLD=8`，竖握、两种横握各停住供截图）。
+
 ### 手机上的浮动控件、触摸屏模式与手势
 
 - **没有常驻的顶栏和底栏**（2026-12-25 user 定）：画布横竖握都占满整块屏幕。`RemoteDesktopFloatingControls` 是一个能拖到两侧、

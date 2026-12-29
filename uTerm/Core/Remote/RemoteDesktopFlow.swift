@@ -957,6 +957,18 @@ nonisolated struct RemoteDesktopViewport: Equatable {
     private(set) var fitViewSize: CGSize?
     /// 定缩放、宽高比、一比一判断用的视图大小。
     private var fitView: CGSize { fitViewSize ?? viewSize }
+    /// 只看一个窗口时四边各让出多少（见 `RemoteDesktopWindowRoom`），看整块屏时为 0。画面按去掉它之后的那块适配；
+    /// 放大、拖动时画面的边还能多拖出这么多，角上的东西照样看得全。
+    var windowInsets: RemoteDesktopEdgeInsets = .zero
+    /// 适配时画面能占的那一块。
+    private var fitRoom: CGSize { RemoteDesktopWindowRoom.room(fitView, insets: windowInsets) }
+    /// 此刻四边各要让多少：键盘弹着时画布底边是键盘条，不是屏幕底边，不用让。
+    private var restInsets: RemoteDesktopEdgeInsets {
+        guard fitViewSize != nil else { return windowInsets }
+        var insets = windowInsets
+        insets.bottom = 0
+        return insets
+    }
     /// 视图四个角各自落在多大的圆角里（视图点）：画布铺到了屏幕 / 窗口的圆角里时由视图量出来。
     var corners: RemoteDesktopCornerRadii = .square
     /// 画面的角在黑边里挪也躲不开圆角时怎么办。false（Mac 窗口）：四边留一圈窄边、切同心圆角。
@@ -977,8 +989,8 @@ nonisolated struct RemoteDesktopViewport: Equatable {
     /// 这时按原生像素排（见 `nativeSize`）；否则 nil。
     var snappedSize: CGSize? {
         guard let native = nativeSize, native.width > 0, native.height > 0, contentSize.width > 0, contentSize.height > 0,
-              native.width <= fitView.width + 0.01, native.height <= fitView.height + 0.01 else { return nil }
-        let fit = min(fitView.width / contentSize.width, fitView.height / contentSize.height)
+              native.width <= fitRoom.width + 0.01, native.height <= fitRoom.height + 0.01 else { return nil }
+        let fit = min(fitRoom.width / contentSize.width, fitRoom.height / contentSize.height)
         guard abs(native.width / contentSize.width / fit - 1) <= Self.snapTolerance,
               abs(native.height / contentSize.height / fit - 1) <= Self.snapTolerance else { return nil }
         return native
@@ -1006,8 +1018,8 @@ nonisolated struct RemoteDesktopViewport: Equatable {
             return CGSize(width: contentSize.width, height: native.height * contentSize.width / native.width)
         }
         guard bleedsIntoCorners, contentSize.width > 0, contentSize.height > 0,
-              fitView.width > 0, fitView.height > 0 else { return contentSize }
-        let viewAspect = fitView.width / fitView.height
+              fitRoom.width > 0, fitRoom.height > 0 else { return contentSize }
+        let viewAspect = fitRoom.width / fitRoom.height
         let ratio = (contentSize.width / contentSize.height) / viewAspect
         guard ratio != 1, abs(ratio - 1) <= Self.stretchTolerance else { return contentSize }
         return CGSize(width: contentSize.width, height: contentSize.width / viewAspect)
@@ -1023,7 +1035,7 @@ nonisolated struct RemoteDesktopViewport: Equatable {
     var fitScale: CGFloat {
         guard contentSize.width > 0, contentSize.height > 0 else { return 1 }
         if let native = snappedSize { return native.width / contentSize.width }
-        return RemoteDesktopCornerFit.scale(content: pictureSize, view: fitView,
+        return RemoteDesktopCornerFit.scale(content: pictureSize, view: fitRoom,
                                             corners: bleedsIntoCorners ? .square : corners)
     }
 
@@ -1040,7 +1052,9 @@ nonisolated struct RemoteDesktopViewport: Equatable {
     var contentFrame: CGRect {
         let size = CGSize(width: pictureSize.width * scale, height: pictureSize.height * scale)
         let shifts = fitMargin == 0
-        let rest = RemoteDesktopCornerFit.origin(size: size, view: viewSize, corners: corners, shifts: shifts)
+        let rest = windowInsets == .zero
+            ? RemoteDesktopCornerFit.origin(size: size, view: viewSize, corners: corners, shifts: shifts)
+            : windowOrigin(size: size)
         var origin = CGPoint(x: size.width > viewSize.width ? viewSize.width / 2 - center.x * size.width : rest.x,
                              y: size.height > viewSize.height ? viewSize.height / 2 - center.y * size.height : rest.y)
         if snappedSize != nil, pixelsPerPoint > 0 {
@@ -1050,6 +1064,35 @@ nonisolated struct RemoteDesktopViewport: Equatable {
         }
         return CGRect(origin: origin, size: size)
     }
+
+    /// 只看一个窗口时画面的左上角：正好填满时四边各空出要让的那么多；比例对不上、空得更多时尽量居中；放大途中空不出那么多
+    /// 了就按比例分，一路收到 0。
+    private func windowOrigin(size: CGSize) -> CGPoint {
+        let insets = restInsets
+        return CGPoint(x: RemoteDesktopCornerFit.offset(slack: viewSize.width - size.width, low: insets.left, high: insets.right),
+                       y: RemoteDesktopCornerFit.offset(slack: viewSize.height - size.height, low: insets.top, high: insets.bottom))
+    }
+
+    /// 适配时窗口（几乎）填满了能占的那一块：四周空出来的主要是让给圆角和开孔的，用边缘的颜色补。窗口调不到那么大、比例差得
+    /// 多时空出来的是一大片，照旧留黑。
+    private var windowFillsRoom: Bool {
+        let room = fitRoom
+        let size = CGSize(width: pictureSize.width * fitScale, height: pictureSize.height * fitScale)
+        return room.width - size.width <= Self.edgeFillSlack && room.height - size.height <= Self.edgeFillSlack
+    }
+
+    /// 除了该让的，还能多空这么多：App 按自己的步长改大小，Mac 的屏幕放不下要的那么高。
+    private static let edgeFillSlack: CGFloat = 60
+
+    /// 窗口四周空出来的地方怎么补；看整块屏、窗口没填满时为 nil。
+    var windowEdgeFill: RemoteDesktopWindowEdgeFill? {
+        guard windowInsets != .zero, contentSize.width > 0, contentSize.height > 0, viewSize.width > 0, viewSize.height > 0,
+              windowFillsRoom else { return nil }
+        return RemoteDesktopWindowEdgeFill(picture: contentFrame, content: contentSize, view: viewSize)
+    }
+
+    /// 补边此刻用不用得上（放大到两端都不空时也算，回到适配马上要用）。
+    var needsWindowEdgeFill: Bool { windowInsets != .zero && windowFillsRoom }
 
     // MARK: 菜单栏让开圆角（贴边铺满时）
 
@@ -1071,7 +1114,8 @@ nonisolated struct RemoteDesktopViewport: Equatable {
     /// 适配屏幕时画面的四个角各被屏幕圆角切掉多大（显示器的点），报给 Mac 让那边的窗口让开。按不放大时的位置算；
     /// 有黑边、角躲开了的是 0。
     var cornerCuts: RemoteDesktopCornerCuts {
-        guard bleedsIntoCorners, contentSize.width > 0, contentSize.height > 0, fitView.width > 0, fitView.height > 0 else {
+        guard bleedsIntoCorners, windowInsets == .zero, contentSize.width > 0, contentSize.height > 0,
+              fitView.width > 0, fitView.height > 0 else {
             return RemoteDesktopCornerCuts()
         }
         let size = CGSize(width: pictureSize.width * fitScale, height: pictureSize.height * fitScale)
@@ -1235,16 +1279,18 @@ nonisolated struct RemoteDesktopViewport: Equatable {
                        y: axis(point.y, origin: frame.minY, length: frame.height, view: viewSize.height))
     }
 
-    /// 内容比视图大的方向不让拖出边界；比视图小的方向 `center` 归中（位置由 `contentFrame` 按圆角定）。
+    /// 内容比视图大的方向不让拖出边界（只看一个窗口时四边还能多拖出让出来的那一截）；比视图小的方向 `center` 归中
+    /// （位置由 `contentFrame` 按圆角定）。
     mutating func clamp() {
         let size = CGSize(width: pictureSize.width * scale, height: pictureSize.height * scale)
-        func axis(_ value: CGFloat, content: CGFloat, view: CGFloat) -> CGFloat {
+        let insets = restInsets
+        func axis(_ value: CGFloat, content: CGFloat, view: CGFloat, low: CGFloat, high: CGFloat) -> CGFloat {
             guard content > view, content > 0 else { return 0.5 }
             let half = view / 2 / content
-            return min(1 - half, max(half, value))
+            return min(1 - half + high / content, max(half - low / content, value))
         }
-        center = CGPoint(x: axis(center.x, content: size.width, view: viewSize.width),
-                         y: axis(center.y, content: size.height, view: viewSize.height))
+        center = CGPoint(x: axis(center.x, content: size.width, view: viewSize.width, low: insets.left, high: insets.right),
+                         y: axis(center.y, content: size.height, view: viewSize.height, low: insets.top, high: insets.bottom))
     }
 }
 

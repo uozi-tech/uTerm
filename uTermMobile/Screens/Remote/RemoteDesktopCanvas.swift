@@ -55,6 +55,8 @@ struct RemoteDesktopCanvas: UIViewRepresentable {
     var expectsPassword = false
     /// Mac 顶上此刻显示着的菜单栏多高（点），0 = 没有。见 `RemoteDesktopMenuBarFit`。
     var menuBarHeight: CGFloat = 0
+    /// 只看一个窗口时四边各让出多少（`RemoteDesktopWindowRoom`），看整块屏时为 0。
+    var windowInsets: RemoteDesktopEdgeInsets = .zero
     /// 正在出画面：开流、重连之后要重新告诉 Mac 哪几个角被屏幕圆角切掉。
     var streaming = false
 
@@ -79,6 +81,7 @@ struct RemoteDesktopCanvas: UIViewRepresentable {
         view.updateContentFraction(contentFraction, origin: contentOrigin)
         view.updateStreamPixels(streamPixels)
         view.updateMenuBarHeight(menuBarHeight)
+        view.updateWindowInsets(windowInsets)
         view.updateSizeTransition(active: session.isTransitioningSize, token: session.transitionToken)
         view.updateCursorImage(cursorImage ?? session.cursorImage)
         view.setExpectsPassword(expectsPassword)
@@ -122,6 +125,8 @@ final class RemoteDesktopCanvasView: UIView, UIPointerInteractionDelegate {
     private let regionSpace = CALayer()
     /// 菜单栏让开屏幕圆角时盖在画面顶上的那一条。
     private let menuBarStage = RemoteDesktopMenuBarStage()
+    /// 只看一个窗口时补在窗口四周的颜色。
+    private let windowEdgeStage = RemoteDesktopWindowEdgeStage()
     /// 画面的像素比屏幕上要显示的少时（窗口模式：Mac 每点 2 像素，手机 3 像素；或捏合放大超过源像素密度）先经 MetalFX+CAS 超分再显示。
     private let upscaler = RemoteDesktopUpscaler()
     private let zoomViewport = RemoteZoomViewport()
@@ -137,6 +142,9 @@ final class RemoteDesktopCanvasView: UIView, UIPointerInteractionDelegate {
     /// 菜单栏此刻怎么收、收到位该是什么样（测试读）。
     var menuBarFit: RemoteDesktopMenuBarFit? { viewport.menuBarFit }
     var menuBarRestFit: RemoteDesktopMenuBarFit? { viewport.menuBarRestFit }
+    /// 只看一个窗口时四边各让多少、此刻怎么补（测试读）。
+    var windowInsets: RemoteDesktopEdgeInsets { viewport.windowInsets }
+    var windowEdgeFill: RemoteDesktopWindowEdgeFill? { viewport.windowEdgeFill }
     private let cursorLayer = CAShapeLayer()
     private let remoteCursorLayer = CALayer()
     private var currentCursorPNG: Data?
@@ -212,7 +220,10 @@ final class RemoteDesktopCanvasView: UIView, UIPointerInteractionDelegate {
         pictureView.layer.addSublayer(displayLayer)
         pictureView.layer.addSublayer(regionSpace)
         pictureView.layer.addSublayer(menuBarStage.layer)
+        pictureView.layer.cornerCurve = .continuous
         addSubview(pictureView)
+        layer.insertSublayer(windowEdgeStage.below, below: pictureView.layer)
+        layer.insertSublayer(windowEdgeStage.above, above: pictureView.layer)
         cursorLayer.path = RemoteDesktopArrowCursor.path()
         cursorLayer.fillColor = UIColor.black.cgColor
         cursorLayer.strokeColor = UIColor.white.cgColor
@@ -238,9 +249,12 @@ final class RemoteDesktopCanvasView: UIView, UIPointerInteractionDelegate {
         keyInput.onPaste = { [weak self] in self?.onSystemPaste?() }
         keyInput.movePointer = { [weak self] delta, speed in self?.moveWithKeyboardTrackpad(by: delta, speed: speed) }
         let gate = proMotionGate
-        let menuBarStage = self.menuBarStage
+        let menuBarStage = self.menuBarStage, windowEdgeStage = self.windowEdgeStage
         session.attachCanvas(displayLayer, regionSpace: regionSpace, upscaler: upscaler, zoomViewport: zoomViewport,
-                             onWhole: { menuBarStage.present($0) },
+                             onWhole: {
+                                 menuBarStage.present($0)
+                                 windowEdgeStage.present($0)
+                             },
                              onPresent: { [weak self] in
             guard gate.shouldNotify(now: DispatchTime.now().uptimeNanoseconds) else { return }
             DispatchQueue.main.async { [weak self] in self?.noteVideoFramePresented() }
@@ -348,7 +362,7 @@ final class RemoteDesktopCanvasView: UIView, UIPointerInteractionDelegate {
                                         bottomLeft: bottom && left ? r : 0, bottomRight: bottom && right ? r : 0)
     }
 
-    private static let legacyScreenCornerRadius: CGFloat = 55
+    static let legacyScreenCornerRadius: CGFloat = 55
 
     func updateContentSize(_ size: CGSize?) {
         guard let size, size.width > 0, size.height > 0, size != viewport.contentSize else { return }
@@ -364,7 +378,6 @@ final class RemoteDesktopCanvasView: UIView, UIPointerInteractionDelegate {
               fraction != contentFraction || origin != contentOrigin else { return }
         contentFraction = fraction
         contentOrigin = origin
-        pictureView.clipsToBounds = fraction.width < 1 || fraction.height < 1 || origin != .zero
         updateNativeSize()
         layoutContent()
     }
@@ -418,6 +431,15 @@ final class RemoteDesktopCanvasView: UIView, UIPointerInteractionDelegate {
         guard height != viewport.menuBarHeight else { return }
         viewport.menuBarHeight = height
         layoutContent()
+    }
+
+    /// 换成只看一个窗口（或换回整块屏）、转屏换了要让的那几边。
+    func updateWindowInsets(_ insets: RemoteDesktopEdgeInsets) {
+        guard insets != viewport.windowInsets else { return }
+        viewport.windowInsets = insets
+        viewport.clamp()
+        layoutContent()
+        reportCornersWhenSettled()
     }
 
     /// 视频帧有多少像素。画面里内容的像素数和屏幕上要占的像素数只差一丝时，按原生像素一比一排（不拉伸）。
@@ -536,6 +558,12 @@ final class RemoteDesktopCanvasView: UIView, UIPointerInteractionDelegate {
                                     width: videoWidth, height: videoHeight)
         displayLayer.applyRemoteDesktopCorners(viewport.pictureCorners)
         RemoteDesktopRegionPlacement.layout(regionSpace, in: pictureView.bounds)
+        let edgeFill = viewport.windowEdgeFill
+        windowEdgeStage.layout(edgeFill, needed: viewport.needsWindowEdgeFill,
+                               contentFraction: contentFraction, contentOrigin: contentOrigin)
+        // 窗口自己的圆角外面在画面里是黑的：切掉，露出垫在下面的颜色。
+        pictureView.layer.cornerRadius = edgeFill?.cornerRadius ?? 0
+        pictureView.clipsToBounds = edgeFill != nil || contentFraction.width < 1 || contentFraction.height < 1 || contentOrigin != .zero
         menuBarStage.layout(viewport.menuBarFit, size: frame.size, needed: viewport.menuBarRestFit != nil,
                             contentFraction: contentFraction, contentOrigin: contentOrigin)
         zoomViewport.syncCanvasLayout(pictureFrame: frame, unzoomedFitSize: viewport.contentFrame.size,
