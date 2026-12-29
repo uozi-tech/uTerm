@@ -2,6 +2,7 @@ import UDesignKit
 import SwiftUI
 import SwiftData
 import Combine
+import CoreData
 
 /// 设置标签（设计稿 `m-more` 的 `MoreBody`）：品牌卡 + 动作，再按 `sectionOrder` 排各分区
 /// （与 macOS 设置窗同一份 `SettingsSection` 信息架构）+ 版权。各分组在 `Sections/` 下；
