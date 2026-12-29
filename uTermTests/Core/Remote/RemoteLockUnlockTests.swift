@@ -296,6 +296,59 @@ final class RemoteLockUnlockTests: XCTestCase {
         XCTAssertEqual(mac.screen.lockScreenCalls, 2)
     }
 
+    /// 窗口模式里换看另一个窗口：晚到的锁屏不能让新窗口停在原来的大小。
+    /// 2026-12-29 真机：要 1303×961，开流后 0.2 秒锁屏才生效，窗口一直是 2304×1200，手机上下留着大黑边。
+    @MainActor
+    func test_switching_window_waits_for_relock_then_fits_the_new_window() async throws {
+        let mac = FakeDesktopMac()
+        mac.unlockEnabled = true
+        mac.lockFollowsScreen = true
+        mac.fitRefusedWhileLocked = true
+        mac.minimumWindowSize = CGSize(width: 100, height: 100)
+        // 真机上调一次要一百多毫秒，锁屏正好落在这中间。
+        mac.fitDelay = .milliseconds(150)
+        mac.screen.locked = true
+        mac.screen.passwordlessUnlockAvailable = true
+        mac.screen.lockDelay = .milliseconds(100)
+        mac.windows = [
+            (id: 41, app: "Claude", title: "Claude", bounds: CGRect(x: 0, y: 30, width: 780, height: 480)),
+            (id: 42, app: "Codex", title: "Codex", bounds: CGRect(x: 0, y: 30, width: 800, height: 500))
+        ]
+
+        let server = RemoteHostServer(
+            registry: TerminalSessionRegistry(),
+            identity: RemoteIdentityStore(role: .controllers, storage: RemoteMemoryStorage()),
+            localName: "Studio", localID: UUID(), advertises: false,
+            desktopEnvironment: mac.environment()
+        )
+        server.start()
+        defer { server.stop() }
+        let ready = await waitUntil { server.port != nil }
+        XCTAssertTrue(ready)
+
+        let client = try await pairAndConnect(server: server, name: "iPhone Duo")
+        defer { client.disconnect() }
+
+        let session = RemoteDesktopSession(client: client, maxWidth: 800, maxHeight: 600)
+        defer { session.stop() }
+        let fit = CGSize(width: 400, height: 300)
+        await session.switchWindow(to: 41, fit: fit)
+        XCTAssertEqual(session.state, .streaming)
+        XCTAssertEqual(mac.windows[0].bounds.size, fit)
+
+        await session.switchWindow(to: 42, fit: fit)
+        XCTAssertEqual(session.state, .streaming)
+        XCTAssertEqual(mac.screen.lockScreenCalls, 1, "换窗口时照旧先锁屏")
+        XCTAssertEqual(mac.screen.autoUnlockCalls, 2, "锁屏生效后应再用插件解开")
+        XCTAssertFalse(mac.screen.isLocked)
+        XCTAssertTrue(mac.refusedFits.isEmpty, "不能赶在锁屏中间调大小：\(mac.refusedFits)")
+        XCTAssertEqual(mac.windows[1].bounds.size, fit, "新窗口应调成手机要的大小")
+        XCTAssertEqual(session.info?.displayWidth, 400)
+        XCTAssertEqual(session.info?.displayHeight, 300)
+        let restored = await waitUntil { mac.windows[0].bounds.size == CGSize(width: 780, height: 480) }
+        XCTAssertTrue(restored, "换走的窗口应放回原来的大小：\(mac.windows[0].bounds)")
+    }
+
     /// 锁屏一直没生效：等到上限就继续开流，不能卡住。
     @MainActor
     func test_pending_relock_wait_gives_up_when_lock_never_lands() async throws {
