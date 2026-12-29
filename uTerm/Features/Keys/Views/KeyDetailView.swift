@@ -27,7 +27,10 @@ final class KeyDetailPage: SettingsSectionView {
 
     private func header() -> NSView {
         let name = UDLabel(style: FormParts.pageTitle, lines: 1, yieldsWidth: true)
-        observe { [key] in name.text = key.name }
+        observe { [key, imports = profiles.imports] in
+            _ = imports.revision(of: SSHKey.self)
+            name.text = key.name
+        }
         let field = UDTextFieldView(placeholder: String(localized: "名称")).pinned(width: 260)
         field.isHidden = true
         let rename = UDButtonView(String(localized: "重命名"), style: .secondary)

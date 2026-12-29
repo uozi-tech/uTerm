@@ -36,6 +36,8 @@ private final class SecuritySettingsPage: SettingsPage {
         on(NSWindow.didBecomeKeyNotification) { appLock.reload() }
         // 本机每次保存后重取；后台上下文（局域网覆盖）也会发。
         on(ModelContext.didSave) { [weak self] in self?.refreshCounts() }
+        // iCloud 导入不经 `ModelContext`。
+        on(.NSPersistentStoreRemoteChange) { [weak self] in self?.refreshCounts() }
     }
 
     @available(*, unavailable)

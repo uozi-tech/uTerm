@@ -44,14 +44,17 @@ final class HostSearchIndex {
     @ObservationIgnored private var entries: [Entry] = []
     @ObservationIgnored private var stale = StaleFlag()
 
-    /// `profiles` 逐台对应的条目，同序。
-    func entries(for profiles: [ServerProfile]) -> [Entry] {
+    @ObservationIgnored private var copiedRevision = 0
+
+    /// `profiles` 逐台对应的条目，同序。`revision` 变了就重抄（`ModelQuery.importRevision`：iCloud 导入的属性变化不走观察）。
+    func entries(for profiles: [ServerProfile], revision: Int = 0) -> [Entry] {
         _ = version
-        if !stale.isSet, entries.count == profiles.count,
+        if !stale.isSet, copiedRevision == revision, entries.count == profiles.count,
            zip(entries, profiles).allSatisfy({ $0.profile === $1 }) { return entries }
         // 每次重抄换一面新的旗：上一轮登记的监听还在，它们再响也只立旧旗。
         let flag = StaleFlag()
         stale = flag
+        copiedRevision = revision
         entries = withObservationTracking {
             profiles.map(Entry.init)
         } onChange: { [weak self] in

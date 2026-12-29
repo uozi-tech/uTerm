@@ -84,7 +84,7 @@ final class WelcomeModel {
         #endif
     }
 
-    var entries: [HostSearchIndex.Entry] { index.entries(for: hosts) }
+    var entries: [HostSearchIndex.Entry] { index.entries(for: hosts, revision: profiles.importRevision) }
     var visibleHosts: [ServerProfile] { filter.apply(to: entries) }
     var groupColors: [String: NSColor] { ServerGroupTint.colors(for: groups.items).mapValues { NSColor($0) } }
     var sortedGroups: [ServerGroup] { GroupStore.sortedForSidebar(groups.items) }
