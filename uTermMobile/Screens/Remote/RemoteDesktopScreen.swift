@@ -126,6 +126,8 @@ struct RemoteDesktopScreen: View {
     private var barInsets: EdgeInsets { topInsets.bar }
     /// 整块屏幕的大小（和 `topInsets` 同一个探针读的）。
     @State private var screenSize: CGSize?
+    /// 只看一个窗口时四边各让出多少（同一个探针读的）。
+    @State private var windowInsets = RemoteDesktopEdgeInsets.zero
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.displayScale) private var displayScale
     @Environment(\.layoutDirection) private var layoutDirection
@@ -155,6 +157,7 @@ struct RemoteDesktopScreen: View {
                                             cursorImage: session.cursorImage,
                                             expectsPassword: session.screen.expectsPassword,
                                             menuBarHeight: session.menuBarHeight,
+                                            windowInsets: windowMode ? windowInsets : .zero,
                                             streaming: session.state == .streaming)
                         .overlay {
                             ZStack {
@@ -189,7 +192,7 @@ struct RemoteDesktopScreen: View {
                     .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).maxY } action: { windowBottom = $0 }
                     .ignoresSafeArea()
             }
-            .background { ScreenCornerInsetsReader(insets: $topInsets, screen: $screenSize).ignoresSafeArea() }
+            .background { ScreenCornerInsetsReader(insets: $topInsets, screen: $screenSize, window: $windowInsets).ignoresSafeArea() }
             .overlay {
                 if let touch = introTouchMode {
                     RemoteDesktopGestureIntro(touchMode: touch, wholeScreen: !windowMode,
@@ -224,7 +227,7 @@ struct RemoteDesktopScreen: View {
                 // 画布占满整块屏幕：从整个屏幕换过去时，窗口一次就调成排版换完之后的大小，
                 // 不用等排版变了再调第二次。
                 if let session {
-                    RemoteDesktopWindowPicker(session: session, canvasSize: screenSize ?? canvasSize)
+                    RemoteDesktopWindowPicker(session: session, canvasSize: windowRoom(in: screenSize ?? canvasSize))
                 }
             }
             .sheet(isPresented: $showingGestures) {
@@ -253,7 +256,7 @@ struct RemoteDesktopScreen: View {
                 Task { await openFirst(created) }
             }
         }
-        .onChange(of: canvasSize) { _, size in refitWindowWhenSettled(size) }
+        .onChange(of: windowRoom) { _, size in refitWindowWhenSettled(size) }
         // 手机类的目标跟着这台设备转。
         .onChange(of: screenSize) { old, size in
             guard let size, let landscape = RemoteDesktopDeviceTurn.landscape(from: old, to: size) else { return }
@@ -343,7 +346,7 @@ struct RemoteDesktopScreen: View {
             await created.start()
             return
         }
-        let canvas = await settledCanvasSize()
+        let canvas = await settledWindowRoom()
         // 等的时候页面已经关了：别再开流。
         guard onScreen, session === created else { return }
         let fit = fitsWindow
@@ -354,21 +357,21 @@ struct RemoteDesktopScreen: View {
 
     /// 等画布量出来并停稳（状态栏藏起来之后安全区会再变一次）：连续 160 ms 没变就算稳，最多等 1 秒。
     /// 不等的话窗口先按中间值调一次，几百毫秒后又按最终值调一次，流跟着重开。
-    private func settledCanvasSize() async -> CGSize {
+    private func settledWindowRoom() async -> CGSize {
         let clock = ContinuousClock()
         let deadline = clock.now + .seconds(1)
-        var last = canvasSize
+        var last = windowRoom
         var since = clock.now
         while clock.now < deadline {
             try? await Task.sleep(for: .milliseconds(40))
-            if canvasSize != last {
-                last = canvasSize
+            if windowRoom != last {
+                last = windowRoom
                 since = clock.now
             } else if last.width > 0, last.height > 0, clock.now - since >= .milliseconds(160) {
                 break
             }
         }
-        return canvasSize
+        return windowRoom
     }
 
     /// 画布大小变了（转屏、折叠屏开合）：正在看一个调过大小的窗口时，等它稳住再请 Mac 按新的画布调一次。
@@ -382,7 +385,7 @@ struct RemoteDesktopScreen: View {
             // 画布的大小只变一两次，停稳 250 ms 足够认出是最终的大小。Mac 那头还原窗口有 600 ms 的宽限，
             // 在它之内到的重调不会和还原撞上。
             try? await Task.sleep(for: Self.refitSettle)
-            guard !Task.isCancelled, canvasSize == size,
+            guard !Task.isCancelled, windowRoom == size,
                   let fit = RemoteDesktopWindowFit.size(canvas: size, textScale: windowTextScale,
                                                         displayScale: displayScale) else { return }
             await session.refitWindow(to: fit)
@@ -446,6 +449,13 @@ struct RemoteDesktopScreen: View {
     /// 画布按多大算（窗口重调、窗口模式的初始大小）：键盘条、软键盘都收着时的那么大。
     private var canvasSize: CGSize {
         CGSize(width: canvasSlot.width, height: fitHeight ?? canvasSlot.height)
+    }
+
+    /// 只看一个窗口时窗口能占多大：画布去掉四周让给屏幕圆角和开孔的。请 Mac 调窗口都按它算。
+    private var windowRoom: CGSize { windowRoom(in: canvasSize) }
+
+    private func windowRoom(in canvas: CGSize) -> CGSize {
+        RemoteDesktopWindowRoom.room(canvas, insets: windowInsets)
     }
 
     private func floatingControls(safeArea: EdgeInsets) -> some View {
@@ -1089,7 +1099,7 @@ struct RemoteDesktopNoticeCard<Buttons: View>: View {
 }
 
 /// 远程桌面工具栏离屏幕边缘的距离。两端按钮避开圆角，普通 iPhone 竖握还要避开灵动岛或刘海。
-/// 窗口模式和横屏的画布不使用这些边距，灵动岛活动也不会触发 Mac 窗口重调。
+/// 画布不使用这些边距。只看一个窗口时窗口要让多少另算（`RemoteDesktopWindowRoom`），灵动岛活动同样不会触发 Mac 窗口重调。
 nonisolated struct RemoteDesktopTopInsets: Equatable, Sendable {
     var bar: EdgeInsets
 
@@ -1173,28 +1183,32 @@ nonisolated struct RemoteDesktopTopInsets: Equatable, Sendable {
 /// 读出屏幕顶角圆角与侧边安全区，算出远程桌面工具栏的边距（见 `RemoteDesktopTopInsets`）。
 ///
 /// 铺满全屏、不接触摸，只在布局 / 安全区 / 竖栏特征变化时回报；顺带报整块屏幕的大小
-/// （向 Mac 要多大的画面要用，`RemoteDesktopRequestSize`）。
-private struct ScreenCornerInsetsReader: UIViewRepresentable {
+/// （向 Mac 要多大的画面要用，`RemoteDesktopRequestSize`），和只看一个窗口时四边要让多少（`RemoteDesktopWindowRoom`）。
+struct ScreenCornerInsetsReader: UIViewRepresentable {
     @Binding var insets: RemoteDesktopTopInsets
     @Binding var screen: CGSize?
+    @Binding var window: RemoteDesktopEdgeInsets
 
     func makeUIView(context: Context) -> Probe {
         let probe = Probe()
         probe.isUserInteractionEnabled = false
-        probe.onChange = { insets = $0; screen = $1 }
+        probe.onChange = { insets = $0; screen = $1; window = $2 }
         return probe
     }
 
     func updateUIView(_ uiView: Probe, context: Context) {
-        uiView.onChange = { insets = $0; screen = $1 }
+        uiView.onChange = { insets = $0; screen = $1; window = $2 }
     }
 
     final class Probe: UIView {
-        var onChange: ((RemoteDesktopTopInsets, CGSize) -> Void)?
-        private var reported: (insets: RemoteDesktopTopInsets, screen: CGSize)?
+        var onChange: ((RemoteDesktopTopInsets, CGSize, RemoteDesktopEdgeInsets) -> Void)?
+        private var reported: (insets: RemoteDesktopTopInsets, screen: CGSize, window: RemoteDesktopEdgeInsets)?
         /// 铺满全屏、与容器同心的不可见视图：iOS 26 起用它直接读屏幕顶角的物理圆角半径，
         /// 不走会随灵动岛活动变大的 `safeArea(cornerAdaptation: .vertical)`。
         private let concentric = UIView()
+        /// 横握转 180°：大小和安全区都不变，系统不会再排一次版，灵动岛却换到了另一头（2026-12-28 模拟器实测），要盯着场景的方向。
+        private var geometryObservation: NSKeyValueObservation?
+        private var followUp: Task<Void, Never>?
 
         override init(frame: CGRect) {
             super.init(frame: frame)
@@ -1216,7 +1230,23 @@ private struct ScreenCornerInsetsReader: UIViewRepresentable {
 
         override func didMoveToWindow() {
             super.didMoveToWindow()
+            followUp?.cancel()
+            geometryObservation = window?.windowScene?.observe(\.effectiveGeometry) { [weak self] _, _ in
+                DispatchQueue.main.async { self?.reportWhenTurned() }
+            }
             report()
+        }
+
+        /// 转向后开孔的位置要过一会儿才稳定，稳定那一下不一定触发布局：补量两次，没变就不再上报。
+        private func reportWhenTurned() {
+            followUp?.cancel()
+            followUp = Task { @MainActor [weak self] in
+                for delay in [400, 800] {
+                    try? await Task.sleep(for: .milliseconds(delay))
+                    guard !Task.isCancelled, let self else { return }
+                    self.report()
+                }
+            }
         }
 
         override func layoutSubviews() {
@@ -1234,13 +1264,21 @@ private struct ScreenCornerInsetsReader: UIViewRepresentable {
             // 还没挂到窗口或还没排版时没有可靠的屏幕尺寸与圆角可报。
             guard let window, bounds.width > 0, bounds.height > 0 else { return }
             let topCorners: (left: CGFloat, right: CGFloat)?
+            let corners: RemoteDesktopCornerRadii
             if #available(iOS 26.0, *) {
                 concentric.frame = bounds
                 concentric.layoutIfNeeded()
                 topCorners = (concentric.effectiveRadius(corner: .topLeft),
                               concentric.effectiveRadius(corner: .topRight))
+                corners = RemoteDesktopCornerRadii(topLeft: concentric.effectiveRadius(corner: .topLeft),
+                                                   topRight: concentric.effectiveRadius(corner: .topRight),
+                                                   bottomLeft: concentric.effectiveRadius(corner: .bottomLeft),
+                                                   bottomRight: concentric.effectiveRadius(corner: .bottomRight))
             } else {
                 topCorners = nil
+                // 读不到圆角：有 Home 条的全面屏按画布那边同一个半径算。
+                corners = safeAreaInsets.bottom > 0 && bounds.size == window.bounds.size
+                    ? RemoteDesktopCornerRadii(all: RemoteDesktopCanvasView.legacyScreenCornerRadius) : .square
             }
             let hasVerticalBar: Bool
             if #available(iOS 27.1, *) {
@@ -1258,10 +1296,28 @@ private struct ScreenCornerInsetsReader: UIViewRepresentable {
                 hasVerticalBar: hasVerticalBar
             )
             let screen = bounds.size
-            guard reported?.insets != value || reported?.screen != screen else { return }
-            reported = (value, screen)
+            let hasTopCutout = RemoteDesktopTopInsets.hasFixedTopCutout(
+                idiom: traitCollection.userInterfaceIdiom, screen: physicalScreen, safe: safeAreaInsets,
+                topCornerRadius: topCorners.map { max($0.left, $0.right) }, hasVerticalBar: hasVerticalBar)
+            let room = RemoteDesktopWindowRoom.insets(
+                screen: screen, corners: corners,
+                cutouts: cutouts(screen: screen, physicalScreen: physicalScreen, hasTopCutout: hasTopCutout))
+            guard reported?.insets != value || reported?.screen != screen || reported?.window != room else { return }
+            reported = (value, screen, room)
             // 布局回调里不直接改 SwiftUI 状态。
-            DispatchQueue.main.async { [weak self] in self?.onChange?(value, screen) }
+            DispatchQueue.main.async { [weak self] in self?.onChange?(value, screen, room) }
+        }
+
+        /// 摄像头开孔从各条边伸进来多深。iPad 没有；Duo 内屏的在屏幕底下，看不见。
+        private func cutouts(screen: CGSize, physicalScreen: CGSize, hasTopCutout: Bool) -> RemoteDesktopEdgeInsets {
+            guard traitCollection.userInterfaceIdiom == .phone,
+                  !MChromeGeometry.isUnfoldedPhone(idiom: .phone, screenSize: physicalScreen) else { return .zero }
+            var holes: [CGRect] = []
+            if #available(iOS 27.1, *) { holes = reservedRegions(kind: .occlusion).filter(\.isActive).map(\.frame) }
+            let landscape = screen.width > screen.height
+            let safe = RemoteDesktopEdgeInsets(left: landscape ? safeAreaInsets.left : 0, top: hasTopCutout ? safeAreaInsets.top : 0,
+                                               right: landscape ? safeAreaInsets.right : 0, bottom: 0)
+            return RemoteDesktopWindowRoom.cutouts(screen: screen, holes: holes, safe: safe)
         }
     }
 }
